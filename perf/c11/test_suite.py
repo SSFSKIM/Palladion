@@ -1,4 +1,5 @@
 """A shot is an authored timeline, not each configuration, pose or edit."""
+import json
 import os
 
 import pytest
@@ -48,6 +49,45 @@ def test_one_revision_changes_only_the_private_script(tmp_path):
         suite.edit(shot, dest)
 
 
+@pytest.mark.parametrize("name,sidecar", [("flask", "input.json"), ("discs", "geometry.json.gz")])
+def test_required_data_is_staged_and_binds_both_versions(name, sidecar, tmp_path, monkeypatch):
+    from perf.c11 import suite
+    shot, = suite.catalog([name])["shots"]
+    scene = suite.stage(shot, tmp_path)
+    data = scene.with_name(sidecar)
+    assert data.read_bytes() == (suite.ROOT / shot["script"]).with_name(sidecar).read_bytes()
+    monkeypatch.setattr(suite, "ROOT", tmp_path)
+    data.write_bytes(data.read_bytes() + b" ")
+    changed, = suite.catalog([name])["shots"]
+    for field in ("input_sha256", "edit_sha256"):
+        assert changed[field] != shot[field]
+    with pytest.raises(ValueError, match="input changed"):
+        suite.stage(shot, tmp_path / "stale")
+    data.unlink()
+    assert name in suite.catalog([name])["gaps"]
+
+
+def test_reference_shots_enter_delivery_at_their_full_length_in_one_origin():
+    from perf.c11 import evidence, revision, suite
+    origins = set()
+    for path in (suite.ROOT / "perf/c11/library").glob("*/source.json"):
+        ref = json.loads(path.read_text())
+        plan = revision.spec("mini", path.parent.name, "master-1080p")
+        case, = evidence.make_plan(plan)["spec"]["cases"]
+        assert case["project"] == ref["project"]
+        anchor = path.parent.name in {"unit_circle", "experiment", "discs", "formula"}
+        assert case["split"] == ("anchor" if anchor else "development")
+        assert not case["project"].startswith("amc10-")
+        if anchor:
+            for split in ("development", "holdout"):
+                with pytest.raises(ValueError, match="anchor"):
+                    evidence.make_plan(dict(plan, cases=[dict(case, split=split)]))
+        assert (case["frames"], case["rate"]) == (ref["frames"], [ref["fps"], 1])
+        key = case["project"], ref["scene"]
+        assert key not in origins
+        origins.add(key)
+
+
 def test_integration_checks_the_built_package_not_declared_length():
     from perf.c11 import suite
     if not all(p.is_file() for p in suite.TOOLS):
@@ -55,7 +95,16 @@ def test_integration_checks_the_built_package_not_declared_length():
             pytest.fail("missing release binaries")
         pytest.skip("requires the CPU scene builder")
     shot, = suite.catalog(["vertex_form"])["shots"]
-    measured = suite.check(shot, edits=True)
+    measured = suite.check(shot, edits=True, retention=True)
+    def one_gib(r):
+        row, = (p for p in r["payloads"] if p["extent"] == [1920, 1080] and p["format"] == "srgb8a")
+        return next(b for b in row["budgets"] if b["bytes"] == 2**30)
+
+    late = one_gib(measured["retention"])
+    assert late["lru"] == 0 and late["keep_first"] == 129 > late["keep_recent"]
+    early = one_gib(measured["early_draw"]["retention"])
+    assert early["keep_first"] < early["keep_recent"] == 129
+    assert measured["early_draw"]["last"] < 132
     assert measured["first"]["positions"] == 522
     assert measured["first"]["nodes"]["Equation"] > 0
     assert measured["first"]["package_hash"] != measured["edit"]["package_hash"]

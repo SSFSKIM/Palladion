@@ -40,14 +40,59 @@ SHOTS = {
                      "parallax vector-paths articulation holds", "flight", "APPROACH_LIFT = 35", "APPROACH_LIFT = 105"),
     "physics": ("illustration", "ap2-u14c01-waves-sound-doppler", "doppler", 1110, 30,
                 "science wavefronts flashes live-tallies text", "walk", "WALK_SPEED = 0.30", "WALK_SPEED = 0.24"),
+    "recap": ("math", "calcab-u7c03-separation", "typeset-text", 1439, 30,
+              "badges equations write indicate dim holds", "gloss",
+              "taking the branch through that point", "choosing the branch through that point"),
+    "four_shapes": ("math", "calcab-u5c05-curve-sketching", "typeset-plots", 1584, 30,
+                    "plot highlights cards typeset-writes indicate holds", "highlight",
+                    "HIGHLIGHT_OPACITY = 0.55", "HIGHLIGHT_OPACITY = 0.8"),
     "cube_shell": ("3d", "cube-shell", "indexed-cube", 180, 30,
                    "shared-mesh transparency relight local-motion orbit", "light", "lesson(revised=False)",
                    "lesson(revised=True)"),
+    "unit_circle": ("math", "precalc-unit-circle", "typeset-shapes", 1854, 30,
+                    "expressions trigonometry live-readouts", "marker",
+                    "color=PT_C, radius=0.1)", "color=PT_C, radius=0.14)"),
+    "experiment": ("illustration", "ap2-u15c01-blackbody-photoelectric", "science-diagrams", 1221, 30,
+                   "seeded-particles sliders sampled-tables live-readouts", "emission",
+                   "forward_pull=0.6, seed=5", "forward_pull=0.6, seed=17"),
+    "flask": ("illustration", "apchem-u3c03-ideal-gas-kmt-real-gases", "science-diagrams", 1520, 30,
+              "baked-collisions trails zoom live-tallies", "wall-hits", "HIT_C = YELLOW_C", "HIT_C = ORANGE"),
+    "discs": ("mixed", "calcab-u8c05-disc-method", "analytic-surfaces", 2280, 30,
+              "unlit transparency projected-strokes overlay orbit", "cut-plane",
+              'ERROR_C, 0.28, key="oblique"', 'ERROR_C, 0.42, key="oblique"'),
+    "formula": ("math", "calcab-u8c05-disc-method", "typeset-plots", 2490, 30,
+                "plot fills equations morph", "region",
+                "colour=REGION_C, opacity=0.5", "colour=REGION_C, opacity=0.7"),
+    "tetrahedron": ("illustration", "apchem-u2c04-vsepr-hybridization", "science-diagrams", 872, 30,
+                    "depth-sort projected-shapes spin sampled-tables", "lobes",
+                    'DOMAIN = "#FFD84D"', 'DOMAIN = "#FF9450"'),
+    "linearity": ("math", "calcab-u4c05-lhospital", "typeset-plots", 2394, 30,
+                  "plot zoom hairlines equations cancellation", "result",
+                  "color=ANS_C, buff=0.18", "color=ANS_C, buff=0.24"),
+    "tangent": ("math", "calcab-u1c01-instant-change", "typeset-plots", 2400, 30,
+                "plot secants live-readouts captions", "emphasis",
+                "Indicate(tangent, color=LIMIT_C, scale_factor=1.05", "Indicate(tangent, color=LIMIT_C, scale_factor=1.15"),
+    "mvt": ("math", "calcab-u5c01-mvt", "typeset-plots", 2115, 30,
+            "plot moving-tangent flashes live-readouts", "contact",
+            "radius=0.085, color=INST_C", "radius=0.12, color=INST_C"),
+    "area_scale": ("math", "linalg-u4c01-determinants", "typeset-shapes", 625, 30,
+                   "plane tiles affine-transform", "square", "fill_opacity=0.25", "fill_opacity=0.45"),
+    "row_swap": ("math", "linalg-u4c01-determinants", "typeset-shapes", 1412, 30,
+                 "plane matrix morph arcs live-readouts", "parallelogram",
+                 "PARA_OPACITY = 0.35", "PARA_OPACITY = 0.5"),
+    "projectile": ("illustration", "ap1-u1c03-frames-projectiles", "science-diagrams", 3025, 30,
+                   "sampled-tables trail vectors replay", "ball", "C_SUBJECT = YELLOW", "C_SUBJECT = ORANGE"),
+    "standing_wave": ("illustration", "ap2-u14c03-superposition-standing-waves", "science-diagrams", 1518, 30,
+                      "sampled-tables expression-paths interference", "sum-width", "SUM_W = 6", "SUM_W = 8"),
 }
+
+SIDECARS = {"flask": "input.json", "discs": "geometry.json.gz"}
 
 
 def _inputs(path):
     yield path
+    if path.parent.name in SIDECARS:
+        yield path.with_name(SIDECARS[path.parent.name])
     for parent in (path.parent, path.parent.parent):
         config = parent/"palladion.json"
         if config.is_file():
@@ -70,7 +115,8 @@ def catalog(names):
         except (OSError, ValueError) as exc:
             gaps[name] = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
             continue
-        shots.append(dict(name=name, family=family, project=project, asset_family=asset,
+        split = "anchor" if project in evidence.ANCHORS else "development"
+        shots.append(dict(name=name, family=family, project=project, asset_family=asset, split=split,
                           features=features.split(), frames=frames, fps=fps, script=str(script.relative_to(ROOT)),
                           inputs=hashes, input_sha256=evidence.digest(hashes), edit=edit_name,
                           edit_sha256=evidence.digest([hashes, old, new]), visual_match=None))
@@ -144,15 +190,36 @@ def private_build(shot):
                                cwd=ROOT, capture_output=True, timeout=60, check=True)
 
 
-def check(shot, *, edits):
+def check(shot, *, edits, retention=False):
     with private_build(shot) as (root, dest, env):
         first, a = _build(shot, dest, root/"first", env)
         result = dict(first=first)
-        if edits:
+        if edits or retention:
             edit(shot, dest)
             result["edit"], b = _build(shot, dest, root/"edit", env)
             changes = [i for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y]
             evidence.require(changes, "edit changed no picture keys")
+            if retention:
+                if __package__:
+                    from .retention import study
+                else:
+                    from retention import study
+                result["retention"] = study(a, b)
+                if shot["name"] == "vertex_form":
+                    # The main late edit protects the prefix by construction.
+                    # Retiming only the opening reveal preserves a long suffix.
+                    early = stage(shot, root/"early-src")
+                    old = 'drawn.animate(run_time=1.4, key="draw")'
+                    new = 'drawn.animate(run_time=1.4, key="draw", rate_func=palladion.linear)'
+                    source = early.read_text()
+                    evidence.require(source.count(old) == 1, "stale early edit")
+                    early.write_text(source.replace(old, new))
+                    info, c = _build(shot, early, root/"early", env)
+                    diff = [i for i, (x, y) in enumerate(zip(a, c, strict=True)) if x != y]
+                    evidence.require(diff, "early edit changed no picture keys")
+                    result["early_draw"] = dict(edit=info, first=diff[0], last=diff[-1], changed=len(diff),
+                                                edit_sha256=evidence.digest([shot["inputs"], old, new]),
+                                                retention=study(a, c))
             result["revision"] = dict(changed=len(changes), first=changes[0], last=changes[-1],
                                       shared_distinct=len(set(a) & set(b)), new_distinct=len(set(b)-set(a)))
         return result
@@ -163,13 +230,14 @@ if __name__ == "__main__":
     parser.add_argument("names", nargs="*", help="shot names (default: all)")
     parser.add_argument("--check", action="store_true", help="build and verify packages and evaluate every frame")
     parser.add_argument("--edits", action="store_true", help="also build revisions (implies --check)")
+    parser.add_argument("--retention", action="store_true", help="simulate whole-picture budgets (implies --edits)")
     args = parser.parse_args()
     data = catalog(args.names or list(SHOTS))
     data.update(provenance="CPU inputs only; no rendering, visual match or delivery timing")
-    if args.check or args.edits:
+    if args.check or args.edits or args.retention:
         for shot in data["shots"]:
             try:
-                shot["cpu"] = check(shot, edits=args.edits)
+                shot["cpu"] = check(shot, edits=args.edits, retention=args.retention)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 data["gaps"][shot["name"]] = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
     print(json.dumps(data, indent=2))

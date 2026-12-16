@@ -123,6 +123,9 @@ record, not an isolated timing. See [quality and delivery](quality.md).
 
 ## One paired revision
 
+[Measured delivery and cache attribution](delivery.md): two completed
+1080p experiments on a second L4. Neither is a reference-machine baseline.
+
 The [shot library](library/README.md) builds whole scenes and their
 edits without rendering, distinct from the following timed pilot.
 

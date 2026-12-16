@@ -1,0 +1,18 @@
+{
+  "project": "ap1-u1c03-frames-projectiles",
+  "scene": "S09_Angled",
+  "translation_sdk": "b60c79f4b",
+  "translation_sha256": "0cec1096cd1404dcdeacdd04ead437ee08c50ee3c79ceddc39a5cef5001c1f4c",
+  "frames": 3025,
+  "fps": 30,
+  "size": [
+    1920,
+    1080
+  ],
+  "max_reference_pts_offset_frames": 0.009766,
+  "reference_sha256": {
+    "scenes.py": "7d4745a67a67faaaba82792999774ed8526164d86a8fd081aa4a8a63593981db",
+    "style.py": "b51b3968d07b1a8a649ed854f7346bbfbeb3151fb71c57785894729f8c024e9c",
+    "media/videos/scenes/1080p30/S09_Angled.mp4": "39097df169680bd7d883977d19fc844d272d0ae5f3da8b78e193c49fcf3f12be"
+  }
+}
