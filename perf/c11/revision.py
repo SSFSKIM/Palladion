@@ -16,11 +16,12 @@ import tempfile
 import time
 
 if __package__:
-    from . import delivery, evidence, executor, suite
+    from . import delivery, evidence, executor, stages, suite
 else:
     import delivery
     import evidence
     import executor
+    import stages
     import suite
 
 ROOT = suite.ROOT
@@ -128,6 +129,9 @@ def collect(plan, directory, *, validate=False):
             (directory / "checking.json").write_text(json.dumps(
                 dict(index=job["index"], arm=job["arm"], phase=phase)))
             files.append(delivery.verify(folder / phase, decodes=decodes))
+            if not validate:
+                report = json.loads((folder / phase / "report.json").read_text())
+                take.setdefault("file_stages", {})[phase] = stages.capture(report)
         first, edit = files
         route = job["arm"]
         observed = _policy(first), _policy(edit)
