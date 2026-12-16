@@ -1,5 +1,8 @@
 // Development package pair, colour only, fixed 1-step, FFV1, no daemon.
 #include "picture.h"
+#ifdef PLD_PRIVATE_BOUND
+#include "bound.h"
+#endif
 #include "chunks.h"
 #ifdef PLD_PRIVATE_WORKER
 #include "worker/consumer.h"
@@ -210,6 +213,116 @@ struct WorkerFilm : FilmIO {
 
     static U slice(U t) { return t/30/27*10 + t%30/3; }
 
+#ifdef PLD_PRIVATE_BOUND
+    using Digest = std::array<uint8_t,32>;
+    std::vector<uint8_t> seedTruth;
+    Digest identity{};
+
+    void deliver_parts(const std::filesystem::path& path) {
+        ir::Diagnostics diag;
+        auto opened=scene::OpenedScene::open_file(path,diag);
+        ASSERT_TRUE(opened);
+        scene::Worker worker(opened);
+        auto get=resources(opened->evaluator());
+        direct_rows::LocalRows assembler(pool);
+        direct_rows::Charges charges;
+        Work work;
+        std::string hex;
+        PQJoin* raw=nullptr;
+        int rc=kernels ? pq_begin(&raw,(root/"worker-seed.mkv").c_str(),
+                                  (root/"pending.mkv").c_str(),rgb,identity.data()) : 0;
+        std::unique_ptr<PQJoin,decltype(&pq_drop)> job(raw,pq_drop);
+        ASSERT_EQ(rc,0);
+        B visible=0, late=0, stored=0, peakPoints=0;
+        for (U base=0; base<n; base+=cut) {
+            std::array<std::shared_ptr<const scene::FrameDescription>,cut> frames;
+            std::array<std::optional<direct_rows::Revision>,cut> revisions;
+            std::array<bool,100> used{};
+            const B prior=charges.points;
+            for (U k=0;k<cut;++k) {
+                const U i=base+k;
+                auto& f=frames[k];
+                f=worker.describe(first+i,1,diag);
+                ASSERT_TRUE(f);
+                hex+=f->digest.hex();
+                const direct_rows::Consumer current(*f);
+                visible+=current.size();
+                const auto& key=seedKeys.at(i);
+                ASSERT_NE(f->digest,key);
+                auto& p=revisions[k];
+                p=book.witness(i,current,get,&key,f->digest,
+                    d.facts().limits.maxTextureExtent,charges,false,true,true);
+                ASSERT_TRUE(p) << charges.reason;
+                ASSERT_EQ(p->dirty.size(),expected.at(i));
+                for (U t : p->dirty) used.at(slice(t))=true;
+                stored+=p->pending.size();
+            }
+            peakPoints=std::max<B>(peakPoints,charges.points-prior);
+            std::vector<U> ids, screen;
+            for (U j=0;j<used.size();++j) if (used[j]) ids.push_back(j);
+            ASSERT_EQ(ids.size(),base==cut ? 18u : 17u);
+            std::vector<U> source(ids.size()*81,~0u);
+            for (U t=0;t<8100;++t) {
+                U s=slice(t);
+                if (!used[s]) continue;
+                U rank=U(std::lower_bound(ids.begin(),ids.end(),s)-ids.begin());
+                U& at=source.at(rank*81+t/30%27*3+t%3);
+                ASSERT_EQ(at,~0u);
+                at=U(screen.size());
+                screen.push_back(t);
+            }
+            ASSERT_EQ(screen.size(),source.size());
+            ASSERT_LE(screen.size()*4,d.facts().limits.maxTextureExtent);
+            for (U k=0;k<cut;++k) {
+                const U i=base+k;
+                auto& rev=*revisions[k];
+                const auto overlaps=charges.overlaps;
+                book.widen(direct_rows::Consumer(*frames[k]),get,rev,used,charges);
+                late+=charges.overlaps-overlaps;
+                direct_rows::Rows rows;
+                auto patch=assembler.assemble(rev.selected,screen,rows);
+                ASSERT_EQ(rows.grid,screen.size());
+                if (!kernels) {
+                    // Independent full current expansion, only in the trace.
+                    Input input(scene::to_snapshot(*frames[k]),get);
+                    auto fresh=direct_rows::compact(pq::fresh(builder,input.frame.list),screen);
+                    ASSERT_TRUE(patch.same_content(fresh)) << i;
+                }
+                work.headers+=rows.grid;
+                work.built+=patch.stats.segments;
+                Held held;
+                ASSERT_NO_FATAL_FAILURE(read_picture(d,patch,held,backgrounds.at(i),rgb));
+                auto bytes=held->bytes();
+                ASSERT_EQ(bytes.size(),(rgb?1024:384)*rows.grid);
+                work.readback+=bytes.size();
+                if (kernels) ASSERT_EQ(pq_emit(job.get(),i,int(ids.size()),ids.data(),source.data(),
+                    reinterpret_cast<const uint8_t*>(bytes.data()),int(bytes.size())),0);
+                revisions[k].reset();
+                frames[k].reset();
+            }
+        }
+        ASSERT_EQ(curve::to_hex(curve::sha256({reinterpret_cast<const uint8_t*>(hex.data()),hex.size()})),
+                  "5630a4f887d80cb280b22207c9043314f6ed42084781e2b28249ddf799db737a");
+        if (kernels) {
+            ASSERT_EQ(pq_finish(job.get()),0);
+            ASSERT_EQ(pq_drop(job.release()),0);
+        }
+        ASSERT_EQ(charges.attempted,n);
+        std::cout << "bound descriptions=" << n << " visible=" << visible << " changed=" << charges.changed
+                  << " pending=" << stored << " overlaps=" << late << " probes=" << charges.probes
+                  << " peakChangedPoints=" << peakPoints << " gathered=" << charges.gathered
+                  << " headers=" << work.headers << " segments=" << work.built
+                  << " readback=" << work.readback << std::endl;
+        // Full histories of 17, 18 and 17 slots, not individual dirty
+        // cells or one common atlas with 18 for every part.
+        EXPECT_EQ(work.headers,81u*6*(17+18+17));
+        EXPECT_EQ(work.readback,(rgb?1024u:384u)*81*6*(17+18+17));
+        EXPECT_LT(work.built,413341u); // full-expansion control
+        EXPECT_EQ(work.decoderStarts,0u);
+        if (kernels) EXPECT_FALSE(std::filesystem::exists(root/"atlas.raw"));
+    }
+#endif
+
     void write_atlas(scene::Worker& worker,const render::tier0::PathResource& get,
                      const std::array<bool,100>& used,const std::string& hex,Work& work) {
         // One geometry per clip. Render in screen order, then stack
@@ -287,7 +400,7 @@ struct WorkerFilm : FilmIO {
         Work work;
         Files files;
         std::string hex;
-        const bool slices=std::getenv("PQ_ATLAS")!=nullptr;
+        const bool slices=std::getenv("PQ_ATLAS") || std::getenv("PQ_BOUND");
         const bool atlas=slices && !seed;
         std::array<bool,100> used{};
         PictureReader reader;
@@ -320,6 +433,12 @@ struct WorkerFilm : FilmIO {
                     seedKeys.push_back(f->digest);
                     backgrounds.push_back(input.bg);
                     if (kernels) staged.push_back(ir::blake3(data));
+#ifdef PLD_PRIVATE_BOUND
+                    if (kernels && std::getenv("PQ_BOUND")) {
+                        auto digest=curve::sha256(data);
+                        seedTruth.insert(seedTruth.end(),digest.begin(),digest.end());
+                    }
+#endif
                 } else {
                     // Traces model the graph but never publish an image.
                     if (kernels && !atlas) {
@@ -389,15 +508,6 @@ struct WorkerFilm : FilmIO {
                 EXPECT_EQ(work.readback,std::filesystem::file_size(root/"atlas.raw"));
             } else check_direct(work,charges,rgb,kernels);
         }
-        if (!seed && std::getenv("PQ_BOUND")) {
-            // Full histories of 17, 18 and 17 slots, not individual dirty
-            // cells or one common atlas with 18 for every part.
-            EXPECT_EQ(work.headers,81u*6*(17+18+17));
-            EXPECT_EQ(work.readback,(rgb?1024u:384u)*81*6*(17+18+17));
-            EXPECT_LT(work.built,413341u); // full-expansion control
-            EXPECT_EQ(work.decoderStarts,0u);
-            if (kernels) EXPECT_FALSE(std::filesystem::exists(root/"atlas.raw"));
-        }
         if (kernels && !atlas) ASSERT_NO_FATAL_FAILURE(assemble(root,files,name,edges));
         std::cout << name << (rgb?" rgba":" nv12") << " book=" << book.used()
                   << " parts=" << parts << " reserved=" << book.bytes() << " keys=" << seedKeys.size()*sizeof(ir::Hash)
@@ -427,7 +537,22 @@ struct WorkerFilm : FilmIO {
         ASSERT_FALSE(ir::self_check()) << "self-check rebuilds full snapshots";
         auto budget=d.frameBudget().used();
         for (bool seed : {true,false}) {
-            ASSERT_NO_FATAL_FAILURE(deliver(dir/(seed?"physics.pldn":"physics-edit.pldn"),seed));
+#ifdef PLD_PRIVATE_BOUND
+            if (std::getenv("PQ_BOUND")) {
+                ASSERT_FALSE(std::getenv("PQ_ATLAS") || std::getenv("PQ_WORKER_CUT"));
+                if (seed) {
+                    ASSERT_NO_FATAL_FAILURE(deliver(dir/"physics.pldn",true));
+                    if (kernels) {
+                        ASSERT_EQ(seedTruth.size(),32*n);
+                        ASSERT_EQ(pq_check((root/"worker-seed.mkv").c_str(),rgb,seedTruth.data(),identity.data()),0);
+                    }
+                } else ASSERT_NO_FATAL_FAILURE(deliver_parts(dir/"physics-edit.pldn"));
+            } else
+#endif
+            {
+                ASSERT_FALSE(std::getenv("PQ_BOUND")) << "enable PLD_PRIVATE_BOUND";
+                ASSERT_NO_FATAL_FAILURE(deliver(dir/(seed?"physics.pldn":"physics-edit.pldn"),seed));
+            }
             ASSERT_TRUE(originalScene.expired());
             d.wait(d.mark());
             ASSERT_EQ(d.frameBudget().used(),budget);
@@ -437,15 +562,32 @@ struct WorkerFilm : FilmIO {
         for (bool seed : {true,false}) {
             Package oracle(dir/(seed?"physics.pldn":"physics-edit.pldn"),clip);
             Files hashes;
+            Raw truth;
             Keys fresh;
             for (U i=0;i<n;++i) {
                 Raw data;
                 ASSERT_NO_FATAL_FAILURE(dense(Input(oracle,first+i),data));
-                hashes.push_back(curve::to_hex(curve::sha256(data)));
+                auto hash=curve::sha256(data);
+                hashes.push_back(curve::to_hex(hash));
+                truth.insert(truth.end(),hash.begin(),hash.end());
                 fresh.push_back(ir::blake3(data));
             }
             if (seed) { ASSERT_EQ(staged,fresh); }
             else { ASSERT_NE(staged,fresh); }
+#ifdef PLD_PRIVATE_BOUND
+            if (std::getenv("PQ_BOUND") && !seed) {
+                std::ofstream expectedFile(root/"fresh.sha256");
+                for (auto& h : hashes) expectedFile << h << '\n';
+                expectedFile.close();
+                ASSERT_TRUE(expectedFile);
+                Digest edit{};
+                ASSERT_EQ(truth.size(),32*n);
+                ASSERT_EQ(pq_check((root/"pending.mkv").c_str(),rgb,truth.data(),edit.data()),0);
+                std::filesystem::create_hard_link(root/"pending.mkv",root/"worker-edit.mkv");
+                ASSERT_TRUE(std::filesystem::remove(root/"pending.mkv"));
+                continue; // Additional independent packet/part control: check_bound.py.
+            }
+#endif
             if (std::getenv("PQ_ATLAS") && !seed) {
                 std::ofstream oracle(root/"fresh.sha256");
                 for (auto& h : hashes) oracle << h << '\n';

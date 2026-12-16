@@ -17,6 +17,10 @@ struct Revision {
   OverlayLists moved, still;
   DisplayList selected;
   std::vector<unsigned> dirty;
+  // Optional part-level gather retains the already expanded changed
+  // draws, but defers stationary overlaps until the part mask is known.
+  std::vector<unsigned> changed;
+  std::vector<std::pair<unsigned,Box>> pending;
 };
 
 // Scope to one immutable original, render epoch, preset, sample pattern
@@ -259,7 +263,7 @@ template<class Source> class BasicBook {
   // Does not take an original snapshot or original resource lookup.
   std::optional<Revision> witness(unsigned i, const Source& b, const PathResource& get,
       const ir::Hash* checked, const ir::Hash& expected, unsigned max_extent,
-      Charges& c, bool ids=false, bool pack_full=false) const {
+      Charges& c, bool ids=false, bool pack_full=false, bool defer=false) const {
     auto refuse = [&](const char* why) -> std::optional<Revision> { c.reason = why; return {}; };
     ++c.attempted;
     if (!checked || ids || !block_limit) return refuse("source");
@@ -316,7 +320,7 @@ template<class Source> class BasicBook {
       }
     }
     while (next<na) old.push_back(next++);
-    return gather(slot,b,get,origin,old,moved,max_extent,c,pack_full);
+    return gather(slot,b,get,origin,old,moved,max_extent,c,pack_full,nullptr,nullptr,defer);
   }
   // 'checked' links the original picture already verified by the caller
   // to its manifest frame key. Neither a readback nor a digest of one is
@@ -376,11 +380,41 @@ template<class Source> class BasicBook {
     return gather(slot,b,get,origin,old,moved,max_extent,c,pack_full,&a,previous);
   }
 
+  // The part has a fixed 10x10 grid, with 3x27 cells per slice.
+  void widen(const Source& b, const PathResource& get, Revision& out,
+             const std::array<bool,100>& used, Charges& c) const {
+    require(width==1920 && height==1080,"slice geometry");
+    std::vector<unsigned> still;
+    for (auto [j,q] : out.pending) {
+      bool hit = false;
+      for (int y=q.t/27; !hit && y*27<q.b; ++y)
+        for (int x=q.l/3; !hit && x*3<q.r; ++x) {
+          ++c.probes;
+          hit=used.at(y*10+x);
+        }
+      if (hit) still.push_back(j);
+    }
+    complete(b,get,out,out.changed,still,c);
+  }
+
  private:
+  void complete(const Source& b, const PathResource& get, Revision& out,
+                const std::vector<unsigned>& moved, const std::vector<unsigned>& still,
+                Charges& c) const {
+    c.overlaps += still.size();
+    expand(b,get,still,out.still,c);
+    size_t u=0,v=0;
+    while (u<moved.size() || v<still.size()) {
+      if (v==still.size() || (u<moved.size() && moved[u]<still[v]))
+        out.selected.draws.push_back(out.moved.steps.front().draws[u++]);
+      else
+        out.selected.draws.push_back(out.still.steps.front().draws[v++]);
+    }
+  }
   std::optional<Revision> gather(const Slot& slot, const Source& b, const PathResource& get,
       const std::vector<unsigned>& origin, const std::vector<unsigned>& old,
       const std::vector<unsigned>& moved, unsigned max_extent, Charges& c, bool pack_full,
-      const Snapshot* prior=nullptr, const PathResource* previous=nullptr) const {
+      const Snapshot* prior=nullptr, const PathResource* previous=nullptr, bool defer=false) const {
     auto refuse = [&](const char* why) -> std::optional<Revision> { c.reason = why; return {}; };
     unsigned na = slot.size, nb = size(b);
     if (nb && moved.size() == nb) return refuse("all_changed");
@@ -432,7 +466,8 @@ template<class Source> class BasicBook {
       c.points += d.path->points().size();
       if (!mark(bounds(d,view,64),refine ? &d : nullptr)) return refuse("new_budget");
     }
-    if (!cells) { c.reason = "same"; return out; }
+    if (!cells && !defer) { c.reason = "same"; return out; }
+    if (defer) out.changed = moved;
     std::vector<unsigned> still;
     bool spared = false;
     for (unsigned j=0; j<nb; ++j) {
@@ -440,6 +475,10 @@ template<class Source> class BasicBook {
       Box q = read(origin[j]);
       auto mask = bits(q);
       if (!mask || q.t == q.b) continue;
+      if (defer) {
+        out.pending.emplace_back(j,q);
+        continue;
+      }
       bool hit = false;
       for (int r=q.t; r<q.b; ++r) {
         if (!budget) return refuse("overlap_budget");
@@ -451,21 +490,13 @@ template<class Source> class BasicBook {
     }
     // Demand at least one proven active on-screen support not selected,
     // except when the current list is completely empty (pure clears).
-    if (nb && !spared) {
+    if (!defer && nb && !spared) {
       if (!pack_full || cells > grid/4) return refuse("all_selected");
       // Explicit alternative, not a preparation saving. Bound output
       // first, then gather the remaining active overlaps only once.
       ++c.full_prep;
     }
-    c.overlaps += still.size();
-    expand(b,get,still,out.still,c);
-    size_t u=0,v=0;
-    while (u<moved.size() || v<still.size()) {
-      if (v==still.size() || (u<moved.size() && moved[u]<still[v]))
-        out.selected.draws.push_back(out.moved.steps.front().draws[u++]);
-      else
-        out.selected.draws.push_back(out.still.steps.front().draws[v++]);
-    }
+    if (!defer) complete(b,get,out,moved,still,c);
     out.dirty.reserve(cells);
     for (int r=0; r<view.b; ++r)
       for (auto mask=rows[r]; mask; mask &= mask-1)
