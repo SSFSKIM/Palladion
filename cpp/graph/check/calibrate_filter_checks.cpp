@@ -26,9 +26,11 @@ Cost candidate_row(const CostCalibration& fit) {
 // production cut even when the default dispatch bound would choose another K. No GPU submission.
 std::string inspect_point(const Exec& ex, const SweepPoint& p, unsigned __int128& price) {
   std::uint32_t w = 0, h = 0, radius = 0;
-  if (std::sscanf(p.shape.c_str(), p.growing ? "grow.%ux%u.r%u" : "split.%ux%u.r%u", &w, &h, &radius) != 3 ||
+  // growing marks participation in the intercept fit, not geometry (the K=128 endpoint is excluded).
+  const bool grow = p.shape.starts_with("grow.");
+  if (std::sscanf(p.shape.c_str(), grow ? "grow.%ux%u.r%u" : "split.%ux%u.r%u", &w, &h, &radius) != 3 ||
       !w || !h || !p.chunks || p.extent > UINT32_MAX || p.extent % p.chunks ||
-      p.extent != std::uint64_t(h) * (p.growing ? p.chunks : 1))
+      p.extent != std::uint64_t(h) * (grow ? p.chunks : 1))
     return "not a filter shape with K equal chunks";
   Run r = run_of({"tight", {{"g.run.filter", radius}}}, "tight." + p.shape, w, std::uint32_t(p.extent), {{"band_bytes", 0}});
   std::size_t cuts = 0;

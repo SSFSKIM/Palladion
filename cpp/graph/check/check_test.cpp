@@ -753,6 +753,69 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   EXPECT_TRUE(r.fits.empty());
 }
 
+// A custom plan with no K=1 point must bracket the largest chunk once, not test the multi-chunk total.
+TEST_P(Trace, FilterCeilingCoversEveryShapeEvenWithoutASinglePoint) {
+  CalibrateFilterConfig cfg;
+  cfg.radii = {1};
+  cfg.tiny.reset();
+  cfg.growing = {{160, 8}};
+  cfg.growing_k = {4, 12};
+  cfg.split = {{200, 120}};
+  cfg.split_k = {12, 4};  // largest chunk is the 30-row one, not the first
+  ::testing::internal::CaptureStdout();
+  const auto result = calibrate_filter_arm(ex_, cfg);
+  const auto log = ::testing::internal::GetCapturedStdout();
+  EXPECT_EQ(result.points.size(), planned_points(cfg)) << "diagnostics never enter the fit";
+  for (const char* expected : {"ceiling diagnostic shape=grow.160x8.r1 rows=8", "ceiling diagnostic shape=split.200x120.r1 rows=30"}) {
+    const auto at = log.find(expected);
+    EXPECT_NE(at, std::string::npos) << expected;
+    if (at != std::string::npos) EXPECT_EQ(log.find(expected, at + 1), std::string::npos) << expected;
+  }
+}
+
+// A slow endpoint has high leverage on the intercept even when its relative error is tiny.
+// Replay exactly the same points through the artifact to check that the exclusion survives a CPU refit.
+TEST_P(Trace, LongFilterEndpointsExtendThePriceRangeWithoutMovingB) {
+  CalibrateFilterConfig cfg;
+  cfg.growing = {{160, 8}, {320, 8}};
+  cfg.split.clear();
+  ::testing::internal::CaptureStdout();
+  auto points = calibrate_filter_arm(ex_, cfg).points;
+  const auto log = ::testing::internal::GetCapturedStdout();
+  EXPECT_EQ(log.find("ceiling diagnostic"), std::string::npos) << "each shape already has K=1";
+  for (auto& p : points) {
+    ASSERT_TRUE(p.refusal.empty()) << p.refusal;
+    p.eligible = true;
+    p.executor = "hardware";
+    p.validated = false;
+    const auto ns = 6000 + 4000 * p.chunks + p.columns.at(2).second / 20 + p.columns.at(3).second / 5 +
+                    140 * p.columns.at(4).second + (p.chunks == 128 ? 4000 : 0);
+    p.samples_ns.assign(kTimingRepeats, ns);
+    p.empty_samples_ns.assign(kTimingRepeats, 6000);
+    p.median_ps = ns * 1000;
+    p.empty_median_ps = 6'000'000;
+  }
+  auto shorter = points;
+  std::erase_if(shorter, [](const auto& p) { return p.chunks == 128; });
+  const auto specs = calibrate_filter_specs(cfg.run_id, GetParam());
+  const auto before = calibrate_cost(shorter, specs.front().spec);
+  ASSERT_EQ(before.bracket_ns, 6000u);
+  std::string e;
+  const auto artifact = parse_calibration_artifact(format_calibration_artifact(specs, points), &e);
+  ASSERT_TRUE(artifact) << e;
+  ::testing::internal::CaptureStdout();
+  const auto replay = refit_filter_artifact(*artifact);
+  ::testing::internal::GetCapturedStdout();
+  for (const auto& fit : {calibrate_cost(points, specs.front().spec), replay.front().second}) {
+    ASSERT_FALSE(fit.refused) << fit.refusal;
+    EXPECT_EQ(fit.bracket_ns, before.bracket_ns);
+    ASSERT_EQ(fit.intercepts.size(), before.intercepts.size());
+    for (std::size_t i = 0; i < fit.intercepts.size(); ++i)
+      EXPECT_EQ(fit.intercepts[i].ks, before.intercepts[i].ks) << fit.intercepts[i].shape;
+    EXPECT_EQ(fit.fit.front().run_max, 128u);
+  }
+}
+
 TEST(CalibrateFilter, DispatchCeilingIsNotARunCeiling) {
   RunTime t;
   t.chunks = t.dispatches = 1;
