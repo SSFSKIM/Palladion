@@ -50,6 +50,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <numeric>
@@ -71,10 +72,118 @@
 #include "palladion/scene/verify.h"
 #include "../src/blake3_many.h"
 #include "palladion/scene/leaf4.h"
+#include <sys/resource.h>
+#if defined(__linux__)
+#include <malloc.h>
+#endif
 
 namespace {
 
 using namespace palladion;
+
+// PROBE (c12-n1-faults; never on a shared branch): getrusage(RUSAGE_THREAD) deltas per phase of cost.
+struct Ru {
+  long minflt = 0, majflt = 0, nvcsw = 0, nivcsw = 0, self_minflt = 0;
+  double stime_ms = 0, utime_ms = 0;
+};
+Ru ru_now() {
+  Ru x;
+  rusage r{};
+#if defined(__linux__)
+  getrusage(RUSAGE_THREAD, &r);
+#else
+  getrusage(RUSAGE_SELF, &r);
+#endif
+  x.minflt = r.ru_minflt;
+  x.majflt = r.ru_majflt;
+  x.nvcsw = r.ru_nvcsw;
+  x.nivcsw = r.ru_nivcsw;
+  x.stime_ms = double(r.ru_stime.tv_sec) * 1e3 + double(r.ru_stime.tv_usec) * 1e-3;
+  x.utime_ms = double(r.ru_utime.tv_sec) * 1e3 + double(r.ru_utime.tv_usec) * 1e-3;
+  rusage s{};
+  getrusage(RUSAGE_SELF, &s);
+  x.self_minflt = s.ru_minflt;
+  return x;
+}
+Ru operator-(Ru a, const Ru& b) {
+  a.minflt -= b.minflt; a.majflt -= b.majflt; a.nvcsw -= b.nvcsw; a.nivcsw -= b.nivcsw;
+  a.self_minflt -= b.self_minflt; a.stime_ms -= b.stime_ms; a.utime_ms -= b.utime_ms;
+  return a;
+}
+Ru& operator+=(Ru& a, const Ru& b) {
+  a.minflt += b.minflt; a.majflt += b.majflt; a.nvcsw += b.nvcsw; a.nivcsw += b.nivcsw;
+  a.self_minflt += b.self_minflt; a.stime_ms += b.stime_ms; a.utime_ms += b.utime_ms;
+  return a;
+}
+struct Phase {
+  Ru sum;
+  std::uint64_t n = 0;
+  long mn = -1, mx = 0;
+  std::vector<long> per;
+  void add(const Ru& d, bool keep = false) {
+    sum += d;
+    ++n;
+    if (mn < 0 || d.minflt < mn) mn = d.minflt;
+    if (d.minflt > mx) mx = d.minflt;
+    if (keep) per.push_back(d.minflt);
+  }
+};
+struct IterGuard {
+  Phase& into;
+  Ru mark = ru_now();
+  ~IterGuard() { into.add(ru_now() - mark); }
+};
+std::string phase_json(const char* name, const Phase& p, bool list = false) {
+  char b[640];
+  std::snprintf(b, sizeof b,
+                "\"%s\": {\"n\": %llu, \"minflt\": %ld, \"minflt_per\": %.1f, \"min\": %ld, \"max\": %ld, \"majflt\": %ld, "
+                "\"stime_ms\": %.2f, \"utime_ms\": %.2f, \"nvcsw\": %ld, \"nivcsw\": %ld, \"self_minflt\": %ld",
+                name, static_cast<unsigned long long>(p.n), p.sum.minflt, p.n ? double(p.sum.minflt) / double(p.n) : 0.0,
+                p.mn, p.mx, p.sum.majflt, p.sum.stime_ms, p.sum.utime_ms, p.sum.nvcsw, p.sum.nivcsw, p.sum.self_minflt);
+  std::string out = b;
+  if (list) {
+    out += ", \"per_frame\": [";
+    for (std::size_t i = 0; i < p.per.size(); ++i) out += (i ? "," : "") + std::to_string(p.per[i]);
+    out += "]";
+  }
+  return out + "}";
+}
+std::string heap_json(const char* name) {
+#if defined(__linux__)
+  const struct mallinfo2 m = mallinfo2();
+  char b[320];
+  std::snprintf(b, sizeof b,
+                "\"%s\": {\"arena\": %zu, \"hblks\": %zu, \"hblkhd\": %zu, \"uordblks\": %zu, \"fordblks\": %zu, \"keepcost\": %zu}",
+                name, m.arena, m.hblks, m.hblkhd, m.uordblks, m.fordblks, m.keepcost);
+  return b;
+#else
+  return std::string("\"") + name + "\": null";
+#endif
+}
+struct Probe {
+  Ru start = ru_now();
+  Phase open_n1, open, p1_first, p1_later, p1_rest, p2_first, p2_later, p2_rest, d_first, d_later, d_destroy, t_first, t_later,
+      t_destroy, listhash, w2_describe, w2_destroy;
+  std::string heaps;
+  void heap(const char* n) { heaps += (heaps.empty() ? "" : ", ") + heap_json(n); }
+  void print(bool production_only) {
+    const Ru end = ru_now();
+    Phase whole;
+    whole.add(end - start);
+    std::string o = "{\"probe_faults\": {" + phase_json("whole_thread", whole) + ", " + phase_json("open_n1", open_n1) + ", " + phase_json("open", open) + ", " +
+                    phase_json("prod1_first", p1_first) + ", " + phase_json("prod1_later", p1_later, true) + ", " +
+                    phase_json("prod1_destroy_rest", p1_rest) + ", " + phase_json("prod2_first", p2_first) + ", " +
+                    phase_json("prod2_later", p2_later, true) + ", " + phase_json("prod2_destroy_rest", p2_rest);
+    if (!production_only)
+      o += ", " + phase_json("n1_first", d_first) + ", " + phase_json("n1_later", d_later, true) + ", " +
+           phase_json("n1_desc_destroy", d_destroy) + ", " + phase_json("timed_first", t_first) + ", " +
+           phase_json("timed_later", t_later, true) + ", " + phase_json("timed_desc_destroy", t_destroy) + ", " +
+           phase_json("list_hash_block", listhash) + ", " + phase_json("w2_make_and_describe", w2_describe) + ", " +
+           phase_json("w2_desc_and_worker_destroy", w2_destroy);
+    o += ", \"heap\": {" + heaps + "}}}\n";
+    std::fputs(o.c_str(), stderr);
+  }
+};
 
 struct Args {
   std::vector<std::string> pos;
@@ -365,11 +474,13 @@ int cost(const Args& a) {
   using Clock = std::chrono::steady_clock;
   auto ms = [](Clock::time_point t0) { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
   if (a.pos.empty()) return 2;
+  Probe P;
   ir::Diagnostics d;
   // --production-only: production alone, in a process that opens nothing of N1 (property 5's floor:
   // the same binary, nothing of N1's run beside it to disturb its caches); the same frames and loops.
   const bool production_only = a.has("--production-only");
   const auto opened = production_only ? nullptr : scene::OpenedScene::open_file(a.pos[0], d);
+  P.open_n1.add(ru_now() - P.start);
   if (!production_only && !opened) {
     std::fprintf(stderr, "pld-scene: %s", messages(d).c_str());
     return 1;
@@ -388,11 +499,21 @@ int cost(const Args& a) {
   const std::uint32_t steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
   std::uint64_t sink = 0, key_refused = 0, snapshot_refused = 0, written = 0, keyed = 0;
   double snapshot_ms = 0, keyed_ms = 0;  // over the frames production writes (and keys)
-  for (std::int64_t f = first; f < last; ++f) {
+  P.open.add(ru_now() - P.start);
+  const bool probe_skip_prod = std::getenv("PLD_PROBE_SKIP_PROD") != nullptr;
+  P.heap("after_open");
+  for (std::int64_t f = first; f < (probe_skip_prod ? first : last); ++f) {
     ir::Diagnostics x;
+    IterGuard g{P.p1_rest};
+    const Ru r0 = ru_now();
     const auto t0 = Clock::now();
     const auto s = prod->snapshot(f, steps, x);
     const double dt = ms(t0);
+    {
+      const Ru r1 = ru_now();
+      (f == first ? P.p1_first : P.p1_later).add(r1 - r0, f != first);
+      g.mark = r1;
+    }
     if (!s) {
       ++snapshot_refused;  // a frame production refuses, counted rather than timed or keyed
       continue;
@@ -401,13 +522,20 @@ int cost(const Args& a) {
     ++written;
     sink += s->size();
   }
-  for (std::int64_t f = first; f < last; ++f) {
+  for (std::int64_t f = first; f < (probe_skip_prod ? first : last); ++f) {
     ir::Diagnostics x;
+    IterGuard g{P.p2_rest};
+    const Ru r0 = ru_now();
     const auto t0 = Clock::now();
     const auto s = prod->snapshot(f, steps, x);
     if (!s) continue;
     const auto k = ir::frame_key(std::span<const std::uint8_t>(*s));
     const double dt = ms(t0);
+    {
+      const Ru r1 = ru_now();
+      (f == first ? P.p2_first : P.p2_later).add(r1 - r0, f != first);
+      g.mark = r1;
+    }
     if (!k) {
       ++key_refused;
       continue;
@@ -416,7 +544,9 @@ int cost(const Args& a) {
     ++keyed;
     sink += k->bytes[0];
   }
+  P.heap("after_production");
   if (production_only) {
+    P.print(true);
     std::printf("{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"production_alone\": true, "
                 "\"ms_per_frame\": {\"snapshot\": %.4f, \"snapshot_and_frame_key\": %.4f}, "
                 "\"production_refused\": {\"snapshot\": %llu, \"frame_key\": %llu}, \"sink\": %llu}\n",
@@ -473,9 +603,17 @@ int cost(const Args& a) {
   const auto timed_frame = [&](std::int64_t f) {
     ir::Diagnostics x;
     const scene::WorkerCounts before = tw.counts();
+    IterGuard g{P.t_destroy};
+    const bool probe_first = tw_first;
+    const Ru r0 = ru_now();
     const auto t0 = Clock::now();
     const auto desc = tw.describe(f, steps, x);
     const double dt = ms(t0);
+    {
+      const Ru r1 = ru_now();
+      (probe_first ? P.t_first : P.t_later).add(r1 - r0, !probe_first);
+      g.mark = r1;
+    }
     if (!desc) return;
     if (tw_first) {
       tw_first = false;
@@ -500,9 +638,17 @@ int cost(const Args& a) {
   const auto describing_frame = [&](std::int64_t f) {
     ir::Diagnostics x;
     const scene::WorkerCounts before = w.counts();
+    IterGuard g{P.d_destroy};
+    const bool probe_first = described == 0;
+    const Ru r0 = ru_now();
     const auto t0 = Clock::now();
     const auto desc = w.describe(f, steps, x);
     const double dt = ms(t0);
+    {
+      const Ru r1 = ru_now();
+      (probe_first ? P.d_first : P.d_later).add(r1 - r0, !probe_first);
+      g.mark = r1;
+    }
     if (!desc) {
       ++n1_refused;
       return;
@@ -567,6 +713,8 @@ int cost(const Args& a) {
       describing_frame(f);
     }
   }
+  P.heap("after_n1_loop");
+  const Ru probe_lh0 = ru_now();
   {
     // The list's own cost: every draw pointer of the last frame's overlay steps pushed into a new
     // list, as the walk pushes them.
@@ -807,6 +955,7 @@ int cost(const Args& a) {
     one("slowest", slowest);
     std::printf("}}\n");
   }
+  P.listhash.add(ru_now() - probe_lh0);
   // A second worker's first frame, after the first worker made the resident records (D19: what a
   // worker holds and makes at its start once the shared records exist): the frame the describing
   // worker first described, so the two first frames are the same frame. No timing where there is
@@ -823,11 +972,21 @@ int cost(const Args& a) {
   if (described == 0) {
     std::printf("{\"n1_second_worker_first_frame\": null}\n");
   } else {
+    struct W2Guard {
+      Probe& P;
+      Ru mark = ru_now();
+      ~W2Guard() { P.w2_destroy.add(ru_now() - mark); }
+    } w2g{P};
     scene::Worker w2(opened, describing_options);
     ir::Diagnostics x;
     const auto t0 = Clock::now();
     const auto desc = w2.describe(first_described, steps, x);
     const double dt = ms(t0);
+    {
+      const Ru r1 = ru_now();
+      P.w2_describe.add(r1 - w2g.mark);
+      w2g.mark = r1;
+    }
     if (desc) {
       sink += desc->digest.bytes[0];
       std::printf("{\"n1_second_worker_first_frame\": {\"frame\": %lld, \"ms\": %.4f, \"state_bytes\": %zu, "
@@ -844,6 +1003,8 @@ int cost(const Args& a) {
               describing_options.stretch_bound ? "true" : "false",
               d19_worker_json(switch_after, described > 1 ? double(described - 1) : 0.0).c_str());
   const bool complete = n1_refused == 0 && snapshot_refused == 0 && key_refused == 0;
+  P.heap("end");
+  P.print(false);
   std::printf(
       "{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"ms_per_frame\": {\"snapshot\": %.4f, "
       "\"snapshot_and_frame_key\": %.4f, \"n1_describe\": %.4f, \"n1_first_frame\": %.4f, \"n1_after_first\": %.4f}, "
