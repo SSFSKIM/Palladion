@@ -1,6 +1,6 @@
 # A diffuse relay with two moving visibility tests
 
-[Probe](relay_diffuse.cpp). An upward point light shines through one moving
+[Probe](relay_diffuse.cpp). An upward cosine-emitting point light shines through one moving
 opening onto the underside of a matte ceiling panel. A matte receiver sees it
 through a second moving opening. Measure just this one-bounce contribution.
 The holes are intervals along two different rotating axes in a screen plane.
@@ -11,7 +11,7 @@ camera reconstruction or spatial filtering.
 
 At a panel point q, with r the distance to one endpoint, each leg contributes
 H²/r⁴: both cosines and inverse-square. Integrate the product where **both**
-are open. Multiply by key intensity, panel albedo, receiver albedo and
+are open. Multiply by on-axis key intensity, panel albedo, receiver albedo and
 1/π². For each frame, first clip the panel to the light's opening once,
 then clip that result separately by each receiver's opening. Integrate the
 remaining smooth product over the resulting convex fan. The comparison

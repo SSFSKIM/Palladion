@@ -14,6 +14,25 @@ particular, the original pairing, visibility and storage layouts differ
 from the latest version. Failure jobs are deliberate mutations, not
 alternate performance arms.
 
+**What I would carry forward.** First validate the finite shadow estimator,
+not a new shading default. On an indexed, rigidly moving, consistently
+attenuating sheet the engine could preserve the full count along each
+requested direction while doing visibility work on projected edges.
+The relevant comparison is against a batched fresh traversal as well as
+individual rays. Include initial pairing, projection, binning, memory
+limits and irregular receivers; these CPU probes do not provide that
+last case. Original indices plus a position check on boundary edges
+were enough to remove the most expensive false silhouettes here.
+
+Where a different estimator is deliberate, the integrated count is the
+smallest extra state worth taking first: one scalar per sheet and site
+plus reachable count spacing, with the sample residual retained. For
+the highest quality, integrate the actual joint aperture. Retain low
+moments only where the response is smooth; a narrow peak needs its own
+integral. Both the bias of that integral and the cost of finding it
+matter. A better held image is not enough if a changing light switches
+between approximations and creates temporal noise.
+
 - [Area lighting and mirror paths](NOTES.md). Establish the cost of
   recovering a moving mesh's visible aperture. Separate the screen
   before enumerating shadow crossings. For an oblique glossy reflection,
