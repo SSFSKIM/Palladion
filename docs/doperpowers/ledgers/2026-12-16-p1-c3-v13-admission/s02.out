@@ -40,3 +40,21 @@ through acceptance. Not a speedup claim.
                   record_s   build_s   ms/frame  tracks   bytes  bytes/frame
 restored         39.382948  4.458186     28.843    829   18534472    12194
 manual           39.675492  4.438260     29.022    925   18586632    12228
+
+With published-channel verification: SDK 89fb893bc, SHA-verified native tree
+5266d8fcade7e933807e22a972a8d468b8663bd01ef71b10e944e7096b187738.
+One shared-host pair on palladion-eng2; nearest one-minute load samples
+5.42 and 3.02, 10-second sampling. Same inputs and frame comparison;
+the maxima and membership results above hold. The build column includes
+the elapsed interval around bake.accept (check_s). Net subtracts that
+interval, not a build with checks disabled.
+
+             record_s  build_s  check_s   total_s     net_s  tracks     bytes
+restored    39.520620 9.918481 5.418133 49.439101 44.020969     829  18499336
+manual      39.747164 4.878699 0.388725 44.625863 44.237138     925  18551496
+
+The restored translation checks 48 angles and 48 translations per
+frame at 0:45, plus the same one translation at frame 586 as the
+manual version. The verifier evaluates 587 frames for the 4,321 checks
+versus one for the manual version, including 541 unobserved frames
+after the fade. This is verification cost, not work at render time.
