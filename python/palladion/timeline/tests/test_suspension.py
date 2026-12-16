@@ -155,9 +155,9 @@ def test_a_property_the_animation_does_not_write_is_held_over_the_play(pld_ir, g
     assert "writes while the play may run" in refused_on_copies(s)  # a's copies follow b as it moves
     a0 = keyed(a.animate(run_time=0.5).set_fill(opacity=0.5), "a0")
     b0 = keyed(b.animate(rate_func=linear).shift(C.RIGHT), "b0")
-    # suspended around a's own play (a Parallel's member), or around the group, as Manim suspends it
-    s.timeline = TL.Parallel(TL.Sequential(*suspended(a, a0)), b0) if group is TL.Parallel else \
-        TL.Sequential(*suspended(a, group(a0, b0)))
+    # suspended around the play (an item stands only between root children); a0's finish
+    # resumes a inside it, as Manim's `Animation.finish` does whoever suspended it
+    s.timeline = TL.Sequential(*suspended(a, group(a0, b0)))
     assert releases(s, a, P.Translation) == [True]
     got = centres(pld_ir, s, a, b, (10, 20, 30), spans={group.__name__: (0, 30)} if group is TL.AnimationGroup
                   else {"a0": (0, 15), "b0": (0, 30)})
