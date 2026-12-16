@@ -337,11 +337,10 @@ def _ring(points, centre, axis, radius) -> None:
         assert turn == pytest.approx(step, abs=1e-9) or turn == pytest.approx(-step, abs=1e-9), turn
 
 
-def _tube(form: str, ns: dict, along_out: bool = False):
+def _tube(form: str, ns: dict):
     """The tube's code in `form`, run as worded in `ns` (which holds `start`, `end`, `r` and `c`):
-    the surface and its function. A line along OUT crosses with RIGHT, as the message says."""
-    a = _span(form, "a = normalize(")
-    exec(a.replace("OUT", "RIGHT") if along_out else a, ns)
+    the surface and its function."""
+    exec(_span(form, "a = normalize("), ns)
     exec(_span(form, "b = normalize("), ns)
     code = _span(form, "ParametricSurface(lambda u, v: ")
     fn = eval(re.match(r"ParametricSurface\((lambda u, v: .*), u_range=", code).group(1), ns)
@@ -350,19 +349,21 @@ def _tube(form: str, ns: dict, along_out: bool = False):
 
 def _check_manims_tube(surface, fn, start, end, r) -> None:
     """Manim's Line3D is a cylinder of radius `r` from `start` to `end`: over the built surface's
-    whole domain, its first u is the ring about `start`, its last the ring about `end`, each v
-    goes once round, and its normals face out."""
-    axis = (end - start) / np.linalg.norm(end - start)
+    whole domain, each point lies `r` from the segment, as far along it as its u is through the
+    domain; its first u is the ring about `start`, its last the ring about `end`, each v goes
+    once round, and its normals face out."""
+    axis, length = (end - start) / np.linalg.norm(end - start), np.linalg.norm(end - start)
     us, vs = _domain(surface)
     for u, centre in ((us[0], start), (us[-1], end)):
         _ring([fn(u, v) for v in vs], centre, axis, r)
     for u in us:
-        p = np.asarray(fn(u, vs[0]), float) - start
-        assert np.dot(p, axis) == pytest.approx((u - us[0]) / (us[-1] - us[0]) * np.linalg.norm(end - start),
-                                                abs=1e-12)
-        for v in vs[:-1]:
+        for v in vs:
             q = np.asarray(fn(u, v), float) - start
-            assert np.dot(_normal(fn, u, v), q - np.dot(q, axis) * axis) > 0, (u, v)
+            along = np.dot(q, axis)
+            assert along == pytest.approx((u - us[0]) / (us[-1] - us[0]) * length, abs=1e-12), (u, v)
+            radial = q - along * axis
+            assert np.linalg.norm(radial) == pytest.approx(r, abs=1e-12), (u, v)
+            assert np.dot(_normal(fn, u, v), radial) > 0, (u, v)
 
 
 def test_the_line3d_form_as_worded_builds_as_manims_tube():
@@ -374,7 +375,8 @@ def test_the_line3d_form_as_worded_builds_as_manims_tube():
     _check_manims_tube(tube, fn, start, end, 0.02)
     assert _built(tube) and _colour(tube) == srgb_to_linear(BLUE_D)
     ns = _author(start=np.array([0.0, 0.0, -1.0]), end=np.array([0.0, 0.0, 2.0]), r=0.02, c=BLUE_D)  # along OUT
-    tube, fn = _tube(form, ns, along_out=True)
+    assert np.allclose(np.cross(ns["end"] - ns["start"], [0, 0, 1]), 0)  # the remedy's own choice of RIGHT
+    tube, fn = _tube(form, ns)
     _check_manims_tube(tube, fn, ns["start"], ns["end"], 0.02)
     assert _built(tube)
 
@@ -431,7 +433,7 @@ def test_the_three_d_axes_form_as_worded_builds_at_manims_points_and_axes(x_rang
     for i in range(3):
         ns["i"] = i
         exec(_span(form, "start, end = ends[i]"), ns)
-        tube, fn = _tube(form, ns, along_out=(i == 2))
+        tube, fn = _tube(form, ns)  # the third along OUT: the remedy crosses it with RIGHT
         _check_manims_tube(tube, fn, np.asarray(ns["start"], float), np.asarray(ns["end"], float), 0.01)
         tubes.append(tube)
     assert _built(*tubes) and all(_colour(t) == srgb_to_linear(WHITE) for t in tubes)
@@ -452,17 +454,23 @@ def test_the_cylinder_form_as_worded_builds_as_manims_cylinder():
     us, vs = _domain(surfaces[0])
     for v, z in ((vs[0], -h / 2), (vs[-1], h / 2)):  # the wall's two rims, a whole turn each
         _ring([wall(u, v) for u in us], np.array([0.0, 0.0, z]), axis, r)
-    for u in us[:-1]:
+    for u in us:  # each point of the wall r from OUT, as high as its v is through the domain
         for v in vs:
             p = np.asarray(wall(u, v), float)
+            assert np.hypot(p[0], p[1]) == pytest.approx(r, abs=1e-12), (u, v)
+            assert p[2] == pytest.approx(-h / 2 + (v - vs[0]) / (vs[-1] - vs[0]) * h, abs=1e-12), (u, v)
             assert np.dot(_normal(wall, u, v), p - np.dot(p, axis) * axis) > 0, (u, v)
     for end, surface, z in ((top, surfaces[1], h / 2), (bottom, surfaces[2], -h / 2)):
         ss, vs = _domain(surface)
         assert all(np.allclose(end(ss[0], v), (0.0, 0.0, z), atol=1e-12) for v in vs)  # its centre
         _ring([end(ss[-1], v) for v in vs], np.array([0.0, 0.0, z]), axis, r)  # its rim, the wall's
-        for s_ in ss[1:]:
+        for s_ in ss:  # each point of the disc at its height, as far out as its s is through the domain
             for v in vs:
-                assert end(s_, v)[2] == z and _normal(end, s_, v)[2] * np.sign(z) > 0, (z, s_, v)
+                p = np.asarray(end(s_, v), float)
+                assert p[2] == z and np.hypot(p[0], p[1]) == pytest.approx(
+                    (s_ - ss[0]) / (ss[-1] - ss[0]) * r, abs=1e-12), (z, s_, v)
+                if s_ > ss[0]:
+                    assert _normal(end, s_, v)[2] * np.sign(z) > 0, (z, s_, v)
     assert _built(cylinder) and all(_colour(m) == srgb_to_linear(BLUE_D) for m in surfaces)
 
 
@@ -476,7 +484,7 @@ def test_the_fixed_orientation_form_as_worded_puts_the_mobject_at_manims_project
         exec(_span(form, start), ns)
     rq = _manim_rotation(phi, theta) @ centre  # Manim's projection of its centre
     np.testing.assert_allclose(mob.get_center()[:2], rq[:2] * 20 / (20 - rq[2]), atol=1e-12)
-    assert ns["scene"].to_wire()
+    assert _embedding(ns["scene"], b"Square") == fb.Embedding.Screen  # drawn on the screen, as the form says
 
 
 def _embedding(scene, type_name: bytes) -> int:

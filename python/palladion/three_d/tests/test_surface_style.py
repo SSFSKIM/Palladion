@@ -234,8 +234,12 @@ def test_a_gradient_that_gives_a_surfaces_faces_different_colours_is_refused_nam
     e = _refused(lambda: s.animate.set_color_by_gradient(RED, BLUE))  # on the timeline: its own refusal
     (animated,) = re.findall(r"`(s\.animate\.set_color\('#[0-9A-Fa-f]{6}'\))`", str(e))
     scene = _scene(s)
-    scene.timeline = eval(animated)  # the timeline's remedy, as its refusal prints it
+    scene.timeline = anim = eval(animated)  # the timeline's remedy, as its refusal prints it
     assert scene.to_wire()
+    # it animates the surface to its first face's colour: red, as a linear reflectance
+    (change,) = [c for c in anim.changes() if c.node is s.node and c.prop == "base_color"]
+    end = change.tween[1] if change.tween is not None else change.value(1.0, _colour(s))
+    np.testing.assert_allclose([float(x) for x in end], srgb_to_linear(RED), atol=1e-12)
 
 
 def test_a_gradient_over_a_group_with_a_surface_is_remedied_as_worded():

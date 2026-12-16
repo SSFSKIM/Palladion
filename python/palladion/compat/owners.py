@@ -308,8 +308,9 @@ _CAMERA = ("the 3D camera is the core `Camera` node (`from palladion.core import
            "(half that where it is negative), so their shades differ")
 _TUBE = ("`ParametricSurface(lambda u, v: start + u * (end - start) + r * (np.cos(v) * a + np.sin(v) * b), "
          "u_range=(0, 1), v_range=(0, TAU), resolution=(1, 24), fill_color=c)`, a tube from `start` to `end` (numpy "
-         "arrays) of radius `r` in colour `c`, with `a = normalize(np.cross(end - start, OUT))` (for a line along "
-         "OUT, cross with RIGHT) and `b = normalize(np.cross(a, end - start))`, so that its normals face out")
+         "arrays) of radius `r` in colour `c`, with `a = normalize(np.cross(end - start, RIGHT if "
+         "np.allclose(np.cross(end - start, OUT), 0) else OUT))` (across OUT, or across RIGHT for a line along OUT) "
+         "and `b = normalize(np.cross(a, end - start))`, so that its normals face out")
 INTERIM = {
     ("top", "TransformMatchingTex"): (
         "not built yet; write `TransformMatchingShapes(a, b)`, which morphs each glyph of `a` into a glyph of `b` "
