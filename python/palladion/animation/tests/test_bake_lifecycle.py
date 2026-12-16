@@ -258,7 +258,7 @@ else:
     }
 
 
-    def _group_scene(name, clock):
+    def _group_scene(name, clock, lead=False):
         a, b, d = p.Dot(c.LEFT, key="a"), p.Dot(c.RIGHT, key="b"), p.Dot(2 * c.DOWN, key="d")
         g = p.VGroup(a, b)
 
@@ -283,11 +283,12 @@ else:
         if "scale" in name:
             options["scale"] = .5
         fade = (p.FadeIn if entering else p.FadeOut)(g, run_time=.5, rate_func=p.linear, **options)
-        scene.timeline = Sequential(p.Parallel(fade, p.Create(p.Line(c.ORIGIN, c.UP), run_time=.5)), Wait(.3))
+        create = p.Create(p.Line(c.ORIGIN, c.UP), run_time=.5)
+        scene.timeline = Sequential(create, fade, Wait(.3)) if lead else Sequential(p.Parallel(fade, create), Wait(.3))
         return scene
 
 
-    @pytest.mark.parametrize("name,clock", [(k, "manim") for k in FADES] + [("plain", "exact")])
+    @pytest.mark.parametrize("name,clock", [(k, "manim") for k in FADES] + [("plain", "exact"), ("member", "exact"), ("shift_scale", "exact")])
     def test_group_fades_before_the_external_step_and_after_its_own_copies(name, clock, pld_ir, tmp_path):
         scene = _group_scene(name, clock)
         with bake.forced(scene):
@@ -480,3 +481,17 @@ else:
             alpha = [1., 1., 1., 1., _UP[2], _UP[1]][k]
             assert ev.style("a", k)[3] == pytest.approx(alpha, abs=1e-9)
             assert np.ptp(pts) == pytest.approx(.08 * (1 + alpha), abs=1e-9)
+
+
+    @pytest.mark.parametrize("clock", ["exact", "manim"])
+    def test_a_create_before_the_entrance_uses_no_copy_of_the_updater(clock, pld_ir, tmp_path):
+        # The entering group isn't on the scene list during Create, so its
+        # release motion is the same eight samples, starting five frames later.
+        scene = _group_scene("member", clock, lead=True)
+        with bake.forced(scene):
+            bake.provide(scene, bake.record(scene))
+            ev = golden.Evaluated(pld_ir, scene, tmp_path)
+        assert not any(ev.visible("a", k) for k in range(5))
+        for k, x in enumerate(FADES["member"][0], start=5):
+            pts = ev.points("a", k)[:, 0]
+            assert (min(pts) + max(pts)) / 2 == pytest.approx(x, abs=1e-9)
