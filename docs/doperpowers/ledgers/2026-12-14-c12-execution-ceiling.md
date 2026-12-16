@@ -35,3 +35,25 @@ For a private moving title, test producing only occupied tiles over the shutter,
 6. **Future film rendering.** Keep one scene, material and film interface with distinct estimators, not a larger raster graph that assumes four fixed samples for every product. Separate time, sample structure and radiometric domain. Keep labelled scattering/emission and linear light contributions upstream of nonlinear processing. A denoiser, visibility-dependent effect or shader seeded from the whole input can invalidate supposedly untouched regions. Do not extend local primary-visibility proofs to shadows, indirect light or stochastic transport. The [studio goal](2026-12-13-studio-3d-goal/proposal.md) is revision of a sequence; the unresolved filtered-edge and denoising rules remain decisions of the design, not new approximations here.
 
 **Decision test.** On each native device, after standalone validation, rotate and reverse the three arms in one sitting: production, straightforward C12, and C12 with the eligible schedules. Include one-step math, moving overlay over static 3D, local translucent motion, a full camera move and a dense adverse case. Compare completed pictures and IDs, delivery order, actual live bytes by class, retries, CPU preparation, GPU intervals and time through the real sink. Report cold/warm and concurrent edits separately. Choose a faster route only where it improves the relevant clock or admits a workload otherwise too large. A trace reservation, a cache hit rate or a faster isolated dispatch is not that decision.
+
+## Performance and quality program — decision backlog, 2026-12-16
+
+The unit of progress is a shot an author can finish and revise. Start with roughly half the engineering attention on delivery, three tenths on avoiding work and two tenths on raising quality. These are priorities, not quotas for hardware. The [device experiments](2026-12-15-c12-device-reuse.md) motivate these comparisons; they did not time delivery.
+
+### Delivery: when is it cheaper to draw again?
+
+Compare the current renderer, straightforward C12, and both stored and recycled shutter schedules. For each eligible schedule, compare the same optimized redraw with and without cross-position reuse. Start with a first file and its revision. Include the cost of discovering, publishing and reading a hit, and separate untouched encoded chunks from saved render work. Keep a full-change counterexample. The decision is per host, extent, content and consumer. Use the C11 comparison protocol (including `perf/c11/reuse.md` at `651a64031`); unavailable routes remain unmeasured.
+
+### Incremental execution: can a changing program prove the picture holds?
+
+At `82ab68e85`, the `linearity` zoom changes a dashed path whose visible prefix can hold while its bounds still intersect the viewport. Try to skip all 45 transitions within positions 621–666 at 1080p and 4K, not the entry from 620. Reject all 59 transitions in the subtle `mvt` control (1139–1198 at 1080p). These are development shots, not independent evidence. The decision must precede drawing; independent replay compares fresh bytes within each renderer and extent and tries an unseen edit after the rule is frozen. A conservative miss costs time; a false hit disqualifies the rule.
+
+Measure where the proof becomes cheaper than the work it removes. If the proof costs nearly a redraw, move it earlier in evaluation or narrow its scope. If it finds few whole frames but many unchanged regions, pass the evidence to the finished-tile experiment. Keep the original keys as controls; a change to canonical identity needs one rule shared by the authoring and frame-value paths.
+
+### Cinematic rendering: can sampling effort follow visibility changes?
+
+Compare a moving highlight viewed through changing partial occlusion and transparency against an independent shutter integral. Vary the alignment of occlusion and illumination, including events between ordinary sample times. Compare uniform sampling with integrating light over visibility intervals, charging the search for interval boundaries. Compare energy, display error and temporal stability at equal work, then cost at equal quality. A better estimator can justify a new quality choice, not a silent change to an exact path.
+
+### How results move
+
+The researcher supplies a frozen candidate, its claimed equivalence or error measure, an executable case and a losing case. Independent measurement chooses the unseen edit; renderer integration weighs the verified result against the current path. Technical direction decides which experiment to advance, narrow or retire. Shared contracts and promotion remain with the existing design and landing process. A hardware request names a clean commit, exact job, prerequisite, host class, validation or timing, duration and returning lead. Use the existing host queue; return the run identity and outcome to that lead, including failed or incomplete runs.
