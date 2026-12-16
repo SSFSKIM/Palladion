@@ -48,16 +48,20 @@ fn refuse(m: impl Into<String>) -> TsError {
 struct Env {
     params: Params,
     sized: Option<(f64, Pos)>,
+    /// standalone's preview takes the last line back out of a paragraph the document ends in
+    /// (Manim's file for no environment) and sets it again at its natural width: its glue
+    /// takes no stretch or shrink, a `\hfil` none (measured: `A\hfil B` is 14.58337pt)
+    natural_last: bool,
 }
 
 fn environment(env: &str) -> Result<Env, TsError> {
     // the parameters LaTeX has inside standalone's preview box (\@parboxrestore, then
     // \sloppy: tolerance 9999, \emergencystretch 30pt), measured with \showthe; the
     // environments change only the alignment
-    let with = |align| Env { params: Params { align, ..Params::default() }, sized: None };
+    let with = |align| Env { params: Params { align, ..Params::default() }, sized: None, natural_last: false };
     match env {
         "center" => Ok(with(Align::Centering)),
-        "" => Ok(with(Align::Justified)),
+        "" => Ok(Env { natural_last: true, ..with(Align::Justified) }),
         "flushleft" => Ok(with(Align::RaggedRight)),
         "flushright" => Ok(with(Align::RaggedLeft)),
         e if e.starts_with("minipage}") => {
@@ -79,7 +83,7 @@ fn environment(env: &str) -> Result<Env, TsError> {
                 .strip_prefix('{')
                 .and_then(|w| crate::textmode::dimen_pt(w.trim_end_matches('}')))
                 .ok_or_else(|| invalid(format!("environment {env:?}: not a minipage width the library reads")))?;
-            Ok(Env { params: Params::default(), sized: Some((w, pos)) })
+            Ok(Env { params: Params::default(), sized: Some((w, pos)), natural_last: false })
         }
         e => Err(invalid(format!(
             "environment {e:?} is not one a Tex is set in here (center, flushleft, flushright, minipage}}{{width}}, or none)"
@@ -288,6 +292,8 @@ struct Coll {
     /// the word the next character belongs to: a new one after each space, glue, break or
     /// formula
     cur_word: u32,
+    /// where the last interword space came from (a read offset)
+    space_at: u32,
 }
 
 impl Coll {
@@ -310,6 +316,7 @@ impl Coll {
             noindent: false,
             parskip: 0.0,
             cur_word: 0,
+            space_at: 0,
         }
     }
 
@@ -730,9 +737,12 @@ impl Ctx<'_> {
                         }
                     } else if !c.spaced || c.open {
                         c.space(c.sf, true)?;
+                        c.space_at = self.range(&elem).0;
                     }
                 }
-                K::ItemText | K::ItemParen | K::ItemBracket | K::ClauseArgument => {
+                // runs of text and what the parser groups in them (parentheses, brackets, a
+                // word with its apostrophe, which it reads as a prime)
+                K::ItemText | K::ItemParen | K::ItemBracket | K::ClauseArgument | K::ItemAttachComponent => {
                     let children = elem.as_node().unwrap().children_with_tokens().collect();
                     self.collect(c, children)?;
                 }
@@ -780,6 +790,7 @@ impl Ctx<'_> {
                     c.space(1000, false)?;
                 }
                 K::ItemNewLine => {
+                    self.keep_marked_space(c, self.range(&elem).0);
                     let (skip, next) = self.newline_skip(c, &elems, i)?;
                     i = next;
                     c.newline(skip);
@@ -804,6 +815,18 @@ impl Ctx<'_> {
             }
         }
         Ok(())
+    }
+
+    /// A marker after the list's last space keeps it there: TeX removes a paragraph's last
+    /// glue (and `\\`'s `\unskip` the line's) only when it is the list's last node, and the
+    /// marker's `\special` follows it. The kept space is an empty piece, as the whatsit is.
+    fn keep_marked_space(&self, c: &mut Coll, upto: u32) {
+        c.flush();
+        if matches!(c.items.last(), Some(PItem::Glue { .. })) && self.marker_between(c.space_at + 1, upto) {
+            c.open = false;
+            c.open_piece();
+            c.open = false;
+        }
     }
 
     /// `\\[skip]` and `\\*`: the skip, and the index of the element after them.
@@ -1341,6 +1364,20 @@ fn set_parameter(p: &mut Params, name: &str, v: f64) -> Result<(), TsError> {
     Ok(())
 }
 
+/// Sets the last line again at its natural width from where it starts: each piece after the
+/// first follows the one before by its width and the natural width of the glue between.
+fn natural_last_line(set: &mut paragraph::SetBox, items: &[PItem], m: &[Metrics]) {
+    let Some(&last) = set.line_of.last() else { return };
+    let first = set.line_of.iter().position(|&l| l == last).unwrap();
+    let at = |k: usize| items.iter().position(|it| *it == PItem::Piece(k)).unwrap();
+    for i in first + 1..set.at.len() {
+        let (prev, px, _) = set.at[i - 1];
+        let k = set.at[i].0;
+        let glue: f64 = items[at(prev) + 1..at(k)].iter().map(|it| if let PItem::Glue { w, .. } = it { *w } else { 0.0 }).sum();
+        set.at[i].1 = px + m[prev].w + glue;
+    }
+}
+
 /// An interval of the source the tree is built from.
 #[derive(Debug, Clone, Copy)]
 struct Iv {
@@ -1387,12 +1424,16 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
     let _ = ctx.spec;
     let mut c = Coll::new(Style::normal(), env.params);
     ctx.collect(&mut c, root.children_with_tokens().collect())?;
+    ctx.keep_marked_space(&mut c, read.text.len() as u32);
     c.finish();
     if let Some((name, _)) = ctx.pending_param.take() {
         return Err(refuse(format!("\\{name} needs a value")));
     }
     let (hsize, pos) = env.sized.unwrap_or((LINE_WIDTH, Pos::Top));
-    let (set, m) = ctx.set(&c, hsize, pos);
+    let (mut set, m) = ctx.set(&c, hsize, pos);
+    if env.natural_last {
+        natural_last_line(&mut set, &c.items, &m);
+    }
 
     // where each top-level element goes: (element, x, y down from the top, line)
     let mut placed: Vec<(&H, f64, f64, usize)> = Vec::new();
@@ -1408,14 +1449,14 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
     let (x0, width, height, depth, base) = match env.sized {
         Some(_) => (0.0, set.width, set.height, set.depth, set.height),
         None => {
+            // the boxes and the kerns between and beside them (an italic correction after a
+            // slanted word), not glue
             let mut lo = f64::INFINITY;
             let mut hi = f64::NEG_INFINITY;
             for &(h, x, _, _) in &placed {
-                if matches!(h, H::Kern(_)) {
-                    continue;
-                }
-                lo = lo.min(x);
-                hi = hi.max(x + ctx.dims(h).0);
+                let w = ctx.dims(h).0;
+                lo = lo.min(x).min(x + w);
+                hi = hi.max(x).max(x + w);
             }
             if !lo.is_finite() {
                 (lo, hi) = (0.0, 0.0);

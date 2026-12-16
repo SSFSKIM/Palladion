@@ -231,3 +231,30 @@ fn an_unknown_environment_is_refused_by_name() {
     let r = typeset_batch(&[Request::Tex(TexRequest { source: "é", environment: "center", markers: &[1] })]);
     assert!(r.results[0].is_err());
 }
+
+/// A marker after the paragraph's last space keeps the space, as the `\special` after it
+/// keeps TeX from removing it: Manim's part `"b "` leaves its space on the line (LaTeX's
+/// centred line is `glue set 168.05556fil` for `b ` then the marker, against 169.72221
+/// without it), so the line's ink sits half a space left of where it would.
+#[test]
+fn a_marker_keeps_the_last_space() {
+    let (plain, _) = tex_in("a\\\\b ", "center", &[]);
+    let (marked, _) = tex_in("a\\\\b ", "center", &[5]);
+    // the first line is the union's widest: the second, b and its kept space, is centred
+    // half a space further left
+    let x = |c: &Content| c.items[1].transform[4] - c.items[0].transform[4];
+    assert!(close(x(&plain) - x(&marked), em(3.33333 / 2.0), 2e-5), "{} {}", x(&plain), x(&marked));
+}
+
+/// With no environment the document ends inside the paragraph, and standalone's preview
+/// sets its last line again at its natural width: `A\hfil B` is 14.58337pt, the \hfil
+/// empty; an earlier line keeps its glue (`Hi\\ there`: Hi's line 345pt, there's 22.25003).
+#[test]
+fn no_environment_sets_the_last_line_at_its_natural_width() {
+    let (c, _) = tex_in(r"A\hfil B", "", &[]);
+    assert!(close(c.width, em(14.58337), 1e-5), "width {}", c.width);
+    assert!(close(c.items[1].transform[4], em(7.50002), 1e-5));
+    let (c, _) = tex_in(r"Hi\\ there", "", &[]);
+    assert_eq!(c.items.iter().map(|i| i.line).max(), Some(1));
+    assert!(close(c.width, em(22.25003), 1e-5), "width {}", c.width);
+}

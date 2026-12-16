@@ -271,7 +271,9 @@ typedef struct PldTsRequest {
  * 345pt; \tolerance 9999, \pretolerance 100, \emergencystretch 30pt, \baselineskip 12pt,
  * \lineskip 1pt, \parindent 0pt, as in standalone's preview box):
  *   "center"          \leftskip and \rightskip 0pt plus 1fil, \parfillskip 0pt
- *   ""                Manim's tex_environment=None: justified, \parfillskip 0pt plus 1fil
+ *   ""                Manim's tex_environment=None: justified, \parfillskip 0pt plus 1fil,
+ *                     and the last line set again at its natural width (standalone's
+ *                     preview takes it back out of the paragraph the document ends in)
  *   "flushleft"       \rightskip and \parfillskip 0pt plus 1fil
  *   "flushright"      \leftskip 0pt plus 1fil, \parfillskip 0pt
  *   "minipage}{w"     a minipage w wide ("minipage}[t]{w", [c], [b] for its position)
@@ -310,7 +312,8 @@ typedef struct PldTsRequest {
  *     source range: one character, the characters a ligature covers, or the command that
  *     set it (\%, an accent's mark);
  *   - the box. A natural paragraph (every environment but minipage) is the union of its
- *     glyphs', formulas' and boxes' TFM boxes, set where the lines' glue puts them: from
+ *     glyphs', formulas' and boxes' TFM boxes and the kerns beside them (an italic
+ *     correction), set where the lines' glue puts them: from
  *     the leftmost box to the rightmost, the first line's height above the first
  *     baseline and the depth down to the last line's depth (the environment's \leftskip,
  *     \rightskip and \parfillskip and the shortfall they take are outside it, glue between

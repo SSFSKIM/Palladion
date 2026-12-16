@@ -539,7 +539,7 @@ fn items() -> i32 {
                 json!({"id": req["id"], "status": "ok", "box": [c.width, c.height, c.depth], "items": items, "all_items": all, "syntax": syntax})
             }
             Ok(_) => json!({"id": req["id"], "status": "not-content"}),
-            Err(e) => json!({"id": req["id"], "status": format!("{:?}", e.kind)}),
+            Err(e) => json!({"id": req["id"], "status": format!("{:?}", e.kind), "message": e.message}),
         };
         let _ = writeln!(out, "{rec}");
     }
