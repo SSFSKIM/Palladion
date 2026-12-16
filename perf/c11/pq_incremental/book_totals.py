@@ -53,6 +53,12 @@ def check(root, label, name, height, budget, start, count, positions):
                         require(v["seed_boxes"] == v["draws"] and v["hashes"] == 1, i)
                         book += 4*v["seed_boxes"]
                         if group:
+                            if v.get("fit"):
+                                stride = 1
+                                while stride<16 and 4*v["draws"]+68+32*((v["draws"]+stride-1)//stride) > (budget-book)//(start+n-i):
+                                    stride *= 2
+                                require(group == stride, i)
+                                book += 4
                             book += 64+32*v["groups"]
                             totals["cold_fingerprints"] += v["fingerprints"]
                             totals["cold_groups"] += v["groups"]

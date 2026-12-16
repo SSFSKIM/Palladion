@@ -30,6 +30,14 @@ inline void support_check() {
   const auto base = fresh(builder,old.frame.list);
   SupportBook blocks(1920,1080,1,212,1);
   require(blocks.add(0,old.snapshot(),key,old.frame.list,c),"block seed");
+  // 120 directory bytes, 3 records at 80 bytes + 32 per group fit
+  // with two groups apiece. A hold frees the last entry to use three.
+  SupportBook variable(1920,1080,3,552,16,true);
+  Charges a0,a1;
+  require(variable.add(0,old.snapshot(),key,old.frame.list,a0) && a0.groups==2,
+          "did not fit two groups");
+  require(variable.hold(1,key,c) && variable.add(2,old.snapshot(),key,old.frame.list,a1) &&
+          a1.groups==3 && variable.used()==440, "held bytes not reclaimed");
   auto check = [&](bool admitted) {
     Expanded now;
     now.make(scene.pack(),get,1080,nullptr);
@@ -47,6 +55,9 @@ inline void support_check() {
     require(bool(p) == admitted, "unexpected support admission");
     auto q = blocks.witness(0,now.snapshot(),get,&key,next,16384,c);
     require(bool(q) == admitted, "unavailable or stale block admission");
+    auto tail = variable.witness(2,now.snapshot(),get,&key,next,16384,c);
+    require(bool(tail) == admitted && (!tail || tail->dirty == q->dirty),
+            "lost recorded witness stride");
     if (!p) return;
     require(!p->dirty.empty(), "no override");
     Rank other(base.tiles.size()/4,q->dirty);

@@ -29,7 +29,8 @@ class SupportBook {
     SlotId begin = missing, size = 0;
   };
   static_assert(sizeof(Slot) == 40);
-  unsigned width, height, count, group;
+  unsigned width, height, count, block_limit;
+  bool adaptive;
   Box view;
   size_t capacity = 0, cursor = 0;
   std::unique_ptr<Slot[]> slots;
@@ -48,8 +49,8 @@ class SupportBook {
   static Box unpack(uint32_t x) {
     return {int(x&63),int((x>>12)&1023),int((x>>6)&63),int(x>>22)};
   }
-  size_t nblocks(size_t n) const { return (n+group-1)/group; }
-  ir::Hash block(const Snapshot& s, unsigned start, Charges& c) const {
+  static size_t nblocks(size_t n, unsigned group) { return (n+group-1)/group; }
+  ir::Hash block(const Snapshot& s, unsigned start, unsigned group, Charges& c) const {
     // Fixed records: canonical Draw2D including every semantic dependency,
     // plus its explicitly non-semantic entity (not a pick certificate).
     std::array<uint8_t,36*16> buf;
@@ -98,9 +99,10 @@ class SupportBook {
   }
 
  public:
-  SupportBook(unsigned w, unsigned h, unsigned n, size_t budget, unsigned block_size=0)
-      : width(w), height(h), count(n), group(block_size), view{0,0,int(w/64),int(h/4)} {
-    require(group<=16,"block size");
+  SupportBook(unsigned w, unsigned h, unsigned n, size_t budget, unsigned block_size=0, bool fit=false)
+      : width(w), height(h), count(n), block_limit(block_size), adaptive(fit),
+        view{0,0,int(w/64),int(h/4)} {
+    require(block_limit<=16 && (!adaptive || block_limit == 16),"block size");
     require(w && h && w%64 == 0 && h%4 == 0 && w <= 3840 && h <= 2160, "support extent");
     if (!n || budget/sizeof(Slot) < n) { count = 0; return; }
     capacity = std::min<size_t>((budget-size_t(n)*sizeof(Slot))/4,missing-1);
@@ -109,12 +111,25 @@ class SupportBook {
   }
   size_t bytes() const { return size_t(count)*sizeof(Slot)+4*capacity; }
   size_t used() const { return size_t(count)*sizeof(Slot)+4*cursor; }
+  unsigned stride(unsigned i) const {
+    if (!adaptive || i>=count || slots[i].begin == missing) return block_limit;
+    return slab[slots[i].begin+slots[i].size];
+  }
   bool add(unsigned i, const Snapshot& s, const ir::Hash& key, const DisplayList& list, Charges& c) {
     ++c.lookups;
     if (i >= count || slots[i].begin != missing || !valid(s) ||
         list.width != int(width) || list.height != int(height) || size(s) != list.draws.size() ||
-        size(s) > kMaxPaints || size(s)+(group ? 16+8*nblocks(size(s)) : 0) > capacity-cursor)
-      return false;
+        size(s) > kMaxPaints) return false;
+    unsigned group = block_limit;
+    auto words = [&](unsigned g) {
+      return size(s)+(g ? size_t(adaptive)+16+8*nblocks(size(s),g) : 0);
+    };
+    if (adaptive) {
+      size_t share = (capacity-cursor)/(count-i);
+      group = 1;
+      while (group<block_limit && words(group)>share) group *= 2;
+    }
+    if (words(group)>capacity-cursor) return false;
     ++c.hashes;
     auto header = ir::section_hashes(s);
     if (ir::frame_key(header) != key) return false;
@@ -125,9 +140,10 @@ class SupportBook {
       slab[cursor++] = pack(bounds(d,view,64));
     }
     if (group) {
+      if (adaptive) slab[cursor++] = group;
       put(header.view);
       put(header.tier1);
-      for (unsigned j=0; j<size(s); j+=group) put(block(s,j,c));
+      for (unsigned j=0; j<size(s); j+=group) put(block(s,j,group,c));
     }
     slots[i] = {key,begin,size(s)};
     ++c.stores;
@@ -153,28 +169,29 @@ class SupportBook {
       Charges& c, bool ids=false, bool pack_full=false) const {
     auto refuse = [&](const char* why) -> std::optional<Revision> { c.reason = why; return {}; };
     ++c.attempted;
-    if (!checked || ids || !group) return refuse("source");
+    if (!checked || ids || !block_limit) return refuse("source");
     ++c.lookups;
     if (i >= count || slots[i].begin == missing) return refuse("absent");
     const Slot& slot = slots[i];
     if (slot.key != *checked || !valid(b) || size(b)>kMaxPaints) return refuse("header");
     auto right = ir::section_hashes(b);
     ++c.hashes;
-    size_t offset = size_t(slot.begin)+slot.size;
+    const unsigned group = stride(i);
+    size_t offset = size_t(slot.begin)+slot.size+size_t(adaptive);
     if (ir::frame_key(right)!=expected || at(offset)!=right.view || at(offset+8)!=right.tier1)
       return refuse("keys");
 
     unsigned na = slot.size, nb = size(b);
     std::vector<ir::Hash> hashes;
-    hashes.reserve(nblocks(nb));
-    for (unsigned j=0; j<nb; j+=group) hashes.push_back(block(b,j,c));
+    hashes.reserve(nblocks(nb,group));
+    for (unsigned j=0; j<nb; j+=group) hashes.push_back(block(b,j,group,c));
     std::vector<unsigned> old, moved, origin(nb,missing);
     auto same = [&](unsigned u, unsigned v) {
       ++c.comparisons;
       return std::min(group,na-u*group)==std::min(group,nb-v*group) &&
              at(offset+16+8*u)==hashes[v];
     };
-    unsigned aend = nblocks(na), bend = nblocks(nb);
+    unsigned aend = nblocks(na,group), bend = nblocks(nb,group);
     auto keep = [&](unsigned u, unsigned v) {
       for (unsigned k=0; k<group && v*group+k<nb; ++k) origin[v*group+k] = u*group+k;
     };
