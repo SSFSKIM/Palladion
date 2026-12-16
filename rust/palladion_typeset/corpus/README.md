@@ -23,6 +23,15 @@
   reads the reference set and runs `latex`). The owner's strings are public (their videos
   are); the test that reads it is `paragraph::tests::line_breaks_land_where_latexs_do`.
 
+- `tex-frozen.jsonl` — K3 2b's frozen case set: 375 full Manim `Tex`s from the reference
+  set's cache files as compiled (the before-table's strings, the 53 paragraph boxes, every
+  marker inside a word or isolated group), each a kind-4 request with the parts and
+  isolated strings it was compiled from; written by `tex_frozen.py` (local: it reads the
+  reference set, and writes Manim's groups for each case from its SVG beside the SDK test
+  that reads them, `python/palladion/tex/tests/test_tex_paragraph.py`).
+  `tex_frozen_items.py` hashes each case's items for the `typeset-corpus` job and compares
+  two hosts' hashes (`typeset-corpus-tex-identity`).
+
 - `tex-paragraphs.jsonl` — a few `Tex` paragraphs (Y6's `PLD_TS_TEX`) and an equation as
   `pld-typeset-corpus canon` reads requests, for the determinism test.
 

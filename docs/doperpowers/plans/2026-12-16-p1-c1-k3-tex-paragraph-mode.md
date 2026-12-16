@@ -1,6 +1,8 @@
-# K3 2b: `Tex` set in LaTeX's paragraph mode (design note, not built)
+# K3 2b: `Tex` set in LaTeX's paragraph mode (design note)
 
-Status: fourth draft; nothing here is built. The third read (2026-12-16) was the last
+Status: built on the 2b branch (2026-12-17); its evidence is the ledger
+`docs/doperpowers/ledgers/2026-12-17-p1-c1-k3-2b-evidence/`, and "As built", at the end,
+records where the build departs from this note. The third read (2026-12-16) was the last
 design read: its four findings are folded in below as binding rules, each with a named
 acceptance test (Acceptance tests, at the end), which the 2b pull request's high review
 checks by name. It follows 2a (#453), which
@@ -153,8 +155,12 @@ item's part with Manim's group for that glyph, not only the group boundaries.
   when it ships. The first clause is kept only where something the uniform rule breaks is
   named and shown on a case, such as key stability.
 
-Outcome: pending; the first run of the frozen set records the number of disagreeing cases
-and the rule kept.
+Outcome (2026-12-17): 0 disagreeing cases of the 334 frozen cases compared item by item
+(375 cases: 3 refused at construction, 32 that do not typeset, 6 whose layouts do not pair,
+each a failure of the four-class report). The uniform rule is kept: the first clause gives
+the same parts in every frozen case that typesets, and the acceptance test's
+`\sum\limits_{i}^{|n}`, against Manim's own groups, is where it disagrees and the uniform
+rule does not. No case shows anything the uniform rule breaks.
 
 Only shaped clusters are indivisible: a ligature (one glyph over several characters), and
 for markers a kerned pair. A math item whose range crosses a span is neither cut nor
@@ -497,8 +503,9 @@ named otherwise.
 | test | what it proves |
 |---|---|
 | `test_a_spanning_mark_goes_to_the_part_manims_group_puts_it_in` | `Tex(r"$\frac{a", r"}{b}$")` puts the bar in part 1, `Tex(r"$\sqrt{", r"a}$")` puts the sign and vinculum in part 0, and `Tex(r"$\sum\limits_{i}^{", r"n}$")` puts each item in Manim's group, each against Manim's groups for the same file (the part rule) |
+| `test_every_frozen_case_resolves_to_manims_markers` | over the frozen set, `R`'s markers equal the file's specials, checked before any layout (One resolution) |
 | `test_every_frozen_case_puts_each_item_in_manims_group` | over the frozen set, each item's part equals the Manim group its glyph is in; the count of disagreeing cases is the note's Outcome line |
-| `test_a_numerator_isolate_selects_the_numerator_alone` | `Tex(r"$\frac{a}{b}$", substrings_to_isolate=["a"])`: the isolate holds `a` alone, nothing is refused, and the bar keeps its part, against Manim's groups |
+| `test_a_numerator_isolate_selects_the_numerator_alone` | `Tex(r"$\frac{x}{y}$", substrings_to_isolate=["x"])`: the isolate holds `x` alone, nothing is refused, and the bar keeps its part, against Manim's groups (Manim itself cannot compile the `\frac{a}{b}` isolating "a": its first match is the a of `\frac`) |
 | `test_a_spread_line_keeps_its_inner_gap_beside_a_neighbour` | `Tex(r"A\hfil B")` in a `Flex` row: its box includes the gap, and the neighbour does not overlap B (the outer box) |
 | `test_a_short_label_is_its_natural_width_in_a_row` | `Tex("Hi")` beside a `Square`, and the `minipage}{4cm` variant (the outer box) |
 | `test_a_refused_paint_leaves_the_paint_unchanged` | `Tex("office").set_opacity_by_tex("ff", remaining_opacity=0.1)` raises, and every glyph's paint is as before (atomic paints) |
@@ -506,3 +513,24 @@ named otherwise.
 | `test_an_edited_paragraph_pairs_at_the_atom_fallbacks_endpoints` | the edited and reordered paragraph's exact endpoints, as listed under Glyph keys |
 | `test_a_reflowed_paragraph_pairs_the_same_characters` | the two-width case |
 | `test_two_bulleted_lists_build_with_their_dots_first` | both lists in one package, `lst[i][0]` the dot, and an edit to a later part (BulletedList) |
+
+## As built (2026-12-17)
+
+Where the build and its evidence depart from the note:
+- **The part rule** is the uniform rule (the Outcome line, above). `resolution.py`'s
+  `PART_RULE_CONTAINED` keeps the first clause as a switch, off.
+- **The numerator isolate** is `\frac{x}{y}` with "x" (the table above): Manim 0.20.1 fails
+  on the note's `\frac{a}{b}` with "a".
+- **The frozen set** holds 299 of the before-table's 300 strings: the 300th's only cache file
+  sets `\hsize` to 40cm in its template. A case's constructor is read from its file: the
+  parts and the isolated strings, a colour key and a substring to isolate being one group
+  there. Manim's groups are read from the SVG dvisvgm made of the file, as Manim's own
+  parse of it groups them.
+- **The `\showbox` oracle** reads the lines of the file Manim compiled, and the boxes' lines
+  inside it. Glyph positions are compared through the item-by-item pairing with the SVG's.
+- **The cost rows' "before"** is the same scene with each paragraph a `MathTex` of
+  `\text{…}`, the request a `Tex` made before 2b, built at 2b's head.
+- **Targets not met**, each failing the same way before 2b: 7 boxes holding `\tfrac` miss
+  the 0.3pt baseline target by 1.1–1.2pt (a text-style fraction 0.14pt taller than TeX's
+  takes `\lineskip`); f0301's wrap and three widths come from a braced `{:}` or `{,}` set
+  as a relation or punctuation, and `\angle`'s width. The ledger names each.
