@@ -32,9 +32,9 @@ import pytest
 
 import palladion.timeline as TL
 from palladion import (
-    LEFT, RIGHT, UP, AnimationGroup, Hold, Circle, Circumscribe, Dot, FadeIn, FadeOut, FadeTransform, FadeTransformPieces,
-    Flash, Group, Indicate, LaggedStart, LaggedStartMap, MathTex, Parallel, ReplacementTransform, Sequential, Square,
-    Star, Succession, Swap, TransformFromCopy, TransformMatchingShapes, Triangle, VGroup, Wait,
+    DOWN, LEFT, RIGHT, UP, AnimationGroup, Hold, Circle, Circumscribe, Dot, FadeIn, FadeOut, FadeTransform,
+    FadeTransformPieces, Flash, Group, Indicate, LaggedStart, LaggedStartMap, MathTex, Parallel, ReplacementTransform,
+    Sequential, Square, Star, Succession, Swap, TransformFromCopy, TransformMatchingShapes, Triangle, VGroup, Wait,
 )
 from palladion import rate as R
 from palladion.animation import Add, ChangeSpeed, ShowSubmobjectsOneByOne, Unwrite
@@ -728,8 +728,8 @@ def test_a_rebuilt_group_keeps_its_authored_class_and_a_swap_moves_as_manims(pld
 def test_an_unordered_edit_inside_the_operand_gets_the_rule(windows_route):
     """`g`'s member replaced, then `pair` read beside a replacement of a member of `h` that
     no window orders against the read (the windows route: a solve orders it): `h`'s members
-    at the read are one linearization's, so the remedy written for `g` gets the rule, naming
-    no object."""
+    at the read are one linearization's, so the remedy for `g` substitutes no edit. It names
+    the undecided replacement and decides its order first."""
     def make():
         a = Square()
         b = Circle()
@@ -744,13 +744,64 @@ def test_an_unordered_edit_inside_the_operand_gets_the_rule(windows_route):
         rq = ReplacementTransform(q, u, run_time=2)
         use = dot.animate.next_to(pair)
         later = Parallel(rq, use, Hold())
-        return scene(pair, dot, timeline=Sequential(ReplacementTransform(a, t), later)), dict(g=g, h=h, pair=pair)
+        return scene(pair, dot, timeline=Sequential(ReplacementTransform(a, t), later)), \
+            dict(g=g, h=h, pair=pair, rq=rq, use=use)
 
     s, ns = make()
     err = refused(s)
     assert err.kind == "ordered" and err.owner is ns["g"] and err.root is ns["pair"], str(err)
-    fix = _rule(err)
-    assert fix.startswith(f"in place of {made(ns['pair'])}, name a new group of what Manim holds there by then"), fix
+    assert _rule(err) == _decide(ns["rq"], ns["use"], ns["pair"]), str(err)
+
+
+def _decide(rq, use, root) -> str:
+    """The rule where one replacement's order against the item is undecided."""
+    return (f"the timeline's structure leaves the order of {it(rq)} against this {O._cls(use)} undecided, and what "
+            f"Manim holds in {made(root)} here depends on it: play it in a play of its own before this {O._cls(use)}, "
+            f"so that the order is decided, and then name {made(root)} as a refusal here states Manim holds it by then.")
+
+
+def _replaced_by_a_group(call=None, decided: bool = False):
+    """`g`'s `a` replaced by `h = VGroup(q, w)`, then `g` read beside a replacement of `q`
+    that no window orders against the read; `decided`: that replacement in a play of its own
+    before the read (`owners_manim.py`'s `decided`)."""
+    a = Square()
+    b = Circle()
+    q = Star()
+    w = Dot()
+    u = Square().shift(4 * RIGHT)
+    dot = Dot().shift(3 * DOWN)
+    h = VGroup(q, w)
+    g = VGroup(a, b)
+    ra = ReplacementTransform(a, h)
+    rq = ReplacementTransform(q, u, run_time=2)
+    use = _ev(call) if call else dot.animate.next_to(g)
+    later = Sequential(rq, use) if decided else Parallel(rq, use, Hold())
+    return (scene(g, dot, timeline=Sequential(ra, later)), keyed(a=a, b=b, q=q, w=w, u=u, dot=dot) | dict(g=g, h=h),
+            dict(ra=ra, rq=rq, use=use))
+
+
+def test_an_unordered_edit_inside_a_replacements_target_gets_the_rule(windows_route):
+    """The undecided replacement writes into `h`, which Manim's `g` holds only through the
+    earlier replacement's target, not in `g`'s authored family: the check reaches it there, so
+    the remedy substitutes no edit (the windows route: a solve orders it)."""
+    s, ns, items = _replaced_by_a_group()
+    err = refused(s)
+    assert err.kind == "ordered" and err.owner is ns["g"], str(err)
+    assert _rule(err) == _decide(items["rq"], items["use"], ns["g"]), str(err)
+
+
+def test_the_undecided_rule_followed_builds_and_reads_as_manims(pld_ir, windows_route):
+    """The rule as worded: the replacement in a play of its own before the read decides the
+    order; the refusal there then names Manim's members, and with them the read builds and
+    the dot ends where Manim's does (`owners_manim.py`'s `decided`)."""
+    s, ns, items = _replaced_by_a_group(decided=True)
+    err = refused(s)
+    assert err.kind == "ordered" and err.owner is ns["g"], str(err)
+    call = _worded_call(err, "dot.animate.next_to(g)", items, ns)
+    assert call == "dot.animate.next_to(VGroup(VGroup(u, w), b))", call
+    ev, last = _evaluated(pld_ir, _replaced_by_a_group(call, decided=True)[0])
+    pts = ev.points("dot", last)
+    np.testing.assert_allclose(0.5 * (pts.min(axis=0) + pts.max(axis=0)), MANIM["decided"]["dot"], atol=1e-6)
 
 
 def test_a_swap_after_the_replacement_takes_the_new_group_and_moves_as_manims(pld_ir):

@@ -744,6 +744,21 @@ def same_line(s):
     return _on(s, {"p": p, "q": q, "w": w, "t": t, "u": u})
 
 
+def decided(s):
+    """`a` replaced by `h = VGroup(q, w)`, then `q` by `u` in a play of its own, then a dot
+    placed next to `g`, which holds `h` holding `u` by then."""
+    a, b, q, w = M.Square(), M.Circle(), M.Star(), M.Dot()
+    u = M.Square().shift(4 * M.RIGHT)
+    dot = M.Dot().shift(3 * M.DOWN)
+    h = M.VGroup(q, w)
+    g = M.VGroup(a, b)
+    s.add(g, dot)
+    s.play(M.ReplacementTransform(a, h))
+    s.play(M.ReplacementTransform(q, u, run_time=2))
+    s.play(dot.animate.next_to(g))
+    return {"dot": _centre(dot)}
+
+
 def guards(s):
     """The guards' cases (`test_owners`' guard tests): own0844 as written for Manim, which
     guard P1 #2 spares (what is on the scene at the end); and the read's
@@ -772,7 +787,7 @@ def guards(s):
 
 CASES = [plain, nested, chain, equation, taken_out, same_play, succession, row3, row9, row17, read_after,
          moved_after, variadic, both, drawn, ordered_after, three_branches, shared, quiet, review, review3, review4,
-         guards, swap, remove_split, emptied, empty_fade, swap_group, remove_split_d, same_line]
+         guards, swap, remove_split, emptied, empty_fade, swap_group, remove_split_d, same_line, decided]
 
 
 def _writable(case) -> bool:

@@ -435,7 +435,8 @@ def refuse(compiler) -> None:
             held_of = lambda h, kind=kind: owners.held(item, h, kind)  # noqa: E731
             if kind == "cleanup" and not (before is not None and before.changed):
                 raise _in_play(item, root, role, path, held, before, owners.play_item)
-            unordered_of = lambda h, kind=kind: owners.unordered(item, h, kind)  # noqa: E731
+            unordered_of = lambda h, kind=kind: (  # noqa: E731
+                owners.unordered_all(item, h) if owners.unordered(item, h, kind) is not None else [])
             raise _later(item, root, role, path, held, held_of, compiler, unordered_of)
 
 
@@ -785,8 +786,9 @@ def _remedy(item, root, role, held: Held, held_of, compiler=None, unordered_of=N
     (Swap's centres, a lagged map's stagger) reads what Manim's reads. Rule text otherwise:
     where a node on the way draws a shape of its own (no group stands for it) or is of a
     class no new group rebuilds; where an object named shares its class and line with
-    another nearby (made in a loop); where any object in the operands' families has an edit
-    the tree leaves unordered against the item (the members are one linearization's); where
+    another nearby (made in a loop); where an edit anywhere the operands reach, as authored
+    or as Manim holds them, is unordered against the item (the members are then one
+    linearization's: the rule names those edits and decides their order first); where
     the subject may be the item's own group of its arguments, which no identity proves; for
     a Remove (what Manim's `Scene.remove` takes off depends on its lists at that point, which
     the table does not keep); and where the structure has a cycle."""
@@ -826,11 +828,25 @@ def _remedy(item, root, role, held: Held, held_of, compiler=None, unordered_of=N
             else:
                 stack.extend(t[2])
         ambiguous = any(len(descs.get(_desc(h), ())) > 1 for h in wholes)
-    unproved = (own is None or not all(_rebuilt(t) for _, t in trees or ())
-                or (unordered_of is not None and any(unordered_of(h) is not None for h in _family_of(operands))))
-    if not trees or drawn or ambiguous or unproved or isinstance(item, Remove):
+    # An edit whose order against the item the tree leaves undecided, anywhere Manim's members
+    # or the authored ones reach (each node the trees render, each replacement's two ends and
+    # their families): the trees are one linearization's, so no edit is substituted.
+    rendered, stack = [], [t for _, t in trees or ()]
+    while stack:
+        t = stack.pop()
+        rendered.append(t[1])
+        if t[0] == "group":
+            stack.extend(t[2])
+    reach = _family_of([*operands, *expanded, *rendered, *[e.source for e in edges], *[e.target for e in edges]])
+    unknown: list = []
+    for h in reach if unordered_of is not None else ():
+        for e in unordered_of(h):
+            if all(e.item is not x for x in unknown):
+                unknown.append(e.item)
+    unproved = own is None or not all(_rebuilt(t) for _, t in trees or ())
+    if not trees or drawn or ambiguous or unproved or unknown or isinstance(item, Remove):
         subject = next((x for x in operands if any(h is held.owner for h in _family_of([x]))), root)
-        return _rule(item, subject, drawn, named, taken, ambiguous)
+        return _rule(item, subject, drawn, named, taken, ambiguous, unknown)
 
     def text(t) -> tuple[str, bool]:
         if t[0] == "whole":
@@ -891,8 +907,10 @@ def _wrapper(item, root) -> bool | None:
     return None
 
 
-def _rule(item, root, drawn, named, taken, ambiguous) -> str:
-    """The remedy as a rule, naming no object Manim holds (`_remedy`)."""
+def _rule(item, root, drawn, named, taken, ambiguous, unknown=()) -> str:
+    """The remedy as a rule, naming no object Manim holds (`_remedy`). With edits whose order
+    against the item is undecided (`unknown`, their items), no edit is substituted: the
+    rule decides the order first."""
     from palladion.animation import Remove
 
     def items(es) -> str:
@@ -910,6 +928,13 @@ def _rule(item, root, drawn, named, taken, ambiguous) -> str:
             f"members, followed by its members (the {type(h).__name__} draws a shape of its own, which no group of "
             "its members holds)" for h in drawn) + "; then "
     why = " (objects here share a class and line, so they are not listed)" if ambiguous else ""
+    if unknown:
+        them = _and([f"the {_cls(x)} at {_site(x)}" for x in unknown])
+        one = len(unknown) == 1
+        return (f"{out}the timeline's structure leaves the order of {them} against this {_cls(item)} undecided, and "
+                f"what Manim holds in {_desc(root)} here depends on it: play {'it' if one else 'them'} in a play of "
+                f"{'its' if one else 'their'} own before this {_cls(item)}, so that the order is decided, and then name "
+                f"{_desc(root)} as a refusal here states Manim holds it by then")
     if isinstance(item, Remove):
         return (f"{out}Manim's Scene.remove takes off, of {_desc(root)}, only what its scene lists hold of it at that "
                 "point (an earlier remove may have split it): in its place in the Remove, give, as arguments of their "
