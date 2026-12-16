@@ -179,6 +179,20 @@ else:
     from . import golden
     from .test_bake_parity import _state
 
+    def _handoff(samples):
+        """Use data only between the two scenes, as in the fresh-process probe.
+
+        In particular, NumPy float64 has a buffer: marshal silently turns
+        it into bytes rather than the number the other build expects.
+        """
+        import marshal
+
+        raw = ([tuple(vars(t).values()) for t in samples.tracks],
+               [tuple(vars(v).values()) for v in samples.served])
+        tracks, served = marshal.loads(marshal.dumps(raw))
+        return bake.Samples(tuple(bake.Track(*t) for t in tracks), tuple(bake.Served(*v) for v in served))
+
+
     def _scene(name, clock, offset=0):
         actors, watched, change, push = _actors(p, c, name, offset)
         for k, m in watched.items():
@@ -229,7 +243,7 @@ else:
         s, _ = _scene(name, clock)
         samples = bake.record(s)
         s, watched = _scene(name, clock)
-        bake.provide(s, samples)
+        bake.provide(s, _handoff(samples))
         ev = golden.Evaluated(pld_ir, s, tmp_path)
         for k, want in json.loads(VALUES.read_text())[name].items():
             if not clock and name in ("fade_out", "detach", "detach_offset"):
@@ -305,7 +319,7 @@ else:
             samples = bake.record(scene)
         scene = _group_scene(name, clock, owned=owned)
         with bake.forced(scene):
-            bake.provide(scene, samples)
+            bake.provide(scene, _handoff(samples))
             ev = golden.Evaluated(pld_ir, scene, tmp_path)
         assert len(ev.frames) == 9
         for key, xs in zip(("a", "b"), FADES[name], strict=True):
@@ -425,7 +439,7 @@ else:
             samples = bake.record(scene)
         scene = _formerly_refused(name)
         with bake.forced(scene):
-            bake.provide(scene, samples)
+            bake.provide(scene, _handoff(samples))
             ev = golden.Evaluated(pld_ir, scene, tmp_path)
         x, y, fill = _FRAMES[name]
         assert len(ev.frames) == len(x) + 1
@@ -480,7 +494,7 @@ else:
         with bake.forced(scene):
             samples = bake.record(scene)
             assert not any(t.live for t in samples.tracks)
-            bake.provide(scene, samples)
+            bake.provide(scene, _handoff(samples))
             ev = golden.Evaluated(pld_ir, scene, tmp_path)
         # CE 0.20.1 on the manim clock. The default clock here keeps
         # its existing extra positive step at the second play boundary.
