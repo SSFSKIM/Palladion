@@ -42,6 +42,20 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
       declared_cost(o.costs.empty() ? cost_rows() : std::span<const CostRow>(o.costs), pc.device_class);
   // The form decides what a chunk records, whatever row prices it: Fused one dispatch, Separate up to two.
   if (cost) cost->dispatches = form_dispatches(o.form);
+  // The Separate arm (a comparison, never swept at its two dispatches) prices Provisionally: a Calibrated row's figures
+  // and ranges were measured on the fused form, so it takes the row's provisional terms (its own bound outside the
+  // swept ranges) and drops the swept ranges, never declaring a Calibrated two.
+  if (cost && o.form == ResolveForm::Separate && cost->provenance == Cost::Provenance::Calibrated) {
+    if (cost->provisional) {
+      cost->fixed = cost->provisional->fixed;
+      cost->unit = cost->provisional->unit;
+      cost->counts = cost->provisional->counts;
+    }
+    cost->provenance = Cost::Provenance::Provisional;
+    cost->swept.clear();
+    cost->swept_run.reset();
+    cost->provisional.reset();
+  }
   if (o.prefill && shapes.front().ids) {  // test-only: the ids texture written with a pattern before the resolve
     PassTemplate q;
     q.name = kPrefillPass;

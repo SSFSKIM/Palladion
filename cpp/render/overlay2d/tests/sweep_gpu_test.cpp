@@ -693,7 +693,7 @@ void sweep(bool timed) {
       std::string sweep_failure;
       if (!measured) sweep_failure = "not measured";
       else if (c.provenance != graph::Cost::Provenance::Calibrated) sweep_failure = c.refusal.empty() ? "no calibrated fit" : c.refusal;
-      else sweep_failure = plan_charge_failure(print_plan_charges("calibrate", *d, c, points, plan, cpu));
+      else sweep_failure = plan_charge_failure(print_plan_charges("calibrate", *d, c, points, plan, cpu), c.charges.size());
       std::printf("{\"calibrate\": \"sweep_verdict\", \"fit\": \"row\", \"status\": \"%s\", \"reason\": \"%s\", "
                   "\"chain\": \"owed\"}\n", sweep_failure.empty() ? "passed" : "refused", sweep_failure.c_str());
       if (ended) {

@@ -74,12 +74,16 @@ case "${PALLADION_GATE_HOST-}" in
   linux) executors=lavapipe ;;
   *) [[ $mode == cpu ]] || { echo 'n4-2d: the GPU part runs on the mac, l4 or linux host' >&2; exit 2; } ;;
 esac
-# PLD_N4_2D_EXECUTORS: a subset of the host's executors (the re-sit job's cover battery: metal alone); any other refused.
+# PLD_N4_2D_EXECUTORS: a subset of the host's executors (the re-sit job's cover battery: metal alone), comma- or
+# space-separated; any other, or a list that names none, refused.
 if [[ -n ${PLD_N4_2D_EXECUTORS-} ]]; then
+  asked=""
   for x in ${PLD_N4_2D_EXECUTORS//,/ }; do
     [[ ,$executors, == *",$x,"* ]] || { echo "n4-2d: PLD_N4_2D_EXECUTORS names $x, not one of this host's ($executors)" >&2; exit 2; }
+    asked+="${asked:+,}$x"
   done
-  executors=$PLD_N4_2D_EXECUTORS
+  [[ -n $asked ]] || { echo "n4-2d: PLD_N4_2D_EXECUTORS names no executor ('$PLD_N4_2D_EXECUTORS')" >&2; exit 2; }
+  executors=$asked
 fi
 # PLD_N4_2D_NO_BLOBS=1: a host that carries no blob store (a hand run on another L4): every scene whose speech is not in
 # the local store is skipped by name with its reason, as on linux, and the summary counts scenes run against skipped;
@@ -452,8 +456,11 @@ for executor in ${executors//,/ }; do
     echo "n4-2d: $executor: the timed run is refused before it starts (gpu-quiet); nothing was measured"
     exit 75
   fi
+  timed_rc=0
   battery "$(unvalidated_bin "$executor")" "$executor" "$timed" "$identity" PLD_OVERLAY2D_FRAMES=$timed_frames \
-    PALLADION_GPU_NO_VALIDATION=1 ${reference[@]+"${reference[@]}"} ${sweep_env[@]+"${sweep_env[@]}"} || { rc=1; continue; }
+    PALLADION_GPU_NO_VALIDATION=1 ${reference[@]+"${reference[@]}"} ${sweep_env[@]+"${sweep_env[@]}"} || timed_rc=1
+  # The AFTER read runs whatever the battery's exit: a timed run that failed late (the fused/separate pair, after the
+  # artifact is sealed) may have measured, and another program overlapping it must still void the artifact.
   # An AFTER refusal (R1 or R2) fails the job; the sweep's artifact is marked refused by calibrate_io.h's line after its
   # end (`refused when=after rule=R<n> found=<what>`, the first finding), which every reader and pld-overlay2d-refit
   # refuse by name: never fitted. The line follows a newline (a last line cut short never swallows it; readers skip
@@ -474,6 +481,7 @@ for executor in ${executors//,/ }; do
     rc=1
     continue
   fi
+  ((timed_rc == 0)) || { rc=1; continue; }
   if [[ $harness == sweep ]]; then
     # The fit's lines, apart: calibrate_cost's, printed by the binary (no row is written; the coordinator reads them),
     # and the artifact the refit reads, complete (its end line written).

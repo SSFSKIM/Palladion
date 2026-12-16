@@ -72,6 +72,8 @@ if [[ $PLD_OVERLAY2D_FRAMES == all && -n ${STUB_SITTING-} && -n ${PLD_OVERLAY2D_
   [[ $STUB_SITTING != readonly ]] || chmod 444 "$PLD_OVERLAY2D_SWEEP_ARTIFACT"
   echo '{"calibrate": "fit"}'
   echo '{"calibrate": "timed-summary"}'
+  # STUB_SITTING=fail: the timed battery fails after the artifact is sealed (a comparison arm's failure)
+  [[ $STUB_SITTING != fail ]] || { echo "[  FAILED  ] Overlay2dSweep.Timed (1 ms)"; exit 1; }
 fi
 n=0
 for t in ${GTEST_FILTER//:/ }; do
@@ -178,6 +180,13 @@ calls() { paste -sd'|' "$tmp/calls"; }
 expect 0 mac ok
 [[ $(calls) == "metal cover skipped=|metal all skipped=|kosmickrisp cover skipped=|kosmickrisp all skipped=" ]] ||
   { echo "FAIL: mac runs: $(calls)"; exit 1; }
+expect 0 mac ok PLD_N4_2D_EXECUTORS=metal
+[[ $(calls) == "metal cover skipped=|metal all skipped=" ]] || { echo "FAIL: mac metal alone: $(calls)"; exit 1; }
+expect 2 mac ok PLD_N4_2D_EXECUTORS=' , ,'
+grep -q "PLD_N4_2D_EXECUTORS names no executor" "$tmp/log" && [[ -z $(calls) ]] ||
+  { echo "FAIL: an executor list naming none must refuse before any battery: $(calls)"; cat "$tmp/log"; exit 1; }
+expect 2 mac ok PLD_N4_2D_EXECUTORS=metal,vulkan
+[[ -z $(calls) ]] || { echo "FAIL: an executor not the host's must refuse: $(calls)"; exit 1; }
 expect 0 mac ok GTEST_REPEAT=0 GTEST_SHUFFLE=1 PALLADION_GPU_PIPELINED_RATE=1 PALLADION_GPU_FRAME_CHURN=1 \
   PALLADION_GPU_NO_VALIDATION=1 VK_DRIVER_FILES=/x PLD_OVERLAY2D_FAIL_REFERENCE=0 PLD_OVERLAY2D_REFERENCE=determinism
 expect 1 mac dropcase
@@ -325,6 +334,17 @@ refused_after "refused: gpu-quiet after: R1: a palladiond that is not this job's
 refused_after "refused: gpu-quiet after: R2: another Palladion test or render binary is alive (pid 82, /z/graph-calibrate-refit)" \
   "refused when=after rule=R2 found=another%20Palladion%20test%20or%20render%20binary%20is%20alive%20(pid%2082%2C%20/z/graph-calibrate-refit)" \
   QPS_AFTER="82 1 /z/graph-calibrate-refit"
+# A timed battery that fails after sealing its artifact still gets the AFTER read: refused, the artifact is marked and
+# the job fails; quiet, the job fails on the battery alone, the artifact unmarked and unfitted.
+sweep_run 1 STUB_SITTING=fail QPS_AFTER="81 1 /z/palladiond"
+[[ $(tail -1 "$art") == "refused when=after rule=R1 found="* ]] &&
+  grep -q "the sitting's artifact is marked refused" "$tmp/log" &&
+  grep -q "the timed run is refused after it (gpu-quiet)" "$tmp/log" ||
+  { echo "FAIL: a failed timed battery must still be read after"; cat "$tmp/log"; exit 1; }
+sweep_run 1 STUB_SITTING=fail
+[[ $(tail -1 "$art") == "end points=0" ]] && grep -q "gpu-quiet after:" "$tmp/log" &&
+  ! grep -q "marked refused\|the sitting's fit" "$tmp/log" ||
+  { echo "FAIL: a failed timed battery, quiet after"; cat "$tmp/log"; exit 1; }
 # AFTER, with an artifact the refused line does not append to: it is removed, never left complete and unmarked; no
 # refit runs.
 smode=ok sweep_run 1 STUB_SITTING=readonly QPS_AFTER="81 1 /z/palladiond"

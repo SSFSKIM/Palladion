@@ -464,6 +464,17 @@ TEST(Overlay2dCalibratePlan, TheArtifactsStandingIsReadAlikeAndOnlyCalibratedOff
     EXPECT_NE(held.provenance, graph::Cost::Provenance::Calibrated) << c.name;
     std::remove(path.c_str());
   }
+  {  // check.sh's AFTER refusal, appended past the verdict (the guard reads after the timed battery, even a failed
+     // one): refused (3) through both readers, and the refit never fits it (exit 4)
+    const std::string path = write_sitting("owed-then-refused", specs, points, &row.envelope, "");
+    std::ofstream(path, std::ios::app)
+        << "\n" << check::calibration_refused_line({"after", "R1", "a palladiond that is not this job's is alive"});
+    EXPECT_EQ(check::calibration_status(path).state, S::Refused) << check::calibration_status(path).line();
+    EXPECT_EQ(run_status(path).exit, int(S::Refused));
+    const ToolRun t = run_refit(path);
+    EXPECT_EQ(t.exit, 4) << t.out;
+    std::remove(path.c_str());
+  }
   {  // a v2 artifact (no seal, no verdict: 130048's): legacy (5), refitted as a record, its row not Calibrated
     const std::string path = temp_path("v2");
     std::string e;
@@ -647,6 +658,51 @@ TEST(Overlay2dCalibratePlan, TheWarmUpStopsWhenTwoRoundsAgree) {
   EXPECT_EQ(w.medians_ps.size(), 4u);
 }
 
+// The Separate arm never declares a Calibrated row (node.cpp's plan): given the sitting's Calibrated row, the fused form
+// lowers the resolve Calibrated at one dispatch; the separate form lowers it Provisional at two, priced at the row's
+// provisional terms, with no swept range, and the plan's guard lists it.
+TEST(Overlay2dCalibratePlan, TheSeparateArmNeverDeclaresACalibratedRow) {
+  const graph::check::PlanRecovery r = recover(sitting());
+  ASSERT_EQ(r.fit.provenance, graph::Cost::Provenance::Calibrated) << r.fit.refusal;
+  graph::Cost row = r.fit.envelope;
+  ASSERT_FALSE(row.swept.empty());
+  // A production row carries its provisional terms (Cost::provisional, required with Calibrated): here twice the fit's.
+  graph::Cost::Terms twice{graph::Cost::Fs::fs(2 * row.fixed.value()), graph::Cost::Fs::fs(2 * row.unit.value()), row.counts};
+  for (graph::Cost::CountPrice& c : twice.counts) c.price = graph::Cost::Fs::fs(2 * c.price.value());
+  row.provisional = twice;
+  auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
+  for (ResolveForm form : {ResolveForm::Fused, ResolveForm::Separate}) {
+    const bool fused = form == ResolveForm::Fused;
+    SCOPED_TRACE(fused ? "fused" : "separate");
+    Options o;
+    o.form = form;
+    o.costs = {{gpu::DeviceClass::AppleTile, row}};
+    FrameSetup f(*dev, registry(o, register_capture), pattern("mixed", 8, 640, 360),
+                 [](const ir::Hash&) { return std::span<const std::uint8_t>{}; });
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const graph::Instantiated in = graph::instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    const graph::Cost* cost = nullptr;
+    for (const graph::Work& w : in.instance->works)
+      if (w.fragment)
+        for (const graph::PassTemplate& t : w.fragment->passes)
+          if (t.name == kResolvePass && t.cost) cost = &*t.cost;
+    ASSERT_TRUE(cost);
+    EXPECT_EQ(cost->dispatches, form_dispatches(form));
+    EXPECT_EQ(cost->provenance, fused ? graph::Cost::Provenance::Calibrated : graph::Cost::Provenance::Provisional);
+    EXPECT_EQ(cost->swept.empty(), !fused);
+    EXPECT_EQ(cost->swept_run.has_value(), fused && row.swept_run.has_value());
+    if (!fused) {
+      EXPECT_EQ(cost->fixed, row.provisional->fixed);
+      EXPECT_EQ(cost->unit, row.provisional->unit);
+      EXPECT_EQ(cost->counts, row.provisional->counts);
+    }
+    bool listed = false;
+    for (const graph::ProvisionalCost& c : f.plan->provisional_costs()) listed |= c.name == kResolvePass && !c.no_cost;
+    EXPECT_EQ(listed, !fused) << "the plan's guard lists a Provisional resolve";
+  }
+}
+
 // The plan-charge check (plan_charge.h; the coordinator's over-charge check at the sitting's tight points, judged here
 // until N3 exports its generic row check): a synthetic sitting's Calibrated row, lowered on the trace device at each of
 // its tight points, charges exactly the fit's own charge (TightCharge::envelope_fs) when each chunk is priced at the
@@ -678,6 +734,34 @@ TEST(Overlay2dCalibratePlan, TheLoweredPlanChargesEachTightPointExactlyTheFitsCh
   for (std::size_t i = 0; i < moved.size(); ++i) {
     EXPECT_EQ(moved[i].error, "") << moved[i].point;
     EXPECT_TRUE(moved[i].at_recorded_fs < exact[i].row_fs) << moved[i].point << ": a femtosecond off the fixed term moves no charge";
+  }
+  // The charge decides the sitting's sweep verdict (sweep_gpu_test.cpp's): equal, passed, the artifact reads chain owed
+  // (6); a charge that differs, one missing, or none, is a failure and the artifact reads refused (3).
+  const std::string run = "charges";
+  const auto specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile);
+  const std::vector<check::SweepPoint> sat = synthetic_sitting_points(run);
+  const std::size_t tight = r.fit.charges.size();
+  std::vector<PlanCharge> missing = exact;
+  missing.pop_back();
+  const struct {
+    const char* name;
+    std::string failure;
+    check::CalibrationState want;
+  } verdicts[] = {
+      {"charge-equal", plan_charge_failure(exact, tight), check::CalibrationState::ChainOwed},
+      {"charge-differs", plan_charge_failure(moved, tight), check::CalibrationState::Refused},
+      {"charge-missing", plan_charge_failure(missing, tight), check::CalibrationState::Refused},
+      {"charge-none", plan_charge_failure({}, 0), check::CalibrationState::Refused},
+  };
+  EXPECT_EQ(verdicts[0].failure, "");
+  EXPECT_NE(verdicts[1].failure.find("lowered plan differs from the fit in fs"), std::string::npos) << verdicts[1].failure;
+  EXPECT_NE(verdicts[2].failure.find("of the fit's"), std::string::npos) << verdicts[2].failure;
+  for (const auto& v : verdicts) {
+    const std::string path = write_sitting(v.name, specs, sat, &r.fit.envelope, v.failure);
+    const check::CalibrationStatus s = check::calibration_status(path);
+    EXPECT_EQ(s.state, v.want) << v.name << ": " << s.line();
+    EXPECT_EQ(run_status(path).exit, int(v.want)) << v.name;
+    std::remove(path.c_str());
   }
   std::printf("{\"plan_charges\": %zu}\n", exact.size());
 }

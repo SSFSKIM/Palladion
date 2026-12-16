@@ -142,7 +142,12 @@ inline std::vector<PlanCharge> plan_charges(gpu::Device& dev, const graph::check
 /// dispatches is not exactly the fit's own, or did not lower. At a tight point the fitted row is within kTightWithin of
 /// its target, so with the plan's charge equal to the row's the over-charge is the headroom and the rounding alone;
 /// a plan that charges otherwise is the finding (N3's "lowered plan differs from the fit in fs").
-inline std::string plan_charge_failure(const std::vector<PlanCharge>& charges) {
+/// `tight` is the fit's tight-point count (CostCalibration::charges): a charge missing, or none at all, fails too.
+inline std::string plan_charge_failure(const std::vector<PlanCharge>& charges, std::size_t tight) {
+  if (tight == 0) return "no tight point charged: the fit holds none";
+  if (charges.size() != tight)
+    return "the plan charged " + std::to_string(charges.size()) + " of the fit's " + std::to_string(tight) +
+           " tight points";
   for (const PlanCharge& c : charges) {
     if (!c.error.empty()) return "tight " + c.point + ": " + c.error;
     if (c.at_recorded_fs != c.row_fs)
