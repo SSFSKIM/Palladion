@@ -272,6 +272,7 @@ struct Growth {
     uint64_t credits = 0;   // its root's credits when the admission that needs it sampled them
     uint64_t live = 0;  // the device's live bytes around the attempt (DeviceImpl::Sample), its own chunk not yet made
     uint64_t call = 0;  // the admission in progress its chunk is made for (FramePool::Chunk::call); 0: a recording's
+    uint64_t age = 0;   // set by makeChunk: its chunk's age in the idle pool (FramePool::Chunk::age)
     explicit operator bool() const { return size != 0; }
 };
 
@@ -513,10 +514,12 @@ struct FramePool {
     // never a walk of every idle chunk (a burst's chunks stay idle until the reclaim step frees them).
     class Idle {
     public:
-        void push(const Allocation& a, bool fresh, uint64_t call = 0) {
+        // Its age: each shape's chunks are in age order (restore keeps it), which settle searches.
+        uint64_t push(const Allocation& a, bool fresh, uint64_t call = 0) {
             shapes_[{int(a.kind), a.bytes}].push_back({a, fresh, ++age_, call});
             ++count_, bytes_ += a.bytes;
             if (call) held_ += a.bytes;
+            return age_;
         }
         // The most recent idle chunk of exactly this kind and size.
         bool takeExact(MemKind kind, uint64_t size, Chunk& out) { return take(shapes_.find({int(kind), size}), out); }
@@ -541,17 +544,17 @@ struct FramePool {
                 }
             return false;
         }
-        // The chunk with this allocation id, if still idle and held by `call`, no longer held by it (its call ended).
-        bool settle(MemKind kind, uint64_t size, uint64_t id, uint64_t call) {
+        // The chunk pushed at `age`, if still idle and held by `call`, no longer held by it (its call ended). Found by
+        // its age, not by a walk of its shape's chunks (an admission's locked work is what it touched).
+        bool settle(MemKind kind, uint64_t size, uint64_t age, uint64_t call) {
             auto it = shapes_.find({int(kind), size});
             if (it == shapes_.end()) return false;
-            for (Chunk& c : it->second)
-                if (c.alloc.id == id && c.call == call) {
-                    c.call = 0;
-                    held_ -= c.alloc.bytes;
-                    return true;
-                }
-            return false;
+            auto& v = it->second;
+            auto c = std::lower_bound(v.begin(), v.end(), age, [](const Chunk& x, uint64_t a) { return x.age < a; });
+            if (c == v.end() || c->age != age || c->call != call) return false;
+            c->call = 0;
+            held_ -= c->alloc.bytes;
+            return true;
         }
         // Whether takeExact and takeAtLeast would find one (decide()'s dry run).
         bool hasExact(MemKind kind, uint64_t size) const {
@@ -1529,14 +1532,19 @@ public:
     // kept without allocating: a throw between a growth's reservation (takeChunk) and its make would strand the room
     // the growth counts.
     struct HeldChunks {
-        std::array<OwnChunk, 4 * kGrowthRetries> at;
+        struct Held {
+            MemKind kind = MemKind::Scratch;
+            uint64_t size = 0, age = 0;  // its shape, and its age there (Chunk::age): settled with no walk
+        };
+        std::array<Held, 4 * kGrowthRetries> at;
         size_t n = 0;
         uint64_t call() const { return uint64_t(reinterpret_cast<uintptr_t>(this)); }
-        bool add(const OwnChunk& o) {
+        bool room() const {
             assert(n < at.size() && "an admission held more chunks than its growth attempts can");
-            if (n == at.size()) return false;
-            at[n++] = o;
-            return true;
+            return n < at.size();
+        }
+        void add(const Held& h) {
+            if (room()) at[n++] = h;
         }
     };
     // Its bytes given back; `entries`: how many it put on the retire list (its own refusal's canComeBack counts them out).
@@ -1599,7 +1607,7 @@ public:
     }
     std::shared_ptr<Recording> recordOnce(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
                                           const GraphLabels&, Growth* need);
-    void giveChunk(BudgetImpl* root, const Allocation& a, bool fresh = false, uint64_t call = 0);
+    uint64_t giveChunk(BudgetImpl* root, const Allocation& a, bool fresh = false, uint64_t call = 0);  // its idle age
     // The reclaim step: retired objects freed; at an idle point the pools trimmed to their floors; under pressure every
     // idle chunk and all idle staging freed (counted). Called without the lock.
     void reclaimStep(bool idle);
@@ -3750,17 +3758,18 @@ bool DeviceImpl::makeChunk(Growth& g, uint64_t* made) {
     // Made: its chunk is the grower's, whose retry takes it; no one else is answered by it (no change marked).
     a.kind = g.kind;
     ++p.chunks, ++p.made, p.textureMade += g.kind == MemKind::Textures;
-    p.idle.push(a, true, g.call);  // an admission's own, held for it until it ends (admit)
+    g.age = p.idle.push(a, true, g.call);  // an admission's own, held for it until it ends (admit)
     idleOverLimit(g.root);
     if (made) *made = a.id;
     return true;
 }
 
-void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, bool fresh, uint64_t call) {
-    if (!a.id) return;
-    root->pool.idle.push(a, fresh, call);
+uint64_t DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, bool fresh, uint64_t call) {
+    if (!a.id) return 0;
+    const uint64_t age = root->pool.idle.push(a, fresh, call);
     idleOverLimit(root);
     if (idleLocked()) reclaimCv_.notify_all();
+    return age;
 }
 
 // ---- Kept images ----------------------------------------------------------------------------------------------------
@@ -4162,7 +4171,7 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
             DeviceLock l(d->m_);
             bool any = false;
             for (size_t i = 0; i < held.n; ++i)
-                any |= root->pool.idle.settle(held.at[i].kind, held.at[i].size, held.at[i].id, held.call());
+                any |= root->pool.idle.settle(held.at[i].kind, held.at[i].size, held.at[i].age, held.call());
             if (any && d->idleLocked()) d->reclaimCv_.notify_all();
         }
     } settle{this, b->root(), held};
@@ -4180,7 +4189,7 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
         }
         uint64_t made = 0;
         if (makeChunk(need, &made)) {
-            held.add({need.kind, need.size, made});  // made held for it (Growth::call); recorded before anything throws
+            held.add({need.kind, need.size, need.age});  // made held for it (Growth::call); recorded before a throw
             mine.push_back({need.kind, need.size, made});
         } else {
             DeviceLock l(m_);
@@ -4309,9 +4318,10 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
             const uint64_t call = retry && held ? held->call() : 0;
             if (call) need->call = call;
             for (Arena& x : f->arenas) {
-                // Recorded before it is marked, so a throw leaves no mark its call cannot find.
-                const bool hold = call && x.alloc.id && held->add({x.alloc.kind, x.alloc.bytes, x.alloc.id});
-                giveChunk(b->root(), x.alloc, retry, hold ? call : 0);
+                // Marked only with room to record it, and recorded with nothing that throws between.
+                const bool hold = call && x.alloc.id && held->room();
+                const uint64_t age = giveChunk(b->root(), x.alloc, retry, hold ? call : 0);
+                if (hold) held->add({x.alloc.kind, x.alloc.bytes, age});
             }
             f->arenas.clear();
             if (retry) {
