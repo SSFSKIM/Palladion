@@ -633,6 +633,8 @@ class Compiler(PresenceMixin):
         self._check_stretches()
         self._check_tilts()
         self._hooks("_check")
+        if "lens" in self.__dict__:
+            self.lens.restore_operands()
         self._check_following()
         from palladion.mobject import constant_points
 
@@ -649,6 +651,8 @@ class Compiler(PresenceMixin):
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         self.never_on_screen()
         self.trackers()
+        if "lens" in self.__dict__:
+            self.lens.check_live()
 
     # -- the frame clock (`Scene(frame_clock=...)`; C3's frame-clock plan) ---------------
     @property
@@ -2946,19 +2950,21 @@ class Compiler(PresenceMixin):
         including clips written inside a group but not a raw core tween."""
         return len(node.clips(prop)) == len(self.written.get((id(node), prop), ()))
 
-    def held(self, node: Node, prop: str, *, at: Item) -> tuple[float, ...] | None:
+    def held(self, node: Node, prop: str, *, at: Item, base=_current) -> tuple[float, ...] | None:
         """The components `node.prop` holds when `at` starts, read from the clips written
         (in `Animation._check`): the base, then the end of each clip the tree proves to end
         before `at` starts, in that order. None when that is not a number known at compile:
         an expression, a clip the tree does not order against `at` or against another one
         before it, a clip whose end is not a number (a spring, an additive tween, a value
         reading the engine's state), or a clip on the property this compile did not write.
-        `at`'s own clips (and a group's clip `at` alone writes) are not before it."""
+        `at`'s own clips (and a group's clip `at` alone writes) are not before it.
+        A morph's terminal paint, not its node's authoring default, is the
+        starting value of a later paint clip. Its caller passes that base."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
         if not self.recorded(node, prop):  # a clip this compile did not write
             return None
-        value = _numbers(node.base(prop), p.components)
+        value = _numbers(node.base(prop) if base is _current else base, p.components)
         if value is None:
             return None
         before = []

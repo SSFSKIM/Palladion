@@ -82,6 +82,7 @@ class Lens:
     def __init__(self, compiler):
         self.compiler = compiler
         self._restore: list[tuple] = []
+        self._bound: list[tuple] = []
         self._versions: dict[int, list[_Version]] = {}
         self._origins: dict[int, tuple] = {}
         self._strict: dict[int, list] = {}
@@ -89,11 +90,14 @@ class Lens:
         self._permits: set[tuple[int, int]] = set()
         self._pending: dict[int, list] = {}
         self._published: set[int] = set()
+        self._live_sources = {}
         for item in compiler.items:
             source = getattr(item, "_result_source", None)
             if source is not None:
                 for h in _family(source):
                     self._pending.setdefault(id(h), []).append(item)
+                    if h.node is not None:
+                        self._live_sources.setdefault(id(h.node), []).append(item)
 
     def _origin(self, h):
         return self._origins[id(h)][1] if id(h) in self._origins else h
@@ -245,11 +249,11 @@ class Lens:
         return (id(item), id(node)) in self._permits
 
     def prepare(self, item):
-        """Finish an affected item's hand-over at its own point in preorder.
+        """Keep projected operands through planning, emission and checking.
 
-        Keep authoring identities for the list model. Only the preparation
-        sees the substituted operands; its products, including any replayed
-        chain, live until this compile unwinds.
+        The list model must see authored handles, both before planning and
+        at presence. Products of the preparation live until the transaction
+        ends; projected operands are restored before the second model run.
         """
         from palladion.mobject.handle import settling
 
@@ -258,48 +262,116 @@ class Lens:
             return
         old = vars(item).copy()
         self._restore.append((item, old))
+        local = getattr(item, "_local_pairs", None)
+        if local is not None:
+            local()
         if producer:
-            # A wrapper is a shallow copy; pair buffers must be local too.
-            item._nodes, item._marked, item._ghosts = [], [], {}
             return
-        views = {id(h): self.view(item, h) for h in item._handles() if isinstance(h, Mobject)}
-        check = getattr(item, "_check_view_defaults", None)
-        if check is not None:
+
+        views = {id(h): self.view(item, h) for h in _operands(item)}
+        changed = any(id(v) != key for key, v in views.items())
+        if not _can_prepare(item):
+            if changed:
+                raise NotImplementedError(
+                    f"TRANSFORM_CONSUMER: {_site(item)} uses a prebuilt shape or copy of a transformed "
+                    "source. Use ReplacementTransform for the earlier play and name its target here.")
+            return
+
+        if (check := getattr(item, "_check_view_operands", None)) is not None:
+            check(views)
+        if (check := getattr(item, "_check_view_defaults", None)) is not None:
             check(views[id(item.mobject)])
         with settling():
             replay = getattr(item, "_replay_views", None)
             if replay is not None:
-                replay(views)
+                if changed:
+                    replay(views)
                 return
-            operands = {k: v for k, v in old.items() if id(v) in views}
-            try:
+            if changed:
+                operands = {k: v for k, v in old.items() if id(v) in views and views[id(v)] is not v}
+                self._bound.append((item, operands, old["mobjects"]))
                 item.mobjects = tuple(views.get(id(h), h) for h in old["mobjects"])
                 for k, v in operands.items():
                     setattr(item, k, views[id(v)])
-                item._prepare()
-            finally:
-                item.mobjects = old["mobjects"]
-                vars(item).update(operands)
+            item._prepare()
+
+    def check_live(self):
+        """An uncaptured reference to an original node has no item-time
+        operand to rebind. Do not let it silently read the hidden source."""
+        from .presence import _read_targets, _stated_exprs, _subtree
+        from .view import _exprs
+
+        if not self._live_sources:
+            return
+        compiler = self.compiler
+
+        def check(exprs, item=None):
+            for read in _read_targets(exprs):
+                for play in self._live_sources.get(id(read.node), ()):
+                    if item is not None and (item is play or compiler.before(item, play)):
+                        continue
+                    raise NotImplementedError(
+                        f"TRANSFORM_LIVE: a {read.channel} read of a source of {_site(play)} can outlive "
+                        "its original drawing. Follow the animation's .morph handle instead.")
+
+        nodes = _subtree(compiler.core.root)
+        if (view := compiler.s.__dict__.get("_view")) is not None:
+            nodes += _subtree(view)
+        for node in nodes:
+            if node.parent is not None and node.parent.type_name == "MorphPoints":
+                continue  # an invisible point or a copy the bake samples
+            check(_stated_exprs(node))
+            for clip in node.clips():
+                fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
+                check(_exprs(fields, []), compiler.item_of.get(id(clip.interval)))
+
+    def restore_operands(self):
+        for item, operands, subjects in reversed(self._bound):
+            item.mobjects = subjects
+            vars(item).update(operands)
+        self._bound.clear()
 
     def close(self):
+        self.restore_operands()
         for item, old in reversed(self._restore):
             vars(item).clear()
             vars(item).update(old)
         self._restore.clear()
 
 
+def _operands(item):
+    """Only operands consumed by this item. A group's children each have
+    their own start, possibly after an earlier member of a Succession."""
+    from .composition import AnimationGroup
+    from .owners import _named
+
+    if isinstance(item, AnimationGroup):
+        yield from (h for h, _ in _named(item, AnimationGroup))
+    else:
+        yield from (h for h in item._handles() if isinstance(h, Mobject))
+    if (source := item.__dict__.get("_copied_source")) is not None:
+        yield source
+
+
+def _can_prepare(item):
+    return (hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)) and not getattr(
+        item, "_requires_authored_family", False)
+
+
 def prepare_items(items):
-    """Decide which leaf preparations require a timeline point. Whole groups
-    still prepare their introducers at hand-over, before planning begins."""
+    """A group still prepares its introducers at hand-over. It must not
+    silently use a prebuilt shape after its input is transformed."""
+    from .animation import Animation
+
     sources = [h for it in items if (h := getattr(it, "_result_source", None)) is not None]
     touched = {id(m) for h in sources for m in _family(h)}
     for item in items:
         item.__dict__.pop("_deferred", None)
-        if touched and getattr(item, "_result_source", None) is None and (
-                hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)):
-            if any(id(m) in touched for h in item._handles() if isinstance(h, Mobject) for m in _family(h)):
-                item.__dict__.pop("_prepared", None)
-                item.__dict__.pop("_framed", None)
+        if touched and isinstance(item, Animation) and getattr(item, "_result_source", None) is None:
+            if any(id(m) in touched for h in _operands(item) for m in _family(h)):
                 item._deferred = True
-                continue
+                if _can_prepare(item):
+                    item.__dict__.pop("_prepared", None)
+                    item.__dict__.pop("_framed", None)
+                    continue
         item._prepare()

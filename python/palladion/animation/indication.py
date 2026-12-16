@@ -238,6 +238,7 @@ class ShowPassingFlashWithThinningStrokeWidth(AnimationGroup):
     def __init__(self, vmobject, n_segments: int = 10, time_width: float = 0.1, remover: bool = True, *,
                  key: str | None = None, **kwargs):
         _handles_only([vmobject], type(self).__name__)
+        self._copied_source = vmobject
         self.n_segments, self.time_width, self.remover = n_segments, time_width, remover
         max_stroke_width = vmobject.get_stroke_width()
         flashes = []

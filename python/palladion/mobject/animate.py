@@ -958,9 +958,8 @@ class _View:
         if self._turned:
             return self._turned_box(which, ops)
         c = self._vs.captured
-        endpoint = getattr(type(self._real), "box_node", None)
-        if endpoint is not None:
-            node = endpoint(self._real)
+        # Read the actual result. An endpoint can move independently
+        # after the morph, and a later item may have moved the result.
         lo = [Lin.of(node.read_box(which, d, captured=c)) for d in range(3)]
         hi = [Lin.of(node.read_box(which, d + 3, captured=c)) for d in range(3)]
         for op in ops:

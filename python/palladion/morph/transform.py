@@ -93,6 +93,9 @@ class Transform(Morphing):
                          name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
                          introducer=introducer, key=key)
 
+    def drawn_elsewhere(self):
+        return [(self.mobject, self.target_mobject, "play_and_after")]
+
     @property
     def _result_source(self):
         return self.mobject

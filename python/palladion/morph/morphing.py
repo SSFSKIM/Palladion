@@ -150,6 +150,12 @@ class Morphing(ManimAnimation):
         self._compiler, self._held_at = None, None  # the compile asking, and the item that plays this (`_plan_as`)
         self._marked: list[Mobject] = []  # a read-only handle on each pair's node, which keeps its node's mark
 
+    def _local_pairs(self):
+        """Keep the drawing shell, not a previous export's pairs. Wrappers
+        are shallow copies; no buffer below the shell may be shared."""
+        self._nodes, self._marked, self._ghosts = [], [], {}
+        self._single = None
+
     # -- what a subclass says --------------------------------------------------------
     def _families(self) -> list[tuple[End, End]]:
         """The aligned pairs (source end, target end), in Manim's order."""
