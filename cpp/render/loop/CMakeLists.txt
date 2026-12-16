@@ -13,14 +13,32 @@ add_library(pld_loop_model OBJECT tests/model.cpp)
 target_link_libraries(pld_loop_model PUBLIC pld_loop)
 target_compile_options(pld_loop_model PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
 
-# The model's worlds, its named cases and its mutants (M1).
-pld_test(pld_loop_model_test SOURCES tests/model_test.cpp DEPS pld_loop_model)
-# The model explores every world to its unit bound (a million transitions each): under ASan that took 1674 s on
-# palladion-cpu at b8916f4ca, close to the sanitize build's 1800 s default, and the ring worlds since add three more.
+# The model's worlds, its named cases and its mutants (M1). One binary (the long job and hand runs run it whole), run
+# by ctest as shards: gtest's own sharding (GTEST_TOTAL_SHARDS, GTEST_SHARD_INDEX) gives each test, a world with its
+# mutants and named cases, to exactly one shard, so the preset's ctest jobs run them across cores. Whole on one core
+# the model outgrew ctest's caps under gate load (release past 600 s at 4ef00e33d on palladion-cpu, ASan past 3600 s
+# at 487666d5a). pld_loop_model_shards_cover fails if a test is in no shard or in two.
+add_executable(pld_loop_model_test tests/model_test.cpp)
+target_compile_options(pld_loop_model_test PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
+target_link_libraries(pld_loop_model_test PRIVATE pld_loop_model GTest::gtest_main)
+set(_pld_loop_model_shards 12)
+# Each shard's cap: SHARD_TIMEOUT_NOTE.
 if(PALLADION_SANITIZE)
-  set_tests_properties(pld_loop_model_test PROPERTIES TIMEOUT 3600)
+  set(_pld_loop_shard_timeout 1800)
+else()
+  set(_pld_loop_shard_timeout 600)
 endif()
-target_compile_options(pld_loop_model_test PRIVATE ${_pld_loop_prefix_map})
+math(EXPR _pld_loop_last_shard "${_pld_loop_model_shards} - 1")
+foreach(i RANGE ${_pld_loop_last_shard})
+  add_test(NAME pld_loop_model_test_shard_${i} COMMAND pld_loop_model_test)
+  set_tests_properties(pld_loop_model_test_shard_${i} PROPERTIES
+    ENVIRONMENT "GTEST_TOTAL_SHARDS=${_pld_loop_model_shards};GTEST_SHARD_INDEX=${i}"
+    TIMEOUT ${_pld_loop_shard_timeout})
+endforeach()
+add_test(NAME pld_loop_model_shards_cover
+  COMMAND ${CMAKE_COMMAND} -DBIN=$<TARGET_FILE:pld_loop_model_test> -DSHARDS=${_pld_loop_model_shards}
+          -DDIR=${CMAKE_CURRENT_BINARY_DIR}/model_shards -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/shards_cover.cmake)
+set_tests_properties(pld_loop_model_shards_cover PROPERTIES TIMEOUT 120)
 
 # The production driver (engine.h): the core on threads against the layer and N3's instances.
 find_package(Threads REQUIRED)

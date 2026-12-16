@@ -18,6 +18,28 @@
 namespace palladion::render::loop::model {
 namespace {
 
+// The shard manifest (CMakeLists.txt's model shards): with PLD_LOOP_SHARD_MANIFEST set, the binary writes the tests
+// this process would run (after gtest's filter and its sharding, GTEST_TOTAL_SHARDS and GTEST_SHARD_INDEX) to that
+// file, one per line, and exits before running any. The shards' cover check compares their union with the whole set.
+class ShardManifest : public ::testing::Environment {
+ public:
+  void SetUp() override {
+    const char* path = std::getenv("PLD_LOOP_SHARD_MANIFEST");
+    if (!path || !*path) return;
+    std::FILE* f = std::fopen(path, "w");
+    if (!f) std::exit(3);
+    const ::testing::UnitTest& u = *::testing::UnitTest::GetInstance();
+    for (int i = 0; i < u.total_test_suite_count(); ++i) {
+      const ::testing::TestSuite& ts = *u.GetTestSuite(i);
+      for (int j = 0; j < ts.total_test_count(); ++j)
+        if (ts.GetTestInfo(j)->should_run()) std::fprintf(f, "%s.%s\n", ts.name(), ts.GetTestInfo(j)->name());
+    }
+    std::fclose(f);
+    std::exit(0);
+  }
+};
+[[maybe_unused]] ::testing::Environment* const kShardManifest = ::testing::AddGlobalTestEnvironment(new ShardManifest);
+
 constexpr Key kK = 7;  // a product key
 
 JobPlan job(JobId id, std::uint32_t positions, std::uint64_t bytes = 1, std::uint32_t ring = 0,
