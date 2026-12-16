@@ -428,6 +428,36 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
   }
 }
 
+// Private differential: run on the old and new registry with the same
+// workloads. Diff the ordered sites, not rounded pass totals.
+TEST(View3dRecord, PriceWitness) {
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    for (U width : {320u, 1920u, 3840u}) {
+      for (U bound : {0u, 1'000'000u, 8'000'000u}) {
+        for (auto count : {CountLinks::Granted, CountLinks::Requested}) {
+          testing::with_pressure(trace->device(), width, width * 9 / 16, 1, 64, false, bound,
+            [&](InstanceContext& ctx) {
+              auto made = instantiate(ctx);
+              ASSERT_TRUE(made.instance) << made.error;
+              const auto& unit = made.instance->units.at(0);
+              U sites = 0;
+              for (const auto& s : unit.passes) {
+                if (s.kind != PassSite::Kind::Work || !s.estimated) continue;
+                const auto& w = made.instance->works[s.work];
+                std::cout << "price:" << U(cls) << ':' << width << ':' << bound << ':' << U(count) << ':'
+                          << w.implementation << ':' << w.fragment->passes.at(s.tmpl).name << ':' << s.repetition
+                          << ':' << s.chunk.begin << ':' << s.chunk.end << ':' << s.estimate_ps << '\n';
+                ++sites;
+              }
+              ASSERT_GE(sites, 6u);
+            }, false, count);
+        }
+      }
+    }
+  }
+}
+
 // No estimate of mesh density decides a frame. CPU only: even a packed
 // 512-layer stack with an offscreen outlier follows the same bounded
 // schedule, with actual work assigned by the GPU after the list build.

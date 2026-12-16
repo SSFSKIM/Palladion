@@ -845,6 +845,9 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
       if (site.kind != PassSite::Kind::Work) continue;
       const auto& work = inst.instance->works[site.work];
       const auto& pass = work.fragment->passes.at(site.tmpl);
+      if (trace && site.estimated)
+        std::cout << "price:w3d:" << U(d.deviceClass()) << ':' << work.implementation << ':' << pass.name << ':'
+                  << site.repetition << ':' << site.chunk.begin << ':' << site.chunk.end << ':' << site.estimate_ps << '\n';
       if (pass.kind != gpu::PassKind::Compute) continue;
       ASSERT_TRUE(site.estimated);
       if (cut && site.estimate_ps > A(tight_ns) * 1000) {
