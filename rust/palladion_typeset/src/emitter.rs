@@ -227,6 +227,9 @@ impl Converter {
 
         match elem.kind() {
             TokenWhiteSpace => {}
+            // TeX skips the end of a line after a control word, and the next line's
+            // indentation with it
+            TokenLineBreak if matches!(self.mode, LaTeXMode::Text) && self.skip_next_space => return Ok(()),
             _ => {
                 self.skip_next_space = false;
             }
@@ -265,6 +268,9 @@ impl Converter {
             }
             ItemCurly => {
                 self.convert_curly_group(f, elem, spec)?;
+            }
+            ClauseLR if matches!(self.mode, LaTeXMode::Text) => {
+                Err("\\left and \\right are not supported in text mode")?;
             }
             ClauseLR => {
                 self.convert_clause_lr(f, elem, spec)?;
@@ -456,7 +462,9 @@ impl Converter {
                 if matches!(self.mode, LaTeXMode::Math) {
                     f.write_str("space.nobreak ")?;
                 } else {
-                    f.write_str("\\~")?;
+                    // TeX's tie: an interword space that is not a break; Typst's `~` is the
+                    // face's no-break space (a backslash would make it a literal tilde)
+                    f.write_char('~')?;
                 }
             }
             TokenAmpersand => match self.env {
@@ -473,7 +481,10 @@ impl Converter {
                 // a final `\\` starts no row in TeX: no strut for it
                 let more = std::iter::successors(elem.next_sibling_or_token(), |e| e.next_sibling_or_token())
                     .any(|e| !e.kind().is_trivia() && !matches!(e.kind(), ItemEnd | ItemNewLine));
-                match self.env {
+                // in a run of text (`\text{a\\b}` in a matrix cell) a line break, whatever
+                // environment the run is in
+                let env = if matches!(self.mode, LaTeXMode::Text) { LaTeXEnv::None } else { self.env };
+                match env {
                     LaTeXEnv::Matrix => {
                         f.write_str("zws ;")?;
                         if more && self.matrix_strut {
@@ -615,6 +626,14 @@ impl Converter {
             prev = self.enter_env(LaTeXEnv::MathCurlyGroup);
             enter_new_env = true;
         }
+        // a group in text mode that holds a font declaration (`{\small …}`, `{\bf …}`)
+        // is a Typst content block, which ends the declaration's set rule where TeX's
+        // group ends it
+        let scoped = matches!(self.mode, LaTeXMode::Text)
+            && elem.as_node().unwrap().children().any(|c| c.kind() == ItemCmd && text_declaration(&c).is_some());
+        if scoped {
+            f.write_str("#[")?;
+        }
         // whether to add zws for empty curly group
         let mut zws = true;
         for child in elem.as_node().unwrap().children_with_tokens() {
@@ -634,6 +653,9 @@ impl Converter {
             if enter_new_env {
                 self.exit_env(prev);
             }
+        }
+        if scoped {
+            f.write_str("]")?;
         }
         Ok(())
     }
@@ -807,6 +829,12 @@ impl Converter {
         let name = elem.as_token().unwrap().text();
         // remove prefix \
         let name = &name[1..];
+        if matches!(self.mode, LaTeXMode::Text) {
+            return match crate::textmode::symbol(name) {
+                Some(sym) => self.write_text_symbol(f, sym),
+                None => Err(format!("\\{name} is not supported in text mode").into()),
+            };
+        }
         // get cmd_shape and arg_shape from spec
         let cmd_shape = spec
             .get_cmd(name)
@@ -1311,6 +1339,138 @@ impl Converter {
     }
 
     /// Convert normal command
+    /// Writes what LaTeX's text mode sets for a command without arguments.
+    fn write_text_symbol(&mut self, f: &mut Out, sym: crate::textmode::TextSym) -> Result<(), ConvertError> {
+        use crate::textmode::TextSym;
+        match sym {
+            TextSym::Chars(s) => write_text_chars(f, s)?,
+            // the face's no-break space: TeX's interword space, kept where Typst would
+            // trim or collapse a plain one (`\ \ `, at a box's edge)
+            TextSym::Interword => f.write_char('~')?,
+            TextSym::Space(w) => write!(f, "#h({w:.6}em);")?,
+            TextSym::Ellipsis => {
+                for _ in 0..3 {
+                    write!(f, "\\.#h({:.6}em);", 1.0 / 6.0)?;
+                }
+            }
+            TextSym::Nothing => {}
+        }
+        Ok(())
+    }
+
+    /// A command in text mode, set as LaTeX's text mode sets it (`textmode`). Returns
+    /// Ok(false) for a command whose conversion is the general one (a text-style command
+    /// such as `\textbf`, whose Typst name is a markup call). A command whose
+    /// specification names only a math-mode value is refused: written into a run of text,
+    /// that name would be set as letters (`quad`, `hash`).
+    fn convert_text_command(
+        &mut self,
+        f: &mut Out,
+        name: &str,
+        args: &[LatexSyntaxElem],
+        spec: &CommandSpec,
+    ) -> Result<bool, ConvertError> {
+        let arguments: Vec<&LatexSyntaxElem> = args.iter().filter(|a| a.kind() == LatexSyntaxKind::ClauseArgument).collect();
+        if let Some(mark) = crate::textmode::accent(name) {
+            let [arg] = arguments[..] else { return Err(format!("\\{name} needs the letter it accents").into()) };
+            // the base and its combining mark; shaping composes them where the face has
+            // the precomposed letter, attributed to the command.
+            let before = f.buf.len();
+            let records = f.map.len();
+            self.convert(f, arg.clone(), spec)?;
+            if f.buf.len() == before {
+                // `\~{}`: the accent alone, as its spacing form
+                let lone = crate::textmode::spacing_accent(name)
+                    .ok_or_else(|| format!("\\{name} needs a letter to accent"))?;
+                write_text_chars(f, lone)?;
+            } else {
+                f.write_char(mark)?;
+            }
+            // the letter's own records go: the command's record, which the caller adds over
+            // all of this, is then the innermost over the glyph the letter and mark make
+            f.map.truncate(records);
+            return Ok(true);
+        }
+        if name.is_empty() {
+            // `\ ` (the lexer keeps the space as its own token): TeX's control space
+            f.write_char('~')?;
+            self.skip_next_space = true;
+            return Ok(true);
+        }
+        if let Some(decl) = crate::textmode::declaration(name) {
+            // to the end of the enclosing group (a scoped content block, or the text
+            // command's argument); a greedy form (`\bf`) holds that rest as its argument
+            if !decl.is_empty() {
+                write!(f, "#set text({decl});")?;
+            }
+            // TeX skips the spaces after a control word
+            self.skip_next_space = true;
+            for arg in arguments {
+                for child in arg.as_node().unwrap().children_with_tokens() {
+                    self.convert(f, child, spec)?;
+                }
+            }
+            return Ok(true);
+        }
+        // TeX skips the spaces after a control word (`\quad x`, `\ldots x`); the lexer
+        // keeps them as tokens
+        let word = name.chars().all(|c| c.is_ascii_alphabetic());
+        if arguments.is_empty() {
+            if let Some(sym) = crate::textmode::symbol(name) {
+                self.write_text_symbol(f, sym)?;
+                self.skip_next_space = word;
+                return Ok(true);
+            }
+        }
+        match name {
+            "hspace" => {
+                let [arg] = arguments[..] else { return Err("\\hspace needs a length".into()) };
+                let text = arg.as_node().unwrap().text().to_string();
+                let len = crate::textmode::dimen(unbrace(text.trim()))
+                    .ok_or_else(|| format!("\\hspace: {text} is not a length the library reads"))?;
+                // em and ex are the current font's; every other unit is absolute
+                match len {
+                    crate::textmode::Dimen::Em(v) => write!(f, "#h({v:.6}em);")?,
+                    crate::textmode::Dimen::Pt(v) => write!(f, "#h({v:.6}pt);")?,
+                }
+                return Ok(true);
+            }
+            "textsuperscript" | "textsubscript" => {
+                let [arg] = arguments[..] else { return Err(format!("\\{name} needs an argument").into()) };
+                let kind = if name == "textsuperscript" { crate::text::Script::Super } else { crate::text::Script::Sub };
+                f.write_str(&crate::text::shift_open(kind))?;
+                self.convert(f, arg.clone(), spec)?;
+                f.write_str("];")?;
+                return Ok(true);
+            }
+            _ => {}
+        }
+        let Some(shape) = spec.get_cmd(name) else {
+            return Err(format!("unknown command: \\{name}").into());
+        };
+        let alias = shape.alias.as_deref().unwrap_or(name);
+        if alias.starts_with('#') {
+            return Ok(false);
+        }
+        if arguments.is_empty() && matches!(shape.args, ArgShape::Right { pattern: ArgPattern::None }) {
+            if name == "newline" {
+                // a forced line break, as `\\` in a run of text
+                f.write_str("\\ ")?;
+                self.skip_next_space = true;
+                return Ok(true);
+            }
+            // a math symbol or operator in text: LaTeX sets it in math after "Missing $
+            // inserted"; its characters here
+            let set = text_alias(alias).or_else(|| typst_op(alias).map(|(text, _)| text.to_string()));
+            if let Some(set) = set {
+                write_text_chars(f, &set)?;
+                self.skip_next_space = word;
+                return Ok(true);
+            }
+        }
+        Err(format!("\\{name} is not supported in text mode").into())
+    }
+
     fn convert_normal_command(
         &mut self,
         f: &mut Out,
@@ -1329,6 +1489,15 @@ impl Converter {
             .filter(|node| node.kind() != LatexSyntaxKind::ClauseCommandName)
             .collect::<Vec<_>>();
 
+        if matches!(self.mode, LaTeXMode::Text) && self.convert_text_command(f, name, &args, spec)? {
+            return Ok(());
+        }
+        if matches!(self.mode, LaTeXMode::Math)
+            && crate::textmode::accent(name).is_some()
+            && spec.get_cmd(name).is_some_and(|c| c.alias.is_none())
+        {
+            return Err(format!("\\{name} is a text accent; LaTeX refuses it in math mode").into());
+        }
         if matches!(self.mode, LaTeXMode::Math) && self.try_native(f, name, elem.text_range().start().into(), &args, spec)? {
             return Ok(());
         }
@@ -1385,11 +1554,16 @@ impl Converter {
 
         // hack for textbf and textit
         if matches!(self.mode, LaTeXMode::Text) {
-            if name == "textbf" {
-                typst_name = "#strong";
-            } else if name == "textit" {
-                typst_name = "#emph";
-            }
+            // \textbf and \textit select a series and a shape whatever the text around
+            // them (\emph alone toggles); \textup, \textmd and \textnormal reset them
+            typst_name = match name {
+                "textbf" => "#text(weight: \"bold\")",
+                "textit" | "textsl" => "#text(style: \"italic\")",
+                "textup" => "#text(style: \"normal\")",
+                "textmd" => "#text(weight: \"regular\")",
+                "textnormal" => "#text(style: \"normal\", weight: \"regular\")",
+                _ => typst_name,
+            };
         }
 
         if matches!(self.mode, LaTeXMode::Math) && typst_name.starts_with('#') {
@@ -1962,6 +2136,50 @@ fn long_arrow(name: &str) -> Option<&'static str> {
         "Longleftrightarrow" | "iff" => "\u{21D0}\u{21D2}",
         _ => return None,
     })
+}
+
+/// Characters of a run of text as Typst markup: ASCII punctuation escaped, so that
+/// markup reads none of it (`#`, `$`, `*`, `_`, a label's `<`).
+fn write_text_chars(f: &mut Out, s: &str) -> fmt::Result {
+    for c in s.chars() {
+        if c.is_ascii_punctuation() {
+            f.write_char('\\')?;
+        }
+        f.write_char(c)?;
+    }
+    Ok(())
+}
+
+/// The characters a symbol's specification alias stands for, for a run of text: a Typst
+/// symbol name (`arrow.l.dash`), a math shorthand (`<=>`), literal characters (`≎`, `\{`),
+/// or a sequence of these (`::approx`); `None` when any of it is none of these.
+fn text_alias(alias: &str) -> Option<String> {
+    if let Some(c) = typst_sym_char_raw(alias) {
+        return Some(c.to_string());
+    }
+    if let Some(c) = shorthand_char(alias) {
+        return Some(c.to_string());
+    }
+    let mut out = String::new();
+    let mut rest = alias.strip_prefix('\\').filter(|r| r.chars().count() == 1).unwrap_or(alias);
+    while let Some(c) = rest.chars().next() {
+        if c.is_ascii_alphabetic() {
+            let end = rest.find(|c: char| !(c.is_ascii_alphabetic() || c == '.')).unwrap_or(rest.len());
+            out.push_str(typst_sym_char_raw(rest[..end].trim_end_matches('.'))?);
+            rest = &rest[end..];
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    Some(out)
+}
+
+/// The text-mode font declaration a command node makes (`\small`, `\bf`, `\itshape`).
+fn text_declaration(n: &SyntaxNode) -> Option<&'static str> {
+    let cmd = CmdItem::cast(n.clone())?;
+    let name = cmd.name_tok()?;
+    crate::textmode::declaration(name.text().strip_prefix('\\')?)
 }
 
 fn unbrace(s: &str) -> &str {

@@ -32,6 +32,7 @@ mod texclass_table;
 mod script_chars_table;
 mod texspace;
 mod text;
+mod textmode;
 mod world;
 
 pub use math::MAX_SOURCE_BYTES;
