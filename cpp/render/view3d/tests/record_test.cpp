@@ -358,6 +358,32 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
   }
 }
 
+TEST(View3dRecord, ColourTargetSupportAloneCannotAuthorizeAView) {
+  for (auto count : {CountLinks::Granted, CountLinks::Requested}) {
+    Registry r;
+    register_today_kinds(r);
+    register_engine_forms(r);
+    register_graph_tuning(r);
+    register_view3d(r, ViewStorage::Stored, count);
+    const auto registry = r.freeze();
+    const auto preset = builtin_preset("preview", *registry);
+    ASSERT_TRUE(preset);
+    for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+      SCOPED_TRACE(view_implementation(cls, count));
+      const auto full = gpu::trace::factsFor(cls);
+      std::string why;
+      ASSERT_TRUE(resolve_preset(*preset, *registry, cls, full, &why)) << why;
+      gpu::DeviceFacts colour_only;
+      colour_only.backend = full.backend;
+      colour_only.limits = full.limits;
+      colour_only.sampleCounts = full.sampleCounts;
+      ASSERT_NE(colour_only.sampleCounts & 4, 0u);
+      EXPECT_FALSE(resolve_preset(*preset, *registry, cls, colour_only, &why));
+      EXPECT_NE(why.find("engine.view3d"), std::string::npos) << why;
+    }
+  }
+}
+
 TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) {
   // An orthographic 8 x 4 view at 32 pixels per unit. The camera translation
   // cancels the mesh's local x offset and lifts its triangle above mid-frame.
