@@ -1198,7 +1198,7 @@ class _View:
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None):
         from .placement import _direction, _linear_number
 
-        a, axis_ = _linear_number(angle, "rotate"), _direction(axis)
+        a, axis_ = _linear_number(angle, "rotate", animated=True), _direction(axis)
         if abs(axis_[0]) > _TOL or abs(axis_[1]) > _TOL or axis_[2] == 0:
             raise NotImplementedError(f"`.animate.{_caller_name()}` of {self._real!r} about an axis other than OUT turns "
                                       "it out of the plane, which Manim interpolates along chords: write Rotate "

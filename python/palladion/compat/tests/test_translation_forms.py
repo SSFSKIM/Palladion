@@ -8,18 +8,11 @@ import pytest
 
 import palladion
 import palladion.expr
+from palladion.compat.tests.remedy import AUTHOR, builds, refusal, remedy, rewrite, run, span
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import using_measure_provider
 from palladion.theme import LEFT, ORIGIN, RIGHT
 from palladion.timeline import Scene, Sequential, Wait
-
-
-def _refused(op, code: str = "MANIM_FORM_UNSUPPORTED") -> str:
-    with pytest.raises(DiagnosticError) as info:
-        op()
-    e = info.value
-    assert e.code == code and (e.file, e.line) == (__file__, op.__code__.co_firstlineno), str(e)
-    return str(e)
 
 
 def test_transform_matching_tex_is_refused_naming_transform_matching_shapes_which_builds() -> None:
@@ -27,16 +20,12 @@ def test_transform_matching_tex_is_refused_naming_transform_matching_shapes_whic
 
     with using_measure_provider(signed.signed()):
         a, b = palladion.MathTex("x^2 + y"), palladion.MathTex("y + x^2")
-        text = _refused(lambda: palladion.TransformMatchingTex(a, b))
-        assert "write `TransformMatchingShapes(a, b)`" in text, text
+        text = refusal(lambda: palladion.TransformMatchingTex(a, b))
         with pytest.raises(DiagnosticError, match="MANIM_FORM_UNSUPPORTED"):
             type("Mine", (palladion.TransformMatchingTex,), {})
         assert not isinstance(a, palladion.TransformMatchingTex)
         # the remedy, as worded
-        scene = Scene(fps=30)
-        scene.add(a)
-        scene.timeline = Sequential(palladion.TransformMatchingShapes(a, b), Wait(1 / 30))
-        assert scene.to_wire()
+        builds(a, timeline=Sequential(remedy(text, "TransformMatchingShapes(", a=a, b=b), Wait(1 / 30)))
 
 
 # -- shapes edited by a value that varies ------------------------------------------------------
@@ -84,153 +73,143 @@ def test_a_turn_by_an_expression_turns_an_expression_path_by_manims_matrix() -> 
 
 
 def test_a_turn_by_an_expression_of_a_constant_path_is_refused_naming_the_expression_path_which_builds() -> None:
-    t = palladion.ValueTracker(0.4)
-    text = _refused(lambda: palladion.Ellipse(width=2, height=1).rotate(t.get_value()))
-    assert "`Ellipse(..., expression_points=True)`" in text and "`tracker.base`" in text, text
+    tracker = palladion.ValueTracker(0.4)
+    line = "Ellipse(width=2, height=1).rotate(tracker.get_value())"
+    text = refusal(lambda: run(line, tracker=tracker), site=(AUTHOR, 1))
     with pytest.raises(TypeError):  # still the refusal of a value of the wrong kind
-        palladion.Circle().rotate(t.get_value())
-    # the remedies, as worded
-    _builds(palladion.Ellipse(width=2, height=1, expression_points=True).rotate(t.get_value()),
-            palladion.Ellipse(width=2, height=1).rotate(t.base))
+        palladion.Circle().rotate(tracker.get_value())
+    # the remedies, as worded: a path made an expression path when it is made, and the tracker's number now
+    follows = remedy(text, "Ellipse(", args="width=2, height=1").rotate(tracker.get_value())
+    assert np.allclose(_At(0.7)(follows.points), palladion.Ellipse(width=2, height=1).rotate(0.7).points, atol=1e-12)
+    now = run(rewrite(text, line), tracker=tracker)
+    assert np.allclose(now.points, palladion.Ellipse(width=2, height=1).rotate(0.4).points)
+    builds(follows, now)
 
 
 def test_a_scale_by_a_trackers_value_at_construction_names_the_trackers_number_and_the_expression_path() -> None:
-    t = palladion.ValueTracker(1.5)
-    text = _refused(lambda: palladion.Square().scale(t.get_value()))
-    assert "`Square(..., expression_points=True)`" in text and "write `tracker.base` in place of each `tracker.get_value()` in the scale" in text, text
+    tracker = palladion.ValueTracker(1.5)
+    line = "Square().scale(tracker.get_value())"
+    text = refusal(lambda: run(line, tracker=tracker), site=(AUTHOR, 1))
     group = palladion.VGroup(palladion.Square(), palladion.Circle())
-    text = _refused(lambda: group.scale(t.get_value()))
-    assert "`Square(..., expression_points=True)`" in text, text
+    assert "`Square(..., expression_points=True)`" in refusal(lambda: group.scale(tracker.get_value()))
     # the remedies, as worded: Manim's number now, or a scale that follows the tracker
-    now = palladion.Square().scale(t.base)
+    now = run(rewrite(text, line), tracker=tracker)
     assert np.allclose(now.points, palladion.Square().scale(1.5).points)
-    follows = palladion.Square(expression_points=True).scale(t.get_value())
+    follows = remedy(text, "Square(", args="").scale(tracker.get_value())
     assert np.allclose(_At(2.0)(follows.points), palladion.Square().scale(2.0).points)
-    _builds(now, follows)
-    # a scale by an expression of time alone names no tracker
-    text = _refused(lambda: palladion.Square().scale(1 + palladion.expr.time()))
-    assert "tracker.base" not in text and "`Square(..., expression_points=True)`" in text, text
-    # nor does one whose tracker starts from a value that varies: its base is no number either
+    builds(now, follows)
+    # where the tracker's base in place of each read leaves an expression, no tracker's number is named: a
+    # scale by time alone, by a tracker's value and time together, or by a tracker whose own value varies
     varying = palladion.ValueTracker(1 + palladion.expr.time())
-    text = _refused(lambda: palladion.Square().scale(2 * varying.get_value()))
-    assert "tracker.base" not in text and "`Square(..., expression_points=True)`" in text, text
+    for by in ("1 + time()", "tracker.get_value() + time()", "2 * varying.get_value()"):
+        line = f"Square().scale({by})"
+        text = refusal(lambda: run(line, tracker=tracker, varying=varying, time=palladion.expr.time),
+                       site=(AUTHOR, 1))
+        assert "tracker.base" not in text, text
+        follows = remedy(text, "Square(", args="")  # the expression path still builds, and follows the value
+        builds(run(f"mob.scale({by})", mob=follows, tracker=tracker, varying=varying, time=palladion.expr.time))
     # where its base is a number, the sentence stands, and replacing the read as worded builds
-    text = _refused(lambda: palladion.Square().scale(2 * t.get_value()))
-    assert "write `tracker.base` in place of each `tracker.get_value()` in the scale" in text, text
-    replaced = palladion.Square().scale(2 * t.base)
+    line = "Square().scale(2 * tracker.get_value())"
+    replaced = run(rewrite(refusal(lambda: run(line, tracker=tracker), site=(AUTHOR, 1)), line), tracker=tracker)
     assert np.allclose(replaced.points, palladion.Square().scale(3.0).points)
-    _builds(replaced)
+    builds(replaced)
 
 
-def test_a_shear_by_a_value_of_a_constant_path_names_the_timelines_apply_matrix_which_builds() -> None:
-    # a shear has no `.animate` form (its recorder takes no off-diagonal matrix): the refusal names ApplyMatrix
-    t = palladion.ValueTracker(0.5)
-    text = _refused(lambda: palladion.Square().apply_matrix([[1, t.get_value()], [0, 1]]))
-    assert "`ApplyMatrix(matrix, mob)`" in text and "mob.animate.apply_matrix" not in text, text
-    # the remedy, as worded, with a number in place of the value
-    sq = palladion.Square()
-    scene = Scene(fps=30)
-    scene.add(sq)
-    scene.timeline = Sequential(palladion.ApplyMatrix([[1, 0.5], [0, 1]], sq), Wait(1 / 30))
-    assert scene.to_wire()
+# Each edit an expression path takes by a value, as an author writes its arguments: `{v}` the value.
+_EDITS = {"rotate": "{v}", "scale": "{v}", "stretch": "{v}, 0", "apply_matrix": "[[1, {v}], [0, 1]]"}
+_READ = "tracker.get_value()"
 
 
-
-# Each edit an expression path takes by a value: how it is written with the value, with a number,
-# and on the timeline with a number (the form the refusal names).
-_EDITS = {
-    "rotate": (lambda m, v: m.rotate(v), lambda m: m.animate.rotate(0.4)),
-    "scale": (lambda m, v: m.scale(v), lambda m: m.animate.scale(0.4)),
-    "stretch": (lambda m, v: m.stretch(v, 0), lambda m: m.animate.stretch(0.4, 0)),
-    "apply_matrix": (lambda m, v: m.apply_matrix([[1, v], [0, 1]]),
-                     lambda m: palladion.ApplyMatrix([[1, 0.4], [0, 1]], m)),
-}
-
-
-def _refused_edit(op) -> str:
-    """The refusal of an edit `_EDITS` writes: MANIM_FORM_UNSUPPORTED at the edit's own line there."""
-    with pytest.raises(DiagnosticError) as info:
-        op()
-    e = info.value
-    assert e.code == "MANIM_FORM_UNSUPPORTED" and e.file == __file__, str(e)
-    return str(e)
+def _on_the_timeline(text: str, what: str, mob, tracker):
+    """The timeline's form `text` names for the edit `what` of `mob`, with the numbers it names: the
+    tracker's number now in place of each read."""
+    numbers = rewrite(text, _EDITS[what].format(v=_READ))
+    if what == "apply_matrix":  # a shear has no `.animate` form (its recorder takes no off-diagonal matrix)
+        assert "mob.animate.apply_matrix" not in text, text
+        return remedy(text, "ApplyMatrix(", mob=mob, matrix=run(numbers, tracker=tracker))
+    return remedy(text, f"mob.animate.{what}(", args=numbers, mob=mob, tracker=tracker)
 
 
 @pytest.mark.parametrize("what", sorted(_EDITS))
 def test_each_remedy_of_an_expression_edit_of_a_constant_path_builds_as_worded(what) -> None:
-    edit, timeline = _EDITS[what]
-    t = palladion.ValueTracker(0.4)
-    text = _refused_edit(lambda: edit(palladion.Square(), t.get_value()))
-    form = "`ApplyMatrix(matrix, mob)`" if what == "apply_matrix" else f"`mob.animate.{what}(...)`"
-    assert "`Square(..., expression_points=True)`" in text and form in text, text
+    tracker = palladion.ValueTracker(0.4)
+    line = f"mob.{what}({_EDITS[what].format(v=_READ)})"
+    text = refusal(lambda: run(line, mob=palladion.Square(), tracker=tracker), site=(AUTHOR, 1))
+    manims = run(f"mob.{what}({_EDITS[what].format(v='0.4')})", mob=palladion.Square()).points  # the value there
     # the expression path, made so when it is made: the edit follows the value
-    follows = edit(palladion.Square(expression_points=True), t.get_value())
-    assert np.allclose(_At(0.4)(follows.points), edit(palladion.Square(), 0.4).points, atol=1e-12)
-    # the timeline's form, with a number
-    sq = palladion.Square()
-    scene = Scene(fps=30)
-    scene.add(sq)
-    scene.timeline = Sequential(timeline(sq), Wait(1 / 30))
-    assert scene.to_wire()
-    # the tracker's number now, in place of each `get_value()`: Manim's value there
-    if what != "apply_matrix":  # a matrix is refused in words, before any tracker is read out of it
-        assert "write `tracker.base` in place of each `tracker.get_value()`" in text, text
-        now = edit(palladion.Square(), t.base)
-        assert np.allclose(now.points, edit(palladion.Square(), 0.4).points)
-        _builds(now)
-    _builds(follows)
+    follows = run(line, mob=remedy(text, "Square(", args=""), tracker=tracker)
+    assert np.allclose(_At(0.4)(follows.points), manims, atol=1e-12)
+    # the tracker's number now, in place of each read: Manim's value there
+    now = run(rewrite(text, line), mob=palladion.Square(), tracker=tracker)
+    assert np.allclose(now.points, manims)
+    # the timeline's form, with those numbers
+    mob = palladion.Square()
+    builds(follows, now, mob, timeline=Sequential(_on_the_timeline(text, what, mob, tracker), Wait(1 / 30)))
 
 
 @pytest.mark.parametrize("what", sorted(_EDITS))
 def test_each_remedy_of_an_expression_edit_of_a_typeset_builds_as_worded(what) -> None:
     from palladion.mobject import RecordedBoxes
 
-    edit, timeline = _EDITS[what]
-    t = palladion.ValueTracker(0.4)
+    tracker = palladion.ValueTracker(0.4)
+    line = f"mob.{what}({_EDITS[what].format(v=_READ)})"
     with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
-        text = _refused_edit(lambda: edit(palladion.Text("x"), t.get_value()))
-        form = "`ApplyMatrix(matrix, mob)`" if what == "apply_matrix" else f"`mob.animate.{what}(...)`"
-        assert "expression_points=True" not in text and form in text, text  # a typeset takes no such keyword
-        # the timeline's form, with a number; the tracker's number now
-        m = palladion.Text("x")
-        scene = Scene(fps=30)
-        scene.add(m)
-        scene.timeline = Sequential(timeline(m), Wait(1 / 30))
-        assert scene.to_wire()
-        if what != "apply_matrix":
-            _builds(edit(palladion.Text("x"), t.base))
+        text = refusal(lambda: run(line, mob=palladion.Text("x"), tracker=tracker), site=(AUTHOR, 1))
+        assert "expression_points=True" not in text, text  # a typeset takes no such keyword
+        mob = palladion.Text("x")
+        play = _on_the_timeline(text, what, mob, tracker)  # the timeline's form, with the tracker's number now
+        if what == "apply_matrix":
+            # a shear is no matrix that turns and scales a typeset: as the message says, it applies on the timeline
+            # only, and an edit of the base by those numbers is refused
+            assert "a matrix that turns and scales it (its node's transform holds no shear)" in text, text
+            with pytest.raises(TypeError, match="shear"):
+                run(rewrite(text, line), mob=palladion.Text("x"), tracker=tracker)
+            builds(mob, timeline=Sequential(play, Wait(1 / 30)))
+            return
+        now = run(rewrite(text, line), mob=palladion.Text("x"), tracker=tracker)  # the tracker's number now
+        builds(now, mob, timeline=Sequential(play, Wait(1 / 30)))
 
 
-def test_an_edit_by_a_traced_functions_parameter_names_a_number_which_builds() -> None:
-    # no path takes it, an expression path included: the refusal names a number
+def test_a_turn_under_animate_by_a_value_names_a_number_which_builds() -> None:
+    # under `.animate` a turn is by a number on any path, an expression path included
+    tracker = palladion.ValueTracker(0.4)
+    line = "mob.animate.rotate(tracker.get_value())"
+    for make in (palladion.Square, lambda: palladion.Square(expression_points=True)):
+        text = refusal(lambda: run(line, mob=make(), tracker=tracker), site=(AUTHOR, 1))
+        assert "Give the rotate a number." in text, text
+        mob = make()
+        builds(mob, timeline=Sequential(run(rewrite(text, line), mob=mob, tracker=tracker), Wait(1 / 30)))
+
+
+def test_an_edit_by_a_traced_functions_parameter_or_a_loops_state_names_a_number_which_builds() -> None:
+    # no path takes it, an expression path included: the refusal names a number, at the author's line
     from palladion import expr as X
 
     for make in (palladion.Square, lambda: palladion.Square(expression_points=True)):
         for what in ("rotate", "scale"):
-            edit = _EDITS[what][0]
-            with pytest.raises(TypeError) as info:
-                edit(make(), X.param(0) + 1)
-            assert str(info.value).endswith(f"Give the {what} a number"), str(info.value)
-            _builds(edit(make(), 1.5))  # as worded
+            line, mob = f"mob.{what}(v + 1)", make()
+            for by in (lambda: run(line, mob=mob, v=X.param(0)),
+                       lambda: X.loop(3, 0.0, lambda k, s: run(line, mob=mob, v=s))):
+                text = refusal(by, site=(AUTHOR, 1))
+                assert f"Give the {what} a number." in text, text
+            builds(run(f"mob.{what}(1.5)", mob=make()))  # as worded
+
 
 def test_a_scale_of_a_typeset_by_a_value_names_only_the_forms_a_typeset_takes() -> None:
     from palladion.animation.tests import signed
     from palladion.mobject import RecordedBoxes
 
-    t = palladion.ValueTracker(1.5)
-    for make, provider in ((lambda: palladion.Text("x"), RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))),
-                           (lambda: palladion.MathTex("x^2 + y"), signed.signed())):
+    tracker = palladion.ValueTracker(1.5)
+    for make, provider in (("Text('x')", RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))),
+                           ("MathTex('x^2 + y')", signed.signed())):
         with using_measure_provider(provider):
-            m = make()
-            text = _refused(lambda: m.scale(t.get_value()))
+            line = f"{make}.scale(tracker.get_value())"
+            text = refusal(lambda: run(line, tracker=tracker), site=(AUTHOR, 1))
             assert "expression_points=True" not in text, text  # a typeset takes no such keyword
-            assert "`mob.animate.scale(...)`" in text and "write `tracker.base` in place of each `tracker.get_value()` in the scale" in text, text
-            # the remedies, as worded: the tracker's number now, or the scale animated with a number
-            now, later = make().scale(t.base), make()
-            scene = Scene(fps=30)
-            scene.add(now, later)
-            scene.timeline = Sequential(later.animate.scale(2.0), Wait(1 / 30))
-            assert scene.to_wire()
+            # the remedies, as worded: the tracker's number now, or the scale animated with it
+            now, mob = run(rewrite(text, line), tracker=tracker), run(make)
+            play = remedy(text, "mob.animate.scale(", args=rewrite(text, _READ), mob=mob, tracker=tracker)
+            builds(now, mob, timeline=Sequential(play, Wait(1 / 30)))
 
 
 def test_a_rectangle_whose_width_and_height_are_expressions_builds_and_follows_them() -> None:
@@ -271,13 +250,18 @@ def test_a_colour_that_follows_a_value_is_its_srgb_channels_where_the_colour_goe
 
 def test_a_manim_colour_of_expressions_is_refused_naming_the_channels_form() -> None:
     t = palladion.ValueTracker(0.25)
-    text = _refused(lambda: palladion.ManimColor((t.get_value(), 0.2, 0.3)))
-    assert "`set_fill(color=(r, g, b))`" in text, text
-    _refused(lambda: palladion.rgb_to_color((t.get_value(), 0.2, 0.3)))
+    text = refusal(lambda: palladion.ManimColor((t.get_value(), 0.2, 0.3)))
+    refusal(lambda: palladion.rgb_to_color((t.get_value(), 0.2, 0.3)))
     with pytest.raises(TypeError):
         palladion.ManimColor(np.array([t.get_value(), 0.2, 0.3], dtype=object))
-    # the remedy, as worded
-    _builds(palladion.Square().set_fill(color=(t.get_value(), 0.2, 0.3), opacity=1))
+    # each remedy, as worded: the channels where the colour goes, which the colour then follows
+    r, g, b = t.get_value(), 0.2, 0.3
+    fill, stroke, color = (run(f"mob.{span(text, form)}", mob=palladion.Square(), r=r, g=g, b=b)
+                           for form in ("set_fill(", "set_stroke(", "set_color("))
+    made = run(f"Square({span(text, 'color=')})", r=r, g=g, b=b)
+    assert fill.get_fill_color()[0] is r and stroke.get_stroke_color()[0] is r, (fill, stroke)
+    assert color.get_color()[0] is r and made.get_color()[0] is r, (color, made)
+    builds(fill, stroke, color, made)
 
 
 def test_a_colour_that_follows_a_value_is_kept_through_a_style_copy() -> None:
@@ -357,11 +341,13 @@ def test_text_line_spacing_sets_the_distance_between_its_baselines() -> None:
                  palladion.Text("ab", line_spacing=0.8), palladion.Text("ab", line_spacing=t.get_value())]
         assert all(m.node.style.line_gap is None for m in plain)
         # a spacing that varies, or one below -1, is refused by name, never read
-        text = _refused(lambda: palladion.Text("a\nb", line_spacing=t.get_value()))
+        text = refusal(lambda: palladion.Text("a\nb", line_spacing=t.get_value()))
         assert "varies" in text and "a number" in text, text
-        assert "above -1" in _refused(lambda: palladion.Text("a\nb", line_spacing=-1.5))
-        # the remedy, as worded
-        _builds(spaced, *plain, palladion.Text("a\nb", line_spacing=t.base))
+        assert "above -1" in refusal(lambda: palladion.Text("a\nb", line_spacing=-1.5))
+        # the remedy, as worded: the tracker's number now
+        now = run(f"Text('a\\nb', line_spacing={span(text, 'tracker.')})", tracker=t)
+        assert now.node.style.line_gap == pytest.approx(1.125)
+        builds(spaced, *plain, now)
 
 
 def test_a_multiline_text_without_a_spacing_writes_and_asks_the_bytes_it_always_did() -> None:
@@ -438,12 +424,52 @@ def test_an_explicit_line_gap_of_zero_is_unset_at_every_boundary() -> None:
     keyed = RecordedBoxes({plain: (0.0, -0.25, 2.0, 0.75)})
     with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
         handle = palladion.Text("one\ntwo")
-    for g in (0.0, -0.0, 0, np.float32(0.0), X.const(0.0)):
+    for g in (0.0, -0.0, 0, np.float32(0.0), X.const(0.0), np.array(0.0), np.array(0)):
         handle.node.style = TextStyle(line_gap=g)
         assert handle._request() == plain and keyed.ink_box(handle._request()) == (0.0, -0.25, 2.0, 0.75), g
-        assert _node_request(CoreText("one\ntwo", style=TextStyle(line_gap=g))) == plain, g
-    handle.node.style = TextStyle(line_gap=X.const(1.35))
-    assert handle._request().line_gap == 1.35  # a constant gap is its number
+        node_request = _node_request(CoreText("one\ntwo", style=TextStyle(line_gap=g)))
+        assert node_request == plain and keyed.ink_box(node_request) == (0.0, -0.25, 2.0, 0.75), g
+    # a gap that is a number is that number (a float) in either request, which a provider keyed on it answers
+    gapped = TypesetRequest("text", "one\ntwo", line_gap=1.5)
+    keyed = RecordedBoxes({gapped: (0.0, -0.25, 3.0, 0.75)})
+    for g in (1.5, np.float32(1.5), X.const(1.5), np.array(1.5)):
+        handle.node.style = TextStyle(line_gap=g)
+        node_request = _node_request(CoreText("one\ntwo", style=TextStyle(line_gap=g)))
+        for request in (handle._request(), node_request):
+            assert request == gapped and type(request.line_gap) is float, (g, request)
+            assert keyed.ink_box(request) == (0.0, -0.25, 3.0, 0.75), g
+
+
+def test_a_line_gap_that_is_no_number_is_refused_by_name_at_every_boundary() -> None:
+    """A Boolean (Python's, NumPy's, a Boolean constant expression or a comparison of constants)
+    holds a 1 or a 0, and is no distance: the measure request (a typeset handle's and a wrapped
+    core node's) and the package refuse it alike, by name, where it would otherwise be a one-em
+    gap or none."""
+    from palladion import expr as X
+    from palladion.core import Text as CoreText
+    from palladion.core.nodes import LineGapRefused, TextStyle
+    from palladion.layout.measure import _node_request
+    from palladion.mobject import RecordedBoxes
+
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+        handle = palladion.Text("one\ntwo")
+    for g in (True, False, np.bool_(True), np.array(True), X.const(True), X.const(False), X.const(1.0) < 2.0):
+        handle.node.style = TextStyle(line_gap=g)
+        texts = []
+        for boundary in (handle._request, lambda: _node_request(CoreText("one\ntwo", style=TextStyle(line_gap=g)))):
+            with pytest.raises(LineGapRefused) as info:
+                boundary()
+            texts.append(str(info.value))
+        with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+            scene = Scene()
+            scene.add(palladion.Mobject(CoreText("one\ntwo", style=TextStyle(line_gap=g))))
+            scene.timeline = Wait(0.5)
+            with pytest.raises(LineGapRefused) as info:
+                scene.to_wire()
+            texts.append(str(info.value))
+        for text in texts:
+            assert info.value.code == "TYPESET_INVALID" and "is a Boolean" in text and "give `line_gap` a number" in text, text
+        assert len({t.split(": TYPESET_INVALID: ")[-1] for t in texts}) == 1, texts  # one refusal, at each boundary
 
 
 # -- a traced path ----------------------------------------------------------------------------

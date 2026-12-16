@@ -17,10 +17,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from palladion import AddUpdater, ClearUpdaters, Dot, FadeIn, FadeOut, Indicate, ValueTracker, VGroup
+from palladion import AddUpdater, Dot, FadeIn, FadeOut, Indicate, ValueTracker, VGroup
 from palladion.animation import bake, running, updaters
 from palladion.animation.do import Do
 from palladion.animation.updaters import UpdaterRefused
+from palladion.compat.tests.remedy import refusal, remedy
 from palladion.expr import time
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme import constants as C
@@ -724,12 +725,14 @@ def test_the_holds_refusal_names_the_clear_that_builds(pld_ir, tmp_path):
         m.set_x(0.1 * st.k)
         st.k += 1
 
-    def made(form, cleared, held=True):
+    def made(form, clear=None, held=True):
+        """The scene of `form`; `clear(y)` makes the item that ends the updaters of `y`."""
         st.k = 0
         y = dot("y")
         y.add_updater(step)
         play = FadeOut(y) if held else Wait(1.0)  # the reference: the same timeline with nothing held
-        clear = [ClearUpdaters(y, recursive=False)] if cleared else []
+        cleared = clear is not None
+        clear = [clear(y)] if cleared else []
         if form == "root":
             body, child = [Wait(0.2), *clear, play], play
         elif form == "nested":
@@ -741,9 +744,8 @@ def test_the_holds_refusal_names_the_clear_that_builds(pld_ir, tmp_path):
         return scene(y, timeline=Sequential(*body)), play, child
 
     for form, held_from in (("root", 2), ("nested", 3), ("parallel", 2)):
-        s, play, child = made(form, False)
-        with pytest.raises(UpdaterRefused) as err:
-            bake.record(s)
+        s, play, child = made(form)
+        text = refusal(lambda: bake.record(s), UpdaterRefused)
         fix = {"root": "end them right before the play: `ClearUpdaters(h, recursive=False)` there in the timeline, h "
                        "being the held object, <Dot key='y'>.",
                "nested": f"put the items of the Sequential at test_bake.py:{child.site[1]} in the scene's root "
@@ -754,17 +756,17 @@ def test_the_holds_refusal_names_the_clear_that_builds(pld_ir, tmp_path):
                            "`ClearUpdaters(h, recursive=False)` there in the timeline, h being the held object, "
                            "<Dot key='y'>. That holds only where nothing needs updating from the Parallel's start: "
                            "an updater item stands only between children of the scene's root Sequential."}[form]
-        assert str(err.value).endswith(
+        assert text.endswith(
             f"FadeOut at test_bake.py:{play.site[1]} suspends it within its window: a bake does not step around a "
-            f"hold yet. Where its updaters have no more to do after that play, {fix}"), str(err.value)
+            f"hold yet. Where its updaters have no more to do after that play, {fix}"), text
 
         # applied as worded, it builds; every update due up to the play's first frame runs (one a frame from
         # frame 0, as in the same timeline with no clear and no hold), and none after it: the value holds
-        s, play, child = made(form, True)
+        s, play, child = made(form, lambda y: remedy(text, "ClearUpdaters(", h=y))
         baked(s)
         cleared = golden.Evaluated(pld_ir, s, tmp_path, name=f"{form}_cleared")
         assert st.k == held_from + 1, (form, st.k)  # frames 0 to held_from: 3, 4 and 3
-        s, _, _ = made(form, False, held=False)
+        s, _, _ = made(form, held=False)
         baked(s)
         free = golden.Evaluated(pld_ir, s, tmp_path, name=f"{form}_free")
         before = [x(cleared, "y", f) for f in range(held_from + 1)]
@@ -786,10 +788,10 @@ def test_an_edit_by_an_expression_in_a_baked_call_names_a_number_which_builds(pl
     y = dot("y")
     y.add_updater(spin)
     s = scene(y, timeline=Sequential(Wait(0.3)))
-    with bake.forced(s), pytest.raises(Exception) as err:
-        bake.record(s)
-    assert "rotate by an expression (" in str(err.value) and "in an updater the bake runs" in str(err.value) \
-        and "Give the rotate a number" in str(err.value), str(err.value)
+    with bake.forced(s):
+        text = refusal(lambda: bake.record(s), site=(__file__, spin.__code__.co_firstlineno + 1))
+    assert "rotate by an expression (" in text and "in an updater the bake runs" in text \
+        and "Give the rotate a number." in text, text
 
     def spin_by_a_number(m):  # the remedy, as worded
         m.rotate(0.1)

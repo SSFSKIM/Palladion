@@ -47,12 +47,12 @@ from dataclasses import dataclass, fields
 from typing import NamedTuple
 
 from palladion.core import Equation, Flex, Grid, GridTrack, Node, Path, Text
-from palladion.core.nodes import ITEM_ALIGN
+from palladion.core.nodes import ITEM_ALIGN, line_gap_em
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
 from palladion.mobject.membership import owner_of, reachable
 from palladion.mobject.typeset import (MeasureProviderUnset, RecordedBoxes, Typeset, TypesetRequest,
-                                       measure_provider, request_line_gap)
+                                       measure_provider)
 from palladion.mobject.values import fold
 
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
@@ -434,7 +434,7 @@ def _node_request(n: Node) -> TypesetRequest:
     kind = "math" if isinstance(n, Equation) else "text"
     engine = "tex" if getattr(n, "engine", fb.TexEngine.Typst) == fb.TexEngine.Tex else "typst"
     st = n.style
-    return TypesetRequest(kind, n.source, engine, st.font_family, st.weight, st.italic, request_line_gap(st.line_gap))
+    return TypesetRequest(kind, n.source, engine, st.font_family, st.weight, st.italic, line_gap_em(st.line_gap))
 
 
 def _describe(root) -> tuple[LayoutRequest, list[Node]]:
