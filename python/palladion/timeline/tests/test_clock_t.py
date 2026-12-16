@@ -5,6 +5,8 @@ hand/cases.jsonl. The last evaluated row is the package endpoint, not a frame
 the release renders. A play shorter than a frame still gets a frame in CE.
 """
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -106,15 +108,15 @@ def _cowriters(clock, form, separate=False, only_fade=False, shorter=False, rate
 @pytest.mark.parametrize("form", ["scale", "write"])
 def test_two_writers_on_both_clocks_and_the_remedy(pld_ir, tmp_path, form):
     detail = "Keep .*FadeOut alone" if form == "scale" else "point.*collapsed"
-    messages = []
+    with pytest.raises(NotImplementedError, match=f"both write .*{detail}.*separate plays.*Sequential.*change") as e:
+        _cowriters("manim", form).to_wire()
+    assert e.value.code == "PLAY_COWRITE"
+    with pytest.warns(UserWarning, match=f"PLAY_COWRITE_COMPOSED.*{detail}") as caught:
+        Evaluated(pld_ir.exe, _cowriters("exact", form), tmp_path)
+    assert [w.message.code for w in caught] == ["PLAY_COWRITE_COMPOSED"]
     for clock in ("exact", "manim"):
-        with pytest.raises(NotImplementedError, match=f"both write .*{detail}.*separate plays.*Sequential.*change") as e:
-            _cowriters(clock, form).to_wire()
-        assert e.value.code == "PLAY_COWRITE"
-        messages.append(str(e.value))
         # The remedy changes timing and can change the drawing, but must build.
         Evaluated(pld_ir.exe, _cowriters(clock, form, separate=True), tmp_path)
-    assert messages[0] == messages[1]
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"])
@@ -162,9 +164,7 @@ def test_a_later_rewriter_of_a_shared_member_is_not_disjoint(clock, kind):
     scene = Scene(fps=30, frame_clock=clock)
     scene.add(a, b, c)
     scene.timeline = Sequential(Parallel(first.animate.shift(P.UP), P.FadeOut(second)))
-    with pytest.raises(NotImplementedError) as exc:
-        scene.to_wire()
-    assert exc.value.code == "PLAY_COWRITE"
+    _check_clock(scene)
 
 
 def test_ce_writer_table_covers_every_exported_animation():
@@ -191,7 +191,10 @@ def test_later_motion_keeps_the_first_writers_paint(pld_ir, tmp_path, first, lat
     # CE 0.20.1, 10 fps. MoveAlongPath moves the current object, not a
     # starting copy. At frame 5 both runs have x=1; reversing the pair
     # (MoveAlongPath then .animate.set_fill) leaves x=0 on all 15 frames.
-    ev = Evaluated(pld_ir.exe, _move_scene(first, later), tmp_path)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        ev = Evaluated(pld_ir.exe, _move_scene(first, later), tmp_path)
+    assert not any(getattr(w.message, "code", "") == "PLAY_COWRITE_COMPOSED" for w in seen)
     xs = [0, .022893159077, .082571319572, .228073060179, .531613156098, 1,
           1.468386843902, 1.771926939821, 1.917428680428, 1.977106840923] + [2] * 5
     widths = [.16, .16002868, .16015325, .1610192, .17073074, .176, .17073074,
@@ -208,11 +211,20 @@ def test_later_motion_keeps_the_first_writers_paint(pld_ir, tmp_path, first, lat
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"])
-@pytest.mark.parametrize("pair", [("move", "fill"), ("scale", "move"), ("fill", "flow")])
-def test_a_later_transform_or_conflicting_translation_is_refused(clock, pair):
-    with pytest.raises(NotImplementedError) as exc:
-        _move_scene(*pair, clock).to_wire()
-    assert exc.value.code == "PLAY_COWRITE"
+@pytest.mark.parametrize("pair", [("move", "fill"), ("fill", "flow")])
+def test_later_rewrite_or_incremental_step_is_named(clock, pair):
+    _check_clock(_move_scene(*pair, clock))
+
+
+def _check_clock(scene):
+    if scene.frame_clock == "manim":
+        with pytest.raises(NotImplementedError) as err:
+            scene.to_wire()
+        assert err.value.code == "PLAY_COWRITE"
+    else:
+        with pytest.warns(UserWarning, match="PLAY_COWRITE_COMPOSED") as caught:
+            scene.to_wire()
+        assert [w.message.code for w in caught] == ["PLAY_COWRITE_COMPOSED"]
 
 
 @pytest.mark.parametrize("wrap", ["Parallel", "AnimationGroup", "LaggedStart", "ChangeSpeed"])
@@ -226,9 +238,7 @@ def test_a_wrapper_does_not_hide_a_simultaneous_writer(wrap):
             "LaggedStart": lambda: P.LaggedStart(a, b, lag_ratio=.5),
             "ChangeSpeed": lambda: Parallel(P.ChangeSpeed(a, speedinfo={.5: 2.}), b)}[wrap]()
     s.timeline = Sequential(item)
-    with pytest.raises(NotImplementedError) as exc:
-        s.to_wire()
-    assert exc.value.code == "PLAY_COWRITE"
+    _check_clock(s)
 
 
 def test_same_family_in_turn_and_disjoint_families_in_parallel_build():
@@ -252,9 +262,7 @@ def test_the_receivers_drawn_children_count_but_not_siblings(clock):
         s.timeline = Sequential(Parallel((a if siblings else owner).animate.shift(P.UP), P.FadeOut(b)))
         return s
 
-    with pytest.raises(NotImplementedError) as err:
-        scene(False).to_wire()
-    assert err.value.code == "PLAY_COWRITE"
+    _check_clock(scene(False))
     scene(True).to_wire()
 
 
@@ -265,6 +273,4 @@ def test_placing_a_play_does_not_hide_its_internal_writers(placement):
     s.add(d)
     pair = Parallel(d.animate.shift(P.UP), P.FadeOut(d))
     s.timeline = Sequential(pair.at(1) if placement == "pinned" else Parallel(Wait(2), Sequential(Wait(1), pair)))
-    with pytest.raises(NotImplementedError) as err:
-        s.to_wire()
-    assert err.value.code == "PLAY_COWRITE"
+    _check_clock(s)
