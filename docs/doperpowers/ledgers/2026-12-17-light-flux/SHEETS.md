@@ -256,3 +256,22 @@ segments, 4.61 overlapping pairs, .23 crossings, 180 sort comparisons,
 25.76 cells and 49.20 bin probes. p99 182 cells, 1,376 comparisons,
 493 bin probes and 6,288 bytes of scratch vector capacities, **on top**
 of profile discovery. No general bound on joint tuples or crossings.
+
+## Does the signed profile need any BVH query?
+
+On this **planar regular receiver grid**, no corner ray should be necessary.
+For the emitter's lower-left corner, [project surviving directed edges](anchor.h)
+through the blockers onto the receiver plane and rasterize signed horizontal
+increments. Cumulative sums on each ground row give every initial count.
+Use the light-side orientation here, not its negation: inverting it is for
+the opposite test at the receiver. This is an extra projection, not a reuse
+of the receiver-specific projected endpoints. The separate point path and
+wide-profile audit still build and query the BVH.
+
+A stronger fresh alternative than traversing once per ray is to
+[traverse the BVH once per 64-point bundle](bundle.h). Reject nodes
+disjoint from the pyramid to the entire light, project leaf triangles,
+then visit only their overlapping x strata. It needs no adjacency, anchor
+or profile. It does need a BVH, and a dense grid of small triangles in the
+pyramid can cost more than the rays would. Compare integer layers from
+both methods to individual all-hit triangle rays on both point sets.

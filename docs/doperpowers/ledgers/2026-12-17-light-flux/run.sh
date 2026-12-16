@@ -15,6 +15,12 @@ mkdir -p "$TMPDIR"
 ulimit -v 1048576
 ulimit -c 0
 b="$TMPDIR/probe"
+if [[ $1 = bounce-build ]]; then
+    exec nice -n 18 c++ -std=c++20 -O2 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic "$d/relay_diffuse.cpp" -o "$TMPDIR/diffuse"
+fi
+if [[ $1 = bounce || $1 = stale ]]; then
+    exec nice -n 18 "$TMPDIR/diffuse" "$@"
+fi
 if [[ $1 = sheets-build ]]; then
     # Same pinned W-3d source sections as the 5f6681ad6 indexed study.
     w=perf/tools/w3d/src/w3d.cpp
