@@ -164,6 +164,92 @@ def test_a_change_at_frame_0_has_no_frame_before_it(frames):
     assert "changes it at frame 0, and the scene has no frame before that" in w.why[(id(t), "value")]
 
 
+class _Facts:
+    """The completed compile's stand-in (`bake._Compiled`): each clip with the origin `origins` gives it (by the
+    clip), else the one the bake gives a clip it places itself."""
+
+    def __init__(self, origins: dict):
+        self.origins = origins
+
+    def fact(self, node, prop):
+        from palladion.core.nodes import UNSET
+
+        clips = tuple((c.interval.frames, c, self.origins.get(id(c), bake._origin(c.interval.frames)))
+                      for c in node.clips(prop))
+        pid = node._prop(prop).pid
+        return bake._fact_of(node._props.get(pid, UNSET[pid]), clips)
+
+    def parent(self, node):
+        return node.parent
+
+
+def _at_end_of_a_play(*, then=None):
+    """t: a play over (0, 10) and a step at its end, which the compile pins there (a remover's presence step: a
+    clean-up, before the play's after-loop call); with `then`, a change of t at frame 10 after it: "set" at once
+    among the body's items, "begin" at once as the next play begins, "play" a play from frame 10."""
+    t = tracker("t", (0, 10), (10, 10))
+    origins = {id(t.clips("value")[1]): bake.CLEANUP}
+    if then == "play":
+        t.tween("value", to=(2.0, 0.0), during=_span(10, 20))
+    elif then is not None:
+        t.tween("value", to=(2.0, 0.0), during=_span(10, 10))
+        origins[id(t.clips("value")[2])] = bake.BODY if then == "set" else bake.BEGIN
+    return t, _Facts(origins)
+
+
+def _judged(t, facts, phase):
+    w = working(t, frame=10, phase=phase)
+    w.compiled = facts
+    return w
+
+
+@pytest.mark.parametrize("phase", [AFTER_LOOP, CALL_UPDATER, BODY_RESUME, bake.DO])
+def test_a_call_after_a_plays_clean_up_reads_the_value_after_it(frames, phase):
+    """Manim cleans a play up (its finish, `clean_up_from_scene`: a remover leaves the list) before the play's
+    after-loop call and before the body: those calls read the frame's own value, the clean-up's."""
+    t, facts = _at_end_of_a_play()
+    w = _judged(t, facts, phase)
+    assert served(w, t) == 10
+    assert [(v.side, v.at) for v in w.log.values()] == [("left", 10)]
+
+
+@pytest.mark.parametrize("then", ["set", "begin", "play"])
+def test_a_call_between_a_clean_up_and_a_later_change_at_its_frame_is_not_served(frames, then):
+    """The after-loop call stands after the clean-up and before a change the body or the next play makes at that
+    frame: the value it reads is no whole frame's, and the read is refused by name."""
+    t, facts = _at_end_of_a_play(then=then)
+    w = _judged(t, facts, AFTER_LOOP)
+    assert w.serve(t, "value") is None
+    why = w.why[(id(t), "value")]
+    assert why.cause == "cleanup", why
+    assert re.fullmatch(r"the change at once of value of Tracker\['t'\] at .* is a clean-up at the end of a play at "
+                        r"frame 10, before this call, and the (change at once|animation) of value of Tracker\['t'\] "
+                        r"at .* changes it after this call at that frame, so the value this call reads is the value "
+                        r"at neither frame", why), why
+    assert w.log == {}
+
+
+def test_a_finishs_resume_at_a_clean_up_is_not_served(frames):
+    """Manim finishes each animation of a play and cleans it up in turn, so a finish's resume may stand before a
+    clean-up at its frame or after it: not served. No scene this build builds reaches it yet: a play that suspends an
+    object's updaters calls them on its copies first, which is refused with the same remedy
+    (`test_the_remedy_for_a_call_on_a_plays_copy_builds`)."""
+    t, facts = _at_end_of_a_play()
+    w = _judged(t, facts, FINISH_RESUME)
+    assert w.serve(t, "value") is None
+    assert w.why[(id(t), "value")].cause == "cleanup-order"
+
+
+@pytest.mark.parametrize("phase", [CALL_UPDATER, BODY_RESUME, bake.DO])
+def test_a_body_call_reads_the_value_before_the_next_plays_begin(frames, phase):
+    """A change made as the next play begins (an introducer's presence step) comes after the body: a body call
+    reads the value before it."""
+    t = tracker("t", (0, 10), (15, 15))
+    w = working(t, frame=15, phase=phase)
+    w.compiled = _Facts({id(t.clips("value")[1]): bake.BEGIN})
+    assert served(w, t) == 14
+
+
 def test_the_reach_follows_an_expression_into_another_trackers_clips(frames):
     """A tracker with no clip whose base reads another tracker is served by that tracker's clips' phase."""
     t1 = tracker("t1", (0, 10), (20, 30))
@@ -504,6 +590,12 @@ def test_the_remedy_for_a_call_on_a_plays_copy_builds(pld_ir, tmp_path):
 # (dt 0), one a frame, the after-loop call (dt 0)).
 
 RELEASE_PRESENCE = [False] * 12 + [True] * 12  # the dot on the scene's list: Wait(1), add(dot), Wait(1)
+# the dot on the scene's list: FadeOut(dot) (its first frame, nine frames: on; its after-loop call, after the
+# clean-up that removes it: off), then Wait(1) (off)
+RELEASE_REMOVAL = [True] * 10 + [False] * 13
+# the dot on the scene's list: FadeOut(dot) (its first frame, nine frames: on; its after-loop call, after the
+# clean-up that removes it: off), then Wait(1) (off)
+RELEASE_REMOVAL = [True] * 10 + [False] * 13
 RELEASE_TIME_LEFT_DO = 0.9999999999999999  # time + t in the code between the one-second wait and the play
 # the dt Manim gives the updater over the first wait (its entry, its first frame, nine frames, its after-loop
 # call): the remedy's sum of them, which Manim's own updater would read; its time() there is 0.9999999999999999
@@ -549,6 +641,60 @@ def test_a_read_of_presence_follows_what_the_compile_generates_and_matches_the_r
     assert seen == RELEASE_PRESENCE
     after = next(v for v in got.served if v.phase == AFTER_LOOP and v.frame == 10)
     assert (after.side, after.at, after.value[0]) == ("left", 9, 0.0)
+
+
+def _removal_scene(then: str | None = None):
+    """The dot of `_presence_scene`, on the scene's list from the start, faded out (linear, one second) and so
+    removed at the fade's end, then a one-second wait. With `then` "set", the tracker its `visible` reads is set
+    at once to 0 right after the fade; "apart", a frame later."""
+    from palladion import FadeOut
+    from palladion.rate import linear
+
+    k = ValueTracker(1.0, key="k")
+    dot, m = Dot(), Dot()
+    dot.node.key, m.node.key = "dot", "m"
+    dot.visible = k.get_value() > 0.5
+    seen = []
+
+    def look(mob, dt):
+        on = bool(dot.visible)
+        seen.append(on)
+        mob.set_x(1.0 if on else 0.0)
+
+    m.add_updater(look)
+    tl = [FadeOut(dot, run_time=1.0, rate_func=linear)]
+    if then is not None:
+        tl += ([Wait(0.1)] if then == "apart" else []) + [k.animate(run_time=0).set_value(0.0)]
+    return _scene(dot, m, k, timeline=Sequential(*tl, Wait(1.0))), seen
+
+
+def test_a_read_of_presence_after_a_removal_reads_the_clean_up_and_matches_the_release(pld_ir, tmp_path):
+    """FadeOut removes the dot in its clean-up, which Manim makes before the play's after-loop call: that call
+    sees it gone, as the release does, though the removal is at the instant the wait after it starts."""
+    s, seen = _removal_scene()
+    got, _ = _built(pld_ir, s, tmp_path)
+    assert seen == RELEASE_REMOVAL
+    after = next(v for v in got.served if v.phase == AFTER_LOOP and v.frame == 10)
+    assert (after.side, after.at, after.value[0]) == ("left", 10, 0.0)
+
+
+def test_a_read_between_a_clean_up_and_a_set_at_its_frame_is_refused_and_its_remedy_builds(pld_ir, tmp_path):
+    """The after-loop call stands after the fade's clean-up and before the set the body makes at that frame: the
+    value it reads is no whole frame's. The facts, then the one remedy, which builds: a frame between the end of
+    the fade and the set (it delays the set, and what follows, by one frame)."""
+    s, _ = _removal_scene(then="set")
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(r".*test_bake_served\.py:\d+: BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:"
+                        r"\d+ .*, which reads visible of Dot\['dot'\], the change at once of .* at .* is a clean-up at "
+                        r"the end of a play at frame 10, before this call, and the change at once of value of "
+                        r"Tracker\['k'\] at test_bake_served\.py:\d+ changes it after this call at that frame, so the "
+                        r"value this call reads is the value at neither frame; the bake records numbers each frame\. "
+                        r"Put a Wait of one frame between the end of that play and that change \(it delays that "
+                        r"change, and everything after it, by one frame\)\." + _FIX, str(e.value)), str(e.value)
+    s, seen = _removal_scene(then="apart")
+    _built(pld_ir, s, tmp_path)
+    assert seen[:11] == RELEASE_REMOVAL[:11]  # the fade's calls, its after-loop call's after the clean-up
 
 
 def _time_left(clock: str, remedy: bool = False):
@@ -683,8 +829,14 @@ def test_the_reach_is_the_completed_compiles(pld_ir):
         c = bake._without_bakes(s)
     dot = next(n for n in c.order if getattr(n, "key", None) == "dot")
     f = c.fact(dot, "visible")
-    steps = [fr for n, p in f.reads for fr, _ in c.fact(n, p).clips]
-    assert (10, 10) in steps  # the introduction, at the first wait's end
+    steps = [(fr, origin) for n, p in f.reads for fr, _, origin in c.fact(n, p).clips]
+    assert ((10, 10), bake.BODY) in steps  # the introduction, at the first wait's end: the body's Add
+    s, _ = _removal_scene()
+    with bake.forced(s):
+        c = bake._without_bakes(s)
+    dot = next(n for n in c.order if getattr(n, "key", None) == "dot")
+    steps = [(fr, origin) for n, p in c.fact(dot, "visible").reads for fr, _, origin in c.fact(n, p).clips]
+    assert ((10, 10), bake.CLEANUP) in steps  # the removal, in the fade's clean-up
 
 
 # -- BAKE_ANIMATED_READ: one remedy per cause, each building ---------------------------------------------------------
