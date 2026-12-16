@@ -2724,6 +2724,10 @@ class Compiler(PresenceMixin):
         n = prop.components
 
         finish = c.finish
+        cleanup = self._clean_up_after(c, interval) if finish is not None and clock is None and not release else None
+        if cleanup is not None:
+            self._restore_at_clean_up(c, interval, cleanup, n, site)
+            return
 
         alpha = clock.alpha if clock is not None else (lambda p: p)
 
@@ -2738,6 +2742,95 @@ class Compiler(PresenceMixin):
 
         self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
+
+    def _clean_up_after(self, c: Change, interval):
+        """The interval whose end is Manim's clean-up of the remover that `c` restores, where
+        that comes after `interval`'s end, else None. A remover's `finish` (`Change.finish`)
+        is what its `clean_up_from_scene` leaves (`FadeOut`'s `interpolate(0)` after its
+        removal; Manim's own `finish()` of it is its progress 1), and Manim cleans up every
+        animation of a play when the play ends: inside a `Succession`, at any depth, a member
+        ends at its own hand-off while its clean-up is the outermost group's end, the play's
+        (`AnimationGroup.clean_up_from_scene`). A lagged group's members are on its clock,
+        which ends with it, so only a `Succession` between the writer and the outermost group
+        makes the two differ. None where another leaf of that group, not proved before the
+        writer, plays the node's object: its writes may fall between the two ends."""
+        from palladion.mobject.handle import family_nodes
+
+        from .presence import _subtree
+
+        item = self.current
+        if item is None:
+            return None
+        writer = c.by[-1] if c.by else item
+        try:
+            removed = list(writer.removes()) if isinstance(writer, Animation) else []
+            nodes = {id(x) for top in family_nodes(removed, type(writer).__name__) for x in _subtree(top)}
+        except Exception:  # noqa: BLE001 (a declaration that does not answer here: no clean-up to place)
+            return None
+        if id(c.node) not in nodes:
+            return None
+        try:  # a replacement's source goes off screen at its start: what it is left with draws nothing
+            sources = {id(z) for _, source in self.replacements.of(writer) if source is not None
+                       for top_ in family_nodes([source], type(writer).__name__) for z in _subtree(top_)}
+        except Exception:  # noqa: BLE001
+            return None
+        if id(c.node) in sources:
+            return None
+        top, x, nested, last = None, item, isinstance(played(item), Succession), True
+        while True:
+            place = self.places.get(id(played(x)))
+            parent = played(place.parent) if place is not None and place.parent is not None else None
+            if not isinstance(parent, AnimationGroup):  # a Succession is one
+                break
+            nested = nested or isinstance(parent, Succession)
+            # the writer ends with the outermost group where it is each Succession's last member
+            # and no other group's (whose members may end apart) lies between
+            last = last and isinstance(parent, Succession) and place.index == len(parent.animations) - 1
+            top = x = parent
+        if top is None or not nested or last:
+            return None
+        cleanup = self.intervals.get(id(top))
+        if cleanup is None or cleanup is interval:
+            return None
+        mine = {id(y) for y in _played_leaves(item)}
+        for y in _played_leaves(top):
+            if id(y) in mine or isinstance(y, (AnimationGroup, Succession)) or not isinstance(y, Animation):
+                continue
+            if self._before(y, item):
+                continue
+            try:
+                theirs = {id(z) for top_ in family_nodes(list(getattr(y, "mobjects", ())), type(y).__name__)
+                          for z in _subtree(top_)}
+            except Exception:  # noqa: BLE001 (subjects this cannot name: keep the restore at the item's end)
+                return None
+            if id(c.node) in theirs:
+                return None
+        return cleanup
+
+    def _restore_at_clean_up(self, c: Change, interval, cleanup, n: int, site) -> None:
+        """`c` over its own interval, released at its end, and from that end to the clean-up's
+        (`_clean_up_after`) its value at progress 1, ending on its `finish`: the remover's
+        subject stays as Manim's `finish()` leaves it (faded out) until the play's clean-up
+        restores it, off screen. The hold starts from the value the property has without
+        the released clip, the value `c` started from."""
+        node = c.node
+
+        def own(p, *cur):
+            out = tuple(c.value(p, cur))
+            if len(out) != n:
+                raise ValueError(f"{type(self.current).__name__}: a change of {c.prop} has {n} component(s), not "
+                                 f"{len(out)}")
+            return out
+
+        def kept(p, *cur):  # progress 1 until the clean-up, then what the clean-up leaves
+            return tuple(_select_end(p, f, v) for f, v in zip(c.finish(cur), c.value(1.0, cur), strict=True))
+
+        self._exprs(node.progress(c.prop, own, during=interval, release=True, site=site))
+        span = self.core.beat(0, min=0, max=T.Flicks(INT64_MAX), weight=0, label="clean-up", site=site)
+        self.core.constrain(interval.end, span.start, lo=0, hi=0, label="clean-up", site=site)
+        self.core.constrain(cleanup.end, span.end, lo=0, hi=0, label="clean-up", site=site)
+        self._exprs(node.progress(c.prop, kept, during=span, site=site))
+        self._clip_written(node, c.prop, c.by, lambda cur: tuple(c.finish(cur)))
 
     def tween(self, node: Node, prop: str, **kw):
         """A tween on `node` for the animation being compiled, at its author's line.
