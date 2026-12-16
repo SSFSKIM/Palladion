@@ -231,6 +231,20 @@ def test_a_traced_path_is_manims_traced_path_over_the_native_trail() -> None:
     assert m.clips(holder, fb.PropertyId.Value), "the holder's value is stepped to the point"
 
 
+def test_a_traced_path_takes_a_style_directly_and_through_a_group() -> None:
+    dot = palladion.Dot()
+    path = palladion.TracedPath(dot.get_center)
+    path.set_stroke(palladion.RED).set_color(palladion.BLUE).set_opacity(0.5)
+    assert tuple(path.get_stroke_color()) == tuple(palladion.BLUE) and path.get_stroke_opacity() == 0.5
+    group = palladion.VGroup(path, dot).set_color(palladion.GREEN).set_z_index(2)
+    assert tuple(path.get_stroke_color()) == tuple(palladion.GREEN) and path.z_index == 2
+    path.match_style(palladion.Square().set_stroke(palladion.YELLOW))
+    copied = palladion.Square().match_style(path)  # the path's own style, as Manim's path has no members
+    assert tuple(path.get_stroke_color()) == tuple(copied.get_stroke_color()) == tuple(palladion.YELLOW)
+    path.fade(0.5)
+    _builds(group)
+
+
 def test_a_traced_path_under_manims_frame_clock_is_refused_as_every_updater_is() -> None:
     from palladion.animation.updaters import UpdaterRefused
 

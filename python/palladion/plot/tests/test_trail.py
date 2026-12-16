@@ -169,3 +169,68 @@ def test_a_built_trail_draws_its_points_samples_up_to_each_frame(pld_ir_build, t
 
 def _exe_of(built: subprocess.CompletedProcess) -> str:
     return built.args[0]  # the pld-ir the fixture ran
+
+
+# -- Manim's TracedPath, built through pld-ir ----------------------------------------------------------
+
+def _traced(pld_ir_build, tmp_path, scene) -> tuple[list, list]:
+    """The holder's (x, y) and the trail's drawn (first, last) at each frame of `scene`'s one
+    TracedPath, built and evaluated by pld-ir."""
+    built = pld_ir_build(scene)
+    assert built.returncode == 0, built.stderr
+    exe, pldn = _exe_of(built), tmp_path / "scene.pldn"
+    dump = json.loads(subprocess.run([exe, "dump", str(pldn)], capture_output=True, text=True, check=True).stdout)
+    nodes = dump["composition"]["nodes"]
+    path = next(i for i, n in enumerate(nodes) if n.get("type_name") == "TracedPath")
+    holder = next(i for i, n in enumerate(nodes) if n.get("parent") == path)
+    ev = subprocess.run([exe, "evaluate", str(pldn)], capture_output=True, text=True)
+    assert ev.returncode == 0, ev.stderr
+    held, drawn = [], []
+    for line in ev.stdout.splitlines():
+        frame = json.loads(line)["nodes"]
+        held.append(tuple(float.fromhex(v) for v in frame[str(nodes[holder]["id"])]["properties"]["value"]))
+        g = frame[str(nodes[path]["id"])]["geometry"]
+        drawn.append((g.get("first", 0), g.get("last", 0)))
+    return held, drawn
+
+
+@pytest.mark.parametrize("form", ["a bound method", "a function"])
+def test_a_traced_path_follows_its_point_as_it_moves(pld_ir_build, tmp_path, form) -> None:
+    # The traced function is the author's, read at each frame: a bound method of the dot, or a
+    # function that reads it.
+    import palladion
+    from palladion.rate import smooth
+    from palladion.theme import RIGHT
+    from palladion.timeline import Scene as ManimScene, Sequential, Wait
+
+    dot = palladion.Dot()
+    path = palladion.TracedPath(dot.get_center if form == "a bound method" else lambda: dot.get_center())
+    s = ManimScene(fps=10)
+    s.add(dot, path)
+    s.timeline = Sequential(dot.animate.shift(2 * RIGHT), Wait(0.3))
+    held, drawn = _traced(pld_ir_build, tmp_path, s)
+    assert len(held) == 14
+    for f in range(1, 14):  # each frame's sample is where the dot is then, drawn up to that frame
+        x, y = held[f]
+        assert x == pytest.approx(2 * smooth(min(f / 10, 1.0)), abs=1e-12) and y == 0.0, f
+        assert drawn[f] == (1, f), f
+    assert held[5][0] == 1.0 and held[13][0] == 2.0
+
+
+def test_a_traced_path_samples_from_its_add_as_manims_updater_runs(pld_ir_build, tmp_path) -> None:
+    # Manim's update_path takes dt, so it runs only while the path is on the scene: nothing of the
+    # second before the Add is drawn, and the samples count from it.
+    import palladion
+    from palladion import expr as X
+    from palladion.animation import Add
+    from palladion.timeline import Scene as ManimScene, Sequential, Wait
+
+    path = palladion.TracedPath(lambda: (X.time(), 0.0, 0.0))
+    s = ManimScene(fps=10)
+    s.timeline = Sequential(Wait(1), Add(path), Wait(1))
+    held, drawn = _traced(pld_ir_build, tmp_path, s)
+    assert len(held) == 21
+    assert all(d == (0, 0) for d in drawn[:11]), drawn
+    for f in range(11, 21):
+        assert drawn[f] == (1, f - 10), f
+        assert held[f][0] == pytest.approx(f / 10, abs=1e-12), f

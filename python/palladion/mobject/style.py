@@ -168,6 +168,12 @@ class StyleMixin:
         self._background = {"color": BLACK, "width": 0.0, "opacity": 1.0}
         self.background_image = None
 
+    def _style_members(self) -> list:
+        """The members a style setter reaches with `family=True` (and `match_style` pairs):
+        the submobjects, as Manim's family walk takes them. An owner whose member is drawn
+        through and never painted (a trail's stepped holder) leaves it out."""
+        return self._submobjects
+
     def _paints(self) -> bool:
         node = self.node
         return node is not None and hasattr(type(node), "fill_color")
@@ -245,7 +251,7 @@ class StyleMixin:
     def set_fill(self, color=None, opacity=None, family: bool = True):
         _guard_family(self, family)
         if family:
-            for s in self._submobjects:
+            for s in self._style_members():
                 s.set_fill(color, opacity, family)
         if color is not None:
             self._set_paint("fill_color", color)
@@ -258,7 +264,7 @@ class StyleMixin:
         if background and width is not None and (is_expr(fold(width)) or fold(width) != 0):
             _pending("a background stroke", "C2's stroke layers")
         if family:
-            for s in self._submobjects:
+            for s in self._style_members():
                 s.set_stroke(color, width, opacity, background, family)
         if background:
             record = self._background_record()
@@ -319,7 +325,7 @@ class StyleMixin:
     def match_style(self, vmobject, family: bool = True):
         self.set_style(**vmobject.get_style(), family=False)
         if family:
-            submobs1, submobs2 = self._submobjects, vmobject._submobjects
+            submobs1, submobs2 = self._style_members(), vmobject._style_members()
             if len(submobs1) == 0:
                 return self
             if len(submobs2) == 0:
@@ -348,7 +354,7 @@ class StyleMixin:
         self.set_stroke(opacity=factor * self.get_stroke_opacity(), family=False)
         self.set_background_stroke(opacity=factor * self.get_stroke_opacity(background=True), family=False)
         if family:
-            for s in self._submobjects:
+            for s in self._style_members():
                 s.fade(darkness, family)
         return self
 
@@ -358,7 +364,7 @@ class StyleMixin:
             new_color = mm.interpolate_color(self.get_color(), _color(color), alpha)
             self.set_color(_computed(new_color), family=False)
         if family:
-            for s in self._submobjects:
+            for s in self._style_members():
                 s.fade_to(color, alpha)
         return self
 
@@ -393,7 +399,7 @@ class StyleMixin:
     def set_z_index(self, z_index_value, family: bool = True):
         _guard_family(self, family)
         if family:
-            for s in self._submobjects:
+            for s in self._style_members():
                 s.set_z_index(z_index_value, family=family)
         self.z_index = z_index_value
         return self
