@@ -103,6 +103,11 @@ pub(crate) struct Decisions {
     /// CST offset of an atom -> the space to put before it, where TeX spaces an Inner
     /// atom from its neighbour and Typst, which has no Inner class, would not.
     pub gap: HashMap<u32, f64>,
+    /// CST offset of an alignment point that starts the second column of a pair in an
+    /// aligned body -> the space TeX puts between that column's `{}` and its first atom, in
+    /// em. The emitter writes it after the point: Typst would otherwise move the first
+    /// atom's own space before the point, and space it from the column before.
+    pub glue: HashMap<u32, f64>,
     /// CST offset of an ellipsis command -> how LaTeX composes it.
     pub dots: HashMap<u32, Dots>,
     /// CST offset of a command in a script style -> the style, for what the emitter writes
@@ -489,7 +494,8 @@ fn push_command(
         // ordinary (after another binary atom) the class is overridden
         typst: if !has_args && name == "bmod" { Some(TC::Bin) } else { ch.map(from_unicode) },
         fence,
-        vary: false,
+        // `\pm` and `\mp` are Vary in Typst, as typed signs are
+        vary: ch.is_some_and(|x| matches!(default_math_class(x), Some(MathClass::Vary))),
         space: None,
         pad: None,
         // braket's sized \Bra, \Ket and \Braket are emitted as `lr`
@@ -712,13 +718,22 @@ fn apply(atoms: &mut [Atom], style: Style, d: &mut Decisions) {
             d.class.insert(a.key, a.tc.typst_name());
         }
     }
+    // The second column of a pair: the space after its `{}` is written after the
+    // alignment point (none when an explicit space comes first: it carries the space).
+    if atoms.first().is_some_and(|a| a.virt) {
+        let glue = match idx.get(1) {
+            Some(&j) if j == 1 => tex_space(Ord, atoms[j].tc, script) * style.mu(),
+            _ => 0.0,
+        };
+        d.glue.insert(atoms[0].key, glue);
+    }
     // Inner atoms: Typst sees them as ordinary, so where TeX spaces an Inner atom from
     // a neighbour that it would not space from an ordinary one, the space is explicit.
     let ord = |c: TC| if c == Inner { Ord } else { c };
     for w in idx.windows(2) {
         let (l, r) = (atoms[w[0]].tc, atoms[w[1]].tc);
-        if w[1] != w[0] + 1 || (l != Inner && r != Inner) {
-            continue; // explicit spaces between them already carry TeX's spacing
+        if w[1] != w[0] + 1 || (l != Inner && r != Inner) || atoms[w[0]].virt {
+            continue; // explicit spaces between them already carry TeX's spacing, as the glue after a `{}` does
         }
         let tex = tex_space(l, r, script);
         // Typst puts no space between a large operator and an opening delimiter, which is

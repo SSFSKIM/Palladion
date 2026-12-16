@@ -54,14 +54,21 @@ const CASES: &[Case] = &[
     // the second column of an aligned body starts with `{}`: a sign first in it is binary
     (r"a & -b", &[(("a", 0), ("-", 0), 0.7508), (("-", 0), ("b", 0), 1.0)]),
     (r"\begin{aligned} a & -b \end{aligned}", &[(("a", 0), ("-", 0), 0.7508), (("-", 0), ("b", 0), 1.0)]),
-    (r"x &= a \\ &+ b", &[(("+", 0), ("b", 0), 1.0)]),
-    (r"x &= a \\ &- b", &[(("-", 0), ("b", 0), 1.0)]),
-    (r"\begin{aligned} x &= a \\ &+ b \end{aligned}", &[(("+", 0), ("b", 0), 1.0)]),
+    (r"x &= a \\ &+ b", &[(("x", 0), ("+", 0), 0.7937), (("+", 0), ("b", 0), 1.0)]),
+    (r"x &= a \\ &- b", &[(("x", 0), ("-", 0), 0.7937), (("-", 0), ("b", 0), 1.0)]),
+    (r"\begin{aligned} x &= a \\ &+ b \end{aligned}", &[(("x", 0), ("+", 0), 0.7937), (("+", 0), ("b", 0), 1.0)]),
     (r"a &+b \\ c &-d", &[(("a", 0), ("+", 0), 0.7508), (("+", 0), ("b", 0), 1.0), (("-", 0), ("d", 0), 1.0)]),
     // as is any binary operator, and a relation is spaced from the `{}`
     (r"a &\times b", &[(("a", 0), (r"\times", 0), 0.7508), ((r"\times", 0), ("b", 0), 1.0)]),
     (r"\begin{aligned} a &\times b \end{aligned}", &[(("a", 0), (r"\times", 0), 0.7508), ((r"\times", 0), ("b", 0), 1.0)]),
     (r"a &\, = b", &[(("a", 0), ("=", 0), 0.9730)]),
+    // the space after the `{}` is the second column's own: rows whose second columns start
+    // differently keep their first columns aligned, and a space before the point is the
+    // first column's
+    (r"a & b \\ a &\times b", &[(("a", 0), ("a", 1), 0.0), (("a", 1), (r"\times", 0), 0.7508)]),
+    (r"a\, & -b", &[(("a", 0), ("-", 0), 0.9175), (("-", 0), ("b", 0), 1.0)]),
+    (r"a &\,\pm b", &[(("a", 0), (r"\pm", 0), 0.9175), ((r"\pm", 0), ("b", 0), 1.0)]),
+    (r"a = & b", &[(("=", 0), ("b", 0), 0.7778)]),
     // the third column starts a pair: ordinary again
     (r"a &= b & -c &= d", &[(("-", 0), ("c", 0), 0.7778)]),
     // a sign first in a list that is not a row

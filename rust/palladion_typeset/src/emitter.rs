@@ -481,6 +481,12 @@ impl Converter {
                     // the second, fourth, ... point of a row starts a new column pair
                     self.align_amp += 1;
                     f.write_str(if self.align_amp % 2 == 0 { COLUMN_SEP } else { "&" })?;
+                    // the second column's `{}` and the space after it (texspace); the
+                    // explicit space also keeps Typst from spacing across the point
+                    let at: u32 = elem.text_range().start().into();
+                    if let Some(w) = self.tex.glue.get(&at) {
+                        write!(f, "#h({w:.6}em) ")?;
+                    }
                 }
                 _ => f.write_str("&")?,
             },
