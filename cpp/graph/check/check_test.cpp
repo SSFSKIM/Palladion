@@ -470,6 +470,27 @@ TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
     EXPECT_NE(c.refusal.find("ineligible timings"), std::string::npos) << c.refusal;
   }
 }
+TEST_P(Trace, ProductionChainBracketsOnlyFiltersAndReportsHandoverSeparately) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const RunChain& chain = run_chains()[2];  // two filters, two other stages
+  RunJudgeOptions options;
+  options.calibrated_bracket_ns = 3;
+  ChainMeasurement timing;
+  const auto judged = judge_chain(rx, chain, "chain", 200, 120, options, &timing);
+  ASSERT_EQ(judged.error, "");
+  EXPECT_EQ(judged.runs.size(), 2u);
+  for (const auto& v : judged.runs) EXPECT_EQ(v.run.implementation, "g.run.filter");
+  EXPECT_GT(timing.max_commits, 0u);
+  EXPECT_LE(timing.max_commits + 2, kCalibrationMaxCommits) << "room for the hand-over pair";
+  EXPECT_EQ(judge_chain(rx, chain, "ordinary", 200, 120, options).runs.size(), 4u);
+  timing.handovers_ns = {20, 50, 10, 31};
+  const std::string line = chain_handover_line("chain", timing);
+  EXPECT_NE(line.find("median_ns=25.5 min_ns=10 max_ns=50"), std::string::npos) << line;
+  EXPECT_NE(line.find("reported, not judged"), std::string::npos) << line;
+}
+
 // The trace supplies only the sweep's shapes. Price them synthetically, then lower the candidate on that
 // same device: an edit smaller than a ps can leave every site's rounded estimate unchanged but fail the fs check.
 TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
@@ -536,6 +557,7 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
                             ("pld-calibrate-filter-artifact-" + std::to_string(::getpid()) + "-" +
                              gpu::className(GetParam()) + ".txt"))
                                .string();
+  std::string log;
   const auto failures = [&](const CalibrateFilterConfig& c, CalibrateFilterResult* r) {
     ::testing::TestPartResultArray results;
     {
@@ -543,7 +565,7 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
           ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &results);
       ::testing::internal::CaptureStdout();
       *r = calibrate_filter_arm(ex_, c);
-      ::testing::internal::GetCapturedStdout();
+      log = ::testing::internal::GetCapturedStdout();
     }
     std::string all;
     for (int i = 0; i < results.size(); ++i) all += std::string(results.GetTestPartResult(i).message()) + "\n";
@@ -552,6 +574,13 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   CalibrateFilterResult r;
   cfg.points_file = path;
   EXPECT_EQ(failures(cfg, &r), "");
+  std::size_t pos = 0;
+  for (const char* stage : {"row verdict: pending", "calibrate-filter artifact=", "production-chain check",
+                            "overcharge check", "row verdict: not measured", "calibrate-filter cold shape="}) {
+    pos = log.find(stage, pos);
+    ASSERT_NE(pos, std::string::npos) << stage;
+    std::printf("calibrate-filter order: %s\n", log.substr(pos, log.find('\n', pos) - pos).c_str());
+  }
   std::string e;
   const std::optional<CalibrationArtifact> a = read_calibration_artifact(path, &e);
   ASSERT_TRUE(a) << e;

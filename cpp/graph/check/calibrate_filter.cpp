@@ -38,26 +38,27 @@ std::string fmt_line(const char* f, ...) {
   return buf;
 }
 
-// The check needs the candidate before the artifact closes, not the installed row. Only a measured sweep
-// can supply it. The reporting fit below also runs the comparison and includes the checks before printing.
-void production_chain_check(const Exec& base, const CalibrateFilterConfig& cfg, CalibrateFilterResult& out) {
+void production_chain_check(const Exec& base, const CalibrateFilterConfig&, CalibrateFilterResult& out) {
+  std::printf("calibrate-filter production-chain check%s\n", out.measured ? "" : ": not measured");
   if (!out.measured) return;
-  const auto specs = calibrate_filter_specs(cfg.run_id, base.device->deviceClass());
-  const CostCalibration candidate = calibrate_cost(out.points, specs.front().spec);
+  const auto& candidate = out.fits.front().second;  // the row, not the comparison
   if (candidate.provenance != Cost::Provenance::Calibrated) return;
   constexpr std::pair<std::uint32_t, std::uint32_t> sizes[] = {{2560, 1440}, {3840, 2160}};
+  // Like the sweep, the chain verdict prices an awake device. Without the filler and hand-over pair
+  // a wake penalty would look like an underestimate of work the row never claimed to cover. Production
+  // wake cost is measured separately by the submission pair, reported and never fitted.
+  // TODO(keepawake merge): pass the sweep's active KeepAwake pointer here and through this hook.
   out.checks = check_filter_candidate(base, candidate, out.points, sizes);
 }
 
-void overcharge_check(const CalibrateFilterConfig& cfg, CalibrateFilterResult& out) {
+void overcharge_check(const CalibrateFilterConfig&, CalibrateFilterResult& out) {
+  std::printf("calibrate-filter overcharge check\n");
   for (auto& [name, fit] : out.fits) {
     if (name == kFilterRowFit) {
       const auto* plans = fit.provenance == Cost::Provenance::Calibrated ? &out.checks.planned : nullptr;
       for (const auto& failure : check_filter_row(fit, out.checks.failures, plans)) {
         ADD_FAILURE() << failure;
-        std::string e;
-        if (!cfg.points_file.empty() && !append_calibration_note(cfg.points_file, std::string(kFilterFailureNote) + failure, &e))
-          ADD_FAILURE() << e;
+        out.checks.failures.push_back(failure);
       }
     }
     print_filter_fit(name, fit);
@@ -83,6 +84,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   // Its file name alone is printed: the directory names the machine's user.
   const std::string record_name = cfg.points_file.substr(cfg.points_file.rfind('/') + 1);
   CalibrationArtifactWriter record;
+  bool ended = false;
   if (!cfg.points_file.empty()) {
     std::string e;
     if (!record.open(cfg.points_file, calibrate_filter_specs(cfg.run_id, dev.deviceClass()), &e)) {
@@ -95,7 +97,9 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   const auto note = [&](const std::string& line) {
     std::printf("%s\n", line.c_str());
     std::fflush(stdout);
-    if (std::string e; record.is_open() && !record.failed() && !record.note(line, &e))
+    std::string e;
+    if ((record.is_open() && !record.failed() && !record.note(line, &e)) ||
+        (ended && !append_calibration_note(cfg.points_file, line, &e)))
       ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << ": " << e;
   };
   const std::size_t planned = planned_points(cfg);
@@ -254,12 +258,9 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
           measure(split_name(width, height, radius), false, radius, ChunkRun{k, width, height / k}, pass);
         }
     }
-  production_chain_check(base, cfg, out);
-  for (const auto& failure : out.checks.failures) note(std::string(kFilterFailureNote) + failure);
-  // Ended only whole: every planned point written, and ended before the cold arm, so a hang or kill there leaves a
-  // complete sweep. A point skipped (its kernels, a split that does not divide) or a failed write leaves the artifact
-  // without its end line, which no refit reads as complete.
-  bool ended = false;
+  // Stage order: no GPU work between the last sweep point and the seal. Everything after the seal
+  // appends, so a stop during either check leaves a readable sweep but never an unchecked Calibrated row.
+  note(kFilterPending);
   if (record.is_open()) {
     std::string e;
     if (out.points.size() != planned || record.failed()) {
@@ -274,6 +275,13 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
       std::fflush(stdout);
     }
   }
+  if (!cfg.points_file.empty() && !ended) return out;
+  out.fits = fit_filter_points(out.points, cfg.run_id, dev.deviceClass(), /*defer_checks=*/true);
+  production_chain_check(base, cfg, out);
+  overcharge_check(cfg, out);
+  for (const auto& failure : out.checks.failures) note(std::string(kFilterFailureNote) + failure);
+  if (!out.measured) note("calibrate-filter row verdict: not measured");
+  else note(out.fits.front().second.provenance == Cost::Provenance::Calibrated ? kFilterPassed : kFilterFailed);
   // The cold arm (reported, never fitted, no point): after the last pass the device idles cold_idle_ms (only where it
   // measures), then one mid-size run (the first split raster at the middle radius, the middle split K) is executed
   // once; its one answered filter bracket against the same point's median in the last pass. Its line is printed, and
@@ -312,8 +320,6 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
         ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << ": " << e;
     }
   }
-  out.fits = fit_filter_points(out.points, cfg.run_id, dev.deviceClass(), /*defer_checks=*/true);
-  overcharge_check(cfg, out);
   std::printf("calibrate-filter done points=%zu measurement=%s\n", out.points.size(), out.measured ? "yes" : "no");
   return out;
 }

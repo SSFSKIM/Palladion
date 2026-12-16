@@ -48,7 +48,8 @@ std::string inspect_point(const Exec& ex, const SweepPoint& p, unsigned __int128
 }  // namespace
 
 FilterChecks check_filter_candidate(const Exec& base, const CostCalibration& candidate, std::span<const SweepPoint> points,
-                                    std::span<const std::pair<std::uint32_t, std::uint32_t>> sizes) {
+                                    std::span<const std::pair<std::uint32_t, std::uint32_t>> sizes,
+                                    const KeepAwake* awake) {
   FilterChecks out;
   std::string error;
   const Exec ex = runs_exec(base, &error, std::nullopt, RunCosts::Taps, candidate_row(candidate));
@@ -63,7 +64,12 @@ FilterChecks check_filter_candidate(const Exec& base, const CostCalibration& can
       for (const RunChain& ch : run_chains()) {
         const std::string name = "production-chain " + ch.name + " " + std::to_string(w) + "x" + std::to_string(h) +
                                  " pass " + std::to_string(pass);
-        const RunJudgement j = judge_chain(ex, ch, name, w, h, options);
+        ChainMeasurement timing;
+        timing.awake = awake;
+        const RunJudgement j = judge_chain(ex, ch, name, w, h, options, &timing);
+        std::printf("%s bracketed: g.run.filter (Calibrated) only; other stages unbracketed, no verdict on them\n",
+                    name.c_str());
+        std::printf("%s\n", chain_handover_line(name, timing).c_str());
         for (const auto& line : j.lines) std::printf("%s\n", line.c_str());
         if (!j.error.empty()) {
           out.failures.push_back(name + ": " + j.error);
