@@ -11,14 +11,20 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <set>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "../src/scene_impl.h"
@@ -1668,10 +1674,11 @@ void expect_same_steps(const FrameSteps& a, const FrameSteps& b, const std::stri
   for (std::size_t k = 0; k < a.size(); ++k) {
     EXPECT_EQ(a.scenes[k].time, b.scenes[k].time) << at << " step " << k;
     EXPECT_EQ(a.scenes[k].nodes.size(), b.scenes[k].nodes.size()) << at << " step " << k;
-    EXPECT_EQ(a.scenes[k].reads.size(), b.scenes[k].reads.size()) << at << " step " << k;
-    EXPECT_EQ(std::memcmp(a.scenes[k].reads.data(), b.scenes[k].reads.data(), sizeof(double) * a.scenes[k].reads.size()),
-              0)
-        << at << " step " << k;
+    ASSERT_EQ(a.scenes[k].reads.size(), b.scenes[k].reads.size()) << at << " step " << k;
+    if (!a.scenes[k].reads.empty())
+      EXPECT_EQ(std::memcmp(a.scenes[k].reads.data(), b.scenes[k].reads.data(), sizeof(double) * a.scenes[k].reads.size()),
+                0)
+          << at << " step " << k;
     EXPECT_EQ(a.scenes[k].has_read, b.scenes[k].has_read) << at << " step " << k;
     for (std::uint32_t i = 0; i < a.scenes[0].nodes.size(); ++i) {
       const EvaluatedNode& x = a.node(k, i);
@@ -1763,24 +1770,31 @@ TEST(StaticPath, ConcurrentSnapshotsNeverShareAFrameSteps) {
   EXPECT_EQ(free_count(), 2u);
   EXPECT_TRUE(free_holds(held_at));
 
-  // Two threads, started together, snapshotting every frame each: every frame is the lone one's.
-  std::vector<std::vector<std::uint8_t>> got[2];
-  for (auto& g : got) g.resize(std::size_t(frames));
+  // Two threads, started together, snapshotting every frame each, four rounds: every snapshot
+  // of every round is the lone one's (each kept, so an intermittent difference is not hidden).
+  constexpr int kRounds = 4;
+  std::vector<std::optional<std::vector<std::uint8_t>>> got[2];
+  for (auto& g : got) g.resize(std::size_t(kRounds * frames));
   std::atomic<int> ready{0};
   std::vector<std::thread> threads;
   for (int w = 0; w < 2; ++w)
     threads.emplace_back([&, w] {
       ready.fetch_add(1);
       while (ready.load() < 2) std::this_thread::yield();
-      for (int round = 0; round < 4; ++round)
+      for (int round = 0; round < kRounds; ++round)
         for (std::int64_t f = w ? frames - 1 : 0; w ? f >= 0 : f < frames; f += w ? -1 : 1) {
           ir::Diagnostics d;
-          if (auto bytes = shared->snapshot(f, kSteps, d)) got[w][std::size_t(f)] = std::move(*bytes);
+          got[w][std::size_t(round * frames + f)] = shared->snapshot(f, kSteps, d);
         }
     });
   for (std::thread& t : threads) t.join();
   for (int w = 0; w < 2; ++w)
-    for (std::int64_t f = 0; f < frames; ++f) EXPECT_EQ(got[w][std::size_t(f)], want[std::size_t(f)]) << w << " " << f;
+    for (int round = 0; round < kRounds; ++round)
+      for (std::int64_t f = 0; f < frames; ++f) {
+        const auto& g = got[w][std::size_t(round * frames + f)];
+        ASSERT_TRUE(g.has_value()) << "thread " << w << " round " << round << " frame " << f;
+        EXPECT_EQ(*g, want[std::size_t(f)]) << "thread " << w << " round " << round << " frame " << f;
+      }
   EXPECT_EQ(free_count(), 2u);  // at most one a caller at once: the two already kept serve them
 }
 
