@@ -97,6 +97,32 @@ def _point(point, item, what: str):
     return point
 
 
+def _stamping(init):
+    """`init` that gives the item its place in the making order when the outermost
+    constructor of that item returns (`Item`)."""
+
+    @functools.wraps(init)
+    def __init__(self, *args, **kwargs):
+        d = self.__dict__
+        outer = not d.get("_making")
+        if outer:
+            d["_making"] = True
+        try:
+            init(self, *args, **kwargs)
+        finally:
+            if outer:
+                d.pop("_making", None)
+        if outer:
+            from palladion.mobject import edits
+            from palladion.mobject.plain_reads import SEQ
+
+            d["_made"] = next(SEQ)
+            edits.snapshot(self)
+
+    __init__._stamps = True
+    return __init__
+
+
 class Item:
     """A node of the timeline tree: an animation, a narration, or a group. Each takes its
     place in the making order the script's base edits share (`_made`, `mobject.edits`) when
@@ -575,32 +601,6 @@ def _handles_only(mobjects, what: str) -> None:
                 raise TypeError(f"{what} takes handles, not core nodes: wrap it as Mobject(node)")
             raise TypeError(f"{what}: {type(m).__name__} is not a mobject")
     name(mobjects)
-
-
-def _stamping(init):
-    """`init` that gives the item its place in the making order when the outermost
-    constructor of that item returns (`Item`)."""
-
-    @functools.wraps(init)
-    def __init__(self, *args, **kwargs):
-        d = self.__dict__
-        outer = not d.get("_making")
-        if outer:
-            d["_making"] = True
-        try:
-            init(self, *args, **kwargs)
-        finally:
-            if outer:
-                d.pop("_making", None)
-        if outer:
-            from palladion.mobject import edits
-            from palladion.mobject.plain_reads import SEQ
-
-            d["_made"] = next(SEQ)
-            edits.snapshot(self)
-
-    __init__._stamps = True
-    return __init__
 
 
 # Manim's per-frame and lifecycle methods of an animation raise MANIM_IDIOM (compat/).
