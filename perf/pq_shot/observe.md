@@ -1,5 +1,26 @@
 # Does exact repair matter on real command streams?
 
+**No on six inspected positions. Stop the general quality fork here.** The
+advisor reported the following on 2026-12-16 UTC (performance-quality
+message d0905098:130), running `578cb6585:cpp/media/tests/sparse/observe.cpp`.
+I verified its source and that the observer is byte-identical to the header
+here (blob e192b35e6); the counts are the advisor's run, not independently
+repeated. In each case the input was the complete fresh Hybrid64 first step
+at 1920×1080, not recoloured, simplified or cropped. They checked all
+complex pixels against **both** the original CPU mirror and the uncapped
+64-lane sum and required matching overflow counters.
+
+| Original positions | Complex pixels by frame | Merges | Pixels changed |
+|---|---:|---:|---:|
+| illustration 181–183 | 207,936 / 208,368 / 209,152 | 0 | 0 |
+| recap 677–679 | 304 / 304 / 304 | 0 | 0 |
+
+That is 626,368 complex pixels with no effect. It does not negate the
+historical S1 overflows or the stress cases; these are different shots.
+It does remove the motivation to pay a permanent shader occupancy cost
+for the change on current evidence. Revisit only with representative
+material showing a visible error.
+
 The [all-mask experiment](peel.md) found a large but rare difference on
 W-illus-flat. This does not imply that authored scenes using Hybrid64 need
 a different resolve. A standalone observer for a **completed, dense**
