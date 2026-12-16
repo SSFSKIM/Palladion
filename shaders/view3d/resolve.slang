@@ -1,14 +1,20 @@
-// 128 bytes. The first two diagnostics are the maximum layer count and a truncated walk.
-// The edge store is a separate pool: one request for the four samples of a pixel.
+// One per view, shared by every row range. Pack the pointer once so a
+// dispatch can supply its origin without growing the 128-byte push.
+struct ResolveReport {
+    BumpCounter samples;
+    Atomic<uint> layers;
+    Atomic<uint> truncated;
+};
 struct Resolve {
     StepUniforms* step;
     DrawRec* draws;
     uint* heads;
     uint* nodes;
     uint* entities;
-    Atomic<uint>* diagnostics;
-    BumpCounter* counter;
+    ResolveReport* report;
     uint* store;
+    uint firstRow;
+    uint width;
     DescriptorHandle<Texture2DMS<float4>> opaqueColor;
     DescriptorHandle<Texture2DMS<uint>> opaqueDraw;
     DescriptorHandle<Texture2DMS<float>> opaqueDepth;
