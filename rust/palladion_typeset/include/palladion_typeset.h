@@ -312,9 +312,10 @@ typedef struct PldTsRequest {
  *     source range: one character, the characters a ligature covers, or the command that
  *     set it (\%, an accent's mark);
  *   - the box. A natural paragraph (every environment but minipage) is the union of its
- *     glyphs', formulas' and boxes' TFM boxes and the kerns beside them (an italic
- *     correction), set where the lines' glue puts them: from
- *     the leftmost box to the rightmost, the first line's height above the first
+ *     lines' material, set where the lines' glue puts it: each line from its first box or
+ *     kern to its last (TFM boxes; an italic correction at a line's end is in, an accent
+ *     over the next letter adds nothing), the union from the leftmost line's start to the
+ *     rightmost line's end, the first line's height above the first
  *     baseline and the depth down to the last line's depth (the environment's \leftskip,
  *     \rightskip and \parfillskip and the shortfall they take are outside it, glue between
  *     boxes inside it). Its origin is the union's left end on the first baseline: every

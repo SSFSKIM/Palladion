@@ -258,3 +258,26 @@ fn no_environment_sets_the_last_line_at_its_natural_width() {
     assert_eq!(c.items.iter().map(|i| i.line).max(), Some(1));
     assert!(close(c.width, em(22.25003), 1e-5), "width {}", c.width);
 }
+
+/// Accents, fonts and sizes as LaTeX sets them: `caf\'e` is c a f, TeX's \accent (a kern of
+/// -0.27779pt, the acute, a kern of -4.72223pt) and e, 16.94447pt, and `café` the same;
+/// `\textit{Recipe}` takes its italic correction (28.49004pt); `\textbf{Hi} \large Hi
+/// \textsc{Hi} \texttt{Hi}` is 61.17628pt in cmbx10, cmr12, cmcsc10 at 12pt and cmtt12.
+#[test]
+fn accents_fonts_and_sizes_are_latexs() {
+    for src in [r"caf\'e", "café"] {
+        let (c, b) = tex_in(src, "center", &[]);
+        assert!(close(c.width, em(16.94447), 2e-5), "{src}: width {}", c.width);
+        assert_eq!(glyphs(&c, &b)[3], ("CMR10".into(), 0o23), "{src}: the acute");
+        assert!(close(c.items[3].transform[4], em(4.44446 + 5.00002 + 3.05557 - 0.27779), 2e-5), "{src}");
+    }
+    let c = tex(r"\textit{Recipe}");
+    assert!(close(c.width, em(28.49004), 2e-5), "width {}", c.width);
+    let (c, b) = tex_in(r"\textbf{Hi} \large Hi \textsc{Hi} \texttt{Hi}", "center", &[]);
+    assert!(close(c.width, em(61.17628), 5e-5), "width {}", c.width);
+    let fonts: Vec<String> = glyphs(&c, &b).into_iter().map(|g| g.0).collect();
+    assert_eq!(fonts, ["CMBX10", "CMBX10", "CMR12", "CMR12", "CMCSC10", "CMCSC10", "CMTT12", "CMTT12"]);
+    // a glyph's outline is in its font's design size: cmr12 at 12pt is drawn at 1.2 em,
+    // cmcsc10 at 12pt magnified as LaTeX magnifies it
+    assert!(close(c.items[2].transform[0], 1.2, 1e-6) && close(c.items[4].transform[0], 1.2, 1e-6));
+}

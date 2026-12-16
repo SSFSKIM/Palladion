@@ -593,7 +593,6 @@ fn math_symbol(name: &str) -> Option<&'static str> {
 struct Ctx<'a> {
     read: &'a Prepared,
     om: &'a OffsetMap,
-    spec: &'a mitex_parser::spec::CommandSpec,
     /// marker offsets, as read offsets
     markers: Vec<u32>,
     formulas: Vec<Formula>,
@@ -631,6 +630,14 @@ impl Ctx<'_> {
     /// A character of text at read range `src`.
     fn char(&mut self, c: &mut Coll, ch: char, src: (u32, u32)) -> Result<(), TsError> {
         let font = c.style.font()?;
+        // what LaTeX's utf8 input makes of a no-break space and an ellipsis
+        if ch == '\u{A0}' {
+            c.begin();
+            return c.space(1000, false);
+        }
+        if ch == '\u{2026}' {
+            return self.ellipsis(c, font, src);
+        }
         let code = ot1(ch, c.style.tt).ok_or_else(|| TsError::new(ErrorKind::Glyph, format!("{ch:?} is not a character LaTeX's OT1 text fonts set")))?;
         match code {
             Ot1::Code(code) => self.code(c, font, code, src),
@@ -653,6 +660,18 @@ impl Ctx<'_> {
         c.run_font = Some(font);
         c.run.push(Input { code, source: src });
         c.run_end = src.1;
+        Ok(())
+    }
+
+    /// LaTeX's `\textellipsis`: three full stops, each followed by a kern of the font's
+    /// interword stretch.
+    fn ellipsis(&mut self, c: &mut Coll, font: Sized, src: (u32, u32)) -> Result<(), TsError> {
+        let k = pt(font.param(3));
+        for _ in 0..3 {
+            self.code(c, font, b'.', src)?;
+            c.push(H::Kern(k));
+        }
+        c.sf = 1000;
         Ok(())
     }
 
@@ -798,7 +817,21 @@ impl Ctx<'_> {
                 }
                 K::ItemCmd => {
                     self.skip_next_space = false;
-                    self.command(c, &elem)?;
+                    // a one-argument text command the parser's specification lacks
+                    // (`\textsc`, `\textsl`) is read with the group after it
+                    let mut extra = None;
+                    let lacks = elem.as_node().unwrap().children().all(|n| n.kind() != K::ClauseArgument);
+                    if lacks && CmdItem::cast(elem.as_node().unwrap().clone()).and_then(|c| c.name_tok()).is_some_and(|t| text_style(&t.text()[1..]).is_some()) {
+                        let mut j = i;
+                        while elems.get(j).is_some_and(|e| matches!(e.kind(), K::TokenWhiteSpace | K::TokenLineBreak)) {
+                            j += 1;
+                        }
+                        if let Some(e) = elems.get(j).filter(|e| e.kind() == K::ItemCurly) {
+                            extra = e.as_node().cloned();
+                            i = j + 1;
+                        }
+                    }
+                    self.command(c, &elem, extra)?;
                 }
                 K::ItemEnv => {
                     self.skip_next_space = false;
@@ -911,11 +944,15 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    fn command(&mut self, c: &mut Coll, elem: &Elem) -> Result<(), TsError> {
+    fn command(&mut self, c: &mut Coll, elem: &Elem, extra: Option<SyntaxNode>) -> Result<(), TsError> {
         let cmd = CmdItem::cast(elem.as_node().unwrap().clone()).unwrap();
         let name = cmd.name_tok().map(|t| t.text()[1..].to_string()).unwrap_or_default();
-        let args: Vec<SyntaxNode> = cmd.syntax().children().filter(|n| n.kind() == K::ClauseArgument).collect();
-        let range = self.range(elem);
+        let mut args: Vec<SyntaxNode> = cmd.syntax().children().filter(|n| n.kind() == K::ClauseArgument).collect();
+        let mut range = self.range(elem);
+        if let Some(x) = extra {
+            range.1 = self.range(&Elem::Node(x.clone())).1;
+            args.push(x);
+        }
         let word = name.chars().all(|c| c.is_ascii_alphabetic()) && !name.is_empty();
         let mut skip_space = word;
         match name.as_str() {
@@ -1104,15 +1141,8 @@ impl Ctx<'_> {
                         c.space(1000, true)?;
                     }
                     TextSym::Ellipsis => {
-                        // LaTeX's \textellipsis: three full stops, each followed by a kern of
-                        // the font's interword stretch
                         let font = c.style.font()?;
-                        let k = pt(font.param(3));
-                        for _ in 0..3 {
-                            self.code(c, font, b'.', range)?;
-                            c.push(H::Kern(k));
-                        }
-                        c.sf = 1000;
+                        self.ellipsis(c, font, range)?;
                         self.cmds.push((range.0, range.1, "ItemCmd"));
                     }
                     TextSym::Nothing => c.flush(),
@@ -1413,7 +1443,6 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
     let mut ctx = Ctx {
         read: &read,
         om: &om,
-        spec,
         markers: req.markers.iter().map(|&m| read.read(m)).collect(),
         formulas: vec![],
         boxes: vec![],
@@ -1421,7 +1450,6 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
         pending_param: None,
         skip_next_space: true,
     };
-    let _ = ctx.spec;
     let mut c = Coll::new(Style::normal(), env.params);
     ctx.collect(&mut c, root.children_with_tokens().collect())?;
     ctx.keep_marked_space(&mut c, read.text.len() as u32);
@@ -1444,19 +1472,23 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
             cx += ctx.dims(h).0;
         }
     }
-    let _ = m;
     // the box, its origin, and the y (down from the top) of the origin's line
     let (x0, width, height, depth, base) = match env.sized {
         Some(_) => (0.0, set.width, set.height, set.depth, set.height),
         None => {
-            // the boxes and the kerns between and beside them (an italic correction after a
-            // slanted word), not glue
+            // each line's material from its first box or kern to its last, glue between
+            // them included and none at its ends (an italic correction at the end is in, an
+            // accent's mark over the next letter adds nothing): the width TeX gives that
+            // material in an \hbox
             let mut lo = f64::INFINITY;
             let mut hi = f64::NEG_INFINITY;
-            for &(h, x, _, _) in &placed {
-                let w = ctx.dims(h).0;
-                lo = lo.min(x).min(x + w);
-                hi = hi.max(x).max(x + w);
+            for (i, &(h, x, _, line)) in placed.iter().enumerate() {
+                if i == 0 || placed[i - 1].3 != line {
+                    lo = lo.min(x);
+                }
+                if placed.get(i + 1).is_none_or(|n| n.3 != line) {
+                    hi = hi.max(x + ctx.dims(h).0);
+                }
             }
             if !lo.is_finite() {
                 (lo, hi) = (0.0, 0.0);
@@ -1502,16 +1534,13 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
         bounds.push(e);
     }
     bounds.push(src.len() as u32);
-    let mut runs = Vec::new();
     for seg in bounds.chunks(2) {
         let (a, b) = (seg[0], seg[1]);
         let inside: Vec<&(u32, u32)> = glyph_words.values().filter(|w| w.0 >= a && w.1 <= b).collect();
         if let (Some(s), Some(e)) = (inside.iter().map(|w| w.0).min(), inside.iter().map(|w| w.1).max()) {
-            runs.push((s, e));
             ivs.push(Iv { s, e, kind: "TextRun", rank: 1, formula: None });
         }
     }
-    let skeleton_len = ivs.len();
     for w in glyph_words.values() {
         ivs.push(Iv { s: w.0, e: w.1, kind: "Word", rank: 3, formula: None });
     }
@@ -1523,7 +1552,6 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
             ivs.push(iv);
         }
     }
-    let _ = skeleton_len;
     // laminar: sorted outer first, each under the innermost open interval holding it; one
     // that crosses an earlier one is left out
     let root = ivs.remove(0);
@@ -1633,6 +1661,5 @@ pub(crate) fn typeset(req: &TexRequest) -> Result<Typeset, TsError> {
         }
     }
     ts.content.syntax = nodes;
-    let _ = runs;
     Ok(ts)
 }
