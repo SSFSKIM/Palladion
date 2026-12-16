@@ -1,0 +1,35 @@
+# C12: device reuse and the cost of retaining a sequence
+
+**Take tile sharing and both relighting modes to delivery tests. Keep the whole linear picture as a control, not a default.** These are private experiments following the [CPU edit study](2026-12-14-c12-edit-reuse.md). They neither select a storage schedule nor establish a speedup. Compare a first file plus its revision, charging publication on the first file, the resident products and any failed work. Keep the independent full redraw and verify the actual file. Count an unchanged encoded chunk or immediate repeat only once, not also as work saved by a picture hit.
+
+## N4: observed on Vulkan
+
+Local `d8f20726a`, NVIDIA L4, 615.71.10, Vulkan 1.4.351, validation on, untimed. Gate `20261215-152346-c12-s3-integ-d8f2072-59185` (relight and picture) and `20261215-153258-c12-s3-integ-d8f2072-70532` (factors). These use real graph submissions and a diagnostic sink, not an encoder.
+
+* **Whole linear picture** (`n4-view3d-picture`, 320×180). For a colour hit the only work was the output conversion: no view preparation, no draws. Packed bytes and linear words matched drawing again at all nine positions. Changing only entity numbers preserved the picture key; a request for IDs used the retained colour but ran one fresh view for the current IDs. Publishing a cold colour alongside IDs would compute both the producer and an ID shadow, so this control keeps a cold ID request private. Both explicit eviction and changing the render epoch forced misses.
+* **Mesh hits** (`n4-view3d-relight`). One held pose, four samples, translucent meshes only. Retain all contenders, their depth planes, sample masks, geometry and links. Recompute one half4 per hit, read the immutable links directly during both resolves and redo colour-dependent ordering. A camera edit republishes. Intensity, environment, direction plus an extra light, and ID remapping required zero draws instead of 993,444 triangles in 13 draws for the modified W-3D scene, or 128 triangles in 64 draws for a deep stack. A coincident winner switched on a hit.
+* **Fixed direction** (`n4-view3d-factors`). For one directional light, replace world position and normal by RGB BRDF and cosine, stored separately as floats. The multiply order is still (BRDF × light RGB) × cosine. Changing light colour and environment hits; moving the light or camera misses. A red-to-blue edit alone reversed the coincident winner on a hit. The generated replay SPIR-V no longer contains the three normalizations, two square roots and power of the geometry replay. They moved to capture. Both variants matched fresh ordered samples, linear words, packed pixels, current picks and record counts; physical capacities were checked separately. No inference about secondary transport, shadow edits, stochastic samples or arbitrary materials.
+
+Bytes at the initial view and its first edit. Frame charges are reservations including diagnostic readbacks; the retained payload is a different cost, excluding placement. These are not live memory peaks.
+
+| 320×180 | Fresh frame | Replay frame, either mode | Retained geometry | Retained fixed direction |
+|---|---:|---:|---:|---:|
+| Dense meshes, 213,856 hits | 35,695,616 | 17,344,768 | 20,736,064 | 17,049,664 |
+| Shuffled stack, 13,440 hits | 35,707,648 | 13,686,784 | 2,713,664 | 2,304,064 |
+
+## Sparse picture history: count actual bytes before deciding what to evict
+
+At `3707c1524`, build the CPU-only `pld-picture-history` target. Use the [same PDL sources and conversions as the finished-tile study](2026-12-14-c12-edit-reuse.md#n5--skip-work-before-flattening). Run `build/release/cpp/render/regions/pld-picture-history --compact <files...>`, then `--compact-4k`. Without a flag it compares three tile shapes at 1080p; `--flat` compares single-level directories. No GPU allocation, timing or video conversion.
+
+For every position, render the Tier 0 Hybrid64 CPU mirror and composite over the list's opaque background, rounding the encoded values to RGBA8. Inline a solid tile as its opaque word. For a non-solid tile, keep the previous payload only if every word matches, otherwise store the new tile. An unchanged page of 8×8 tile references is reused too. Each frame has its own top-level table. Lookup takes a page and tile, never an earlier frame or a chain of deltas. Compare the reconstructed bytes immediately, then read all versions backwards against their BLAKE3 digests. On refusal roll back both pools and stop that layout. The table below counts all directories and tile bytes, not container overhead, working space, alignment or device allocation. It assumes one history per extent, an unlimited lifetime within the admitted prefix and a **256 MiB payload limit**. Each admitted packed picture was distinct.
+
+| 4×4 tiles | Extent | Admitted | Distinct raw bytes in prefix | Stored bytes | Of which maps |
+|---|---|---:|---:|---:|---:|
+| W-math | 1080p | 120/120 | 995,328,000 | 6,238,656 | 2,765,056 |
+| W-illus-flat, five moving groups | 1080p | 40/40 | 331,776,000 | 7,986,240 | 2,080,512 |
+| W-illus-flat, parallax | 1080p | 60/60 | 497,664,000 | 161,470,464 | 26,064,512 |
+| W-math | 4K | 120/120 | 3,981,312,000 | 16,441,472 | 8,769,792 |
+| W-illus-flat, five moving groups | 4K | 40/40 | 1,327,104,000 | 20,140,416 | 6,681,344 |
+| W-illus-flat, parallax | 4K | 39/60 | 1,293,926,400 | 262,845,568 | 53,304,192 |
+
+The 4K math sequence fits in less than one 4K packed frame. Full parallax does not fit the history budget: bypass or evict rather than assume sparsity. The illustration lists are flattened (no isolation, clips, filters or gradients). This measures compression after a full render, not avoided drawing. A GPU path must pay for detecting differences, publishing immutable storage, retaining the pages a reader uses, and directly serving the output without reading pixels back through the CPU. This layout is only for sinks that want the same packed bytes. It cannot serve linear preview, fresh IDs or a different output transform.
