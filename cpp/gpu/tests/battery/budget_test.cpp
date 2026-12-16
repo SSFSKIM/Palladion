@@ -2,7 +2,8 @@
 // and "Release"): the frame budget filled by 4K-sized frames in flight, every admitted frame completing and none failing
 // at submission, at the default budget; a frame beyond it waiting and admitted when memory returns; a steady loop making
 // and freeing no memory after its warm-up; the pool's held memory falling to its bound after the loop; two frames that
-// fill a budget and both ask to grow.
+// fill a budget and both ask to grow; the layer's figures of what it charges (Device::frameCharge, growCharge,
+// stagingCharge) equal what admission, growth and staging charge; a growth for a graph exact in its placement.
 #include "flow.h"
 
 #include <algorithm>
@@ -476,6 +477,263 @@ TEST(Budget, AHeldTexturesFreeIsNotTakenForALaterTextureMadeAtItsWrappersAddress
     }
     std::printf("[gpu-battery] %s: %u rounds of a held texture's free beside a later texture's\n",
                 testkit::executor().c_str(), kRounds);
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// ---- The layer's figures of what it charges (gpu.h, Device::frameCharge, growCharge, stagingCharge) ---------------
+
+constexpr uint64_t kKiB = 1024, kMiB = kKiB * kKiB;
+
+// The reservations whose figure the cases check, each admitted on a fresh child budget: the figure must be what the
+// budget and the frame are charged, part by part across the frame pool's exact sizes and its 12.5% steps.
+std::vector<std::pair<std::string, Reservation>> chargeTable() {
+    std::vector<std::pair<std::string, Reservation>> t;
+    auto add = [&](std::string name, uint64_t scratch, uint64_t stream, uint64_t readback, uint64_t textures) {
+        Reservation r;
+        r.scratch = scratch, r.stream = stream, r.readback = readback, r.textures = textures;
+        t.emplace_back(std::move(name), std::move(r));
+    };
+    add("no parts", 0, 0, 0, 0);
+    add("one byte", 1, 0, 0, 0);
+    add("exact sizes at or under 1 MiB", 256, 1000, 64 * kKiB + 1, 1 * kMiB);
+    add("1 MiB + 1", 1 * kMiB + 1, 0, 0, 0);
+    add("each side of 1 MiB + 128 KiB", 1 * kMiB + 128 * kKiB, 1 * kMiB + 128 * kKiB + 1, 0, 0);
+    add("each side of 2 MiB", 2 * kMiB - 1, 2 * kMiB, 2 * kMiB + 1, 0);
+    add("each side of 3 MiB + 256 KiB", 0, 3 * kMiB + 256 * kKiB, 3 * kMiB + 256 * kKiB + 1, 3 * kMiB + 255 * kKiB);
+    add("each side of 56 MiB", 56 * kMiB - 256, 56 * kMiB + 256, 0, 0);
+    // A 4K frame's parts: an RGBA8 target's bytes of scratch, an RGBA16F target's of textures, a little stream and
+    // readback.
+    add("a 4K frame", 3840ull * 2160 * 4, 2 * kMiB + 3, 4 * kKiB, 3840ull * 2160 * 8);
+    return t;
+}
+
+TEST(Budget, AnAdmissionChargesTheBudgetAndTheFrameExactlyItsFrameCharge) {
+    PLD_GPU_OPEN(d, budgetOptions());
+    const auto table = chargeTable();
+    for (const auto& [name, r] : table) {
+        const uint64_t figure = d->frameCharge(r);
+        EXPECT_GE(figure, r.total()) << name;
+        // At a limit of exactly the figure it is admitted: the figure is all it takes.
+        Budget& b = *d->frameBudget().child("charge: " + name, std::max<uint64_t>(figure, 1));
+        const uint64_t before = b.used(), rootBefore = d->frameBudget().used();
+        Admission a = d->admit(b, r);
+        ASSERT_TRUE(a.frame) << name << ": " << a.what;
+        EXPECT_EQ(a.frame->reserved(), figure) << name;
+        EXPECT_EQ(b.used() - before, figure) << name;
+        EXPECT_EQ(d->frameBudget().used() - rootBefore, figure) << name;
+        a.frame->release();
+        EXPECT_EQ(b.used(), before) << name << ": the charge came back whole at the frame's finish";
+        if (figure > 0) {
+            // A byte less, and it could never fit.
+            Budget& tight = *d->frameBudget().child("charge less a byte: " + name, figure - 1);
+            const Admission n = d->admit(tight, r);
+            EXPECT_FALSE(n.frame) << name;
+            EXPECT_TRUE(n.never) << name;
+            EXPECT_EQ(tight.used(), 0u) << name;
+        }
+    }
+    // Surfaces add nothing to the figure or to the frame budget's charge: they are charged when made.
+    Reservation r;
+    r.scratch = 1 * kMiB + 1, r.readback = 4 * kKiB;
+    const uint64_t bare = d->frameCharge(r);
+    r.surfaces = testkit::surfaces(*d, Format::RGBA8Unorm, 64, 64, 2);
+    ASSERT_EQ(r.surfaces.size(), 2u);
+    EXPECT_EQ(d->frameCharge(r), bare);
+    Budget& b = *d->frameBudget().child("charge: with surfaces", bare);
+    const uint64_t surfaceBefore = d->surfaceBudget().used();
+    Admission a = d->admit(b, r);
+    ASSERT_TRUE(a.frame) << a.what;
+    EXPECT_EQ(a.frame->reserved(), bare);
+    EXPECT_EQ(b.used(), bare);
+    EXPECT_EQ(d->surfaceBudget().used(), surfaceBefore) << "admission charged the surfaces again";
+    a.frame->release();
+    std::printf("[gpu-battery] %s: %zu reservations charged their frameCharge, a byte less never fit\n",
+                testkit::executor().c_str(), table.size() + 1);
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// The figure stands beside the refusal: a reservation whose rounding takes it past a budget it would fit unrounded is
+// refused for good, its figure larger than the limit, and the budget is charged nothing.
+TEST(Budget, ARefusedReservationStillHasItsFigureAndChargesNothing) {
+    PLD_GPU_OPEN(d, budgetOptions());
+    Reservation r;
+    r.scratch = 1 * kMiB + 1;  // charged 1 MiB + 128 KiB
+    const uint64_t figure = d->frameCharge(r);
+    Budget& b = *d->frameBudget().child("charge: refused", 1 * kMiB + 64 * kKiB);
+    ASSERT_LE(r.total(), 1 * kMiB + 64 * kKiB);
+    EXPECT_GT(figure, 1 * kMiB + 64 * kKiB);
+    const Admission a = d->admit(b, r);
+    EXPECT_FALSE(a.frame);
+    EXPECT_TRUE(a.never) << a.what;
+    EXPECT_NE(a.what.find(std::to_string(figure)), std::string::npos) << "the refusal names another figure: " << a.what;
+    EXPECT_EQ(b.used(), 0u);
+    EXPECT_EQ(d->frameBudget().used(), 0u);
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A granted growth charges its growCharge, and the new chunk the grown region then takes charges nothing more.
+TEST(Budget, AGrantedGrowthChargesItsGrowChargeAndItsNewChunkNothingMore) {
+    PLD_GPU_OPEN(d, budgetOptions());
+    constexpr uint32_t kKey = 7;
+    struct Case {
+        uint64_t stream, region, grow;  // the reservation's stream part, the region first taken, the larger region
+    };
+    const Case cases[] = {
+        {64 * kKiB, 64 * kKiB, 64 * kKiB + 1000},  // under 1 MiB
+        {1 * kMiB, 1 * kMiB, 3 * kMiB + 1},        // past 1 MiB: its chunk's size class would be 3 MiB + 256 KiB
+        {1 * kMiB + 1, 1 * kMiB + 1, 2 * kMiB + 77},  // in a frame whose chunk has rounding to spare
+    };
+    for (const Case& c : cases) {
+        Reservation r;
+        r.stream = c.stream;
+        Budget& b = *d->frameBudget().child("growth", 64 * kMiB);
+        Admission a = d->admit(b, r);
+        ASSERT_TRUE(a.frame) << a.what;
+        ASSERT_FALSE(a.frame->stream(kKey, c.region).empty());
+        const uint64_t before = b.used(), reserved = a.frame->reserved();
+        ASSERT_EQ(before, d->frameCharge(r));
+        // The larger region does not fit what the frame holds: it grows by the region's bytes (the old region is let
+        // go only once the new one is placed), then takes it, in a new chunk.
+        EXPECT_TRUE(a.frame->stream(kKey, c.grow).empty()) << c.grow << ": the reservation held the larger region";
+        ASSERT_EQ(a.frame->grow(kKey, c.grow, {}), Grow::Granted);
+        EXPECT_EQ(b.used() - before, d->growCharge(c.grow)) << c.grow;
+        EXPECT_EQ(a.frame->reserved() - reserved, d->growCharge(c.grow)) << c.grow;
+        const testkit::FramePool pool0 = testkit::framePool(*d);
+        ASSERT_FALSE(a.frame->stream(kKey, c.grow).empty()) << c.grow;
+        const testkit::FramePool pool1 = testkit::framePool(*d);
+        EXPECT_EQ(pool1.made + pool1.reused, pool0.made + pool0.reused + 1) << c.grow << ": no new chunk was taken";
+        EXPECT_EQ(b.used() - before, d->growCharge(c.grow)) << c.grow << ": the new chunk charged more";
+        EXPECT_EQ(a.frame->reserved() - reserved, d->growCharge(c.grow)) << c.grow;
+        a.frame->release();
+        EXPECT_EQ(b.used(), 0u);
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A graph recorded alone in a frame admitted for need() of it is charged exactly its frameCharge: every slot finds
+// room in its kind's chunk. A region placed past its kind's part while the total still fits is charged its new chunk,
+// with no grow (gpu.h, Device::frameCharge).
+TEST(Budget, AGraphInAFrameAdmittedForItsNeedIsChargedItsFrameChargeAndARegionPastItsPartMore) {
+    PLD_GPU_OPEN(d, budgetOptions());
+    {
+        Builder bl;
+        const uint32_t S = bl.scratch(1 * kMiB + 1);
+        const uint32_t T = bl.texture(kTexSampled | kTexStorage, Format::RGBA16Float, 512, 512);
+        const uint32_t ST = bl.stream(64 * kKiB + 3);
+        const uint32_t T2 = bl.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 300, 200);
+        const uint32_t RB = bl.readback(4 * kKiB + 5);
+        bl.compute({{S, Access::Write, kStageCompute}, {T, Access::Write, kStageCompute},
+                    {T2, Access::Write, kStageCompute}, {ST, Access::Read, kStageCompute}});
+        bl.copy(S, RB);
+        const PassGraph g = bl.build();
+        const Reservation r = d->need(g);
+        const uint64_t figure = d->frameCharge(r);
+        Budget& b = *d->frameBudget().child("graph", figure);
+        Admission a = d->admit(b, r);
+        ASSERT_TRUE(a.frame) << a.what;
+        auto rec = d->record(a.frame, g);
+        ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
+        EXPECT_EQ(a.frame->reserved(), figure);
+        EXPECT_EQ(b.used(), figure);
+        rec->drop();
+        rec.reset();
+        a.frame->release();
+        EXPECT_EQ(b.used(), 0u);
+    }
+    {
+        Reservation r;
+        r.scratch = 1 * kMiB, r.stream = 1 * kMiB;
+        Budget& b = *d->frameBudget().child("past its part", 64 * kMiB);
+        Admission a = d->admit(b, r);
+        ASSERT_TRUE(a.frame) << a.what;
+        const uint64_t figure = d->frameCharge(r);
+        // The scratch chunk is idle; a stream region larger than the stream part fits the frame's total.
+        ASSERT_FALSE(a.frame->stream(1, 1 * kMiB + 512 * kKiB).empty());
+        EXPECT_GT(b.used(), figure) << "a region past its kind's part was placed in no new chunk";
+        EXPECT_EQ(a.frame->reserved(), b.used());
+        a.frame->release();
+        EXPECT_EQ(b.used(), 0u);
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// The resident budget is charged a staged copy's stagingCharge, below, at and above the staging pool's smallest size
+// (64 KiB) and past 1 MiB; its staging memory's size class is no budget's.
+TEST(Budget, AStagedCopyChargesTheResidentBudgetItsStagingCharge) {
+    PLD_GPU_OPEN(d, budgetOptions());
+    for (const uint64_t bytes : {uint64_t(1), uint64_t(1000), 64 * kKiB - 1, 64 * kKiB, 64 * kKiB + 1, 1 * kMiB,
+                                 1 * kMiB + 1, 3 * kMiB + 7}) {
+        auto range = d->allocate(d->residentBudget(), bytes, "charge");
+        ASSERT_EQ(range->state(), RangeState::Allocated) << range->refusal();
+        const uint64_t before = d->residentBudget().used();
+        auto st = d->stage(range);
+        ASSERT_FALSE(st->bytes().empty()) << bytes;
+        EXPECT_EQ(d->residentBudget().used() - before, d->stagingCharge(bytes)) << bytes;
+        st.reset();
+        EXPECT_EQ(d->residentBudget().used(), before) << bytes;
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// ---- Growth for placement (gpu.h, Frame::shortfall and Frame::grow(graph)) ------------------------------------------
+
+// The frame loop's case, at the device's own footprints and alignments: a frame whose scratch chunk has room, a graph
+// that also needs a texture and a readback past 1 MiB (two kinds short at once), and a budget held full by another
+// frame. By the byte total the scratch fits; by placement the frame is short two new chunks. Its growth for the graph
+// waits, is granted at its shortfall as the other frame goes, and the graph then places with no record-time charge: the
+// frame is charged its frameCharge plus its grant.
+TEST(Budget, AGrowthForAGraphIsExactInPlacement) {
+    PLD_GPU_OPEN(d, budgetOptions());
+    Builder bl;
+    const uint32_t S = bl.scratch(64 * kKiB);
+    const uint32_t T = bl.texture(kTexSampled | kTexStorage, Format::RGBA16Float, 512, 300);
+    const uint32_t RB = bl.readback(1 * kMiB + 5);
+    bl.compute({{S, Access::Write, kStageCompute}, {T, Access::Write, kStageCompute}});
+    bl.copy(S, RB);
+    const PassGraph g = bl.build();
+    Reservation r;
+    r.scratch = 1 * kMiB;
+    const uint64_t charge = d->frameCharge(r);
+    // A frame to measure the shortfall on, alone on its budget; then the budget the case runs on, filled exactly.
+    uint64_t sf = 0;
+    {
+        Budget& probe = *d->frameBudget().child("placement: probe", 64 * kMiB);
+        Admission a = d->admit(probe, r);
+        ASSERT_TRUE(a.frame) << a.what;
+        sf = a.frame->shortfall(g);
+        a.frame->release();
+    }
+    ASSERT_GT(sf, 0u) << "the texture and the readback need new chunks";
+    Reservation fill;
+    fill.scratch = sf;
+    Budget& b = *d->frameBudget().child("placement", charge + d->frameCharge(fill));
+    Admission a = d->admit(b, r);
+    ASSERT_TRUE(a.frame) << a.what;
+    Admission filler = d->admit(b, fill);
+    ASSERT_TRUE(filler.frame) << filler.what;
+    ASSERT_EQ(b.used(), b.limit());
+    EXPECT_EQ(a.frame->shortfall(g), sf);
+    int calls = 0;
+    bool granted = false;
+    EXPECT_EQ(a.frame->grow(g, [&](bool ok, const std::string&) { ++calls, granted = ok; }), Grow::Waiting);
+    EXPECT_EQ(a.frame->reserved(), charge);
+    filler.frame->release();
+    filler.frame.reset();
+    EXPECT_EQ(calls, 1);
+    EXPECT_TRUE(granted);
+    EXPECT_EQ(a.frame->reserved(), charge + sf);
+    EXPECT_EQ(a.frame->shortfall(g), 0u);
+    auto rec = d->record(a.frame, g);
+    EXPECT_EQ(rec->refusalKind(), RefusalKind::None) << rec->refusal();
+    ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
+    EXPECT_EQ(a.frame->reserved(), charge + sf) << "a record-time charge after a grant";
+    EXPECT_EQ(b.used(), charge + sf);
+    rec->drop();
+    rec.reset();
+    a.frame->release();
+    EXPECT_EQ(b.used(), 0u);
+    std::printf("[gpu-battery] %s: a graph short %llu bytes in two kinds was granted them and placed with no more\n",
+                testkit::executor().c_str(), static_cast<unsigned long long>(sf));
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 

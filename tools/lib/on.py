@@ -23,10 +23,23 @@ A sync to a machine is refused while a gate run started from a worktree of this
 name uses that machine (`live_lock`): it would replace the files under the run's
 remaining jobs there. A machine the run does not use syncs as before, and
 --no-sync is never refused.
+
+  tools/on <host> --hold (--for 90m | --until 2026-12-15T18:00Z) --holder H --reason R
+  tools/on <host> --hold-status
+  tools/on <host> --hold-release [<token>] [--force]
+
+A machine held host-alone for a timed block (tools/lib/host_hold.py) refuses the
+sync and the command alike, exit HELD (77), naming the holder, the end and the
+reason, unless $PALLADION_HOST_HOLD carries the hold's token; the token is passed
+on to the command's environment there. The check runs inside the connection that
+does the work. A hold file that cannot be read refuses too; --ignore-unreadable-hold
+goes on anyway, logged on the machine.
 """
 
 from __future__ import annotations
 
+import argparse
+import base64
 import contextlib
 import fcntl
 import hashlib
@@ -41,7 +54,11 @@ import sys
 import tempfile
 import time
 import tomllib
+import zlib
+from datetime import datetime
 from pathlib import Path
+
+import host_hold
 
 ROOT = Path(__file__).resolve().parents[2]
 # keepalives as the gate's (tools/lib/gate.py ALIVE_S): a link that dies under a session is seen in a minute
@@ -122,6 +139,72 @@ def ssh_target(host: str) -> str:
 
 def remote_dir() -> str:
     return f"c1/{ROOT.name}"
+
+
+HELD = host_hold.HELD
+
+
+def hold_line(mode: str, machine: str, *args: str) -> str:
+    """A shell command running host_hold.py's `mode` for `machine` on that machine, under its system
+    python3, with this caller's token ($PALLADION_HOST_HOLD) in its environment. The source goes with
+    the command, so the machine runs the caller's own version, needs no checkout, and the check rides
+    in a connection that is made anyway."""
+    tok = os.environ.get(host_hold.ENV) or ""
+    pre = f"{host_hold.ENV}={shlex.quote(tok)} " if tok else ""
+    # one line, so the command stays one line in a process list and a log
+    packed = base64.b64encode(zlib.compress(Path(host_hold.__file__).read_bytes(), 9)).decode()
+    prog = f"import base64,zlib;exec(zlib.decompress(base64.b64decode('{packed}')))"
+    return f"{pre}python3 -c {shlex.quote(prog)} {shlex.join([mode, machine, *args])} </dev/null"
+
+
+def hold_check(machine: str, ignore_unreadable: bool) -> str:
+    """The shell line that ends a remote command with host_hold's refusal (its exit status, HELD)
+    before anything else runs, unless the machine is free or the hold is the caller's."""
+    return f"{hold_line('check', machine, *(['--ignore-unreadable'] if ignore_unreadable else []))} || exit $?"
+
+
+def parse_duration(s: str) -> float:
+    m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", s.strip())
+    if not m or not any(m.groups()):
+        raise SystemExit(f"tools/on: not a duration: {s!r} (examples: 90m, 2h, 1h30m)")
+    h, mi, se = (int(g or 0) for g in m.groups())
+    return h * 3600 + mi * 60 + se
+
+
+def parse_until(s: str) -> float:
+    try:
+        d = datetime.fromisoformat(s.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise SystemExit(f"tools/on: not a time: {s!r} (example: 2026-12-15T18:00Z)") from None
+    if d.tzinfo is None:
+        raise SystemExit("tools/on: give the time in UTC, ending in Z")
+    return d.timestamp()
+
+
+def hold_command(host: str, target: str, args: list[str]) -> int:
+    """`tools/on <host> --hold ... | --hold-status | --hold-release ...`: one connection to the machine,
+    which takes, shows or ends its host hold (host_hold.py) and says what it did."""
+    flag, rest = args[0], args[1:]
+    if flag == "--hold-status":
+        if rest:
+            raise SystemExit("usage: tools/on <host> --hold-status")
+        line = hold_line("status", target)
+    elif flag == "--hold-release":
+        toks = [x for x in rest if x != "--force"]
+        if len(toks) > 1 or any(x.startswith("-") for x in toks):
+            raise SystemExit("usage: tools/on <host> --hold-release [<token>] [--force]")
+        line = hold_line("release", target, *toks, *(["--force"] if "--force" in rest else []))
+    else:
+        p = argparse.ArgumentParser(prog=f"tools/on {host} --hold")
+        when = p.add_mutually_exclusive_group(required=True)
+        when.add_argument("--for", dest="for_", help="how long: 90m, 2h, 1h30m (at most 6h)")
+        when.add_argument("--until", help="when it ends, in UTC: 2026-12-15T18:00Z (at most 6 h ahead)")
+        p.add_argument("--holder", required=True, help="who holds it: your session's name")
+        p.add_argument("--reason", required=True, help="what the block measures")
+        a = p.parse_args(rest)
+        when_args = ["--for-s", str(parse_duration(a.for_))] if a.for_ else ["--until-epoch", str(parse_until(a.until))]
+        line = hold_line("take", target, *when_args, "--holder", a.holder, "--reason", a.reason)
+    return ssh_status(subprocess.run([*SSH, target, line]).returncode)
 
 
 LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
@@ -292,7 +375,7 @@ def full_commit(rev: str) -> str:
     return r.stdout.strip()
 
 
-def sync(target: str, commit: str | None) -> None:
+def sync(target: str, commit: str | None, ignore_unreadable_hold: bool = False) -> None:
     """Stage, then publish: the files go to a directory of this sync's own beside the checkout (rsync's
     --link-dest makes it whole, an unchanged file a hard link to the checkout's), and only the last
     step, on the machine, puts them in place (publish), from a file list it has whole. Nothing a sync
@@ -325,7 +408,8 @@ def sync(target: str, commit: str | None) -> None:
         # sync would change its files under it. Then make this sync's stage (stages a day old, of
         # syncs that never finished, go).
         stages = f"c1/.stage.{ROOT.name}."
-        r = subprocess.run([*SSH, target, "bash -s"], input=PROCS_SH + (
+        # A host hold refuses the sync first (host_hold.py), in this same connection.
+        r = subprocess.run([*SSH, target, "bash -s"], input=hold_check(target, ignore_unreadable_hold) + "\n" + PROCS_SH + (
             f"mkdir -p {shlex.quote(rdir)} && root=$(cd {shlex.quote(rdir)} && pwd -P) || exit 1\n"
             # a gate run's own sync passes over the run's own processes (a resume's leftovers)
             f'out=$(procs_under "$root" | {not_own_filter(live)}); '
@@ -336,6 +420,9 @@ def sync(target: str, commit: str | None) -> None:
             "-exec rm -rf {} + 2>/dev/null\n"
             f'stage=$(mktemp -d {shlex.quote(stages)}XXXXXXXX) && echo "stage $stage"\n'),
             capture_output=True, text=True)
+        if r.returncode == HELD:
+            sys.stderr.write(r.stderr)
+            raise SystemExit(HELD)
         if r.returncode == 4:
             raise SystemExit(f"tools/on: could not list the processes in ~/{rdir} on {target}, so nothing was synced "
                              "(a sync could replace files under one); run beside them with --no-sync")
@@ -488,18 +575,22 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     host, rest = argv[0], argv[1:]
-    commit, do_sync = None, True
+    commit, do_sync, ignore_unreadable = None, True, False
+    # `=<ssh target>`: the gate's own calls, already resolved, so no name is looked up again
+    target, spec = (host[1:], {}) if host.startswith("=") else machine_spec(host)
+    if rest[0] in ("--hold", "--hold-status", "--hold-release"):
+        return hold_command(host, target, rest)
     while rest and rest[0].startswith("--"):
         if rest[0] == "--no-sync":
             do_sync, rest = False, rest[1:]
         elif rest[0] == "--commit" and len(rest) > 1:
             commit, rest = rest[1], rest[2:]
+        elif rest[0] == "--ignore-unreadable-hold":
+            ignore_unreadable, rest = True, rest[1:]
         else:
             break
     if not rest:
         raise SystemExit("tools/on: no command")
-    # `=<ssh target>`: the gate's own calls, already resolved, so no name is looked up again
-    target, spec = (host[1:], {}) if host.startswith("=") else machine_spec(host)
     if do_sync:
         own = os.environ.get(LIVE_ENV)
         fd = None
@@ -511,7 +602,7 @@ def main(argv: list[str]) -> int:
                 raise SystemExit(f"tools/on: {who} is using ~/{remote_dir()} on {host}; a sync would replace its "
                                  "files. Wait for it, or use --no-sync")
         try:
-            sync(target, commit)
+            sync(target, commit, ignore_unreadable)
         finally:
             if fd is not None:
                 os.close(fd)
@@ -522,7 +613,15 @@ def main(argv: list[str]) -> int:
     # and `pytest -n auto` its share of the cores, as a gate node there gets (`test_workers`)
     if spec.get("test_workers"):
         load += f"export PYTEST_XDIST_AUTO_NUM_WORKERS={int(spec['test_workers'])}; "
-    remote = f"{load}cd {shlex.quote(remote_dir())} && exec tools/env bash -c {shlex.quote(line)}"
+    # A host hold refuses the command too, in its own connection (host_hold.py), except a gate run's own
+    # --no-sync calls (its nodes' start, follow, reap and release, its blobs): its node waits out a hold
+    # on the machine as for a busy slot (gate.holding_slot), and a run under way must still be able to
+    # follow and end its nodes there. Its sync is checked like any other, and the run waits for the hold.
+    gate_call = bool(os.environ.get(LIVE_ENV)) and not do_sync
+    check = "" if gate_call else hold_check(target, ignore_unreadable) + "; "
+    tok = os.environ.get(host_hold.ENV) or ""  # the holder's token goes on to what runs there (a gate node)
+    export = f"export {host_hold.ENV}={shlex.quote(tok)}; " if tok else ""
+    remote = f"{export}{check}{load}cd {shlex.quote(remote_dir())} && exec tools/env bash -c {shlex.quote(line)}"
     return ssh_status(subprocess.run([*SSH, target, remote]).returncode)
 
 
