@@ -35,7 +35,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
-from functools import cmp_to_key
+from functools import cached_property, cmp_to_key
 
 from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node
@@ -164,6 +164,8 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
         return done.wire
     finally:
         if replaced is not None:
+            if "lens" in compiler.__dict__:
+                compiler.lens.close()
             _REPLACEMENTS.reset(replaced)
         scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
@@ -216,6 +218,12 @@ class Compiler(PresenceMixin):
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
         self.current: Item | None = None
+
+    @cached_property
+    def lens(self):
+        from .lens import Lens
+
+        return Lens(self)
 
     @property
     def owners(self) -> owners.Owners:
@@ -614,9 +622,9 @@ class Compiler(PresenceMixin):
             self.__dict__["_owners"] = owners.table(self)
             owners.refuse(self)
             self._declare()  # on the default clock no count waits on it (`frames` and `static` are the option's)
-        self._check_member_targets()
         self._assign_during()
         self._hooks("_plan")
+        self._check_member_targets()
         self._write_generated()
         self._updaters("_plan_updaters")
         self.emit_leaves()
@@ -625,6 +633,8 @@ class Compiler(PresenceMixin):
         self._check_stretches()
         self._check_tilts()
         self._hooks("_check")
+        if "lens" in self.__dict__:
+            self.lens.restore_operands()
         self._check_following()
         from palladion.mobject import constant_points
 
@@ -641,6 +651,8 @@ class Compiler(PresenceMixin):
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         self.never_on_screen()
         self.trackers()
+        if "lens" in self.__dict__:
+            self.lens.check_live()
 
     # -- the frame clock (`Scene(frame_clock=...)`; C3's frame-clock plan) ---------------
     @property
@@ -2856,6 +2868,8 @@ class Compiler(PresenceMixin):
         authored order, its hook `name` with this compiler."""
         for it in self.items:
             if isinstance(it, Animation):
+                if name == "_plan" and (it.__dict__.get("_deferred") or getattr(it, "_result_source", None) is not None):
+                    self.lens.prepare(it)
                 getattr(it, name)(self)
 
     def _updaters(self, name: str) -> None:
@@ -2989,19 +3003,26 @@ class Compiler(PresenceMixin):
         written after, are not among them."""
         return list(dict.fromkeys(self.authors.get((id(node), prop), ())))
 
-    def held(self, node: Node, prop: str, *, at: Item) -> tuple[float, ...] | None:
+    def recorded(self, node: Node, prop: str) -> bool:
+        """Whether every clip on this property was recorded by the timeline,
+        including clips written inside a group but not a raw core tween."""
+        return len(node.clips(prop)) == len(self.written.get((id(node), prop), ()))
+
+    def held(self, node: Node, prop: str, *, at: Item, base=_current) -> tuple[float, ...] | None:
         """The components `node.prop` holds when `at` starts, read from the clips written
         (in `Animation._check`): the base, then the end of each clip the tree proves to end
         before `at` starts, in that order. None when that is not a number known at compile:
         an expression, a clip the tree does not order against `at` or against another one
         before it, a clip whose end is not a number (a spring, an additive tween, a value
         reading the engine's state), or a clip on the property this compile did not write.
-        `at`'s own clips (and a group's clip `at` alone writes) are not before it."""
+        `at`'s own clips (and a group's clip `at` alone writes) are not before it.
+        A morph's terminal paint, not its node's authoring default, is the
+        starting value of a later paint clip. Its caller passes that base."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
-        if len(node.clips(prop)) != len(recs):  # a clip this compile did not write
+        if not self.recorded(node, prop):  # a clip this compile did not write
             return None
-        value = _numbers(node.base(prop), p.components)
+        value = _numbers(node.base(prop) if base is _current else base, p.components)
         if value is None:
             return None
         before = []
@@ -3105,7 +3126,7 @@ class Compiler(PresenceMixin):
             return
         owner = read_only_by(h)[0]
         for w in writers:
-            if w is not None and not self._owned_by(w, owner):
+            if w is not None and not self._owned_by(w, owner) and not self.lens.permits(w, node):
                 refuse_read_only(h, f"{type(w).__name__}'s clip on {prop}", site=w.site)
 
     def _foreign_to(self, node: Node, item: Item) -> bool:
@@ -3113,7 +3134,7 @@ class Compiler(PresenceMixin):
         from palladion.mobject.handle import read_only_by, read_only_node
 
         h = read_only_node(node)
-        return h is not None and not self._owned_by(item, read_only_by(h)[0])
+        return h is not None and not self._owned_by(item, read_only_by(h)[0]) and not self.lens.permits(item, node)
 
     def _owned_by(self, w: Item, owner) -> bool:
         """Whether `w` writes as `owner`: it is the owner, a copy of it (`Item.copy`, the
