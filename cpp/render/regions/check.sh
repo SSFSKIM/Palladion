@@ -25,7 +25,8 @@ tests=$(awk '/^RegionsGpu\.[[:space:]]*$/ { suite=1; next } /^[^ ]/ { suite=0 } 
 [[ -n $tests ]] || { echo 'n4-motion: no tests listed' >&2; exit 1; }
 # A stale binary can pass every discovered test while omitting a required witness.
 for required in RegionsGpu.OrderedLocalCompositeMatchesEveryDisplayWordAndId \
-                RegionsGpu.ClusteredSubmissionPreservesColourAndOriginalIds; do
+                RegionsGpu.ClusteredSubmissionPreservesColourAndOriginalIds \
+                RegionsGpu.OutputCallerMatchesStandaloneAtEveryPixel; do
   [[ ,$tests, == *",$required,"* ]] || { echo "n4-motion: missing $required in test listing" >&2; exit 1; }
 done
 mkdir -p "$out"
