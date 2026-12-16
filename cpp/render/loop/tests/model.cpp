@@ -2765,6 +2765,90 @@ struct RankView {
 std::string verdictName(const std::string& v) { return v.substr(0, v.find(':')); }
 std::uint32_t transitionKind(const World& w, const Action& a);
 
+// One action from a state, as the rank check sees it: its kind, the effects the core emitted, the successor's digest and
+// every check's verdict, the tokens of all of it ranked together.
+std::vector<std::uint64_t> successorWords(const Core& core, const World& world, const Action& a, std::string* verdict,
+                                          std::size_t* effects) {
+  Core c = core;
+  World x = world;
+  x.recordEffects = true;
+  x.lastEffects.clear();
+  x.apply(c, a);
+  std::vector<std::uint64_t> w{transitionKind(world, a)};
+  std::vector<std::size_t> at;
+  for (const Effect& e : x.lastEffects) digestEffect(e, w, at);
+  if (effects) *effects = x.lastEffects.size();
+  w.push_back(0xeffec7ull);
+  c.digest(w, at);
+  w.push_back(0xfeedfacecafebeefull);
+  x.recordEffects = false;
+  x.lastEffects.clear();
+  x.digest(w, at, c);
+  std::string v = verdictName(x.check(c));
+  if (v.empty() && x.final(c)) v = verdictName(x.checkFinal(c));
+  for (char ch : v) w.push_back(std::uint64_t(ch));
+  if (verdict) *verdict = v;
+  rankRequests(w, at);
+  return w;
+}
+
+// A mismatch's detail: the two states' actions paired by kind, and where each pair's words first differ.
+std::string rankDetail(const Core& ca, const World& wa, const Core& cb, const World& wb) {
+  std::ostringstream o;
+  const auto words = [](const Core& c, const World& w, bool rank) {
+    std::vector<std::uint64_t> v;
+    std::vector<std::size_t> at;
+    c.digest(v, at);
+    v.push_back(0xfeedfacecafebeefull);
+    w.digest(v, at, c);
+    if (rank) rankRequests(v, at);
+    return v;
+  };
+  const auto window = [&](const std::vector<std::uint64_t>& v, std::size_t i) {
+    std::ostringstream s;
+    for (std::size_t k = i >= 6 ? i - 6 : 0; k < std::min(v.size(), i + 6); ++k) s << (k == i ? " [" : " ") << std::hex << v[k] << std::dec << (k == i ? "]" : "");
+    return s.str();
+  };
+  const auto firstDiff = [](const std::vector<std::uint64_t>& x, const std::vector<std::uint64_t>& y) {
+    std::size_t i = 0;
+    while (i < x.size() && i < y.size() && x[i] == y[i]) ++i;
+    return i;
+  };
+  {
+    const auto ra = words(ca, wa, false), rb = words(cb, wb, false);
+    const std::size_t i = firstDiff(ra, rb);
+    o << "the states' raw words (" << ra.size() << ", " << rb.size() << ") first differ at " << i << ":\n  first " << window(ra, i)
+      << "\n  later " << window(rb, i) << "\n";
+  }
+  const auto aa = wa.actions(ca), ab = wb.actions(cb);
+  std::vector<bool> used(ab.size());
+  for (const Action& x : aa) {
+    const auto va = successorWords(ca, wa, x, nullptr, nullptr);
+    std::size_t best = ab.size(), bestAt = 0;
+    for (std::size_t j = 0; j < ab.size(); ++j) {
+      if (used[j] || transitionKind(wb, ab[j]) != va[0]) continue;
+      const auto vb = successorWords(cb, wb, ab[j], nullptr, nullptr);
+      if (vb == va) { best = j; bestAt = ~std::size_t(0); break; }
+      const std::size_t d = firstDiff(va, vb);
+      if (best == ab.size() || d > bestAt) best = j, bestAt = d;
+    }
+    if (best == ab.size()) { o << name(x.kind) << " " << x.index << ": no action of its kind in the later state\n"; continue; }
+    used[best] = true;
+    if (bestAt == ~std::size_t(0)) continue;
+    const auto vb = successorWords(cb, wb, ab[best], nullptr, nullptr);
+    o << name(x.kind) << " " << x.index << " / " << ab[best].index << ": successors' words (" << va.size() << ", " << vb.size()
+      << ") first differ at " << bestAt << ":\n  first " << window(va, bestAt) << "\n  later " << window(vb, bestAt) << "\n";
+    Core c1 = ca, c2 = cb;
+    World w1 = wa, w2 = wb;
+    w1.apply(c1, x);
+    w2.apply(c2, ab[best]);
+    o << "  first's successor:\n" << w1.describe(c1) << "  later's successor:\n" << w2.describe(c2);
+  }
+  for (std::size_t j = 0; j < ab.size(); ++j)
+    if (!used[j]) o << name(ab[j].kind) << " " << ab[j].index << ": no action of its kind in the first state\n";
+  return o.str();
+}
+
 RankView rankView(const Core& core, const World& world, bool explain) {
   RankView rv;
   {
@@ -2783,28 +2867,13 @@ RankView rankView(const Core& core, const World& world, bool explain) {
   }
   std::vector<std::pair<Hash2, std::string>> per;
   for (const Action& a : world.actions(core)) {
-    Core c = core;
-    World x = world;
-    x.recordEffects = true;
-    x.lastEffects.clear();
-    x.apply(c, a);
-    std::vector<std::uint64_t> w{transitionKind(world, a)};
-    std::vector<std::size_t> at;
-    for (const Effect& e : x.lastEffects) digestEffect(e, w, at);
-    w.push_back(0xeffec7ull);
-    c.digest(w, at);
-    w.push_back(0xfeedfacecafebeefull);
-    x.recordEffects = false;
-    x.lastEffects.clear();
-    x.digest(w, at, c);
-    std::string verdict = verdictName(x.check(c));
-    if (verdict.empty() && x.final(c)) verdict = verdictName(x.checkFinal(c));
-    for (char ch : verdict) w.push_back(std::uint64_t(ch));
-    rankRequests(w, at);
+    std::string verdict;
+    std::size_t effects = 0;
+    const std::vector<std::uint64_t> w = successorWords(core, world, a, &verdict, &effects);
     std::string line;
     if (explain)
-      line = std::string(name(a.kind)) + " kind " + std::to_string(w[0]) + " effects " +
-             std::to_string(x.lastEffects.size()) + " verdict '" + verdict + "'";
+      line = std::string(name(a.kind)) + " kind " + std::to_string(w[0]) + " effects " + std::to_string(effects) +
+             " verdict '" + verdict + "'";
     per.emplace_back(hashWords(w), line);
   }
   std::sort(per.begin(), per.end(), [](const auto& p, const auto& q) {
@@ -2826,6 +2895,7 @@ struct Node {
   std::vector<Action> acts;
   std::size_t next = 0;
   Action via;
+  std::uint32_t tree = 0;  // the rank check's: its index in the tree of first arrivals
 };
 
 // An action's kind with the event (a core step) or the effect (an executor's step) it carries.
@@ -2958,12 +3028,16 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     Hash2 sig, raw;
     std::uint64_t issued = 0;
     bool gap = false;
+    std::uint32_t tree = 0;
   };
   std::unordered_map<Hash2, Kept, Hash2Hasher> views;
-  const auto keep = [&](const Hash2& h, const Core& c, const World& w) {
+  std::vector<std::pair<std::uint32_t, Action>> tree;  // per first arrival: its parent's index and the action to it
+  const auto keep = [&](const Hash2& h, Node& n, std::uint32_t parent) {
     if (!rankCheck) return;
-    const RankView v = rankView(c, w, false);
-    views[h] = Kept{v.sig, v.raw, v.issued, v.gap};
+    const RankView v = rankView(n.core, n.world, false);
+    n.tree = std::uint32_t(tree.size());
+    tree.emplace_back(parent, n.via);
+    views[h] = Kept{v.sig, v.raw, v.issued, v.gap, n.tree};
   };
   std::optional<Core> rootCore;
   std::optional<World> rootWorld;
@@ -2982,7 +3056,7 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     n->acts = n->world.actions(n->core);
     const Hash2 h0 = hashOf(n->core, n->world);
     seen[h0] = 0;
-    keep(h0, n->core, n->world);
+    keep(h0, *n, 0);
     if (coverage) rootCore.emplace(n->core), rootWorld.emplace(n->world);
     stack.push_back(std::move(n));
   }
@@ -3028,15 +3102,27 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
           res.ok = false;
           std::string lines;
           for (const std::string& l : rankView(child->core, child->world, true).lines) lines += "  " + l + "\n";
-          res.violation = "rank: a state merged with an earlier one by its digest differs from it through its actions\n" +
-                          lines + child->world.describe(child->core) + replay(config, traceOf(a));
+          // The first state, rebuilt from its path in the tree of first arrivals.
+          std::vector<Action> path;
+          for (std::uint32_t i = k.tree; i != 0; i = tree[i].first) path.push_back(tree[i].second);
+          std::reverse(path.begin(), path.end());
+          Core fc(coreConfig(config));
+          World fw(config);
+          for (const Action& x : prefix) fw.apply(fc, x);
+          for (const Action& x : path) fw.apply(fc, x);
+          res.violation = "rank: a state merged with an earlier one by its digest differs from it through its actions (" +
+                          std::string(v.raw != k.raw ? "renamed" : "raw-equal") + ", issued " + std::to_string(k.issued) +
+                          " and " + std::to_string(v.issued) + ")\n" + lines +
+                          rankDetail(fc, fw, child->core, child->world) + "the later state:\n" +
+                          child->world.describe(child->core) + replay(config, traceOf(a)) + "the first state's path:\n" +
+                          replay(config, [&] { std::vector<Action> t = prefix; t.insert(t.end(), path.begin(), path.end()); return t; }());
           return res;
         }
       }
       continue;
     }
     ++res.unique;
-    keep(h, child->core, child->world);
+    keep(h, *child, top.tree);
     child->acts = child->world.actions(child->core);
     if (child->world.final(child->core)) {
       ++res.finals;
