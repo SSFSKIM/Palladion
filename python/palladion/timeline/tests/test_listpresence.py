@@ -284,16 +284,131 @@ def test_an_add_of_no_length_beside_a_longer_animation_begins_with_it(tmp_path, 
         TO._compiled_as_in_manim(case, tmp_path)
 
 
-def test_a_succession_holding_a_succession_is_a_stop() -> None:
+def _shown(pld_ir, scene) -> list:
+    """Per frame, the shapes drawn with paint that shows, as `(fill opacity, stroke opacity)`
+    rounded to 2 places and sorted: what the pinned release's frame records give per frame."""
+    from pathlib import Path
+
+    from palladion.animation.tests import golden
+
+    ev = golden.Evaluated(pld_ir.exe, scene, Path(pld_ir.tmp))
+    by_id = {n["id"]: n for n in ev.nodes}
+    out = []
+    for at in ev.frames:
+        got = []
+        for n in ev.nodes:
+            f, p, on = at[str(n["id"])], n["parent"], bool(at[str(n["id"])]["visible"])
+            while on and p in by_id:
+                on, p = bool(at[str(p)]["visible"]), by_id[p]["parent"]
+            if not on or not f.get("geometry") or f["geometry"]["kind"] not in ("PathResource", "Path"):
+                continue
+            key = f"#{n['id']}"
+            ev.ids.setdefault(key, str(n["id"]))
+            s = ev.style(key, len(out))
+            if s[3] > 1e-9 or (s[7] > 1e-9 and s[8] > 1e-9):
+                got.append((round(float(s[3]), 2), round(float(s[7]), 2)))
+        out.append(sorted(got))
+    return out
+
+
+def _runs(frames: list) -> list:
+    out: list = []
+    for f in frames:
+        if out and out[-1][0] == len(f):
+            out[-1][1] += 1
+        else:
+            out.append([len(f), 1])
+    return out
+
+
+def _nested(inner: str, first: str = "fade_out"):
+    """own0060's shape, reduced (V5's shape A): `x0` never shown, then played inside a
+    Succession that a Succession holds as its second member."""
+    s = TL.Scene(fps=30)
+    x0, x3, x1, t4 = P.Dot(), P.Triangle(), P.Dot(), P.Dot()
+    s.add(x3)
+    lead = P.FadeOut(x0, x3) if first == "fade_out" else P.Indicate(x0)
+    last = P.FadeTransform(x0, t4) if inner == "fade_transform" else P.Indicate(x0)
+    s.timeline = TL.Sequential(lead, P.Succession(P.FadeIn(x1), P.Succession(last)))
+    return s
+
+
+# What the pinned Manim CE 0.20.1 draws for these scenes (V5's shape A rows m1, m1i and n1,
+# recorded on palladion-cpu): per frame, the shapes whose paint shows, as runs of
+# `[count, frames]`, and at sampled frames their `(fill, stroke)` opacities.
+_CE_NESTED = {
+    ("indicate", "fade_out"): ([[2, 30], [1, 1], [2, 59]], {
+        0: [(0.0, 1.0), (1.0, 1.0)], 15: [(0.0, 0.5), (0.5, 0.5)], 30: [(1.0, 1.0)],
+        45: [(0.5, 0.5), (1.0, 1.0)], 60: [(1.0, 1.0), (1.0, 1.0)], 89: [(1.0, 1.0), (1.0, 1.0)]}),
+    ("fade_transform", "fade_out"): ([[2, 31], [3, 29], [2, 1], [3, 29]], {
+        0: [(0.0, 1.0), (1.0, 1.0)], 15: [(0.0, 0.5), (0.5, 0.5)], 60: [(1.0, 1.0), (1.0, 1.0)],
+        75: [(0.5, 0.5), (0.5, 0.5), (1.0, 1.0)]}),
+    ("fade_transform", "indicate"): ([[2, 30], [3, 1], [4, 29], [3, 1], [4, 29]], {
+        0: [(0.0, 1.0), (1.0, 1.0)], 29: [(0.0, 1.0), (1.0, 1.0)], 60: [(0.0, 1.0), (1.0, 1.0), (1.0, 1.0)],
+        75: [(0.0, 1.0), (0.5, 0.5), (0.5, 0.5), (1.0, 1.0)]}),
+}
+
+
+def test_a_succession_holding_a_succession_is_decided_by_the_model() -> None:
+    """The model ports Manim's nested set-ups (`scenelist._frame_activations` steps each
+    Succession's own clock), so a Succession holding a Succession is no stop: a stop drew the
+    scene by the tree's presence, which never brings on a never-shown object that a FadeOut
+    or an Indicate plays (V5's own0060, reduced)."""
+    for inner in ("indicate", "fade_transform"):
+        for first in ("fade_out", "indicate"):
+            assert _stop_of(_nested(inner, first)) is None, (inner, first)
+
+
+def test_a_nested_successions_later_member_takes_its_source_off_at_its_own_set_up(pld_ir) -> None:
     """The reader's case: the outer Succession's second member is a Succession whose own
-    later member replaces `a`; Manim draws `a` until that member's set-up at frame 60. The
-    arm's exact port of nested set-ups waits for a recorded case: a stop."""
+    later member replaces `a`; Manim draws `a` until that member's set-up at frame 60, not
+    from the inner Succession's set-up at frame 30."""
     s = TL.Scene(fps=30)
     a, b, c, t = P.Square(), P.Circle(), P.Dot(), P.Triangle()
     s.add(a, b, c)
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=1), P.Succession(
         P.FadeOut(c, run_time=1), P.ReplacementTransform(a, t, run_time=1))))
-    assert (_stop_of(s) or "").startswith("a Succession holds a Succession")
+    assert _stop_of(s) is None
+    shown = _shown(pld_ir, s)
+    assert shown[45] == [(0.0, 1.0), (0.5, 0.5)]  # a, and c fading
+    assert shown[59][-1] == (0.0, 1.0)  # a, still drawn
+    assert len(shown[75]) == 1  # the morph alone
+
+
+@pytest.mark.parametrize("inner,first", [("indicate", "fade_out"), ("fade_transform", "indicate")])
+def test_a_never_shown_object_played_in_a_nested_succession_draws_as_manims(pld_ir, inner, first) -> None:
+    """V5's own0060, reduced, and its variants: `x0`, never shown, faded out (or indicated)
+    with a shown object, then played inside a nested Succession. Manim adds what a play
+    names, so `x0` shows through the first play, and its Succession's group brings it on
+    again from the second play's begin; each frame draws what the pinned release's does."""
+    runs, samples = _CE_NESTED[(inner, first)]
+    shown = _shown(pld_ir, _nested(inner, first))[:90]
+    if (inner, first) == ("fade_transform", "indicate"):  # frames 30 to 59: the xfail below
+        shown, runs = shown[:30] + shown[60:], runs[:1] + [[r[0], r[1]] for r in runs[3:]]
+        samples = {k if k < 30 else k - 30: v for k, v in samples.items() if not 30 <= k < 60}
+    assert _runs(shown) == runs
+    for k, want in samples.items():
+        assert shown[k] == want, k
+
+
+def test_a_never_shown_object_faded_out_then_transformed_in_a_nested_succession_draws_as_manims(pld_ir) -> None:
+    """own0060's own shape: the first play and the nested FadeTransform's frames are Manim's
+    (the frames in between are the xfail below)."""
+    runs, samples = _CE_NESTED[("fade_transform", "fade_out")]
+    shown = _shown(pld_ir, _nested("fade_transform"))[:90]
+    assert _runs(shown[:30]) == [[2, 30]] and _runs(shown[60:]) == [[2, 1], [3, 29]]
+    for k, want in samples.items():
+        assert shown[k] == want, k
+
+
+@pytest.mark.xfail(strict=True, reason="Manim's Succession adds its group at its begin, which holds a later "
+                   "FadeTransform's copy of its target, drawn at full until that member's set-up; here the "
+                   "copy is drawn from the set-up alone (as with no nesting)")
+@pytest.mark.parametrize("first", ["fade_out", "indicate"])
+def test_a_later_fade_transforms_copy_of_its_target_is_drawn_from_the_successions_begin(pld_ir, first) -> None:
+    runs, _ = _CE_NESTED[("fade_transform", first)]
+    shown = _shown(pld_ir, _nested("fade_transform", first))[:90]
+    assert _runs(shown) == runs
 
 
 def test_a_member_a_succession_sets_up_only_in_its_finish_leaves_its_source_drawn(pld_ir) -> None:
