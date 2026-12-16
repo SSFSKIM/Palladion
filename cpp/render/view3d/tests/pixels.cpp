@@ -389,6 +389,7 @@ struct Cycle {
   bool compare_policy = false, candidate = false;
   bool early_test = false, requested = false;
   bool capture_large = false;
+  U group_limit = 0;
 };
 
 A node_capacity(const Work& w) {
@@ -767,6 +768,12 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   // The real scene, not the deliberately generous pool, now sets
   // the walk count. Force a cut on both classes even for a 320px view.
   constexpr U tight_ns = 100'000;
+  if (cycle.group_limit) {
+    auto entry = std::make_unique<schema::TuningEntryT>();
+    entry->name = "dispatch_limit";
+    entry->value = cycle.group_limit;
+    preset->tuning->entries.push_back(std::move(entry));
+  }
   if (cut) {
     auto entry = std::make_unique<schema::TuningEntryT>();
     entry->name = "dispatch_ns";
@@ -988,6 +995,17 @@ void check_deep(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   Result result;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, shot.frame, resources, cache, shapes, {}, result));
   if (!trace) ASSERT_TRUE(testing::check_deep_colour(width, height, result.linear, result.rgba8, result.entity));
+  // A 16-group grid forces both axes of the shallow dispatch to
+  // iterate. The active deep ticket is beyond the argument writer's
+  // first 512 outputs (the first class reserves 16,384 / 16 pages).
+  Result narrow;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, shot.frame, resources, cache, shapes, {}, narrow,
+                                    Fold::Whole, Arithmetic::Pinned, false, false, {.group_limit = 16}));
+  if (!trace) {
+    ASSERT_EQ(narrow.linear, result.linear);
+    ASSERT_EQ(narrow.rgba8, result.rgba8);
+    ASSERT_EQ(narrow.entity, result.entity);
+  }
 }
 
 TEST(ViewControlTrace, DeepColourAndOpeningPick) {

@@ -496,6 +496,38 @@ TEST(View3dRecord, OnlyRealDemandForAnUnaffordableGroupRefusesTheStep) {
   });
 }
 
+TEST(View3dRecord, DirectPassesRespectTheSameGroupLimitAsTheIndirectPages) {
+  // Composite fits 40 x 23. The shallow grid would need 40 x 180;
+  // a full small-ticket pool needs 1440 argument triples (> 40 x 32).
+  constexpr U limit = 40;
+  for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    auto facts = gpu::trace::factsFor(cls);
+    facts.limits.maxDispatch[0] = facts.limits.maxDispatch[1] = limit;
+    auto trace = gpu::trace::TraceDevice::create(cls, facts, {});
+    auto& d = trace->device();
+    testing::with_pressure(d, 320, 180, 1, 1, false, 0, [&](InstanceContext& ctx) {
+      ctx.time_each_dispatch = false;
+      ctx.count_dispatches = true;
+      ctx.demands[{"engine.view3d", view_implementation(cls, CountLinks::Granted), "tail32", ctx.preset->key}] = 57600;
+      std::string why;
+      ctx.pipelines = Pipelines::warm(*ctx.registry, d, nullptr, &why);
+      ASSERT_TRUE(ctx.pipelines) << why;
+      auto made = instantiate(ctx);
+      ASSERT_TRUE(made.instance) << made.error;
+      const auto& unit = made.instance->units.at(0);
+      const auto& view = made.instance->works.at(unit.judged.at(0).work);
+      ASSERT_GT(view.sizes.bands, 32 * limit);
+      auto a = d.admit(d.frameBudget(), unit.reservation);
+      ASSERT_TRUE(a.frame) << a.what;
+      ASSERT_TRUE(prepare(*made.instance, 0, *a.frame, ctx, &why)) << why;
+      auto rec = d.record(a.frame, unit.graph, unit.bindings, unit.labels);
+      EXPECT_TRUE(record(*made.instance, 0, *rec, d, ctx, &why)) << why << rec->refusal();
+      rec->drop();
+      a.frame->release();
+    });
+  }
+}
+
 TEST(View3dRecord, VulkanReportsButRunsTheSmallestIndivisibleTailPage) {
   auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
   testing::with_pressure(trace->device(), 320, 180, 1, 1, false, 100'000, [&](InstanceContext& ctx) {
