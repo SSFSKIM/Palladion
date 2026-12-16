@@ -92,6 +92,7 @@ void print_sitting_verdict(const std::string& run_ids, std::size_t artifacts, co
   const auto bound = [](const std::optional<std::string>& r) { return r ? *r : std::string("holds"); };
   std::printf("calibrate-expr sitting run=%s artifacts=%zu points=%zu disagreeing=%zu verdict=%s\n", run_ids.c_str(),
               artifacts, v.points, v.disagreeing.size(), v.refused() ? "refused" : "passes");
+  std::printf("calibrate-expr sitting pairing %s\n", bound(v.pairing).c_str());
   std::printf("calibrate-expr sitting (a) %s\n", bound(v.a).c_str());
   std::printf("calibrate-expr sitting (b) %s\n", bound(v.b).c_str());
   std::printf("calibrate-expr sitting (c) %s\n", bound(v.c).c_str());
