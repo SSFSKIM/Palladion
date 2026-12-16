@@ -22,6 +22,10 @@ Two families of cases:
 - `cases`: the scenes of the copies class's findings that build, and the remedies of those it
   refuses, as written in that test (`SuspendUpdating(obj)` before the play is Manim's
   `obj.suspend_updating()` there, `ResumeUpdating(obj)` after it `obj.resume_updating()`).
+- `frames`: per frame, live and held (the carrier suspended before the play), the cases of the
+  narrowing and of the census (`NARROWING`, `CENSUS`), and, over a play and the wait after it,
+  owner scenes' shapes (`AFTER`), where a row records what the release raised in place of
+  frames it could not draw.
 """
 
 from __future__ import annotations
@@ -108,11 +112,12 @@ def run_each(setup, plays, probe) -> list:
     return [[float(v) for v in g] for g in got]
 
 
-def run_frames(setup, plays, watch, own_times: bool = False) -> list:
+def run_frames(setup, plays, watch, own_times: bool = False, every: bool = False) -> list:
     """As `run`, every frame of the last play (after the release's `update_to_time` of
     frame j, j = 0 .. 29) and once it has returned (frame 30, what the next frame shows):
     per frame, for each name in `watch`, `frame_record` of that object. With `own_times`,
-    the play's animations keep their own run times (no `run_time=1` on the play)."""
+    the play's animations keep their own run times (no `run_time=1` on the play); with
+    `every`, every play's frames, in order, each play's once it has returned among them."""
     got: list = []
 
     class Loop(manim.Scene):
@@ -129,12 +134,13 @@ def run_frames(setup, plays, watch, own_times: bool = False) -> list:
             for i, (before, anims, after) in enumerate(steps):
                 if before is not None:
                     before()
-                self.reading = i == len(steps) - 1
+                self.reading = every or i == len(steps) - 1
                 self.play(*anims(), **({} if own_times else {"run_time": 1}))
+                if self.reading:
+                    got.append([frame_record(self, self.objs[k]) for k in watch])
                 self.reading = False
                 if after is not None:
                     after()
-            got.append([frame_record(self, self.objs[k]) for k in watch])
 
     Loop().render()
     return got
@@ -404,6 +410,55 @@ def _tracked(scene):
     return {"a": a, "b": b, "t": t}
 
 
+def _s06(scene):
+    """ladderval-u1c02-elimination S06_Singular.py:130-149, its tracker's slide over (c at 3): three numbers
+    following the still tracker (that scene clears their updaters before the play; here they run), and the
+    MathTex digits each is Transformed to, in one play of 0.8 s."""
+    c = manim.ValueTracker(3.0)
+    gold = manim.GOLD_C
+    head = manim.DecimalNumber(3.0, num_decimal_places=1, color=gold, font_size=34).move_to([2.0, 3.35, 0])
+    sysn = manim.DecimalNumber(3.0, num_decimal_places=1, color=gold, font_size=40).move_to([-3.6, 2.3, 0])
+    res = manim.DecimalNumber(0.0, num_decimal_places=1, color=RED, font_size=40).move_to([-3.6, 0.8, 0])
+    head.add_updater(lambda m: m.set_value(c.get_value()))
+    sysn.add_updater(lambda m: m.set_value(c.get_value()))
+    res.add_updater(lambda m: m.set_value(c.get_value() - 3))
+    scene.add(c, head, sysn, res)
+    return {"c": c, "head": head, "sys": sysn, "res": res,
+            "three": manim.MathTex("3", color=gold, font_size=40).move_to(sysn, aligned_edge=LEFT),
+            "zero": manim.MathTex("0", color=RED, font_size=40).move_to(res, aligned_edge=LEFT),
+            "head_three": manim.MathTex("3", color=gold, font_size=34).move_to(head, aligned_edge=LEFT)}
+
+
+def _s06_play(cls, cleared: bool):
+    """`cls` (Transform or ReplacementTransform) of each number to its digit, in one play, then 0.4 s after it;
+    with `cleared`, the numbers' updaters cleared before the play, as S06 does (S06_Singular.py:141-142)."""
+    def plays(o):
+        clear = (lambda: [o[k].clear_updaters() for k in ("head", "sys", "res")]) if cleared else None
+        return [(clear, lambda: [cls(o["sys"], o["three"], run_time=0.8), cls(o["res"], o["zero"], run_time=0.8),
+                                 cls(o["head"], o["head_three"], run_time=0.8)], None),
+                (None, lambda: [manim.Wait(0.4)], None)]
+    return plays
+
+
+# every frame of the play and of the wait after it; the follow's carriers (all three) held in `held`. Where the
+# release raises, the row records what it raised in place of the frames.
+AFTER = {
+    f"c_number_{cname}_s06{'_cleared' if cleared else ''}": (_s06, _s06_play(cls, cleared), watch,
+                                                             ("sys", "res", "head"))
+    for cname, cls, watch in (("transform", manim.Transform, ["sys", "res", "head"]),
+                              ("replacement", manim.ReplacementTransform,
+                               ["sys", "res", "head", "three", "zero", "head_three"]))
+    for cleared in (False, True)
+}
+
+
+def _frames_or_raised(*args) -> dict:
+    try:
+        return {"frames": run_frames(*args)}
+    except ValueError as e:
+        return {"raises": f"{type(e).__name__}: {e}"}
+
+
 CENSUS = {
     # test_suspension: a's fill beside b's move, in a Parallel (a's own 0.5 s) and in an AnimationGroup
     "c_parallel_fill_beside_lead": (_pair, lambda o: [(None, lambda: [
@@ -463,15 +518,17 @@ CENSUS = {
 }
 
 
-def _held(plays, carrier: str):
-    """`plays`, the follow's carrier suspended before the first (`suspend_updating()`): its
-    copies are born suspended, so the release draws the play alone, as the freeze does."""
+def _held(plays, carrier):
+    """`plays`, the follow's carrier (a name, or a tuple of them) suspended before the first
+    (`suspend_updating()`): its copies are born suspended, so the release draws the play
+    alone, as the freeze does."""
     def held(o):
         steps = plays(o)
         before = steps[0][0]
 
         def first():
-            o[carrier].suspend_updating()
+            for k in (carrier,) if isinstance(carrier, str) else carrier:
+                o[k].suspend_updating()
             if before is not None:
                 before()
         return [(first, *steps[0][1:]), *steps[1:]]
@@ -484,18 +541,24 @@ def main() -> None:
         rows = [consumption(name, make) for name, make in CLASSES.items()]
         cases = [{"case": name, "mid": run(*spec)} for name, spec in CASES.items()]
         cases += [{"case": name, "each": run_each(*spec)} for name, spec in EACH.items()]
-        for table, own in ((NARROWING, False), (CENSUS, True)):
-            cases += [{"case": name, "watch": watch, "carrier": carrier,
-                       "frames": run_frames(setup, plays, watch, own),
-                       "held": run_frames(setup, _held(plays, carrier), watch, own)}
+        for table, own, every in ((NARROWING, False, False), (CENSUS, True, False), (AFTER, True, True)):
+            cases += [{"case": name, "watch": watch,
+                       "carrier": carrier if isinstance(carrier, str) else list(carrier),
+                       **({"every": True} if every else {}),
+                       **(_frames_or_raised(setup, plays, watch, own, every) if every else
+                          {"frames": run_frames(setup, plays, watch, own, every)}),
+                       "held": run_frames(setup, _held(plays, carrier), watch, own, every)}
                       for name, (setup, plays, watch, carrier) in table.items()]
     if "--check" in sys.argv:
         for r in rows:
             print(r["class"], np.round(r["live"], 4), np.round(r["held"], 4))
         for c in cases:
-            if "frames" in c:
-                apart = max(float(np.max(np.abs(np.r_[a[0][0], a[0][1]] - np.r_[b[0][0], b[0][1]])))
-                            for a, b in zip(c["frames"], c["held"], strict=True))
+            if "raises" in c:
+                print(c["case"], "live raises:", c["raises"])
+            elif "frames" in c:
+                apart = max(1.0 if a[w][2:] != b[w][2:] else
+                            float(np.max(np.abs(np.r_[a[w][0], a[w][1]] - np.r_[b[w][0], b[w][1]])))
+                            for a, b in zip(c["frames"], c["held"], strict=True) for w in range(len(a)))
                 print(c["case"], f"live vs held: {apart:.5f}",
                       [[np.round(r[0], 4).tolist(), np.round(r[1], 3).tolist(), r[2], r[3]]
                        for r in (c["frames"][0][0], c["frames"][15][0], c["frames"][-1][0])])
