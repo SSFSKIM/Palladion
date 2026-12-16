@@ -47,6 +47,9 @@ struct Survey {
     auto& c=pending.at(next++);
     require(c.points==n,"stroke mismatch");
     by_index[index]=c;
+#ifdef PQ_ADDRESS
+    pq::addr::record(index);
+#endif
     path+=sizeof(Path)+c.path_capacity;
     packed+=2*sizeof(std::vector<Point>)+sizeof(Bounds)+c.packed_capacity;
     max_path=std::max(max_path,path);
@@ -115,6 +118,9 @@ Path checked(const Path& local,const Affine& map,const Path& device,const Stroke
   c.path_capacity=bytes(ref.verbs())+bytes(ref.points());
   c.edge_capacity=bytes(edges)+bytes(starts);
   c.packed_capacity=product.capacity();
+#ifdef PQ_ADDRESS
+  if (pq::addr::replay) pq::addr::submit(std::move(product.endpoints),std::move(product.starts),product.box);
+#endif
   survey.pending.push_back(c);
   return ref; // control continues through the stock Worker replay
 }

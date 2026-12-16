@@ -8,6 +8,8 @@
   of original paths or strips. This is metadata, not the old image.
 - [Ordered matching](order.md): two separated edits need not invalidate
   the slots in between. Includes the full-vs-compact preparation distinction.
+- [Stream stroke joins to edges](drain.md): retain endpoints, not a
+  second whole path. Physical addressing through Hybrid64 row assembly.
 - [Single-sample stroke proof](piece.md): exact cuts on new cubic controls
   after credit for whole placed-stroke reuse.
 - [Moving expression fields](driver.md): cut shared block work inside

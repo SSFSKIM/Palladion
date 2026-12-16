@@ -2,6 +2,9 @@
 #include "worker_input.h"
 #include "realization.h"
 #include "histories.h"
+#ifdef PQ_ADDRESS
+#include "address.h"
+#endif
 #ifdef PQ_DRAIN
 #include "drain.h"
 #elif defined(PQ_PIECE)
@@ -112,6 +115,9 @@ struct Observed : Consumer {
 #ifdef PQ_DRAIN
       curve::single::survey.visit(i,segments.size());
 #endif
+#ifdef PQ_ADDRESS
+      addr::bind(i,draw,visible.at(i)->stroke.has_value());
+#endif
       Blob v;
       put(v,box); sequence(v,segments); sequence(v,contours);
       for (auto s:on) if (s) {
@@ -155,6 +161,9 @@ void trial(const char* original,const char* edit,int first,int n,unsigned block=
 #ifdef PQ_DRAIN
       curve::single::survey.begin(i);
 #endif
+#ifdef PQ_ADDRESS
+      addr::begin();
+#endif
       auto f=src->describe(first+i);
       bool hit=revision && f->digest==keys[i];
       bool hold=!hit && previous==f->digest;
@@ -188,6 +197,9 @@ void trial(const char* original,const char* edit,int first,int n,unsigned block=
         else {
           for (auto s:input.on) if (s) { ++s->locals; s->tiles+=patch->dirty.size(); }
           input.flatten(patch->selected,true);
+#ifdef PQ_ADDRESS
+          addr::compare(patch->selected,&patch->dirty);
+#endif
         }
       } else {
         OverlayLists out;
@@ -198,10 +210,16 @@ void trial(const char* original,const char* edit,int first,int n,unsigned block=
         for (auto s:input.on) if (s) { s->misses+=revision; s->tiles+=8100; }
         input.record(list,nullptr);
         input.flatten(list,false);
+#ifdef PQ_ADDRESS
+        addr::compare(list,nullptr);
+#endif
       }
     }
     auto phase=revision?"revision":"cold";
     direct.print(phase,"direct");
+#ifdef PQ_ADDRESS
+    addr::stats.finish(phase);
+#endif
 #if defined(PQ_PIECE) || defined(PQ_DRAIN)
     curve::single::survey.finish(phase);
 #endif
@@ -216,6 +234,9 @@ void trial(const char* original,const char* edit,int first,int n,unsigned block=
 }
 
 void novelty_controls() {
+#ifdef PQ_ADDRESS
+  addr::test();
+#endif
 #if defined(PQ_PIECE) || defined(PQ_DRAIN)
   curve::single::controls();
 #endif
