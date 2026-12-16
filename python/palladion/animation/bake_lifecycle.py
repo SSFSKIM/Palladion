@@ -122,7 +122,7 @@ def record(compiler, plan):
         special |= last == "suspend"
     for it in kids:
         if isinstance(it, _UpdaterItem) and it.kind in ("suspend", "resume", "remove"):
-            special |= it.kind == "suspend" and not it.recursive
+            special |= it.kind == "suspend"
             continue
         if type(it) is AnimationGroup and all(type(a) is Wait for a in it.animations):
             return bake._Loop(compiler, plan).run()
