@@ -19,7 +19,13 @@ export TMPDIR="$PALLADION_RUNTIME_DIR"
 p=cpp/media/tests/delivery
 prefix="$(dirname "$(dirname "$(readlink -f "$PALLADION_INSTALL/bin/ffmpeg")")")"
 test -f "$prefix/include/libavformat/avformat.h"
-cc -std=c11 -O1 -Wall -Wextra -Werror -shared -fPIC -I"$prefix/include" -include "$p/borrow.c" "$p/bridge.c" \
+source=(-include "$p/borrow.c" "$p/bridge.c")
+driver=exercise
+if [[ ${1-} == --grid ]]; then
+    source=("$p/grid.c")
+    driver=grid
+fi
+cc -std=c11 -O2 -Wall -Wextra -Werror -shared -fPIC -I"$prefix/include" "${source[@]}" \
    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lavformat -lavcodec -lavutil -o "$PALLADION_RUNTIME_DIR/bridge.so"
 guard
-python3 -IB "$p/exercise.py" "$@"
+python3 -IB "$p/$driver.py" "$@"
