@@ -91,8 +91,23 @@ class Off:
         _OFF -= 1
 
 
+def _holds_expr(value) -> bool:
+    from palladion.expr import Expr
+
+    if isinstance(value, Expr):
+        return True
+    if isinstance(value, (tuple, list)):
+        return any(_holds_expr(v) for v in value)
+    if isinstance(value, np.ndarray) and value.dtype == object:
+        return any(isinstance(v, Expr) for v in value.ravel())
+    return False
+
+
 def _number(value) -> np.ndarray | None:
-    """The read's value as floats, or None where it is not numbers (an expression)."""
+    """The read's value as floats, or None where it is not numbers (an expression, which
+    converting would refuse as a concrete read)."""
+    if _holds_expr(value):
+        return None
     try:
         if isinstance(value, tuple):
             value = [np.asarray(v, dtype=float) for v in value]

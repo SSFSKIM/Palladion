@@ -600,7 +600,7 @@ def _membership(real, name: str, via: str = ".animate") -> Exception:
     elif name == "remove":
         how = "take it off screen with `FadeOut(x, run_time=0)` (at once) or `FadeOut(x)`"
     else:
-        how = "set the order before the timeline names the collection"
+        how = "set the order before the first animation of the collection is made"
     return TypeError(f"`{via}.{name}(...)` on {real!r} changes its members, which is not a value that moves: {how}"
                      " (a layout container animates its members' slots; a plain collection has none)")
 
@@ -1459,7 +1459,7 @@ class _View:
     @z_index.setter
     def z_index(self, value) -> None:
         raise NotImplementedError("`.animate.set_z_index(...)`: z_index is not interpolated (Manim sets it at once); "
-                                  "set it before the timeline names the object")
+                                  "set it before the first animation of the object is made")
 
     @property
     def visible(self):

@@ -195,6 +195,11 @@ summary = "A plain geometry read (get_left(), width, next_to(mob), ...) of a han
 fix = "Write mob.live.<read>() for where it is as the timeline plays, or mob.base.<read>() for where it is before the timeline; the message names the read, the animation and where it moves the handle."
 
 [TYPESET_NODE_PAINT_UNDRAWN]
-severity = "error"
-summary = "A paint that varies is written on the node of a typeset whose glyphs are declared (`num.node.fill_color = ...`): each glyph draws with its own paint and the typeset's own node draws nothing, so the paint never shows."
+severity = "warning"
+summary = "A paint that varies is written on the node of a typeset whose glyphs are declared (`num.node.fill_color = ...`): each glyph draws with its own paint and the typeset's own node draws nothing, so the paint never shows. The scene builds; the warning names the write."
 fix = "Write it on each glyph's node, where it draws: `for g in mob.submobjects: g.node.fill_color = ...`; the message names the node, the property and the value."
+
+[BASE_EDIT_AFTER_ITEM]
+severity = "warning"
+summary = "A base edit (a value, a style, a place, members, or a write on the node) of an object was made after an animation of it, and the timeline plays that animation: every animation plays from the base, so the edit shows from the first frame, before that animation. Where it was meant at that point of the timeline, as an edit between two of Manim's plays is, the frame is not the one meant. The scene builds; the warning names the edit."
+fix = "To hold from the scene's start, make the edit before the first animation of the object is made; to start at a point of the timeline, put a zero-length animation of the same change there (mob.animate(run_time=0).<method>(...)). The message names the edit's line and the animation's."

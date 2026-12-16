@@ -1,38 +1,40 @@
-"""Base edits made after an animation of the same family (C3 V3; BASE_EDIT_AFTER_TIMELINE).
+"""Base edits made after an animation of the same family (C3 V3; BASE_EDIT_AFTER_ITEM, a
+warning).
 
 A handle's base is where the timeline starts from: every animation of it plays from the base,
 whenever the script made the animation. So a base edit (a value, a style, a place, a change of
-members) written after an animation of its family is made changes the object from the first
-frame, where Manim changes it at that line, between its plays. A handle is guarded once a
-timeline item takes it (`handle.take`, when the item joins a group or the timeline); before
-that, a script that keeps its plays in a list and makes the root `Sequential` at the end edits
-freely, and the edit lands at frame 0 with no word.
+members) written after an animation of its family is made shows from the first frame. Where
+the author meant it before that animation, that is right; where they meant it at that point
+of the timeline, as Manim's edit between two plays is, it is not, and the making order cannot
+tell the two apart (a timeline assembled after its edits looks like a list of plays). So the
+edit is named, never refused, in the timeline form (a scene that plays handles an edit at its
+own line). A handle is still refused once a timeline item takes it (`handle.take`).
 
-So each base edit is recorded (`record`, from `handle._guard_edit`) with the making order the
-items share (`plain_reads.SEQ`; an item takes its number when its construction ends,
-`timeline.animation.Item`), on the handles an item has named (`name`: the families of what an
-item is given, members of a named group and groups holding a named member alike, since a
-family's edits reach each of its members); a handle no item named records nothing, at no cost.
-At the hand-over (`check`), an edit recorded on a handle an item of the timeline names, made
-after that item, is refused at the edit's line, naming the item and the remedy: the edit
-before the animation is made, or, for one meant at that point in time, the play form or a
-zero-length item there. An animation made and never played refuses nothing.
+So each base edit the guard lets through is recorded (`record`, from `handle._guard_edit`) with
+the making order the items share (`plain_reads.SEQ`; an item takes its number when its
+construction ends, `timeline.animation.Item`), on the handles an item has named (`name`: the
+families of what an item is given, members of a named group and groups holding a named member
+alike, since a family's edits reach each of its members; a view as its real handle, a lazy
+selection's members unresolved); a handle no item named records nothing, at no cost. At the
+hand-over (`check`), an edit recorded on a handle an item of the timeline names, made after that
+item, is named at the edit's line, once per line and item, with the two remedies, each of which
+builds with no warning: the edit before the first animation of it is made, or a zero-length
+item at that point. An animation made and never played names nothing.
 
 A write on a node itself (`m.node.fill_color = ...`) goes through no handle, so each item
 also keeps, as its construction ends (`snapshot`), the paint its subjects' nodes hold
-(`PAINT`); a node whose paint differs at the hand-over was written after the item, and is
-refused at the item's line, which is the nearest one known (the write has none). Paint only:
-the SDK settles places and points lazily (a typeset's centring), never paint.
+(`PAINT`); a node whose paint differs at the hand-over was written after the item, and is named
+at the item's line, which is the nearest one known (the write has none). The SDK's own writes
+are not the author's: a hand-over that builds is the base the next one starts from (an item's
+`_prepare` writes nodes, `handed_over`), and a typeset whose glyphs were declared since the
+item is skipped (declaring moves its own paint onto its node).
 
 A typeset whose glyphs are declared draws each glyph with that glyph's own paint, and its own
 node draws nothing (`glyphs.typeset._settle_own_paint`; the engine inherits no colour). A
 paint that varies, written on that node (`num.node.fill_color = (r, g, b)`), never shows, so
-it is refused at the hand-over (`_check_typeset_paint`), naming the glyph nodes, where it
-draws. Only a varying one: a constant there is also what a valid `set_color_by_tex` that
-painted every part leaves, and an item made before it catches its write (`snapshot`).
-
-What it refuses that builds right: an animation made, its subject edited, then played, where
-the edit is meant before it; the same over-refusal a group's take makes today.
+it is named at the hand-over (`_check_typeset_paint`, TYPESET_NODE_PAINT_UNDRAWN), with the
+glyph nodes, where it draws. Only a varying one: a constant there is also what a valid
+`set_color_by_tex` that painted every part leaves, and an item made before it names its write.
 """
 
 from __future__ import annotations
@@ -49,12 +51,28 @@ class Edit:
         self.seq, self.site, self.method, self.members, self.prop = seq, site, method, members, prop
 
 
+def _family(handles) -> list:
+    """The real handles `handles` reach (`membership.reachable`), each view as its real
+    handle, without resolving what is lazy: a lazy selection's members (a view resolves
+    them when walked, declaring its typeset's glyphs) are not walked."""
+    from .handle import Mobject
+
+    out, seen, stack = [], set(), [h for h in handles if isinstance(h, Mobject)][::-1]
+    while stack:
+        h = stack.pop()
+        h = h.__dict__.get("_real", h)
+        if id(h) in seen:
+            continue
+        seen.add(id(h))
+        out.append(h)
+        if not h.__dict__.get("_lazy"):
+            stack.extend(m for m in h._placed_members()[::-1] if isinstance(m, Mobject))
+    return out
+
+
 def name(handles) -> None:
     """An item names `handles`: each with its family records its base edits from now on."""
-    from .handle import Mobject
-    from .membership import reachable
-
-    for h in reachable([h for h in handles if isinstance(h, Mobject)]):
+    for h in _family(handles):
         h.__dict__["_named"] = True
 
 
@@ -76,34 +94,56 @@ PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke
 def snapshot(item) -> None:
     """As `item`'s construction ends: the paint of its subjects' nodes, to tell a node write
     made after it (`check`). Not for an item the SDK makes at the hand-over."""
-    from .handle import Mobject, _QUIET
-    from .membership import reachable
+    from .handle import _QUIET
 
     if _QUIET[0]:
         return
     try:
-        handles = [h for h in item._handles() if isinstance(h, Mobject)]
+        handles = list(item._handles())
     except Exception:  # noqa: BLE001 - an item that cannot name its handles yet: nothing to keep
         return
+    item.__dict__["_paint_at_made"] = _kept(handles)
+
+
+def _kept(handles) -> list:
+    """(handle, node, its paint, whether its glyphs are declared) for each node `handles` reach."""
     kept = []
-    for h in reachable(handles):
+    for h in _family(handles):
         node = h.__dict__.get("node")
         if node is not None:
-            kept.append((h, node, _paint(node)))
-    item.__dict__["_paint_at_made"] = kept
+            kept.append((h, node, _paint(node), _declared(h)))
+    return kept
+
+
+def _declared(h) -> bool:
+    """Whether `h` is a typeset whose glyphs are declared: declaring them moves its own paint
+    onto its node (`glyphs.typeset._settle_own_paint`), a write of the SDK's."""
+    return h.__dict__.get("_glyphs") is not None
+
+
+def handed_over(scene) -> None:
+    """After a hand-over that built: what the SDK wrote in it (an item's `_prepare`, a
+    settlement) is the base a later hand-over of the scene starts from, and the edits it has
+    checked are checked."""
+    for item in scene._timeline_items():
+        if "_paint_at_made" in item.__dict__:
+            try:
+                item.__dict__["_paint_at_made"] = _kept(list(item._handles()))
+            except Exception:  # noqa: BLE001 - kept as it was
+                pass
+        try:
+            for h in _family(list(item._handles())):
+                h.__dict__.pop("_edits", None)
+        except Exception:  # noqa: BLE001 - an item that cannot name its handles: nothing recorded on them
+            pass
 
 
 def _paint(node) -> dict:
-    props = getattr(node, "_props", None)
-    if props is None:
+    stated = getattr(node, "stated_properties", None)
+    if stated is None:
         return {}
-    out = {}
-    for name in PAINT:
-        prop = getattr(type(node), name, None)
-        pid = getattr(prop, "pid", None)
-        if pid is not None and pid in props:
-            out[name] = props[pid]
-    return out
+    props = stated()
+    return {name: props[name] for name in PAINT if name in props}
 
 
 def _same(a, b) -> bool:
@@ -114,36 +154,76 @@ def _same(a, b) -> bool:
     return isinstance(a, float) and isinstance(b, float) and a == b
 
 
-def check(scene) -> None:
-    """Refuses, at its line, the earliest base edit made after an item of `scene`'s timeline
-    that names the edited handle, else a node's paint written after such an item (the
-    module's docstring)."""
-    from .membership import reachable
+CODE = "BASE_EDIT_AFTER_ITEM"
 
-    first = None
+
+class BaseEditWarning(UserWarning):
+    """BASE_EDIT_AFTER_ITEM: `code`, and the message."""
+
+    def __init__(self, message: str):
+        self.code, self.text = CODE, message
+        super().__init__(f"{CODE}: {message}")
+
+
+def check(scene) -> None:
+    """Names, at its line, each base edit made after an item of `scene`'s timeline that names
+    the edited handle (once per edit line and item: the earliest such item), then each node
+    paint written after such an item, at the item's line (the module's docstring). A scene
+    that plays handles an edit at its own line, so it is not asked here."""
+    if getattr(scene, "_plays", None):
+        return
     items = scene._timeline_items()
+    found: dict = {}  # (edit line, id(item)) -> (edit, handle, item), in making order
+    for e, h, item in sorted(_after(items), key=lambda x: (x[0].seq, x[2]._made)):
+        earliest = min((it for it in items if it.__dict__.get("_made") is not None and it._made < e.seq
+                        and _names(it, h)), key=lambda it: it._made, default=item)
+        found.setdefault((e.site, id(earliest)), (e, h, earliest))
+    for e, h, item in found.values():
+        _warn(e, h, item)
+    said = set()
+    for item in sorted((it for it in items if "_paint_at_made" in it.__dict__), key=lambda it: it._made):
+        for h, node, before, declared in item.__dict__["_paint_at_made"]:
+            if _declared(h) != declared:  # its glyphs declared since: the SDK moved its paint onto its node
+                continue
+            now = _paint(node)
+            for name in PAINT:
+                if (name in before or name in now) and (id(node), name) not in said and (
+                        name not in before or name not in now or not _same(before[name], now[name])):
+                    said.add((id(node), name))
+                    _warn_node(h, node, name, item)
+    _check_typeset_paint(scene)
+
+
+def _after(items):
+    """(edit, handle, item) for each edit recorded on a handle `item` names, made after it."""
     for item in items:
         made = item.__dict__.get("_made")
         if made is None:
             continue
-        for h in reachable(list(item._handles())):
+        for h in _family(list(item._handles())):
             for e in h.__dict__.get("_edits", ()):
-                if e.seq > made and (first is None or e.seq < first[0].seq):
-                    first = (e, h, item)
-    if first is not None:
-        _refuse(*first)
-    _check_typeset_paint(scene)
-    for item in sorted((it for it in items if "_paint_at_made" in it.__dict__), key=lambda it: it._made):
-        for h, node, before in item.__dict__["_paint_at_made"]:
-            now = _paint(node)
-            for name in PAINT:
-                if name in before or name in now:
-                    if name not in before or name not in now or not _same(before[name], now[name]):
-                        _refuse_node(h, node, name, item)
+                if e.seq > made:
+                    yield e, h, item
+
+
+def _names(item, h) -> bool:
+    try:
+        return any(x is h for x in _family(list(item._handles())))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 # A typeset's own paint that its node holds and no glyph draws (`_check_typeset_paint`).
 _TYPESET_PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
+TYPESET_CODE = "TYPESET_NODE_PAINT_UNDRAWN"
+
+
+class TypesetPaintWarning(UserWarning):
+    """TYPESET_NODE_PAINT_UNDRAWN: `code`, and the message."""
+
+    def __init__(self, message: str):
+        self.code, self.text = TYPESET_CODE, message
+        super().__init__(f"{TYPESET_CODE}: {message}")
 
 
 def _varies(v) -> bool:
@@ -161,9 +241,7 @@ def _varies(v) -> bool:
 def _check_typeset_paint(scene) -> None:
     """A varying paint on the node of a typeset whose glyphs are declared, which no glyph
     holds: it draws nothing (the module's docstring)."""
-    from .membership import reachable
-
-    for h in reachable(list(scene._handles) + scene._timeline_handles()):
+    for h in _family(list(scene._handles) + scene._timeline_handles()):
         glyphs = h.__dict__.get("_glyphs")
         node = h.__dict__.get("node")
         if not glyphs or node is None:
@@ -175,22 +253,21 @@ def _check_typeset_paint(scene) -> None:
                 continue
             if any(repr(_paint(g.node).get(prop)) == repr(v) for g in glyphs if getattr(g, "node", None) is not None):
                 continue
-            _refuse_typeset_paint(h, node, prop, v)
+            _warn_typeset_paint(h, node, prop, v)
 
 
-def _refuse_typeset_paint(h, node, prop: str, v) -> None:
-    from palladion.ir.diagnostics import DiagnosticError
+def _warn_typeset_paint(h, node, prop: str, v) -> None:
+    import warnings
 
     file, line = call_site()
-    # When the SDK has a public form for a colour that varies, given to a family (C3's #8, which
-    # must paint a typeset's glyphs: `num.set_fill(<varying colour>)`), name it here in place of
-    # the loop over the glyph nodes.
-    raise DiagnosticError(
-        "TYPESET_NODE_PAINT_UNDRAWN",
+    # When the SDK's public form for a colour that follows a value lands (three channels where a
+    # colour goes: `num.set_color((r, g, b))`, which paints every glyph of a family), name it
+    # here in place of the loop over the glyph nodes.
+    warnings.warn_explicit(TypesetPaintWarning(
         f"{h!r}'s node ({type(node).__name__} node{_key(node)}) holds a {prop} that varies ({repr(v)[:120]}), and "
         f"a typeset whose glyphs are declared draws each glyph with that glyph's own paint: its own node draws "
         f"nothing, so this {prop} never shows. Write it on each glyph's node, where it draws: "
-        f"`for g in mob.submobjects: g.node.{prop} = ...`.", file, line)
+        f"`for g in mob.submobjects: g.node.{prop} = ...`"), TypesetPaintWarning, file, line)
 
 
 def _key(node) -> str:
@@ -209,48 +286,43 @@ def _spoken(item) -> str:
     return "`.animate` chain" if isinstance(item, AnimationBuilder) else type(item).__name__
 
 
-def _refuse_node(h, node, prop: str, item) -> None:
-    from palladion.ir.diagnostics import DiagnosticError
+def _warn_node(h, node, prop: str, item) -> None:
+    import warnings
 
     name = _spoken(item)
-    site = item.site if item.site and item.site[1] > 0 else call_site()
-    raise DiagnosticError(
-        "BASE_EDIT_AFTER_TIMELINE",
+    file, line = item.site if item.site and item.site[1] > 0 else call_site()
+    warnings.warn_explicit(BaseEditWarning(
         f"{h!r}'s node ({type(node).__name__} node{_key(node)}) has its {prop} written (`node.{prop} = ...`, "
-        f"now {_value(node, prop)}) after the {name} at this line was made to "
-        f"animate it, and the timeline plays that animation: every animation plays from the node's base, so the "
-        f"write changes the object from the first frame, where Manim changes it at the line that writes it. Write "
-        f"it before the {name} is made; for a change at that point of the timeline, give the colour to an "
-        f"animation there (`mob.animate(run_time=0).set_fill(...)`), or write the scene with `s.play(...)`.",
-        site[0], site[1])
+        f"now {_value(node, prop)}) after the {name} at this line was made to animate it, and the timeline plays "
+        f"every animation from the node's base, so the write shows from the first frame, before that animation. "
+        f"To hold from the scene's start, write it before the {name} is made; to start at a point of the timeline, "
+        f"give it to a zero-length animation there (`mob.animate(run_time=0).set_fill(...)`)"),
+        BaseEditWarning, file, line)
 
 
-def _refuse(e: Edit, h, item) -> None:
-    from palladion.ir.diagnostics import DiagnosticError
+def _warn(e: Edit, h, item) -> None:
+    import warnings
 
     from .handle import _NOT_RECORDED, _RECORDED_AS
 
     what = f"`.{e.method} = ...`" if e.prop else f"{e.method}(...)"
     name = _spoken(item) + (f" {item.key!r}" if getattr(item, "key", None) is not None else "")
     at = f" at {item.site[0].rsplit('/', 1)[-1]}:{item.site[1]}" if item.site and item.site[1] > 0 else ""
+    start = f"to hold from the scene's start, make the edit before the first animation of {h!r} is made"
     if e.members:
-        how = ("change its members before the first animation of it is made; where Manim's group loses or gains a "
-               "member at that point, animate the members themselves there (`FadeOut(*rest)` for what remains)")
+        how = (f"{start}; to change them at a point of the timeline, animate the members themselves there "
+               "(`FadeOut(*rest)` for what remains of the group, `FadeIn(x)` or `Add(x)` for one that joins)")
     elif e.method in _NOT_RECORDED:
-        how = _NOT_RECORDED[e.method].replace("before the timeline names it", "before the first animation of it is "
-                                                                              "made")
+        how = _NOT_RECORDED[e.method]
     elif e.prop and e.method not in _RECORDED_AS:
         how = f"set `mob.{e.method}` before the first animation of it is made"
     else:
         form = _RECORDED_AS.get(e.method, f"{e.method}(...)")
-        how = (f"make the edit before the {_spoken(item)} is made; for a change at that point of the timeline, "
-               f"put `mob.animate(run_time=0).{form}` there among its items, or write the scene with `s.play(...)`, "
-               "where an edit belongs to the play after it")
-    raise DiagnosticError(
-        "BASE_EDIT_AFTER_TIMELINE",
+        how = f"{start}; to start at a point of the timeline, put `mob.animate(run_time=0).{form}` among the items there"
+    warnings.warn_explicit(BaseEditWarning(
         f"{what} edits the base of {h!r} after the {name}{at} was made to animate it, and the timeline plays that "
-        f"animation: every animation plays from the base, so the edit changes the object from the first frame, where "
-        f"Manim changes it at this line. {how[0].upper()}{how[1:]}.", e.site[0], e.site[1])
+        f"animation from the base, so the edit shows from the first frame, before that animation. "
+        f"{how[0].upper()}{how[1:]}"), BaseEditWarning, e.site[0], e.site[1])
 
 
-__all__ = ["name", "record", "check"]
+__all__ = ["name", "record", "check", "BaseEditWarning", "CODE"]
