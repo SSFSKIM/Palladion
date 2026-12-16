@@ -1,0 +1,28 @@
+35ccd185ac4e996cada12e9432d3330772d7c630
+free_KiB=204979568 available_KiB=51935164 load=7.26
+free_KiB=204979520 available_KiB=52079324 load=7.26
+ripple outputB 12627360 badPositions 0 fallbackNormals 3840 droppedTris 0 changedFromOpen 0 vSeams 40 shortcutPositions 59602 shortcutNormals 154632
+point axisPairs 245760 times 245760 basis 245760 varying 245760 exprSqrt 245760 exprExp 245760 sincosPairs 491520 jobs 245760 publishB 0 residentReadB 0
+axis axisPairs 480 times 40 basis 245760 varying 245760 exprSqrt 245760 exprExp 245760 sincosPairs 246240 jobs 245760 publishB 0 residentReadB 0
+two axisPairs 480 times 40 basis 122880 varying 245760 exprSqrt 122880 exprExp 122880 sincosPairs 246240 jobs 122880 publishB 0 residentReadB 0
+eight axisPairs 480 times 40 basis 30720 varying 245760 exprSqrt 30720 exprExp 30720 sincosPairs 246240 jobs 30720 publishB 0 residentReadB 0
+resident axisPairs 96 times 40 basis 6144 varying 245760 exprSqrt 6144 exprExp 6144 sincosPairs 245856 jobs 30720 publishB 294912 residentReadB 1179648
+reverse-open outputB 8833280 badPositions 0 fallbackNormals 2360 droppedTris 0 changedFromOpen 0 vSeams 0 shortcutPositions 41674 shortcutNormals 111486
+point axisPairs 172280 times 172280 basis 172280 varying 172280 exprSqrt 172280 exprExp 172280 sincosPairs 344560 jobs 172280 publishB 0 residentReadB 0
+axis axisPairs 295 times 40 basis 172280 varying 172280 exprSqrt 172280 exprExp 172280 sincosPairs 172575 jobs 172280 publishB 0 residentReadB 0
+two axisPairs 295 times 40 basis 86140 varying 172280 exprSqrt 86140 exprExp 86140 sincosPairs 172575 jobs 86140 publishB 0 residentReadB 0
+eight axisPairs 295 times 40 basis 21535 varying 172280 exprSqrt 21535 exprExp 21535 sincosPairs 172575 jobs 21535 publishB 0 residentReadB 0
+resident axisPairs 59 times 40 basis 4307 varying 172280 exprSqrt 4307 exprExp 4307 sincosPairs 172339 jobs 21535 publishB 206736 residentReadB 826944
+hole outputB 9239360 badPositions 51463 fallbackNormals 51516 droppedTris 100984 changedFromOpen 1144 vSeams 40 shortcutPositions 0 shortcutNormals 0
+point axisPairs 180200 times 180200 basis 180200 varying 180200 exprSqrt 180200 exprExp 180200 sincosPairs 360400 jobs 180200 publishB 0 residentReadB 0
+axis axisPairs 265 times 40 basis 180200 varying 180200 exprSqrt 180200 exprExp 180200 sincosPairs 180465 jobs 180200 publishB 0 residentReadB 0
+two axisPairs 265 times 40 basis 90100 varying 180200 exprSqrt 180200 exprExp 90100 sincosPairs 180465 jobs 90100 publishB 0 residentReadB 0
+eight axisPairs 265 times 40 basis 22525 varying 180200 exprSqrt 180200 exprExp 22525 sincosPairs 180465 jobs 22525 publishB 0 residentReadB 0
+resident axisPairs 53 times 40 basis 4505 varying 180200 exprSqrt 180200 exprExp 4505 sincosPairs 180253 jobs 22525 publishB 216240 residentReadB 864960
+twist outputB 12627360 badPositions 0 fallbackNormals 3840 droppedTris 0 changedFromOpen 0 vSeams 40 shortcutPositions 0 shortcutNormals 0
+point axisPairs 0 times 245760 basis 245760 varying 245760 exprSqrt 245760 exprExp 245760 sincosPairs 491520 jobs 245760 publishB 0 residentReadB 0
+axis axisPairs 0 times 40 basis 245760 varying 245760 exprSqrt 245760 exprExp 245760 sincosPairs 491520 jobs 245760 publishB 0 residentReadB 0
+two axisPairs 0 times 40 basis 245760 varying 245760 exprSqrt 245760 exprExp 245760 sincosPairs 491520 jobs 245760 publishB 0 residentReadB 0
+eight axisPairs 0 times 40 basis 245760 varying 245760 exprSqrt 245760 exprExp 245760 sincosPairs 491520 jobs 245760 publishB 0 residentReadB 0
+resident axisPairs 0 times 40 basis 245760 varying 245760 exprSqrt 245760 exprExp 245760 sincosPairs 491520 jobs 245760 publishB 0 residentReadB 0
+OK
