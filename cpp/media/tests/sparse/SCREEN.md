@@ -146,3 +146,45 @@ without --direct on that root with --side 2, 6 or 10. It extracts the
 atlas from a finished edit and compares joined payloads byte-for-byte
 against full re-encodes at that grid. The four-quadrant grid is a losing
 case: every part touches every quadrant.
+
+### No full-picture encode on revision
+
+Use the same fresh Worker atlas root as above **instead** of the second
+stage, once per layout. Use the pinned Linux install, inside tools/env:
+
+```sh
+python3 -IB cpp/media/tests/sparse/rice.py --control
+python3 -IB cpp/media/tests/sparse/rice.py --direct "$fresh_out/lavapipe" --compare-padded
+```
+
+The second command also runs the original padded encoder as an independent
+packet oracle. Drop `--compare-padded` to omit that cost. The edit itself
+sends the pinned encoder only 192×108 images: for each part, six successive
+images for one marked slice, then six for the next. One FFmpeg process,
+one slice per image, key interval six. No full-sized raw image is fed to
+the codec for the revision. The full-sized seed and the verification
+decode still exist.
+
+This works for the pinned FFV1 level 3 **Rice** profiles, not a general
+FFV1 stream. Slice coordinates and the first-slice key flag are in the
+byte-aligned prefix, not the entropy-coded residuals. Take the prefix
+at the destination from the verified seed, replace the residual bytes,
+write a new size/status and recompute the CRC. The 100 prefix lengths
+per layout were measured as the common leading bytes of the corresponding
+slices of two constant inputs (all 0 and all 128), excluding footers.
+The script checks hashes of the concatenated key and non-key prefixes
+and checks every subsequent prefix. Merely copying a mini packet failed
+at slice 1 of picture 0. The synthetic moving-tile test compares every
+byte against direct full-grid encodes, all 100 locations over six pictures
+in both layouts. Use only trusted files from this fixture.
+
+On physics 612–629 both layouts matched all replacement slices against
+the padded control, the ordered remuxed packets, full fresh decoded
+hashes and independent decodes of all three parts. The Worker still
+produces 324 slice-positions. The codec takes 312, down from 1,800:
+9,704,448 bytes NV12 or 25,878,528 bytes RGBA. It emits 467,096 or
+598,061 bytes respectively before relocation. The other 1,488 slices
+are retained. This trades away slice parallelism and increases packet
+count; it does not establish a speedup. This Python control materializes
+the reordered input and compressed streams, and still uses the previous
+intermediate mux and verification. Not a production sink.
