@@ -63,5 +63,30 @@ inline void support_check() {
   step.draws[2] = item(5,3);
   scene.f.view->background = std::make_unique<schema::Vec3f>(1,0,0);
   check(false);
+  // Equal counts can conceal simultaneous insertion and deletion. The
+  // unchanged, full-size draw in between must survive in paint order.
+  scene.f.view->background = std::make_unique<schema::Vec3f>(.25f,.25f,.25f);
+  step.draws.clear();
+  step.draws.push_back(item(-5,1));
+  step.draws.push_back(inline_draw(tier0_test::Outline().move(-8,-4).line(8,-4)
+      .line(8,4).line(-8,4).close(), {0,0,1,.5f},1,7));
+  step.draws.push_back(item(2,8));
+  step.draws.push_back(item(4,9));
+  step.draws.push_back(item(-2,11));
+  Expanded before;
+  before.make(scene.pack(),get,1080,nullptr);
+  auto before_key = ir::frame_key(before.snapshot());
+  SupportBook align(1920,1080,1,60);
+  require(align.add(0,before.snapshot(),before_key,before.frame.list,c), "align seed");
+  step.draws.pop_back();
+  step.draws.insert(step.draws.begin(),item(6,23));
+  Expanded after;
+  after.make(scene.pack(),get,1080,nullptr);
+  auto shift = align.patch(0,before.snapshot(),after.snapshot(),get,&before_key,
+                           ir::frame_key(after.snapshot()),16384,c);
+  require(shift && !shift->dirty.empty(), "lost unchanged interior sequence");
+  Rank ranks(8100,shift->dirty);
+  auto compacted = compact(fresh(builder,shift->selected),shift->dirty);
+  verify(fresh(builder,after.frame.list),fresh(builder,before.frame.list),compacted,&ranks,true,pool,true);
 }
 }  // namespace palladion::pq
