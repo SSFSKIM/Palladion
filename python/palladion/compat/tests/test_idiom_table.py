@@ -70,7 +70,8 @@ def test_the_diagnosed_methods_of_ad3():
     _raises(lambda: palladion.always_redraw(lambda: sq), "tracker.value")
     _raises(lambda: sq.generate_target(), "mob.animate")
     _raises(lambda: sq.save_state(), "mob.animate")
-    _raises(lambda: sq.become(VMobject()), "build `other` in `mob`'s place", "`ReplacementTransform(mob, other)`")
+    _raises(lambda: sq.become(VMobject()), "build `dst` in `mob`'s place",
+            "`ReplacementTransform(mob, dst, run_time=0)`")
     _raises(lambda: palladion.Transform(sq, VMobject()), "ReplacementTransform")
 
 
