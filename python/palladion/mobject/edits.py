@@ -63,9 +63,20 @@ def _family(handles) -> list:
     return out
 
 
+def _flat(handles) -> list:
+    """`handles` with a list or tuple among them (an argument of an item or a chain) opened."""
+    out = []
+    for h in handles:
+        if isinstance(h, (list, tuple)):
+            out.extend(_flat(h))
+        else:
+            out.append(h)
+    return out
+
+
 def name(handles) -> None:
     """An item names `handles`: each with its family records its base edits from now on."""
-    for h in _family(handles):
+    for h in _family(_flat(handles)):
         h.__dict__["_named"] = True
 
 
@@ -85,23 +96,27 @@ PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke
 
 
 def snapshot(item) -> None:
-    """As `item`'s construction ends: the paint of its subjects' nodes, to tell a node write
-    made after it (`check`). Not for an item the SDK makes at the hand-over."""
+    """As `item`'s construction ends: every handle it names (`item._handles()`: its subjects
+    and what it only reads, a spotlight's or a fade's `target_position`) is named, and the
+    paint of their nodes kept, to tell a node write made after it (`check`). Not for an item
+    the SDK makes at the hand-over."""
     from .handle import _QUIET
 
     if _QUIET[0]:
         return
     try:
-        handles = list(item._handles())
+        family = _family(_flat(list(item._handles())))
     except Exception:  # noqa: BLE001 - an item that cannot name its handles yet: nothing to keep
         return
-    item.__dict__["_paint_at_made"] = _kept(handles)
+    for h in family:
+        h.__dict__["_named"] = True
+    item.__dict__["_paint_at_made"] = _kept(family, walked=True)
 
 
-def _kept(handles) -> list:
+def _kept(handles, *, walked: bool = False) -> list:
     """(handle, node, its paint, whether its glyphs are declared) for each node `handles` reach."""
     kept = []
-    for h in _family(handles):
+    for h in handles if walked else _family(handles):
         node = h.__dict__.get("node")
         if node is not None:
             kept.append((h, node, _paint(node), _declared(h)))
@@ -112,6 +127,32 @@ def _declared(h) -> bool:
     """Whether `h` is a typeset whose glyphs are declared: declaring them moves its own paint
     onto its node (`glyphs.typeset._settle_own_paint`), a write of the SDK's."""
     return h.__dict__.get("_glyphs") is not None
+
+
+# (id(node), paint property) -> (the node, weakly; the making order's place; the value): a paint
+# property as a setter of a handle an item names last wrote it (`StyleMixin._set_paint`). That
+# edit is named at its own line, so a change of the node it explains is not named again.
+_SET: dict = {}
+
+
+def paint_written(node, props) -> None:
+    """A setter of a named handle wrote `props` of `node`'s paint (`StyleMixin._set_paint`)."""
+    import weakref
+
+    now = _paint(node)
+    seq = next(SEQ)
+    for prop in props:
+        if prop in now:
+            try:
+                _SET[(id(node), prop)] = (weakref.ref(node), seq, now[prop])
+            except TypeError:  # a node no weak reference reaches: its writes stay unexplained
+                return
+
+
+def _explained(node, prop: str, now, made: int) -> bool:
+    """Whether `node.prop` holds what a named handle's setter, after the item was made, wrote."""
+    got = _SET.get((id(node), prop))
+    return got is not None and got[0]() is node and got[1] > made and _same(got[2], now)
 
 
 def handed_over(scene) -> None:
@@ -129,6 +170,8 @@ def handed_over(scene) -> None:
                 h.__dict__.pop("_edits", None)
         except Exception:  # noqa: BLE001 - an item that cannot name its handles: nothing recorded on them
             pass
+    for key in [k for k, v in _SET.items() if v[0]() is None]:
+        del _SET[key]
 
 
 def _paint(node) -> dict:
@@ -168,9 +211,7 @@ def check(scene) -> None:
     items = scene._timeline_items()
     found: dict = {}  # (edit line, id(item)) -> (edit, handle, item), in making order
     for e, h, item in sorted(_after(items), key=lambda x: (x[0].seq, x[2]._made_seq)):
-        earliest = min((it for it in items if it.__dict__.get("_made_seq") is not None and it._made_seq < e.seq
-                        and _names(it, h)), key=lambda it: it._made_seq, default=item)
-        found.setdefault((e.site, id(earliest)), (e, h, earliest))
+        found.setdefault((e.site, id(item)), (e, h, item))
     for e, h, item in found.values():
         _warn(e, h, item)
     said = set()
@@ -183,26 +224,28 @@ def check(scene) -> None:
                 if (name in before or name in now) and (id(node), name) not in said and (
                         name not in before or name not in now or not _same(before[name], now[name])):
                     said.add((id(node), name))
+                    if name in now and _explained(node, name, now[name], item._made_seq):
+                        continue  # a setter wrote it, and that edit is named at its own line
                     _warn_node(h, node, name, item)
 
 
 def _after(items):
-    """(edit, handle, item) for each edit recorded on a handle `item` names, made after it."""
-    for item in items:
-        made = item.__dict__.get("_made_seq")
-        if made is None:
+    """(edit, handle, item) for each edit recorded on a handle an item of `items` names, made
+    after the earliest such item, which is the item named: one pass over the items, in making
+    order, finds each handle's earliest, then each handle's edits are read once."""
+    first: dict = {}  # id(handle) -> (handle, the earliest item naming it)
+    for item in sorted((it for it in items if it.__dict__.get("_made_seq") is not None), key=lambda it: it._made_seq):
+        try:
+            family = _family(_flat(list(item._handles())))
+        except Exception:  # noqa: BLE001 - an item that cannot name its handles: it names none
             continue
-        for h in _family(list(item._handles())):
-            for e in h.__dict__.get("_edits", ()):
-                if e.seq > made:
-                    yield e, h, item
-
-
-def _names(item, h) -> bool:
-    try:
-        return any(x is h for x in _family(list(item._handles())))
-    except Exception:  # noqa: BLE001
-        return False
+        for h in family:
+            if h.__dict__.get("_edits"):
+                first.setdefault(id(h), (h, item))
+    for h, item in first.values():
+        for e in h.__dict__["_edits"]:
+            if e.seq > item._made_seq:
+                yield e, h, item
 
 
 def _key(node) -> str:
@@ -221,17 +264,48 @@ def _spoken(item) -> str:
     return "`.animate` chain" if isinstance(item, AnimationBuilder) else type(item).__name__
 
 
+def _number(v):
+    v = v[0] if isinstance(v, tuple) and len(v) == 1 else v
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _node_setter(h, node, prop: str) -> str | None:
+    """The handle setter that writes `node.prop` alone, as a zero-length animation's call (its
+    value in the setter's units: a node's stroke width is the handle's times STROKE_WIDTH_UNIT),
+    or None where no setter writes it (a shape's own opacity: `node.opacity`)."""
+    from .style import STROKE_WIDTH_UNIT
+
+    v = _number(_paint(node).get(prop))
+    num = (lambda x: "..." if x is None else f"{x:g}")
+    if prop == "opacity":
+        material = getattr(h, "_material", None)
+        return f"set_fill(opacity={num(v)}, family=False)" if material is not None and material() else None
+    if prop == "stroke_width":
+        return f"set_stroke(width={num(None if v is None else v / STROKE_WIDTH_UNIT)}, family=False)"
+    which, key = prop.split("_")
+    return f"set_{'fill' if which == 'fill' else 'stroke'}({key}={num(v) if key == 'opacity' else '...'}, family=False)"
+
+
 def _warn_node(h, node, prop: str, item) -> None:
     import warnings
 
     name = _spoken(item)
     file, line = item.site if item.site and item.site[1] > 0 else call_site()
+    setter = _node_setter(h, node, prop)
+    if setter is not None:
+        at = f"give it to a zero-length animation there (`mob.animate(run_time=0).{setter}`)"
+    else:
+        v = _number(_paint(node).get(prop))
+        at = ("no handle setter writes a shape's own opacity: give its paint that opacity there instead "
+              f"(`mob.animate(run_time=0).set_opacity({'...' if v is None else f'{v:g}'}, family=False)`, which sets "
+              "its fill's and its stroke's opacity apart, where the node's opacity scales them composited), or fade "
+              "it there (`FadeOut(mob)`, `FadeIn(mob)`)")
     warnings.warn_explicit(BaseEditWarning(
         f"{h!r}'s node ({type(node).__name__} node{_key(node)}) has its {prop} written (`node.{prop} = ...`, "
         f"now {_value(node, prop)}) after the {name} at this line was made to animate it, and the timeline plays "
         f"every animation from the node's base, so the write shows from the first frame, before that animation. "
         f"To hold from the scene's start, write it before the {name} is made; to start at a point of the timeline, "
-        f"give it to a zero-length animation there (`mob.animate(run_time=0).set_fill(...)`)"),
+        f"{at}"),
         BaseEditWarning, file, line)
 
 

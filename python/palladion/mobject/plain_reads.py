@@ -13,9 +13,11 @@ the timeline) states which is meant and is never named.
 What is recorded: a read the author's code makes (its caller outside the package; its
 tests count as outside), of a number (an expression already follows the engine), on a
 handle and not a view (`.animate`'s, `.live`'s), outside a compile and a stepped bake's
-call. What names it (`check`, once the compile has written every clip): a writer of
-the geometry of the handle's node or of a node above it (translation, rotation, angle,
-scale), or of any node of its family (those and its points), made before the read (by
+call. Its value and its array arguments are copied as the read returns. What names it
+(`check`, once the compile has written every clip): an author of a clip (the animation
+the script made, not the group or holder the clip is written over) writing the geometry
+of the handle's node or of a node above it (translation, rotation, angle, scale), or of
+any node of its family (those and its points), made before the read (by
 the making order items and reads share, an item's taken when its construction ends;
 an item with none by its line in the read's file, and one written in another file is
 taken as made before), whose clip ends other
@@ -118,9 +120,19 @@ def _number(value, *, view: bool = False) -> np.ndarray | None:
         if isinstance(value, tuple):
             value = [np.asarray(v, dtype=float) for v in value]
             return np.concatenate([v.ravel() for v in value])
-        return np.asarray(value, dtype=float).ravel()
+        return np.array(value, dtype=float).ravel()  # a copy: the caller may change the array it was given
     except (TypeError, ValueError):
         return None
+
+
+def _held(a):
+    """An argument as the read was given it: a mutable array copied, so a later change of the
+    caller's array does not change the query the check replays."""
+    if isinstance(a, np.ndarray):
+        return a.copy()
+    if isinstance(a, list):
+        return [_held(x) for x in a]
+    return a
 
 
 def note(handle, name: str, args: tuple, kwargs: dict, value, depth: int) -> None:
@@ -137,6 +149,7 @@ def note(handle, name: str, args: tuple, kwargs: dict, value, depth: int) -> Non
     entry = _READS.get(id(handle))
     if entry is None or entry[0]() is not handle:
         entry = _READS[id(handle)] = (weakref.ref(handle), [])
+    args, kwargs = tuple(_held(a) for a in args), {k: _held(v) for k, v in kwargs.items()}
     entry[1].append(Read(next(SEQ), (caller.f_code.co_filename, caller.f_lineno), name, args, kwargs, number))
 
 
@@ -245,13 +258,25 @@ def _where(site) -> str:
     return f"{site[0].rsplit('/', 1)[-1]}:{site[1]}"
 
 
-def _fmt(v: np.ndarray) -> str:
-    return "(" + ", ".join(f"{x:.3g}" for x in v) + ")" if v.size > 1 else f"{v[0]:.3g}"
+def _fmt(v) -> str:
+    v = np.asarray(v, dtype=float).ravel()
+    return "(" + ", ".join(f"{x:.3g}" for x in v) + ")" if v.size != 1 else f"{v[0]:.3g}"
+
+
+def _arg(a) -> str:
+    """An argument as the message writes it: an array as its numbers (any shape the read
+    takes, `[[1, 0, 0]]` as `(1, 0, 0)`), anything else as written."""
+    if isinstance(a, np.ndarray):
+        try:
+            return _fmt(a)
+        except (TypeError, ValueError):
+            pass
+    return repr(a)
 
 
 def _call(read: Read) -> str:
-    parts = [repr(a) if not isinstance(a, np.ndarray) else _fmt(np.asarray(a, dtype=float)) for a in read.args]
-    parts += [f"{k}={v!r}" for k, v in read.kwargs.items()]
+    parts = [_arg(a) for a in read.args]
+    parts += [f"{k}={_arg(v)}" for k, v in read.kwargs.items()]
     return f"{read.name}({', '.join(parts)})" if read.name not in PROPERTIES else read.name
 
 
@@ -265,12 +290,19 @@ def check(compiler) -> None:
         entry = _READS.get(id(h))
         if entry is None or entry[0]() is not h:
             continue
-        writers = {}  # id(leaf) -> leaf, every writer whose clip moves what a read of h answers
+        # id(author) -> author: every item that authored a clip moving what a read of h answers.
+        # The clip's leaf is what it is written over (a group, a folded clip's holder); its
+        # authors are the animations the script made, which order against the read.
+        writers, moving = {}, set()
         for node, props in _nodes(h):
             for prop in props:
-                for leaf, _by, end, _begin in compiler.written.get((id(node), prop), ()):
-                    if id(leaf) not in writers and _moves(compiler, node, prop, leaf, end):
-                        writers[id(leaf)] = leaf
+                for leaf, by, end, _begin in compiler.written.get((id(node), prop), ()):
+                    if id(leaf) in moving and all(id(a) in writers for a in by):
+                        continue
+                    if _moves(compiler, node, prop, leaf, end):
+                        moving.add(id(leaf))
+                        for a in by or (leaf,):
+                            writers.setdefault(id(a), a)
         if not writers:
             continue
         for read in entry[1]:

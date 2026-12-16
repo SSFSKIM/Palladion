@@ -143,3 +143,49 @@ def test_a_handle_no_clip_moves_is_not_named() -> None:
     move = d.animate.shift(2 * P.RIGHT)
     s.timeline = TL.Sequential(move, P.Create(_line_at(e.get_left())))
     assert named(s) == []
+
+
+def test_a_read_given_a_direction_of_any_shape_is_named_with_its_numbers() -> None:
+    """A direction `get_critical_point` takes as a row (`[[1, 0, 0]]`) is written as its numbers,
+    and the scene builds (a message that cannot write its call must not stop the build)."""
+    d = P.Dot()
+    s = _scene(d)
+    move = d.animate.shift(2 * P.RIGHT)
+    x = d.get_critical_point(np.array([[1.0, 0.0, 0.0]]))
+    s.timeline = TL.Sequential(move, P.Create(_line_at(x)))
+    [w] = named(s)
+    assert f"{d!r}.get_critical_point((1, 0, 0)) reads (0.08, 0, 0)" in str(w.message)
+    assert "moves it to (2.08, 0, 0)" in str(w.message)
+
+
+def test_a_read_is_kept_as_it_returned_whatever_the_author_does_to_the_arrays() -> None:
+    """The point a read returns and a direction it was given are the author's arrays: changed in
+    place after the read, the read is still named with what it read and where the chain moves it."""
+    d = P.Dot()
+    s = _scene(d)
+    move = d.animate.shift(2 * P.RIGHT)
+    p = d.get_left()
+    p += 2 * P.RIGHT  # now where the chain leaves the read: kept as read, the move is still named
+    direction = np.array([1.0, 0.0, 0.0])
+    q = d.get_critical_point(direction)
+    direction[:] = (-1.0, 0.0, 0.0)
+    s.timeline = TL.Sequential(move, P.Create(_line_at(p)), P.Create(_line_at(q)))
+    texts = sorted(str(w.message) for w in named(s))
+    assert len(texts) == 2, texts
+    assert any("get_left() reads (-0.08, 0, 0)" in t and "moves it to (1.92, 0, 0)" in t for t in texts), texts
+    assert any("get_critical_point((1, 0, 0)) reads (0.08, 0, 0)" in t and "moves it to (2.08, 0, 0)" in t
+               for t in texts), texts
+
+
+def test_a_chain_made_before_the_read_and_grouped_after_it_is_named() -> None:
+    """The clip is written over the group, made after the read; its author, the chain, was made
+    before it, and is what orders against the read and answers where it moves it."""
+    d = P.Dot()
+    s = _scene(d)
+    move = d.animate.shift(2 * P.RIGHT)
+    here = sys._getframe().f_lineno; x = d.get_left()  # noqa: E702
+    s.timeline = TL.Sequential(TL.AnimationGroup(move), P.Create(_line_at(x)))
+    [w] = named(s)
+    assert (w.filename, w.lineno) == (__file__, here)
+    assert "the `.animate` chain at test_plain_reads.py:" in str(w.message)
+    assert "moves it to (1.92, 0, 0)" in str(w.message)

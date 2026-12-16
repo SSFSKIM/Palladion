@@ -151,3 +151,101 @@ def test_a_handle_no_item_names_records_nothing() -> None:
     P.FadeIn(x)
     x.shift(P.UP)
     assert len(x.__dict__["_edits"]) >= 1
+
+
+@pytest.mark.parametrize("prop,value,setter,given", [
+    ("fill_color", (1.0, 0.0, 0.0), "set_fill(color=..., family=False)", "(1.0, 0.0, 0.0)"),
+    ("stroke_color", (1.0, 0.0, 0.0), "set_stroke(color=..., family=False)", "(1.0, 0.0, 0.0)"),
+    ("fill_opacity", 0.25, "set_fill(opacity=0.25, family=False)", None),
+    ("stroke_opacity", 0.25, "set_stroke(opacity=0.25, family=False)", None),
+    ("stroke_width", 0.06, "set_stroke(width=6, family=False)", None),
+])
+def test_a_node_write_names_the_setter_that_writes_that_property_and_it_builds(prop, value, setter, given) -> None:
+    """The remedy of a node write is the handle setter of that property, in the setter's units:
+    applied as worded it writes the node's property to the value written, and builds clean."""
+    from palladion.mobject.edits import _paint
+
+    sq = P.Square()
+    s = TL.Scene(fps=10, frame_clock="manim")
+    write = P.Write(sq)
+    setattr(sq.node, prop, value)
+    s.timeline = TL.Sequential(write)
+    (w,) = warned(s)
+    assert f"`mob.animate(run_time=0).{setter}`" in str(w.message), str(w.message)
+    call = setter if given is None else setter.replace("...", given)
+    other = P.Square()
+    eval(f"other.{call}")  # noqa: S307 - the remedy's call, as worded
+    assert _paint(other.node)[prop] == pytest.approx(_paint(sq.node)[prop])
+    mob = P.Square()
+    s = TL.Scene(fps=10, frame_clock="manim")
+    s.timeline = TL.Sequential(P.Write(mob), eval(f"mob.animate(run_time=0).{call}"))  # noqa: S307
+    clean(s)
+
+
+def test_a_write_of_a_shapes_own_opacity_names_a_supported_alternative_that_builds() -> None:
+    sq = P.Square()
+    s = TL.Scene(fps=10, frame_clock="manim")
+    write = P.Write(sq)
+    sq.node.opacity = 0.25
+    s.timeline = TL.Sequential(write)
+    (w,) = warned(s)
+    e = str(w.message)
+    assert "no handle setter writes a shape's own opacity" in e
+    assert "`mob.animate(run_time=0).set_opacity(0.25, family=False)`" in e and "`FadeOut(mob)`" in e
+    mob = P.Square()
+    s = TL.Scene(fps=10, frame_clock="manim")
+    s.timeline = TL.Sequential(P.Write(mob), mob.animate(run_time=0).set_opacity(0.25, family=False))
+    clean(s)
+
+
+def test_what_an_item_only_reads_is_named_too() -> None:
+    """A spotlight's focus and a fade's target_position are among what the item names: an edit of
+    one after the item is made shows from the first frame, before it."""
+    for make in (lambda sq, d: P.FocusOn(d), lambda sq, d: P.FadeIn(sq, target_position=d)):
+        sq, d = P.Square(), P.Dot()
+        s = TL.Scene(fps=10, frame_clock="manim")
+        s.add(sq, d)
+        item = make(sq, d)
+        here = sys._getframe().f_lineno; d.shift(P.RIGHT)  # noqa: E702
+        s.timeline = TL.Sequential(item)
+        assert [w.lineno for w in warned(s)] == [here]
+
+
+def test_a_setter_edit_is_named_once_at_its_line_and_a_later_node_write_still_at_the_item() -> None:
+    sq = P.Square()
+    s = TL.Scene(fps=10, frame_clock="manim")
+    write = P.Write(sq)
+    here = sys._getframe().f_lineno; sq.set_color(P.RED)  # noqa: E702
+    s.timeline = TL.Sequential(write)
+    assert [w.lineno for w in warned(s)] == [here]  # its fill and stroke are the setter's: not named again
+    sq = P.Square()
+    s = TL.Scene(fps=10, frame_clock="manim")
+    at = sys._getframe().f_lineno; write = P.Write(sq)  # noqa: E702
+    here = sys._getframe().f_lineno; sq.set_color(P.RED)  # noqa: E702
+    sq.node.fill_color = (0.0, 0.0, 1.0)  # after the setter: the node's write, which it does not explain
+    s.timeline = TL.Sequential(write)
+    ws = warned(s)
+    assert sorted(w.lineno for w in ws) == sorted([here, at]), [str(w.message) for w in ws]
+    assert "has its fill_color written" in next(str(w.message) for w in ws if w.lineno == at)
+
+
+def test_repeated_animations_and_resets_ask_each_item_its_family_once(monkeypatch) -> None:
+    """Making N animations of a tracker, each reset after it, is read in one pass over the items."""
+    from palladion.mobject import edits
+
+    s, t = _tracked()
+    items = []
+    for _ in range(40):
+        items.append(t.animate(run_time=0.1).set_value(1))
+        t.set_value(0)
+    s.timeline = TL.Sequential(*items)
+    calls = [0]
+    family = edits._family
+
+    def counted(handles):
+        calls[0] += 1
+        return family(handles)
+
+    monkeypatch.setattr(edits, "_family", counted)
+    assert len(warned(s)) == 1  # one edit line, named once at the earliest animation
+    assert calls[0] <= 5 * len(items), calls[0]  # was about N^3 / 2
