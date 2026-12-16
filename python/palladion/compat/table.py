@@ -2727,7 +2727,7 @@ ROWS = (
         'classification-vocabulary.txt:27'),
     Row('become', 'methods', 'become', 'general', 'morph', 'raise',
         'Mobject', 'call', 'V3',
-        "Manim's `mob.become(other)` gives `mob` `other`'s points and style in place; here a node never becomes another. Before the timeline, build `other` in `mob`'s place and use `other` from there on; on the timeline, write `ReplacementTransform(mob, other)` where the change happens: `other` is on screen after it, so later items name `other`",
+        "Manim's call gives `mob` `other`'s points and style in place, which no node takes from another here. Before the timeline, build `other` in `mob`'s place and use `other` from there on; on the timeline, write `ReplacementTransform(mob, other)` where the change happens: `other` is on screen after it, so later items name `other`",
         'classification-vocabulary.txt:28'),
     Row('add_updater', 'methods', 'updaters', 'general', 'expr', 'kept',
         'Mobject', 'call', 'V5',
