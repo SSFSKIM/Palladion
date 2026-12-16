@@ -195,3 +195,25 @@ def test_a_followed_object_is_suspended_where_manims_updaters_are(case) -> None:
     expected = decode(case["results"])
     got = np.array([pl.points(f, k) for k in range(n + 1)])
     np.testing.assert_allclose(got, expected, rtol=0, atol=1e-12, err_msg=case["name"])
+
+
+def test_the_coverage_rows_remedy_for_a_followers_applymethod_builds_and_draws_its_freeze() -> None:
+    """The ApplyMethod row's form: a follower's `.animate` inside an AnimationGroup, its updating
+    suspended around the group, builds and draws what Manim's ApplyMethod draws there (the
+    golden's row): f frozen through the group, then on the lead once it resumes."""
+    from palladion import ResumeUpdating, SuspendUpdating
+
+    from .test_animate import Played
+
+    (case,) = [c for c in UPDATED if c["name"] == "an AnimationGroup freezes a followed object until the group's end"]
+    objs = PROGRAMS.run(case["steps"], namespace(), Color, lambda step, v: None)
+    group, f, lead = objs[case["play"]], objs["f"], objs["lead"]
+    s = TL.Scene(fps=case["fps"])
+    s.add(f, lead)
+    group.key = "g"
+    s.timeline = TL.Sequential(SuspendUpdating(f), group, ResumeUpdating(f))
+    n = case["frames"]
+    pl = Played(s, "g").watch(f, lead)
+    pl.spans = {pl.model.labels.index("g"): (0, n)}
+    got = np.array([pl.points(f, k) for k in range(n + 1)])
+    np.testing.assert_allclose(got, decode(case["results"]), rtol=0, atol=1e-12)
