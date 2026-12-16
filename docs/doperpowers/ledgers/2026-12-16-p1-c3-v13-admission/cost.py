@@ -22,10 +22,17 @@ from palladion.animation import bake  # noqa: E402
 
 
 def scene(name, active):
-    actors, _, change, _ = cases._actors(cases.p, cases.c, name)
-    if not active:
-        for h in actors:
-            h.clear_updaters()
+    p, c = cases.p, cases.c
+    if active:
+        actors, _, change, _ = cases._actors(p, c, name)
+    else:
+        # No attachment at all: clear_updaters still leaves the original
+        # calls in the admission history and would not be a plain baseline.
+        a, b, d = p.Dot(), p.Dot(c.UP), p.Dot(c.DOWN)
+        grouped = name in ("mixture", "group_hold")
+        actors = [a, p.VGroup(b, d)] if grouped else [a, b, d]
+        subject = actors[1] if name == "group_hold" else a
+        change = subject.animate(run_time=.5).shift(2 * c.RIGHT)
     s = cases.Scene(fps=30, frame_clock="manim")
     s.add(*actors)
     s.timeline = cases.Sequential(change, cases.Wait(5.5, frozen_frame=False))
@@ -43,7 +50,8 @@ def measure(name, active, out):
     recorded = perf_counter()
     wire, check = bake.compiled(s)
     w.write_bytes(wire)
-    subprocess.run([os.environ["PALLADION_PLD_IR"], "build", str(w), "-o", str(package)], check=True)
+    subprocess.run([os.environ["PALLADION_PLD_IR"], "build", str(w), "-o", str(package)], check=True,
+                   stdout=subprocess.DEVNULL)
     bake.accept(check, package)
     end = perf_counter()
     return np.array([(end - start) * 1e3, (recorded - start) * 1e3, package.stat().st_size])
