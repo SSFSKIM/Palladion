@@ -343,6 +343,42 @@ TEST(Compare, StaleChromaPlaneIsCaught) {
   EXPECT_FALSE(v.pass());
 }
 
+TEST(Compare, OptionalQualityDistinguishesDriftFromSourceMotion) {
+  const YuvFrame frame{{16, 32, 44, 128}, {128}, {129}};
+  std::vector<YuvFrame> src(3, frame);
+  src[2].y[0] = 20;
+  auto dec = src;
+  dec[0].y[1] = 34;
+  dec[1].y[1] = dec[2].y[1] = 30;
+  for (auto& f : dec) f.v[0] = 128;
+  auto legacy = decode_compare(src, dec, false);
+  EXPECT_TRUE(legacy.quality.empty());
+  auto d = decode_compare(src, dec, false, 0, 2, true);
+  ASSERT_EQ(d.quality.size(), 3u);
+  EXPECT_EQ(d.min_plane_psnr_db, legacy.min_plane_psnr_db);
+  EXPECT_EQ(d.frames[0].plane_psnr_db, d.frames[1].plane_psnr_db);
+  EXPECT_EQ(d.quality[0].peak_code, (std::array<int, 3>{2, 0, 1}));
+  EXPECT_EQ(d.quality[0].peak_sample[0], 1u);
+  EXPECT_FALSE(d.quality[0].source_held.has_value());
+  EXPECT_FALSE(d.quality[0].residual_delta_rms[0].has_value());
+  EXPECT_EQ(d.quality[1].source_held, true);
+  EXPECT_EQ(d.quality[1].residual_delta_rms[0], 2.0);  // same PSNR, opposite signed errors
+  EXPECT_EQ(d.quality[1].residual_delta_rms[2], 0.0);  // constant bias
+  EXPECT_EQ(d.quality[2].source_held, false);
+  EXPECT_EQ(d.quality[2].residual_delta_rms[0], 0.0);  // motion exactly matches the source
+  // A chroma-only change breaks the hold. Maximal opposite residuals need more than eight bits.
+  src[0].u[0] = 255;
+  src[1].u[0] = 0;
+  dec[0].u[0] = 0;
+  dec[1].u[0] = 255;
+  dec.pop_back();
+  d = decode_compare(src, dec, true, 0, 1, true);
+  ASSERT_EQ(d.quality.size(), 2u);
+  EXPECT_FALSE(d.bit_exact);
+  EXPECT_EQ(d.quality[1].source_held, false);
+  EXPECT_EQ(d.quality[1].residual_delta_rms[1], 510.0);
+}
+
 TEST(Compare, Timestamps) {
   std::string a = tmp("ts_a.txt"), b = tmp("ts_b.txt");
   std::string ta = "0 1/60\n1 1/60\n2 1/60\n", tb = "0/1\n1001 1/60060\n2002 1/60060\n";
