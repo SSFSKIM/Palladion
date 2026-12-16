@@ -397,7 +397,9 @@ public:
     virtual void reclaim() {}
     virtual ResidencyStats residencyStats() const { return {}; }
     virtual FeedbackHold feedbackHold() const { return {}; }
-    // A texture placed in an arena of MemKind::Textures: its size and alignment there.
+    // A texture placed in an arena of MemKind::Textures: its size and alignment there. A multisampled description the
+    // facts deny (msaaRefusal) is answered with its plain bytes without asking the driver: no promise it can be made
+    // (Device::need).
     virtual TextureFootprint footprint(const TextureDesc& d) { return {textureBytes(d), 1}; }
     // Makes the texture object of a texture slot placed at `offset` of `arena` (arena.id 0: a transient texture with no
     // memory, on apple_tile). 0 when the device refuses it. Released by unplaceTexture once no recording binds it.
