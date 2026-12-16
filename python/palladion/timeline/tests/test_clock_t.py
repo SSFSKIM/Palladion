@@ -238,3 +238,33 @@ def test_same_family_in_turn_and_disjoint_families_in_parallel_build():
     s.timeline = Sequential(Parallel(a.animate.shift(P.UP), P.FadeOut(b)),
                             P.Succession(a.animate.shift(P.RIGHT), P.FadeOut(a)))
     s.to_wire()
+
+
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_the_receivers_drawn_children_count_but_not_siblings(clock):
+    from palladion.animation.tests.golden import Owned
+
+    def scene(siblings):
+        a, b = P.Dot(), P.Dot(P.RIGHT)
+        owner = Owned(a, b)
+        s = Scene(fps=10, frame_clock=clock)
+        s.add(owner)
+        s.timeline = Sequential(Parallel((a if siblings else owner).animate.shift(P.UP), P.FadeOut(b)))
+        return s
+
+    with pytest.raises(NotImplementedError) as err:
+        scene(False).to_wire()
+    assert err.value.code == "PLAY_COWRITE"
+    scene(True).to_wire()
+
+
+@pytest.mark.parametrize("placement", ["pinned", "nested"])
+def test_placing_a_play_does_not_hide_its_internal_writers(placement):
+    s = Scene(fps=10)
+    d = P.Dot()
+    s.add(d)
+    pair = Parallel(d.animate.shift(P.UP), P.FadeOut(d))
+    s.timeline = Sequential(pair.at(1) if placement == "pinned" else Parallel(Wait(2), Sequential(Wait(1), pair)))
+    with pytest.raises(NotImplementedError) as err:
+        s.to_wire()
+    assert err.value.code == "PLAY_COWRITE"
