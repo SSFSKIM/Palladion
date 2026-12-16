@@ -1896,3 +1896,20 @@ Minutes per block, summed over each block's seeds: verdict 11.0, random 13.1, fl
 Threads ran at 1 to 16 threads there. On `palladion-cpu` the counts run to 64, so the thread minutes are a lower bound.
 
 The reruns rows already answer item (d), as counts (untimed): foundation_seams' base runs no generator on any frame (its constant plot is resident); the edited plot runs its generator on frame 0 and on frames 1273 to 1302 at 1 step (31 frames), and on 1272 to 1302 at 8 steps (32 frames, 241 runs), of 1,696.
+
+The review at medium (`doperpowers:review-code`, `29d835f4e..7527783b4`, a static read) returned seven findings, all fixed in `980694302`:
+
+- the sheet timed the audit and the second open, and is now timed as a sheet;
+- the floor's random draw could repeat a frame, free to a worker;
+- the reader read runs with no done-marker or with moved stamps;
+- the reader read rows whose exit status was not recorded;
+- the lock wait was unbounded and could start a row past the slice;
+- under bash 3.2 (the mini), an empty argument array was an unbound variable;
+- `mini.sh` swallowed copy and table failures.
+
+After the fixes and the merge of `6f2cd4447`, synced by commit at `530155458` on palladion-eng1:
+- `prep.sh build shuffle`: 12 links whose PROVENANCE names the commit.
+- `Mirrors.*` and `ReadersCensus.*`: passed.
+- `pld_scene_tool_test`: 7 of 7.
+- A one-seed run of every block with `M4_COMMIT` set: 69 rows, 0 failed, stamps unchanged.
+- `scene_values.sh` over `.m4/pk` as its root: every check passed. One root's scenes took about 30 s and the workloads about 5.5 minutes, plus the build.
