@@ -143,7 +143,8 @@ def _inked(typeset) -> int:
     return sum(1 for it in typeset._ask_structure().items if it.ink is not None)
 
 
-_REMEDY = "Write it with lag_ratio=0: every member then moves at once, where Manim staggers them"
+_REMEDY = ("Set lag_ratio=0 on it: every member then animates at once, with no stagger, where Manim staggers them one "
+           "letter or glyph at a time")
 
 
 def _head(animation) -> str:

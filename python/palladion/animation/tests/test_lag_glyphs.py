@@ -127,7 +127,8 @@ def test_a_lag_over_a_typeset_of_several_glyphs_is_refused_by_name(name, make, o
     msg = str(e.value)
     assert msg.startswith(f"{name}(lag_ratio=0.5) staggers the drawn members of ")
     assert ("each of the 2 letters of <Text>" if kind == "text" else "each of the 2 glyphs of <MathTex>") in msg
-    assert msg.endswith("Write it with lag_ratio=0: every member then moves at once, where Manim staggers them")
+    assert msg.endswith("Set lag_ratio=0 on it: every member then animates at once, with no stagger, where Manim "
+                        "staggers them one letter or glyph at a time")
 
 
 @pytest.mark.parametrize("kind", ["text", "tex"])
@@ -385,6 +386,37 @@ def test_fade_transform_pieces_under_a_lag_over_a_typeset(kind) -> None:
     a, b = _typeset(kind), _typeset(kind, "cd").shift(P.RIGHT)
     _scene(P.FadeTransformPieces(a, b, lag_ratio=0.5), a).to_wire()
     assert a.glyphs_declared
+
+
+def test_the_owners_rows_of_texts_and_equations_are_refused_and_build_on_the_remedy_as_worded() -> None:
+    """The owner's S10_Inverse plays `FadeIn(row, lag_ratio=0.3)` over two rows of
+    `VGroup(Text("on:"), icon, MathTex(r"\\to"), icon)` (repair/scenes.py:1227, :1229). The
+    release staggers 14 members there (`v5_lagged_typeset_fades`, its S10 case), this build
+    would stagger the typesets as one member each: refused, naming what the remedy changes
+    (no stagger, where Manim staggers letter by letter). Its advice taken literally, the
+    scene builds."""
+    def rows():
+        def icon():
+            return P.VGroup(P.Square(side_length=0.3), P.Circle(radius=0.1))
+
+        on = P.VGroup(P.Text("on:", font_size=30), icon(), P.MathTex(r"\to", font_size=40), icon()).arrange(P.RIGHT)
+        off = P.VGroup(P.Text("off:", font_size=30), icon(), P.MathTex(r"\to", font_size=40), icon()).arrange(P.RIGHT)
+        return on, off
+
+    def scene(lag):
+        on, off = rows()
+        s = Scene(fps=30)
+        s.timeline = Sequential(P.FadeIn(on, lag_ratio=lag, run_time=1.4), P.FadeIn(off, lag_ratio=lag, run_time=1.4))
+        return s
+
+    with pytest.raises(NotImplementedError) as refused:
+        scene(0.3).to_wire()
+    text = str(refused.value)
+    assert text.startswith("FadeIn(lag_ratio=0.3) staggers the drawn members of VGroup(<Text>, "), text
+    assert "in Manim each of the 3 letters of <Text> is a member" in text, text
+    assert text.endswith("Set lag_ratio=0 on it: every member then animates at once, with no stagger, where Manim "
+                         "staggers them one letter or glyph at a time"), text
+    scene(0).to_wire()
 
 
 def test_an_escaped_backslash_is_no_command() -> None:
