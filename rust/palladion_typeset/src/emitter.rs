@@ -1568,11 +1568,10 @@ impl Converter {
             let aligned = matches!(env_kind, LaTeXEnv::Math) && matches!(typst_name, "aligned" | "alignedat");
             let fence = tex_fence(name);
             let prev_amp = std::mem::replace(&mut self.align_amp, 0);
-            // an array's rows, amsmath's matrices' among them, carry \@arstrut (0.7 and 0.3
-            // of the baselineskip, \arraystretch 1) and abut: Manim's Matrix brackets are
-            // \left[ around an array of \quad rows, which only the struts give height
+            // amsmath's matrices are arrays: every row carries \@arstrut (0.7 and 0.3 of
+            // the baselineskip, \arraystretch 1) and rows abut
             let strut_rows = matches!(env_kind, LaTeXEnv::Matrix)
-                && matches!(name.trim_end_matches('*'), "matrix" | "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix" | "array");
+                && matches!(name.trim_end_matches('*'), "matrix" | "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix");
             let prev_strut = std::mem::replace(&mut self.matrix_strut, strut_rows);
             if aligned {
                 // (paragraph-line edges at the bounds, so the first and last rows keep
