@@ -66,6 +66,8 @@ class Mobject(Placement, StyleMixin):
     moves its translation) and cannot read its extent.
     """
 
+    target: Mobject | None = None
+    saved_state: Mobject | None = None
     _BOUNDARY_ANCHORS = False  # Manim's Mobject: get_points_defining_boundary is every point
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects

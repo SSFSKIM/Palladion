@@ -59,6 +59,7 @@ FAMILY_CHILD = {
     ("methods", "copy"): "V3",
     ("methods", "path"): "V3",
     ("methods", "animate"): "V3-M3",
+    ("methods", "state"): "V12",
     ("methods", "tracker"): "V3-M3",
     ("methods", "layers"): "V3-M3",  # paint order by z_index, then by introduction: M3's paint slots
     ("methods", "scene-tree"): "V3",
@@ -78,6 +79,7 @@ FAMILY_CHILD = {
     ("scenes", "LinearTransformationScene: transforms"): "V7",
     ("animate", "animate-place"): "V3-M3",
     ("animate", "animate-style"): "V3-M3",
+    ("animate", "animate-become"): "V12",
     ("animate", "animate-tracker"): "V3-M3",
     ("animate", "animate-data"): "V9",
     ("names", "directions"): "V3",
@@ -101,6 +103,7 @@ FAMILY_CHILD = {
 NAME_CHILD = {
     "Brace": "V4", "BraceBetweenPoints": "V4", "ArcBrace": "V4",
     "BarChart": "V9", "SampleSpace": "V9",
+    "Transform": "V12", "MoveToTarget": "V12", "Restore": "V12",
     "DashedVMobject": "V4",  # what DashedLine stands on (ruling of 2026-12-07)
     # Animations that stand on V6's numbers and syntax trees (composite 1ee59b2).
     "ChangingDecimal": "V6", "ChangeDecimalToValue": "V6", "TransformMatchingTex": "V6",
