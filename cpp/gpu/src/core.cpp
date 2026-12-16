@@ -1551,7 +1551,7 @@ public:
     // Under the lock: this thread's releases since it last published are a return (decide() answers on them). Called
     // by every thread that releases, as it takes the lock after its release.
     void noteReleases() {
-        const uint64_t own = backend_->takeReleasedHere();
+        const uint64_t own = backend_->takeReleasedHere().bytes;  // speculative bytes are physical room as well
         if (!own) return;
         published_.fetch_add(own, std::memory_order_relaxed);
         for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->deviceReleased();
@@ -3827,7 +3827,7 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
         if (r.alloc.id) {
             const Serial s = backend_->free(r.alloc);
             r.after = std::max(r.after, s);
-            if (!s && !backend_->countsReleases()) backend_->releasedHere(r.alloc.bytes);
+            if (!s && !backend_->countsReleases()) backend_->releasedHere(r.alloc.bytes, r.alloc.speculative);
             if (!s) r.alloc = {};
         }
     backend_->reclaim();
@@ -5879,6 +5879,11 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const D
 
 Core& coreOf(Device& d) { return static_cast<DeviceImpl&>(d); }
 BackendImpl& backendOf(Device& d) { return *static_cast<DeviceImpl&>(d).backend_; }
+Serial freeAsReclaimed(Device& d, const Allocation& a) {
+    DeviceImpl::Retired r;
+    r.alloc = a;
+    return static_cast<DeviceImpl&>(d).freeNow({r}).front().after;
+}
 size_t trackedByteWrites(Recording& r) {
     auto& ri = static_cast<RecordingImpl&>(r);
     TimedLock<LeafMutex> l(ri.bumpM_);

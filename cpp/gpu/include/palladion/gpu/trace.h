@@ -140,6 +140,10 @@ public:
     // And how many it answered so.
     void holdFrees(Serial until);
     uint64_t heldFrees() const;
+    // Testing: the backend counts none of its releases (BackendImpl::countsReleases false), so the core counts a free
+    // the backend answered 0 as released, as it does for a backend that cannot see its releases; off (the default),
+    // the backend counts each one as its free releases it.
+    void releasesCountedByCore(bool on);
     // The resident textures' table holds at most `count` live entries (~0: no bound; the default): a texture asking for
     // one past them is answered kNoTableIndex, as a full table answers. And the entries live now.
     void capTableEntries(uint64_t count);
