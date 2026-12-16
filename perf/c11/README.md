@@ -226,6 +226,28 @@ and enters neither the original nor edit rates. The runner's stage
 seconds are nested diagnostics, not additive components. This is local
 verification of a silent clip, not narration mux, upload or user review.
 
+**Where the file time went.** For new paired runs, the offline collector
+retains `file_stages.first` and `file_stages.edit` on each timed take.
+Neither the launch nor the clock boundary changes. The two arms' counters
+sum each phase over **all** takes. Sum `intervals_ns` and the signed
+`rounding_ns` to recover the corresponding delivery-rate denominator,
+not a sum of medians. The runner rounds each client interval to 100 µs;
+an overrun beyond the combined rounding allowance is invalid.
+
+- `wire` is the runner's scene-to-wire interval, not the entire Python
+  invocation. Build, optional lint and encode are disjoint blocking
+  client calls. Encode includes rendering, cache work and drain; it is
+  neither isolated GPU time nor codec-only time. `other` is the residual
+  (imports, scene construction, connection setup, reporting, exit and
+  other unmeasured work), **not** a startup measurement.
+- `nested_ns` keeps daemon job durations inside the corresponding calls
+  and package writing inside build. Per-take build stages are diagnostic.
+  Never add nested durations to client intervals. Separate encoded bytes,
+  host visibility barriers and CPU frame bytes from cache readback bytes
+  in the file receipts. Barriers do not count CPU waits.
+- The separate verification probe is excluded. Older observations without
+  this breakdown are still reportable; missing stages are not zero cost.
+
 The proposed first per-merge screen uses `control_counters.direct_encode`:
 the four original files from the redraw arm, with no preceding sheet or
 raw render. The row retains elapsed time, rendered and reused counts per

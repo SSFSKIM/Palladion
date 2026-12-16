@@ -7,9 +7,10 @@ from collections import defaultdict
 from statistics import median
 
 if __package__:
-    from . import interaction
+    from . import interaction, stages
 else:
     import interaction
+    import stages
 
 PLAN = "palladion.c11.plan/1"
 OBS = "palladion.c11.observation/1"
@@ -270,6 +271,13 @@ def _pair(case, control, candidate):
         # Sum within each take, before either mirroring or reducing across link placements.
         entry["first_file"] = _estimate(control, candidate, lambda r: r["first_ns"])
         entry["two_files"] = _estimate(control, candidate, lambda r: r["first_ns"] + r["wall_ns"])
+        if any("file_stages" in r for r in control+candidate):
+            require(all(set(r.get("file_stages", {})) == {"first", "edit"} for r in control+candidate),
+                    "incomplete file stages")
+            for arm, rows in (("control", control), ("candidate", candidate)):
+                entry[arm + "_counters"]["file_stages"] = {
+                    phase: stages.summarize((r["file_stages"][phase], r[key]) for r in rows)
+                    for phase, key in (("first", "first_ns"), ("edit", "wall_ns"))}
     if case["endpoint"] in ("file", "master"):
         # Throughput includes stalls outside the typical take. Preserve the
         # median-based comparison above for layout and order sensitivity.
