@@ -155,9 +155,10 @@ struct FilmIO {
     std::vector<U> edges;
     Files original;
     Keys staged;
-    FilmIO(Device& dev,const Clip& input,U start,U count) : d(dev),clip(input),first(start),n(count) {
+    FilmIO(Device& dev,const Clip& input,U start,U count,U part=cut) : d(dev),clip(input),first(start),n(count) {
         pq::require(n%cut==0 && (!kernels || !root.empty()),"cut");
-        for (U i=0;i<=n;i+=cut) edges.push_back(i);
+        for (U i=0;i<n;i+=part) edges.push_back(i);
+        edges.push_back(n);
     }
 
     void dense(const Input& input,Raw& data) {
@@ -172,15 +173,16 @@ struct FilmIO {
     }
 
     void decode(U j,std::string& old,Work& work) {
-        // Tied to these six-frame cuts, not a generic streaming decoder.
+        // Whole-part reader. The last part may be shorter than the GOP.
+        const U frames=edges.at(j+1)-edges.at(j);
         auto path=(root/original[j]).string();
         auto result=media::run(media::pinnedTool("ffmpeg"),{
             "-nostdin","-v","error","-xerror","-filter_threads","1","-threads","1","-i",path,
-            "-map","0:v:0","-fps_mode","passthrough","-frames:v",std::to_string(cut+1),
+            "-map","0:v:0","-fps_mode","passthrough","-frames:v",std::to_string(frames+1),
             "-threads","1","-pix_fmt",rgb?"rgba":"nv12","-f","rawvideo","pipe:1"});
         ASSERT_EQ(result.status,0) << result.err;
         old=std::move(result.out);
-        ASSERT_TRUE(matches(old,frameBytes,std::span(staged).subspan(edges[j],cut)));
+        ASSERT_TRUE(matches(old,frameBytes,std::span(staged).subspan(edges[j],frames)));
         work.decoded+=old.size();
         work.disk+=std::filesystem::file_size(path);
     }
@@ -199,6 +201,7 @@ struct WorkerFilm : FilmIO {
 
     void deliver(const std::filesystem::path& path,bool seed) {
         const std::string name=seed?"worker-seed":"worker-edit";
+        const U parts=U(edges.size()-1);
         SCOPED_TRACE(name);
         ir::Diagnostics diag;
         auto opened=scene::OpenedScene::open_file(path,diag);
@@ -219,10 +222,10 @@ struct WorkerFilm : FilmIO {
         if (kernels) {
             ASSERT_TRUE(std::filesystem::create_directory(root/name));
             std::string error;
-            pipe=encoder(segment_path(root/name).string(),width,height,error,clip.rate,cut,n/cut,rgb);
+            pipe=encoder(segment_path(root/name).string(),width,height,error,clip.rate,edges.at(1),parts,rgb);
             ASSERT_TRUE(pipe) << error;
         }
-        for (U j=0;j<n/cut;++j) {
+        for (U j=0;j<parts;++j) {
             files.push_back(name+"/"+std::to_string(j)+".mkv");
             std::string old;
             if (kernels && !seed) ASSERT_NO_FATAL_FAILURE(decode(j,old,work));
@@ -262,7 +265,7 @@ struct WorkerFilm : FilmIO {
                     work.readback+=held->bytes().size();
                     if (kernels) {
                         data.resize(frameBytes);
-                        std::memcpy(data.data(),old.data()+(i%cut)*frameBytes,frameBytes);
+                        std::memcpy(data.data(),old.data()+(i-edges[j])*frameBytes,frameBytes);
                         (rgb?patch_rgba:patch_rows)(width,height,data,p->dirty,held->bytes());
                     }
                 }
@@ -287,7 +290,7 @@ struct WorkerFilm : FilmIO {
         }
         if (kernels) ASSERT_NO_FATAL_FAILURE(assemble(root,files,name,edges));
         std::cout << name << (rgb?" rgba":" nv12") << " book=" << book.used()
-                  << " reserved=" << book.bytes() << " keys=" << seedKeys.size()*sizeof(ir::Hash)
+                  << " parts=" << parts << " reserved=" << book.bytes() << " keys=" << seedKeys.size()*sizeof(ir::Hash)
                   << " staged=" << staged.size()*sizeof(ir::Hash)
                   << " background=" << backgrounds.size()*sizeof(backgrounds.front())
                   << " groups=" << charges.groups << " gathered=" << charges.gathered
@@ -300,6 +303,12 @@ struct WorkerFilm : FilmIO {
     void run(const std::filesystem::path& dir) {
         ASSERT_EQ(first,612u);
         ASSERT_EQ(n,expected.size());
+        if (std::getenv("PQ_WORKER_CUT")) {
+            ASSERT_STREQ(std::getenv("PQ_WORKER_CUT"),"12");
+            ASSERT_EQ(edges,(std::vector<U>{0,12,18})) << "must close the short final part";
+        } else {
+            ASSERT_EQ(edges,(std::vector<U>{0,6,12,18}));
+        }
         ASSERT_FALSE(ir::self_check()) << "self-check rebuilds full snapshots";
         auto budget=d.frameBudget().used();
         for (bool seed : {true,false}) {
@@ -579,12 +588,13 @@ TEST(JoinedFile, Flight) {
     const auto clip=selection();
 #ifdef PLD_PRIVATE_WORKER
     if (std::getenv("PQ_WORKER")) {
-        WorkerFilm test(*d,clip,clip.start,18);
+        WorkerFilm test(*d,clip,clip.start,18,std::getenv("PQ_WORKER_CUT")?12u:cut);
         ASSERT_NO_FATAL_FAILURE(test.run(dir));
         EXPECT_TRUE(tk::noErrors(*d));
         return;
     }
 #endif
+    ASSERT_FALSE(std::getenv("PQ_WORKER_CUT")) << "a 12-frame cut requires PQ_WORKER";
     Package a(dir/(clip.name+".pldn"),clip),b(dir/(clip.name+"-edit.pldn"),clip);
     const bool whole=std::getenv("PQ_FULL_FLIGHT")!=nullptr;
     Film test(*d,clip,whole?0:clip.start,whole?360:18);

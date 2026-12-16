@@ -77,7 +77,9 @@ change the C++ delivery, which still opens a decoder for each old part.
 Configure release with `-DPLD_PRIVATE_WORKER=ON` and build
 `pld-sparse-video`. Set `PQ_WORKER=1 PQ_SCREEN=physics-order` in the
 environment and use the same three commands above, with a fresh root
-per run. The trial pins Tier 0 by source digest; do not update it
+per run. Leave `PQ_WORKER_CUT` unset for 6+6+6, or set it to `12`
+for 12+6. This reader buffers an entire part, including the longer
+first part. The trial pins Tier 0 by source digest; do not update it
 without auditing the extracted methods. The private Worker sources under
 `worker/` are from `6bf4d6202` with only the namespace changed to
 `direct_rows`: the old recipe and paint-only controls must keep their
