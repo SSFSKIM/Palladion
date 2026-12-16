@@ -467,18 +467,22 @@ def test_a_following_number_under_its_own_fade_is_refused_and_the_remedy_builds(
 
 
 def _number_drawn(ev, key, k) -> tuple:
-    """The number's fill (alpha as drawn) on its first member drawn, and whether any is drawn."""
+    """The number's fill (alpha as drawn, its ancestors' opacity in it) on its first member
+    drawn, and whether any is drawn: a member with a path, or a leaf (a number the daemon's
+    typeset stage binds draws its glyphs from its own node)."""
     kids: dict = {}
     for n in ev.nodes:
         kids.setdefault(str(n["parent"]), []).append(str(n["id"]))
-    stack = [ev.ids[key]]
+    stack = [(ev.ids[key], 1.0)]
     while stack:
-        nid = stack.pop(0)
+        nid, above = stack.pop(0)
         n = ev.frames[k][nid]
-        if n["visible"] and (n.get("geometry") or {}).get("kind") in ("Path", "PathResource"):
-            fill = float.fromhex(n["properties"]["fill_opacity"][0]) * float.fromhex(n["opacity"])
-            return fill, True
-        stack = kids.get(nid, []) + stack if n["visible"] else stack
+        if not n["visible"]:
+            continue
+        alpha = above * float.fromhex(n["opacity"])
+        if (n.get("geometry") or {}).get("kind") in ("Path", "PathResource") or not kids.get(nid):
+            return float.fromhex(n["properties"]["fill_opacity"][0]) * alpha, True
+        stack = [(c, alpha) for c in kids[nid]] + stack
     return 0.0, False
 
 
