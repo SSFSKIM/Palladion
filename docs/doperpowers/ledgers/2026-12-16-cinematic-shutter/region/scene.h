@@ -180,6 +180,8 @@ struct Crop {
     int x,y,first,length;
 };
 Crop crop(string name) {
+    if(name=="rim") return {name,true,881,868,137,6};
+    if(name=="cap") return {name,true,1035,519,324,6};
     if(name=="depth") return {name,false,895,566,45,7};
     if(name=="flash") return {name,false,930,461,49,7};
     bool washer=name!="grazing";

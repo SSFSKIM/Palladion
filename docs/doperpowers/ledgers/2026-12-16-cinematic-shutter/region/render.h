@@ -7,9 +7,22 @@ struct Counts {
     long long maxPixel=0,hulls=0,refined=0,lookups=0,views=0;
     long long lit=0, builds=0, proxies=0, slots=0;
     long long visits[side*side]={};
+    long long byPixel[side*side]={}, lamp[side*side]={}, mark=0,markLit=0,peakShade=0,peakLit=0;
+    long long maxCells=0;
+    void frame() {
+        fill(begin(visits),end(visits),0);
+        fill(begin(byPixel),end(byPixel),0);
+        fill(begin(lamp),end(lamp),0);
+    }
     void charge(int i,long long start) {
         visits[i]+=total()-start;
         maxPixel=max(maxPixel,visits[i]);
+        byPixel[i]+=shades-mark;
+        lamp[i]+=lit-markLit;
+        peakShade=max(peakShade,byPixel[i]);
+        peakLit=max(peakLit,lamp[i]);
+        mark=shades;
+        markLit=lit;
     }
     long long total() const {
         return times+triangles+edges+tests+hulls+roots+pairs+cuts+sort+shades+layers+samples+lookups+views+builds+proxies;

@@ -1,5 +1,5 @@
 // CPU-only. No SDK, device or third-party dependency. Run at the repository root.
-#include "events.h"
+#include "area.h"
 #include <iomanip>
 #include <numeric>
 
@@ -13,7 +13,7 @@ struct Result {
 template<class Fn> Result run(const Crop& c,Fn fn) {
     Result r;
     for(int f=c.first;f<c.first+c.length;f++){
-        fill(begin(r.w.visits),end(r.w.visits),0);
+        r.w.frame();
         Image frame=fn(f,r.w);
         for(auto& p:frame){
             V v=p.film.code();
@@ -60,7 +60,7 @@ void compare(string label,const Result& row,const Result& ref,const Result& open
         <<" "<<double(w.hulls)/count<<" "<<double(w.lookups)/count<<" "<<double(w.views)/count
         <<" "<<double(w.total())/count<<" "<<w.maxPixel<<" "<<w.refined
         <<" "<<double(w.lit)/count<<" "<<double(w.builds)/count<<" "<<double(w.proxies)/count
-        <<" "<<w.slots*sizeof(Response)<<endl;
+        <<" "<<w.slots*sizeof(Response)<<" "<<w.peakShade<<" "<<w.peakLit<<" "<<w.maxCells<<endl;
     if(ids && mismatch) throw runtime_error("opening picks disagree");
 }
 
@@ -76,7 +76,7 @@ void study(Crop c,int space,int time) {
     auto opening=uniform(1,2);
     auto ref=uniform(time,space,true,false);
     cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
-          "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes"<<endl;
+          "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells"<<endl;
     compare("halfS",uniform(time,space/2,true,false),ref,opening,false);
     compare("halfT",uniform(time/2,space,true,false),ref,opening,false);
     compare("open",opening,ref,opening);
@@ -89,6 +89,12 @@ void study(Crop c,int space,int time) {
     compare("E16x2",event(4,true,2),ref,opening);
     for(int level:{0,1,2}) compare("Q"+to_string(level),run(c,[&](int i,Counts& w){
         return swept(c,i,2,w,true,1,level);
+    }),ref,opening);
+    compare("T1",run(c,[&](int i,Counts& w){
+        return swept(c,i,2,w,true,1,1,Policy::tangent);
+    }),ref,opening);
+    for(int panels:{1,2,4,8}) compare("P"+to_string(2*panels),run(c,[&](int i,Counts& w){
+        return integrateArea(c,i,panels,w);
     }),ref,opening);
     // Distinguish fixed-pattern error from temporal error at the same four points.
     auto fixedRef=uniform(time,2,true,false);
@@ -121,7 +127,7 @@ int main(int argc,char**argv){
     if(argc<2) return 2;
     if(string(argv[1])=="light"){
         cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
-              "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes"<<endl;
+              "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells"<<endl;
         for(string s:{"flash","depth","grazing","blade","closing"}) lighting(crop(s));
         return 0;
     }
