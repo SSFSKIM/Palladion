@@ -110,6 +110,7 @@ Coefficients design_rows(gpu::DeviceClass cls, Evaluator ev);
 /// design_rows (a plan never depends on its own outputs: fit forces the admitted chunk sizes with its fixture, so the
 /// preflight is the only guard on them); judge's are the table, whose cuts it judges.
 Coefficients sweep_admission_rows(bool fit, gpu::DeviceClass cls, Evaluator ev);
+Coefficients max_rows(gpu::DeviceClass cls, Evaluator ev);  // SIZING (scratch)
 /// The design on `dev` for `evaluators`; the cap and the tiny shapes are read from `table_of`'s rows for the device's
 /// class (design_rows: the provisional rows).
 CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& evaluators, TableOf table_of = design_rows);
