@@ -3,6 +3,9 @@
 #include <stdexcept>
 #include <thread>
 
+#include "palladion/graph/forms.h"
+#include "palladion/graph/today.h"
+#include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
 
 namespace palladion::render::regions {
@@ -49,5 +52,41 @@ TEST(ProducerCounts, NestedAttemptAndOtherWorkerDoNotChargeTheOuterAttempt) {
   EXPECT_EQ(total.view_triangles, 14u);
 }
 
+TEST(ProducerCounts, CompositeCountsWritesNotReservationsAndCanDisableInstrumentation) {
+  using namespace graph;
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_composite(r);
+  const auto& exec = r.implementation("engine.composite", "motion.composite")->exec;
+  schema::PresetSettingsT p;
+  p.output_width = p.output_height = p.shutter_steps = 1;
+  p.samples_3d = 4;
+  CompositeFrame frame({}, p);
+  Node n;
+  n.params = {Value::f32s(scene::Vec3{1,0,0})};
+  const Node* nodes[]{&n};
+  Sizes sizes;
+  sizes.slots = {16,4};
+  sizes.reserve = {256,256};
+  float bg[4]{};
+  U tile = 42;
+  std::span<std::byte> streams[]{std::as_writable_bytes(std::span(bg)), std::as_writable_bytes(std::span(&tile,1))};
+  ProducerCounts counts;
+  CounterScope scope(&counts);
+  exec.cpu({nodes,sizes,streams,&frame});
+  EXPECT_EQ(counts.composite_stream_bytes, 20u);
+  EXPECT_EQ(bg[0], 1.f);
+  EXPECT_EQ(tile, 0u);
+  {
+    CounterScope off(nullptr);
+    tile = 42;
+    exec.cpu({nodes,sizes,streams,&frame});
+    EXPECT_EQ(tile, 0u);
+  }
+  EXPECT_EQ(counts.composite_stream_bytes, 20u);
+  exec.cpu({nodes,sizes,streams,&frame});
+  EXPECT_EQ(counts.composite_stream_bytes, 40u);
+}
 }  // namespace
 }  // namespace palladion::render::regions

@@ -327,10 +327,9 @@ Judgement judge_pools(bool requested, U, std::span<const std::span<const std::by
   }
   constexpr auto form = gpu::BumpForm::Guarded;
   if (r.nodes.overflowed(form)) j.overflowed(0, r.nodes.demand(form) / 8);
-  // In requested mode deferred stacks never ran on a node miss, and
-  // partial shallow stacks may create *or* erase sample differences.
-  // Neither number is a permanent lower bound on the final edge pool.
-  if ((!requested || !r.nodes.overflowed(form)) && r.samples.overflowed(form))
+  // A partial list can introduce or remove sample differences in either
+  // counting mode. Its edge demand is not a lower bound for a retry.
+  if (!r.nodes.overflowed(form) && r.samples.overflowed(form))
     j.overflowed(1, r.samples.demand(form) / 16);
   // Only a request-counting raster knows the final classes on an
   // incomplete fill. A granted-only fill can misclassify any pixel.

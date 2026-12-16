@@ -32,6 +32,9 @@ inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) 
   if (counts == CountLinks::Requested) return metal ? "abuf_requested.metal" : "abuf_requested";
   return metal ? "abuf_px_cs.metal" : "abuf_px_cs";
 }
+// Full-extent producer: cuts within the resolve bound dispatch work,
+// not pool storage. Oversized bindings require the separate band chain
+// across view and composite; this implementation refuses them by name.
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
                      CountLinks counts = CountLinks::Granted);
 
