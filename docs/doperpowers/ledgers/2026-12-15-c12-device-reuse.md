@@ -2,7 +2,7 @@
 
 **Take tile sharing and both relighting modes to delivery tests. Keep the whole linear picture as a control, not a default.** These are private experiments following the [CPU edit study](2026-12-14-c12-edit-reuse.md). They neither select a storage schedule nor establish a speedup. Compare a first file plus its revision, charging publication on the first file, the resident products and any failed work. Keep the independent full redraw and verify the actual file. Count an unchanged encoded chunk or immediate repeat only once, not also as work saved by a picture hit.
 
-## N4: observed on Vulkan
+## N4: observed on Vulkan and Metal
 
 Local `d8f20726a`, NVIDIA L4, 615.71.10, Vulkan 1.4.351, validation on, untimed. Gate `20261215-152346-c12-s3-integ-d8f2072-59185` (relight and picture) and `20261215-153258-c12-s3-integ-d8f2072-70532` (factors). These use real graph submissions and a diagnostic sink, not an encoder.
 
@@ -16,6 +16,15 @@ Bytes at the initial view and its first edit. Frame charges are reservations inc
 |---|---:|---:|---:|---:|
 | Dense meshes, 213,856 hits | 35,695,616 | 17,344,768 | 20,736,064 | 17,049,664 |
 | Shuffled stack, 13,440 hits | 35,707,648 | 13,686,784 | 2,713,664 | 2,304,064 |
+
+**Metal confirmation (2026-12-16).** Same pin, all three controls on the mini in `20261216-123357-c12-advisor-stream-d8f2072-27136`, Metal API and shader validation on, untimed. The colour-only picture hits at positions 2, 4 and 8 did no preparation or drawing. Position 3 reused colour and still issued two draws for current IDs. Relight and fixed-direction hits reproduced the fresh draw on that device, including both changes of winner (0→1 and 1→0 respectively). At the first edit the retained bytes matched the table; the Metal reservations differed:
+
+| 320×180 | Fresh frame | Replay frame, either mode |
+|---|---:|---:|
+| Dense meshes | 33,074,176 | 16,558,336 |
+| Shuffled stack | 33,086,208 | 12,900,352 |
+
+These comparisons are within a backend. The moved-camera mesh had 214,344 hit records on Metal and 214,342 on Vulkan. On both, that edit missed. The earlier Metal control at `a503cc5ed` (`20261216-123207-c12-advisor-stream-a503cc5-12537`) used the old replay allocation: 33,073,408 frame bytes on the dense mesh, and the same 20,275,216 retained bytes on either scene. The new dense geometry capture costs 460,848 bytes more to retain but the replay no longer needs another full set of links. Charge both costs in the delivery comparison.
 
 ## Sparse picture history: count actual bytes before deciding what to evict
 
