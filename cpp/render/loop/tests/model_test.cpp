@@ -1874,6 +1874,7 @@ TEST(Credit, BindRefusedAlone) {
     ASSERT_TRUE(ri.ok) << ri.violation;
     EXPECT_TRUE(ri.complete);
     EXPECT_EQ(ri.witness.ends, std::set<std::string>{"impossible;"});
+    EXPECT_EQ(ri.witness.recordTooLarge, 1u);
   }
 }
 TEST(Mutant, BindAloneLoops) { expectRed(bindRefusedAlone(false), Mutation::BindAloneLoops, "progress"); }
@@ -2018,6 +2019,26 @@ TEST(Review2, TwoRefusedBindsBothFinish) {
   ASSERT_TRUE(r.ok) << r.violation;
   EXPECT_TRUE(r.complete);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.bindParks, 0u);
+}
+// conservative/bind-then-edit (the low read): under the conservative scheduler a master's frame of two meets a
+// record-time charge of three in a budget of four (it ends by name as record-too-large), beside a second master of one
+// and an edit arriving at any point. When the edit's head revokes the master's cold successor, the master's refused
+// bind leaves its position pending with no attempt: the edit is not parked behind it (an edit never waits behind a
+// master's), and the other two jobs finish.
+TEST(Review2, ConservativeEditNotParkedBehindMastersBind) {
+  WorldConfig w = world("conservative/bind-then-edit", 4);
+  w.core.conservative = true;
+  JobPlan m = job(1, 1, 2);
+  m.positions[0].frame.bindCharge = 3;
+  w.jobs.push_back(m);
+  w.jobs.push_back(job(3, 1, 1));
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  w.impossibleAllowed = true;
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  for (const std::string& e : r.witness.ends) EXPECT_EQ(e.substr(e.find(';') + 1), "none;none;") << e;
 }
 TEST(Mutant, WinnerRoomTaken) { expectRed(twoRefusedBinds(), Mutation::WinnerRoomTaken, "progress"); }
 
@@ -2043,6 +2064,8 @@ TEST(Review2, PoolLoanCycleEndsByName) {
     ASSERT_TRUE(r.ok) << r.violation;
     EXPECT_TRUE(r.complete);
     EXPECT_TRUE(r.witness.ends.count("impossible;")) << "the cycle did not show";
+    EXPECT_EQ(r.witness.selfUnwinds, 2u) << "the cap is two self-unwinds";
+    EXPECT_EQ(r.witness.poolLoanCycles, 1u);
   }
 }
 

@@ -1048,7 +1048,18 @@ void World::execPool(Core& core, const Effect& e) {
       // A carried retry's growth was granted on the budget's room; its new arena is placed now, from the pool: with the
       // pool at its bound (idle chunks of other sizes and lent chunks counted), the placement is refused, uncounted, of
       // the physical kind (allocBlock's takeChunk).
-      if (carried && cfg.poolChunks && e.unit < inst.plans.size() && inst.plans[e.unit].bytes &&
+      // An idle chunk that holds the new arena serves it (the layer reuses before it refuses): the frame then spans
+      // that chunk, whatever of it the growth does not use counted as lent beyond its charge.
+      bool served = false;
+      if (carried && cfg.poolChunks && e.unit < inst.plans.size() && inst.plans[e.unit].bytes)
+        if (auto ic = idleChunks.lower_bound(inst.plans[e.unit].bytes); ic != idleChunks.end()) {
+          const std::uint64_t g = inst.plans[e.unit].bytes;
+          Frame& fr = it->second;
+          fr.chunk = std::max(fr.chunk, fr.bytes) - g + *ic;
+          idleChunks.erase(ic);
+          served = true;
+        }
+      if (carried && cfg.poolChunks && !served && e.unit < inst.plans.size() && inst.plans[e.unit].bytes &&
           frameUsed + lentExtra() + idleBytes() > cfg.core.frameLimit) {
         ++witness_.bindRefusals;
         r.refusal = Refusal::Bind;
@@ -1848,7 +1859,14 @@ void World::apply(Core& core, const Action& a) {
   witness_.reserveLowers = std::max(witness_.reserveLowers, c.reserveLowers);
   witness_.bindWaits = std::max(witness_.bindWaits, c.bindWaits);
   witness_.regrows = std::max(witness_.regrows, c.regrows);
-  for (const JobPlan& jp : cfg.jobs) witness_.bindBlocks = std::max(witness_.bindBlocks, core.jobCounts(jp.spec.id).bindBlocks);
+  for (const JobPlan& jp : cfg.jobs) {
+    const JobCounts k = core.jobCounts(jp.spec.id);
+    witness_.bindBlocks = std::max(witness_.bindBlocks, k.bindBlocks);
+    witness_.selfUnwinds = std::max(witness_.selfUnwinds, k.selfUnwinds);
+    witness_.poolLoanCycles = std::max(witness_.poolLoanCycles, k.poolLoanCycles);
+    witness_.recordTooLarge = std::max(witness_.recordTooLarge, k.recordTooLarge);
+    witness_.bindParks = std::max(witness_.bindParks, k.bindParks);
+  }
   witness_.maxLive = std::max<std::uint64_t>(witness_.maxLive, core.liveAttempts());
   for (const auto& [kg, p] : products)
     if (doneFaulted.count(p.by) && !p.tainted)

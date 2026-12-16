@@ -1296,7 +1296,14 @@ bool Core::parkedBehindBind(const Attempt& a) const {
     const Position& pos = streams_[s].positions[p];
     if (jobs_.at(streams_[s].job).stopped) continue;
     const Attempt* c = attempt(pos.current);
-    if (!c || c->death != Death::None) return true;  // the gap: its successor is not yet there
+    if (!c || c->death != Death::None) {
+      // The gap (its successor not yet there, or revoked): ahead of `a` only if it would rank ahead of it, by class
+      // first (an edit is never parked behind a master's refused bind), then within its stream by position.
+      const Class pc = jobs_.at(streams_[s].job).spec.cls;
+      if (pc == Class::Edit && effClass(a) == Class::Master) return true;
+      if (pc == effClass(a) && (s != a.stream || p < a.pos)) return true;
+      continue;
+    }
     for (AttemptId id : order) {
       if (id == a.id) break;
       if (id == c->id) return true;
@@ -1593,6 +1600,9 @@ void Core::onRecorded(const Event& e) {
   }
   if (e.refusal == Refusal::None) u.recorded = true;
   if (a->death != Death::None) {
+    // A refusal met by work that lost its attempt meanwhile is pressure its job met all the same: counted once.
+    if (e.refusal == Refusal::Bind) ++jobs_.at(a->job).counts.bindRefusals;
+    if (e.refusal == Refusal::BindBudget) ++jobs_.at(a->job).counts.budgetRefusals;
     if (u.recorded && !u.dropped) dropUnit(*a, pd.round, pd.unit);
     releaseFrames(*a);
     maybeGone(*a);
@@ -2815,6 +2825,14 @@ bool Core::admitUnits(Attempt& a, bool winner) {
     if (!u.grownOk) {
       allRecorded = false;
       if (u.wait != Unit::Wait::None || u.refusedDone) return changed;
+      // S4's winner across a refused bind: a growth takes frame-budget room as an admission does.
+      if (parkedBehindBind(a) && config_.mutation != Mutation::WinnerRoomTaken) {
+        if (!a.bindParked) {
+          a.bindParked = true;
+          ++jobs_.at(a.job).counts.bindParks;
+        }
+        return changed;
+      }
       const bool underEdit = effClass(a) == Class::Master && editAdmissible();
       if (underEdit && config_.mutation != Mutation::MasterAdmitUnderEdit) return changed;
       const bool paused = effClass(a) == Class::Master && loadPaused_;
