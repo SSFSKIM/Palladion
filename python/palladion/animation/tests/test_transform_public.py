@@ -1,0 +1,81 @@
+"""Public Transform and its builders, measured against Manim CE 0.20.1."""
+
+import numpy as np
+import pytest
+
+import palladion as P
+
+from . import golden
+from .morph_golden import compare_paint
+
+
+def _check(ev, key, frame, points, paint):
+    assert ev.visible(key, frame)
+    np.testing.assert_allclose(ev.points(key, frame), points, rtol=0, atol=golden.TOL, err_msg=f"frame {frame}")
+    compare_paint(ev.style(key, frame), paint, f"frame {frame}")
+
+
+@pytest.mark.parametrize("name", ["move_to_target", "Restore"])
+def test_saved_and_target_copies(name, pld_ir, tmp_path):
+    # v5_transform_general originally verified rewrites. Use the very
+    # same frames for the public forms themselves, including cleanup.
+    case = next(c for c in golden.load("v5_transform_general") if c["name"] == name)
+    a = P.Square(side_length=1.2, fill_opacity=0.5).shift([-1.0, 0.5, 0.0])
+    if name == "move_to_target":
+        assert a.generate_target() is a.target
+        a.target.shift([1.0, 1.0, 0.0]).scale(0.5).set_color("#FC6255")
+        play = P.MoveToTarget(a)
+    else:
+        assert a.save_state() is a
+        a.shift([1.5, -1.0, 0.0]).scale(0.5).set_color("#FC6255")
+        play = P.Restore(a)
+    play.key = "play"
+    s = P.Scene(fps=30)
+    s.add(a)
+    s.timeline = P.Sequential(play, P.Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    points = golden.decode(case["points"][0])
+    paint = golden.decode(case["style"])
+    for f in range(case["frames"] + 1):
+        _check(ev, "play.morph", f, points[f], paint[f, 0])
+
+
+def test_the_public_transform_holds_the_result_for_a_later_fade():
+    a = P.Circle()
+    scene = P.Scene(fps=10)
+    scene.add(a)
+    scene.timeline = P.Sequential(P.Transform(a, P.Triangle()), a.animate.become(P.Square()), P.FadeOut(a))
+    assert scene.to_wire() == scene.to_wire()
+
+
+@pytest.mark.parametrize("kind", ["Transform", "ReplacementTransform", "TransformFromCopy", "become",
+                                  "move_to", "change_shape"])
+def test_public_forms_follow_manims_points_and_paint(kind, pld_ir, tmp_path):
+    cases = [c for c in golden.load("v12_transform_public") if c["kind"] == kind]
+    assert cases
+    for i, case in enumerate(cases):
+        a = P.Square(side_length=1.2, fill_opacity=0.4).shift(2 * P.LEFT)
+        b = P.Square(side_length=0.8, fill_opacity=0.9).shift(2 * P.RIGHT + P.UP).set_color(P.YELLOW)
+        a.node.key, b.node.key = "source", "target"
+        opts = dict(path_arc=case["angle"], rate_func=P.linear)
+        if kind == "move_to":
+            play = a.animate(**opts).move_to(b).set_color(P.YELLOW)
+        elif kind == "become":
+            play = a.animate(**opts).become(b)
+        elif kind == "change_shape":
+            play = a.animate(**opts).become(P.Circle(radius=0.75).shift(P.UP))
+        else:
+            play = getattr(P, kind)(a, b, **opts)
+        play.key = "play"
+        fps = case["fps"]
+        s = P.Scene(fps=fps)
+        s.add(a)
+        s.timeline = P.Sequential(play, P.Wait(1 / fps))
+        ev = golden.Evaluated(pld_ir, s, tmp_path, name=f"case{i}")
+        points, paint = golden.decode(case["points"]), golden.decode(case["paint"])
+        for f in range(fps + 1):
+            key = "source" if kind == "move_to" else "play.morph"
+            if f == fps and kind in ("ReplacementTransform", "TransformFromCopy"):
+                key = "target"
+            _check(ev, key, f, points[f], paint[f])
+            assert ev.visible("source", f) == (kind in ("TransformFromCopy", "move_to"))
