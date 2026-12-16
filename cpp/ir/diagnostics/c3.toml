@@ -228,3 +228,13 @@ fix = "To hold from the scene's start, make the edit before the first animation 
 severity = "warning"
 summary = "A scene was made while another scene that played (s.play, s.wait) had not been handed over: one scene's script is read at a time, so from that line a plain read of the first scene's objects answers where they are before its timeline, not where its plays leave them."
 fix = "Build one scene per script, or hand the first scene over (first.to_wire(), or run it) before making the next; the message names the first scene's class, the line that made it and its first play."
+
+[PLAY_COWRITE]
+severity = "error"
+summary = "Two animations write one object in the same play under Manim's frame clock (Scene(frame_clock=\"manim\")): Manim's later one begins from the earlier one's copy and overwrites it, which this build draws only where the message names a rewrite proved to keep Manim's frames; the play is refused by name. A scene that gives no frame_clock builds on the exact clock instead (FRAME_CLOCK_FALLBACK, PLAY_COWRITE_COMPOSED)."
+fix = "To show both animations, put them in separate plays, one after the other in a root Sequential. This changes the frames. Or build on the default clock, where each keeps its own change (PLAY_COWRITE_COMPOSED); the message names a rewrite where one is proved."
+
+[PLAY_COWRITE_COMPOSED]
+severity = "warning"
+summary = "Two animations write one object in one play; the exact clock keeps each change where Manim overwrites an earlier one (a named difference, the owner's ruling on AD18). The scene builds; the warning names the play, the object and the two animations."
+fix = "To show both animations, put them in separate plays, one after the other in a root Sequential. This changes the frames."
