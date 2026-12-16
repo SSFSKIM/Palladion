@@ -1,0 +1,43 @@
+#pragma once
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Trusted private fixture only. Fixed 1920x1080 level-3 Rice with CRC,
+// cut 6, grid 100/225/450. Owner checks the seed's profile & whole-file
+// digest, packet clocks and key flags and verifies the closed mux output.
+typedef struct PQBank PQBank;
+
+typedef struct {
+    int grid, capacity, contexts, resident_slices;
+    int position, active, packets, relocated;
+    int64_t copied, replaced, buffer_capacity;
+} PQBankRow;
+
+// Eager bank covers every count 0..capacity. A nonzero return anywhere
+// is terminal: discard unpublished bytes, call pq_bank_drop (even on
+// failed creation). status is the failing C source line.
+int pq_bank_new(PQBank **out, int grid, int rgb, int capacity, int positions);
+
+// One call per position in order, including clean positions. ids[active]
+// are ascending ordinals fixed through a part. source[source_count] is a
+// permutation from slot-major, then row-major 64x4 cells to tile offsets
+// in strip. All NV12 Y tiles then all UV tiles, or RGBA tiles. For clean
+// input pass zero counts and bytes. Caller owns all inputs through return.
+// Successful output is row.copied+row.replaced bytes, borrowed until the
+// next call or drop. Even a clean packet is copied to the bank's buffer.
+int pq_bank_packet(PQBank *bank, int position, const uint8_t *seed, int size,
+                   int active, const uint32_t *ids, const uint32_t *source,
+                   int source_count, const uint8_t *strip, int bytes,
+                   const uint8_t **out, PQBankRow *row);
+
+// Must succeed before publication; drops no resources. The terminal
+// short cut is not a source of reusable encoder contexts.
+int pq_bank_finish(PQBank *bank);
+void pq_bank_drop(PQBank *bank);
+
+#ifdef __cplusplus
+}
+#endif
