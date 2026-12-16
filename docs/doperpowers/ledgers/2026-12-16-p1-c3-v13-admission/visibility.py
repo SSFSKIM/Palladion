@@ -15,7 +15,21 @@ import admit  # noqa: E402
 
 
 def actual(make, sites, qualnames, fam, notes):
-    return admit.common.wire_of(make, notes)
+    scene, wire = admit.common.wire_of(make, notes)
+    actual.scene = scene
+    return scene, wire
+
+
+def checked(wire, tmp):
+    from palladion.animation import bake
+
+    ok, result = engine_build(wire, tmp)
+    if ok:
+        bake.accept(actual.scene, result)
+    return ok, result
+
+
+engine_build = admit.common.engine_build
 
 
 def sample():
@@ -37,6 +51,7 @@ def sample():
 def main():
     # These are P2's readers; replace only its switch, not a line in the SDK.
     admit._build_admitted = actual
+    admit.common.engine_build = checked
     with tempfile.TemporaryDirectory() as tmp:
         for pop, case, family in sample():
             row = {"pop": pop, "case": case, "family": family}
