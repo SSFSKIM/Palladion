@@ -109,6 +109,8 @@ def _expression_color(c) -> Color:
 
 
 def _paint_color(c) -> Color:
+    if isinstance(c, _ExpressionColor):  # already one (a setter hands its value to `apply_style`)
+        return c
     if _expression_triple(c):  # a colour that follows a value: its sRGB channels, on the node as they are
         return _expression_color(c)
     if isinstance(c, (list, tuple)) and c and not isinstance(c, Color) and not isinstance(c[0], (int, float)):

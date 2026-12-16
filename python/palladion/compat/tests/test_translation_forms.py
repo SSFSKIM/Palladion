@@ -206,3 +206,76 @@ def test_a_traced_path_under_manims_frame_clock_is_refused_as_every_updater_is()
     scene.timeline = Sequential(dot.animate.shift(RIGHT), Wait(0.5))
     with pytest.raises(UpdaterRefused, match="frame_clock"):
         scene.to_wire()
+
+
+def _per_group():
+    """A provider that answers a source's structure as one inked item per top-level brace group (each a
+    character's), as the coverage test's: a number that follows a value names each candidate of its
+    composed source as an item of its own."""
+    from palladion.tex.structure import Item, RecordedStructure, Structure
+
+    class PerGroup(RecordedStructure):
+        def structure(self, request):
+            src, items, depth, start = request.source.encode(), [], 0, 0
+            for i, b in enumerate(src):
+                if b == ord("{"):
+                    depth += 1
+                    start = i + 1 if depth == 1 else start
+                elif b == ord("}"):
+                    depth -= 1
+                    if depth == 0:
+                        x = float(len(items))
+                        items.append(Item((start, i), None, (x, 0.0, x + 0.5, 1.0), origin=(x, 0.0)))
+            return Structure(tuple(items) or (Item((0, len(src)), None, (0.0, 0.0, 1.0, 1.0)),))
+
+    return PerGroup({})
+
+
+def _glyph_nodes(handle) -> list:
+    """The core glyph nodes under a typeset handle's node."""
+    from palladion.core import Glyph
+
+    out, stack = [], [handle.node]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, Glyph):
+            out.append(n)
+        stack.extend(n.children)
+    return out
+
+
+@pytest.mark.parametrize("paint", ["set_fill", "set_color"])
+def test_a_colour_that_follows_a_value_paints_every_glyph_of_a_following_number_and_an_equation(paint) -> None:
+    from palladion.animation.tests import signed
+
+    t = palladion.ValueTracker(0.25)
+    rgb = (t.get_value(), 0.2, 1 - t.get_value())
+
+    def painted(m):
+        getattr(m, paint)(rgb) if paint == "set_color" else m.set_fill(color=rgb)
+        return m
+
+    with using_measure_provider(_per_group()):
+        num = painted(palladion.DecimalNumber(t.get_value(), num_decimal_places=2, value_range=(0, 9)))
+        _builds(num)  # the hand-over declares what it draws
+        glyphs = _glyph_nodes(num)
+        assert glyphs
+        for g in glyphs:
+            c = tuple(g.base("fill_color"))
+            assert c[0] is rgb[0] and c[1] == 0.2 and c[2] is rgb[2], (g, c)
+    with using_measure_provider(signed.signed()):
+        lazy = painted(palladion.MathTex("x^2 + y"))  # no glyph declared: its node draws them, in its paint
+        c = tuple(lazy.node.base("fill_color"))
+        assert not _glyph_nodes(lazy) and c[0] is rgb[0] and c[2] is rgb[2], c
+        painted_first = painted(palladion.MathTex("x^2 + y"))
+        painted_first.declare_glyphs()  # its glyphs start from the paint of the whole
+        declared_first = palladion.MathTex("x^2 + y")
+        declared_first.declare_glyphs()
+        painted(declared_first)  # the paint of the whole reaches each glyph
+        for eq in (painted_first, declared_first):
+            glyphs = _glyph_nodes(eq)
+            assert glyphs
+            for g in glyphs:
+                c = tuple(g.base("fill_color"))
+                assert c[0] is rgb[0] and c[1] == 0.2 and c[2] is rgb[2], (g, c)
+        _builds(lazy, painted_first, declared_first)

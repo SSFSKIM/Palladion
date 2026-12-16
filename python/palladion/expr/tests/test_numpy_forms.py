@@ -29,8 +29,9 @@ def test_degrees_of_a_value_that_varies_is_an_expression() -> None:
     assert isinstance(d, E.Expr) and d.has_time
     with pytest.raises(DiagnosticError, match="TIME_VARYING_READ"):
         float(d)
-    v = np.degrees(np.array([E.time(), 1.0], dtype=object))  # an array of them: each
-    assert isinstance(v[0], E.Expr) and _bits(float(v[1])) == _bits(np.degrees(1.0))
+    for f in (np.degrees, np.rad2deg, np.radians, np.deg2rad):  # an object array of them: each, by its method
+        v = f(np.array([E.time(), E.const(1.0)], dtype=object))
+        assert isinstance(v[0], E.Expr) and v[0].has_time and _bits(float(v[1])) == _bits(f(1.0))
 
 
 @pytest.mark.parametrize("start, stop, num, endpoint", [
