@@ -29,19 +29,22 @@ import numpy as np
 TOL_EM = 1e-5
 PAIR_EM = 0.1
 # Manim's units per em of the library (10 pt): dvisvgm's SVG unit is the big point (10 pt
-# is 9.96264 bp); svgelements reads a bp as 4/3 px, Manim's unit; MathTex then scales by
-# font_size / 960 (SCALE_FACTOR_PER_FONT_POINT, at the default font size, 48).
-EM = 10 * 72 / 72.27 * 4 / 3 * 48 / 960
+# is 9.96264 bp), one unit of Manim's SVG import; MathTex then scales by font_size / 960
+# (SCALE_FACTOR_PER_FONT_POINT, at the default font size, 48).
+EM = 10 * 72 / 72.27 * 48 / 960
 
 
 def strings(tsv, out_path, per=1):
+    """The bodies (module docstring)."""
     probes = []
     for line in open(tsv):
         if not line.startswith("#"):
             p = line.rstrip("\n").split("\t", 4)[4]
             probes.append(p[len("\\displaystyle "):] if p.startswith("\\displaystyle ") else p)
     probes = list(dict.fromkeys(probes))
-    bodies = [r" \quad ".join("{" + p + "}" for p in probes[i:i + per]) for i in range(0, len(probes), per)]
+    # MathTex splits its source at `{{` and `}}`; a space between the braces changes nothing
+    spaced = lambda b: b.replace("{{", "{ {").replace("}}", "} }").replace("{{", "{ {").replace("}}", "} }")
+    bodies = [r" \quad ".join(probes[i:i + per]) for i in range(0, len(probes), per)]
     for env in ("bmatrix", "pmatrix", "vmatrix", "Bmatrix", "Vmatrix"):
         for n in range(1, 7):
             bodies.append(rf"\begin{{{env}}} {' \\\\ '.join(['a'] * n)} \end{{{env}}}")
@@ -54,7 +57,7 @@ def strings(tsv, out_path, per=1):
     for b in ("big", "Big", "bigg", "Bigg"):
         bodies += [rf"\{b}l| x \{b}r|", rf"\{b}l\| x \{b}r\|"]
     bodies += [r"\tfrac{1}{2}(239)(9.0)^2 = 1.0\ \text{J}", r"\tfrac{1}{2}(211)(1.0)^2 = 148.0\ \text{J}"]
-    json.dump(bodies, open(out_path, "w"))
+    json.dump([spaced(b) for b in bodies], open(out_path, "w"))
     print(len(probes), "probes,", len(bodies), "bodies")
 
 
