@@ -111,7 +111,9 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::map<uint64_t, Serial> parkedFrees;
     std::set<uint64_t> releasedParked;
     // Under m: the memory of `id` leaves the device (a free that releases).
-    void release(uint64_t id, uint64_t bytes) {
+    // `quarantined`: a parked release, whose id stays out of reuse until the core acknowledges it (free asked again),
+    // so a replacement never carries the id an acknowledgement is still owed to.
+    void release(uint64_t id, uint64_t bytes, bool quarantined = false) {
         detail::countDriver(detail::DriverOp::Released, detail::DriverClass::Memory);
         auto it = live.find(id);
         if (it == live.end()) {
@@ -120,9 +122,11 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         }
         liveBytes -= it->second.size;
         releasedHere(bytes);
-        freed.emplace(it->second.size, std::make_pair(id, std::move(it->second.bytes)));
+        if (quarantined) quarantine.emplace(id, std::make_pair(it->second.size, std::move(it->second.bytes)));
+        else freed.emplace(it->second.size, std::make_pair(id, std::move(it->second.bytes)));
         live.erase(it);
     }
+    std::map<uint64_t, std::pair<uint64_t, std::unique_ptr<std::byte[]>>> quarantine;  // id: size, bytes
     uint64_t clock = 1000;
     // Armed failures (armNext): serials the device reports failed when they complete.
     bool failNext = false, dropNext = false, throwNext = false;
@@ -325,7 +329,13 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     Serial free(const detail::Allocation& a) override {
         const bool underLock = detail::layerLocksHeld() > 0;
         std::lock_guard<std::mutex> l(m);
-        if (releasedParked.erase(a.id)) return 0;  // released as its serial landed: acknowledged
+        if (releasedParked.erase(a.id)) {  // released as its serial landed: acknowledged, and its id reusable now
+            if (auto q = quarantine.find(a.id); q != quarantine.end()) {
+                freed.emplace(q->second.first, std::make_pair(a.id, std::move(q->second.second)));
+                quarantine.erase(q);
+            }
+            return 0;
+        }
         if (auto it = parkedFrees.find(a.id); it != parkedFrees.end()) return it->second;
         if (const Serial h = held()) {
             if (parkMode) parkedFrees[a.id] = h;
@@ -558,7 +568,7 @@ void TraceDevice::Backend::landed(Serial serial) {
             continue;
         }
         auto lv = live.find(it->first);
-        if (lv != live.end()) release(it->first, lv->second.size);
+        if (lv != live.end()) release(it->first, lv->second.size, true);
         releasedParked.insert(it->first);
         it = parkedFrees.erase(it);
     }
