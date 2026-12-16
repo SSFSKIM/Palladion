@@ -2456,7 +2456,16 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   if (cfg.digestTally) TallyView(core.tally()).words(w);
   // An event's tag (the processed count when it read the error count) matters only by its order against the core's
   // attribution marks and the other tags: hash its rank among them, not its value (which grows every step).
-  std::vector<std::uint64_t> marks = core.attributionMarks();
+  // A job's lastLive is read only against attributedTag_, which only ever takes a tag's value; tags are the queued
+  // events' or sampled later from the clock (processed). A lastLive below all of those reads below every value it will
+  // ever meet: it is hashed as none (0), as a job that was never live is, or a new job's 0 would rank apart from it.
+  std::vector<std::uint64_t> clocks = core.attributionMarks();
+  std::uint64_t floor = std::min(clocks[0], core.processed());
+  for (const Event& e : events)
+    if (e.kind == Event::Kind::CountRead || e.kind == Event::Kind::Committed) floor = std::min(floor, e.tag);
+  for (std::size_t i = 1; i < clocks.size(); ++i)
+    if (clocks[i] < floor) clocks[i] = 0;
+  std::vector<std::uint64_t> marks = clocks;
   // The clock future tags are sampled from: a job's lastLive can equal it (the job went idle on the last step), and a
   // tag taken now then compares equal, not greater. Its rank, not its value.
   marks.push_back(core.processed());
@@ -2467,7 +2476,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   const auto rank = [&](std::uint64_t t) {
     return std::uint64_t(std::lower_bound(marks.begin(), marks.end(), t) - marks.begin());
   };
-  for (std::uint64_t m : core.attributionMarks()) w.push_back(rank(m) ^ 0x3300000000ull);
+  for (std::uint64_t m : clocks) w.push_back(rank(m) ^ 0x3300000000ull);
   w.push_back(rank(core.processed()) ^ 0x3400000000ull);
   auto ev = [&](const Event& e) {
     w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.answer) << 8 | std::uint64_t(e.refusal) << 12 |
