@@ -275,7 +275,9 @@ struct Trial {
             for (size_t k=0;k<patch->dirty.size();++k)
               r.clears+=!compacted.tiles[4*k+1] && base->tiles[4*patch->dirty[k]+1]!=0;
           }
-          verify(fresh_strip,*base,compacted,rank ? &*rank : nullptr,true,pool,pixels);
+          // The stored colour key may alias an earlier frame with different
+          // entities. It never promises picks, even for a later local patch.
+          verify(fresh_strip,*base,compacted,rank ? &*rank : nullptr,false,pool,pixels);
         }
       }
     }
@@ -336,7 +338,28 @@ void controls(bool report) {
   run(5,fixture(0,1,false,1.125),"absent",39);
   run(6,fixture(1.0/120,1,false),"all_changed");
   run(7,fixture(0,1,true,1.125),"local");
-  if (!report) std::cout << "description controls passed\n";
+  if (!report) {
+    // The held slot aliases a colour witness, not the fresh second
+    // position's entity. A later edit may leave that region untouched.
+    Trial holds(1080,2,4096,true);
+    auto other=fixture(0,1,false,0,100);
+    holds.step(false,0,0,*a,get,{},get,false);
+    auto held=holds.step(false,1,1,*other,get,{},get,false);
+    require(!std::strcmp(held[Direct].c.reason,"hold"),"entity should not break colour hold");
+    holds.step(true,0,0,*a,get,[&]{return a;},get,false);
+    auto changed=holds.step(true,1,1,*stroke,get,[&]{return other;},get,false);
+    require(changed[Direct].c.changed==1 && changed[Direct].tiles>0 && !changed[Direct].c.overlaps,
+            "ID-only hold contaminated stroke damage");
+
+    // A distinct binary64 header can narrow to the same binary32
+    // transform and width. Explicitly distinguish the two key domains.
+    auto rounded=fixture(0,std::nextafter(1.,2.),false);
+    require(rounded->digest!=a->digest &&
+            ir::frame_key(snap(scene::to_snapshot(*a)))==ir::frame_key(snap(scene::to_snapshot(*rounded))),
+            "need unequal N1, equal projected IR");
+    run(8,rounded,"same");
+    std::cout << "description controls passed\n";
+  }
 }
 void run(int argc,char** argv) {
   if (argc==2 && (!std::strcmp(argv[1],"--controls") || !std::strcmp(argv[1],"--cases"))) {
