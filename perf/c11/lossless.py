@@ -21,10 +21,16 @@ def _uint(n):
     return type(n) is int and n >= 0
 
 
+def selected(case):
+    """A revision case that declares FFV1 takes this protocol; other readback cases do not."""
+    return case["suite"] == "revision" and case.get("codec") == "ffv1"
+
+
 def check_plan(case, spec):
-    _require(case["suite"] == "revision" and case["endpoint"] == "file"
-             and case.get("codec") == "ffv1" and case.get("layout") in ("rgba8", "nv12")
+    _require(selected(case) and case["endpoint"] == "file" and case.get("layout") in ("rgba8", "nv12")
              and _uint(case.get("source_start")), "need a clipped lossless revision")
+    _require(case["sink"] == "readback" and case["cache"] == "cold-then-revise",
+             "need readback sink and a cold-then-revise cache")
     _require(spec["mode"] == "same-executable" and all(a in ARMS for a in spec["arms"]),
              "unknown policy or different builds")
     rate = case.get("rate")
@@ -41,7 +47,9 @@ def _check_file(case, arm, phase, f):
     policy, cut = ARMS[arm]
     n = case["frames"]
     _require(f.get("parity") is True and f.get("drained") is True, "unverified output")
-    _require(all(f.get(k) == case[k] for k in ("extent", "rate", "layout", "sink", "codec", "source_start"))
+    _require(all(f.get(k) == case[k] for k in
+                 ("extent", "rate", "layout", "sink", "codec", "source_start", "preset", "steps"))
+             and type(f["steps"]) is int and f["steps"] > 0 and isinstance(f["preset"], str) and f["preset"]
              and f.get("committed") == n and f.get("package_sha256") == case["package_sha256"][phase]
              and f.get("policy") == policy and f.get("part_frames") == cut, "wrong input, output or policy")
     _require(all(_digest(f.get(k)) for k in [*IDENTITY, "review_clip_sha256", "render_epoch", "preset_key"]),
@@ -62,9 +70,14 @@ def _check_file(case, arm, phase, f):
     _require(encoded <= n and (encoded == fresh*size or (fresh and encoded == n-copied*size)),
              "inconsistent encoded positions")
     _require(bool(encoded) == bool(f["encoder_starts"]), "missing or unexpected encoder")
+    # A fresh root, a whole redraw, or encoded closed positions need new pictures. Staged holds
+    # and discarded attempts move the total off the encoded count, so only a floor is checked.
+    if not phase or policy == "monolithic" or (policy == "closed" and encoded):
+        _require(f["new_readback_bytes"] >= frame, "missing fresh readback")
+    # Failed starts and opens of a successful fallback count, even with no output.
     starts, opens = f["decoder_starts"], f["decoder_opens"]
     _require((not starts and not opens and not decoded) or
-             (policy == "selected" and phase and 0 < starts <= opens <= decoded),
+             (policy == "selected" and phase and (starts or not opens) and (opens or not decoded)),
              "unaccounted old source")
 
 

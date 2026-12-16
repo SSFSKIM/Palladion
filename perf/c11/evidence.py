@@ -99,7 +99,7 @@ def make_plan(spec):
     require(_positive(reps), "invalid repetitions")
     jobs = []
     for case in spec["cases"]:
-        if case["sink"] == "readback" and case["cache"] == "cold-then-revise":
+        if lossless.selected(case):
             lossless.check_plan(case, spec)
         for i, seed in enumerate(seeds):
             for rep in range(reps):
@@ -199,7 +199,7 @@ def _direct_encode(rows):
 
 def _stats(rows):
     counters = {}
-    if rows[0]["case"]["sink"] == "readback" and rows[0]["case"]["cache"] == "cold-then-revise":
+    if lossless.selected(rows[0]["case"]):
         counters["lossless"] = lossless.totals(rows)
     if "requests" in rows[0]["case"]:
         counters["interaction"] = interaction.summarize(rows)
@@ -343,7 +343,7 @@ def judge(plan, rows):
         if len({r["parity_ref"] for arm in group.values() for r in arm}) > 1:
             problems[name].append(dict(reason="different parity reference"))
         if name not in problems:
-            if case["sink"] == "readback" and case["cache"] == "cold-then-revise":
+            if lossless.selected(case):
                 lossless.validate(case, [r for arm in group.values() for r in arm])
             pairs.extend(_pair(case, group[a], group[b]) for a, b in contrasts)
     return dict(format=REPORT, plan_sha256=pin, observations_sha256=digest(rows),

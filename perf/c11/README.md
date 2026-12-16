@@ -293,8 +293,9 @@ It is **not** a timing result or a command to time the software Vulkan
 correctness fixture. The latter shares work or runs extra checks. A
 timing-capable native producer is still required.
 
-- Use a revision file case, `cache: cold-then-revise`, `sink: readback`,
-  `codec: ffv1`, one `layout` per comparison (`rgba8` or `nv12`),
+- Use a revision file case with `codec: ffv1`, which selects this reader;
+  the plan then requires `cache: cold-then-revise` and `sink: readback`
+  and rejects any other. Give one `layout` per comparison (`rgba8` or `nv12`),
   `rate: [num, den]`, `source_start` (zero-based package position)
   and `package_sha256` (original and edited package byte digests in order).
   Case `frames` counts the delivered clip. Use mode `same-executable`.
@@ -313,7 +314,8 @@ timing-capable native producer is still required.
 
 Each observation keeps `files: [first, edit]`. The [example fixture](test_lossless.py)
 shows the fields with invented durations. Each file binds the actual
-package, settings, clip and policy (arm without the cut suffix; zero
+package, settings (the `preset` string and positive integer `steps`, both
+equal to the case's, besides `preset_key`), clip and policy (arm without the cut suffix; zero
 part frames and one part for monolithic). Digest conventions are SHA-256
 of the complete output file, the native decoded stream as in
 [delivery](delivery.py), the decoded raw stream explicitly in the staged
@@ -329,8 +331,13 @@ The `lossless` counters total all takes separately for original and
 edit. Count output parts including copies, all encoder input positions
 including holds, and decoder processes, part opens (including reopens)
 and raw output positions separately. Do not count remux copies as
-decoded or encoded pictures. `new_readback_bytes` includes discarded
-attempts. `decoded_source_bytes` is raw decoder output, not disk traffic;
+decoded or encoded pictures. Decoder starts and opens include failed ones during a successful
+fallback, even with no output. Only a selected edit may have any: a start
+may have no open, an open no decoded position, but an open needs a start and
+a decoded position an open. `new_readback_bytes` includes discarded
+attempts; every original and monolithic redraw, and an encoded closed
+redraw, must read back at least one whole tight frame (staged holds
+need none), so the total need not equal the encoded positions. `decoded_source_bytes` is raw decoder output, not disk traffic;
 `pipe_bytes` counts actual tight encoder input. Do not add these byte
 streams as a time estimate.
 
