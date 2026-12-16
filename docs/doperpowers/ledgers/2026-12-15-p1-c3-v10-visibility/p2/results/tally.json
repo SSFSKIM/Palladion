@@ -693,5 +693,51 @@
    "reached": 1,
    "why": "the typesetter cannot measure the text: no glyphs to draw"
   }
+ },
+ "clocks": {
+  "s14": "exact",
+  "composed": "exact",
+  "scenelist": "exact",
+  "owners_manim": "exact",
+  "oracle": "exact",
+  "grid": "exact",
+  "updater_calls": "manim",
+  "authoring": "exact"
+ },
+ "populations_manim": {
+  "oracle": {
+   "clock": "manim (33960), exact where pinned (16086)",
+   "cases": 50046,
+   "builds": 13159,
+   "refused": 33500,
+   "fails": 2142,
+   "rejected": 1245
+  }
+ },
+ "families_manim": {
+  "oracle": {
+   "not-implemented:palladion/timeline/compile.py": 23294,
+   "other:ValueError@palladion/timeline/presence.py::PresenceMixin.never_on_screen": 3930,
+   "scene-list:OrderRefused": 1410,
+   "idiom": 1374,
+   "diagnostic:TIME_VARYING_READ": 1194,
+   "engine:PROPERTY_CONFLICT": 1118,
+   "fails:TypeError@None": 816,
+   "fails:TypeError@palladion/animation/fading.py": 754,
+   "fails:TypeError@palladion/timeline/composition.py": 571,
+   "not-implemented:palladion/morph/morphing.py": 457,
+   "not-implemented:palladion/morph/fade.py": 403,
+   "not-implemented:palladion/animation/creation.py": 377,
+   "other:TypeError@palladion/timeline/compile.py::Compiler.succession": 355,
+   "not-implemented:palladion/timeline/composition.py": 274,
+   "scene-list:ModelStopped": 165,
+   "engine:EXPR_READ_CYCLE": 116,
+   "other:TypeError@palladion/morph/fade.py::FadeTransform.__init__": 95,
+   "other:ValueError@palladion/morph/transform.py::ReplacementTransform.__init__": 78,
+   "other:TypeError@palladion/morph/matching.py::TransformMatchingShapes.__init__": 72,
+   "other:ValueError@palladion/timeline/compile.py::Compiler.frames": 22,
+   "engine:AMBIGUOUS_PREDECESSOR": 11,
+   "fails:NameError@None": 1
+  }
  }
 }

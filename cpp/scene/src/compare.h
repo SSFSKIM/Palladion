@@ -70,6 +70,8 @@
 // width whose StrokeWidth and scales below the group stay within 2^79 above and 2^-78 below together
 // (a StrokeWidth of 1e-6 with scales of 1e-12 below it, say).
 #pragma once
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -111,6 +113,42 @@ struct HeaderRange {
   bool transform = true, scale = true;
 };
 HeaderRange header_in_range(std::span<const double, 16> w, double stroke_scale);
+
+/// D19: K5.d's switch without the node's world. Production keeps a draw's plain form exactly where
+/// overlay_magnitude(affine2(W), b) is not above kRebaseM0 (2^10), W = W_g L_1 ... L_n its world
+/// (multiplied left to right, the transform steps' order) and b its local bounds: on frame axis i,
+/// m_i = |W_i0| p_x + |W_i1| p_y + |W_i3|, p the bounds' largest |x| and |y|. With v = (p_x, p_y, 0, 1)
+/// and q = |L_1| (|L_2| ( ... (|L_n| v))) (four numbers, entry by entry in absolute value, made with the
+/// record), exactly Σ_k |W_ik| v_k <= Σ_j |W_g,ij| q_j (the triangle inequality, k over 0, 1, 3 and q
+/// carrying what passes through z). Rounding: production's computed W is within gamma_4n of the exact
+/// product relative to |W_g| |L_1| ... |L_n| (n products of 4 x 4 matrices, Higham), and its sum of
+/// three nonnegative terms within gamma_3; the bound's own q and sum are nonnegative sums of
+/// nonnegative products, at most n + 1 levels of four terms, within gamma_(4n + 4) below the exact
+/// value. Inside compare.h's range (n <= 64, every monomial normal, the header and the record each
+/// tested before the bound is used) 4n + 4 <= 260 and the three factors together stay under 3 x 2^-45,
+/// so a slack of (1 + 2^-40) covers them with room for the final product's own rounding; 2^-1000 added
+/// absolutely covers any underflow in production's product (the range keeps every monomial at or
+/// above 2^-1022, so an underflow's absolute error is under 2^-1074 per operation). So where
+/// certifies_plain is true production's magnitude is not above 2^10, and the plain form is
+/// production's form. A NaN or an infinity anywhere never certifies. It certifies the plain form and
+/// nothing else: where it is false, the node's exact world decides (keeps_plain).
+inline constexpr double kSwitchSlack = 0x1p-40;
+inline bool certifies_plain(std::span<const double, 16> header, const std::array<double, 4>& q) {
+  for (int i = 0; i < 2; ++i) {
+    const double s = std::fabs(header[std::size_t(i)]) * q[0] + std::fabs(header[std::size_t(4 + i)]) * q[1] +
+                     std::fabs(header[std::size_t(8 + i)]) * q[2] + std::fabs(header[std::size_t(12 + i)]) * q[3];
+    if (!(s * (1 + kSwitchSlack) + 0x1p-1000 <= 0x1p10)) return false;
+  }
+  return true;
+}
+/// q of one level: |L| q_in, L column-major.
+inline std::array<double, 4> switch_reach(std::span<const double, 16> local, const std::array<double, 4>& in) {
+  std::array<double, 4> out{};
+  for (int r = 0; r < 4; ++r)
+    out[std::size_t(r)] = std::fabs(local[std::size_t(r)]) * in[0] + std::fabs(local[std::size_t(4 + r)]) * in[1] +
+                          std::fabs(local[std::size_t(8 + r)]) * in[2] + std::fabs(local[std::size_t(12 + r)]) * in[3];
+  return out;
+}
 
 struct Comparison {
   std::string difference;    // empty: the same

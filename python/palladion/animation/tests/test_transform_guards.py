@@ -1,0 +1,84 @@
+"""Cases where the animation must see the aligned family, not the old path."""
+
+import pytest
+
+import palladion as P
+from palladion.ir import schema_fb as fb
+from palladion.mobject import using_measure_provider
+from palladion.morph import Transform
+from palladion.timeline.tests.wiremodel import Model
+
+
+def _scene(source, *items):
+    scene = P.Scene(fps=30)
+    scene.add(source)
+    scene.timeline = P.Sequential(*items)
+    return scene
+
+
+def test_counted_defaults_are_refused_only_when_the_value_changes():
+    def write(n, **kwargs):
+        a = P.Circle()
+        b = P.VGroup(*(P.Square() for _ in range(n)))
+        return _scene(a, Transform(a, b, key="grow"), P.Write(a, **kwargs)).to_wire()
+
+    # Three members still give a one-second write and 0.2 lag.
+    assert write(3)
+    with pytest.raises(NotImplementedError, match=r"TRANSFORM_DEFAULT.*run_time=2.*lag_ratio=0.2"):
+        write(15)
+    model = Model(write(15, run_time=2, lag_ratio=0.2))
+    for i in range(15):
+        assert model.clips(model.node(f"grow.morph.{i}"), fb.PropertyId.TrimEnd)
+
+
+def test_a_glyph_moved_under_a_target_is_not_hidden_by_its_owner():
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()):
+        for order in (P.Parallel, P.Sequential):
+            a, b = P.VGroup(P.Circle(), P.Square()), P.MathTex("a", "b")
+            scene = _scene(a, order(b[0].animate.shift(P.RIGHT), Transform(a, b)))
+            if order is P.Parallel:
+                with pytest.raises(NotImplementedError, match="TRANSFORM_TARGET_MOVES.*Sequential"):
+                    scene.to_wire()
+            else:
+                scene.to_wire()
+
+
+def test_a_raw_clip_is_not_proved_ordered_by_the_absence_of_a_writer():
+    a, b = P.Square(), P.Circle()
+    scene = _scene(a, Transform(a, b))
+    b.node.tween("translation", to=(1, 0, 0), during=scene.core.beat(1))
+    with pytest.raises(NotImplementedError, match="TRANSFORM_TARGET_CLIP.*Sequential"):
+        scene.to_wire()
+    a, b = P.Square(), P.Circle()
+    _scene(a, b.animate.shift(P.RIGHT), Transform(a, b)).to_wire()
+
+
+def test_a_trimmed_target_cannot_be_repeated_as_an_untrimmed_padding_copy():
+    a, b = P.VGroup(P.Square(), P.Circle()), P.Triangle()
+    b.node.trim_end = 0.5
+    with pytest.raises(NotImplementedError, match="trim_end.*as many members"):
+        _scene(a, Transform(a, b)).to_wire()
+    a, b = P.VGroup(P.Square(), P.Circle()), P.Triangle()
+    b.node.trim_end = 0.5
+    _scene(a, Transform(a, P.VGroup(b, P.Circle()))).to_wire()
+
+
+def test_a_failed_second_alignment_leaves_no_projection_on_the_source():
+    a = P.Circle()
+    b, c = P.VGroup(P.Square(), P.Circle()), P.Triangle()
+    c.node.trim_end = 0.5
+    first, second = Transform(a, b, key="first"), Transform(a, c, key="second")
+    scene = _scene(a, first, second)
+
+    def export():
+        return scene.to_wire()
+
+    with pytest.raises(NotImplementedError, match="trim_end"):
+        export()
+    assert not a.submobjects and c.node.parent is None
+    c.node.trim_end = 1
+    wire = export()
+    assert export() == wire
+    assert not a.submobjects and c.node.parent is None

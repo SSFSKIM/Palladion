@@ -108,7 +108,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
   }
 
   t = Clock::now();
-  o.varies = std::make_unique<detail::Varies>(e, options.every_step_varies);
+  const detail::Carry carry = detail::carry_of(e, options);
+  o.varies = std::make_unique<detail::Varies>(e, options.every_step_varies, &carry, options.unknown_read);
   o.stages.analysis_ms = ms_since(t);
 
   t = Clock::now();
@@ -251,6 +252,22 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
                              o.resident.nodes[i].geometry.kind == eval::NodeGeometry::Kind::Path &&
                              o.resident.nodes[i].geometry.path != nullptr;
   }
+  // D19: a node under a moving view group that is no read node is not evaluated on a camera frame,
+  // so its world, world bounds and stroke scale in a worker's or the resident scene are not exact
+  // (readers.h). The group moves when its transform or paint step can vary.
+  std::int32_t view_paint = -1;
+  for (std::uint32_t s = 0; s < e.order.size(); ++s)
+    if (e.order[s].kind == detail::EvalStep::Kind::Paint && e.order[s].node == e.view_group) view_paint = std::int32_t(s);
+  const bool camera_moves = carry.group != eval::kWorldFrame &&
+                            (view_moves || (view_paint >= 0 && o.varies->step_ever(std::uint32_t(view_paint))));
+  if (carry.on() && camera_moves) {
+    o.inexact.assign(count, 0);
+    for (std::uint32_t i = 0; i < count; ++i) o.inexact[i] = carry.under[i] && !carry.read_node[i];
+    o.any_inexact = std::find(o.inexact.begin(), o.inexact.end(), char(1)) != o.inexact.end();
+  }
+  // A resident node under the moving group writes the plain form in view, which K5.d's switch and the
+  // header's range decide per step (Writer::exceptions): the overlay is walked, not one realization.
+  if (!o.inexact.empty()) overlay_resident = false;
   o.overlay_resident = overlay_resident;
   // D18: what a draw in view reads of the view group is its header's, so the group's transform and
   // stroke scale, and what follows from them down the tree, rewrite none of its records.
@@ -330,6 +347,28 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
       flush(run_at);
       sg.walk_end = std::uint32_t(o.walk.size());
     }
+    // D19: the walk's owned nodes that are not exact, in stretches of consecutive items, so a
+    // worker decides K5.d's switch for their kept records by one bound per stretch.
+    if (!o.inexact.empty()) {
+      o.node_stretch.assign(count, Impl::kNoStretch);
+      o.stretch_starts.push_back(0);
+      auto close = [&] {
+        if (o.stretch_nodes.size() > o.stretch_starts.back()) o.stretch_starts.push_back(std::uint32_t(o.stretch_nodes.size()));
+      };
+      for (const Impl::Walk& w : o.walk) {
+        const eval::NodePrep& p = e.nodes[w.index];
+        const bool member = w.kind != Impl::Walk::Kind::Run && o.inexact[w.index] && !o.record_resident[w.index] &&
+                            p.draws_2d() && p.embedding == schema::Embedding::Screen;
+        if (!member) {
+          close();
+          continue;
+        }
+        if (o.stretch_nodes.size() - o.stretch_starts.back() == detail::kStretch) close();
+        o.node_stretch[w.index] = std::uint32_t(o.stretch_starts.size() - 1);
+        o.stretch_nodes.push_back(w.index);
+      }
+      close();
+    }
   }
   // D6: a worker scene owns the nodes a step that can vary writes, and reads every other node
   // from the resident scene.
@@ -358,6 +397,23 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
   o.counts.overlay_resident = o.overlay_resident;
   o.counts.memo_nodes = o.geometry_slots;
   o.counts.resident_scene_bytes = scene_bytes(o.resident);
+  o.counts.carry = carry.off;
+  o.counts.carry_why = carry.why;
+  o.counts.camera_moves = camera_moves;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (!e.nodes[i].in_view) continue;
+    ++o.counts.under_group;
+    o.counts.read_nodes += !carry.read_node.empty() && carry.read_node[i];
+    o.counts.inexact_nodes += !o.inexact.empty() && o.inexact[i];
+    o.counts.owned_under_group += o.place[i] >= 0;
+  }
+  for (std::uint32_t s = 0; s < e.order.size(); ++s) {
+    const detail::EvalStep& step = e.order[s];
+    if (step.kind == detail::EvalStep::Kind::Property && o.above_view[step.node] &&
+        (step.property == schema::PropertyId::Opacity || step.property == schema::PropertyId::Visible) &&
+        o.varies->step_ever(s))
+      o.counts.group_opacity_varies = true;
+  }
   return out;
 }
 
@@ -403,6 +459,7 @@ RealizedSlots OpenedScene::realized() const {
   const std::shared_ptr<detail::Resident> r = impl_->generation(epoch);
   RealizedSlots out;
   out.pin = r;  // the pointers below are into this generation
+  out.forms = r->forms_made.load(std::memory_order_relaxed);
   for (std::size_t i = 0; i < r->count; ++i) {
     if (const detail::NodeRecords* x = r->records[i].get())
       for (const Draw2& d : x->draws) {
