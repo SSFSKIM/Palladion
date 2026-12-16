@@ -16,13 +16,15 @@
 //   end points=<n>                              the sweep is complete; its checks may still be pending
 //   verdict run_id=<s> digest=<d> fit=<s> row=<d> covers=overcharge[,chain] status=passed|refused reason=<s>
 //   chain-verdict run_id=<s> digest=<d> fit=<s> row=<d> status=passed|refused reason=<s>
+//   guard-clear scope=sweep|chain digest=<d> verdict=<d>  after the corresponding verdict and a quiet after-read
 //   refused when=after rule=R1|R2|preflight found=<s>   v2+, at most once, last: guard/preflight voids the
 //                                               measurement, overriding even two passing verdicts. No refit fits it.
 // Only v3 has verdicts, each at most once, newline-terminated. The sweep verdict names the fitted spec, whether
 // its job ran the chain too, and the outcome of the sweep checks. A pass without a matching chain verdict still
 // owes that check. The chain verdict may arrive from another job. Both carry digest=blake3:<64 lowercase hex>
 // over all original bytes through the end newline (including comments) and row=blake3:<64 lowercase hex> over
-// the lowered prices and dispatch count (calibration_row_digest). This detects accidental edits and mix-ups,
+// the lowered prices and dispatch count (calibration_row_digest). Each guard-clear binds the same sealed
+// digest and BLAKE3 of its verdict record through its newline. This detects accidental edits and mix-ups,
 // not forgery. Only typed records count in v3. Post-seal notes are informational even if they say a check passed.
 // A string is percent-escaped (%XX for a byte at or below a space, at or above 0x7f, or one of `%=,:;`); a list is
 // comma-separated; `columns` is `name:value,...`; `chunk_columns` is a chunk's columns comma-separated, `;` between
@@ -88,11 +90,20 @@ struct CalibrationArtifact {
   std::vector<SweepPoint> points;
   CalibrationStatus status;
   std::string sweep_digest, row_digest, row_name;
+  std::string sweep_verdict_digest, chain_verdict_digest;
+  bool inline_chain = false, sweep_cleared = false, chain_cleared = false;
   std::optional<ArtifactRefusal> refused;  // version 2+'s `refused` line: no refit fits the artifact
   /// The sitting's notes (`# note <text>` comment lines: what it printed beside its points, such as the warm-up's
   /// rounds and the cold arm's figure), in order. Comments to every reader, so no version change; never fitted.
   std::vector<std::string> notes;
 };
+
+/// Only after the wrapper's after-run GPU-quiet read succeeds, still inside the measurement lock:
+/// graph-calibrate-refit --guard-clear <artifact>         sweep, including its inline chain if run
+/// graph-calibrate-refit --guard-clear-chain <artifact>   separate chain job, after appending its own verdict
+/// A failed after-read appends refused instead. A direct or interrupted v3 sitting without a matching
+/// clearance remains pending, even if the verdicts pass. A separate chain needs both jobs' clearances.
+bool clear_calibration_guard(const std::string& path, bool chain_only = false, std::string* error = nullptr);
 
 /// The `refused` line a refused run appends after the end line (the guard writes the same text in shell).
 std::string calibration_refused_line(const ArtifactRefusal& r);

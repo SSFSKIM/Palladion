@@ -1048,10 +1048,18 @@ fi
 [ "${STUB_CF-}" = note ] && printf '# note a short write' >> "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
 if [ "${STUB_CF-}" = skip ]; then echo "[  SKIPPED ] GraphCost.CalibrateFilter (0 ms)"; else echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"; fi
 R
-chmod +x "$sgd/cbin"
+cat > "$sgd/graph-calibrate-refit" <<'R'
+#!/usr/bin/env bash
+[ "$1" = --guard-clear ] && [ "$2" = "$(dirname "$0")/out/calibrate-filter-points.txt" ] || exit 2
+echo "stub guard-clear"
+[ "$STUB_CF" != clearfail ]
+R
+chmod +x "$sgd/cbin" "$sgd/graph-calibrate-refit"
 cfr() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util "$tmp"/gq-validated; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
         MTL_DEBUG_LAYER=1 GTEST_FILTER='*' "${gq[@]}" "$@" bash "$here/run_calibrate_filter.sh" "$sgd/cbin" "$sgd/out" 2>&1; }
 o="$(cfr)" || fail "a quiet calibrate-filter run: $o"
+[[ "$o" == *"gpu-quiet after: quiet"*"stub guard-clear"* ]] || fail "clear only after the after-read: $o"; pass
+if cfr STUB_CF=clearfail > /dev/null; then fail "failed guard-clear passed"; fi
 [[ "$o" == *"measure: locked"*"quiet: one-minute load 1.50"*"ran --gtest_filter=GraphCost.CalibrateFilter novalidation=1 cost=1 require=1 mtl=unset gtest=unset"*"artifact calibrate-filter-points.txt, 1 points, complete"*"1 calibrate-filter points"* ]] \
   || fail "a quiet calibrate-filter run: $o"; pass
 [[ "$o" == *"mediaanalysisd cpu 205.0 %"*"novalidation=unset"*"novalidation=1"*"mediaanalysisd cpu 187.3 %"* ]] ||
@@ -1129,7 +1137,7 @@ rc=0; o="$(cfr STUB_GQ_LSOF_AFTER=fail)" || rc=$?
 
 # R1 after: the measurement is void (1, never 75) and the artifact is marked refused (calibrate_io.h's version 2).
 rc=0; o="$(cfr STUB_GQ_AFTER=900011)" || rc=$?
-[[ "$rc" = 1 && "$o" == *"ran --gtest_filter"*"refused: gpu-quiet after: R1: palladiond pid 900011"* &&
+[[ "$rc" = 1 && "$o" != *"stub guard-clear"* && "$o" == *"ran --gtest_filter"*"refused: gpu-quiet after: R1: palladiond pid 900011"* &&
    "$(tail -1 "$sgd/out/calibrate-filter-points.txt")" == "refused when=after rule=R1 found=palladiond%20pid%20900011%20($(gpu_quiet_pct "$ttmp")/ck/build/release/bin/palladiond%2C%20runtime%20directory%20/tmp/palladion-0)" ]] \
   || fail "R1 after: $rc $o $(tail -1 "$sgd/out/calibrate-filter-points.txt")"; pass
 
