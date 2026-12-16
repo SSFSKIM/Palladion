@@ -88,9 +88,8 @@ class Scene:
         self._plays: list = []
         self._play_root = None
         self._script = None
-        from palladion.mobject import plain_reads
-
-        plain_reads.HOOK[0] = None  # a new scene is a new script: another scene's script state answers none of it
+        self._made_site = call_site()
+        _drop_script(self)  # a new scene is a new script: another scene's script state answers none of it
         theme = current_theme()
         theme_aspect = Fraction(theme.pixel_width, theme.pixel_height)
         if frame_height is not None and float(frame_height) != theme.frame_height:
@@ -908,6 +907,42 @@ class Scene:
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+
+
+SCRIPT_DROPPED = "SCENE_SCRIPT_DROPPED"
+
+
+class ScriptDroppedWarning(UserWarning):
+    """SCENE_SCRIPT_DROPPED: `code`, and the message."""
+
+    def __init__(self, message: str):
+        self.code, self.text = SCRIPT_DROPPED, message
+        super().__init__(f"{SCRIPT_DROPPED}: {message}")
+
+
+def _drop_script(new) -> None:
+    """Clears the play form's script state as `new` is made. Where a scene that played and
+    was not handed over still answers reads (`plain_reads.HOOK`), its reads after this line
+    answer the bases, not where its plays leave its objects: named once, at `new`'s line."""
+    import warnings
+
+    from palladion.mobject import plain_reads
+
+    state = plain_reads.HOOK[0]
+    plain_reads.HOOK[0] = None
+    first = state._scene() if state is not None else None
+    if first is None or first is new:
+        return
+    file, line = new._made_site
+    made = getattr(first, "_made_site", None)
+    at = f" made at {_short(made[0])}:{made[1]}" if made is not None and made[1] > 0 else ""
+    played = first._plays[0]._play_site if first._plays else None
+    play = f", which plays from {_short(played[0])}:{played[1]}" if played is not None and played[1] > 0 else ""
+    message = (f"a {type(new).__name__} is made while the {type(first).__name__}{at}{play} has played and was not "
+               f"handed over: from here, a plain read of that scene's objects answers where they are before its "
+               f"timeline, not where its plays leave them, as one scene's script is read at a time. Build one scene "
+               f"per script, or hand the first over (first.to_wire(), or run it) before making the next")
+    warnings.warn_explicit(ScriptDroppedWarning(message), ScriptDroppedWarning, file, line)
 
 
 def run_construct(scene) -> bool:

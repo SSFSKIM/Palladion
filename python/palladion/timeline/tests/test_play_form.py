@@ -18,6 +18,7 @@ from palladion.mobject import plain_reads
 from palladion.timeline import Scene
 from palladion.timeline.clock_fallback import CODE as FALLBACK
 from palladion.timeline.clock_fallback import FrameClockWarning
+from palladion.timeline.scene import SCRIPT_DROPPED, ScriptDroppedWarning
 from palladion.tex.tests.conftest import fake  # noqa: F401 (fixture)
 
 
@@ -266,8 +267,12 @@ def test_a_scene_that_played_and_was_dropped_answers_no_later_scenes_reads(fake)
     first = Scene(fps=10)
     sq = Square()
     first.play(sq.animate.shift(RIGHT))
-    second = Scene(fps=10)
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        second = Scene(fps=10)
     assert plain_reads.HOOK[0] is None
+    [w] = [w for w in got if issubclass(w.category, ScriptDroppedWarning)]
+    assert (w.filename, w.lineno) == (__file__, second._made_site[1])
     assert np.allclose(sq.get_center(), (0.0, 0.0, 0.0))  # the first scene's state answers nothing now
     n = DecimalNumber(0, num_decimal_places=0)
     n.set_value(3)
@@ -286,3 +291,30 @@ def test_a_read_the_package_makes_for_the_authors_call_answers_where_the_plays_l
     s.play(a.animate.shift(2 * RIGHT))
     r = SurroundingRectangle(a)
     assert np.allclose(r.base.get_center(), (2.0, 0.0, 0.0))
+
+
+def test_a_scene_made_while_another_that_played_is_not_handed_over_is_named_once_and_its_remedy_is_clean():
+    """The first scene's class, the line that made it and its first play are named once, at the
+    new scene's line; handing the first over before making the next (the remedy) names nothing."""
+    first = Scene(fps=10)
+    sq = Square()
+    first.play(sq.animate.shift(RIGHT))
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        second = Scene(fps=10)
+        third = Scene(fps=10)
+    named = [w for w in got if issubclass(w.category, ScriptDroppedWarning)]
+    assert len(named) == 1 and (named[0].filename, named[0].lineno) == (__file__, second._made_site[1])
+    text = str(named[0].message)
+    assert text.startswith(SCRIPT_DROPPED) and f"Scene made at test_play_form.py:{first._made_site[1]}" in text
+    assert "plays from test_play_form.py:" in text and "hand the first over (first.to_wire()" in text
+    assert third is not None
+
+    first = Scene(fps=10)  # the remedy as worded: hand the first over before making the next
+    sq = Square()
+    first.play(sq.animate.shift(RIGHT))
+    first.to_wire()
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        Scene(fps=10)
+    assert not [w for w in got if issubclass(w.category, ScriptDroppedWarning)]
