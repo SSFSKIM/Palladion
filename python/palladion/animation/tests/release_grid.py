@@ -108,8 +108,10 @@ def _where(e):
     return (inside or tb)[-1].name if (inside or tb) else "?"
 
 
-def evaluate(pld_ir, wire, tmp):
-    """The package's frames (each node's evaluated properties by key) and the frames its updater intervals step."""
+def evaluate(pld_ir, wire, tmp, verification=None):
+    """The package's frames (each node's evaluated properties by key) and the frames its updater intervals step.
+    With `verification`, the record of the compile that gave `wire` (`bake.compiled`): the package is accepted as a
+    build accepts one (`bake.accept`, which checks every value a bake served its steps) before it is read."""
     w, p = Path(tmp) / "s.wire", Path(tmp) / "s.pldn"
     w.write_bytes(wire)
     r = subprocess.run([pld_ir, "build", str(w), "-o", str(p)], capture_output=True, text=True)
@@ -119,6 +121,10 @@ def evaluate(pld_ir, wire, tmp):
         except (ValueError, KeyError, IndexError):
             raise RuntimeError(f"pld-ir build: {r.stderr.strip()}") from None
         raise Engine(code)
+    if verification is not None:
+        from palladion.animation import bake
+
+        bake.accept(verification, p)
     dump = json.loads(subprocess.run([pld_ir, "dump", str(p)], capture_output=True, text=True, check=True).stdout)
     ev = subprocess.run([pld_ir, "evaluate", str(p)], capture_output=True, text=True, check=True).stdout
     ids = {n["key"]: str(n["id"]) for n in dump["composition"]["nodes"] if "key" in n}
@@ -155,7 +161,7 @@ def run(rp, case, pld_ir, baked: bool = False):
         off = {k: h.get_x() - float(h.node.base("translation")[0]) for k, h in objs.items()}
         if baked:
             bake.provide(s, bake.record(s))
-        wire = s.to_wire()
+        wire, verification = bake.compiled(s)
     except Inadmissible as e:
         return "admission", f"clause {e.clause}"
     except UpdaterRefused as e:
@@ -172,7 +178,7 @@ def run(rp, case, pld_ir, baked: bool = False):
         return "error", f"{type(e).__name__} at {_where(e)}: {e}"
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            frames, ids, held = evaluate(pld_ir, wire, tmp)
+            frames, ids, held = evaluate(pld_ir, wire, tmp, verification)
         except Engine as e:
             return "refused", f"the engine's {e.code}"
         except Exception as e:  # noqa: BLE001
