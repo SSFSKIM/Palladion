@@ -67,6 +67,39 @@ instructions (and not clocks).
 | one per referenced index | 500,925 |
 | one per stored vertex | 500,930 |
 
+### Where reuse comes from
+
+This per-draw breakdown is **derived** from the original grid loops.
+Its totals match the three independent counters in observed.txt.
+Values are per view, combined over repeated draws only where marked.
+Rows are consecutive in the original index stream.
+
+| draw | source | corner pull | batch of 32 triangles | LRU of 32 outputs |
+|---|---|---:|---:|---:|
+| 1 | ground 32×32 | 6,144 | 2,176 | 2,112 |
+| 2–4 | three axis bars combined | 108 | 72 | 72 |
+| 5 | moving sphere 96×48 | 27,072 | 9,774 | 9,310 |
+| 6 | wave 512×512 | 1,572,864 | 557,056 | 525,312 |
+| 7 | torus 384×192 | 442,368 | 156,672 | 147,840 |
+| 8 | saddle 256×256 | 393,216 | 139,264 | 131,584 |
+| 9 | sphere 256×128 | 195,072 | 69,584 | 65,790 |
+| 10 | band 512×48 | 147,456 | 52,224 | 49,248 |
+| 11 | disk 256×128 | 195,840 | 69,608 | 65,791 |
+| 12–13 | two panes combined | 192 | 50 | 50 |
+| **all** | | **2,980,332** | **1,056,480** | **997,109** |
+
+A regular row of width n contributes 6n corners. Each 16-quad batch
+references two strips of 17 vertices. LRU32 retains both neighbours
+needed at the next quad, but not the start of the row at the next
+row transition: 2(n+1) loads per row. Each sphere has two singular
+rows, the disk one. There a triangle drops from every quad but vertex
+indices at equal positions stay distinct: 3n corners, 65 vertices per
+32-triangle batch, 2n+1 LRU loads per row. All those widths admit whole
+batches. A bar has six faces with four private vertices each. Each pane
+fits in one batch and is a separate draw, even with a shared resource.
+Draw 6 alone supplies over half the modeled savings; it is translucent,
+so an **opaque-only** pair would miss most of this opportunity.
+
 **Do not weld by position.** Across the 13 draws, within each draw
 separately and including unreferenced vertices, exact float tuple bits
 leave 499,106 distinct vertices. Position bits alone leave 499,021;
