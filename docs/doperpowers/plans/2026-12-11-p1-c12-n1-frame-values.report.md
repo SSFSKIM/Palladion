@@ -2281,3 +2281,9 @@ eng1's flat camera_grid figure (1.09× at 16) came from a host whose 16 vCPUs sh
 That comes to about 8 atomic read-modify-writes on one shared line a frame at 1 step, and about 22 at 8 steps. That is enough to matter for a 2.5–3 µs frame on a host with several dies, and invisible for morph_algebra's and w_math's longer frames.
 
 The proposed row is a worker-local pin that holds the generation, so the describe path's references stay on a worker-private line, and the worker drops the pin when it sees the epoch move.
+
+*Ruled (C12's writer, 2026-12-16).* The one-lap figure was the harness. On 64 cores, camera_grid's warm per-lane cost really rises, as measured above.
+
+The removal is its own row, branch `c12/n1-resident-pin`, off this head, and M4 does not wait for it. Its target property: a later-frame describe performs no atomic read-modify-write on a line shared between workers, and copies no `shared_ptr` per shutter step. That gives one pin per description, from a worker-private control block, and the worker holds the generation strongly, refreshed on an epoch move. No generation may be kept alive only by workers that are not describing, past an event the frame loop already produces.
+
+The cause above is a reading. The row's own block in this form on palladion-cpu tests it.
