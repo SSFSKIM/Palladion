@@ -873,7 +873,8 @@ def _built(runner: Runner, wire: bytes, verification, package: Path) -> bool:
     (`bake.accept`). A compile that played a bake's samples is built at a sibling path of its
     own, accepted there, and only then put in `package`'s place (`os.replace`): a package its
     acceptance refuses is never published, and whatever `package` held stays. The sibling is
-    removed whatever happens. False where the build fails; a refusal raises."""
+    removed whatever happens. False where the build fails, or where publishing it
+    fails on disk (`publish_error` in the report); a refusal raises."""
     from palladion.animation import bake
 
     if verification.samples is None:  # nothing to check: built in place
@@ -883,9 +884,17 @@ def _built(runner: Runner, wire: bytes, verification, package: Path) -> bool:
         if not runner.build(wire, staging):
             return False
         bake.accept(verification, staging)
-        os.replace(staging, package)
+        try:
+            os.replace(staging, package)
+        except OSError as e:  # publishing on disk (a directory in its place, a full disk): the run's failure
+            runner.report["publish_error"] = f"publishing {package}: {e}"
+            print(f"palladion: publishing {package}: {e}", file=sys.stderr)
+            return False
     finally:
-        staging.unlink(missing_ok=True)
+        try:
+            staging.unlink(missing_ok=True)
+        except OSError as e:  # a sibling left behind is named, never raised over the run's outcome
+            runner.report["staging_left"] = f"{staging}: {e}"
     for job in reversed(runner.report["jobs"]):  # the build's record names the package published
         if job["job"] == "build":
             if "package" in job:

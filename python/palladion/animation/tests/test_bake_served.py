@@ -1243,6 +1243,38 @@ def test_the_runner_accepts_a_package_built_from_provided_samples(pld_ir, tmp_pa
     assert (out / "provided.pldn").read_bytes() == before  # a refused package is never published
 
 
+def test_a_run_that_cannot_publish_its_package_fails_by_name_and_leaves_no_staging(pld_ir, tmp_path, monkeypatch):
+    """The package accepted at its sibling path, and a directory where it is to be published: `os.replace` fails,
+    and the run ends as a failure with a report naming the error (no traceback past the run), the directory as it
+    was, and no staging file left."""
+    import runpy
+
+    from palladion import runner
+
+    def build(self, wire, package):
+        return subprocess.run([pld_ir, "build", "/dev/stdin", "-o", str(package)], input=wire,
+                              capture_output=True).returncode == 0
+
+    monkeypatch.setattr(runner.Runner, "build", build)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "m1b"}))
+    script = tmp_path / "provided.py"
+    script.write_text(_RUNNER_SCRIPT)
+    monkeypatch.setattr(sys, "argv", [str(script), "true"])
+    scene = runpy.run_path(str(script))["scene"]
+    out = tmp_path / "out"
+    (out / "provided.pldn").mkdir(parents=True)
+    (out / "provided.pldn" / "kept").write_text("a directory in the package's place")
+    with bake.forced(scene):
+        status = runner.run(scene, ["--out", str(out)], script=script)
+    report = json.loads((out / "report.json").read_text())
+    assert status == runner.EXIT_ERROR, report
+    assert report["status"] == runner.EXIT_ERROR
+    assert report["publish_error"].startswith(f"publishing {out / 'provided.pldn'}: "), report
+    assert (out / "provided.pldn" / "kept").read_text() == "a directory in the package's place"
+    assert [p.name for p in out.iterdir() if "staging" in p.name] == []
+
+
 def test_a_package_shorter_than_the_served_frames_fails_by_name(pld_ir, tmp_path):
     """`pld-ir evaluate` refuses a range past the package's end before it prints a frame: that refusal is the
     build's by name (the package has no such frame), not a failure of the tool."""
