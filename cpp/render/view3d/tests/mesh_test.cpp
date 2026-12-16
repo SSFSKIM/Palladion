@@ -79,6 +79,32 @@ TEST(View3dMesh, OnlyTheStoreCanRequestAWriteAndThePackedRangeIsExact) {
   EXPECT_EQ(counts.mesh_upload_bytes, 84u);
 }
 
+TEST(View3dMesh, SwitchingFetchNeverAliasesTheResidentUsage) {
+  auto trace = TraceDevice::create(DeviceClass::VulkanCore);
+  TestStore cache(trace->device());
+  const auto bytes = mesh({0,0,0, 0,1,0, 1,1,0, 1,0,0}, {2,0,1, 2,3,0},
+                          {0,0,1, 0,0,1, 0,0,1, 0,0,1});
+  const auto hash = ir::blake3(bytes);
+  const auto pulled = acquire_mesh(cache, hash, resource(bytes));
+  const auto indexed = acquire_mesh(cache, hash, resource(bytes));
+  ASSERT_NE(indexed.entry, pulled.entry);
+  EXPECT_EQ(indexed.entry->key().layout, pulled.entry->key().layout);
+  EXPECT_EQ(indexed.entry->key().version, pulled.entry->key().version);
+  EXPECT_EQ(pulled.entry->usage(), gpu::ResidentUsage::Bytes);
+  EXPECT_EQ(indexed.entry->usage(), gpu::ResidentUsage::Index);
+  const auto& a = TestStore::range(*pulled.entry);
+  const auto& b = TestStore::range(*indexed.entry);
+  EXPECT_EQ(trace->usageOf(*a), gpu::ResidentUsage::Bytes);
+  EXPECT_EQ(trace->usageOf(*b), gpu::ResidentUsage::Index);
+  ASSERT_EQ(a->bytes(), b->bytes());
+  ASSERT_NE(a->cpu(), nullptr);
+  ASSERT_NE(b->cpu(), nullptr);
+  EXPECT_EQ(std::memcmp(a->cpu(), b->cpu(), a->bytes()), 0);
+  EXPECT_EQ(indexed.index_offset, 96u);
+  EXPECT_EQ(acquire_mesh(cache, hash, {}).entry, pulled.entry);
+  EXPECT_EQ(acquire_mesh(cache, hash, {}).entry, indexed.entry);
+}
+
 TEST(View3dMesh, FlatFacesUseDoublePositionsBeforePackingAndSplitSharedCorners) {
   auto trace = TraceDevice::create(DeviceClass::VulkanCore);
   TestStore cache(trace->device());

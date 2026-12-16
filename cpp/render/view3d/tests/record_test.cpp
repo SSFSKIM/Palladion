@@ -866,7 +866,7 @@ struct Cut {
   U moving_frame = 0;
 };
 void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool control = false,
-                  Cut cut = {}) {
+                  Cut cut = {}, bool indexed = false, CountLinks links = CountLinks::Granted) {
   const auto [restart, failed_step, moving] = cut;
   const bool edges_only = fault == Fault::Edge;
   const bool large = schedule == Schedule::Large;
@@ -899,7 +899,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     ASSERT_TRUE(large);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
   } else {
-    register_view3d(r, restart ? ViewStorage::Recyclable : ViewStorage::Stored);
+    register_view3d(r, restart ? ViewStorage::Recyclable : ViewStorage::Stored, links);
   }
   regions::register_composite(r);
   const auto registry = r.freeze();
@@ -1091,7 +1091,32 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       // demand. Without IDs the composite's stream signature is unchanged.
       if (edges_only) EXPECT_EQ(attempt.composite_stream_bytes == 0, replay);
       auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
+      const auto before = trace->indexedDraws().size();
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
+      const auto draws = trace->indexedDraws();
+      if (indexed) {
+        // One indexed draw per mesh; the cards remain one ordinary draw.
+        ASSERT_EQ(draws.size() - before, view.meshes.size() * (8 - prefix));
+        ASSERT_FALSE(view.opaque.empty());
+        ASSERT_FALSE(view.translucent.empty());
+        ASSERT_FALSE(view.glyphs.empty());
+        std::size_t at = before;
+        for (U k = prefix; k < 8; ++k) {
+          for (const auto* batch : {&view.opaque, &view.translucent}) {
+            for (const auto i : *batch) {
+              const auto& mesh = frame->producers.view->mesh(i);
+              const auto& draw = draws.at(at++);
+              EXPECT_EQ(draw.instances, 1u);
+              EXPECT_EQ(draw.offset, mesh.index_offset);
+              EXPECT_EQ(draw.count, mesh.index_count);
+              EXPECT_EQ(draw.bytes, mesh.index_offset + 4ull * mesh.index_count);
+              EXPECT_NE(draw.address, 0u);
+              EXPECT_NE(draw.buffer, 0u);
+              EXPECT_NE(u.graph.passes.at(draw.pass).flags & gpu::kPassIndexPinned, 0u);
+            }
+          }
+        }
+      } else EXPECT_EQ(draws.size(), before);
 
       // The retry may record the same geometry without preparing it again.
       // Count actual calls including the single batched draw of all glyphs.
@@ -1185,6 +1210,12 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     EXPECT_EQ(trace->lifetimeViolations(), 0u) << trace->lastLifetimeViolation();
     EXPECT_EQ(d.errorCount(), 0u);
   }
+}
+
+TEST(View3dRecord, IndexedMeshReplayKeepsCardsAndPicks) {
+  ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Queue, Schedule::Default, false, {false, 3}, true));
+  ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Queue, Schedule::Default, false, {true, 3}, true,
+                                       CountLinks::Requested));
 }
 
 TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
