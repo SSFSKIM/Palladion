@@ -82,10 +82,8 @@ struct CalibrateFilterConfig {
 
 class KeepAwake;
 
-struct FilterChecks {
-  FilterPlanCharges planned;
-  std::vector<std::string> failures;
-  std::size_t judged = 0;  // production filter brackets given an (a) verdict
+struct FilterChecks : ChainChecks {
+  PlanCharges planned;
 };
 
 /// Lower this sitting's candidate (not the installed row) for every tight point and judge the production chains
@@ -110,9 +108,6 @@ inline std::size_t planned_points(const CalibrateFilterConfig& cfg) {
          ((cfg.tiny ? cfg.tiny_radii.size() * cfg.tiny_k.size() : 0) +
           cfg.radii.size() * (cfg.growing.size() * cfg.growing_k.size() + cfg.split.size() * cfg.split_k.size()));
 }
-
-/// Single-dispatch ceiling on the raw filter bracket; a K-chunk run is not a single dispatch.
-std::string filter_dispatch_refusal(const RunTime& t);
 
 /// Measures the sweep and fits it, printing every point (its raw samples too) and both fits' lines. Every point must
 /// be measured (none refused): a refusal fails the arm by name. Under validation, or on a device that is not hardware,

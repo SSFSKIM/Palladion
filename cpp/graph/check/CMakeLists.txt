@@ -21,7 +21,7 @@ pld_graph_test(pld_graph_calibrate_test SOURCES calibrate_test.cpp
 pld_graph_test(pld_graph_exact_lp_test SOURCES exact_lp_test.cpp DEPS pld_graph_calibrate)
 # A sitting's record (include/palladion/graph/check/calibrate_io.h) and the filter's fits apart from its kernels
 # (calibrate_filter_fit.h): the sitting and the CPU refit, graph-calibrate-refit <record>, fit through the same specs.
-pld_library(pld_graph_calibrate_io SOURCES calibrate_io.cpp calibrate_filter_fit.cpp PUBLIC_DEPS pld_graph_calibrate)
+pld_library(pld_graph_calibrate_io SOURCES calibrate_io.cpp calibration_checks.cpp calibrate_filter_fit.cpp PUBLIC_DEPS pld_graph_calibrate)
 target_compile_options(pld_graph_calibrate_io PRIVATE ${_pld_graph_prefix_map})
 add_executable(graph-calibrate-refit calibrate_refit.cpp)
 target_compile_options(graph-calibrate-refit PRIVATE -Wall -Wextra ${_pld_graph_prefix_map})

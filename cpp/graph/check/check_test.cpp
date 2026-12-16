@@ -610,7 +610,7 @@ TEST_P(Trace, ProductionChainBracketsOnlyFiltersAndReportsHandoverSeparately) {
       }
       td_->completeAll();
     });
-    ChainMeasurement timing;
+    ChainMeasurement timing{"g.run.filter"};
     if (awake) timing.awake = &*awake;
     const auto judged = judge_chain(rx, chain, chain.name, 200, 120, options, &timing);
     ASSERT_EQ(judged.error, "");
@@ -626,6 +626,16 @@ TEST_P(Trace, ProductionChainBracketsOnlyFiltersAndReportsHandoverSeparately) {
     std::printf("%s\n", line.c_str());
   }
   EXPECT_EQ(judge_chain(rx, run_chains()[2], "ordinary", 200, 120, options).runs.size(), 4u);
+  // The caller, not the check, chooses the bracket. Use the other stage of the same production graph.
+  std::optional<KeepAwake> filler;
+  if (apple) filler.emplace(td_->device(), ex_.settle);
+  ChainMeasurement other{run_chains()[0].stages.back().kind, filler ? &*filler : nullptr};
+  const auto observed = judge_chain(rx, run_chains()[0], "other", 200, 120, options, &other);
+  ASSERT_EQ(observed.error, "");
+  ASSERT_EQ(observed.runs.size(), 1u);
+  EXPECT_EQ(observed.runs.front().run.implementation, other.implementation);
+  EXPECT_NE(observed.lines.front().find("bracketed: " + other.implementation + " only"), std::string::npos);
+
 }
 
 // The trace supplies only the sweep's shapes. Price them synthetically, then lower the candidate on that
@@ -695,7 +705,7 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
   row.envelope.fixed = Cost::Fs::fs(row.envelope.fixed.value() - 1);
   const auto changed = check(row);
   auto rejected = row;
-  const auto errors = check_filter_row(rejected, changed.failures, &changed.planned);
+  const auto errors = check_calibration_row(rejected, changed.failures, &changed.planned);
   ASSERT_FALSE(errors.empty());
   EXPECT_NE(errors.front().find("lowered plan differs"), std::string::npos) << errors.front();
   EXPECT_EQ(rejected.provenance, Cost::Provenance::Provisional);
@@ -706,7 +716,7 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
   ASSERT_FALSE(too_low.failures.empty());
   EXPECT_NE(too_low.failures.front().find("filter2.mad16"), std::string::npos) << too_low.failures.front();
   EXPECT_NE(too_low.failures.front().find("FAIL (a)"), std::string::npos) << too_low.failures.front();
-  check_filter_row(row, too_low.failures);
+  check_calibration_row(row, too_low.failures);
   EXPECT_EQ(row.provenance, Cost::Provenance::Provisional);
   EXPECT_FALSE(row.refused);
 }
@@ -883,11 +893,12 @@ TEST(CalibrateFilter, DispatchCeilingIsNotARunCeiling) {
   RunTime t;
   t.chunks = t.dispatches = 1;
   t.measured_ns = 25'000'000;
-  EXPECT_TRUE(filter_dispatch_refusal(t).empty());
+  EXPECT_TRUE(single_dispatch_refusal(t, "filter").empty());
+  EXPECT_NE(single_dispatch_refusal(t, "lane", 24'999'999).find("lane"), std::string::npos);
   t.measured_ns = 25'000'001;
-  EXPECT_NE(filter_dispatch_refusal(t).find("25 ms"), std::string::npos);
+  EXPECT_NE(single_dispatch_refusal(t, "filter").find("25 ms"), std::string::npos);
   t.chunks = t.dispatches = 2;
-  EXPECT_TRUE(filter_dispatch_refusal(t).empty());
+  EXPECT_TRUE(single_dispatch_refusal(t, "filter").empty());
 }
 
 TEST_P(Trace, CalibrationRefusesTheDispatchCeilingByName) {

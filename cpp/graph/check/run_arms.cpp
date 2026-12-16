@@ -421,51 +421,17 @@ void runs_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* cap
   }
 }
 
-std::string chain_handover_line(const std::string& name, const ChainMeasurement& timing) {
-  const auto& samples = timing.handovers_ns;
-  std::string line = name + " hand-over samples=" + std::to_string(samples.size());
-  if (samples.empty()) line += " median_ns=na min_ns=na max_ns=na";
-  else {
-    const auto [lo, hi] = std::minmax_element(samples.begin(), samples.end());
-    const std::uint64_t ps = median_of_ns(samples);
-    line += " median_ns=" + std::to_string(ps / 1000) + (ps % 1000 ? ".5" : ".0") +
-            " min_ns=" + std::to_string(*lo) + " max_ns=" + std::to_string(*hi);
-  }
-  return line + " max_commits=" + std::to_string(timing.max_commits) + " (reported, not judged)";
-}
-
 RunJudgement judge_chain(const Exec& ex, const RunChain& ch, std::string name, std::uint32_t width,
                          std::uint32_t height, const RunJudgeOptions& options, ChainMeasurement* calibration) {
   Run r = run_of(ch, std::move(name), width, height, {{"band_bytes", 0}, {"timed", 1}});
   r.empty_bracket = true;
-  // The ordinary arm brackets every stage. During calibration two filter pairs, the hand-over and
-  // empty pairs, and one last commit for the encode fit even on the four-stage chains.
-  static_assert(2 * (2 + 1 + 1) + 1 <= kCalibrationMaxCommits);
-  r.bracket_only = [calibration](const Work& w) {
-    return calibration ? w.implementation == "g.run.filter" : w.implementation.rfind("g.run.", 0) == 0;
-  };
+  r.chain = calibration;
   if (calibration) r.awake = calibration->awake;
-  std::vector<std::vector<RunTime>> executions(kTimingWarmups + kTimingRepeats);
-  for (auto& runs : executions) {
-    RunJudgement failure;
-    r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
-      const RunTimes t = run_times(d, I, ui, rec, r.name, RunGranularity::Node);
-      if (!t.error.empty()) failure.error = t.error;
-      if (calibration) {
-        // run_times refuses every individual submission above kCalibrationMaxCommits before reading it.
-        for (const auto count : t.commits) {
-          EXPECT_LE(count, kCalibrationMaxCommits) << r.name;
-          calibration->max_commits = std::max(calibration->max_commits, count);
-        }
-        if (t.handover_ns) calibration->handovers_ns.push_back(*t.handover_ns);
-      }
-      runs.insert(runs.end(), t.runs.begin(), t.runs.end());
-    };
-    const Outcome o = execute(ex, r);
-    if (!o.error.empty()) failure.error = o.error;
-    if (!failure.error.empty()) return failure;
-  }
-  return judge_runs(*ex.device, r.name, executions, RunGranularity::Node, options);
+  else r.bracket_only = [](const Work& w) { return w.implementation.starts_with("g.run."); };
+  return judge_bracketed_chain(*ex.device, r.name, options, calibration, [&](const ChainObserver& read) {
+    r.waited = read;
+    return execute(ex, r).error;
+  });
 }
 
 void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes,

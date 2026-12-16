@@ -99,6 +99,24 @@ struct CalibrationArtifact {
   std::vector<std::string> notes;
 };
 
+/// For a separate job. Open the wrapper's decompressed copy with the Cost this head actually
+/// lowers. No measurement until open succeeds: the outstanding sweep, fit, class and exact prices
+/// must all match. Empty failure means passed. The wrapper supplies the receipt after the job.
+class CalibrationChainWriter {
+ public:
+  CalibrationChainWriter() = default;
+  CalibrationChainWriter(const CalibrationChainWriter&) = delete;
+  CalibrationChainWriter& operator=(const CalibrationChainWriter&) = delete;
+  bool open(const std::string& path, std::string_view fit, gpu::DeviceClass cls, const Cost& lowered,
+            std::string* error = nullptr);
+  const CalibrationArtifact& sweep() const { return sweep_.value(); }
+  bool verdict(std::string_view failure, std::string* error = nullptr);
+
+ private:
+  std::string path_;
+  std::optional<CalibrationArtifact> sweep_;
+};
+
 /// A fresh 128-bit attempt id for each chain execution, even for retries on the same sweep and row.
 /// The inline writer generates it; a separate chain writer calls this once per verdict, never per clearance.
 std::string calibration_chain_attempt();

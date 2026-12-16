@@ -469,6 +469,54 @@ std::string calibration_chain_attempt() {
   return id;
 }
 
+namespace {
+
+std::string verdict_binding(std::string_view run_id, const std::string& digest, std::string_view fit,
+                            const std::string& row_digest) {
+  return " run_id=" + esc(run_id) + " digest=" + digest + " fit=" + esc(fit) + " row=" + row_digest;
+}
+
+std::string verdict_result(std::string_view why) {
+  return std::string(why.empty() ? " status=passed reason=" : " status=refused reason=") + esc(why) + "\n";
+}
+
+std::string chain_verdict(const std::string& binding, std::string_view why) {
+  return "chain-verdict" + binding + " attempt=" + calibration_chain_attempt() + verdict_result(why);
+}
+
+}  // namespace
+
+bool CalibrationChainWriter::open(const std::string& path, std::string_view fit, gpu::DeviceClass cls,
+                                   const Cost& lowered, std::string* error) {
+  sweep_.reset();
+  auto a = read_calibration_artifact(path, error);
+  if (!a) return false;
+  const auto refuse = [&](const std::string& reason) {
+    if (error) *error = std::string(fit) + ": " + reason;
+    return false;
+  };
+  if (a->status.state != CalibrationState::ChainOwed || a->inline_chain)
+    return refuse("not a cleared sweep awaiting a separate chain");
+  if (a->row_name != fit) return refuse("publishable fit mismatch: " + a->row_name);
+  if (a->device_class != cls) return refuse("device class mismatch");
+  if (a->row_digest != calibration_row_digest(lowered)) return refuse("lowered row digest differs from the fitted row digest");
+  path_ = path;
+  sweep_ = std::move(a);
+  return true;
+}
+
+bool CalibrationChainWriter::verdict(std::string_view failure, std::string* error) {
+  if (!sweep_) {
+    if (error) *error = "no separate chain awaiting a verdict";
+    return false;
+  }
+  const auto binding = verdict_binding(sweep_->run_id, sweep_->sweep_digest, sweep_->row_name, sweep_->row_digest);
+  sweep_.reset();  // no retry on a short append
+  if (append(path_, "\n" + chain_verdict(binding, failure))) return true;
+  if (error) *error = "the chain verdict does not append";
+  return false;
+}
+
 bool CalibrationArtifactWriter::verdict(std::string_view fit, const Cost& row, std::string_view sweep_failure,
                                         std::optional<std::string_view> chain_failure, std::string* error) {
   if (digest_.empty() || (sweep_failure.empty() && row.provenance != Cost::Provenance::Calibrated)) {
@@ -479,13 +527,9 @@ bool CalibrationArtifactWriter::verdict(std::string_view fit, const Cost& row, s
     if (error) *error = "the verdict is not for the publishable fit " + publish_;
     return false;
   }
-  const std::string binding = " run_id=" + esc(run_id_) + " digest=" + digest_ + " fit=" + esc(fit) +
-                              " row=" + calibration_row_digest(row);
-  const auto result = [](std::string_view why) {
-    return std::string(why.empty() ? " status=passed reason=" : " status=refused reason=") + esc(why) + "\n";
-  };
-  std::string lines = "verdict" + binding + " covers=overcharge" + (chain_failure ? ",chain" : "") + result(sweep_failure);
-  if (chain_failure) lines += "chain-verdict" + binding + " attempt=" + calibration_chain_attempt() + result(*chain_failure);
+  const auto binding = verdict_binding(run_id_, digest_, fit, calibration_row_digest(row));
+  std::string lines = "verdict" + binding + " covers=overcharge" + (chain_failure ? ",chain" : "") + verdict_result(sweep_failure);
+  if (chain_failure) lines += chain_verdict(binding, *chain_failure);
   digest_.clear();  // a short write may have appended one verdict; do not append a second
   const bool ok = append(path_, lines);
   if (!ok && error) *error = "the verdict does not append";

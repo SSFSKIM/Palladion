@@ -66,28 +66,13 @@ FilterChecks check_filter_candidate(const Exec& base, const CostCalibration& can
       for (const RunChain& ch : run_chains()) {
         const std::string name = "production-chain " + ch.name + " " + std::to_string(w) + "x" + std::to_string(h) +
                                  " pass " + std::to_string(pass);
-        ChainMeasurement timing;
-        timing.awake = awake;
-        const RunJudgement j = judge_chain(ex, ch, name, w, h, options, &timing);
-        std::printf("%s bracketed: g.run.filter (Calibrated) only; other stages unbracketed, no verdict on them\n",
-                    name.c_str());
-        std::printf("%s\n", chain_handover_line(name, timing).c_str());
+        ChainMeasurement timing{"g.run.filter", awake};
+        const auto j = judge_chain(ex, ch, name, w, h, options, &timing);
         for (const auto& line : j.lines) std::printf("%s\n", line.c_str());
-        if (!j.error.empty()) {
-          out.failures.push_back(name + ": " + j.error);
-          continue;
-        }
-        out.failures.insert(out.failures.end(), j.envelope_failures.begin(), j.envelope_failures.end());
-        const auto judged = std::count_if(j.runs.begin(), j.runs.end(), [](const RunVerdict& r) {
-          return r.run.implementation == "g.run.filter" && r.verdict;
-        });
         const auto filters = std::count_if(ch.stages.begin(), ch.stages.end(), [](const RunStage& s) {
           return s.kind == "g.run.filter";
         });
-        out.judged += judged;
-        if (judged != filters || j.unanswered)
-          out.failures.push_back(name + ": " + std::to_string(judged) + " of " + std::to_string(filters) +
-                                 " filters judged, " + std::to_string(j.unanswered) + " unanswered brackets");
+        out.add(name, timing.implementation, filters, j);
       }
   for (const TightCharge& q : candidate.charges) {
     if (q.input >= points.size()) {

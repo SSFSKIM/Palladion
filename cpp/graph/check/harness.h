@@ -76,6 +76,7 @@ struct RecordRange {
 std::vector<RecordRange> record_ranges(std::uint32_t n, std::uint32_t threads, std::uint32_t max_groups);
 
 class KeepAwake;
+struct ChainMeasurement;
 
 struct Run {
   std::string name;
@@ -94,6 +95,7 @@ struct Run {
   bool empty_bracket = false;
   /// Calibration: add the hand-over and empty controls and submit each unit behind the filler.
   const KeepAwake* awake = nullptr;
+  const ChainMeasurement* chain = nullptr;
   std::function<bool(const Work&)> bracket_only;
   /// InstanceContext::count_dispatches, with its counts kept per unit and per pass in `recorded` (resized and filled
   /// before `waited` runs; 0 where a pass was not counted) where it is set.

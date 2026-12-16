@@ -23,6 +23,7 @@
 #include <tuple>
 #include <vector>
 
+#include "palladion/graph/check/calibration_checks.h"
 #include "calibrate_filter_fit.h"
 #include "calibrate_io_decision.h"
 
@@ -243,20 +244,34 @@ void round_trip(const std::vector<SweepPoint>& points) {
   }
 }
 
+TEST(CalibrateIo, AMeasuredRowNeedsTheLoweredChargeOfEveryTightPoint) {
+  const auto points = filter_sweep();
+  auto row = calibrate_cost(points, calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile).front().spec);
+  ASSERT_FALSE(row.charges.empty());
+  PlanCharges lowered;
+  for (const auto& charge : row.charges) lowered[charge.input] = charge.envelope_fs;
+  EXPECT_TRUE(check_calibration_row(row, {}, &lowered).empty());
+  lowered.erase(row.charges.front().input);
+  const auto errors = check_calibration_row(row, {}, &lowered);
+  ASSERT_FALSE(errors.empty());
+  EXPECT_NE(errors.front().find("no lowered plan charge"), std::string::npos);
+  EXPECT_EQ(row.provenance, Cost::Provenance::Provisional);
+}
+
 TEST(CalibrateIo, TightChargesIncludeTheBandEdgeAndRejectExcessByName) {
   // At the band's edge, a 10% headroom and 1% rounding of the point's charge are both legitimate.
   TightCharge p{0, 1'000'000, 1'000'000 * (1 + kTightWithin), 1'116'555'000, 0.10L};
   std::string line;
-  EXPECT_EQ(check_filter_charge("edge", p, p.envelope_fs, line), "") << line;
+  EXPECT_EQ(check_tight_charge("edge", p, p.envelope_fs, line), "") << line;
   EXPECT_NE(line.find("bound="), std::string::npos) << line;
   EXPECT_NE(line.find("rounding="), std::string::npos) << line;
   // The plan overshoots the allowed product. Point rounding is computed from the row, never from the plan.
-  auto error = check_filter_charge("above", p, 1'200'000'000, line);
+  auto error = check_tight_charge("above", p, 1'200'000'000, line);
   EXPECT_NE(error.find("above"), std::string::npos) << error;
   EXPECT_NE(error.find("factor=lowered plan/row"), std::string::npos) << error;
   EXPECT_EQ(error.find("factor=rounding"), std::string::npos) << error;
   // A cut a single fs cheaper could still round to the same ps, but fails the independent equality.
-  error = check_filter_charge("wrong cut", p, p.envelope_fs - 1, line);
+  error = check_tight_charge("wrong cut", p, p.envelope_fs - 1, line);
   EXPECT_NE(error.find("wrong cut"), std::string::npos) << error;
   EXPECT_NE(error.find("1116554999"), std::string::npos) << error;
 }
@@ -483,6 +498,42 @@ TEST(CalibrateIo, GuardClearIsBoundToTheSweepAndRefusesUnsealedDuplicateOrVoided
     digit = digit == '1' ? '2' : '1';
     std::ofstream(file.path) << unchecked << modified;
     expect_status(file, CalibrationState::Unreadable, 2, "unreadable");
+  }
+}
+
+TEST(CalibrateIo, SeparateJobBindsExactlyTheRegisteredTermsBeforeTheFirstMeasurement) {
+  const auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  const auto points = filter_sweep();
+  const TempFile file;
+  checked_sweep(file, specs, points, std::nullopt);
+  const auto pending = contents(file);
+  const auto fit = calibrate_cost(points, specs.front().spec);
+  auto registered = fit.envelope;
+  registered.provenance = Cost::Provenance::Provisional;  // not adopted until the job's copy clears
+  CalibrationChainWriter chain;
+  std::string why;
+  auto altered = registered;
+  altered.fixed = Cost::Fs::fs(registered.fixed.value() - 1);
+  EXPECT_FALSE(chain.open(file.path, specs.front().name, gpu::DeviceClass::AppleTile, altered, &why));
+  EXPECT_NE(why.find("row digest"), std::string::npos) << why;
+  EXPECT_FALSE(chain.open(file.path, specs.back().name, gpu::DeviceClass::AppleTile, registered, &why));
+  EXPECT_FALSE(chain.open(file.path, specs.front().name, gpu::DeviceClass::VulkanCore, registered, &why));
+  EXPECT_EQ(contents(file), pending);
+  std::string previous;
+  for (const std::string failure : {"underestimate", ""}) {
+    std::ofstream(file.path) << pending;
+    ASSERT_TRUE(chain.open(file.path, specs.front().name, gpu::DeviceClass::AppleTile, registered, &why)) << why;
+    EXPECT_EQ(contents(file), pending);
+    ASSERT_TRUE(chain.verdict(failure, &why)) << why;
+    EXPECT_FALSE(chain.verdict("", &why));
+    const auto a = read_calibration_artifact(file.path);
+    ASSERT_TRUE(a);
+    EXPECT_NE(a->chain_attempt, previous);
+    previous = a->chain_attempt;
+    EXPECT_EQ(a->status.state, CalibrationState::Pending);
+    ASSERT_EQ(run_refit(file.path, "--guard-clear-chain", !failure.empty()).first, 0);
+    EXPECT_EQ(calibration_status(file.path).state, failure.empty() ? CalibrationState::Calibrated : CalibrationState::Refused);
+    EXPECT_FALSE(chain.open(file.path, specs.front().name, gpu::DeviceClass::AppleTile, registered, &why));
   }
 }
 

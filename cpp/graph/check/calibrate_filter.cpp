@@ -56,7 +56,7 @@ void production_chain_check(const Exec& base, const KeepAwake* awake, CalibrateF
 void finish_filter_checks(CalibrateFilterResult& out, CalibrationArtifactWriter* record) {
   std::printf("calibrate-filter overcharge check\n");
   auto& [name, fit] = out.fits.front();
-  const Cost candidate = fit.envelope;  // before check_filter_row can withdraw provenance
+  const Cost candidate = fit.envelope;  // before check_calibration_row can withdraw provenance
   const bool checked = out.measured && fit.provenance == Cost::Provenance::Calibrated;
   std::string sweep_failure;
   if (!out.measured) sweep_failure = "not measured";
@@ -66,7 +66,7 @@ void finish_filter_checks(CalibrateFilterResult& out, CalibrationArtifactWriter*
     if (!out.checks.judged && out.checks.failures.empty()) out.checks.failures.emplace_back("no production filter judged");
     chain_failure = out.checks.failures.empty() ? "" : out.checks.failures.front();
   }
-  for (const auto& failure : check_filter_row(fit, out.checks.failures, checked ? &out.checks.planned : nullptr)) {
+  for (const auto& failure : check_calibration_row(fit, out.checks.failures, checked ? &out.checks.planned : nullptr)) {
     if (sweep_failure.empty()) sweep_failure = failure;
     ADD_FAILURE() << failure;
     out.checks.failures.push_back(failure);
@@ -79,12 +79,6 @@ void finish_filter_checks(CalibrateFilterResult& out, CalibrationArtifactWriter*
   }
   std::printf("calibrate-filter row verdict: %s\n",
               !out.measured ? "not measured" : fit.provenance == Cost::Provenance::Calibrated ? "passed" : "failed");
-}
-
-std::string filter_dispatch_refusal(const RunTime& t) {
-  if (t.dispatches != 1 || !t.measured_ns || *t.measured_ns <= kDispatchNsCeiling) return {};
-  return "one filter dispatch measured " + std::to_string(*t.measured_ns) + " ns, above dispatch_ns's ceiling of " +
-         std::to_string(kDispatchNsCeiling / 1'000'000) + " ms";
 }
 
 CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilterConfig& cfg) {
@@ -207,7 +201,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
         if (out.measured && arm != Arm::Cold) {
           for (const auto& interval : t.runs) {
             if (!select(interval)) continue;
-            if (const auto why = filter_dispatch_refusal(interval); !why.empty()) {
+            if (const auto why = single_dispatch_refusal(interval, "filter"); !why.empty()) {
               x.error = ceiling = name + ": " + why;
               ADD_FAILURE() << "calibrate-filter: refused: " << ceiling;
             }

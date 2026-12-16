@@ -1,5 +1,6 @@
 #include "harness.h"
 #include "palladion/graph/check/keep_awake.h"
+#include "palladion/graph/check/calibration_checks.h"
 
 #include <algorithm>
 #include <chrono>
@@ -251,6 +252,7 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.empty_bracket = run.empty_bracket || run.awake;
   ctx.handover_bracket = run.awake != nullptr;
   ctx.bracket_only = run.bracket_only;
+  if (run.chain) run.chain->configure(ctx);
   ctx.count_dispatches = run.count_dispatches;
   // The counts land per unit and pass; the vectors are sized once the instance is made, before anything is recorded.
   std::vector<std::vector<std::uint32_t>>* counts = run.recorded.get();
@@ -412,7 +414,9 @@ Outcome execute(const Exec& ex, const Run& run) {
     } settled{[&] {
       if (!finished) finish({});
     }};
-    if (run.awake && u.graph.segments.size() != 1)
+    if (run.chain) {
+      if (const auto why = run.chain->check_submission(u); !why.empty()) return fail(finish(why));
+    } else if (run.awake && u.graph.segments.size() != 1)
       return fail(finish("keep-awake requires one measured submission per unit"));
     if (!prepare(I, ui, *frame, ctx, &e)) return fail(finish(e));
     rec = dev.record(frame, u.graph, u.bindings, u.labels);

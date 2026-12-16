@@ -2,7 +2,6 @@
 // from its artifact (calibrate_io.h; graph-calibrate-refit) both build their specs through calibrate_filter_specs, so
 // they cannot drift, and print the same lines.
 #pragma once
-#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -10,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include "palladion/graph/check/calibrate.h"
+#include "palladion/graph/check/calibration_checks.h"
 #include "palladion/graph/check/calibrate_io.h"
 
 namespace palladion::graph::check {
@@ -22,17 +21,6 @@ inline constexpr std::string_view kFilterRowFit = "fixed+taps+texels+depth";
 /// recording fixed+taps+texels refits it as this comparison (the same name and spec); its fixed+taps is refused by
 /// name as a fit this build does not fit, and the row, not recorded there, is refused by name.
 inline constexpr std::string_view kFilterComparisonFit = "fixed+taps+texels";
-
-/// The tight-point overcharge bound and, when available, the exact charge of the lowered plan.
-/// Returns a named failure or the empty string; `line` receives the factors on either outcome.
-std::string check_filter_charge(const std::string& name, const TightCharge& charge,
-                                std::optional<unsigned __int128> plan_fs, std::string& line);
-
-using FilterPlanCharges = std::map<std::size_t, unsigned __int128>;  // sweep input index -> K x PassCut::at_fs
-/// Check every tight point; only the timed job supplies plan charges. A failure leaves the fit and all its numbers
-/// visible but withdraws its Calibrated claim. Returns the charge failures, separate from the chain verdicts.
-std::vector<std::string> check_filter_row(CostCalibration& row, std::span<const std::string> failures,
-                                          const FilterPlanCharges* planned = nullptr);
 
 /// A fit as the filter reports it: the row as calibrate_cost made it; any other (the comparison) with the same numbers
 /// but no Cost (an empty envelope, never Calibrated, no term calibrated), its refusal "a comparison, not a Cost" where
