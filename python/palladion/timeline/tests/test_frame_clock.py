@@ -1969,14 +1969,11 @@ def test_a_succession_remover_before_its_last_member_is_refused(name, shape) -> 
         f": under {CLOCK} this build does not yet draw a remover inside a Succession the way the release does") + ".*")
 
 
-@pytest.mark.xfail(strict=True, reason="the remover restored at a Succession hand-off, on the default clock (issue #2, "
-                   "comment 7649985243; AD18's to fix): a remover member's end restore is placed at its own end, its "
-                   "removal at the Succession's clean-up, so the build draws it restored in between where the release "
-                   "keeps its end state. AD18's fix makes this pass: then take the mark off")
 def test_a_remover_at_a_succession_hand_off_keeps_its_end_state_on_the_default_clock(pld_ir) -> None:
     """handoff_restore.out: Succession(FadeOut(a, 0.5 s), Wait(0.5)) at 10 fps, a a red square of side 1 at (0, 0)
     on the scene, then a 0.1 s marker play. The release holds a at opacity 0 on frames 5-9 and takes it off at
-    frame 10; on the default clock this build draws it at 1 on frames 5-9 (section 10's known differences)."""
+    frame 10; on the default clock this build now draws it so too: the remover's restore is written at the
+    play's clean-up (`Compiler._restore_at_clean_up`; issue #2, comment 7649985243)."""
     want = [(m.group(1) == "on", float(m.group(2))) for m in re.finditer(
         r"^  frame \d+: a (on|off) opacity (\S+)$", (RUNS / "handoff_restore.out").read_text(), re.M)]
     assert len(want) == 11
@@ -3058,7 +3055,11 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
     for line in out.stdout.splitlines():
         name, digest = line[len("now "):].rsplit(": ", 1)
         here[name] = digest
-    assert here == base
+    # a remover's restore before its play's clean-up moved to the clean-up (`Compiler._restore_at_clean_up`): the
+    # base drew these restored in between, where the release keeps the remover's end state
+    moved = {"a Succession with a remover before its last member", "Circumscribe in an AnimationGroup"}
+    assert set(here) == set(base) and {k: v for k, v in here.items() if k not in moved} == \
+        {k: v for k, v in base.items() if k not in moved}
     for name, s in runpy.run_path(str(RUNS / "refused_default.py"))["shapes"]():
         s.to_wire()  # builds on the default clock, on the default arm
         s.frame_clock = "manim"

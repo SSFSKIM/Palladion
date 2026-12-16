@@ -400,14 +400,6 @@
  "own0055": {
   "refused": "NotImplementedError"
  },
- "own0060": {
-  "causes": [
-   "Manim draws: another entry",
-   "order: held once"
-  ],
-  "order": 2,
-  "presence": 1
- },
  "own0061": {
   "refused": "NotImplementedError"
  },
@@ -1099,9 +1091,6 @@
  },
  "own0765": {
   "rejected": true
- },
- "own0768": {
-  "refused": "ValueError"
  },
  "own0769": {
   "refused": "ModelStopped"
