@@ -206,7 +206,7 @@ def replay(dest, seed, edit, rgb, identity, plan, expected, reader):
         result, work = d.publish(seed, identity, stream.profile, plan, patches(), expected, dest, rgb,
                                  reader=reader)
     assert reference.digest() == result.packets
-    if dest.stem == 'pages':
+    if dest.stem == 'pages' and '--serial' not in sys.argv:
         assert audit(dest, rgb, result.packets) == audit(edit, rgb, result.packets)
     print(edit.parent, dest.stem, 'supplier', stream.io, 'prior edit', edit.stat().st_size,
           'final', dest.stat().st_size, 'work', work, 'verified', result.io,
@@ -214,6 +214,8 @@ def replay(dest, seed, edit, rgb, identity, plan, expected, reader):
 
 
 if __name__ == '__main__':
+    if '--serial' in sys.argv:
+        assert '--real' in sys.argv  # no subprocesses in this lane
     if '--tiles' in sys.argv:
         import tiles
         for layout in (False, True):
