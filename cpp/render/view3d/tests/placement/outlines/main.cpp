@@ -1,6 +1,7 @@
 #include "cells.h"
 #include "outline.h"
 #include "pilot.h"
+#include "quality.h"
 void check() {
     // A vertical sliver and a diagonal crossing. A separate region at
     // x<=.08 is invisible to the four standard positions.
@@ -29,6 +30,15 @@ int main(int argc,char** argv) {
     string job=argv[1];
     try {
         if(job=="check") check();
+        else if(job=="quality") {
+            World world;
+            Topology topo(world);
+            // Largest change in each pilot class. Not selected on reference error.
+            quality(topo,17,{{160,75},{159,77}});
+            quality(topo,51,{{241,140},{116,63}});
+            quality(topo,31,{{188,121},{159,31}});
+            quality(topo,83,{{251,82},{265,88}});
+        }
         else if(job=="pilot") {
             World world;
             Topology topo(world);
