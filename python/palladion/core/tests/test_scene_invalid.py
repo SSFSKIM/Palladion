@@ -1,0 +1,366 @@
+"""What the wire refuses about what a core scene names or holds (`SceneInvalid`, SCENE_INVALID):
+at the line of what names it, with the form that builds, each applied as worded and built."""
+
+from __future__ import annotations
+
+import pytest
+
+from palladion import expr as E
+from palladion.core import Flex, Group, Morph, Path, Scene, StepTrail, Tracker, Updater
+from palladion.core.scene import SCENE_INVALID, SceneInvalid
+from palladion.ir import schema_fb as fb
+
+LINE = ([fb.PathVerb.MoveTo, fb.PathVerb.LineTo], [[0.0, 0.0], [1.0, 0.0]])
+SQUARE = ([fb.PathVerb.MoveTo, fb.PathVerb.LineTo, fb.PathVerb.LineTo, fb.PathVerb.LineTo, fb.PathVerb.Close],
+          [[0, 0], [1, 0], [1, 1], [0, 1]])
+
+
+def _refused(s: Scene, site, match: str) -> str:
+    with pytest.raises(SceneInvalid, match=match) as info:
+        s.to_wire()
+    e = info.value
+    assert isinstance(e, ValueError) and e.code == SCENE_INVALID
+    assert (e.file, e.line) == tuple(site[:2])
+    return str(e)
+
+
+def _morph_scene(remedy: str | None):
+    s, other = Scene(), Scene()
+    src, tgt = Path(*LINE), Path(*SQUARE)
+    iv = s.beat(1)
+    s.timeline = iv
+    if remedy == "other":
+        other.add(src)
+    if remedy == "copy":  # the form as worded: a copy made for this scene, added hidden
+        other.add(src)
+        src = src.copy()
+        src.visible = 0.0
+        s.add(src)
+    if remedy == "added":  # the form as worded: the node added, hidden
+        src.visible = 0.0
+        s.add(src)
+    m = Morph(src, tgt, during=iv)
+    s.add(m, tgt)
+    return s, m
+
+
+def test_a_morph_from_a_node_not_on_the_scene_names_adding_it_hidden_which_builds() -> None:
+    s, m = _morph_scene(None)
+    _refused(s, m.site, r"Morph's source is Path, which is not on this scene: add it, `scene\.add\(node\)` \(node "
+                        r"being Path\), with `node\.visible = 0\.0` where it should not be drawn")
+    _morph_scene("added")[0].to_wire()
+
+
+def test_a_morph_from_a_node_of_another_scene_names_a_copy_which_builds() -> None:
+    s, m = _morph_scene("other")
+    _refused(s, m.site, r"Morph's source is Path, which is on another scene: .* a copy made for this scene, "
+                        r"`node\.copy\(\)`, added with `scene\.add\(\.\.\.\)`")
+    _morph_scene("copy")[0].to_wire()
+
+
+@pytest.mark.parametrize("during", ["none", "other"])
+def test_a_morph_during_no_interval_of_the_scene_names_one_which_builds(during) -> None:
+    def case(remedy: bool):
+        s = Scene()
+        src, tgt = Path(*LINE), Path(*SQUARE)
+        iv = s.beat(1)
+        s.timeline = iv
+        m = Morph(src, tgt, during=iv if remedy else (None if during == "none" else Scene().beat(1)))
+        s.add(src, m, tgt)
+        return s, m
+
+    s, m = case(False)
+    which = "no interval" if during == "none" else "an interval of another scene"
+    _refused(s, m.site, f"Morph runs during {which}: give it `during=` an interval of this scene")
+    case(True)[0].to_wire()
+
+
+def test_a_trail_of_a_holder_not_on_the_scene_names_it_the_trails_child_which_builds() -> None:
+    def case(remedy: bool):
+        s = Scene()
+        a = s.beat(1)
+        s.timeline = a
+        t = Tracker()
+        t.step("value", lambda st: (st.value[0] + st.dt, 0.0), during=a)
+        trail = StepTrail(t, t) if remedy else StepTrail(t)
+        s.add(trail)
+        return s, trail
+
+    s, trail = case(False)
+    _refused(s, trail.site, r"the holder StepTrail traces is Tracker, which is not on this scene: make it "
+                            r"StepTrail's child, as `palladion\.plot\.trail` does")
+    case(True)[0].to_wire()
+
+
+def test_a_trail_of_a_holder_with_no_clips_names_its_step_which_builds() -> None:
+    def case(remedy: bool):
+        s = Scene()
+        a = s.beat(1)
+        s.timeline = a
+        t = Tracker()
+        if remedy:  # `holder.step('value', fn, during=...)`, as worded
+            t.step("value", lambda st: (st.value[0] + st.dt, 0.0), during=a)
+        trail = StepTrail(t, t)
+        s.add(trail)
+        return s, trail
+
+    s, trail = case(False)
+    _refused(s, trail.site, r"which has no clips: .* `holder\.step\('value', fn, during=\.\.\.\)`")
+    case(True)[0].to_wire()
+
+
+def test_a_trail_of_tween_clips_names_a_step_clip_which_builds() -> None:
+    def case(remedy: bool):
+        s = Scene()
+        a = s.beat(1)
+        s.timeline = a
+        t = Tracker()
+        clip = (t.step("value", lambda st: (st.progress, 2 * st.progress), during=a) if remedy else
+                t.tween("value", to=(1.0, 2.0), during=a))
+        s.add(StepTrail(t, t))
+        return s, clip
+
+    s, clip = case(False)
+    _refused(s, clip.site, r"which has tween clips: a trail's track holds only step clips\. Write that change as a "
+                           r"step clip, `holder\.step\('value', fn, during=\.\.\.\)`")
+    case(True)[0].to_wire()
+
+
+def test_a_trails_resolver_giving_a_keep_out_of_range_names_an_int_which_builds() -> None:
+    def case(keep):
+        s = Scene()
+        a = s.beat(1)
+        s.timeline = a
+        t = Tracker()
+        t.step("value", lambda st: (st.value[0] + st.dt, 0.0), during=a)
+        trail = StepTrail(t, t, resolver=lambda fps: keep)
+        s.add(trail)
+        return s, trail
+
+    s, trail = case(-1)
+    _refused(s, trail.site, r"its resolver gave keep -1, not a whole number from 0 to 2\*\*32 - 1: return an `int`")
+    case(int(3))[0].to_wire()
+
+
+def test_a_layout_pose_of_a_node_not_on_the_scene_names_adding_it_which_builds() -> None:
+    def case(remedy: bool):
+        s = Scene()
+        iv = s.beat(1)
+        s.timeline = iv
+        row, a = Flex(), Path(*SQUARE)
+        row.add(a)
+        if remedy:
+            s.add(row)
+        s.layout_pose(row, {a: {"grow": 1}}, during=iv, site=("author.py", 9))
+        return s
+
+    _refused(case(False), ("author.py", 9), r"the layout pose at author\.py:9's node is Flex, which is not on this "
+                                            r"scene: add it, `scene\.add\(node\)`")
+    case(True).to_wire()
+
+
+def test_an_obstacle_not_on_the_scene_names_adding_it_hidden_which_builds() -> None:
+    def case(remedy: bool):
+        s = Scene()
+        label, obstacle = Path(*SQUARE), Path(*SQUARE)
+        label.set_avoid([(0, 0)], [obstacle], clearance=0.1)
+        if remedy:  # added, hidden, as worded
+            obstacle.visible = 0.0
+            s.add(obstacle)
+        s.add(label)
+        return s, label
+
+    s, label = case(False)
+    _refused(s, label.site, r"an obstacle Path avoids is Path, which is not on this scene")
+    case(True)[0].to_wire()
+
+
+@pytest.mark.parametrize("anchor", ["interval", "cue"])
+def test_a_constraint_of_another_scenes_anchor_names_this_scenes_which_builds(anchor) -> None:
+    def case(remedy: bool):
+        s, other = Scene(), Scene()
+        a = s.beat(1)
+        s.timeline = a
+        if anchor == "cue":
+            mark = s.cue("go", 0.5) if remedy else other.cue("go", 0.5)
+        else:
+            mark = (s if remedy else other).beat(1)
+            if remedy:
+                s.timeline = s.par(a, mark)
+        c = s.constrain(a.start, mark if anchor == "cue" else mark.start, lo=0, hi=0)
+        return s, c
+
+    s, c = case(False)
+    _refused(s, c.site, f"a constraint names an? {anchor} of another scene: name this scene's")
+    case(True)[0].to_wire()
+
+
+def test_a_read_of_a_node_not_on_the_scene_names_adding_it_hidden_which_builds() -> None:
+    def case(remedy: bool):
+        s = Scene()
+        far, g = Path(*SQUARE), Group()
+        g.opacity = far.read("opacity")
+        if remedy:
+            far.visible = 0.0
+            s.add(far)
+        s.add(g)
+        return s, g
+
+    s, g = case(False)
+    _refused(s, g.site, r"a read, Path\.property \d+\[0\], is Path, which is not on this scene: add it")
+    case(True)[0].to_wire()
+
+
+def test_a_view_group_not_on_the_scene_names_adding_it_which_builds() -> None:
+    def case(remedy: bool):
+        s = Scene()
+        view = Group()
+        s.view_group = view
+        if remedy:
+            s.add(view)
+        return s, view
+
+    s, view = case(False)
+    _refused(s, view.site, r"the view group is Group, which is not on this scene: add it, `scene\.add\(node\)`")
+    case(True)[0].to_wire()
+
+
+def test_a_clip_during_another_scenes_interval_names_this_scenes_which_builds() -> None:
+    def case(remedy: bool):
+        s = Scene()
+        iv = s.beat(1)
+        s.timeline = iv
+        g = Group()
+        clip = g.tween("opacity", to=0.0, during=iv if remedy else Scene().beat(1))
+        s.add(g)
+        return s, clip
+
+    s, clip = case(False)
+    _refused(s, clip.site, r"a clip on opacity runs during an interval of another scene: give it an interval of this "
+                           r"scene")
+    case(True)[0].to_wire()
+
+
+def test_intervals_in_no_group_name_the_timeline_which_builds() -> None:
+    s = Scene()
+    a, b = s.beat(1), s.beat(2)
+    _refused(s, a.site, r"2 intervals are in no group and scene\.timeline is not set: .*`scene\.timeline = "
+                        r"scene\.seq\(\.\.\.\)`")
+    s.timeline = s.seq(a, b)  # as worded
+    s.to_wire()
+
+
+def test_a_timeline_of_another_scene_names_this_scenes_which_builds() -> None:
+    s, other = Scene(), Scene()
+    s.beat(1)
+    s.timeline = other.beat(1)
+    _refused(s, s.timeline.site, r"scene\.timeline is an interval of another scene: set it to one of this scene's")
+    s.timeline = s._intervals[0]  # `scene.beat(...)`'s, as worded
+    s.to_wire()
+
+
+def test_an_undeclared_runtime_input_names_its_declaration_which_builds() -> None:
+    def case(remedy: bool):
+        s = Scene()
+        g = Group()
+        g.opacity = s.runtime_input("fade") * 0.5 if remedy else E.runtime_input(0) * 0.5
+        s.add(g)
+        return s, g
+
+    s, g = case(False)
+    _refused(s, g.site, r"is not a runtime input declared by this scene: declare it with "
+                        r"`scene\.runtime_input\(name, \.\.\.\)`")
+    case(True)[0].to_wire()
+
+
+def test_a_loop_variable_used_outside_its_loop_names_the_loops_result_which_builds() -> None:
+    def case(remedy: bool):
+        s = Scene()
+        g = Group()
+        kept = []
+
+        def body(k, total):
+            kept.append(k)
+            return total + k
+
+        out = E.loop(4, 0.0, body)
+        g.opacity = out / 10 if remedy else kept[0] / 10
+        s.add(g)
+        return s, g
+
+    s, g = case(False)
+    _refused(s, g.site, r"a loop variable is used outside its loop .* use what `loop\(\.\.\.\)` returns after it")
+    case(True)[0].to_wire()
+
+
+def test_mixed_updater_keys_name_the_unkeyed_steps_line() -> None:
+    s = Scene()
+    a = s.beat(1)
+    s.timeline = a
+    x, y = Tracker(), Tracker()
+    x.step("value", lambda st: (st.value[0] + st.dt, 0.0), during=a, updater=Updater(key=1))
+    clip = y.step("value", lambda st: (st.value[0] + st.dt, 0.0), during=a)
+    s.add(x, y)
+    _refused(s, clip.site, r"1 of the scene's 2 step-clip updaters have a key")
+
+
+def test_a_dissipating_trail_that_keeps_no_segment_names_a_longer_time_which_builds() -> None:
+    from palladion.plot.trail import trail
+
+    def case(seconds):
+        s = Scene(30)
+        a = s.beat(1)
+        s.timeline = a
+        dot = Group()
+        dot.tween("translation", to=(1.0, 0.0, 0.0), during=a)
+        path = trail(dot, during=a, dissipating_time=seconds)
+        s.add(dot, path)
+        return s, path
+
+    s, path = case(0.01)
+    _refused(s, path.site, r"dissipating_time 0\.01 keeps no segment at 30 fps .*: make it longer than one frame")
+    case(2 / 30)[0].to_wire()  # longer than one frame, as worded
+
+
+def test_a_rechoice_of_a_node_that_states_no_avoid_names_set_avoid_which_builds() -> None:
+    def case(remedy: bool):
+        s = Scene()
+        obstacle, label = Path(*SQUARE), Path(*SQUARE)
+        s.add(obstacle, label)
+        label.set_avoid([(0, 0)], [obstacle], clearance=0.1)
+        iv = s.beat(1)
+        s.timeline = iv
+        s.rechoice(label, during=iv, site=("author.py", 9))
+        label.set_avoid(None)
+        if remedy:  # `node.set_avoid(candidates, obstacles, clearance=...)`, as worded
+            label.set_avoid([(0, 0), (2, 0)], [obstacle], clearance=0.1)
+        return s
+
+    _refused(case(False), ("author.py", 9), r"Path states no avoid, and a re-choice is of a node that does: state its "
+                                            r"avoidance first, `node\.set_avoid\(candidates, obstacles, clearance=")
+    case(True).to_wire()
+
+
+def test_a_pose_of_a_member_no_longer_held_names_keeping_it_which_builds() -> None:
+    def case(remedy: bool):
+        s = Scene()
+        iv = s.beat(1)
+        s.timeline = iv
+        row, a, b = Flex(), Path(*SQUARE), Path(*SQUARE)
+        row.add(a, b)
+        s.add(row)
+        if not remedy:  # the member leaves the container after its pose was declared
+            s.layout_pose(row, {a: {"grow": 1}}, during=iv, site=("author.py", 9))
+            row.children.remove(a)
+            a.parent = None
+            s.add(a)
+        else:  # the pose declared after the children last change, as worded
+            row.children.remove(a)
+            a.parent = None
+            s.add(a)
+            s.layout_pose(row, {b: {"grow": 1}}, during=iv, site=("author.py", 9))
+        return s
+
+    _refused(case(False), ("author.py", 9), r"Path is no longer a child of Flex: declare the pose after the "
+                                            r"container's children last change")
+    case(True).to_wire()

@@ -415,7 +415,7 @@ def test_a_reads_frame_must_be_in_the_scene() -> None:
     s.add(sq)
     s.timeline = s.beat(1)
     sq.opacity = sq.read_world(12, frame=Group())
-    with pytest.raises(ValueError, match="frame that is not in this scene"):
+    with pytest.raises(ValueError, match="the frame a read, .*, answers in, is Group, which is not on this scene"):
         s.to_wire()
 
 

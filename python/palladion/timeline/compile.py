@@ -666,6 +666,7 @@ class Compiler(PresenceMixin):
             self._guard()  # once the declarations and `stepped` are closed (G2)
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         self.never_on_screen()
+        self._hooks("_check_placed")  # on the tree the wire writes (a morph's end another scene holds)
         self.trackers()
         if "lens" in self.__dict__:
             self.lens.check_live()
