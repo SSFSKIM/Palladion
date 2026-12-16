@@ -208,7 +208,11 @@ def test_what_an_item_only_reads_is_named_too() -> None:
         item = make(sq, d)
         here = sys._getframe().f_lineno; d.shift(P.RIGHT)  # noqa: E702
         s.timeline = TL.Sequential(item)
-        assert [w.lineno for w in warned(s)] == [here]
+        (w,) = warned(s)
+        assert w.lineno == here
+        e = str(w.message)  # it references `d`, and does not animate it
+        assert "that references it was made" in e and f"before the first item that references {d!r} is made" in e, e
+        assert "made to animate it" not in e
 
 
 def test_a_setter_edit_is_named_once_at_its_line_and_a_later_node_write_still_at_the_item() -> None:
@@ -249,3 +253,20 @@ def test_repeated_animations_and_resets_ask_each_item_its_family_once(monkeypatc
     monkeypatch.setattr(edits, "_family", counted)
     assert len(warned(s)) == 1  # one edit line, named once at the earliest animation
     assert calls[0] <= 5 * len(items), calls[0]  # was about N^3 / 2
+
+
+def test_an_opacity_write_on_a_node_that_draws_nothing_of_its_own_names_a_fade_that_builds() -> None:
+    """A group's node paints nothing itself: no paint setter stands for its opacity, and the
+    alternative named is a fade of what it holds, which builds."""
+    g = P.VGroup(P.Square())
+    s = TL.Scene(fps=10, frame_clock="manim")
+    write = P.Write(g)
+    g.node.opacity = 0.5
+    s.timeline = TL.Sequential(write)
+    texts = [str(w.message) for w in warned(s)]
+    assert any("draws nothing of its own" in t and "`FadeOut(mob)`" in t for t in texts), texts
+    assert all("set_opacity" not in t for t in texts if "draws nothing" in t), texts
+    mob = P.VGroup(P.Square())
+    s = TL.Scene(fps=10, frame_clock="manim")
+    s.timeline = TL.Sequential(P.Write(mob), P.FadeOut(mob))
+    clean(s)

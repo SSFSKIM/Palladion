@@ -286,26 +286,50 @@ def _node_setter(h, node, prop: str) -> str | None:
     return f"set_{'fill' if which == 'fill' else 'stroke'}({key}={num(v) if key == 'opacity' else '...'}, family=False)"
 
 
+def _animates(item, h) -> bool:
+    """Whether `item` acts on `h` (its node among the item's subjects), else it only
+    references it (a spotlight's focus, a fade's `target_position`)."""
+    node = h.__dict__.get("node")
+    try:
+        nodes = item.subjects()
+    except Exception:  # noqa: BLE001 - an item that answers no subjects: said as acting on it
+        return True
+    return node is None or any(n is node for n in nodes)
+
+
+def _paints(h) -> bool:
+    try:
+        return bool(h._paints())
+    except (AttributeError, TypeError):
+        return False
+
+
 def _warn_node(h, node, prop: str, item) -> None:
     import warnings
 
     name = _spoken(item)
     file, line = item.site if item.site and item.site[1] > 0 else call_site()
     setter = _node_setter(h, node, prop)
+    v = _number(_paint(node).get(prop))
+    shown = "..." if v is None else f"{v:g}"
     if setter is not None:
         at = f"give it to a zero-length animation there (`mob.animate(run_time=0).{setter}`)"
-    else:
-        v = _number(_paint(node).get(prop))
+    elif _paints(h):
         at = ("no handle setter writes a shape's own opacity: give its paint that opacity there instead "
-              f"(`mob.animate(run_time=0).set_opacity({'...' if v is None else f'{v:g}'}, family=False)`, which sets "
-              "its fill's and its stroke's opacity apart, where the node's opacity scales them composited), or fade "
-              "it there (`FadeOut(mob)`, `FadeIn(mob)`)")
+              f"(`mob.animate(run_time=0).set_opacity({shown}, family=False)`, which sets its fill's and its "
+              "stroke's opacity apart, where the node's opacity scales them composited), or fade it there "
+              "(`FadeOut(mob)`, `FadeIn(mob)`)")
+    else:
+        at = ("no handle setter writes the opacity of a node that draws nothing of its own: fade what it holds "
+              "there (`FadeOut(mob)`, `FadeIn(mob)`, which write the opacity of its nodes)")
+    acts = _animates(item, h)
+    did = "was made to animate it" if acts else "was made, which references it,"
+    what = "that animation" if acts else "that item"
     warnings.warn_explicit(BaseEditWarning(
         f"{h!r}'s node ({type(node).__name__} node{_key(node)}) has its {prop} written (`node.{prop} = ...`, "
-        f"now {_value(node, prop)}) after the {name} at this line was made to animate it, and the timeline plays "
-        f"every animation from the node's base, so the write shows from the first frame, before that animation. "
-        f"To hold from the scene's start, write it before the {name} is made; to start at a point of the timeline, "
-        f"{at}"),
+        f"now {_value(node, prop)}) after the {name} at this line {did} and the timeline plays every item from "
+        f"the node's base, so the write shows from the first frame, before {what}. To hold from the scene's "
+        f"start, write it before the {name} is made; to start at a point of the timeline, {at}"),
         BaseEditWarning, file, line)
 
 
@@ -317,7 +341,9 @@ def _warn(e: Edit, h, item) -> None:
     what = f"`.{e.method} = ...`" if e.prop else f"{e.method}(...)"
     name = _spoken(item) + (f" {item.key!r}" if getattr(item, "key", None) is not None else "")
     at = f" at {item.site[0].rsplit('/', 1)[-1]}:{item.site[1]}" if item.site and item.site[1] > 0 else ""
-    start = f"to hold from the scene's start, make the edit before the first animation of {h!r} is made"
+    acts = _animates(item, h)
+    first = f"the first animation of {h!r}" if acts else f"the first item that references {h!r}"
+    start = f"to hold from the scene's start, make the edit before {first} is made"
     if e.members:
         how = (f"{start}; to change them at a point of the timeline, animate the members themselves there "
                "(`FadeOut(*rest)` for what remains of the group, `FadeIn(x)` or `Add(x)` for one that joins)")
@@ -328,9 +354,10 @@ def _warn(e: Edit, h, item) -> None:
     else:
         form = _RECORDED_AS.get(e.method, f"{e.method}(...)")
         how = f"{start}; to start at a point of the timeline, put `mob.animate(run_time=0).{form}` among the items there"
+    did, that = ("was made to animate it", "that animation") if acts else ("that references it was made", "that item")
     warnings.warn_explicit(BaseEditWarning(
-        f"{what} edits the base of {h!r} after the {name}{at} was made to animate it, and the timeline plays that "
-        f"animation from the base, so the edit shows from the first frame, before that animation. "
+        f"{what} edits the base of {h!r} after the {name}{at} {did}, and the timeline plays {that} from the "
+        f"base, so the edit shows from the first frame, before {that}. "
         f"{how[0].upper()}{how[1:]}"), BaseEditWarning, e.site[0], e.site[1])
 
 

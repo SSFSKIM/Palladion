@@ -23,9 +23,18 @@ an item with none by its line in the read's file, and one written in another fil
 taken as made before), whose clip ends other
 than where it starts or not on a number. An `.animate` chain that has a view of the
 handle answers the read itself, as its chain leaves it (the view's answer, in the boxes it
-captured at the chain's start, taken at the base where the chain starts from it,
-`_at_base`): named where that differs from the base by more than `TOLERANCE`. Any other writer may move it, and is named as such.
-A chain never played writes no clip, and names nothing.
+captured at the chain's start, taken at the base, `_at_base`), where that number is proved,
+and is named with it where it differs from the base by more than `TOLERANCE`. Any other
+writer may move it, and is named as such. A chain never played writes no clip, and names
+nothing.
+
+The warning states a number ("moves it to X") only where the number is proved, which is
+three things together: the chain's change is known from the base (every box it read is one
+the view captured at its start); every node whose box is substituted, the read handle's and
+each operand's (its family and the nodes above it), holds its base when the chain's clip
+starts; and the chain's rate function, and each group's it plays in, reach 1 at its end.
+Everywhere else it says the chain "may move it", which is never wrong. A move proved
+within `TOLERANCE` is never named.
 
 The check names a read and does not refuse: a read beside the animation in one play
 reads the base in Manim too, and no rule here tells that one from a read after it.
@@ -267,24 +276,57 @@ def _base_box(h, channel: str, component: int) -> float:
     raise _NotNumbers
 
 
+def _ends_at_one(x) -> bool:
+    """Whether `x`'s rate function (none: the identity) reaches 1 at its end, so what it
+    animates ends where the requested change puts it."""
+    from palladion import expr as X
+
+    rate = getattr(x, "rate_func", None)
+    if rate is None:
+        return True
+    try:
+        v = rate(1.0)
+        v = X._evaluate(v) if isinstance(v, X.Expr) else float(v)
+    except Exception:  # noqa: BLE001 - a rate not evaluated here: not proved
+        return False
+    return abs(v - 1.0) <= 1e-9
+
+
 def _at_base(compiler, h, w, answer) -> np.ndarray | None:
-    """A chain's view's answer in numbers: the view answers in the boxes it captured at the
-    chain's start, each taken here at its handle's base, which is what the engine reads
-    there where every clip of the chain starts from the base (a clip before it of what the
-    read answers, or one the tree does not order against it, leaves None: it may move it)."""
+    """A chain's view's answer in numbers, where it is proved (the module's docstring): the
+    view answers in the boxes it captured at the chain's start, each taken here at its
+    handle's base, which is what the engine reads there where every node whose box is taken
+    (the read handle's and each operand's: its family and the nodes above it) holds its
+    base when the chain starts, and the chain's rate, and each group's it plays in, reach 1
+    at its end. Else None: it may move it."""
     from palladion import expr as X
     from palladion.timeline.compile import _numbers
 
+    leaves = []  # the leaves the chain's clips are written over: what it is ordered by
     for node, props in _nodes(h):
         for prop in props:
-            for leaf, by, _end, _begin in compiler.written.get((id(node), prop), ()):
-                if not any(a is w for a in by):
-                    continue
-                start = compiler.held(node, prop, at=leaf)
+            for leaf, by, _e, _b in compiler.written.get((id(node), prop), ()):
+                if any(a is w for a in by) and all(leaf is not x for x in leaves):
+                    leaves.append(leaf)
+    if not leaves or not _ends_at_one(w) or not all(_ends_at_one(x) for x in leaves):
+        return None
+
+    def at_base(handle) -> bool:
+        for node, props in _nodes(handle):
+            for prop in props:
+                if not compiler.written.get((id(node), prop)) and not node.clips(prop):
+                    continue  # nothing animates it: it holds its base
                 base = _numbers(node.base(prop), getattr(type(node), prop).components)
-                if start is None or base is None or any(abs(a - b) > 1e-12 for a, b in zip(start, base, strict=True)):
-                    return None
+                if base is None:
+                    return False
+                for leaf in leaves:
+                    start = compiler.held(node, prop, at=leaf)
+                    if start is None or any(abs(a - b) > 1e-12 for a, b in zip(start, base, strict=True)):
+                        return False
+        return True
+
     handles = {id(v._real.node): v._real for v in w._views.views.values() if getattr(v._real, "node", None) is not None}
+    proved: dict = {}
 
     class Base(X._Eval):
         def value(self, e, frame):
@@ -293,6 +335,10 @@ def _at_base(compiler, h, w, answer) -> np.ndarray | None:
             t = e.owner
             h = handles.get(id(t.node))
             if not t.captured or t.frame is not None or t.channel not in ("anchor_box", "points_box") or h is None:
+                raise _NotNumbers
+            if id(h) not in proved:
+                proved[id(h)] = at_base(h)
+            if not proved[id(h)]:
                 raise _NotNumbers
             v = self.memo.get(id(e))
             if v is None:

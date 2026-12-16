@@ -189,3 +189,29 @@ def test_a_chain_made_before_the_read_and_grouped_after_it_is_named() -> None:
     assert (w.filename, w.lineno) == (__file__, here)
     assert "the `.animate` chain at test_plain_reads.py:" in str(w.message)
     assert "moves it to (1.92, 0, 0)" in str(w.message)
+
+
+def test_a_chain_that_read_an_operand_an_earlier_play_moved_states_no_number() -> None:
+    """`d.animate.move_to(target)` captured the target where an earlier chain left it, not at its
+    base: the number is not proved, so the read is named as one the chain may move."""
+    d, target = P.Dot(), P.Square().shift(P.UP)
+    s = _scene(d, target)
+    first = target.animate.shift(2 * P.RIGHT)
+    second = d.animate.move_to(target)
+    x = d.get_left()
+    s.timeline = TL.Sequential(first, second, P.Create(_line_at(x)))
+    [w] = named(s)
+    assert "may move it" in str(w.message) and "moves it to" not in str(w.message), str(w.message)
+
+
+def test_a_chain_whose_rate_does_not_end_at_one_states_no_number() -> None:
+    """The view is the change requested; a rate that ends elsewhere (there and back, half way)
+    leaves the object elsewhere, so no number is stated, and a subpixel end is never a wrong one."""
+    for rate in (P.there_and_back, lambda t: t / 2, lambda t: t * 0.002):
+        d = P.Dot()
+        s = _scene(d)
+        move = d.animate(rate_func=rate).shift(2 * P.RIGHT)
+        x = d.get_left()
+        s.timeline = TL.Sequential(move, P.Create(_line_at(x)))
+        texts = [str(w.message) for w in named(s)]
+        assert all("moves it to" not in t for t in texts), texts
