@@ -458,8 +458,10 @@ def _text_items(structure: Structure) -> set[int]:
 
 
 def _refuse_cut(tex: str, spans, eq) -> None:
-    """Refuses a selection by TeX whose span cuts a shaped cluster of text (a ligature):
-    that glyph is one item, which no selection takes in part."""
+    """Refuses a selection by TeX whose span cuts a glyph of the paragraph's text (a
+    ligature's cluster, or any glyph over several characters): it is one item, which no
+    selection takes in part. A formula's items are mathematics, which the containment
+    rule decides alone."""
     st = eq._structure
     src = eq.node.source.encode()
     for k in sorted(_text_items(st)):
@@ -469,7 +471,7 @@ def _refuse_cut(tex: str, spans, eq) -> None:
         for sp in spans:
             if r[0] < sp.end and sp.start < r[1] and not sp.holds(r):
                 raise ValueError(f"{tex!r} cuts the glyph {src[r[0]:r[1]].decode(errors='replace')!r} of "
-                                 f"{type(eq).__name__} {eq.tex_string!r} (a ligature, set as one glyph): isolate "
+                                 f"{type(eq).__name__} {eq.tex_string!r} (one glyph over those characters, as a ligature is): isolate "
                                  f"{tex!r} at construction (substrings_to_isolate, or a tex_to_color_map key), whose "
                                  "group markers set it apart as Manim's do")
 

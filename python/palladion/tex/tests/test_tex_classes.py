@@ -41,7 +41,8 @@ def test_tex_parts_meet_at_manims_marker_and_math_parts_at_a_space(fake) -> None
     t = Tex(r"$\pi$", "$x$")
     assert t.node.source == r"$\pi$$x$" and t.node.markers == (0, 5, 8)  # the marker parts \pi from x
     assert [sources(p) for p in t] == [[(1, 4)], [(6, 7)]]
-    assert [sources(p) for p in Tex(r"$\pi", "x$")] == [[(1, 4)], [(4, 5)]]
+    # the marker inside `\pix` ends the control word (the library reads it so, test_library.py)
+    assert Tex(r"$\pi", "x$").node.markers == (0, 4, 6)
     # A part seam is a token boundary, as Manim's group marker makes it: a control word
     # ending a part never takes the next part's letters; all else is joined as written.
     sq = MathTex(r"\sq", "rt{x}", arg_separator="")
