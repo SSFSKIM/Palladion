@@ -142,3 +142,8 @@ target_compile_options(pq-hidden PRIVATE -Wall -Wextra -ffp-contract=off)
 target_include_directories(pq-hidden PRIVATE "${CMAKE_BINARY_DIR}" "${t0}")
 target_link_libraries(pq-hidden PRIVATE pld_render_tier0)
 set_target_properties(pq-hidden PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+add_executable(pq-pan EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/pan.cpp")
+target_compile_options(pq-pan PRIVATE -Wall -Wextra -ffp-contract=off)
+target_link_libraries(pq-pan PRIVATE pq-local-rows)
+set_target_properties(pq-pan PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
