@@ -3937,11 +3937,12 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
         "      - if: always()",
         "        uses: actions/upload-artifact@v7",
         "        with:",
-        f"          name: gate-{h}-{name}" + ("-${{ matrix.shard }}" if n > 1 else ""),
+        # one record per attempt: a rerun keeps the earlier attempt's logs beside its own, and the
+        # judge reads each lane's latest attempt (ci_verify)
+        f"          name: gate-{h}-{name}" + ("-${{ matrix.shard }}" if n > 1 else "") + "-a${{ github.run_attempt }}",
         "          path: ${{ runner.temp }}/gate",
         "          if-no-files-found: ignore",
         "          retention-days: 7",
-        "          overwrite: true  # a rerun of the job replaces its record, which the judge then reads",
     ]
     if builder:
         out += [
@@ -4096,15 +4097,21 @@ def ci_verify(cfg: Config, host: str, lanes_dir: Path, head: str, needs: dict) -
                 consumers.add(k)
                 changed = True
     expected = {k for k in nodes if k not in consumers}
+    # A job's record is named for its attempt (`-a<N>`, lane_job): a rerun leaves the earlier
+    # attempts' records beside its own, and the latest attempt of each lane shard is the one judged.
+    def attempt(d: Path) -> int:
+        m = re.search(r"-a(\d+)$", d.name)
+        return int(m.group(1)) if m else 0
+
     runs: dict[tuple[str, int], tuple[Path, dict]] = {}
-    for p in sorted(lanes_dir.glob("*/summary.json")):
+    for p in sorted(lanes_dir.glob("*/summary.json"), key=lambda p: (attempt(p.parent), p.parent.name)):
         try:
             s = json.loads(p.read_text())
         except (OSError, ValueError) as e:
             problems.append(f"{p.parent.name}: an unreadable summary ({e})")
             continue
         key = (s.get("lane") or "", (s.get("shard") or [1, 1])[0])
-        if key in runs:
+        if key in runs and attempt(runs[key][0]) == attempt(p.parent):
             problems.append(f"lane {key[0]} shard {key[1]}: two runs ({runs[key][0].name}, {p.parent.name})")
         runs[key] = (p.parent, s)
     known = {(lane["name"], k) for lane in lanes for k in range(1, lane.get("shards", 1) + 1)}
