@@ -7,9 +7,10 @@ from collections import defaultdict
 from statistics import median
 
 if __package__:
-    from . import interaction, stages
+    from . import interaction, lossless, stages
 else:
     import interaction
+    import lossless
     import stages
 
 PLAN = "palladion.c11.plan/1"
@@ -106,6 +107,8 @@ def make_plan(spec):
     require(_positive(reps), "invalid repetitions")
     jobs = []
     for case in spec["cases"]:
+        if lossless.selected(case):
+            lossless.check_plan(case, spec)
         for i, seed in enumerate(seeds):
             for rep in range(reps):
                 shift = (i + rep) % len(arms)
@@ -204,6 +207,8 @@ def _direct_encode(rows):
 
 def _stats(rows):
     counters = {}
+    if lossless.selected(rows[0]["case"]):
+        counters["lossless"] = lossless.totals(rows)
     if "requests" in rows[0]["case"]:
         counters["interaction"] = interaction.summarize(rows)
     if all("first_ns" in r for r in rows):
@@ -346,6 +351,8 @@ def judge(plan, rows):
         if len({r["parity_ref"] for arm in group.values() for r in arm}) > 1:
             problems[name].append(dict(reason="different parity reference"))
         if name not in problems:
+            if lossless.selected(case):
+                lossless.validate(case, [r for arm in group.values() for r in arm])
             pairs.extend(_pair(case, group[a], group[b]) for a, b in contrasts)
     return dict(format=REPORT, plan_sha256=pin, observations_sha256=digest(rows),
                 expected=len(jobs), observed=len(seen), gaps=dict(problems), comparisons=pairs)
