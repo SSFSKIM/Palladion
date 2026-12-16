@@ -1,6 +1,6 @@
 // pld-exprnodes-refit <artifact directory | artifact>...: the CPU refit of engine.expr_surface's calibration sitting
 // (Check.CalibrateStampFree) from its artifacts (calibrate_fit.h; N3's calibrate_io.h), on N3's exact solver. No device:
-// each artifact's one spec is rebuilt through calibration_spec for the artifact's run and class and refitted
+// each artifact's one spec is rebuilt through calibration_spec for the artifact's run, class and recorded D and refitted
 // (refit_calibration, refused by name where the rebuilt spec is not the recorded one), and the fit printed as the
 // sitting prints it. A directory stands for the six artifacts in it. The only path by which a Calibrated row reaches
 // cost.cpp. Eligibility is N3's: the reader refuses a point that claims eligibility without hardware, no validation and
@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
     check::CalibrationSpec rebuilt;
     for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel})
       for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags})
-        if (calibration_fit_name(ev, p) == name) known = true, rebuilt = calibration_spec(ev, p, art->run_id, art->device_class).spec;
+        if (calibration_fit_name(ev, p) == name) known = true, rebuilt = calibration_spec(ev, p, art->run_id, art->device_class, art->specs.front().spec.dispatches).spec;
     std::printf("calibrate-expr refit %s run=%s class=%s points=%zu\n", path.c_str(), art->run_id.c_str(),
                 art->device_class ? palladion::gpu::className(*art->device_class) : "na", art->points.size());
     if (!known) {

@@ -6,12 +6,15 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <set>
 
+#include "calibrate_fit.h"
 #include "calibrate_sweep.h"
 #include "fixtures.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/render/exprnodes/cost.h"
+#include "palladion/render/exprnodes/node.h"
 #include "palladion/render/exprnodes/package.h"
 
 namespace palladion::render::exprnodes::test {
@@ -150,6 +153,93 @@ TEST(ExprConsumers, TheFitSweepIsAdmittedByTheProvisionalRows) {
               double(judge) / 1e9);
   EXPECT_GT(fit, 6'000'000'000ull);
   EXPECT_LT(judge, 6'000'000'000ull);
+}
+
+// The lowered plan's charge at the sitting's tight points (the coordinator's check, 2026-12-16): for each Calibrated
+// fix-up and flags row of the table, every point that determines its fixed term (fixed_determination) is priced as the
+// planner prices it: the point's frame instantiated with the table's registry on trace apple_tile, its work's PassCut
+// for the pass, and the point's own chunks (their units, from the artifact) summed through PassCut::at. That charge is
+// at most the measured time (the point's target: median less min(empty median, B) a bracket) times the headroom (1.10),
+// the whole-chunk bound (2: the single check proves fix-up's and flags' fixed term at twice its stage-1 figure) and
+// N3's tightness (1 + kTightWithin). Prints the ratio for every point. Runs on a sitting's six artifacts, named by
+// PLD_EXPRNODES_SITTING (a directory); skipped without it.
+TEST(ExprConsumers, TheLoweredPlanChargesTheSittingsTightPointsWithinTheirBound) {
+  const char* dir = std::getenv("PLD_EXPRNODES_SITTING");
+  if (!dir || !*dir) GTEST_SKIP() << "PLD_EXPRNODES_SITTING names no sitting's artifacts";
+  std::vector<std::string> paths;
+  for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel})
+    for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags})
+      paths.push_back(std::string(dir) + "/" + calibration_artifact_file(calibration_fit_name(ev, p)));
+  std::string error;
+  const std::vector<SittingFit> fits = refit_sitting(paths, &error);
+  ASSERT_EQ(error, "");
+  auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
+  const double bound = 2.0 * 1.10 * (1 + graph::check::kTightWithin);
+  std::size_t judged = 0, over = 0;
+  for (const SittingFit& f : fits) {
+    if (f.pass == Pass::Evaluate) continue;
+    const Coefficients table = coefficients(gpu::DeviceClass::AppleTile, f.ev);
+    if (table.provenance[int(f.pass)] != graph::Cost::Provenance::Calibrated) continue;
+    ASSERT_FALSE(f.c.refused) << f.name << ": " << f.c.refusal;
+    const FixedDetermination d = fixed_determination(f.name, f.art.points, f.c);
+    ASSERT_GT(d.points.size(), 0u) << f.name;
+    const CalDesign design = calibration_design(*dev, {f.ev});
+    ASSERT_EQ(design.error, "");
+    for (const FixedDetermination::Point& pt : d.points) {
+      // The artifact's point (at the pass it entered at: its larger target) and the design's run of the same name.
+      const graph::check::SweepPoint* q = nullptr;
+      for (const graph::check::SweepPoint& x : f.art.points)
+        if (x.shape == pt.shape && x.chunks == pt.chunks && (!q || x.median_ps > q->median_ps)) q = &x;
+      ASSERT_NE(q, nullptr) << pt.shape;
+      const std::string run = pt.shape.substr(0, pt.shape.rfind('.')) + ".K" + std::to_string(pt.chunks);
+      const CalRun* r = nullptr;
+      for (const CalRun& x : design.runs)
+        if (x.name == run) r = &x;
+      ASSERT_NE(r, nullptr) << run;
+      const CalSet& set = design.sets[r->set];
+      const auto reg = f.ev == Evaluator::Tape ? tape_registry() : kernel_registry(set.pkg);
+      FrameSetup fs(*dev, reg, r->frame, set.pkg, *set.res, r->steps);
+      ASSERT_EQ(fs.error, "") << run;
+      const graph::Instantiated in = graph::instantiate(fs.ic);
+      ASSERT_TRUE(in.instance) << run << ": " << in.error;
+      const graph::PassCut* cut = nullptr;
+      for (const graph::Work& w : in.instance->works)
+        if ((w.implementation == kTapeImplementation || w.implementation == kKernelImplementation) && int(f.pass) < int(w.cuts.size()))
+          cut = &w.cuts[int(f.pass)];
+      ASSERT_NE(cut, nullptr) << run;
+      std::size_t unit_at = 0;
+      while (unit_at < q->columns.size() && q->columns[unit_at].first != "unit") ++unit_at;
+      ASSERT_LT(unit_at, q->columns.size());
+      double charge_ps = 0, at_recorded_ps = 0;
+      std::string units;
+      for (std::size_t k = 0; k < q->chunk_columns.size(); ++k) {
+        const std::uint64_t u = q->chunk_columns[k][unit_at];
+        charge_ps += double(cut->at(u));
+        // The same chunk charged at the dispatches it recorded (one dispatch's figure, the fixed term again for each
+        // further one; these passes have no per-dispatch count): what an exact charge would give. Printed only.
+        const std::uint32_t rec = k < q->chunk_dispatches.size() ? q->chunk_dispatches[k] : cut->dispatches;
+        at_recorded_ps += double(cut->single(u)) + double(rec > 0 ? rec - 1 : 0) * double(cut->fixed_ps);
+        units += (units.empty() ? "" : ",") + std::to_string(u);
+      }
+      const double ratio = pt.target_ps > 0 ? charge_ps / pt.target_ps : 0;
+      const double ratio_at_recorded = pt.target_ps > 0 ? at_recorded_ps / pt.target_ps : 0;
+      ++judged, over += ratio > bound;
+      std::printf("consumer plan-charge fit=%s point=\"%s\" K=%u chunk_units=%s recorded_dispatches=%s declared_dispatches=%u "
+                  "fixed_share=%.1f%% target_ns=%.0f plan_ns=%.0f ratio=%.3f bound=%.3f%s at_recorded_ns=%.0f ratio_at_recorded=%.3f\n",
+                  f.name.c_str(), pt.shape.c_str(), pt.chunks, units.c_str(),
+                  [&] {
+                    std::string d;
+                    for (std::uint32_t n : q->chunk_dispatches) d += (d.empty() ? "" : ",") + std::to_string(n);
+                    return d;
+                  }().c_str(),
+                  cut->dispatches, 100 * pt.share, pt.target_ps / 1000, charge_ps / 1000, ratio, bound,
+                  ratio > bound ? " OVER" : "", at_recorded_ps / 1000, ratio_at_recorded);
+      EXPECT_LE(ratio, bound) << f.name << " " << pt.shape << " K=" << pt.chunks
+                              << ": the lowered plan charges past the measured time's bound";
+    }
+  }
+  std::printf("consumer plan-charge judged=%zu over=%zu\n", judged, over);
+  EXPECT_GT(judged, 0u);
 }
 
 }  // namespace

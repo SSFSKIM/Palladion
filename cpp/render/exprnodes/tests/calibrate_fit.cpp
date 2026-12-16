@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <map>
+#include <tuple>
 #include <filesystem>
 #include <fstream>
 
@@ -31,11 +32,12 @@ std::vector<std::string> calibration_terms(Pass p) {
   return {"fixed", "unit", kSeamScan};
 }
 
-check::NamedSpec calibration_spec(Evaluator ev, Pass p, const std::string& run_id, std::optional<gpu::DeviceClass> cls) {
+check::NamedSpec calibration_spec(Evaluator ev, Pass p, const std::string& run_id, std::optional<gpu::DeviceClass> cls,
+                                  std::optional<std::uint32_t> dispatches) {
   check::NamedSpec n;
   n.name = calibration_fit_name(ev, p);
   n.spec.terms = calibration_terms(p);
-  n.spec.dispatches = kDispatches[int(p)];
+  n.spec.dispatches = dispatches ? *dispatches : kDispatches[int(p)];
   n.spec.run_id = run_id;
   n.spec.device_class = cls;
   return n;
@@ -154,6 +156,7 @@ FixedDetermination fixed_determination(const std::string& name, std::span<const 
     const double share = row > 0 ? double(fixed_part / row) : 0.0;
     const bool accepting = share >= kFixedShareToAccept;
     ++out.determining, out.accepting += accepting;
+    out.points.push_back({q.shape, q.chunks, double(e.target), share, std::string(how) == "single check tight"});
     out.best_share = std::max(out.best_share, share);
     char b[240];
     std::snprintf(b, sizeof b, " K=%u (sweep pass %u) grid=%s units_a_chunk=%llu %s: target %.0f ns, estimate %.0f ns, fixed share %.1f%%",
@@ -180,6 +183,51 @@ FixedDetermination fixed_determination(const std::string& name, std::span<const 
        " accepting=" + std::to_string(out.accepting) + " best_share=" + b + " raised=" + (raised ? "yes" : "no") +
        " accepted=" + (out.accepted ? "yes" : "no"));
   return out;
+}
+
+std::vector<SittingFit> refit_sitting(const std::vector<std::string>& paths, std::string* error) {
+  std::vector<SittingFit> fits;
+  std::vector<check::CalibrationSpec> specs;
+  std::vector<std::uint64_t> bs;
+  for (const std::string& path : paths) {
+    std::string e;
+    std::optional<check::CalibrationArtifact> art = check::read_calibration_artifact(path, &e);
+    if (!art) return *error = path + ": " + e, std::vector<SittingFit>{};
+    if (art->specs.size() != 1) return *error = path + ": not one spec", std::vector<SittingFit>{};
+    if (art->refused) return *error = path + ": the run is refused", std::vector<SittingFit>{};
+    if (!fits.empty() && art->run_id != fits.front().art.run_id) return *error = path + ": another run", std::vector<SittingFit>{};
+    SittingFit f;
+    f.name = art->specs.front().name;
+    bool known = false;
+    check::CalibrationSpec rebuilt;
+    for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel})
+      for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags})
+        if (calibration_fit_name(ev, p) == f.name)
+          known = true, f.ev = ev, f.pass = p, rebuilt = calibration_spec(ev, p, art->run_id, art->device_class, art->specs.front().spec.dispatches).spec;
+    if (!known) return *error = path + ": no fit is named " + f.name, std::vector<SittingFit>{};
+    bs.push_back(check::refit_calibration(*art, f.name, rebuilt).bracket_ns);
+    f.art = std::move(*art);
+    specs.push_back(rebuilt);
+    fits.push_back(std::move(f));
+  }
+  using Key = std::tuple<std::string, std::uint32_t, check::RunGranularity, std::vector<std::uint32_t>>;
+  std::map<Key, std::size_t> at;
+  std::vector<check::PassPoint> pooled;
+  for (std::size_t i = 0; i < fits.size(); ++i)
+    for (const check::SweepPoint& p : fits[i].art.points) {
+      if (!p.median_ps || !p.empty_median_ps) continue;
+      const Key k{p.shape, p.chunks, p.granularity, p.chunk_dispatches};
+      const auto [it, fresh] = at.try_emplace(k, pooled.size());
+      if (fresh) pooled.push_back({p.shape, p.chunks, p.granularity, {}});
+      const std::int64_t sub = std::int64_t(std::min<std::uint64_t>(*p.empty_median_ps, bs[i] * 1000)) * p.brackets;
+      pooled[it->second].readings.push_back({p.pass, *p.median_ps, std::int64_t(*p.median_ps) - sub});
+    }
+  const check::SittingVerdict v = check::judge_sitting(pooled);
+  for (std::size_t i = 0; i < fits.size(); ++i) {
+    specs[i].sitting = v;
+    fits[i].c = check::refit_calibration(fits[i].art, fits[i].name, specs[i]);
+  }
+  return fits;
 }
 
 void print_sitting_verdict(const std::string& run_ids, std::size_t artifacts, const check::SittingVerdict& v) {

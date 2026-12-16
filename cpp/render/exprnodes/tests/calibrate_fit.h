@@ -30,9 +30,13 @@ std::string calibration_artifact_file(const std::string& fit_name);
 std::vector<std::string> calibration_terms(Pass p);
 /// The six specs, in (evaluator, pass) order, for the run and the class: the terms, D = kDispatches, N3's defaults else.
 std::vector<graph::check::NamedSpec> calibration_specs(const std::string& run_id, std::optional<gpu::DeviceClass> cls);
-/// The spec of one fit, as calibration_specs builds it.
+/// The spec of one fit, as calibration_specs builds it. `dispatches`: D, the measured template's declared
+/// Cost::dispatches; none takes today's declaration (kDispatches), as a sitting does. A refit passes the D its artifact
+/// recorded: D is a fact of the sitting (every point records the declaration it was measured under, and N3 checks them
+/// equal), so a refit of an earlier sitting stays its own after the declaration moves.
 graph::check::NamedSpec calibration_spec(Evaluator ev, Pass p, const std::string& run_id,
-                                         std::optional<gpu::DeviceClass> cls);
+                                         std::optional<gpu::DeviceClass> cls,
+                                         std::optional<std::uint32_t> dispatches = std::nullopt);
 
 /// Where the sitting was refused after its measurement (check.sh's GPU-quiet guard, gpu_quiet.sh, writes REFUSED beside
 /// the artifacts): its first line, the reason; none where the directory of `path` (an artifact, or the directory
@@ -65,9 +69,31 @@ struct FixedDetermination {
   std::size_t accepting = 0;       // of those, with a share of kFixedShareToAccept or more
   double best_share = 0;           // the largest share among them
   bool accepted = true;
+  /// Each determining point: its shape and K, the target it entered at (ps), its share, and whether it is tight at the
+  /// single check (its single row) rather than at stage 1.
+  struct Point {
+    std::string shape;
+    std::uint32_t chunks = 0;
+    double target_ps = 0, share = 0;
+    bool single = false;
+  };
+  std::vector<Point> points;
 };
 FixedDetermination fixed_determination(const std::string& fit_name, std::span<const graph::check::SweepPoint> points,
                                        const graph::check::CostCalibration& c);
+
+/// A sitting refitted from its artifacts as pld-exprnodes-refit refits it: each artifact's spec rebuilt
+/// (calibration_spec), the sitting's between-pass verdict pooled over every artifact (judge_sitting) and handed to each
+/// fit. Empty with `error` set where an artifact does not read, holds other than one spec, is refused, or names another
+/// run or an unknown fit.
+struct SittingFit {
+  std::string name;
+  Evaluator ev = Evaluator::Tape;
+  Pass pass = Pass::Evaluate;
+  graph::check::CalibrationArtifact art;
+  graph::check::CostCalibration c;
+};
+std::vector<SittingFit> refit_sitting(const std::vector<std::string>& artifact_paths, std::string* error);
 
 /// The sitting's between-pass verdict (N3's judge_sitting over every point of its artifacts): its counts, each bound's
 /// verdict, and each disagreeing point with both passes and the pass it enters at.
