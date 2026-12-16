@@ -139,6 +139,53 @@ def consumes(name: str) -> tuple[dict, bool]:
     return ({"start": ALL}, False) if got is None else (got, True)
 
 
+# Manim 0.20.1's class -> {copy kind: what of the play's own change that copy carries}: "play",
+# the channels the play writes (its change is built into that copy); a set of channels, those
+# whatever the play writes; a kind not listed carries none (a copy of the object or of the
+# author's target as it is). A class not here is read as carrying the play's change in every
+# copy (`carries`): a follow on such a copy is refused wherever the play writes a channel it
+# writes.
+_PLAY = "play"
+_MADE_TARGET = {"target": _PLAY, "target_copy": _PLAY}
+CARRIES: dict[str, dict[str, object]] = {
+    # the target the play makes, and `Transform.begin`'s copy of it (transform.py:204):
+    # `.animate`'s target is the object's copy with the methods applied at the line
+    # (`_MethodAnimation`, transform.py:442), `Indicate.create_target` (indication.py:164),
+    # `FadeOut.create_target` (fading.py:187), `ApplyMethod.create_target` (transform.py:488)
+    # and its subclasses, `ApplyFunction.create_target` (transform.py:628), `CyclicReplace`
+    # (transform.py:741), `Rotate.create_target` (rotation.py:176)
+    **{name: _MADE_TARGET for name in (
+        "_MethodAnimation", "MoveToTarget", "Indicate", "FadeOut", "Rotate", "ApplyMethod",
+        "ApplyPointwiseFunction", "ApplyPointwiseFunctionToCenter", "ApplyComplexFunction", "ApplyMatrix",
+        "FadeToColor", "ScaleInPlace", "ShrinkToCenter", "Restore", "ApplyFunction", "CyclicReplace", "Swap")},
+    # the starting copy the play alters, its target the object itself: `FadeIn.create_starting_mobject`
+    # (fading.py:142, faded and shifted), `GrowFromPoint.create_starting_mobject` (growing.py:93,
+    # scaled to nothing at the point; GrowFromCenter, GrowFromEdge and SpinInFromNothing its
+    # subclasses), `GrowArrow.create_starting_mobject` (growing.py:206)
+    **{name: {"start": _PLAY} for name in ("FadeIn", "GrowFromPoint", "GrowFromCenter", "GrowFromEdge",
+                                           "GrowArrow", "SpinInFromNothing")},
+    # the author's target and the object as they are: `Transform.begin` copies the given target
+    # (transform.py:204), the starting copy is the object's (animation.py:265)
+    **{name: {} for name in ("Transform", "ReplacementTransform", "TransformFromCopy", "ClockwiseTransform",
+                             "CounterclockwiseTransform")},
+    # a reveal draws its object from the starting copy as made (animation.py:265,
+    # `ShowPartial.interpolate_submobject`, creation.py:102)
+    **{name: {} for name in ("Create", "Uncreate", "ShowPartial", "ShowPassingFlash")},
+    # `DrawBorderThenFill.get_outline` (creation.py:257): the outline is the object's copy with
+    # no fill and its stroke set, paint only
+    **{name: {"outline": frozenset({"paint"})} for name in ("Write", "Unwrite", "DrawBorderThenFill")},
+}
+
+
+def carries(name: str, kind: str):
+    """What the copy `kind` of Manim's class `name` carries of the play's own change
+    (`CARRIES`): "play", a set of channels, or an empty set."""
+    got = CARRIES.get(name)
+    if got is None:
+        return _PLAY
+    return got.get(kind, frozenset())
+
+
 # -- the births --------------------------------------------------------------------------------
 
 @dataclass(frozen=True, eq=False)
@@ -565,14 +612,14 @@ def refuse(compiler, handles) -> None:
             if not _expr_form(f):
                 continue
             hit = [(q, prop, k) for q, prop, k in f.writes if channel(prop) in b.reads]
-            why = _differs(compiler, f, b.play) if hit else None
+            why = _differs(compiler, f, b.play, carries(LC.manim_name(b.play), b.role)) if hit else None
             if why is not None:
                 parent = next((p for p in life.births if p.play is b.play and p.child == b.child
                                and p.role == b.parent and p.path == b.path), None) if b.parent else None
                 found.append((b.child, 0, CopyRefused(_birth_text(b, f, hit, parent) + why, f.site)))
                 break
     for u in life.uncopied:
-        why = next((w for w in (_differs(compiler, f, u.play) for f in u.attached) if w is not None), None)
+        why = next((w for w in (_differs(compiler, f, u.play, _PLAY) for f in u.attached) if w is not None), None)
         if why is not None:
             found.append((u.child, 1, CopyRefused(_uncopied_text(u) + why, u.attached[0].site)))
     found += [(w.child, 2, CopyRefused(_flowed_text(w), w.attachment.site)) for w in life.flowed or ()]
@@ -583,12 +630,13 @@ def refuse(compiler, handles) -> None:
 
 # -- where a follow on the copies draws other than the freeze ---------------------------------
 
-def _differs(compiler, f, play) -> str | None:
-    """Why attachment `f`, running on `play`'s copies (or on the holder it does not copy), may
-    draw other than the play's freeze, as a sentence of fact; None where it cannot, and the
-    freeze is Manim's frame. It can where (i) the play itself changes, on the follow's
-    carrier, a channel the follow writes (each frame the follow puts back on the copy what the
-    play changed there), or (ii) something the follow reads may change over the play's window
+def _differs(compiler, f, play, carried) -> str | None:
+    """Why attachment `f`, running on a copy of `play` that carries `carried` of the play's
+    own change (`carries`; on the holder the play does not copy, "play"), may draw other than
+    the play's freeze, as a sentence of fact; None where it cannot, and the freeze is Manim's
+    frame. It can where (i) the copy carries the play's change in a channel the follow writes
+    over (with "play", a channel the play writes on the follow's carrier), or (ii) something
+    the follow reads may change over the play's window
     (the copy follows it there, the freeze does not): a writer of it that the timeline's
     structure does not order before or after the play (the play's own clips included), the
     scene's time, an updater that steps it, or a value this compile cannot read as still,
@@ -608,11 +656,16 @@ def _differs(compiler, f, play) -> str | None:
     def its(w) -> bool:
         return w is play or played(w) is play
 
-    # (i) the play's own changes on the carrier
-    for (nid, prop), ws in getattr(compiler, "authors", {}).items():
-        if nid in family and channel(prop) in wrote and any(its(w) for w in ws):
-            return (f" {_play(play)} itself writes {_node_name(family[nid])}'s {prop}, in the "
-                    f"{_CHANNEL[channel(prop)]} the follow writes on the copy each frame.")
+    # (i) the play's own change, carried in the copy, in a channel the follow writes over
+    if carried == _PLAY:
+        for (nid, prop), ws in getattr(compiler, "authors", {}).items():
+            if nid in family and channel(prop) in wrote and any(its(w) for w in ws):
+                return (f" {_play(play)} itself writes {_node_name(family[nid])}'s {prop}, in the "
+                        f"{_CHANNEL[channel(prop)]} the follow writes over on the copy each frame.")
+    elif carried & wrote:
+        ch = sorted(carried & wrote)[0]
+        return (f" {_play(play)} makes that copy with its own {_CHANNEL[ch]}, which the follow writes over each "
+                "frame.")
     # (ii) what the follow reads, over the play's window
     roots = []
     for q, prop, _ in f.writes:
@@ -954,5 +1007,5 @@ def _write_hold(compiler, node, prop, s0, s1, site) -> None:
         exprs(clip)
 
 
-__all__ = ["ALL", "CONSUMES", "CopyBirth", "CopyRefused", "FLOWS", "Flowed", "Lifecycle", "POINTS", "ROWS",
-           "Stopped", "StoppedRefused", "Uncopied", "channel", "consumes", "hold", "refuse", "replay", "resolve"]
+__all__ = ["ALL", "CARRIES", "CONSUMES", "CopyBirth", "CopyRefused", "FLOWS", "Flowed", "Lifecycle", "POINTS", "ROWS",
+           "Stopped", "StoppedRefused", "Uncopied", "carries", "channel", "consumes", "hold", "refuse", "replay", "resolve"]

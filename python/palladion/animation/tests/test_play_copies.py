@@ -620,7 +620,7 @@ def test_i_the_play_writes_the_channel_the_follow_writes():
     sq, dot = _next_to()
     text = refused(scene(dot, sq, timeline=Sequential(sq.animate(run_time=1).shift(C.RIGHT))))
     assert re.search(r"\.animate\.shift\(\.\.\.\) itself writes Square\[sq\]'s translation, in the place and shape "
-                     r"the follow writes on the copy each frame\.", text), text
+                     r"the follow writes over on the copy each frame\.", text), text
 
 
 def test_ii_what_the_follow_reads_is_written_over_the_play():
@@ -644,3 +644,17 @@ def test_ii_the_scene_s_time_changes_over_the_play():
     sq.always.set_x(X.time())
     text = refused(scene(sq, timeline=Sequential(sq.animate(run_time=1).set_color(RED))))
     assert "The follow reads the scene's time, which changes over the play." in text, text
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
+def test_a_refused_compile_leaves_nothing_behind(clock):
+    """The refusal is asked at emit, after the plan's declarations: a refused compile leaves no
+    hold, declaration or plan state, so the scene's next compile is its first's, byte for byte."""
+    sq, dot = _next_to()
+    remedy = Sequential(SuspendUpdating(sq), sq.animate(run_time=1).shift(C.RIGHT), ResumeUpdating(sq))
+    s = scene(dot, sq, clock=clock, timeline=remedy)
+    first = s.to_wire()
+    s.timeline = Sequential(sq.animate(run_time=1).shift(C.RIGHT))
+    refused(s)
+    s.timeline = remedy
+    assert s.to_wire() == first

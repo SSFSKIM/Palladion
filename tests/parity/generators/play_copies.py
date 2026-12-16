@@ -354,6 +354,9 @@ NARROWING = {
     "n_i_create_still": (_next_to, lambda o: [(None, lambda: [manim.Create(o["sq"])], None)], ["sq"]),
     "n_i_fadeout_still": (_next_to, lambda o: [(None, lambda: [manim.FadeOut(o["sq"])], None)], ["sq"]),
     "n_i_indicate_still": (_next_to, lambda o: [(None, lambda: [manim.Indicate(o["sq"])], None)], ["sq"]),
+    # a transform to the author's own target: its copies are the object's and that target's as they are
+    "n_i_replace_given_still": (_next_to, lambda o: [(None, lambda: [manim.ReplacementTransform(
+        o["sq"], manim.Circle(0.4).move_to(RIGHT * 2))], None)], ["sq"]),
     # a number that follows a still value, under its own reveal or fade
     "n_num_fadein": (lambda s: _number(s, False), lambda o: [(None, lambda: [manim.FadeIn(o["d"])], None)], ["d"]),
     "n_num_write": (lambda s: _number(s, False), lambda o: [(None, lambda: [manim.Write(o["d"])], None)], ["d"]),
