@@ -269,3 +269,38 @@ sort comparisons. Every visible point still scans 25 source trapezoids
 on average and pays cropping, 102 angular integrals (p99 184) and peak
 evaluation. Contrast 415 physical card tests and 38 BRDF evaluations
 at 64 draws, 6,649 and 611 at 1,024 draws. Not a cost equivalence.
+
+### Next falsifier: correct the warp, not just its amplitude
+
+**Unmeasured derivation.** The affine numerator in B cannot represent the
+first asymmetric change to the *denominator* of the glossy peak. A candidate
+for the oblique-view error in D is to include that change without sampling.
+In dimensionless coordinates u, write v=(q,c), d=u+q/c, t=q·d and
+A=I−qqᵀ. The exact half-vector slope is
+
+    s = (u + q sqrt(1+u·u)) / (1 + c sqrt(1+u·u)).
+
+Expanding the square root about d=0 gives
+
+    s = A(d+δ)/2 + O(|d|³)
+    δ = c/2 [t d + q/c² (d·d − t²)],    div δ = 5c t/2.
+
+Let Q=1+|Ad|²/(4α²), K=Q⁻², F=.04+.96(1−c)⁵ and
+g²=α²+(1−α²)c². The first-order relative change of the smooth specular
+prefactor (geometry, Smith and Schlick; GGX's (1+s·s)² has zero slope)
+is B t, with
+
+    B = 4c − c/2 [1 + (1−α²)c²/g²] − 2.4 c² (1−c)⁴/F.
+
+Then the extra integral in u units, times the matched peak and H², is
+
+    ∫ (K B t + ∇K·δ) = (B−5c/2) q·∫ d K + ∮ K δ·n ds.
+
+The first moment already exists in B. The boundary term has quadratic
+numerator over Q² along each segment. Reduce to k/Q + derivative of a
+linear polynomial divided by Q, reusing the same angle calculation and
+guarding short segments. This is a **local** expansion over a lobe width,
+not a bound in its tails. The key tests are pointwise convergence as α
+shrinks at fixed d/α, then absolute bias on *clipped* off-peak regions,
+nonnegativity, joint RMS and adjacent error on B and D. Reject if the
+correction merely trades one direction of bias for another.
