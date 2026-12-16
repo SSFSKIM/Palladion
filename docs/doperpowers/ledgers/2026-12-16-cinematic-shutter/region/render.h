@@ -5,13 +5,14 @@ struct Counts {
     long long times=0, triangles=0, edges=0, tests=0, roots=0, pairs=0;
     long long cuts=0, sort=0, shades=0, layers=0, samples=0;
     long long maxPixel=0,hulls=0,refined=0,lookups=0,views=0;
+    long long lit=0, builds=0, proxies=0, slots=0;
     long long visits[side*side]={};
     void charge(int i,long long start) {
         visits[i]+=total()-start;
         maxPixel=max(maxPixel,visits[i]);
     }
     long long total() const {
-        return times+triangles+edges+tests+hulls+roots+pairs+cuts+sort+shades+layers+samples+lookups+views;
+        return times+triangles+edges+tests+hulls+roots+pairs+cuts+sort+shades+layers+samples+lookups+views+builds+proxies;
     }
     void sorted(int n) {
         for(int i=1;i<n;i*=2) sort+=n;
@@ -52,6 +53,7 @@ V shade(int id,V normal,V view,Counts& work) {
     V sky=c*.96+V{.04,.04,.04};
     double nl=dot(n,sun);
     if(nl<=0) return sky/1.2;
+    work.lit++;
     V h=unit(view+sun);
     double nh=max(0.,dot(n,h)),nv=max(1e-4,dot(n,view));
     constexpr double a2=.25*.25;

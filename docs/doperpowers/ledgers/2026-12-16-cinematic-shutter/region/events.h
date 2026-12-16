@@ -1,5 +1,5 @@
 #pragma once
-#include "render.h"
+#include "lobe.h"
 
 // Interpolate the three unnormalised edge weights, not the projected
 // intersection. Their sum can change sign inside a shutter.
@@ -51,6 +51,7 @@ struct Motion {
     Projection p[3];
     Box box;
     bool stationary=false;
+    Response* response=nullptr;
     void bound(){
         for(auto &s:p) for(V v:s.p) box.add(v);
         // Empirical padding for this motion class, not a general bound.
@@ -84,7 +85,8 @@ struct Track {
                        p[2].n[i]*p[2].p[i].z,t)*weight;
         }
         auto [num,den]=depth(t);
-        return {den/num,p[0].id,shade(p[0].id,n,view,w)};
+        V colour=m->response?m->response->eval(p[0].id,n,view,w):shade(p[0].id,n,view,w);
+        return {den/num,p[0].id,colour};
     }
 };
 struct Span {Track track; double lo,hi; Hit held{};};
@@ -200,7 +202,8 @@ struct Spatial {
     }
 };
 
-Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1,int levels=-1) {
+Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1,int levels=-1,
+            Policy policy=Policy::direct) {
     // Negative grid selects adaptive quadrature: pilot at standard 4x,
     // then replace just high-contrast pixels by a full grid.
     auto points=pattern(grid<0?2:grid);
@@ -226,6 +229,17 @@ Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1,i
             face.stationary=levels>=0 && !c.washer && A[i].id!=3;
             face.bound();
             if(face.box.overlaps(c.x,c.y,side)) faces.push_back(face);
+        }
+        // Deterministic tile traversal, one scratch record per candidate face;
+        // independent of other frames and of any actual product cache.
+        vector<Response> responses;
+        if(policy!=Policy::direct){
+            responses.resize(faces.size());
+            w.slots=max(w.slots,(long long)faces.size());
+            for(size_t i=0;i<faces.size();i++){
+                responses[i].policy=policy;
+                faces[i].response=&responses[i];
+            }
         }
         Spatial spatial{c,faces,cm,w};
         for(int i=0;i<side*side;i++) {

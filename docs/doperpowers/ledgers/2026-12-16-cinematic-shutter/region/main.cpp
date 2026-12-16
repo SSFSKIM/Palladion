@@ -58,7 +58,9 @@ void compare(string label,const Result& row,const Result& ref,const Result& open
         <<" "<<double(w.pairs)/count<<" "<<double(w.cuts)/count<<" "<<double(w.sort)/count
         <<" "<<double(w.shades)/count<<" "<<double(w.layers)/count<<" "<<double(w.samples)/count
         <<" "<<double(w.hulls)/count<<" "<<double(w.lookups)/count<<" "<<double(w.views)/count
-        <<" "<<double(w.total())/count<<" "<<w.maxPixel<<" "<<w.refined<<endl;
+        <<" "<<double(w.total())/count<<" "<<w.maxPixel<<" "<<w.refined
+        <<" "<<double(w.lit)/count<<" "<<double(w.builds)/count<<" "<<double(w.proxies)/count
+        <<" "<<w.slots*sizeof(Response)<<endl;
     if(ids && mismatch) throw runtime_error("opening picks disagree");
 }
 
@@ -74,7 +76,7 @@ void study(Crop c,int space,int time) {
     auto opening=uniform(1,2);
     auto ref=uniform(time,space,true,false);
     cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
-          "sort shades layers resolves hulls lookups extraViews total pixelPeak refined"<<endl;
+          "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes"<<endl;
     compare("halfS",uniform(time,space/2,true,false),ref,opening,false);
     compare("halfT",uniform(time/2,space,true,false),ref,opening,false);
     compare("open",opening,ref,opening);
@@ -101,8 +103,28 @@ void study(Crop c,int space,int time) {
         show("ref",ref);
     }
 }
+void lighting(const Crop& c) {
+    auto q=[&](Policy p){return run(c,[&](int i,Counts& w){
+        return swept(c,i,2,w,true,1,1,p);
+    });};
+    auto base=q(Policy::direct);
+    auto opening=run(c,[&](int i,Counts& w){return uniformSteps(c,i,1,2,false,true,w);});
+    auto m8=run(c,[&](int i,Counts& w){return uniformSteps(c,i,8,2,true,true,w);});
+    cout<<"crop "<<c.name<<" against unmodified Q1"<<endl;
+    compare("M8",m8,base,opening);
+    compare("Q1",base,base,opening);
+    compare("hold",q(Policy::hold),base,opening);
+    compare("tangent",q(Policy::tangent),base,opening);
+    compare("fine",q(Policy::fine),base,opening);
+}
 int main(int argc,char**argv){
     if(argc<2) return 2;
+    if(string(argv[1])=="light"){
+        cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
+              "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes"<<endl;
+        for(string s:{"flash","depth","grazing","blade","closing"}) lighting(crop(s));
+        return 0;
+    }
     int space=argc>=3?stoi(argv[2]):16, time=argc>=4?stoi(argv[3]):128;
     assert(space>=8 && time>=8);
     if(string(argv[1])=="custom"){
