@@ -62,7 +62,8 @@ void quality(const Result& base, const Result& raw, const Result& lane, bool str
   if (stress) EXPECT_GT(losses, 0u);
 }
 
-enum class Job { Flat, Source, Stress, Retry };
+#include "adaptive.h"
+enum class Job { Flat, Source, Stress, Retry, Direct, Gloss, Holdout, Replay };
 void exercise(Job job) {
   ASSERT_EQ(tk::executor(), "lavapipe");
   PLD_GPU_OPEN(device, tk::options());
@@ -74,11 +75,13 @@ void exercise(Job job) {
   TestStore cache(*device);
   ShapeCache shapes;
   const bool stress = job == Job::Stress;
-  auto bytes = snapshot(workload, job == Job::Source ? Shot::NoOverlay : Shot::Movers);
+  auto bytes = snapshot(workload, job == Job::Source || job == Job::Direct ? Shot::NoOverlay : Shot::Movers,
+                        job == Job::Holdout ? 51 : 17);
   std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
-  if (job != Job::Retry) snap->tier1->cards.clear();
+  if (job != Job::Retry && job != Job::Replay) snap->tier1->cards.clear();
   if (job == Job::Flat) snap->tier1->lights.clear();
-  if (stress) for (auto& draw : snap->tier1->draws) draw->material->roughness = .10f;
+  if (stress || job == Job::Gloss || job == Job::Holdout)
+    for (auto& draw : snap->tier1->draws) draw->material->roughness = job == Job::Holdout ? .065f : .10f;
   flatbuffers::FlatBufferBuilder fb;
   fb.ForceDefaults(true);
   fb.Finish(schema::FrameSnapshot::Pack(fb, snap.get()));
@@ -92,11 +95,17 @@ void exercise(Job job) {
                                       Fold::Whole, Arithmetic::Pinned, false, false, cycle));
     std::cout << "mode=" << int(mode) << " shared=" << cycle.share << " attempts=" << result.attempts
               << " nodes=" << result.view_nodes << " retained=" << result.retained_nodes
-              << " tails=" << result.tail_tickets << " triangles=" << result.work.view_triangles
+              << " tails=" << result.tail_tickets << " peakNodes=" << result.peak_nodes
+              << " triangles=" << result.work.view_triangles
               << " draws=" << result.work.view_draws << " counters";
     for (auto x : result.probes) std::cout << " " << x;
     std::cout << std::endl;
   };
+  if (job >= Job::Direct) {
+    ASSERT_NO_FATAL_FAILURE(adaptive_test(run, job == Job::Replay, job == Job::Direct));
+    EXPECT_TRUE(tk::noErrors(*device));
+    return;
+  }
   Result raw;
   ASSERT_NO_FATAL_FAILURE(run(Placement::Raw, raw, {.requested=true}));
   if (job != Job::Retry) {
@@ -166,12 +175,16 @@ TEST(Placement, Flat) { exercise(Job::Flat); }
 TEST(Placement, Source) { exercise(Job::Source); }
 TEST(Placement, Stress) { exercise(Job::Stress); }
 TEST(Placement, Retry) { exercise(Job::Retry); }
+TEST(Placement, Direct) { exercise(Job::Direct); }
+TEST(Placement, Gloss) { exercise(Job::Gloss); }
+TEST(Placement, Holdout) { exercise(Job::Holdout); }
+TEST(Placement, Replay) { exercise(Job::Replay); }
 
 // Half-pixel glossy foil: the raw mean lies exactly on the specular
 // peak, but both covered lanes are far outside the peak. A moving
 // opaque edge hides one of them on alternating steps. Offset the deep
 // stack leftward, always behind the edge, for a failed-pair control.
-TEST(Placement, Foil) {
+void foil_test(bool shift) {
   ASSERT_EQ(tk::executor(), "lavapipe");
   PLD_GPU_OPEN(device, tk::options());
   ASSERT_TRUE(tk::runsKernels(*device) && device->validationState().api);
@@ -179,7 +192,10 @@ TEST(Placement, Foil) {
   const auto stack = testing::pressure(width, height, 1, 4097);
   std::vector<double> positions{0,-40,0, .5,-40,0, .5,40,0, 0,40,0};
   std::vector<double> normals;
-  for (double x : {-.2, .2, .2, -.2}) normals.insert(normals.end(), {x,0,std::sqrt(1-x*x)});
+  for (double x : {-.2, .2, .2, -.2}) {
+    if (shift) x -= .1;
+    normals.insert(normals.end(), {x,0,std::sqrt(1-x*x)});
+  }
   std::vector<U> indices{0,1,2,0,2,3};
   flatbuffers::FlatBufferBuilder fb;
   fb.Finish(schema::CreateMeshDataDirect(fb, &positions, &normals, nullptr, &indices));
@@ -187,7 +203,7 @@ TEST(Placement, Foil) {
   auto strip = single.frame->scene3->draws.front();
   strip.mesh = ir::blake3(foil);
   strip.entity = 3;
-  strip.material = {{.01f,.01f,.01f,.75f},0,.10f};
+  strip.material = {{.01f,.01f,.01f,.75f},0,shift ? .065f : .10f};
   strip.domain = schema::RadiometricDomain::SceneReferred;
   auto wall = single.frame->scene3->draws.front();
   wall.entity = 2;
@@ -247,8 +263,30 @@ TEST(Placement, Foil) {
   std::cout << "foil red centre/raw/post/lane at 160,122";
   for (auto* r : {&base,&raw,&post,&lane}) std::cout << " " << int(r->rgba8[4*i]);
   std::cout << " losses=" << losses << " clipped=" << raw.probes[11] << std::endl;
-  EXPECT_GT(losses, 20u);
-  EXPECT_GT(raw.rgba8[4*i], lane.rgba8[4*i] + 40);
-  EXPECT_GT(raw.rgba8[4*i], post.rgba8[4*i]);
+  if (!shift) {
+    EXPECT_GT(losses, 20u);
+    EXPECT_GT(raw.rgba8[4*i], lane.rgba8[4*i] + 40);
+    EXPECT_GT(raw.rgba8[4*i], post.rgba8[4*i]);
+  }
+  for (auto mode : {Placement::Adaptive, Placement::Separate}) {
+    Result fresh, retained, failed;
+    ASSERT_NO_FATAL_FAILURE(run(mode, fresh));
+    ASSERT_NO_FATAL_FAILURE(run(mode, retained, false, true));
+    ASSERT_NO_FATAL_FAILURE(run(mode, failed, true, true));
+    ASSERT_TRUE(failed.paired_limit);
+    ASSERT_EQ(failed.attempts, 2u);
+    ASSERT_NO_FATAL_FAILURE(exact(fresh, retained));
+    ASSERT_NO_FATAL_FAILURE(exact(fresh, failed));
+    ASSERT_EQ(fresh.entity, lane.entity);
+    std::cout << "foil mode=" << int(mode) << " red=" << int(fresh.rgba8[4*i])
+              << " nodes=" << fresh.view_nodes << " retained=" << retained.retained_nodes
+              << " calls=" << fresh.probes[12] << " retainedCalls=" << retained.probes[12] << std::endl;
+    if (mode == Placement::Separate) {
+      ASSERT_EQ(fresh.view_nodes, lane.probes[9]);
+      EXPECT_EQ(fresh.rgba8[4*i], lane.rgba8[4*i]);
+    } else ASSERT_EQ(fresh.view_nodes, raw.view_nodes);
+  }
   EXPECT_TRUE(tk::noErrors(*device));
 }
+TEST(Placement, Foil) { foil_test(false); }
+TEST(Placement, Shift) { foil_test(true); }

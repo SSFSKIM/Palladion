@@ -14,8 +14,9 @@ test "$(df -Pk .|awk 'END{print $4}')" -ge 52428800
 case "$1" in
   configure) TMPDIR="$r" exec nice -n 18 tools/env cmake --preset release -B "$b" \
     -DCMAKE_PROJECT_Palladion_INCLUDE="$PWD/$(dirname "$0")/include.cmake" ;;
-  build) TMPDIR="$r" exec nice -n 18 tools/env cmake --build "$b" -j1 --target pld-placement ;;
-  Flat|Source|Stress|Retry|Foil)
+  build) TMPDIR="$r" exec nice -n 18 tools/env cmake --build "$b" -j1 --target pld-placement pld-foil-area ;;
+  area) TMPDIR="$r" exec nice -n 18 tools/env "$b/bin/pld-foil-area" ;;
+  Flat|Source|Stress|Retry|Foil|Direct|Gloss|Holdout|Replay|Shift)
     for name in $(compgen -e); do
       case "$name" in
         VK_ADD_LAYER_PATH|VK_LAYER_PATH) ;;

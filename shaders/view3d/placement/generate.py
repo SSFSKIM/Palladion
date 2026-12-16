@@ -44,6 +44,13 @@ def fixture(view, out):
     x.modules[1] = capture ? probe::raw_static() : !requested ? probe::raw_granted()
                  : placement == Placement::Post ? probe::post_build() : probe::raw_build();
   }
+  if (!metal && (placement == Placement::Adaptive || placement == Placement::Separate)) {
+    x.modules[0] = probe::adapt_opaque();
+    if (placement == Placement::Separate)
+      x.modules[1] = capture ? probe::split_static() : requested ? probe::split_build() : probe::split_granted();
+    else
+      x.modules[1] = capture ? probe::adapt_static() : requested ? probe::adapt_build() : probe::adapt_granted();
+  }
   gpu::RenderPipelineDesc p;""")
     (out / "producer.cpp").write_text(cpp)
 
@@ -92,6 +99,21 @@ def shaders(out):
         mask = "m" if name == "post_build" else "coverage & 15u"
         emit(name, replace(build, "    if (m == 0) return;", f"""    if (m == 0) {{ charge(15, 1); return; }}
     i = placed(i, t, {mask}, m, 8);"""))
+
+    emit("adaptive", (here / "adaptive.slang").read_text())
+    adapt = replace(opaque, common, common + '\n#include "adaptive.slang"')
+    adapt = replace(adapt, "    OpaqueOut o;", "    if (!(coverage & 15u)) discard;\n    OpaqueOut o;")
+    emit("adapt_opaque", replace(adapt, "sceneRadiance<NL>(d, i.world, i.nrm, front)",
+                                 "opaqueLight<NL>(i, t, d, front, coverage & 15u)"))
+    for name, base in (("build", "requested"), ("static", "static"), ("granted", "count")):
+        build = replace(read("view_" + base + "_build"), include, common)
+        build = replace(build, "    if (culled", "    Plane t = planeAt(i);\n    if (culled")
+        abuf = '#include "tier1_abuf.slang"'
+        build = replace(build, abuf, abuf + '\n#define ADAPT_BUILD\n#include "adaptive.slang"')
+        build = section(build, "    if (m == 0) return;", "dp, m);", """    if (m == 0) { charge(15, 1); return; }
+    writeLit<NL>(i, t, front, p, dp, coverage & 15u, m);""")
+        emit("adapt_" + name, build)
+        emit("split_" + name, "#define SEPARATE\n" + build)
 
     # One replay of each triangle per sample, in triangle order. The
     # coverage output limits colour AND depth to that replay's bit.
