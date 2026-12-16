@@ -29,9 +29,9 @@ struct LineTest {
   int shift;
   U order;
   int dir;
-  LineTest(Line l,Directions& patterns):a(l.a),b(l.b) {
+  LineTest(Line l,Directions& patterns,bool angular=true):a(l.a),b(l.b) {
     dir=a.y<b.y?1:(a.y>b.y?-1:0);
-    order=patterns.locate(l);
+    order=angular?patterns.locate(l):0;
     if(dir<0) swap(a,b);
     dx=b.x-a.x; dy=b.y-a.y;
     denom=max<I>({abs(dx),dy,1});
@@ -118,6 +118,7 @@ struct Planes {
   }
 };
 
+#ifndef WIND_STUDY
 template<int Q,int S> struct Trial {
   Directions ranks;
   Field<Q,S> table;
@@ -255,3 +256,4 @@ int main(int argc,char** argv) {
   rusage usage{}; getrusage(RUSAGE_SELF,&usage);
   cout<<"peakKiB="<<usage.ru_maxrss<<endl;
 }
+#endif
