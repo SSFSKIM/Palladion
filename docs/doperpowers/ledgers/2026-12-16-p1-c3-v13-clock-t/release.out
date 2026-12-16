@@ -69,3 +69,25 @@ and tests/parity/test_frame_clock_golden.py:
 3957 passed, 22 xfailed, 3897 warnings in 379.74 s. The presence and
 wire ratchets compile the same scenes repeatedly on several routes;
 the warnings count includes repeated builds, not distinct scenes.
+
+Coverage follow-up at cac9ecb73; same bundle. Dot at the origin, 10 fps,
+one AnimationGroup then .5 s wait. Equal = 1 s each; covered = first
+.5 s and second 1 s; short reverses these durations; staggered = both
+1 s with lag .5. CE 0.20.1 renderer stub versus exact evaluated package.
+
+- Two ReplacementTransforms to different dots: CE shows the last one
+  during the overlap, then raises "Could not find Dot in scene" replacing
+  the same source again. Exact draws two morphs and both targets.
+- FadeIn then FadeOut: for equal or covered, CE alpha 0 throughout.
+  Exact fades 1 to 0. Staggered, they diverge at frame 5 (0 versus 1).
+- Two FadeOuts: equal or covered match on all 15 frames, no warning.
+  Staggered happens to match on this grid, but the second window doesn't
+  cover the first. Short: at frame 6 CE alpha 0, exact .26580658.
+- The direct Parallel of either fade pair hits PROPERTY_CONFLICT on
+  opacity. Grouping is a buildable spelling, not a guarantee of parity.
+
+Same pytest scope, with pytest_warning_recorded counting by code:
+3969 passed, 22 xfailed. PLAY_COWRITE_COMPOSED 3896 -> 3123; one other
+RuntimeWarning in both. 3109 of the 3123 came from repeated presence and
+ordering test builds. The five SUPPORTED exact wires still match with
+PLAY_COWRITE_COMPOSED promoted to an error.
