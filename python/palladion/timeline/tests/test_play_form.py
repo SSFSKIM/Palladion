@@ -11,7 +11,7 @@ import warnings
 import numpy as np
 import pytest
 
-from palladion import RIGHT, UP, Add, Circle, Dot, FadeIn, FadeOut, Sequential, Square, Wait
+from palladion import RIGHT, UP, Add, AnimationGroup, Circle, Dot, FadeIn, FadeOut, Sequential, Square, Wait
 from palladion.animation.updaters import UpdaterRefused
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
@@ -184,3 +184,58 @@ def test_a_scene_that_plays_with_no_updater_stays_on_manims_clock():
         warnings.simplefilter("error", FrameClockWarning)
         s.to_wire()
     assert s.frame_clock == "manim"
+
+
+@pytest.mark.parametrize("what", ["narration", "elastic"])
+def test_a_scene_that_plays_what_the_solve_places_builds_on_the_exact_clock_unwarned(pld_ir, tmp_path, what):
+    """A narration, an elastic length, `.at` and `.until` are the solve's, with no count of
+    Manim's frames to match: with no clock given, the scene that plays one builds on the
+    exact clock, and nothing is said."""
+    from .test_timeline import narrated
+
+    if what == "narration":
+        s, n, _ = narrated(tmp_path)
+        s.play(FadeIn(Square()))
+        s.play(n)
+    else:
+        s = Scene(fps=10)
+        s.play(FadeIn(Square()))
+        s.wait((1, None))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FrameClockWarning)
+        _built(pld_ir, s)
+    assert s.frame_clock == "exact"
+
+
+def _nested(**clock):
+    s = Scene(fps=10, **clock)
+    a, b, c = Square(), Circle(), Dot()
+    s.play(AnimationGroup(AnimationGroup(FadeIn(a), FadeIn(b)), FadeIn(c)))
+    s.wait(0.5)
+    return s
+
+
+def test_a_play_manims_clock_cannot_place_builds_on_the_exact_clock_where_none_was_given(pld_ir):
+    """A group nested in a group is a valid Manim play this build does not yet place on
+    Manim's clock, whose one remedy is the exact clock: with no clock given, the scene builds
+    there, and the warning names the nesting; with Manim's clock given, it is refused, and
+    its remedy (dropping the clock) builds."""
+    s = _nested()
+    with pytest.warns(FrameClockWarning) as caught:
+        _built(pld_ir, s)
+    assert s.frame_clock == "exact" and "holds the AnimationGroup at" in str(caught[0].message)
+    with pytest.raises(NotImplementedError, match='drop frame_clock="manim"') as e:
+        _nested(frame_clock="manim").to_wire()
+    assert e.value.clock_only
+    with pytest.warns(FrameClockWarning):
+        _built(pld_ir, _nested())
+
+
+def test_a_frozen_wait_beside_a_play_manims_clock_cannot_place_is_named_and_dropping_it_builds(pld_ir):
+    s = _nested()
+    s.wait(0.5, frozen_frame=True)
+    with pytest.raises(NotImplementedError, match="gives frozen_frame=..., which only Manim's clock reads: drop it"):
+        s.to_wire()
+    assert s.frame_clock == "manim"
+    with pytest.warns(FrameClockWarning):
+        _built(pld_ir, _nested())

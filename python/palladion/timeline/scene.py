@@ -70,8 +70,9 @@ class Scene:
         does not yet promise the release's frames everywhere: the frame-clock plan's section
         10 lists the known differences, each the default clock's too. It adds nothing to the
         package's schema. Not given, it is "exact", except in a scene that plays (`play`),
-        where it is "manim" from the first play on, unless Manim's clock refuses the scene's
-        updaters: then the scene builds on "exact", with a warning (`clock_fallback`)."""
+        where it is "manim" from the first play on; at the hand-over, "exact" where the scene
+        holds a narration or a place or length the solve gives (`_resolve_clock`), and where
+        Manim's clock refuses its updaters, with a warning (`clock_fallback`)."""
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
                              f"{', '.join(repr(v) for v in _PLANE_LINES)}")
@@ -244,7 +245,8 @@ class Scene:
         the timeline's: an edit of one is refused (BASE_EDIT_AFTER_TIMELINE), naming the
         zero-length play of the same edit. A scene plays or sets `timeline`, never both
         (PLAY_AND_TIMELINE). From the first play the frame clock is Manim's, unless
-        `Scene(frame_clock=...)` chose one."""
+        `Scene(frame_clock=...)` chose one (or the hand-over takes the exact one:
+        `_resolve_clock`, `clock_fallback`)."""
         from palladion.mobject.handle import Mobject
 
         from .animation import Animation, Parallel, Sequential, _length
@@ -720,6 +722,7 @@ class Scene:
         """`to_wire`, with presence drawn by `arm` (`compile.wire`): a test's way to run both
         arms of presence over one scene (C3 AD17); `to_wire` always takes the default."""
         self._run_construct()
+        self._resolve_clock()
         from palladion.mobject import plain_reads
 
         from .clock_fallback import handed_over
@@ -730,6 +733,16 @@ class Scene:
         finally:  # the script is over: another scene's reads are its own (a play hooks this one again)
             if self._script is not None and plain_reads.HOOK[0] is self._script:
                 plain_reads.HOOK[0] = None
+
+    def _resolve_clock(self) -> None:
+        """A scene that plays with no `frame_clock` given: the exact clock, with no warning,
+        where it holds what only that clock defines (a narration, an elastic run time, `.at`,
+        `.until`: the solve places them, and Manim has no count of frames for them to match);
+        else Manim's, as from its first play (where Manim's refuses its updaters, the exact
+        one after all: `clock_fallback`)."""
+        if self._clock_given or not self._plays:
+            return
+        self.frame_clock = "exact" if self.narrations or _solved(self._plays) else "manim"
 
     def _handed_over(self, arm, *, for_build: bool) -> bytes:
         from palladion.narration.narration import MalformedLockEntry, UnboundSpeech
@@ -888,6 +901,24 @@ class Scene:
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+
+
+def _solved(plays) -> bool:
+    """Whether an item of `plays` has a place or a length the solve gives it: an elastic
+    run time (a `Hold()` too), `.at` or `.until`."""
+    stack = list(plays)
+    while stack:
+        it = stack.pop()
+        length = getattr(it, "length", None)
+        if (isinstance(length, tuple) and length and length[0] == "elastic") or \
+                getattr(it, "_at", None) is not None or getattr(it, "_until", None) is not None:
+            return True
+        stack.extend(getattr(it, "items", ()))
+        stack.extend(getattr(it, "animations", ()))
+        inner = getattr(it, "anim", None)
+        if inner is not None:
+            stack.append(inner)
+    return False
 
 
 def _short(file: str) -> str:
