@@ -278,7 +278,10 @@ NEWLY_DECIDED = {"gen0079", "gen0352", "own0120", "own0348", "own0577", "own0863
 PROVISIONAL_SOLVED: dict = {
     # built since its TransformFromCopy of a source never on screen no longer refuses: the engine
     # rejects the model's arm with PROPERTY_CONFLICT, `Indicate(x2)` beside an Indicate of a group
-    # holding x2 (base_outcomes' note), a conflict taken up on its own
+    # holding x2 (base_outcomes' note). ("scale",) is that note's reading, not checked against the
+    # engine (no test reads this list's properties). Two writers of one property in a play show
+    # the last listed inside their windows (AD18), so the rejection is an over-refusal: it comes off
+    # this list with the PROPERTY_CONFLICT admission work
     "own0065": (("scale",), "two Indicates of one node at once, its own and its group's"),
 }
 
