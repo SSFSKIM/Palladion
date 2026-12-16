@@ -98,3 +98,298 @@ def test_a_root_child_of_no_length_takes_no_frame_and_is_no_boundary(seen, zero)
     assert seen["counts"][-1] == want_counts
     assert [c for c in seen["calls"][-1] if c[1] == "tick"] == want_calls
 
+
+# -- the traced forms, evaluated -------------------------------------------------------------------
+
+import numpy as np  # noqa: E402
+
+from palladion.animation.updaters import Inadmissible, UpdaterRefused  # noqa: E402
+
+from . import golden  # noqa: E402
+
+
+def _keys(**handles):
+    for name, h in handles.items():
+        h.node.key = name
+
+
+def _value(ev, key: str, f: int) -> float:
+    return ev.prop(key, "value", f)[0]
+
+
+def _follows_the_calls(ev, key: str, calls: list, name: str, step, *, other=None, skip=()) -> int:
+    """Every frame at which Manim calls `name` shows the calls applied in order, in Python on
+    doubles, to what the frame before shows (`step(v, dt, f)`); frames in `skip` are the named
+    first-call difference. Returns how many frames were checked."""
+    by_frame: dict = {}
+    for f, n, dt, _ in calls:
+        if n == name:
+            by_frame.setdefault(f, []).append(dt)
+    checked = 0
+    for f in sorted(by_frame):
+        if f == 0 or f >= len(ev.frames) or f in skip:
+            continue
+        v = _value(ev, key, f - 1)
+        if f - 1 in skip:  # the calls the named difference left for the next frame
+            for dt in by_frame.get(f - 1, ()):
+                v = step(v, 0.0, f - 1)
+        for dt in by_frame[f]:
+            v = step(v, dt, f)
+        got = _value(ev, key, f)
+        assert got.hex() == v.hex(), (f, got, v)
+        checked += 1
+    return checked
+
+
+def test_a_clock_and_a_rate_clock_on_listed_trackers_are_the_releases_steps(pld_ir, tmp_path, seen):
+    """vsepr's spin (`dt` times a rate a play animates) and the scene clock (`dt` alone), each
+    on a tracker listed before the timeline, over plays and waits of lengths that are not whole
+    frames: each frame shows Manim's calls of that frame (its `dt`, 0 on each play's first
+    frame, and the boundary's calls) applied to the frame before, bit for bit, and the rate is
+    read as the release's scene pass reads it, after the frame's animation."""
+    spin, rate, clock, d = P.ValueTracker(0.0), P.ValueTracker(0.0), P.ValueTracker(0.0), P.Dot()
+
+    def turn(m, dt):
+        m.increment_value(dt * rate.get_value())
+
+    clock.add_updater(tick)
+    spin.add_updater(turn)
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(clock, spin, rate, d)
+    _keys(spin=spin, rate=rate, clock=clock)
+    s.timeline = Sequential(rate.animate(run_time=0.52).set_value(2.0), Wait(0.37), d.animate(run_time=0.25).shift(P.UP),
+                            Wait(0.5), rate.animate(run_time=1).set_value(-1.0))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    calls = seen["calls"][-1]
+    assert _follows_the_calls(ev, "clock", calls, "tick", lambda v, dt, f: v + dt) > 60
+    assert _follows_the_calls(ev, "spin", calls, "turn", lambda v, dt, f: v + dt * _value(ev, "rate", f)) > 60
+    total = sum(dt for f, n, dt, _ in calls if n == "tick" and f < len(ev.frames))
+    assert _value(ev, "clock", len(ev.frames) - 1).hex() == total.hex() or abs(_value(ev, "clock", len(ev.frames) - 1)
+                                                                               - total) < 1e-12
+
+
+def test_windows_of_an_updater_item_carry_the_value_across_the_plays_between(pld_ir, tmp_path, seen):
+    """proj's replay: the tracker animated by a play, then `AddUpdater` (a clamped `dt` step),
+    plays and waits, `ClearUpdaters`, a play from where the updater left it, and a second
+    window. Each window steps as Manim calls it; the play after a window starts from the
+    updater's last value, and the next window from the play's end."""
+    tau, d = P.ValueTracker(0.0), P.Dot()
+    t_end = 0.4  # reached inside each window
+
+    def replay(m, dt):
+        m.set_value(np.minimum(t_end, m.get_value() + dt / 4))
+
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(tau, d)
+    _keys(tau=tau)
+    s.timeline = Sequential(tau.animate(run_time=0.5).set_value(0.25), P.AddUpdater(tau, replay),
+                            d.animate(run_time=0.52).shift(P.RIGHT), Wait(0.37), P.ClearUpdaters(tau),
+                            tau.animate(run_time=0.25).set_value(0.0), P.AddUpdater(tau, replay), Wait(2.0),
+                            P.ClearUpdaters(tau), d.animate(run_time=0.2).shift(P.LEFT))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    calls = seen["calls"][-1]
+    # a window's first frame shows the play's end and the window's first call (dt 0), which the
+    # frame before does not hold: checked from the next frame on, the call carried as at form 3
+    first = {f for f, n, dt, _ in calls if n == "replay" and not any(g == f - 1 for g, m, _, _ in calls if m == n)}
+    assert _follows_the_calls(ev, "tau", calls, "replay", lambda v, dt, f: min(t_end, v + dt / 4), skip=first) > 50
+    assert all(_value(ev, "tau", f) in (0.25, 0.0) for f in first), sorted(first)
+    assert _value(ev, "tau", 15) == 0.25  # the first play's end, before the window's first call (dt 0)
+    assert _value(ev, "tau", len(ev.frames) - 1) == t_end  # the clamp holds to the last window's end
+
+
+def test_a_wait_with_no_time_based_updater_is_static_and_a_counter_takes_its_boundary_calls(pld_ir, tmp_path, seen):
+    """A counter without `dt` on a listed tracker: Manim's lone wait is static (no `dt` updater),
+    so it is called at the play's end and on the next play's first frame, not between; each
+    play's frames call it once, its first frame at the boundary."""
+    n, d = P.ValueTracker(0.0), P.Dot()
+
+    def count(m):
+        m.increment_value(1.0)
+
+    n.add_updater(count)
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(n, d)
+    _keys(n=n)
+    s.timeline = Sequential(d.animate(run_time=0.3).shift(P.RIGHT), Wait(0.52), d.animate(run_time=0.2).shift(P.UP))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    calls = seen["calls"][-1]
+    assert _follows_the_calls(ev, "n", calls, "count", lambda v, dt, f: v + 1.0) >= 10
+    first, wait = 9, 15  # the play's frames, and the static wait's
+    assert len({_value(ev, "n", f) for f in range(first, first + wait)}) == 1  # held over the static wait
+
+
+def test_the_release_clocks_pin_a_read_of_a_play_shorter_than_its_frames(pld_ir, tmp_path):
+    """V10-3's pin (F7): `B.animate.shift(UP)` over 0.25 s (7.5 frames at 30 fps, 8 frames
+    drawn); an updater on C reading B.y reads Manim's alpha 7/7.5 at frame 7 (0.99365418 under
+    `smooth`), after the frame's animation, and 1 at the play's end."""
+    from palladion.rate import smooth
+
+    b, c = P.Dot(), P.Dot(P.LEFT)
+    c.add_updater(lambda m: m.set_y(b.get_y()))
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(b, c)
+    b.node.key, c.node.key = "b", "c"
+    s.timeline = Sequential(b.animate(run_time=0.25).shift(P.UP), Wait(0.2))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    y = [ev.prop("c", "translation", f)[1] for f in range(10)]
+    assert abs(y[7] - float(smooth(7 / 7.5))) < 1e-12 and f"{y[7]:.9g}" == "0.99365418"
+    assert y[8] == 1.0
+
+
+def test_a_step_using_sin_traced_and_baked_agree_within_the_rounding_of_the_two_sins(pld_ir, tmp_path):
+    """B6: the same updater traced and forced through the bake see the same calls and `dt`; a
+    step of correctly rounded operations gives the same bits, and one using `sin` agrees within
+    the rounding of the engine's and numpy's `sin`."""
+
+    def make(fn):
+        x, d = P.ValueTracker(0.0), P.Dot()
+        x.add_updater(fn)
+        s = Scene(fps=FPS, frame_clock="manim")
+        s.add(x, d)
+        _keys(x=x)
+        s.timeline = Sequential(d.animate(run_time=0.52).shift(P.RIGHT), Wait(0.37), d.animate(run_time=0.25).shift(P.UP))
+        return s
+
+    def exact(m, dt):
+        m.increment_value(dt * 3.0)
+
+    def wavy(m, dt):
+        m.increment_value(np.sin(dt * 7.0))
+
+    for fn, within in ((exact, 0.0), (wavy, 1e-14)):
+        traced = golden.Evaluated(pld_ir, make(fn), tmp_path, f"traced_{fn.__name__}")
+        s = make(fn)
+        with bake.forced(s):
+            got = bake.record(s)
+        bake.provide(s, got)
+        with bake.forced(s):
+            baked_ev = golden.Evaluated(pld_ir, s, tmp_path, f"baked_{fn.__name__}")
+        assert len(traced.frames) == len(baked_ev.frames)
+        for f in range(len(traced.frames)):
+            a, b = _value(traced, "x", f), _value(baked_ev, "x", f)
+            assert (a.hex() == b.hex()) if within == 0.0 else abs(a - b) <= within * max(1.0, abs(b)), (fn, f, a, b)
+
+
+# -- refused, each with its remedy built -------------------------------------------------------------
+
+def test_an_updater_using_dt_as_a_number_is_refused_and_the_default_clock_builds_it():
+    def stepped(m, dt):
+        if dt > 0:
+            m.increment_value(dt)
+
+    def make(**clock):
+        x, d = P.ValueTracker(0.0), P.Dot()
+        x.add_updater(stepped)
+        s = Scene(fps=FPS, **clock)
+        s.add(x, d)
+        s.timeline = Sequential(d.animate(run_time=0.5).shift(P.RIGHT), Wait(0.5))
+        return s
+
+    with pytest.raises(UpdaterRefused, match=r"^the updater stepped, attached to ValueTracker\(0\.0\) at "
+                                             r"test_manim_clock_updaters\.py:\d+ uses dt as a Python number \(.*\): on "
+                                             r"Manim's frame clock \(frame_clock='manim'\) dt is the step Manim takes at "
+                                             r"each frame, which differs from frame to frame and is not known while the "
+                                             r"updater is traced\. Build the scene with Scene\(frame_clock=\"exact\"\), "
+                                             r"whose dt is the frame period\.$") as err:
+        make(frame_clock="manim").to_wire()
+    assert err.value.clock_only is True  # the play-form fallback may build it on the default clock
+    make(frame_clock="exact").to_wire()
+
+
+def test_an_updater_whose_object_a_play_suspends_in_its_window_is_refused_and_the_default_clock_builds_it():
+    """Manim runs the updater on the play's copies there; on this clock they are not drawn."""
+    def make(**clock):
+        sq, d = P.Square(), P.Dot()
+        d.add_updater(lambda m: m.next_to(sq, P.UP))
+        s = Scene(fps=FPS, **clock)
+        s.add(sq, d)
+        s.timeline = Sequential(Wait(0.2), P.FadeIn(d, run_time=0.3), Wait(0.2))
+        return s
+
+    with pytest.raises(UpdaterRefused, match=r"is attached while FadeIn at test_manim_clock_updaters\.py:\d+ plays on "
+                                             r"<Dot>: Manim then runs it on the play's copies of <Dot>, which this build "
+                                             r"does not draw on Manim's frame clock \(frame_clock='manim'\)\. Build the "
+                                             r"scene with Scene\(frame_clock=\"exact\"\)\.$") as err:
+        make(frame_clock="manim").to_wire()
+    assert err.value.clock_only is True
+    make(frame_clock="exact").to_wire()
+
+
+def test_a_call_updater_beside_another_updater_is_refused_and_the_remedy_builds():
+    def one(m, dt):
+        m.increment_value(dt)
+
+    def two(m, dt):
+        m.increment_value(2 * dt)
+
+    def make(call):
+        x, d = P.ValueTracker(0.0), P.Dot()
+        x.add_updater(one)
+        s = Scene(fps=FPS, frame_clock="manim")
+        s.add(x, d)
+        s.timeline = Sequential(d.animate(run_time=0.3).shift(P.RIGHT), P.AddUpdater(x, two, call_updater=call),
+                                Wait(0.3))
+        return s
+
+    with pytest.raises(UpdaterRefused, match=r"^Manim calls the updater two, attached to ValueTracker\(0\.0\) at "
+                                             r"test_manim_clock_updaters\.py:\d+, alone at frame 9, without the updater "
+                                             r"one in force with it on ValueTracker\(0\.0\), and on Manim's frame clock "
+                                             r"\(frame_clock='manim'\) this build calls a handle's updaters together\. "
+                                             r"Drop call_updater=True from the AddUpdater of the updater two\.$") as err:
+        make(True).to_wire()
+    assert not getattr(err.value, "clock_only", False)  # the default clock refuses call_updater=True too
+    make(False).to_wire()
+
+
+def test_a_play_inside_the_window_of_a_stateful_updater_still_holds_clause_5():
+    """Narrowed to the windows, clause 5 still refuses a play that suspends the object while
+    its stateful updater is attached (the release then runs it on the play's copies)."""
+    x, d = P.ValueTracker(0.0), P.Dot()
+    x.add_updater(tick)
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(x, d)
+    s.timeline = Sequential(Wait(0.2), x.animate(run_time=0.3).set_value(1.0), Wait(0.2))
+    with bake._withheld(), pytest.raises(Inadmissible, match=r"clause 5 .* it is stateful \(it takes dt\), and "
+                                                                r"ValueTracker\(0\.0\)\.animate\.set_value\(\.\.\.\) at "
+                                                                r"test_manim_clock_updaters\.py:\d+ suspends"):
+        s.to_wire()
+
+
+# -- the first call where another clip takes the frame before (form 3): the named difference ---------
+
+def test_the_first_call_after_a_play_that_writes_the_property_shows_a_frame_late(pld_ir, tmp_path, seen):
+    """An `AddUpdater` right after a play that writes the tracker: Manim's first call (dt 0) is
+    drawn on the next play's first frame; here that frame shows the value before it, and the
+    frame after shows both calls (the named difference). For a step linear in dt with no
+    constant term the call at dt 0 changes nothing, and no frame differs."""
+    x, d = P.ValueTracker(0.0), P.Dot()
+
+    def halve(m, dt):
+        m.set_value(m.get_value() * 0.5 + dt)
+
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(x, d)
+    _keys(x=x)
+    s.timeline = Sequential(x.animate(run_time=0.3).set_value(1.0), P.AddUpdater(x, halve),
+                            d.animate(run_time=0.3).shift(P.RIGHT))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    F = 9
+    assert _value(ev, "x", F) == 1.0  # Manim draws 0.5 here
+    calls = seen["calls"][-1]
+    assert _follows_the_calls(ev, "x", calls, "halve", lambda v, dt, f: v * 0.5 + dt, skip={F}) >= 8
+
+
+@pytest.mark.xfail(strict=True, reason="waits on Add keeping its subjects as given (5f36da168, landing with Remove): "
+                                       "an Add of two subjects between plays stops the scene-list model today")
+def test_the_standing_wave_clock_listed_by_an_add_of_several_steps_as_the_release(pld_ir, tmp_path, seen):
+    """waves' S07: `t.add_updater(lambda m, dt: m.increment_value(dt))`, `t` put on the scene by
+    `self.add(t, eq_line, wave)` between plays; Manim calls it from the next play's first frame."""
+    t, line, d = P.ValueTracker(0.0), P.Line(P.LEFT, P.RIGHT), P.Dot()
+    t.add_updater(tick)
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d)
+    _keys(t=t)
+    s.timeline = Sequential(d.animate(run_time=0.5).shift(P.RIGHT), P.Add(t, line), Wait(0.52),
+                            d.animate(run_time=0.25).shift(P.UP))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert _follows_the_calls(ev, "t", seen["calls"][-1], "tick", lambda v, dt, f: v + dt) > 20

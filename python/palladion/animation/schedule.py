@@ -488,6 +488,7 @@ class _Planned:
     live: list  # (item, interval): the live plays on `h` over the segment
     stateful: bool = False  # `_stateful`: a read of what another node draws is refused (`_check_drawn`)
     site: object = None  # where the updater was attached
+    run: object = None  # the run it is a write of (`Run`), whose calls Manim's frame clock writes (`manimsteps`)
 
 
 

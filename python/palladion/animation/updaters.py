@@ -171,8 +171,14 @@ refused (`_refuse_stale`: `set_x` lowers through the box).
   zero step at a play's first frame is no event here), a named difference.
 - A tracker copying one no updater writes (`v.set_value(t.get_value())`): equal every frame.
 
-Under `Scene(frame_clock="manim")` none builds: every updater is refused there
-(`_refuse_frame_clock`), since this head writes no zero step.
+Under `Scene(frame_clock="manim")` each builds from the calls Manim makes, executed
+(`calls`), written as step clips by `manimsteps` (head 2's forms): its `dt` the release's at each
+frame, a play's first frame stepped by zero, the calls at each boundary composed into one
+sample, and the first call shown on the first frame. There a play that suspends the object
+outside every window of its updater does not hold clause 5 (`_held_by`): the updater's last
+value stays in force to the next writer, as in the release; one inside a window is refused, as
+Manim then runs the updater on the play's copies (`_refuse_copies`); and an updater that uses
+`dt` as a Python number is refused (`_refuse_dt_as_number`).
 
 **Two phases**, one per hook of the compile's (`Mobject._plan_updaters` and
 `Mobject._emit_updaters`, each handed the scene's reached handles in update order).
@@ -2428,51 +2434,6 @@ def _where(site) -> str:
 
 
 
-_MANIM_CLOCK = ("Manim's frame clock (frame_clock='manim'), whose zero steps, boundary calls and first-frame call "
-                "this build does not write for updaters. Build the scene without frame_clock='manim'")
-
-
-def _refuse_frame_clock(compiler, items, handles) -> None:
-    """Under `Scene(frame_clock="manim")`, every updater, attached by a call on a handle or
-    by an updater item (`AddUpdater`, `RemoveUpdater`, `ClearUpdaters`), is refused: Manim's
-    frame loop steps an updater by zero at each play's first frame and calls it at each
-    boundary, which no step clip here writes, so an updater attached by a call over two
-    waits would draw a step ahead of the release from the second wait on
-    (`updater_manim_clock.out` in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`).
-    Names the first in Manim's update order: a call on a handle, else the first item. The
-    default clock refuses a `Wait(frozen_frame=...)` (`Compiler._check_frame_clock`), so
-    where the scene has one the remedy drops that too, naming each by site: applied as
-    worded, it builds. Dropping an explicit `frozen_frame=True` from a wait that is itself a play
-    (`Compiler.root_child`) changes what the scene does (Manim holds the updaters over that wait,
-    the default clock steps them), so the text says so, and only there: inside a play Manim
-    calls the updaters over the wait whatever its argument
-    (`docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/frozen_in_group.out`)."""
-    from palladion.timeline.animation import Wait, played
-
-    def sites(ws) -> str:
-        return _and([_where(w.site) if w.site is not None else 'an unknown line' for w in ws])
-
-    def a_play(w) -> bool:
-        try:
-            return played(compiler.root_child(w)) is played(w)
-        except ValueError:
-            return False
-
-    frozen = [it for it in compiler.items if isinstance(it, Wait) and it.frozen_frame is not None]
-    held = [w for w in frozen if w.frozen_frame is True and a_play(w)]  # Manim holds the updaters over these
-    remedy = _MANIM_CLOCK + (
-        f", and drop frozen_frame=... from {'the Wait' if len(frozen) == 1 else 'each Wait'} at {sites(frozen)}"
-        if frozen else "") + (
-        f"; on the default clock the updaters step over {'the Wait' if len(held) == 1 else 'each Wait'} at "
-        f"{sites(held)}, which frozen_frame=True holds them over in Manim" if held else "") + "."
-    for h in handles:
-        for e in _events(h):
-            if e.kind == "add":
-                raise UpdaterRefused(f"{_updater_name(e.fn)} on {h!r} would run under {remedy}")
-    for it in items:
-        raise UpdaterRefused(f"{it._text()} at {_where(it.site)} changes {it.mobject!r}'s updaters under {remedy}")
-
-
 # -- the frame clock's declarations (`Scene(frame_clock="manim")`; the frame-clock plan's B3) --
 
 def _declare_steps(h, compiler) -> None:
@@ -3464,12 +3425,16 @@ def _plan(compiler, handles, items: list, admission) -> Schedule:
     classed into it (`_plan_segment`)."""
     from palladion.core import timing as T
 
-    if compiler.frame_clock != "manim":
+    manim = compiler.frame_clock == "manim"
+    if not manim:
         _refuse_call_updater(items)
-    if compiler.frame_clock == "manim":
-        _refuse_frame_clock(compiler, items, handles)
     out = Schedule(compiler, items, handles, admission)
     dt = compiler.core.frame / T.FLICKS_PER_SECOND
+    if manim:  # each call's dt is Manim's own, given to the traced step per call (`manimsteps`)
+        from . import manimsteps
+
+        _refuse_dt_as_number(admission, dt)
+        dt = manimsteps.dt_param()
     # every segment's updaters admitted together before the plan refuses anything else
     segmented = [(h, *_segments(compiler, out.clock, h, out.timed[id(h)])) for h in handles if out.timed.get(id(h))]
     together = _admit_together(compiler, out.clock, segmented, admission, dt)
@@ -3483,9 +3448,60 @@ def _plan(compiler, handles, items: list, admission) -> Schedule:
         lists_of[id(run.handle)] = run.lists
         _plan_segment(compiler, out.clock, run.handle, out.place(run), run.start, run.end, run.entries, dt,
                       run.lists, out.planned, admission,
-                      together[(id(run.handle), tuple(id(e[1]) for e in run.entries))])
+                      together[(id(run.handle), tuple(id(e[1]) for e in run.entries))], run=run)
     _refuse_seeded(out.clock, out.planned, lists_of)
     return out
+
+
+try:  # the play-form fallback's mark of a refusal Manim's frame clock alone makes
+    from palladion.timeline.clock_fallback import clock_only
+except ImportError:  # until V3's module is on this branch: its one effect, `exc.clock_only = True`
+    def clock_only(exc: Exception) -> Exception:
+        exc.clock_only = True
+        return exc
+
+
+def _refuse_dt_as_number(admission, dt: float) -> None:
+    """Under Manim's frame clock, an updater whose trace takes `dt` as a Python number (a
+    branch on it, a comparison, a `math` function of it): its trace with Manim's `dt`, which
+    differs from frame to frame, as the parameter it is (`manimsteps.dt_param`) cannot run,
+    where its trace with the frame period as a number did (the admission's). Refused by name;
+    the default clock gives it the frame period as a number."""
+    from . import manimsteps
+
+    for u in admission.updaters if admission is not None else ():
+        if not _takes_dt(u.fn):
+            continue
+        try:
+            with _RealReads.watching():
+                trace([u.fn], u.h, dt=manimsteps.dt_param(), split=True)
+        except Exception as e:  # noqa: BLE001  the probe's failure is the refusal's fact
+            try:
+                with _RealReads.watching():
+                    trace([u.fn], u.h, dt=dt, split=True)
+            except Exception:  # noqa: BLE001  fails with a number too: not this refusal's
+                continue
+            raise clock_only(UpdaterRefused(
+                f"{u.who()} uses dt as a Python number ({_first_line(e)}): on Manim's frame clock "
+                "(frame_clock='manim') dt is the step Manim takes at each frame, which differs from frame to frame "
+                "and is not known while the updater is traced. Build the scene with Scene(frame_clock=\"exact\"), "
+                "whose dt is the frame period.")) from e
+
+
+def _first_line(e: Exception) -> str:
+    text = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+    return text.rstrip(".")
+
+
+def _refuse_copies(it, h, fns: list, entries: list) -> None:
+    """Under Manim's frame clock, an updater whose object a play suspends inside its window:
+    Manim calls it on the play's copies there, which this build does not draw on that clock."""
+    fn = fns[0]
+    site = next((e[2] for e in entries if e[1] is fn), entries[0][2])
+    raise clock_only(UpdaterRefused(
+        f"{_updater_name(fn)}, attached to {h!r} at {_where(site)}, is attached while {_play(it)} at "
+        f"{_where(it.site)} plays on {h!r}: Manim then runs it on the play's copies of {h!r}, which this build does "
+        "not draw on Manim's frame clock (frame_clock='manim'). Build the scene with Scene(frame_clock=\"exact\")."))
 
 
 def _refuse_call_updater(items: list) -> None:
@@ -3689,6 +3705,14 @@ def emit(compiler, handles) -> None:
         for a, b in ivs:
             _check_writers(compiler, clock, pw, w, a, b, gaps, upd, ivs)
             pieces.setdefault((id(w.node), w.prop), []).append(_Piece(w, a, b, pw.rank, pw.fns, pw.h))
+    if compiler.frame_clock == "manim":
+        from . import manimsteps
+
+        for (_, prop), ps in pieces.items():
+            for group in check_writers(clock, ps):
+                _refuse_stale(group)
+        manimsteps.emit(compiler, planned, planned.planned)
+        return
     updaters = {}
     for (_, prop), ps in pieces.items():
         for group in check_writers(clock, ps):
@@ -3707,7 +3731,7 @@ def _site_of(fn):
 
 
 def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entries: list, dt: float,
-                  lists: _Lists, out: list, admission, together: _Together) -> None:
+                  lists: _Lists, out: list, admission, together: _Together, run=None) -> None:
     """Traces `h`'s updaters in force over [s0, s1), cuts each stateful write to the lists
     (`_Lists`), classes it by the animations that suspend `h` there (this module's docstring),
     declares it to the compile and adds it to `out`. Every updater here is admitted: each
@@ -3716,6 +3740,8 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
     fns = [fn for _, fn, _ in entries]
     plain = together.plain
     sus = [(it, iv) for it, iv in suspenders(compiler, h.node) if not clock.disjoint(it, iv, s0, s1)]
+    if sus and compiler.frame_clock == "manim":
+        _refuse_copies(sus[0][0], h, fns, entries)
     for it, _ in sus:
         if _is_transform(it):
             fn = _writer_of(fns, h, dt)
@@ -3759,7 +3785,7 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
             for it, _ in through:
                 _refuse_passed(it, w, fn, site)
                 _declare_live(compiler, it, w.node, w.prop)
-        out.append(_Planned(w, h, p0, p1, rank, fns, splits, dropped, live, stateful, site))
+        out.append(_Planned(w, h, p0, p1, rank, fns, splits, dropped, live, stateful, site, run))
     for it, _ in live:  # the carrier's updaters run through live copies: no write of theirs stops there
         _declare_live(compiler, it, h.node, None)
 

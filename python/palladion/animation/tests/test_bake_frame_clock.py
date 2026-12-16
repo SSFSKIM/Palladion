@@ -121,13 +121,11 @@ def test_a_do_under_the_frame_clock_is_refused_by_name(pld_ir):
         bake.record(s)
 
 
-def test_a_scene_whose_updaters_trace_under_the_frame_clock_is_still_the_tracers_to_refuse(pld_ir):
-    """The bake's own refusal of the clock is lifted; the plan's (head 1's, until its clips
-    land) stands for a scene that does not bake."""
+def test_a_scene_whose_updaters_trace_under_the_frame_clock_is_the_tracers_and_builds(pld_ir):
+    """A scene that does not bake builds its updaters traced under the clock
+    (`animation.manimsteps`), in one compile."""
     build = next(b for n, b, _ in BUILDS if n.startswith("control:"))
-    s = build()
-    with pytest.raises(UpdaterRefused, match=r"frame_clock"):
-        s.to_wire()
+    build().to_wire()
 
 
 def test_a_do_that_edits_a_mobject_under_the_frame_clock_is_refused_by_the_clocks_refusal(pld_ir):
