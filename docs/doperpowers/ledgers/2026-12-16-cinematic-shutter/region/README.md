@@ -1,5 +1,9 @@
 # Two lit region studies at authored times
 
+**Start with [the full comparison](frontier.md)** for the later independent
+scanline reference, silhouette and lighting results and the costs of finding
+moving tiles. This page pins the original direct-grid comparison.
+
 **Track changes in coverage and in depth order; spend extra spatial samples
 near their boundaries.** At the cutting plane's edge-on turn, even 64 uniform
 times at four points left nearly 5 codes of peak error. A 3×3 spatial rule
