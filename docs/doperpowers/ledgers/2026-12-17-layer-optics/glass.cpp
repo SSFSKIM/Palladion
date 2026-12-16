@@ -15,6 +15,8 @@ struct Stack {
     array<int,N-1> mm{64,58,64,58,64};
     double time;
     int edit;
+    bool thin=false;
+    double shutter=0;
     Stack(double t,int e,int variant):time(t),edit(e){
         if(variant==1)mm={61,53,72,69,57};
         if(variant==2){
@@ -24,7 +26,7 @@ struct Stack {
     }
     bool decal(int j,V p) const {
         if(j==2){
-            double u=p.x-.263-.113*sin(.34*time)-(edit==2?.053:0);
+            double u=p.x-.263-.113*sin(.34*time)-(edit==2?.053:0)-.041*shutter;
             return abs(u+.27*p.y)<.014&&abs(p.y)<.060;
         }
         if(j==4)return sq(p.x-.46+.062*cos(.48*time))+sq(p.y-.005)<sq(.041);
@@ -37,7 +39,8 @@ struct Stack {
         if(p.x>=wall)return {};
         if(!rear) {
             double x=p.x-.495-.107*sin(.36*time);
-            if(abs(x-p.y*.34)<.019)return edit==1?V{4,140,540}:V{520,97,8};
+            if(abs(x-p.y*.34+.055*shutter)<(thin?.0008:.019))
+                return edit==1?V{4,140,540}:V{520,97,8};
             return {.023,.041,.075};
         }
         if(abs(p.x-(.43+.14*cos(.34*time)))<.029)return {.006,.018,.035};
@@ -333,10 +336,12 @@ int track(int variant) {
     return traceMax<1e-8&&!reuseFailures[0]?0:1;
 }
 #include "symbolic.h"
+#include "ghost.h"
 } // namespace glass
 int main(int argc,char**argv){
     if(argc!=2)return 2;
     string cmd=argv[1];
+    if(cmd=="ghost"||cmd=="miss")return glass::ghost(cmd=="miss");
     if(cmd=="frontier"||cmd=="tilt")return glass::frontier(cmd=="tilt");
     if(cmd=="check"||cmd=="alias")return glass::checks(cmd=="alias");
     if(cmd!="run")return 2;
