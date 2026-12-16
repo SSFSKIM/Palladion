@@ -151,7 +151,7 @@ position here, **not** by independent project or production frequency.
 zoom width from 0.15 to 0.1501 about the same center, moving a point at
 the old horizontal edge by about 0.64 pixels. It changes only 0.209%
 of pixel values on the nonholds but the producer still writes 98.45% of
-cells. Do not extrapolate from the ordinary linearity edit (label spacing:
+cells. Do not extrapolate from the ordinary linearity edit (result highlight padding:
 1,750 touched vs 3,340 written cells). Conversely, standing_wave alone
 accounts for 54.6% of the 16-shot excess of writes over touched cells.
 Test changes to the producer there alongside physics and both camera
