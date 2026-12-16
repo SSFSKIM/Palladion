@@ -66,7 +66,9 @@ class Endpoints:
     entering: bool = False
 
     def pair(self, current, center):
-        moved = tuple(c + self.scale * (x - c) + d
+        # A shift vector or box center may use NumPy scalars. Only plain
+        # numbers cross the data-only boundary between the two builds.
+        moved = tuple(float(c + self.scale * (x - c) + d)
                       for x, c, d in zip(current, center, self.offset, strict=True))
         return (moved, current) if self.entering else (current, moved)
 
