@@ -2,6 +2,28 @@
 #include "bridge.c"
 #include <libavutil/opt.h>
 
+// Full-grid and per-slot controls address this pattern at absolute sites.
+// Versions 8/9 calibrate on constants, 10 animates everything, 11 edits
+// only an ordinal mask. All three grids have even chroma boundaries.
+static void pattern(AVFrame *f, int i, int version, int rgb, int n, int ox, int oy) {
+    int cols = n == 100 ? 10 : n == 225 ? 15 : 30;
+    int peak = n == 100 ? 28 : n == 225 ? 46 : 79;
+    for (int p = 0; p < (rgb ? 1 : 3); ++p) {
+        for (int y = 0; y < (f->height >> !!p); ++y) {
+            uint8_t *row = f->data[p]+y*f->linesize[p];
+            for (int x = 0; x < (f->width >> !!p); ++x) {
+                int u = ox+(x << !!p), v = oy+(y << !!p);
+                int j = v/(1080/(n/cols))*cols + u/(1920/cols);
+                int changed = version == 10 || (version == 11 && (j*13+7)%n < peak);
+                for (int c = 0; c < (rgb ? 4 : 1); ++c) {
+                    int q = u*(1+i) + 3*v + j*(i+7) + (p+c+1)*(v^u) + (u/27)*113;
+                    *row++ = changed ? q : (version == 9 ? 128 : 0);
+                }
+            }
+        }
+    }
+}
+
 // Fixed 2-frame holds, moving edges and a textured band over flat fields.
 // Revisions: A original. B changes only the first part. C keeps the
 // entire B first part, makes a new local edit, then a dense one-frame tail.
@@ -127,7 +149,8 @@ int grid(const char *path, int scale, int rgb, int slices, int gop, int version,
     ROW(!av_cmp_q(st->time_base, ((AVRational){1,1000})));
     for (int i = 0; i < n; ++i) {
         ROW(av_frame_make_writable(in) == 0);
-        paint(in, i, version, rgb);
+        if (version >= 8) pattern(in, i, version, rgb, slices, 0, 0);
+        else paint(in, i, version, rgb);
         if (h) ROW(input_sha(in, rgb, digest, h+i*32) == 0);
         in->pts = i;
         int sent = avcodec_send_frame(c, in);

@@ -24,6 +24,9 @@ driver=exercise
 if [[ ${1-} == --grid ]]; then
     source=("$p/grid.c")
     driver=grid
+elif [[ ${1-} == --profiles ]]; then
+    source=("$p/mini.c")
+    driver=profiles
 fi
 cc -std=c11 -O2 -Wall -Wextra -Werror -shared -fPIC -I"$prefix/include" "${source[@]}" \
    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lavformat -lavcodec -lavutil -o "$PALLADION_RUNTIME_DIR/bridge.so"

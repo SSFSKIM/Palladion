@@ -110,7 +110,7 @@ def check(path, rgb, expected, ordered=None):
         return Receipt(f.finish(), f.profile, packets.digest(), f.io)
 
 
-def publish(seed, identity, profile, plan, patches, expected, dest, rgb, *, reader=Reader):
+def publish(seed, identity, profile, plan, patches, expected, dest, rgb, *, reader=Reader, slots=100):
     """expected is independent tight SHA-256, not native FFV1 frame hash."""
     n = len(expected)
     require(n and len(plan) == (n+5)//6, 'cut count')
@@ -122,8 +122,9 @@ def publish(seed, identity, profile, plan, patches, expected, dest, rgb, *, read
             require(f.profile == profile, 'patch configuration')
             call(lib.writer, f.handle, os.fsencode(path))
             for i, patch in zip(range(n), patches, strict=True):
-                require(set(patch) == plan[i//6] and set(patch) <= set(range(100)), 'part mask')
+                require(set(patch) == plan[i//6] and set(patch) <= set(range(slots)), 'part mask')
                 pieces, resident = f.pieces(i, plan[i//6])
+                require(len(pieces) == slots, 'wrong grid')
                 for j, data in patch.items():
                     require(type(data) is bytes and extent(data) == len(data), 'bad replacement')
                     pieces[j] = data
