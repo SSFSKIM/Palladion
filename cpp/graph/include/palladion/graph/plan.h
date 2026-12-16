@@ -211,9 +211,11 @@ struct Plan {
 /// present with one element of the port's declared type in the first form it reads, each parameter at its first
 /// value: an enumeration's first listed value, else zero) and checked as lowering checks a fragment's Costs and cut
 /// axes (a Calibrated Cost lacking its swept ranges or provisional figure, say). One line per refusal, naming the
-/// implementation; a fragment callback that throws is one too. Any suite that owns a registry runs it over that
-/// registry on both trace classes, so a declaration lowering would refuse fails a test before any production lowering
-/// meets it. A fragment that varies its Costs with parameter values other than the first is checked at the first alone.
+/// implementation; a fragment callback that throws is one too. It is the check a suite that owns a registry runs over
+/// that registry on both trace classes, so a declaration lowering would refuse fails a test before any production
+/// lowering meets it; the graph plan suite (the test kinds) and graph-check (the check world, runs and shutter) run it
+/// today, and a registry no suite runs it over is not covered. A fragment that varies its Costs with parameter values
+/// other than the first is checked at the first alone.
 std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, gpu::DeviceClass cls);
 
 /// H over the resolved tuning's names and values (outside the preset key, and an input of the plan).

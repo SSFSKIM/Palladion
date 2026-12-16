@@ -275,9 +275,10 @@ struct Cost {
   /// never decreases as any counted term grows.
   std::vector<Range> swept;
   /// The dispatches a run of this pass the calibration swept (its chunks' dispatches summed in one bracket), Calibrated
-  /// only; it moves no pricing: judge_runs gives a run above it no (a) verdict, by name. It counts recorded dispatches
-  /// a run (what the run's chunks actually recorded, summed in one bracket), a different unit from the fixed range's
-  /// declared dispatches a chunk.
+  /// only; it moves no pricing: judge_runs gives a run above it no (a) verdict, by name. The calibration fills it from
+  /// recorded dispatches a run (what the run's chunks actually recorded, summed in one bracket), a different unit from
+  /// the fixed range's declared dispatches a chunk; judge_runs compares it with the run's recorded dispatches where the
+  /// run counted them, else with its chunks' declared dispatches summed (run_times).
   struct RunRange {
     std::uint64_t min = 0, max = 0;
     bool operator==(const RunRange&) const = default;
