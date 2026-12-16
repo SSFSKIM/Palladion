@@ -452,7 +452,10 @@ bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, co
 /// stream memory. A pass whose implementation is not warmed (an instance with no set) is refused by name.
 bool record_list(const Instance& instance, std::uint32_t unit, std::uint32_t list, gpu::Recording& recording,
                  const gpu::Device& device, const InstanceContext& ctx, std::string* error = nullptr);
-/// Every list of the unit's recording, in order, on this thread; then the recording's state.
+/// Every list of the unit's recording, in order, on this thread; then the recording's state. On false with the
+/// recording Refused, the caller reads why from its own recording, as values: refusalKind() and refusalShortfall()
+/// (a Placement refusal's shortfall is what one Frame::grow(graph) answers; a Physical one carries 0, and no growth
+/// answers it). The recording is the caller's, never reset or wrapped here.
 bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& recording, const gpu::Device& device,
             const InstanceContext& ctx, std::string* error = nullptr);
 

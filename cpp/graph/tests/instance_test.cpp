@@ -1131,6 +1131,73 @@ TEST(Retry, AGrowthTheFrameBudgetCannotHoldFailsTheRunNamingTheGraphsShortfall) 
   EXPECT_TRUE(tight.error.ends_with(tail)) << tight.error;
 }
 
+// A record-time refusal reaches the caller as values on its own recording: graph::record returns false with the
+// recording Refused, and its refusalKind() and refusalShortfall() are the layer's, never recomputed or read from text.
+// A frame admitted short of the graph is a Placement refusal carrying the graph's shortfall; a frame pool at its bound
+// with room in the budget is a Physical one carrying none.
+TEST(Retry, ARecordTimeRefusalReachesTheCallerAsItsKindAndShortfall) {
+  World w;
+  gpu::DeviceOptions o;
+  o.reclaimThread = false;  // the idle chunk below stays in the pool until the record
+  w.td = gpu::trace::TraceDevice::create(w.cls, o);  // before the first snapshot warms pipelines on it
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  ASSERT_EQ(in.instance->units.size(), 1u);
+  const Unit& u = in.instance->units[0];
+  gpu::Device& dev = w.td->device();
+  {
+    // Physical: the frame budget has room for a new texture chunk, but the pool is at its bound (its root's limit)
+    // and holds no idle texture chunk, as the layer's own case (core_test, Budget) sets it up. The frame is admitted
+    // with its textures' bytes as scratch, so its first texture needs a chunk its arenas do not hold, which record
+    // charges to the budget (the record-time charge); an idle scratch chunk fills the pool to the limit.
+    gpu::Reservation as_scratch = u.reservation;
+    ASSERT_GT(as_scratch.textures, 0u);
+    as_scratch.scratch += as_scratch.textures;
+    as_scratch.textures = 0;
+    gpu::Admission adm = dev.admit(dev.frameBudget(), as_scratch);
+    ASSERT_TRUE(adm.frame) << adm.what;
+    std::string e;
+    ASSERT_TRUE(prepare(*in.instance, 0, *adm.frame, ctx, &e)) << e;
+    gpu::Reservation filler;
+    filler.scratch = 4 * u.reservation.textures;  // more than any one texture's chunk
+    gpu::Admission idle = dev.admit(dev.frameBudget(), filler);
+    ASSERT_TRUE(idle.frame) << idle.what;
+    const std::uint64_t limit = dev.frameBudget().limit();
+    dev.frameBudget().setLimit(dev.frameBudget().used());
+    idle.frame->release();  // its chunk idle in the pool, its charge returned: room in the budget, none in the pool
+    const std::shared_ptr<gpu::Recording> rec = dev.record(adm.frame, u.graph, u.bindings, u.labels);
+    dev.frameBudget().setLimit(limit);
+    EXPECT_FALSE(record(*in.instance, 0, *rec, dev, ctx, &e));
+    EXPECT_EQ(rec->state(), gpu::RecordingState::Refused) << e;
+    EXPECT_EQ(rec->refusalKind(), gpu::RefusalKind::Physical) << rec->refusal();
+    EXPECT_EQ(rec->refusalShortfall(), 0u) << rec->refusal();
+    adm.frame->release();
+  }
+  {
+    // Placement: admitted with the unit's stream reservation and nothing for its frame-local slots, and not grown.
+    gpu::Reservation bare;
+    bare.stream = u.reservation.stream;
+    gpu::Admission adm = dev.admit(dev.frameBudget(), bare);
+    ASSERT_TRUE(adm.frame) << adm.what;
+    std::string e;
+    ASSERT_TRUE(prepare(*in.instance, 0, *adm.frame, ctx, &e)) << e;
+    const std::uint64_t short_by = adm.frame->shortfall(u.graph);
+    ASSERT_GT(short_by, 0u);
+    const std::shared_ptr<gpu::Recording> rec = dev.record(adm.frame, u.graph, u.bindings, u.labels);
+    EXPECT_FALSE(record(*in.instance, 0, *rec, dev, ctx, &e));
+    EXPECT_EQ(rec->state(), gpu::RecordingState::Refused) << e;
+    EXPECT_EQ(rec->refusalKind(), gpu::RefusalKind::Placement) << rec->refusal();
+    EXPECT_EQ(rec->refusalShortfall(), short_by) << rec->refusal();
+    adm.frame->release();
+  }
+}
+
 TEST(Demands, AnIdTheInstanceDoesNotHaveIsIgnored) {
   Grown f({});
   ASSERT_TRUE(f.first.instance) << f.first.error;
