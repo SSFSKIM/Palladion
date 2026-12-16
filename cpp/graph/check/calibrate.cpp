@@ -9,6 +9,8 @@
 #include <set>
 #include <tuple>
 
+#include "palladion/graph/check/keep_awake.h"
+
 namespace palladion::graph::check {
 
 namespace {
@@ -104,13 +106,15 @@ std::string SittingVerdict::refusal() const {
   return out;
 }
 
-SittingVerdict judge_sitting(std::span<const PassPoint> points) {
+SittingVerdict judge_sitting(std::span<const PassPoint> points, std::uint64_t preflight_spread_ns) {
   SittingVerdict v;
+  v.preflight_spread_ns = std::min(preflight_spread_ns, kAwakeBandNs);
   v.points = points.size();
   std::set<std::uint32_t> passes;
   for (const PassPoint& p : points)
     for (const PassDisagreement::Reading& r : p.readings) passes.insert(r.pass);
-  const std::string spread = fmt("%.0f%%", kMaxBetweenPassSpread * 100);
+  const std::string spread = fmt("%.0f%%", kMaxBetweenPassSpread * 100) +
+                             (v.preflight_spread_ns ? " and " + std::to_string(v.preflight_spread_ns) + " ns" : "");
   // The pairing the bounds stand on: exactly two passes over the sweep, each point's readings one each of them.
   std::vector<std::string> unpaired;
   if (passes.size() > 2) {
@@ -143,7 +147,7 @@ SittingVerdict judge_sitting(std::span<const PassPoint> points) {
       if (r.median_ps > slower->median_ps) slower = &r;
       if (r.corrected_ps > entered->corrected_ps) entered = &r;
     }
-    if (double(hi) <= double(lo) * (1 + kMaxBetweenPassSpread)) continue;  // max over min, as the rule has always read
+    if (double(hi) <= double(lo) * (1 + kMaxBetweenPassSpread) || hi - lo <= v.preflight_spread_ns * 1'000) continue;
     PassDisagreement d;
     d.shape = p.shape, d.chunks = p.chunks, d.granularity = p.granularity;
     d.spread = double(hi) / double(lo) - 1;
@@ -294,9 +298,11 @@ SweepPoint measure_point(const gpu::Device& device, const std::function<RunExecu
 
 // The envelope it returns is test support, never lowered: a Calibrated row written from it must add Cost::swept,
 // Cost::swept_run and Cost::provisional, or lowering refuses it (plan.cpp, check_swept).
-CostCalibration calibrate_cost(std::span<const SweepPoint> points, const CalibrationSpec& spec) {
+CostCalibration calibrate_cost(std::span<const SweepPoint> points, const CalibrationSpec& spec,
+                               std::uint64_t preflight_spread_ns) {
   CostCalibration out;
   out.run_id = spec.run_id;
+  out.preflight_spread_ns = std::min(spec.sitting ? spec.sitting->preflight_spread_ns : preflight_spread_ns, kAwakeBandNs);
   out.points = points.size();
   out.envelope.dispatches = spec.dispatches;  // checked below against the measured template's D
   const auto refuse = [&](const std::string& why) {
@@ -477,7 +483,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   // A pass slower for a reason the sitting did not see is still work the row must cover, so each point enters once, at
   // the larger of its passes' corrected medians (its target), in the run rows and the single check alike. Only the same
   // work is one point: a point whose chunks recorded other dispatch counts in another pass is another run there, its
-  // own row. The points whose passes' medians differ by more than kMaxBetweenPassSpread are listed by name; the whole
+  // own row. The points whose passes' medians exceed both disagreement thresholds are listed by name; the whole
   // sitting is refused, each rule named, where they are too many (a), skewed to one pass (b), or long (c): a device
   // not yet warm, or a sitting disturbed, is not measurement. The refusal comes after B's readings and the list.
   const std::span<const SweepPoint> measured = points;  // every pass's points: the single check's forms read them
@@ -529,7 +535,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   // One path: the sitting's verdict gives the pairing, (a) and (b); the fit's own judgment gives its disagreeing points
   // and (c), which is per point. Only where no verdict is passed in (CalibrationSpec::sitting unset) are the fit's own
   // points the whole sitting, and its own judgment the sitting's (the filter: one artifact is one sitting).
-  const SittingVerdict own = judge_sitting(sitting);
+  const SittingVerdict own = judge_sitting(sitting, out.preflight_spread_ns);
   const SittingVerdict& whole = spec.sitting ? *spec.sitting : own;
   out.disagreeing = own.disagreeing;
   SittingVerdict bounds;
@@ -538,13 +544,16 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   const bool enters = !bounds.refused();
   const std::string enter = enters ? "entered" : "would enter";
   const std::string spread_pct = fmt("%.0f%%", kMaxBetweenPassSpread * 100);
+  const std::string band = std::to_string(own.preflight_spread_ns) + " ns";
   if (out.disagreeing.empty())
-    out.lines.push_back("calibrate " + spec.run_id + ": every point's passes within " + spread_pct + ": each of " +
+    out.lines.push_back("calibrate " + spec.run_id + ": every point's passes within " + spread_pct +
+                        (own.preflight_spread_ns ? " or " + band : "") + ": each of " +
                         std::to_string(rows.size()) + " points " + (enters ? "entered" : "would enter") +
                         " the fit once, at its larger pass");
   else
     out.lines.push_back("calibrate " + spec.run_id + ": " + std::to_string(out.disagreeing.size()) + " of " +
-                        std::to_string(rows.size()) + " points' passes differ by more than " + spread_pct + "; each point " +
+                        std::to_string(rows.size()) + " points' passes differ by more than " + spread_pct +
+                        (own.preflight_spread_ns ? " and " + band : "") + "; each point " +
                         enter + " the fit once, at its larger pass");
   out.lines.push_back("calibrate " + spec.run_id + ": (a) and (b) judged over the sitting's " + std::to_string(whole.points) +
                       " points" + (spec.sitting ? " (its pooled verdict, passed in)" : " (this fit's own: one artifact, one sitting)") +

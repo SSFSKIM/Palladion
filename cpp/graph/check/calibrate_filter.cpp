@@ -77,8 +77,9 @@ void finish_filter_checks(CalibrateFilterResult& out, CalibrationArtifactWriter*
     if (!record->verdict(name, candidate, sweep_failure, chain_failure, &error))
       ADD_FAILURE() << "calibrate-filter: " << error;
   }
-  std::printf("calibrate-filter row verdict: %s\n",
-              !out.measured ? "not measured" : fit.provenance == Cost::Provenance::Calibrated ? "passed" : "failed");
+  std::printf("calibrate-filter row verdict: %s preflight_spread_ns=%llu\n",
+              !out.measured ? "not measured" : fit.provenance == Cost::Provenance::Calibrated ? "passed" : "failed",
+              (unsigned long long)fit.preflight_spread_ns);
 }
 
 std::string filter_dispatch_refusal(const RunTime& t) {
@@ -341,6 +342,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
       };
     }
   }
+  std::uint64_t preflight_spread_ns = 0;
   if (awake) {
     // Standalone, including recording and release: no CPU timing call separates the paired submits.
     std::vector<std::uint64_t> costs;
@@ -376,6 +378,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     }
     for (const auto& line : table) note(line);
     const auto v = judge_preflight(samples);
+    preflight_spread_ns = v.work_spread_ns;
     if (samples.size() != kPreflightExecutions)
       note(fmt_line("calibrate-filter preflight verdict=sample-count shape=grow.80x2.r3 K=1 answered=%zu/%zu",
                     samples.size(), kPreflightExecutions));
@@ -502,7 +505,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   }
   if (!cfg.points_file.empty() && !ended) return out;
   report_handovers();
-  out.fits = fit_filter_points(out.points, cfg.run_id, dev.deviceClass(), /*defer_checks=*/true);
+  out.fits = fit_filter_points(out.points, cfg.run_id, dev.deviceClass(), /*defer_checks=*/true, preflight_spread_ns);
   production_chain_check(base, awake ? &*awake : nullptr, out);
   finish_filter_checks(out, ended ? &record : nullptr);
   for (const auto& failure : out.checks.failures) note("calibrate-filter row failed: " + failure);

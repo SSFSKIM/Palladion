@@ -13,10 +13,12 @@ namespace palladion::graph::check {
 Preflight judge_preflight(std::span<const AwakeSample> samples) {
   if (samples.size() != kPreflightExecutions) return {"sample-count"};
   Preflight result;
-  result.floor_ns = std::ranges::min_element(samples, {}, &AwakeSample::work_ns)->work_ns;
+  const auto [lo, hi] = std::ranges::minmax_element(samples, {}, &AwakeSample::work_ns);
+  result.floor_ns = lo->work_ns;
+  result.work_spread_ns = hi->work_ns - lo->work_ns;
   std::vector<std::uint64_t> empty;
   for (const auto& s : samples) {
-    if (s.work_ns - result.floor_ns <= 20'000) ++result.within;
+    if (s.work_ns - result.floor_ns <= kAwakeBandNs) ++result.within;
     empty.push_back(s.empty_ns);
   }
   std::ranges::sort(empty);
