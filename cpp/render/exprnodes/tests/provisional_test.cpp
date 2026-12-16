@@ -1,5 +1,6 @@
 // The table's provisional rows (cost.cpp, coefficients()) against today's Prepass record on the mini: every recorded
-// pass of every expression, under each evaluator, is estimated at or above its time, and every expression's finest
+// pass of every expression whose row is provisional (evaluate's; apple_tile's fix-up and flags are calibrated and only
+// printed against the record), under each evaluator, is estimated at or above its time, and every expression's finest
 // chunk stays within apple_tile's default dispatch_ns. Prints, per evaluator, the largest measured-to-estimated ratio
 // and the per sample-operation figure the record needs, the derivation's inputs.
 #include <gtest/gtest.h>
@@ -81,6 +82,8 @@ TEST(ExprProvisional, TheTableBoundsTodaysRecordAndEveryFinestChunkFits) {
                 (unsigned long long)ops[e.id].n[0], (unsigned long long)ops[e.id].n[1]);
   }
   double worst[2] = {0, 0}, needed_op[2] = {0, 0};
+  double calibrated_worst[2][3] = {};
+  std::size_t calibrated_over[2][3] = {}, calibrated_seen[2][3] = {};
   std::size_t checked = 0;
   for (const Row& r : rows) {
     const auto it = ops.find(r.expr);
@@ -103,6 +106,15 @@ TEST(ExprProvisional, TheTableBoundsTodaysRecordAndEveryFinestChunkFits) {
           double(fixed + unit) + depth + double(c.operation_ps) * double(evals) + double(c.scan_ps) * double(scans);
       const double measured = r.ms[int(p)] * 1e9;
       const double ratio = measured / est;
+      // A calibrated row (apple_tile's fix-up and flags, cost.cpp) answers to its sitting, not to this record: the
+      // record stamped every dispatch with a commit per stamp (N3's stamp check), so its small grids carry per-stamp
+      // idle the stamp-free sitting does not. Its ratio is printed, never asserted.
+      if (c.provenance[int(p)] == graph::Cost::Provenance::Calibrated) {
+        calibrated_worst[int(r.ev)][int(p)] = std::max(calibrated_worst[int(r.ev)][int(p)], ratio);
+        if (measured > est) ++calibrated_over[int(r.ev)][int(p)];
+        ++calibrated_seen[int(r.ev)][int(p)];
+        continue;
+      }
       worst[int(r.ev)] = std::max(worst[int(r.ev)], ratio);
       if (evals)
         needed_op[int(r.ev)] = std::max(needed_op[int(r.ev)], (measured - double(fixed + unit) - depth) / double(evals));
@@ -113,7 +125,13 @@ TEST(ExprProvisional, TheTableBoundsTodaysRecordAndEveryFinestChunkFits) {
     for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags})
       EXPECT_LE(single_ps(p, c, counts, l, 1), graph::kAppleTileDispatchNs * 1000) << r.expr << " pass " << int(p);
   }
-  EXPECT_GT(checked, 300u);
+  for (int ev = 0; ev < 2; ++ev)
+    for (int p = 1; p < 3; ++p)
+      if (calibrated_seen[ev][p])
+        std::printf("{\"evaluator\": \"%s\", \"pass\": %d, \"calibrated\": true, \"record_passes\": %zu, "
+                    "\"record_over_row\": %zu, \"largest_record_over_row\": %.3f}\n",
+                    ev ? "kernel" : "tape", p, calibrated_seen[ev][p], calibrated_over[ev][p], calibrated_worst[ev][p]);
+  EXPECT_GT(checked, 100u);  // evaluate's rows, provisional on every class
   for (int ev = 0; ev < 2; ++ev) EXPECT_LE(worst[ev], 0.75) << "a provisional row keeps a margin over the record";
   for (int ev = 0; ev < 2; ++ev)
     std::printf("{\"evaluator\": \"%s\", \"largest_measured_over_estimated\": %.3f, \"op_ps_needed\": %.2f}\n",

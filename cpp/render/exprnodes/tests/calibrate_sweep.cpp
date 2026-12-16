@@ -67,7 +67,9 @@ check::RunExecution execute_runs(FrameSetup& f, const std::string& name) {
   return x;
 }
 
-CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& evaluators) {
+Coefficients design_rows(gpu::DeviceClass, Evaluator ev) { return provisional_coefficients(ev); }
+
+CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& evaluators, TableOf table_of) {
   CalDesign d;
   struct Pick {
     SurfaceCase c;
@@ -98,7 +100,7 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
     CalSet set;
     set.ev = ev;
     set.res = std::make_shared<Resources>();
-    const Coefficients table = coefficients(dev.deviceClass(), ev);
+    const Coefficients table = table_of(dev.deviceClass(), ev);
     // A candidate run: its frame's case, steps, layout and chunk units; the cap checked on every pass's chunk.
     struct Candidate {
       CalRun run;

@@ -1098,7 +1098,8 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
     // own: its median against the one-dispatch bound. No per-dispatch intervals are passed: a call of n > 1 dispatches
     // over the bound fails by name under N3's rule. (a), graph::check::judge_runs, stamp-free: each pass template's
     // run, bracketed once, its median less the empty bracket against the sum of its chunks' estimates; a Calibrated run
-    // with no calibrated bracket constant gets no verdict, by name, and a Provisional one over its sum is a finding.
+    // (apple_tile's fix-up and flags) gets no verdict, by name, until N3's out-of-range bound lands, and a Provisional
+    // one over its sum is a finding.
     std::size_t judged = 0, bound = 0, findings = 0, errors = 0, runs_judged = 0, envelope = 0, run_findings = 0,
                 no_verdicts = 0;
     for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
@@ -1121,7 +1122,11 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
         for (const auto& l : r.lines) std::printf("%s\n", l.c_str());
         for (const auto& l : r.envelope_failures) std::printf("%s\n", l.c_str());
         for (const auto& l : r.calibration_findings) std::printf("%s\n", l.c_str());
-        for (const auto& l : r.no_verdicts) std::printf("%s\n", l.c_str());
+        // No B is supplied (N3's line names that): apple_tile's calibrated fix-up and flags rows hold only inside their
+        // sitting's swept ranges, and these points reach past them, so they get no verdict until N3's out-of-range
+        // bound lands; supplying B with that check is a row of its own.
+        for (const auto& l : r.no_verdicts)
+          std::printf("%s; no verdict until the out-of-range bound lands (N3)\n", l.c_str());
         if (!eligible) continue;
         EXPECT_FALSE(j.failed()) << points[pi].name << " sweep " << sweep;
         EXPECT_FALSE(r.failed()) << points[pi].name << " sweep " << sweep;

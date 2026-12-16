@@ -43,7 +43,7 @@
 namespace palladion::render::exprnodes::test {
 
 inline constexpr std::uint32_t kSweepK[] = {1, 2, 4, 8};
-inline constexpr std::uint64_t kChunkCapPs = 6'000'000'000ull;  // 6 ms a chunk by the table's single figure
+inline constexpr std::uint64_t kChunkCapPs = 6'000'000'000ull;  // 6 ms a chunk by the design rows' single figure
 /// B is read only from tiny growing shapes (the coordinator's ruling): a shape's K = 8 run under about 200 us. Under
 /// per-pass noise of 1 to 2% on the work, a large chunk's intercept at K -> 0 spreads by tens of microseconds against
 /// a B of about 6 us. Estimated by the table's terms but the fixed one, which is a doubled upper bound (cost.cpp), in
@@ -98,8 +98,17 @@ struct CalDesign {
   std::string error;
 };
 
-/// The design on `dev` for `evaluators`; the cap is read from the table's rows for the device's class.
-CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& evaluators);
+/// The rows a design reads its cap and its tiny shapes from.
+using TableOf = Coefficients (*)(gpu::DeviceClass, Evaluator);
+/// The provisional rows (provisional_coefficients()), whatever the class: the design every sitting makes. A calibrated
+/// row holds only inside the ranges its sitting swept, and the design's candidates reach past them (flags on
+/// 2 x 8,192 at 4 and 8 steps: about 3.2 million seam-scan words a chunk, 4 times the swept 802,880), where the row
+/// would admit chunks the provisional row caps; a design read from the table would also move with every sitting it
+/// calibrates.
+Coefficients design_rows(gpu::DeviceClass cls, Evaluator ev);
+/// The design on `dev` for `evaluators`; the cap and the tiny shapes are read from `table_of`'s rows for the device's
+/// class (design_rows: the provisional rows).
+CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& evaluators, TableOf table_of = design_rows);
 
 /// One execution of a run (the caller's: the GPU's own, or the trace device's with synthetic times).
 using ExecuteRun = std::function<graph::check::RunExecution(const CalRun&)>;

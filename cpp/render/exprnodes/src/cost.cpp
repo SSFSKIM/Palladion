@@ -15,7 +15,7 @@ std::uint64_t seam_groups(const StreamsLayout& l) {
 std::uint64_t per_step(Pass p, const StreamsLayout& l) { return main_groups(l) + (p == Pass::Evaluate ? 0 : seam_groups(l)); }
 }  // namespace
 
-Coefficients coefficients(gpu::DeviceClass, Evaluator ev) {
+Coefficients provisional_coefficients(Evaluator ev) {
   // Provisional on every class: no sweep has fitted an envelope yet. The figures are apple_tile's, scaled from today's
   // Prepass record on the mini (perf/baselines/c1-recomposition/takes/mini/expr-take{1,2}/expr.jsonl: GPU timestamps
   // per pass, medians of 30 dispatches, E01-E20 and S200 at 2^20 samples and the surfaces at 6,144, Tape and Kernel,
@@ -56,7 +56,46 @@ Coefficients coefficients(gpu::DeviceClass, Evaluator ev) {
   c.operation_ps = ev == Evaluator::Tape ? 320 : 10;
   c.scan_ps = 2'000;
   c.latency_ps = ev == Evaluator::Tape ? 850'000 : 8'000;
-  c.provenance = Coefficients::Provenance::Provisional;  // N3's Cost::provenance: no sweep has calibrated it
+  // N3's Cost::provenance: no sweep has calibrated these (by Pass; the default).
+  return c;
+}
+
+Coefficients coefficients(gpu::DeviceClass cls, Evaluator ev) {
+  Coefficients c = provisional_coefficients(ev);
+  if (cls != gpu::DeviceClass::AppleTile) return c;
+  // apple_tile's fix-up and flags rows: Calibrated (the coordinator's read, 2026-12-16), from sitting
+  // 20261216-125436-c12-n4-2d-mini-d239209-35696 (n4-expr-calibrate at d239209f6 on the mini; its artifacts record
+  // the run id "artifacts", check.sh's directory name before 055fd4367), refitted by pld-exprnodes-refit at 49726664e
+  // on N3's exact solver (d0b7275d7), each point entered at its larger pass, the sitting's between-pass verdict pooled
+  // over its six artifacts: 8 of 204 pairs apart by more than 10%, sign p = 0.73, none at 1 ms (a, b, c hold). The
+  // sitting: load 5.67 at launch; mediaanalysisd running after a reboot; the after-read logged 96% device
+  // utilization. These rows price the awake device: the wake (about 85 us after the per-execution CPU stretch) lands
+  // on the evaluate bracket ahead of these brackets and is not in them. A quiet re-sit is owed and replaces these rows
+  // if it passes. Fixed is raised 2x by the whole-chunk bound (no one-dispatch chunk exists for these passes; every
+  // grid has seam words). Calibrated holds only inside the swept ranges, one fixed a dispatch and a unit of 4 to 1,032
+  // units a chunk (and for flags, expr.seam_scan 256 to 802,880 a chunk); nothing here enforces that yet: N3's
+  // out-of-range line, its next row, lands before any consumer schedules on these rows. The evaluate rows stay
+  // provisional: the sitting's evaluate terms carry the wake and are written nowhere.
+  if (ev == Evaluator::Tape) {
+    // tape.fixup: 0 of 28 pairs disagree; B 4375 ns from the tiny shapes' empty median, over-charge 0.
+    c.dispatch_ps[int(Pass::Fixup)] = 9'394'253;  // raised from 4,270,115 to 8,540,230 ps, + 10%
+    c.group_ps[int(Pass::Fixup)] = 14'991;
+    // tape.flags: 5 of 28 pairs disagree, a sweep whose shapes sit near the timer's noise: each point at its larger
+    // pass, judged by the sitting. B 4375 ns from the tiny shapes' empty median, over-charge 0.
+    c.dispatch_ps[int(Pass::Flags)] = 5'982'755;  // raised from 2,719,434 to 5,438,868 ps, + 10%
+    c.group_ps[int(Pass::Flags)] = 703;
+    c.scan_ps = 24;
+  } else {
+    // kernel.fixup: 1 of 28 pairs disagree; B 4017 ns from a qualifying intercept, over-charge 254 ns.
+    c.dispatch_ps[int(Pass::Fixup)] = 11'618'040;  // raised from 5,280,927 to 10,561,854 ps, + 10%
+    c.group_ps[int(Pass::Fixup)] = 9'697;
+    // kernel.flags: 1 of 28 pairs disagree; B 3590 ns from a qualifying intercept, over-charge 681 ns.
+    c.dispatch_ps[int(Pass::Flags)] = 5'927'001;  // raised from 2,694,091 to 5,388,182 ps, + 10%
+    c.group_ps[int(Pass::Flags)] = 2'192;
+    c.scan_ps = 19;
+  }
+  c.provenance[int(Pass::Fixup)] = graph::Cost::Provenance::Calibrated;
+  c.provenance[int(Pass::Flags)] = graph::Cost::Provenance::Calibrated;
   return c;
 }
 
@@ -74,7 +113,7 @@ graph::Cost cost_of(Pass p, const Coefficients& c) {
   k.unit_ps = c.group_ps[int(p)];
   if (p == Pass::Evaluate) k.counts = {{kEvaluations, c.operation_ps}, {kDepth, c.latency_ps}};
   if (p == Pass::Flags) k.counts = {{kSeamScan, c.scan_ps}};
-  k.provenance = c.provenance;
+  k.provenance = c.provenance[int(p)];
   return k;
 }
 

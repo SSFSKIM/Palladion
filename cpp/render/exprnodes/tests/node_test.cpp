@@ -459,7 +459,8 @@ TEST(ExprNode, DrawsDifferingOnlyInASignedZeroAreTwoNodes) {
 
 // N3's guard over provisional figures: on apple_tile the plan lists the three expression passes as provisional, and
 // no compute pass of the frame without a Cost.
-TEST(ExprNode, ThePlanListsItsThreePassesAsProvisionalOnAppleTile) {
+// apple_tile's fix-up and flags rows are Calibrated (cost.cpp): the plan lists evaluate alone as provisional there.
+TEST(ExprNode, ThePlanListsOnlyEvaluateAsProvisionalOnAppleTile) {
   World w({two_orders()[0]});
   for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
     auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
@@ -470,7 +471,7 @@ TEST(ExprNode, ThePlanListsItsThreePassesAsProvisionalOnAppleTile) {
       EXPECT_FALSE(c.no_cost) << c.implementation << " " << c.name;
       if (!c.no_cost) provisional.insert(c.name);
     }
-    EXPECT_EQ(provisional, (std::set<std::string>{"expr.evaluate", "expr.fixup", "expr.flags"}));
+    EXPECT_EQ(provisional, (std::set<std::string>{"expr.evaluate"}));
   }
 }
 

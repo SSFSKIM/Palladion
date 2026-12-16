@@ -59,13 +59,16 @@ struct Coefficients {
   std::uint64_t operation_ps = 0;            // per sample-operation of the evaluate pass (kEvaluations)
   std::uint64_t scan_ps = 0;                 // per seam word a copy thread reads, in the flags pass (kSeamScan)
   std::uint64_t latency_ps = 0;              // per operation of the deepest thread, once a dispatch (kDepth)
-  Provenance provenance = Provenance::Provisional;
+  Provenance provenance[3] = {Provenance::Provisional, Provenance::Provisional, Provenance::Provisional};  // by Pass
   const char* name = "";                     // a fixture row's name, printed where it is used ("" for the table's)
   bool operator==(const Coefficients&) const = default;
 };
 
 /// The one table of coefficients, a row per device class and evaluator (cost.cpp holds each figure's derivation).
 Coefficients coefficients(gpu::DeviceClass cls, Evaluator ev);
+/// The provisional row every class held before any sitting calibrated one (cost.cpp): what coefficients() gives where
+/// no pass of the class and evaluator is calibrated; the consumer comparison's old side.
+Coefficients provisional_coefficients(Evaluator ev);
 
 /// A fixture row (test-only) under which every pass's chunks hold exactly its finest unit when dispatch_ns is
 /// `bound_ns`: one unit is estimated at just over half the bound.

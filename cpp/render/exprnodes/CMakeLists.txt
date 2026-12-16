@@ -33,7 +33,7 @@ set_target_properties(pld-exprnodes-refit PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$
 # fragment, sizes, CPU work, pushed blocks and declared uses, the cut, the generated modules and kernels.
 pld_test(pld_exprnodes_test
   SOURCES tests/layout_test.cpp tests/kind_test.cpp tests/cost_test.cpp tests/kernels_test.cpp tests/node_test.cpp
-          tests/provisional_test.cpp tests/loops_test.cpp tests/calibrate_test.cpp tests/calibrate_sweep.cpp
+          tests/provisional_test.cpp tests/loops_test.cpp tests/calibrate_test.cpp tests/calibrate_sweep.cpp tests/consumer_test.cpp
   DEPS pld_exprnodes pld_exprnodes_shaders pld_exprnodes_control_shaders pld_render_expr_gpu pld_gpu_trace
        pld_gpu_testkit pld_eval_testing pld_motion_composite pld_graph_dispatch_timing pld_graph_calibrate
        pld_exprnodes_calibrate_fit)
