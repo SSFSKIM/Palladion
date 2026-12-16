@@ -22,11 +22,17 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "palladion/render/loop/core.h"
 
 namespace palladion::render::loop::model {
+
+// A frame pool chunk's kind (gpu.h's FrameKind: 0 Scratch, 1 Stream, 2 Readback, 3 Textures) and size class. The
+// model's sizes are already size classes (gpu.h rounds a part to one of eight sizes per doubling above 1 MiB).
+using Part = std::pair<std::uint8_t, std::uint64_t>;
 
 // What one unit of a position's work is in the world: its bytes, segments and GPU estimate, and whether its first try
 // overflows (judged at its last segment with `demand`, the capacity a retry needs).
@@ -54,6 +60,10 @@ struct UnitPlan {
   std::uint64_t returnShortfall = 0;
   std::uint32_t returnRefusals = 0;
   bool returnPersistent = false;
+  // The pool's third form: its reservation's parts over several kinds, summing to `bytes` (empty: one Scratch part of
+  // `bytes`). A growth's or a placement's chunk is of its first part's kind. Last, since the worlds build plans by
+  // aggregate.
+  std::vector<Part> parts;
 };
 
 struct PositionPlan {
@@ -100,6 +110,21 @@ struct WorldConfig {
   // the reclaim step frees idle chunks: the layer's reclaim thread at once when an admission waits for memory it could
   // free (core.reclaimThread), else Device::reclaim() when the core calls it.
   bool poolChunks = false;
+  // The pool's third form (#455; gpu.h "Release", "Needs"), in place of the second (poolChunks, lendsLargerChunk and
+  // idleFloor are the second's and are off under it). Chunks of a kind and a size class; a frame's chunks held apart
+  // from what its budget is charged (a growth's grant is a charge, its chunk is taken at placement; a frame returns the
+  // chunks it holds). An admission takes, per part, an exact idle chunk (same kind and class), else fresh memory under
+  // the root's bound, else (not Effect::noLoan) the smallest larger idle chunk of the kind, lent; all or nothing. A
+  // refusal opens or restates its owner's need (a position-unit's admission, a refused placement's frame, a waiting
+  // growth's frame). The planner runs after every action: a need eligible (its budget has credit, (H - I) + T <= L)
+  // that drives (fresh from its refusal until its projected fit first holds, or while its owner's ticket sleeps, or a
+  // growth while it waits) starts the free of idle chunks not its matches, one matching no other need's part first,
+  // then the least recently used, until H + M <= L. A started free completes at the reclaim step (the reclaim thread,
+  // an action; else Device::reclaim). Room waiters the pool can now serve are called each as its own action (service
+  // in no order). Not modelled, conservatively (fewer frees make the loop's case harder, and the model does not claim
+  // the layer has none): the idle point's trim past its floor, and the frees the device's own refusals cause.
+  enum class PoolForm : std::uint8_t { Second, Third } poolForm = PoolForm::Second;
+  std::vector<Part> initialIdle;  // the third form: idle chunks at the start, least recently used first
   // The layer at its pool's bound lends a frame an idle chunk larger than it asked for and charges the budget only what
   // it asked (reserved() is the request): the pool holds more than the budget, and the core's view of free bytes is
   // above what the pool can give (the second review's pre-existing finding; point 2's fallback).
@@ -127,6 +152,8 @@ struct Action {
   enum class Kind : std::uint8_t {
     CoreStep, Sched, SchedEarlyRoom, Pool, PoolEnd, Stream, Deliver, Finalize, InjectSubmission, InjectLate,
     InjectRecording, InjectIdle, InjectDone, ConsumerRelease, Revoke, CancelAttempt, AddJob, CancelJob, LoadHigh, LoadCalm, ReturnInWindow,
+    Wake,      // the third form: the layer calls a room waiter it can now serve (index into ready)
+    FreeDone,  // the third form: the reclaim thread completes the started frees
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -154,6 +181,9 @@ struct Witness {
                 reserveLowers = 0, bindWaits = 0, budgetRefusals = 0, regrows = 0, bindBlocks = 0, selfUnwinds = 0, poolLoanCycles = 0, recordTooLarge = 0,
                 bindParks = 0, parkUnwinds = 0, arenaFresh = 0, arenaLends = 0, revokedForEdit = 0, coverDeferrals = 0, coverEndsRoom = 0, coverEndsNeed = 0,
                 coverEndsWinner = 0, coverReasks = 0, coverReasksNeed = 0, coverNeedsAbove = 0,
+                // The pool's third form
+                loans = 0, noLoanAdmits = 0, retirements = 0, needsOpened = 0, overtakes = 0, wakes = 0,
+                noLoanRefusals = 0, overtakenServed = 0,
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -214,6 +244,26 @@ class World {
     std::uint64_t order = 0;
     Req growReq = 0;  // a growth waiting
     std::uint64_t growBytes = 0;
+    // The third form: the chunks it holds (what Frame::held() sums), and the bytes placed in them per kind.
+    std::vector<Part> phys;
+    std::uint64_t placed[4] = {0, 0, 0, 0};
+  };
+  // The third form's open needs, by owner: (0, position key, unit role) an admission's handle (the role: the product
+  // the unit publishes, or ~0 for the frame's own), (1, frame, unit) a refused placement's, (2, frame, 0) a waiting
+  // growth's.
+  using NeedKey = std::tuple<std::uint8_t, std::uint64_t, std::uint64_t>;
+  struct Need {
+    JobId job = 0;
+    std::vector<Part> parts;
+    std::uint64_t charge = 0;  // the budget charge it still needs (0: a placement whose growth was granted)
+    bool master = false;  // on the master class's child budget too
+    bool fresh = true;    // from its refusal until its projected fit first holds
+  };
+  struct Wait3 {  // a third-form room waiter's retry, kept until its call runs
+    std::vector<Part> parts;
+    bool noLoan = false, master = false;
+    NeedKey owner;
+    AttemptId att = 0;
   };
   struct Rec {
     AttemptId att = 0;
@@ -304,6 +354,14 @@ class World {
   FrameId nextFrame = 0;
   std::uint64_t frameUsed = 0;
   std::multiset<std::uint64_t> idleChunks;  // the frame pool's idle chunks, by size (poolChunks)
+  // The third form: idle chunks, least recently used first; chunks whose free has started; open needs; room waiters'
+  // retries; waiters the layer calls now (each its own action).
+  std::vector<Part> idle3, freeing;
+  std::map<NeedKey, Need> needs;
+  std::map<Req, Wait3> waits3;
+  std::vector<Req> ready;
+  bool serveDue = false;             // memory came back: served after the planner has run (not state: within an action)
+  std::set<NeedKey> overtaken;       // owners a younger admission overtook while they waited, not yet served
   std::uint32_t lateAdded = 0;              // late jobs that have arrived
   // Frame-budget admissions waiting, with what each asks. The layer calls a waiter only once its retry gets further
   // (gpu.h, Budget::whenRoom), never on every return.
@@ -357,6 +415,7 @@ class World {
   void finalize(Core& core);
   void finishFrame(FrameId f);
   void memoryReturned();
+  void serveReturned();  // what memoryReturned serves: under the third form, once the planner has run
   void creditBound(std::uint64_t work, const char* what);
   void residentReturned();
   bool liveAnything() const;
@@ -367,6 +426,18 @@ class World {
   bool lastCoreStep = false;                      // the action just applied was a core step (not state: no digest)
   std::uint64_t masterLim() const { return masterLimited ? masterLimit : cfg.core.frameLimit; }
   bool freeIdle();  // the reclaim step's idle trim: whether it freed anything
+  // The third form.
+  bool third() const { return cfg.poolForm == WorldConfig::PoolForm::Third; }
+  std::vector<Part> partsOf(AttemptId att, std::uint32_t unit, std::uint64_t bytes) const;
+  std::uint64_t held3() const;  // held bytes: idle, freeing and every frame's chunks
+  // An admission's dry run: per part, the chunk it takes and the idle index it comes from (-1: fresh); nothing when a
+  // part is not served.
+  std::optional<std::vector<std::pair<Part, int>>> dry3(const std::vector<Part>& parts, bool noLoan) const;
+  bool credit3(std::uint64_t charge, bool master) const;
+  NeedKey ownerOf(AttemptId att, std::uint32_t unit, JobId* job) const;
+  void openNeed(const NeedKey& k, JobId job, std::vector<Part> parts, std::uint64_t charge, bool master);
+  bool place3(Frame& f, Part p);  // a chunk for a placement past what the frame holds: false when refused
+  void planner(const Core& core);
   bool final_() const { return cfg.core.settlement == Settlement::Final; }
   void fireMarks();
   const JobPlan& jobPlan(JobId j) const;

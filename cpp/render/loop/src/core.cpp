@@ -56,6 +56,7 @@ const char* name(Mutation m) {
     case Mutation::ReadmitWithoutCover: return "readmit-without-cover";
     case Mutation::LostOnOwnStream: return "lost-on-own-stream";
     case Mutation::LearnRootRoom: return "learn-root-room";
+    case Mutation::ReplayMayBorrow: return "replay-may-borrow";
     case Mutation::CoverWaitLatched: return "cover-wait-latched";
     case Mutation::DisplacedGrowerWaits: return "displaced-grower-waits";
   }
@@ -860,11 +861,19 @@ void Core::coverWinner() {
   if (config_.mutation == Mutation::CoverAtAnswerOnly) return;
   Attempt* w = attempt(winnerAttempt());
   if (!w || w->death != Death::None) return;
-  for (const Unit& u : w->rounds.empty() ? std::vector<Unit>{} : w->rounds.back().units) {
+  const std::vector<Unit> units = w->rounds.empty() ? std::vector<Unit>{} : w->rounds.back().units;
+  for (std::uint32_t i = 0; i < units.size(); ++i) {
+    const Unit& u = units[i];
     if (u.wait == Unit::Wait::Room) {
-      if (!winnerCover(*w, u.spec.bytes) && heldBy(*w) > 0) unwindCold(*w);
+      if (!winnerCover(*w, u.spec.bytes) && heldBy(*w) > 0) {
+        markNoLoan(*w);
+        unwindCold(*w);
+      }
     } else if (u.wait == Unit::Wait::GrowDone) {
-      if (!winnerCover(*w, u.spec.bytes) && config_.mutation != Mutation::WinnerWaitsOnSelf) unwindCold(*w);
+      if (!winnerCover(*w, u.spec.bytes) && config_.mutation != Mutation::WinnerWaitsOnSelf) {
+        markNoLoan(*w, i);
+        unwindCold(*w);
+      }
     }
     if (w->death != Death::None) return;
   }
@@ -1220,7 +1229,10 @@ void Core::onAdmitted(const Event& e) {
     if (!winnerCover(*a, u.spec.bytes)) {
       // Nothing independent can cover it: unwind its own partial set and go cold, unless it holds nothing (then the
       // layer's own return covers it, or the layer answers never).
-      if (heldBy(*a) > 0) unwindCold(*a);
+      if (heldBy(*a) > 0) {
+        markNoLoan(*a);
+        unwindCold(*a);
+      }
     }
   }
   // A "wait" at the frame pool's bound, with only idle chunks of other sizes, is answered by the reclaim step: never
@@ -1568,6 +1580,22 @@ void Core::poolFallback() {
     }
 }
 
+// An unwind a sibling's refusal caused (an admission's or a growth's wait or refusal, or a placement refused at record,
+// while the attempt's other units hold the room): the units it had admitted, the refused one (`refused`) aside, replay
+// without a loan (the pool's third form, #455). Under the pool's bound the refused sibling's exact match comes back with
+// the unwind, so the pool retires nothing for it; a unit replayed first that borrowed a larger idle chunk would borrow it
+// again, and the pair would cycle. A unit is named by its role (the product it publishes, or the frame's own), since a
+// cold replay's round may hold other units at other indices. Kept until the position records a round.
+std::uint64_t Core::unitRole(const Unit& u) { return u.spec.publishes ? *u.spec.publishes : ~std::uint64_t(0); }
+
+void Core::markNoLoan(Attempt& a, std::optional<std::uint32_t> refused) {
+  if (config_.mutation == Mutation::ReplayMayBorrow || a.rounds.empty()) return;
+  Position& p = streams_[a.stream].positions[a.pos];
+  const std::vector<Unit>& units = a.rounds.back().units;
+  for (std::uint32_t i = 0; i < units.size(); ++i)
+    if (units[i].admitted && refused != i) p.noLoanUnits.insert(unitRole(units[i]));
+}
+
 // The pool fallback with no one else to revoke: the winner's own partial set is what holds the pool (a larger idle
 // chunk lent to one of its units, which the reclaim cannot free while lent). It is unwound and its position readmitted
 // after a reclaim (the refused bind's reclaim-and-readmit, with its bound: refused so again with nothing freed, the
@@ -1603,6 +1631,7 @@ void Core::selfUnwind(Attempt& w) {
   p.bindWait = w.id;
   bindWaiting_.insert({w.stream, w.pos});
   reclaimDue_ = true;
+  markNoLoan(w);
   unwindCold(w);
   if (w.death == Death::None) kill(w, Death::Cold);
 }
@@ -1679,6 +1708,7 @@ void Core::onGrowAnswer(const Event& e) {
       u.granted = true;
       if (auto fit = frames_.find(u.frame); fit != frames_.end()) fit->second.bytes += u.spec.bytes;
     } else if (a->death == Death::None) {
+      markNoLoan(*a, pd.unit);  // its growth refused
       unwindCold(*a);
     }
   };
@@ -1708,9 +1738,14 @@ void Core::onGrowAnswer(const Event& e) {
   }
   u.wait = Unit::Wait::GrowDone;
   if (isWinner(*a)) {
-    if (!winnerCover(*a, u.spec.bytes) && config_.mutation != Mutation::WinnerWaitsOnSelf) unwindCold(*a);
-    else maybeReclaim();
+    if (!winnerCover(*a, u.spec.bytes) && config_.mutation != Mutation::WinnerWaitsOnSelf) {
+      markNoLoan(*a, pd.unit);
+      unwindCold(*a);
+    } else {
+      maybeReclaim();
+    }
   } else {
+    markNoLoan(*a, pd.unit);
     unwindCold(*a);  // only the winner waits to grow (S4)
   }
 }
@@ -1736,6 +1771,7 @@ void Core::onGrowDone(const Event& e) {
     if (auto fit = frames_.find(u.frame); fit != frames_.end()) fit->second.bytes += u.spec.bytes;
     if (a->death == Death::None) u.grownOk = u.granted = true;
   } else if (a->death == Death::None) {
+    markNoLoan(*a, pd.unit);  // its growth refused
     unwindCold(*a);
   }
   if (a->death != Death::None) maybeGone(*a);
@@ -1937,6 +1973,7 @@ void Core::onRecorded(const Event& e) {
           reclaimDue_ = true;
         }
       }
+      markNoLoan(*a, pd.unit);  // a placement refused at record
       unwindCold(*a);
       if (a->death == Death::None) kill(*a, Death::Cold);
       break;
@@ -3106,6 +3143,11 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       x.value = u.spec.bytes;
       x.flag = effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None;  // on the master class's child
       u.onChild = x.flag;
+      x.noLoan = lp.noLoanUnits.count(unitRole(u)) > 0;
+      if (x.noLoan) {
+        ++counters_.noLoanAdmits;
+        ++jobs_.at(a.job).counts.noLoanAdmits;
+      }
       Pending pd;
       pd.att = a.id;
       pd.unit = i;
@@ -3217,6 +3259,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
     Position& p = streams_[a.stream].positions[a.pos];
     p.bindAlone = false;
     p.selfUnwinds = 0;
+    p.noLoanUnits.clear();
     p.reclaimWoke = p.reclaimDeaf = false;
     bindPending_.erase({a.stream, a.pos});
     return true;
@@ -3926,6 +3969,7 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
     for (const Position& p : st.positions) {
       h(std::uint64_t(p.lostToWinner) ^ 0x10570000ull);
       for (const auto& [i, n] : p.lostNeeds) h(std::uint64_t(i) << 48 ^ n ^ 0x10580000ull);
+      for (std::uint64_t r : p.noLoanUnits) h(r ^ 0x10590000ull);
     }
     for (auto s : st.surfaces) h(std::uint64_t(s));
     for (auto o : st.surfaceOwner) h(o);

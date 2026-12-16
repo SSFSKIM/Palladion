@@ -796,6 +796,8 @@ void Engine::execSched(const Effect& e) {
         if (it == atts_.end() || e.round >= it->second->rounds.size()) return;
         res = it->second->rounds[e.round]->units[e.unit].reservation;
       }
+      // e.noLoan (a replay after a sibling's refusal) is not read yet: this layer has no no-loan admission. Adopting
+      // #455 sets Reservation::noLoan from it (the pool's third form; the plan's M2 entry item).
       gpu::Budget& budget = e.flag && masterBudget_ ? *masterBudget_ : dev_.frameBudget();
       gpu::Admission adm = dev_.admit(budget, res);
       Event a;

@@ -2386,8 +2386,7 @@ TEST(Mutant, ReclaimWakesAlways) { expectRed(parkedHolder(true), Mutation::Recla
 // pool-loan-cycle (the coordinator's ruling on point 2: M2's interim, a named cap): lent-chunk-own-partial-set with
 // the layer's idle floor. The pool keeps the returned four-byte chunk at an idle point (no admission waits when the
 // reclaim runs), so the readmitted producer borrows it again and its sibling waits again: after two unwinds the job
-// ends by name. N2's row (a reclaim after a refused placement counted as pressure, or an exact-size retry) is to make
-// this world finish instead.
+// ends by name. Under the pool's third form (#455) the world finishes: pool-loan-cycle/third, below.
 TEST(Review2, PoolLoanCycleEndsByName) {
   for (bool thread : {false, true}) {
     WorldConfig w = world(thread ? "pool-loan-cycle/reclaim-thread" : "pool-loan-cycle", 4);
@@ -2408,6 +2407,136 @@ TEST(Review2, PoolLoanCycleEndsByName) {
     EXPECT_EQ(r.witness.selfUnwinds, 2u) << "the cap is two self-unwinds";
     EXPECT_EQ(r.witness.poolLoanCycles, 1u);
   }
+}
+
+// ---- The pool's third form (#455; the plan's M2 entry item) ------------------------------------------------------
+// Chunks of a kind and a size class, needs that drive the planner's retirements, and service in no order
+// (WorldConfig::PoolForm::Third). Kinds: 0 scratch, 1 stream.
+
+// replay-without-loans (an independent read of #455): four bytes idle at the start, one of scratch and three of stream.
+// A position's producer asks one of each and, at the pool's bound, is lent the three of stream; its sibling (the frame
+// unit) asks one of scratch and is refused. The pool fallback unwinds the producer, which restores the sibling's exact
+// match, so the sibling's need retires nothing; a producer replayed with a loan borrows the three again and the pair
+// cycles (to the interim cap, pool-loan-cycle). Replayed without a loan (Effect::noLoan), the producer is refused
+// stream memory, and its own need retires the three of stream.
+WorldConfig replayWithoutLoans(bool thread) {
+  WorldConfig w = world(thread ? "replay-without-loans/reclaim-thread" : "replay-without-loans", 4);
+  w.poolForm = WorldConfig::PoolForm::Third;
+  w.initialIdle = {{0, 1}, {1, 3}};
+  w.core.reclaimThread = thread;
+  JobPlan j = job(1, 1, 1, 0, 1);
+  j.positions[0].frame.parts = {{0, 1}};
+  j.positions[0].reads = {kK};
+  w.jobs.push_back(j);
+  UnitPlan producer{2, 1, 1};
+  producer.parts = {{0, 1}, {1, 1}};
+  w.products[kK] = producer;
+  return w;
+}
+TEST(PoolThird, ReplayWithoutLoans) {
+  for (bool thread : {false, true}) {
+    const Result r = run(replayWithoutLoans(thread));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+    EXPECT_GT(r.witness.loans, 0u) << "no run lent the three of stream";
+    EXPECT_GT(r.witness.selfUnwinds, 0u) << "no run unwound the producer";
+    EXPECT_GT(r.witness.noLoanAdmits, 0u) << "no replay asked without a loan";
+    EXPECT_GT(r.witness.retirements, 0u) << "no need retired an idle chunk";
+    EXPECT_EQ(r.witness.poolLoanCycles, 0u);
+  }
+}
+// The replay borrows as any admission does: the pair cycles to the interim cap, a job failed by name.
+TEST(Mutant, ReplayMayBorrow) {
+  expectRed(replayWithoutLoans(false), Mutation::ReplayMayBorrow, "progress: a job failed as impossible: pool-loan-cycle");
+}
+
+// bind-refused-replay-without-loans (the medium read of the third form): five bytes idle, two of scratch of one and
+// three of stream. The producer takes one of scratch and, at the bound, is lent the three of stream; the frame unit
+// takes the other of scratch, and its placement past its part (one more of scratch) is refused at record. The unwind
+// returns the producer's chunks, restoring the placement's exact match, so its need retires nothing; a producer
+// replayed with a loan borrows the three again and the placement is refused again (the job then fails by name,
+// record-too-large, though it fits). Replayed without a loan, the producer's need retires the three of stream.
+WorldConfig bindRefusedReplay() {
+  WorldConfig w = world("bind-refused-replay-without-loans", 5);
+  w.poolForm = WorldConfig::PoolForm::Third;
+  w.initialIdle = {{0, 1}, {0, 1}, {1, 3}};
+  JobPlan j = job(1, 1, 1, 0, 1);
+  j.positions[0].frame.parts = {{0, 1}};
+  j.positions[0].frame.bindCharge = 1;
+  j.positions[0].reads = {kK};
+  w.jobs.push_back(j);
+  UnitPlan producer{2, 1, 1};
+  producer.parts = {{0, 1}, {1, 1}};
+  w.products[kK] = producer;
+  return w;
+}
+TEST(PoolThird, BindRefusedReplayWithoutLoans) {
+  const Result r = run(bindRefusedReplay());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.loans, 0u);
+  EXPECT_GT(r.witness.bindRefusals, 0u) << "no run refused the placement";
+  EXPECT_GT(r.witness.noLoanAdmits, 0u);
+  EXPECT_GT(r.witness.retirements, 0u);
+}
+TEST(Mutant, BindRefusedReplayMayBorrow) {
+  expectRed(bindRefusedReplay(), Mutation::ReplayMayBorrow,
+            "progress: a job failed as impossible: a recording needs more");
+}
+
+// pool-loan-cycle/third: pool-loan-cycle's world under the third form. The sibling's need is no exact match of the lent
+// chunk, so once the unwind returns it the need retires it, and the job finishes (the interim cap is not reached).
+WorldConfig poolLoanCycleThird() {
+  WorldConfig w = world("pool-loan-cycle/third", 4);
+  w.poolForm = WorldConfig::PoolForm::Third;
+  JobPlan j = job(1, 2, 1, 0, 1);
+  j.positions[0].frame.bytes = 4;
+  j.positions[1].reads = {kK};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  return w;
+}
+TEST(PoolThird, LoanCycleFinishes) {
+  const Result r = run(poolLoanCycleThird());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_GT(r.witness.loans, 0u);
+  EXPECT_GT(r.witness.retirements, 0u);
+  EXPECT_EQ(r.witness.poolLoanCycles, 0u);
+}
+
+// pool-overtaking: two jobs under a budget of three, one byte of stream idle at the start: one of two positions (two of
+// scratch each, a window of one), one of one position (two of stream). The pool serves its waiters in no order, so a
+// younger admission (the first job's next position) may take room the older waiter's need retired. S4's winner rule,
+// its cover rule and its reading that nothing is admitted into the winner's room bound the overtaking: every job
+// finishes.
+WorldConfig poolOvertaking() {
+  WorldConfig w = world("pool-overtaking", 3);
+  w.poolForm = WorldConfig::PoolForm::Third;
+  w.initialIdle = {{1, 1}};
+  JobPlan a = job(1, 2, 2, 0, 1);
+  for (PositionPlan& p : a.positions) p.frame.parts = {{0, 2}};
+  JobPlan b = job(2, 1, 2);
+  b.positions[0].frame.parts = {{1, 2}};
+  w.jobs = {a, b};
+  return w;
+}
+TEST(PoolThird, OvertakingBounded) {
+  const Result r = run(poolOvertaking());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.overtakes, 0u) << "no admission overtook a live older waiter of another position";
+  EXPECT_GT(r.witness.overtakenServed, 0u) << "no overtaken waiter was served later on its path";
+  EXPECT_GT(r.witness.retirements, 0u);
+  EXPECT_GT(r.witness.wakes, 0u);
+}
+// Overtaking unbounded by the winner rule: a non-winner's parked holdings kept from the winner's cover.
+TEST(Mutant, OvertakingNonWinnerHolds) {
+  expectRed(poolOvertaking(), Mutation::NonWinnerWaitsHolding, "cover");
 }
 
 TEST(Mutant, BindAloneNoReclaim) {

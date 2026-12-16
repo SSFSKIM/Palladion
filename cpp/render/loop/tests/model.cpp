@@ -34,6 +34,8 @@ const char* name(Action::Kind k) {
     case Action::Kind::LoadHigh: return "load-high";
     case Action::Kind::ReturnInWindow: return "return-in-window";
     case Action::Kind::LoadCalm: return "load-calm";
+    case Action::Kind::Wake: return "wake";
+    case Action::Kind::FreeDone: return "free-done";
   }
   return "?";
 }
@@ -69,6 +71,11 @@ World::World(const WorldConfig& config) : cfg(config) {
     guards[j.spec.id];
   }
   streamQ.resize(streams);
+  if (third()) {  // the second form's switches are off under the third
+    cfg.poolChunks = cfg.lendsLargerChunk = false;
+    cfg.idleFloor = 0;
+    idle3 = cfg.initialIdle;
+  }
 }
 
 const JobPlan& World::jobPlan(JobId j) const {
@@ -171,6 +178,174 @@ bool World::freeIdle() {
   return true;
 }
 
+// ---- The pool's third form ---------------------------------------------------------------------------------------
+
+std::vector<Part> World::partsOf(AttemptId att, std::uint32_t unit, std::uint64_t bytes) const {
+  std::vector<Part> parts;
+  const auto it = insts.find(att);
+  if (it != insts.end() && unit < it->second.plans.size()) parts = it->second.plans[unit].parts;
+  if (parts.empty()) return {{0, bytes}};
+  // A cold retry asks its learned demand: the difference is its first part's.
+  std::uint64_t sum = 0;
+  for (const Part& p : parts) sum += p.second;
+  if (sum < bytes) parts[0].second += bytes - sum;
+  return parts;
+}
+
+std::uint64_t World::held3() const {
+  std::uint64_t b = 0;
+  for (const Part& c : idle3) b += c.second;
+  for (const Part& c : freeing) b += c.second;
+  for (const auto& [id, f] : frames)
+    for (const Part& c : f.phys) b += c.second;
+  return b;
+}
+
+bool World::credit3(std::uint64_t charge, bool master) const {
+  return frameUsed + charge <= cfg.core.frameLimit && (!master || masterUsed() + charge <= masterLim());
+}
+
+// Per part, in its order: an exact idle chunk (the same kind and class), else fresh memory while the held bytes stay
+// within the root's limit (a grant rests on real held bytes: started frees still count), else a larger idle chunk of
+// the kind, the smallest, lent (never for a no-loan admission).
+std::optional<std::vector<std::pair<Part, int>>> World::dry3(const std::vector<Part>& parts, bool noLoan) const {
+  std::vector<std::pair<Part, int>> out;
+  std::vector<bool> taken(idle3.size(), false);
+  std::uint64_t held = held3();
+  for (const Part& p : parts) {
+    int at = -1;
+    for (std::size_t i = 0; i < idle3.size() && at < 0; ++i)
+      if (!taken[i] && idle3[i] == p) at = int(i);
+    if (at >= 0) {
+      taken[std::size_t(at)] = true;
+      out.emplace_back(p, at);
+      continue;
+    }
+    if (held + p.second <= cfg.core.frameLimit) {
+      held += p.second;
+      out.emplace_back(p, -1);
+      continue;
+    }
+    if (noLoan) return std::nullopt;
+    for (std::size_t i = 0; i < idle3.size(); ++i)
+      if (!taken[i] && idle3[i].first == p.first && idle3[i].second > p.second &&
+          (at < 0 || idle3[i].second < idle3[std::size_t(at)].second))
+        at = int(i);
+    if (at < 0) return std::nullopt;
+    taken[std::size_t(at)] = true;
+    out.emplace_back(idle3[std::size_t(at)], at);
+  }
+  return out;
+}
+
+World::NeedKey World::ownerOf(AttemptId att, std::uint32_t unit, JobId* job) const {
+  std::uint64_t role = ~std::uint64_t(0);  // the frame's own unit
+  if (const auto it = insts.find(att); it != insts.end() && unit < it->second.publishes.size() && it->second.publishes[unit])
+    role = *it->second.publishes[unit];
+  for (const auto& [j, g] : guards)
+    for (const auto& [p, a] : g.current)
+      if (a == att) {
+        if (job) *job = j;
+        return {0, p, role};
+      }
+  if (job) *job = 0;
+  return {0, ~std::uint64_t(att), role};  // no guard written yet: keyed by the attempt
+}
+
+void World::openNeed(const NeedKey& k, JobId job, std::vector<Part> parts, std::uint64_t charge, bool master) {
+  Need& n = needs[k];  // a differing retry restates it in place
+  n.job = job;
+  n.parts = std::move(parts);
+  n.charge = charge;
+  n.master = master;
+  n.fresh = true;
+  ++witness_.needsOpened;
+}
+
+// A placement past what the frame's chunks hold: an idle chunk of the part's kind and class, else fresh memory under
+// the bound, else at the bound the smallest larger idle chunk of the kind, lent; else refused (a need opens, owned by
+// the refused placement's frame).
+bool World::place3(Frame& f, Part p) {
+  std::uint64_t holds = 0;
+  for (const Part& c : f.phys)
+    if (c.first == p.first) holds += c.second;
+  if (holds >= f.placed[p.first] + p.second) {
+    f.placed[p.first] += p.second;  // the room of a chunk it holds (one lent larger)
+    return true;
+  }
+  const auto d = dry3({p}, false);
+  if (!d) return false;
+  const auto& [c, at] = d->front();
+  if (at >= 0) idle3.erase(idle3.begin() + at);
+  if (at >= 0 && c != p) ++witness_.loans;
+  if (at < 0) ++witness_.arenaFresh;
+  f.phys.push_back(c);
+  f.placed[p.first] += p.second;
+  return true;
+}
+
+// gpu.h "Needs": with H the held bytes less those whose free has started, I the idle bytes, L the limit and T a need's
+// whole demand, a need is eligible when its budget has credit for T and (H - I) + T <= L; each eligible need that drives
+// starts, while H + M > L (M: T less one exact idle match per part), the free of an idle chunk not one of its matches,
+// one that matches no other need's part first, then the least recently used.
+void World::planner(const Core& core) {
+  for (auto it = needs.begin(); it != needs.end();) {
+    const auto& [type, owner, unit] = it->first;
+    bool open = true;
+    if (type == 0) {
+      const JobId j = it->second.job;
+      open = !(j && (core.jobDone(j) || guards[j].committed.count(owner)));
+    } else {
+      const auto fit = frames.find(FrameId(owner));
+      open = fit != frames.end() && (type == 1 || fit->second.growReq);
+    }
+    it = open ? std::next(it) : needs.erase(it);
+  }
+  const std::uint64_t L = cfg.core.frameLimit;
+  for (auto& [key, n] : needs) {
+    bool ticket = std::get<0>(key) == 2;  // a waiting growth drives while it waits
+    for (const auto& [rq, b] : roomWaiters)
+      if (auto w = waits3.find(rq); w != waits3.end() && w->second.owner == key) ticket = true;
+    if (!n.fresh && !ticket) continue;
+    std::uint64_t T = 0;
+    for (const Part& p : n.parts) T += p.second;
+    std::uint64_t F = 0, I = 0;
+    for (const Part& c : freeing) F += c.second;
+    for (const Part& c : idle3) I += c.second;
+    std::uint64_t H = held3() - F;
+    if (!credit3(n.charge, n.master) || H - I + T > L) continue;
+    std::vector<bool> match(idle3.size(), false);
+    std::uint64_t M = T;
+    for (const Part& p : n.parts)
+      for (std::size_t i = 0; i < idle3.size(); ++i)
+        if (!match[i] && idle3[i] == p) {
+          match[i] = true;
+          M -= p.second;
+          break;
+        }
+    const auto other = [&](const Part& c) {
+      for (const auto& [k2, n2] : needs)
+        if (k2 != key)
+          for (const Part& p : n2.parts)
+            if (p == c) return true;
+      return false;
+    };
+    while (H + M > L) {
+      int pick = -1;
+      for (int pass = 0; pass < 2 && pick < 0; ++pass)
+        for (std::size_t i = 0; i < idle3.size() && pick < 0; ++i)
+          if (!match[i] && (pass == 1 || !other(idle3[i]))) pick = int(i);
+      if (pick < 0) break;  // cannot happen while eligible: every chunk not its match retired leaves H + M <= L
+      H -= idle3[std::size_t(pick)].second;
+      freeing.push_back(idle3[std::size_t(pick)]);
+      idle3.erase(idle3.begin() + pick);
+      match.erase(match.begin() + pick);
+      ++witness_.retirements;
+    }
+    n.fresh = false;  // its projected fit holds
+  }
+}
+
 bool World::liveAnything() const {
   for (const Rec& r : recs)
     if (r.state == Rec::State::Recording || (r.state != Rec::State::Done && r.state != Rec::State::Refused && !r.doneSent))
@@ -204,6 +379,8 @@ std::vector<Action> World::actions(const Core& core) const {
   }
   for (std::uint32_t i = 0; i < pool.size(); ++i) v.push_back({Action::Kind::Pool, i});
   for (std::uint32_t i = 0; i < preparing.size(); ++i) v.push_back({Action::Kind::PoolEnd, i});
+  for (std::uint32_t i = 0; i < ready.size(); ++i) v.push_back({Action::Kind::Wake, i});
+  if (third() && cfg.core.reclaimThread && !freeing.empty()) v.push_back({Action::Kind::FreeDone, 0});
   for (std::uint32_t s = 0; s < streamQ.size(); ++s)
     if (!streamQ[s].empty()) v.push_back({Action::Kind::Stream, s});
   // The completion thread: one submission at a time, in serial order (hooks, then the final re-read and onComplete).
@@ -292,9 +469,9 @@ bool World::final(const Core& core) const {
 
 // ---- Memory ----------------------------------------------------------------------------------------------------
 
-// The pool's bound is approximate where a growth was granted and its arena not yet placed: the grant's bytes count as
-// physical from the grant, and a frame revoked before its record returns a chunk of its whole reservation (the #455
-// adoption change tracks physical chunks apart from charges, for every growth and charge kind, and fixes both).
+// The second form's bound is approximate where a growth was granted and its arena not yet placed: the grant's bytes count
+// as physical from the grant, and a frame revoked before its record returns a chunk of its whole reservation. The third
+// form (WorldConfig::PoolForm::Third) tracks a frame's chunks apart from its charge, for every growth and charge kind.
 std::uint64_t World::lentExtra() const {
   std::uint64_t b = 0;
   for (const auto& [id, f] : frames) {
@@ -310,6 +487,7 @@ void World::finishFrame(FrameId f) {
   auto it = frames.find(f);
   if (it == frames.end() || it->second.finished) return;
   frameUsed -= it->second.bytes;
+  for (const Part& c : it->second.phys) idle3.push_back(c);  // the third form: its chunks, most recently used last
   if (cfg.poolChunks) {  // kept for a frame of its size, each arena as the chunk it is
     idleChunks.insert(std::max(it->second.bytes - it->second.arenasCharged, it->second.chunk));
     for (std::uint64_t c : it->second.arenas) idleChunks.insert(c);
@@ -319,6 +497,14 @@ void World::finishFrame(FrameId f) {
 }
 
 void World::memoryReturned() {
+  if (third()) {
+    serveDue = true;  // served at the action's end, after the planner has run on the change (gpu.h: before any callback)
+    return;
+  }
+  serveReturned();
+}
+
+void World::serveReturned() {
   // A growth that waits is served before any new admission on its budget, the oldest frame's first.
   std::vector<std::pair<std::uint64_t, FrameId>> growers;
   for (const auto& [id, f] : frames)
@@ -348,6 +534,22 @@ void World::memoryReturned() {
   }
   bool growWaiting = false;
   for (const auto& [id, f] : frames) growWaiting |= f.growReq != 0;
+  if (third()) {
+    // A waiter whose retry the pool now serves is called; the calls are actions of their own, in no order.
+    for (auto it = roomWaiters.begin(); it != roomWaiters.end();) {
+      const auto w = waits3.find(it->first);
+      const bool further = !growWaiting && w != waits3.end() && credit3(it->second, w->second.master) &&
+                           dry3(w->second.parts, w->second.noLoan).has_value();
+      if (!further) {
+        ++it;
+        continue;
+      }
+      ready.push_back(it->first);
+      masterWaiters.erase(it->first);
+      it = roomWaiters.erase(it);
+    }
+    return;
+  }
   for (auto it = roomWaiters.begin(); it != roomWaiters.end();) {
     // Its retry gets further: no growth waits ahead of it, and an idle chunk holds it or the limit has room for a new one.
     const bool further = !growWaiting &&
@@ -432,6 +634,68 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       a.att = e.att;
       bool growWaiting = false;
       for (const auto& [id, f] : frames) growWaiting |= f.growReq != 0;
+      if (third()) {
+        const bool master = e.flag;
+        const std::vector<Part> parts = partsOf(e.att, e.unit, e.value);
+        JobId job = 0;
+        const NeedKey owner = ownerOf(e.att, e.unit, &job);
+        if (e.noLoan) ++witness_.noLoanAdmits;
+        const auto d = growWaiting || !credit3(e.value, master) ? std::nullopt : dry3(parts, e.noLoan);
+        if (e.value > cfg.core.frameLimit || (master && e.value > masterLim())) {
+          a.answer = Answer::Never;
+          a.text = "larger than the frame budget could ever hold";
+        } else if (d) {
+          // Overtaking: a live older waiter of another position still waits (asleep, or called and not yet retried).
+          const auto older = [&](Req r) {
+            const auto w = waits3.find(r);
+            if (r >= e.req || w == waits3.end() || w->second.owner == owner || core.attemptDead(w->second.att)) return;
+            ++witness_.overtakes;
+            overtaken.insert(w->second.owner);
+          };
+          for (const auto& [r, b] : roomWaiters) older(r);
+          for (Req r : ready) older(r);
+          if (overtaken.erase(owner)) ++witness_.overtakenServed;  // an overtaken waiter served at last
+          a.answer = Answer::Granted;
+          a.frame = ++nextFrame;
+          a.value = e.value;
+          Frame f;
+          f.att = e.att;
+          f.bytes = e.value;
+          f.master = master;
+          f.order = nextFrame;
+          // Taken from the back, so the idle indices before each stay valid.
+          std::vector<std::pair<Part, int>> picks = *d;
+          std::sort(picks.begin(), picks.end(), [](const auto& x, const auto& y) { return x.second > y.second; });
+          for (const auto& [c, at] : picks)
+            if (at >= 0) idle3.erase(idle3.begin() + at);
+          for (std::size_t i = 0; i < d->size(); ++i) {
+            f.phys.push_back((*d)[i].first);
+            f.placed[parts[i].first] += parts[i].second;
+            if ((*d)[i].first != parts[i]) ++witness_.loans;
+          }
+          frames[a.frame] = f;
+          frameUsed += e.value;
+          needs.erase(owner);  // served: the handle's need is consumed
+        } else {
+          a.answer = Answer::Wait;
+          if (e.noLoan) ++witness_.noLoanRefusals;
+          openNeed(owner, job, parts, e.value, master);
+          if (earlyRoom) {
+            ++usedEarly;
+            ++witness_.earlyRooms;
+            Event r;
+            r.kind = Event::Kind::Room;
+            r.req = e.req;
+            post(r);
+          } else {
+            roomWaiters.emplace_back(e.req, e.value);
+            waits3[e.req] = Wait3{parts, e.noLoan, master, owner, e.att};
+            if (master) masterWaiters.insert(e.req);
+          }
+        }
+        post(a);
+        break;
+      }
       // The pool: an idle chunk at least its size is taken (the frame is charged the chunk); else a new chunk while
       // the limit, idle chunks counted, allows it.
       auto idle = cfg.poolChunks ? idleChunks.lower_bound(e.value) : idleChunks.end();
@@ -528,6 +792,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           r.req = it->first;
           post(r);
           masterWaiters.erase(it->first);
+          waits3.erase(it->first);
           it = roomWaiters.erase(it);
         }
       }
@@ -540,6 +805,13 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       Event r;
       r.kind = Event::Kind::Reclaimed;
       r.req = e.req;
+      if (third()) {  // the reclaim step completes the frees the planner started
+        r.flag = !freeing.empty();
+        freeing.clear();
+        if (r.flag) memoryReturned();
+        post(r);
+        break;
+      }
       r.flag = freeIdle();
       post(r);
       break;
@@ -592,6 +864,8 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       f.growReq = e.req;
       f.growBytes = e.value;
       a.answer = Answer::Wait;
+      if (third())
+        openNeed({2, e.frame, 0}, 0, {{partsOf(e.att, e.unit, e.value).front().first, e.value}}, e.value, f.master);
       // The circle: every frame holding memory waits to grow; the youngest's growth is refused for good.
       bool all = true;
       FrameId youngest = 0;
@@ -1062,6 +1336,24 @@ void World::execPool(Core& core, const Effect& e) {
       // the arena's size; else a new one while the pool's bound allows; else, at the bound, the smallest idle chunk that
       // holds it, lent beyond its charge. Each new arena stays its own chunk.
       bool served = false;
+      if (carried && third() && e.unit < inst.plans.size() && inst.plans[e.unit].bytes) {
+        // The third form: the growth's grant was a charge; its arena's chunk is taken now (place3), or the placement is
+        // refused at the pool's bound and its need opens, owned by the frame.
+        const Part g{partsOf(e.att, e.unit, 0).front().first, inst.plans[e.unit].bytes};
+        if (!place3(it->second, g)) {
+          openNeed({1, e.frame, e.unit}, 0, {g}, 0, it->second.master);  // its growth's charge was granted
+          ++witness_.bindRefusals;
+          r.refusal = Refusal::Bind;
+          post(r);
+          Event d;
+          d.kind = Event::Kind::RecordingDone;
+          d.att = e.att;
+          d.unit = e.unit;
+          d.round = e.round;
+          post(d);
+          break;
+        }
+      }
       if (carried && cfg.poolChunks && e.unit < inst.plans.size() && inst.plans[e.unit].bytes) {
         const std::uint64_t g = inst.plans[e.unit].bytes;
         Frame& fr = it->second;
@@ -1128,8 +1420,12 @@ void World::execPool(Core& core, const Effect& e) {
         // or while a growth waits on its chain (every frame's chain shares the root).
         bool growthWaits = false;
         for (const auto& [fid, fr] : frames) growthWaits |= fr.growReq != 0;
+        const Part chunk{partsOf(e.att, e.unit, 0).front().first, extra};
+        bool atBound = false;
         if (frameUsed + lentExtra() + idleBytes() + extra > cfg.core.frameLimit || growthWaits ||
-            (it->second.master && masterUsed() + extra > masterLim())) {
+            (it->second.master && masterUsed() + extra > masterLim()) ||
+            (third() && (atBound = !place3(it->second, chunk)))) {
+          if (atBound) openNeed({1, e.frame, e.unit}, 0, {chunk}, extra, it->second.master);
           ++witness_.bindRefusals;  // no room for the new chunk: the slot is refused and the owner grows the frame
           r.refusal = Refusal::Bind;
           post(r);
@@ -1860,6 +2156,30 @@ void World::apply(Core& core, const Action& a) {
       post(c);
       break;
     }
+    case Action::Kind::Wake: {
+      Event r;
+      r.kind = Event::Kind::Room;
+      r.req = ready[a.index];
+      waits3.erase(r.req);
+      ready.erase(ready.begin() + a.index);
+      ++witness_.wakes;
+      post(r);
+      break;
+    }
+    case Action::Kind::FreeDone:
+      freeing.clear();
+      memoryReturned();
+      break;
+  }
+  // The third form's planner runs at every change, before any callback; what came back is served after it, and the
+  // planner runs again on what the service granted.
+  if (third()) {
+    planner(core);
+    if (serveDue) {
+      serveDue = false;
+      serveReturned();
+      planner(core);
+    }
   }
   if (a.kind == Action::Kind::CoreStep) {
     // Effects parked when their attempt died: a prepare begun after its spans were given; a submit granted and not made.
@@ -1998,6 +2318,10 @@ std::string World::coverCheck(const Core& core) const {
 std::string World::check(const Core& core) const {
   if (!violation.empty()) return violation;
   if (errorCount != injected) return "no refusal: the layer counted an error no world injected";
+  // The third form: the pool never holds more than its root's limit, idle and freeing chunks counted.
+  if (third() && held3() > cfg.core.frameLimit)
+    return "pool-bound: the frame pool holds " + std::to_string(held3()) + " bytes, above its limit of " +
+           std::to_string(cfg.core.frameLimit);
   // S5 (B17): no master item admitted while an edit item is admissible; no master unit granted while an edit attempt is
   // not yet submitted (a master lent an edit's class is edit work).
   if (core.counters().masterAdmitsUnderEdit)
@@ -2144,7 +2468,7 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
     }
   };
   auto ef = [&](const Effect& e) {
-    w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.flag) << 8);
+    w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.flag) << 8 | std::uint64_t(e.noLoan) << 9);
     w.push_back(e.req);
     w.push_back(std::uint64_t(e.att) << 32 | e.unit << 16 | e.round);
     w.push_back(e.frame ^ e.range << 20);
@@ -2185,6 +2509,29 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   w.push_back(nextFrame);
   w.push_back(frameUsed);
   for (std::uint64_t c : idleChunks) w.push_back(c ^ 0x1d1e000000ull);
+  if (third()) {
+    const auto part = [](const Part& c, std::uint64_t tag) { return tag ^ std::uint64_t(c.first) << 48 ^ c.second; };
+    for (const Part& c : idle3) w.push_back(part(c, 0x1d1f000000000000ull));
+    for (const Part& c : freeing) w.push_back(part(c, 0x1d20000000000000ull));
+    for (const auto& [id, f] : frames) {
+      w.push_back(id ^ 0x1d21000000000000ull);
+      for (const Part& c : f.phys) w.push_back(part(c, 0x1d22000000000000ull));
+      for (std::uint64_t b : f.placed) w.push_back(b);
+    }
+    for (const auto& [k, n] : needs) {
+      w.insert(w.end(), {std::uint64_t(std::get<0>(k)) ^ 0x1d23000000000000ull, std::get<1>(k), std::get<2>(k),
+                         std::uint64_t(n.master) | std::uint64_t(n.fresh) << 1, n.job, n.charge});
+      for (const Part& c : n.parts) w.push_back(part(c, 0x1d24000000000000ull));
+    }
+    for (const auto& [r, x] : waits3) {
+      w.insert(w.end(), {r ^ 0x1d25000000000000ull, std::uint64_t(x.noLoan) | std::uint64_t(x.master) << 1,
+                         std::uint64_t(std::get<0>(x.owner)), std::get<1>(x.owner), std::get<2>(x.owner), x.att});
+      for (const Part& c : x.parts) w.push_back(part(c, 0x1d26000000000000ull));
+    }
+    for (Req r : ready) w.push_back(r ^ 0x1d27000000000000ull);
+    for (const NeedKey& k : overtaken)
+      w.insert(w.end(), {std::uint64_t(std::get<0>(k)) ^ 0x1d28000000000000ull, std::get<1>(k), std::get<2>(k)});
+  }
   w.push_back(masterLimit);
   for (const auto& [f, o] : placing)
     w.insert(w.end(), {f ^ 0x91ac0000000ull, std::get<0>(o), std::uint64_t(std::get<1>(o)) << 32 | std::get<2>(o)});
@@ -2277,6 +2624,28 @@ std::string World::describe(const Core& core) const {
   for (const auto& [id, f] : frames)
     o << "frame " << id << " att " << f.att << " bytes " << f.bytes << (f.released ? " released" : "") << " recs "
       << f.liveRecs << (f.growReq ? " growing" : "") << "\n";
+  if (third()) {
+    const auto parts = [&](const std::vector<Part>& v) {
+      for (const Part& c : v) o << " " << int(c.first) << ":" << c.second;
+    };
+    o << "pool held " << held3() << " idle";
+    parts(idle3);
+    o << " freeing";
+    parts(freeing);
+    o << "\n";
+    for (const auto& [id, f] : frames) {
+      o << "  frame " << id << " holds";
+      parts(f.phys);
+      o << "\n";
+    }
+    for (const auto& [k, n] : needs) {
+      o << "  need " << int(std::get<0>(k)) << "/" << (std::get<1>(k) & 0xffffffff) << "/" << std::get<2>(k)
+        << (n.fresh ? " fresh" : "");
+      parts(n.parts);
+      o << "\n";
+    }
+    o << "  room waiters " << roomWaiters.size() << " ready " << ready.size() << "\n";
+  }
   o << "ledger backlog " << core.ledger().backlog << " grants " << core.ledger().grants.size() << "\n";
   o << "events " << events.size() << " sched " << sched.size() << " pool " << pool.size() << " preparing "
     << preparing.size() << " subs " << subs.size() << "\n";

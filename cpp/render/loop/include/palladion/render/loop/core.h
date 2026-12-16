@@ -105,6 +105,8 @@ enum class Mutation : std::uint8_t {
   // The medium read's fixes to the rule, reverted (worlds cover-same-stream, cover-child-limited):
   LostOnOwnStream,           // any frame of the winner's stream (its own, a later sibling's) is lost-evidence -> witness
   LearnRootRoom,             // a refused bind's need learned from the root's room, not the limiting budget -> cover-need
+  // The pool's third form (#455): a unit unwound because a sibling was refused replays without a loan.
+  ReplayMayBorrow,           // the replay admits as any admission does, a loan allowed               -> progress
 };
 const char* name(Mutation);
 
@@ -133,6 +135,8 @@ struct JobCounts {
   // Counted once per attempt deferred. Beside revoked, bindRefusals, droppedUnits and droppedEstimate: the waste the
   // rule avoids and the waits it costs.
   std::uint64_t coverDeferrals = 0;
+  // Admissions asked without a loan (Effect::noLoan): the replays of units unwound because a sibling was refused.
+  std::uint64_t noLoanAdmits = 0;
   // An edit's: positions refused at bind that kept master admission out until they recorded (S5 across the cold gap),
   // and the core events processed while each did (summed over its blocks: the duration, in events).
   std::uint64_t bindBlocks = 0, bindBlockEvents = 0;
@@ -317,6 +321,10 @@ struct Effect {
   FrameId frame = 0;
   RangeId range = 0;
   bool flag = false;
+  // Admit: exact idle chunks or fresh memory only, never a larger idle chunk lent at the pool's bound (gpu.h,
+  // Reservation::noLoan, #455). Set for a unit unwound because a sibling was refused, until its position records a
+  // round: replayed first, a unit that borrowed the chunk its sibling's room needs would borrow it again.
+  bool noLoan = false;
   std::uint64_t value = 0;
   struct Entry {
     AttemptId att = 0;
@@ -578,6 +586,7 @@ class Core {
     std::uint64_t coverNeedsAbove = 0;  // a refused bind's learned need above its budget's limit: stays zero
     std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
     std::uint64_t conservativeYields = 0;  // a conservative master revoked for an edit's head (S5 under the baseline)
+    std::uint64_t noLoanAdmits = 0;        // admissions asked without a loan (a replay after a sibling's refusal)
     std::uint64_t selfUnwinds = 0;         // the pool fallback's winner, its own partial set the only holder, unwound  // refused binds; those that waited; their wakes  // the edit reserve's limit changes
   };
   const Counters& counters() const { return counters_; }
@@ -691,6 +700,9 @@ class Core {
     // What its units needed, learned when it lost (unit index -> bytes): a revoked attempt's charges, or a refused
     // bind's lower bound (its frame's charge and all the room free then, and one more). The cover rule's own need.
     std::map<std::uint32_t, std::uint64_t> lostNeeds;
+    // The units admitted when an attempt of it was unwound because a sibling was refused (markNoLoan), by role
+    // (unitRole): each replays without a loan (Effect::noLoan) until the position records a round.
+    std::set<std::uint64_t> noLoanUnits;
   };
   struct Stream {
     JobId job = 0;
@@ -833,6 +845,9 @@ class Core {
   bool aloneBindWaiting() const;
   bool parkedBehindBind(const Attempt& a) const;  // a refused bind ahead of `a` waits for the room `a` would take
   int bindPark(Attempt& a, bool grow);  // 0: not parked; 1: parked, holding nothing; 2: it held frames and was unwound cold
+  // Its admitted units but `refused` replay without a loan (an unwind a sibling's refusal caused).
+  void markNoLoan(Attempt& a, std::optional<std::uint32_t> refused = std::nullopt);
+  static std::uint64_t unitRole(const Unit& u);  // the product a unit publishes, or ~0 for the frame's own unit
   void selfUnwind(Attempt& w);  // a position waits for the reclaim its refused bind with no other holder asked  // memory another attempt held may be back: the bind waits not of `except` end
   std::set<std::pair<std::uint32_t, std::uint32_t>> bindWaiting_;  // (stream, pos) of positions with a bind wait
   // (stream, pos) of positions refused at bind and not yet recorded since: an edit's keeps master admission out (S5).
