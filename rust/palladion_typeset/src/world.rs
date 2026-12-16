@@ -113,7 +113,7 @@ const TEXT_COMMANDS: &[(&str, &str)] = &[
 /// span at the call site (C1 FD13: mark-synthesizing constructs are native calls).
 const NATIVE: &[&str] = &[
     "frac", "sqrt", "root", "display", "inline", "limits", "overbrace", "underbrace",
-    "overbracket", "underbracket", "lr", "class", "stretch",
+    "overbracket", "underbracket", "lr", "class", "stretch", "accent",
 ];
 
 /// The allowlisted faces as Typst fonts. A face whose bytes do not carry the PostScript
