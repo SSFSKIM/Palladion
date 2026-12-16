@@ -117,24 +117,42 @@ def test_a_list_indexed_by_a_value_that_varies_names_indexed_exact_at_pythons_in
     s.to_wire()
 
 
-def test_a_list_of_complex_numbers_is_refused_by_name_and_read_by_its_coordinates_apart() -> None:
-    values = np.exp(1j * np.linspace(0.0, np.pi, 5))  # points of the plane
-    t = ValueTracker(0.0)
-    x = t.get_value()
-    for given in (values, [complex(v) for v in values]):  # an array, and a list of Python's complex numbers
+def test_a_list_holding_complex_numbers_is_refused_by_name_and_read_by_its_coordinates_apart() -> None:
+    points = np.exp(1j * np.linspace(0.0, np.pi, 5))  # points of the plane
+    rows = np.exp(1j * np.array([[0.0, 0.5], [1.0, 1.5], [2.0, 2.5]]))  # rows of them, read at component 1
+
+    def index():
+        t = ValueTracker(0.0)
+        x = t.get_value()
+        return t, floor(x), next(v for v in X.leaves(x) if v.op == X.Op.Read)
+
+    refused = [(points, 0), ([complex(v) for v in points], 0), (np.array([1.0, 2 + 3j, -1.5], dtype=object), 0),
+               (rows, 1), ([[complex(v) for v in r] for r in rows], 1)]
+    for values, c in refused:
+        t, i, leaf = index()
         with pytest.raises(DiagnosticError) as info:
-            indexed(given, floor(x))
+            indexed(values, i, c)
         e = info.value
-        assert e.code == "MANIM_FORM_UNSUPPORTED" and e.file == __file__, str(e)
-        assert "`indexed(values.real, i)`" in str(e) and "`indexed(values.imag, i)`" in str(e), str(e)
-    i = floor(x)
-    point = [indexed(values.real, i), indexed(values.imag, i), 0.0]  # the remedy, as worded
-    leaf = next(v for v in X.leaves(x) if v.op == X.Op.Read)
-    for k, v in enumerate(values):
-        assert (_at(point[0], leaf, k + 0.5), _at(point[1], leaf, k + 0.5)) == (v.real, v.imag), k
+        assert e.code == "INDEXED_COMPLEX" and e.file == __file__, str(e)
+        for form in (f"`indexed(np.asarray(values, dtype=complex).real, i, {c})`",
+                     f"`indexed(np.asarray(values, dtype=complex).imag, i, {c})`"):
+            assert form in str(e), (form, str(e))
+        assert "indexed(np.asarray(values, dtype=complex).real, i, c)" in str(e)  # the Fix: line's form
+        point = [indexed(np.asarray(values, dtype=complex).real, i, c),  # the remedy, as worded
+                 indexed(np.asarray(values, dtype=complex).imag, i, c), 0.0]
+        entries = np.asarray(values, dtype=complex).reshape(len(values), -1)[:, c]
+        for k, v in enumerate(entries):
+            assert (_at(point[0], leaf, k + 0.5), _at(point[1], leaf, k + 0.5)) == (v.real, v.imag), (c, k)
+        s = Scene(fps=30)
+        s.add(Dot(point))
+        s.timeline = Sequential(t.animate.set_value(float(len(entries) - 1)))
+        s.to_wire()
+    real = np.array([1.0, 2.0, -1.5], dtype=object)  # an object array of real numbers reads as before
+    t, i, leaf = index()
+    assert _at(indexed(real, i), leaf, 1.5) == 2.0
     s = Scene(fps=30)
-    s.add(Dot(point))
-    s.timeline = Sequential(t.animate.set_value(4.0))
+    s.add(Dot([indexed(real, i), 0.0, 0.0]))
+    s.timeline = Sequential(t.animate.set_value(2.0))
     s.to_wire()
 
 

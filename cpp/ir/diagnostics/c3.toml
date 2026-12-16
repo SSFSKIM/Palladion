@@ -196,3 +196,8 @@ fix = "Warp and reveal a path made of the plot's points instead, whose curves ar
 severity = "error"
 summary = "A Manim form, or a value of one, was written that the SDK does not draw as the pinned Manim draws it, so building it would give a different frame. The message names the form and why."
 fix = "Write the form the message names instead, which builds today."
+
+[INDEXED_COMPLEX]
+severity = "error"
+summary = "indexed() was given a list holding complex numbers; it reads a list of real numbers, or of rows of them, and a complex entry is two coordinates."
+fix = "Read the two coordinates apart, with the index and component the call gave: indexed(np.asarray(values, dtype=complex).real, i, c) and indexed(np.asarray(values, dtype=complex).imag, i, c), which takes a list, a complex array and an object array alike."

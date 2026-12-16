@@ -365,6 +365,10 @@ def test_a_second_copy_of_a_registering_module_leaves_the_sdks_guard(order):
 def test_a_conflicting_registration_of_a_code_is_refused():
     """A second case under a code another module registered is refused, naming both, and
     leaves the first in place; a test that stands in for a case says so (`replace=True`)."""
+    import importlib
+
+    importlib.import_module("palladion.narration.narration")  # registers the case, whatever ran before here
+
     held = guards.CASES["UNMATERIALIZED_SPEECH_DURATION"]
     other = guards.Case("UNMATERIALIZED_SPEECH_DURATION", lambda c: False, "is another", "another form")
     with pytest.raises(ValueError, match=r"UNMATERIALIZED_SPEECH_DURATION.*palladion\.narration\.narration"):
