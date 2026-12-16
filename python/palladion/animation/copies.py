@@ -35,10 +35,12 @@ golden of the release per class (`tests/parity/generators/copy_consumption.py`).
 copy that is not suspended at its birth holds an attachment whose writes meet a channel the
 play reads from that copy, or a carrier the play does not copy (a group holding its object)
 is not suspended while the play draws a member it writes, and that follow may draw other
-than the play's freeze (`_differs`): the play itself writes a channel the follow writes, or
-something the follow reads may change over the play. Everything else builds, the freeze
-being Manim's frame there: the follow on the copies puts back what is already there. The remedy, `SuspendUpdating(obj)` before the play and
-`ResumeUpdating(obj)` after it, builds on both clocks: the copies are then born suspended,
+than the play's freeze (`_differs`): the copy carries the play's own change in a channel the
+follow writes over (`CARRIES`, by the release's class), or something the follow reads may
+change over the play. Everything else builds, the freeze being Manim's frame there: the
+follow on the copies puts back what is already there. The remedy, `SuspendUpdating(obj)`
+before the play and `ResumeUpdating(obj)` after it, builds on both clocks: the copies are
+then born suspended,
 and the suspension holds what the attachments write (`hold`).
 """
 
@@ -1008,5 +1010,5 @@ def _write_hold(compiler, node, prop, s0, s1, site) -> None:
 
 
 __all__ = ["ALL", "CARRIES", "CONSUMES", "CopyBirth", "CopyRefused", "FLOWS", "Flowed", "Lifecycle", "POINTS",
-           "ROWS",
-           "Stopped", "StoppedRefused", "Uncopied", "carries", "channel", "consumes", "hold", "refuse", "replay", "resolve"]
+           "ROWS", "Stopped", "StoppedRefused", "Uncopied", "carries", "channel", "consumes", "hold", "refuse",
+           "replay", "resolve"]
