@@ -669,8 +669,10 @@ TEST(Overlay2dCalibratePlan, TheSeparateArmNeverDeclaresACalibratedRow) {
   const graph::check::PlanRecovery r = recover(sitting());
   ASSERT_EQ(r.fit.provenance, graph::Cost::Provenance::Calibrated) << r.fit.refusal;
   graph::Cost row = r.fit.envelope;
-  if (row.swept.empty()) row.swept = {{"unit", 1, 1u << 20}};  // a production row's swept ranges
-  if (!row.swept_run) row.swept_run = graph::Cost::RunRange{1, 1u << 20};
+  // A production row's swept ranges: one for every term it charges, and the run's.
+  row.swept = {{"fixed", 0, ~0ull}, {"unit", 0, ~0ull}};
+  for (const graph::Cost::CountPrice& c : row.counts) row.swept.push_back({c.name, 0, ~0ull});
+  if (!row.swept_run) row.swept_run = graph::Cost::RunRange{0, ~0ull};
   // A production row carries its provisional terms (Cost::provisional, required with Calibrated): here twice the fit's.
   graph::Cost::Terms twice{graph::Cost::Fs::fs(2 * row.fixed.value()), graph::Cost::Fs::fs(2 * row.unit.value()), row.counts};
   for (graph::Cost::CountPrice& c : twice.counts) c.price = graph::Cost::Fs::fs(2 * c.price.value());
