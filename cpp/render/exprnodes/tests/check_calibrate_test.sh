@@ -4,7 +4,8 @@
 # binary, the refit, the package build, run_battery.sh, tools/measure and the guard's host (N3's PLD_GPU_QUIET_HOST
 # form: its reads of the process table, lsof, ioreg, a process's arguments and mark.sh). Shows:
 #   - a BEFORE refusal skips CalibrateStampFree and the refit, and fails the run by name;
-#   - an AFTER refusal writes REFUSED, the refit exits 3, and the run fails by name; the battery's log ends with the
+#   - an AFTER refusal appends the typed `refused when=after` record to each artifact and writes REFUSED, the refit
+#     exits 3, and the run fails by name, the battery's status whatever it was; the battery's log ends with the
 #     refusal after a newline, or is quarantined (.refused.log) where it will not take it;
 #   - a quiet run runs CalibrateStampFree, then the refit, and exits 0 where the refit reads its rows as fitted with
 #     the chain verdict owed (its 6); a refit reading them pending (4) fails the run by name;
@@ -63,6 +64,7 @@ for c in ${GTEST_FILTER//:/ }; do
     [[ -e $T/render_mid_run ]] && echo "900 1 /elsewhere/build/release/bin/palladiond" >> "$T/procs"
     [[ -e $T/own_lingers ]] && echo "901 1 /x/build/release/bin/palladiond" >> "$T/procs"
     [[ -e $T/log_readonly ]] && chmod a-w "$(cat "$T/log_readonly")"
+    [[ -e $T/calibrate_fails ]] && { echo "[  FAILED  ] $c (1 ms)"; continue; }
   fi
   echo "[       OK ] $c (1 ms)"
 done
@@ -96,7 +98,7 @@ check() {
   cp "$t/calls" "$t/calls.$name" 2> /dev/null || true
   [[ -n ${CHECK_TEST_SHOW-} ]] && printf "== %s\n%s\n-- calls\n%s\n" "$name" "$out" "$calls"; true
 }
-reset() { rm -f "$t/cover_fails" "$t/render_mid_run" "$t/own_lingers" "$t/lock_busy" "$t/log_readonly" "$t/refit_pending"; echo 1 > "$t/util"; }
+reset() { rm -f "$t/cover_fails" "$t/render_mid_run" "$t/own_lingers" "$t/lock_busy" "$t/log_readonly" "$t/refit_pending" "$t/calibrate_fails"; echo 1 > "$t/util"; }
 
 # Quiet: the cover, then CalibrateStampFree, then the refit; exit 0.
 reset
@@ -106,6 +108,7 @@ check quiet 0
 grep -q "^gpu-quiet before: quiet" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: no before read logged"
 grep -q "^gpu-quiet after: quiet" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: no after read logged"
 [[ ! -e $t/out-quiet/calibrate-artifacts/REFUSED ]] || fail "quiet: REFUSED written"
+! grep -q '^refused ' "$t/out-quiet/calibrate-artifacts/calibrate-expr-tape.evaluate.txt" || fail "quiet: a refused record"
 grep -q "^gpu-quiet before: mediaanalysisd cpu 0.0 %" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: mediaanalysisd not logged"
 [[ $out == *"n4-expr: the sitting's rows are fitted, chain verdict owed"* ]] || fail "quiet: the rows' state: $out"
 
@@ -139,7 +142,19 @@ check after 1
 grep -q "^refused: gpu-quiet after: R1: palladiond pid 900 (/elsewhere/build/release/bin/palladiond" \
   "$t/out-after/calibrate-artifacts/REFUSED" || fail "after: REFUSED: $(cat "$t/out-after/calibrate-artifacts/REFUSED" 2>&1)"
 [[ $out == *"refused: gpu-quiet after (exit 1"*"its artifacts marked REFUSED"* ]] || fail "after: the run's line: $out"
+[[ $(tail -1 "$t/out-after/calibrate-artifacts/calibrate-expr-tape.evaluate.txt") == "refused when=after rule=R1 found=palladiond%20pid%20900"* ]] ||
+  fail "after: the artifact's typed record: $(tail -2 "$t/out-after/calibrate-artifacts/calibrate-expr-tape.evaluate.txt")"
 [[ $out == *"the sitting's artifacts do not refit to a fitted row (exit 3"* ]] || fail "after: the refit's exit: $out"
+
+# A battery that failed after the seal (the occupancy pair, say) and an AFTER refusal: the guard still reads after it,
+# and the artifacts take the typed record.
+reset
+: > "$t/render_mid_run"
+: > "$t/calibrate_fails"
+check failed-after 1
+grep -q "^gpu-quiet after:" "$t/out-failed-after/n4-expr-gpu-quiet.log" || fail "failed-after: no after read"
+[[ $(tail -1 "$t/out-failed-after/calibrate-artifacts/calibrate-expr-tape.evaluate.txt") == "refused when=after rule=R1 "* ]] ||
+  fail "failed-after: the artifact's typed record"
 
 # The battery's log (the measurement) ends with the refusal, after a newline.
 log=$t/out-after/n4-expr-metal-calibrate.log

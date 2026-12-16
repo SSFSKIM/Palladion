@@ -183,8 +183,22 @@ quiet() {  # quiet before|after [--artifacts <dir>]
       s=75
     else
       s=1
-      # The measurement is void. A REFUSED that will not write (a full disk) must leave nothing a refit can fit: every
-      # file of the directory is removed.
+      # The measurement is void. Each artifact gets the typed record (calibrate_io.h's `refused when=after`, last,
+      # overriding any verdict; after a newline, so a last line cut short never swallows it), as N3's
+      # run_calibrate_filter.sh appends it; one that will not take it is removed. REFUSED beside them says the same to
+      # pld-exprnodes-refit; a REFUSED that will not write (a full disk) must leave nothing a refit can fit: every file
+      # of the directory is removed.
+      if [[ -n $artifacts ]]; then
+        local a
+        for a in "$artifacts"/calibrate-expr-*.txt; do
+          [[ -f $a ]] || continue
+          grep -q '^refused ' "$a" && continue
+          if ! printf '\nrefused when=after rule=%s found=%s\n' "$gpu_quiet_rule" "$(gpu_quiet_pct "$gpu_quiet_found")" \
+               2> /dev/null >> "$a"; then
+            rm -f "$a" && echo "gpu-quiet $phase: $(basename "$a") did not take its refused record: removed" >> "$f"
+          fi
+        done
+      fi
       if [[ -n $artifacts ]]; then
         if mkdir -p "$artifacts" 2> /dev/null && echo "$line" 2> /dev/null > "$artifacts/REFUSED"; then
           :
