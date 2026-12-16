@@ -1,0 +1,1 @@
+case v1-55~22 REFUSED other:ValueError@palladion/timeline/presence.py::PresenceMixin.never_on_screen {'file': 'palladion/timeline/presence.py', 'line': 1342, 'qualname': 'PresenceMixin.never_on_screen', 'type': 'ValueError', 'code': None} Rotate acts on Dot 'x', which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)

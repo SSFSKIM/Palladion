@@ -33,7 +33,7 @@ from the object's first family member that has points, as Manim stores it; `in_f
 `writes` lists each frame write as (first frame, frames in the write): a static wait is one write of all its frames.
 
 The cases (`CASES`, in order) are V10's golden-gaps list for updaters, rows 1-11, each composed here with plain
-shapes; `row` names the list's row.
+shapes; `row` names the list's row. Row 12, after the list, is a member called through its suspended holder.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np  # noqa: E402
 import manim  # noqa: E402
 from manim import (DOWN, LEFT, RIGHT, UP, AnimationGroup, Dot, FadeIn, FadeOut, Indicate, Scene,  # noqa: E402
-                   Square, Succession, Triangle, VGroup, tempconfig)
+                   Square, Succession, Triangle, VGroup, Wait, tempconfig)
 from manim.animation.animation import Animation  # noqa: E402
 from manim.renderer.cairo_renderer import CairoRenderer  # noqa: E402
 
@@ -464,6 +464,38 @@ def row11(variant):
     return build
 
 
+# row 12: a member whose holder stays suspended. `Mobject.update` skips a suspended object's own updaters and still
+# updates its members (mobject.py:932-941), so a member resumed alone is called through its suspended holder.
+ROW12 = ["AnimationGroup(Indicate(P), Succession(Indicate(C), Wait)), 0.3, 0.1 and 0.1 s: C resumed by its "
+         "Indicate's finish while P's Indicate runs",
+         "ResumeUpdating(C, recursive=False) with P suspended, then a play of P with suspend_mobject_updating=False "
+         "and a wait",
+         "SuspendUpdating(P, recursive=False), a wait, ResumeUpdating(P, recursive=False), a wait: C never suspended"]
+
+
+def row12(variant):
+    def build(sc):
+        p, c = holder()
+        s = original("s", Square(0.5).shift(3 * LEFT))
+        sc.add(p, s)
+        watch({"P": p, "C": c, "s": s})
+        if variant == ROW12[0]:
+            R["items"].append(["play", 0.3])
+            sc.play(AnimationGroup(Indicate(p, run_time=0.3), Succession(Indicate(c, run_time=0.1), Wait(0.1))))
+        elif variant == ROW12[1]:
+            item(sc, "play", 0.1, s.animate.shift(UP))
+            p.suspend_updating()
+            c.resume_updating(recursive=False)
+            item(sc, "play", 0.1, p.animate(suspend_mobject_updating=False).shift(RIGHT))
+        else:  # resume_updating(recursive=False) updates P alone: update(dt=0, recursive=False)
+            item(sc, "play", 0.1, s.animate.shift(UP))
+            p.suspend_updating(recursive=False)
+            item(sc, "wait", 0.1)
+            p.resume_updating(recursive=False)
+        item(sc, "wait", 0.1)
+    return build
+
+
 OPS = [(op, keeper, nxt) for op in ("remove_updater", "clear_updaters", "add_updater")
        for keeper in (False, True) for nxt in ("wait", "FadeIn")]
 ROW10 = ["a single .animate on P; P and its child C each have a dt updater (two levels)",
@@ -495,6 +527,7 @@ CASES = (
     + [(10, f"resume_counts: {v}", row10(v), {}) for v in ROW10]
     + [(11, f"forked number: n += dt under {v}", row11(v), {"n": lambda m: getattr(m, "n", float("nan"))})
        for v in ("FadeOut", ".animate.shift")]
+    + [(12, f"member of a suspended holder: {v}", row12(v), {}) for v in ROW12]
 )
 
 

@@ -8,14 +8,21 @@ would share it at once, and one test stopping, crashing or saturating that daemo
 tests in other workers. A worker's directory sits inside the inherited one when there is one (the
 gate removes it with the run, and its daemons are the run's), else in /tmp: a socket path must
 stay under 104 bytes, which the per-user temporary directory on macOS may not leave room for.
-A serial run is unchanged."""
+A serial run is unchanged.
+
+`--shard K/N` runs the K-th of N disjoint slices of the tests collected, as one runner of a sharded
+hosted lane does (ci/hosts.toml `ci_lanes`, tools/lib/shard.py), and writes what it ran into
+$PALLADION_ARTIFACTS for `tools/gate ci-verify`, which proves the N slices are the whole suite."""
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import shutil
 import tempfile
 from pathlib import Path
+
+import pytest
 
 _made: Path | None = None  # this worker's directory, when it made one
 
@@ -55,3 +62,37 @@ def pytest_unconfigure(config):
                 pass
     if not any(_made.glob("palladiond-*.sock")):
         shutil.rmtree(_made, ignore_errors=True)
+
+
+def pytest_addoption(parser):
+    parser.addoption("--shard", metavar="K/N", default=None,
+                     help="run the K-th of N disjoint slices of the tests collected (a hosted lane's shard)")
+
+
+def _shard():
+    """tools/lib/shard.py, by path: tools/lib stays off sys.path for the tests."""
+    spec = importlib.util.spec_from_file_location("palladion_shard", Path(__file__).parent / "tools/lib/shard.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.hookimpl(trylast=True)  # after -k and -m: the whole is what would run
+def pytest_collection_modifyitems(config, items):
+    spec = config.getoption("--shard")
+    if not spec:
+        return
+    shard = _shard()
+    k, n = shard.parse(spec)
+    ids = [it.nodeid for it in items]
+    if len(set(ids)) != len(ids):
+        raise pytest.UsageError("--shard needs each test's id to be unique")
+    mine = set(shard.by_hash(ids, k, n))
+    drop = [it for it in items if it.nodeid not in mine]
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+        items[:] = [it for it in items if it.nodeid in mine]
+    # one writer: the run itself, or its first xdist worker (every worker collects the same tests)
+    if getattr(config, "workerinput", {}).get("workerid", "gw0") == "gw0" and os.environ.get("PALLADION_ARTIFACTS"):
+        suite = "pytest " + " ".join(str(x) for x in config.args)
+        shard.write_manifest(Path(os.environ["PALLADION_ARTIFACTS"]), shard.manifest(suite, k, n, ids, mine))

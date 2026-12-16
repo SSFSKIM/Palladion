@@ -72,6 +72,11 @@ enum LaTeXEnv {
 
 pub struct Converter {
     mode: LaTeXMode,
+    /// TeX's space factor in a run of text: after a sentence's end or a colon (2000 or
+    /// more) the next space is wider by the font's extra space
+    sf: u32,
+    /// the paragraph boxes set so far (`Converted::paragraphs`)
+    paragraphs: Vec<SetParagraph>,
     env: LaTeXEnv,
     // indent for itemize and enumerate
     indent: usize,
@@ -92,6 +97,9 @@ pub struct Converter {
     // text mode: the last `'` written as ’, its source end and its place in the output,
     // so that a `'` right after it makes the pair one ” (TeX's ligature)
     last_quote: Option<(u32, usize)>,
+    // a TeX parameter assignment (`\hyphenpenalty=10000`) waiting for its value: the
+    // parameter's name and whether the value is a dimension
+    pending_param: Option<(&'static str, bool)>,
     // the source (CST) ranges of the `''` ligatures written
     ligatures: Vec<(u32, u32)>,
 }
@@ -110,6 +118,9 @@ const CASES_STRUT: &str = "pldnarraystrut()";
 /// Between column pairs of `aligned` (`\minalignsep`) and between the columns of `cases`
 /// (`@{\quad}`).
 const COLUMN_SEP: &str = "&#h(1em) ";
+/// cmr10's extra space (its `\fontdimen7`, 1.11111pt) in em: what TeX adds to a space
+/// after a sentence's end or a colon under `\nonfrenchspacing`.
+const EXTRA_SPACE: f64 = 1.0 / 9.0;
 
 impl Converter {
     fn new(mode: LaTeXMode) -> Self {
@@ -125,7 +136,10 @@ impl Converter {
             strut_end: None,
             matrix_strut: false,
             last_quote: None,
+            pending_param: None,
             ligatures: Vec::new(),
+            paragraphs: Vec::new(),
+            sf: 1000,
         }
     }
 
@@ -133,6 +147,10 @@ impl Converter {
     fn enter_mode(&mut self, context: LaTeXMode) -> LaTeXMode {
         let prev = self.mode;
         self.mode = context;
+        if matches!(context, LaTeXMode::Text) && !matches!(prev, LaTeXMode::Text) {
+            // a box of text begins at the normal space factor
+            self.sf = 1000;
+        }
         prev
     }
 
@@ -170,6 +188,8 @@ use mitex_parser::syntax::SyntaxKind as LatexSyntaxKind;
 enum ConvertError {
     Fmt(fmt::Error),
     Str(String),
+    /// Typst refused a document the emitter compiled to measure (a paragraph's pieces).
+    Compile(String),
 }
 
 impl fmt::Display for ConvertError {
@@ -177,6 +197,7 @@ impl fmt::Display for ConvertError {
         match self {
             Self::Fmt(e) => write!(f, "fmt: {}", e),
             Self::Str(e) => write!(f, "error: {}", e),
+            Self::Compile(e) => write!(f, "{}", e),
         }
     }
 }
@@ -227,12 +248,39 @@ impl Converter {
 
         match elem.kind() {
             TokenWhiteSpace => {}
+            // TeX skips the end of a line after a control word, and the next line's
+            // indentation with it
+            TokenLineBreak if matches!(self.mode, LaTeXMode::Text) && self.skip_next_space => return Ok(()),
             _ => {
                 self.skip_next_space = false;
             }
         }
         if matches!(elem.kind(), TokenWhiteSpace | TokenLineBreak) && self.strut_end == Some(f.buf.len()) {
             return Ok(());
+        }
+        if let Some((name, dimen)) = self.pending_param {
+            // a parameter's value in a run of text outside a paragraph box, which no
+            // paragraph reads: taken from the text and dropped
+            match elem.kind() {
+                TokenWhiteSpace | TokenLineBreak => return Ok(()),
+                TokenWord => {
+                    let text = elem.as_token().unwrap().text().to_string();
+                    let Some((_, used)) = crate::textmode::parameter_value(&text, dimen) else {
+                        if text.chars().all(|c| c == '=') {
+                            return Ok(());
+                        }
+                        Err(format!("\\{name} needs a value"))?
+                    };
+                    self.pending_param = None;
+                    self.skip_next_space = true;
+                    if used < text.len() {
+                        write_text_word(f, &text[used..], u32::from(elem.text_range().start()) + used as u32)?;
+                        self.skip_next_space = false;
+                    }
+                    return Ok(());
+                }
+                _ => Err(format!("\\{name} needs a value"))?,
+            }
         }
         if !matches!(elem.kind(), TokenWhiteSpace | TokenLineBreak) && !matches!(elem.kind(), ClauseArgument) {
             self.after_text = false;
@@ -262,9 +310,13 @@ impl Converter {
             }
             ItemFormula => {
                 self.convert_formula(f, elem, spec)?;
+                self.sf = 1000;
             }
             ItemCurly => {
                 self.convert_curly_group(f, elem, spec)?;
+            }
+            ClauseLR if matches!(self.mode, LaTeXMode::Text) => {
+                Err("\\left and \\right are not supported in text mode")?;
             }
             ClauseLR => {
                 self.convert_clause_lr(f, elem, spec)?;
@@ -297,57 +349,9 @@ impl Converter {
                         f.write_char(' ')?;
                     }
                 } else {
-                    // write the word directly in text mode, with TeX's opening quotes as
-                    // the characters its ligatures make (a backtick would open Typst raw
-                    // text); each character written records the source characters it
-                    // stands for, so that a glyph names its own (`math::text_glyph`)
                     let text = elem.as_token().unwrap().text().to_string();
-                    let base: u32 = elem.text_range().start().into();
-                    let mut chars = text.char_indices().peekable();
-                    while let Some((off, c)) = chars.next() {
-                        let l0 = base + off as u32;
-                        if let Some((kind, decomposed)) = crate::text::script_char(c) {
-                            // set from its decomposition (C3's choice, K3.f): every base
-                            // character written is attributed to the source character
-                            let l1 = l0 + c.len_utf8() as u32;
-                            for (shift, run) in crate::text::script_pieces(kind, decomposed) {
-                                if let Some(k) = shift {
-                                    f.write_str(&crate::text::shift_open(k))?;
-                                }
-                                for b in run.chars() {
-                                    let t0 = f.buf.len() as u32;
-                                    if !b.is_alphanumeric() {
-                                        f.write_char('\\')?; // a markup escape
-                                    }
-                                    f.write_char(b)?;
-                                    f.map.push(SpanRec { t0, t1: f.buf.len() as u32, l0, l1, kind: "Char".into() });
-                                }
-                                if shift.is_some() {
-                                    f.write_str("];")?;
-                                }
-                            }
-                            continue;
-                        }
-                        // TeX's text ligatures are written as the characters they make;
-                        // any other ASCII punctuation is escaped, so that Typst's markup
-                        // reads none of it (a list, heading or enumeration marker, a label,
-                        // a shorthand such as `...` or `-?`): the author's characters are
-                        // set as written
-                        let (out, len) = match c {
-                            '`' if chars.next_if(|&(_, n)| n == '`').is_some() => ('\u{201c}', 2),
-                            '`' => ('\u{2018}', 1),
-                            '-' if chars.next_if(|&(_, n)| n == '-').is_some() => {
-                                if chars.next_if(|&(_, n)| n == '-').is_some() { ('\u{2014}', 3) } else { ('\u{2013}', 2) }
-                            }
-                            c => (c, c.len_utf8() as u32),
-                        };
-                        let t0 = f.buf.len() as u32;
-                        if out.is_ascii_punctuation() {
-                            f.write_char('\\')?;
-                        }
-                        f.write_char(out)?;
-                        f.map.push(SpanRec { t0, t1: f.buf.len() as u32, l0, l1: l0 + len, kind: "Char".into() });
-                    }
+                    write_text_word(f, &text, elem.text_range().start().into())?;
+                    self.sf = text.chars().fold(self.sf, |sf, c| crate::textmode::space_factor(sf, crate::textmode::sfcode(c)));
                 }
             }
             // do nothing
@@ -367,12 +371,21 @@ impl Converter {
                     // TeX's \hbox keeps a space at its start or end as glue; Typst's box
                     // trims a paragraph's edge spaces, but not the face's no-break space
                     f.write_char('~')?;
-                    return Ok(());
+                } else {
+                    write!(f, "{}", elem.as_token().unwrap().text())?;
                 }
-                write!(f, "{}", elem.as_token().unwrap().text())?;
+                if matches!(self.mode, LaTeXMode::Text) && self.sf >= 2000 {
+                    // the extra space after a sentence's end or a colon (cmr10's, in em)
+                    write!(f, "#h({:.6}em);", EXTRA_SPACE)?;
+                }
             }
             TokenLineBreak => {
                 write!(f, "{}", elem.as_token().unwrap().text())?;
+                let after_space = elem.prev_sibling_or_token().is_some_and(|p| p.kind() == TokenWhiteSpace);
+                if matches!(self.mode, LaTeXMode::Text) && self.sf >= 2000 && !after_space {
+                    // a line's end is a space: after a sentence's end, the wider one
+                    write!(f, "#h({:.6}em);", EXTRA_SPACE)?;
+                }
                 // indent for itemize and enumerate
                 for _ in 0..self.indent {
                     f.write_char(' ')?;
@@ -456,7 +469,9 @@ impl Converter {
                 if matches!(self.mode, LaTeXMode::Math) {
                     f.write_str("space.nobreak ")?;
                 } else {
-                    f.write_str("\\~")?;
+                    // TeX's tie: an interword space that is not a break; Typst's `~` is the
+                    // face's no-break space (a backslash would make it a literal tilde)
+                    f.write_char('~')?;
                 }
             }
             TokenAmpersand => match self.env {
@@ -473,7 +488,10 @@ impl Converter {
                 // a final `\\` starts no row in TeX: no strut for it
                 let more = std::iter::successors(elem.next_sibling_or_token(), |e| e.next_sibling_or_token())
                     .any(|e| !e.kind().is_trivia() && !matches!(e.kind(), ItemEnd | ItemNewLine));
-                match self.env {
+                // in a run of text (`\text{a\\b}` in a matrix cell) a line break, whatever
+                // environment the run is in
+                let env = if matches!(self.mode, LaTeXMode::Text) { LaTeXEnv::None } else { self.env };
+                match env {
                     LaTeXEnv::Matrix => {
                         f.write_str("zws ;")?;
                         if more && self.matrix_strut {
@@ -520,6 +538,9 @@ impl Converter {
                     }
                     "label" => {
                         self.convert_command_label(f, &cmd)?;
+                    }
+                    "parbox" => {
+                        self.convert_parbox(f, &elem, spec)?;
                     }
                     "includegraphics" => {
                         self.convert_command_includegraphics(f, &cmd)?;
@@ -615,6 +636,14 @@ impl Converter {
             prev = self.enter_env(LaTeXEnv::MathCurlyGroup);
             enter_new_env = true;
         }
+        // a group in text mode that holds a font declaration (`{\small …}`, `{\bf …}`)
+        // is a Typst content block, which ends the declaration's set rule where TeX's
+        // group ends it
+        let scoped = matches!(self.mode, LaTeXMode::Text)
+            && elem.as_node().unwrap().children().any(|c| c.kind() == ItemCmd && text_declaration(&c).is_some());
+        if scoped {
+            f.write_str("#[")?;
+        }
         // whether to add zws for empty curly group
         let mut zws = true;
         for child in elem.as_node().unwrap().children_with_tokens() {
@@ -626,6 +655,10 @@ impl Converter {
             }
             self.convert(f, child, spec)?;
         }
+        // `{}` in a run of text, not a command's empty argument (`\~{}`)
+        if matches!(self.mode, LaTeXMode::Text) && empty_group(&elem) {
+            f.write_str(GROUP_BOUNDARY)?;
+        }
         if matches!(self.mode, LaTeXMode::Math) {
             if zws {
                 // deal with case like `{}_1^2x_3^4`
@@ -634,6 +667,9 @@ impl Converter {
             if enter_new_env {
                 self.exit_env(prev);
             }
+        }
+        if scoped {
+            f.write_str("]")?;
         }
         Ok(())
     }
@@ -807,6 +843,12 @@ impl Converter {
         let name = elem.as_token().unwrap().text();
         // remove prefix \
         let name = &name[1..];
+        if matches!(self.mode, LaTeXMode::Text) {
+            return match crate::textmode::symbol(name) {
+                Some(sym) => self.write_text_symbol(f, sym),
+                None => Err(format!("\\{name} is not supported in text mode").into()),
+            };
+        }
         // get cmd_shape and arg_shape from spec
         let cmd_shape = spec
             .get_cmd(name)
@@ -1311,6 +1353,147 @@ impl Converter {
     }
 
     /// Convert normal command
+    /// Writes what LaTeX's text mode sets for a command without arguments.
+    fn write_text_symbol(&mut self, f: &mut Out, sym: crate::textmode::TextSym) -> Result<(), ConvertError> {
+        use crate::textmode::TextSym;
+        match sym {
+            TextSym::Chars(s) => {
+                write_text_chars(f, s)?;
+                self.sf = s.chars().fold(self.sf, |sf, c| crate::textmode::space_factor(sf, crate::textmode::sfcode(c)));
+            }
+            // the face's no-break space: TeX's interword space, kept where Typst would
+            // trim or collapse a plain one (`\ \ `, at a box's edge)
+            TextSym::Interword => f.write_char('~')?,
+            TextSym::Space(w) => write!(f, "#h({w:.6}em);")?,
+            TextSym::Ellipsis => {
+                for _ in 0..3 {
+                    write!(f, "\\.#h({:.6}em);", 1.0 / 6.0)?;
+                }
+                self.sf = 1000;
+            }
+            TextSym::Nothing => {}
+        }
+        Ok(())
+    }
+
+    /// A command in text mode, set as LaTeX's text mode sets it (`textmode`). Returns
+    /// Ok(false) for a command whose conversion is the general one (a text-style command
+    /// such as `\textbf`, whose Typst name is a markup call). A command whose
+    /// specification names only a math-mode value is refused: written into a run of text,
+    /// that name would be set as letters (`quad`, `hash`).
+    fn convert_text_command(
+        &mut self,
+        f: &mut Out,
+        name: &str,
+        args: &[LatexSyntaxElem],
+        spec: &CommandSpec,
+    ) -> Result<bool, ConvertError> {
+        let arguments: Vec<&LatexSyntaxElem> = args.iter().filter(|a| a.kind() == LatexSyntaxKind::ClauseArgument).collect();
+        if let Some(mark) = crate::textmode::accent(name) {
+            let [arg] = arguments[..] else { return Err(format!("\\{name} needs the letter it accents").into()) };
+            // the base and its combining mark; shaping composes them where the face has
+            // the precomposed letter, attributed to the command.
+            let before = f.buf.len();
+            let records = f.map.len();
+            self.convert(f, arg.clone(), spec)?;
+            if f.buf.len() == before {
+                // `\~{}`: the accent alone, as its spacing form
+                let lone = crate::textmode::spacing_accent(name)
+                    .ok_or_else(|| format!("\\{name} needs a letter to accent"))?;
+                write_text_chars(f, lone)?;
+            } else {
+                f.write_char(mark)?;
+            }
+            // the letter's own records go: the command's record, which the caller adds over
+            // all of this, is then the innermost over the glyph the letter and mark make
+            f.map.truncate(records);
+            return Ok(true);
+        }
+        if let Some(dimen) = crate::textmode::parameter(name) {
+            // an assignment: its value is the text that follows (`=10000`)
+            self.pending_param = Some((crate::textmode::PARAMETERS.iter().find(|p| **p == name).copied().unwrap_or("parameter"), dimen));
+            return Ok(true);
+        }
+        if name.is_empty() {
+            // `\ ` (the lexer keeps the space as its own token): TeX's control space
+            f.write_char('~')?;
+            self.skip_next_space = true;
+            return Ok(true);
+        }
+        if let Some(decl) = crate::textmode::declaration(name) {
+            // to the end of the enclosing group (a scoped content block, or the text
+            // command's argument); a greedy form (`\bf`) holds that rest as its argument
+            if !decl.is_empty() {
+                write!(f, "#set text({decl});")?;
+            }
+            // TeX skips the spaces after a control word
+            self.skip_next_space = true;
+            for arg in arguments {
+                for child in arg.as_node().unwrap().children_with_tokens() {
+                    self.convert(f, child, spec)?;
+                }
+            }
+            return Ok(true);
+        }
+        // TeX skips the spaces after a control word (`\quad x`, `\ldots x`); the lexer
+        // keeps them as tokens
+        let word = name.chars().all(|c| c.is_ascii_alphabetic());
+        if arguments.is_empty() {
+            if let Some(sym) = crate::textmode::symbol(name) {
+                self.write_text_symbol(f, sym)?;
+                self.skip_next_space = word;
+                return Ok(true);
+            }
+        }
+        match name {
+            "hspace" => {
+                let [arg] = arguments[..] else { return Err("\\hspace needs a length".into()) };
+                let text = arg.as_node().unwrap().text().to_string();
+                let len = crate::textmode::dimen(unbrace(text.trim()))
+                    .ok_or_else(|| format!("\\hspace: {text} is not a length the library reads"))?;
+                // em and ex are the current font's; every other unit is absolute
+                match len {
+                    crate::textmode::Dimen::Em(v) => write!(f, "#h({v:.6}em);")?,
+                    crate::textmode::Dimen::Pt(v) => write!(f, "#h({v:.6}pt);")?,
+                }
+                return Ok(true);
+            }
+            "textsuperscript" | "textsubscript" => {
+                let [arg] = arguments[..] else { return Err(format!("\\{name} needs an argument").into()) };
+                let kind = if name == "textsuperscript" { crate::text::Script::Super } else { crate::text::Script::Sub };
+                f.write_str(&crate::text::shift_open(kind))?;
+                self.convert(f, arg.clone(), spec)?;
+                f.write_str("];")?;
+                return Ok(true);
+            }
+            _ => {}
+        }
+        let Some(shape) = spec.get_cmd(name) else {
+            return Err(format!("unknown command: \\{name}").into());
+        };
+        let alias = shape.alias.as_deref().unwrap_or(name);
+        if alias.starts_with('#') {
+            return Ok(false);
+        }
+        if arguments.is_empty() && matches!(shape.args, ArgShape::Right { pattern: ArgPattern::None }) {
+            if name == "newline" {
+                // a forced line break, as `\\` in a run of text
+                f.write_str("\\ ")?;
+                self.skip_next_space = true;
+                return Ok(true);
+            }
+            // a math symbol or operator in text: LaTeX sets it in math after "Missing $
+            // inserted"; its characters here
+            let set = text_alias(alias).or_else(|| typst_op(alias).map(|(text, _)| text.to_string()));
+            if let Some(set) = set {
+                write_text_chars(f, &set)?;
+                self.skip_next_space = word;
+                return Ok(true);
+            }
+        }
+        Err(format!("\\{name} is not supported in text mode").into())
+    }
+
     fn convert_normal_command(
         &mut self,
         f: &mut Out,
@@ -1329,6 +1512,15 @@ impl Converter {
             .filter(|node| node.kind() != LatexSyntaxKind::ClauseCommandName)
             .collect::<Vec<_>>();
 
+        if matches!(self.mode, LaTeXMode::Text) && self.convert_text_command(f, name, &args, spec)? {
+            return Ok(());
+        }
+        if matches!(self.mode, LaTeXMode::Math)
+            && crate::textmode::accent(name).is_some()
+            && spec.get_cmd(name).is_some_and(|c| c.alias.is_none())
+        {
+            return Err(format!("\\{name} is a text accent; LaTeX refuses it in math mode").into());
+        }
         if matches!(self.mode, LaTeXMode::Math) && self.try_native(f, name, elem.text_range().start().into(), &args, spec)? {
             return Ok(());
         }
@@ -1385,11 +1577,16 @@ impl Converter {
 
         // hack for textbf and textit
         if matches!(self.mode, LaTeXMode::Text) {
-            if name == "textbf" {
-                typst_name = "#strong";
-            } else if name == "textit" {
-                typst_name = "#emph";
-            }
+            // \textbf and \textit select a series and a shape whatever the text around
+            // them (\emph alone toggles); \textup, \textmd and \textnormal reset them
+            typst_name = match name {
+                "textbf" => "#text(weight: \"bold\")",
+                "textit" | "textsl" => "#text(style: \"italic\")",
+                "textup" => "#text(style: \"normal\")",
+                "textmd" => "#text(weight: \"regular\")",
+                "textnormal" => "#text(style: \"normal\", weight: \"regular\")",
+                _ => typst_name,
+            };
         }
 
         if matches!(self.mode, LaTeXMode::Math) && typst_name.starts_with('#') {
@@ -1533,6 +1730,9 @@ impl Converter {
             ContextFeature::IsEnumerate => LaTeXEnv::Enumerate,
         };
 
+        if matches!(name, "minipage") {
+            return self.convert_minipage(f, &elem, spec);
+        }
         // hack for itemize and enumerate
         if matches!(env_kind, LaTeXEnv::Itemize | LaTeXEnv::Enumerate) {
             let prev = self.enter_env(env_kind);
@@ -1976,6 +2176,103 @@ fn long_arrow(name: &str) -> Option<&'static str> {
     })
 }
 
+/// A word of a run of text as Typst markup, from source offset `base`: TeX's opening quotes
+/// and dashes as the characters its ligatures make (a backtick would open Typst raw text),
+/// characters Unicode decomposes as a raised or lowered form set as that form; each
+/// character written records the source characters it stands for, so that a glyph names
+/// its own (`math::text_glyph`).
+fn write_text_word(f: &mut Out, text: &str, base: u32) -> fmt::Result {
+    let mut chars = text.char_indices().peekable();
+    while let Some((off, c)) = chars.next() {
+        let l0 = base + off as u32;
+        if let Some((kind, decomposed)) = crate::text::script_char(c) {
+            // set from its decomposition (C3's choice, K3.f): every base character written
+            // is attributed to the source character
+            let l1 = l0 + c.len_utf8() as u32;
+            for (shift, run) in crate::text::script_pieces(kind, decomposed) {
+                if let Some(k) = shift {
+                    f.write_str(&crate::text::shift_open(k))?;
+                }
+                for b in run.chars() {
+                    let t0 = f.buf.len() as u32;
+                    if !b.is_alphanumeric() {
+                        f.write_char('\\')?; // a markup escape
+                    }
+                    f.write_char(b)?;
+                    f.map.push(SpanRec { t0, t1: f.buf.len() as u32, l0, l1, kind: "Char".into() });
+                }
+                if shift.is_some() {
+                    f.write_str("];")?;
+                }
+            }
+            continue;
+        }
+        // TeX's text ligatures are written as the characters they make; any other ASCII
+        // punctuation is escaped, so that Typst's markup reads none of it (a list, heading
+        // or enumeration marker, a label, a shorthand such as `...` or `-?`): the author's
+        // characters are set as written
+        let (out, len) = match c {
+            '`' if chars.next_if(|&(_, n)| n == '`').is_some() => ('\u{201c}', 2),
+            '`' => ('\u{2018}', 1),
+            '-' if chars.next_if(|&(_, n)| n == '-').is_some() => {
+                if chars.next_if(|&(_, n)| n == '-').is_some() { ('\u{2014}', 3) } else { ('\u{2013}', 2) }
+            }
+            c => (c, c.len_utf8() as u32),
+        };
+        let t0 = f.buf.len() as u32;
+        if out.is_ascii_punctuation() {
+            f.write_char('\\')?;
+        }
+        f.write_char(out)?;
+        f.map.push(SpanRec { t0, t1: f.buf.len() as u32, l0, l1: l0 + len, kind: "Char".into() });
+    }
+    Ok(())
+}
+
+/// Characters of a run of text as Typst markup: ASCII punctuation escaped, so that
+/// markup reads none of it (`#`, `$`, `*`, `_`, a label's `<`).
+fn write_text_chars(f: &mut Out, s: &str) -> fmt::Result {
+    for c in s.chars() {
+        if c.is_ascii_punctuation() {
+            f.write_char('\\')?;
+        }
+        f.write_char(c)?;
+    }
+    Ok(())
+}
+
+/// The characters a symbol's specification alias stands for, for a run of text: a Typst
+/// symbol name (`arrow.l.dash`), a math shorthand (`<=>`), literal characters (`≎`, `\{`),
+/// or a sequence of these (`::approx`); `None` when any of it is none of these.
+fn text_alias(alias: &str) -> Option<String> {
+    if let Some(c) = typst_sym_char_raw(alias) {
+        return Some(c.to_string());
+    }
+    if let Some(c) = shorthand_char(alias) {
+        return Some(c.to_string());
+    }
+    let mut out = String::new();
+    let mut rest = alias.strip_prefix('\\').filter(|r| r.chars().count() == 1).unwrap_or(alias);
+    while let Some(c) = rest.chars().next() {
+        if c.is_ascii_alphabetic() {
+            let end = rest.find(|c: char| !(c.is_ascii_alphabetic() || c == '.')).unwrap_or(rest.len());
+            out.push_str(typst_sym_char_raw(rest[..end].trim_end_matches('.'))?);
+            rest = &rest[end..];
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    Some(out)
+}
+
+/// The text-mode font declaration a command node makes (`\small`, `\bf`, `\itshape`).
+fn text_declaration(n: &SyntaxNode) -> Option<&'static str> {
+    let cmd = CmdItem::cast(n.clone())?;
+    let name = cmd.name_tok()?;
+    crate::textmode::declaration(name.text().strip_prefix('\\')?)
+}
+
 fn unbrace(s: &str) -> &str {
     let s = s.strip_prefix(['{', '[']).unwrap_or(s);
     s.strip_suffix(['}', ']']).unwrap_or(s)
@@ -2225,6 +2522,30 @@ pub(crate) struct Converted {
     pub offsets: OffsetMap,
     /// Source (CST) ranges of the text-mode `''` ligatures: one node each in the tree.
     pub ligatures: Vec<(u32, u32)>,
+    /// The paragraph boxes set (`\parbox`, `minipage`), in the order they were converted
+    /// (read by the tests that compare them with LaTeX's).
+    #[allow(dead_code)]
+    pub paragraphs: Vec<SetParagraph>,
+}
+
+/// A paragraph box as it was set: where each piece of its body went.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SetParagraph {
+    pub width: f64,
+    pub height: f64,
+    pub depth: f64,
+    /// each piece's baseline origin from the box's top left corner, in pt, and the source
+    /// (CST) range it was converted from
+    pub pieces: Vec<SetPiece>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SetPiece {
+    pub x: f64,
+    pub y: f64,
+    /// its width
+    pub w: f64,
+    pub source: (u32, u32),
 }
 
 pub(crate) enum ConvertFailure {
@@ -2232,6 +2553,8 @@ pub(crate) enum ConvertFailure {
     Limit(mitex_parser::ParseLimit),
     /// The LaTeX is not understood (unknown command, malformed construct).
     Convert(String),
+    /// Typst refused what a paragraph box measures (its pieces).
+    Compile(String),
 }
 
 /// Drop the whitespace that ends the output, keeping the space that ends an escape such
@@ -2317,6 +2640,710 @@ pub(crate) fn convert(input: &str) -> Result<Converted, ConvertFailure> {
         ctx.strut_end = Some(out.buf.len());
     }
     ctx.convert(&mut out, LatexSyntaxElem::Node(node.clone()), spec)
-        .map_err(|e| ConvertFailure::Convert(e.to_string()))?;
-    Ok(Converted { typst: out.buf, map: out.map, tree: node, offsets, ligatures: ctx.ligatures })
+        .map_err(|e| match e {
+            ConvertError::Compile(m) => ConvertFailure::Compile(m),
+            e => ConvertFailure::Convert(e.to_string()),
+        })?;
+    Ok(Converted { typst: out.buf, map: out.map, tree: node, offsets, ligatures: ctx.ligatures, paragraphs: ctx.paragraphs })
+}
+
+/// A paragraph box's body as it is collected (`Converter::paragraph_box`): its pieces, each
+/// Typst markup with its own source records, and the list of pieces, glue and breaks.
+struct Para {
+    pieces: Vec<Out>,
+    items: Vec<crate::paragraph::Item>,
+    /// each finished segment's paragraph parameters (`paragraph::set`)
+    seg_params: Vec<crate::paragraph::Params>,
+    params: crate::paragraph::Params,
+    /// TeX's space factor after the last character
+    sf: u32,
+    /// the last item is a piece still being written
+    open: bool,
+    /// the current paragraph has begun (TeX's horizontal mode): a space before it is dropped
+    started: bool,
+    /// line ends in the current run of white space (two make a paragraph break)
+    newlines: u32,
+    /// the font changes in force, outermost first: what opens and closes each in a piece,
+    /// and its series and shape
+    styles: Vec<RunStyle>,
+    /// how many of `styles` the open piece has opened
+    opened: usize,
+    /// the segments (runs between forced breaks) of the current paragraph so far
+    segments: usize,
+    /// the last item is the interword glue of white space (a second space adds none)
+    spaced: bool,
+    /// `\noindent` before the paragraph began
+    noindent: bool,
+    /// `\parskip` as the current paragraph began
+    parskip: f64,
+}
+
+struct RunStyle {
+    open: String,
+    close: &'static str,
+    /// the font size it selects, in pt
+    size: Option<f64>,
+    bold: Option<bool>,
+    italic: Option<bool>,
+}
+
+impl Para {
+    fn new() -> Self {
+        let params = crate::paragraph::Params::default();
+        Para {
+            pieces: vec![],
+            items: vec![],
+            seg_params: vec![],
+            params,
+            sf: 1000,
+            open: false,
+            started: false,
+            newlines: 0,
+            styles: vec![],
+            opened: 0,
+            segments: 0,
+            spaced: false,
+            noindent: false,
+            parskip: 0.0,
+        }
+    }
+
+    /// The font size in force, in pt.
+    fn size(&self) -> f64 {
+        self.styles.iter().rev().find_map(|s| s.size).unwrap_or(10.0)
+    }
+
+    /// Begins a paragraph (TeX's horizontal mode) where it has not begun: its indent first.
+    fn begin(&mut self) {
+        if !self.started {
+            self.started = true;
+            // TeX appends \parskip as the paragraph begins: its value then holds
+            self.parskip = self.params.parskip;
+            if self.params.parindent != 0.0 && !self.noindent {
+                self.items.push(crate::paragraph::Item::Glue {
+                    w: self.params.parindent,
+                    stretch: crate::paragraph::Flex::default(),
+                    shrink: 0.0,
+                    breakable: false,
+                });
+            }
+            self.noindent = false;
+        }
+    }
+
+    /// Closes the open piece's font changes; the next material starts a new piece.
+    fn close(&mut self) {
+        if self.open {
+            let f = self.pieces.last_mut().unwrap();
+            for st in self.styles[..self.opened].iter().rev() {
+                f.buf.push_str(st.close);
+            }
+            self.opened = 0;
+            self.open = false;
+        }
+    }
+
+    /// The piece material goes into, opened with the font changes in force.
+    fn piece(&mut self) -> &mut Out {
+        if !self.open {
+            self.begin();
+            self.pieces.push(Out::default());
+            self.items.push(crate::paragraph::Item::Piece(self.pieces.len() - 1));
+            self.open = true;
+            self.spaced = false;
+        }
+        let f = self.pieces.last_mut().unwrap();
+        while self.opened < self.styles.len() {
+            f.buf.push_str(&self.styles[self.opened].open);
+            self.opened += 1;
+        }
+        f
+    }
+
+    fn push_style(&mut self, st: RunStyle) {
+        self.styles.push(st);
+    }
+
+    fn pop_styles(&mut self, to: usize) {
+        while self.styles.len() > to {
+            if self.open && self.opened == self.styles.len() {
+                let close = self.styles.last().unwrap().close;
+                self.pieces.last_mut().unwrap().buf.push_str(close);
+                self.opened -= 1;
+            }
+            self.styles.pop();
+        }
+    }
+
+    /// The interword glue after the last character (TeX §1041–§1044), breakable or a tie.
+    fn space(&mut self, sf: u32, breakable: bool) {
+        if !self.started {
+            return;
+        }
+        self.close();
+        let bold = self.styles.iter().rev().find_map(|s| s.bold).unwrap_or(false);
+        let italic = self.styles.iter().rev().find_map(|s| s.italic).unwrap_or(false);
+        let (w, st, sh, extra) = crate::textmode::interword(bold, italic);
+        // cmr10's spaces scaled to the size in force
+        let k = self.size() / 10.0;
+        let (w, st, sh, extra) = (w * k, st * k, sh * k, extra * k);
+        let f = f64::from(sf) / 1000.0;
+        let w = if sf >= 2000 { w + extra } else { w };
+        let stretch = crate::paragraph::Flex::finite(st * f);
+        self.items.push(crate::paragraph::Item::Glue { w, stretch, shrink: sh / f, breakable });
+        self.spaced = breakable;
+    }
+
+    fn glue(&mut self, w: f64, stretch: crate::paragraph::Flex) {
+        self.close();
+        self.begin();
+        self.items.push(crate::paragraph::Item::Glue { w, stretch, shrink: 0.0, breakable: true });
+        self.spaced = false;
+    }
+
+    /// A forced break: the end of a paragraph (`par`), whose lines take the alignment in
+    /// force at its end, or a line break inside one, which TeX has outside a paragraph
+    /// only as an error (LaTeX's "There's no line here to end"; dropped here).
+    fn brk(&mut self, skip: f64, justify: bool, par: bool) {
+        self.close();
+        if self.started {
+            self.items.push(crate::paragraph::Item::Break { skip, justify, par });
+            self.segments += 1;
+            if par {
+                self.end_paragraph();
+            }
+        } else if let Some(crate::paragraph::Item::Break { skip: s, .. }) = self.items.last_mut() {
+            *s += skip;
+        }
+        self.started = !par && self.started;
+        self.sf = 1000;
+    }
+
+    /// Ends the paragraph: each of its segments takes the alignment in force.
+    fn end_paragraph(&mut self) {
+        let params = crate::paragraph::Params { parskip: self.parskip, ..self.params };
+        self.seg_params.extend(std::iter::repeat_n(params, self.segments));
+        self.segments = 0;
+    }
+
+    /// `\\`: under `\raggedright`, `\centering` and `\raggedleft` LaTeX's `\@centercr`, which
+    /// ends the paragraph; otherwise `\@normalcr`, a line break inside it.
+    fn newline(&mut self, skip: f64) {
+        let par = !matches!(self.params.align, crate::paragraph::Align::Justified);
+        self.brk(skip, false, par);
+    }
+
+    /// The end of the box's body (LaTeX's `\@@par`).
+    fn finish(&mut self) {
+        self.close();
+        self.segments += 1;
+        self.end_paragraph();
+    }
+}
+
+impl Converter {
+    /// `\parbox[pos][height][inner-pos]{width}{text}`, as LaTeX sets it (`paragraph`).
+    fn convert_parbox(&mut self, f: &mut Out, elem: &LatexSyntaxElem, spec: &CommandSpec) -> Result<(), ConvertError> {
+        let args: Vec<SyntaxNode> = elem.as_node().unwrap().children().filter(|c| c.kind() == LatexSyntaxKind::ClauseArgument).collect();
+        let (opts, rest): (Vec<_>, Vec<_>) = args.into_iter().partition(|a| a.first_child().is_some_and(|c| c.kind() == LatexSyntaxKind::ItemBracket));
+        let [width, body] = &rest[..] else { return Err("\\parbox needs a width and a text".into()) };
+        let body: Vec<LatexSyntaxElem> = body.first_child().map(|c| c.children_with_tokens().collect()).unwrap_or_default();
+        self.paragraph_box(f, "\\parbox", &opts, width, body, spec)
+    }
+
+    /// `\begin{minipage}[pos][height][inner-pos]{width} … \end{minipage}`: a `\parbox`.
+    fn convert_minipage(&mut self, f: &mut Out, elem: &LatexSyntaxElem, spec: &CommandSpec) -> Result<(), ConvertError> {
+        let env = EnvItem::cast(elem.as_node().unwrap().clone()).unwrap();
+        let (opts, rest): (Vec<_>, Vec<_>) =
+            env.arguments().partition(|a| a.first_child().is_some_and(|c| c.kind() == LatexSyntaxKind::ItemBracket));
+        let [width] = &rest[..] else { return Err("minipage needs a width".into()) };
+        let body: Vec<LatexSyntaxElem> = elem
+            .as_node()
+            .unwrap()
+            .children_with_tokens()
+            .filter(|c| !matches!(c.kind(), LatexSyntaxKind::ItemBegin | LatexSyntaxKind::ItemEnd))
+            .collect();
+        self.paragraph_box(f, "minipage", &opts, width, body, spec)
+    }
+
+    /// A box `width` wide whose body is set in paragraphs, as TeX's `\vbox` in LaTeX's
+    /// `\parbox` (`paragraph`): the body is converted into pieces, which are measured,
+    /// broken into lines and placed. Written as a Typst box of the paragraph's size whose
+    /// pieces are placed in it, each as `pldnpiece` sets it, so a piece's glyphs keep the
+    /// records it was converted with.
+    fn paragraph_box(
+        &mut self,
+        f: &mut Out,
+        what: &str,
+        opts: &[SyntaxNode],
+        width: &SyntaxNode,
+        body: Vec<LatexSyntaxElem>,
+        spec: &CommandSpec,
+    ) -> Result<(), ConvertError> {
+        use crate::paragraph::Pos;
+        let pos = match opts.first().map(|o| unbrace(o.text().to_string().trim()).trim().to_string()).as_deref() {
+            None | Some("c") => Pos::Center,
+            Some("t") => Pos::Top,
+            Some("b") => Pos::Bottom,
+            Some(p) => return Err(format!("{what}: position [{p}] is not one of t, c, b").into()),
+        };
+        if opts.len() > 1 {
+            return Err(format!("{what}: a height and an inner position are not supported").into());
+        }
+        let wtext = width.text().to_string();
+        let hsize = crate::textmode::dimen_pt(unbrace(wtext.trim()))
+            .ok_or_else(|| format!("{what}: {} is not a width the library reads", wtext.trim()))?;
+        let mode = self.enter_mode(LaTeXMode::Text);
+        let (skip, quote, after) = (self.skip_next_space, self.last_quote.take(), self.after_text);
+        self.skip_next_space = true;
+        let mut par = Para::new();
+        let r = self.collect(&mut par, body, spec);
+        par.finish();
+        self.exit_mode(mode);
+        (self.skip_next_space, self.last_quote, self.after_text) = (skip, quote, after);
+        r?;
+        if let Some((name, _)) = self.pending_param.take() {
+            return Err(format!("\\{name} needs a value").into());
+        }
+        let markup: Vec<String> = par.pieces.iter().map(|p| p.buf.clone()).collect();
+        let m = if markup.is_empty() {
+            vec![]
+        } else {
+            crate::paragraph::measure(&markup).map_err(|e| ConvertError::Compile(e.message))?
+        };
+        let set = crate::paragraph::set(&par.items, &m, hsize, &par.seg_params, pos);
+        if matches!(mode, LaTeXMode::Math) {
+            trim_end(f);
+        }
+        write!(f, "#box(width: {:.6}pt, height: {:.6}pt, baseline: {:.6}pt)[", set.width, set.height + set.depth, set.depth)?;
+        let mut pieces: Vec<Option<Out>> = par.pieces.into_iter().map(Some).collect();
+        let mut placed = Vec::with_capacity(set.at.len());
+        for (k, x, y) in set.at {
+            let p = pieces[k].as_ref().expect("each piece is placed once");
+            let l0 = p.map.iter().map(|r| r.l0).min().unwrap_or(0);
+            let l1 = p.map.iter().map(|r| r.l1).max().unwrap_or(0);
+            placed.push(SetPiece { x, y, w: m[k].w, source: (l0, l1) });
+            write!(f, "#place(top + left, dx: {x:.6}pt, dy: {:.6}pt, pldnpiece[", y - m[k].h)?;
+            let p = pieces[k].take().expect("each piece is placed once");
+            let base = f.buf.len() as u32;
+            f.buf.push_str(&p.buf);
+            f.map.extend(p.map.into_iter().map(|r| SpanRec { t0: r.t0 + base, t1: r.t1 + base, ..r }));
+            f.write_str("])")?;
+        }
+        f.write_str("];")?;
+        if matches!(mode, LaTeXMode::Math) {
+            self.after_text = true;
+        }
+        self.paragraphs.push(SetParagraph { width: set.width, height: set.height, depth: set.depth, pieces: placed });
+        Ok(())
+    }
+
+    /// Converts a paragraph box's body into `par`, element by element (`paragraph_box`).
+    fn collect(&mut self, par: &mut Para, elems: Vec<LatexSyntaxElem>, spec: &CommandSpec) -> Result<(), ConvertError> {
+        use LatexSyntaxKind::*;
+        let mut i = 0;
+        while i < elems.len() {
+            let elem = elems[i].clone();
+            i += 1;
+            let kind = elem.kind();
+            if !matches!(kind, TokenWhiteSpace | TokenLineBreak) {
+                par.newlines = 0;
+            }
+            // a parameter's value (`\hyphenpenalty=10000`)
+            if let (Some((name, dimen)), false) = (self.pending_param, matches!(kind, ItemText | ClauseArgument)) {
+                match kind {
+                    TokenWhiteSpace | TokenLineBreak => continue,
+                    TokenWord => {
+                        let text = elem.as_token().unwrap().text().to_string();
+                        if text.chars().all(|c| c == '=') {
+                            continue;
+                        }
+                        let (mut v, used) = crate::textmode::parameter_value(&text, dimen).ok_or_else(|| format!("\\{name} needs a value"))?;
+                        if dimen && (text[..used].ends_with("em") || text[..used].ends_with("ex")) {
+                            // em and ex of the font in force
+                            v *= par.size() / 10.0;
+                        }
+                        self.pending_param = None;
+                        set_parameter(&mut par.params, name, v)?;
+                        self.skip_next_space = true;
+                        if used < text.len() {
+                            self.skip_next_space = false;
+                            self.word(par, &text[used..], u32::from(elem.text_range().start()) + used as u32)?;
+                        }
+                        continue;
+                    }
+                    _ => Err(format!("\\{name} needs a value"))?,
+                }
+            }
+            match kind {
+                TokenWhiteSpace | TokenLineBreak => {
+                    if self.skip_next_space {
+                        continue;
+                    }
+                    let text = match &elem {
+                        LatexSyntaxElem::Token(t) => t.text().to_string(),
+                        LatexSyntaxElem::Node(n) => n.text().to_string(),
+                    };
+                    let had = par.newlines;
+                    par.newlines += text.matches('\n').count() as u32;
+                    if par.newlines >= 2 {
+                        // a blank line: \par (the space before it goes with it)
+                        if had < 2 {
+                            if let Some(crate::paragraph::Item::Glue { .. }) = par.items.last() {
+                                par.items.pop();
+                            }
+                            par.brk(0.0, false, true);
+                        }
+                    } else if !par.spaced || par.open {
+                        par.space(par.sf, true);
+                    }
+                }
+                // runs of text, and what the parser groups in them (parentheses, brackets, a
+                // word with its apostrophe): their spaces are the paragraph's
+                ItemText | ItemParen | ItemBracket | ItemAttachComponent | ClauseArgument => {
+                    let children = elem.as_node().unwrap().children_with_tokens().collect();
+                    self.collect(par, children, spec)?;
+                }
+                ItemCurly if empty_group(&elem) => {
+                    // `{}`: TeX's group boundary ends a ligature and a kern, as in `f{}i`
+                    if par.open {
+                        par.piece().write_str(GROUP_BOUNDARY)?;
+                    }
+                }
+                ItemCurly => {
+                    // a group: font changes and paragraph parameters set inside it end with it
+                    let (styles, params) = (par.styles.len(), par.params);
+                    let children = elem.as_node().unwrap().children_with_tokens().collect();
+                    self.collect(par, children, spec)?;
+                    par.pop_styles(styles);
+                    par.params = params;
+                }
+                TokenComment => {
+                    // `%` ends the line: its end and the next line's leading spaces are gone
+                    if elems.get(i).is_some_and(|e| e.kind() == TokenLineBreak && e.as_token().is_some_and(|t| t.text().matches('\n').count() == 1)) {
+                        i += 1;
+                        while elems.get(i).is_some_and(|e| e.kind() == TokenWhiteSpace) {
+                            i += 1;
+                        }
+                        // the next line begins: a line end now is a blank line's, a \par
+                        par.newlines = 1;
+                    }
+                }
+                TokenLBrace | TokenRBrace | ItemBlockComment => {}
+                TokenWord => {
+                    let text = elem.as_token().unwrap().text().to_string();
+                    self.skip_next_space = false;
+                    self.word(par, &text, elem.text_range().start().into())?;
+                }
+                TokenTilde => {
+                    self.skip_next_space = false;
+                    par.begin();
+                    par.space(1000, false);
+                }
+                ItemNewLine => {
+                    // `\\[skip]`: a forced break, then the optional skip; `\\*` forbids a page
+                    // break, which a box has none of
+                    let mut skip = 0.0;
+                    let mut j = i;
+                    while j < elems.len() && elems[j].kind().is_trivia() {
+                        j += 1;
+                    }
+                    if let Some(next) = elems.get(j) {
+                        let t = match next {
+                            LatexSyntaxElem::Token(t) => t.text().to_string(),
+                            LatexSyntaxElem::Node(n) => n.text().to_string(),
+                        };
+                        let mut next = next.clone();
+                        let mut t = t;
+                        if t == "*" {
+                            // `\\*`, then its optional skip as after `\\`
+                            i = j + 1;
+                            j = i;
+                            while j < elems.len() && elems[j].kind().is_trivia() {
+                                j += 1;
+                            }
+                            match elems.get(j) {
+                                Some(n) => {
+                                    next = n.clone();
+                                    t = match n {
+                                        LatexSyntaxElem::Token(t) => t.text().to_string(),
+                                        LatexSyntaxElem::Node(n) => n.text().to_string(),
+                                    };
+                                }
+                                None => t = String::new(),
+                            }
+                        }
+                        if !t.is_empty() && matches!(next.kind(), ItemBracket | TokenLBracket) {
+                            // `[skip]`: a node, or its tokens when the parser leaves them
+                            let (arg, end) = if next.kind() == ItemBracket {
+                                (t.clone(), j)
+                            } else {
+                                let close = (j + 1..elems.len())
+                                    .find(|&k| elems[k].kind() == TokenRBracket)
+                                    .ok_or("\\\\[: the skip has no closing bracket")?;
+                                let text: String = elems[j..=close]
+                                    .iter()
+                                    .map(|e| match e {
+                                        LatexSyntaxElem::Token(t) => t.text().to_string(),
+                                        LatexSyntaxElem::Node(n) => n.text().to_string(),
+                                    })
+                                    .collect();
+                                (text, close)
+                            };
+                            skip = match crate::textmode::dimen(unbrace(arg.trim())) {
+                                Some(crate::textmode::Dimen::Pt(v)) => v,
+                                // an em of the font in force
+                                Some(crate::textmode::Dimen::Em(v)) => v * par.size(),
+                                None => Err(format!("\\\\{}: not a length the library reads", arg.trim()))?,
+                            };
+                            i = end + 1;
+                        }
+                    }
+                    par.newline(skip);
+                    self.skip_next_space = true;
+                }
+                ItemCmd => {
+                    self.skip_next_space = false;
+                    self.command(par, &elem, spec)?;
+                }
+                ItemFormula => {
+                    self.skip_next_space = false;
+                    self.atom(par, elem, spec)?;
+                    par.sf = 1000;
+                }
+                _ => {
+                    self.skip_next_space = false;
+                    let c = match &elem {
+                        LatexSyntaxElem::Token(t) => t.text().chars().last(),
+                        LatexSyntaxElem::Node(_) => None,
+                    };
+                    self.atom(par, elem, spec)?;
+                    par.sf = c.map_or(1000, |c| crate::textmode::space_factor(par.sf, crate::textmode::sfcode(c)));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Material converted as the run of text it is in, into the open piece.
+    fn atom(&mut self, par: &mut Para, elem: LatexSyntaxElem, spec: &CommandSpec) -> Result<(), ConvertError> {
+        if !par.open {
+            self.last_quote = None;
+        }
+        let piece = par.piece();
+        self.convert(piece, elem, spec)
+    }
+
+    /// A word of text, split after each explicit hyphen or dash: TeX may break there, at
+    /// `\exhyphenpenalty`.
+    fn word(&mut self, par: &mut Para, text: &str, base: u32) -> Result<(), ConvertError> {
+        let b = text.as_bytes();
+        let mut start = 0;
+        let mut k = 0;
+        while k < b.len() {
+            if b[k] == b'-' {
+                while k < b.len() && b[k] == b'-' {
+                    k += 1;
+                }
+                if k < b.len() {
+                    self.write_word(par, &text[start..k], base + start as u32)?;
+                    par.close();
+                    par.items.push(crate::paragraph::Item::ExHyphen);
+                    par.spaced = false;
+                    start = k;
+                }
+                continue;
+            }
+            k += 1;
+        }
+        self.write_word(par, &text[start..], base + start as u32)
+    }
+
+    fn write_word(&mut self, par: &mut Para, text: &str, base: u32) -> Result<(), ConvertError> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        if !par.open {
+            self.last_quote = None;
+        }
+        write_text_word(par.piece(), text, base)?;
+        for c in text.chars() {
+            par.sf = crate::textmode::space_factor(par.sf, crate::textmode::sfcode(c));
+        }
+        Ok(())
+    }
+
+    /// A command in a paragraph box: a break, a skip, a declaration of the paragraph's
+    /// alignment or of a font change to the end of its group, a style command whose text
+    /// may break inside it, or material.
+    fn command(&mut self, par: &mut Para, elem: &LatexSyntaxElem, spec: &CommandSpec) -> Result<(), ConvertError> {
+        use crate::paragraph::{Align, Flex};
+        let cmd = CmdItem::cast(elem.as_node().unwrap().clone()).unwrap();
+        let name = cmd.name_tok().unwrap().text()[1..].to_string();
+        let args: Vec<SyntaxNode> = cmd.syntax().children().filter(|c| c.kind() == LatexSyntaxKind::ClauseArgument).collect();
+        let word = name.chars().all(|c| c.is_ascii_alphabetic());
+        let mut skip_space = word;
+        match name.as_str() {
+            "par" => par.brk(0.0, false, true),
+            "newline" => par.brk(0.0, false, false),
+            "linebreak" => par.brk(0.0, true, false),
+            "raggedright" => par.params.align = Align::RaggedRight,
+            "centering" => par.params.align = Align::Centering,
+            "raggedleft" => par.params.align = Align::RaggedLeft,
+            "sloppy" => (par.params.tolerance, par.params.emergency_stretch) = (9999, 30.0),
+            "fussy" => (par.params.tolerance, par.params.emergency_stretch) = (200, 0.0),
+            // each begins the paragraph (TeX's horizontal mode), \noindent with no indent
+            "noindent" => {
+                par.noindent = !par.started;
+                par.begin();
+            }
+            "indent" | "leavevmode" => par.begin(),
+            "relax" => {}
+            "" => {
+                // `\ `: an interword space at the normal space factor
+                par.space(1000, true);
+                skip_space = true;
+            }
+            "quad" | "qquad" | "enskip" if args.is_empty() => {
+                let em = match name.as_str() {
+                    "quad" => 1.0,
+                    "qquad" => 2.0,
+                    _ => 0.5,
+                };
+                // an em of the font in force
+                par.glue(em * par.size(), Flex::default());
+            }
+            "hfil" | "hfill" if args.is_empty() => {
+                let fil = if name == "hfil" { Flex { fil: 1.0, ..Flex::default() } } else { Flex { fill: 1.0, ..Flex::default() } };
+                par.glue(0.0, fil);
+            }
+            "hspace" => {
+                let [arg] = &args[..] else { return Err("\\hspace needs a length".into()) };
+                let text = arg.text().to_string();
+                let w = match crate::textmode::dimen(unbrace(text.trim())) {
+                    Some(crate::textmode::Dimen::Pt(v)) => v,
+                    Some(crate::textmode::Dimen::Em(v)) => v * par.size(),
+                    None => return Err(format!("\\hspace: {text} is not a length the library reads").into()),
+                };
+                par.glue(w, Flex::default());
+                skip_space = false;
+            }
+            n if crate::textmode::parameter(n).is_some() => {
+                let known = crate::textmode::PARAMETERS.iter().find(|p| **p == n).copied().unwrap();
+                self.pending_param = Some((known, crate::textmode::parameter(n).unwrap()));
+                skip_space = false;
+            }
+            n if crate::textmode::declaration(n).is_some() => {
+                let decl = crate::textmode::declaration(n).unwrap();
+                let (bold, italic) = style_of(decl);
+                let size = size_of(n);
+                if let Some((_, skip)) = size {
+                    // LaTeX's size commands set \baselineskip with the size (size10.clo)
+                    par.params.baselineskip = skip;
+                }
+                par.push_style(RunStyle { open: format!("#[#set text({decl});"), close: "]", size: size.map(|s| s.0), bold, italic });
+                // a greedy form (`\bf`) holds the rest of its group as its argument
+                for arg in &args {
+                    self.skip_next_space = true;
+                    self.collect(par, arg.children_with_tokens().collect(), spec)?;
+                }
+            }
+            n if TEXT_STYLES.iter().any(|(s, _)| *s == n) && args.len() == 1 => {
+                // a style command around text that may break: each piece of its text in it
+                let (_, call) = TEXT_STYLES.iter().find(|(s, _)| *s == n).unwrap();
+                let (bold, italic) = style_of(call);
+                let open = if call.starts_with('#') { format!("{call}[") } else { format!("#text({call})[") };
+                let depth = par.styles.len();
+                par.push_style(RunStyle { open, close: "]", size: None, bold, italic });
+                let children = args[0].children_with_tokens().collect();
+                self.collect(par, children, spec)?;
+                par.pop_styles(depth);
+                skip_space = false;
+            }
+            _ => {
+                let c = crate::textmode::symbol(&name).and_then(|s| match s {
+                    crate::textmode::TextSym::Chars(c) => c.chars().last(),
+                    _ => None,
+                });
+                self.atom(par, elem.clone(), spec)?;
+                par.sf = c.map_or(1000, |c| crate::textmode::space_factor(par.sf, crate::textmode::sfcode(c)));
+                skip_space = word && args.is_empty();
+            }
+        }
+        self.skip_next_space = skip_space;
+        Ok(())
+    }
+}
+
+/// The text style commands whose text a paragraph may break inside, and their Typst
+/// style (`#emph` toggles the shape, as `\emph` does).
+const TEXT_STYLES: &[(&str, &str)] = &[
+    ("textbf", "weight: \"bold\""),
+    ("textit", "style: \"italic\""),
+    ("textsl", "style: \"italic\""),
+    ("textup", "style: \"normal\""),
+    ("textmd", "weight: \"regular\""),
+    ("textnormal", "style: \"normal\", weight: \"regular\""),
+    ("textrm", ""),
+    ("emph", "#emph"),
+];
+
+/// The series and shape a style's arguments select (`None`: unchanged).
+fn style_of(args: &str) -> (Option<bool>, Option<bool>) {
+    let bold = if args.contains("\"bold\"") { Some(true) } else if args.contains("\"regular\"") { Some(false) } else { None };
+    let italic = if args.contains("\"italic\"") { Some(true) } else if args.contains("\"normal\"") { Some(false) } else { None };
+    (bold, italic)
+}
+
+/// LaTeX's size command `name` at the 10pt class (size10.clo): its font size and
+/// `\baselineskip`, in pt.
+fn size_of(name: &str) -> Option<(f64, f64)> {
+    Some(match name {
+        "tiny" => (5.0, 6.0),
+        "scriptsize" => (7.0, 8.0),
+        "footnotesize" => (8.0, 9.5),
+        "small" => (9.0, 11.0),
+        "normalsize" => (10.0, 12.0),
+        "large" => (12.0, 14.0),
+        "Large" => (14.4, 18.0),
+        "LARGE" => (17.28, 22.0),
+        "huge" => (20.74, 25.0),
+        "Huge" => (24.88, 30.0),
+        _ => return None,
+    })
+}
+
+/// The Typst markup of TeX's group boundary in a run of text (`f{}i`): an empty box, which
+/// ends Typst's shaping run, so no ligature or kern joins the letters on either side.
+const GROUP_BOUNDARY: &str = "#box[];";
+
+/// A brace group with nothing in it (`{}`), not a command's argument.
+fn empty_group(elem: &LatexSyntaxElem) -> bool {
+    use LatexSyntaxKind::*;
+    elem.as_node().is_some_and(|n| {
+        n.parent().is_none_or(|p| p.kind() != ClauseArgument)
+            && n.children_with_tokens().all(|c| matches!(c.kind(), TokenLBrace | TokenRBrace))
+    })
+}
+
+/// Sets a parameter the paragraph builder reads; those that act only where it never does
+/// (hyphenation, page breaking, warnings, breaks inside mathematics) are read and have no
+/// effect. `\looseness` other than 0 is refused.
+fn set_parameter(p: &mut crate::paragraph::Params, name: &str, v: f64) -> Result<(), ConvertError> {
+    match name {
+        "exhyphenpenalty" => p.ex_hyphen_penalty = v as i32,
+        "parskip" => p.parskip = v,
+        "parindent" => p.parindent = v,
+        "looseness" if v != 0.0 => return Err("\\looseness other than 0 is not supported in a paragraph box".into()),
+        "tolerance" => p.tolerance = v as i32,
+        "pretolerance" => p.pretolerance = v as i32,
+        "linepenalty" => p.line_penalty = v as i32,
+        "adjdemerits" => p.adj_demerits = v as i32,
+        "emergencystretch" => p.emergency_stretch = v,
+        "baselineskip" => p.baselineskip = v,
+        "lineskip" => p.lineskip = v,
+        "lineskiplimit" => p.lineskiplimit = v,
+        _ => {}
+    }
+    Ok(())
 }

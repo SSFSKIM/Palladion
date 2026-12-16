@@ -39,7 +39,7 @@ def test_containers_surface_and_in_world() -> None:
     g = Grid(Flex(Text("a"), Text("b"), gap=0.25), columns=2, column_gap=0.5).node
     assert g.columns == 2 and g.children[0].gap == (0.25,) and g.children[0].children[1].source == "b"
     s = ParametricSurface(lambda u, v: (u, v, u * v), color=BLUE, roughness=0.3).node
-    assert s.resolution == (32, 32) and s.roughness == 0.3
+    assert s.samples == (33, 33) and s.roughness == 0.3  # Manim's 32 faces
     assert s.base_color[0] == pytest.approx(((0x58 / 255 + 0.055) / 1.055) ** 2.4, rel=1e-12)
     assert InWorld(Text("card")).node.embedding == 2
 

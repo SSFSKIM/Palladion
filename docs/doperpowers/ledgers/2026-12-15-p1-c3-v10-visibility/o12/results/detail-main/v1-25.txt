@@ -1,0 +1,48 @@
+case v1-25 row differs:order frames rel 328 sdk 326 segs [((0, 39), (0, 39)), ((39, 78), (39, 78)), ((78, 93), (78, 93)), ((93, 132), (93, 132)), ((132, 147), (132, 147)), ((147, 186), (147, 186)), ((186, 197), (186, 196)), ((197, 197), (196, 196)), ((197, 298), (196, 296)), ((298, 328), (296, 326))]
+steps [['add', 0, 0], ['play', 0, 39], ['play', 39, 78], ['play', 78, 93], ['play', 93, 132], ['play', 132, 147], ['play', 147, 186], ['play', 186, 197], ['add', 197, 197], ['play', 197, 298], ['wait', 298, 328]]
+rel 0-38 sdk 0-38 (39 fr):
+   first ORDER rel=y,b,c,w,a sdk=y,a,b,c,w
+   last  ORDER rel=y,b,c,w,a sdk=y,a,b,c,w
+rel 39-77 sdk 39-77 (39 fr):
+   first ORDER rel=y,c,w,b sdk=y,b,c,w
+   last  ORDER rel=y,c,w,b sdk=y,b,c,w
+rel 78-92 sdk 78-92 (15 fr):
+   first ORDER rel=y,w,c sdk=y,c,w
+   last  ORDER rel=y,w,c sdk=y,c,w
+rel 93-93 sdk 93-93 (1 fr):
+   first ORDER rel=y,w,z sdk=y,z,w
+rel 94-131 sdk 94-131 (38 fr):
+   first ORDER rel=y,w,z sdk=y,z,w
+   first BOX z 1.6px rel=[+2.002,+1.998,+0.164,+0.164] sdk=[+1.990,+1.998,+0.164,+0.164]
+   last  ORDER rel=y,w,z sdk=y,z,w
+   last  BOX z 808.4px rel=[+2.998,+1.002,+1.996,+1.996] sdk=[-2.990,+1.002,+1.996,+1.996]
+rel 132-146 sdk 132-146 (15 fr):
+   first ORDER rel=y,w,a sdk=y,a,w
+   first BOX a 810.0px rel=[+3.000,+1.000,+2.000,+2.000] sdk=[-3.000,+1.000,+2.000,+2.000]
+   last  ORDER rel=y,w,a sdk=y,a,w
+   last  BOX a 397.6px rel=[+0.017,+1.990,+1.726,+1.497] sdk=[+2.962,+1.000,+2.000,+2.000]
+rel 147-185 sdk 147-185 (39 fr):
+   first ORDER rel=y,w,b sdk=y,b,w
+   first BOX b 405.0px rel=[+0.000,+2.000,+1.732,+1.500] sdk=[+3.000,+1.000,+2.000,+2.000]
+   last  ORDER rel=y,w,b sdk=y,b,w
+   last  BOX b 268.7px rel=[+1.996,+1.999,+0.161,+0.161] sdk=[+0.005,+1.997,+1.730,+1.499]
+rel 186-195 sdk 186-195 (10 fr):
+   first PRES rel-only=a,g0,g1 sdk-only=
+   first BOX c 270.0px rel=[+2.000,+2.000,+0.160,+0.160] sdk=[+0.000,+2.000,+1.732,+1.500]
+   last  PRES rel-only=a,g0,g1 sdk-only=
+   last  BOX c 270.0px rel=[+2.000,+2.000,+0.160,+0.160] sdk=[+0.000,+2.000,+1.732,+1.500]
+rel 197-235 sdk 196-234 (39 fr):
+   first ORDER rel=y,w,c,b sdk=y,c,b,w
+   first BOX c 270.0px rel=[+2.000,+2.000,+0.160,+0.160] sdk=[+0.000,+2.000,+1.732,+1.500]
+   first BOX b 248.4px rel=[+2.000,+2.000,+0.160,+0.160] sdk=[+3.000,+1.000,+2.000,+2.000]
+   last  ORDER rel=y,w,c,b sdk=y,c,b,w
+   last  BOX c 270.0px rel=[+2.000,+2.000,+0.160,+0.160] sdk=[+0.000,+2.000,+1.732,+1.500]
+   last  BOX b 247.4px rel=[+2.998,+1.002,+1.996,+1.996] sdk=[+2.002,+1.998,+0.164,+0.164]
+rel 236-296 sdk 235-295 (61 fr):
+   first PRES rel-only=b sdk-only=c(drawn [+0.00,+2.75,+0.00,+0.00]),z(drawn [+2.00,+2.00,+0.16,+0.16])
+   last  PRES rel-only=b sdk-only=c(drawn [+0.00,+2.00,+1.73,+1.50]),z(drawn [+2.00,+2.00,+0.16,+0.16])
+rel 298-327 sdk 296-325 (30 fr):
+   first PRES rel-only= sdk-only=c(drawn [+0.00,+2.00,+1.73,+1.50])
+   first BOX z 248.4px rel=[+3.000,+1.000,+2.000,+2.000] sdk=[+2.000,+2.000,+0.160,+0.160]
+   last  PRES rel-only= sdk-only=c(drawn [+0.00,+2.00,+1.73,+1.50])
+   last  BOX z 248.4px rel=[+3.000,+1.000,+2.000,+2.000] sdk=[+2.000,+2.000,+0.160,+0.160]

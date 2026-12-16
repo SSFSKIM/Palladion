@@ -75,6 +75,21 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   after each; `V_1^2` puts the 1 at 0.583 em and the 2 at 0.806 em.
 - `\text` is one ordinary box set in text mode, as LaTeX's `\hbox`: word spaces and
   text punctuation inside, its edge spaces kept, math spaces outside it ignored.
+- Commands in a run of text are set as LaTeX's text mode sets them (`src/textmode.rs`):
+  `\ ` and `~` are the interword space, `\,` `\;` `\quad` and their kin kerns of their
+  text widths, `\#` `\%` `\S` `\o` and the like their characters, `\ldots` LaTeX's text
+  ellipsis, accents composed with their letter, `\small` or `\bf` to the end of their group.
+  A command whose specification names only a math value is refused there: its name would
+  otherwise be set as letters. A space after a sentence's end or a colon takes cmr10's extra
+  space (TeX's space factor under `\nonfrenchspacing`).
+- `\parbox[pos]{width}{…}` and `minipage` are LaTeX's paragraph boxes (`src/paragraph.rs`):
+  the body broken into lines by TeX's algorithm (its three passes, badness and demerits,
+  space factors, `\raggedright` `\centering` `\raggedleft`, `\\[skip]`, `\par`,
+  `\tolerance` and its kin), stacked by `\baselineskip` and `\lineskip`, the box a `\vtop`,
+  `\vbox` or `\vcenter`. Each run of text between breakable spaces is one piece, set and
+  measured as `\text` sets it; LaTeX's own breaks for the owner's boxes are the fixture
+  `corpus/paragraph_lines.jsonl`. Not modelled: hyphenation, a box's height and inner
+  position (refused), and cmr's metrics (a glyph's ink, not its TFM height, bounds a line).
 - Ellipses are three punctuation dots in an Inner atom (`\cdotp` or `\ldotp`), amsmath's
   `\dots` choosing by the next token and adding `\,` or `\!` where amsmath does.
 - An operator followed by `\left…\right` or a delimited matrix takes TeX's thin Op–Inner
@@ -119,6 +134,10 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
 - `tools/gate blobs run ci/blobs/k3.json 'build/release/cargo/release/pld-typeset-corpus run "$PALLADION_GATE_BLOBS/public.jsonl" rust/palladion_typeset/corpus/malformed.jsonl OUT'`
   — the `typeset-corpus` job outside the gate; `pld-typeset-corpus latency FILE` for the
   per-equation latency, `one 'TEX'` to see an equation's Typst and items.
+- `tools/env python3 corpus/owner_coverage.py harvest|run|report …` — the library's
+  coverage over the owner's own `Tex` and `MathTex` strings as the SDK sends them, from the
+  Tex caches of the reference set read in place, grouped by cause; local only, its output
+  outside the repository. Exits 77 (skipped) without the reference set.
 - `python3 layout/score_manim.py SAMPLE_JSON --bin .../pld-typeset-corpus [--rows]` — the
   layout figure against Manim, printed as aggregates; `--rows` also writes per-string
   results into a fresh private directory under `~/.local/share/palladion-k3/`. Exits 77

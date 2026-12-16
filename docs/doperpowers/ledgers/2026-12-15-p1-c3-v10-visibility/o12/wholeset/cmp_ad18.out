@@ -1,0 +1,60 @@
+Shape S as AD18's named difference (a static shape match, play sites in the source)
+
+definite overlap (same object, group and member, overlapping families): 30 [40] scenes; 41 play sites (31 without patch/repair copies); 26 videos; 1 sites only through a Succession
+only parts of one group (overlap unknown statically): 21 [31] scenes; 39 play sites (28 without patch/repair copies); 19 videos
+any: 51 [71] scenes; 80 play sites (59 without patch/repair copies); 41 videos; 1 sites only through a Succession
+  same object: 15 [19] scenes; 20 play sites (16 without patch/repair copies); 14 videos; 1 sites only through a Succession
+  group and member: 14 [20] scenes; 20 play sites (14 without patch/repair copies); 13 videos
+  overlapping families: 1 [1] scenes; 1 play sites (1 without patch/repair copies); 1 videos
+
+AD18's listed plays: 44 run plays; differing by shape (not 'earlier changes ;'): 38
+by (in the 38, S's class), counting run plays:
+  agrees (6) / definite: 4
+  agrees (6) / not matched: 2
+  in the 38 / definite: 18
+  in the 38 / not matched: 20
+the 38 as distinct source sites: 32; their videos: 17
+  38	amc10-u6c02-right-triangles	S03_Triples	scenes.py:308	play 3	FadeIn (top) -> Indicate (top)	-> not matched 
+  38	amc10-u6c02-right-triangles	S03_Triples	scenes.py:310	play 5	_MethodAnimation (group) -> FadeIn (top)	-> not matched 
+  38	amc10-u6c02-right-triangles	S03_Triples	scenes.py:314	play 7	_MethodAnimation (group) -> FadeIn (top)	-> not matched 
+  38	amc10-u6c02-right-triangles	S03_Triples	scenes.py:318	play 9	_MethodAnimation (group) -> FadeIn (top)	-> not matched 
+  38	amc10-u6c03-similar-triangles	S15_P3_Solve	scenes.py:1536	play 18	FadeIn (top) -> Indicate (top)	-> not matched 
+  38	amc10-u7c02-sixteen-to-twenty	S01_Hook	scenes.py:78	play 14	_MethodAnimation (top) -> _MethodAnimation (top)	-> not matched 
+  38	amc10-u7c02-sixteen-to-twenty	S11_P18Primes	scenes.py:839	play 26	_MethodAnimation (top) -> Indicate (top)	-> definite ['group and member']
+  38	ap2-u11c02-power-compound-circuits	S02_PowerFlow	repair/scenes.py:250	play 24	FadeOut (top) -> _MethodAnimation (top)	-> not matched 
+  38	ap2-u11c02-power-compound-circuits	S02_PowerFlow	scenes.py:250	play 24	FadeOut (top) -> _MethodAnimation (top)	-> not matched 
+  38	apchem-u2c03-lewis-resonance-formal-charge	S06_ResonanceHybrid	repair/scenes.py:706	play 23	_MethodAnimation (top) -> _MethodAnimation (top)	-> not matched 
+  38	apchem-u2c03-lewis-resonance-formal-charge	S06_ResonanceHybrid	scenes.py:706	play 23	_MethodAnimation (top) -> _MethodAnimation (top)	-> not matched 
+  38	apchem-u2c03-lewis-resonance-formal-charge	S14_Echo	repair/scenes.py:1623	play 8	_MethodAnimation (top) -> _MethodAnimation (top)	-> not matched 
+  38	apchem-u2c03-lewis-resonance-formal-charge	S14_Echo	scenes.py:1623	play 8	_MethodAnimation (top) -> _MethodAnimation (top)	-> not matched 
+  38	apchem-u3c04-solutions-molarity-representations	S07_Flask	repair/scenes.py:798	play 15	Rotate (top) -> _MethodAnimation (top)	-> definite ['group and member']
+  38	apchem-u3c04-solutions-molarity-representations	S07_Flask	repair/scenes.py:798	play 16	Rotate (top) -> _MethodAnimation (top)	-> definite ['group and member']
+  38	apchem-u3c04-solutions-molarity-representations	S07_Flask	repair/scenes.py:798	play 17	Rotate (top) -> _MethodAnimation (top)	-> definite ['group and member']
+  38	apchem-u3c04-solutions-molarity-representations	S07_Flask	repair/scenes.py:798	play 18	Rotate (top) -> _MethodAnimation (top)	-> definite ['group and member']
+  38	apchem-u3c04-solutions-molarity-representations	S07_Flask	scenes.py:772	play 15	Rotate (top) -> _MethodAnimation (top)	-> definite ['group and member']
+  38	apchem-u3c04-solutions-molarity-representations	S07_Flask	scenes.py:772	play 16	Rotate (top) -> _MethodAnimation (top)	-> definite ['group and member']
+  38	apchem-u3c04-solutions-molarity-representations	S07_Flask	scenes.py:772	play 17	Rotate (top) -> _MethodAnimation (top)	-> definite ['group and member']
+  38	apchem-u3c04-solutions-molarity-representations	S07_Flask	scenes.py:772	play 18	Rotate (top) -> _MethodAnimation (top)	-> definite ['group and member']
+  38	apchem-u3c06-spectroscopy-photons-beer-lambert	S09_Electronic	scenes.py:1033	play 0	_MethodAnimation (top) -> FadeOut (top)	-> definite ['group and member']
+  38	apchem-u4c02-physical-chemical-reaction-types	S13_SortThree	repair/scenes.py:1635	play 19	_MethodAnimation (top) -> _MethodAnimation (top)	-> not matched 
+  38	apchem-u4c02-physical-chemical-reaction-types	S13_SortThree	scenes.py:1629	play 19	_MethodAnimation (top) -> _MethodAnimation (top)	-> not matched 
+  38	c2-2-proof-d2-white-holes-d1-d93432a3-20261102-201720-ea42	S11_WhatWouldWeSee	S11_WhatWouldWeSee.py:133	play 22	FadeIn (top) -> Rotate (top)	-> definite ['group and member']
+  38	c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90	S28_TheBanksChair	S28_TheBanksChair.py:84	play 15	_MethodAnimation (top) -> _MethodAnimation (top)	-> not matched 
+  38	calcab-u8c04-cross-sections	S02_LoafPrinciple	scenes.py:263	play 18	_MethodAnimation (top) -> _MethodAnimation (top)	-> not matched 
+  38	linalg-u1c02-elimination	S09_Associativity	repair/scenes.py:1087	play 31	FadeOut (top) -> _MethodAnimation (top)	-> definite ['group and member']
+  38	linalg-u1c02-elimination	S09_Associativity	scenes.py:1087	play 31	FadeOut (top) -> _MethodAnimation (top)	-> definite ['group and member']
+  38	linalg-u2c02-complete-solution	S10_ShiftedCopy	scenes.py:909	play 18	FadeOut (top) -> _MethodAnimation (top)	-> not matched 
+  38	linalg-u5c01-eigen	S14_GoldenEigen	scenes.py:1366	play 20	_MethodAnimation (top) -> FadeIn (top)	-> not matched 
+  38	linalg-u5c01-eigen	S14_GoldenEigen	scenes.py:1372	play 23	_MethodAnimation (top) -> FadeIn (top)	-> not matched 
+  38	local-apcmp1-u12c03-induction-faraday.attempt1-held	S02_WhatChanges	S02_WhatChanges.py:145	play 18	_MethodAnimation (top) -> _MethodAnimation (top)	-> not matched 
+  38	pilot-holdb-u3c01-kinetic-energy-work-k1	S08_WorkEnergyTheorem	scenes.py:981	play 3	FadeIn (top) -> Indicate (top)	-> definite ['same object']
+  38	pilot-holdb-u3c01-kinetic-energy-work-k1	S08_WorkEnergyTheorem	scenes.py:983	play 5	FadeIn (top) -> Indicate (top)	-> definite ['same object']
+  38	pilot-holdb-u3c01-kinetic-energy-work-k1	S13_WhereItGoes	scenes.py:1673	play 12	FadeIn (top) -> Indicate (top)	-> definite ['same object']
+  38	whitehole-u1c01-where-white-holes-come-from	S01_Hook	repair/scenes.py:63	play 4	Rotate (top) -> _MethodAnimation (top)	-> definite ['same object']
+  38	whitehole-u1c01-where-white-holes-come-from	S01_Hook	scenes.py:63	play 4	Rotate (top) -> _MethodAnimation (top)	-> definite ['same object']
+  6 	ap1-u2c03-second-law	S10_Payoff	repair/scenes.py:1267	play 7	_MethodAnimation (top) -> FadeIn (top)	-> definite ['group and member']
+  6 	ap1-u2c03-second-law	S10_Payoff	scenes.py:1243	play 7	_MethodAnimation (top) -> FadeIn (top)	-> definite ['group and member']
+  6 	apchem-u3c02-solids-liquids-gases	S08_Metallic	scenes.py:960	play 20	FadeOut (top) -> _MethodAnimation (top)	-> not matched 
+  6 	apchem-u3c02-solids-liquids-gases	S11_Graphite	scenes.py:1245	play 30	FadeOut (top) -> _MethodAnimation (top)	-> not matched 
+  6 	apchem-u5c04-mechanisms-rate-law	S13_Payoff	scenes.py:1174	play 11	_MethodAnimation (top) -> Indicate (top)	-> definite ['same object']
+  6 	c2-2-proof-owner-bell-curves-d0-7fcd2e51-20261122-000315-de1d	S23_WhenTheBellFails	S23_WhenTheBellFails.py:143	play 26	_MethodAnimation (top) -> Indicate (top)	-> definite ['group and member']

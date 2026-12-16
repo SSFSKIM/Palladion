@@ -1,0 +1,18 @@
+# sha256 of raw outputs kept on palladion-cpu under ~/c1/c3-v10-o12/ (not committed)
+f98e1a305f35bf8a21e983acc76df594eae47b3c8645c9b6bde098ab0dc44a34  hand/release.jsonl
+504a40ef2f6af7147710ac4c381790a68afbdf801ce507af43f776828caae198  shrink/hD/release.jsonl
+b1312bdbff8020ffa37b0628c6f15ca5048f09df2390f529b1f86a2a5984d003  shrink/hG/release.jsonl
+b72d0f759de49707d9d21f75630b1ef8e9d5f8bcf81d55319f44af22635e13bb  shrink/hO/release.jsonl
+d9b8f14ed98c3f1ee59c560989b3a1caea1a39af2bba46f3f24ece790c276c07  shrink/v55r1/release.jsonl
+9805c52a2a4c87cd0f0907ce7bafb0cbc70d1ddf714b88862062a0bf2d448b5b  shrink/v55r2/release.jsonl
+0d4f3d9b6fddbce3842ea3690b61d1d2f58a5d0cfdff7291d01250270e15454f  shrink/v55r3/release.jsonl
+# K1's (2026-12-16), kept on palladion-cpu under ~/c1/c3-v10-k1/: the oracle census on auto (manim, exact where pinned), and the
+# hand and shrink release records re-recorded under the pinned Manim (byte-identical to O12's above)
+946602e4e36d2ec2f363b15cac3fb47c80e08ccc4134a4aa22f4ed4b9ece9698  k1/out/census-oracle-auto.jsonl
+f98e1a305f35bf8a21e983acc76df594eae47b3c8645c9b6bde098ab0dc44a34  k1/hand/release.jsonl
+504a40ef2f6af7147710ac4c381790a68afbdf801ce507af43f776828caae198  k1/shrink/hD/release.jsonl
+b1312bdbff8020ffa37b0628c6f15ca5048f09df2390f529b1f86a2a5984d003  k1/shrink/hG/release.jsonl
+b72d0f759de49707d9d21f75630b1ef8e9d5f8bcf81d55319f44af22635e13bb  k1/shrink/hO/release.jsonl
+d9b8f14ed98c3f1ee59c560989b3a1caea1a39af2bba46f3f24ece790c276c07  k1/shrink/v55r1/release.jsonl
+9805c52a2a4c87cd0f0907ce7bafb0cbc70d1ddf714b88862062a0bf2d448b5b  k1/shrink/v55r2/release.jsonl
+0d4f3d9b6fddbce3842ea3690b61d1d2f58a5d0cfdff7291d01250270e15454f  k1/shrink/v55r3/release.jsonl

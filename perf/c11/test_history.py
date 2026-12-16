@@ -24,6 +24,20 @@ def test_baseline():
                round(r["fps_end_to_end"][-1]) == 98 for r in old["synthetic_sink"])
 
 
+def test_replay_audit_refuses_partial_gpu_timestamps(monkeypatch):
+    original = history.checked
+
+    def missing_clock(take, name):
+        data = original(take, name)
+        if name == "replay.jsonl" and take.name == "w3d-take2":
+            data[0].update(gpu_measured=59, gpu_missing=1)
+        return data
+
+    monkeypatch.setattr(history, "checked", missing_clock)
+    with pytest.raises(ValueError, match="timestamp"):
+        history.replay_audit()
+
+
 def test_bad_digest(tmp_path):
     (tmp_path / "SHA256SUMS").write_text("0" * 64 + "  replay.jsonl\n")
     (tmp_path / "replay.jsonl").write_text("{}\n")

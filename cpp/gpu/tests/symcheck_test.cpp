@@ -21,9 +21,11 @@
 
 #include "../src/core.h"
 #include "battery/differential.h"
+#include "battery/verdicts.h"
 #include "builder.h"
 #include "random_graph.h"
 #include "symcheck_harness.h"
+#include "symcheck_witness.h"
 #include "sync_model.h"
 
 #include <gtest/gtest.h>
@@ -623,49 +625,14 @@ Config mutated(Config c, Mutation m) {
     return c;
 }
 
-// A witness: the scenario has no finding on the unmutated device and at least one on the mutated one (of `kind`, when
-// given), with every optional access run.
-using Scenario = void (*)(Harness&);
+// A witness (symcheck_witness.h, judge): the scenario has no finding on the unmutated device and at least one on the
+// mutated one (of `kind`, when given), with every optional access run.
+using symwitness::Scenario;
 void witness(const Config& c, Mutation m, Scenario scenario, int kind = -1) {
-    {
-        Harness h(c, 1, true);
-        scenario(h);
-        const sc::Program p = h.program();
-        const auto v = sc::check(p);
-        EXPECT_TRUE(v.empty()) << firstFindings(c, 0, p, v);
-    }
-    Harness h(mutated(c, m), 1, true);
-    scenario(h);
-    const sc::Program p = h.program();
-    const auto v = sc::check(p);
-    const bool found = std::any_of(v.begin(), v.end(), [&](const sc::Violation& x) { return kind < 0 || int(x.kind) == kind; });
-    EXPECT_TRUE(found) << nameOf(c) << " under " << mutationName(m) << ":\n" << sc::describe(p);
+    const std::string why = symwitness::judge(c, m, scenario, kind);
+    EXPECT_TRUE(why.empty()) << why;
 }
 
-// The passes of one list: a write, then its reader.
-void inList(Harness& h) {
-    Builder b;
-    const uint32_t s = b.scratch();
-    b.compute({{s, W, kStageCompute}});
-    b.compute({{s, R, kStageCompute}});
-    auto f = h.admit();
-    auto r = h.record(f, b.build());
-    h.submit({{r, 0}});
-    h.completeAll();
-}
-// A reader in a later list of the same segment, and one in a later segment submitted on its own.
-void earlierList(Harness& h) {
-    Builder b;
-    const uint32_t s = b.scratch(), t = b.scratch();
-    b.compute({{s, W, kStageCompute}, {t, W, kStageCompute}});
-    b.render({{s, R, kStageVertex}});
-    b.compute({{t, R, kStageCompute}});
-    auto f = h.admit();
-    auto r = h.record(f, b.lists({1, 2}).segments({2}).build());
-    h.submit({{r, 0}});
-    h.submit({{r, 1}});
-    h.completeAll();
-}
 // A product made by one frame's graph and read by another's, submitted after it before either completes.
 void productRead(Harness& h) {
     auto prod = h.d().product(h.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "c"}}, "witness product");
@@ -745,13 +712,28 @@ void uploadRead(Harness& h) {
 
 constexpr int kRAW = int(sc::Violation::ReadAfterWrite), kWAR = int(sc::Violation::WriteAfterRead);
 
-TEST(SymCheckWitness, InList) {
-    witness(kVulkan, Mutation::InList, inList, kRAW);
-    witness(kMetal, Mutation::InList, inList, kRAW);
+// The in-list and earlier-list witnesses live in symcheck_witness.cpp: the GPU battery runs the same body in its own
+// process before it names one as an arm's carrier (battery/mutations_test.cpp).
+TEST(SymCheckWitness, InList) { EXPECT_EQ(symwitness::run(Mutation::InList), ""); }
+TEST(SymCheckWitness, EarlierList) { EXPECT_EQ(symwitness::run(Mutation::EarlierList), ""); }
+// The battery runs these in a process whose PALLADION_GPU_MUTATIONS=1 its own mutated devices need: running one leaves
+// the variable as it found it, set or not.
+TEST(SymCheckWitness, RunningOneLeavesTheMutationVariableAsItWas) {
+    const char* was = std::getenv("PALLADION_GPU_MUTATIONS");
+    const std::string before = was ? was : "";
+    setenv("PALLADION_GPU_MUTATIONS", "1", 1);
+    EXPECT_EQ(symwitness::run(Mutation::EarlierList), "");
+    const char* now = std::getenv("PALLADION_GPU_MUTATIONS");
+    EXPECT_TRUE(now && std::string(now) == "1") << "the witness cleared the battery's PALLADION_GPU_MUTATIONS";
+    unsetenv("PALLADION_GPU_MUTATIONS");
+    EXPECT_EQ(symwitness::run(Mutation::InList), "");
+    EXPECT_EQ(std::getenv("PALLADION_GPU_MUTATIONS"), nullptr) << "the witness left PALLADION_GPU_MUTATIONS set";
+    if (was) setenv("PALLADION_GPU_MUTATIONS", before.c_str(), 1);
 }
-TEST(SymCheckWitness, EarlierList) {
-    witness(kVulkan, Mutation::EarlierList, earlierList, kRAW);
-    witness(kMetal, Mutation::EarlierList, earlierList, kRAW);
+// Only the two arms' witnesses are run by the battery; any other mutation is refused by name, never passed.
+TEST(SymCheckWitness, TheBatterysRunRefusesAnotherMutation) {
+    EXPECT_NE(symwitness::run(Mutation::Product), "");
+    EXPECT_NE(symwitness::run(Mutation::None), "");
 }
 TEST(SymCheckWitness, Product) {
     witness(kVulkan, Mutation::Product, productRead, kRAW);
@@ -770,6 +752,21 @@ TEST(SymCheckWitness, Upload) {
 TEST(SymCheckWitness, TransferWait) { witness(kVulkanTransfer, Mutation::TransferWait, uploadRead, kRAW); }
 TEST(SymCheckWitness, CompletionAsVisibility) {
     witness(kMetal, Mutation::CompletionAsVisibility, productReadAfterCompletion, kRAW);
+}
+// The battery names these cases as the carriers of its in-list and earlier-list arms where a device does not detect
+// one (battery/verdicts.h; Mutations.InListAndEarlierListShow), having run their body itself: each name must be a
+// case of this binary, so a rename here cannot leave the battery's line naming a case that is gone.
+TEST(SymCheckWitness, TheCasesTheBatteryCitesExist) {
+    const ::testing::UnitTest* u = ::testing::UnitTest::GetInstance();
+    for (const std::string cited : {battery::kInListWitness, battery::kEarlierListWitness}) {
+        bool found = false;
+        for (int i = 0; i < u->total_test_suite_count(); ++i) {
+            const ::testing::TestSuite* s = u->GetTestSuite(i);
+            for (int j = 0; j < s->total_test_count(); ++j)
+                found |= std::string(s->name()) + "." + s->GetTestInfo(j)->name() == cited;
+        }
+        EXPECT_TRUE(found) << "the battery cites " << cited << " as a witness, and this binary has no such case";
+    }
 }
 
 // ---- Schedules of successive and retried graphs (item E of M3: three findings of the review of the #343 fix) ---------
