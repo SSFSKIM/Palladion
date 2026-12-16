@@ -317,12 +317,18 @@ INTERIM = {
         "shape where `TransformMatchingTex` pairs them by their TeX strings)"),
     ("top", "ThreeDScene"): f"not built yet; a scene is a `Scene` (`scene = Scene()`), and {_CAMERA}",
     ("top", "ThreeDAxes"): (
-        "not built yet; draw each axis as a tube of radius `r = 0.01` in `c = WHITE` (Manim's axis is a NumberLine "
-        "stroke of width 2, 0.02 units across) between the points its coordinates give, `c2p(x, y, z) = "
-        "Axes(x_range, y_range, x_length=10.5, y_length=10.5).c2p(x, y) + (z - z0) * 6.5 / (z_max - z_min) * OUT` "
-        "(Manim's ThreeDAxes lengths; `z0` is 0, or the end of `z_range` nearest it when the range does not hold 0), "
-        f"each {_TUBE}. The tubes draw no ticks or tips, are shaded as surfaces where Manim's strokes carry a sheen, "
-        "and narrow with distance where Manim's strokes keep their width on the screen"),
+        "not built yet; with its `x_range`, `y_range` and `z_range` (Manim's defaults `(-6, 6, 1)`, `(-5, 5, 1)` and "
+        "`(-4, 4, 1)`), its points and its three axes are `(x_min, x_max), (y_min, y_max), (z_min, z_max) = "
+        "x_range[:2], y_range[:2], z_range[:2]; x0, y0, z0 = (min(max(0, lo), hi) for lo, hi in ((x_min, x_max), "
+        "(y_min, y_max), (z_min, z_max))); c2p = lambda x, y, z: np.array([(x - (x_min + x_max) / 2) * 10.5 / (x_max "
+        "- x_min), (y - (y_min + y_max) / 2) * 10.5 / (y_max - y_min), (z - z0) * 6.5 / (z_max - z_min)]); ends = "
+        "[(c2p(x_min, y0, z0), c2p(x_max, y0, z0)), (c2p(x0, y_min, z0), c2p(x0, y_max, z0)), (c2p(x0, y0, z_min), "
+        "c2p(x0, y0, z_max))]` (Manim's ThreeDAxes: the x and y axes centred on the middle of their ranges, each "
+        "axis through the other ranges' 0, or a range's end nearest 0 where it does not hold 0; lengths 10.5, 10.5 "
+        "and 6.5, which its `x_length`, `y_length` and `z_length` replace). Draw each axis, `start, end = ends[i]`, "
+        "as a tube of radius `r = 0.01` in `c = WHITE` (Manim's axis is a NumberLine stroke of width 2, 0.02 units "
+        f"across): {_TUBE}. The tubes draw no ticks or tips, are shaded as surfaces where Manim's strokes carry a "
+        "sheen, and narrow with distance where Manim's strokes keep their width on the screen"),
     ("top", "Line3D"): (
         f"not built yet; draw {_TUBE}, with `r` its thickness (Manim's 0.02) and `c` its colour (BLUE_D when none "
         "is given, where Manim alternates BLUE_D and BLUE_E faces). It leaves out Manim's end discs (Line3D is a "

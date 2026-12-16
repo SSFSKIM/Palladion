@@ -231,9 +231,10 @@ def test_a_gradient_that_gives_a_surfaces_faces_different_colours_is_refused_nam
     exec(direct, {"s": s})  # the remedy, as printed
     assert _built(s) and _colour(s) == srgb_to_linear(RED)
     s = Surface(f, resolution=4, checkerboard_colors=False, stroke_width=0)
+    e = _refused(lambda: s.animate.set_color_by_gradient(RED, BLUE))  # on the timeline: its own refusal
     (animated,) = re.findall(r"`(s\.animate\.set_color\('#[0-9A-Fa-f]{6}'\))`", str(e))
     scene = _scene(s)
-    scene.timeline = eval(animated)  # the timeline's remedy, as printed
+    scene.timeline = eval(animated)  # the timeline's remedy, as its refusal prints it
     assert scene.to_wire()
 
 
