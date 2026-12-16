@@ -1,13 +1,16 @@
 # K3 2b: `Tex` set in LaTeX's paragraph mode (design note, not built)
 
-Status: third draft, for a re-read; nothing here is built. It follows 2a (#453), which
+Status: fourth draft; nothing here is built. The third read (2026-12-16) was the last
+design read: its four findings are folded in below as binding rules, each with a named
+acceptance test (Acceptance tests, at the end), which the 2b pull request's high review
+checks by name. It follows 2a (#453), which
 put TeX's paragraph builder in the library for `\parbox` and `minipage` and made the SDK
 keep a brace group opened in text whole. **Binding** marks what a build must hold; the
 rest is advisory and gives way to evidence. The second draft answered the first read's
 findings and recorded the owner-place ruling that 2b measures text with cmr's TFM
-metrics. This draft answers the second read (2026-12-16): it states the root invariant
-(One resolution) and derives from it the dot's ownership, constructor painting and the
-evidence, binds the outer box, and maps the wire kind.
+metrics. The third draft answered the second read: it stated the root invariant (One
+resolution) and derived from it the dot's ownership, constructor painting and the
+evidence, bound the outer box, and mapped the wire kind.
 
 Order of work (coordinator, 2026-12-16):
 - first, Tex glyphs drawn from Computer Modern's own Type 1 outlines, the dvisvgm set
@@ -108,14 +111,40 @@ string and span, in Manim's order. From it:
   computes a marker: not the daemon, not the library, not the oracle's scripts.
 - **Constructor painting** paints `R`'s groups (Markers, below).
 - **Glyph ownership and keys.** A glyph's key is its item's source range and ordinal, as
-  today. The markers make every item whole within one of `R`'s groups, so a part or a
-  group owns exactly the glyphs inside its span. No glyph is shared, and none is cut.
+  today. The markers keep every shaped cluster whole, and every item belongs to exactly
+  one part, by the part rule below. No glyph is shared, and none is cut.
 - **The oracle's groups.** For every case of the frozen set, `R`'s group boundaries equal
   those of the file Manim compiled (its `\special` ids, in order). This is checked first.
   A case that fails it is a fault of the resolution, and its layout is not compared.
 
 Whatever crosses a process (the wire, the IR, the cache keys) carries `R`'s markers and
 never re-derives them from the source string.
+
+### The part rule (**binding**)
+
+Not every item lies inside one part. In `Tex(r"$\frac{a", r"}{b}$")` the fraction bar's
+range is the whole `\frac{a}{b}` command (the library pins a synthesized mark to its
+command: `tests/typeset.rs`, `synthesized_marks_point_at_their_own_source`), which spans
+both parts. Today's `_assign_parts` (`mathtex.py`) goes by the range's start and gives a
+range-less item to its predecessor. That puts the bar in part 0, where Manim has it in
+part 1. Each item goes to exactly one part, by one rule:
+- An item whose range lies inside one part's span belongs to that part.
+- An item whose range spans a part boundary, or that has no range, belongs to the part
+  whose group is open when TeX ships it. `R`'s markers are placed in the structure's
+  shipping order (`Structure.order`). A marker sits in the innermost syntax node that holds
+  its offset: just after that node's last item ending at or before the marker, or, if
+  there is none, just before its first item starting at or after it. The item takes the
+  group the last marker before it opened.
+  - `\frac{a|}{b}`: the marker ships inside the numerator, after `a` and before the bar,
+    so the bar goes with part 1.
+  - `\sqrt{|a}`: the marker ships inside the radicand, after the sign and the vinculum, so
+    they go with part 0.
+
+Only shaped clusters are indivisible: a ligature (one glyph over several characters), and
+for markers a kerned pair. A math item whose range crosses a span is neither cut nor
+refused. The part rule decides its part. The containment rule (below) decides whether a
+selection holds it, and the two stay separate. So a valid numerator isolate is not
+refused, and no item is left without a part.
 
 ## The library's entry point (**binding**)
 
@@ -168,9 +197,18 @@ the same way in all three places it matters:
   ff. Manim's `set_color_by_tex_to_color_map` colours only the ids it matched, so a losing
   key colours nothing there either.
 
-`select_tex` stays separate. It is a query: it adds no markers and never mutates. It
-keeps its full-containment rule, and it refuses by name a span that cuts a glyph rather
-than return a partial selection.
+`select_tex` stays separate. It is a query: it adds no markers and never mutates. Its
+containment rule selects the items whose ranges lie inside the span. A math item whose
+range crosses the span's edge (a fraction bar, for a numerator) is simply not selected. A
+span that cuts a shaped cluster is refused by name, rather than returning a partial
+selection. An isolated substring's group follows the same containment rule.
+
+**Paints are atomic.** Every paint (`set_color_by_tex`, `set_opacity_by_tex`, the
+colour map) resolves and validates its whole selection before it writes anything, so a
+refused paint leaves the original paint intact. Today `set_opacity_by_tex` writes the
+family's `remaining_opacity` before it resolves the selection (`mathtex.py`). So
+`Tex("office").set_opacity_by_tex("ff", remaining_opacity=0.1)` would refuse (ff cuts
+the ffi ligature) with the label already dimmed. 2b moves the resolution first.
 
 A later `set_color_by_tex` or `set_opacity_by_tex` keeps today's documented fallback to
 occurrences (the divergence note in `mathtex.py`), and goes through `select_tex` to get
@@ -217,17 +255,22 @@ ink is not enough.
 2. **Edit and reorder.** Take a mixed paragraph and its edited, reordered successor:
    `Tex("the ", "$x$", " and the ", "$y$")` into `Tex("then ", "$y$", " and ", "the $x$")`.
    Their part keys are unequal, and letters repeat (two "the", a "then", repeated t and
-   h). The test asserts the word-level pairings `TransformMatchingTex` makes: each word to
-   its word, each formula to its formula, and the unpaired ones faded. It asserts the
-   pairings, not their counts.
-3. **A marked same-source pair, end to end.** The pair is `Tex("fi")` and `Tex("f", "i")`,
-   plus the colour-key case `Tex("office", tex_to_color_map={"ff": RED})`.
-   - Each goes through the SDK's `R`, `pld-measure`, the daemon's measure and the build's
-     glyphs.
-   - The built glyphs (their count, the ligature or its absence, their positions) equal
-     the marked oracle's.
-   - It runs cold and warm, alternating which of the pair is measured first. A cache key
-     that dropped the markers would then answer one with the other's glyphs.
+   h). The test asserts the exact endpoints that the tree stages and the atom fallback
+   (`_atoms`, `tex/matching.py`) give:
+   - the first `the` pairs with the target's `the`;
+   - the residual t, h and e go to `then`;
+   - only `n` fades in, for a character tree.
+   Whole unmatched words are not expected to fade.
+3. **A marked same-source pair, per provider.** The pair is `Tex("fi")` and
+   `Tex("f", "i")`, plus the colour-key case `Tex("office", tex_to_color_map={"ff": RED})`.
+   - The tool (`TypesetToolProvider`) and the daemon (`DaemonMeasure`) are alternative
+     providers (`glyphs/structure.py`), and the build typesets afresh (`build.cpp`), so a
+     correct build can hide a wrong warm answer.
+   - The test therefore compares each against the marked oracle: each provider's returned
+     structure, the daemon's plain measurements, and the build's glyphs (their count, the
+     ligature or its absence, their positions).
+   - It runs both cold-then-warm orders, alternating which of the pair comes first. A
+     cache key that dropped the markers would then answer one with the other's glyphs.
 
 ## BulletedList (**binding**)
 
@@ -295,9 +338,13 @@ height and depth (`layout_items.cpp`, the typeset branch). A one-word `Tex` repo
 wide would push its neighbour across the frame. So a **natural paragraph** (`Tex`, `Title`
 and `BulletedList` in `center`, `None`, `flushleft` or `flushright`) is reported as
 follows:
-- **Outer width.** The union of its lines' natural extents, measured on TFM boxes before
-  any fil glue: from the leftmost line's first box to the rightmost line's last box. It is
-  not `\hsize`. A one-word centred label is that word's width.
+- **Outer width.** The union of the TFM boxes at their set positions, after the line's
+  glue is set: from the leftmost line's first box to the rightmost line's last box. It
+  leaves out the exterior skips (`\leftskip`, `\rightskip`, `\parfillskip` and the
+  shortfall they take) but not internal glue. In `Tex(r"A\hfil B")` the shortfall is shared
+  by the margins and the `\hfil` (`paragraph.rs`'s glue set), so the box runs from A's left
+  to B's right with the gap included. It is not `\hsize`. A one-word centred label is that
+  word's width.
 - **Origin.** The union's left edge on the first line's baseline. The height is the first
   line's height above it, and the depth runs to the last line's depth.
 - **One translation.** Every item's origin, every item's ink box and the result's ink box
@@ -313,6 +360,7 @@ the library and in its tests, not one path with a flag.
   `Square`. The label's extent equals its natural width, its ink lies inside its box, and
   the gap between the two is the container's.
 - The same row with the `Tex` in `minipage}{4cm`, which keeps 4 cm.
+- `Tex(r"A\hfil B")` beside a `Flex` neighbour: the neighbour does not overlap B.
 
 ## Text metrics: cmr's TFM (ruled 2026-12-16)
 
@@ -412,3 +460,21 @@ Hyphenation with TeX's own patterns (`hyph-en-us`, Liang's algorithm):
 - `\hyphenpenalty` read by the paragraph builder.
 
 It is its own PR. It closes the one hyphenated case among the 53 boxes.
+
+## Acceptance tests (**binding**, by name)
+
+The 2b pull request's high review checks each of these by name. The SDK tests are in
+`python/palladion/tex/tests/test_tex_paragraph.py`, built through the daemon unless
+named otherwise.
+
+| test | what it proves |
+|---|---|
+| `test_a_spanning_mark_goes_to_the_part_manims_group_puts_it_in` | `Tex(r"$\frac{a", r"}{b}$")` puts the bar in part 1 and `Tex(r"$\sqrt{", r"a}$")` puts the sign and vinculum in part 0, each against Manim's groups for the same file (the part rule) |
+| `test_a_numerator_isolate_selects_the_numerator_alone` | `Tex(r"$\frac{a}{b}$", substrings_to_isolate=["a"])`: the isolate holds `a` alone, nothing is refused, and the bar keeps its part, against Manim's groups |
+| `test_a_spread_line_keeps_its_inner_gap_beside_a_neighbour` | `Tex(r"A\hfil B")` in a `Flex` row: its box includes the gap, and the neighbour does not overlap B (the outer box) |
+| `test_a_short_label_is_its_natural_width_in_a_row` | `Tex("Hi")` beside a `Square`, and the `minipage}{4cm` variant (the outer box) |
+| `test_a_refused_paint_leaves_the_paint_unchanged` | `Tex("office").set_opacity_by_tex("ff", remaining_opacity=0.1)` raises, and every glyph's paint is as before (atomic paints) |
+| `test_each_provider_answers_the_marked_pair_cold_and_warm` | for the marked pair and the colour-key case: each provider's structure, the daemon's plain measurements and the build's glyphs equal the marked oracle, in both cold/warm orders |
+| `test_an_edited_paragraph_pairs_at_the_atom_fallbacks_endpoints` | the edited and reordered paragraph's exact endpoints, as listed under Glyph keys |
+| `test_a_reflowed_paragraph_pairs_the_same_characters` | the two-width case |
+| `test_two_bulleted_lists_build_with_their_dots_first` | both lists in one package, `lst[i][0]` the dot, and an edit to a later part (BulletedList) |
