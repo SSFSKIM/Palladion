@@ -587,6 +587,19 @@ public:
 // surface) frees nothing on the refused thread: it marks pressure, the reclaim step frees idle chunks and staging,
 // each such free counted, and the room it makes wakes every waiter. A device with no reclaim thread makes progress by
 // Device::reclaim, which its owner calls when an admission says "wait" and none of its frames is in flight.
+// A pressure mark is set only where freeing idle memory could change the refused answer. A refusal at the bound is
+// pressure, held until a reclaim frees idle memory under it; that reclaim is not held by the idle floor (16 MiB). The
+// bound's refusals and waits mark their root whether or not anything is idle at that moment: an admission's, a
+// record-time placement's, a growth's whose bytes do not fit under the root's pool bound (Frame::grow told Waiting, and
+// while it waits), a pool held over a lowered limit (Budget::setLimit), and a staged copy's refused by the resident
+// budget's limit (the resident root). Neither a reclaim that freed nothing, nor a release, nor an admission told to
+// wait again clears it: the next reclaim step with idle chunks under that root is a pressure step for it, frees them
+// all (Reclaimed::pressure), and clears it, as does a chunk made fresh under that root (an admission's or a
+// placement's: the bound did not refuse it).
+// The device's own refusals (a chunk, a range, a product, a surface, a staged copy's memory) mark pressure on every
+// pool, spent by the next step. A held mark with nothing idle under its root runs no step; a chunk going idle under it
+// wakes the reclaim thread. Its cost when stale (the room came back another way): one step that frees the root's idle
+// chunks, which the frames that follow make again.
 // This is what bounds depth in flight on a slow GPU: a frame that does not fit waits.
 //
 // Inside a frame, a recording's slots take the frame's memory, each its own: the layer never puts two slots of a graph
@@ -603,6 +616,10 @@ public:
 // (MTL4CommandQueueErrorOutOfMemory, MTL4CommandQueue.h), so "no admitted frame fails at submission" is held by the
 // budget's margin and shown by test at the default budget (M3). A submission the device still refuses for memory is
 // Failed, counted, and never taken for completed.
+
+// The frame pool's kinds of memory, in Reservation's order (Reclaimed::frameBytes is indexed by them).
+enum class FrameKind : uint8_t { Scratch, Stream, Readback, Textures };
+constexpr size_t kFrameKinds = 4;
 
 struct Reservation {
     uint64_t scratch = 0, stream = 0, readback = 0, textures = 0;
@@ -622,6 +639,9 @@ public:
     virtual ~Frame() = default;
     virtual uint64_t reserved() const = 0;
     virtual uint64_t used() const = 0;
+    // The bytes of the chunks lent to the frame now, against reserved(): more where the pool lent a larger idle chunk
+    // at its bound than the frame's charge for it (Release, above); 0 once the frame has finished.
+    virtual uint64_t held() const = 0;
     // The CPU pointer of the frame's stream region under `key`, of at least `bytes`, before or after a graph names it.
     // A Stream slot binds to the region of its key in every graph of the frame, with no kept and no carried, and a
     // recording that names it holds it until its last submitted segment completes. A region no recording holds may move
@@ -1217,6 +1237,28 @@ struct SegmentRef {
 // The device
 // ---------------------------------------------------------------------------------------------------------------------
 
+// What one Device::reclaim call did. Every figure counts memory that this call gave back to the device. A frame's chunk
+// going back to its root's pool when the frame finishes is not the reclaim step's work and is never counted: it shows
+// as the pool's idle bytes. Freeing a chunk to the device lowers what its pool holds, and that is what lifts a refusal
+// at the pool's bound. The figures cover what this call freed, nothing more: another thread, or the reclaim thread,
+// can free memory or make room between a refusal and this call, so a caller's wait stays on Budget::whenRoom with the
+// refusal's ticket, and freed() == 0 does not mean that no room came back.
+struct Reclaimed {
+    bool allowed = false;   // false: refused on a frame-path thread (an incident counted), nothing done
+    bool pressure = false;  // the step ran as a pressure step for some pool (not held by the idle floor)
+    uint64_t frameBytes[kFrameKinds] = {};  // frame-pool chunks freed (idle, or retired), every root's, by FrameKind
+    uint64_t frameChunks = 0;               // how many
+    uint64_t stagingBytes = 0;              // idle staging memory freed
+    uint64_t keptBytes = 0;     // resident ranges kept for reuse, freed (a kept image owns no memory: it counts none)
+    uint64_t retiredBytes = 0;  // memory on the retire list (let go on a frame's path or held by the backend) freed
+    uint64_t freed() const {
+        uint64_t n = stagingBytes + keptBytes + retiredBytes;
+        for (uint64_t b : frameBytes) n += b;
+        return n;
+    }
+    explicit operator bool() const { return allowed; }  // whether the call was allowed, not whether it freed anything
+};
+
 class Device {
 public:
     // Closing. The owner closes a device after wait(mark()) has returned, with no call into it in flight on any thread
@@ -1355,12 +1397,13 @@ public:
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) = 0;
 
     // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, and idle memory beyond the
-    // pools' floors is freed when no frame is in flight; when an admission or an allocation waits for memory, the idle
-    // chunks and staging memory too, each such free counted as relieving pressure. For an owner whose device has no
-    // reclaim thread (DeviceOptions::reclaimThread false): it calls this when an admission says "wait" and none of its
-    // frames is in flight. Called on a thread that is recording, committing, submitting or delivering (inside a hook),
-    // it is refused: false, and an error counted.
-    virtual bool reclaim() = 0;
+    // pools' floors is freed when no frame is in flight; under pressure (a refusal's mark, Release), the idle chunks
+    // under the marked root, whatever the floor, and on a device's refusal every pool's idle chunks and staging memory
+    // too, each such free counted as relieving pressure. For an owner whose device has no reclaim thread
+    // (DeviceOptions::reclaimThread false): it calls this when an admission says "wait" and none of its frames is in
+    // flight. Called on a thread that is recording, committing, submitting or delivering (inside a hook), it is
+    // refused: not allowed, nothing done, and an error counted. What it answers is Reclaimed.
+    virtual Reclaimed reclaim() = 0;
 
     // Every error counted against any submission or recording since the device opened: the number of incidents, and
     // the id of the last (Incident).

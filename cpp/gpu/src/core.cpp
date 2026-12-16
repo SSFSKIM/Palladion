@@ -589,6 +589,11 @@ struct FramePool {
     uint64_t made = 0, freed = 0, reused = 0;
     uint64_t textureMade = 0, textureFreed = 0;  // of made and freed, the chunks of texture memory
     uint64_t backendHeld = 0;  // its chunks on the retire list that the backend held until a serial (not teardown)
+    // Pressure on this root (gpu.h, "Release"): set by a refusal at its bound, held until a reclaim step frees a chunk
+    // of the pool or a chunk is made fresh under it. `marks` counts the sets, so a step clears only the mark it acted
+    // on.
+    bool pressure = false;
+    uint64_t marks = 0;
 };
 
 class BudgetImpl final : public Budget {
@@ -920,6 +925,7 @@ public:
     FrameImpl(DeviceImpl* d, BudgetImpl* b, uint64_t seq) : dev_(d), budget_(b), seq_(seq) {}
     ~FrameImpl() override;  // a frame no one holds is released (no recording of it can be live: each holds it)
     uint64_t reserved() const override;
+    uint64_t held() const override;
     uint64_t used() const override;
     std::span<std::byte> stream(uint32_t key, uint64_t bytes) override;
     Grow grow(uint32_t key, uint64_t bytes, std::function<void(bool, const std::string&)> done) override;
@@ -1451,15 +1457,36 @@ public:
     bool dueHeldLocked() const { return dueHeld_; }
     // Under the lock: a chunk of `root`'s pool the backend still holds, which can come back.
     bool heldChunkLocked(const BudgetImpl* root) const;
+    // The device refused memory: pressure on every pool, spent by the next step.
     void notePressure() {
         pressure_ = true;
         reclaimCv_.notify_all();
     }
+    // A refusal at `root`'s bound: its pressure, held until a step frees a chunk of its pool (gpu.h, "Release"). The
+    // reclaim thread is woken only when there is something under it to free; a chunk going idle later wakes it
+    // (giveChunk).
+    void notePressure(BudgetImpl* root) {
+        FramePool& p = root->pool;
+        const bool was = p.pressure;
+        p.pressure = true, ++p.marks;
+        if (!was && !p.idle.empty()) reclaimCv_.notify_all();
+    }
+    // A growth that waits: its root's pressure when its bytes do not fit under the root's pool bound (the chunk its
+    // record takes would be refused there). Defined after FrameImpl.
+    void pressGrowth(const FrameImpl& f);
+    // A chunk made fresh under `root`: the bound did not refuse it, so its mark goes.
+    static void relieved(BudgetImpl* root) { root->pool.pressure = false; }
+    // Under the lock: a root's held mark with idle chunks under it (what the reclaim thread acts on at once).
+    bool rootPressureWorkLocked() const {
+        for (const BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
+            if (b->pool.pressure && !b->pool.idle.empty()) return true;
+        return false;
+    }
     // A chunk gone idle while its root's pool holds more than the root's limit (lowered since: Budget::setLimit): the
-    // reclaim step frees idle chunks past the limit only under pressure, which setLimit's own mark may have spent
-    // while the chunk was still held or being made.
+    // reclaim step frees idle chunks past the limit only under pressure, which a step may have acted on while the chunk
+    // was still held or being made.
     void idleOverLimit(BudgetImpl* root) {
-        if (root->pool.held > root->limit()) notePressure();
+        if (root->pool.held > root->limit()) notePressure(root);
     }
     // Staging memory (the staging pool): taken at Device::stage on the caller's thread, returned at the copy's
     // completion; idle staging is no budget's, trimmed by the reclaim step.
@@ -1559,9 +1586,10 @@ public:
     std::shared_ptr<Recording> recordOnce(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
                                           const GraphLabels&, Growth* need);
     void giveChunk(BudgetImpl* root, const Allocation& a, bool fresh = false);
-    // The reclaim step: retired objects freed; at an idle point the pools trimmed to their floors; under pressure every
-    // idle chunk and all idle staging freed (counted). Called without the lock.
-    void reclaimStep(bool idle);
+    // The reclaim step: retired objects freed; at an idle point the pools trimmed to their floors; under a root's
+    // pressure every idle chunk of its pool, and under the device's every pool's and all idle staging, freed (counted).
+    // Called without the lock. What it freed (gpu.h, Reclaimed).
+    Reclaimed reclaimStep(bool idle);
     bool idleLocked() const { return framesInFlight_ == 0 && subs_.empty(); }
     // `device`: for a refusal by the device, whose memory any root's frames, ranges, products and surfaces hold.
     // `own`: entries of the retire list that are the caller's own rollback (rollBackOwn), no room for it.
@@ -1576,7 +1604,7 @@ public:
     FramePoolStats framePool() const override;
     CompletionStats completions() const override;
     ReclaimStats reclaimStats() const override;
-    bool reclaim() override;
+    Reclaimed reclaim() override;
     void armPark(ParkPoint p) override {
         Park& k = parks_[size_t(p)];
         std::lock_guard<std::mutex> l(k.m);
@@ -1781,7 +1809,7 @@ void BudgetImpl::setLimit(uint64_t bytes) {
     if (raised) roomCameBack();  // a real return: room under the root
     else dev_->m_.changed();     // an admission now larger than it can ever hold is answered never
     // The root's pool is bounded by its limit: the reclaim step frees idle chunks past it.
-    if (!parent_ && pool.held > bytes) dev_->notePressure();
+    if (!parent_ && pool.held > bytes) dev_->notePressure(this);
 }
 
 void BudgetImpl::roomCameBack() {
@@ -1893,9 +1921,10 @@ DeviceImpl::Answer DeviceImpl::admissionAnswer(const Need& n) {
     }
     if (!bound && !device) return Answer::Grant;
     if (!canComeBack(n.budget, device)) return Answer::Never;
-    // Idle chunks that do not serve it, at the bound or under a refusing device (any root's, then): only the reclaim
-    // step's pressure frees them.
-    if (!p.idle.empty() || heldChunkLocked(root)) notePressure();
+    // Idle chunks that do not serve it, at the bound (its root's, held as a mark whether or not any is idle now) or
+    // under a refusing device (any root's, then): only the reclaim step's pressure frees them.
+    if (bound) notePressure(root);
+    else if (!p.idle.empty() || heldChunkLocked(root)) notePressure();
     if (device) pressForDevice();
     return Answer::Stays;
 }
@@ -1952,6 +1981,18 @@ void FrameImpl::setWaiting(bool on) {
 uint64_t FrameImpl::reserved() const {
     DeviceLock l(dev_->m_);
     return reserved_;
+}
+
+void DeviceImpl::pressGrowth(const FrameImpl& f) {
+    BudgetImpl* root = f.budget_->root();
+    if (satAdd(root->pool.held, f.waitBytes) > root->limit()) notePressure(root);
+}
+
+uint64_t FrameImpl::held() const {
+    DeviceLock l(dev_->m_);
+    uint64_t bytes = 0;
+    for (const Arena& a : arenas) bytes += a.alloc.bytes;
+    return bytes;
 }
 
 uint64_t FrameImpl::used() const {
@@ -2203,6 +2244,7 @@ Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> place
     }
     setWaiting(true), waitBytes = size, waitKey = key;
     waitForGraph = !places.empty(), waitPlaces = std::move(places);
+    dev_->pressGrowth(*this);
     // A refusal by the circle rule also refuses the stream slots that wait for it. The frame is held weakly: a frame
     // whose handles all go is released, which refuses the growth (and a frame gone has no recordings left to refuse
     // streams of).
@@ -2348,6 +2390,7 @@ void DeviceImpl::serveGrowths(Deferred& d) {
         for (BudgetImpl* b : blocked) behind |= b->sharesChain(f->budget_);
         if (behind || !f->budget_->fits(f->waitBytes)) {
             blocked.push_back(f->budget_);
+            pressGrowth(*f);
             continue;
         }
         f->budget_->charge(f->waitBytes);
@@ -3678,13 +3721,15 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
         parkAt(ParkPoint::Growth);
         if (!alloc(kind, size, out)) return false;  // refused: pressure is marked
         p.held += size, ++p.chunks, ++p.made, p.textureMade += kind == MemKind::Textures;
+        relieved(root);
         return true;
     }
     // At the bound: an idle chunk of the kind that holds it serves in place, the smallest.
     if (p.idle.takeAtLeast(kind, size, c)) return take();
     // Else the caller waits for room; the reclaim step frees idle chunks of other kinds and sizes, and the chunks of
-    // this pool the backend still holds once they are due.
-    if (!p.idle.empty() || heldChunkLocked(root)) notePressure();
+    // this pool the backend still holds once they are due. The mark holds when nothing is idle now: what the caller
+    // lets go of next (an unwound sibling's larger chunk) is freed past the floor.
+    notePressure(root);
     return false;
 }
 
@@ -3709,6 +3754,7 @@ bool DeviceImpl::makeChunk(Growth& g, uint64_t* made) {
     // Made: its chunk is the grower's, whose retry takes it; no one else is answered by it (no change marked).
     a.kind = g.kind;
     ++p.chunks, ++p.made, p.textureMade += g.kind == MemKind::Textures;
+    relieved(g.root);  // before it goes idle: a held mark's step does not free the chunk its maker's retry takes
     p.idle.push(a, true);
     idleOverLimit(g.root);
     if (made) *made = a.id;
@@ -3719,7 +3765,7 @@ void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, bool fresh) {
     if (!a.id) return;
     root->pool.idle.push(a, fresh);
     idleOverLimit(root);
-    if (idleLocked()) reclaimCv_.notify_all();
+    if (idleLocked() || root->pool.pressure) reclaimCv_.notify_all();
 }
 
 // ---- Kept images ----------------------------------------------------------------------------------------------------
@@ -3849,7 +3895,7 @@ void DeviceImpl::keepHeld(const Retired& r) {
 }
 
 bool DeviceImpl::reclaimWorkLocked() const {
-    if (pressure_) return true;
+    if (pressure_ || rootPressureWorkLocked()) return true;
     for (const Retired& r : retired_)
         if (takeable(r)) return true;
     uint64_t spare = 0;
@@ -3863,14 +3909,33 @@ bool DeviceImpl::reclaimWorkLocked() const {
     return false;
 }
 
-void DeviceImpl::reclaimStep(bool idle) {
+static_assert(size_t(MemKind::Scratch) == size_t(FrameKind::Scratch) &&
+                  size_t(MemKind::Stream) == size_t(FrameKind::Stream) &&
+                  size_t(MemKind::Readback) == size_t(FrameKind::Readback) &&
+                  size_t(MemKind::Textures) == size_t(FrameKind::Textures) && kFrameKinds == 4,
+              "a frame pool's chunk's MemKind indexes Reclaimed::frameBytes");
+
+Reclaimed DeviceImpl::reclaimStep(bool idle) {
     RoleScope role_(Role::Reclaiming);
+    Reclaimed out;
+    out.allowed = true;
     std::vector<Retired> todo;
+    // Where each entry of `todo` came from, for what it counts as (gpu.h, Reclaimed): a frame pool's chunk
+    // (Retired::pool) and idle staging (Retired::staging) count as themselves wherever they came from; a kept range as
+    // kept; the rest of the retire list as retired.
+    enum class From : uint8_t { Retired, Kept };
+    std::vector<From> from;
+    // The roots whose held mark this step acts on, with the mark's count when it took it (a mark set since stays).
+    struct Acted {
+        BudgetImpl* root;
+        uint64_t marks;
+    };
+    std::vector<Acted> acted;
     bool pressureStep = false;
     Deferred d;
     {
         DeviceLock l(m_);
-        const bool pressure = std::exchange(pressure_, false);
+        const bool pressure = std::exchange(pressure_, false);  // the device's: every pool's, spent by this step
         idle = idle && idleLocked();
         // What the backend still holds stays (Retired::after) until its serial is delivered: one pass, which also finds
         // the next serial a held entry waits for (the delivery that reaches it marks the list due again).
@@ -3883,28 +3948,35 @@ void DeviceImpl::reclaimStep(bool idle) {
                 continue;
             }
             if (r.pool && r.after) --r.pool->pool.backendHeld;  // a held chunk, taken to be asked again
-            todo.push_back(r);
+            todo.push_back(r), from.push_back(From::Retired);
         }
         retired_.swap(stay);
-        // Idle chunks: all under pressure; at an idle point those beyond the floor (the most recently used stay).
-        if (pressure || idle)
-            for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
-                FramePool& p = b->pool;
-                uint64_t kept = 0;
-                for (const FramePool::Chunk& c : p.idle.takeAll()) {  // the most recent first
-                    const Allocation a = c.alloc;
-                    if (!pressure && kept + a.bytes <= framepool::kFloorBytes) {
-                        kept += a.bytes;
-                        p.idle.restore(c);
-                        continue;
-                    }
-                    retireImagesOf(a.id, todo);
-                    Retired chunk{a};
-                    chunk.pool = b;  // counted in the pool until it is freed (below)
-                    todo.push_back(chunk);
+        // Idle chunks: all under pressure (the device's, or the root's own held mark); at an idle point those beyond
+        // the floor (the most recently used stay).
+        for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
+            FramePool& p = b->pool;
+            const bool rootPressure = p.pressure && !p.idle.empty();
+            if (rootPressure) acted.push_back({b, p.marks});
+            const bool all = pressure || rootPressure;
+            pressureStep |= all && !p.idle.empty();
+            if (!all && !idle) continue;
+            uint64_t kept = 0;
+            for (const FramePool::Chunk& c : p.idle.takeAll()) {  // the most recent first
+                const Allocation a = c.alloc;
+                if (!all && kept + a.bytes <= framepool::kFloorBytes) {
+                    kept += a.bytes;
+                    p.idle.restore(c);
+                    continue;
                 }
+                retireImagesOf(a.id, todo);
+                from.resize(todo.size(), From::Kept);  // its kept images (no memory of their own)
+                Retired chunk{a};
+                chunk.pool = b;  // counted in the pool until it is freed (below)
+                todo.push_back(chunk), from.push_back(From::Retired);
             }
-        // Idle staging and kept ranges: the same rule.
+        }
+        // Idle staging and kept ranges: freed under the device's pressure, else trimmed to the floor at an idle point
+        // (a root's mark is no reason: they are no pool's, and freeing them lifts no bound).
         if (pressure || idle) {
             uint64_t kept = 0;
             for (auto it = spare_.begin(); it != spare_.end();) {
@@ -3917,10 +3989,10 @@ void DeviceImpl::reclaimStep(bool idle) {
                 Retired x{a};
                 if (a.kind == MemKind::Staging) stagingIdle_ -= a.bytes, x.staging = true;  // held until it is freed
                 it = spare_.erase(it);
-                todo.push_back(x);
+                todo.push_back(x), from.push_back(From::Kept);
             }
         }
-        pressureStep = pressure;
+        pressureStep |= pressure;
         if (!todo.empty()) ++freesInProgress_;
     }
     // Images before the chunks they sit in, entries, then memory (freeNow's order), outside the lock.
@@ -3940,11 +4012,22 @@ void DeviceImpl::reclaimStep(bool idle) {
                 continue;
             }
             ++freed;
+            const uint64_t bytes = r.alloc.id ? r.alloc.bytes : 0;
             if (r.pool) {
                 FramePool& p = r.pool->pool;
                 p.held -= r.alloc.bytes, --p.chunks, ++p.freed, p.textureFreed += r.alloc.kind == MemKind::Textures;
+                out.frameBytes[size_t(r.alloc.kind)] += bytes, ++out.frameChunks;
+                // A chunk of the pool freed: the room under its bound came back, and the mark this step acted on goes.
+                for (const Acted& x : acted)
+                    if (x.root == r.pool && p.marks == x.marks) p.pressure = false;
+            } else if (r.staging) {
+                stagingHeld_ -= r.alloc.bytes;
+                out.stagingBytes += bytes;
+            } else if (from[i] == From::Kept) {
+                out.keptBytes += bytes;
+            } else {
+                out.retiredBytes += bytes;
             }
-            if (r.staging) stagingHeld_ -= r.alloc.bytes;
         }
         (pressureStep ? pressureFrees_ : idleFrees_) += freed;
         ++reclaimRuns_;
@@ -3954,12 +4037,16 @@ void DeviceImpl::reclaimStep(bool idle) {
         noteReleases();
     }
     runAll(d);
+    out.pressure = pressureStep;
+    return out;
 }
 
 void DeviceImpl::reclaimLoop() {
     DeviceUniqueLock l(m_);
     while (!stopping_) {
-        if (pressure_ || dueHeldLocked()) {  // a held free that is due runs now, idle or not
+        // A held free that is due runs now, idle or not; a root's held mark only when something under it is idle (a
+        // mark with nothing to free runs no step: the chunk that goes idle under it wakes this thread).
+        if (pressure_ || dueHeldLocked() || rootPressureWorkLocked()) {
             const bool idle = idleLocked();
             l.unlock();
             l.runTaken();
@@ -3994,19 +4081,18 @@ ReclaimStats DeviceImpl::reclaimStats() const {
     return st;
 }
 
-bool DeviceImpl::reclaim() {
+Reclaimed DeviceImpl::reclaim() {
     if (framePath(role())) {
         raise(layerIncident(LayerRule::Reclaim,
                             "Device::reclaim called on a thread that is recording, committing, submitting or delivering"));
-        return false;
+        return {};
     }
     bool idle;
     {
         DeviceLock l(m_);
         idle = idleLocked();
     }
-    reclaimStep(idle);
-    return true;
+    return reclaimStep(idle);
 }
 
 FramePoolStats DeviceImpl::framePool() const {
@@ -4259,8 +4345,9 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
             if (!bound && mine) own = rollBackOwn(b->root(), *mine, &entries);
             out.never = !canComeBack(b, !bound, entries);
             // At the bound, the chunks this one took went back idle: none of them may be under the floor the reclaim
-            // step keeps at an idle point, and no frame owes a credit, so only a pressure step makes the room.
-            if (bound && !b->root()->pool.idle.empty()) notePressure();
+            // step keeps at an idle point, and no frame owes a credit, so only a pressure step makes the room. Marked
+            // whether or not anything is idle now (takeChunk marked it too).
+            if (bound) notePressure(b->root());
             if (!out.never) return wait(bound ? Why::Bound : Why::Device);
             return out;
         }
@@ -5526,6 +5613,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
         const uint64_t charge = charges::staging(r->bytes_);
         if (!resident_->fits(charge)) {  // refused: no bytes, and the range stays Allocated
             s->ticket_ = creationTicket(resident_.get(), charge, Why::Budget, sampleLocked(resident_.get()));
+            notePressure(resident_.get());  // refused by the resident root's limit, which bounds its pool
             return s;
         }
         resident_->charge(charge);  // a reservation: made outside the lock, then kept or rolled back

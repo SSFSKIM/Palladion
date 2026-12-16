@@ -4853,20 +4853,313 @@ TEST(FramePool, TheLoopsSmallestWorldSubmitsAfterOneUnwind) {
             break;
         }
         ASSERT_FALSE(reader.never) << reader.what;
-        ASSERT_TRUE(f.d().reclaim());  // nothing idle: it frees nothing
+        const Reclaimed none = f.d().reclaim();  // nothing idle: it frees nothing
+        ASSERT_TRUE(none);
+        EXPECT_EQ(none.freed(), 0u);
+        EXPECT_FALSE(none.pressure) << "nothing idle under the mark: no pressure step";
         // The self-unwind: the attempt's producer goes, unsubmitted, and its chunk goes back idle.
         made.reset();
         producer.frame->release();
         producer.frame.reset();
         ++unwinds;
         ASSERT_EQ(f.t->framePool().idleBytes, 4 * MiB);
-        ASSERT_TRUE(f.d().reclaim());  // at an idle point
+        const Reclaimed at = f.d().reclaim();  // at an idle point
+        ASSERT_TRUE(at);
+        if (attempt == 0) {
+            EXPECT_TRUE(at.pressure) << "the mark the refusal set, held across the reclaim that freed nothing";
+            EXPECT_EQ(at.frameBytes[size_t(FrameKind::Scratch)], 4 * MiB);
+            EXPECT_EQ(at.frameChunks, 1u);
+            EXPECT_EQ(at.freed(), 4 * MiB);
+        }
     }
     EXPECT_TRUE(submitted) << "the attempt never submitted: lent the same 4 MiB chunk after each of " << unwinds
                            << " unwinds";
     EXPECT_EQ(unwinds, 1);
     f.t->completeAll();
     EXPECT_EQ(f.t->framePool().bytes, 2 * MiB) << "the round's two 1 MiB chunks, made after the 4 MiB one was freed";
+}
+
+// A frame lent a larger idle chunk at the bound holds more than its charge (Frame::held against reserved()).
+TEST(FramePool, AFrameLentALargerChunkHoldsMoreThanItsCharge) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto whole = f.admit(4 * MiB);
+    EXPECT_EQ(whole->held(), 4 * MiB);
+    EXPECT_EQ(whole->reserved(), 4 * MiB);
+    whole->release();
+    whole.reset();
+    auto lent = f.admit(1 * MiB);
+    ASSERT_TRUE(lent);
+    EXPECT_EQ(lent->reserved(), 1 * MiB);
+    EXPECT_EQ(lent->held(), 4 * MiB) << "the idle 4 MiB chunk, lent at the bound";
+    lent->release();
+    EXPECT_EQ(lent->held(), 0u) << "a finished frame holds no chunk";
+}
+
+// The stale mark's cost: a refusal at the bound marks pressure, and the room then comes back another way (a release).
+// The mark stays, so the next reclaim step with idle chunks frees them once; after that a steady loop reuses its chunks
+// with no further pressure step, the pool stable.
+TEST(FramePool, AStaleMarkCostsOnePressureStepAndTheLoopIsSteadyAfter) {
+    DeviceOptions o;
+    o.budgets.frame = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    ASSERT_NE(frameOf(f, 8 * MiB), 0u);
+    f.t->completeAll();
+    auto a = f.admit(1 * MiB);  // lent the idle 8 MiB chunk: the pool at its bound, the budget with room
+    ASSERT_TRUE(a);
+    Reservation two;
+    two.scratch = 2 * MiB;
+    Admission c = f.d().admit(f.d().frameBudget(), two);
+    ASSERT_FALSE(c.frame || c.never) << c.what;  // at the bound with nothing idle: marked
+    a->release();
+    c = f.d().admit(f.d().frameBudget(), two);  // lent the chunk `a` let go: the room came back by a release
+    ASSERT_TRUE(c.frame) << c.what;
+    c.frame->release();
+    a.reset(), c.frame.reset();
+    const uint64_t pressureFrees = detail::coreOf(f.d()).reclaimStats().pressureFrees;
+    int pressureSteps = 0;
+    uint64_t made = 0, freed = 0;
+    for (int i = 0; i < 60; ++i) {
+        ASSERT_NE(frameOf(f, 4 * MiB), 0u);
+        f.t->completeAll();
+        const Reclaimed r = f.d().reclaim();
+        ASSERT_TRUE(r);
+        pressureSteps += r.pressure;
+        if (i == 0) {
+            EXPECT_TRUE(r.pressure) << "the stale mark acted on at the first step with idle chunks";
+            EXPECT_EQ(r.frameBytes[size_t(FrameKind::Scratch)], 8 * MiB);
+        }
+        if (i == 2) made = f.t->framePool().made, freed = f.t->framePool().freed;
+    }
+    EXPECT_EQ(pressureSteps, 1);
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, pressureFrees + 1) << "the idle 8 MiB chunk, once";
+    EXPECT_EQ(f.t->framePool().made, made) << "the loop made chunks after the one pressure step";
+    EXPECT_EQ(f.t->framePool().freed, freed) << "the loop freed chunks after the one pressure step";
+    EXPECT_EQ(f.t->framePool().bytes, 4 * MiB);
+}
+
+// Each figure of Reclaimed counts what this call freed, under its own name: frame-pool chunks by kind (a free of one
+// kind never under another), staging, kept ranges, retired memory. A frame's chunk going back to its pool is none.
+TEST(FramePool, ReclaimedCountsEachFreeUnderItsOwnKind) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    o.budgets.resident = 1 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    // Idle staging: a copy's staging memory goes back to the staging pool when the copy completes.
+    auto range = f.d().allocate(f.d().residentBudget(), 4 * KiB, "staged");
+    ASSERT_TRUE(f.d().stage(range)->commit());
+    f.d().flushUploads();
+    f.t->completeAll();
+    const uint64_t staging = detail::coreOf(f.d()).reclaimStats().stagingIdleBytes;
+    ASSERT_GT(staging, 0u);
+    // A kept range and a retired texture: let go while a frame is in flight (not freed at once).
+    auto holder = f.admit(0, 4 * KiB);
+    ASSERT_TRUE(holder);
+    f.d().allocate(f.d().residentBudget(), 8 * KiB, "kept").reset();
+    TextureDesc td;
+    td.format = Format::RGBA8Unorm, td.width = td.height = 32, td.usage = kTexSampled;
+    auto tex = f.d().allocateTexture(f.d().residentBudget(), td, "retired");
+    ASSERT_EQ(tex->state(), RangeState::Allocated);
+    tex.reset();
+    holder->release();
+    holder.reset();
+    // Frame chunks of every kind, idle: their going back to the pool is no reclaim's.
+    auto whole = f.admit(1 * MiB, 2 * MiB, 3 * MiB, 4 * MiB);
+    ASSERT_TRUE(whole);
+    whole->release();
+    whole.reset();
+    // A lowered limit marks the frame root's pressure: its idle chunks go, whatever the floor; staging and kept ranges
+    // are no pool's and stay under the floor; what was retired is freed.
+    f.d().frameBudget().setLimit(1 * KiB);
+    const Reclaimed r = f.d().reclaim();
+    ASSERT_TRUE(r);
+    EXPECT_TRUE(r.pressure);
+    EXPECT_EQ(r.frameBytes[size_t(FrameKind::Scratch)], 1 * MiB);
+    EXPECT_EQ(r.frameBytes[size_t(FrameKind::Stream)], 2 * MiB + 4 * KiB);
+    EXPECT_EQ(r.frameBytes[size_t(FrameKind::Readback)], 3 * MiB);
+    EXPECT_EQ(r.frameBytes[size_t(FrameKind::Textures)], 4 * MiB);
+    EXPECT_EQ(r.frameChunks, 5u);
+    EXPECT_EQ(r.stagingBytes, 0u);
+    EXPECT_EQ(r.keptBytes, 0u);
+    EXPECT_GT(r.retiredBytes, 0u) << "the texture let go on a frame's path";
+    EXPECT_EQ(r.freed(), 10 * MiB + 4 * KiB + r.retiredBytes);
+    EXPECT_EQ(f.t->framePool().bytes, 0u);
+    f.d().frameBudget().setLimit(64 * MiB);
+    // The device refusing memory marks pressure everywhere: the idle staging and the kept range go too.
+    f.t->refuseAllocationsAfter(0);
+    EXPECT_EQ(f.d().allocate(f.d().residentBudget(), 16 * KiB, "refused")->state(), RangeState::Refused);
+    f.t->refuseAllocationsAfter(~uint64_t(0));
+    const Reclaimed s = f.d().reclaim();
+    ASSERT_TRUE(s);
+    EXPECT_TRUE(s.pressure);
+    for (uint64_t b : s.frameBytes) EXPECT_EQ(b, 0u);
+    EXPECT_EQ(s.frameChunks, 0u);
+    EXPECT_EQ(s.stagingBytes, staging);
+    EXPECT_EQ(s.keptBytes, 8 * KiB);
+    EXPECT_EQ(s.retiredBytes, 0u);
+    EXPECT_EQ(s.freed(), staging + 8 * KiB);
+    // Nothing left: a step frees nothing, and says so.
+    const Reclaimed n = f.d().reclaim();
+    EXPECT_TRUE(n);
+    EXPECT_FALSE(n.pressure);
+    EXPECT_EQ(n.freed(), 0u);
+}
+
+// Reclaimed's bool is today's: whether the call was allowed. An `if` reads it; a conversion that is not asked for
+// does not compile. Refused on a frame-path thread, it is not allowed and does nothing.
+static_assert(!std::is_convertible_v<Reclaimed, bool>, "Reclaimed converts to bool only where asked");
+static_assert(std::is_constructible_v<bool, Reclaimed>, "if (d.reclaim()) still reads");
+TEST(FramePool, AReclaimRefusedOnTheFramePathIsNotAllowedAndFreesNothing) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto whole = f.admit(4 * MiB);
+    whole->release();
+    whole.reset();
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto frame = f.admit(4 * KiB);
+    ASSERT_TRUE(frame);
+    f.d().frameBudget().setLimit(1 * KiB);  // pressure: a step would free the idle chunk
+    auto rec = f.record(frame, b.build());
+    ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
+    Reclaimed inside;
+    inside.allowed = true;
+    rec->onSegment([&](SegmentEvent&) { inside = f.d().reclaim(); });
+    f.submitAll(rec);
+    frame->release();
+    f.t->completeAll();
+    EXPECT_FALSE(inside.allowed);
+    EXPECT_FALSE(inside);
+    EXPECT_EQ(inside.freed(), 0u);
+    EXPECT_FALSE(inside.pressure);
+    if (const Reclaimed r = f.d().reclaim())
+        EXPECT_GT(r.freed(), 0u) << "the owner's own call frees what the hook's did not";
+    else ADD_FAILURE() << "a reclaim on the owner's thread was not allowed";
+    f.d().frameBudget().setLimit(64 * MiB);
+}
+
+// A refusal at the pool's bound marks the root's pressure on each path that meets the bound: an admission, a
+// record-time placement, a growth whose bytes do not fit under the bound, and a staged copy refused by the resident
+// budget's limit. Each comes with nothing idle under the root, so a reclaim then frees nothing and is no pressure step;
+// the mark is held, and once a chunk goes idle under the root (below the 16 MiB floor) the next step frees it as one.
+// Unmarked, the floor keeps that chunk.
+namespace {
+void expectHeldMark(Fixture& f, const std::function<void()>& letGo, uint64_t idleBytes, FrameKind kind,
+                    const char* path) {
+    SCOPED_TRACE(path);
+    const Reclaimed none = f.d().reclaim();
+    EXPECT_TRUE(none);
+    EXPECT_FALSE(none.pressure) << "nothing idle under the mark: no pressure step";
+    EXPECT_EQ(none.freed(), 0u);
+    letGo();
+    const Reclaimed r = f.d().reclaim();
+    EXPECT_TRUE(r.pressure) << "the refusal's mark, held across the reclaim that freed nothing";
+    EXPECT_EQ(r.frameBytes[size_t(kind)], idleBytes);
+    EXPECT_EQ(r.frameChunks, 1u);
+}
+}  // namespace
+
+TEST(FramePool, AnAdmissionRefusedAtTheBoundWithNothingIdleMarksPressure) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    ASSERT_NE(frameOf(f, 4 * MiB), 0u);
+    f.t->completeAll();
+    auto whole = f.admit(2 * MiB);  // lent the idle 4 MiB chunk: the pool at its bound, the budget with room
+    ASSERT_TRUE(whole);
+    Reservation r;
+    r.scratch = 1 * MiB;
+    const Admission a = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_FALSE(a.frame || a.never) << a.what;
+    EXPECT_NE(a.what.find("at its bound"), std::string::npos) << a.what;
+    expectHeldMark(f, [&] { whole->release(); }, 4 * MiB, FrameKind::Scratch, "admission");
+}
+
+TEST(FramePool, APlacementRefusedAtTheBoundWithNothingIdleMarksPressure) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    ASSERT_NE(frameOf(f, 4 * MiB), 0u);
+    f.t->completeAll();
+    auto frame = f.admit(2 * MiB);  // lent the idle 4 MiB chunk: the pool at its bound, nothing idle
+    ASSERT_TRUE(frame);
+    Builder b;
+    b.compute({{b.scratch(1 * MiB), W, kStageCompute}, {b.readback(1 * MiB), W, kStageCompute}});
+    // The readback slot's new arena: charged at record, refused at the bound.
+    auto rec = f.d().record(frame, b.build());
+    ASSERT_EQ(rec->state(), RecordingState::Refused);
+    EXPECT_EQ(rec->refusalKind(), RefusalKind::Physical) << rec->refusal();
+    rec.reset();
+    expectHeldMark(f, [&] { frame->release(); }, 4 * MiB, FrameKind::Scratch, "placement");
+}
+
+TEST(FramePool, AGrowthThatWaitsPastTheBoundWithNothingIdleMarksPressure) {
+    DeviceOptions o;
+    o.budgets.frame = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    // Two 4 MiB chunks idle, one of each kind; two frames under a 2 MiB child are each lent one: nothing idle.
+    {
+        auto first = f.admit(4 * MiB, 0, 4 * MiB);
+        first->release();
+    }
+    Budget* child = f.d().frameBudget().child("child", 2 * MiB);
+    Reservation r1, r2;
+    r1.scratch = 512 * KiB, r2.readback = 1 * MiB;
+    Admission one = f.d().admit(*child, r1), two = f.d().admit(*child, r2);
+    ASSERT_TRUE(one.frame && two.frame) << one.what << two.what;
+    ASSERT_EQ(f.t->framePool().idleChunks, 0u);
+    bool granted = false;
+    EXPECT_EQ(two.frame->grow(kWholeFrame, 768 * KiB, [&](bool g, const std::string&) { granted = g; }), Grow::Waiting);
+    expectHeldMark(f, [&] { one.frame->release(); }, 4 * MiB, FrameKind::Scratch, "growth");
+    EXPECT_TRUE(granted) << "the release gave the child room";
+    two.frame->release();
+}
+
+TEST(FramePool, AStagedCopyRefusedByTheResidentLimitMarksItsRootsPressure) {
+    Fixture f;  // a resident budget of 64 KiB
+    auto range = f.d().allocate(f.d().residentBudget(), 32 * KiB, "big");
+    ASSERT_EQ(range->state(), RangeState::Allocated);
+    Reservation r;
+    r.scratch = 16 * KiB;
+    Admission a = f.d().admit(f.d().residentBudget(), r);  // a frame under the resident root: its pool holds a chunk
+    ASSERT_TRUE(a.frame) << a.what;
+    auto st = f.d().stage(range);
+    ASSERT_TRUE(st->bytes().empty()) << "the copy's 32 KiB do not fit beside 48 KiB charged";
+    st.reset();
+    expectHeldMark(f, [&] { a.frame->release(); }, 16 * KiB, FrameKind::Scratch, "staging");
+}
+
+// The reclaim thread acts on a held mark only when something is idle under its root: a mark with nothing idle makes
+// no step (it does not spin), and a chunk going idle under the marked root wakes it, which frees that chunk under the
+// floor (the idle step's delay set far off, so only the pressure step can).
+TEST(FramePool, TheReclaimThreadStepsOnAHeldMarkOnlyWhenAChunkIsIdleUnderIt) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB;
+    o.reclaimIdleMs = 600000;
+    Fixture f(DeviceClass::VulkanCore, o, true);
+    ASSERT_NE(frameOf(f, 4 * MiB), 0u);
+    f.t->completeAll();
+    auto whole = f.admit(2 * MiB);  // lent the idle 4 MiB chunk: the pool at its bound, the budget with room
+    ASSERT_TRUE(whole);
+    Reservation r;
+    r.scratch = 1 * MiB;
+    const Admission a = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_FALSE(a.frame || a.never) << a.what;
+    const auto& core = detail::coreOf(f.d());
+    const uint64_t runs = core.reclaimStats().runs;
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_EQ(core.reclaimStats().runs, runs) << "a held mark with nothing idle under it ran a step";
+    whole->release();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (f.t->framePool().freed == 0 && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    EXPECT_EQ(f.t->framePool().freed, 1u) << "the chunk that went idle under the mark was not freed";
+    EXPECT_EQ(core.reclaimStats().pressureFrees, 1u);
+    const uint64_t after = core.reclaimStats().runs;
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_EQ(core.reclaimStats().runs, after) << "the mark was not cleared by the step that freed under it";
 }
 
 TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {

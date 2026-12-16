@@ -671,7 +671,7 @@ public:
                 break;
             }
             case K::Reclaim: {
-                const bool ok = h_->d().reclaim();
+                const bool ok = h_->d().reclaim().allowed;
                 if (!ok) disagree("reclaim on the owner's thread returned false (gpu.h, Device::reclaim)");
                 break;
             }

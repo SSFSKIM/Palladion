@@ -2157,7 +2157,7 @@ class CountingDevice final : public gpu::Device {
     ++created;
     return d_->renderPipeline(d);
   }
-  bool reclaim() override { return d_->reclaim(); }
+  gpu::Reclaimed reclaim() override { return d_->reclaim(); }
   std::uint64_t errorCount() const override { return d_->errorCount(); }
   gpu::IncidentRead errors(std::uint64_t sinceId) const override { return d_->errors(sinceId); }
   std::uint64_t tableAddress() const override { return d_->tableAddress(); }
