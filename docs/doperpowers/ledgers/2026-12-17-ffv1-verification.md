@@ -106,3 +106,34 @@ including 2,909 uninterrupted. Tight hashes fall from 5,818 to 2,909;
 old-file check remain. This is **not** an observed hit rate, timing or
 a reduction in rendering. The 18-position physics witness changes all
 three parts, so it predicts zero reset skips under that assumption.
+
+## Moving work before close
+
+The independent check has a second use: take the encoder's outgoing
+packets as a proposed canonical stream, decode **that** stream while
+writing it and require an exact commitment match from the **closed**
+demux. This is a structural way to remove decoder work from the close
+tail, not a claim of less total work. In the separate `check_emit` arm:
+
+* Start a continuous decoder on the first outgoing packet. On marked
+  parts also start a new part decoder. Feed the actual packet that
+  will be handed to the mux, before the mux sees it. Use the paired
+  native comparison. An empty plan may predict a reset hit, but the
+  outgoing part commitment must equal the corresponding trusted one.
+* Flush both, require the complete old file digest, the writer's
+  trailer, I/O and closes. At this point the checked invocation is
+  known; there is **no** verified new file identity yet.
+* Read the entire candidate, validate and canonicalize, compare each
+  closed commitment to the checked stream and obtain the new whole
+  file digest. A final-packet change fails before publication even
+  when every planning decision was correct. The original full decoder
+  remains a separate control, not a prerequisite of this proposed arm.
+
+Fresh truth must already be available for the corresponding output
+position. If it comes from a later independent render, this arm cannot
+compare it early without deferring the decision. An early verifier
+also competes for CPU and must overlap codec memory, the application
+and output queues. Under the single-process probe there is no parallel
+execution. In a future overlapping design, keep packet ownership until
+both mux and verifier release it. Charge backlog, producer stalls and
+the last unfinished verifier work through publication.
