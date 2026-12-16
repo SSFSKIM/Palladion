@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <iostream>
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/check/calibrate.h"
@@ -41,6 +42,7 @@ static_assert(sizeof(ViewPush) == 64 && sizeof(OverlayPush) == 32 && sizeof(Capt
 
 struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
+  bool dense = false;
   Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink)
       : CompositeFrame(d, s, [&](size_t i, U k) {
           const U x = U(d.scene3->draws[i].model[k][12]);
@@ -122,7 +124,7 @@ struct Runner {
   std::shared_ptr<const Pipelines> pipelines;
 
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
-           U rows = 0) {
+           U rows = 0, bool dense = false) {
     auto p = builtin_preset("preview", *registry);
     ASSERT_TRUE(p);
     auto band = std::make_unique<schema::TuningEntryT>();
@@ -135,6 +137,7 @@ struct Runner {
     s.output_height = height;
     s.view_transform = std::move(view);
     Inputs data(d, s, local, shrink);
+    data.dense = dense;
     EXPECT_EQ(data.local(), local && steps >= 3 && d.overlay.size() <= 1);
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
@@ -253,6 +256,28 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   std::string why;
   runner.pipelines = Pipelines::warm(*runner.registry, *d, nullptr, &why);
   ASSERT_TRUE(runner.pipelines) << why;
+  // Worst-path one-step input: every pixel is an unresolved edge.
+  // A black overlay covers lane zero, the only lane carrying green.
+  // The others have HDR red that varies, to exercise the whole lookup.
+  for (const char* transform : {"test:reinhard-w4", "AgX", "ACES 2.1"}) {
+    Output whole, cut;
+    const auto d = scene_for(1, false, false, 42);
+    ASSERT_NO_FATAL_FAILURE(runner.run(*d, 1, transform, false, false, true, whole, 0, true));
+    ASSERT_NO_FATAL_FAILURE(runner.run(*d, 1, transform, false, false, true, cut, 7, true));
+    ASSERT_EQ(whole.picture, cut.picture);
+    ASSERT_EQ(whole.ids, cut.ids);
+    for (U i = 0; i < width * height; ++i) {
+      ASSERT_EQ(whole.ids[i], 43u) << i;
+      if (std::string_view(transform) != "test:reinhard-w4") continue;
+      const double red = (1 + i % 32) / 8.;
+      const double mapped = std::min(1., red * (1 + red / 16) / (1 + red));
+      const double encoded = 1.055 * std::pow(mapped, 1 / 2.4) - .055;
+      const double want = std::pow((.75 * encoded + .055) / 1.055, 2.4);
+      ASSERT_NEAR(whole.picture[i][0], want, .00001) << i;
+      ASSERT_EQ(whole.picture[i][1], 0.f) << i;
+      ASSERT_EQ(whole.picture[i][2], 0.f) << i;
+    }
+  }
   auto sliced = [&](const scene::FrameDescription& scene, U steps, const char* view, const Output& oracle,
                     U rows, bool local, bool ids) {
     SCOPED_TRACE(::testing::Message() << "rows " << rows << ", local " << local << ", ids " << ids);
