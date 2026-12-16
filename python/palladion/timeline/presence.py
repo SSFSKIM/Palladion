@@ -556,9 +556,26 @@ class PresenceMixin:
         for n in named.values():
             if n.parent is None:
                 root.add(n)  # the model draws it: on the scene, in the root's order below
+        # A fade's copy of its target (`FadeTransform`'s) is on screen where the model's lists
+        # hold it (a step's `copies`): Manim's play adds the group of every member that is not
+        # an introducer at its begin, a later Succession member's `Group(source, copy)`
+        # included, so the copy draws as made from the play's begin, not from its fade's
+        # set-up (CE 0.20.1's `Scene.add_mobjects_from_animations`, scene.py:523-533).
+        copy_ids = self._copy_ids()
         for nid in own:
-            if nid not in named:
-                self.write_presence(targets[nid], events[nid].events, nid in removed)
+            if nid in named:
+                continue
+            ids = copy_ids.get(nid)
+            if ids is not None:
+                evs, cur = [], False
+                for s in model.steps:
+                    v = any(i in s.copies for i in ids)
+                    if v != cur:
+                        evs.append(_Event(1.0 if v else 0.0, self.intervals[id(s.item)], s.edge, s.item, s.index,
+                                          span=v))
+                        cur = v
+                events[nid].events = evs  # the order's intro and outro read them (`_model_order`)
+            self.write_presence(targets[nid], events[nid].events, nid in removed)
         drawn = [{id(n) for n in s.drawn} for s in model.steps]
 
         def sources(items) -> set:  # the top nodes `items` replace
@@ -632,6 +649,21 @@ class PresenceMixin:
                 self.write_presence(target, evs, True)
         self.paint_order({}, after)  # the root's order, as the tree's: the ranks the arm writes decide
         arm.write_order(self, self._model_order(model, events, named, after, band_of or {}))
+
+    def _copy_ids(self) -> dict:
+        """`id(a fade's copy's top node) -> the ids its fade's SDK item goes by`, the keys of a
+        model step's `copies` (`listpresence._drawn_and_copies`)."""
+        from palladion.mobject.handle import family_nodes
+
+        root, out = self.core.root, {}
+        for it in self.items:
+            copies = getattr(it, "_copies", None)
+            if copies is None or getattr(it, "mobject", None) is None:
+                continue
+            for top in family_nodes(list(copies()), type(it).__name__):
+                if top.parent is root:
+                    out.setdefault(id(top), (id(it), id(played(it))))
+        return out
 
     def _model_order(self, model, events: dict, named: dict, after: dict, band_of: dict | None = None) -> ModelOrder:
         """The paint order before the timeline and at each boundary (`_model_presence`):
