@@ -31,7 +31,9 @@ struct SceneCacheCounts {
   std::uint64_t opened = 0;    // scenes opened (each creates an evaluator), cached or not
   std::uint64_t hits = 0;      // opens answered by a scene already open
   std::uint64_t evicted = 0;   // dropped by the bound or by clear()
-  std::uint64_t uncached = 0;  // wire containers offered: never kept (the evaluator refuses them today)
+  // Opens never kept: wire containers offered (the evaluator refuses them today), and opens with a
+  // test-only switch of D19 (OpenOptions::carry_off, unknown_read).
+  std::uint64_t uncached = 0;
   std::size_t entries = 0;
   double last_verify_ms = 0;   // the full verification of the last open's bytes (0 when the caller's container was)
 };

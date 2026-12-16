@@ -96,9 +96,16 @@ public:
         const DeviceClass cls = c.api == sc::Api::Metal ? DeviceClass::AppleTile : DeviceClass::VulkanCore;
         DeviceFacts facts = trace::factsFor(cls);
         facts.transferQueue = c.transfer;
+        // The variable as it was is restored: the GPU battery, which runs a witness in its own process
+        // (symcheck_witness.h), has it set for its own mutated devices.
+        const char* was = std::getenv("PALLADION_GPU_MUTATIONS");
+        const std::string before = was ? was : "";
         if (c.mutation != Mutation::None) setenv("PALLADION_GPU_MUTATIONS", "1", 1);
         t_ = TraceDevice::create(cls, facts, o);
-        if (c.mutation != Mutation::None) unsetenv("PALLADION_GPU_MUTATIONS");
+        if (c.mutation != Mutation::None) {
+            if (was) setenv("PALLADION_GPU_MUTATIONS", before.c_str(), 1);
+            else unsetenv("PALLADION_GPU_MUTATIONS");
+        }
         // A mutated device refuses indirect arguments a pass wrote (the hang rule); a trace device runs no kernel, so
         // here it records them and the checker judges what the mutation drops on the way to them.
         if (c.mutation != Mutation::None) detail::waiveIndirectHangRule(t_->device());

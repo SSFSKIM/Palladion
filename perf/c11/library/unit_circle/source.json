@@ -1,0 +1,18 @@
+{
+  "project": "precalc-unit-circle",
+  "scene": "S04_TheCircle",
+  "translation_sdk": "b60c79f4b",
+  "translation_sha256": "87c987a0da593f60d6890f1f9c4c88b7bf676a521017d987f399e39a55550698",
+  "frames": 1854,
+  "fps": 30,
+  "size": [
+    1280,
+    720
+  ],
+  "max_reference_pts_offset_frames": 0.0,
+  "reference_sha256": {
+    "scenes.py": "b1b81e51b2208136b7cd2faf87bbdc119c22c5156f47235a76e50726f7507ba6",
+    "style.py": "1d44da780a21fc1c8cf95c96b26b0c23bd13abdd0b6edd48531c9464c7720908",
+    "media/videos/scenes/720p30/S04_TheCircle.mp4": "5529a4a936dd3076446e32ae6768be1f13455ed26de4231fd844ed33f175aed0"
+  }
+}
