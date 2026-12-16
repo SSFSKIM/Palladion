@@ -504,6 +504,29 @@ TEST_P(Trace, CalibrateFilterQueuesBothBeforeWaitingAndReportsPreflight) {
   EXPECT_EQ(submitted(1)->segments.size(), 2u);
 }
 
+TEST_P(Trace, PreflightProbeReportsUnreadStampsAndStillRunsBothArms) {
+  if (GetParam() != gpu::DeviceClass::AppleTile) GTEST_SKIP();
+  CalibrateFilterConfig cfg;
+  cfg.preflight_only = true;
+  cfg.growing = {{64, 2}};
+  cfg.growing_k = {1};
+  cfg.split.clear();
+  // All submissions complete cleanly. Only the timestamps are unavailable.
+  td_->timestampChecks(false, true);
+  ::testing::internal::CaptureStdout();
+  const auto r = calibrate_filter_arm(ex_, cfg);
+  const std::string log = ::testing::internal::GetCapturedStdout();
+  EXPECT_TRUE(r.points.empty());
+  EXPECT_TRUE(r.fits.empty());
+  EXPECT_NE(log.find("preflight verdict=sample-count"), std::string::npos);
+  EXPECT_NE(log.find("preflight sample=49 "), std::string::npos);
+  EXPECT_NE(log.find("submission-pair segments=2 submissions=2"), std::string::npos);
+  EXPECT_NE(log.find("submission-pair segments=2 submissions=1"), std::string::npos);
+  const auto serials = td_->submitted();
+  ASSERT_FALSE(serials.empty());
+  EXPECT_EQ(td_->submission(serials.back())->segments.size(), 2u);
+}
+
 TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
   CalibrateFilterConfig cfg;
   cfg.radii = {1, 2};
@@ -582,7 +605,18 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   };
   CalibrateFilterResult r;
   cfg.points_file = path;
+  bool sealed_at_pair = false;
+  ex_.settle = [&] {
+    // The separate arm is the only three-submission burst. Even a hang at this point must leave
+    // a complete, readable sweep behind.
+    if (td_->pending().size() == 3) {
+      const auto written = read_calibration_artifact(path);
+      sealed_at_pair = written && written->points.size() == planned_points(cfg);
+    }
+    td_->completeAll();
+  };
   EXPECT_EQ(failures(cfg, &r), "");
+  if (GetParam() == gpu::DeviceClass::AppleTile) EXPECT_TRUE(sealed_at_pair);
   std::string e;
   const std::optional<CalibrationArtifact> a = read_calibration_artifact(path, &e);
   ASSERT_TRUE(a) << e;
@@ -597,6 +631,9 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   EXPECT_EQ(a->notes.front().rfind("calibrate-filter warmup shape=", 0), 0u) << a->notes.front();
   EXPECT_EQ(a->notes.back().rfind("calibrate-filter cold shape=", 0), 0u) << a->notes.back();
   if (GetParam() == gpu::DeviceClass::AppleTile) {
+    EXPECT_EQ(std::count_if(a->notes.begin(), a->notes.end(), [](const auto& n) {
+      return n.starts_with("calibrate-filter submission-pair ");
+    }), 2);
     // No answer to a preflight stamp: not even a partial sweep or a fit. An explicit refusal, not a
     // truncated artifact, reaches the refit.
     td_->timestampChecks(false, true);

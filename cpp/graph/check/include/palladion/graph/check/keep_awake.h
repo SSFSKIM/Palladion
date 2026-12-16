@@ -31,6 +31,7 @@ Preflight judge_preflight(std::span<const AwakeSample> samples);
 struct SubmissionArm {
   std::uint32_t submissions = 0;
   std::uint64_t wall_ns = 0;  // first submit (filler included) to measured completion, no recording or reading
+  bool answered = false;    // all six intervals were readable after clean completion
   AwakeSample sums;           // sums over the same tiny segments, by bracket
 };
 

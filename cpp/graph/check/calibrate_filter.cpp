@@ -62,6 +62,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   // Its file name alone is printed: the directory names the machine's user.
   const std::string record_name = cfg.points_file.substr(cfg.points_file.rfind('/') + 1);
   CalibrationArtifactWriter record;
+  bool ended = false;
   if (!cfg.points_file.empty() && !cfg.validate_only && !cfg.preflight_only) {
     std::string e;
     if (!record.open(cfg.points_file, calibrate_filter_specs(cfg.run_id, dev.deviceClass()), &e)) {
@@ -74,7 +75,9 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   const auto note = [&](const std::string& line) {
     std::printf("%s\n", line.c_str());
     std::fflush(stdout);
-    if (std::string e; record.is_open() && !record.failed() && !record.note(line, &e))
+    std::string e;
+    if ((record.is_open() && !record.failed() && !record.note(line, &e)) ||
+        (ended && !append_calibration_note(cfg.points_file, line, &e)))
       ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << ": " << e;
   };
   const std::size_t planned = planned_points(cfg);
@@ -97,7 +100,10 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   if (dev.deviceClass() == gpu::DeviceClass::AppleTile) awake.emplace(dev, base.settle);
   std::vector<std::uint64_t> handovers;
   const auto report_handovers = [&] {
-    if (handovers.empty()) return;
+    if (handovers.empty()) {
+      if (awake) note("calibrate-filter hand-over samples=0 median_ns=na min_ns=na max_ns=na");
+      return;
+    }
     std::ranges::sort(handovers);
     const auto n = handovers.size();
     note(fmt_line("calibrate-filter hand-over samples=%zu median_ns=%.1f min_ns=%.0f max_ns=%.0f (reported, never fitted)",
@@ -112,6 +118,11 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
         ADD_FAILURE() << error;
         return;
       }
+      if (!arm.answered) {
+        note(fmt_line("calibrate-filter submission-pair segments=2 submissions=%u wall_including_filler_ns=%.0f "
+                      "bracket_sums=unanswered (reported, never fitted)", arm.submissions, double(arm.wall_ns)));
+        continue;
+      }
       note(fmt_line("calibrate-filter submission-pair segments=2 submissions=%u wall_including_filler_ns=%.0f "
                     "handover_sum_ns=%.0f empty_sum_ns=%.0f work_sum_ns=%.0f (reported, never fitted)",
                     arm.submissions, double(arm.wall_ns), double(arm.sums.handover_ns), double(arm.sums.empty_ns),
@@ -121,9 +132,10 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   const auto filter_only = [](const Work& w) { return w.implementation == "g.run.filter"; };
   const std::function<bool(const RunTime&)> select =[](const RunTime& r) { return r.implementation == "g.run.filter"; };
   // One execution of a run (its K chunks bracketed once, beside the empty pair), as measure_point calls it.
+  enum class Arm { Sweep, Cold, Preflight };
   const auto once_for = [&](const ChunkKernels* k, const ChunkRun& c, const std::string& name,
-                            bool cold = false) -> std::function<RunExecution()> {
-    return [&, k, c, name, cold]() {
+                            Arm arm = Arm::Sweep) -> std::function<RunExecution()> {
+    return [&, k, c, name, arm]() {
       RunExecution x;
       std::string e;
       Run r = chunk_run(*k, c, name, ChunkBrackets::Once, &e);
@@ -132,7 +144,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
         return x;
       }
       r.empty_bracket = true;
-      if (awake && !cold) r.awake = &*awake;
+      if (awake && arm != Arm::Cold) r.awake = &*awake;
       r.bracket_only = filter_only;
       r.count_dispatches = true;
       r.recorded = std::make_shared<std::vector<std::vector<std::uint32_t>>>();
@@ -143,9 +155,10 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
         else if (r.awake) {
           // H, B and the filter are three pairs. g.encode follows the closing stamp.
           static_assert(7 < kCalibrationMaxCommits);
-          if (t.commits.size() != 1 || t.commits.front() != 7 || !t.handover_ns)
+          if (t.commits.size() != 1 || t.commits.front() != 7 || I.units[ui].empty_bracket != 2)
             x.error = name + ": expected the hand-over and seven commits in one measured submission";
-          else handovers.push_back(*t.handover_ns);
+          else if (t.handover_ns) handovers.push_back(*t.handover_ns);
+          else if (arm != Arm::Preflight) x.error = name + ": unanswered hand-over pair";
         }
       };
       const Outcome o = execute(k->exec, r);
@@ -168,7 +181,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   const auto tight = [&]() -> RunExecution {
     const auto* k = kernels_for(3, 1);
     if (!k) return {{}, "preflight: missing kernels"};
-    return once_for(k, {1, 80, 2}, "calibrate-filter.preflight")();
+    return once_for(k, {1, 80, 2}, "calibrate-filter.preflight", Arm::Preflight)();
   };
   if (cfg.validate_only) {
     const auto x = tight();
@@ -240,7 +253,6 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     }
   }
   // Truly cold (reported only): no filler. Compare to its matching warm point once pass 1 exists.
-  bool ended = false;
   std::function<void()> cold_report;
   if (!cfg.preflight_only && !cfg.split.empty() && !cfg.split_k.empty() && !cfg.radii.empty()) {
     const std::uint32_t radius = cfg.radii[cfg.radii.size() / 2], k = cfg.split_k[cfg.split_k.size() / 2];
@@ -250,7 +262,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     if (kk) {
       const std::uint32_t idle = out.measured ? cfg.cold_idle_ms : 0;
       std::this_thread::sleep_for(std::chrono::milliseconds(idle));
-      const RunExecution x = once_for(kk, ChunkRun{k, w, h / k}, name_of(shape, k, "cold"), true)();
+      const RunExecution x = once_for(kk, ChunkRun{k, w, h / k}, name_of(shape, k, "cold"), Arm::Cold)();
       std::string refusal = x.error;
       std::size_t brackets = 0;
       std::optional<std::uint64_t> first;
@@ -271,10 +283,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
           line += "first_ns=" + std::to_string(*first) + " warm_median_ns=" + (warm ? fmt_line("%.0f", double(*warm) / 1000.0) : "na") +
                   " ratio=" + (warm && *warm ? fmt_line("%.3f", double(*first) * 1000.0 / double(*warm)) : "na");
         line += " (reported, never fitted)";
-        std::printf("%s\n", line.c_str());
-        std::fflush(stdout);
-        if (std::string e; ended && !append_calibration_note(cfg.points_file, line, &e))
-          ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << ": " << e;
+        note(line);
       };
     }
   }
@@ -293,6 +302,8 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
                   awake->rounds(), double(cost), joined(costs).c_str(),
                   cost < 3'000'000 || cost > 4'000'000 ? "filler-outside-3-4-ms" : "none"));
     std::vector<AwakeSample> samples;
+    std::vector<std::string> table;
+    const auto ns = [](std::optional<std::uint64_t> x) { return x ? std::to_string(*x) : "na"; };
     for (std::size_t i = 0; i < kPreflightExecutions; ++i) {
       const auto x = tight();
       if (!x.error.empty() || x.units.size() != 1) {
@@ -300,22 +311,24 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
         break;
       }
       const RunTimes& t = x.units.front();
-      if (t.runs.size() != 2 || !t.runs[0].empty || !select(t.runs[1]) || !t.handover_ns ||
-          !t.runs[0].measured_ns || !t.runs[1].measured_ns) {
-        error = "missing hand-over, empty or filter bracket";
+      if (t.runs.size() != 2 || !t.runs[0].empty || !select(t.runs[1])) {
+        error = "missing empty or filter bracket";
         break;
       }
-      samples.push_back({*t.handover_ns, *t.runs[0].measured_ns, *t.runs[1].measured_ns});
+      const auto h = t.handover_ns, empty = t.runs[0].measured_ns, work = t.runs[1].measured_ns;
+      table.push_back(fmt_line("calibrate-filter preflight sample=%zu handover_ns=%s empty_ns=%s work_ns=%s", i,
+                               ns(h).c_str(), ns(empty).c_str(), ns(work).c_str()));
+      if (h && empty && work) samples.push_back({*h, *empty, *work});
     }
-    for (std::size_t i = 0; i < samples.size(); ++i) {
-      const auto& s = samples[i];
-      note(fmt_line("calibrate-filter preflight sample=%zu handover_ns=%.0f empty_ns=%.0f work_ns=%.0f", i,
-                    double(s.handover_ns), double(s.empty_ns), double(s.work_ns)));
-    }
+    for (const auto& line : table) note(line);
     const auto v = judge_preflight(samples);
-    note(fmt_line("calibrate-filter preflight verdict=%s shape=grow.80x2.r3 K=1 floor_ns=%.0f within_20us=%zu/%zu "
-                  "required=95%% empty_median_ns=%.1f required_lt_ns=10000", v.verdict.c_str(), double(v.floor_ns),
-                  v.within, samples.size(), v.empty_median_ns));
+    if (samples.size() != kPreflightExecutions)
+      note(fmt_line("calibrate-filter preflight verdict=sample-count shape=grow.80x2.r3 K=1 answered=%zu/%zu",
+                    samples.size(), kPreflightExecutions));
+    else
+      note(fmt_line("calibrate-filter preflight verdict=%s shape=grow.80x2.r3 K=1 floor_ns=%.0f within_20us=%zu/%zu "
+                    "required=95%% empty_median_ns=%.1f required_lt_ns=10000", v.verdict.c_str(), double(v.floor_ns),
+                    v.within, samples.size(), v.empty_median_ns));
     if (cfg.preflight_only || v.verdict != "pass") {
       report_handovers();
       if (!error.empty()) ADD_FAILURE() << "preflight: " << error;
@@ -375,8 +388,8 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     }
   production_chain_check(base, cfg, out);
   report_handovers();
-  if (awake) pairs();
-  // Ended only whole, before the fits. A point skipped (its kernels, a split that does not divide) or a failed write leaves the artifact
+  // Seal the sweep before the report-only pair submits any GPU work. Even a hang there must leave a
+  // complete artifact for the refit. A point skipped (its kernels, a split that does not divide) or a failed write leaves the artifact
   // without its end line, which no refit reads as complete.
   if (record.is_open()) {
     std::string e;
@@ -392,6 +405,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
       std::fflush(stdout);
     }
   }
+  if (awake) pairs();
   if (cold_report) cold_report();
   out.fits = fit_filter_points(out.points, cfg.run_id, dev.deviceClass());
   overcharge_check(cfg, out);

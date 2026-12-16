@@ -165,11 +165,12 @@ SubmissionArm KeepAwake::submission_arm(bool separate, std::string& error) const
   const std::array<gpu::SegmentRef, kSegments> refs{{{tiny.rec, 0}, {tiny.rec, 1}}};
   if (!launch(refs, separate, &out.wall_ns, error)) return out;
   out.submissions = separate ? kSegments : 1;
+  out.answered = true;
   for (std::uint32_t i = 0; i < kSegments; ++i) {
     const auto add = [&](std::uint32_t a, std::uint32_t b, std::uint64_t& sum) {
       const auto start = tiny.rec->timestamp(i * kPasses + a), end = tiny.rec->timestamp(i * kPasses + b);
       if (!start || !end || *end < *start || *start == gpu::kTimestampNotYet || *end == gpu::kTimestampNotYet)
-        error = "submission pair: unanswered bracket";
+        out.answered = false;
       else sum += *end - *start;
     };
     add(0, 1, out.sums.handover_ns);

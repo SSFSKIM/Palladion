@@ -385,8 +385,10 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
     if (u.empty_bracket == 2 && a == 0) {
       if (z != 1) return fail(at + ": the hand-over bracket holds passes");
       const auto start = read_stamp(recording, a), end = read_stamp(recording, z);
-      if (!start || !end || *end < *start) return fail(at + ": unanswered hand-over pair");
-      out.handover_ns = *end - *start;
+      // A device can complete cleanly without answering a stamp. As for a missing work or empty
+      // stamp, let the caller report the other brackets and distinguish this from a failed execution.
+      if (start && end && *end >= *start) out.handover_ns = *end - *start;
+      else ++out.unanswered;
       continue;
     }
     const bool empty = u.empty_bracket >= 0 && std::uint32_t(u.empty_bracket) == a;
