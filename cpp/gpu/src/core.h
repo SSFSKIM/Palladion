@@ -572,7 +572,11 @@ public:
     // Create: before a creation's driver call; Made: after it (refused or made), before the lock is taken again.
     // Freed: the reclaim step's frees made, before it takes the lock again. Driven: a creation's driver call returned,
     // before the core counts what it made.
-    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven };
+    // Claimed: a chunk made for a call's retry (makeChunk) published under the lock, the lock released, the retry not
+    // yet begun.
+    enum class ParkPoint : uint8_t {
+        Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven, Claimed,
+    };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
     virtual void releasePark(ParkPoint) = 0;              // it goes on, as does any later arrival
@@ -593,6 +597,30 @@ void noteRefusal(std::string why, bool memory = false);
 std::string takeRefusal(bool* memory = nullptr);
 // Testing: the readers of carried slots a frame retains (its kept slots' and its live recordings' bindings').
 size_t retainedReaders(Frame&);
+// Testing (the frame pool's need cases and the interleaving check, tests/core_test.cpp): a root's frame pool as the
+// layer sees it under its lock. `retiring`: its chunks whose free has started (the reclaim step frees them; counted as
+// returned). A need: its owner's id (0: one the layer keeps without an owner), and either a chunk of `kind` and
+// `bytes` or, `room`, that many bytes of room under the bound.
+struct PoolChunkView {
+    MemKind kind = MemKind::Scratch;
+    uint64_t bytes = 0, id = 0;
+};
+struct PoolNeedView {
+    uint64_t owner = 0;
+    bool room = false;
+    MemKind kind = MemKind::Scratch;
+    uint64_t bytes = 0;
+};
+struct PoolView {
+    uint64_t limit = 0, held = 0, retiring = 0;
+    std::vector<PoolChunkView> idle, claimed, retiringChunks;
+    std::vector<PoolNeedView> needs;
+};
+PoolView poolView(Device&, Budget& root);
+// Testing: the owner id of a refused admission's need (0: none), as poolView names it.
+uint64_t needOwner(const Admission&);
+// Testing: an admission that presents what `previous` returned (its need), as the frame loop's retry does.
+Admission admitPresenting(Device&, Budget&, const Reservation&, Admission& previous);
 // Testing: how many credits that made room this thread has made, on any device.
 uint64_t creditsOnThisThread();
 // Testing: whether any thread holds the device's lock (no callback of the layer runs under it), asked from another

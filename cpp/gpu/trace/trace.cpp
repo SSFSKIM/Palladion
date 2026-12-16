@@ -105,6 +105,24 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t liveBytes = 0;
     Serial holdUntil = 0;  // testing (holdFrees): frees answer this serial until it has ended
     uint64_t heldFrees = 0;
+    // Testing (parkFrees): memory answered held is released by the device as `holdUntil` lands (Metal's park), and a
+    // later ask of it only acknowledges. By id: the serial it waits for; then released, awaiting the acknowledgement.
+    bool parkMode = false;
+    std::map<uint64_t, Serial> parkedFrees;
+    std::set<uint64_t> releasedParked;
+    // Under m: the memory of `id` leaves the device (a free that releases).
+    void release(uint64_t id, uint64_t bytes) {
+        detail::countDriver(detail::DriverOp::Released, detail::DriverClass::Memory);
+        auto it = live.find(id);
+        if (it == live.end()) {
+            ++badFrees;
+            return;
+        }
+        liveBytes -= it->second.size;
+        releasedHere(bytes);
+        freed.emplace(it->second.size, std::make_pair(id, std::move(it->second.bytes)));
+        live.erase(it);
+    }
     uint64_t clock = 1000;
     // Armed failures (armNext): serials the device reports failed when they complete.
     bool failNext = false, dropNext = false, throwNext = false;
@@ -307,20 +325,16 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     Serial free(const detail::Allocation& a) override {
         const bool underLock = detail::layerLocksHeld() > 0;
         std::lock_guard<std::mutex> l(m);
-        if (const Serial h = held()) return h;
+        if (releasedParked.erase(a.id)) return 0;  // released as its serial landed: acknowledged
+        if (auto it = parkedFrees.find(a.id); it != parkedFrees.end()) return it->second;
+        if (const Serial h = held()) {
+            if (parkMode) parkedFrees[a.id] = h;
+            return h;
+        }
         if (underLock) ++freedUnderLock;
-        detail::countDriver(detail::DriverOp::Released, detail::DriverClass::Memory);
         named(a.id, "freed allocation");
         if (a.texture) named(a.texture, "freed texture");
-        auto it = live.find(a.id);
-        if (it == live.end()) {
-            ++badFrees;
-            return 0;
-        }
-        liveBytes -= it->second.size;
-        releasedHere(a.bytes);
-        freed.emplace(it->second.size, std::make_pair(a.id, std::move(it->second.bytes)));
-        live.erase(it);
+        release(a.id, a.bytes);
         return 0;
     }
     bool countsReleases() const override { return true; }
@@ -538,6 +552,16 @@ void TraceDevice::Backend::submit(const std::shared_ptr<const detail::Submission
 
 void TraceDevice::Backend::landed(Serial serial) {
     if (serial > ended.load()) ended.store(serial);
+    for (auto it = parkedFrees.begin(); it != parkedFrees.end();) {  // Metal's park: released as its serial lands
+        if (it->second > serial) {
+            ++it;
+            continue;
+        }
+        auto lv = live.find(it->first);
+        if (lv != live.end()) release(it->first, lv->second.size);
+        releasedParked.insert(it->first);
+        it = parkedFrees.erase(it);
+    }
     auto it = inFlight.find(serial);
     if (it == inFlight.end()) return;
     for (TraceList* tl : it->second) activeLists.erase(tl);
@@ -727,6 +751,12 @@ void TraceDevice::refuseAllocationsAfter(uint64_t count) {
 void TraceDevice::holdFrees(Serial until) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->holdUntil = until;
+}
+
+void TraceDevice::parkFrees(Serial until) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->holdUntil = until;
+    backend_->parkMode = until != 0;
 }
 
 uint64_t TraceDevice::heldFrees() const {

@@ -2969,7 +2969,9 @@ class CountingDevice final : public gpu::Device {
   gpu::Budget& derivedBudget() override { return d_->derivedBudget(); }
   gpu::Budget& frameBudget() override { return d_->frameBudget(); }
   gpu::Budget& surfaceBudget() override { return d_->surfaceBudget(); }
-  gpu::Admission admit(gpu::Budget& b, const gpu::Reservation& r) override { return d_->admit(b, r); }
+  gpu::Admission admit(gpu::Budget& b, const gpu::Reservation& r, gpu::NeedHandle n) override {
+    return d_->admit(b, r, std::move(n));
+  }
   std::uint64_t frameCharge(const gpu::Reservation& r) const override { return d_->frameCharge(r); }
   std::uint64_t growCharge(std::uint64_t n) const override { return d_->growCharge(n); }
   std::uint64_t stagingCharge(std::uint64_t n) const override { return d_->stagingCharge(n); }
@@ -3010,7 +3012,7 @@ class CountingDevice final : public gpu::Device {
     ++created;
     return d_->renderPipeline(d);
   }
-  bool reclaim() override { return d_->reclaim(); }
+  gpu::Reclaimed reclaim() override { return d_->reclaim(); }
   std::uint64_t errorCount() const override { return d_->errorCount(); }
   gpu::IncidentRead errors(std::uint64_t sinceId) const override { return d_->errors(sinceId); }
   std::uint64_t tableAddress() const override { return d_->tableAddress(); }
