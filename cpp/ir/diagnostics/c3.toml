@@ -143,8 +143,8 @@ fix = "No form of this builds yet: this build does not order two writes of one p
 
 [BAKE_LIVE_OBJECT_WRITE]
 severity = "error"
-summary = "A Python stepped bake's step wrote a node of an object a play animates, while the play runs, by a path other than the play's copies (the real object through a captured name, or another object's updater). Manim's play rewrites the object from its copies each frame, so the release draws the play's value there and not the write. The message names the updater and its line, the node and property written, the frame and the play."
-fix = "No form of this builds yet: this build does not yet drop a write that the play rewrites in the same frame."
+summary = "A Python stepped bake's step wrote a node of an object a play animates, while the play runs, from another object's updater (through a captured name). Manim runs the scene's updaters after each animation's interpolation in a frame, so the release draws that write over the play's value in that frame; only a write made before the interpolation, by an updater running on the play's own copies, is overwritten by the play. The message names the updater and its line, the node and property written, the frame and the play."
+fix = "No form of this builds yet: this build does not yet draw a step's write over the value a play gives the same property in the same frame."
 
 [BAKE_ANIMATED_READ]
 severity = "error"

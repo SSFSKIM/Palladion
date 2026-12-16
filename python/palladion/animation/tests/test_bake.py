@@ -652,7 +652,7 @@ def _refused_live(s, path: str, play: str):
     msg = str(err.value)
     assert f"writes translation of Dot['x'] at frame 2 through {path}, while {play} at test_bake.py:" in msg
     assert "animates Dot['x'] over frames 2 to " in msg
-    assert "so the release draws the play's value there, not this write." in msg
+    assert "after the play's interpolation in that frame, so the release draws this write over the play's value there." in msg
     assert msg.count(" Fix: ") == 1
     with pytest.raises(DiagnosticError, match="BAKE_NEEDS_RUNNER"):  # nothing was published
         s.to_wire()

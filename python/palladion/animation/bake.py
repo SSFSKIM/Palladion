@@ -2178,11 +2178,12 @@ class _Loop:
 
     def _refuse_live_object(self, targets, run, origin, k: int) -> None:
         """A write by a baked call, at frame `k`, of a node a play animates over frames that hold
-        `k`, made by another object's updater: Manim's play rewrites the object from its copies
-        in that frame, so the release draws the play's value, not the write. Refused by name,
-        facts only (`BAKE_LIVE_OBJECT_WRITE`). A write of the call's own object, by any name
-        (the argument is the object itself), is the hold's refusal while the bake draws no
-        copies (`_refuse_held`)."""
+        `k`, made by another object's updater: Manim runs the scene's updaters after the play's
+        interpolation in each frame, so the release draws the write over the play's value (only
+        a write by an updater on the play's copies, before the interpolation, is overwritten).
+        This build does not order the two yet: refused by name (`BAKE_LIVE_OBJECT_WRITE`). A
+        write of the call's own object, by any name (the argument is the object itself), is the
+        hold's refusal while the bake draws no copies (`_refuse_held`)."""
         if not self.plays or not targets:
             return
         own = {id(x.node) for x in run.handle.get_family() if getattr(x, "node", None) is not None}
@@ -2197,9 +2198,9 @@ class _Loop:
                     raise _diagnostic("BAKE_LIVE_OBJECT_WRITE",
                                       f"{_updater_name(fn)} writes {prop} of {_node_text(node)} at frame {k} through "
                                       f"{self._path(node, run)}, while {_play(it)} at {_where(it.site)} animates "
-                                      f"{_node_text(node)} over frames {a} to {b}; Manim's play rewrites it from its "
-                                      "copies in that frame, so the release draws the play's value there, not this "
-                                      "write.", _site(fn))
+                                      f"{_node_text(node)} over frames {a} to {b}; Manim runs this updater after "
+                                      "the play's interpolation in that frame, so the release draws this write over "
+                                      "the play's value there.", _site(fn))
 
     def _argument_reaches(self, node, own) -> bool:
         n = node
