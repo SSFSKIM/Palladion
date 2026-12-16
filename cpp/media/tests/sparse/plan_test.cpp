@@ -50,3 +50,33 @@ TEST(SparsePlan, DoesNotAllocateAnOversizedPatch) {
     EXPECT_EQ(plan(l, 516, 34, 544, tiles).route, Route::Invalid);
 }
 }
+
+#include "stage.h"
+
+namespace palladion::sparse {
+TEST(Staging, CropLastLumaAndChromaAndNeverCopyOldPatches) {
+    // 3 columns x 2 rows of 64x4 tiles. Last column and row are partial.
+    constexpr U w = 132, h = 6, bytes = w*h*3/2;
+    std::vector<std::byte> base(bytes,std::byte{7});
+    constexpr U ids[]{1,5};
+    std::vector<std::byte> compact(2*384);
+    for (U i=0; i<12; ++i)
+        for (U j=0; j<64; ++j) compact[i*64+j] = std::byte(8*i+j);
+    auto got = stage(w,h,base,ids,compact);
+    ASSERT_EQ(got.size(),bytes);
+    // Derive the answer by destination row, including UV rows 6–8.
+    for (U y=0; y<9; ++y) for (U x=0; x<w; ++x) {
+        U want = 7;
+        if (x>=64 && x<128 && (y<4 || y==6 || y==7))
+            want = 8*(y<4 ? y : y+2)+x-64;
+        if (x>=128 && (y==4 || y==5 || y==8))
+            want = 8*(y==8 ? 10 : y)+x-128;
+        ASSERT_EQ(got[y*w+x],want) << x << "," << y;
+    }
+    EXPECT_EQ(stage(w,h,base,{},{}),std::vector<uint8_t>(bytes,7));
+    EXPECT_THROW(stage(w,h,base,ids,PlaneBytes(compact).first(767)),std::invalid_argument);
+    for (std::vector<U> bad : {std::vector<U>{1,6},{5,1},{1,1}})
+        EXPECT_THROW(stage(w,h,base,bad,compact),std::invalid_argument);
+    EXPECT_THROW(stage(w,h,PlaneBytes(base).first(bytes-1),ids,compact),std::invalid_argument);
+}
+}
