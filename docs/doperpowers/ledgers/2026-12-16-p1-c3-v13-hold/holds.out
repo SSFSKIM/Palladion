@@ -1,0 +1,42 @@
+Python stepped bake, explicit manim clock. Release CE 0.20.1.
+SDK ae6ffbaaf on d97977998. Native tree (SHA-verified):
+6ce0dc83d64388f929490091bb9824d5456c6e27a6bd44280b05a63d1b9c5da3
+
+P2 release grid, compared without alignment. test_bake_holds.py builds
+a second scene with first-compile samples and verifies the package with
+bake.accept before evaluation. The position of the item written (x or w)
+and y's centre agree at every drawn frame to <1e-6 px at 135 px/unit.
+An explicit carrier on AnimationGroup(Wait(...), group=x) has no copy
+updaters; the release clock already suspends and resumes it. Exact keeps
+its hold refusal and names the tested clock remedy on these eleven rows.
+
+release_parity_       row   frames   package bytes   track rows
+floor_step              0       20            6720           21
+floor_step              1       30            6936           31
+floor_argument          0       20            7808           21
+floor_argument          1       30            8024           31
+back_to_back            0       30            7064           31
+back_to_back            1       30            8152           31
+back_to_back           10       40            9232           41
+back_to_back           11       40           10320           41
+back_to_back           12       40            8128           41
+back_to_back           13       40            9216           41
+back_to_back           14       50            8320           51
+
+One BakedTrackData per package, values length (duration+1)*3. The final
+sample is 24 bytes of translation data, used at the end of the StepClip;
+no row here crosses the power-of-two padding threshold in bake._playback.
+The evaluation command includes the endpoint by default (pld_ir.cpp,
+evaluate); it adds no bytes to the package. PackageFrames::frame_count()
+is duration(), and jobs.cpp frames_of rejects a requested frame equal to
+that count. There is no additional rendered frame.
+
+Residue (both clocks still refuse; no clock remedy on exact):
+forms_step and forms_argument, rows 0 and 1: four manim nesting refusals;
+exemption, rows 0 and 1: two manim live-copy refusals at _calls.
+All six are hold refusals on exact.
+
+Stateful control, CE renderer stub at 10 fps. Each call increments n
+and shifts by (n/100 + dt) RIGHT. Wait(.3), hold(.5), Wait(.5):
+x = .03 .16 .30 .35 .35 .35 .35 .35 .65 .85 1.06 1.28 1.51.
+The first frame after release includes resume and wait-entry zero calls.

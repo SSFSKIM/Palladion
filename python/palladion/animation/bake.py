@@ -3087,18 +3087,47 @@ class _Loop:
     def _held(self, run):
         """`(frame, refusal)` for a run whose handle a play suspends within its window, raised at
         the run's first call from that play's first frame on (after the call's writes are
-        checked against the plays, `_refuse_live_object`); None for a run no play holds. The
-        bake does not step around a hold yet (head 1 splits a traced step clip around it; the
-        default clock's calls do not skip it)."""
+        checked against the plays, `_refuse_live_object`); None where the schedule
+        already models every hold. On Manim's clock the producer suspends
+        the explicit carrier, including its resume and zero-time calls.
+        A bare Wait has no animated copy to step. The default clock's
+        calls do not skip the hold."""
+        from palladion.mobject.animate import AnimationBuilder
+        from palladion.timeline.animation import Sequential, Wait
+        from palladion.timeline.composition import AnimationGroup
+
         from .schedule import suspenders
 
         h = run.handle
+        manim = self.compiler.frame_clock == "manim"
+
+        def plain(it):
+            return (type(it) is AnimationGroup and it.group is h and it.suspend_mobject_updating
+                    and len(it.animations) == 1 and type(it.animations[0]) is Wait
+                    and self.compiler.root_child(it) is it)
+
+        def clock_remedy():
+            # Only promise the other clock for a series of these holds,
+            # waits and simple shifts away from the carrier.
+            if len(self.p.runs) != 1:
+                return False
+            for item in self.compiler.items:
+                if item._at is not None or item._until is not None:
+                    return False
+                if type(item) in (Sequential, Wait) or plain(item):
+                    continue
+                if not (type(item) is AnimationBuilder and item.length[0] == "fixed"
+                        and len(item._calls) == 1 and item._calls[0][0] == "shift"
+                        and not any(m is h for m in item.mobject.get_family())):
+                    return False
+            return True
+
         for x in h.get_family():
             node = getattr(x, "node", None)
             if node is None:
                 continue
             got = [(it, iv) for it, iv in suspenders(self.compiler, node)
-                   if not self.p.sched.clock.disjoint(it, iv, run.start, run.end)]
+                   if not self.p.sched.clock.disjoint(it, iv, run.start, run.end) and not (manim and plain(it))]
             if got:
                 from .updaters import _play
 
@@ -3107,9 +3136,12 @@ class _Loop:
                 # under Manim's clock a suspension's span not an item's own is read as its item's
                 manim_unmapped = self.compiler.frame_clock == "manim" and _item_of(self.compiler, iv) is None
                 a = _frames(self.compiler, it if manim_unmapped else iv, f"{_play(it)}'s hold")[0]
+                why = "a bake does not step around a hold yet."
+                if not manim and plain(it) and clock_remedy():
+                    why = ('the default clock steps through that hold. Use Scene(frame_clock="manim") so the '
+                           "updater pauses during the hold and its call timing at play boundaries matches Manim.")
                 return a, UpdaterRefused(f"{_updater_name(fn)} steps {h!r} in Python, and {_play(it)} at "
-                                         f"{_where(it.site)} suspends it within its window: a bake does not step "
-                                         "around a hold yet.")
+                                         f"{_where(it.site)} suspends it within its window: {why}")
         return None
 
     def _plays(self) -> list:
