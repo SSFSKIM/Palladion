@@ -4832,6 +4832,7 @@ TEST(FramePool, TheLoopsSmallestWorldSubmitsAfterOneUnwind) {
     unit.scratch = 1 * MiB;
     int unwinds = 0;
     bool submitted = false;
+    Serial produced = 0, readAt = 0;
     for (int attempt = 0; attempt < 4 && !submitted; ++attempt) {
         Admission producer = f.d().admit(f.d().frameBudget(), unit);
         ASSERT_TRUE(producer.frame) << producer.what;
@@ -4845,8 +4846,10 @@ TEST(FramePool, TheLoopsSmallestWorldSubmitsAfterOneUnwind) {
             rb.compute({{rb.product(false), R, kStageCompute}, {rb.scratch(1 * MiB), W, kStageCompute}});
             auto read = f.record(reader.frame, rb.build(), Bindings{{{p, 0, nullptr, 0}}});
             ASSERT_EQ(read->state(), RecordingState::Recording) << read->refusal();
-            f.submitAll(made);
-            f.submitAll(read);
+            produced = f.submitAll(made);
+            readAt = f.submitAll(read);
+            ASSERT_NE(produced, 0u) << made->refusal();
+            ASSERT_NE(readAt, 0u) << read->refusal();
             producer.frame->release();
             reader.frame->release();
             submitted = true;
@@ -4876,6 +4879,10 @@ TEST(FramePool, TheLoopsSmallestWorldSubmitsAfterOneUnwind) {
                            << " unwinds";
     EXPECT_EQ(unwinds, 1);
     f.t->completeAll();
+    if (submitted) {
+        EXPECT_EQ(f.d().wait(produced).outcome, Outcome::Completed);
+        EXPECT_EQ(f.d().wait(readAt).outcome, Outcome::Completed);
+    }
     EXPECT_EQ(f.t->framePool().bytes, 2 * MiB) << "the round's two 1 MiB chunks, made after the 4 MiB one was freed";
 }
 
