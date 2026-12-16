@@ -780,6 +780,7 @@ def _remedy(item, root, role, held: Held, held_of) -> str:
     objects Manim holds there by then, flat and by identity (`_flat`); first, a node that
     draws a shape of its own made a VGroup led by a new shape; where a listed object's class
     and line are another's too, the generic remedy, naming no object."""
+    edges: list = []
     try:
         entries, drawn, edges, expanded = _flat(root, held, held_of)
     except _NoFlat:
@@ -794,9 +795,10 @@ def _remedy(item, root, role, held: Held, held_of) -> str:
         if any(len(descs.get(_desc(h), ())) > 1 for _, h in entries):
             entries = None
     if entries is None:
-        them = _and(list(dict.fromkeys(f"the {_cls(e.item)} at {_site(e.item)}" for e in held.edges)))
-        return (f"in place of {_desc(root)}, name the objects Manim's {_desc(held.owner)} holds by then: each target "
-                f"of {them} in its source's place (objects here share a class and line, so they are not listed)")
+        them = _and(list(dict.fromkeys(f"the {_cls(e.item)} at {_site(e.item)}" for e in (edges or held.edges))))
+        return (f"in place of {_desc(root)}, name the objects Manim holds there by then: what was authored there, "
+                f"with each target of {them} in its source's place (objects here share a class and line, so they "
+                "are not listed)")
 
     def named(k, h) -> str:
         if k == "own":

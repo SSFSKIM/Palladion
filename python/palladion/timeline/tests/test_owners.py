@@ -603,7 +603,7 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
     assert call == final  # satisfied by hand, it builds
 
 
-WORDED = ["plain", "nested", "chain", "taken_out", "same_play", "row3", "row9", "row17", "variadic", "both"]
+WORDED = ["plain", "nested", "chain", "taken_out", "same_play", "row3", "row9", "row17", "variadic"]
 
 
 @pytest.mark.parametrize("name", WORDED)
@@ -625,6 +625,43 @@ def test_a_later_uses_remedy_as_worded_ends_with_manims_objects_on_screen(name, 
     assert {k: ev.visible(k, last) for k in want} == want, call
 
 
+def test_two_owners_written_into_are_both_named_flat_and_end_off_screen_as_manims(pld_ir):
+    """`both`'s shape, each object on a line of its own: the fade of a group of two owners,
+    each written into, names every object Manim holds there, those of the owner the facts do
+    not name too, so the remedy as worded meets no second refusal; everything ends off, as in
+    Manim. (`both` itself, made on shared lines, gets the rule: `..._gets_the_rule_...`.)"""
+    def make(call=None):
+        p = Square()
+        r = Circle()
+        q = Square()
+        w = Circle()
+        t = Triangle()
+        u = Star()
+        g, h = VGroup(p, r), VGroup(q, w)
+        pair = Group(g, h)
+        rt, ru = ReplacementTransform(p, t), ReplacementTransform(q, u)
+        out = _ev(call) if call else FadeOut(pair)
+        ns = keyed(p=p, r=r, q=q, w=w, t=t, u=u) | dict(g=g, h=h, pair=pair)
+        return scene(pair, timeline=Sequential(rt, ru, out)), ns, dict(rt=rt, ru=ru, out=out)
+
+    s, ns, items = make()
+    err = refused(s)
+    call = _worded_call(err, "FadeOut(pair)", items, ns)
+    assert call == "FadeOut(t, r, u, w)", call
+    s, ns, _ = make(call)
+    ev, last = _evaluated(pld_ir, s)
+    assert not any(ev.visible(k, last) for k in ("p", "r", "q", "w", "t", "u"))
+
+
+def test_both_made_on_shared_lines_gets_the_rule_and_no_object():
+    s, handles, items = MAKERS["both"]()
+    err = refused(s)
+    fix = str(err).split(O.REMEDY, 1)[1]
+    assert fix.startswith(f"in place of {made(handles['pair'])}, name the objects Manim holds there by then: what was "
+                          f"authored there, with each target of {it(items['rt'])} and {it(items['ru'])} in its source's "
+                          "place (objects here share a class and line, so they are not listed)"), fix
+
+
 def test_an_equation_whose_glyphs_share_a_line_gets_the_rule_and_no_object():
     """Glyphs share their equation's class and line, so the remedy names no object: it
     states which objects to name instead."""
@@ -632,9 +669,9 @@ def test_an_equation_whose_glyphs_share_a_line_gets_the_rule_and_no_object():
         s, handles, items = MAKERS["equation"]()
         err = refused(s)
     fix = str(err).split(O.REMEDY, 1)[1]
-    assert fix.startswith(f"in place of {made(handles['eq'])}, name the objects Manim's {made(handles['eq'])} holds "
-                          f"by then: each target of {it(items['rt'])} in its source's place (objects here share a class "
-                          "and line, so they are not listed)"), fix
+    assert fix.startswith(f"in place of {made(handles['eq'])}, name the objects Manim holds there by then: what was "
+                          f"authored there, with each target of {it(items['rt'])} in its source's place (objects here "
+                          "share a class and line, so they are not listed)"), fix
 
 
 def test_an_owner_that_draws_itself_is_made_a_group_led_by_a_new_shape_and_the_remedy_keeps_that_shape(pld_ir):
