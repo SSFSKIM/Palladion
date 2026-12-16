@@ -108,20 +108,24 @@ class Off:
 
 
 def _holds_expr(value) -> bool:
+    """Whether `value` holds an expression that varies (a constant one is its number)."""
     from palladion.expr import Expr
 
+    def varies(v) -> bool:
+        return isinstance(v, Expr) and bool(v.has_time or v.has_runtime_input or v.has_param or v.has_loop)
+
     if isinstance(value, Expr):
-        return True
+        return varies(value)
     if isinstance(value, (tuple, list)):
         return any(_holds_expr(v) for v in value)
     if isinstance(value, np.ndarray) and value.dtype == object:
-        return any(isinstance(v, Expr) for v in value.ravel())
+        return any(varies(v) for v in value.ravel())
     return False
 
 
 def _number(value) -> np.ndarray | None:
-    """The read's value as floats, or None where it is not numbers (an expression, which
-    converting would refuse as a concrete read)."""
+    """The read's value as floats, or None where it is not numbers (an expression that
+    varies, which converting would refuse as a concrete read)."""
     if _holds_expr(value):
         return None
     try:
