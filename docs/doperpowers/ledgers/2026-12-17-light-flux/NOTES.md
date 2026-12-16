@@ -270,9 +270,9 @@ on average and pays cropping, 102 angular integrals (p99 184) and peak
 evaluation. Contrast 415 physical card tests and 38 BRDF evaluations
 at 64 draws, 6,649 and 611 at 1,024 draws. Not a cost equivalence.
 
-### Next falsifier: correct the warp, not just its amplitude
+## Experiment E — correct the warp, not just its amplitude
 
-**Unmeasured derivation.** The affine numerator in B cannot represent the
+**Derivation.** The affine numerator in B cannot represent the
 first asymmetric change to the *denominator* of the glossy peak. A candidate
 for the oblique-view error in D is to include that change without sampling.
 In dimensionless coordinates u, write v=(q,c), d=u+q/c, t=q·d and
@@ -304,3 +304,53 @@ not a bound in its tails. The key tests are pointwise convergence as α
 shrinks at fixed d/α, then absolute bias on *clipped* off-peak regions,
 nonnegativity, joint RMS and adjacent error on B and D. Reject if the
 correction merely trades one direction of bias for another.
+
+**Edge evaluation.** Instead of solving a linear system for every edge,
+[normalize both endpoint vectors](oblique.h). For endpoints a,b in d
+coordinates, let g(d)=(Ad/(2α),1), x=1/|g(a)|, y=1/|g(b)|,
+m=xg(a), n=yg(b), z=m·n and I=atan2(|m×n|,z)/|m×n|. Substitute
+the projective edge parameter d(s)=((1−s)xa+syb)/((1−s)x+sy).
+For any quadratic homogeneous P the denominator from d(s), its Jacobian,
+and the fourth power from Q² cancel. The remaining integral is
+xy ∫₀¹ P((1−s)xa+syb) / |(1−s)m+sn|⁴ ds. Its sum/difference form:
+
+    xy/4 [(I+1)/(1+z) P(xa+yb) + (I−1)/(1−z) P(xa−yb)].
+
+Here P(d)=cross(δ(d),b−a). Use squared lengths of m±n for 1±z,
+and the series 1/3 + 2(1−z)/15 + 2(1−z)²/35 near coincidence
+for the second quotient. I also serves the plain mass and first moment.
+Two angle integrals per edge including diffuse, one peak evaluation per
+nonempty aperture, plus the normalization and two δ evaluations per
+glossy edge. Same number of transcendental angle evaluations as the plain
+arm, **not** equal work. No new visibility work or retained state.
+
+**Result: advance the shape correction, not the gradient in isolation.**
+[CPU measurements](skew.txt) at 3038bd969. The `no-warp` mutation leaves
+first-order pointwise error (exit 1); `skew-check` checks 864 edges including
+near-diameters and short chords against composite Gauss in the original
+parameter (max error 2.99e−15 or less), then shrinking α at fixed d/α.
+At c=.55 relative point error was 4.25e−5 at α=.008, 6.66e−7 at α=.001.
+This local test does not establish integrated accuracy on a clipped lobe.
+
+The two previous tracks and oracle resolutions are unchanged. `skew-relay`
+and `skew-screen` measure fresh shading over the same apertures; hit and
+point-classification audits there are still of the original representation.
+
+| Packed RMS / adjacent RMS | B | B revision | D | D revision |
+|---|---:|---:|---:|---:|
+| Plain | .301/.373 | .503/.525 | .507/.468 | .605/.510 |
+| Amplitude gradient only | 1.065/.675 | 2.225/.896 | 2.483/.945 | 2.527/.897 |
+| Full correction | .111/.162 | .293/.381 | .125/.171 | .181/.250 |
+| 1024 guided points (B/D) | .956/1.330 | 1.569/2.080 | .321/.441 | .393/.556 |
+
+The mirror result now beats 1024 points on **both** displayed and linear
+RMS in both versions (.000062/.000078 linear vs .000666/.000453). The
+worst corrected estimate across all four tracks was .8165 packed RGB RMS.
+No negative channels observed. These are comparisons against numerical
+oracles with finite error, not sub-code error guarantees.
+
+`skew-stress`: no blockers or diffuse, mirror traversing the square's edge
+and out into the tail at fixed c. At α=.024, c=.85/.55/.23, all corrected
+maxima were one code. At α=.15 they were 3/2/**6**, even though plain
+peaks reached 9/10/17. At c=.55, α=.15 the adjacent error got slightly
+worse (.522→.544). The approximation is not universal.
