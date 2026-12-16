@@ -83,4 +83,18 @@ in the complete replay. No upstream decision used the verification result.
   aligned to six frames (17 refusals under c33f1adb8, 18 local now),
   selected after seeing results. Not an independent or representative
   sample. New counts: 565,573,578,581,502,547,547,551,515,523,535,537,
-  553,567,569,574,575,624. Sum 10,016.
+  553,567,569,574,575,624. Sum 10,016. The delivery lead reports at
+  6d13f4688 that all counts and decoded hashes matched on the software
+  Vulkan RGBA8–FFV1 path, with 10,256,384 bytes of new readback but
+  149,299,200 still decoded and piped. This is a file control, not timing.
+
+### Native 4K pressure
+
+[Four complete pairs](joined4k.tsv), same pin and settings except 2160
+height, joined4k label. The support uses the same bytes as 1080. Physics
+still admits all 925 changes after holds: 1,742,469 / 29,970,000 cells,
+plus 35,737,200 on each cold original side. But standing_wave now runs
+into the single-strip limit during marking of **old** support 595 times;
+it writes 20,788,118 / 37,584,000 cells plus 45,846,000 original. Recap
+360,802 / 10,562,400 plus 25,142,400, vertex_form 71,596 / 3,110,400
+plus 15,778,800. No extrapolation from 1080 or request for a new wire.
