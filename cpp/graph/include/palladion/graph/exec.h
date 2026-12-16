@@ -260,6 +260,8 @@ struct Cost {
   /// The most dispatches one chunk's record call makes (the over-count check holds a recording to it). dispatch_ns
   /// holds the worst single one (the fixed term once, with the chunk's unit and count terms); totals, the site's
   /// estimate and every rule built on it, charge the fixed term, and each Count::per_dispatch count, this many times.
+  /// A Calibrated Cost's every chunk records exactly this many (the over-count check refuses another count by name); a
+  /// pass whose count varies by chunk is Provisional, or its node changes so the count is fixed.
   std::uint32_t dispatches = 1;
   /// Where the figures come from: a claim of the declaration (provenance alone is in no print, hash or key; the swept
   /// ranges and the provisional terms that come with Calibrated are). Provisional (the default): a conservative figure,

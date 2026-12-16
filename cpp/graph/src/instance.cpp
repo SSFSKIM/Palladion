@@ -3600,6 +3600,14 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
                     " dispatches, and its Cost declares at most " + std::to_string(pt.cost->dispatches) +
                     " (Cost::dispatches), which its estimate counts");
       }
+      // A Calibrated row's chunk records exactly its declared count: its fit charged that many fixed terms a chunk, so a
+      // chunk recording fewer would be priced for dispatches it never makes. A count that varies by chunk is Provisional.
+      if (counting && pt.cost->provenance == Cost::Provenance::Calibrated && counting->dispatches != pt.cost->dispatches) {
+        if (refusal) *refusal = Refusal{Refusal::Kind::Defect, work.node};
+        return fail(pass_name(u, p) + ": its record call made " + std::to_string(counting->dispatches) +
+                    " dispatches, and its Calibrated Cost declares exactly " + std::to_string(pt.cost->dispatches) +
+                    " (Cost::dispatches): a Calibrated row's chunk records exactly its declared count");
+      }
       continue;
     }
     switch (g.passes[p].kind) {

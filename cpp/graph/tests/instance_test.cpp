@@ -483,13 +483,14 @@ TEST(LifetimeLocal, ABumpNamingADeclaredSlotIsRefusedByName) {
   }
 }
 
-/// t.pool with a lifetime-local header (a no-header slot) whose compute pass declares a Cost of one dispatch: its record
+/// t.pool with a lifetime-local header (a no-header slot) whose compute pass declares a Cost of `declared` dispatches
+/// (Calibrated where `calibrated`, with its swept fixed and run ranges at that count and a provisional figure): its record
 /// callback bumps the header when `bump`, then makes `dispatches` dispatches.
-ExecOptions counted_pool(bool bump, std::uint32_t dispatches) {
+ExecOptions counted_pool(bool bump, std::uint32_t dispatches, std::uint32_t declared = 1, bool calibrated = false) {
   ExecOptions opts;
-  opts.replace = [bump, dispatches](const std::string& kind) -> std::optional<Implementation> {
+  opts.replace = [bump, dispatches, declared, calibrated](const std::string& kind) -> std::optional<Implementation> {
     if (kind != "t.pool") return std::nullopt;
-    auto i = impl(kind, kind, "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+    auto i = impl(kind, kind, "", {"t.rgba16", "", {}}, [declared, calibrated](std::span<const NodeShape>, const PlanContext&) {
       Fragment f;
       f.slots = {bytes("header")};
       f.slots[0].lifetime_local = true;
@@ -498,6 +499,13 @@ ExecOptions counted_pool(bool bump, std::uint32_t dispatches) {
                        {use(SlotRef::own(0), gpu::Access::ReadWrite, kC), use(SlotRef::input(0), gpu::Access::Read, kC),
                         use(SlotRef::output(), gpu::Access::Write, kC)})};
       f.passes[1].cost = Cost{1'000'000, 0, {}};
+      f.passes[1].cost->dispatches = declared;
+      if (calibrated) {
+        f.passes[1].cost->provenance = Cost::Provenance::Calibrated;
+        f.passes[1].cost->swept = {{"fixed", declared, declared}};
+        f.passes[1].cost->swept_run = Cost::RunRange{declared, declared};
+        f.passes[1].cost->provisional = Cost::Terms{1'000'000, 0, {}};
+      }
       return f;
     });
     i.exec.record = [bump, dispatches](RecordContext& c) {
@@ -512,6 +520,52 @@ ExecOptions counted_pool(bool bump, std::uint32_t dispatches) {
     return i;
   };
   return opts;
+}
+
+// A Calibrated Cost's chunk records exactly its declared count (Cost::dispatches): under count_dispatches a Calibrated
+// pass declaring 2 that records 1 is refused by name, typed Defect; recording 2 records; a Provisional pass declaring 2
+// that records 1 still records (its count may vary by chunk).
+TEST(DispatchCount, ACalibratedChunkRecordsExactlyItsDeclaredCount) {
+  struct Case {
+    const char* name;
+    bool calibrated;
+    std::uint32_t dispatches;
+    bool refused;
+  };
+  for (const Case& c : {Case{"Calibrated, 1 of 2", true, 1, true}, Case{"Calibrated, 2 of 2", true, 2, false},
+                        Case{"Provisional, 1 of 2", false, 1, false}}) {
+    SCOPED_TRACE(c.name);
+    World w(false, DeviceClass::AppleTile, counted_pool(false, c.dispatches, 2, c.calibrated));
+    const auto pr = w.preset();
+    const auto g = chain(*w.snapshot(), {{"t.pool", seed(256)}});
+    const auto p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.count_dispatches = true;
+    const auto in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    const std::uint32_t ui = std::uint32_t(in.instance->units.size() - 1);
+    const Unit& u = in.instance->units[ui];
+    gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), u.reservation);
+    ASSERT_TRUE(adm.frame) << adm.what;
+    std::string e;
+    ASSERT_TRUE(prepare(*in.instance, ui, *adm.frame, ctx, &e)) << e;
+    auto rec = w.td->device().record(adm.frame, u.graph, u.bindings, u.labels);
+    std::optional<Refusal> refusal;
+    const bool recorded = record(*in.instance, ui, *rec, w.td->device(), ctx, &e, &refusal);
+    if (!c.refused) {
+      EXPECT_TRUE(recorded) << e;
+    } else {
+      EXPECT_FALSE(recorded);
+      EXPECT_NE(e.find(".bump'"), std::string::npos) << e;
+      EXPECT_NE(e.find("made 1 dispatches, and its Calibrated Cost declares exactly 2"), std::string::npos) << e;
+      ASSERT_TRUE(refusal) << e;
+      EXPECT_EQ(refusal->kind, Refusal::Kind::Defect);
+    }
+    rec->drop();
+    adm.frame->release();
+  }
 }
 
 // Both recording checks on one unit at once: a unit with a no-header slot (the checking list) recorded under

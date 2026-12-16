@@ -311,7 +311,8 @@ struct InstanceContext {
   /// gpu layer: a regional band's Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
   std::uint32_t lifetime_fill = 0;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
-  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches). It covers
+  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches), or, for a
+  /// Calibrated Cost, other than it: a Calibrated row's chunk records exactly its declared count. It covers
   /// direct and indirect gpu::PassEncoder calls, not dispatches issued through the raw native() encoder. Off by
   /// default; it enters no key and no plan, and production counts nothing.
   bool count_dispatches = false;
