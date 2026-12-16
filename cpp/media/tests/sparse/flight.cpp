@@ -3,6 +3,7 @@
 #include "chunks.h"
 #ifdef PLD_PRIVATE_WORKER
 #include "worker/consumer.h"
+#include "worker/reader.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/ir/self_check.h"
 #endif
@@ -123,6 +124,7 @@ void verify_flight(const std::string& path,const Files& hashes,U rate,bool rgb) 
 enum class Arm { Seed, Dense, Book, Decode };
 struct Work {
     U parts{}, starts{}, written{}, holds{}, fresh{}, same{}, local{}, missed{};
+    B decoderStarts{}, readerPeak{};
     B decoded{}, readback{}, probes{}, disk{}, built{}, originalBytes{}, headers{};
 };
 
@@ -138,7 +140,12 @@ void check_direct(const Work& work,const direct_rows::Charges& charges,bool rgb,
     EXPECT_EQ(charges.hashes,0u) << "use the Worker identity, not rehashed snapshots";
     EXPECT_EQ(work.headers,10016u) << "assemble only the selected headers";
     EXPECT_EQ(work.readback,(rgb?1024:384)*10016u);
-    if (kernels) EXPECT_EQ(work.decoded,B(18)*width*height*(rgb?8:3)/2);
+    if (kernels) {
+        const B bytes=B(width)*height*(rgb?8:3)/2;
+        EXPECT_EQ(work.decoded,18*bytes);
+        EXPECT_EQ(work.decoderStarts,1u);
+        EXPECT_EQ(work.readerPeak,bytes) << "reader may stage a picture, not a whole part";
+    }
 }
 #endif
 
@@ -183,6 +190,8 @@ struct FilmIO {
         ASSERT_EQ(result.status,0) << result.err;
         old=std::move(result.out);
         ASSERT_TRUE(matches(old,frameBytes,std::span(staged).subspan(edges[j],frames)));
+        ++work.decoderStarts;
+        work.readerPeak=std::max<B>(work.readerPeak,old.size());
         work.decoded+=old.size();
         work.disk+=std::filesystem::file_size(path);
     }
@@ -218,17 +227,22 @@ struct WorkerFilm : FilmIO {
         Work work;
         Files files;
         std::string hex;
+        PictureReader reader;
         std::unique_ptr<media::ChildProcess> pipe;
         if (kernels) {
             ASSERT_TRUE(std::filesystem::create_directory(root/name));
             std::string error;
             pipe=encoder(segment_path(root/name).string(),width,height,error,clip.rate,edges.at(1),parts,rgb);
             ASSERT_TRUE(pipe) << error;
+            if (!seed) {
+                // All parts are selected in this particular window.
+                ++work.decoderStarts;
+                ASSERT_TRUE(reader.start((root/"worker-seed.ffconcat").string(),rgb,n));
+            }
         }
         for (U j=0;j<parts;++j) {
             files.push_back(name+"/"+std::to_string(j)+".mkv");
-            std::string old;
-            if (kernels && !seed) ASSERT_NO_FATAL_FAILURE(decode(j,old,work));
+            if (kernels && !seed) work.disk+=std::filesystem::file_size(root/original.at(j));
             for (U i=edges[j];i<edges[j+1];++i) {
                 SCOPED_TRACE(first+i);
                 auto f=worker.describe(first+i,1,diag);
@@ -244,8 +258,13 @@ struct WorkerFilm : FilmIO {
                     backgrounds.push_back(input.bg);
                     if (kernels) staged.push_back(ir::blake3(data));
                 } else {
-                    // Only decode() can authorize seedKeys for a real output.
                     // Traces model the graph but never publish an image.
+                    if (kernels) {
+                        data.resize(frameBytes);
+                        ASSERT_TRUE(reader.read(data,staged.at(i))) << "unverified prior picture";
+                        work.readerPeak=std::max<B>(work.readerPeak,data.size());
+                        work.decoded+=data.size();
+                    }
                     const auto& key=seedKeys.at(i);
                     ASSERT_NE(f->digest,key);
                     auto p=book.witness(i,current,get,&key,f->digest,
@@ -264,8 +283,6 @@ struct WorkerFilm : FilmIO {
                     ++work.local;
                     work.readback+=held->bytes().size();
                     if (kernels) {
-                        data.resize(frameBytes);
-                        std::memcpy(data.data(),old.data()+(i-edges[j])*frameBytes,frameBytes);
                         (rgb?patch_rgba:patch_rows)(width,height,data,p->dirty,held->bytes());
                     }
                 }
@@ -275,7 +292,10 @@ struct WorkerFilm : FilmIO {
                 }
             }
         }
-        if (kernels) { ASSERT_TRUE(pipe->close()) << pipe->diagnostics(); }
+        if (kernels) {
+            if (!seed) { ASSERT_TRUE(reader.finish()) << "trailing picture or failed decoder"; }
+            ASSERT_TRUE(pipe->close()) << pipe->diagnostics();
+        }
         ASSERT_EQ(hex.size(),1152u);
         auto digest=curve::sha256({reinterpret_cast<const uint8_t*>(hex.data()),hex.size()});
         ASSERT_EQ(curve::to_hex(digest),seed ?
@@ -296,6 +316,7 @@ struct WorkerFilm : FilmIO {
                   << " groups=" << charges.groups << " gathered=" << charges.gathered
                   << " headers=" << work.headers << " localSegments=" << work.built
                   << " readback=" << (seed?n*frameBytes:work.readback)
+                  << " decoders=" << work.decoderStarts << " readerPeak=" << work.readerPeak
                   << " decoded=" << work.decoded << " disk=" << work.disk
                   << " pipe=" << n*frameBytes << std::endl;
     }

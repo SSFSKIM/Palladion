@@ -70,7 +70,7 @@ The private manifest can omit closed parts, even when needed parts are
 not contiguous. The test stages only the selected file links and compares
 every output hash in requested order against the assembled original. One
 raw buffer in the reader, no claim on decoder memory. This does not
-change the C++ delivery, which still opens a decoder for each old part.
+change the legacy C++ delivery, which opens a decoder for each old part.
 
 ## Direct Worker crossing (correctness only)
 
@@ -78,8 +78,11 @@ Configure release with `-DPLD_PRIVATE_WORKER=ON` and build
 `pld-sparse-video`. Set `PQ_WORKER=1 PQ_SCREEN=physics-order` in the
 environment and use the same three commands above, with a fresh root
 per run. Leave `PQ_WORKER_CUT` unset for 6+6+6, or set it to `12`
-for 12+6. This reader buffers an entire part, including the longer
-first part. The trial pins Tier 0 by source digest; do not update it
+for 12+6. This variant reads the seed manifest with one ffmpeg child,
+directly into each encoder input, not a whole part. It checks the
+digest before any patch, then EOF and decoder exit before remux.
+The bound is one reader picture, not the codec or encoder queue.
+The trial pins Tier 0 by source digest; do not update it
 without auditing the extracted methods. The private Worker sources under
 `worker/` are from `6bf4d6202` with only the namespace changed to
 `direct_rows`: the old recipe and paint-only controls must keep their
@@ -91,7 +94,7 @@ local counts of the independent Worker replay (protocol at
 `8b449a31c:perf/c11/pq_incremental/worker_rows.md`), not legacy IR
 keys. Only the original job takes full Worker snapshots;
 the original scene expires before the edited job. Check each decoded
-part against the actual seed inputs, then allow an edit against that
+picture against the actual seed input, then allow an edit against that
 position only. An unproved position fails this fixture. This exercises
 the actual selected-row assembler and an output graph, not just the
 selection decision. After delivery, render independently from legacy
