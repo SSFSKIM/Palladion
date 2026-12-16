@@ -148,6 +148,8 @@ SAMPLES = {
     "ArrowTip": _arrow_tip,
     "BraceBetweenPoints": lambda cls: cls((0, 0, 0), (2, 0, 0)),
     "DashedVMobject": lambda cls: cls(_path()),
+    # Manim's Surface, written as it builds: one colour, no face outlines (its defaults are refused)
+    "Surface": lambda cls: cls(lambda u, v: (u, v, 0.0), checkerboard_colors=False, stroke_width=0),
     # V7's curves
     "FunctionGraph": lambda cls: cls(lambda x: x * x),
     "ParametricFunction": lambda cls: cls(lambda t: (t, t * t, 0.0)),
@@ -232,6 +234,7 @@ CALLS = {
     "class:ComplexPlane.number_to_point": lambda m: m(1 + 1j),
     "class:ComplexPlane.add_coordinates": _measured(lambda m: m()),
     "camera.auto_zoom": lambda m: m([_path()]),
+    "class:Surface.func": lambda m: m(0.5, 0.25),
 }
 
 

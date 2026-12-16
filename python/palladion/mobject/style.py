@@ -32,6 +32,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme.colors import BLACK, Color, _computed, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 
@@ -47,6 +48,22 @@ _stepping.register(globals())
 STROKE_WIDTH_UNIT = 0.01
 
 STYLE_KEYWORDS = ("color", "fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")
+
+
+class SurfaceStrokeRefused(DiagnosticError, NotImplementedError):
+    """MANIM_FORM_UNSUPPORTED for a stroke on a lit surface: Manim's `Surface` strokes the
+    outline of each face, which the package does not draw (a NotImplementedError too, as
+    the refusal was)."""
+
+
+def refuse_surface_stroke(written: str, width) -> None:
+    """Refuses, at the author's line, a stroke of `width` (not 0) on a lit surface."""
+    file, line = X.call_site()
+    raise SurfaceStrokeRefused(
+        "MANIM_FORM_UNSUPPORTED",
+        f"{written}: a stroke of width {width!r} on a surface is Manim's outline of each of its faces, which is not "
+        "drawn here (a surface is drawn without its mesh lines). Leave the width 0 (`stroke_width=0`), or draw "
+        "lines over the surface", file, line)
 
 
 def apply_style(node, *, color=None, fill_color=None, fill_opacity=None, stroke_color=None, stroke_width=None,
@@ -183,8 +200,7 @@ class StyleMixin:
         elif name == "fill_opacity":
             node.opacity = value
         elif name == "stroke_width" and (is_expr(value) or value != 0):
-            raise NotImplementedError(f"{type(self).__name__}: a surface's mesh lines (a stroke of width {value!r}) "
-                                      "are not drawn by the package: draw lines over it, or leave the width 0")
+            refuse_surface_stroke(f"{type(self).__name__}.set_stroke(width={value!r})", value)
         else:
             self._style[name] = value  # a stroke of width 0: its colour and opacity draw nothing
 

@@ -63,7 +63,7 @@ from . import constant_points as CP
 from . import manim_math as mm
 from . import stepping as _stepping
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward
-from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
+from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color, refuse_surface_stroke
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -1439,9 +1439,7 @@ class _View:
         elif self._material():
             v = fold(value)
             if name == "stroke_width" and (is_expr(v) or v != 0):
-                raise NotImplementedError(f"`.animate` strokes {real!r}: a surface's mesh lines (a stroke of width "
-                                          f"{value!r}) are not drawn by the package: draw lines over it, or leave the "
-                                          "width 0")
+                refuse_surface_stroke(f"`.animate` strokes {real!r}", value)
             self._style[name] = value  # a stroke of width 0: its colour and opacity draw nothing
         elif self.node is not None and not real._owns_members():
             raise NotImplementedError(f"`.animate` paints {real!r}: a {self.node.type_name} node has no {name} the "
