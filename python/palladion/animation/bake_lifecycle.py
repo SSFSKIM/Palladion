@@ -14,9 +14,8 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from palladion.mobject.animate import AnimationBuilder
-from palladion.timeline.animation import Sequential, Wait
+from palladion.timeline.animation import Parallel, Sequential, Wait
 from palladion.timeline.composition import AnimationGroup
-from palladion.timeline.run import Unknown
 
 from . import bake, calls
 from .bake_copies import Transform, refused
@@ -40,7 +39,7 @@ class _Events(calls._Loop):
         self.order = {}
 
     def mark(self, phase, leaf, side, progress=0.0):
-        if type(leaf.item) in (AnimationBuilder, FadeIn, FadeOut):
+        if leaf.item in self.moves:
             self.order.setdefault(self.frame, []).append(_Event(phase, leaf.item, side, progress))
 
     def call(self, *args):
@@ -119,20 +118,21 @@ def record(compiler, plan):
             special = True
             continue
         if type(it) is AnimationGroup and all(type(a) is Wait for a in it.animations):
-            # No value events, just a flag. Use the release-run proof for the
-            # form and the producer for every resume and dt-zero round.
-            if compiler.frame_clock != "manim" and any(
-                    isinstance(compiler.release_calls(r.handle).original, Unknown) for r in plan.runs):
-                return bake._Loop(compiler, plan).run()
-            special = True
-            continue
+            return bake._Loop(compiler, plan).run()
         if type(it) is Wait:
             continue
+        if type(it) is Parallel and compiler.frame_clock == "manim":
+            for a in it.items:
+                if type(a) in (AnimationBuilder, FadeIn, FadeOut):
+                    offset = _shift(a)
+                    if offset is not None:
+                        moves[a] = offset
+            continue
         if type(it) not in (AnimationBuilder, FadeIn, FadeOut) or it.length[0] != "fixed" or it.run_time <= 0:
-            return bake._Loop(compiler, plan).run()
+            return _External(compiler, plan).run()
         offset = _shift(it)
         if offset is None:
-            return bake._Loop(compiler, plan).run()
+            return _External(compiler, plan).run()
         moves[it] = offset
     if not moves and not special:
         return bake._Loop(compiler, plan).run()
@@ -167,6 +167,53 @@ class _Builder(bake.Builder):
         return original
 
 
+class _External(bake._Loop):
+    """No live copy on a plain fade: only its changed poses need a snapshot.
+
+    Keep the default clock's call order intact. The ordinary SDK clip
+    draws opacity. Manim replaces geometry from its starting copy before
+    each scene pass, even though neither copy changes that geometry.
+    Capture a channel before its first write and restore it on each
+    following frame, including the cleanup instant. Nothing on another
+    receiver needs a capture.
+    """
+
+    def __init__(self, compiler, plan):
+        super().__init__(compiler, plan)
+        self.snapshots = {}
+        self.working.scratch = {}
+        self.private = {}
+        self.builder = _Builder(self)
+
+    def _frame_calls(self, k, windows):
+        for key, (node, value, end) in tuple(self.snapshots.items()):
+            if k > end:
+                del self.snapshots[key]
+            else:
+                self.working.write(node, key[1], value, k)
+        return super()._frame_calls(k, windows)
+
+    def _targets(self, targets, origin):
+        run, k = self.current
+        remaining = {}
+        for key, node in targets.items():
+            if key[0] in self.working.scratch:
+                continue
+            if key in self.snapshots:
+                continue
+            plays = [(a, b, it) for a, b, it, ids in self.plays if a <= k <= b and key[0] in ids]
+            if len(plays) == 1 and key[1] in ("translation", "rotation", "angle", "scale"):
+                a, b, item = plays[0]
+                if type(item) in (FadeIn, FadeOut) and _shift(item) == (0., 0., 0.) and \
+                        self.compiler.root_child(item) is item and not node.clips(key[1]):
+                    current = self.working._read(node, key[1])
+                    if current is not None:
+                        self.snapshots[key] = node, current, b
+                        continue
+            remaining[key] = node
+        super()._targets(remaining, origin)
+
+
 class _Loop(bake._Loop):
     def __init__(self, compiler, plan, moves):
         super().__init__(compiler, plan)
@@ -185,6 +232,7 @@ class _Loop(bake._Loop):
 
         def producer(c, schedule, kids):
             loop = _Events(c, schedule, kids)
+            loop.moves = moves
             if c.frame_clock != "manim":
                 loop.c = _Clock(loop, c)
             self.events = loop
@@ -241,11 +289,18 @@ class _Loop(bake._Loop):
         return self.transforms[c.bound.play].bind(c.bound, run, steps)
 
     def _held(self, run):
-        # The producer already suppressed calls on a suspended original. It
-        # still includes recursive resume, the after-loop pass and copy calls.
+        from .schedule import suspenders
+
+        for node in run.handle.family_nodes():
+            if any(it not in self.moves for it, _ in suspenders(self.compiler, node)):
+                return super()._held(run)
         return None
 
     def _targets(self, targets, origin):
+        remaining = {k: n for k, n in targets.items() if k[0] not in self.private and k[0] not in self.animated}
+        if remaining:
+            run, k = self.current
+            self._refuse_live_object(remaining, run, origin, k)
         for (nid, prop), node in targets.items():
             orig, _ = self.private.get(nid, (node, None))
             if orig is not None and id(orig) in self.animated and prop != "translation":
