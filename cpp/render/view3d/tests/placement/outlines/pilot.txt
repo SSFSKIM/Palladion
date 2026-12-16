@@ -1,0 +1,46 @@
+missed sliver mass=0.08 moment=0.0032 overlap=0.0032 total=1
+setup comparisons=74266103 unmatched=8350 pairsStitched=1919 edges=1492422 edgeBytes=29848440
+frame=17 faces=7947552 edges=11939376 open=36096 projected=79029 candidates=124638 cuts=124638
+groups=35297 missedGroups=12903 maxCuts=73 maxCells=16 spills=5020 base=141188,23580732,440398 extra=255912,58966878,846202
+selected=5285 over1=1888 uniformOver1=467
+mixed=0 xy=160,75 delta=60.749232 jobs=16
+mixed=0 xy=160,74 delta=60.438394 jobs=56
+mixed=0 xy=160,76 delta=60.161803 jobs=16
+mixed=0 xy=160,72 delta=56.548044 jobs=53
+mixed=1 xy=159,77 delta=27.087703 jobs=16
+mixed=1 xy=58,74 delta=21.346458 jobs=128
+mixed=1 xy=130,132 delta=20.77021 jobs=28
+mixed=1 xy=66,69 delta=20.001831 jobs=128
+frame=51 faces=7947552 edges=11939376 open=36096 projected=83310 candidates=131797 cuts=131797
+groups=34613 missedGroups=12408 maxCuts=125 maxCells=16 spills=4557 base=138452,25791952,495827 extra=243739,60872343,903494
+selected=5193 over1=1674 uniformOver1=337
+mixed=0 xy=241,140 delta=53.347675 jobs=41
+mixed=0 xy=239,142 delta=26.702674 jobs=29
+mixed=0 xy=163,63 delta=24.725318 jobs=24
+mixed=0 xy=139,121 delta=24.228208 jobs=26
+mixed=1 xy=116,63 delta=22.420476 jobs=128
+mixed=1 xy=121,66 delta=21.727 jobs=56
+mixed=1 xy=111,60 delta=20.429487 jobs=65
+mixed=1 xy=243,137 delta=19.780308 jobs=34
+frame=31 faces=7947552 edges=11939376 open=36096 projected=77017 candidates=122017 cuts=122017
+groups=34122 missedGroups=12117 maxCuts=107 maxCells=16 spills=4727 base=136488,22188400,454619 extra=240611,53356757,839742
+selected=5097 over1=1599 uniformOver1=364
+mixed=0 xy=188,121 delta=67.862657 jobs=72
+mixed=0 xy=182,149 delta=42.382963 jobs=36
+mixed=0 xy=214,58 delta=38.980709 jobs=80
+mixed=0 xy=130,72 delta=37.32887 jobs=125
+mixed=1 xy=159,31 delta=32.245806 jobs=32
+mixed=1 xy=159,63 delta=30.595298 jobs=16
+mixed=1 xy=159,48 delta=30.588013 jobs=16
+mixed=1 xy=159,62 delta=30.561413 jobs=16
+frame=83 faces=7947552 edges=11939376 open=36096 projected=89164 candidates=139414 cuts=139414
+groups=32625 missedGroups=10901 maxCuts=123 maxCells=16 spills=5125 base=130500,26468044,528869 extra=241229,64103508,943781
+selected=4962 over1=1410 uniformOver1=279
+mixed=0 xy=251,82 delta=38.476572 jobs=68
+mixed=0 xy=226,79 delta=35.075308 jobs=128
+mixed=0 xy=261,86 delta=34.343676 jobs=48
+mixed=0 xy=270,90 delta=33.616089 jobs=119
+mixed=1 xy=265,88 delta=27.264486 jobs=112
+mixed=1 xy=212,59 delta=25.710088 jobs=120
+mixed=1 xy=264,88 delta=23.810449 jobs=126
+mixed=1 xy=164,65 delta=21.437736 jobs=108

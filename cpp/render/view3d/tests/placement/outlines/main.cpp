@@ -30,9 +30,10 @@ int main(int argc,char** argv) {
     string job=argv[1];
     try {
         if(job=="check") check();
-        else if(job=="quality") {
+        else if(job=="quality" || job=="creases") {
             World world;
-            Topology topo(world);
+            Topology topo(world,job=="creases");
+            if(job=="creases") pilot(topo,17);
             // Largest change in each pilot class. Not selected on reference error.
             quality(topo,17,{{160,75},{159,77}});
             quality(topo,51,{{241,140},{116,63}});

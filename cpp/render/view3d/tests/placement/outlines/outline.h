@@ -10,10 +10,12 @@ struct Stats {
     }
 };
 struct Edge {int v,w,a,b,sign;};
-// sign is +1 if both incident faces traverse v->w, -1 if opposite.
+// sign is positive if both incident faces traverse v->w, negative
+// if opposite. Magnitude two denotes a normal discontinuity.
 // A fold has both projected interiors on the same side of the edge.
 bool contour(int a,int b,int sign,bool opaque) {
     if(opaque && a<=0 && b<=0) return false;
+    if(abs(sign)==2) return true;
     if(!a || !b) return a!=b;
     return a==sign*b;
 }
@@ -50,15 +52,15 @@ void binSegment(V a,V b,const Camera& cam,Bins& bins,Stats& stats) {
 struct Topology {
     const World& world;
     vector<vector<Edge>> edges;
-    I comparisons=0,raw=0,stitched=0,stored=0;
-    explicit Topology(const World& w):world(w) {
+    I comparisons=0,raw=0,stitched=0,stored=0,creases=0;
+    explicit Topology(const World& w,bool hard=false):world(w) {
         for(auto& d:w.draws) {
             auto& dst=edges.emplace_back();
-            struct Arc {int a,b,face;};
+            struct Arc {int a,b,face,corner;};
             vector<Arc> arcs;
             for(int i=0;i<int(d.faces.size());++i) {
                 auto f=d.faces[i];
-                for(int j=0;j<3;++j) arcs.push_back({f[j],f[(j+1)%3],i});
+                for(int j=0;j<3;++j) arcs.push_back({f[j],f[(j+1)%3],i,j});
             }
             auto consume=[&](bool seam) {
                 auto key=[](Arc e){return pair{min(e.a,e.b),max(e.a,e.b)};};
@@ -69,7 +71,19 @@ struct Topology {
                     if(i<arcs.size() && key(arcs[i])==key(first)) {
                         auto second=arcs[i++];
                         if(i<arcs.size() && key(arcs[i])==key(first)) throw runtime_error("non-manifold edge");
-                        dst.push_back({first.a,first.b,first.face,second.face,first.a==second.a?1:-1});
+                        int sign=first.a==second.a?1:-1;
+                        if(hard && seam) {
+                            auto normal=[&](Arc a,int k) {
+                                return d.verts[d.faces[a.face][(a.corner+k)%3]].n;
+                            };
+                            int j=sign<0?1:0;
+                            if(dot2(normal(first,0)-normal(second,j))>1e-12 ||
+                               dot2(normal(first,1)-normal(second,1-j))>1e-12) {
+                                sign*=2;
+                                ++creases;
+                            }
+                        }
+                        dst.push_back({first.a,first.b,first.face,second.face,sign});
                         stitched+=seam;
                     } else arcs[left++]=first;
                 }
@@ -90,7 +104,7 @@ struct Topology {
             stored+=dst.size();
         }
         cout<<"setup comparisons="<<comparisons<<" unmatched="<<raw<<" pairsStitched="<<stitched
-            <<" edges="<<stored<<" edgeBytes="<<stored*sizeof(Edge)<<endl;
+            <<" edges="<<stored<<" edgeBytes="<<stored*sizeof(Edge)<<" creases="<<creases<<endl;
     }
     Bins collect(const Camera& cam,Stats& stats)const{
         Bins bins(320*180);
