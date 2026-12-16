@@ -47,7 +47,7 @@ def test_a_painters_sort_names_the_z_index_and_that_form_builds() -> None:
     band = -10.0
     for item in items:  # the remedy, as worded
         item.set_z_index(band + depth(item))
-    assert all(isinstance(item.node.base("z_index")[0], X.Expr) for item in items)
+    assert all(isinstance(item.node.base("z_index"), X.Expr) for item in items)
     s = Scene(fps=30)
     s.add(*items)
     s.timeline = Sequential(yaw.animate.set_value(3.0))

@@ -345,18 +345,23 @@ def _sdk_class(cls) -> bool:
 def _end_of(compiler, w, node, prop, exprs: bool = False):
     """The components `node.prop` holds once `w` ends, from those it finds (`held`) through
     `w`'s own clips, with those it finds; None for either where not known at compile. With
-    `exprs`, a component may be an expression (`held`'s)."""
+    `exprs`, a component may be an expression (`held`'s), and a released clip of `w`'s (one
+    that suspends a paint that follows a value) leaves what it found."""
     from palladion.timeline.compile import _components, _numbers
 
     components = _components if exprs else _numbers
     k = getattr(type(node), prop).components
     found = compiler.held(node, prop, at=w, exprs=exprs)
-    recs = [r for r in compiler.written.get((id(node), prop), ()) if r[0] is w or w in r[1]]
+    written = compiler.written.get((id(node), prop), ())
+    recs = [(i, r) for i, r in enumerate(written) if r[0] is w or w in r[1]]
     if found is None or not recs:
         return None, found
+    clips = node.clips(prop)
     value = found
-    for _, _, end, _ in recs:
+    for i, (_, _, end, _) in recs:
         if end is None:
+            if exprs and len(clips) == len(written) and clips[i].release:
+                continue  # absent from its end (it suspends a followed paint): what it found holds
             return None, found
         try:
             value = components(end(value), k)

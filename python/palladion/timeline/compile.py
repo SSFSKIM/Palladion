@@ -2941,7 +2941,9 @@ class Compiler(PresenceMixin):
         reading the engine's state), or a clip on the property this compile did not write.
         `at`'s own clips (and a group's clip `at` alone writes) are not before it. With
         `exprs`, a component may also be an expression (a base that follows a value, and
-        what the clips before make of it), kept as the expression it is."""
+        what the clips before make of it), kept as the expression it is, and a released clip
+        (absent from its end, as one that suspends a followed property is) leaves what held
+        before it."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
         if len(node.clips(prop)) != len(recs):  # a clip this compile did not write
@@ -2963,8 +2965,11 @@ class Compiler(PresenceMixin):
                 if a is not b and not self._before(a, b) and not self._before(b, a):
                     return None
         before.sort(key=lambda r: sum(1 for o in before if o[1] is not r[1] and self._before(o[1], r[1])))
-        for _, _, end in before:
+        clips = node.clips(prop)
+        for k, _, end in before:
             if end is None:
+                if exprs and clips[k].release:  # absent from its end: what held before it holds
+                    continue
                 return None
             try:
                 value = components(end(value), p.components)
