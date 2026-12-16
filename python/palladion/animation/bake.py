@@ -237,6 +237,8 @@ class _Compiled:
             for c in n.clips():
                 frames, origin = _placed(compiler, core, c, n)
                 self._clips.setdefault((id(n), c.prop.name), []).append((frames, c, origin))
+                for hidden in _merged_cleanups(compiler, c, n, frames, origin):
+                    self._clips[(id(n), c.prop.name)].append(hidden)
         self._animated = {nid for nid, _ in self._clips}
 
     def _holds(self, node) -> bool:
@@ -334,15 +336,61 @@ def _anchored(compiler, core, iv, text):
         except UpdaterRefused:
             return None
         at = (span[0] if k.a.kind == 1 else span[1]) + k.lo // f
-        origin = BODY
-        if k.a.kind == 1 and at == span[0] < span[1]:
-            origin = BEGIN
-        elif k.a.kind == 2 and at == span[1]:
-            child = _root_span(compiler, a, text)
-            if child is not None and child[0] < child[1] == at:
-                origin = CLEANUP
-        return (at, at + iv.preferred // f), origin
+        return (at, at + iv.preferred // f), _edge_origin(compiler, a, k.a.kind == 1, span, at, text)
     return None
+
+
+def _edge_origin(compiler, a, start: bool, span, at: int, text) -> str:
+    """The origin of a write pinned at frame `at` to the start (`start`) or end of interval `a`,
+    whose frames are `span` (`_anchored`)."""
+    if start and at == span[0] < span[1]:
+        return BEGIN
+    if not start and at == span[1]:
+        child = _root_span(compiler, a, text)
+        if child is not None and child[0] < child[1] == at:
+            return CLEANUP
+    return BODY
+
+
+class _Hidden:
+    """A presence write the compile merged into the write that holds its instant (`write_presence`'s
+    `presence_merged`): the kept clip, named at the dropped write's line."""
+
+    def __init__(self, clip, site):
+        self._clip, self.site = clip, site
+
+    def __getattr__(self, name):
+        return getattr(self._clip, name)
+
+
+def _merged_cleanups(compiler, c, node, frames, origin) -> list:
+    """`(frames, clip, CLEANUP)` of each presence write the compile dropped at clip `c`'s instant
+    (`write_presence` merges the writes at one instant, and the last holds) that Manim makes in a
+    play's clean-up, before `c`'s change, with the other value: a removal in a fade's clean-up,
+    then an introduction among the body's items. The package never holds that value, which the
+    calls between the two see (`_Working._at`)."""
+    held = compiler.__dict__.get("presence_merged", {}).get(id(c.interval))
+    merged = held[1] if held is not None and held[0] is c.interval else None
+    if not merged or origin == CLEANUP or isinstance(frames, Exception) or frames[0] != frames[1]:
+        return []
+    try:
+        kept = float(np.ravel(np.asarray(c.start, dtype=float))[0])
+    except (TypeError, ValueError):
+        return []
+    out = []
+    text = _clip_text(c, node)
+    for ev in merged:
+        if ev.value == kept:
+            continue
+        try:
+            span = _frames(compiler, ev.interval, text)
+        except UpdaterRefused:
+            continue
+        start = ev.which == "start"
+        at = span[0] if start else span[1]
+        if at == frames[0] and _edge_origin(compiler, ev.interval, start, span, at, text) == CLEANUP:
+            out.append((frames, _Hidden(c, ev.item.site), CLEANUP))
+    return out
 
 
 def _root_span(compiler, iv, text):
@@ -652,9 +700,41 @@ def verify(samples: Samples, package) -> None:
     past = next((v for v in served if v.at > last), None)
     if past is not None:  # `pld-ir evaluate` gives a frame past the scene's end as its held values: refused first
         raise _missing_frame(past)
-    a, b = served[0].at, served[-1].at + 1
     wanted = {v.node for v in served}
-    j = count = 0
+    j = 0
+    for a, b in _runs([v.at for v in served]):
+        j = _verify_run(exe, package, served, j, a, b, wanted)
+    if j < len(served):
+        raise _missing_frame(served[j])
+
+
+# A gap of at most this many frames between two frames that hold checks is evaluated rather than
+# split into a second `pld-ir evaluate` process, whose start (reading and checking the package,
+# making its evaluator) costs about as much as evaluating that many frames. Measured on S02 (a
+# 4 MB package, 1521 frames; eng2): a process start 0.19 s, a frame evaluated and passed over
+# 0.007 s, so 0.19 / 0.007 = 27. A frame list evaluated in one process would remove the start's
+# cost altogether (a change to `pld-ir evaluate`).
+_GAP_FRAMES = 27
+
+
+def _runs(frames) -> list:
+    """The ranges `(a, b)` (b exclusive) `verify` evaluates for the frames that hold checks,
+    `frames` ascending: each a run of them, cut where the frames between two of them are more than
+    `_GAP_FRAMES` (each frame is a pure function of the package and its time, so a range starts
+    anywhere)."""
+    out: list = []
+    for f in frames:
+        if out and f - out[-1][1] <= _GAP_FRAMES:
+            out[-1][1] = f + 1
+        else:
+            out.append([f, f + 1])
+    return [tuple(r) for r in out]
+
+
+def _verify_run(exe, package, served, j: int, a: int, b: int, wanted) -> int:
+    """Checks the served values at frames a..b-1 (from `served[j]` on, sorted by frame) against
+    the package's evaluation of that range; returns the index of the first value after it."""
+    count = 0
     lines = _evaluated_lines(exe, str(package), (a, b))
     try:
         for frame, line in enumerate(lines, a):  # to the stream's end, where the tool's exit is checked
@@ -671,8 +751,9 @@ def verify(samples: Samples, package) -> None:
         raise _missing_frame(v) from e
     finally:
         lines.close()  # early only where a value differs: the process is ended
-    if count != b - a or j < len(served):
+    if count != b - a:
         raise _missing_frame(served[j] if j < len(served) else served[-1])
+    return j
 
 
 def _last_frame(exe: str, package) -> int:
@@ -1978,8 +2059,9 @@ _REMEDIES = {
             "Read a ValueTracker that the same animation moves, with get_value(), not the object's box or "
             "position."),
     "time": ("a value a step is not given as a number", _TIME_TRACKER + "."),
-    "time-change": (None, _TIME_TRACKER + ", and the rest of the value from a ValueTracker without the time, and "
-                          "add the two."),
+    "time-change": (None, "Read the time from a ValueTracker of its own, ValueTracker(time()) added to the scene, and "
+                          "the rest of the value from ValueTrackers without the time, each with get_value(), and "
+                          "compute the value from those reads as its expression does."),
     "written": (None, "Give the value a number where it follows what an updater writes (it then no longer follows "
                       "that write)."),
     "runtime": (None, "Give a number in place of the runtime input (the scene then no longer takes that input)."),
@@ -1991,8 +2073,20 @@ _REMEDIES = {
                      "and everything after it, by one frame)."),
     "entry": (None, "Start that animation a frame after the wait begins (it then starts, and ends, one frame "
                     "later)."),
-    "cleanup": (None, "Put a Wait of one frame between the end of that play and that change (it delays that change, "
-                      "and everything after it, by one frame)."),
+    "cleanup": (None, "Put a Wait of one frame between this call and that change (it delays that change, and "
+                      "everything after it, by one frame)."),
+    # where the value also follows the time, a call at the frame of a change after a wait reads it between two frames
+    # again: a frozen wait makes no call (Manim CE 0.20.1: `Scene.should_update_mobjects` is False for a wait with
+    # frozen_frame=True, and `CairoRenderer.play` freezes the frame in place of `play_internal`, whose after-loop
+    # `update_mobjects(0)` it skips)
+    "cleanup-frozen": (None, "Put a frozen wait of one frame, Wait(1 / fps, frozen_frame=True), between this call and "
+                             "that change (it delays that change, and everything after it, by one frame, and no "
+                             "updater runs in that frame: a dt-updater is called once less, which leaves a lasting "
+                             "offset where it adds up its dt)."),
+    "between-frozen": (None, "Put a frozen wait of one frame, Wait(1 / fps, frozen_frame=True), between the two "
+                             "animations (it delays the second, and everything after it, by one frame, and no "
+                             "updater runs in that frame: a dt-updater is called once less, which leaves a lasting "
+                             "offset where it adds up its dt)."),
     "cleanup-order": (None, "Take the updater off the object for that play: RemoveUpdater before it and AddUpdater "
                             "after it (this also changes what Manim draws: the object stops following during that "
                             "play)."),
@@ -2726,7 +2820,8 @@ class _Working:
                 return k
             return self._unserved(f"{cleanup} is a clean-up at the end of a play at frame {k}, before this call, and "
                                   f"{_change_text(*later[0], not starts)} changes it after this call at that frame, so "
-                                  "the value this call reads is the value at neither frame", "cleanup")
+                                  "the value this call reads is the value at neither frame",
+                                  "cleanup-frozen" if reach.timed and phase != DO else "cleanup")
         if not later:
             return k
         first = later[0]
@@ -2738,7 +2833,7 @@ class _Working:
         if moving:
             return self._unserved(f"at frame {k} {_change_text(*moving[0])} ends and "
                                   f"{_change_text(*first, at_once)} changes it, and this call stands between "
-                                  "the two", "between")
+                                  "the two", "between-frozen" if reach.timed and phase != DO else "between")
         if reach.timed:  # the time runs on from frame k - 1 to the instant: the value just before it is neither's
             return self._unserved(f"it follows the scene's time, which runs on from frame {k - 1} to frame {k}, and "
                                   f"{_change_text(*first, at_once)} changes it at frame {k}, so the value just "
