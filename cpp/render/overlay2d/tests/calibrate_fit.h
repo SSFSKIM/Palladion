@@ -36,6 +36,7 @@ inline void print_overlay_fit(const std::string& prefix, const std::string& fit,
               std::to_string(t.envelope_ps) + ", \"raised_from_ps\": " +
               (t.raised_from_ps ? std::to_string(*t.raised_from_ps) : std::string("null")) + ", \"fitted\": " +
               (t.fitted ? "true" : "false") + ", \"calibrated\": " + (t.calibrated ? "true" : "false") +
+              ", \"rounding\": " + (t.rounding ? std::to_string(*t.rounding) : std::string("null")) +
               ", \"note\": \"" + t.note + "\", \"run\": [" + std::to_string(t.run_min) + ", " + std::to_string(t.run_max) +
               "], \"chunk\": [" + std::to_string(t.chunk_min) + ", " + std::to_string(t.chunk_max) + "]}");
   std::string swept;
