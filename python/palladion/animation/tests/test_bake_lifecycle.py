@@ -344,3 +344,82 @@ else:
             bake.provide(scene, samples)
             with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS"):
                 golden.Evaluated(pld_ir, scene, tmp_path)
+
+
+    # CE 0.20.1, 10 fps, updater_calls.py's draw stub. Centers and fill
+    # opacity of the updated dot on every drawn frame, including dt=0.
+    # The release's 0.3 s smooth vertical shift is sampled at 0, 1/3, 2/3.
+    _UP = (0., .1542408763401822, .8457591236598181)
+    _FRAMES = {
+        "branch": ([0.] * 6 + [.1, .2, .3, .4, .4, .5, .6], [0.] * 13, [1.] * 13),
+        "shade": ([0.] * 3, _UP, [.5] * 3),
+        "partial": ([0.] * 3, _UP, [.5] * 3),
+        "nudge": ([.1, .2, .3], _UP, [1.] * 3),
+        "fade": ([0.] * 2 + [1.] * 12, [0.] * 14,
+                 [1., 1., 0., .011446579538697649, .041285659785796076, .11403653008945565,
+                  .26580657804886093, .5, .7341934219511393, .8859634699105445,
+                  .9587143402142041, .9885534204613023, 1., 1.]),
+        "detach": ([0., .1, .1, .1], [0., 0., 0., .5], [1.] * 4),
+    }
+
+
+    def _follow_of(other, m):
+        m.set_y(other.get_y())
+
+
+    def _formerly_refused(name):
+        from functools import partial
+
+        d, e = p.Dot(), p.Dot(c.UP if name == "branch" else c.ORIGIN)
+        d.node.key, e.node.key = "d", "e"
+        sc = Scene(fps=FPS)
+        if name == "branch":
+            def follow(m, dt):
+                if e.get_x() > .5:
+                    m.shift(c.RIGHT * dt)
+
+            d.add_updater(follow)
+            timeline = Sequential(e.animate.shift(c.RIGHT), Wait(.3))
+        elif name == "fade":
+            e.add_updater(lambda m: d.set_x(1.))
+            timeline = Sequential(Wait(.2), p.FadeIn(d), Wait(.2))
+        elif name == "detach":
+            def right(m, dt):
+                m.shift(c.RIGHT * dt)
+
+            d.add_updater(right)
+            timeline = Sequential(Wait(.2), p.RemoveUpdater(d, right), d.animate(run_time=.2).shift(c.UP))
+        else:
+            def copy_y(m):
+                m.set_y(e.get_y())
+
+            d.add_updater(partial(_follow_of, e) if name == "partial" else copy_y)
+            if name == "nudge":
+                d.add_updater(lambda m: m.shift(c.RIGHT * .1))
+            else:
+                d.add_updater(lambda m: m.set_fill(opacity=.5))
+            timeline = Sequential(e.animate(run_time=.3).shift(c.UP))
+        sc.add(d)
+        if name != "detach":
+            sc.add(e)
+        sc.timeline = timeline
+        return sc
+
+
+    @pytest.mark.parametrize("name", _FRAMES)
+    def test_original_shift_read_and_boundary_cases(name, pld_ir, tmp_path):
+        scene = _formerly_refused(name)
+        with bake.forced(scene):
+            samples = bake.record(scene)
+        scene = _formerly_refused(name)
+        with bake.forced(scene):
+            bake.provide(scene, samples)
+            ev = golden.Evaluated(pld_ir, scene, tmp_path)
+        x, y, fill = _FRAMES[name]
+        assert len(ev.frames) == len(x) + 1
+        for k in range(len(x)):
+            assert ev.visible("d", k)
+            points = ev.points("d", k)
+            center = (points.min(axis=0) + points.max(axis=0)) / 2
+            assert center == pytest.approx((x[k], y[k], 0.), abs=1e-9)
+            assert ev.style("d", k)[3] == pytest.approx(fill[k], abs=1e-9)
