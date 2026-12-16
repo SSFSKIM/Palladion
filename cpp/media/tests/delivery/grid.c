@@ -15,6 +15,12 @@ static void pattern(AVFrame *f, int i, int version, int rgb, int n, int ox, int 
                 int u = ox+(x << !!p), v = oy+(y << !!p);
                 int j = v/(1080/(n/cols))*cols + u/(1920/cols);
                 int changed = version == 10 || (version == 11 && (j*13+7)%n < peak);
+                if (version == 12) {
+                    const int widths[] = {n == 100 ? 17 : n == 225 ? 32 : 52,
+                                          n == 100 ? 18 : n == 225 ? 30 : 46,
+                                          n == 100 ? 17 : n == 225 ? 32 : 52, 0, peak};
+                    changed = (j*13+7+i/6*17)%n < widths[i/6];
+                }
                 for (int c = 0; c < (rgb ? 4 : 1); ++c) {
                     int q = u*(1+i) + 3*v + j*(i+7) + (p+c+1)*(v^u) + (u/27)*113;
                     *row++ = changed ? q : (version == 9 ? 128 : 0);
@@ -91,7 +97,7 @@ static int count_slices(const AVPacket *p) {
     return end == 0 ? n : -1;
 }
 
-enum { MAX_FRAMES = 13 };
+enum { MAX_FRAMES = 29 };
 
 // h[0:n] = SHA-256 of tight inputs for the chain, or zero for other rows.
 // info = observed gop, slice count, first mismatch plane/y, packet sizes.

@@ -30,6 +30,9 @@ elif [[ ${1-} == --profiles ]]; then
 elif [[ ${1-} == --groups ]]; then
     source=("$p/mini.c")
     driver=groups
+elif [[ ${1-} == --native ]]; then
+    source=("$p/native.c")
+    driver=native
 fi
 cc -std=c11 -O2 -Wall -Wextra -Werror -shared -fPIC -I"$prefix/include" "${source[@]}" \
    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lavformat -lavcodec -lavutil -o "$PALLADION_RUNTIME_DIR/bridge.so"
