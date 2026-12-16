@@ -1336,8 +1336,11 @@ class SurfaceKeywordWarning(UserWarning):
     author's line."""
 
     def __init__(self, message: str):
-        self.code = "SURFACE_RESOLUTION_KEYWORD"
-        super().__init__(f"{self.code}: {message}")
+        self.code, self.text = "SURFACE_RESOLUTION_KEYWORD", message
+        super().__init__(message)  # the args rebuild it (`type(w)(*w.args)`, as pytest-xdist does)
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.text}"
 
 
 def _warn_resolution_keyword(written: str) -> None:
