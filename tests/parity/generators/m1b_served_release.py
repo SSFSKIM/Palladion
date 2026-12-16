@@ -10,6 +10,8 @@ which prints one JSON line per scene.
 - removal: the same read through a FadeOut of the dot (linear, one second), then a one-second wait.
 - readded: the fade, then the dot added back at once (readded_apart: a one-frame wait before that), then a
   one-second wait.
+- replaced: the fade, the dot added back at once, then replaced by another dot (a ReplacementTransform, linear,
+  one second), then a one-second wait.
 - removal_timed_frozen: the fade of a dot whose visibility also reads `time + k > 0.5`, a frozen one-frame wait,
   k set to 0 at once, then a one-second wait (the read: on the scene's list, and that predicate).
 - between_frozen: `time + t`, t ramped to 1 and then to 2 (linear, one second each) with a frozen one-frame wait
@@ -22,7 +24,8 @@ which prints one JSON line per scene.
 
 import json
 
-from manim import BLUE, Dot, FadeOut, Scene, Square, ValueTracker, VGroup, Wait, config, linear
+from manim import BLUE, RIGHT, Dot, FadeOut, ReplacementTransform, Scene, Square, ValueTracker, VGroup, Wait, config, \
+    linear
 
 FPS = 10
 
@@ -74,6 +77,17 @@ class Readded(_Recording):
 
 class ReaddedApart(Readded):
     apart = True
+
+
+class Replaced(_Recording):
+    def construct(self):
+        dot, target, m = Dot(), Dot().shift(2 * RIGHT), Dot()
+        m.add_updater(lambda mob, dt: self.note(dt=dt, present=dot in self.mobjects))
+        self.add(dot, m)
+        self.segment("fade", lambda: self.play(FadeOut(dot), run_time=1, rate_func=linear))
+        self.segment("add", lambda: self.add(dot))
+        self.segment("replace", lambda: self.play(ReplacementTransform(dot, target), run_time=1, rate_func=linear))
+        self.segment("wait", lambda: self.wait(1))
 
 
 class RemovalTimedFrozen(_Recording):
@@ -148,7 +162,8 @@ if __name__ == "__main__":
     config.progress_bar = "none"
     config.frame_rate = FPS
     for name, cls in (("presence", Presence), ("removal", Removal), ("readded", Readded),
-                      ("readded_apart", ReaddedApart), ("removal_timed_frozen", RemovalTimedFrozen),
+                      ("readded_apart", ReaddedApart), ("replaced", Replaced),
+                      ("removal_timed_frozen", RemovalTimedFrozen),
                       ("between_frozen", BetweenFrozen), ("time_left", TimeLeft), ("time_left_mul", TimeLeftMul),
                       ("fade", Fade), ("fade_group", FadeGroup)):
         s = cls()

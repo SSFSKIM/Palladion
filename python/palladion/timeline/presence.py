@@ -1175,10 +1175,10 @@ class PresenceMixin:
         them at one instant (what ends there before what begins), each a step, an
         introduction a span of its frame where the node is also removed. Returns each
         write kept with its step, `(event, step)`, in the instants' order. The writes a
-        merge drops are kept beside the step that holds the instant (`presence_merged`,
-        `id(step)` -> (the step, the dropped events)): where Manim makes them among a frame's calls
-        (a removal in a play's clean-up, before an introduction the body makes) is the
-        Python stepped bake's to read."""
+        merge takes are kept beside the step that holds the instant (`presence_merged`,
+        `id(step)` -> (the step, every write merged there, in the bucket's order)): where
+        Manim makes them among a frame's calls (a removal in a play's clean-up, before an
+        introduction the body makes) is the Python stepped bake's to read."""
         node, prop, on, off = target
         value = {1.0: on, 0.0: off}
 
@@ -1204,9 +1204,8 @@ class PresenceMixin:
             step = self.core.beat(length, label="presence", site=ev.item.site)
             self.core.constrain(point, step.start, lo=0, hi=0, label="presence", site=ev.item.site)
             node.tween(prop, start=v(ev.value), to=v(ev.value), during=step, site=ev.item.site)
-            dropped = [x for x in buckets[key] if x is not ev]
-            if dropped:
-                self.__dict__.setdefault("presence_merged", {})[id(step)] = (step, dropped)
+            if len(buckets[key]) > 1:
+                self.__dict__.setdefault("presence_merged", {})[id(step)] = (step, list(buckets[key]))
             kept.append((ev, step))
         self.current = None
         return kept
