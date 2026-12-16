@@ -179,6 +179,15 @@ CARRIES: dict[str, dict[str, object]] = {
 }
 
 
+# Manim 0.20.1's classes whose change to a copy's paint is made to the object and every member
+# alike: a fade (`_create_faded_mobject`, fading.py:90, `VMobject.fade`, vectorized_mobject.py:544,
+# family), `Indicate.create_target`'s `set_color` (indication.py:167, family), `FadeToColor`'s
+# (transform.py:558). A number's `set_value` restates the number's own style on every member
+# (`init_colors()`, numbers.py:308), which such a copy already wears: it writes over no paint
+# of theirs (`_restates_style`).
+UNIFORM_PAINT = frozenset({"FadeIn", "FadeOut", "Indicate", "FadeToColor"})
+
+
 def carries(name: str, kind: str):
     """What the copy `kind` of Manim's class `name` carries of the play's own change
     (`CARRIES`): "play", a set of channels, or an empty set."""
@@ -659,13 +668,16 @@ def _differs(compiler, f, play, carried) -> str | None:
         return w is play or played(w) is play
 
     # (i) the play's own change, carried in the copy, in a channel the follow writes over
+    over = set(wrote)
+    if "paint" in over and _restates_style(f, carrier) and LC.manim_name(play) in UNIFORM_PAINT:
+        over.discard("paint")  # a number's own style, restated on members that already wear it
     if carried == _PLAY:
         for (nid, prop), ws in getattr(compiler, "authors", {}).items():
-            if nid in family and channel(prop) in wrote and any(its(w) for w in ws):
+            if nid in family and channel(prop) in over and any(its(w) for w in ws):
                 return (f" {_play(play)} itself writes {_node_name(family[nid])}'s {prop}, in the "
                         f"{_CHANNEL[channel(prop)]} the follow writes over on the copy each frame.")
-    elif carried & wrote:
-        ch = sorted(carried & wrote)[0]
+    elif carried & over:
+        ch = sorted(carried & over)[0]
         return (f" {_play(play)} makes that copy with its own {_CHANNEL[ch]}, which the follow writes over each "
                 "frame.")
     # (ii) what the follow reads, over the play's window
@@ -708,6 +720,15 @@ def _differs(compiler, f, play, carried) -> str | None:
 
 
 _CHANNEL = {"points": "place and shape", "paint": "paint"}
+
+
+def _restates_style(f, carrier) -> bool:
+    """Whether attachment `f` is a number's `set_value`, whose paint is the number's own style
+    restated on every member (`init_colors()`, numbers.py:308): it writes over paint a copy's
+    members wear apart from the number, not paint the number and its members wear alike."""
+    from palladion.tex.numbers import DecimalNumber
+
+    return f.name == "set_value" and isinstance(carrier, DecimalNumber)
 
 
 def _via(via) -> str:
@@ -1010,5 +1031,5 @@ def _write_hold(compiler, node, prop, s0, s1, site) -> None:
 
 
 __all__ = ["ALL", "CARRIES", "CONSUMES", "CopyBirth", "CopyRefused", "FLOWS", "Flowed", "Lifecycle", "POINTS",
-           "ROWS", "Stopped", "StoppedRefused", "Uncopied", "carries", "channel", "consumes", "hold", "refuse",
-           "replay", "resolve"]
+           "ROWS", "Stopped", "StoppedRefused", "UNIFORM_PAINT", "Uncopied", "carries", "channel", "consumes", "hold",
+           "refuse", "replay", "resolve"]

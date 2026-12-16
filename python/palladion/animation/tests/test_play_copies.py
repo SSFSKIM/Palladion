@@ -461,6 +461,45 @@ def test_a_following_number_under_its_own_fade_is_refused_and_the_remedy_builds(
                                                   t.animate(run_time=1).set_value(3.5)))).to_wire()
 
 
+def _number_drawn(ev, key, k) -> tuple:
+    """The number's fill (alpha as drawn) on its first member drawn, and whether any is drawn."""
+    kids: dict = {}
+    for n in ev.nodes:
+        kids.setdefault(str(n["parent"]), []).append(str(n["id"]))
+    stack = [ev.ids[key]]
+    while stack:
+        nid = stack.pop(0)
+        n = ev.frames[k][nid]
+        if n["visible"] and (n.get("geometry") or {}).get("kind") in ("Path", "PathResource"):
+            fill = float.fromhex(n["properties"]["fill_opacity"][0]) * float.fromhex(n["opacity"])
+            return fill, True
+        stack = kids.get(nid, []) + stack if n["visible"] else stack
+    return 0.0, False
+
+
+@pytest.mark.parametrize("fade", ["n_num_fadein", "n_num_fadeout"])
+@pytest.mark.parametrize("how", ["DecimalNumber", "set_value", "Variable"])
+def test_a_number_following_a_still_value_under_its_own_fade_builds_as_the_release_draws_it(
+        pld_ir, tmp_path, how, fade):
+    """A fade changes the number and every member alike, and the copies' `set_value` restates
+    the number's own style on its members (`init_colors()`, numbers.py:308): the release's live
+    and held frames agree, and this build's freeze draws its fill and presence each frame."""
+    want = release()[fade]
+    assert apart(want) <= 1e-9
+    with _numbers():
+        d, top, t = _following(how)
+        d.node.key = "d"
+        play = FadeIn if fade == "n_num_fadein" else FadeOut
+        shown = (top, t) if play is FadeOut else (t,)
+        ev = golden.Evaluated(pld_ir, scene(*shown, timeline=Sequential(play(d, run_time=1), Wait(1 / FPS))),
+                              tmp_path)
+    for k, (rec,) in enumerate(want["frames"]):
+        fill, present = _number_drawn(ev, "d", k)
+        assert present == rec[2], k
+        if present:
+            assert fill == pytest.approx(rec[1][3], abs=1e-4), k
+
+
 @pytest.mark.parametrize("how", ["DecimalNumber", "set_value", "Variable"])
 def test_a_number_following_a_still_value_under_its_own_write_is_refused(how):
     """The release's Write of such a number draws no outline (`n_num_write`: its copies'
