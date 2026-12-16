@@ -637,7 +637,9 @@ TEST(TraceLoop, ImmediateTransferQueueRefusedAtAdd) {
 // winner rule never unwinds here: the core counts the producer's lent chunk at its charge (4 MiB of scratch, not the
 // 12 MiB it holds), so the reader's wait reads as covered, and a frame whose units together exceed the core's view of
 // the budget is refused at once as impossible, so no narrower view reaches the wait either. The unwind on the layer's
-// word ("wait", with nothing in flight to wake it) is M2's pool-bound fallback, outside this engine; the test plays it.
+// word ("wait", with nothing in flight to wake it) is M2's pool-bound fallback, outside this engine: the hook stands in
+// for that revocation. When M2 lands, the test keeps the hook or drives the real path instead; what it asserts (the
+// retry served, the job finished) stays the same.
 TEST(TraceLoop, LoanCycleReaderNeedOutlivesTheUnwind) {
   const char* const kName = "LoanCycleReaderNeedOutlivesTheUnwind";
   constexpr std::uint64_t kMiB = std::uint64_t(1) << 20;
