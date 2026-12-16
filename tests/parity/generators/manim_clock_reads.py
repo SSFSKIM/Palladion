@@ -18,7 +18,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from manim import DOWN, RIGHT, UP, Dot, Square, ValueTracker, linear  # noqa: E402
+import math  # noqa: E402
+
+from manim import DOWN, RIGHT, UP, AnimationGroup, Dot, Square, ValueTracker, linear  # noqa: E402
 
 import updater_calls as U  # noqa: E402
 from _golden import write  # noqa: E402
@@ -175,6 +177,62 @@ def build_mutual(sc):
     U.item(sc, "play", 0.2, o.animate.shift(UP))
 
 
+def build_zero_edit(sc):
+    """Review C1 (wave 2): a listed counter increments by a tracker's value; between two waits the tracker is set
+    at once (the script's line, a child of no length in a timeline): the first wait's after-loop call reads it
+    before the edit, the second wait's entry and first-frame calls after."""
+    x, t = U.original("x", ValueTracker(0.0)), U.original("t", ValueTracker(1.0))
+    x.add_updater(U.counting("by_t", rate_inc(t)))
+    sc.add(x, t)
+    U.watch({})
+    U.item(sc, "wait", 0.2)
+    t.set_value(2.0)
+    U.item(sc, "wait", 0.2)
+
+
+def build_group_rate(sc):
+    """Review C2: after a wait, a group whose own rate function is 1 - p plays the tracker's change: the group
+    begins its member and interpolates it at the group's progress 0, the member's progress 1, before the first
+    frame's calls."""
+    x, t = U.original("x", ValueTracker(0.0)), U.original("t", ValueTracker(1.0))
+    x.add_updater(U.counting("by_t", rate_inc(t)))
+    sc.add(x, t)
+    U.watch({})
+    U.item(sc, "wait", 0.2)
+    U.item(sc, "play", 0.2, AnimationGroup(t.animate.set_value(2.0), rate_func=lambda p: 1 - p))
+
+
+def sign_of(t):
+    def write(m, dt):
+        m.increment_value(math.copysign(1.0, t.get_value()))
+        return m.get_value()
+    return write
+
+
+def build_negative_zero(sc):
+    """Review I4: a tracker at -0.0 played toward 1 after a wait: at progress 0 Manim's `(1 - 0) * -0.0 + 0 * 1`
+    is +0.0, so the play's first frame reads a zero of the other sign than the after-loop call before it."""
+    x, t = U.original("x", ValueTracker(0.0)), U.original("t", ValueTracker(-0.0))
+    x.add_updater(U.counting("sign_of_t", sign_of(t)))
+    sc.add(x, t)
+    U.watch({})
+    U.item(sc, "wait", 0.2)
+    U.item(sc, "play", 0.2, t.animate.set_value(1.0))
+
+
+def build_proxy(sc):
+    """Review C3: a second tracker made from the first's value at the line (a number in Manim: it does not follow
+    the first), read by a listed counter, while the first is played from 1 to 2 with a rate function 1 - p."""
+    x, t = U.original("x", ValueTracker(0.0)), U.original("t", ValueTracker(1.0))
+    proxy = U.original("proxy", ValueTracker(t.get_value()))
+    x.add_updater(U.counting("by_proxy", rate_inc(proxy)))
+    sc.add(x, t, proxy)
+    U.watch({})
+    U.item(sc, "wait", 0.2)
+    U.item(sc, "play", 0.2, t.animate.set_value(2.0), rate_func=lambda p: 1 - p)
+    U.item(sc, "wait", 0.2)
+
+
 CASES = [("halve_x: set_x(get_x() * 0.5 + 1 + dt) on a listed dot over a wait, a play of a tracker and a wait",
           build),
          ("rate_inc: increment_value(rate.get_value()) under a linear play of rate from 1 to 2, then a wait",
@@ -186,7 +244,13 @@ CASES = [("halve_x: set_x(get_x() * 0.5 + 1 + dt) on a listed dot over a wait, a
          ("step64: increment_value(dt + 1/64) attached after a play that writes the tracker", build_step64),
          ("holder: halve_a on the holder, fade_a on the member, over a wait", build_holder),
          ("mutual: place_a from the member's opacity, fade_a from its x, over a wait and a play of another object",
-          build_mutual)]
+          build_mutual),
+         ("zero edit: a counter by t's value, t set at once between two waits", build_zero_edit),
+         ("group rate: a counter by t's value, t played after a wait by a group whose rate is 1 - p",
+          build_group_rate),
+         ("negative zero: a counter by the sign of t, t played from -0.0 to 1 after a wait", build_negative_zero),
+         ("proxy: a counter by a tracker made from t's value, t played with rate 1 - p between two waits",
+          build_proxy)]
 
 
 def main():

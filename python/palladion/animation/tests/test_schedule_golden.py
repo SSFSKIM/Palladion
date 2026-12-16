@@ -540,9 +540,8 @@ def test_a_real_compile_of_a_golden_case_runs_the_admission(monkeypatch):
     assert ran["admission"] == 1
 
 
+@pytest.mark.xfail(strict=True, reason="the plan refuses every updater run under the option (C3's ruling, 2026-12-17)")
 def test_a_real_compile_of_a_golden_case_runs_the_guard(monkeypatch):
-    """With the traced forms under the option (C2 to C4), a golden case compiles through the
-    updater plan to the guard."""
     ran = _spied(monkeypatch)
     build = next(b for n, b, _ in BUILDS if n.startswith("control:"))
     build().to_wire()

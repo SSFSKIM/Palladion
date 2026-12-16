@@ -854,9 +854,9 @@ def test_a_dt_step_with_no_suspender_builds_one_step_ahead_from_the_waits_entry(
 
 
 @pytest.mark.parametrize("form", ["a step on its own object", "a tracker incrementing itself"])
-def test_under_manims_frame_clock_the_dt_forms_build(emitting, form):
-    """`Scene(frame_clock="manim")` builds these forms from the calls Manim makes
-    (`animation.manimsteps`): its `dt` per frame, zero at each play's first frame."""
+def test_under_manims_frame_clock_the_dt_forms_are_refused(emitting, form):
+    """`Scene(frame_clock="manim")` refuses every run of a traced updater by name
+    (`manimsteps.refuse`): this build draws no updater call on that clock yet."""
     if form == "a step on its own object":
         x = dot("x")
         x.add_updater(move)
@@ -865,7 +865,10 @@ def test_under_manims_frame_clock_the_dt_forms_build(emitting, form):
         t = tracker("t")
         t.add_updater(lambda m, dt: m.increment_value(dt))
         s = scene(t, timeline=Sequential(Wait(1), Wait(0.5)), frame_clock="manim")
-    s.to_wire()
+    with pytest.raises(updaters.UpdaterRefused, match=r"runs on Manim's frame clock \(frame_clock='manim'\), where "
+                                                      r"Manim calls it \d+ times, .* does not yet draw an updater's "
+                                                      r"calls on that clock\. Build the scene on the exact clock"):
+        s.to_wire()
 
 
 def test_a_tracker_copying_another_no_updater_writes_builds(emitting, pld_ir, tmp_path):

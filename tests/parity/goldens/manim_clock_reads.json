@@ -1191,6 +1191,605 @@
      2
     ]
    }
+  },
+  {
+   "calls": {
+    "dt": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAABEREREREaE/ERERERERoT8SERERERGhPxAREREREaE/EBERERERoT8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARERERERGhPxEREREREaE/EhERERERoT8QERERERGhPxAREREREaE/AAAAAAAAAAA=",
+     "shape": [
+      16
+     ]
+    },
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAPA/AAAAAAAAAEAAAAAAAAAIQAAAAAAAABBAAAAAAAAAFEAAAAAAAAAYQAAAAAAAABhAAAAAAAAAGEAAAAAAAAAcQAAAAAAAACBAAAAAAAAAIkAAAAAAAAAkQAAAAAAAACZAAAAAAAAAKEA=",
+     "shape": [
+      16
+     ]
+    },
+    "handle": [
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t"
+    ],
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8=",
+     "shape": [
+      16
+     ]
+    },
+    "place": [
+     "compile_animation_data",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal",
+     "compile_animation_data",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal"
+    ],
+    "role": [
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original"
+    ],
+    "value": {
+     "f64le": "AAAAAAAA8D8AAAAAAAAAQAAAAAAAAAhAAAAAAAAAEEAAAAAAAAAUQAAAAAAAABhAAAAAAAAAHEAAAAAAAAAgQAAAAAAAACRAAAAAAAAAKEAAAAAAAAAsQAAAAAAAADBAAAAAAAAAMkAAAAAAAAA0QAAAAAAAADZAAAAAAAAAOEA=",
+     "shape": [
+      16
+     ]
+    }
+   },
+   "frames": 12,
+   "items": [
+    [
+     "wait",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ],
+    [
+     "wait",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ]
+   ],
+   "name": "zero edit: a counter by t's value, t set at once between two waits",
+   "state": {
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEAAAAAAAAAQQAAAAAAAABRAAAAAAAAAGEAAAAAAAAAYQAAAAAAAABxAAAAAAAAAIEAAAAAAAAAiQAAAAAAAACRAAAAAAAAAJkAAAAAAAAAoQA==",
+     "shape": [
+      14
+     ]
+    },
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPw==",
+     "shape": [
+      14
+     ]
+    },
+    "objects": {},
+    "phase": [
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after"
+    ]
+   },
+   "writes": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAQAAAAAAAAPA/AAAAAAAACEAAAAAAAADwPwAAAAAAABBAAAAAAAAA8D8AAAAAAAAUQAAAAAAAAPA/AAAAAAAAGEAAAAAAAADwPwAAAAAAABxAAAAAAAAA8D8AAAAAAAAgQAAAAAAAAPA/AAAAAAAAIkAAAAAAAADwPwAAAAAAACRAAAAAAAAA8D8AAAAAAAAmQAAAAAAAAPA/",
+    "shape": [
+     12,
+     2
+    ]
+   }
+  },
+  {
+   "calls": {
+    "dt": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAABEREREREaE/ERERERERoT8SERERERGhPxAREREREaE/EBERERERoT8AAAAAAAAAAAAAAAAAAAAAERERERERoT8RERERERGhPxIREREREaE/EBERERERoT8QERERERGhPwAAAAAAAAAA",
+     "shape": [
+      15
+     ]
+    },
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAPA/AAAAAAAAAEAAAAAAAAAIQAAAAAAAABBAAAAAAAAAFEAAAAAAAAAYQAAAAAAAABhAAAAAAAAAHEAAAAAAAAAgQAAAAAAAACJAAAAAAAAAJEAAAAAAAAAmQAAAAAAAAChA",
+     "shape": [
+      15
+     ]
+    },
+    "handle": [
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t",
+     "by_t"
+    ],
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+     "shape": [
+      15
+     ]
+    },
+    "place": [
+     "compile_animation_data",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal"
+    ],
+    "role": [
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original"
+    ],
+    "value": {
+     "f64le": "AAAAAAAA8D8AAAAAAAAAQAAAAAAAAAhAAAAAAAAAEEAAAAAAAAAUQAAAAAAAABhAAAAAAAAAHEAAAAAAAAAgQAAAAAAAACRArLLDF5nxJ0DkhcRuoKIrQOSFxG6goi5AVtnhi8x4MEAAAAAAAIAxQAAAAAAAgDNA",
+     "shape": [
+      15
+     ]
+    }
+   },
+   "frames": 12,
+   "items": [
+    [
+     "wait",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ],
+    [
+     "play",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ]
+   ],
+   "name": "group rate: a counter by t's value, t played after a wait by a group whose rate is 1 - p",
+   "state": {
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEAAAAAAAAAQQAAAAAAAABRAAAAAAAAAGEAAAAAAAAAYQAAAAAAAABxAAAAAAAAAIEAAAAAAAAAiQAAAAAAAACRAAAAAAAAAJkAAAAAAAAAoQA==",
+     "shape": [
+      14
+     ]
+    },
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPw==",
+     "shape": [
+      14
+     ]
+    },
+    "objects": {},
+    "phase": [
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after"
+    ]
+   },
+   "writes": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAQAAAAAAAAPA/AAAAAAAACEAAAAAAAADwPwAAAAAAABBAAAAAAAAA8D8AAAAAAAAUQAAAAAAAAPA/AAAAAAAAGEAAAAAAAADwPwAAAAAAABxAAAAAAAAA8D8AAAAAAAAgQAAAAAAAAPA/AAAAAAAAIkAAAAAAAADwPwAAAAAAACRAAAAAAAAA8D8AAAAAAAAmQAAAAAAAAPA/",
+    "shape": [
+     12,
+     2
+    ]
+   }
+  },
+  {
+   "calls": {
+    "dt": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAABEREREREaE/ERERERERoT8SERERERGhPxAREREREaE/EBERERERoT8AAAAAAAAAAAAAAAAAAAAAERERERERoT8RERERERGhPxIREREREaE/EBERERERoT8QERERERGhPwAAAAAAAAAA",
+     "shape": [
+      15
+     ]
+    },
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAPA/AAAAAAAAAEAAAAAAAAAIQAAAAAAAABBAAAAAAAAAFEAAAAAAAAAYQAAAAAAAABhAAAAAAAAAHEAAAAAAAAAgQAAAAAAAACJAAAAAAAAAJEAAAAAAAAAmQAAAAAAAAChA",
+     "shape": [
+      15
+     ]
+    },
+    "handle": [
+     "sign_of_t",
+     "sign_of_t",
+     "sign_of_t",
+     "sign_of_t",
+     "sign_of_t",
+     "sign_of_t",
+     "sign_of_t",
+     "sign_of_t",
+     "sign_of_t",
+     "sign_of_t",
+     "sign_of_t",
+     "sign_of_t",
+     "sign_of_t",
+     "sign_of_t",
+     "sign_of_t"
+    ],
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+     "shape": [
+      15
+     ]
+    },
+    "place": [
+     "compile_animation_data",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal"
+    ],
+    "role": [
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original"
+    ],
+    "value": {
+     "f64le": "AAAAAAAA8L8AAAAAAAAAwAAAAAAAAAjAAAAAAAAAEMAAAAAAAAAUwAAAAAAAABjAAAAAAAAAHMAAAAAAAAAgwAAAAAAAABzAAAAAAAAAGMAAAAAAAAAUwAAAAAAAABDAAAAAAAAACMAAAAAAAAAAwAAAAAAAAPC/",
+     "shape": [
+      15
+     ]
+    }
+   },
+   "frames": 12,
+   "items": [
+    [
+     "wait",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ],
+    [
+     "play",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ]
+   ],
+   "name": "negative zero: a counter by the sign of t, t played from -0.0 to 1 after a wait",
+   "state": {
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEAAAAAAAAAQQAAAAAAAABRAAAAAAAAAGEAAAAAAAAAYQAAAAAAAABxAAAAAAAAAIEAAAAAAAAAiQAAAAAAAACRAAAAAAAAAJkAAAAAAAAAoQA==",
+     "shape": [
+      14
+     ]
+    },
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPw==",
+     "shape": [
+      14
+     ]
+    },
+    "objects": {},
+    "phase": [
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after"
+    ]
+   },
+   "writes": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAQAAAAAAAAPA/AAAAAAAACEAAAAAAAADwPwAAAAAAABBAAAAAAAAA8D8AAAAAAAAUQAAAAAAAAPA/AAAAAAAAGEAAAAAAAADwPwAAAAAAABxAAAAAAAAA8D8AAAAAAAAgQAAAAAAAAPA/AAAAAAAAIkAAAAAAAADwPwAAAAAAACRAAAAAAAAA8D8AAAAAAAAmQAAAAAAAAPA/",
+    "shape": [
+     12,
+     2
+    ]
+   }
+  },
+  {
+   "calls": {
+    "dt": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAABEREREREaE/ERERERERoT8SERERERGhPxAREREREaE/EBERERERoT8AAAAAAAAAAAAAAAAAAAAAERERERERoT8RERERERGhPxIREREREaE/EBERERERoT8QERERERGhPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABEREREREaE/ERERERERoT8SERERERGhPxAREREREaE/EBERERERoT8AAAAAAAAAAA==",
+     "shape": [
+      23
+     ]
+    },
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAPA/AAAAAAAAAEAAAAAAAAAIQAAAAAAAABBAAAAAAAAAFEAAAAAAAAAYQAAAAAAAABhAAAAAAAAAHEAAAAAAAAAgQAAAAAAAACJAAAAAAAAAJEAAAAAAAAAmQAAAAAAAAChAAAAAAAAAKEAAAAAAAAAoQAAAAAAAACpAAAAAAAAALEAAAAAAAAAuQAAAAAAAADBAAAAAAAAAMUAAAAAAAAAyQA==",
+     "shape": [
+      23
+     ]
+    },
+    "handle": [
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy",
+     "by_proxy"
+    ],
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAAAEAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAEAAAAAAAAAAQA==",
+     "shape": [
+      23
+     ]
+    },
+    "place": [
+     "compile_animation_data",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal",
+     "compile_animation_data",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal"
+    ],
+    "role": [
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original"
+    ],
+    "value": {
+     "f64le": "AAAAAAAA8D8AAAAAAAAAQAAAAAAAAAhAAAAAAAAAEEAAAAAAAAAUQAAAAAAAABhAAAAAAAAAHEAAAAAAAAAgQAAAAAAAACJAAAAAAAAAJEAAAAAAAAAmQAAAAAAAAChAAAAAAAAAKkAAAAAAAAAsQAAAAAAAAC5AAAAAAAAAMEAAAAAAAAAxQAAAAAAAADJAAAAAAAAAM0AAAAAAAAA0QAAAAAAAADVAAAAAAAAANkAAAAAAAAA3QA==",
+     "shape": [
+      23
+     ]
+    }
+   },
+   "frames": 18,
+   "items": [
+    [
+     "wait",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ],
+    [
+     "play",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ],
+    [
+     "wait",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ]
+   ],
+   "name": "proxy: a counter by a tracker made from t's value, t played with rate 1 - p between two waits",
+   "state": {
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEAAAAAAAAAQQAAAAAAAABRAAAAAAAAAGEAAAAAAAAAYQAAAAAAAABxAAAAAAAAAIEAAAAAAAAAiQAAAAAAAACRAAAAAAAAAJkAAAAAAAAAoQAAAAAAAAChAAAAAAAAAKkAAAAAAAAAsQAAAAAAAAC5AAAAAAAAAMEAAAAAAAAAxQAAAAAAAADJA",
+     "shape": [
+      21
+     ]
+    },
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAABAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAABA",
+     "shape": [
+      21
+     ]
+    },
+    "objects": {},
+    "phase": [
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after"
+    ]
+   },
+   "writes": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAQAAAAAAAAPA/AAAAAAAACEAAAAAAAADwPwAAAAAAABBAAAAAAAAA8D8AAAAAAAAUQAAAAAAAAPA/AAAAAAAAGEAAAAAAAADwPwAAAAAAABxAAAAAAAAA8D8AAAAAAAAgQAAAAAAAAPA/AAAAAAAAIkAAAAAAAADwPwAAAAAAACRAAAAAAAAA8D8AAAAAAAAmQAAAAAAAAPA/AAAAAAAAKEAAAAAAAADwPwAAAAAAACpAAAAAAAAA8D8AAAAAAAAsQAAAAAAAAPA/AAAAAAAALkAAAAAAAADwPwAAAAAAADBAAAAAAAAA8D8AAAAAAAAxQAAAAAAAAPA/",
+    "shape": [
+     18,
+     2
+    ]
+   }
   }
  ],
  "columns": [

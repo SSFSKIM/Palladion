@@ -212,9 +212,7 @@ KEPT = {
     ("methods", "updaters", "add_updater"): (
         "V5", "V5's emitter (`animation/updaters.py`) builds the updater as step clips on what it writes, one step a "
               "frame from the scene's start while its object is on the scene; during the scene, `AddUpdater(mob, fn)`; a form it does not build it "
-              "refuses when the scene is compiled, naming the updater. Under `Scene(frame_clock=\"manim\")` the steps are the "
-              "calls Manim makes, each on the frame Manim draws it, with Manim's dt; a frame whose calls this build cannot "
-              "reproduce is refused by name"),
+              "refuses when the scene is compiled, naming the updater"),
     ("methods", "updaters", "remove_updater"): (
         "V5", "the updater's step clips end at the scene's start; during the scene, `RemoveUpdater(mob, fn)`: "
               "V5's emitter"),
