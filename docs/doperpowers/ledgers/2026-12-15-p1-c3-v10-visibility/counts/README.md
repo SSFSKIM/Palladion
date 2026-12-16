@@ -21,12 +21,12 @@ A part is `x[i]`, `x[i:j]`, or a name bound to such a part. A morph is "whole" w
 and "indexed" when either operand is a part. Scenes are walked as `../redraw/redraw.py` walks them: the class chain
 plus the author helpers it calls, including those in sibling modules.
 
-| verdict | whole | indexed | either |
+| verdict: the whole-set census (`../census-all/`), exact clock, a run of the mirror at b60c79f4b | whole | indexed | either |
 |---|---|---|---|
-| P1's mirror (a run at b60c79f4b), builds | 0 [0] | 0 [0] | 0 [0] |
-| P1's mirror, refused | 85 [108] | 17 [19] | 94 [119] |
-| P1's mirror, release error | 1 [1] | 0 [0] | 1 [1] |
-| no measured verdict: outside P1's census, which covers the updater scenes | 983 [1,247] | 208 [268] | 1,108 [1,411] |
+| passes the mirrored refusals (an upper bound on SDK builds) | 173 [217] | 41 [48] | 206 [257] |
+| refused | 876 [1,119] | 182 [237] | 976 [1,254] |
+| release error, not yet confirmed by the bare release | 16 [19] | 1 [2] | 16 [19] |
+| rider crash (apchem-u5c01 S07_TempCatalyst) | 1 [1] | 0 [0] | 1 [1] |
 | **all** | **1,066 [1,356]** | **224 [287]** | **1,199 [1,531]** |
 
 By animation (scenes):
@@ -40,8 +40,9 @@ By animation (scenes):
 | TransformFromCopy | 211 [270] |
 | any of the five except TransformFromCopy | 1,086 [1,383] |
 
-The scenes with no measured verdict get one from the full mirror census over the whole set, which is to follow in
-`../census-all/`. That census replaces the row.
+Verdicts come from the whole-set census (`../census-all/README.md`), which ran every distinct scene. It agrees with P1's
+census on every scene both ran except S07_TempCatalyst. P1 counted that scene a release error, but the bare release
+completes it, so it is a rider crash. The 16 unconfirmed scenes are settled by the census's rerun batch.
 
 **Files.**
 - `glyphs_all.py`: the scan.
