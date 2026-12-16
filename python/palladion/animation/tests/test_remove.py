@@ -242,6 +242,28 @@ def test_a_remove_of_a_wrapper_leaves_the_listed_owner_to_the_owner_refusal():
     assert e.value.item is fade and e.value.owner is g
 
 
+WRAPPED = (r"^Remove\(.*\) at test_remove\.py:\d+ stands inside {0} at test_remove\.py:\d+\. Put Remove\(.*\) "
+           r"between two children of the scene's root Sequential\.$")
+
+
+@pytest.mark.parametrize("wrap", ["Parallel", "ChangeSpeed"])
+def test_a_wrapped_remove_reaches_the_placement_refusal_not_the_owner_refusal(wrap):
+    """The owner regression's scene with its `Remove` held by a `Parallel` of one play or a
+    `ChangeSpeed`, neither of which the scene's root `Sequential` holds as an instant between
+    plays: the owners' table does not replay it as `Scene.remove`, and the compile reaches
+    the `Remove`'s own placement refusal."""
+    from palladion import ChangeSpeed, FadeOut, Indicate, ReplacementTransform, Square, Triangle
+
+    a, b, t = Square(), Dot(), Triangle()
+    g = VGroup(a, b)
+    rm = Remove(VGroup(a))
+    held = Parallel(rm) if wrap == "Parallel" else ChangeSpeed(rm, speedinfo={0.5: 2.0})
+    s = _scene(g, timeline=Sequential(Indicate(g), held, ReplacementTransform(a, t), FadeOut(g)))
+    with pytest.raises(ValueError, match=WRAPPED.format(wrap)) as e:
+        s.to_wire()
+    assert type(e.value) is ValueError  # not `OwnerRefused`, a ValueError too
+
+
 def test_removing_a_listed_groups_member_takes_it_off_and_leaves_the_rest_drawn():
     a, b = _keyed("a"), _keyed("b")
     r = Remove(a, key="r")

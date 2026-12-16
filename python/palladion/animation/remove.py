@@ -126,7 +126,11 @@ class Remove(ManimAnimation):
         from .schedule import _placed_under
 
         place = compiler.places.get(id(self))  # the compiler's index of the tree: no walk of the timeline
-        _placed_under(compiler.items[0], place.parent if place is not None else None, self, ValueError)
+        parent = place.parent if place is not None else None
+        # a wrapper's stand-in (a `ChangeSpeed`'s) takes the wrapper's place: it stands inside the wrapper
+        parent = next((w for w in compiler.__dict__.get("_wrappers", ()) if compiler.stood.get(id(w)) is self),
+                      parent)
+        _placed_under(compiler.items[0], parent, self, ValueError)
 
 
 __all__ = ["Remove"]
