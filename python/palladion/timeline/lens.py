@@ -317,15 +317,25 @@ class Lens:
         if not self._live_sources and not affected:
             return
 
-        candidates, consumed = {}, set()
+        candidates, consumers = {}, {}
+        frames = compiler.model_frames() or {}
+
+        def before(item, play):
+            if item is None:
+                return False
+            if compiler.before(item, play):
+                return True
+            # The tree alone cannot order siblings under Parallel.
+            a, b = frames.get(id(item)), frames.get(id(play))
+            return a is not None and b is not None and a[1] <= b[0]
 
         def check(node, exprs, item=None):
             for read in _read_targets(exprs):
                 if affected:
-                    consumed.add(id(read.node))
+                    consumers.setdefault(id(read.node), []).append((node, item))
                     if not read.captured and read.channel in ("anchor_box", "points_box"):
                         for edge in affected.get(id(read.node), ()):
-                            if item is None or not compiler.before(item, edge.item):
+                            if not before(item, edge.item):
                                 candidates[id(node), id(edge)] = (node, edge)
                 for play in self._live_sources.get(id(read.node), ()):
                     if item is not None and (item is play or compiler.before(item, play)):
@@ -345,16 +355,30 @@ class Lens:
                 fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
                 check(node, _exprs(fields, []), compiler.item_of.get(id(clip.interval)))
 
+        def gone(follower, play):
+            # Presence retains removed nodes. A leaf may go before the
+            # replacement yet still feed another, visible follower.
+            stack, seen = [follower], set()
+            while stack:
+                node = stack.pop()
+                if id(node) in seen:
+                    continue
+                seen.add(id(node))
+                if node.parent is not compiler.core.root or node.children:
+                    return False
+                handle = next((h for h in compiler._reached if h.node is node), None)
+                if handle is None:
+                    return False
+                listed = compiler.on_lists(handle)
+                if listed.stop is not None or not listed.spans or any(
+                        span.off is None or not before(span.off.item, play) for span in listed.spans):
+                    return False
+                stack.extend(n for n, item in consumers.get(id(node), ()) if not before(item, play))
+            return True
+
         for node, edge in candidates.values():
-            # Presence keeps even a removed follower under the root. A
-            # leaf gone before the play is harmless unless still read.
-            if node.parent is compiler.core.root and not node.children and id(node) not in consumed:
-                follower = next((h for h in compiler._reached if h.node is node), None)
-                if follower is not None:
-                    listed = compiler.on_lists(follower)
-                    if listed.stop is None and listed.spans and all(
-                            s.off is not None and compiler.before(s.off.item, edge.item) for s in listed.spans):
-                        continue
+            if gone(node, edge.item):
+                continue
             raise NotImplementedError(
                 f"LIVE_OWNER: {_site(edge.item)} changes the members of {_desc(edge.owner)}. "
                 "In Manim a live follower tracks the moving member through the hand-over, "

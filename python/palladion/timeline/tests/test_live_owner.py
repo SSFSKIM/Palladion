@@ -17,14 +17,16 @@ def _follow(which):
     scene = P.Scene(fps=10)
     scene.add(owner, dot)
     before = []
-    if which in ("always", "gone", "still_read"):
+    if which in ("always", "gone", "still_read", "chain_gone", "parallel_gone"):
         dot.always.next_to(owner, P.UP)
         if which != "always":
             before.append(P.FadeOut(dot))
-        if which == "still_read":
+        if which in ("still_read", "chain_gone"):
             other = P.Dot()
             other.always.next_to(dot, P.RIGHT)
             scene.add(other)
+            if which == "chain_gone":
+                before.insert(0, P.FadeOut(other))
     elif which == "nested":
         dot.next_to(P.Group(owner).live, P.UP)
     elif which == "wrapped":
@@ -46,7 +48,11 @@ def _follow(which):
         dot.always.next_to(r, P.UP)
     else:
         dot.always.next_to(P.Group(t, r), P.UP)
-    scene.timeline = P.Sequential(*before, P.ReplacementTransform(p, t), t.animate.shift(P.UP))
+    play = P.ReplacementTransform(p, t)
+    if which == "parallel_gone":
+        scene.timeline = P.Parallel(*before, P.Sequential(P.Wait(2), play))
+    else:
+        scene.timeline = P.Sequential(*before, play, t.animate.shift(P.UP))
     return scene
 
 
@@ -76,6 +82,14 @@ def test_reading_the_final_members_from_the_start_builds_and_follows_the_target(
 @pytest.mark.parametrize("which", ["gone", "sibling"])
 def test_a_follower_gone_before_the_edit_or_reading_only_a_sibling_builds(which):
     assert _follow(which).to_wire()
+
+
+def test_a_chain_of_followers_removed_before_the_replacement_builds():
+    assert _follow("chain_gone").to_wire()
+
+
+def test_the_solve_proves_the_follower_gone_on_a_parallel_branch(needs_solver):
+    assert _follow("parallel_gone").to_wire()
 
 
 def test_an_equation_read_before_its_parts_are_declared_also_refuses():
