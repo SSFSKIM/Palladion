@@ -2558,6 +2558,36 @@ Implementation many_capacities(std::uint32_t caps, std::uint32_t readbacks, std:
   return i;
 }
 
+TEST(Judge, TimedReportCopyKeepsTheClosingStampButNeverTheNextOpeningStamp) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    return many_capacities(1, 1);
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const auto pr = w.preset({{"timed", 1}});
+  const auto g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+  const auto p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  for (bool include : {true, false}) {
+    ctx.bracket_only = [=](const Work& work) { return include || work.nodes.front()->kind->id != "t.tint"; };
+    const auto in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& u = in.instance->units.back();
+    ASSERT_EQ(u.judged.size(), 1u);
+    const auto& segment = u.graph.segments.at(u.judged.front().segment);
+    const auto& last = u.graph.lists.at(segment.firstList + segment.listCount - 1);
+    const auto next = last.firstPass + last.passCount;
+    ASSERT_LT(next, u.passes.size());
+    EXPECT_EQ(u.graph.passes.at(next - 1 - include).kind, gpu::PassKind::Copy);
+    if (include) EXPECT_EQ(u.passes.at(next - 1).kind, PassSite::Kind::Timestamp);
+    EXPECT_EQ(u.passes.at(next).kind, PassSite::Kind::Timestamp);
+    EXPECT_NE(u.passes.at(next).work, u.judged.front().work);
+  }
+}
+
 TEST(Judge, EveryCapacityAJudgeReportsReachesTheVerdict) {
   // Five capacities overflow at one point: M2's Judgement held four and dropped the fifth, whose retry would then be
   // sized at the capacity that overflowed, and overflow again.
