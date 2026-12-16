@@ -159,6 +159,8 @@ SAMPLES = {
 }
 
 _MISSING = object()
+# The classes refused until built (`interim` rows): their methods' place is not built either.
+_INTERIM = {r.name for r in ROWS if r.receiver == "top" and r.check == "interim"}
 
 
 def _path() -> VMobject:
@@ -281,7 +283,7 @@ def _instance(receiver: str):
         return getattr(palladion, "ValueTracker", _MISSING)
     if receiver.startswith("class:"):
         name = receiver[len("class:"):]
-        return _construct(name) if hasattr(palladion, name) else _MISSING
+        return _construct(name) if hasattr(palladion, name) and name not in _INTERIM else _MISSING
     raise AssertionError(receiver)
 
 
