@@ -966,6 +966,9 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
       // when the graph places as the frame is. Anything but Granted fails the run, with the device's words when it
       // gives some (a waiting growth it refused, done() having run before grow returned). The reason is shared: a
       // growth left waiting is answered later, by another thread or when the frame is released, after this returns.
+      // The shortfall named is the one measured when the growth was asked for: the device computes its own figure
+      // under its hold, and one measured after grow returns may already reflect a waiting growth granted since.
+      const std::uint64_t asked = growth(u, *frame);
       struct Refusal {
         std::mutex m;
         bool answered = false;
@@ -984,8 +987,8 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
           if (!refusal->why.empty()) m += ": " + refusal->why;
           else if (grown == gpu::Grow::Waiting && !refusal->answered) m += " (its growth waits)";
         }
-        return failed(m + "; the graph's shortfall is " + std::to_string(growth(u, *frame)) +
-                      " bytes (Frame::grow(graph))");
+        return failed(m + "; the graph's shortfall before Frame::grow(graph) was " + std::to_string(asked) +
+                      " bytes");
       }
     } else {
       gpu::Admission adm = dev.admit(dev.frameBudget(), u.reservation);

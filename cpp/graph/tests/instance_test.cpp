@@ -1120,14 +1120,17 @@ TEST(Retry, AGrowthTheFrameBudgetCannotHoldFailsTheRunNamingTheGraphsShortfall) 
   ASSERT_TRUE(roomy.ran) << roomy.error;
   EXPECT_GT(roomy.needed, 0u);
   // A frame budget that holds the first frame as admitted and nothing more: the growth is refused, and the run fails
-  // naming what the graph is short of on the frame, which the refusal left as it was.
+  // naming what the graph was short of on the frame when the growth was asked for (the refusal left it as it was, so
+  // this case cannot tell that figure from one measured after; only a growth granted in between, on another thread,
+  // could).
   const Ran tight = attempt(roomy.reserved);
   ASSERT_EQ(tight.reserved, roomy.reserved) << tight.error;
   ASSERT_FALSE(tight.ran);
   EXPECT_EQ(tight.after, tight.needed);
   ASSERT_GT(tight.needed, 0u);
   EXPECT_EQ(tight.error.rfind("unit 0: the frame did not grow", 0), 0u) << tight.error;
-  const std::string tail = "; the graph's shortfall is " + std::to_string(tight.needed) + " bytes (Frame::grow(graph))";
+  const std::string tail =
+      "; the graph's shortfall before Frame::grow(graph) was " + std::to_string(tight.needed) + " bytes";
   EXPECT_TRUE(tight.error.ends_with(tail)) << tight.error;
 }
 
