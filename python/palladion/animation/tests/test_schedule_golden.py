@@ -480,8 +480,8 @@ def test_a_handle_first_listed_past_where_the_lists_stop_is_refused(produced):
     _build(sc)
     refused = produced.get("refused")
     assert isinstance(refused, updaters.UpdaterRefused), refused
-    assert "the scene-list model stops before" in str(refused) and str(refused).endswith(
-        "Build the scene without frame_clock='manim'.")
+    assert "the scene-list model stops before" in str(refused) and "Build the scene with Scene(frame_clock=\"exact\")" \
+        in str(refused) and refused.clock_only is True
 
 
 def test_the_stop_refusals_remedy_builds():

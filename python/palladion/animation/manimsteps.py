@@ -139,7 +139,7 @@ class _Op:
         self.pw, self.dt = pw, dt
 
 
-def _passes(records: list, made_at_line, frame: int) -> list:
+def _passes(records: list, made_at_line, frame: int, remedy: str) -> list:
     """`(run, dt)` for each call of a run's updaters at one frame, in Manim's order: the run's
     consecutive calls, one of each of its updaters in its list order, at one `dt`."""
     from .updaters import UpdaterRefused, _and, _updater_name, _where as where_, clock_only
@@ -156,8 +156,7 @@ def _passes(records: list, made_at_line, frame: int) -> list:
             raise clock_only(UpdaterRefused(
                 f"{_updater_name(fn)}, attached to {run.handle!r} at {where_(site)}, runs on a copy of "
                 f"{run.handle!r} that a play makes while it plays, as Manim calls it there, and this build does not "
-                "draw a play's copies on Manim's frame clock (frame_clock='manim'). Build the scene with "
-                "Scene(frame_clock=\"exact\")."))
+                f"draw a play's copies on Manim's frame clock (frame_clock='manim'). {remedy}"))
         got = calls[i:i + len(keys)]
         if [x.key for r, x in got if r is run] != keys or any(r is not run for r, _ in got):
             fn = next(f for k, f, _ in run.entries if k == c.key)
@@ -177,15 +176,23 @@ def _passes(records: list, made_at_line, frame: int) -> list:
 
 
 def emit(compiler, schedule, planned: list) -> None:
-    """Writes the step clips of every planned write (`schedule._Planned`, each with its run)."""
+    """Writes the step clips of every planned write (`schedule._Planned`, each with its run),
+    from the producer's calls one to one: each frame's calls (`_passes`), each property's clips
+    planned from them (`_Writer.plan`), the ledger checked (`_check_ledger`: every call the
+    producer records is one the clips make, at its frame, in its order), the reads between
+    objects at one frame checked (`_refuse_reads_between`), and only then the clips written."""
     from palladion.core import Updater
 
     from . import calls
-    from .updaters import _site_of
+    from .updaters import _site_of, exact_remedy
 
+    if not planned and not schedule.timed:
+        return  # no updater anywhere: Manim calls none
+    t = calls._trace(schedule)
+    remedy = exact_remedy(compiler)
+    _refuse_uncovered(compiler, t, remedy)  # whether or not any run writes: a lost call is one
     if not planned:
         return
-    t = calls._trace(schedule)
     by_run: dict = {}
     for pw in planned:
         by_run.setdefault(id(pw.run), []).append(pw)
@@ -196,39 +203,61 @@ def emit(compiler, schedule, planned: list) -> None:
         k = (id(pw.write.node), pw.write.prop)
         keys[k] = (pw.write.node, pw.write.prop)
         ops.setdefault(k, {})
+    seqs: dict = {}  # frame -> [(run, dt)], every run's calls in Manim's order
     for frame in sorted(t.frames):
-        for run, dt in _passes(t.frames[frame], made, frame):
+        seqs[frame] = _passes(t.frames[frame], made, frame, remedy)
+        for run, dt in seqs[frame]:
             for pw in by_run.get(id(run), ()):
                 ops[(id(pw.write.node), pw.write.prop)].setdefault(frame, []).append(_Op(pw, dt))
     starts = sorted((f, i) for i, f in t.child_frames.items())
     windows = [(i, f, starts[n + 1][0] if n + 1 < len(starts) else t.total) for n, (f, i) in enumerate(starts)]
     T = 1.0 / float(compiler.s.frame_rate)
-    updaters: dict = {}
-    entries: set = set()  # ((id(node), prop), frame): the calls a clip of no length makes (form 3)
+    # One step order per run (`Updater`): Manim's order of the objects, each object's runs in
+    # time, so a run's calls at a frame read an earlier run's of the same object as Manim's do.
+    order: dict = {}
+    count: dict = {}
+    for run in schedule.runs():
+        n = count.get(id(run.handle), 0)
+        count[id(run.handle)] = n + 1
+        order[id(run)] = (float(run.place), float(n))
+    made_up: dict = {}
+
+    def updater_of(run):
+        key = order[id(run)]
+        return made_up.setdefault(key, Updater(key=key))
+
+    writers: dict = {}
     for k, by_frame in ops.items():
         node, prop = keys[k]
         pws = [pw for pw in planned if (id(pw.write.node), pw.write.prop) == k]
         first = min(pws, key=lambda p: p.rank)
-        u = updaters.setdefault(first.rank, Updater(key=(float(first.rank),)))
-        _refuse_reads_among(by_frame, pws, by_run)
-        w = _Writer(compiler, schedule, t, node, prop, by_frame, windows, T, u, _site_of(first.fns[0]), first)
+        _refuse_reads_among(by_frame, pws, by_run, remedy)
+        w = _Writer(compiler, schedule, t, node, prop, by_frame, windows, T, order, updater_of,
+                    _site_of(first.fns[0]), first)
+        w.plan()
+        writers[k] = w
+    _check_ledger(compiler, ops, writers, remedy)
+    _refuse_reads_between(seqs, ops, writers, by_run, remedy)
+    for w in writers.values():
         w.write()
-        entries.update((k, f) for f in w.entries)
-    _refuse_reads_between(ops, entries, by_run)
 
 
 def _made_at_line():
-    """Whether a record is a call the script's line already made (`updaters._call_now`)."""
+    """Whether a record is a call the script's line already made (`updaters._call_now`): one the
+    producer makes before the timeline (`calls._Loop.start`: an `add_updater(...,
+    call_updater=True)` or a `resume_updating()` at the line, no body item its maker), never a
+    play's or a body's call of the same function."""
     from .updaters import made_at_the_line
 
     def made(run, c) -> bool:
-        return c.side == "before" and c.maker is None and any(
+        return c.phase in ("call_updater", "body_resume") and c.maker is None and c.side == "before" and any(
             f == next(fn for key, fn, _ in run.entries if key == c.key) for _, f in made_at_the_line(run.handle))
 
     return made
 
 
-def _refuse_reads_among(by_frame: dict, pws: list, by_run: dict) -> None:
+
+def _refuse_reads_among(by_frame: dict, pws: list, by_run: dict, remedy: str) -> None:
     """A write that reads what its run writes, where Manim calls the run more than once at a
     frame: the second call reads what the first wrote, which one step cannot give. A read of the
     written property itself is the step's own value, and a translation write's read of where its
@@ -271,26 +300,81 @@ def _refuse_reads_among(by_frame: dict, pws: list, by_run: dict) -> None:
                 fn = pw.write.origin or pw.fns[0]
                 raise clock_only(UpdaterRefused(
                     f"{_updater_name(fn)}, attached to {pw.h!r} at {where_(pw.site)}, reads {what}, and Manim calls it "
-                    "more than once at one frame there (at a play's end and the next play's first frame), each call reading what the call before wrote: on Manim's frame clock "
-                    "(frame_clock='manim') this build steps each property on its own. Build the scene with "
-                    "Scene(frame_clock=\"exact\"), which steps the updater once a frame on its own schedule, not "
-                    "with Manim's repeated calls at a play's boundaries, so frames at those boundaries differ from "
-                    "Manim's."))
+                    "more than once at one frame there (at a play's end and the next play's first frame), each call "
+                    "reading what the call before wrote: on Manim's frame clock (frame_clock='manim') this build "
+                    f"steps each property on its own. {remedy}"))
 
 
-def _refuse_reads_between(ops: dict, entries: set, by_run: dict) -> None:
-    """A run's write that reads what another run writes, both called at one frame, where the
-    engine's order is not Manim's. Manim calls the objects in its order, once in each pass of
-    the frame (two or three passes at a play's end and the next one's first frame, and at the
-    scene's start), so a reader's k-th call reads the other after the other's k-th call, or
-    before it where the other comes later. The engine takes each run's calls of a frame
-    together: a reader reads the writer after all of the writer's calls of the frame where the
-    writer stands earlier (its step's end, captures.h state 1, or its clip of no length, state
-    2, read by a clip of no length), else as the frame before shows it. So it gives Manim's frame
-    where the writer comes first and the reader's last call alone decides what the reader leaves
-    (one call each, or a write that reads nothing its own run writes); and, at one call each with
-    no clip of no length, as the order of the step clips gives it. A step's end reading a clip of
-    no length, or any other, is refused by name."""
+# -- the ledger: the producer's calls, one to one ----------------------------------------------
+
+def _when(compiler, frame: int) -> str:
+    fps = float(compiler.s.frame_rate)
+    return f"frame {frame} ({frame / fps:.4g} s)"
+
+
+def _refuse_uncovered(compiler, t, remedy: str) -> None:
+    """A call the producer records that no run of its updater holds (`calls._Trace.uncovered`):
+    Manim makes it, and no clip of this build would. One the script's line already made is not
+    one (`updaters._call_now`)."""
+    from .updaters import UpdaterRefused, _updater_name, clock_only, made_at_the_line
+
+    for rec in t.uncovered:
+        if rec.phase in ("call_updater", "body_resume") and rec.maker is None and rec.side == "before" and any(
+                f == rec.fn for _, f in made_at_the_line(rec.handle)):
+            continue
+        why = {"call_updater": "the call add_updater(..., call_updater=True) makes when it attaches it",
+               "body_resume": "the call resume_updating makes"}.get(rec.phase, "a call of Manim's frame loop")
+        raise clock_only(UpdaterRefused(
+            f"this build cannot reproduce Manim's updater calls at {_when(compiler, rec.frame)}: Manim calls "
+            f"{_updater_name(rec.fn)} on {rec.handle!r} there ({why}), where no span of time over which "
+            f"{_updater_name(rec.fn)} stays attached to {rec.handle!r} begins or runs (it is removed, cleared or "
+            "suspended at the same instant), and on Manim's frame clock (frame_clock='manim') this build draws an "
+            f"updater's calls only over such a span. {remedy}"))
+
+
+def _check_ledger(compiler, ops: dict, writers: dict, remedy: str) -> None:
+    """Binding: at every frame, each property's calls the clips make (`_Writer.applied`) are the
+    producer's (`ops`: its records, keyed to runs, in its order), call for call; any other frame
+    is refused by name there, before any clip is written."""
+    from .updaters import UpdaterRefused, _and, _updater_name, clock_only
+
+    for k, by_frame in ops.items():
+        w = writers[k]
+        for f in sorted(set(by_frame) | set(w.applied)):
+            want = [id(o.pw.run) for o in by_frame.get(f, ())]
+            got = w.applied.get(f, [])
+            if want == got:
+                continue
+            o = (by_frame.get(f) or [None])[0]
+            pw = o.pw if o is not None else w.first
+            names = _and([_updater_name(fn) for fn in pw.fns])
+            raise clock_only(UpdaterRefused(
+                f"this build cannot reproduce Manim's updater calls at {_when(compiler, f)}: Manim calls {names}, "
+                f"attached to {pw.h!r}, {_times(len(want))} there, and the steps this build writes on Manim's frame "
+                f"clock (frame_clock='manim') call {'it' if len(pw.fns) == 1 else 'them'} {_times(len(got))}"
+                f"{w.why.get(f, '')}. {remedy}"))
+
+
+def _times(n: int) -> str:
+    return {0: "not at all", 1: "once", 2: "twice"}.get(n, f"{n} times")
+
+
+# -- reads between objects at one frame --------------------------------------------------------
+
+def _refuse_reads_between(seqs: dict, ops: dict, writers: dict, by_run: dict, remedy: str) -> None:
+    """A run's write that reads what another run writes (another object's, or the same object's
+    before or after it), both called at one frame, where the engine's order is not Manim's.
+
+    Manim calls the objects in its order once in each pass of a frame (two or three passes where
+    a play ends and the next begins, and at the scene's start), each object's runs in time, so a
+    reader's call reads what the writer's calls before it in the frame left. The engine gives a
+    step what it reads at a frame either after all of the writer's calls there or before any:
+    after, where the writer's step stands earlier in the step order (step_bake.h), where the
+    reader is a clip of no length (captures.h, state 2), or where the writer's calls went into
+    the base (frame 0); before, where the writer's step does not stand earlier. It is Manim's
+    frame where that is so of each of the reader's calls whose result shows (its last, where its
+    write reads nothing its own run writes; else each). Refused by name otherwise, and where a
+    step's end reads a clip of no length at its own instant, which is not verified here."""
     from .updaters import UpdaterRefused, _node_name, _reads, _updater_name, _where as where_, clock_only
 
     def up(n) -> set:
@@ -302,10 +386,10 @@ def _refuse_reads_between(ops: dict, entries: set, by_run: dict) -> None:
 
     reads: dict = {}
 
-    def reaches(reader, writer) -> bool:
+    def reaches(reader, k) -> bool:
         if id(reader) not in reads:
             reads[id(reader)] = _reads(reader.write)
-        wn, wp = writer.write.node, writer.write.prop
+        wn, wp = writers[k].node, writers[k].prop
         for node, channel, prop in reads[id(reader)]:
             if channel == "property":
                 if node is wn and prop == wp:
@@ -314,64 +398,75 @@ def _refuse_reads_between(ops: dict, entries: set, by_run: dict) -> None:
                 return True
         return False
 
-    def alone(r) -> bool:  # the run's last call of a frame decides what it leaves
-        return not any(reaches(r, x) for x in by_run.get(id(r.run), ()))
+    runs_of = {k: {id(o.pw.run) for f in by_frame.values() for o in f} for k, by_frame in ops.items()}
 
-    frames = sorted({f for by in ops.values() for f in by})
-    for f in frames:
-        at: dict = {}  # id(pw) -> (key, pw, calls)
-        for k, by in ops.items():
-            for o in by.get(f, ()):
-                at.setdefault(id(o.pw), [k, o.pw, 0])[2] += 1
-        if len({id(pw.run) for _, pw, _ in at.values()}) < 2:
-            continue
-        for kr, r, nr in at.values():
-            for kw, w, nw in at.values():
-                if r is w or not reaches(r, w):
+    def alone(r) -> bool:  # the run's last call of a frame decides what it leaves
+        return not any(reaches(r, (id(x.write.node), x.write.prop)) for x in by_run.get(id(r.run), ()))
+
+    for kr in ops:
+        readers = {id(o.pw): o.pw for by in ops[kr].values() for o in by}.values()
+        for r in readers:
+            for k in ops:
+                # its own property, the fold composes every run's calls in Manim's order (`apply`)
+                if k == kr or not (runs_of[k] - {id(r.run)}) or not reaches(r, k):
                     continue
-                entry_r, entry_w = (kr, f) in entries, (kw, f) in entries
-                if r.run is w.run and not (entry_r or entry_w):
-                    continue  # `_refuse_reads_among`
-                if r.h is w.h and r.run is not w.run:
-                    continue  # one object's runs, called in turn within its own call
-                if not entry_r and not entry_w and nr == 1 and nw == 1:
-                    continue  # the step clips' order (step_bake.h)
-                if r.run is not w.run and w.rank < r.rank and not (entry_w and not entry_r) and (
-                        nr == 1 and nw == 1 or alone(r)):
-                    continue
-                fn = r.write.origin or r.fns[0]
-                where_f = "the scene's start" if f == 0 else "where a play or wait ends and the next begins"
-                if r.run is w.run:
+                wr, wk = writers[kr], writers[k]
+                for f in sorted(set(ops[kr]) & set(ops[k])):
+                    seq = seqs.get(f, ())
+                    mine = [i for i, (run, _) in enumerate(seq) if run is r.run]
+                    theirs = [i for i, (run, _) in enumerate(seq)
+                              if run is not r.run and id(run) in runs_of[k] and any(
+                                  (id(x.write.node), x.write.prop) == k for x in by_run.get(id(run), ()))]
+                    if not mine or not theirs:
+                        continue
+                    if id(r.run) in runs_of[k] and any(o.pw.run is r.run for o in ops[k].get(f, ())):
+                        engine = None  # the reader's own run writes it there too
+                    elif f in wr.entries:
+                        engine = None if f in wk.entries and any(
+                            reaches(o.pw, kr) for o in ops[k].get(f, ())) else "all"
+                    elif f in wk.entries:
+                        engine = None
+                    elif f in wk.based:
+                        engine = "all"
+                    elif f in wr.order_at and f in wk.order_at:
+                        engine = "all" if wk.order_at[f] < wr.order_at[f] else "none"
+                    else:
+                        engine = None
+                    matter = mine[-1:] if alone(r) else mine
+                    want = len(theirs) if engine == "all" else 0
+                    if engine is not None and all(sum(1 for q in theirs if q < p) == want for p in matter):
+                        continue
+                    w = next(o.pw for o in ops[k][f] if o.pw.run is not r.run)
+                    fn = r.write.origin or r.fns[0]
+                    many = len(mine) > 1 or len(theirs) > 1
                     raise clock_only(UpdaterRefused(
                         f"{_updater_name(fn)}, attached to {r.h!r} at {where_(r.site)}, reads "
-                        f"{_node_name(w.write.node)}'s {w.write.prop}, which its updaters also write, and Manim makes "
-                        f"their first call at frame {f} ({where_f}) on top of what another clip leaves there: on "
-                        "Manim's frame clock (frame_clock='manim') this build makes that call for each property on "
-                        "its own, so one could read what the other wrote. Build the scene with "
-                        "Scene(frame_clock=\"exact\"), which steps each updater once a frame on its own schedule, "
-                        "not with Manim's calls at a play's boundaries, so frames at those boundaries differ from "
-                        "Manim's."))
-                raise clock_only(UpdaterRefused(
-                    f"{_updater_name(fn)}, attached to {r.h!r} at {where_(r.site)}, reads "
-                    f"{_node_name(w.write.node)}'s {w.write.prop}, which an updater of {w.h!r} writes, and Manim calls "
-                    f"both at frame {f} ({where_f}){' more than once' if max(nr, nw) > 1 else ''}, each object in "
-                    "turn: on Manim's frame clock (frame_clock='manim') this build takes each object's calls of a "
-                    "frame together, so it cannot read the other between them as Manim does. Build the scene with "
-                    "Scene(frame_clock=\"exact\"), which steps each updater once a frame on its own schedule, not "
-                    "with Manim's repeated calls at a play's boundaries, so frames at those boundaries differ from "
-                    "Manim's."))
+                        f"{_node_name(wk.node)}'s {wk.prop}, which {_updater_name(w.write.origin or w.fns[0])}, "
+                        f"attached to {w.h!r} at {where_(w.site)}, writes, and Manim calls both at "
+                        f"{_when(wr.c, f)}{' more than once' if many else ''}, each in its turn: on Manim's frame "
+                        f"clock (frame_clock='manim') this build cannot give the read what {wk.prop} is between "
+                        f"those calls as Manim does. {remedy}"))
 
 
 class _Writer:
-    """The clips of one property (`emit`)."""
+    """The clips of one property (`emit`): planned (`plan`), then written (`write`)."""
 
-    def __init__(self, compiler, schedule, trace, node, prop, by_frame, windows, T, updater, site, first):
+    def __init__(self, compiler, schedule, trace, node, prop, by_frame, windows, T, order, updater_of, site, first):
         self.c, self.schedule, self.t = compiler, schedule, trace
         self.node, self.prop, self.ops, self.windows, self.T = node, prop, by_frame, windows, T
-        self.updater, self.site, self.first = updater, site, first
-        self.entries: list = []  # the frames whose calls a clip of no length makes (`_entry`)
+        self.order, self.updater_of, self.site, self.first = order, updater_of, site, first
+        self.actions: list = []  # what `write` writes, in order
+        self.applied: dict = {}  # frame -> [id(run)] of the calls the clips make there, in order
+        self.why: dict = {}  # frame -> why the clips' calls there are not the producer's
+        self.entries: set = set()  # frames whose calls a clip of no length makes (`_entry`)
+        self.based: set = set()  # frames whose calls went into the base (form 2: frame 0)
+        self.order_at: dict = {}  # frame -> the step order of the clip advancing there
 
-    def write(self) -> None:
+    def _mark(self, f: int, ops: list) -> None:
+        if ops:
+            self.applied[f] = [id(o.pw.run) for o in ops]
+
+    def plan(self) -> None:
         frames = self.ops
         if 0 in frames:
             self._at_start(frames[0])
@@ -380,32 +475,37 @@ class _Writer:
             last = frames.get(e, [])
             if not any(reg) and not last:
                 continue  # no call over the child: the value in force holds
-            sig = [self._sig(ops, f - c) for f, ops in zip(range(c + 1, e), reg, strict=True)]
-            if any(s != sig[0] for s in sig[1:]):
-                # Invariant: calls inside a child are even (one step serves its regular frames).
-                # What would break it is refused earlier: an updater item inside a nested
-                # Sequential (the frame clock's own refusal), a play suspending the object in the
-                # window (`updaters._refuse_copies`, clause 5), an object listed or unlisted inside a
-                # child (the producer's copy record, the scene list's nesting refusal).
-                bad = next(k for k, s in enumerate(sig) if s != sig[0])
-                raise AssertionError(f"internal: calls inside a child are even, and {self.first.fns[0]!r} is called "
-                                     f"differently at frame {c + 1 + bad} than at frame {c + 1}")
             for o in last:
                 if o.dt not in (None, 0.0):
                     raise AssertionError(f"internal: a call at a child's first frame at dt {o.dt!r}")
-            if not any(reg) and e - c > 1:
+            self._mark(e, last)
+            if not any(reg):
                 if self._taken(i):
-                    self.entries.append(e)
-                    self._entry(self.t.kids[i], "end", last)  # form 3: at the instant itself
-                else:  # form 1, and a static wait's last frame: a clip over that frame alone
-                    self._clip(self.t.kids[i], [], last, one_frame=True)
+                    self.entries.add(e)
+                    self.actions.append(lambda i=i, last=last: self._entry(self.t.kids[i], "end", last))
+                elif e - c > 1:  # form 1, and a static wait's last frame: a clip over that frame alone
+                    self._plan_clip(i, e - 1, e, [], last, one_frame=True)
+                else:
+                    self._plan_clip(i, c, e, [], last)
                 continue
-            self._clip(self.t.kids[i], reg[0] if reg else [], last)
+            sig = [self._sig(ops, f - c) for f, ops in zip(range(c + 1, e), reg, strict=True)]
+            for f in range(c + 1, e):
+                self._mark(f, reg[0])  # one step serves the child's frames: its first's calls at each
+            bad = next((j for j, s in enumerate(sig) if s != sig[0]), None)
+            if bad is not None:  # the ledger refuses it at that frame
+                self.why[c + 1 + bad] = (", as one step serves all of a play's frames and Manim's calls change "
+                                         "partway through this one (an object on Manim's list twice, then once)")
+            self._plan_clip(i, c, e, reg[0], last)
+
+    def write(self) -> None:
+        for act in self.actions:
+            act()
 
     # -- the forms --------------------------------------------------------------------------
     def _at_start(self, ops: list) -> None:
         """Calls at frame 0, before any clip: form 2 where the base is numbers and the calls give
         numbers from it; form 3 (`_entry`) otherwise."""
+        self._mark(0, ops)
         n = self.node._prop(self.prop).components
         comps = _numbers(self.node.base(self.prop), n)
         if comps is not None:
@@ -414,20 +514,21 @@ class _Writer:
                 v = apply(o.pw.write, v, o.dt if o.dt is None else 0.0)
             got = _numbers(v, n)
             if got is not None:
-                _set_base(self.node, self.prop, got)
+                self.based.add(0)
+                self.actions.append(lambda: _set_base(self.node, self.prop, got))
                 return
         i = next((k for k, c, _ in self.windows if c == 0), None)
         if i is None:
             raise AssertionError("internal: calls at frame 0 and no root child starting there")
-        self.entries.append(0)
-        self._entry(self.t.kids[i], "start", ops)
+        self.entries.add(0)
+        self.actions.append(lambda: self._entry(self.t.kids[i], "start", ops))
 
     def _entry(self, kid, which: str, ops: list) -> None:
-        """Calls at root child `kid`'s start or end that no step clip ends on (form 3): a clip of no length
-        there, which the engine applies with the instant's other steps of no length (captures.h,
-        state 2): from the value in force there (an ending play's end, or the base), with the
-        reading clip left out of its reads, as Manim's first call of the frame reads; and the
-        frame shows it, as the next clip starts from it. Its reads of its own node are captured
+        """Calls at root child `kid`'s start or end that no step clip ends on (form 3): a clip of
+        no length there, which the engine applies with the instant's other steps of no length
+        (captures.h, state 2): from the value in force there (an ending play's end, or the base),
+        with the reading clip left out of its reads, as Manim's first call of the frame reads; and
+        the frame shows it, as the next clip starts from it. Its reads of its own node are captured
         (taken there with the reading clip left out: a live read of its own node at its own
         instant is a cycle to the engine), which is what the first call reads; the calls after
         it read them moved (`apply`)."""
@@ -466,7 +567,13 @@ class _Writer:
             out.append((id(o.pw), o.dt is None))
         return tuple(out)
 
-    def _clip(self, kid, reg: list, last: list, *, one_frame: bool = False) -> None:
+    def _plan_clip(self, i: int, c: int, e: int, reg: list, last: list, *, one_frame: bool = False) -> None:
+        run = (reg or last)[0].pw.run
+        for f in range(c + 1, e + 1):
+            self.order_at[f] = self.order[id(run)]
+        self.actions.append(lambda: self._clip(self.t.kids[i], reg, last, self.updater_of(run), one_frame=one_frame))
+
+    def _clip(self, kid, reg: list, last: list, updater, *, one_frame: bool = False) -> None:
         """A step clip over root child `kid`, or over its last frame alone (`one_frame`)."""
         from .schedule import _Pt, _span
 
@@ -489,7 +596,7 @@ class _Writer:
             v = tuple(s.value)
             return core(s, v, v)
 
-        self.node.step(self.prop, step, during=iv, updater=self.updater, site=self.site)
+        self.node.step(self.prop, step, during=iv, updater=updater, site=self.site)
 
 
 def _fold(ops: list, v: tuple, dt, start: tuple | None = None) -> tuple:
