@@ -10,11 +10,14 @@ classification (builder C3, class not `excluded`) ends with a check:
 - `construct`: a `same` or `better` class under its counterpart name constructs;
 - `call`: a rate function, called; `name`: a supporting name, importable;
 - `has`: a `same` method or attribute is at its receiver;
-- `raise`: a `general` name raises MANIM_IDIOM where it is written; `bare`: `Mobject()`;
+- `raise`: a `general` name raises MANIM_IDIOM where it is written; `bare`: `Mobject()`, an
+  empty `Group`, beside `Mobject(node)`, the wrapper;
 - `hook`: a `general` hook raises where its subclass is used;
 - `kept`: a `general` name the SDK keeps for its counterpart is at its receiver;
 - `covered`: a method only an idiom class defines, answered by that class's raise (a
-  class another composite builds answers through that composite, the row's child).
+  class another composite builds answers through that composite, the row's child);
+- `interim`: a name whose counterpart is not built yet raises MANIM_FORM_UNSUPPORTED where
+  it is written, naming the form that builds today (`owners.INTERIM`).
 
 A row this cannot place (no receiver, no child, a raising row with no form) is an error,
 so the table cannot silently leave a row out. The table is committed, so the SDK reads
@@ -257,7 +260,25 @@ def generate() -> list[Row]:
                     raise Unplaced(f"{where}: hook {n} is neither kept nor diagnosed at use (owners.py)")
     for section, family, n, recv, child, form in O.EXTRA:
         add(n, section, family, "same", "same name", "raise", recv, "call", child, form, "owners.py")
-    return _dedupe(rows)
+    return _interim(_dedupe(rows))
+
+
+def _interim(rows: list[Row]) -> list[Row]:
+    """Each row `owners.INTERIM` names, refused until built: its check `interim`, its form the
+    entry's. An entry that names no row is an error, as is one on a row that already raises."""
+    left = dict(O.INTERIM)
+    out = []
+    for r in rows:
+        form = left.pop((r.receiver, r.name), None)
+        if form is not None:
+            if r.check not in ("construct", "has"):
+                raise Unplaced(f"{r.where}: owners.INTERIM names {r.name!r} at {r.receiver!r}, whose row is "
+                               f"{r.check!r}, not one that builds")
+            r = r._replace(check="interim", form=form)
+        out.append(r)
+    if left:
+        raise Unplaced(f"owners.INTERIM names no row: {sorted(left)}")
+    return out
 
 
 def _dedupe(rows: list[Row]) -> list[Row]:

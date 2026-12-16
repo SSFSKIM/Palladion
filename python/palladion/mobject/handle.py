@@ -59,6 +59,24 @@ _IN_CALL = False  # this module's hint that a stepped bake's call is active (`st
 _stepping.register(globals())
 
 
+# Manim's `Mobject.__init__` keywords (`mobject/mobject.py` of Manim CE 0.20.1), which a bare carrier takes.
+_MANIM_MOBJECT_KEYWORDS = ("color", "name", "dim", "target", "z_index")
+
+
+def _bare_carrier(handle, manim_kwargs: dict) -> None:
+    """Makes `handle`, a bare `Mobject()`, the empty `Group` it stands for (`Mobject.__init__`)."""
+    from .collection import Group
+
+    unknown = sorted(set(manim_kwargs) - set(_MANIM_MOBJECT_KEYWORDS))
+    if unknown:
+        raise TypeError(f"Mobject() takes Manim's keywords {', '.join(_MANIM_MOBJECT_KEYWORDS)}, "
+                        f"not {', '.join(unknown)}")
+    handle.__class__ = Group
+    Group.__init__(handle)
+    if manim_kwargs.get("name") is not None:
+        handle.name = manim_kwargs["name"]
+
+
 class Mobject(Placement, StyleMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
@@ -74,8 +92,15 @@ class Mobject(Placement, StyleMixin):
     _READ_SETTLED: tuple[str, ...] = ()
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
-        """`Mobject(node)` wraps a core node. Manim's bare `Mobject()`, a container, is
-        `Group` here (MANIM_IDIOM)."""
+        """`Mobject(node)` wraps a core node. Manim's bare `Mobject()`, a carrier with no
+        points of its own, is an empty `Group` here: `Mobject()` gives one, as does
+        `Mobject(color=..., name=..., dim=..., target=..., z_index=...)` with Manim's
+        keywords, which on a carrier with no points draw nothing in Manim either (its own
+        colour and z-index are not its members', and nothing else of it is drawn). A
+        subclass's `super().__init__()` with no node stays Manim's idiom (MANIM_IDIOM)."""
+        if node is None and type(self) is Mobject:
+            _bare_carrier(self, manim_kwargs)
+            return
         if node is None:
             idioms.idiom("top", "Mobject")
         if not isinstance(node, Node):
