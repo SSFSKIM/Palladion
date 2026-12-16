@@ -37,7 +37,9 @@ violated the chart certificate. In **every** pixel and frame all
 three strategies returned the same area and energy as fresh U8,
 paying that cost on top of the failed certificate. At frame 2, (1,0),
 that fallback gives **1.16 instead of 76.44**. It is coherent, not good.
-Only this witness was independently converged on bent. The initial
+In this comparison only this witness was independently converged on bent.
+A [separate fallback study](fallback.md) follows two fixed pixels through
+the whole shot and measures both time-first and space-time refinement. The initial
 whole-shot oracle was unreliable on that surface (17 codes change
 with quadrature order); no whole-shot accuracy claim for it.
 
