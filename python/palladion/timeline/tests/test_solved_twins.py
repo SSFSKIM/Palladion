@@ -269,7 +269,9 @@ def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -
 # The recorded cases the solve decides where the tree's windows did not (the census's six); a
 # change shows here as a diff. gen0204 left the set with trunk's 544194cd0 (Scene.remove before
 # the timeline takes off by identity at the top level), which decides it on the windows route too.
-NEWLY_DECIDED = {"gen0079", "own0120", "own0348", "own0577", "own0863", "own0890"}
+# gen0352 joined it when its TransformFromCopy of a source never on screen came to build: the solve
+# draws its record, and the windows route differs as listdiff_windows.json lists.
+NEWLY_DECIDED = {"gen0079", "gen0352", "own0120", "own0348", "own0577", "own0863", "own0890"}
 # Decided cases whose model's-arm wire the engine rejects on the solved route (as
 # `PROVISIONAL`): none since stage B' writes one rank step per solved frame (own0120's two rank
 # steps of one node solve to one frame: `test_rank_steps_of_one_node_on_one_solved_frame_are_one_step`).
