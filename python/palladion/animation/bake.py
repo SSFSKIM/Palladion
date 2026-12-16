@@ -1171,8 +1171,7 @@ def _node_index(compiler, handles) -> tuple[dict, list]:
 
 # -- the builder: one call of a handle's updaters on running views ---------------------------
 
-_CALL = threading.local()  # .family: the call context running (`callform.Call`); .base: the frame of its step;
-# .do: whether that context is a Do's (for a remedy: a Do has no dt)
+_CALL = threading.local()  # .family: the call context running (`callform.Call`); .base: the frame of its step
 
 
 _MISSING = object()
@@ -1423,7 +1422,7 @@ def _context(source, who, handle, watch, carried=None, whole: bool = True, key=(
     frozen = _freeze_points(own)
     _active(1)  # before the context is set: a node access never meets a call the count misses
     token, node_token = CALL.set(call), STEPPING.set(call)
-    _CALL.family, _CALL.do = call, handle is None  # a Do's context has no handle
+    _CALL.family = call
     try:
         try:
             with running.concrete(call.reads), _guards(who), _animated_reads(who), entropy.serving(key):
@@ -1446,7 +1445,7 @@ def _context(source, who, handle, watch, carried=None, whole: bool = True, key=(
         STEPPING.reset(node_token)
         CALL.reset(token)
         _active(-1)  # after the reset
-        _CALL.family, _CALL.do = None, False
+        _CALL.family = None
         _STEP.fn = None
         try:
             written = watch.end(call, own + [r._real for r in call.views.values()], whole)  # on an exception too
@@ -1928,31 +1927,39 @@ class _Why(str):
 
 
 # What a read refused as BAKE_ANIMATED_READ depends on, by its cause: the facts that follow
-# "reads <what>, " (None: the reasons the loop gives say it), and the one remedy that builds.
+# "reads <what>, " (None: the reasons the loop gives say it), and the one remedy that builds,
+# saying what it changes where it changes the scene's timing or what it draws.
+_TIME_TRACKER = ("Read the time from a ValueTracker of its own, ValueTracker(time()) added to the scene, with "
+                 "get_value()")
 _REMEDIES = {
     "animated": ("a value another clip animates before or within the bake's window",
                  "Read the value with a ValueTracker's get_value() that no updater writes."),
     "box": ("a box or position of an object an animation moves",
             "Read a ValueTracker that the same animation moves, with get_value(), not the object's box or "
             "position."),
-    "time": ("a value a step is not given as a number", None),  # its remedy is the reader's (`_remedy`)
-    "time-change": (None, "Put a frame between this Do and that change (a Wait of one frame between them)."),
-    "written": (None, "Read a value no updater writes (a ValueTracker the timeline animates), or compute the value "
-                      "in the updater that writes what it follows."),
-    "runtime": (None, "Give the value when the scene is built: a number, or a ValueTracker the timeline animates, "
-                      "in place of the runtime input."),
-    "at-once": (None, "Move that change by a frame from this call (a Wait of one frame between them)."),
-    "between": (None, "Put a wait between the two animations."),
-    "frame0": (None, "Start that change a frame later (a Wait of one frame before it)."),
-    "entry": (None, "Start that animation a frame after the wait begins."),
+    "time": ("a value a step is not given as a number", _TIME_TRACKER + "."),
+    "time-change": (None, _TIME_TRACKER + ", and the rest of the value from a ValueTracker without the time, and "
+                          "add the two."),
+    "written": (None, "Give the value a number where it follows what an updater writes (it then no longer follows "
+                      "that write)."),
+    "runtime": (None, "Give a number in place of the runtime input (the scene then no longer takes that input)."),
+    "at-once": (None, "Put a Wait of one frame between that change and this call (it delays whichever of the two "
+                      "comes second, and everything after it, by one frame)."),
+    "between": (None, "Put a wait between the two animations (it delays the second, and everything after it, by "
+                      "the wait's length)."),
+    "frame0": (None, "Start that change a frame later, with a Wait of one frame before it (it delays that change, "
+                     "and everything after it, by one frame)."),
+    "entry": (None, "Start that animation a frame after the wait begins (it then starts, and ends, one frame "
+                    "later)."),
     "cleanup": (None, "Put a Wait of one frame between the end of that play and that change (it delays that change, "
                       "and everything after it, by one frame)."),
     "cleanup-order": (None, "Take the updater off the object for that play: RemoveUpdater before it and AddUpdater "
                             "after it (this also changes what Manim draws: the object stops following during that "
                             "play)."),
     "unplaced": (None, "Animate the value with a play on the timeline's own frames (a ValueTracker's animate)."),
-    "undrawn": (None, "Add the object to the scene, so that the build draws it."),
-    "fade-write": (None, "Fade the object only where no updater writes its paint."),
+    "undrawn": (None, "Add the object to the scene, so that the build draws it (an object with points then shows)."),
+    "fade-write": (None, "Fade the object only where no updater writes its paint (the fade then leaves that paint "
+                         "as the updater writes it)."),
 }
 
 
@@ -1994,14 +2001,6 @@ def _animated_read(head: str, x=None, node=None, prop=None, cause=None) -> str:
 
 
 def _remedy(cause: str) -> str:
-    do = getattr(_CALL, "do", False)
-    if cause == "time":
-        if do:
-            return "A Do runs at one instant: write the time there as a number, not time()."
-        return "Add up the dt the updater is given, not time()."
-    if cause == "time-change" and not do:  # an updater is called at every such frame: no frame between helps
-        return ("Add up the dt the updater is given in place of the time the value reads, and read the rest of the "
-                "value without it.")
     return _REMEDIES[cause][1]
 
 

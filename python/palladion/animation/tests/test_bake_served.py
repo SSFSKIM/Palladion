@@ -10,7 +10,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-from itertools import accumulate as _accumulate
 import subprocess
 import sys
 import textwrap
@@ -341,7 +340,8 @@ def test_a_call_not_served_names_why(frames):
                                               r"animation of value of Tracker\['t'\] at .* ends and the animation of "
                                               r"value of Tracker\['t'\] at .* changes it, and this call stands between "
                                               r"the two; the bake records numbers each frame\. Put a wait between the "
-                                              r"two animations\. Fix: Apply the one remedy the message gives"):
+                                              r"two animations \(it delays the second, and everything after it, by "
+                                              r"the wait's length\)\. Fix: Apply the one remedy the message gives"):
         bake.Builder(w).call(d, [(lambda m: m.set_x(t.get_value()), None)], 10)
 
 
@@ -445,7 +445,8 @@ def test_back_to_back_animations_of_a_read_tracker_are_refused_where_they_meet(p
                         r"Tracker\['t'\], at frame 10 the animation of value of Tracker\['t'\] at "
                         r"test_bake_served\.py:\d+ ends and the animation of value of Tracker\['t'\] at "
                         r"test_bake_served\.py:\d+ changes it, and this call stands between the two; the bake "
-                        r"records numbers each frame\. Put a wait between the two animations\." + _FIX, str(e.value))
+                        r"records numbers each frame\. Put a wait between the two animations \(it delays the "
+                        r"second, and everything after it, by the wait's length\)\." + _FIX, str(e.value))
 
 
 def test_the_remedy_for_back_to_back_animations_builds(pld_ir, tmp_path):
@@ -523,25 +524,32 @@ def test_a_read_that_follows_what_a_step_writes_is_refused_and_its_remedy_builds
 
 
 def test_time_read_in_a_step_stays_refused_and_its_remedy_builds(pld_ir, tmp_path):
-    """time() is not served; the fix line's remedy, the dt added up, builds."""
+    """time() is not served; the message's one remedy, the time read from a tracker of its own, builds, and reads
+    the time of each call's frame."""
     from palladion.expr import time
 
     d = Dot()
     d.node.key = "d"
     d.add_updater(lambda m, dt: m.set_x(1.0 if float(time()) > 0.5 else 0.0))
     s = _scene(d, timeline=Sequential(Wait(1.0)), clock="exact")
-    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
+    with bake.forced(s), pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .*the scene's time, a value a "
+                                                              r"step is not given as a number; the bake records "
+                                                              r"numbers each frame\. Read the time from a "
+                                                              r"ValueTracker of its own, ValueTracker\(time\(\)\) "
+                                                              r"added to the scene, with get_value\(\)\." + _FIX):
         bake.record(s)
-    clock = [0.0]
+    now = ValueTracker(time(), key="now")
+    seen = []
 
     def tick(m, dt):
-        clock[0] += dt
-        m.set_x(1.0 if clock[0] > 0.5 else 0.0)
+        seen.append(float(now.get_value()))
+        m.set_x(1.0 if seen[-1] > 0.5 else 0.0)
 
     e = Dot()
     e.node.key = "d"
     e.add_updater(tick)
-    _built(pld_ir, _scene(e, timeline=Sequential(Wait(1.0)), clock="exact"), tmp_path)
+    _built(pld_ir, _scene(e, now, timeline=Sequential(Wait(1.0)), clock="manim"), tmp_path)
+    assert seen[:12] == pytest.approx(RELEASE_TIME_LEFT_U[:12], abs=1e-12)  # the release's wait: t is 0 there
 
 
 def _on_copies(remedy: bool):
@@ -593,14 +601,13 @@ RELEASE_PRESENCE = [False] * 12 + [True] * 12  # the dot on the scene's list: Wa
 # the dot on the scene's list: FadeOut(dot) (its first frame, nine frames: on; its after-loop call, after the
 # clean-up that removes it: off), then Wait(1) (off)
 RELEASE_REMOVAL = [True] * 10 + [False] * 13
-# the dot on the scene's list: FadeOut(dot) (its first frame, nine frames: on; its after-loop call, after the
-# clean-up that removes it: off), then Wait(1) (off)
-RELEASE_REMOVAL = [True] * 10 + [False] * 13
 RELEASE_TIME_LEFT_DO = 0.9999999999999999  # time + t in the code between the one-second wait and the play
-# the dt Manim gives the updater over the first wait (its entry, its first frame, nine frames, its after-loop
-# call): the remedy's sum of them, which Manim's own updater would read; its time() there is 0.9999999999999999
-RELEASE_TIME_LEFT_DTS = [0, 0.0, 0.1, 0.1, 0.10000000000000003, 0.09999999999999998, 0.09999999999999998,
-                         0.10000000000000009, 0.09999999999999998, 0.09999999999999998, 0.09999999999999998, 0]
+# time + t at each call Manim makes to the updater over the first wait (its entry, its first frame, nine frames,
+# its after-loop call), then over the play that ramps t (linear: its first frame, nine frames, its after-loop call)
+RELEASE_TIME_LEFT_U = [0.0, 0.0, 0.1, 0.2, 0.30000000000000004, 0.4, 0.5, 0.6, 0.7, 0.7999999999999999,
+                       0.8999999999999999, 0.9999999999999999,
+                       0.9999999999999999, 1.2, 1.4, 1.6, 1.8000000000000003, 2.0, 2.2, 2.4000000000000004,
+                       2.6000000000000005, 2.8000000000000007, 3.0000000000000004]
 RELEASE_FADE = [  # (fill, stroke) of the square: set_fill(opacity=0.5), FadeOut, Wait(0.5); all linear, 1 s
     (1.0, 1.0), (0.9500000000000001, 1.0), (0.9, 1.0), (0.85, 1.0), (0.8, 1.0), (0.75, 1.0), (0.7, 1.0),
     (0.6499999999999999, 1.0), (0.6, 1.0), (0.55, 1.0), (0.5, 1.0),
@@ -698,48 +705,44 @@ def test_a_read_between_a_clean_up_and_a_set_at_its_frame_is_refused_and_its_rem
 
 
 def _time_left(clock: str, remedy: bool = False):
-    """u = time() + t, t a tracker at 0 that a play starts to move right after a one-second wait; read by the code
-    between the wait and the play (a `Do`, on the default clock), or by a dt-updater (Manim's clock). The remedy:
-    a frame between the `Do` and the play; the updater adds up its dt in place of the time."""
+    """u = time() + t, t a tracker at 0 that a play (linear) starts to move right after a one-second wait; read by
+    the code between the wait and the play (a `Do`, on the default clock), or by a dt-updater (Manim's clock). The
+    remedy: the time read from a tracker of its own and t from its own, and the two added."""
     from palladion.expr import time
+    from palladion.rate import linear
 
     t = ValueTracker(0.0, key="t")
     u = ValueTracker(time() + t.get_value(), key="u")
+    now = ValueTracker(time(), key="now")
     d = Dot()
     d.node.key = "d"
     seen = []
+
+    def read():
+        return float(now.get_value()) + float(t.get_value()) if remedy else float(u.get_value())
+
     between = []
     if clock == "exact":
         d.add_updater(lambda m, dt: m.set_x(0.0))
-        between = [Do(lambda: seen.append(float(u.get_value())))] + ([Wait(0.1)] if remedy else [])
-    elif remedy:
-        clock_ = [0.0]
-
-        def look(m, dt):
-            clock_[0] += dt
-            seen.append(clock_[0] + t.get_value())
-            m.set_x(0.0)
-
-        d.add_updater(look)
+        between = [Do(lambda: seen.append(read()))]
     else:
         def look(m, dt):
-            seen.append(float(u.get_value()))
+            seen.append(read())
             m.set_x(0.0)
 
         d.add_updater(look)
-    tl = [Wait(1.0), *between, t.animate(run_time=1.0).set_value(1.0), Wait(0.5)]
-    return _scene(d, u, t, timeline=Sequential(*tl), clock=clock), seen
+    tl = [Wait(1.0), *between, t.animate(run_time=1.0, rate_func=linear).set_value(1.0), Wait(0.5)]
+    return _scene(d, u, t, now, timeline=Sequential(*tl), clock=clock), seen
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"], ids=["a Do", "an after-loop call"])
 def test_a_read_of_time_where_a_change_starts_is_refused_not_taken_from_the_frame_before(pld_ir, clock):
     """The time runs on between two frames, so the value just before a change at frame 10 is not frame 9's (0.9)
     but time 1.0 with t before the change (the release: 0.9999999999999999). That value is no frame's, and the
-    read is refused by name, with the remedy for its reader."""
+    read is refused by name, with its one remedy."""
     s, seen = _time_left(clock)
-    remedy = (r"Put a frame between this Do and that change \(a Wait of one frame between them\)\." if clock == "exact"
-              else r"Add up the dt the updater is given in place of the time the value reads, and read the rest of "
-                   r"the value without it\.")
+    remedy = (r"Read the time from a ValueTracker of its own, ValueTracker\(time\(\)\) added to the scene, with "
+              r"get_value\(\), and the rest of the value from a ValueTracker without the time, and add the two\.")
     with bake.forced(s), pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .*reads value of "
                                                               r"Tracker\['u'\], it follows the scene's time, "
                                                               r"which runs on from frame 9 to frame 10, and the "
@@ -753,16 +756,16 @@ def test_a_read_of_time_where_a_change_starts_is_refused_not_taken_from_the_fram
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"], ids=["a Do", "an after-loop call"])
-def test_the_remedy_for_a_read_of_time_at_a_change_builds_and_reads_the_releases_value(pld_ir, tmp_path, clock):
-    """The remedy builds and reads the release's value there (Manim's time is the sum of its frames' dt, so the
-    last bit may differ): a frame between the Do and the play; the updater's own sum of its dt, and t alone, at
-    the first wait's after-loop call."""
+def test_the_remedy_for_a_read_of_time_at_a_change_builds_and_reads_the_releases_values(pld_ir, tmp_path, clock):
+    """The remedy builds, changes no timing, and reads what the release's own read of time + t gives at each call
+    (to the last bits of Manim's sum of its frames' times): the time tracker at the frame of the call, and t
+    before the play that starts there."""
     s, seen = _time_left(clock, remedy=True)
     _built(pld_ir, s, tmp_path)
     if clock == "exact":
         assert seen == [pytest.approx(RELEASE_TIME_LEFT_DO, abs=1e-12)]
     else:
-        assert seen[:12] == pytest.approx(list(_accumulate(RELEASE_TIME_LEFT_DTS)), abs=1e-12)
+        assert seen[:len(RELEASE_TIME_LEFT_U)] == pytest.approx(RELEASE_TIME_LEFT_U, abs=1e-12)
 
 
 def _fade(group: bool):
@@ -863,8 +866,9 @@ def _cause_scene(cause: str, remedy: bool):
         d = Dot()
         d.node.key = "d"
         d.add_updater(lambda m, dt: m.set_x(0.0))
-        read = (lambda: seen.append(1.0)) if remedy else (lambda: seen.append(float(time())))
-        return _scene(d, timeline=Sequential(Wait(1.0), Do(read), Wait(0.5)), clock="exact"), seen
+        now = ValueTracker(time(), key="now")
+        read = (lambda: seen.append(float(now.get_value()))) if remedy else (lambda: seen.append(float(time())))
+        return _scene(d, now, timeline=Sequential(Wait(1.0), Do(read), Wait(0.5)), clock="exact"), seen
     if cause == "frame0":
         t = ValueTracker(0.0, key="t")
         d = Dot()
@@ -887,7 +891,9 @@ def test_each_cause_is_refused_with_its_own_facts_and_remedy_and_the_remedy_buil
     assert re.fullmatch(_CAUSE_TEXT[cause], text), text
     s, seen = _cause_scene(cause, remedy=True)
     _built(pld_ir, s, tmp_path)
-    assert seen
+    want = {"runtime": [1.0] * len(seen), "time-in-a-do": [pytest.approx(RELEASE_TIME_LEFT_DO, abs=1e-12)],
+            "frame0": [0.0]}[cause]
+    assert seen and seen == want, seen
 
 
 _FIX = re.escape(" Fix: Apply the one remedy the message gives: it is chosen by what the value read depends on (an "
@@ -896,16 +902,16 @@ _FIX = re.escape(" Fix: Apply the one remedy the message gives: it is chosen by 
 _CAUSE_TEXT = {
     "runtime": (r".*test_bake_served\.py:\d+: BAKE_ANIMATED_READ: .*reads value of Tracker\['u'\], its value follows "
                 r"a runtime input, which a step is not given as a number; the bake records numbers each frame\. Give "
-                r"the value when the scene is built: a number, or a ValueTracker the timeline animates, in place of "
-                r"the runtime input\." + _FIX),
+                r"a number in place of the runtime input \(the scene then no longer takes that input\)\." + _FIX),
     "time-in-a-do": (r".*test_bake_served\.py:\d+: BAKE_ANIMATED_READ: Do\(.*\) .*uses .* as a number \(float\(\)\) "
                      r"while it steps, which reads the scene's time, a value a step is not given as a number; the bake "
-                     r"records numbers each frame\. A Do runs at one instant: write the time there as a number, not "
-                     r"time\(\)\." + _FIX),
+                     r"records numbers each frame\. Read the time from a ValueTracker of its own, "
+                     r"ValueTracker\(time\(\)\) added to the scene, with get_value\(\)\." + _FIX),
     "frame0": (r".*test_bake_served\.py:\d+: BAKE_ANIMATED_READ: Do\(.*\) .*reads value of Tracker\['t'\], the "
                r"animation of value of Tracker\['t'\] at test_bake_served\.py:\d+ changes it at frame 0, and the "
                r"scene has no frame before that; the bake records numbers each frame\. Start that change a frame "
-               r"later \(a Wait of one frame before it\)\." + _FIX),
+               r"later, with a Wait of one frame before it \(it delays that change, and everything after it, by one "
+               r"frame\)\." + _FIX),
 }
 
 
