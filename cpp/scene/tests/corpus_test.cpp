@@ -761,6 +761,27 @@ TEST(SceneCorpus, AFixedWarp) {
   expect_same("fixed-warp", *built);
 }
 
+// An identity warp holds its start path whatever the node's transform at the clip's start: here a
+// scale that opens from zero over the clip (C3's Restore after ShrinkToCenter), active and held.
+TEST(SceneCorpus, AnIdentityWarpOverAScaleThatOpensFromZero) {
+  Package s;
+  Spans span{s, {}};
+  const auto w = s.path(0, unit_square());
+  styled(s, w);
+  s.base(w, P::Scale, constant({0, 0, 1}));
+  s.tween(w, P::Scale, span(2, 8), constant({0, 0, 1}), constant({1, 1, 1}));
+  S::WarpClipT warp;
+  warp.map = std::make_unique<S::ExprRefT>();
+  warp.map->outputs = {s.b.param(1).id, s.b.param(2).id};
+  S::ClipContentUnion u;
+  u.Set(std::move(warp));
+  s.clip(w, P::Geometry, span(2, 8), std::move(u));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("identity-warp-from-zero", *built);
+}
+
 TEST(SceneCorpus, ACurvesPartialTrimUnderAWarpIsRefusedByNameInEveryMode) {
   // A traced curve's trim is measured on its parameter, which a warp does not keep (C3 V7): under
   // the warp, active and held, every frame that draws it is refused as PLOT_TRIM_UNDER_WARP, with

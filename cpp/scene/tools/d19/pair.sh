@@ -11,7 +11,18 @@
 set -u
 cd "$(dirname "$0")/../../../.." || exit 1
 O=$PWD/.pair; mkdir -p "$O/keys" "$O/pk"; rm -f "$O/done"
-export PALLADION_RUNTIME_DIR=$PWD/.pair/runtime; mkdir -p "$PALLADION_RUNTIME_DIR"; chmod 700 "$PALLADION_RUNTIME_DIR"
+# This invocation's own runtime directory: the daemon an example's build starts is its alone, stopped at exit, so no
+# process is left working in the checkout to refuse the next sync.
+mkdir -p .pair && PALLADION_RUNTIME_DIR=$(mktemp -d "$PWD/.pair/runtime.XXXXXX") || exit 1
+export PALLADION_RUNTIME_DIR
+stop_daemon() {
+  if [ -n "$(ls -A "$PALLADION_RUNTIME_DIR" 2>/dev/null)" ]; then
+    { [ -x build/release/bin/palladion ] && build/release/bin/palladion daemon stop > /dev/null 2>&1; } ||
+      { echo "palladion daemon stop failed in $PALLADION_RUNTIME_DIR (kept)"; return 0; }
+  fi
+  rm -rf "$PALLADION_RUNTIME_DIR"
+}
+trap stop_daemon EXIT
 B=$HOME/c1/$1; shift; L=(); [ -n "${PALLADION_BUILD_LOAD:-}" ] && L=(-- -l "$PALLADION_BUILD_LOAD")
 H=$(cat .pld-sync-commit 2>/dev/null); BH=$(cat "$B/.pld-sync-commit" 2>/dev/null)
 echo "pair start $(date -u +%T): this checkout at $H, base at $BH, load $(cut -d' ' -f1 /proc/loadavg)"
@@ -36,11 +47,18 @@ done
   { echo "base build failed"; echo "$b $t $x 2" > "$O/done"; exit 2; }
 echo "base pld-scene built $(date -u -r "$B/build/release/bin/pld-scene" +%FT%TZ)"
 k=0; frames=0; n=0; moved=0
-P=(); for d in "$@" "$O/pk"; do P+=("$d"/*.pldn); done
-for p in "${P[@]}"; do
-  [ -f "$p" ] || continue
+# Every package directory named must give packages; a package is named by its directory's place and its file name.
+P=(); i=0
+for d in "$@" "$O/pk"; do
+  i=$((i + 1)); c=0
+  for f in "$d"/*.pldn; do [ -f "$f" ] && { P+=("$i:$f"); c=$((c + 1)); }; done
+  echo "packages from $d: $c"
+  [ $c -gt 0 ] || { echo "CHECK FAILED: no package in $d"; k=1; }
+done
+for e in "${P[@]}"; do
+  p=${e#*:}
   for s in 1 8; do
-    y=$(basename "$p" .pldn)-s$s; n=$((n + 1))
+    y=d${e%%:*}-$(basename "$p" .pldn)-s$s; n=$((n + 1))
     build/release/bin/pld-scene keys "$p" --steps $s > "$O/keys/$y-head.txt" 2> "$O/keys/$y-head.err"; r1=$?
     "$B/build/release/bin/pld-scene" keys "$p" --steps $s > "$O/keys/$y-base.txt" 2> "$O/keys/$y-base.err"; r2=$?
     c=$(wc -l < "$O/keys/$y-head.txt")
