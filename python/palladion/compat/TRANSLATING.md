@@ -1,8 +1,10 @@
+<!-- C3 owns this file: other lanes send C3 their lines. Every code block here, and every form the
+prose names, builds as written: compat/tests/test_translating.py runs them. -->
+
 # Translating a Manim CE scene
 
 For an agent translating a Manim CE script into Palladion. Read it before you write. Each code
-block here builds as written (`compat/tests/test_translating.py` runs every one), and so does
-every form the prose names. C3 owns this file: other lanes send C3 their lines.
+block here builds as written.
 
 ## The play form
 
@@ -60,6 +62,9 @@ The engine plays every object from its base. So an edit of the base after a play
 effect from the first frame. In Manim, such an edit takes effect at its line. Each refusal
 names the zero-length play that makes the change at that line:
 
+<!-- Once the lowering lands, add: "These become plain statements (`s.add(c)`, `sq.set_color(RED)`)
+written between plays: the build writes the zero-length play for you." -->
+
 ```python
 from palladion import *
 
@@ -75,7 +80,7 @@ s.to_wire()
 ## The frame clock
 
 A scene that plays and gives no `frame_clock` runs on Manim's frame clock. Each play then
-takes Manim's count of frames, and a translation's frames line up with the release's. There
+takes Manim's count of frames, and a translation's frames line up with Manim's. There
 are two exceptions:
 
 - A scene that holds a narration, an elastic `run_time`, `.at` or `.until` builds on the exact
@@ -116,9 +121,14 @@ s.to_wire()
   ```
 
   `frozen_frame=` means something on Manim's clock alone. The exact clock refuses it.
-- **`always_redraw` under an animation.** Manim suspends a mobject's updaters, `always_redraw`'s
-  included, while an animation of that mobject plays. Here, a shape built from trackers keeps
-  following them, so check the frames where the source animates a redrawn object.
+- **An updated object under its own animation.** Manim draws the two kinds differently:
+  - An object with `add_updater` is drawn, during an animation of it, from the animation's
+    copies, which run its updaters every frame. A following number keeps ticking through its
+    own `.animate.set_color(...)`, and an opacity an updater sets never fades under
+    `.animate.set_opacity(...)`. This build does not draw this case as Manim does yet: check
+    those frames.
+  - An `always_redraw` object is frozen at its last redraw while an animation of it plays,
+    and snaps back to following when it ends.
 - **Cue times.** Place an item at a word by the narration's cue itself, as
   `FadeIn(x).at(n.cue("word"))`. Never use a time rounded from it: a rounded time is another
   instant, and it can land on another frame than the word.
@@ -141,8 +151,8 @@ s.to_wire()
 - **Updaters that need the stepped bake** (a branch on a position, or state kept in Python)
   build only through a harness. It calls `bake.record(scene)`, then
   `bake.provide(scene, samples)`, before the compile. `palladion build` and render refuse such
-  a scene with BAKE_NEEDS_RUNNER until the runner's two-run stage lands. *(Remove this item
-  when V5's stage 2 lands.)*
+  a scene with BAKE_NEEDS_RUNNER until the runner's two-run stage lands.
+  <!-- Remove this item when V5's stage 2 (the runner's two-run stage) lands. -->
 
   ```python
   from palladion import *
