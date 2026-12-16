@@ -307,6 +307,9 @@ class Runner:
     peer: Runner | None = None
     handed: int = 0  # how many of the client lines a run's report has taken (`take_lines`)
     provider: DaemonMeasure | None = None  # the default measure provider's, the one made over its client
+    # The usage status of a manifest refused while the body's raise was being reported
+    # (`_constructed`): the run's status, as the exit hook's is, whatever the raise.
+    refused: int | None = None
     # Held while a line is recorded and while a run attaches or detaches: a line from another
     # thread's measurement lands in exactly one run's report.
     _lines: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
@@ -877,6 +880,30 @@ def _construct(scene) -> bool:
     return run_construct(scene)
 
 
+def _constructed(runner: Runner, scene, script: Path, out: Path, flags: argparse.Namespace) -> bool:
+    """`_construct`; where the body raises a diagnostic or a refused measurement, the manifest
+    of what it declared before the raise is written first, as the exit hook (`exit_on_diagnostic`)
+    writes one for a module-level raise (`complete` false): a speech length read on a first run
+    (UNMATERIALIZED_SPEECH_DURATION) leaves the request that materializes it. A manifest the
+    project refuses there sets `runner.refused`, the usage status; the raise is the run's."""
+    from palladion.mobject.typeset import TypesetMeasureError
+
+    try:
+        return _construct(scene)
+    except (DiagnosticError, TypesetMeasureError):
+        try:
+            _requests(runner, scene, script, out, _other_store(flags, scene), complete=False)
+        except _Stop as e:  # a --blob-root that would bind the speech differently
+            runner.refused = e.status
+        except _materializer_error() as e:
+            print(f"palladion: {e}", file=sys.stderr)
+            runner.report["requests_error"] = str(e)
+            runner.refused = EXIT_USAGE
+        except DiagnosticError:  # a request warning made an error: the body's raise is reported
+            pass
+        raise
+
+
 def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | None = None) -> int:
     """Builds `scene` through the daemon and makes the artifacts the command line asks for;
     exits the process with the run's status (returns it when `argv` is given, for tests)."""
@@ -913,8 +940,12 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         measuring.attach(runner)
     try:
         out.mkdir(parents=True, exist_ok=True)
+        # An earlier run's manifest goes before the author's body runs: the materializer
+        # spends from that file, so it is only ever this run's (`_requests` writes it).
+        (out / "requests.json").unlink(missing_ok=True)
         with _builder_diagnostics(runner):
-            if _construct(scene):  # what Manim's body declares is what the requests and the store read
+            # what Manim's body declares is what the requests and the store read
+            if _constructed(runner, scene, script_path, out, flags):
                 store = scene.selected_blob_store
                 runner.blob_root = flags.blob_root if flags.blob_root is not None else (
                     store.root if store is not None else None)
@@ -948,13 +979,17 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         status = e.status
     except TypesetMeasureError as e:  # a measurement refused while the scene was handed over
         status = _measure_failed(runner, e)
+        status = status if runner.refused is None else runner.refused
     except _materializer_error() as e:  # C6 refused the project, the manifest or a lock entry
         print(f"palladion: {e}", file=sys.stderr)
         runner.report["requests_error"] = str(e)
         status = EXIT_USAGE
     except DiagnosticError as e:  # raised in the script's own terms while the scene was handed over
         _report_diagnostic(runner, e)
-        status = EXIT_ERROR
+        # A speech length read before its speech was materialized: the exit hook's status, the
+        # manifest of what the body declared so far written (`_constructed`).
+        status = EXIT_UNBOUND if e.code == "UNMATERIALIZED_SPEECH_DURATION" else EXIT_ERROR
+        status = status if runner.refused is None else runner.refused
     except JobFailed as e:  # the daemon answered: the job's error, not an unreachable daemon
         print(f"palladion: {e}", file=sys.stderr)
         runner.report["job_error"] = str(e)

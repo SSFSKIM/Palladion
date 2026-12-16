@@ -350,3 +350,29 @@ def test_what_a_scene_classs_construct_declares_reaches_the_manifest(tmp_path, r
     m = load_manifest(out / "requests.json")
     assert sorted(r["id"] for r in m["requests"]) == ["gen/still", "narr/seams"]
     assert report(out)["unbound"] == ["narr/seams"] and not recorder
+
+
+def test_a_first_runs_speech_length_read_leaves_its_request_and_no_earlier_manifest(tmp_path, recorder):
+    """A body that reads its narration's length (`self.wait(n.duration)`) before the speech is
+    materialized stops there, with the unbound status; the manifest of what it declared is
+    written first (`complete` false), so materializing it and running again binds the length,
+    and an earlier run's manifest is never what is left."""
+    project(tmp_path)
+    script = tmp_path / "scene.py"
+    store = BlobStore(tmp_path / "blobs")
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "requests.json").write_text('{"stale": true}')  # an earlier run's
+
+    class Paced(Scene):
+        def construct(self):
+            self.lock_dir, self.blob_store = script.with_name(script.stem + ".lock"), store
+            n = self.narrate("narr/seams", TEXT, key="narration", **SPEC)
+            self.wait(n.duration)
+
+    assert runner.run(Paced(fps=30), ["--out", str(out)], script=script) == runner.EXIT_UNBOUND
+    m = load_manifest(out / "requests.json")
+    assert [r["id"] for r in m["requests"]] == ["narr/seams"]
+    r = report(out)
+    assert r["requests"]["ids"] == ["narr/seams"] and r["requests"]["complete"] is False
+    assert r["diagnostic"]["code"] == "UNMATERIALIZED_SPEECH_DURATION" and not recorder
