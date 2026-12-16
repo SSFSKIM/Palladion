@@ -13,7 +13,6 @@ import os
 import shutil
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 from palladion.ir import schema_fb as fb
@@ -146,16 +145,31 @@ _AFTER_WRITE = golden.load("v5_transform_after_write_typeset")
 
 def _copy_after_write(arc: float) -> Scene:
     """The owner's S10 and S13 shape (`v5_transform_after_write_typeset`'s steps): `Write(l1)`,
-    then `TransformFromCopy(l1[4], l2[2], path_arc=arc)`, three glyphs into five."""
+    then `TransformFromCopy(l1[4], l2[2], path_arc=arc)`, three glyphs into five; the source
+    part's glyphs keyed `s0`..`s2` and the target's `t0`..`t4`, in their family's order."""
     from palladion import DOWN, MathTex, TransformFromCopy, Write
 
     l1 = MathTex("a", "+", "b", "=", "xyz")
     l2 = MathTex("y", "=", "abcde").shift(2 * DOWN)
+    for prefix, part in (("s", l1[4]), ("t", l2[2])):
+        for j, g in enumerate(part.family_members_with_points()):
+            g.node.key = f"{prefix}{j}"
     assert (len(l1[4].family_members_with_points()), len(l2[2].family_members_with_points())) == (3, 5)
     scene = Scene(fps=30)
     scene.timeline = Sequential(Write(l1, key="w"), TransformFromCopy(l1[4], l2[2], path_arc=arc, key="m"),
                                 Wait(1 / 30))
     return scene
+
+
+def _ends(model, key: str) -> tuple[str, str]:
+    """The keys of the nodes the morph node `key` morphs from and into, on the wire."""
+    n = model.comp.Nodes(model.node(key))
+    path = fb.Path2D()
+    path.Init(n.Kind().Bytes, n.Kind().Pos)
+    assert path.SourceType() == fb.PathSource.Morph, key
+    morph = fb.Morph()
+    morph.Init(path.Source().Bytes, path.Source().Pos)
+    return model.keys[morph.Source()], model.keys[morph.Target()]
 
 
 @pytest.mark.parametrize("case", _AFTER_WRITE, ids=lambda c: c["name"])
@@ -165,10 +179,11 @@ def test_a_copy_of_a_written_equations_part_into_more_glyphs_along_an_arc_builds
     end's paint, which the `Write` changed on the way to its authored value; the morph takes
     the value the `Write` leaves (it was refused: "Write changes the fill_opacity of
     <TexGlyph ...>"). The package the run built morphs glyphs into glyphs, one morph per
-    target glyph, each end's fill baked at the authored 1; and the alpha drawn, the morph
-    node's opacity times the baked fill between its ends, is Manim's for each pair at each
-    frame (two faded copies coming on as the rate, three glyphs at 1), compared as a set
-    per frame (the glyph outlines, LaTeX's in Manim, are not)."""
+    target glyph, each end's fill baked at the authored 1. Each morph node is Manim's pair of
+    the same target glyph (`pairs_at`), from the same source glyph where its source is one,
+    and draws that pair's alpha at each frame: the morph node's opacity times the baked fill
+    between its ends (two faded copies coming on as the rate, three glyphs at 1). The glyph
+    outlines, LaTeX's in Manim, are not compared."""
     from palladion import runner
     from palladion.rate import smooth
 
@@ -183,13 +198,20 @@ def test_a_copy_of_a_written_equations_part_into_more_glyphs_along_an_arc_builds
         assert source[3] == 1.0 and target[3] == 1.0, (source, target)
     model = Model(_copy_after_write(arc).to_wire())
     want = golden.decode(case["style"])  # frames x pairs x 9: fill RGBA, stroke RGBA, width
+    at = {}  # morph node -> Manim's pair of the same target glyph
+    for i in range(case["pairs"]):
+        source, target = _ends(model, f"m.morph.{i}")
+        j = next(j for j, (_, _, t, _) in enumerate(case["pairs_at"]) if f"t{t}" == target)
+        if source is not None and source.startswith("s"):
+            assert source == f"s{case['pairs_at'][j][0]}", (i, source, case["pairs_at"][j])
+        at[i] = j
+    assert sorted(at.values()) == list(range(case["pairs"]))
     for k in range(case["frames"]):
         a = float(smooth(k / case["frames"]))
-        drawn = []
-        for i in range(case["pairs"]):
+        for i, j in at.items():
             node = model.node(f"m.morph.{i}")
             opacity = model.base.get((node, fb.PropertyId.Opacity), (1.0,))
             for clip in model.clips(node, fb.PropertyId.Opacity):
                 opacity = model.clip_value(clip, k / case["frames"], opacity)
-            drawn.append(min(max(opacity[0], 0.0), 1.0) * ((1 - a) * 1.0 + a * 1.0))
-        np.testing.assert_allclose(sorted(drawn), sorted(want[k, :, 3]), rtol=0, atol=1e-9, err_msg=f"frame {k}")
+            drawn = min(max(opacity[0], 0.0), 1.0) * ((1 - a) * 1.0 + a * 1.0)
+            assert abs(drawn - want[k, j, 3]) <= 1e-9, (k, i, j, drawn, want[k, j, 3])
