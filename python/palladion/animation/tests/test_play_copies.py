@@ -4,8 +4,10 @@ Manim's `Animation.begin` copies the play's object (a transform its target too) 
 suspends it, and each frame runs the copies' updaters before drawing the object from them, so
 an `.always` (or a number that follows a value) keeps following through its own play wherever
 a copy the play reads is born live. This build draws the play from the object's values, the
-follow held by the play's freeze, so such a play is refused by name (`FOLLOW_ON_PLAY_COPY`),
-and everything else builds and is Manim's frame. The scenes here are the findings of the
+follow held by the play's freeze, so such a play is refused by name (`FOLLOW_ON_PLAY_COPY`)
+where the follow may draw other than the freeze: the play itself writes a channel the follow
+writes (i), or what the follow reads may change over the play (ii). Everything else builds
+and is Manim's frame. The scenes here are the findings of the
 first attempt's review, each with its outcome; the release's values are
 `tests/parity/goldens/play_copies.json` (`tests/parity/generators/play_copies.py`, the same
 scenes in Manim CE 0.20.1, read at the middle frame of the play, j = 15 at 30 fps). Frames are
@@ -29,6 +31,7 @@ from palladion.animation import copies
 from palladion.animation.updaters import Attachment, ClearUpdaters, _events
 from palladion.ir.diagnostics import DiagnosticError, registry
 from palladion.theme import constants as C
+from palladion.theme.colors import RED
 from palladion.timeline import Parallel, Scene, Sequential, Wait
 
 from . import golden
@@ -574,3 +577,70 @@ def test_the_consumption_table_is_the_releases():
         if not recorded or table != seen:
             wrong.append((name, sorted(table), sorted(seen)))
     assert not wrong, wrong
+
+
+# -- the narrowed boundary: refused only where the follow may draw other than the freeze ---------
+
+def _next_to():
+    dot = keyed(Dot(C.LEFT * 2), "dot")
+    sq = keyed(Square(0.5), "sq")
+    sq.always.next_to(dot, C.UP)
+    return sq, dot
+
+
+NARROWING = {
+    "n_i_admit_set_color": lambda: (lambda sq, dot: scene(dot, sq, timeline=Sequential(
+        sq.animate(run_time=1).set_color(RED), Wait(1 / FPS))))(*_next_to()),
+    "n_ii_admit_still": lambda: (lambda sq, dot: scene(dot, sq, timeline=Sequential(
+        sq.animate(run_time=1).set_color(RED), Wait(1 / FPS))))(*mover()),
+}
+
+
+def drawn(ev, key, k) -> tuple:
+    p = ev.points(key, k)
+    return [*p[:, :2].min(axis=0), *p[:, :2].max(axis=0)], ev.style(key, k), ev.visible(key, k)
+
+
+@pytest.mark.parametrize("case", sorted(NARROWING))
+def test_a_follow_on_copies_that_draws_as_the_freeze_builds_and_is_the_releases_frame(pld_ir, tmp_path, case):
+    """Neither predicate holds (the play writes the square's paint, the follow its place, and
+    the dot is still): the copies' follow puts back what is there, so the freeze is Manim's
+    frame, every frame of the play and the one after it: box, paint and presence."""
+    want = release()[case]
+    ev = golden.Evaluated(pld_ir, NARROWING[case](), tmp_path)
+    assert len(want["frames"]) == FPS + 1
+    for k, (rec,) in enumerate(want["frames"]):
+        box, style, present = drawn(ev, "sq", k)
+        assert present == rec[2], k
+        assert box == pytest.approx(rec[0], abs=1e-6), k
+        assert list(style) == pytest.approx(rec[1], abs=1e-4), k
+
+
+def test_i_the_play_writes_the_channel_the_follow_writes():
+    sq, dot = _next_to()
+    text = refused(scene(dot, sq, timeline=Sequential(sq.animate(run_time=1).shift(C.RIGHT))))
+    assert re.search(r"\.animate\.shift\(\.\.\.\) itself writes Square\[sq\]'s translation, in the place and shape "
+                     r"the follow writes on the copy each frame\.", text), text
+
+
+def test_ii_what_the_follow_reads_is_written_over_the_play():
+    sq, dot = mover()
+    text = refused(scene(dot, sq, timeline=Parallel(sq.animate(run_time=1).set_color(RED),
+                                                    dot.animate(run_time=1).shift(C.RIGHT * 2))))
+    assert re.search(r"The follow reads Dot\[dot\]'s translation, which <Dot key='dot'>\.animate\.shift\(\.\.\.\) at "
+                     r"test_play_copies\.py:\d+ writes while the play may run\.", text), text
+
+
+def test_ii_a_writer_ordered_before_the_play_leaves_what_it_reads_still():
+    sq, dot = mover()
+    scene(dot, sq, timeline=Sequential(dot.animate(run_time=1).shift(C.RIGHT * 2),
+                                       sq.animate(run_time=1).set_color(RED))).to_wire()
+
+
+def test_ii_the_scene_s_time_changes_over_the_play():
+    from palladion import expr as X
+
+    sq = keyed(Square(0.5), "sq")
+    sq.always.set_x(X.time())
+    text = refused(scene(sq, timeline=Sequential(sq.animate(run_time=1).set_color(RED))))
+    assert "The follow reads the scene's time, which changes over the play." in text, text

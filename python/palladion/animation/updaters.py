@@ -3616,7 +3616,7 @@ def plan(compiler, handles) -> None:
     from . import bake, copies
 
     _PLANS.pop(compiler, None)
-    copies.refuse(compiler, handles)  # a play Manim draws from copies that run an `.always` (`Attachment`)
+    copies.note(compiler, handles)  # the handles the copies' replay reaches (`copies.replay`)
     if bake.plan(compiler, handles):  # a `Do` beside an updater: the bake takes every updater, untraced
         return
     items = [it for it in compiler.items if isinstance(it, _UpdaterItem)]
@@ -3857,6 +3857,7 @@ def emit(compiler, handles) -> None:
 
     from . import bake, copies
 
+    copies.refuse(compiler, handles)  # a play Manim draws from copies that run an `.always` (`Attachment`)
     copies.hold(compiler, handles)  # what `SuspendUpdating` holds of an `.always` (`Attachment`) it reaches
     if bake.emit(compiler, handles):  # a bake scene: its loop, or its samples played back
         return

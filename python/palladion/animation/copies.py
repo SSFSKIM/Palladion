@@ -31,11 +31,13 @@ copy whole; `Rotating` becomes its starting copy, every channel, before it turns
 with no row here is read as reading every channel of its starting copy. Pinned by a
 golden of the release per class (`tests/parity/generators/copy_consumption.py`).
 
-**The boundary** (`refuse`, strict, both clocks): refused by name (`FOLLOW_ON_PLAY_COPY`)
-where a copy that is not suspended at its birth holds an attachment whose writes meet a
-channel the play reads from that copy, and where a carrier the play does not copy (a group
-holding its object) is not suspended while the play draws a member it writes. Everything
-else builds, and is Manim's frame. The remedy, `SuspendUpdating(obj)` before the play and
+**The boundary** (`refuse`, both clocks): refused by name (`FOLLOW_ON_PLAY_COPY`) where a
+copy that is not suspended at its birth holds an attachment whose writes meet a channel the
+play reads from that copy, or a carrier the play does not copy (a group holding its object)
+is not suspended while the play draws a member it writes, and that follow may draw other
+than the play's freeze (`_differs`): the play itself writes a channel the follow writes, or
+something the follow reads may change over the play. Everything else builds, the freeze
+being Manim's frame there: the follow on the copies puts back what is already there. The remedy, `SuspendUpdating(obj)` before the play and
 `ResumeUpdating(obj)` after it, builds on both clocks: the copies are then born suspended,
 and the suspension holds what the attachments write (`hold`).
 """
@@ -538,12 +540,18 @@ def _carriers(compiler, handles) -> bool:
                for e in _events(x))
 
 
+def note(compiler, handles) -> None:
+    """At the plan: the handles the replay reaches (`replay`), the scene's in update order."""
+    compiler.__dict__["_copies_handles"] = list(handles)
+
+
 def refuse(compiler, handles) -> None:
     """Refuses, by name, the first play (in the release's order of births) that draws from a
     copy running an attachment on a channel it reads from that copy, or whose object's
-    uncopied holder runs one that writes it (this module's docstring). Nothing where no
-    handle carries an attachment."""
-    compiler.__dict__["_copies_handles"] = list(handles)
+    uncopied holder runs one that writes it (this module's docstring), where that follow may
+    draw other than the play's freeze (`_differs`). Asked once the leaves' clips are written,
+    which the two predicates read. Nothing where no handle carries an attachment."""
+    compiler.__dict__.setdefault("_copies_handles", list(handles))
     if not _carriers(compiler, handles):
         return
     from .updaters import _expr_form
@@ -557,16 +565,171 @@ def refuse(compiler, handles) -> None:
             if not _expr_form(f):
                 continue
             hit = [(q, prop, k) for q, prop, k in f.writes if channel(prop) in b.reads]
-            if hit:
+            why = _differs(compiler, f, b.play) if hit else None
+            if why is not None:
                 parent = next((p for p in life.births if p.play is b.play and p.child == b.child
                                and p.role == b.parent and p.path == b.path), None) if b.parent else None
-                found.append((b.child, 0, CopyRefused(_birth_text(b, f, hit, parent), f.site)))
+                found.append((b.child, 0, CopyRefused(_birth_text(b, f, hit, parent) + why, f.site)))
                 break
-    found += [(u.child, 1, CopyRefused(_uncopied_text(u), u.attached[0].site)) for u in life.uncopied]
+    for u in life.uncopied:
+        why = next((w for w in (_differs(compiler, f, u.play) for f in u.attached) if w is not None), None)
+        if why is not None:
+            found.append((u.child, 1, CopyRefused(_uncopied_text(u) + why, u.attached[0].site)))
     found += [(w.child, 2, CopyRefused(_flowed_text(w), w.attachment.site)) for w in life.flowed or ()]
     found += [(w.child, 3, StoppedRefused(_stopped_text(w), w.site)) for w in life.stopped or ()]
     if found:
         raise min(found, key=lambda x: x[:2])[2]
+
+
+# -- where a follow on the copies draws other than the freeze ---------------------------------
+
+def _differs(compiler, f, play) -> str | None:
+    """Why attachment `f`, running on `play`'s copies (or on the holder it does not copy), may
+    draw other than the play's freeze, as a sentence of fact; None where it cannot, and the
+    freeze is Manim's frame. It can where (i) the play itself changes, on the follow's
+    carrier, a channel the follow writes (each frame the follow puts back on the copy what the
+    play changed there), or (ii) something the follow reads may change over the play's window
+    (the copy follows it there, the freeze does not): a writer of it that the timeline's
+    structure does not order before or after the play (the play's own clips included), the
+    scene's time, an updater that steps it, or a value this compile cannot read as still,
+    which is named as such."""
+    carrier = f.carrier() if f.carrier is not None else None
+    if carrier is None:
+        return None
+    from palladion.timeline.animation import played
+
+    from .updaters import _play
+
+    at = compiler.member_group.get(id(play), play)
+    nodes = {p: n for n, p in _paths(carrier).values()}
+    family = {id(x): x for n in nodes.values() for x in _subtree(n)}
+    wrote = {channel(prop) for _, prop, _ in f.writes} - {None}
+
+    def its(w) -> bool:
+        return w is play or played(w) is play
+
+    # (i) the play's own changes on the carrier
+    for (nid, prop), ws in getattr(compiler, "authors", {}).items():
+        if nid in family and channel(prop) in wrote and any(its(w) for w in ws):
+            return (f" {_play(play)} itself writes {_node_name(family[nid])}'s {prop}, in the "
+                    f"{_CHANNEL[channel(prop)]} the follow writes on the copy each frame.")
+    # (ii) what the follow reads, over the play's window
+    roots = []
+    for q, prop, _ in f.writes:
+        n = nodes.get(q)
+        if n is not None:
+            roots += _exprs_of(n, prop)
+    own = {(id(nodes[q]), prop) for q, prop, _ in f.writes if q in nodes}
+    stepped = _stepped_nodes(compiler)
+    seen: set = set()
+    stack = [(e, None) for e in _live_reads(roots)]
+    while stack:
+        e, via = stack.pop()
+        what = "the scene's time" if e.owner is None or getattr(e, "op", None) == _time_op() else None
+        if what is not None:
+            return f" The follow reads the scene's time{_via(via)}, which changes over the play."
+        for node, prop in _inputs(e.owner):
+            key = (id(node), prop)
+            if key in seen:
+                continue
+            seen.add(key)
+            for w in compiler.writers(node, prop):
+                if its(w) or not (compiler.before(w, at) or compiler.before(play, w)):
+                    by = "" if its(w) else f" at {_site(w)}"
+                    return (f" The follow reads {_node_name(node)}'s {prop}{_via(via)}, which {_play(w)}{by} "
+                            "writes while the play may run.")
+            if id(node) in stepped:
+                return (f" The follow reads {_node_name(node)}'s {prop}{_via(via)}, which an updater steps each "
+                        "frame.")
+            if key in own:
+                continue  # the follow's own output: still where what it reads is
+            inner = _exprs_of(node, prop)
+            if inner:
+                stack += [(x, via or (node, prop)) for x in _live_reads(inner)]
+            elif len(node.clips(prop) if prop != "geometry" else ()) > len(compiler.written.get(key, ())):
+                return (f" The follow reads {_node_name(node)}'s {prop}{_via(via)}, which a clip this build cannot "
+                        "read as still over the play writes.")
+    return None
+
+
+_CHANNEL = {"points": "place and shape", "paint": "paint"}
+
+
+def _via(via) -> str:
+    return "" if via is None else f" (through {_node_name(via[0])}'s {via[1]}, which follows it)"
+
+
+def _site(item) -> str:
+    from .updaters import _where
+
+    return _where(getattr(item, "site", None) or ("<unknown>", 0))
+
+
+def _node_name(node) -> str:
+    from palladion.timeline.compile import _name
+
+    return _name(node)
+
+
+def _subtree(node) -> list:
+    out, stack = [], [node]
+    while stack:
+        x = stack.pop()
+        out.append(x)
+        stack.extend(getattr(x, "children", ()))
+    return out
+
+
+def _time_op():
+    from palladion import expr as X
+
+    return X.Op.Time
+
+
+def _live_reads(roots) -> list:
+    from ._warp import live_reads
+
+    return live_reads(roots)
+
+
+def _inputs(target) -> list:
+    from .phaseflow import _inputs as inputs
+
+    return inputs(target)
+
+
+def _exprs_of(node, prop) -> list:
+    """The expressions `node.prop`'s authored value holds (a path's points for "geometry")."""
+    from palladion.expr import Expr
+
+    if prop == "geometry":
+        v = getattr(node, "points", None)
+        v = v if isinstance(v, tuple) else ()
+    else:
+        try:
+            v = node.base(prop)
+        except (AttributeError, KeyError, ValueError):
+            return []
+        v = v if isinstance(v, tuple) else (v,)
+    out = []
+    for x in v:
+        if isinstance(x, Expr):
+            out.append(x)
+        elif isinstance(x, (tuple, list)):
+            out += [y for y in x if isinstance(y, Expr)]
+    return out
+
+
+def _stepped_nodes(compiler) -> set:
+    """The ids of the nodes of handles that carry an updater this build steps (not an
+    `Attachment`): their values change frame by frame wherever it runs."""
+    from .updaters import _events, _expr_form
+
+    out = set()
+    for h in _handles(compiler, compiler.__dict__.get("_copies_handles", ())).values():
+        if any(e.kind == "add" and not _expr_form(e.fn) for e in _events(h)):
+            out |= {id(x) for n, _ in _paths(h).values() for x in _subtree(n)}
+    return out
 
 
 # -- the texts ---------------------------------------------------------------------------------

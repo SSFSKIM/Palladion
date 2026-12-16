@@ -108,6 +108,53 @@ def run_each(setup, plays, probe) -> list:
     return [[float(v) for v in g] for g in got]
 
 
+def run_frames(setup, plays, watch) -> list:
+    """As `run`, every frame of the last play (after the release's `update_to_time` of
+    frame j, j = 0 .. 29) and once it has returned (frame 30, what the next frame shows):
+    per frame, for each name in `watch`, `frame_record` of that object."""
+    got: list = []
+
+    class Loop(manim.Scene):
+        reading = False
+
+        def update_to_time(self, t):
+            super().update_to_time(t)
+            if self.reading:
+                got.append([frame_record(self, self.objs[k]) for k in watch])
+
+        def construct(self):
+            self.objs = setup(self)
+            steps = plays(self.objs)
+            for i, (before, anims, after) in enumerate(steps):
+                if before is not None:
+                    before()
+                self.reading = i == len(steps) - 1
+                self.play(*anims(), run_time=1)
+                self.reading = False
+                if after is not None:
+                    after()
+            got.append([frame_record(self, self.objs[k]) for k in watch])
+
+    Loop().render()
+    return got
+
+
+def frame_record(scene, mob) -> list:
+    """An object as drawn: the box of its family's points (x min, y min, x max, y max), the
+    paint of its first member with points (fill RGBA, stroke RGBA, stroke width), whether it
+    is in the scene's family, and how many of its members have points."""
+    members = mob.family_members_with_points()
+    pts = np.concatenate([m.points for m in members]) if members else np.zeros((1, 3))
+    first = members[0] if members else mob
+    fill, stroke = manim.utils.color.ManimColor(first.get_fill_color()), \
+        manim.utils.color.ManimColor(first.get_stroke_color())
+    style = [*fill.to_rgb(), float(first.get_fill_opacity()), *stroke.to_rgb(), float(first.get_stroke_opacity()),
+             float(first.get_stroke_width())]
+    present = mob in scene.get_mobject_family_members()
+    return [[float(v) for v in (*pts[:, 0:2].min(axis=0), *pts[:, 0:2].max(axis=0))], [float(v) for v in style],
+            bool(present), len(members)]
+
+
 def square_probe(o) -> list:
     sq = o["sq"]
     c = sq.get_center()
@@ -269,21 +316,74 @@ EACH = {
 }
 
 
+# -- the narrowed boundary's release cases (C3's ruling): a follow on a play's copies is
+# refused where (i) the play itself writes a channel the follow writes, or (ii) what the follow
+# reads changes over the play; elsewhere the play's freeze is the release's frame. Each case on
+# both sides of its predicate, every frame of the play recorded (`run_frames`).
+
+def _next_to(scene):
+    dot = manim.Dot(LEFT * 2)
+    sq = manim.Square(0.5)
+    sq.always.next_to(dot, UP)
+    scene.add(dot, sq)
+    return {"sq": sq, "dot": dot}
+
+
+def _number(scene, shown: bool):
+    """A number that follows a still tracker (the SDK's `DecimalNumber(t.live.get_value())`)."""
+    t = manim.ValueTracker(2.5)
+    d = manim.DecimalNumber(2.5, num_decimal_places=1)
+    d.add_updater(lambda m: m.set_value(t.get_value()), call_updater=True)
+    scene.add(t)
+    if shown:
+        scene.add(d)
+    return {"d": d, "t": t}
+
+
+NARROWING = {
+    # (i): the play writes paint, the follow place: admitted; the play writes place too: refused
+    "n_i_admit_set_color": (_next_to, lambda o: [(None, lambda: [o["sq"].animate.set_color(RED)], None)], ["sq"]),
+    "n_i_refuse_shift": (_next_to, lambda o: [(None, lambda: [o["sq"].animate.shift(RIGHT)], None)], ["sq"]),
+    # (ii): what the follow reads is still over the play: admitted; it moves in the same play: refused
+    "n_ii_admit_still": (_mover, lambda o: [(None, lambda: [o["sq"].animate.set_color(RED)], None)], ["sq"]),
+    "n_ii_refuse_moving": (_mover, lambda o: [(None, lambda: [o["sq"].animate.set_color(RED),
+                                                              o["dot"].animate.shift(RIGHT * 2)], None)], ["sq"]),
+    # (i) where the play's change is not in the copy the follow runs on: a reveal draws the
+    # object from its starting copy, unchanged; a fade without a shift changes only paint;
+    # Indicate's target carries its scale, which the follow places anew
+    "n_i_create_still": (_next_to, lambda o: [(None, lambda: [manim.Create(o["sq"])], None)], ["sq"]),
+    "n_i_fadeout_still": (_next_to, lambda o: [(None, lambda: [manim.FadeOut(o["sq"])], None)], ["sq"]),
+    "n_i_indicate_still": (_next_to, lambda o: [(None, lambda: [manim.Indicate(o["sq"])], None)], ["sq"]),
+    # a number that follows a still value, under its own reveal or fade
+    "n_num_fadein": (lambda s: _number(s, False), lambda o: [(None, lambda: [manim.FadeIn(o["d"])], None)], ["d"]),
+    "n_num_write": (lambda s: _number(s, False), lambda o: [(None, lambda: [manim.Write(o["d"])], None)], ["d"]),
+    "n_num_fadeout": (lambda s: _number(s, True), lambda o: [(None, lambda: [manim.FadeOut(o["d"])], None)], ["d"]),
+}
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as media:
         _settle(media)
         rows = [consumption(name, make) for name, make in CLASSES.items()]
         cases = [{"case": name, "mid": run(*spec)} for name, spec in CASES.items()]
         cases += [{"case": name, "each": run_each(*spec)} for name, spec in EACH.items()]
+        cases += [{"case": name, "watch": spec[2], "frames": run_frames(*spec)} for name, spec in NARROWING.items()]
     if "--check" in sys.argv:
         for r in rows:
             print(r["class"], np.round(r["live"], 4), np.round(r["held"], 4))
         for c in cases:
-            print(c["case"], np.round(c["mid"] if "mid" in c else c["each"], 4))
+            if "frames" in c:
+                print(c["case"], [[np.round(r[0], 4).tolist(), np.round(r[1], 3).tolist(), r[2], r[3]]
+                                  for r in (c["frames"][0][0], c["frames"][15][0], c["frames"][-1][0])])
+            else:
+                print(c["case"], np.round(c["mid"] if "mid" in c else c["each"], 4))
         return
     out = write("play_copies", [*rows, *cases], __file__, fps=FPS, frame=MID,
                 probe="square: centre x, centre y, fill opacity, stroke opacity; line: start x, y, end x, y; "
-                      "group: a's centre y, b's centre y")
+                      "group: a's centre y, b's centre y; frames (the narrowing's cases): per frame of the "
+                      "play and once after it, per watched object, [box x min, y min, x max, y max], [fill RGBA, "
+                      "stroke RGBA, stroke width] of its first member with points, in the scene's family, "
+                      "members with points")
     print(f"{out.name}: {len(rows)} classes, {len(cases)} cases")
 
 
