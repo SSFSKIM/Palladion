@@ -44,6 +44,9 @@ const char* name(Mutation m) {
     case Mutation::RegrowUnbounded: return "regrow-unbounded";
     case Mutation::BindBlockOutlivesJob: return "bind-block-outlives-job";
     case Mutation::WinnerRoomTaken: return "winner-room-taken";
+    case Mutation::ParkHolding: return "park-holding";
+    case Mutation::ReclaimWakesAlways: return "reclaim-wakes-always";
+    case Mutation::CoverOneShort: return "cover-one-short";
     case Mutation::ReserveNotPrechecked: return "reserve-not-prechecked";
     case Mutation::CoverAtAnswerOnly: return "cover-at-answer-only";
     case Mutation::ReclaimForLiveOnly: return "reclaim-for-live-only";
@@ -774,6 +777,9 @@ bool Core::winnerCover(Attempt& w, std::uint64_t need) {
     Attempt* a = attempt(std::get<3>(v));
     const std::uint64_t c = onChild(*a);
     if (covered >= need && c == 0) continue;  // only the child is short: a victim off it returns nothing there
+    if (config_.mutation == Mutation::CoverOneShort && covered + heldBy(*a) >= need &&
+        (!child || coveredC + c >= need))
+      break;  // the mutant: the revocation that would cover the need is not made
     covered += heldBy(*a);
     coveredC += c;
     cause(*a, Cause::Revoked);
@@ -960,7 +966,7 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
       case Event::Kind::Delivered:
       case Event::Kind::Room: bindWake(0); break;
       case Event::Kind::GrowDone: if (!e.flag) bindWake(0); break;
-      case Event::Kind::Reclaimed:
+      case Event::Kind::Reclaimed: if (e.flag) bindWake(0, true); break;
       case Event::Kind::DrainAnswer: if (e.flag) bindWake(0); break;
       default: break;
     }
@@ -1299,9 +1305,19 @@ bool Core::parkedBehindBind(const Attempt& a) const {
     if (!c || c->death != Death::None) {
       // The gap (its successor not yet there, or revoked): ahead of `a` only if it would rank ahead of it, by class
       // first (an edit is never parked behind a master's refused bind), then within its stream by position.
+      // Within its class, by the keys the attempts' priority uses (the winner's head first, then distance from its
+      // stream's head, then job order); a tie between streams goes to the lower stream.
       const Class pc = jobs_.at(streams_[s].job).spec.cls;
-      if (pc == Class::Edit && effClass(a) == Class::Master) return true;
-      if (pc == effClass(a) && (s != a.stream || p < a.pos)) return true;
+      if (pc != effClass(a)) {
+        if (pc == Class::Edit) return true;
+        continue;
+      }
+      const auto wh = winnerHead();
+      const auto key = [&](std::uint32_t st, std::uint32_t ps, bool w) {
+        return std::make_tuple(w ? 0 : 1, ps - streams_[st].head, jobs_.at(streams_[st].job).order, st);
+      };
+      const bool gapWins = wh && wh->first == s && wh->second == p;
+      if (key(s, p, gapWins) < key(a.stream, a.pos, winnerAttempt() == a.id)) return true;
       continue;
     }
     for (AttemptId id : order) {
@@ -1310,6 +1326,43 @@ bool Core::parkedBehindBind(const Attempt& a) const {
     }
   }
   return false;
+}
+
+// Parked behind a refused bind, an attempt holds nothing: a frame it holds may be the room the refused position needs
+// at its record, and the position it waits for cannot take it (as under the edit reserve, a holder is unwound cold).
+int Core::bindPark(Attempt& a, bool grow) {
+  if (!parkedBehindBind(a) || config_.mutation == Mutation::WinnerRoomTaken) return 0;
+  if (!a.bindParked) {
+    a.bindParked = true;
+    ++jobs_.at(a.job).counts.bindParks;
+    ++(grow ? counters_.bindParksGrow : counters_.bindParksAdmit);
+  }
+  if (heldBy(a) == 0 || config_.mutation == Mutation::ParkHolding) return 1;
+  ++jobs_.at(a.job).counts.parkUnwinds;
+  ++counters_.parkUnwinds;
+  unwindCold(a);
+  if (a.death == Death::None) kill(a, Death::Cold);
+  return 2;
+}
+
+std::vector<AttemptId> Core::parkedHolders() const {
+  std::vector<AttemptId> out;
+  for (const auto& [id, a] : attempts_) {
+    if (a.death != Death::None || a.rounds.empty()) continue;
+    bool out_ = false;
+    for (const Unit& u : a.rounds.back().units) out_ |= u.wait != Unit::Wait::None;
+    if (!out_ && heldBy(a) > 0 && parkedBehindBind(a)) out.push_back(id);
+  }
+  return out;
+}
+
+std::vector<std::uint64_t> Core::winnerRoomNeeds() const {
+  std::vector<std::uint64_t> out;
+  const Attempt* w = attempt(winnerAttempt());
+  if (!w || w->death != Death::None || w->rounds.empty()) return out;
+  for (const Unit& u : w->rounds.back().units)
+    if (u.wait == Unit::Wait::Room || u.wait == Unit::Wait::GrowDone) out.push_back(u.spec.bytes);
+  return out;
 }
 
 bool Core::aloneBindWaiting() const {
@@ -1323,14 +1376,20 @@ bool Core::aloneBindWaiting() const {
   return false;
 }
 
-void Core::bindWake(AttemptId except) {
+void Core::bindWake(AttemptId except, bool byReclaim) {
   for (auto it = bindWaiting_.begin(); it != bindWaiting_.end();) {
     Position& p = streams_[it->first].positions[it->second];
     if ((p.bindWait && p.bindWait == except) || p.bindAlone) {  // an alone one ends on its reclaim's answer
       ++it;
       continue;
     }
+    if (byReclaim && p.reclaimDeaf && config_.mutation != Mutation::ReclaimWakesAlways) {
+      ++it;
+      continue;
+    }
     if (p.bindWait) ++counters_.bindWakes;
+    p.reclaimWoke = byReclaim;
+    p.reclaimDeaf = false;
     p.bindWait = 0;
     it = bindWaiting_.erase(it);
   }
@@ -1662,6 +1721,9 @@ void Core::onRecorded(const Event& e) {
         if (refusedPast(*a)) break;
       } else if (others) {
         p.bindAlone = false;
+        // Woken last by a reclaim and refused again: that reclaim gave it nothing (S4's room condition, the low read).
+        p.reclaimDeaf = p.reclaimWoke;
+        p.reclaimWoke = false;
         p.bindWait = a->id;
         bindWaiting_.insert({a->stream, a->pos});
         ++counters_.bindWaits;
@@ -2777,6 +2839,8 @@ bool Core::admitUnits(Attempt& a, bool winner) {
             return true;
           }
           if (heldBy(a) > 0) {
+            ++jobs_.at(a.job).counts.parkUnwinds;
+            ++counters_.reserveUnwinds;
             unwindCold(a);
             if (a.death == Death::None) kill(a, Death::Cold);
             return true;
@@ -2784,13 +2848,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
           return changed;
         }
       }
-      if (parkedBehindBind(a) && config_.mutation != Mutation::WinnerRoomTaken) {
-        if (!a.bindParked) {
-          a.bindParked = true;
-          ++jobs_.at(a.job).counts.bindParks;
-        }
-        return changed;
-      }
+      if (const int k = bindPark(a, false)) return k == 2 || changed;
       if (!winner) {
         // Head of the line: while an attempt ahead of this one waits for room, it asks for none.
         for (AttemptId id : priority()) {
@@ -2826,13 +2884,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       allRecorded = false;
       if (u.wait != Unit::Wait::None || u.refusedDone) return changed;
       // S4's winner across a refused bind: a growth takes frame-budget room as an admission does.
-      if (parkedBehindBind(a) && config_.mutation != Mutation::WinnerRoomTaken) {
-        if (!a.bindParked) {
-          a.bindParked = true;
-          ++jobs_.at(a.job).counts.bindParks;
-        }
-        return changed;
-      }
+      if (const int k = bindPark(a, true)) return k == 2 || changed;
       const bool underEdit = effClass(a) == Class::Master && editAdmissible();
       if (underEdit && config_.mutation != Mutation::MasterAdmitUnderEdit) return changed;
       const bool paused = effClass(a) == Class::Master && loadPaused_;
@@ -2930,6 +2982,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
     Position& p = streams_[a.stream].positions[a.pos];
     p.bindAlone = false;
     p.selfUnwinds = 0;
+    p.reclaimWoke = p.reclaimDeaf = false;
     bindPending_.erase({a.stream, a.pos});
     return true;
   }
@@ -3630,7 +3683,7 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
       h(std::uint64_t(p.current) << 8 | p.described | p.describing << 1 | p.committed << 2 | p.stopped << 3 |
         std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.bindWait != 0) << 39 |
         std::uint64_t(p.bindAlone) << 38 | std::uint64_t(p.aloneFreed) << 37 | std::uint64_t(p.unwindWait) << 36 |
-        std::uint64_t(p.selfUnwinds) << 34);
+        std::uint64_t(p.selfUnwinds) << 34 | std::uint64_t(p.reclaimWoke) << 32 | std::uint64_t(p.reclaimDeaf) << 33);
     for (auto s : st.surfaces) h(std::uint64_t(s));
     for (auto o : st.surfaceOwner) h(o);
   }

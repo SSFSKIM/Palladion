@@ -90,6 +90,9 @@ enum class Mutation : std::uint8_t {
   RegrowUnbounded,           // ... regrown at its shortfall without a bound                        -> progress
   BindBlockOutlivesJob,      // an edit position's bind block is kept after its job ends            -> progress
   WinnerRoomTaken,           // an attempt behind a refused bind is admitted into its room            -> progress
+  ParkHolding,               // ... parked keeping the frames it holds                              -> park
+  ReclaimWakesAlways,        // a refused bind's wait woken by every reclaim that frees something    -> progress
+  CoverOneShort,             // the winner's cover stops one revocation short of its need            -> cover
   ReserveNotPrechecked,      // a master frame above the lowered limit is asked for (answered never) -> progress
   CoverAtAnswerOnly,         // the winner's waits are covered only when answered (no pool fallback) -> progress
   ReclaimForLiveOnly,        // a reclaim is asked only for a live attempt's wait                   -> no leak
@@ -114,6 +117,8 @@ struct JobCounts {
   std::uint64_t selfUnwinds = 0;      // its winner's partial set the pool-bound fallback unwound (the only holder)
   std::uint64_t poolLoanCycles = 0;   // positions failed by name as pool-loan-cycle (0 or 1: the job then ends)
   std::uint64_t bindParks = 0;        // its attempts parked behind a refused bind ahead of them (S4's winner's room)
+  std::uint64_t parkUnwinds = 0;      // attempts unwound cold because they held frames where a park holds nothing (parked
+                                      // behind a refused bind, or a master round above the edit reserve's limit)
   std::uint64_t bindRefusals = 0;     // record-time refusals of the physical kind (Refusal::Bind: a room condition)
   std::uint64_t budgetRefusals = 0;   // record-time refusals of the budget kind (Refusal::BindBudget, with a shortfall)
   std::uint64_t recordTooLarge = 0;   // positions failed by name as record-too-large (0 or 1: the job then ends)
@@ -514,6 +519,10 @@ class Core {
   JobId jobOf(AttemptId) const;
   AttemptId current(JobId, std::uint32_t stream, std::uint32_t pos) const;
   std::uint32_t liveAttempts() const;  // attempts neither dead nor committed
+  // Live attempts parked behind a refused bind (no request out) that hold frames: none, ever (the model's park check).
+  std::vector<AttemptId> parkedHolders() const;
+  // What the progress winner waits for, in bytes of the frame budget: each unit's room wait or growth wait (S4).
+  std::vector<std::uint64_t> winnerRoomNeeds() const;
   std::uint64_t frameCharged(FrameId) const;  // what the core counts a frame as charged (0: no such frame)
   JobCounts jobCounts(JobId) const;
   // The progress winner's position, if any open stream has a head.
@@ -535,6 +544,9 @@ class Core {
     std::uint64_t poolFallbacks = 0;  // the pool fallback's firings (point 2's liveness rule)
     std::uint64_t reserveLowers = 0, reserveRaises = 0;
     std::uint64_t bindRefusals = 0, bindWaits = 0, bindWakes = 0;
+    // Parks that hold nothing (S4's winner's room): attempts parked behind a refused bind at admission and at growth;
+    // those unwound cold for the frames they held; master rounds the edit reserve unwound cold.
+    std::uint64_t bindParksAdmit = 0, bindParksGrow = 0, parkUnwinds = 0, reserveUnwinds = 0;
     std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
     std::uint64_t conservativeYields = 0;  // a conservative master revoked for an edit's head (S5 under the baseline)
     std::uint64_t selfUnwinds = 0;         // the pool fallback's winner, its own partial set the only holder, unwound  // refused binds; those that waited; their wakes  // the edit reserve's limit changes
@@ -631,6 +643,10 @@ class Core {
     bool bindAlone = false, aloneFreed = false;
     bool unwindWait = false;      // the wait is the pool fallback's self-unwind's (its reclaim), not a refused bind's
     std::uint8_t selfUnwinds = 0;  // self-unwinds since it last recorded a round (bounded: the layer's loan cycle)
+    // A refused bind's wait woken by a reclaim that freed something (reclaimWoke), then refused again: the reclaim may
+    // have freed only its own returned chunk, so this wait ends on another holder's return, not on a reclaim
+    // (reclaimDeaf); a reclaim that frees nothing still reaches the pool fallback.
+    bool reclaimWoke = false, reclaimDeaf = false;
   };
   struct Stream {
     JobId job = 0;
@@ -764,9 +780,10 @@ class Core {
   void onLoad(const Event&);
   FrameId chargedFrame(const Event&) const;
   void reserveStep();
-  void bindWake(AttemptId except);
+  void bindWake(AttemptId except, bool byReclaim = false);
   bool aloneBindWaiting() const;
   bool parkedBehindBind(const Attempt& a) const;  // a refused bind ahead of `a` waits for the room `a` would take
+  int bindPark(Attempt& a, bool grow);  // 0: not parked; 1: parked, holding nothing; 2: it held frames and was unwound cold
   void selfUnwind(Attempt& w);  // a position waits for the reclaim its refused bind with no other holder asked  // memory another attempt held may be back: the bind waits not of `except` end
   std::set<std::pair<std::uint32_t, std::uint32_t>> bindWaiting_;  // (stream, pos) of positions with a bind wait
   // (stream, pos) of positions refused at bind and not yet recorded since: an edit's keeps master admission out (S5).

@@ -917,6 +917,46 @@ TEST(TraceLoop, EditReserveLowersMasterLimit) {
   }
 }
 
+// How often each park occurs in steady state (the coordinator's measure for the park rule): a saturating master of
+// many units, alone and with an edit live under the passing edit reserve. Printed per thousand master units: the
+// refused position's own waits, attempts parked behind a refused bind at admission and at growth (and those unwound
+// for the frames they held), credit waits, and master rounds the reserve unwound.
+TEST(TraceLoop, ParkCountsUnderSaturatedMaster) {
+  for (bool withEdit : {false, true}) {
+    Rig r(/*jitterUs=*/200, /*shuffle=*/7, /*threads=*/4);
+    std::uint64_t frameLimit = 0;
+    r.engine->read([&](const Core& c) { frameLimit = c.config().frameLimit; });
+    r.reopen([&](EngineOptions& o) {
+      o.core.reserveForm = ReserveForm::WhileLive;
+      o.core.reserveBytes = frameLimit / 2;
+    });
+    auto master = std::make_shared<TestSink>(0, Consumer::Eager);
+    auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+    r.gpu->start();
+    constexpr std::uint32_t kUnits = 400;
+    r.engine->add(jobAt(r, 60, Class::Master, 64, kUnits, 3, master));
+    if (withEdit) {
+      for (int i = 0; i < 5000 && master->committed().size() < 20; ++i) std::this_thread::sleep_for(100us);
+      r.engine->add(jobAt(r, 61, Class::Edit, 64, 40, 3, edit));
+      ASSERT_TRUE(r.engine->wait(61, 60s));
+      EXPECT_EQ(r.engine->failure(61), Failure::None) << r.engine->failureText(61);
+    }
+    ASSERT_TRUE(r.engine->wait(60, 120s));
+    EXPECT_EQ(r.engine->failure(60), Failure::None) << r.engine->failureText(60);
+    EXPECT_EQ(master->committed().size(), kUnits);
+    ASSERT_TRUE(r.engine->settle(60s));
+    r.engine->read([&](const Core& c) {
+      const Core::Counters& k = c.counters();
+      const auto per = [&](std::uint64_t n) { return 1000.0 * double(n) / double(kUnits); };
+      std::printf("[trace] ParkCounts/%-9s per 1000 master units: refused-bind waits %.1f, bind parks at admission %.1f, "
+                  "at growth %.1f, park unwinds %.1f, credit waits %.1f, reserve unwinds %.1f (cold %.1f, revocations "
+                  "%.1f)\n",
+                  withEdit ? "edit-live" : "no-edit", per(k.bindWaits), per(k.bindParksAdmit), per(k.bindParksGrow),
+                  per(k.parkUnwinds), per(k.creditWaits), per(k.reserveUnwinds), per(k.cold), per(k.revocations));
+    });
+  }
+}
+
 // The placement token (a named cap): no two placement calls on one frame at once (the core's order keeps it), and
 // where a unit's record step goes on the trace device, the placement call against the encoding (printed, not judged:
 // whether costly work runs inside the placement call, which N2's span forms would take out of the token).

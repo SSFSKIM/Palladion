@@ -2038,9 +2038,78 @@ TEST(Review2, ConservativeEditNotParkedBehindMastersBind) {
   const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
   EXPECT_TRUE(r.complete);
-  for (const std::string& e : r.witness.ends) EXPECT_EQ(e.substr(e.find(';') + 1), "none;none;") << e;
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;none;none;"});
+  EXPECT_EQ(r.witness.recordTooLarge, 1u);
 }
 TEST(Mutant, WinnerRoomTaken) { expectRed(twoRefusedBinds(), Mutation::WinnerRoomTaken, "progress"); }
+
+// parked-holder (the low read of the second read's fixes): the winner's frame of two meets a record-time charge of two
+// in a budget of four, beside a younger master of one whose first try overflows (its retry carries the frame and grows
+// it by one). Refused at its bind, the winner waits for the room the younger frame holds; parked behind it, the younger
+// attempt holds nothing (it is unwound cold), so the winner's next record fits. Both finish. `pooled`: with the frame
+// pool, the winner's returned chunk stays idle, so its reclaim frees something whatever the younger job holds: once
+// woken so and refused again, the wait ends only on another holder's return (or a reclaim that frees nothing).
+WorldConfig parkedHolder(bool pooled) {
+  WorldConfig w = world(pooled ? "parked-holder/pooled" : "parked-holder", 4);
+  w.poolChunks = pooled;
+  JobPlan a = job(1, 1, 2);
+  a.positions[0].frame.bindCharge = 2;
+  w.jobs.push_back(a);
+  JobPlan b = job(2, 1, 1);
+  b.positions[0].frame.overflow = true;
+  b.positions[0].frame.demand = 2;
+  w.jobs.push_back(b);
+  return w;
+}
+TEST(Review3, ParkedHolderUnwound) {
+  for (bool pooled : {false, true}) {
+    const Result r = run(parkedHolder(pooled));
+    ASSERT_TRUE(r.ok) << r.violation;
+    EXPECT_TRUE(r.complete);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+    EXPECT_GT(r.witness.bindRefusals, 0u);
+    EXPECT_GT(r.witness.bindParks, 0u);
+    EXPECT_GT(r.witness.parkUnwinds, 0u);
+  }
+}
+// carried-arena-order (the low read of the second read's fixes): a carried retry's new arena is placed in the layer's
+// order (gpu/src/core.cpp, takeChunk): an idle chunk of its size, else a new chunk while the pool's bound allows, and
+// only at the bound a larger idle chunk, lent. A job's frame of `first` finishes (its chunk stays idle) beside a younger
+// frame of one whose first try overflows (its retry grows it by one, in a new arena). Under a budget of sixteen the
+// pool never reaches its bound: the arena is always a new chunk, the idle one never lent. Under a budget of four the
+// idle chunk of three fills the pool: the arena borrows it.
+WorldConfig carriedArenaOrder(std::uint64_t limit) {
+  WorldConfig w = world("carried-arena-order/" + std::to_string(limit), limit);
+  w.poolChunks = true;
+  w.jobs.push_back(job(1, 1, limit > 4 ? 4 : 3));
+  JobPlan b = job(2, 1, 1);
+  b.positions[0].frame.overflow = true;
+  b.positions[0].frame.demand = 2;
+  w.jobs.push_back(b);
+  return w;
+}
+TEST(Review3, CarriedArenaInTheLayersOrder) {
+  const Result fresh = run(carriedArenaOrder(16));
+  ASSERT_TRUE(fresh.ok) << fresh.violation;
+  EXPECT_TRUE(fresh.complete);
+  EXPECT_EQ(fresh.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(fresh.witness.arenaFresh, 0u);
+  EXPECT_EQ(fresh.witness.arenaLends, 0u) << "a larger idle chunk was lent below the pool's bound";
+  const Result bound = run(carriedArenaOrder(4));
+  ASSERT_TRUE(bound.ok) << bound.violation;
+  EXPECT_TRUE(bound.complete);
+  EXPECT_EQ(bound.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(bound.witness.arenaLends, 0u) << "no run lent the idle chunk at the pool's bound";
+}
+TEST(Mutant, ParkHolding) {
+  expectRed(parkedHolder(false), Mutation::ParkHolding, "park");
+  expectRed(parkedHolder(true), Mutation::ParkHolding, "park");
+}
+// The cover stopped one revocation short: the check after each core step names it at that step.
+TEST(Mutant, CoverOneShort) {
+  expectRed(editParksBehindMaster(), Mutation::CoverOneShort, "cover");
+}
+TEST(Mutant, ReclaimWakesAlways) { expectRed(parkedHolder(true), Mutation::ReclaimWakesAlways, "progress"); }
 
 // pool-loan-cycle (the coordinator's ruling on point 2: M2's interim, a named cap): lent-chunk-own-partial-set with
 // the layer's idle floor. The pool keeps the returned four-byte chunk at an idle point (no admission waits when the

@@ -148,7 +148,7 @@ struct Witness {
                 reclaims = 0, idleWaits = 0, lateJobs = 0, editFirstCommits = 0, masterBehindEdit = 0,
                 loadPauses = 0, poolFallbacks = 0, maxLive = 0, silentCharges = 0, limitChanges = 0,
                 reserveLowers = 0, bindWaits = 0, budgetRefusals = 0, regrows = 0, bindBlocks = 0, selfUnwinds = 0, poolLoanCycles = 0, recordTooLarge = 0,
-                bindParks = 0,
+                bindParks = 0, parkUnwinds = 0, arenaFresh = 0, arenaLends = 0,
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -182,6 +182,10 @@ class World {
     AttemptId att = 0;
     std::uint64_t bytes = 0;
     std::uint64_t chunk = 0;  // the pool chunk it holds, when larger than what the budget was charged
+    // The arenas a carried retry's growth placed beside it (the layer's allocBlock: a chunk each, returned to the pool
+    // separately when the frame goes), and what the budget was charged for them.
+    std::vector<std::uint64_t> arenas;
+    std::uint64_t arenasCharged = 0;
     bool toppedUp = false;    // holdReadback charged the rest of its lent readback chunk
     bool master = false;      // a master job's: charged to the master class's child budget too
     bool window = false;      // a growth's dry run was taken and its record has not come
@@ -343,6 +347,8 @@ class World {
   std::uint64_t idleBytes() const;
   std::uint64_t lentExtra() const;  // what lent chunks hold beyond their frames' charges
   std::uint64_t masterUsed() const;
+  std::string coverCheck(const Core& core) const;  // S4's cover sufficiency, after a core step
+  bool lastCoreStep = false;                      // the action just applied was a core step (not state: no digest)
   std::uint64_t masterLim() const { return masterLimited ? masterLimit : cfg.core.frameLimit; }
   bool freeIdle();  // the reclaim step's idle trim: whether it freed anything
   bool final_() const { return cfg.core.settlement == Settlement::Final; }

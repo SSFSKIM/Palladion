@@ -294,8 +294,12 @@ bool World::final(const Core& core) const {
 
 std::uint64_t World::lentExtra() const {
   std::uint64_t b = 0;
-  for (const auto& [id, f] : frames)
-    if (f.chunk > f.bytes) b += f.chunk - f.bytes;
+  for (const auto& [id, f] : frames) {
+    // Its first chunk holds what the budget was charged beyond its carried arenas, at least.
+    std::uint64_t phys = std::max(f.bytes - f.arenasCharged, f.chunk);
+    for (std::uint64_t c : f.arenas) phys += c;
+    if (phys > f.bytes) b += phys - f.bytes;
+  }
   return b;
 }
 
@@ -303,7 +307,10 @@ void World::finishFrame(FrameId f) {
   auto it = frames.find(f);
   if (it == frames.end() || it->second.finished) return;
   frameUsed -= it->second.bytes;
-  if (cfg.poolChunks) idleChunks.insert(std::max(it->second.bytes, it->second.chunk));  // kept for a frame of its size
+  if (cfg.poolChunks) {  // kept for a frame of its size, each arena as the chunk it is
+    idleChunks.insert(std::max(it->second.bytes - it->second.arenasCharged, it->second.chunk));
+    for (std::uint64_t c : it->second.arenas) idleChunks.insert(c);
+  }
   frames.erase(it);
   memoryReturned();
 }
@@ -1048,19 +1055,42 @@ void World::execPool(Core& core, const Effect& e) {
       // A carried retry's growth was granted on the budget's room; its new arena is placed now, from the pool: with the
       // pool at its bound (idle chunks of other sizes and lent chunks counted), the placement is refused, uncounted, of
       // the physical kind (allocBlock's takeChunk).
-      // An idle chunk that holds the new arena serves it (the layer reuses before it refuses): the frame then spans
-      // that chunk, whatever of it the growth does not use counted as lent beyond its charge.
+      // In the layer's order (takeChunk): the frame's lent chunk when its room holds the arena; else an idle chunk of
+      // the arena's size; else a new one while the pool's bound allows; else, at the bound, the smallest idle chunk that
+      // holds it, lent beyond its charge. Each new arena stays its own chunk.
       bool served = false;
-      if (carried && cfg.poolChunks && e.unit < inst.plans.size() && inst.plans[e.unit].bytes)
-        if (auto ic = idleChunks.lower_bound(inst.plans[e.unit].bytes); ic != idleChunks.end()) {
-          const std::uint64_t g = inst.plans[e.unit].bytes;
-          Frame& fr = it->second;
-          fr.chunk = std::max(fr.chunk, fr.bytes) - g + *ic;
+      if (carried && cfg.poolChunks && e.unit < inst.plans.size() && inst.plans[e.unit].bytes) {
+        const std::uint64_t g = inst.plans[e.unit].bytes;
+        Frame& fr = it->second;
+        const auto place = [&](std::uint64_t c) {
+          fr.arenas.push_back(c);
+          fr.arenasCharged += g;
+        };
+        if (fr.chunk >= fr.bytes - fr.arenasCharged) {
+          served = true;  // the lent chunk's room holds it
+        } else if (auto ic = idleChunks.find(g); ic != idleChunks.end()) {
           idleChunks.erase(ic);
+          place(g);
           served = true;
+        } else {
+          place(g);
+          if (frameUsed + lentExtra() + idleBytes() <= cfg.core.frameLimit) {
+            ++witness_.arenaFresh;
+            served = true;
+          } else {
+            fr.arenas.pop_back();
+            fr.arenasCharged -= g;
+            if (auto lc = idleChunks.lower_bound(g); lc != idleChunks.end()) {
+              const std::uint64_t c = *lc;
+              idleChunks.erase(lc);
+              place(c);
+              ++witness_.arenaLends;
+              served = true;
+            }
+          }
         }
-      if (carried && cfg.poolChunks && !served && e.unit < inst.plans.size() && inst.plans[e.unit].bytes &&
-          frameUsed + lentExtra() + idleBytes() > cfg.core.frameLimit) {
+      }
+      if (carried && cfg.poolChunks && !served && e.unit < inst.plans.size() && inst.plans[e.unit].bytes) {
         ++witness_.bindRefusals;
         r.refusal = Refusal::Bind;
         post(r);
@@ -1614,6 +1644,7 @@ void World::finalize(Core& core) {
 
 void World::apply(Core& core, const Action& a) {
   ++steps;
+  lastCoreStep = a.kind == Action::Kind::CoreStep;
   doneWindow = 0;  // a submission's onDone is the moment right after its outcome
   std::vector<Effect> out;
   switch (a.kind) {
@@ -1866,6 +1897,7 @@ void World::apply(Core& core, const Action& a) {
     witness_.poolLoanCycles = std::max(witness_.poolLoanCycles, k.poolLoanCycles);
     witness_.recordTooLarge = std::max(witness_.recordTooLarge, k.recordTooLarge);
     witness_.bindParks = std::max(witness_.bindParks, k.bindParks);
+    witness_.parkUnwinds = std::max(witness_.parkUnwinds, k.parkUnwinds);
   }
   witness_.maxLive = std::max<std::uint64_t>(witness_.maxLive, core.liveAttempts());
   for (const auto& [kg, p] : products)
@@ -1874,6 +1906,58 @@ void World::apply(Core& core, const Action& a) {
                                                   it->second.state == ClaimState::Trusted)
         ++witness_.trustedPastDone;
   for (const auto& [k, cl] : core.claims()) witness_.readerWaits = std::max<std::uint64_t>(witness_.readerWaits, cl.waiters.size());
+}
+
+// S4's cover, checked as a property after each core step (the coordinator's condition): whenever the progress winner
+// waits for room and an attempt that is not the winner still holds a frame while it can be revoked (alive, nothing of
+// it submitted), the winner's need is covered by the frame budget free now and the returns already in flight (frames of
+// dead attempts, and of attempts whose work is submitted), each read from the layer's frames as the core has been told
+// of them (a grant the core has not yet processed is neither free nor a holding: its answer is the next step's). Under
+// the edit reserve a master winner's need is covered on the master class's child too. The pool's idle and lent bytes are
+// out of it: a wait the pool's physical bound makes is the pool fallback's (a liveness rule, not this arithmetic).
+std::string World::coverCheck(const Core& core) const {
+  const std::vector<std::uint64_t> needs = core.winnerRoomNeeds();
+  if (needs.empty()) return {};
+  const AttemptId w = core.winnerAttempt();
+  const auto inFlight = [&](AttemptId att) {
+    if (core.attemptDead(att)) return true;
+    const Phase ph = core.phase(att);
+    if (ph >= Phase::Submitted && ph != Phase::Eligible) return true;
+    for (const Rec& r : recs)
+      if (r.att == att && r.submitted > 0 && !r.doneSent) return true;
+    return false;
+  };
+  const bool child = cfg.core.reserveForm != ReserveForm::None && core.jobOf(w) &&
+                     [&] {
+                       for (const JobPlan& jp : cfg.jobs)
+                         if (jp.spec.id == core.jobOf(w)) return jp.spec.cls == Class::Master;
+                       return false;
+                     }();
+  std::uint64_t held = 0, heldC = 0, flight = 0, flightC = 0, parked = 0;
+  for (const auto& [id, f] : frames) {
+    const std::uint64_t c = core.frameCharged(id);
+    if (!c) continue;
+    held += c;
+    if (f.master) heldC += c;
+    if (f.att == w) continue;
+    if (inFlight(f.att)) {
+      flight += c;
+      if (f.master) flightC += c;
+    } else {
+      parked += c;
+    }
+  }
+  if (!parked) return {};
+  const std::uint64_t limit = cfg.core.frameLimit, limitC = masterLim();
+  const std::uint64_t free = limit > held ? limit - held : 0, freeC = limitC > heldC ? limitC - heldC : 0;
+  // A need that revoking every holder would not cover either is the layer's to answer (never, or after a grant the
+  // core has not yet seen), not the cover's: the core revokes nothing for it.
+  for (std::uint64_t need : needs)
+    if (free + flight + parked >= need && (free + flight < need || (child && freeC + flightC < need)))
+      return "cover: the winner (attempt " + std::to_string(w) + ") waits for " + std::to_string(need) +
+             " bytes, " + std::to_string(free) + " free and " + std::to_string(flight) +
+             " in flight, while revocable holders keep " + std::to_string(parked);
+  return {};
 }
 
 std::string World::check(const Core& core) const {
@@ -1888,6 +1972,12 @@ std::string World::check(const Core& core) const {
   // S5's load guard: no master admission or submission asked while it pauses master work.
   if (core.counters().masterAdmitsPaused || core.counters().masterSubmitsPaused)
     return "load: master work was admitted or submitted while the load guard paused it";
+  if (lastCoreStep)
+    if (std::string v = coverCheck(core); !v.empty()) return v;
+  // S4's winner's room: an attempt parked behind a refused bind ahead of it holds no frame (it waits for a position whose
+  // record may need that frame, and that position cannot take it).
+  if (const std::vector<AttemptId> h = core.parkedHolders(); !h.empty())
+    return "park: attempt " + std::to_string(h.front()) + " is parked behind a refused bind holding a frame";
   // Progress inside a run: every attempt id is new, so a cycle of attempts that makes no progress never revisits a
   // state; it shows here as a position that keeps taking attempts.
   {
@@ -2037,7 +2127,9 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   for (const auto& [id, f] : frames)
     w.insert(w.end(), {id, f.att, f.bytes, std::uint64_t(f.released | f.fragmented << 1 | f.toppedUp << 2 | f.master << 3 | f.window << 4 | f.returned << 5 | f.windowShortfall << 6 |
                                     std::uint64_t(f.returnsUsed) << 8), f.liveRecs,
-                       f.growReq, f.growBytes, f.held, f.chunk});
+                       f.growReq, f.growBytes, f.held, f.chunk, f.arenasCharged});
+  for (const auto& [id, f] : frames)
+    for (std::uint64_t c : f.arenas) w.push_back(c ^ 0xa4e0000000ull ^ id << 40);
   w.push_back(nextFrame);
   w.push_back(frameUsed);
   for (std::uint64_t c : idleChunks) w.push_back(c ^ 0x1d1e000000ull);
