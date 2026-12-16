@@ -229,7 +229,14 @@ class _Writer:
                 continue  # no call over the child: the value in force holds
             sig = [self._sig(ops, f - c) for f, ops in zip(range(c + 1, e), reg, strict=True)]
             if any(s != sig[0] for s in sig[1:]):
-                self._refuse_uneven(c, next(k for k, s in enumerate(sig) if s != sig[0]))
+                # Invariant: calls inside a child are even (one step serves its regular frames).
+                # What would break it is refused earlier: an updater item inside a nested
+                # Sequential (the frame clock's own refusal), a play suspending the object in the
+                # window (`updaters._refuse_copies`, clause 5), an object listed or unlisted inside a
+                # child (the producer's copy record, the scene list's nesting refusal).
+                bad = next(k for k, s in enumerate(sig) if s != sig[0])
+                raise AssertionError(f"internal: calls inside a child are even, and {self.first.fns[0]!r} is called "
+                                     f"differently at frame {c + 1 + bad} than at frame {c + 1}")
             for o in last:
                 if o.dt not in (None, 0.0):
                     raise AssertionError(f"internal: a call at a child's first frame at dt {o.dt!r}")
@@ -240,17 +247,6 @@ class _Writer:
                     self._clip(self.t.kids[i], [], last, one_frame=True)
                 continue
             self._clip(self.t.kids[i], reg[0] if reg else [], last)
-
-    def _refuse_uneven(self, c: int, bad: int) -> None:
-        from .updaters import UpdaterRefused, _updater_name, _where as where_, clock_only
-
-        pw = self.first
-        raise clock_only(UpdaterRefused(
-            f"{_updater_name(pw.fns[0])}, attached to {pw.h!r} at {where_(pw.site)}, is called by Manim differently "
-            f"at frame {c + 1 + bad} than at frame {c + 1} of one play or wait (its object comes on or goes off "
-            "Manim's scene list, or is suspended, inside it), and on Manim's frame clock (frame_clock='manim') this "
-            "build steps an updater the same way over each play or wait. Build the scene with "
-            "Scene(frame_clock=\"exact\")."))
 
     # -- the forms --------------------------------------------------------------------------
     def _at_start(self, ops: list) -> None:
