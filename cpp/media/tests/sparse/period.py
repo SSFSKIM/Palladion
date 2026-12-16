@@ -35,7 +35,7 @@ print("reasons", dict(Counter(r["reason"] for r in rows[::6])),
       "recovered", recovered, "segments", segments,
       "groups", sum(int(r["groups"]) for r in rows), "gathered", sum(int(r["gathered"]) for r in rows))
 if lag==6:
-    print("six-frame colour-only control, including dense refusals")
+    print("six-frame control, including dense refusals")
     sys.exit(0)
 # Author's clock in perf/c11/library/physics/scene.py, not an admission rule.
 events = [30,76,100,422,443,549,570,600,618,792,813,834,855,875,896]

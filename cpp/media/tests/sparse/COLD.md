@@ -106,3 +106,26 @@ the initial interval. More codec slots cannot address those refusals.
 Illustration fell back for all-changed on 41 intervals. Motion may
 still have repeatable pixels; this witness doesn't prove them. A
 blind always-on trial spends work even on every failed proof.
+
+This population is highly concentrated: the recap accounts for
+5,102,604 of the 5,390,712 avoided readback cells (94.7%). Excluding
+that one shot leaves just 288,108 out of 11,250,900 (2.56%), versus
+30.7% pooled. None of these fractions estimates studio throughput.
+
+## Direct cold-file control
+
+In the private release configuration with `PLD_PRIVATE_BOUND=ON`,
+set `PQ_MVT_DIR` to the verified inputs, `PQ_WORKER=1 PQ_BOUND=1
+PQ_LAG=1 PQ_SCREEN=recap`. Use `flight.sh trace-vulkan` for the
+producer and the validated `flight.sh lavapipe OUT` for the files.
+Set `PQ_RGBA=1` only for the second layout. Leave `PQ_BANK`,
+`PQ_ATLAS` and `PQ_WORKER_CUT` unset. Use a new root on each run.
+
+This is a deliberately chosen opportunity, original recap 12–29.
+No immediate holds. Start from nothing, then use 5 of 225 histories
+for the second interval and 6 for the third, with the second interval
+itself supplying the third. No revision book, previous export or raw
+atlas. This fixture must refuse instead of falling back if it doesn't
+exercise exactly those counts. The direct handoff uses the delivery
+lead's `5db0bbf58` transport. The earlier red trace at `15d7b3a65`
+ran the revision writer and failed the no-seed test.
