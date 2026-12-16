@@ -408,3 +408,44 @@ An actual calibration needs measured hardware distributions, separate
 validation, N3's shared awake/preflight protocol on Apple and the complete
 refittable record. No proof that one set of coefficients will fit all
 content, and no extrapolation to multi-step, compact, or fused passes.
+
+### One-step composite export: a second caller, not a fused sink
+
+At `3c4eecc39` the standalone pipeline keeps its original push layout.
+An independent output module invokes the same single-step arithmetic
+with the exported 64-byte input block. At 65×33, all four combinations
+of 3D and overlay present/absent, asymmetric nonblack background and
+three transforms (AgX, ACES 2.1, Reinhard), compare every byte of the
+linear result against standalone **on the same device**. This is not
+an encoder, a new resolve order or evidence for the cost of fusion.
+
+Validated, untimed: mini `20261216-180321-c12-advisor-stream-3c4eecc-66741`
+at the exact pin. All three n4-motion cases on Metal and KosmicKrisp;
+Metal API and shader validation on. The three n4-view3d-pixels cases
+also passed on Metal: legacy overlay after an overlay-free frame,
+fixed-camera Movers with cards and deep colour with opening pick.
+The same six cases passed at this pin on the L4, driver 615.71.10,
+Vulkan 1.4.351, `20261216-160252-c12-s3-export-3c4eecc-92999`.
+
+### Native checks for stationary transparency
+
+Mini `20261216-181407-c12-advisor-stream-b891c13-4225`, exact
+`b891c133a`, Metal API and GPU validation enabled, untimed. The
+4,097-hidden-layer case rejected the paired attempt, then matched
+the fresh result. The tie controls, short-capture retry, stored
+and recycled schedules passed. Fitted Movers rows on this device:
+
+| Fresh → shared | Metal |
+|---|---:|
+| Links | 1,393,716 → 104,182 + 600,387 |
+| Peak per-step links | 174,386 → 75,269 |
+| Tail tickets | 67,755 → 69,998 |
+| Stream bytes | 515,964 → 211,312 |
+| Stored reservation, bytes | 58,309,120 → 58,631,168 |
+| Recycled reservation, bytes | 22,182,400 → 22,504,448 |
+
+The extra 322,048 reservation bytes in either schedule and the extra
+tail tickets count against the saved work. A new shading rule that
+depends on the visible lanes after opaque rejection would also need
+to account for those lanes changing between steps. A fresh fallback
+must use the same shading semantics as a successful attempt.
