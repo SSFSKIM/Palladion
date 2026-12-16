@@ -188,3 +188,10 @@ fix = "Keep the traced point within float32's range, about 3.4e38 units in magni
 severity = "error"
 summary = "A function curve (ParametricCurve) is drawn, or taken by a bake, with a partial trim while a warp clip, active or held, replaces its points: its trim is measured on the curve's parameter, which this evaluator does not keep through a warp. The message names the frame or the bake, the node and the instant."
 fix = "Warp and reveal a path made of the plot's points instead, whose curves are Manim's: VMobject().add_subpath(plot.points).match_style(plot). A partial trim under a warp is measured on the curve's parameter, which this evaluator does not yet keep through a warp."
+
+# -- V5, a follow under a play that Manim draws from copies (Manim's copies run the updater).
+
+[FOLLOW_ON_PLAY_COPY]
+severity = "error"
+summary = "An object follows something (an updater attached with add_updater or .always, or a number that follows a value), and a play draws it from copies Manim makes that run the follow themselves: a copy that is not suspended when it is made, whose follow writes a channel the play reads from it (its place or shape, its paint), or a group holding the object that is not suspended while the play draws a member it moves; or the follow reads the object's own box under a reveal or a homotopy (Create, Uncreate, Write, ApplyWave). This build does not run a follow on a play's copies. The message names the play and its line, the copy, the follow and its line, and the channels it writes or reads."
+fix = "Put SuspendUpdating(obj) before the play and ResumeUpdating(obj) after it, obj the object the message names as carrying the follow. This changes what Manim draws too: the object stops following while the play runs, Manim then draws the play alone, and this build draws the same."
