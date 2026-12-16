@@ -46,6 +46,26 @@
    "builds": 3
   }
  },
+ "clocks": {
+  "s14": "exact",
+  "composed": "exact",
+  "scenelist": "exact",
+  "owners_manim": "exact",
+  "oracle": "exact",
+  "grid": "exact",
+  "updater_calls": "manim",
+  "authoring": "exact"
+ },
+ "populations_manim": {
+  "oracle": {
+   "clock": "manim (33960), exact where pinned (16086)",
+   "cases": 50046,
+   "builds": 13159,
+   "refused": 33500,
+   "fails": 2142,
+   "rejected": 1245
+  }
+ },
  "families": {
   "other:ValueError@palladion/timeline/presence.py::PresenceMixin.never_on_screen": {
    "total": 8643,
@@ -56,7 +76,7 @@
    },
    "fine_classes": 1,
    "sampled": 10,
-   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 1, unreadable 4, visibly different (oracle, not attributed) 5]",
+   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 1, unreadable 4, visibly different (oracle, not attributed) 5]; on Manim's clock where the case pins nothing (exact 4, manim 6): [not admitted 3, unreadable 4, visibly different (oracle, not attributed) 2, within tolerance 1]",
    "why": null
   },
   "not-implemented:palladion/timeline/compile.py": {
@@ -69,7 +89,7 @@
    },
    "fine_classes": 5,
    "sampled": 10,
-   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 6, unreadable 1, visibly different (oracle, not attributed) 3]",
+   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 6, unreadable 1, visibly different (oracle, not attributed) 3]; on Manim's clock where the case pins nothing (exact 4, manim 4): [not admitted 7, unreadable 1]",
    "why": null
   },
   "engine:PROPERTY_CONFLICT": {
@@ -93,7 +113,7 @@
    },
    "fine_classes": 1,
    "sampled": 10,
-   "verdict": "visibly different [not admitted 3, visibly different 7]",
+   "verdict": "visibly different [not admitted 3, visibly different 7]; on Manim's clock where the case pins nothing (manim 7): [within tolerance 7]",
    "why": null
   },
   "idiom": {
@@ -114,7 +134,7 @@
    },
    "fine_classes": 1,
    "sampled": 10,
-   "verdict": "no admit path found by switching: every sampled case stays refused (another refusal stands) [not admitted 10]",
+   "verdict": "no admit path found by switching: every sampled case stays refused (another refusal stands) [not admitted 10]; on Manim's clock where the case pins nothing (exact 3, manim 7): [not admitted 10]",
    "why": null
   },
   "not-implemented:palladion/animation/creation.py": {
@@ -125,7 +145,7 @@
    },
    "fine_classes": 3,
    "sampled": 10,
-   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 6, unreadable 2, visibly different (oracle, not attributed) 2]",
+   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 6, unreadable 2, visibly different (oracle, not attributed) 2]; on Manim's clock where the case pins nothing (exact 5, manim 5): [not admitted 8, unreadable 2]",
    "why": null
   },
   "not-implemented:palladion/morph/fade.py": {
@@ -137,7 +157,7 @@
    },
    "fine_classes": 2,
    "sampled": 10,
-   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 6, unreadable 1, visibly different (oracle, not attributed) 3]",
+   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 6, unreadable 1, visibly different (oracle, not attributed) 3]; on Manim's clock where the case pins nothing (exact 2, manim 8): [not admitted 9, unreadable 1]",
    "why": null
   },
   "not-implemented:palladion/morph/morphing.py": {
@@ -150,7 +170,7 @@
    },
    "fine_classes": 3,
    "sampled": 10,
-   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 1, unreadable 1, visibly different (oracle, not attributed) 6, within tolerance 2]",
+   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 1, unreadable 1, visibly different (oracle, not attributed) 6, within tolerance 2]; on Manim's clock where the case pins nothing (exact 1, manim 9): [not admitted 6, unreadable 1, visibly different (oracle, not attributed) 1, within tolerance 2]",
    "why": null
   },
   "other:TypeError@palladion/timeline/compile.py::Compiler.succession": {
@@ -162,7 +182,7 @@
    },
    "fine_classes": 1,
    "sampled": 10,
-   "verdict": "not measured: admitted, but the record cannot read the admitted cases [not admitted 9, unreadable 1]",
+   "verdict": "not measured: admitted, but the record cannot read the admitted cases [not admitted 9, unreadable 1]; on Manim's clock where the case pins nothing (exact 7, manim 3): [not admitted 9, unreadable 1]",
    "why": null
   },
   "fails:TypeError@None": {
@@ -193,7 +213,7 @@
    },
    "fine_classes": 2,
    "sampled": 10,
-   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 6, unreadable 3, visibly different (oracle, not attributed) 1]",
+   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 6, unreadable 3, visibly different (oracle, not attributed) 1]; on Manim's clock where the case pins nothing (exact 4, manim 6): [not admitted 7, unreadable 3]",
    "why": null
   },
   "fails:TypeError@palladion/timeline/composition.py": {
@@ -225,7 +245,7 @@
    },
    "fine_classes": 1,
    "sampled": 10,
-   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 1, unreadable 4, visibly different (oracle, not attributed) 5]",
+   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 1, unreadable 4, visibly different (oracle, not attributed) 5]; on Manim's clock where the case pins nothing (exact 4, manim 6): [not admitted 6, unreadable 4]",
    "why": null
   },
   "engine:SCHEMA_MEMBER_UNIMPLEMENTED": {
@@ -246,7 +266,7 @@
    },
    "fine_classes": 1,
    "sampled": 10,
-   "verdict": "visibly different [visibly different 10]",
+   "verdict": "visibly different [visibly different 10]; on Manim's clock where the case pins nothing (manim 10): [within tolerance 10]",
    "why": null
   },
   "diagnostic:BAKE_ANIMATED_READ": {
@@ -257,7 +277,7 @@
    },
    "fine_classes": 1,
    "sampled": 10,
-   "verdict": "no admit path found by switching: every sampled case stays refused (another refusal stands) [not admitted 10]",
+   "verdict": "no admit path found by switching: every sampled case stays refused (another refusal stands) [not admitted 10]; on Manim's clock where the case pins nothing (manim 4): [not admitted 4]",
    "why": null
   },
   "fails:NotExported@None": {
@@ -277,7 +297,7 @@
    },
    "fine_classes": 1,
    "sampled": 5,
-   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 2, unreadable 1, visibly different (oracle, not attributed) 2]",
+   "verdict": "visibly different in oracle cases only, not attributed to the class (the oracle's trunk baseline differs too) [not admitted 2, unreadable 1, visibly different (oracle, not attributed) 2]; on Manim's clock where the case pins nothing (exact 1, manim 4): [not admitted 4, unreadable 1]",
    "why": null
   },
   "other:ValueError@palladion/morph/transform.py::ReplacementTransform.__init__": {
@@ -287,7 +307,7 @@
    },
    "fine_classes": 1,
    "sampled": 5,
-   "verdict": "the release refuses too (the SDK's refusal matches the pinned release) [not admitted 3, release refuses too 2]",
+   "verdict": "the release refuses too (the SDK's refusal matches the pinned release) [not admitted 3, release refuses too 2]; on Manim's clock where the case pins nothing (manim 5): [not admitted 5]",
    "why": null
   },
   "other:TypeError@palladion/morph/matching.py::TransformMatchingShapes.__init__": {
@@ -297,7 +317,7 @@
    },
    "fine_classes": 1,
    "sampled": 5,
-   "verdict": "no admit path found by switching: every sampled case stays refused (another refusal stands) [not admitted 5]",
+   "verdict": "no admit path found by switching: every sampled case stays refused (another refusal stands) [not admitted 5]; on Manim's clock where the case pins nothing (exact 1, manim 4): [not admitted 5]",
    "why": null
   },
   "engine:AMBIGUOUS_PREDECESSOR": {
@@ -450,7 +470,7 @@
    },
    "fine_classes": 1,
    "sampled": 3,
-   "verdict": "visibly different [visibly different 2, within tolerance 1]",
+   "verdict": "visibly different [visibly different 2, within tolerance 1]; on Manim's clock where the case pins nothing (manim 3): [not admitted 3]",
    "why": null
   },
   "not-implemented:palladion/timeline/presence.py": {
@@ -531,7 +551,7 @@
    },
    "fine_classes": 1,
    "sampled": 1,
-   "verdict": "no admit path found by switching: every sampled case stays refused (another refusal stands) [not admitted 1]",
+   "verdict": "no admit path found by switching: every sampled case stays refused (another refusal stands) [not admitted 1]; on Manim's clock where the case pins nothing (manim 1): [not admitted 1]",
    "why": null
   },
   "other:TypesetMeasureError@palladion/mobject/typeset.py::Typeset._ink_box": {

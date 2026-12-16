@@ -48,12 +48,21 @@ def main(tally_p, admit_p, out_dir):
     out = Path(out_dir)
     by_fam = collections.defaultdict(list)
     for r in rows:
-        v, why = case_verdict(r)
-        if v == "visibly different" and r["pop"] == "oracle":
-            v = "visibly different (oracle, not attributed)"
-        if r.get("stacked") and r.get("admitted"):
-            why = "with also admitted: " + ", ".join(sorted({s[0] for s in r["stacked"]})) + "; " + why
-        r["verdict"], r["why"] = v, why
+        if "verdict" not in r:  # a record summarised before (results/*sample.json) keeps its verdict and scrubbed note
+            v, why = case_verdict(r)
+            if v == "visibly different" and r["pop"] == "oracle":
+                v = "visibly different (oracle, not attributed)"
+            if r.get("stacked") and r.get("admitted"):
+                why = "with also admitted: " + ", ".join(sorted({s[0] for s in r["stacked"]})) + "; " + why
+            r["verdict"], r["why"] = v, why
+        if r.get("manim"):  # the same case on Manim's clock (K1's rerun; its own `clock`: exact where the case pins)
+            mm = r["manim"]
+            mv, mwhy = case_verdict(mm)
+            if mv == "visibly different" and r["pop"] == "oracle":
+                mv = "visibly different (oracle, not attributed)"
+            if mm.get("stacked") and mm.get("admitted"):
+                mwhy = "with also admitted: " + ", ".join(sorted({s[0] for s in mm["stacked"]})) + "; " + mwhy
+            mm["verdict"], mm["why"] = mv, mwhy
         by_fam[r["family"]].append(r)
     fams = {}
     for f, e in sorted(tally["families"].items(), key=lambda kv: -kv[1]["total"]):
@@ -86,32 +95,54 @@ def main(tally_p, admit_p, out_dir):
             else:
                 verdict = "no admit path found by switching: every sampled case stays refused (another refusal stands)"
             verdict += " [" + ", ".join(f"{k} {v}" for k, v in sorted(vs.items())) + "]"
+            ms = [r["manim"] for r in rs if r.get("manim")]
+            if ms:
+                clocks = collections.Counter(m.get("clock") for m in ms)
+                verdict += (f"; on Manim's clock where the case pins nothing ({', '.join(f'{k} {v}' for k, v in sorted(clocks.items()))}): ["
+                            + ", ".join(f"{k} {v}" for k, v in sorted(collections.Counter(m["verdict"] for m in ms).items()))
+                            + "]")
         fams[f] = {"total": e["total"], "by_pop": e["by_pop"], "fine_classes": len(e["classes"]),
                    "sampled": len(rs), "verdict": verdict, "why": plan.get("why")}
     pops = tally["populations"]
-    (out / "classes_table.json").write_text(json.dumps({"populations": pops, "families": fams}, indent=1))
+    extra = {k: tally[k] for k in ("clocks", "populations_manim") if k in tally}
+    (out / "classes_table.json").write_text(json.dumps({"populations": pops, **extra, "families": fams}, indent=1))
     (out / "sample.json").write_text(json.dumps(rows, indent=1, default=str))
     order = ["s14", "composed", "scenelist", "owners_manim", "oracle", "grid", "updater_calls", "authoring"]
-    md = ["## Populations", "", "| population | cases | builds | refused | rejected | fails | not written | timeout |",
-          "|---|---:|---:|---:|---:|---:|---:|---:|"]
-    for p in order:
-        c = pops.get(p, {})
-        md.append(f"| {p} | {c.get('cases', 0)} | {c.get('builds', 0)} | {c.get('refused', 0)} | {c.get('rejected', 0)} | "
+    clocks = tally.get("clocks", {})  # the frame clock each population's scenes were built on
+    md = ["## Populations", "", "| population | clock | cases | builds | refused | rejected | fails | not written | timeout |",
+          "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
+    rows_p = [(p, clocks.get(p, ""), pops.get(p, {})) for p in order]
+    for p, c in tally.get("populations_manim", {}).items():  # a census rerun on Manim's clock (exact where pinned)
+        rows_p.insert([q for q, _k, _c in rows_p].index(p) + 1, (p, c.get("clock", "manim"), c))
+    for p, k, c in rows_p:
+        md.append(f"| {p} | {k} | {c.get('cases', 0)} | {c.get('builds', 0)} | {c.get('refused', 0)} | {c.get('rejected', 0)} | "
                   f"{c.get('fails', 0)} | {c.get('not-written', 0)} | {c.get('timeout', 0)} |")
-    md += ["", "## Families", "", "| family | cases | " + " | ".join(order) + " | fine classes | sampled | verdict |",
+    md += ["", "## Families", "", "Counts are the census's on each population's first clock above. "
+           "\"On Manim's clock\" in a verdict is the same sample rebuilt there.", "",
+           "| family | cases | " + " | ".join(order) + " | fine classes | sampled | verdict |",
            "|---|---:|" + "---:|" * len(order) + "---:|---:|---|"]
     for f, d in fams.items():
         md.append(f"| `{f}` | {d['total']} | " + " | ".join(str(d['by_pop'].get(p, '')) for p in order)
                   + f" | {d['fine_classes']} | {d['sampled']} | {d['verdict']} |")
-    md += ["", "## Sample", "", "| family | population | case | admitted | max px | frames over 1 px | verdict | note |",
-           "|---|---|---|---|---:|---:|---|---|"]
+    md += ["", "## Sample", "", "| family | population | clock | case | admitted | max px | frames over 1 px | verdict | note "
+           "| on Manim's clock (its clock: verdict, max px, frames over 1 px) |",
+           "|---|---|---|---|---|---:|---:|---|---|---|"]
+
+    def manim_cell(r):
+        mm = r.get("manim")
+        if not mm:
+            return ""
+        m2 = mm.get("measure") or {}
+        mp2 = m2.get("max_px")
+        px = "" if mp2 is None else f", {mp2:.3f} px, {m2.get('frames_over_1px', '')}"
+        return f"{mm.get('clock')}: {mm['verdict']}{px}; {str(mm['why']).replace('|', '/')[:120]}"
     for f, rs in by_fam.items():
         for r in rs:
             m = r.get("measure") or {}
             mp = m.get("max_px")
-            md.append(f"| `{f}` | {r['pop']} | {r['case']} | {'yes' if r.get('admitted') else 'no'} | "
+            md.append(f"| `{f}` | {r['pop']} | {r.get('clock', '')} | {r['case']} | {'yes' if r.get('admitted') else 'no'} | "
                       f"{'' if mp is None else f'{mp:.3f}'} | {m.get('frames_over_1px', '')} | {r['verdict']} | "
-                      f"{str(r['why']).replace('|', '/')[:160]} |")
+                      f"{str(r['why']).replace('|', '/')[:160]} | {manim_cell(r)} |")
     (out / "tables.md").write_text("\n".join(md) + "\n")
     print("\n".join(md[:60]))
 
