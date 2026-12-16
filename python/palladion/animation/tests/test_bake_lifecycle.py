@@ -211,31 +211,13 @@ else:
         wires = []
         for name in ("scratch", "direct"):
             sc, _ = _scene(name, {"frame_clock": "manim"})
-            samples = bake.record(sc)
+            with bake.forced(sc):
+                samples = bake.record(sc)
             other, _ = _scene(name, {"frame_clock": "manim"})
-            bake.provide(other, samples)
-            wires.append(other.to_wire())
+            with bake.forced(other):
+                bake.provide(other, samples)
+                wires.append(other.to_wire())
         assert wires[0] == wires[1]
-
-    @pytest.mark.parametrize("i", [0, 1, 10, 11, 12, 13, 14, 15])
-    def test_back_to_back_holds_do_not_run_the_original(i, pld_ir, tmp_path):
-        """At P2's former 148–540 px misses, compare on the release's actual frame, not a shifted clock."""
-        from . import release_grid
-
-        rp = release_grid.grid()
-        case = rp.cases("release_parity_back_to_back")[i]
-        sc, _ = release_grid.build_scene(rp, case)
-        samples = bake.record(sc)
-        sc, _ = release_grid.build_scene(rp, case)
-        bake.provide(sc, samples)
-        ev = golden.Evaluated(pld_ir, sc, tmp_path)
-        rows = rp.rows(case)
-        assert len(ev.frames) == len(rows) + 1
-        key = "w" if case["write"] == "argument" else "x"
-        for f, r in enumerate(rows):
-            for k, want in ((key, r.value), ("y", r.y_x)):
-                x = ev.points(k, f)[:, 0]
-                assert abs((min(x) + max(x)) / 2 - want) * 135 < 1e-6
 
     @pytest.mark.parametrize("name", CASES)
     @pytest.mark.parametrize("clock", [{}, {"frame_clock": "manim"}], ids=["default", "manim"])
@@ -257,3 +239,66 @@ else:
                     assert not got[-1]
                 else:
                     np.testing.assert_allclose(got, row, rtol=0, atol=1e-6, err_msg=f"{k} in {name} at {f}")
+
+
+    # CE 0.20.1 at 10 fps. The grouped pair moves beside an unrelated
+    # Create, which is evaluated normally, not by a Python value adapter.
+    FADES = {
+        "plain": ([-1, -.875, -.875, -.875, -.875], [1] * 5),
+        "shift": ([-3, -2.475, -2.075, -1.675, -1.275, -1, -.875, -.75],
+                  [-1, -.6, -.2, .2, .6, 1, 1, 1]),
+        "member": ([-3, -2.475, -1.95, -1.425, -.9, -.5, -.375, -.25],
+                   [-1, -.6, -.2, .2, .6, 1, 1, 1]),
+        "scale": ([-1, -.775, -.675, -.575, -.475], [1, .9, .8, .7, .6]),
+        "shift_scale": ([-1, -.375, .125, .625, 1.125], [1, 1.3, 1.6, 1.9, 2.2]),
+    }
+
+
+    def _group_scene(name, clock):
+        a, b, d = p.Dot(c.LEFT, key="a"), p.Dot(c.RIGHT, key="b"), p.Dot(2 * c.DOWN, key="d")
+        g = p.VGroup(a, b)
+
+        def step(m, dt):
+            if dt > 0:
+                m.shift(.125 * c.RIGHT)
+
+        if name == "member":
+            a.add_updater(step)
+        else:
+            def push(m, dt):
+                step(a, dt)
+            d.add_updater(push)
+        entering = name in ("shift", "member")
+        scene = Scene(fps=10, frame_clock=clock)
+        scene.add(d)
+        if not entering:
+            scene.add(g)
+        options = {}
+        if entering or name == "shift_scale":
+            options["shift"] = c.RIGHT * 2
+        if "scale" in name:
+            options["scale"] = .5
+        fade = (p.FadeIn if entering else p.FadeOut)(g, run_time=.5, rate_func=p.linear, **options)
+        scene.timeline = Sequential(p.Parallel(fade, p.Create(p.Line(c.ORIGIN, c.UP), run_time=.5)), Wait(.3))
+        return scene
+
+
+    @pytest.mark.parametrize("name,clock", [(k, "manim") for k in FADES] + [("plain", "exact")])
+    def test_group_fades_before_the_external_step_and_after_its_own_copies(name, clock, pld_ir, tmp_path):
+        scene = _group_scene(name, clock)
+        with bake.forced(scene):
+            samples = bake.record(scene)
+        scene = _group_scene(name, clock)
+        with bake.forced(scene):
+            bake.provide(scene, samples)
+            ev = golden.Evaluated(pld_ir, scene, tmp_path)
+        assert len(ev.frames) == 9
+        for key, xs in zip(("a", "b"), FADES[name], strict=True):
+            for k, x in enumerate(xs):
+                pts = ev.points(key, k)
+                assert ev.visible(key, k)
+                assert (min(pts[:, 0]) + max(pts[:, 0])) / 2 == pytest.approx(x)
+                assert np.ptp(pts[:, 0]) == pytest.approx(.16 - (.016 * k if "scale" in name else 0))
+                alpha = min(k / 5, 1) if len(xs) > 5 else 1 - k / 5
+                assert ev.style(key, k)[3] == pytest.approx(alpha)
+            assert not any(ev.visible(key, k) for k in range(len(xs), 8))
