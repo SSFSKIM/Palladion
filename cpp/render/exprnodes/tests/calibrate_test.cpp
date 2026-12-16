@@ -102,8 +102,13 @@ double factor(Pass p, const std::string& term) { return whole_chunk_fixed(p, ter
 /// a noisy run's excess through whichever terms are cheapest over the sweep, so terms rise past the headroom. Seen at
 /// 9a301eb12 plus the tiny-shape B: evaluate's unit up to 2.10 (Tape: a small term beside depth, 24 ns a group,
 /// carrying S200's ms-long runs' excess), whole-chunk fixed up to 2.38, every other term up to 1.22. Stated: 2.5 on
-/// evaluate's unit and the whole-chunk fixed terms, 1.3 on the rest.
+/// evaluate's unit and fix-up's whole-chunk fixed term, 1.3 on the rest. Flags' whole-chunk fixed term: 3.0 (the
+/// coordinator's ruling, 2026-12-16). It comes back twice its truth by the whole-chunk bound before any noise, and a
+/// widened design's large flags grids (2 x 8,192 and up: thousands of units and millions of seam words a chunk)
+/// dominate the fit, so the small grids' noise moves it furthest: 2.56 and 2.74 on two widened designs (sizing at
+/// 9e08d4976). This is the over-charge side only: every term's floor stays 1.0 (recovered at or above its truth).
 double noisy_factor(Pass p, const std::string& term) {
+  if (p == Pass::Flags && whole_chunk_fixed(p, term)) return 3.0;
   return whole_chunk_fixed(p, term) || (p == Pass::Evaluate && term == "unit") ? 2.5 : 1.3;
 }
 
