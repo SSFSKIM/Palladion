@@ -210,7 +210,7 @@ struct Bins {
     vector<vector<Interval>> strips;
     vector<int> fan;
     vector<vector<U>> stream;
-    I spans=0, refs=0, scans=0, active=0, pixels=0, support=0;
+    I spans=0, refs=0, scans=0, active=0, pixels=0;
     I sparse=0, kept=0, wide=0, packets=0, maxStrip=0, staticRefs=0;
     Bins(Scene& s,bool global):strips(s.rows),fan(s.cols*s.rows) {
         assert(s.cols<=512);
@@ -286,7 +286,6 @@ struct Bins {
                 if(fan[y*s.cols+k]>=0) assert(next()==I(id)*512+k);
             assert(next()==-1);
         }
-        for(int v:fan) if(v>=0) support+=v*64LL;
     }
     void report(const Scene& s,string name,int frame) const {
         vector<int> f;
@@ -302,7 +301,7 @@ struct Bins {
             <<" runs="<<kept<<" long="<<wide<<" packets="<<packets
             <<" listB="<<4*(sparse+fan.size()+1)
             <<" spanB="<<8*kept+4*(s.rows+1)<<" packedB="<<4*(packets+s.rows+1)
-            <<" fusedOutputB="<<40*p<<" openingY10B="<<24*p<<" U8Y10B="<<192*p<<endl;
+            <<" picturePickControlB="<<40*p<<" openingY10B="<<24*p<<" U8Y10B="<<192*p<<endl;
     }
 };
 #include "consumer.h"

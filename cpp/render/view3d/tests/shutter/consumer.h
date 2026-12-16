@@ -79,6 +79,8 @@ struct Direct {
 // Never reuse a depth or tint merely because coverage is stable.
 using Words=vector<vector<U>>;
 constexpr U faceMask=(1u<<20)-1;
+#include "floor.h"
+
 struct Work {
     I packets=0, rows=0, nonempty=0, events=0, segments=0, poses=0;
     I visits=0, dead=0, shifts=0, dynamicPackets=0, dynamicRows=0;
@@ -161,6 +163,8 @@ struct Consumer {
     I rowPeak=0,total=0,raw=0,deep=0,spill=0,depth=0,staticHits=0,maxLocal=0;
     Consumer(const Scene& s,const Bins& b,int frame,bool keep) {
         Work expanded,fresh,events;
+        Pixel pixels;
+        Untiled scatter(s,b,frame);
         for(int row=0;row<s.rows;row++) {
             int n=4*s.width*min(tile,s.height-row*tile);
             Words a(n),c(n),e(n);
@@ -174,6 +178,7 @@ struct Consumer {
                 consume(s,b,row,id,l,r,e,events,true);
             }
             assert(a==c && c==e);
+            pixels.add(c);
             I words=0;
             for(auto& v:c) {
                 maxLocal=max(maxLocal,I(v.size()));
@@ -193,6 +198,8 @@ struct Consumer {
             rowPeak=max(rowPeak,words); total+=words;
         }
         assert(expanded.packets==b.sparse && fresh.packets==b.packets);
+        assert(depth==scatter.live && raw+8*(scatter.hits-depth)==scatter.hits+7*scatter.staticHits);
+        pixels.report(s.width,frame);
         assert(fresh.visits==depth && events.visits==total);
         expanded.report("expanded",s.width,frame);
         fresh.report("fresh",s.width,frame);
