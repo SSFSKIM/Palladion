@@ -260,7 +260,7 @@ inline CpuPoint cpu_point(const CalPoint& p) {
   for (const std::string& name : calibration_counts()) {
     const auto it = std::find_if(counts.begin(), counts.end(), [&](const graph::Count& x) { return x.name == name; });
     if (it == counts.end() || !it->worst) return out.error = "no count " + name + " with a worst unit", out;
-    c.terms.push_back({0, it->total, *it->worst, it->per_dispatch});
+    c.terms.push_back({graph::Cost::Fs::fs(0), it->total, *it->worst, it->per_dispatch});
   }
   const std::uint64_t g = std::min<std::uint64_t>(std::max<std::uint64_t>(p.chunk_groups, 1), std::max<std::uint64_t>(out.extent, 1));
   out.run.assign(calibration_terms().size(), 0);
