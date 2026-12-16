@@ -16,7 +16,10 @@ from palladion.core.nodes import _STEPPING
 from palladion.geometry.arc import Circle, Dot
 from palladion.geometry.line import Line
 from palladion.geometry.polygram import Rectangle, Square
-from palladion.mobject.stepping import CALL
+from palladion.mobject.stepping import CALL, register
+
+_IN_CALL = False
+register(globals())
 
 
 def _data(x):
@@ -29,14 +32,15 @@ def _data(x):
 
 @contextmanager
 def constructors(call):
-    scratch = getattr(call.reads.source.source, "scratch", None)
-    if scratch is None:
+    source = call.reads.source.source
+    scratch = getattr(source, "scratch", None)
+    if scratch is None or source.phase == "do":
         yield
         return
 
     def constructor(cls, init):
         def make(self, *args, **kwargs):
-            if CALL.get() is not call or type(self) is not cls or "node" in vars(self) or \
+            if not _IN_CALL or CALL.get() is not call or type(self) is not cls or "node" in vars(self) or \
                     not all(_data(x) for x in (*args, *kwargs.values())):
                 return init(self, *args, **kwargs)
             # Only the built-in primitive's own initializer with data arguments

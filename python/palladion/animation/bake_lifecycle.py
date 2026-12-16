@@ -172,6 +172,22 @@ class _Builder(bake.Builder):
         return original
 
 
+def _published(loop, track, spans):
+    """Verify the actual draw, after the scene's last call at each instant.
+
+    A private copy can have several different values within a single frame.
+    The package only publishes the channel on the original node, and at the
+    end boundary the following play can already have replaced that value.
+    """
+    node = loop.p.by_index[track.node]
+    lo, hi = track.frames
+    for start, end in spans:
+        for k in range(max(start, lo), min(end, hi + 1)):
+            _, position = loop.working.positions[id(node)]
+            yield bake.Served(position, bake._node_text(node), track.prop,
+                              k, bake.FRAME, "right", k, track.values[k - lo])
+
+
 class _External(bake._Loop):
     """No live copy on a plain fade: only its changed poses need a snapshot.
 
@@ -186,6 +202,7 @@ class _External(bake._Loop):
     def __init__(self, compiler, plan):
         super().__init__(compiler, plan)
         self.snapshots = {}
+        self.spans = {}
         self.working.scratch = {}
         self.private = {}
         self.builder = _Builder(self)
@@ -214,9 +231,18 @@ class _External(bake._Loop):
                     current = self.working._read(node, key[1])
                     if current is not None:
                         self.snapshots[key] = node, current, b
+                        self.spans.setdefault(key, []).append((a, b))
                         continue
             remaining[key] = node
         super()._targets(remaining, origin)
+
+    def _samples(self):
+        samples = super()._samples()
+        served = list(samples.served)
+        for t in samples.tracks:
+            key = id(self.p.by_index[t.node]), t.prop
+            served.extend(_published(self, t, self.spans.get(key, ())))
+        return replace(samples, served=tuple(served))
 
 
 class _Loop(bake._Loop):
@@ -332,6 +358,7 @@ class _Loop(bake._Loop):
     def _samples(self):
         samples = super()._samples()
         tracks = []
+        served = list(samples.served)
         for t in samples.tracks:
             node = self.p.by_index[t.node]
             live = []
@@ -345,4 +372,5 @@ class _Loop(bake._Loop):
             endpoint = self.left.get((id(node), t.prop, t.frames[1]))
             values = t.values if endpoint is None else (*t.values[:-1], endpoint)
             tracks.append(replace(t, live=tuple(live), values=values))
-        return replace(samples, tracks=tuple(tracks))
+            served.extend(_published(self, tracks[-1], ((a, b) for _, a, b in live)))
+        return replace(samples, tracks=tuple(tracks), served=tuple(served))
