@@ -285,6 +285,55 @@ or how often actual projects hit this cache. Identical decoded hashes are
 a deliberately strict first control; investigate a nondeterministic codec
 before comparing rates, rather than accepting unequal images on trust.
 
+## Lossless closed-part comparison (offline reader only)
+
+The [FFV1 reader](lossless.py) uses the same fixed-binary plan, mirrored
+original/edit clocks and gate attestation as the hardware experiment.
+It is **not** a timing result or a command to time the software Vulkan
+correctness fixture. The latter shares work or runs extra checks. A
+timing-capable native producer is still required.
+
+- Use a revision file case, `cache: cold-then-revise`, `sink: readback`,
+  `codec: ffv1`, one `layout` per comparison (`rgba8` or `nv12`),
+  `rate: [num, den]`, `source_start` (zero-based package position)
+  and `package_sha256` (original and edited package byte digests in order).
+  Case `frames` counts the delivered clip. Use mode `same-executable`.
+- Control `monolithic` redraws the entire clip. `closed-6` and `closed-12`
+  copy clean parts and redraw dirty ones. `selected-6` and `selected-12`
+  can also recover old pictures to patch. Use `extra_pairs` to compare
+  selected against closed at the same cut. Compare complete output,
+  not time divided by only the pictures sent to the encoder.
+- Give each take a fresh private root and its own original, retaining
+  that daemon for the edit only. `first_ns` and `wall_ns` each start at
+  client launch and end at successful return through publication,
+  including planning, retention, proof, retrieval, fallback, child exit
+  and final remux/close where applicable. No work left to a later phase.
+  Verify all outputs against the independent fresh control **after**
+  all takes. Never put that oracle or daemon teardown on a file clock.
+
+Each observation keeps `files: [first, edit]`. The [example fixture](test_lossless.py)
+shows the fields with invented durations. Each file binds the actual
+package, settings, clip and policy (arm without the cut suffix; zero
+part frames and one part for monolithic). Digest conventions are SHA-256
+of the complete output file, the native decoded stream as in
+[delivery](delivery.py), the decoded raw stream explicitly in the staged
+layout including alpha where applicable, the ordered key list by
+`evidence.digest`, and the concatenated lowercase hex description
+digests without separators. Container bytes may differ; the input and
+both decoded hashes must match per version. File `parity` attests the
+external oracle including count, timestamps and tags. The reader checks
+the receipts, not those files or whether the producer actually isolated
+its seed work.
+
+The `lossless` counters total all takes separately for original and
+edit. Count output parts including copies, all encoder input positions
+including holds, and decoder processes, part opens (including reopens)
+and raw output positions separately. Do not count remux copies as
+decoded or encoded pictures. `new_readback_bytes` includes discarded
+attempts. `decoded_source_bytes` is raw decoder output, not disk traffic;
+`pipe_bytes` counts actual tight encoder input. Do not add these byte
+streams as a time estimate.
+
 ## Edits during a master
 
 Use `suite: revision`, `endpoint: master`, `method: wall` and a nonempty
