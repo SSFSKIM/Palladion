@@ -6,9 +6,18 @@
 namespace palladion::direct_rows {
 namespace {
 constexpr unsigned cut=6, grid=225, cap=46;
-using Book = std::unique_ptr<ConsumerBook>;
+// Only the experimental colour comparator may match a replacement
+// entity. Keep the ordinary ConsumerBook as a distinct type and domain.
+struct ColourOnly : Consumer {
+  using Consumer::Consumer;
+  ir::Hash block(unsigned start, unsigned stride, Charges& c) const {
+    return records<false>(start,stride,c);
+  }
+};
 
+template<class Reader>
 void scan(const char* path, unsigned lag) {
+  using Book = std::unique_ptr<BasicBook<Reader>>;
   Input src(path);
   auto get=src.resource();
   unsigned count=src.scene->duration();
@@ -26,7 +35,7 @@ void scan(const char* path, unsigned lag) {
     auto keys=std::span(digests).subspan(base%lag,cut);
     auto reference=std::span(oracle).subspan(base%lag,cut);
     const unsigned len=std::min(cut,count-base);
-    Book next=std::make_unique<ConsumerBook>(1920,1080,len,1u<<20,16,true);
+    Book next=std::make_unique<BasicBook<Reader>>(1920,1080,len,1u<<20,16,true);
     std::array<FramePtr,cut> frames;
     std::array<std::optional<Revision>,cut> batch;
     std::array<Charges,cut> costs{};
@@ -37,7 +46,7 @@ void scan(const char* path, unsigned lag) {
       f=src.describe(base+k);
       if (reason!="proved") continue;
       auto& r=batch[k];
-      r=prior->witness(k,Consumer(*f),get,&keys[k],f->digest,16384,costs[k],false,true,true,next.get());
+      r=prior->witness(k,Reader(*f),get,&keys[k],f->digest,16384,costs[k],false,true,true,next.get());
       if (!r) reason=costs[k].reason;
       else for (auto t:r->dirty) mask.mark(t);
     }
@@ -45,7 +54,7 @@ void scan(const char* path, unsigned lag) {
     if (reason=="proved" && order.ids.size()>cap) reason="capacity";
     if (prior && reason!="proved") {
       next.reset(); // discard any earlier tentative entries, never mix epochs
-      next=std::make_unique<ConsumerBook>(1920,1080,len,1u<<20,16,true);
+      next=std::make_unique<BasicBook<Reader>>(1920,1080,len,1u<<20,16,true);
     }
     const bool full=reason!="proved";
     const auto& cells=full?all:order.screen;
@@ -57,7 +66,7 @@ void scan(const char* path, unsigned lag) {
     if (!full) for (auto id:order.ids) shape+=std::to_string(id)+":";
     for (unsigned k=0;k<len;++k) {
       auto& f=frames[k];
-      Consumer consumer(*f);
+      Reader consumer(*f);
       auto& cost=costs[k];
       auto& r=batch[k];
       auto bytes=scene::to_snapshot(*f);
@@ -70,7 +79,15 @@ void scan(const char* path, unsigned lag) {
       if (full) {
         require(next->add(k,consumer,f->digest,list,cost),"dense support overflow");
       } else {
-        require(compact(control,clean).same_content(compact(reference[k],clean)),
+        auto current=compact(control,clean);
+        auto previous=compact(reference[k],clean);
+        if constexpr (std::is_same_v<Reader,ColourOnly>) {
+          // Never mask a changed selection or modify the original
+          // controls. Ignore exactly the non-colour member on omissions.
+          for (auto& paint:current.paints) paint.entity=0;
+          for (auto& paint:previous.paints) paint.entity=0;
+        }
+        require(current.same_content(previous),
                 "omitted programs changed at "+std::to_string(base+k));
         segments=0;
         if (!cells.empty()) {
@@ -97,8 +114,12 @@ void scan(const char* path, unsigned lag) {
 }
 }
 int main(int argc,char** argv) try {
-  if (argc!=2 && (argc!=3 || std::string_view(argv[2])!="24")) return 2;
-  palladion::direct_rows::scan(argv[1],argc==3?24:6);
+  using namespace palladion::direct_rows;
+  if (argc==2) scan<Consumer>(argv[1],6);
+  else if (argc==3 && std::string_view(argv[2])=="24") scan<Consumer>(argv[1],24);
+  else if (argc==3 && std::string_view(argv[2])=="colour24") scan<ColourOnly>(argv[1],24);
+  else if (argc==3 && std::string_view(argv[2])=="colour6") scan<ColourOnly>(argv[1],6);
+  else return 2;
 } catch (const std::exception& e) {
   std::cerr << e.what() << '\n';
   return 1;

@@ -32,9 +32,14 @@ struct Consumer {
   bool valid() const { return supported; }
   unsigned size() const { return visible.size(); }
   ir::Hash block(unsigned start, unsigned stride, Charges& c) const {
+    return records<true>(start,stride,c);
+  }
+  template<bool WithEntity>
+  ir::Hash records(unsigned start, unsigned stride, Charges& c) const {
     // Private domain. Length-delimit every record. The fixed, strong geometry
     // hash for generated paths is already present; never rewalk its points.
-    constexpr std::string_view domain = "pq.composed-draws.v1";
+    constexpr std::string_view domain = WithEntity ?
+        "pq.composed-draws.v1" : "pq.colour-draws.v1";
     std::array<uint8_t,domain.size()+16*(8+scene::kRecordMax)> buf;
     std::memcpy(buf.data(),domain.data(),domain.size());
     size_t n = domain.size();
@@ -48,7 +53,7 @@ struct Consumer {
           scene::encode_draw2(scene::composed_draw(d,frame.overlay[0]->header).value(),out) :
           scene::encode_draw2(d,out);
       put(length);
-      put(d.entity);  // Conservative, still not an ID certificate.
+      put(WithEntity ? d.entity : 0u);  // Conservative, still not an ID certificate.
       n += length;
       ++encoded;
     }
