@@ -12,13 +12,14 @@ namespace palladion::sparse {
 // The readback sink's FFV1 settings, not a hardware encoder. Use the
 // production pipe, cap threads on shared machines, and refuse overwrite.
 inline auto encoder(const std::string& path, U w, U h, std::string& error,U fps=25,
-                    U framesPerPart=0,U parts=1) {
+                    U framesPerPart=0,U parts=1,bool rgb=false) {
     std::vector<std::string> args{"-nostdin","-v","error","-xerror","-n","-filter_threads","1",
-        "-f","rawvideo","-pix_fmt","nv12","-s",std::to_string(w)+"x"+std::to_string(h),"-framerate",std::to_string(fps)+"/1"};
+        "-f","rawvideo","-pix_fmt",rgb?"rgba":"nv12","-s",std::to_string(w)+"x"+std::to_string(h),"-framerate",std::to_string(fps)+"/1"};
     auto tags = media::ffmpegTagArgs();
+    if (rgb) tags.resize(4); // The daemon's RGB contract: primaries and transfer only.
     args.insert(args.end(),tags.begin(),tags.end());
     args.insert(args.end(),{"-i","pipe:0","-c:v","ffv1","-threads","2","-level","3",
-                            "-pix_fmt","yuv420p"});
+                            "-pix_fmt",rgb?"bgra":"yuv420p"});
     if (parts>1) {
         // Only inside a newly created private directory: -n alone does not
         // guard the segment muxer's individual outputs. Reset the codec at
@@ -40,7 +41,7 @@ inline auto encoder(const std::string& path, U w, U h, std::string& error,U fps=
 }
 
 // Matroska timestamps round to the nearest millisecond at these rates.
-inline void verify_info(const std::string& path,U w,U h,U fps,U count) {
+inline void verify_info(const std::string& path,U w,U h,U fps,U count,bool rgb=false) {
     const auto probe = media::run(media::pinnedTool("ffprobe"),{
         "-v","error","-threads","1","-select_streams","v:0","-count_frames","-show_entries",
         "stream=codec_name,width,height,r_frame_rate,nb_read_frames,pix_fmt,color_range,color_space,"
@@ -63,13 +64,15 @@ inline void verify_info(const std::string& path,U w,U h,U fps,U count) {
     EXPECT_EQ(f["width"],std::to_string(w));
     EXPECT_EQ(f["height"],std::to_string(h));
     EXPECT_EQ(f["codec_name"],"ffv1");
-    EXPECT_EQ(f["pix_fmt"],"yuv420p");
+    EXPECT_EQ(f["pix_fmt"],rgb?"bgra":"yuv420p");
     const auto tags = media::kVideoTags;
-    EXPECT_EQ(f["color_range"],tags.rangeName);
-    EXPECT_EQ(f["color_space"],tags.matrixName);
+    if (!rgb) {
+        EXPECT_EQ(f["color_range"],tags.rangeName);
+        EXPECT_EQ(f["color_space"],tags.matrixName);
+        EXPECT_EQ(f["chroma_location"],tags.chromaLocationName);
+    }
     EXPECT_EQ(f["color_transfer"],tags.transferName);
     EXPECT_EQ(f["color_primaries"],tags.primariesName);
-    EXPECT_EQ(f["chroma_location"],tags.chromaLocationName);
 }
 
 inline void verify_file(const std::string& path,U w,U h,const std::vector<std::byte>& expected) {

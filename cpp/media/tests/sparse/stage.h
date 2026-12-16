@@ -36,4 +36,21 @@ inline std::vector<uint8_t> stage(U w, U h, PlaneBytes base, std::span<const U> 
     patch_rows(w,h,out,ids,strip);
     return out;
 }
+
+// An RGBA strip consists entirely of interleaved, four-byte pixels.
+// Copy alpha as stored; unlike NV12, there is no chroma offset.
+inline void patch_rgba(U w,U h,std::vector<uint8_t>& out,std::span<const U> ids,PlaneBytes strip) {
+    const B area=B(w)*h;
+    if (!area || area>UINT32_MAX/4 || out.size()!=area*4 ||
+        ids.size()>area || strip.size()!=ids.size()*1024)
+        throw std::invalid_argument("bad RGBA layout");
+    const U cols=(w+63)/64, count=cols*((h+3)/4);
+    for (size_t k=0;k<ids.size();++k) {
+        const U t=ids[k];
+        if (t>=count || (k && t<=ids[k-1])) throw std::invalid_argument("bad override order");
+        const U x=t%cols*64, y=t/cols*4;
+        for (U j=0;j<std::min(4u,h-y);++j)
+            std::memcpy(out.data()+4*((y+j)*w+x),strip.data()+(4*k+j)*256,4*std::min(64u,w-x));
+    }
+}
 }

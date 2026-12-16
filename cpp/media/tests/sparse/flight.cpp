@@ -33,7 +33,6 @@ Clip selection() {
         "4a9e5c05e2773ec50c026542f879b90d53fcb97696f7d30e49025aff6516bfb8"};
     throw std::invalid_argument("unknown screen");
 }
-constexpr B frameBytes=B(width)*height*3/2;
 using Raw=std::vector<uint8_t>;
 using Keys=std::vector<ir::Hash>;
 using Files=std::vector<std::string>;
@@ -90,11 +89,11 @@ struct Input {
     }
 };
 
-void verify_flight(const std::string& path,const Files& hashes,U rate) {
-    ASSERT_NO_FATAL_FAILURE(verify_info(path,width,height,rate,U(hashes.size())));
+void verify_flight(const std::string& path,const Files& hashes,U rate,bool rgb) {
+    ASSERT_NO_FATAL_FAILURE(verify_info(path,width,height,rate,U(hashes.size()),rgb));
     auto result=media::run(media::pinnedTool("ffmpeg"),{
         "-nostdin","-v","error","-xerror","-filter_threads","1","-threads","1","-i",path,
-        "-map","0:v:0","-fps_mode","passthrough","-threads","1","-pix_fmt","nv12",
+        "-map","0:v:0","-fps_mode","passthrough","-threads","1","-pix_fmt",rgb?"rgba":"nv12",
         "-f","framehash","-hash","sha256","pipe:1"});
     ASSERT_EQ(result.status,0) << result.err;
     std::istringstream lines(result.out);
@@ -125,6 +124,8 @@ struct Film {
     Device& d;
     const Clip& clip;
     const U first,n;
+    const bool rgb=std::getenv("PQ_RGBA")!=nullptr;
+    const B frameBytes=rgb ? B(width)*height*4 : B(width)*height*3/2;
     const std::filesystem::path root=tk::artifacts();
     const bool kernels=tk::runsKernels(d);
     pq::ThreadPool pool{1};
@@ -142,7 +143,8 @@ struct Film {
 
     void dense(const Input& input,Raw& data) {
         Held held;
-        ASSERT_NO_FATAL_FAILURE(read_picture(d,pq::fresh(builder,input.frame.list),held,input.bg));
+        ASSERT_NO_FATAL_FAILURE(read_picture(d,pq::fresh(builder,input.frame.list),held,input.bg,rgb));
+        if (std::getenv("PQ_RGBA")) ASSERT_EQ(held->bytes().size(),B(width)*height*4);
         ASSERT_EQ(held->bytes().size(),frameBytes);
         if (kernels) {
             data.resize(frameBytes);
@@ -156,7 +158,7 @@ struct Film {
         auto result=media::run(media::pinnedTool("ffmpeg"),{
             "-nostdin","-v","error","-xerror","-filter_threads","1","-threads","1","-i",path,
             "-map","0:v:0","-fps_mode","passthrough","-frames:v",std::to_string(cut+1),
-            "-threads","1","-pix_fmt","nv12","-f","rawvideo","pipe:1"});
+            "-threads","1","-pix_fmt",rgb?"rgba":"nv12","-f","rawvideo","pipe:1"});
         ASSERT_EQ(result.status,0) << result.err;
         old=std::move(result.out);
         ASSERT_TRUE(matches(old,frameBytes,std::span(staged).subspan(edges[j],cut)));
@@ -170,9 +172,9 @@ struct Film {
         work.built+=built.stats.segments;
         auto patch=pq::compact(built,dirty);
         Held held;
-        ASSERT_NO_FATAL_FAILURE(read_picture(d,patch,held,bg));
-        ASSERT_EQ(held->bytes().size(),384*dirty.size());
-        if (kernels) patch_rows(width,height,data,dirty,held->bytes());
+        ASSERT_NO_FATAL_FAILURE(read_picture(d,patch,held,bg,rgb));
+        ASSERT_EQ(held->bytes().size(),(rgb?1024:384)*dirty.size());
+        if (kernels) (rgb?patch_rgba:patch_rows)(width,height,data,dirty,held->bytes());
         ++work.local;
         work.readback+=held->bytes().size();
     }
@@ -258,7 +260,7 @@ struct Film {
                     ASSERT_TRUE(std::filesystem::create_directory(root/folder));
                     std::string error;
                     const auto pattern=spanEnd==j+1 ? root/folder/"0.mkv" : segment_path(root/folder);
-                    pipe=encoder(pattern.string(),width,height,error,clip.rate,cut,spanEnd-j);
+                    pipe=encoder(pattern.string(),width,height,error,clip.rate,cut,spanEnd-j,rgb);
                     ASSERT_TRUE(pipe) << error;
                 }
             }
@@ -311,7 +313,7 @@ struct Film {
             ASSERT_GT(charges.changed,0u);
             ASSERT_LT(charges.overlaps+charges.changed,charges.comparisons);
         }
-        std::cout << clip.name << " " << name << " starts=" << work.starts << " parts=" << work.parts << " pipe=" << work.written*frameBytes
+        std::cout << clip.name << (rgb?" rgba ":" nv12 ") << name << " starts=" << work.starts << " parts=" << work.parts << " pipe=" << work.written*frameBytes
                   << " held=" << work.holds << " dense=" << work.fresh << " local=" << work.local
                   << " same=" << work.same << " readback=" << work.readback << " probes=" << work.probes
                   << " localSegments=" << work.built << " oldSnapshots=" << work.originalBytes << " miss=" << work.missed
@@ -373,7 +375,7 @@ struct Film {
             for (auto& name : names) {
                 if (edit==(name=="seed")) continue;
                 SCOPED_TRACE(name);
-                ASSERT_NO_FATAL_FAILURE(verify_flight((root/(name+".mkv")).string(),hashes,clip.rate));
+                ASSERT_NO_FATAL_FAILURE(verify_flight((root/(name+".mkv")).string(),hashes,clip.rate,rgb));
                 std::cout << "verified " << name << " positions=" << n << std::endl;
             }
         }

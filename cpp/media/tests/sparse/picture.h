@@ -1,5 +1,5 @@
 #pragma once
-// PDL -> Hybrid64 -> one-step composite -> RGBA8Unorm -> NV12 buffer.
+// PDL -> Hybrid64 -> one-step composite -> RGBA8Unorm -> RGBA or NV12 buffer.
 // No dense Y5, linear or RGBA allocation on an edit. Test-only, no daemon.
 #include "output.h"
 #include "source.h"
@@ -33,10 +33,10 @@ static_assert(sizeof(Finish) == F::size && offsetof(Finish,encoded) == F::offset
 
 using Held = std::unique_ptr<ReadbackHold>;
 
-// Same four kernels for dense frames and compact strips. The latter is
+// Same graph for dense frames and compact strips. The latter is
 // already 64 wide and 4N tall: all its chroma cells are tile-local.
 void read_picture(Device& d, const pq::StripBuffer& input, Held& result,
-                  std::array<float,4> background={0.032f,0.012f,0.08f,0.f}) {
+                  std::array<float,4> background={0.032f,0.012f,0.08f,0.f},bool rgb=false) {
     ASSERT_FALSE(result);
     const auto& limits = d.facts().limits;
     const pq::Source src(input);
@@ -51,15 +51,18 @@ void read_picture(Device& d, const pq::StripBuffer& input, Held& result,
     const B inks = std::max<B>(1,sec.paints)*sizeof(Ink);
     ASSERT_LE(std::max({words,inks,pixels*16}),limits.maxSlotBytes);
     enum : U { Output, Commands, Inks, Bg, Y5, Linear, Final };
+    const B bytes=rgb ? pixels*4 : scene.size();
+    auto finalTex=rgba(w,h);
+    if (rgb) finalTex.usage|=kTexCopySrc;
     PassGraph g;
     g.slots = {
-               {.memory=Memory::Readback,.key=Output,.bytes=scene.size(),.texture={}},
+               {.memory=Memory::Readback,.key=Output,.bytes=bytes,.texture={}},
                {.memory=Memory::Stream,.key=Commands,.bytes=words,.texture={}},
                {.memory=Memory::Stream,.key=Inks,.bytes=inks,.texture={}},
                {.memory=Memory::Stream,.key=Bg,.bytes=sizeof background,.texture={}},
                {.key=Y5,.bytes=pixels*16,.texture={}},
                {.kind=SlotKind::Texture,.key=Linear,.texture={Format::RGBA32Float,w,h,1,1,1,kTexStorage|kTexSampled}},
-               {.kind=SlotKind::Texture,.key=Final,.texture=rgba(w,h)}};
+               {.kind=SlotKind::Texture,.key=Final,.texture=finalTex}};
     auto pass = [&](PassKind type, std::initializer_list<UseDecl> uses) {
         g.passes.push_back({type,U(g.uses.size()),U(uses.size())});
         g.uses.insert(g.uses.end(),uses);
@@ -67,7 +70,8 @@ void read_picture(Device& d, const pq::StripBuffer& input, Held& result,
     pass(PassKind::Compute,{{Commands,Read,kStageCompute},{Inks,Read,kStageCompute},{Y5,Write,kStageCompute}});
     pass(PassKind::Compute,{{Bg,Read,kStageCompute},{Y5,Read,kStageCompute},{Linear,Write,kStageCompute}});
     pass(PassKind::Compute,{{Linear,Read,kStageCompute},{Final,Write,kStageCompute}});
-    pass(PassKind::Compute,{{Final,Read,kStageCompute},{Output,Write,kStageCompute}});
+    if (rgb) pass(PassKind::Copy,{{Final,Read,kStageCopy},{Output,Write,kStageCopy}});
+    else pass(PassKind::Compute,{{Final,Read,kStageCompute},{Output,Write,kStageCompute}});
     g.lists = {{0,U(g.passes.size())}};
     g.segments = {{0,1}};
     auto resolve = ov::shaders::overlay2d_resolve();
@@ -75,8 +79,8 @@ void read_picture(Device& d, const pq::StripBuffer& input, Held& result,
     auto complex = d.computePipeline({resolve,"resolve_complex","complex"});
     auto composite = d.computePipeline({motion::motion(),"csComposite","2D"});
     auto pack = d.computePipeline({finish::finish(),"finishColour","rgba"});
-    auto video = d.computePipeline({sh::reader(),"csBuffer","readback"});
-    ASSERT_TRUE(simple && complex && composite && pack && video);
+    auto video = rgb ? nullptr : d.computePipeline({sh::reader(),"csBuffer","readback"});
+    ASSERT_TRUE(simple && complex && composite && pack && (rgb || video));
     auto a = d.admit(d.frameBudget(),d.need(g));
     ASSERT_TRUE(a.frame) << a.what;
     auto commands = a.frame->stream(Commands,words);
@@ -112,18 +116,22 @@ void read_picture(Device& d, const pq::StripBuffer& input, Held& result,
     Finish f{w,h,e->handle(0),e->handle(1)};
     e->dispatch(pack.get(),&f,sizeof f,(w+7)/8,(h+7)/8);
     e->end();
-    e = list->compute(3);
-    ASSERT_TRUE(e);
-    auto yuv = constants(scene,false);
-    yuv.nv12 = e->address(1);
-    yuv.base = e->handle(0);
-    e->dispatch(video.get(),&yuv,sizeof yuv,(w+63)/64,(h+15)/16);
-    e->end();
+    if (rgb) {
+        ASSERT_TRUE(list->copy(3,0,0,bytes,0,w*4));
+    } else {
+        e = list->compute(3);
+        ASSERT_TRUE(e);
+        auto yuv = constants(scene,false);
+        yuv.nv12 = e->address(1);
+        yuv.base = e->handle(0);
+        e->dispatch(video.get(),&yuv,sizeof yuv,(w+63)/64,(h+15)/16);
+        e->end();
+    }
     ASSERT_TRUE(list->end()) << rec->refusal();
     rec->onSegment([&](SegmentEvent& event) {
         if (event.completion().outcome != Outcome::Completed) return;
         result = rec->holdReadback(Output);
-        if (!result) event.reject("NV12 hold refused");
+        if (!result) event.reject("output hold refused");
     });
     const SegmentRef ref{rec,0};
     const auto serial = d.submit({&ref,1});
@@ -131,7 +139,7 @@ void read_picture(Device& d, const pq::StripBuffer& input, Held& result,
     ASSERT_EQ(d.wait(serial).outcome,Outcome::Completed);
     a.frame->release();
     ASSERT_TRUE(result);
-    ASSERT_EQ(result->bytes().size(),scene.size());
+    ASSERT_EQ(result->bytes().size(),bytes);
 }
 
 }

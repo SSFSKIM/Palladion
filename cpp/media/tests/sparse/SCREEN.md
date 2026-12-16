@@ -19,7 +19,13 @@ standalone N2 graph, not the production scheduler or hardware encoder.
 Inside tools/env on an assigned Linux software Vulkan host, build
 `pld-sparse-video` (release). Set `PQ_MVT_DIR` to the directory of original
 and edited packages. Select one clip at a time and a new private output
-directory per process:
+directory per process. Set `PQ_RGBA=1` for the daemon readback layout
+(RGBA8 texture copied to host, FFV1 BGRA), or leave it unset for the NV12
+experiment (GPU conversion before readback, FFV1 yuv420p). Never reuse a
+source across layouts. RGBA passes only primaries and transfer to ffmpeg,
+as in the production readback sink. NV12 also specifies matrix, range and
+chroma location. Both use the test-only finish shader, a capped thread
+count and segmented output; neither is a production timing control.
 
 ```sh
 t=cpp/media/tests/sparse/flight.sh
@@ -48,6 +54,6 @@ both snapshots on an edit and expands the changed and intersecting draws of
 the new picture in their original order. A missing entry or failed proof
 reverts to the dense path. Its source verification hashes, dictionary and
 payloads are not free. Pinned producer: `c33f1adb8` support.h and prefilter.h.
-Every output is verified by per-frame SHA-256 of decoded NV12 against a
+Every output is verified by per-frame SHA-256 of decoded RGBA or NV12 against a
 post-delivery dense render, timestamps, tags, count and ordered packet hashes.
 An unchanged frame key is a colour decision here, not proof of pick identity.

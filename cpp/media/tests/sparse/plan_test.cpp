@@ -159,3 +159,22 @@ TEST(RevisionSource, VisibleEditMustUseThePatchNotJustTheFallback) {
     EXPECT_TRUE(changed_locally(seed,changed,withVisible));
 }
 }
+
+namespace palladion::sparse {
+TEST(Staging, RgbaKeepsAlphaAndCropsPartialTiles) {
+    // Two columns and two rows, one tile with partial height and width.
+    constexpr U w=67,h=5;
+    constexpr U ids[]{0,3};
+    std::vector<uint8_t> data(4*w*h,209);
+    std::vector<std::byte> tiles(2048);
+    for (U i=0;i<tiles.size();++i) tiles[i]=std::byte((i*7+i/127)%251);
+    patch_rgba(w,h,data,ids,tiles);
+    for (U y=0;y<h;++y) for (U x=0;x<w;++x) for (U c=0;c<4;++c) {
+        U expected=209;
+        if (y<4 && x<64) expected=std::to_integer<U>(tiles[(y*64+x)*4+c]);
+        if (y==4 && x>=64) expected=std::to_integer<U>(tiles[1024+(x-64)*4+c]);
+        ASSERT_EQ(data[(y*w+x)*4+c],expected) << x << ',' << y << ',' << c;
+    }
+    EXPECT_THROW(patch_rgba(w,h,data,ids,PlaneBytes(tiles).first(2047)),std::invalid_argument);
+}
+}
