@@ -746,8 +746,13 @@ bool Core::winnerCover(Attempt& w, std::uint64_t need) {
     if (f.child) childHeld += f.bytes;
   const std::uint64_t held = heldBytes();
   const std::uint64_t free = config_.frameLimit > held ? config_.frameLimit - held : 0;
-  const std::uint64_t freeC = masterLimit() > childHeld ? masterLimit() - childHeld : 0;
-  if (free >= need && (!child || freeC >= need)) return true;  // free in the core's view: the layer's return covers it
+  // The child's room after `back` of its charge returns: a lowered limit can sit below its charge, and returns pay that
+  // overage first.
+  const auto roomC = [&](std::uint64_t back) {
+    const std::uint64_t left = childHeld > back ? childHeld - back : 0;
+    return masterLimit() > left ? masterLimit() - left : 0;
+  };
+  if (free >= need && (!child || roomC(0) >= need)) return true;  // free in the core's view: the layer's return covers it
   std::uint64_t draining = 0, drainingC = 0;
   std::vector<std::tuple<Class, std::uint32_t, std::uint64_t, AttemptId>> victims;
   for (const auto& [id, a] : attempts_) {
@@ -762,29 +767,29 @@ bool Core::winnerCover(Attempt& w, std::uint64_t need) {
     const Stream& st = streams_[a.stream];
     victims.emplace_back(effClass(a), std::uint32_t(~0u - (a.pos - st.head)), ~jobs_.at(a.job).order, id);
   }
-  std::uint64_t total = free + draining, totalC = freeC + drainingC;
+  std::uint64_t total = free + draining, backC = drainingC;
   for (const auto& v : victims) {
     total += heldBy(*attempt(std::get<3>(v)));
-    totalC += onChild(*attempt(std::get<3>(v)));
+    backC += onChild(*attempt(std::get<3>(v)));
   }
-  if (total < need || (child && totalC < need)) return false;
+  if (total < need || (child && roomC(backC) < need)) return false;
   // Lowest class first (Master > Edit), then furthest from its head, then youngest job.
   std::sort(victims.begin(), victims.end(), [](const auto& x, const auto& y) {
     if (std::get<0>(x) != std::get<0>(y)) return std::get<0>(x) > std::get<0>(y);
     return std::make_tuple(std::get<1>(x), std::get<2>(x), std::get<3>(x)) <
            std::make_tuple(std::get<1>(y), std::get<2>(y), std::get<3>(y));
   });
-  std::uint64_t covered = free + draining, coveredC = freeC + drainingC;
+  std::uint64_t covered = free + draining, coveredBackC = drainingC;
   for (const auto& v : victims) {
-    if (covered >= need && (!child || coveredC >= need)) break;
+    if (covered >= need && (!child || roomC(coveredBackC) >= need)) break;
     Attempt* a = attempt(std::get<3>(v));
     const std::uint64_t c = onChild(*a);
     if (covered >= need && c == 0) continue;  // only the child is short: a victim off it returns nothing there
     if (config_.mutation == Mutation::CoverOneShort && covered + heldBy(*a) >= need &&
-        (!child || coveredC + c >= need))
+        (!child || roomC(coveredBackC + c) >= need))
       break;  // the mutant: the revocation that would cover the need is not made
     covered += heldBy(*a);
-    coveredC += c;
+    coveredBackC += c;
     cause(*a, Cause::Revoked);
     kill(*a, Death::Revoked);
   }
@@ -2824,6 +2829,9 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       allRecorded = false;
       if (u.wait != Unit::Wait::None) return changed;
       if (streams_[a.stream].positions[a.pos].bindWait) return changed;  // a refused bind's room condition
+      // S4's winner across a refused bind, before the class and load gates: a master an edit's refused bind gates holds
+      // nothing either (the edit's record may need its frame).
+      if (const int k = bindPark(a, false)) return k == 2 || changed;
       // S5: while any edit item is admissible, no master item is admitted; nor while the load guard pauses master work.
       const bool underEdit = effClass(a) == Class::Master && editAdmissible();
       if (underEdit && config_.mutation != Mutation::MasterAdmitUnderEdit) return changed;
@@ -2856,7 +2864,6 @@ bool Core::admitUnits(Attempt& a, bool winner) {
           return changed;
         }
       }
-      if (const int k = bindPark(a, false)) return k == 2 || changed;
       if (!winner) {
         // Head of the line: while an attempt ahead of this one waits for room, it asks for none.
         for (AttemptId id : priority()) {

@@ -2161,6 +2161,31 @@ TEST(Review3, ParkedHolderUnwound) {
     EXPECT_GT(r.witness.parkUnwinds, 0u);
   }
 }
+// master-behind-edits-bind (the low read of the third read's fixes): a master position of two units (its frame and a
+// product of its own instance, one byte each) beside an edit, arriving at any point, whose frame of two meets a
+// record-time charge of two in a budget of four. Refused at its bind while the master holds its first unit, the edit
+// keeps master admission out (S5 across the cold gap); the master, gated there, holds nothing (it is unwound cold, its
+// park checked before the class gate), so the edit's next record fits. Both finish.
+WorldConfig masterBehindEditsBind() {
+  WorldConfig w = world("master-behind-edits-bind", 4);
+  JobPlan m = job(1, 1, 1);
+  m.positions[0].reads = {kK};
+  w.jobs.push_back(m);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  JobPlan e = editJob(2, 1, 2, true);
+  e.positions[0].frame.bindCharge = 2;
+  w.jobs.push_back(e);
+  return w;
+}
+TEST(Review3, MasterParkedBehindEditsBindHoldsNothing) {
+  const Result r = run(masterBehindEditsBind());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.bindParks, 0u);
+}
+TEST(Mutant, ParkHoldingBehindEdit) { expectRed(masterBehindEditsBind(), Mutation::ParkHolding, "park"); }
+
 // carried-arena-order (the low read of the second read's fixes): a carried retry's new arena is placed in the layer's
 // order (gpu/src/core.cpp, takeChunk): an idle chunk of its size, else a new chunk while the pool's bound allows, and
 // only at the bound a larger idle chunk, lent. A job's frame of `first` finishes (its chunk stays idle) beside a younger

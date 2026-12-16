@@ -3,10 +3,16 @@
 # every test is in exactly one shard. Arguments: BIN (the binary), SHARDS (their count), DIR (a scratch directory).
 file(MAKE_DIRECTORY "${DIR}")
 function(_manifest out)
-  execute_process(COMMAND ${CMAKE_COMMAND} -E env PLD_LOOP_SHARD_MANIFEST=${out} ${ARGN} "${BIN}"
+  # A fresh list every run (an old file must not pass for one), over the whole suite (no inherited filter).
+  file(REMOVE "${out}")
+  execute_process(COMMAND ${CMAKE_COMMAND} -E env --unset=GTEST_FILTER --unset=GTEST_TOTAL_SHARDS
+                          --unset=GTEST_SHARD_INDEX PLD_LOOP_SHARD_MANIFEST=${out} ${ARGN} "${BIN}"
                   RESULT_VARIABLE r OUTPUT_QUIET ERROR_VARIABLE err)
   if(NOT r EQUAL 0)
     message(FATAL_ERROR "the model binary's manifest failed (${r}): ${err}")
+  endif()
+  if(NOT EXISTS "${out}")
+    message(FATAL_ERROR "the model binary wrote no manifest (${out}): no test was selected, or its environment never ran")
   endif()
   file(STRINGS "${out}" lines)
   set(lines "${lines}" PARENT_SCOPE)

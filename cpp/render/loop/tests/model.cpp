@@ -1949,11 +1949,24 @@ std::string World::coverCheck(const Core& core) const {
   }
   if (!parked) return {};
   const std::uint64_t limit = cfg.core.frameLimit, limitC = masterLim();
-  const std::uint64_t free = limit > held ? limit - held : 0, freeC = limitC > heldC ? limitC - heldC : 0;
+  const std::uint64_t free = limit > held ? limit - held : 0;
+  // The child's room once `back` of its charge has returned: a lowered limit can sit below its charge, and returns pay
+  // that overage first.
+  const std::uint64_t parkedC = [&] {
+    std::uint64_t b = 0;
+    for (const auto& [id, f] : frames)
+      if (const std::uint64_t c = core.frameCharged(id); c && f.master && f.att != w && !inFlight(f.att)) b += c;
+    return b;
+  }();
+  const auto roomC = [&](std::uint64_t back) {
+    const std::uint64_t left = heldC > back ? heldC - back : 0;
+    return limitC > left ? limitC - left : 0;
+  };
   // A need that revoking every holder would not cover either is the layer's to answer (never, or after a grant the
   // core has not yet seen), not the cover's: the core revokes nothing for it.
   for (std::uint64_t need : needs)
-    if (free + flight + parked >= need && (free + flight < need || (child && freeC + flightC < need)))
+    if (free + flight + parked >= need && (!child || roomC(flightC + parkedC) >= need) &&
+        (free + flight < need || (child && roomC(flightC) < need)))
       return "cover: the winner (attempt " + std::to_string(w) + ") waits for " + std::to_string(need) +
              " bytes, " + std::to_string(free) + " free and " + std::to_string(flight) +
              " in flight, while revocable holders keep " + std::to_string(parked);
@@ -2061,6 +2074,9 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   // An event's tag (the processed count when it read the error count) matters only by its order against the core's
   // attribution marks and the other tags: hash its rank among them, not its value (which grows every step).
   std::vector<std::uint64_t> marks = core.attributionMarks();
+  // The clock future tags are sampled from: a job's lastLive can equal it (the job went idle on the last step), and a
+  // tag taken now then compares equal, not greater. Its rank, not its value.
+  marks.push_back(core.processed());
   for (const Event& e : events)
     if (e.kind == Event::Kind::CountRead || e.kind == Event::Kind::Committed) marks.push_back(e.tag);
   std::sort(marks.begin(), marks.end());
@@ -2069,6 +2085,7 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
     return std::uint64_t(std::lower_bound(marks.begin(), marks.end(), t) - marks.begin());
   };
   for (std::uint64_t m : core.attributionMarks()) w.push_back(rank(m) ^ 0x3300000000ull);
+  w.push_back(rank(core.processed()) ^ 0x3400000000ull);
   auto ev = [&](const Event& e) {
     w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.answer) << 8 | std::uint64_t(e.refusal) << 12 |
                 std::uint64_t(e.outcome) << 16 | std::uint64_t(e.commit) << 20 | std::uint64_t(e.flag) << 24 |
