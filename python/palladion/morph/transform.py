@@ -165,11 +165,22 @@ class Transform(Morphing):
                 for s, t in align(source, target, what)]
 
     def _end_node(self, end: End):
+        from palladion.core import Group as CoreGroup
+        from palladion.ir.diagnostics import DiagnosticError
+
         if isinstance(end.handle, _FadedCopy):
             node = end.handle.node
             if node.parent is None:
                 self._hidden().node.add(node)
             return node
+        node = None if end.point or end.handle is None else end.handle.node
+        if isinstance(node, CoreGroup) and node.type_name != "Morphs":
+            raise DiagnosticError(
+                "SUBJECT_GEOMETRY_UNAVAILABLE",
+                f"{type(self).__name__}: {end.handle!r} draws its members through its own node, which has "
+                "no control points to morph. To morph the shapes without their owner's placement, use "
+                "a VGroup of fresh shapes (for example VGroup(Square(), Circle())) instead of that owner "
+                "from the outset.", *self.site)
         return super()._end_node(end)
 
     def _replaced(self):
@@ -183,6 +194,7 @@ class Transform(Morphing):
         axes) is refused: that node does not parent the results. A plain group has no node,
         so its members are the scene's; the source's own nodes (a text's, over its glyphs)
         are its own."""
+        from palladion.ir.diagnostics import DiagnosticError
         from palladion.mobject.membership import _is_root
 
         nodes = [m.handle.node for m in _walk(source) if getattr(m.handle, "node", None) is not None]
@@ -190,11 +202,13 @@ class Transform(Morphing):
         for n in nodes:
             p = n.parent
             if p is not None and not _is_root(p) and id(p) not in ids and p.type_name != "Morphs":
-                raise NotImplementedError(
-                    f"{type(self).__name__}{at(self)}: {_name(n)}, of its source {self.mobject!r}, is drawn inside "
+                raise DiagnosticError(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{type(self).__name__}: {_name(n)}, of its source {self.mobject!r}, is drawn inside "
                     f"{_name(p)}, an owner with a node of its own (a part or letter of an equation or text, a member "
-                    "of a card, a layout container or axes), which would not parent the results. Write "
-                    "ReplacementTransform(a, b).")
+                    "of a card, a layout container or axes), which would not parent the results. For a letter "
+                    "or part, morph the whole text or equation instead: every glyph then morphs, not just "
+                    "the selection. No form keeps the result on just that member inside its owner yet.", *self.site)
 
     def _refuse_followers(self, source) -> None:
         """A drawable of the source, or a group of it with a node, that follows something
