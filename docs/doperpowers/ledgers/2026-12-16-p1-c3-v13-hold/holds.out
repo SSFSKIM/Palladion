@@ -40,3 +40,17 @@ Stateful control, CE renderer stub at 10 fps. Each call increments n
 and shifts by (n/100 + dt) RIGHT. Wait(.3), hold(.5), Wait(.5):
 x = .03 .16 .30 .35 .35 .35 .35 .35 .65 .85 1.06 1.28 1.51.
 The first frame after release includes resume and wait-entry zero calls.
+
+Owner reach: static shape search over 4,102 [5,245] of 4,232 [5,674]
+distinct scenes [files]. Explicit carrier plus sole Wait at top level:
+0 [0]. Same hold nested: 0 [0]. Hold intersecting a live-copy play:
+0 [0]. No AnimationGroup passed group= in the searched sources; the
+one Wait-first form also included a FadeIn. Helper returns, keyword
+unpacking, subclasses and dynamically selected handles need not match.
+These are not executed counts and the 11 grid cases are synthetic.
+
+The bake executes the callbacks on the working values in producer order;
+it does not ask the traced emitter for boundary values. At 79c44fb95,
+the 11 passing cases all have non-empty tracks and zero served reads.
+The same step in a Wait without the hold is traceable and still meets
+the named traced-clock refusal.
