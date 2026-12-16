@@ -49,15 +49,20 @@ Handed handed(DeviceClass c, const Fixture& fx, PathStore& res, const Sweep& s) 
   Handed h;
   auto dev = gpu::trace::TraceDevice::running(c);
   Options o = s.finest ? finest_stand_in() : Options{};
-  o.observe = [&](bool complex, const ResolvePush& p, std::uint32_t x, std::uint32_t y) {
+  o.observe = [&](const Options::Dispatched& d) {
+    const ResolvePush& p = d.push;
     std::ostringstream t;
-    t << (complex ? "complex " : "simple ") << std::hex;
+    t << (d.form == ResolveForm::Fused ? "fused " : d.complex ? "complex " : "simple ") << std::hex;
     const auto* b = reinterpret_cast<const std::uint8_t*>(&p.u);
     for (std::size_t i = 0; i < sizeof p.u; ++i) t << unsigned(b[i]) << '.';
-    t << std::dec << " grid " << x << "x" << y;
+    t << std::dec << " grid " << d.x << "x" << d.y;
     h.dispatches.push_back(t.str());
-    const std::uint32_t base = complex ? p.u.complex_base : p.u.simple_base, n = complex ? p.u.complex_n : p.u.simple_n;
-    h.ranges.push_back({p.words, complex, base, n});
+    // The lists the call covers: the fused form's both pushed lists (a list it does not reach pushes 0 entries).
+    for (bool complex : {false, true}) {
+      if (d.form == ResolveForm::Separate && complex != d.complex) continue;
+      const std::uint32_t base = complex ? p.u.complex_base : p.u.simple_base, n = complex ? p.u.complex_n : p.u.simple_n;
+      if (n || d.form == ResolveForm::Separate) h.ranges.push_back({p.words, complex, base, n});
+    }
   };
   tier0::ThreadPool pool(s.threads);
   tier0::StripBuilder builder(pool);

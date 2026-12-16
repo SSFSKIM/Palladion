@@ -27,6 +27,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/render/overlay2d/cost.h"
 #include "palladion/render/overlay2d/adapter.h"
+#include "palladion/render/overlay2d/node.h"
 #include "palladion/render/tier0/thread_pool.h"
 #include "sweep_patterns.h"
 
@@ -39,12 +40,13 @@ inline const std::vector<std::string>& calibration_terms() {
   return t;
 }
 /// The overlay's one calibration spec, shared by the sitting (pld-overlay2d-sweep), the plan's synthetic recovery and
-/// any refit of a sitting's points: apple_tile's terms (or `terms`), the resolve's declared two dispatches, the run id.
+/// any refit of a sitting's points: apple_tile's terms (or `terms`), the resolve's declared dispatch (the fused form's
+/// one), the run id.
 inline graph::check::CalibrationSpec overlay_calibration_spec(const std::string& run_id, gpu::DeviceClass device_class,
                                                               std::vector<std::string> terms = calibration_terms()) {
   graph::check::CalibrationSpec spec;
   spec.terms = std::move(terms);
-  spec.dispatches = 2;  // the resolve's Cost::dispatches (cost.cpp, sweep_cost): a chunk across the lists records two
+  spec.dispatches = form_dispatches(ResolveForm::Fused);  // the resolve's Cost::dispatches: one a chunk, whatever lists it reaches
   spec.run_id = run_id;
   spec.device_class = device_class;
   return spec;
@@ -66,13 +68,13 @@ inline std::vector<std::string> calibration_counts() {
 }
 
 /// The sweep's fixture Cost (both classes, a STAND-IN never taken by production): 1 ns a group, so dispatch_ns = g
-/// cuts chunks of g groups; production's counts at 0 ps, so they are charged columns and price nothing; two
-/// dispatches, as production's row.
+/// cuts chunks of g groups; production's counts at 0 ps, so they are charged columns and price nothing; the form's
+/// dispatches (the node sets them whatever the row says).
 inline constexpr std::uint64_t kSweepUnitPs = 1000;
 inline graph::Cost sweep_cost() {
   graph::Cost c;
   c.unit = graph::Cost::Fs::fs(kSweepUnitPs * 1000);
-  c.dispatches = 2;
+  c.dispatches = form_dispatches(ResolveForm::Fused);
   for (const std::string& n : calibration_counts()) c.counts.push_back({n, graph::Cost::Fs::fs(0)});
   return c;
 }
@@ -230,8 +232,9 @@ struct CpuPoint {
 };
 
 /// The point's frame built as the node builds its section (its display list, then its strips), cut at chunk_groups, and charged as PassCut does
-/// with the fixture's counts (per unit the worst group's, every count here having one).
-inline CpuPoint cpu_point(const CalPoint& p) {
+/// with the fixture's counts (per unit the worst group's, every count here having one), each chunk at the dispatches it
+/// records under `form` (fused: one; separate: one per list it reaches).
+inline CpuPoint cpu_point(const CalPoint& p, ResolveForm form = ResolveForm::Fused) {
   CpuPoint out;
   try {
     // As pld-overlay2d-strips builds a section: the step's display list, then its strips at the point's width.
@@ -256,7 +259,7 @@ inline CpuPoint cpu_point(const CalPoint& p) {
   c.axis = graph::PassCut::Axis::Own;
   c.extent = out.extent;
   c.estimated = true;
-  c.dispatches = 2;
+  c.dispatches = form_dispatches(form);
   for (const std::string& name : calibration_counts()) {
     const auto it = std::find_if(counts.begin(), counts.end(), [&](const graph::Count& x) { return x.name == name; });
     if (it == counts.end() || !it->worst) return out.error = "no count " + name + " with a worst unit", out;
@@ -267,7 +270,7 @@ inline CpuPoint cpu_point(const CalPoint& p) {
   for (std::uint64_t b = 0; b < out.extent; b += g) {
     const std::uint64_t e = std::min(out.extent, b + g);
     const auto ranges = chunk_ranges(out.work, b, e);
-    const std::uint32_t n = std::uint32_t(ranges.size());
+    const std::uint32_t n = form == ResolveForm::Fused ? (ranges.empty() ? 0u : 1u) : std::uint32_t(ranges.size());
     out.chunk_dispatches.push_back(n);
     out.chunk_columns.push_back(c.charged(e - b, n));
     out.chunk_single.push_back(c.charged(e - b, 1));

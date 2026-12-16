@@ -77,9 +77,9 @@ TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsThe
   ASSERT_TRUE(apple) << "production declares apple_tile's estimate through the table";
   EXPECT_GT(apple->fixed.value(), 0u);
   EXPECT_GT(apple->unit.value(), 0u);
-  // A chunk of one group records up to two dispatches (one per list), each with its fixed term; with no command, it
-  // fits the class default (a dense group's commands may not: the lowering refuses that frame by name, node_test).
-  EXPECT_EQ(apple->dispatches, 2u);
+  // A chunk of one group records one dispatch (the fused form) with its fixed term; with no command, it fits the class
+  // default (a dense group's commands may not: the lowering refuses that frame by name, node_test).
+  EXPECT_EQ(apple->dispatches, 1u);
   EXPECT_LE(apple->dispatches * apple->fixed.value() + apple->unit.value(), graph::kAppleTileDispatchNs * 1'000'000);
   EXPECT_EQ(apple->provenance, graph::Cost::Provenance::Provisional);
   std::vector<std::string> named;

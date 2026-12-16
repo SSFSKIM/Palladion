@@ -56,6 +56,7 @@ Recorded record_unit(FrameSetup& f, const Instance& in, std::uint32_t u, bool su
     return r;
   }
   if (!record(in, u, *r.rec, f.device, f.ic, &r.error)) return r;
+  for (const std::string& why : recorded_against_declared(f, in, u)) ADD_FAILURE() << why;
   if (submit)
     for (std::uint32_t s = 0; s < unit.graph.segments.size(); ++s) {
       const gpu::SegmentRef seg{r.rec, s};
@@ -95,9 +96,10 @@ TEST(Overlay2dNode, TheOverlayFormIsTheCompositesAndThePushedBlockIs96Bytes) {
   ASSERT_NE(alone.form(regions::kOverlay), nullptr);
   EXPECT_EQ(*alone.form(regions::kOverlay), *with_composite.form(regions::kOverlay));
   EXPECT_NO_THROW(ensure_overlay_form(with_composite));
-  for (auto [m, entries] : {std::pair{shaders::overlay2d_resolve(), std::vector<std::string>{"resolve_simple", "resolve_complex"}},
-                            std::pair{shaders::overlay2d_resolve_ids(),
-                                      std::vector<std::string>{"resolve_simple_entity", "resolve_complex_entity"}}})
+  for (auto [m, entries] :
+       {std::pair{shaders::overlay2d_resolve(), std::vector<std::string>{"resolve_simple", "resolve_complex", "resolve_fused"}},
+        std::pair{shaders::overlay2d_resolve_ids(),
+                  std::vector<std::string>{"resolve_simple_entity", "resolve_complex_entity", "resolve_fused_entity"}}})
     for (const std::string& e : entries) {
       EXPECT_EQ(gpu::pushBytesOf(*m, e), sizeof(ResolvePush)) << e;
       EXPECT_EQ(gpu::groupThreadsOf(*m, e), 256u) << e;
@@ -208,136 +210,197 @@ TEST(Overlay2dNode, TheStepUniformsAreTodaysBasesForOneStep) {
   EXPECT_FALSE(b.complex.empty()) << "the fixture reaches the complex kernel";
 }
 
-TEST(Overlay2dNode, TheCutReachesTheDispatchCalls) {
-  // At 1920x1080 the fixture's lists span several workgroups. Uncut (vulkan_core holds no bound by default): one
-  // dispatch per non-empty list over the whole list. Forced to the finest chunk through N3's lowering (the stand-in
-  // row and its bound): one workgroup's range per dispatch, the list's base advancing by it, covering the list in order.
-  PathStore res;
-  const auto d = one_step(res);
-  for (bool finest : {false, true}) {
-    struct Call {
-      bool complex;
-      std::uint32_t base, n, x, y;
-    };
-    std::vector<Call> calls;
-    Options o = finest ? finest_stand_in() : Options{};
-    o.observe = [&](bool complex, const ResolvePush& p, std::uint32_t x, std::uint32_t y) {
-      calls.push_back({complex, complex ? p.u.complex_base : p.u.simple_base, complex ? p.u.complex_n : p.u.simple_n, x,
-                       y});
-    };
-    auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
-    std::vector<std::pair<std::string, std::uint64_t>> tuning;
-    if (finest) tuning.push_back(stand_in_bound());
-    FrameSetup f(*dev, registry(o), d, std::cref(res), true, Answer::Keep, 1, 1920, 1080, tuning);
-    ASSERT_TRUE(f.error.empty()) << f.error;
-    const Instantiated in = instantiate(f.ic);
-    ASSERT_TRUE(in.instance) << in.error;
-    Recorded r = record_unit(f, *in.instance, 0);
-    ASSERT_TRUE(r.error.empty()) << r.error;
-    dev->wait(dev->mark());
-    r.frame->release();
-    const Section& s = *f.data->find(d->overlay[0]->hash);
-    const std::uint32_t tpg = s.work.tiles_per_group;
-    for (bool complex : {false, true}) {
-      const std::uint32_t base = complex ? s.uniforms.complex_base : s.uniforms.simple_base;
-      const std::uint32_t tiles = complex ? s.uniforms.complex_n : s.uniforms.simple_n;
-      std::vector<Call> list;
-      for (const Call& c : calls)
-        if (c.complex == complex) list.push_back(c);
-      if (!finest) {
-        ASSERT_EQ(list.size(), tiles ? 1u : 0u) << complex;
-        if (tiles) {
-          EXPECT_EQ(list[0].base, base);
-          EXPECT_EQ(list[0].n, tiles);
-        }
-        continue;
-      }
-      ASSERT_GT(tiles, tpg) << "the fixture's " << (complex ? "complex" : "simple") << " list spans several workgroups";
-      ASSERT_EQ(list.size(), (tiles + tpg - 1) / tpg);
-      std::uint32_t next = base;
-      for (std::size_t k = 0; k < list.size(); ++k) {
-        EXPECT_EQ(list[k].base, next) << k;
-        EXPECT_EQ(list[k].n, k + 1 < list.size() ? tpg : tiles - tpg * std::uint32_t(k)) << k;
-        EXPECT_EQ(list[k].x, 1u) << k;
-        EXPECT_EQ(list[k].y, 1u) << k;
-        next += list[k].n;
-      }
-      EXPECT_EQ(next, base + tiles);
-    }
+// What one record call's dispatches cover, per list: (complex, first tile, tiles), read back from the pushed blocks.
+struct Covered {
+  bool complex;
+  std::uint32_t base, n;
+  bool operator==(const Covered&) const = default;
+};
+std::vector<Covered> covered(const Options::Dispatched& d) {
+  std::vector<Covered> out;
+  if (d.form == ResolveForm::Separate) {
+    out.push_back({d.complex, d.complex ? d.push.u.complex_base : d.push.u.simple_base,
+                   d.complex ? d.push.u.complex_n : d.push.u.simple_n});
+    return out;
   }
+  if (d.push.u.simple_n) out.push_back({false, d.push.u.simple_base, d.push.u.simple_n});
+  if (d.push.u.complex_n) out.push_back({true, d.push.u.complex_base, d.push.u.complex_n});
+  return out;
 }
 
-// The at-most-two claim under N3's over-count check (InstanceContext::count_dispatches, on in every FrameSetup): the
-// resolve records through c.open()'s PassEncoder, which the check counts. At 1920x1080 a fixture row of k groups a
-// chunk, with k not dividing the simple list's groups, puts one chunk across the list boundary: declared 2, it records
-// exactly two dispatches (the simple list's tail, the complex list's head) and the rest one each; declared 1, the
-// check fails that record call by name.
-TEST(Overlay2dNode, AChunkAcrossTheListBoundaryRecordsExactlyTwoDispatchesUnderTheCheck) {
+// One dispatch call's grid holds exactly its groups on today's shape (65,535 a row): the fused entry's simple groups then
+// its complex groups (bind.py's FUSED reads the simple groups back from simple_n), or a separate call's one list.
+void expect_grid(const Options::Dispatched& d, std::uint32_t tpg, const std::string& where) {
+  std::uint64_t groups = 0;
+  for (const Covered& c : covered(d)) groups += (std::uint64_t(c.n) + tpg - 1) / tpg;
+  EXPECT_EQ(d.x, std::uint32_t(std::min<std::uint64_t>(groups, 65535))) << where;
+  EXPECT_EQ(d.y, std::uint32_t((groups + 65534) / 65535)) << where;
+}
+
+TEST(Overlay2dNode, TheCutReachesTheDispatchCalls) {
+  // At 1920x1080 the fixture's lists span several workgroups. Uncut (vulkan_core holds no bound by default): the whole
+  // of both lists, in one fused dispatch (in the Separate arm, one per non-empty list). Forced to the finest chunk
+  // through N3's lowering (the stand-in row and its bound): one workgroup's range per chunk, the list's base advancing
+  // by it, covering the simple list then the complex list in order, one dispatch a chunk in either form (a workgroup
+  // holds one list's tiles).
+  PathStore res;
+  const auto d = one_step(res);
+  for (ResolveForm form : {ResolveForm::Fused, ResolveForm::Separate})
+    for (bool finest : {false, true}) {
+      SCOPED_TRACE(std::string(form == ResolveForm::Fused ? "fused" : "separate") + (finest ? ", finest" : ", uncut"));
+      std::vector<Options::Dispatched> calls;
+      Options o = finest ? finest_stand_in() : Options{};
+      o.form = form;
+      o.observe = [&](const Options::Dispatched& x) { calls.push_back(x); };
+      auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+      std::vector<std::pair<std::string, std::uint64_t>> tuning;
+      if (finest) tuning.push_back(stand_in_bound());
+      FrameSetup f(*dev, registry(o), d, std::cref(res), true, Answer::Keep, 1, 1920, 1080, tuning);
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const Instantiated in = instantiate(f.ic);
+      ASSERT_TRUE(in.instance) << in.error;
+      Recorded r = record_unit(f, *in.instance, 0);
+      ASSERT_TRUE(r.error.empty()) << r.error;
+      dev->wait(dev->mark());
+      r.frame->release();
+      const Section& s = *f.data->find(d->overlay[0]->hash);
+      const std::uint32_t tpg = s.work.tiles_per_group;
+      for (const Options::Dispatched& c : calls) {
+        EXPECT_EQ(c.form, form);
+        expect_grid(c, tpg, "pass " + std::to_string(c.pass));
+      }
+      for (bool complex : {false, true}) {
+        const std::uint32_t base = complex ? s.uniforms.complex_base : s.uniforms.simple_base;
+        const std::uint32_t tiles = complex ? s.uniforms.complex_n : s.uniforms.simple_n;
+        std::vector<Covered> list;
+        for (const Options::Dispatched& c : calls)
+          for (const Covered& x : covered(c))
+            if (x.complex == complex) list.push_back(x);
+        if (!finest) {
+          ASSERT_EQ(list.size(), tiles ? 1u : 0u) << complex;
+          if (tiles) EXPECT_EQ(list[0], (Covered{complex, base, tiles}));
+          continue;
+        }
+        ASSERT_GT(tiles, tpg) << "the fixture's " << (complex ? "complex" : "simple") << " list spans several workgroups";
+        ASSERT_EQ(list.size(), (tiles + tpg - 1) / tpg);
+        std::uint32_t next = base;
+        for (std::size_t k = 0; k < list.size(); ++k) {
+          EXPECT_EQ(list[k].base, next) << k;
+          EXPECT_EQ(list[k].n, k + 1 < list.size() ? tpg : tiles - tpg * std::uint32_t(k)) << k;
+          next += list[k].n;
+        }
+        EXPECT_EQ(next, base + tiles);
+      }
+      if (finest) {
+        EXPECT_EQ(calls.size(), (s.uniforms.simple_n + tpg - 1) / tpg + (s.uniforms.complex_n + tpg - 1) / tpg);
+        for (const Options::Dispatched& c : calls) EXPECT_EQ(c.x * c.y, 1u) << "one workgroup a chunk";
+      } else {
+        EXPECT_EQ(calls.size(), form == ResolveForm::Fused ? 1u : 2u);
+      }
+    }
+}
+
+// The encoder per site, on N3's over-count check (InstanceContext::count_dispatches, on in every FrameSetup, its count
+// told through recorded_dispatches) and a cut straddling the list boundary: at 1920x1080 a fixture row of k groups a
+// chunk, k not dividing the simple list's groups, puts one chunk across the boundary (the simple list's tail and the
+// complex list's head). Under the fused form (production, declared 1) every chunk, the straddling one too, is one record
+// call that N3 counted at exactly 1 (its Cost::dispatches) and that handed the encoder one dispatch, whose range decodes
+// (the simple groups, then the complex groups of its pushed lists) to exactly its PassSite::chunk; the chunks are the
+// cut asked for, k groups each but the last, built here from k; and every tile of both lists is covered once. Under the
+// Separate comparison arm (declared 2, Provisional as M3's separate form, N3's rule not binding it) the straddling chunk
+// records two dispatches and every other chunk one.
+TEST(Overlay2dNode, EveryChunkIsOneDispatchOverItsSiteChunkAndAStraddlingChunkTooUnderTheCheck) {
   PathStore res;
   const auto d = one_step(res);
   const std::uint64_t bound_ps = kStandInBoundNs * 1000;
-  std::uint32_t simple = 0, complex = 0, tpg = 0;
-  {
-    auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
-    FrameSetup f(*dev, registry(), d, std::cref(res), true, Answer::Keep, 1, 1920, 1080);
-    ASSERT_TRUE(f.error.empty()) << f.error;
-    const Instantiated in = instantiate(f.ic);  // sizes builds the section
-    ASSERT_TRUE(in.instance) << in.error;
-    const Section* sec = f.data->find(d->overlay[0]->hash);
-    ASSERT_NE(sec, nullptr);
-    const Section& s = *sec;
-    simple = s.work.simple.groups;
-    complex = s.work.complex.groups;
-    tpg = s.work.tiles_per_group;
-  }
-  ASSERT_GT(simple, 1u);
-  ASSERT_GT(complex, 1u);
-  std::uint32_t k = 2;
-  while (simple % k == 0) ++k;
-  ASSERT_LT(k, simple + complex) << "a chunk of k groups crosses the boundary and is not the whole";
-  for (std::uint32_t declared : {2u, 1u}) {
-    SCOPED_TRACE("declared " + std::to_string(declared));
-    graph::Cost row;  // a fixture: k groups' estimate is the bound, k + 1 are over
-    row.unit = graph::Cost::Fs::fs(bound_ps / k * 1000);
-    row.dispatches = declared;
-    Options o;
-    o.costs = {{DeviceClass::AppleTile, row}, {DeviceClass::VulkanCore, row}};
-    struct Call {
-      bool complex;
-      std::uint32_t n;
-    };
-    std::vector<Call> calls;
-    o.observe = [&](bool c, const ResolvePush& p, std::uint32_t, std::uint32_t) {
-      calls.push_back({c, c ? p.u.complex_n : p.u.simple_n});
-    };
-    auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
-    FrameSetup f(*dev, registry(o), d, std::cref(res), true, Answer::Keep, 1, 1920, 1080, {stand_in_bound()});
-    ASSERT_TRUE(f.error.empty()) << f.error;
-    ASSERT_TRUE(f.ic.count_dispatches);
-    const Instantiated in = instantiate(f.ic);
-    ASSERT_TRUE(in.instance) << in.error;
-    const std::size_t chunks = overlay_passes(in.instance->units[0]).size();
-    ASSERT_EQ(chunks, (simple + complex + k - 1) / k);
-    Recorded r = record_unit(f, *in.instance, 0, declared == 2);
-    if (declared == 1) {
-      EXPECT_NE(r.error.find(kResolvePass), std::string::npos) << r.error;
-      EXPECT_NE(r.error.find("made 2 dispatches"), std::string::npos) << r.error;
-      if (r.frame) r.frame->release();
-      continue;
+  for (DeviceClass cls : kClasses)
+    for (ResolveForm form : {ResolveForm::Fused, ResolveForm::Separate}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + (form == ResolveForm::Fused ? " fused" : " separate"));
+      std::uint32_t simple = 0, complex = 0, tpg = 0, simple_tiles = 0, complex_tiles = 0, simple_base = 0, complex_base = 0;
+      {
+        auto dev = gpu::trace::TraceDevice::running(cls);
+        FrameSetup f(*dev, registry(), d, std::cref(res), true, Answer::Keep, 1, 1920, 1080);
+        ASSERT_TRUE(f.error.empty()) << f.error;
+        const Instantiated in = instantiate(f.ic);  // sizes builds the section
+        ASSERT_TRUE(in.instance) << in.error;
+        const Section* sec = f.data->find(d->overlay[0]->hash);
+        ASSERT_NE(sec, nullptr);
+        simple = sec->work.simple.groups;
+        complex = sec->work.complex.groups;
+        tpg = sec->work.tiles_per_group;
+        simple_tiles = sec->uniforms.simple_n;
+        complex_tiles = sec->uniforms.complex_n;
+        simple_base = sec->uniforms.simple_base;
+        complex_base = sec->uniforms.complex_base;
+      }
+      ASSERT_GT(simple, 1u);
+      ASSERT_GT(complex, 1u);
+      std::uint32_t k = 2;
+      while (simple % k == 0) ++k;
+      ASSERT_LT(k, simple + complex) << "a chunk of k groups crosses the boundary and is not the whole";
+      graph::Cost row;  // a fixture: k groups' estimate is the bound, k + 1 are over
+      row.unit = graph::Cost::Fs::fs(bound_ps / k * 1000);
+      Options o;
+      o.form = form;
+      o.costs = {{DeviceClass::AppleTile, row}, {DeviceClass::VulkanCore, row}};
+      std::vector<Options::Dispatched> calls;
+      o.observe = [&](const Options::Dispatched& x) { calls.push_back(x); };
+      auto dev = gpu::trace::TraceDevice::running(cls);
+      FrameSetup f(*dev, registry(o), d, std::cref(res), true, Answer::Keep, 1, 1920, 1080, {stand_in_bound()});
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      ASSERT_TRUE(f.ic.count_dispatches);
+      const Instantiated in = instantiate(f.ic);
+      ASSERT_TRUE(in.instance) << in.error;
+      const Unit& u = in.instance->units[0];
+      const std::vector<std::uint32_t> passes = overlay_passes(u);
+      const std::uint64_t total = std::uint64_t(simple) + complex, n = (total + k - 1) / k;
+      ASSERT_EQ(passes.size(), n);
+      // The cut asked for, built from k: chunk i is [i k, min(total, (i + 1) k)), of n.
+      std::vector<graph::Chunk> want, planned;
+      for (std::uint64_t i = 0; i < n; ++i) want.push_back({i * k, std::min(total, (i + 1) * k), std::uint32_t(i), std::uint32_t(n)});
+      for (std::uint32_t p : passes) planned.push_back(u.passes[p].chunk);
+      EXPECT_EQ(planned, want) << "the plan's chunks are not the cut asked for";
+      for (std::uint32_t p : passes) EXPECT_EQ(in.instance->works[u.passes[p].work].cuts[u.passes[p].tmpl].dispatches, form_dispatches(form));
+      Recorded r = record_unit(f, *in.instance, 0);  // recorded against declared for every chunk (frame_fixture.h)
+      ASSERT_TRUE(r.error.empty()) << r.error;
+      dev->wait(dev->mark());
+      r.frame->release();
+      std::map<std::uint32_t, std::uint64_t> counted;
+      for (const auto& [unit, p, m] : f.recorded->calls) counted[p] = m;
+      std::map<std::uint32_t, std::vector<const Options::Dispatched*>> at;
+      for (const Options::Dispatched& c : calls) at[c.pass].push_back(&c);
+      std::uint32_t straddling = 0;
+      std::vector<std::uint32_t> simple_seen(simple_tiles, 0), complex_seen(complex_tiles, 0);
+      for (std::uint32_t p : passes) {
+        const graph::Chunk& chunk = u.passes[p].chunk;
+        const std::string where = "chunk " + std::to_string(chunk.index);
+        const bool crosses = chunk.begin < simple && chunk.end > simple;
+        straddling += crosses;
+        ASSERT_EQ(counted.count(p), 1u) << where << ": not counted by N3's check";
+        const std::size_t want_calls = form == ResolveForm::Fused ? 1 : crosses ? 2 : 1;
+        EXPECT_EQ(counted[p], want_calls) << where << ": N3's count";
+        ASSERT_EQ(at[p].size(), want_calls) << where << ": the encoder's calls at this site";
+        // The calls' ranges decode to the site's chunk: its simple groups, then its complex groups, in order.
+        std::uint64_t g = chunk.begin;
+        for (const Options::Dispatched* c : at[p]) {
+          EXPECT_EQ(c->chunk, chunk) << where;
+          expect_grid(*c, tpg, where);
+          for (const Covered& x : covered(*c)) {
+            const std::uint32_t first = x.base - (x.complex ? complex_base : simple_base);  // the list's tile index
+            EXPECT_EQ(first % tpg, 0u) << where << ": a range starts at a workgroup";
+            EXPECT_EQ((x.complex ? simple : 0) + first / tpg, g) << where << (x.complex ? ": complex" : ": simple");
+            g += (std::uint64_t(x.n) + tpg - 1) / tpg;
+            std::vector<std::uint32_t>& seen = x.complex ? complex_seen : simple_seen;
+            for (std::uint32_t t = first; t < first + x.n && t < seen.size(); ++t) ++seen[t];
+          }
+        }
+        EXPECT_EQ(g, chunk.end) << where << ": the dispatches decode past or short of the site's chunk";
+      }
+      EXPECT_EQ(straddling, 1u) << "one chunk straddles the simple/complex boundary";
+      for (std::uint32_t t = 0; t < simple_tiles; ++t) EXPECT_EQ(simple_seen[t], 1u) << "simple tile " << t;
+      for (std::uint32_t t = 0; t < complex_tiles; ++t) EXPECT_EQ(complex_seen[t], 1u) << "complex tile " << t;
+      for (const auto& [p, cs] : at) EXPECT_TRUE(std::find(passes.begin(), passes.end(), p) != passes.end()) << "a dispatch outside a resolve site";
     }
-    ASSERT_TRUE(r.error.empty()) << r.error;
-    dev->wait(dev->mark());
-    r.frame->release();
-    ASSERT_EQ(calls.size(), chunks + 1) << "one chunk records two dispatches, every other chunk one";
-    std::size_t cross = 0;
-    while (cross < calls.size() && !calls[cross].complex) ++cross;
-    ASSERT_GT(cross, 0u);
-    ASSERT_LT(cross, calls.size());
-    const auto groups = [&](const Call& c) { return (c.n + tpg - 1) / tpg; };
-    EXPECT_EQ(groups(calls[cross - 1]), simple % k) << "the crossing chunk's simple tail";
-    EXPECT_EQ(groups(calls[cross - 1]) + groups(calls[cross]), std::min(k, simple + complex - simple / k * k))
-        << "the simple tail and the complex head are one chunk";
-  }
 }
 
 // apple_tile's row is the table's provisional figure (Cost::Provenance), and the plan's guard lists the resolve there;

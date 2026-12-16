@@ -132,10 +132,11 @@ std::span<const CostRow> cost_rows() {
   // 75 ms; over a 4K frame's 32,400 groups (60 x 540 wide tiles at width 64) that is 2.3 us a group. The performance
   // record's mini takes (perf/baselines/c1-recomposition/takes/mini) give today's whole-frame GPU time at 1080p as
   // 0.525 to 0.663 ms, under 0.08 us a group; it has no 4K figure for the 2D resolve. The larger, doubled and rounded
-  // up: 5 us a group. The fixed term, 100 us a dispatch, is generous (the 1080p figure would bound it lower); a chunk
-  // that crosses from the simple list into the complex one records two dispatches (each on today's grid, a list past
-  // 65,535 groups being one dispatch's second grid row), so the row declares two (Cost::dispatches) and the lowering
-  // counts the fixed term twice.
+  // up: 5 us a group. The fixed term, 100 us a dispatch, is generous (the 1080p figure would bound it lower). A chunk is
+  // one dispatch (the fused form, node.h's ResolveForm: its simple groups then its complex groups on one grid, a chunk past
+  // 65,535 groups being the dispatch's second grid row), so the row declares one (Cost::dispatches; the coordinator's
+  // ruling of 2026-12-16 that fused the two lists' dispatches, so a chunk records exactly what it declares). The
+  // comparison arm, ResolveForm::Separate, declares two over the same figures.
   // The count terms, because the resolve runs every command of a tile for every pixel of it (tier0_resolve_common's
   // loop), so a group's time grows with its commands and the data words they read, whatever its size: derived the same
   // way, erring high, by putting the whole 75 ms on each term in turn over the lightest 4K W-math frame at width 64
@@ -173,7 +174,7 @@ std::span<const CostRow> cost_rows() {
                                   {kDataWords, graph::Cost::Fs::fs(1'700'000'000)},
                                   {kDepthThreadCommands, graph::Cost::Fs::fs(700'000'000)},
                                   {kDepthThreadDataWords, graph::Cost::Fs::fs(5'000'000'000)}},
-                                 2,
+                                 1,
                                  graph::Cost::Provenance::Provisional};
   // vulkan_core holds no bound by default; a preset that sets dispatch_ns there takes a fixture's row in tests.
   static const CostRow rows[] = {{gpu::DeviceClass::AppleTile, apple}, {gpu::DeviceClass::VulkanCore, std::nullopt}};

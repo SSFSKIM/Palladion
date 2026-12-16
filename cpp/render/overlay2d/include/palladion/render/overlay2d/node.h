@@ -6,9 +6,11 @@
 //   classes apple_tile and vulkan_core, forms main motion.overlay.v1 and ids ids.v1, no inputs.
 //
 // Fragment (D6): two own Stream slots, `words` and `paints`; one compute pass that reads both and writes the main
-// product whole and, when demanded, the ids whole. The simple and complex dispatches share the pass (they write
-// disjoint pixels); the pass declares its estimate and its cut axis through N3's types (cost.h), and the lowering cuts
-// it into chunks within dispatch_ns, each chunk one pass recording a dispatch per list it reaches. Sizes builds the section's strips once per
+// product whole and, when demanded, the ids whole. The simple and complex groups share the pass (they write disjoint
+// pixels) along one cut axis, simple groups then complex; the pass declares its estimate and its cut axis through N3's
+// types (cost.h), and the lowering cuts it into chunks within dispatch_ns, each chunk one pass recording one dispatch
+// (ResolveForm::Fused: the generated fused entry, which runs each workgroup through today's simple or complex body; the
+// comparison arm, ResolveForm::Separate, records a dispatch per list the chunk reaches). Sizes builds the section's strips once per
 // section per context (FrameData, D3) and sizes the streams exactly; the CPU work packs the strips straight into the
 // two stream regions in today's order; record pushes the 96-byte block (the step's 64 bytes of uniforms, then the
 // addresses of the words, the paints and the records, then the ids texture's handle).
@@ -48,8 +50,19 @@ struct PrefillPush {
 };
 static_assert(sizeof(PrefillPush) == 24);
 
+/// How a chunk is dispatched. Fused (production): one dispatch a chunk over its simple groups then its complex groups on
+/// one grid, through the generated fused entries (shaders/overlay2d/bind.py), so a chunk records exactly the declared
+/// 1. Separate (test-only, the comparison arm for speed, as M3's Form::Separate): today's two entries, a dispatch per
+/// list the chunk reaches, declared 2; it records 1 or 2, so its row stays Provisional (N3's rule binds a Calibrated row
+/// to record exactly its declared dispatches).
+enum class ResolveForm : std::uint8_t { Fused, Separate };
+
+/// The resolve's declared dispatches a chunk under `form`: what the pass's Cost declares whatever row prices it.
+constexpr std::uint32_t form_dispatches(ResolveForm form) { return form == ResolveForm::Fused ? 1 : 2; }
+
 /// How the implementation is registered. Production takes the defaults.
 struct Options {
+  ResolveForm form = ResolveForm::Fused;
   /// Test-only: cost rows in place of the node's table (cost_rows()), for a fixture's estimate (a forced cut, the
   /// lowering's tests, the timed sweep). Empty: the table. A row standing in for a figure is named a stand-in where it
   /// is made; production never takes one.
@@ -66,9 +79,19 @@ struct Options {
   /// PrefillPush. Null in production.
   std::shared_ptr<const gpu::ShaderModule> prefill;
   std::uint32_t prefill_pattern = 0;
-  /// Test-only: called by `record` with the arguments of each dispatch call, just before the call (the list, the
-  /// pushed block, the grid), so a test sees what reached the encoder. Null in production.
-  std::function<void(bool complex, const ResolvePush& push, std::uint32_t x, std::uint32_t y)> observe;
+  /// What one dispatch call of the resolve is handed: its form, under Separate the list (complex or simple), the record
+  /// call's pass (its index in the graph) and chunk, the pushed block and the grid.
+  struct Dispatched {
+    ResolveForm form = ResolveForm::Fused;
+    bool complex = false;  // Separate only
+    std::uint32_t pass = 0;
+    graph::Chunk chunk;
+    ResolvePush push;
+    std::uint32_t x = 0, y = 0;
+  };
+  /// Test-only: called by `record` with each dispatch call's arguments, just before the call, so a test sees what reached
+  /// the encoder. Null in production.
+  std::function<void(const Dispatched&)> observe;
 };
 
 /// The resolve's pass template, by name (one per work; a cut gives it one pass per chunk).

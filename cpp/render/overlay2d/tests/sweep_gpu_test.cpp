@@ -282,7 +282,7 @@ void sweep(bool timed) {
     ASSERT_TRUE(artifact.open(path, specs, &e)) << path << ": " << e;
     std::printf("{\"calibrate\": \"artifact\", \"path\": \"%s\", \"run_id\": \"%s\"}\n", path.c_str(), run.c_str());
   }
-  std::uint64_t one_dispatch_k1 = 0, two_dispatch_k1 = 0, max_commits = 0;
+  std::uint64_t one_dispatch_k1 = 0, mixed_k1 = 0, max_commits = 0;
   // Each point's frame (its strips, uploads' sources and lowering, and its instance) is set up once and serves every
   // execution of every pass: the brackets time GPU work only, so no measured figure moves, and the per-execution
   // consistency measure_point checks holds by construction.
@@ -371,14 +371,17 @@ void sweep(bool timed) {
           EXPECT_EQ(run->chunks, want.chunks) << name;
           EXPECT_EQ(run->units, want.extent) << name;
           ASSERT_TRUE(run->recorded) << name << ": a chunk's dispatches not counted";
-          EXPECT_EQ(run->declared_dispatches, 2u) << name;
-          EXPECT_EQ(run->chunk_dispatches, want.chunk_dispatches) << name << ": recorded against the CPU's list ranges";
-          for (std::uint32_t n : run->chunk_dispatches) EXPECT_LE(n, 2u) << name;
+          EXPECT_EQ(run->declared_dispatches, form_dispatches(ResolveForm::Fused)) << name;
+          EXPECT_EQ(run->chunk_dispatches, want.chunk_dispatches) << name << ": recorded against the CPU's";
+          for (std::uint32_t n : run->chunk_dispatches) EXPECT_EQ(n, run->declared_dispatches) << name << ": recorded != declared";
           EXPECT_EQ(column_values(run->columns), want.run) << name << ": run-sum columns against the CPU's";
           if (e == 0) first = run->chunk_dispatches;
           else EXPECT_EQ(run->chunk_dispatches, first) << name << ": recorded counts differ across executions";
         }
-        if (want.chunks == 1) (want.chunk_dispatches[0] == 1 ? one_dispatch_k1 : two_dispatch_k1)++;
+        if (want.chunks == 1) {
+          one_dispatch_k1 += want.chunk_dispatches[0] == 1;
+          mixed_k1 += want.work.simple.groups && want.work.complex.groups;
+        }
         rigs[i].reset();  // validated: one pass, nothing to reuse
         continue;
       }
@@ -394,7 +397,7 @@ void sweep(bool timed) {
       EXPECT_EQ(column_values(p.columns), want.run) << name << ": run-sum columns against the CPU's";
       EXPECT_EQ(p.chunk_dispatches, want.chunk_dispatches) << name;
       if (want.chunks == 1 && !p.chunk_dispatches.empty())
-        (p.chunk_dispatches[0] == 1 ? one_dispatch_k1 : two_dispatch_k1)++;
+        one_dispatch_k1 += p.chunk_dispatches[0] == 1, mixed_k1 += want.work.simple.groups && want.work.complex.groups;
       // The cap: a chunk measured above 6 ms (less the empty bracket) drops its shape or point from every pass.
       const std::uint64_t net = p.median_ps && p.empty_median_ps && *p.median_ps > *p.empty_median_ps
                                     ? *p.median_ps - *p.empty_median_ps : p.median_ps.value_or(0);
@@ -451,19 +454,19 @@ void sweep(bool timed) {
                 back->points.size(), points.size(), warm_rounds);
   }
   ASSERT_GT(one_dispatch_k1, 0u) << "no K = 1 run recording one dispatch: the single check has nothing to read";
-  ASSERT_GT(two_dispatch_k1, 0u) << "no mixed frame whole (K = 1, two dispatches)";
+  ASSERT_GT(mixed_k1, 0u) << "no mixed frame whole (K = 1, both lists in its one dispatch)";
   if (timed) {
     // The sitting's own fit is printed for the read; a row is committed only from pld-overlay2d-refit over the artifact.
     for (const check::NamedSpec& n : specs) print_overlay_fit("calibrate", n.name, check::calibrate_cost(points, n.spec));
   }
   std::printf("{\"calibrate\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", \"diagnostic\": %s, "
               "\"passes\": %u, \"plan_points\": %zu, \"points\": %zu, \"capped\": %zu, \"one_dispatch_k1\": %llu, "
-              "\"two_dispatch_k1\": %llu, \"max_commits\": %llu, \"timestamps\": %s, \"setup_seconds\": %.1f, "
+              "\"mixed_k1\": %llu, \"max_commits\": %llu, \"timestamps\": %s, \"setup_seconds\": %.1f, "
               "\"execution_seconds\": %.1f, \"warm_up_rounds\": %zu, \"warm_up_settled\": %s, \"warm_up_seconds\": %.1f, "
               "\"seconds\": %.1f}\n",
               timed ? "timed-summary" : "validated-summary", cls, tk::executor().c_str(), validation.on() ? "on" : "off",
               diagnostic ? "true" : "false", passes, plan.size(), points.size(), capped.size() + capped_from.size(),
-              (unsigned long long)one_dispatch_k1, (unsigned long long)two_dispatch_k1, (unsigned long long)max_commits,
+              (unsigned long long)one_dispatch_k1, (unsigned long long)mixed_k1, (unsigned long long)max_commits,
               d->facts().timestamps ? "true" : "false", setup_s, executions_s, warm_rounds, warm_settled ? "true" : "false",
               warm_up_s, since(start));
   std::fflush(stdout);

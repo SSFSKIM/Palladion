@@ -64,8 +64,9 @@ TEST(Overlay2dCalibratePlan, EveryGrowingShapeTilesFixedContentAtThreeKs) {
 }
 
 // calibrate_cost's single check: the per-dispatch terms (fixed, both depths) stay Provisional, and the Cost with
-// them, without K = 1 runs recording one dispatch. They exist on each list at several depths, and on crossing at
-// several n.
+// them, without K = 1 runs recording one dispatch. Under the fused form every chunk records exactly its declared one,
+// a chunk across the lists too; the K = 1 runs exist on each list at several depths, on crossing at several n, and on a
+// mixed frame whole (both lists in its one dispatch).
 TEST(Overlay2dCalibratePlan, OneDispatchRunsCoverBothListsAtSeveralDepths) {
   std::set<std::pair<std::uint64_t, std::uint64_t>> simple, complex;
   std::set<std::uint32_t> crossing;
@@ -73,11 +74,10 @@ TEST(Overlay2dCalibratePlan, OneDispatchRunsCoverBothListsAtSeveralDepths) {
   for (const Planned& p : planned()) {
     ASSERT_EQ(p.cpu.error, "") << p.point.shape;
     if (p.point.pattern == "crossing_full") crossing.insert(p.point.n);
-    for (std::uint32_t n : p.cpu.chunk_dispatches) EXPECT_LE(n, 2u) << p.point.shape << ": above the declared 2";
-    if (p.point.kind == "mixed-whole") EXPECT_EQ(p.cpu.chunk_dispatches, std::vector<std::uint32_t>{2}) << p.point.shape;
+    for (std::uint32_t n : p.cpu.chunk_dispatches) EXPECT_EQ(n, 1u) << p.point.shape << ": not the declared 1";
     if (p.cpu.chunks != 1) continue;
-    if (p.cpu.chunk_dispatches[0] == 2) whole_mixed |= p.point.kind == "mixed-whole";
-    if (p.cpu.chunk_dispatches[0] != 1) continue;
+    whole_mixed |= p.point.kind == "mixed-whole" && p.cpu.work.simple.groups && p.cpu.work.complex.groups;
+    if (p.cpu.chunk_dispatches[0] != 1 || (p.cpu.work.simple.groups && p.cpu.work.complex.groups)) continue;
     const std::pair depth{p.cpu.work.thread_commands, p.cpu.work.thread_data_words};
     (p.cpu.work.complex.groups ? complex : simple).insert(depth);
   }
@@ -86,7 +86,7 @@ TEST(Overlay2dCalibratePlan, OneDispatchRunsCoverBothListsAtSeveralDepths) {
   EXPECT_GE(simple.size(), 3u) << "one-dispatch K = 1 runs on the simple list";
   EXPECT_GE(complex.size(), 3u) << "one-dispatch K = 1 runs on the complex list";
   EXPECT_GE(crossing.size(), 3u) << "crossing at several n";
-  EXPECT_TRUE(whole_mixed) << "a mixed frame whole (K = 1, two dispatches)";
+  EXPECT_TRUE(whole_mixed) << "a mixed frame whole (K = 1, both lists in one dispatch)";
 }
 
 // Each fitted term's column varies independently over the sitting: the run-sum columns have full rank, over every
@@ -168,7 +168,7 @@ std::vector<graph::check::SweepPoint> plan_points(const std::string& run_id = "s
       for (std::size_t j = 0; j < names.size(); ++j) p.columns.push_back({names[j], pl.cpu.run[j]});
       p.per_dispatch_columns = {"fixed", kDepthThreadCommands, kDepthThreadDataWords};
       p.chunk_dispatches = pl.cpu.chunk_dispatches;
-      p.declared_dispatches = 2;
+      p.declared_dispatches = form_dispatches(ResolveForm::Fused);
       p.chunk_columns = pl.cpu.chunk_single;
       p.eligible = true;
       p.device_class = gpu::DeviceClass::AppleTile;

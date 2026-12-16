@@ -1,4 +1,5 @@
-"""Build Tier 0's resolve as two modules of the GPU layer (C12 N4, the 2D nodes' D5).
+"""Build Tier 0's resolve as two modules of the GPU layer (C12 N4, the 2D nodes' D5), each with today's two entries
+and the fused entry (FUSED) that calls both of them, unchanged, from one dispatch.
 
 The arithmetic stays in shaders/tier0, which is the oracle until N7: only the binding changes. The
 parameter block becomes one pushed block of 96 bytes (the 64-byte step uniforms inline, then the
@@ -36,6 +37,27 @@ PUSH = """struct Resolve {
     DescriptorHandle<WTexture2D<uint>> ids;  // the node's ids product (ids.v1), when demanded
 };
 [[vk::push_constant]] ConstantBuffer<Resolve> gR;"""
+
+# The fused form (one dispatch a chunk, the node's default; node.h's Form): the chunk's simple groups, then its complex
+# groups, on one grid of today's shape (65,535 groups a row). A workgroup takes one of today's two bodies, chosen
+# uniformly by its flattened index against the chunk's simple groups; the complex part is renumbered from zero onto
+# today's grid, so each body reads exactly the group id, list base and list length it reads dispatched alone. The bodies
+# are the oracle's, called unchanged; a group past both lists finds no tile and stores nothing, as today's last row.
+FUSED = """
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void {name}(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {{
+    uint tpw = 64u / gR.u.wide_w;
+    uint simple = (gR.u.simple_n + tpw - 1u) / tpw;
+    uint flat = gid.y * 65535u + gid.x;
+    if (flat < simple) {{
+        resolveTile<false, {sink}>(gid, lid, gR.u.simple_base, gR.u.simple_n);
+    }} else {{
+        uint c = flat - simple;
+        resolveTile<true, {sink}>(uint3(c % 65535u, c / 65535u, 0u), lid, gR.u.complex_base, gR.u.complex_n);
+    }}
+}}
+"""
 
 ENTITY_BLOCK = """struct EntityOut {
     RWStructuredBuffer<uint> entity;
@@ -84,6 +106,8 @@ def generate(old, out, perturb=None):
         store = "if (entity != 0u) gR.ids.Store(uint2(pixel % gR.u.width, pixel / gR.u.width), entity);"
     entity = replace(entity, "static void write(uint pixel, uint entity) { gE.entity[pixel] = entity; }",
                      "static void write(uint pixel, uint entity) { " + store + " }")
+    plain += FUSED.format(name="resolve_fused", sink="NoEntity")
+    entity += FUSED.format(name="resolve_fused_entity", sink="EntityBuffer")
     prefix = "overlay2d_" if perturb is None else f"overlay2d_{perturb}_"
     emit(prefix + "resolve.slang", plain)
     emit(prefix + "resolve_ids.slang", entity)

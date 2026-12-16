@@ -155,6 +155,19 @@ TEST(Overlay2dCheck, AForcedCutToTheFinestChunkGivesEqualBytes) {
   if (ref.oracle) EXPECT_EQ(ref.oracle->errors(), 0u) << "the oracle's device reported errors";
 }
 
+// A cut straddling the simple/complex boundary (the coordinator's proof of the fused form, 2026-12-16): chunks of 7
+// groups through N3's lowering (straddle_stand_in, a test input, and the same bound), so on every frame whose simple
+// groups are not a multiple of 7 one chunk's one dispatch runs both bodies. Equal bytes and ids to today's.
+TEST(Overlay2dCheck, ACutStraddlingTheListBoundaryGivesEqualBytes) {
+  PLD_GPU_OPEN(d, tk::options());
+  say_validation(*d);
+  const Reference ref = reference_for(*d);
+  const Differences r = run_corpus(*d, harness_registry(straddle_stand_in()), ref, "straddle-cut", 64, {stand_in_bound()});
+  EXPECT_EQ(r.ok(), 0u);
+  EXPECT_TRUE(tk::noErrors(*d));
+  if (ref.oracle) EXPECT_EQ(ref.oracle->errors(), 0u) << "the oracle's device reported errors";
+}
+
 // The width sweep (D11's tuning, the plan's purity sweep): the node at each wide-tile width it can choose gives today's
 // Y5 and ids, which today's resolve makes at 64. The width changes the strips and the work, never the bytes.
 TEST(Overlay2dCheck, EveryWideTileWidthGivesEqualBytes) {
