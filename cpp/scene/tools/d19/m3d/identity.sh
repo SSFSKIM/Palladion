@@ -42,5 +42,5 @@ for p in "$O"/pk/*.pldn; do
   done
 done
 echo "keys: $n runs, $frames frames identical$( [ $k = 0 ] || echo ', SOME DIFFER') $(date -u +%T)"
-echo "$b $((off + on)) $pk $k" > "$O/done"
+echo "$b $((off + on)) $pk $k" > "$O/done" || exit 1
 [ $((off + on + pk + k)) = 0 ]
