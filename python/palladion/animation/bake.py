@@ -363,6 +363,20 @@ _RANK = {CLEANUP: 0, BODY: 1, BEGIN: 2}
 _WHERE = {CLEANUP: "the clean-up's", BODY: "the body's", BEGIN: "the begin's"}
 
 
+def _removes_source(item) -> bool:
+    """Whether Manim's clean-up of `item`, which replaces a source at its start (`replaces`),
+    takes that source off the scene's list: every such item but a plain `Transform`, whose
+    source stays on it morphed (Manim CE 0.20.1: `Transform.clean_up_from_scene` replaces it
+    only with `replace_mobject_with_target_in_scene`, which is `ReplacementTransform`'s); a
+    group's, where a member that replaces does."""
+    from palladion.morph.transform import Transform
+
+    members = getattr(item, "animations", None)
+    if members is not None:
+        return any(_removes_source(a) for a in members if list(a.replaces()))
+    return not isinstance(item, Transform)
+
+
 class _Merged:
     """A presence write the compile merged at its instant with others (`write_presence`'s
     `presence_merged`), which the package holds as one write, the one kept: the clip, proxied,
@@ -1982,6 +1996,18 @@ class _BakesOwn:
         serve = getattr(self.source, "serve", None)
         return None if serve is None else self._outside(serve, node, prop)
 
+    def replaced_visible(self, nodes):
+        replaced = getattr(self.source, "replaced_visible", None)
+        if replaced is None:
+            return None
+        from palladion.core.nodes import _STEPPING as STEPPING
+
+        token = STEPPING.set(None)
+        try:
+            return replaced(nodes)
+        finally:
+            STEPPING.reset(token)
+
     @staticmethod
     def _outside(fn, node, prop: str):
         from palladion.core.nodes import _STEPPING as STEPPING
@@ -2742,10 +2768,15 @@ class _Working:
         key = (id(node), prop)
         if key in self.values or key in self.written:
             return None  # a bake writes it: `read`'s, or nothing
+        opacities = self._opacities(node)
+        merged = self._merged_factors(node, prop, opacities)
+        if merged is not None:
+            self.why[key] = _Why(*merged)
+            return None
         got = self._read(node, prop) or self._serve(node, prop)
         if got is None:
             return None
-        for n in self._opacities(node):
+        for n in opacities:
             o = self._read(n, "opacity") or self._serve(n, "opacity")
             if o is None:
                 why = self.why.get((id(n), "opacity"))
@@ -2754,6 +2785,39 @@ class _Working:
                 return None
             got = (got[0] * o[0], *got[1:])
         return got
+
+    def _merged_factors(self, node, prop: str, opacities: list):
+        """`_merged_why` over the paint's reach and every opacity's above it together: each
+        factor is served at its own frame, so writes to two factors at one instant (a fill's
+        animation ending as a fade begins) are an instant of several writes to the product,
+        though neither factor's own reach holds two. None where that cannot be judged here (a
+        factor the bake writes, or whose reach is refused: each factor's own serve says why)."""
+        if self.evaluation is None or not opacities:
+            return None
+        keys, clips, timed = {}, [], False
+        for n, p in [(node, prop), *((o, "opacity") for o in opacities)]:
+            if (id(n), p) in self.values or (id(n), p) in self.written:
+                continue
+            try:
+                r = self._reach(n, p)
+            except UpdaterRefused:
+                return None
+            for kk, v in r.keys.items():
+                keys.setdefault(kk, v)
+            clips.extend(c for c in r.clips if c not in clips)
+            timed = timed or r.timed
+        return self._merged_why(_Reach(keys, clips, None, timed))
+
+    def replaced_visible(self, nodes):
+        """For a handle without a node of its own whose visibility is read (`callform`): the
+        first of `nodes` (its family's) a replacement takes off the screen during its play
+        (`_replaced_why`), its reason in `why`; else None."""
+        if not self._replacements():
+            return None
+        for n in nodes:
+            if self._replaced_direct(n, "visible"):
+                return n
+        return None
 
     def _serve(self, node, prop: str):
         if self.evaluation is None:
@@ -2808,7 +2872,8 @@ class _Working:
         the reason (the class's docstring). A frame's own calls stand after every write there. At an
         instant where Manim makes several writes the reach follows (`_instant`: a merged presence
         step's, two or more of the reach's, or a finish or clean-up where the call is a finish's
-        resume, which stands among the play's finishes), no call is served (C3's ruling). Else the
+        resume, which stands among the play's finishes), no call is served, a frame's own included
+        (C3's rulings). Else the
         one write's place is known: a play's clean-up (`CLEANUP`) and finish before the calls after
         its loop, the body's changes (`BODY`) after them and before the body's own calls, and the
         next play's begin (`BEGIN`) after the body."""
@@ -2816,25 +2881,11 @@ class _Working:
         replaced = self._replaced_read(reach)
         if replaced is not None:
             return self._unserved(*replaced)
-        if phase in (FRAME, FIRST_FRAME):  # after every write: `update_to_time` in the play's frame loop
-            return k  # (Manim CE 0.20.1, scene/scene.py:1366-1367), after `begin_animations` (1327-1331)
-        writes = self._instant(reach)
-        many = len(writes) > 1 or any(isinstance(c, _Merged) for (a, b), c, _, _ in reach.clips if a == b == k)
-        if many or (phase == FINISH_RESUME and any(g == CLEANUP for g, _ in writes)):
-            labels = "; ".join(label for _, label in writes)
-            what = f"{len(writes)} writes in turn" if len(writes) > 1 else "a write"
-            where = "among them" if many else "among the play's finishes and clean-ups there"
-            runs = ("this build runs no call between two writes at one frame" if len(writes) == 2 else
-                    "this build runs no call among several writes at one frame" if many else
-                    "this build runs no finish's call where a clean-up at that frame writes what it follows")
-            # a wait parts the two where one write comes before the call and one after it (it builds: the tests'
-            # back-to-back and re-added scenes); else no form is known to build
-            gs = sorted((g for g, _ in writes), key=lambda g: _RANK.get(g, len(_RANK)))
-            parted = len(gs) == 2 and None not in gs and gs[0] == CLEANUP and (
-                gs[1] != CLEANUP if phase == AFTER_LOOP else phase in _BODY and gs[1] == BEGIN)
-            cause = ("merged-frozen" if reach.timed and phase != DO else "merged-wait") if parted else "merged"
-            return self._unserved(f"at frame {k} Manim makes {what} to what it follows ({labels}), and this call "
-                                  f"stands {where}; {runs}", cause)
+        merged = self._merged_why(reach)
+        if merged is not None:
+            return self._unserved(*merged)
+        if phase in (FRAME, FIRST_FRAME):
+            return k
         starts = [(c, n) for (a, b), c, n, _ in reach.clips if a == k < b]
         cleanups = [(c, n) for (a, b), c, n, o in reach.clips if a == b == k and o == CLEANUP]
         instants = [(c, n, o) for (a, b), c, n, o in reach.clips if a == b == k and o != CLEANUP]
@@ -2869,6 +2920,42 @@ class _Working:
                                   "before that change is the value at neither frame", "time-change")
         return k - 1
 
+    def _merged_why(self, reach: _Reach):
+        """`(why, cause)` where the running call stands at an instant of several writes to what
+        `reach` follows (`_instant`), or is a finish's resume at a clean-up of it; else None
+        (`_at`'s docstring)."""
+        k, phase = self.frame, self.phase
+        writes = self._instant(reach)
+        many = len(writes) > 1 or any(isinstance(c, _Merged) for (a, b), c, _, _ in reach.clips if a == b == k)
+        if phase in (FRAME, FIRST_FRAME):
+            # A frame's own calls stand after every write there (`update_to_time` in the play's frame loop, Manim
+            # CE 0.20.1, scene/scene.py:1366-1367, after `begin_animations`, 1327-1331), but at an instant of several
+            # writes the frame this build draws is not known to be Manim's (C3's ruling: an Add at a replacement's
+            # clean-up is drawn otherwise), so such a call is refused as the others are, with no form known to build.
+            if many:
+                labels = "; ".join(label for _, label in writes)
+                what = f"{len(writes)} writes in turn" if len(writes) > 1 else "a write"
+                return (f"at frame {k} Manim makes {what} to what it follows ({labels}), and this call is that "
+                        "frame's own; this build runs no frame's call at a frame of several writes, since the frame "
+                        "it draws there may not be the one Manim draws", "merged")
+            return None
+        if many or (phase == FINISH_RESUME and any(g == CLEANUP for g, _ in writes)):
+            labels = "; ".join(label for _, label in writes)
+            what = f"{len(writes)} writes in turn" if len(writes) > 1 else "a write"
+            where = "among them" if many else "among the play's finishes and clean-ups there"
+            runs = ("this build runs no call between two writes at one frame" if len(writes) == 2 else
+                    "this build runs no call among several writes at one frame" if many else
+                    "this build runs no finish's call where a clean-up at that frame writes what it follows")
+            # a wait parts the two where one write comes before the call and one after it (it builds: the tests'
+            # back-to-back and re-added scenes); else no form is known to build
+            gs = sorted((g for g, _ in writes), key=lambda g: _RANK.get(g, len(_RANK)))
+            parted = len(gs) == 2 and None not in gs and gs[0] == CLEANUP and (
+                gs[1] != CLEANUP if phase == AFTER_LOOP else phase in _BODY and gs[1] == BEGIN)
+            cause = ("merged-frozen" if reach.timed and phase != DO else "merged-wait") if parted else "merged"
+            return (f"at frame {k} Manim makes {what} to what it follows ({labels}), and this call stands "
+                    f"{where}; {runs}", cause)
+        return None
+
     def _instant(self, reach: _Reach) -> list:
         """The writes Manim makes at the running call's frame k to what the reach follows, each
         `(group, what it is)`: `group` where it stands among the frame's writes (`CLEANUP`: a
@@ -2885,7 +2972,18 @@ class _Working:
                 out.append((BEGIN, f"the start of {_change_text(c, n)}"))
             elif a < k == b:
                 out.append((CLEANUP, f"the end of {_change_text(c, n)}"))
-        return out
+        seen: set = set()
+        for n, p in reach.keys.values():
+            if p != "visible":
+                continue
+            for item, a, b in self._replacements().get(id(n), ()):
+                if a < b == k and id(item) not in seen and _removes_source(item):
+                    # Manim takes the source off the scene's list in the clean-up
+                    # (`Scene.replace`), where the package, which hid it from the start, writes nothing
+                    seen.add(id(item))
+                    out.append((CLEANUP, f"the clean-up's removal of {_node_text(n)} by {type(item).__name__} at "
+                                         f"{_where(getattr(item, 'site', None))}"))
+        return sorted(out, key=lambda w: _RANK.get(w[0], len(_RANK)))  # in Manim's order (stable within one)
 
     def _replaced_read(self, reach: _Reach):
         """`(why, "replaced")` where the reach follows the `visible` of a node an item replaces

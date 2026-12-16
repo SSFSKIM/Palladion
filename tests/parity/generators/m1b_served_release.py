@@ -29,7 +29,8 @@ which prints one JSON line per scene (only the scenes named after it, if any).
   transform (the same instant as its begin); added before it and added back at once just after it (the same
   instant as its clean-up). The frame drawn is the one after the frame loop's updater calls (scene.py:1366-1367).
 - fade, fade_group: the fill and stroke opacity of a square set to a fill of 0.5, then faded out
-  (linear, one second), alone or as the member of a group the fade takes."""
+  (linear, one second), alone or as the member of a group the fade takes; fade_apart, fade_group_apart: with a
+  one-frame wait between the two plays."""
 
 import json
 
@@ -197,6 +198,7 @@ class TimeLeft(_Recording):
 
 class Fade(_Recording):
     group = False
+    apart = False
 
     def construct(self):
         a, m = Square().set_fill(BLUE, opacity=1.0), Dot()
@@ -205,12 +207,22 @@ class Fade(_Recording):
                                                 stroke=float(a.get_stroke_opacity())))
         self.add(subject, m)
         self.segment("set_fill", lambda: self.play(a.animate.set_fill(opacity=0.5), run_time=1, rate_func=linear))
+        if self.apart:
+            self.segment("gap", lambda: self.wait(0.1))
         self.segment("fade", lambda: self.play(FadeOut(subject), run_time=1, rate_func=linear))
         self.segment("wait", lambda: self.wait(0.5))
 
 
 class FadeGroup(Fade):
     group = True
+
+
+class FadeApart(Fade):
+    apart = True
+
+
+class FadeGroupApart(Fade):
+    group = apart = True
 
 
 if __name__ == "__main__":
@@ -228,7 +240,8 @@ if __name__ == "__main__":
                       ("finish_order", FinishOrder), ("finish_order_reversed", FinishOrderReversed),
                       ("removal_timed_frozen", RemovalTimedFrozen),
                       ("between_frozen", BetweenFrozen), ("time_left", TimeLeft), ("time_left_mul", TimeLeftMul),
-                      ("fade", Fade), ("fade_group", FadeGroup), ("replaced_never_added", ReplacedNeverAdded),
+                      ("fade", Fade), ("fade_group", FadeGroup), ("fade_apart", FadeApart),
+                      ("fade_group_apart", FadeGroupApart), ("replaced_never_added", ReplacedNeverAdded),
                       ("add_at_replacement_start", AddAtReplacementStart),
                       ("add_at_replacement_end", AddAtReplacementEnd)):
         if sys.argv[1:] and name not in sys.argv[1:]:  # the scenes named, if any

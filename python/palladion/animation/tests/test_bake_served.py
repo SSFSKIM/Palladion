@@ -319,12 +319,25 @@ def test_a_call_at_merged_presence_writes_is_refused_by_name(frames, phase, labe
                         + ("between two writes" if len(labels) == 2 else "among several writes") + " at one frame")
 
 
-def test_a_frames_own_call_at_merged_presence_writes_reads_the_frame(frames):
-    """A frame's own calls stand after every write of the instant (scene/scene.py:1366-1367): served."""
-    t, facts, package = _merged_instant(["off", "on"])
-    w = working(t, frame=10, phase=FIRST_FRAME)
-    w.compiled, w.evaluation = facts, package
-    assert w.serve(t, "value") == (1.0, 0.0)
+@pytest.mark.parametrize("phase", [FIRST_FRAME, FRAME])
+def test_a_frames_own_call_at_merged_presence_writes_is_refused(frames, phase):
+    """A frame's own calls stand after every write of the instant (scene/scene.py:1366-1367), but the frame this
+    build draws at an instant of several writes is not known to be Manim's (an Add at a replacement's clean-up is
+    drawn otherwise): refused by name (C3's ruling), and no form is known to build."""
+    t, d = ValueTracker(0.0, key="t"), Dot()
+    t.node.tween("value", to=(1.0, 0.0), during=_span(10, 10))
+    clip = t.node.clips("value")[0]
+    w = working(t.node, d.node, frame=10, phase=phase)
+    w.compiled = _Facts({}, {id(clip): bake._Merged(clip, [(bake.CLEANUP, "off"), (bake.BODY, "on")])})
+    w.evaluation = _Package(2, {(0, "value"): {9: (1.0, 0.0), 10: (1.0, 0.0)}})
+    with pytest.raises(DiagnosticError) as e:
+        bake.Builder(w).call(d, [(lambda m: m.set_x(t.get_value()), None)], 10)
+    assert re.fullmatch(r".*BAKE_ANIMATED_READ: .* reads value of Tracker\['t'\], at frame 10 Manim makes 2 writes "
+                        r"in turn to what it follows \(off \(value of Tracker\['t'\]\); on \(value of "
+                        r"Tracker\['t'\]\)\), and this call is that frame's own; this build runs no frame's call at a "
+                        r"frame of several writes, since the frame it draws there may not be the one Manim draws\. "
+                        + _NO_FORM + _FIX, str(e.value), re.S), str(e.value)
+    assert w.why[(id(t.node), "value")].cause == "merged"
 
 
 def test_a_read_that_follows_merged_writes_through_another_value_is_refused(frames):
@@ -524,12 +537,12 @@ def _built(pld_ir, s, tmp_path, name="scene"):
         return got, golden.Evaluated(pld_ir, s, tmp_path, name)
 
 
-def _ramps(gap: bool, clock: str = "manim", first: float = 1.0):
+def _ramps(gap: bool, clock: str = "manim", first: float = 1.0, wait: float = 1.0):
     t = ValueTracker(0.0, key="t")
     d = Dot()
     d.node.key = "d"
     d.add_updater(_follower(t))
-    tl = [t.animate(run_time=1.0).set_value(first)] + ([Wait(1.0)] if gap else []) + \
+    tl = [t.animate(run_time=1.0).set_value(first)] + ([Wait(wait)] if gap else []) + \
         [t.animate(run_time=1.0).set_value(2.0), Wait(0.5)]
     return _scene(d, timeline=Sequential(*tl), clock=clock)
 
@@ -569,6 +582,16 @@ def test_back_to_back_animations_of_a_read_tracker_are_refused_where_they_meet(p
 def test_the_remedy_for_back_to_back_animations_builds(pld_ir, tmp_path):
     """The fix line's remedy: a wait between the two animations."""
     _built(pld_ir, _ramps(gap=True), tmp_path)
+
+
+def test_the_remedy_for_back_to_back_animations_builds_as_worded(pld_ir, tmp_path):
+    """The remedy as the refusal words it, a Wait of one frame between the two animations
+    (`test_back_to_back_animations_of_a_read_tracker_are_refused_where_they_meet`). It builds, and each frame draws
+    the value it served."""
+    got, ev = _built(pld_ir, _ramps(gap=True, wait=1 / FPS), tmp_path)
+    assert any(v.phase == AFTER_LOOP and v.frame == 10 for v in got.served)
+    for k in range(len(ev.frames)):
+        assert ev.prop("d", "translation", k)[0] == pytest.approx(ev.prop("t", "value", k)[0], abs=1e-12), k
 
 
 def _do_at_a_set(apart: bool):
@@ -746,6 +769,9 @@ RELEASE_FADE = [  # (fill, stroke) of the square: set_fill(opacity=0.5), FadeOut
     (0.04999999999999999, 0.09999999999999998), (0.5, 1.0),
     (0.5, 1.0), (0.5, 1.0), (0.5, 1.0), (0.5, 1.0), (0.5, 1.0), (0.5, 1.0), (0.5, 1.0),
 ]
+# the same with a one-frame wait between the two plays (tests/parity/goldens/m1b_served_release_fade_apart.jsonl):
+# its three calls hold the fill's end
+RELEASE_FADE_APART = RELEASE_FADE[:11] + [(0.5, 1.0)] * 3 + RELEASE_FADE[11:]
 
 
 def _presence_scene():
@@ -1001,6 +1027,89 @@ def test_a_read_of_a_replaced_source_during_its_play_is_refused_by_name(pld_ir, 
     assert seen[:12] == [True] * 12 and seen[12:] and not any(seen[12:]), seen
 
 
+def _readded_after_replacing(remedy: bool = False):
+    """A dot at x = -2 on the scene, replaced by one at x = 2 (a ReplacementTransform, linear, one second) after a
+    one-second wait, added back at once (`remedy`: a frame later), then a one-second wait. Another object's updater
+    reads whether the dot shows only at the transform's after-loop call (the 23rd call, as Manim CE 0.20.1 makes
+    them: tests/parity/goldens/m1b_served_release_replacement.jsonl's add_at_replacement_end), so no read falls in
+    the play."""
+    from palladion import Add
+    from palladion.animation import ReplacementTransform
+    from palladion.rate import linear
+
+    a, b, m = Dot(), Dot(), Dot()
+    a.node.key, b.node.key, m.node.key = "a", "b", "m"
+    a.set_x(-2.0)
+    b.set_x(2.0)
+    calls, seen = [], []
+
+    def look(mob, dt):
+        calls.append(None)
+        if len(calls) == 23:
+            seen.append(bool(a.visible))
+        mob.set_x(0.0)
+
+    m.add_updater(look)
+    tl = [Wait(1.0), ReplacementTransform(a, b, run_time=1.0, rate_func=linear), *([Wait(1 / FPS)] if remedy else []),
+          Add(a), Wait(1.0)]
+    return _scene(a, m, timeline=Sequential(*tl)), seen
+
+
+def test_a_read_between_a_replacements_clean_up_and_an_add_of_its_source_is_refused(pld_ir, tmp_path):
+    """At the transform's end Manim takes the source off the scene's list in its clean-up (`Scene.replace`), then
+    the Add puts it back: two writes, though the package, which hid the source from the start, writes only the
+    Add's. The after-loop call between them is refused by name; its remedy, a frame between the transform and the
+    Add, builds and reads the source gone, as Manim's call does (on Manim's list: b alone)."""
+    s, _ = _readded_after_replacing()
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ .*, which reads visible "
+                        r"of Dot\['a'\], at frame 20 Manim makes 2 writes in turn to what it follows \(the clean-up's "
+                        r"removal of Dot\['a'\] by ReplacementTransform at test_bake_served\.py:\d+; .*\), and this "
+                        r"call stands among them; this build runs no call between two writes at one frame\. " + _WAIT
+                        + _FIX, str(e.value), re.S), str(e.value)
+    s, seen = _readded_after_replacing(remedy=True)
+    _built(pld_ir, s, tmp_path)
+    assert seen == [False], seen
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["a group of shapes", "a group holding an object with a node"])
+def test_a_read_of_a_replaced_groups_visibility_during_its_play_is_refused(pld_ir, nested):
+    """A group without a node of its own replaced by another (a supported shape: test_transform_family.py): its
+    visibility, read during the play, is refused by name at the handle's own read, before its flag is given, as a
+    node's is (`test_a_read_of_a_replaced_source_during_its_play_is_refused_by_name`)."""
+    from palladion import Circle, Square, Triangle, VGroup, VMobject
+    from palladion.animation import ReplacementTransform
+    from palladion.rate import linear
+
+    if nested:
+        holder = VMobject()
+        holder.add(Square(1.0))
+        src = VGroup(holder, Circle())
+    else:
+        src = VGroup(Square(1.0), Circle())
+    target, m = VGroup(Triangle(), Circle(0.3), Square(0.4)), Dot()
+    m.node.key = "m"
+    seen = []
+
+    def look(mob, dt):
+        on = bool(src.visible)
+        seen.append(on)
+        mob.set_x(1.0 if on else 0.0)
+
+    m.add_updater(look)
+    s = _scene(src, m, timeline=Sequential(Wait(1.0), ReplacementTransform(src, target, run_time=1.0,
+                                                                           rate_func=linear), Wait(1.0)))
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ reads visible of "
+                        r"VGroup\(<(Square|VMobject)>, <Circle>\), it is what ReplacementTransform at "
+                        r"test_bake_served\.py:\d+ replaces from frame 10 to "
+                        r"frame 20: .*Read whether the object shows before that play or after it, not during it\."
+                        + _FIX, str(e.value), re.S), str(e.value)
+    assert len(seen) == 12, seen  # the wait's calls; none of the play's
+
+
 def test_a_read_of_a_replaced_source_never_added_is_refused_on_the_direct_read(pld_ir):
     """A source never added has a constant base (off) the bake could return before any serving: the read during the
     play is refused by name all the same, on the direct read path, before any base is returned."""
@@ -1187,9 +1296,10 @@ def test_the_remedy_for_a_read_of_time_at_a_change_builds_and_reads_the_releases
         assert seen[:len(RELEASE_TIME_LEFT_U)] == pytest.approx(RELEASE_TIME_LEFT_U, abs=1e-12)
 
 
-def _fade(group: bool):
+def _fade(group: bool, apart: bool = False):
     """A square whose fill is set to 0.5 and which then fades out (alone, or as the member of an object that holds
-    it and that the fade takes), while another object's updater reads its fill and stroke opacity."""
+    it and that the fade takes; `apart`: a one-frame wait between the two), while another object's updater reads its
+    fill and stroke opacity."""
     from palladion import FadeOut, Square, VMobject
     from palladion.rate import linear
 
@@ -1209,7 +1319,7 @@ def _fade(group: bool):
         mob.set_x(0.0)
 
     m.add_updater(look)
-    tl = [a.animate(run_time=1.0, rate_func=linear).set_fill(opacity=0.5),
+    tl = [a.animate(run_time=1.0, rate_func=linear).set_fill(opacity=0.5), *([Wait(1 / FPS)] if apart else []),
           FadeOut(subject, run_time=1.0, rate_func=linear), Wait(0.5)]
     return _scene(subject, m, timeline=Sequential(*tl)), seen
 
@@ -1218,14 +1328,32 @@ def _fade(group: bool):
 def test_a_paint_read_under_a_fade_composes_the_opacity_and_matches_the_release(pld_ir, tmp_path, group):
     """A fade writes the node's opacity (or its holder's), which multiplies what the square paints; Manim's fade
     writes the paint itself. A paint read composes the two, so halfway through the fade the fill reads 0.25 and
-    the stroke 0.5, as the release reads them, call by call."""
-    s, seen = _fade(group)
+    the stroke 0.5, as the release reads them, call by call. A frame between the two plays (the remedy of
+    `test_a_paint_read_where_one_factor_ends_as_another_begins_is_refused`) keeps their writes apart."""
+    s, seen = _fade(group, apart=True)
     got, _ = _built(pld_ir, s, tmp_path)
-    assert len(seen) == len(RELEASE_FADE)
-    for k, (ours, theirs) in enumerate(zip(seen, RELEASE_FADE, strict=True)):
+    assert len(seen) == len(RELEASE_FADE_APART)
+    for k, (ours, theirs) in enumerate(zip(seen, RELEASE_FADE_APART, strict=True)):
         assert ours == pytest.approx(theirs, abs=1e-12), (k, ours, theirs)
-    assert seen[16] == (0.25, 0.5)  # halfway: the fade's fifth frame
+    assert seen[19] == (0.25, 0.5)  # halfway: the fade's fifth frame
     assert {"opacity", "fill_opacity"} <= {v.prop for v in got.served}  # each factor served, and verified
+
+
+@pytest.mark.parametrize("group", [False, True], ids=["the square faded", "the object holding it faded"])
+def test_a_paint_read_where_one_factor_ends_as_another_begins_is_refused(pld_ir, group):
+    """The fill's animation ends at frame 10 as the fade begins there: each factor of the paint read alone holds one
+    write at that instant, but what is read, their product, holds two, so the call between them (the fill's
+    after-loop call) is refused by name. Its remedy, a frame between the two plays, builds and reads what the
+    release reads (`test_a_paint_read_under_a_fade_composes_the_opacity_and_matches_the_release`)."""
+    s, _ = _fade(group)
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ .*, which reads "
+                        r"fill_opacity of Square\['a'\], at frame 10 Manim makes 2 writes in turn to what it follows "
+                        r"\(the end of the animation of fill_opacity of Square\['a'\] at test_bake_served\.py:\d+; the "
+                        r"start of the animation of opacity of .* at test_bake_served\.py:\d+\), and this call stands "
+                        r"among them; this build runs no call between two writes at one frame\. " + _WAIT + _FIX,
+                        str(e.value), re.S), str(e.value)
 
 
 def test_a_paint_a_bake_writes_under_a_fade_is_not_given(frames):

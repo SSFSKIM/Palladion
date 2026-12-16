@@ -276,6 +276,13 @@ class Call:
 
     def visible(self, h):
         if h.node is None:
+            # a group without a node: its members' nodes, where a replacement takes one off the screen
+            # during its play, are refused by name before the handle's own flag is read (`_Working`)
+            replaced = getattr(self.reads.source, "replaced_visible", None)
+            nodes = [m.node for m in h.get_family() if m is not h and m.node is not None]
+            hit = replaced(nodes) if replaced is not None and nodes else None
+            if hit is not None:
+                self.refuse(self._unserved(f"visible of {h!r}", hit, "visible"))
             return h.__dict__.get("_visible", True)
         return self.read(h.node, "visible")[0] != 0
 
