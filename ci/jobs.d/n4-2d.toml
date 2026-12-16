@@ -147,6 +147,17 @@ blobs = "ci/blobs/k9.json"
 run = 'echo "n4-2d-resit: PLD_REHEARSAL=${PLD_REHEARSAL:-0}${PLD_REHEARSAL:+ (a rehearsal: its artifacts are never offered and never refit into a row)}"; rc=0; { PLD_N4_2D_EXECUTORS=metal cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover && cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes sweep; } || rc=$?; echo "n4-2d-resit: wall ${SECONDS} s, exit $rc"; exit $rc'
 timeout = 40
 
+# The re-sit's rehearsal: n4-2d-resit with PLD_REHEARSAL=1 set in its run line, so its first line says it is a rehearsal
+# (tools/gate run forwards no environment to the mini). It exists for that line alone and measures exactly what
+# n4-2d-resit measures; a rehearsal's artifacts are never offered or refit into a row.
+[[job]]
+name = "n4-2d-resit-rehearsal"
+hosts = ["mac"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'export PLD_REHEARSAL=1; echo "n4-2d-resit: PLD_REHEARSAL=${PLD_REHEARSAL:-0}${PLD_REHEARSAL:+ (a rehearsal: its artifacts are never offered and never refit into a row)}"; rc=0; { PLD_N4_2D_EXECUTORS=metal cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover && cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes sweep; } || rc=$?; echo "n4-2d-resit: wall ${SECONDS} s, exit $rc"; exit $rc'
+timeout = 40
+
 # The judge of a row (Metal on the mini alone): production's rows over the corpus, validated over the covering subset,
 # then every frame timed unvalidated, each frame's resolve chunks bracketed once as a run and judged by N3's judge_runs
 # ((a), on a Calibrated row) and the bound at run level.
