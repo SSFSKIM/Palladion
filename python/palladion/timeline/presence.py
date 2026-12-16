@@ -1296,11 +1296,14 @@ class PresenceMixin:
         return ("end", id(iv))
 
     def _ends_parallel(self, item: Item, parent: Parallel) -> bool:
-        """Whether `item`, a child of `parent`, ends where the Parallel does, as the tree
-        states it: every child is a leaf of a fixed length (none pinned, none held by an
-        `until`), the Parallel has no `until` of its own, and `item`'s length is the
-        longest. A Parallel ends with its latest child, so the longest child's end is its
-        end (a play's morph ending where the zero-length removal after the play begins)."""
+        """Whether `item`, a child of `parent`, ends where the Parallel does: every child is a
+        leaf of a fixed length (none pinned, none held by an `until`), the Parallel has no
+        `until` of its own, `item`'s length is the longest, and nothing holds the Parallel
+        past its children. Fixed lengths do not prove that alone: a later pin or `until`
+        holds a Parallel past its leaves' ends (`Sequential(Parallel(FadeOut(a),
+        FadeOut(b)), FadeIn(a).until(3))` ends the fades at 1 s and the Parallel at 2 s). So
+        where the compile read a solve, its two solved ends decide; without one, only a tree
+        with no pin and no `until` anywhere, where every end is at its earliest."""
         if id(parent) not in self.intervals or parent._until is not None:
             return False
         fixed = self.__dict__.get("fixed_flicks", {})
@@ -1314,7 +1317,14 @@ class PresenceMixin:
                 return False
             lengths.append(f)
         own = self.intervals.get(id(item))
-        return own is not None and fixed.get(id(own)) == max(lengths)
+        if own is None or fixed.get(id(own)) != max(lengths):
+            return False
+        solved = self.model_frames()
+        if solved is not None:
+            mine, theirs = solved.get(id(parent)), solved.get(id(item))
+            if mine is not None and theirs is not None:
+                return mine[1] == theirs[1]
+        return not any(it._at is not None or it._until is not None for it in self.items)
 
     def paint_order(self, slots: dict, after: dict) -> None:
         root = self.core.root

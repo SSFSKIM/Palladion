@@ -3,13 +3,15 @@ what begins; at an interval of length 0, the timeline's order), since two steps 
 property at one instant have no order the engine can take (AMBIGUOUS_PREDECESSOR). A play's
 longest child of a fixed length ends where the play does: a morph's arrival at its end and a
 removal of no length after the play are one instant (sweep: `self.remove(*mA.get_family())`
-after the play that morphed the rows, as a `FadeOut(..., run_time=0)`)."""
+after the play that morphed the rows, as a `FadeOut(..., run_time=0)`). Fixed lengths alone
+do not prove it: a pin or an `until` later in the tree can hold the play past its leaves, so
+without a solve the merge needs a tree with neither (the solved route is `test_solve.py`'s)."""
 
 from __future__ import annotations
 
 import pytest
 
-from palladion import Circle, FadeOut, ReplacementTransform, Square
+from palladion import Circle, FadeIn, FadeOut, ReplacementTransform, Square
 from palladion.ir import schema_fb as fb
 from palladion.timeline import Parallel, Scene, Sequential, Wait
 
@@ -43,3 +45,17 @@ def test_writes_at_other_instants_stay_two(morph, removal) -> None:
     m = _scene(morph, removal)
     steps = m.clips(m.node("t0"), P.Visible)
     assert [c.end for c in steps] == [(1.0,), (0.0,)], steps
+
+
+def test_a_later_until_keeps_the_removal_where_the_fades_end(windows_route) -> None:
+    """`FadeIn(a).until(3)` holds the Parallel of one-second fades to 2 s: `a`'s removal at the
+    fades' end (1 s) and its introduction at 2 s are two writes, so `a` is off between them."""
+    a, b = Square(), Circle()
+    a.node.key = "a"
+    s = Scene(fps=30)
+    s.add(a, b)
+    back = FadeIn(a)
+    back.until(3)
+    s.timeline = Sequential(Parallel(FadeOut(a), FadeOut(b)), back, Wait(1))
+    m = Model(s.to_wire())
+    assert [c.end for c in m.clips(m.node("a"), P.Visible)] == [(0.0,), (1.0,)]

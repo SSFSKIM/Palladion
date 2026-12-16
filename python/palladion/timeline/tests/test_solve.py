@@ -509,6 +509,44 @@ def test_b6_a_merged_play_held_past_its_leaves_reads_its_off_edge_at_the_leaves_
     assert comp.solved_frame(span.off.item, "end") == 30
 
 
+@pytest.mark.parametrize("shape", ["a later until", "a nested later pin"])
+def test_a_parallel_held_past_its_leaves_keeps_the_removal_at_the_leaves_end(monkeypatch, needs_solver, shape) -> None:
+    """Presence merges writes the tree puts at one instant, and a Parallel's longest fixed
+    leaf ends where the Parallel does only where nothing holds the Parallel: here a later
+    `until`, or a pin after the group the Parallel is nested in, holds it past its one-second
+    fades, so `a`, taken off at the fades' end, stays off until its FadeIn starts."""
+    from .listdiff import Read
+    from .wiremodel import Model
+
+    s = TL.Scene(fps=30)
+    a, b, d, x = P.Square(), P.Circle(), P.Star(), P.Triangle()
+    a.node.key = "a"
+    s.add(a, b)
+    out, back = P.FadeOut(a), P.FadeIn(a)
+    if shape == "a later until":
+        back.until(3)
+        s.timeline = TL.Sequential(TL.Parallel(out, P.FadeOut(b)), back, P.Wait(1))
+    else:
+        late = P.FadeIn(x)
+        late.at(5.0)
+        s.timeline = TL.Sequential(TL.Parallel(TL.Sequential(TL.Parallel(out, P.FadeOut(b)), back), P.FadeIn(d)), late)
+    edges: dict = {}
+    real = C.Compiler.presence
+
+    def presence(self):  # the solved edges, read while compiling
+        edges["off"], edges["on"] = self.solved_frame(out, "end"), self.solved_frame(back, "start")
+        return real(self)
+
+    monkeypatch.setattr(C.Compiler, "presence", presence)
+    wire = s.to_wire()
+    off, on = edges["off"], edges["on"]
+    assert (off, on) == ((30, 60) if shape == "a later until" else (30, 120))  # the Parallel is held
+    read = Read(Model(wire), dict(enumerate(solve.solved_frames(wire).intervals)))
+    i = read.model.node("a")
+    assert read.prop(i, fb.PropertyId.Visible, off - 1)[0] == 1.0  # fading out
+    assert read.prop(i, fb.PropertyId.Visible, (off + on) // 2)[0] == 0.0  # off until the FadeIn (45 at 30 fps)
+
+
 def test_b1_the_declaration_pass_on_the_solved_route_reads_the_solved_lists(beyond_proved, needs_solver) -> None:
     """B1's step 5: where a solve is read the declaration pass follows it, so a handle's
     `_declare_steps` that asks `on_lists` gets the solved answer (the merged clean-up at the
