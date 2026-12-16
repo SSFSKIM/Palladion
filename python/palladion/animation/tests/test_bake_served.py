@@ -506,6 +506,60 @@ def test_a_package_that_evaluates_a_served_value_otherwise_fails_by_name(pld_ir,
         bake.verify(got, other.package)
 
 
+def _tampered(got):
+    """`got` with one served value off by its last bit."""
+    import math
+
+    v = got.served[len(got.served) // 2]
+    bad = dataclasses.replace(v, value=(math.nextafter(v.value[0], math.inf), *v.value[1:]))
+    return dataclasses.replace(got, served=tuple(bad if w is v else w for w in got.served)), v
+
+
+def _built_wire(pld_ir, wire: bytes, tmp_path, name: str) -> Path:
+    w, pkg = tmp_path / f"{name}.wire", tmp_path / f"{name}.pldn"
+    w.write_bytes(wire)
+    subprocess.run([pld_ir, "build", str(w), "-o", str(pkg)], check=True, capture_output=True)
+    return pkg
+
+
+def test_a_tampered_sample_fails_the_build_of_the_compile_that_played_it(pld_ir, tmp_path):
+    """The build path itself: the samples provided, the compile that plays them, `pld-ir build` of its wire, and
+    the build's acceptance of the package (`bake.accept`): a served value off by one bit refuses the package."""
+    s = _ramps(gap=True)
+    with bake.forced(s):
+        got = bake.record(s)
+    bad, v = _tampered(got)
+    bake.provide(s, bad)
+    with bake.forced(s):
+        wire = s.to_wire()
+    pkg = _built_wire(pld_ir, wire, tmp_path, "tampered")
+    with pytest.raises(DiagnosticError, match=rf"BAKE_SERVED_READ_DIFFERS: the bake gave a step value of "
+                                              rf"Tracker\['t'\] at frame {v.frame} as .*, and the package built "
+                                              rf"evaluates it as .* at frame {v.at}\."):
+        bake.accept(s, pkg)
+    assert bake.played(s) is None  # taken: the next build of a compile that played nothing checks nothing
+    bake.provide(s, got)  # the samples as recorded: the same path accepts its package
+    with bake.forced(s):
+        wire = s.to_wire()
+    bake.accept(s, _built_wire(pld_ir, wire, tmp_path, "true"))
+
+
+def test_the_release_grid_accepts_its_package_as_a_build_does(pld_ir, tmp_path, monkeypatch):
+    """The release grid's baked path builds through `release_grid.evaluate`, which accepts the package: a played
+    sample that differs is the case's error, not a match."""
+    from . import release_grid as G
+
+    s = _ramps(gap=True)
+    with bake.forced(s):
+        got = bake.record(s)
+    bad, _ = _tampered(got)
+    bake.provide(s, bad)
+    with bake.forced(s):
+        wire = s.to_wire()
+    with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS"):
+        G.evaluate(pld_ir, wire, tmp_path, s)
+
+
 def test_a_package_shorter_than_the_served_frames_fails_by_name(pld_ir, tmp_path):
     """`pld-ir evaluate` refuses a range past the package's end before it prints a frame: that refusal is the
     build's by name (the package has no such frame), not a failure of the tool."""
@@ -633,7 +687,7 @@ def test_the_cloud_draws_the_releases_dots(pld_ir, tmp_path, golden_path, extra,
 # -- determinism: two fresh builder runs, one package ---------------------------------------------------------------
 
 _CLOUD_TWICE = textwrap.dedent('''
-    import hashlib, sys
+    import hashlib, subprocess, sys
     sys.path.insert(0, sys.argv[1])
     from palladion.animation import bake
     from palladion.animation.tests.m1b import cloud_sdk
@@ -642,7 +696,12 @@ _CLOUD_TWICE = textwrap.dedent('''
         s = cloud_sdk.make(clock)
         got = bake.record(s)
         bake.provide(s, got)
-        print(clock, len(got.served), hashlib.sha256(s.to_wire()).hexdigest())
+        wire = s.to_wire()
+        # the build of the wire, accepted as a build accepts one: every served value checked against it
+        pkg = f"{clock}.pldn"
+        subprocess.run([sys.argv[2], "build", "/dev/stdin", "-o", pkg], input=wire, check=True, capture_output=True)
+        bake.accept(s, pkg)
+        print(clock, len(got.served), hashlib.sha256(wire).hexdigest())
 ''')
 
 
@@ -652,7 +711,7 @@ def test_a_cloud_with_served_reads_builds_to_the_same_bytes_in_two_fresh_process
     script = tmp_path / "twice.py"
     script.write_text(_CLOUD_TWICE)
     env = {**os.environ, "PYTHONHASHSEED": "0", "PALLADION_PLD_IR": pld_ir}
-    runs = [subprocess.run([sys.executable, str(script), str(ROOT / "python")], capture_output=True, text=True,
-                           env=env, check=True, cwd=tmp_path).stdout.splitlines() for _ in range(2)]
+    runs = [subprocess.run([sys.executable, str(script), str(ROOT / "python"), pld_ir], capture_output=True,
+                           text=True, env=env, check=True, cwd=tmp_path).stdout.splitlines() for _ in range(2)]
     assert runs[0] == runs[1]
     assert all(int(line.split()[1]) > 0 for line in runs[0])  # each run was served reads

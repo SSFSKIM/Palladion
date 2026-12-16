@@ -198,8 +198,21 @@ def _preorder(root) -> list:
 
 def played(scene):
     """The samples the last compile of `scene` played (`provide`'s), taken: for the build
-    that checks them against its package (`verify`); None where none was played since."""
+    that checks them against its package (`accept`); None where none was played since."""
     return _PLAYED.pop(scene, None)
+
+
+def accept(scene, package) -> None:
+    """The build's acceptance of `package`, built from the last compile of `scene`: where that
+    compile played a bake's samples (`provide`), every value the bake served its steps is
+    checked against the package (`verify`), and a value that differs refuses it
+    (`BAKE_SERVED_READ_DIFFERS`); a compile that played none needs nothing. Every path that
+    builds a package from a compile calls it before it uses the package (the runner's build,
+    the release grid's, the tests' `golden.Evaluated`): verifying is part of building from
+    played samples, never a step a caller may leave out."""
+    samples = played(scene)
+    if samples is not None:
+        verify(samples, package)
 
 
 def provide(scene, samples: Samples) -> None:
@@ -2920,7 +2933,7 @@ def _shown(comps) -> str:
 
 
 __all__ = ["Builder", "Samples", "Served", "Track", "forced", "played", "provide", "record", "scene_seed",
-           "seed_generators", "verify"]
+           "seed_generators", "verify", "accept"]
 
 # a dataclass's fields are read by the runner's hand-over (stage 2)
 _FIELDS = tuple(f.name for f in dataclasses.fields(Track))
