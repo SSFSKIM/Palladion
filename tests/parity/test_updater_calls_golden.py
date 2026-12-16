@@ -450,6 +450,27 @@ GRAMMAR = [
         9-11 2 update_to_time: n@original
         12 2 play_internal: n@original
     """),
+    Case(12, "member of a suspended holder: AnimationGroup(Indicate(P), Succession(Indicate(C), Wait)), 0.3, 0.1 and 0.1 s: C resumed by its Indicate's finish while P's Indicate runs",
+         (P(0.3), W(0.1),), (), """
+        3 0 finish: C@original
+        3-8 0 update_to_time: C@original, C@original
+        9 0 finish: C@original, P@original, C@original, C@original, P@original, C@original, C@original, C@original, P@original, C@original, C@original
+        9 0 play_internal: P@original, C@original, C@original
+        9 1 compile_animation_data: P@original, C@original, C@original
+        9-11 1 update_to_time: P@original, C@original, C@original
+        12 1 play_internal: P@original, C@original, C@original
+    """),
+    Case(12, 'member of a suspended holder: ResumeUpdating(C, recursive=False) with P suspended, then a play of P with suspend_mobject_updating=False and a wait',
+         (P(0.1), P(0.1), W(0.1),), (), """
+        0-2 0 update_to_time: P@original, C@original
+        3 0 play_internal: P@original, C@original
+        3 0.5 resume_updating: C@original
+        3-5 1 update_to_time: C@M.starting_mobject member, C@M.target_mobject member, C@M.target_copy member, C@original
+        6 1 play_internal: C@original
+        6 2 compile_animation_data: C@original
+        6-8 2 update_to_time: C@original
+        9 2 play_internal: C@original
+    """),
 ]
 NAMES = [c.name for c in GRAMMAR]
 VALUES = {  # per case, the sha256 of its calls' `value` vector as little-endian float64 bytes
@@ -497,6 +518,8 @@ VALUES = {  # per case, the sha256 of its calls' `value` vector as little-endian
     'resume_counts: a non-dt updater listed before a dt updater on a holder P, whose child C has a dt updater; a single .animate on P': "474b351d13b349f2dc6578575387977531629a951401c216bc451221d6ebec4b",
     'forked number: n += dt under FadeOut': "6bdf2938237b08805d2af42a884fc69c833cad891efa3e05c65512e279af3ffc",
     'forked number: n += dt under .animate.shift': "a39e272ce41d3d172edb5199ea7aaed9a0a9951871970705abee0e50c376f862",
+    "member of a suspended holder: AnimationGroup(Indicate(P), Succession(Indicate(C), Wait)), 0.3, 0.1 and 0.1 s: C resumed by its Indicate's finish while P's Indicate runs": "6a32b9c3c7826989f8268e513e271aa07645ed0ef714367a23782838f2b446d9",
+    'member of a suspended holder: ResumeUpdating(C, recursive=False) with P suspended, then a play of P with suspend_mobject_updating=False and a wait': "45e16c21442f40b8e45eefe4029ed2e893ddfd0b8d0f57d65f8361ea3e883d4d",
 }
 CASES = {c["name"]: c for c in GOLDEN["cases"]}
 
@@ -539,7 +562,7 @@ def test_header():
 def test_the_golden_holds_exactly_the_grammar_in_order():
     """Catches a case dropped, added, renamed or moved, or one whose scene items changed."""
     assert [(c["row"], c["name"]) for c in GOLDEN["cases"]] == [(c.row, c.name) for c in GRAMMAR]
-    assert sorted({c.row for c in GRAMMAR}) == list(range(1, 12))  # every row of the golden-gaps list
+    assert sorted({c.row for c in GRAMMAR}) == list(range(1, 13))  # the golden-gaps list's rows, and row 12
     for c in GRAMMAR:
         got = [(k, float(decode(rt)[0])) for k, rt in CASES[c.name]["items"]]
         assert got == [(it.kind, it.run_time) for it in c.items], c.name

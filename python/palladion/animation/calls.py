@@ -416,20 +416,20 @@ class _Loop:
                                    float(dt) if _takes_dt(fn) else None, self.item, role, self.maker))
 
     def update(self, obj, dt: float) -> None:
-        """Manim's `Mobject.update(dt)` on an object: nothing while it is suspended, else its
-        updaters in list order, then its members'."""
-        if self.susp.get(id(obj)):
-            return
-        for fn in list(self.ups.get(id(obj), ())):
-            self.call(obj, fn, obj, dt, "original")
+        """Manim's `Mobject.update(dt)` on an object: its updaters in list order unless it is
+        suspended, then its members', each by its own suspension (`mobject.py:932-941`: a
+        member resumed alone is called through its suspended holder)."""
+        if not self.susp.get(id(obj)):
+            for fn in list(self.ups.get(id(obj), ())):
+                self.call(obj, fn, obj, dt, "original")
         for m in self.members(obj):
             self.update(m, dt)
 
     def update_copy(self, cp: _Copy, dt: float) -> None:
-        if cp.suspended:
-            return
-        for fn in cp.fns:
-            self.call(cp.source, fn, cp.bound, dt, cp.role)
+        """`update` on a play's copy of an object and its members' copies."""
+        if not cp.suspended:
+            for fn in cp.fns:
+                self.call(cp.source, fn, cp.bound, dt, cp.role)
         for k in cp.kids:
             self.update_copy(k, dt)
 
