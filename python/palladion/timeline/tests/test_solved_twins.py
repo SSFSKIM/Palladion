@@ -96,13 +96,11 @@ def test_the_solve_places_the_three_branches_and_the_scene_builds(monkeypatch, n
     assert w.owner is h["h"]
 
 
-def test_the_solve_orders_the_three_branches_with_adds_and_the_fade_is_refused_as_ordered(needs_solver) -> None:
-    """test_branches_the_solve_places_…'s scene with `Add`s timed by waits: the solve orders it
-    as its waits do (1, 3, 5 s), so the fade of `j` meets the refusal the Sequential gets
-    (`ordered`: Manim's `j` lost `t`), the order refusal's next one."""
-    e, h = _refusal("three_branches_timed_add", O.OwnerRefused)
-    assert e.kind == "ordered" and e.owner is h["j"]
-    assert str(e).startswith("The FadeOut at ") and "names, as its subject, the VGroup made at " in str(e)
+def test_the_solve_orders_the_three_branches_and_the_fade_leaves_the_target(monkeypatch, needs_solver):
+    """The timed adds order these branches like the Sequential. The new
+    target left j at replacement cleanup, before the final fade of j."""
+    comp, h = _solved(monkeypatch, "three_branches_timed_add")
+    assert comp.lens.at(comp.items[-1], h["j"]).nodes == (h["r"].node,)
 
 
 def test_the_solve_places_the_use_beside_both_replacements_and_the_scene_builds(monkeypatch, needs_solver) -> None:
@@ -127,21 +125,26 @@ def test_the_solve_puts_the_anchored_use_at_the_replacements_start_and_the_scene
 @pytest.mark.parametrize("name, kind, starts", [
     ("a2_pair_the_replay_raises_in", "in_play", "The Indicate at {ind} names, as its subject, the VGroup made at "),
     ("use_pinned_to_the_replacements_start", "in_play", "The FadeOut at {out} names, as its subject, the VGroup made "),
-    ("unordered_after_a_write", "ordered", "The .animate at {use} names, as its argument, the VGroup made at "),
-    ("p1_1_replay_that_stops", "ordered", "The FadeOut at {E_fade} names, as its subject, the VGroup made at "),
 ])
-def test_the_solve_orders_the_use_and_the_owners_refusal_follows(needs_solver, name, kind, starts) -> None:
-    """The twins of test_a2_…, test_an_order_refusal_of_a_use_pinned_…, test_every_refusal_…
-    [unordered] and test_p1_1_a_replay_that_stops_…: the solve orders the pair, and the use
-    meets the owners' refusal that order gives (its next refusal). test_p1_1's matches the
-    pinned Manim (`p1_1_yx`: the fade in of `m` first, `E` is `[t, v]`, written into)."""
+def test_the_solve_orders_the_use_but_the_source_is_still_in_flight(needs_solver, name, kind, starts):
+    """The solve orders the two uses but each still shares the replacement's cleanup."""
     e, h = _refusal(name, O.OwnerRefused)
     assert e.kind == kind
     fill = {k: _at(v) for k, v in h.items() if hasattr(v, "site") and hasattr(v, "length")}
-    if name == "p1_1_replay_that_stops":
-        fill["E_fade"] = str(e).split("The FadeOut at ", 1)[1].split(" ", 1)[0]
-        assert TO.R3["p1_1_yx"] == ["t", "v"] and e.owner is h["E"]
     assert str(e).startswith(starts.format(**fill))
+
+
+def test_the_solve_supplies_the_list_at_the_placement_start(monkeypatch, needs_solver):
+    comp, h = _solved(monkeypatch, "unordered_after_a_write")
+    assert comp.lens.at(h["use"], h["g"]).nodes == (h["t"].node, h["b"].node)
+
+
+def test_the_solve_supplies_the_list_after_a_replacement_into_the_outer_group(monkeypatch, needs_solver):
+    comp, h = _solved(monkeypatch, "p1_1_replay_that_stops")
+    assert TO.R3["p1_1_yx"] == ["t", "v"]
+    [edge] = comp.owners.edges
+    assert edge.owner is h["E"]
+    assert comp.lens.at(comp.items[-1], h["E"]).nodes == (edge.target.node, h["E"][1].node)
 
 
 def test_the_solve_orders_the_raise_pair_and_the_morphs_opacity_refusal_follows(needs_solver) -> None:

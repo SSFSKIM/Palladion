@@ -174,6 +174,7 @@ class Lens:
             self._strict.setdefault(id(h), []).append(transform)
         self._origins.update(origins)
         self._published.add(id(transform))
+        self.compiler.__dict__.pop("_subject_ids", None)  # an earlier plan could not see these nodes
 
     def at(self, item, handle, *, kind="start"):
         """Resolve lists and members separately. Only a direct use names a
@@ -235,6 +236,29 @@ class Lens:
 
     def view(self, item, handle, *, kind="start"):
         return self.at(item, handle, kind=kind).tree
+
+    def possible_subjects(self, item):
+        """A planning query, not a read through the lens.
+
+        Lists are already known. A transform before another animation may
+        still be pending in preorder. Include the authored node and results
+        published so far; never force a later plan or grant writer access.
+        """
+        ids, seen = set(), set()
+        stack = list(item.mobjects)
+        while stack:
+            h = stack.pop()
+            if id(h) in seen:
+                continue
+            seen.add(id(h))
+            if h.node is not None:
+                ids.add(id(h.node))
+            held = self.compiler.owners.held(item, h)
+            stack.extend(held.members if held is not None else members_now(h))
+            for v in self._versions.get(id(h), ()):
+                if self.compiler.before(v.play, item):
+                    stack.append(v.view)
+        return ids
 
     def readers(self, transform):
         return frozenset(self._readers.get(id(transform), ()))
@@ -299,13 +323,26 @@ class Lens:
 def prepare_items(items):
     """Decide which leaf preparations require a timeline point. Whole groups
     still prepare their introducers at hand-over, before planning begins."""
+    from .animation import played
+    from .scenelist import may_replace
+
     sources = [h for it in items if (h := getattr(it, "_result_source", None)) is not None]
     touched = {id(m) for h in sources for m in _family(h)}
+    # A replacement can change the list that contains its source, and
+    # every list searched along the way that holds its target. Neither
+    # fact means an item on the individual member should be deferred.
+    writes = [played(it) for it in items if may_replace(it)]
+    slots = {id(h) for w in writes for h in (w.mobject, w.target_mobject)}
+
+    def affected(h):
+        return (id(h) in touched or
+                (h.node is None and any(id(child) in slots for child in members_now(h))))
+
     for item in items:
         item.__dict__.pop("_deferred", None)
-        if touched and getattr(item, "_result_source", None) is None and (
+        if (touched or slots) and getattr(item, "_result_source", None) is None and (
                 hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)):
-            if any(id(m) in touched for h in item._handles() if isinstance(h, Mobject) for m in _family(h)):
+            if any(affected(m) for h in item._handles() if isinstance(h, Mobject) for m in _family(h)):
                 if getattr(item, "_requires_authored_family", False):
                     item._prepare()  # declares the inner copies; validate substitution at plan
                 else:

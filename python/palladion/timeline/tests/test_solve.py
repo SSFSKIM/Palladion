@@ -22,7 +22,7 @@ from palladion.mobject.handle import Mobject
 from palladion.timeline import compile as C
 from palladion.timeline import listpresence as LP
 from palladion.timeline import scenelist as SL
-from palladion.timeline import owners, solve
+from palladion.timeline import solve
 
 from .test_animate import square
 from .test_listpresence import _stop_of
@@ -1033,18 +1033,15 @@ def _b5_scene(into_e: bool):
     return s, E, write
 
 
-def test_b5_where_the_solved_order_writes_into_the_written_owner_the_scene_is_refused(monkeypatch,
-                                                                                      needs_solver) -> None:
-    """Two parallel edits that decide where a later replacement writes, ahead of a defaulted
-    `Write` of the owner: the solve orders them so the replacement writes into `E`, and the
-    `Write(E)` is refused (AD14's refusal of an owner Manim wrote into), so the scene never
-    builds with a count an order decided. (B5's structural rule, where a count reads the
-    model, waits for the alignment port: on trunk no count reads the model.)"""
+def test_b5_where_the_solved_order_writes_into_the_owner_write_sees_its_new_member(monkeypatch,
+                                                                                     needs_solver) -> None:
+    """The replacement changes identity, not the number Write counted."""
     s, E, write = _b5_scene(into_e=True)
-    with pytest.raises(owners.OwnerRefused) as e:
-        s.to_wire()
-    assert needs_solver[-1].order_route == "solved"
-    assert str(e.value).startswith(f"The Write at {write.site[0]}:{write.site[1]} names, as its subject, the VGroup ")
+    _, comp = _compiled(monkeypatch, s)
+    assert comp.order_route == "solved"
+    [edge] = comp.owners.edges
+    assert edge.owner is E
+    assert comp.lens.at(write, E).nodes == (edge.target.node, E[1].node)
 
 
 @pytest.mark.parametrize("into_e", [True, False])
@@ -1052,18 +1049,13 @@ def test_b5_a_defaulted_writes_count_is_the_authored_count_in_either_order(monke
                                                                            into_e) -> None:
     """The defaulted `Write(E)`'s count, and so its length and lag ratio, is the authored
     count (`creation._drawn_count`, `p` and `q`: 1 s, 0.2) in both orders of the two edits:
-    it reads no order the solve decides. Where the scene builds (the replacement writes into
-    `m`), the solved length is that count's, 30 frames."""
+    it reads no order the solve decides. Both solved lengths are 30 frames."""
     from palladion.animation.creation import _drawn_count
 
     s, E, write = _b5_scene(into_e)
     assert _drawn_count(E) == 2
-    try:
-        _, comp = _compiled(monkeypatch, s)
-    except owners.OwnerRefused:
-        assert into_e
-    else:
-        assert not into_e and comp.solved_frame(write, "end") - comp.solved_frame(write, "start") == 30
+    _, comp = _compiled(monkeypatch, s)
+    assert comp.solved_frame(write, "end") - comp.solved_frame(write, "start") == 30
     assert (write.length, write.lag_ratio) == (("fixed", 1), 0.2)
 
 

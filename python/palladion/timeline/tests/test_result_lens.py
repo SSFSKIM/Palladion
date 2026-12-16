@@ -151,3 +151,24 @@ def test_a_changed_group_can_be_morphed_then_have_a_member_replaced_again():
     assert lens.at(replace_again, z).nodes == (first[0],)
     assert lens.at(read, g).nodes == (w.node, first[1])
     assert lens.at(read, x).nodes == (x.node,)
+
+
+def test_may_change_during_sees_the_projected_subject_not_the_departed_member():
+    x, t, r = P.Square(), P.Triangle(), P.Circle()
+    g = P.VGroup(x, r)
+    replace, fade, probe = P.ReplacementTransform(x, t), P.FadeOut(g), P.Wait(1)
+    lens = lens_for(g, timeline=Sequential(replace, P.Parallel(fade, probe)))
+    assert lens.compiler.may_change_during(t.node, probe)
+    assert not lens.compiler.may_change_during(x.node, probe)
+
+
+def test_an_order_query_does_not_require_future_plans_or_keep_an_early_answer():
+    a, b = P.Square(), P.Triangle()
+    replace, fade, probe = Give(a, b), P.FadeOut(a), P.Wait(1)
+    lens = lens_for(a, timeline=P.Parallel(probe, Sequential(replace, fade)))
+    # A possible writer can come later in preorder. No result is read
+    # and no write permission is granted by this conservative query.
+    assert lens.compiler.may_change_during(a.node, probe)
+    result, = replace.give(lens)
+    assert lens.compiler.may_change_during(result, probe)
+    assert not lens.permits(fade, result)

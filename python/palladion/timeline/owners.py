@@ -30,20 +30,16 @@ anything (`membership.members_now`), and no handle is changed. A write in anothe
 of a `Parallel` that the tree does not order against an item is kept too
 (`Owners.unordered`): which of the two comes first is the solve's.
 
-**The refusal** (`refuse`) is the table's one consumer, asked once, at the start of the
-compile: an item whose subject, an argument or any handle it names (`Item._handles`, and
-what an animation group's own constructor names, `_operands`) reaches, through its
-authored family at any depth, an owner whose members Manim had changed by its start is
-refused, and so is one whose clean-up takes off such an owner (its subjects, not what it
-only reads); a fade that also names the targets beside the owner (`FadeOut(g, t)`) is
-refused as any other use. An owner Manim did not write into is never refused, nor one
-whose members a later replacement put back as authored. Where Manim raises, the items the tree proves after
-the raise are not judged (no picture of Manim's exists past it); every other item is. A
-scene the model stops in, or may stop in (a play takes TransformMatchingShapes' internal
-groups apart, which it does not port), is refused (`ModelStopped`, `_stopped`).
-`OrderRefused` from the model is the compile's refusal, unchanged. An author's live read
-of such an owner (`.live`, `at_start`, `.always`) is not judged here: it reads the
-authored members, as before this table (AD14: the lens head's).
+**Using the table.** `refuse` classifies affected operands. An ordered
+plain-group use is prepared against `Lens.at` and removed according to the
+list at cleanup; `live_owners` instead follows the list through time. A
+node-owning ancestor cannot be rebuilt by changing a collection's slots.
+Similarly, an item that declares its own members at construction cannot
+consume a different list in planning. Those cases, a cleanup-only change
+whose in-flight drawable the item cannot write, and an unordered use keep
+the refusal with its facts. Where Manim raises, the items the tree proves
+after the raise are not judged. A stop in the model is `ModelStopped`;
+`OrderRefused` from the model reaches the compile unchanged.
 
 A message names a handle by its class and the line that made it (`_desc`), and an item
 by its class and line (a copy by the line that copied it): never by source text the SDK
@@ -359,8 +355,7 @@ def table(compiler) -> Owners:
 
 # -- the refusal ---------------------------------------------------------------------------
 def refuse(compiler) -> None:
-    """The refusal (the module's docstring), raising `OwnerRefused` at the first item, in
-    authored order, that uses an owner Manim wrote into."""
+    """Mark items requiring a projected list. Refuse the first unsupported use."""
     owners: Owners = compiler.owners
     if owners.unfollowed:
         raise _unfollowed(owners.unfollowed[0])

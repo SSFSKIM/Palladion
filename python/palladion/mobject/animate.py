@@ -939,6 +939,7 @@ class _View:
         endpoint = getattr(type(self._real), "box_node", None)
         if endpoint is not None:
             node = endpoint(self._real)
+
         def box(d):
             read = node.read_box(which, d, captured=c)
             if family is not None:

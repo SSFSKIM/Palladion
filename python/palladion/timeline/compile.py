@@ -230,8 +230,8 @@ class Compiler(PresenceMixin):
         """Per timeline item, which owners Manim's clean-up has written into by its start and
         what each holds then (`owners.py`): the timeline as authored, played once through
         Manim's scene lists. The compile makes it once the solve is read (`compile`, step
-        4), and its one consumer is `owners.refuse`, there; asked of a compiler that has not
-        compiled, it is made then, from the tree alone."""
+        4), before the lens reads it. Asked of a compiler that has not compiled, it is made
+        then, from the tree alone."""
         got = self.__dict__.get("_owners")
         if got is None:
             got = self.__dict__["_owners"] = owners.table(self)
@@ -583,7 +583,7 @@ class Compiler(PresenceMixin):
             raise solve.NoSolverAnswered(solve.why_missing())
         if not solving:
             self.__dict__["_owners"] = owners.table(self)
-            owners.refuse(self)  # the one place the compile reads the owners' table
+            owners.refuse(self)
         self._check_frame_clock()
         self.present = self._present_now()
         if not solving:  # where a solve is read, the declaration pass follows it (B1's step 5, below)
@@ -2927,7 +2927,10 @@ class Compiler(PresenceMixin):
                     or self._before(other, item) or self._before(item, other):
                 continue
             if id(other) not in subjects:
-                subjects[id(other)] = {id(x) for x in other.subjects()}
+                if self.owners or "lens" in self.__dict__:
+                    subjects[id(other)] = self.lens.possible_subjects(other)
+                else:
+                    subjects[id(other)] = {id(x) for x in other.subjects()}
             if subjects[id(other)] & ids:
                 return True
         return False

@@ -110,11 +110,11 @@ def test_deferred_setup_can_make_its_own_collection_but_not_edit_an_authored_one
 
     class CheckingFade(P.FadeOut):
         def _set_up(self):
-            if self.mobject is not group:
-                temp = P.VGroup(*self.mobject.submobjects)
-                assert list(temp.submobjects) == [t, r]
-                if self.attempt:
-                    group.add(P.Dot())
+            assert self.mobject is not group  # never a first, stale hand-over
+            temp = P.VGroup(*self.mobject.submobjects)
+            assert list(temp.submobjects) == [t, r]
+            if self.attempt:
+                group.add(P.Dot())
             return super()._set_up()
 
     scene = P.Scene(fps=10)
