@@ -441,11 +441,15 @@ public:
         // consumes them there, or ends the frame.
         ReadsInHook,
         // A scope is stalled: nothing returns there unless one of the frames holding memory in it ends. The caller
-        // ends one of them, this frame or another, by its own order. The answer is for a caller that can end any
-        // frame in the scope (callers sharing a scope arbitrate among themselves), and it does not readmit a frame
-        // it ended for this reason before a surviving waiter has retried. It rests on the holders' contract: a frame
-        // or a readback hold that holds memory and is not waiting is eventually ended or dropped by its holder
-        // without needing a waiting frame to progress. (Declared; not yet answered.)
+        // ends one or more of them, this frame or others, by its own order. The answer is for a caller that can end
+        // any frame in the scope (callers sharing a scope arbitrate among themselves), and that caller keeps two
+        // conditions: (i) a survivor: at least one frame holding memory in the scope is not ended by it; (ii)
+        // readmission after service: a frame it ended on this answer is not readmitted to the scope before a frame
+        // that survived has been served there since (a placement, admission or grow of it answered None, or it
+        // completed or was ended for another reason). It rests on the holders' contract: a frame or a readback hold
+        // that holds memory and is not waiting is eventually ended or dropped by its holder without needing a
+        // waiting frame to progress. A caller in which at most one frame per scope waits while holding memory never
+        // receives it. (Declared; not yet answered.)
         AHolderEnds,
         // This frame's own loans are the obstacle; a redo admitted without loans (Reservation::noLoan) does not meet
         // it. (Declared; not yet answered.)
