@@ -176,7 +176,7 @@ void checked_sweep(const TempFile& file, const std::vector<NamedSpec>& specs, co
   ASSERT_TRUE(writer.open(file.path, specs));
   for (const auto& p : points) ASSERT_TRUE(writer.add(p));
   ASSERT_TRUE(writer.close());
-  const auto fit = calibrate_cost(points, specs.front().spec);
+  const auto fit = calibrate_named_cost(points, specs.front());
   if (fit.provenance == Cost::Provenance::Calibrated) {
     if (sweep_error.empty()) {
       ASSERT_TRUE(writer.verdict(specs.front().name, check_fixture(fit, points), chain));
@@ -280,14 +280,47 @@ TEST(CalibrateIo, AReplayWithoutLoweredChargesCannotPassTheSweep) {
   for (const auto& point : points) ASSERT_TRUE(writer.add(point));
   ASSERT_TRUE(writer.close());
   std::string error;
+  EXPECT_FALSE(check_fixture(numerical, points).errors().empty());  // anonymous numerical fit
   EXPECT_FALSE(writer.verdict(specs.front().name, numerical.envelope, "", "", &error));
   EXPECT_NE(error.find("lowered"), std::string::npos);
   EXPECT_EQ(calibration_status(file.path).state, CalibrationState::Pending);
 }
 
+TEST(CalibrateIo, MeasuredProofBelongsOnlyToItsNamedSpecAndExactPoints) {
+  auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  specs.back().spec = specs.front().spec;  // even two identical numerical fits have different names
+  const auto points = filter_sweep();
+  const auto& publish = specs.front();
+  const TempFile file;
+  CalibrationArtifactWriter writer;
+  ASSERT_TRUE(writer.open(file.path, specs));
+  ASSERT_TRUE(writer.note("not an input to the fit"));
+  for (const auto& point : points) ASSERT_TRUE(writer.add(point));
+  ASSERT_TRUE(writer.close());
+  const auto sealed = contents(file);
+  const auto reject = [&](const NamedSpec& wrong, const std::vector<SweepPoint>& inputs) {
+    const auto proof = check_fixture(calibrate_named_cost(inputs, wrong), inputs);
+    ASSERT_TRUE(proof.errors().empty());
+    std::string why;
+    EXPECT_FALSE(writer.verdict(publish.name, proof, "", &why));
+    EXPECT_NE(why.find(publish.name), std::string::npos) << why;
+    EXPECT_EQ(contents(file), sealed);
+  };
+  reject(specs.back(), points);
+  auto altered = publish;
+  altered.spec.min_passes = 1;  // recorded change, still effectively two passes
+  reject(altered, points);
+  auto changed = points;
+  ++changed.front().samples_ns.back();  // same median, row, run id and count
+  reject(publish, changed);
+  ASSERT_TRUE(writer.verdict(publish.name, check_fixture(calibrate_named_cost(points, publish), points), ""));
+  ASSERT_TRUE(clear_calibration_guard(file.path));
+  EXPECT_EQ(calibration_status(file.path).state, CalibrationState::Calibrated);
+}
+
 TEST(CalibrateIo, AMeasuredRowNeedsTheLoweredChargeOfEveryTightPoint) {
   const auto points = filter_sweep();
-  auto row = calibrate_cost(points, calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile).front().spec);
+  auto row = calibrate_named_cost(points, calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile).front());
   ASSERT_FALSE(row.charges.empty());
   PlanCharges lowered;
   for (const auto& charge : row.charges) lowered[charge.input] = charge.envelope_fs;
@@ -343,7 +376,7 @@ TEST(CalibrateIo, SealedSweepAwaitsItsIndependentRowVerdict) {
   EXPECT_EQ(pending.provenance, Cost::Provenance::Provisional);
   EXPECT_NE(pending.refusal.find("pending"), std::string::npos);
   EXPECT_FALSE(pending.fit.empty());
-  const auto fit = calibrate_cost(points, specs.front().spec);
+  const auto fit = calibrate_named_cost(points, specs.front());
   ASSERT_TRUE(writer.verdict(specs.front().name, check_fixture(fit, points), ""));
   const auto whole = contents(file);  // the binary has finished but its wrapper has not read the guard
   expect_status(file, CalibrationState::Pending, 4, "pending");
@@ -512,7 +545,7 @@ TEST(CalibrateIo, GuardClearIsBoundToTheSweepAndRefusesUnsealedDuplicateOrVoided
   denied("not sealed");
   for (const auto& point : points) ASSERT_TRUE(writer.add(point));
   ASSERT_TRUE(writer.close());
-  const auto fit = calibrate_cost(points, specs.front().spec);
+  const auto fit = calibrate_named_cost(points, specs.front());
   ASSERT_TRUE(writer.verdict(specs.front().name, check_fixture(fit, points), ""));
   const auto unchecked = contents(file);
   expect_status(file, CalibrationState::Pending, 4, "pending");
@@ -648,7 +681,7 @@ TEST(CalibrateIo, FailedJobCanClearOnlyARecordedRefusal) {
     ASSERT_TRUE(writer.open(file.path, specs));
     for (const auto& point : points) ASSERT_TRUE(writer.add(point));
     ASSERT_TRUE(writer.close());
-    const auto fit = calibrate_cost(points, specs.front().spec);
+    const auto fit = calibrate_named_cost(points, specs.front());
     if (failure == "overcharge") {
       ASSERT_TRUE(writer.verdict(specs.front().name, fit.envelope, "excess charge", ""));
     } else {
@@ -1001,7 +1034,7 @@ TEST(CalibrateIo, TheRefitCommandPrintsTheSittingsFit) {
     for (const SweepPoint& p : points) ASSERT_TRUE(w.add(p));
     ASSERT_TRUE(w.close());
     const auto spec = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile).front();
-    ASSERT_TRUE(w.verdict(spec.name, check_fixture(calibrate_cost(points, spec.spec), points), ""));
+    ASSERT_TRUE(w.verdict(spec.name, check_fixture(calibrate_named_cost(points, spec), points), ""));
     ASSERT_TRUE(clear_calibration_guard(f.path));
   }
   ASSERT_TRUE(append_calibration_note(f.path, "calibrate-filter cold first_ns=5"));

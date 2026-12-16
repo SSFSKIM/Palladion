@@ -334,6 +334,13 @@ struct CostCalibration {
   /// The points whose passes disagree, each with both passes' figures and the one it entered at; recorded also where
   /// the sitting is refused on them.
   std::vector<PassDisagreement> disagreeing;
+
+  /// Only the named sweep fitter binds a publishable spec and its exact ordered input records.
+  const std::string& measurement_digest() const { return measurement_digest_; }
+
+ private:
+  friend CostCalibration calibrate_named_cost(std::span<const SweepPoint>, const struct NamedSpec&);
+  std::string measurement_digest_;
 };
 
 /// Judges a sitting's points between passes: lists every point whose passes' medians differ by more than

@@ -74,6 +74,11 @@ void replay_calibration_row(CostCalibration& fit) { check_charges(fit, nullptr);
 
 MeasuredRowCheck check_calibration_row(CostCalibration& fit, const PlanCharges& lowered) {
   MeasuredRowCheck checked;
+  if (fit.measurement_digest().empty()) {
+    checked.errors_.push_back("a measured check requires a named sweep fit");
+    withhold_calibration(fit, checked.errors_.front());
+    return checked;
+  }
   if (fit.refused || fit.provenance != Cost::Provenance::Calibrated ||
       fit.envelope.provenance != Cost::Provenance::Calibrated || !fit.points || fit.charges.empty() ||
       fit.tight.size() != fit.charges.size()) {
@@ -83,8 +88,7 @@ MeasuredRowCheck check_calibration_row(CostCalibration& fit, const PlanCharges& 
   }
   checked.errors_ = check_charges(fit, &lowered);
   if (checked.errors_.empty()) {
-    checked.points_ = fit.points;
-    checked.run_id_ = fit.run_id;
+    checked.measurement_digest_ = fit.measurement_digest();
     checked.row_ = fit.envelope;
   }
   return checked;

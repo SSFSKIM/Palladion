@@ -78,7 +78,7 @@ class AdoptionFixture : public ::testing::Test {
         points.push_back(point);
       }
     EXPECT_TRUE(w.close());
-    auto result = calibrate_cost(points, spec);
+    auto result = calibrate_named_cost(points, fit);
     EXPECT_EQ(result.provenance, Cost::Provenance::Calibrated) << result.refusal;
     Cost row = result.envelope;
     row.swept = {{"fixed", 1, 1}};

@@ -656,7 +656,8 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
   ::testing::internal::CaptureStdout();
   auto points = calibrate_filter_arm(ex_, cfg).points;
   ::testing::internal::GetCapturedStdout();
-  const auto spec = calibrate_filter_specs("trace shapes", GetParam()).front().spec;
+  const auto named = calibrate_filter_specs("trace shapes", GetParam()).front();
+  const auto& spec = named.spec;
   for (auto& p : points) {
     p.eligible = p.timestamps = true;
     p.validated = false;
@@ -668,7 +669,7 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
     p.median_ps = ns * 1000;
     p.empty_median_ps = 6'000'000;
   }
-  auto row = calibrate_cost(points, spec);
+  auto row = calibrate_named_cost(points, named);
   ASSERT_EQ(row.provenance, Cost::Provenance::Calibrated) << row.refusal;
   ASSERT_FALSE(row.charges.empty());
   std::optional<KeepAwake> awake;

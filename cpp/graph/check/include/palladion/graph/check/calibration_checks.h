@@ -24,8 +24,7 @@ class MeasuredRowCheck {
   friend MeasuredRowCheck check_calibration_row(CostCalibration&, const PlanCharges&);
   MeasuredRowCheck() = default;
   std::vector<std::string> errors_;
-  std::string run_id_;
-  std::size_t points_ = 0;
+  std::string measurement_digest_;
   Cost row_;
 };
 

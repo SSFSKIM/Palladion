@@ -243,6 +243,20 @@ std::string digest(std::string_view bytes) {
   return "blake3:" + ir::blake3({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}).hex();
 }
 
+// Project only the first (publishable) spec, including its name, and the ordered point records.
+// Neither comparison specs nor notes participate in the fit. These are our own canonical bytes,
+// not a reader of untrusted files; the v3 seal still covers every byte.
+std::string measured_inputs_digest(std::string_view artifact) {
+  std::string inputs;
+  for (const auto line : split(artifact, '\n')) {
+    if ((inputs.empty() && line.starts_with("spec ")) || line.starts_with("point ")) {
+      inputs += line;
+      inputs += '\n';
+    }
+  }
+  return digest(inputs);
+}
+
 bool append(const std::string& path, std::string_view bytes) {
   std::FILE* f = std::fopen(path.c_str(), "ab");
   if (!f) return false;
@@ -413,6 +427,7 @@ bool CalibrationArtifactWriter::open(const std::string& path, std::span<const Na
   if (f_) return fail("the writer is already open");
   if (const std::string d = specs_disagree(specs); !d.empty()) return fail(d);
   digest_.clear();
+  measurement_digest_.clear();
   sealed_bytes_.clear();
   path_ = path;
   f_ = std::fopen(path.c_str(), "wb");
@@ -475,7 +490,10 @@ bool CalibrationArtifactWriter::close(std::string* error, const std::optional<Ar
   const bool ok = write(end_line(run_id_, points_)) && (!refusal || write(calibration_refused_line(*refusal)));
   const bool closed = std::fclose(f_) == 0;
   f_ = nullptr;
-  if (ok && closed && !refusal) digest_ = digest(sealed_bytes_);
+  if (ok && closed && !refusal) {
+    digest_ = digest(sealed_bytes_);
+    measurement_digest_ = measured_inputs_digest(sealed_bytes_);
+  }
   sealed_bytes_.clear();
   if (!(ok && closed) && error) *error = "the artifact's end does not write";
   return ok && closed;
@@ -542,8 +560,8 @@ bool CalibrationChainWriter::verdict(std::string_view failure, std::string* erro
 
 bool CalibrationArtifactWriter::verdict(std::string_view fit, const MeasuredRowCheck& check,
                                         std::optional<std::string_view> chain_failure, std::string* error) {
-  if (!check.errors_.empty() || !points_ || check.points_ != points_ || check.run_id_ != run_id_) {
-    if (error) *error = "no passing lowered-charge check for this sweep";
+  if (!check.errors_.empty() || !points_ || check.measurement_digest_ != measurement_digest_) {
+    if (error) *error = "no passing lowered-charge check for fit " + publish_ + " with this spec and sweep points";
     return false;
   }
   return finish(fit, check.row_, "", chain_failure, error);
@@ -595,6 +613,12 @@ bool write_calibration_artifact(const std::string& path, const CalibrationSpec& 
                                 std::string* error) {
   const NamedSpec n{"fit", spec};
   return write_calibration_artifact(path, std::span<const NamedSpec>(&n, 1), points, error);
+}
+
+CostCalibration calibrate_named_cost(std::span<const SweepPoint> points, const NamedSpec& fit) {
+  auto result = calibrate_cost(points, fit.spec);
+  result.measurement_digest_ = measured_inputs_digest(format_calibration_artifact({&fit, 1}, points));
+  return result;
 }
 
 std::string format_calibration_artifact(std::span<const NamedSpec> specs, std::span<const SweepPoint> points) {

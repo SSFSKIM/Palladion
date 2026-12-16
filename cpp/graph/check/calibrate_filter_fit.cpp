@@ -43,7 +43,7 @@ std::vector<std::pair<std::string, CostCalibration>> fit_filter_points(std::span
                                                                        bool defer_checks) {
   std::vector<std::pair<std::string, CostCalibration>> out;
   for (const NamedSpec& n : calibrate_filter_specs(run_id, device_class)) {
-    CostCalibration c = as_filter_fit(n.name, calibrate_cost(points, n.spec));
+    CostCalibration c = as_filter_fit(n.name, calibrate_named_cost(points, n));
     if (!defer_checks) {
       if (n.name == kFilterRowFit) replay_calibration_row(c);
       print_filter_fit(n.name, c);

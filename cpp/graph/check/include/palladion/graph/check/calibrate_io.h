@@ -87,6 +87,10 @@ struct NamedSpec {
   CalibrationSpec spec;
 };
 
+/// Fit one named row for a measured sweep verdict. Unlike the numerical calibrate_cost, this
+/// binds the result to its name, recorded spec and ordered points before any lowering checks.
+CostCalibration calibrate_named_cost(std::span<const SweepPoint> points, const NamedSpec& fit);
+
 struct CalibrationArtifact {
   int version = kCalibrationArtifactVersion;     // as read
   std::string run_id;                            // every spec's and every point's
@@ -191,7 +195,7 @@ class CalibrationArtifactWriter {
   bool write(std::string_view line);
   bool finish(std::string_view fit, const Cost& row, std::string_view sweep_failure,
               std::optional<std::string_view> chain_failure, std::string* error);
-  std::string run_id_, publish_, path_, sealed_bytes_, digest_;
+  std::string run_id_, publish_, path_, sealed_bytes_, digest_, measurement_digest_;
   std::size_t points_ = 0;
   bool failed_ = false;
 };
