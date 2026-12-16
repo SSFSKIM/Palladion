@@ -4,7 +4,6 @@ struct Trial {
     uint4* spans;
     Atomic<uint>* heads;
     uint* refs;
-    Atomic<uint>* oldHeads;
     uint* oldRefs;
     Atomic<uint>* demand;
     uint* result;
@@ -43,12 +42,22 @@ void csCount(uint3 t : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64,1,1)]
 void csReserve(uint3 t : SV_DispatchThreadID) {
-    if (t.x >= 4*g.pixels) return;
-    uint n = g.heads[t.x].load(MemoryOrder.Relaxed);
-    if (n == 0u) return;
-    uint base = g.demand[g.phase].add(n, MemoryOrder.Relaxed);
-    if (n > 96u || base + n >= 0x1000000u) g.demand[9].exchange(1u);
-    g.heads[t.x].exchange(base << 8);
+    if (t.x >= g.pixels) return;
+    // One atomic reservation for the four adjacent lane slices.
+    uint4 sizes;
+    uint count = 0;
+    for (uint k=0; k<4; ++k) {
+        sizes[k] = g.heads[4*t.x+k].load(MemoryOrder.Relaxed);
+        count += sizes[k];
+        if (sizes[k] > 96u) g.demand[9].exchange(1u);
+    }
+    if (count == 0u) return;
+    uint base = g.demand[g.phase].add(count, MemoryOrder.Relaxed);
+    if (base + count >= 0x1000000u) g.demand[9].exchange(1u);
+    for (uint k=0; k<4; ++k) {
+        g.heads[4*t.x+k].exchange(base << 8);
+        base += sizes[k];
+    }
 }
 
 bool failed() {
@@ -96,6 +105,11 @@ void csResolve(uint3 t : SV_DispatchThreadID) {
     if (t.x >= g.pixels || failed()) return;
     if (g.reuse != 0u && g.demand[8].load(MemoryOrder.Relaxed) > g.prefixCap) return;
     uint outAt = t.x*8;
+    // The packed output word is not needed until the last step.
+    // Until then hold a static base and four occupancy bits there.
+    uint marker = 0;
+    if (g.reuse != 0u) marker = g.result[outAt+4];
+    uint prefixBase = marker >> 4;
     uint4 sum = uint4(0);
     uint pick = 0, digest = 0, total = 0;
     if (g.phase > 0u && g.phase < 8u) {
@@ -108,15 +122,25 @@ void csResolve(uint3 t : SV_DispatchThreadID) {
         uint lane = t.x*4 + k;
         uint head = g.heads[lane].load(MemoryOrder.Relaxed);
         orderLane(lane, head);
-        if (g.phase == 8u) continue;
-        uint old = 0;
-        if (g.reuse != 0u) old = g.oldHeads[lane].load(MemoryOrder.Relaxed);
-        uint n = old & 255u, m = head & 255u;
+        uint m = head & 255u;
+        if (g.phase == 8u) {
+            if (m != 0u) {
+                uint base = head >> 8;
+                if (marker == 0u) marker = base << 4;
+                marker |= 1u << k;
+                g.refs[base] |= m << 24;
+            }
+            continue;
+        }
+        uint n = 0;
+        if ((marker & (1u<<k)) != 0u) n = g.oldRefs[prefixBase] >> 24;
+        uint oldBase = prefixBase;
+        prefixBase += n;
         uint x = 0, y = 0, w = 65535;
         digest = digest*16777619u + (4*g.phase+k+1);
         for (uint i = 0; i < min(n+m,96u); ++i) {
             uint2 a = 0, b = 0;
-            if (x < n) a = keyAt(lane,g.oldRefs[(old>>8)+x]);
+            if (x < n) a = keyAt(lane,g.oldRefs[oldBase+x] & 0xffffffu);
             if (y < m) b = keyAt(lane,g.refs[(head>>8)+y]);
             uint2 v;
             if (y == m || (x < n && earlier(a,b))) { v = a; x++; }
@@ -130,13 +154,18 @@ void csResolve(uint3 t : SV_DispatchThreadID) {
             w -= weight;
         }
     }
-    if (g.phase == 8u) return;
-    uint3 code = (sum.xyz + 16u*65535u)/(32u*65535u);
+    if (g.phase == 8u) {
+        g.result[outAt+4] = marker;
+        return;
+    }
+    if (g.phase == 7u) {
+        uint3 code = (sum.xyz + 16u*65535u)/(32u*65535u);
+        g.result[outAt+4] = code.x | (code.y<<8) | (code.z<<16) | 0xff000000u;
+    }
     g.result[outAt] = sum.x;
     g.result[outAt+1] = sum.y;
     g.result[outAt+2] = sum.z;
     g.result[outAt+3] = sum.w;
-    g.result[outAt+4] = code.x | (code.y<<8) | (code.z<<16) | 0xff000000u;
     g.result[outAt+5] = pick;
     g.result[outAt+6] = digest;
     g.result[outAt+7] = total;

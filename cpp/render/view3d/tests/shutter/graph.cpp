@@ -13,7 +13,7 @@ using Trace=gpu::trace::TraceDevice;
 using Report=array<U,10>;
 using A=uint64_t;
 struct Push {
-    A spans,heads,refs,oldHeads,oldRefs,demand,result;
+    A spans,heads,refs,oldRefs,demand,result;
     U pixels,prefixSize,start,count,phase,capacity,prefixCap,reuse;
 };
 using Layout=shutter_trial::push::scatter::g;
@@ -48,20 +48,19 @@ void submit(gpu::Device& d,Trace* trace,const Kernels& k,const Input& in,
     A data=in.spans.size()*sizeof(Span),laneBytes=in.pixels*16,output=in.pixels*sizeof(Picture);
     U stream=b.stream(data),demand=b.scratch(sizeof(Report)),image=b.scratch(output);
     U cur=b.scratch(laneBytes),ids=b.scratch(cap*4);
-    U old=share?b.scratch(laneBytes):cur,held=share?b.scratch(a*4):ids;
+    U held=share?b.scratch(a*4):ids;
     U rb=b.readback(sizeof(Report)),picture=b.readback(output);
     b.fill(demand); b.fill(image);
     struct Phase { U step,first; };
     vector<Phase> phases;
     for(int z=share?-1:0;z<8;z++){
-        U h=z<0?old:cur,ref=z<0?held:ids;
+        U h=cur,ref=z<0?held:ids;
         phases.push_back({z<0?8u:U(z),b.fill(h)});
         b.compute({{stream,R,cs},{h,RW,cs}});
         b.compute({{h,RW,cs},{demand,RW,cs}});
         b.compute({{stream,R,cs},{h,RW,cs},{demand,R,cs},{ref,W,cs}});
-        if(z<0) b.compute({{stream,R,cs},{h,R,cs},{ref,RW,cs},{demand,R,cs}});
-        else if(share) b.compute({{stream,R,cs},{h,R,cs},{ref,RW,cs},{demand,R,cs},
-                                 {image,RW,cs},{old,R,cs},{held,R,cs}});
+        if(z>=0 && share) b.compute({{stream,R,cs},{h,R,cs},{ref,RW,cs},{demand,R,cs},
+                                 {image,RW,cs},{held,R,cs}});
         else b.compute({{stream,R,cs},{h,R,cs},{ref,RW,cs},{demand,R,cs},{image,RW,cs}});
     }
     U reportCopy=b.copy(demand,rb),outputCopy=b.copy(image,picture);
@@ -84,7 +83,7 @@ void submit(gpu::Device& d,Trace* trace,const Kernels& k,const Input& in,
         auto dispatch=[&](U at,gpu::Pipeline* pipe,U items){
             auto e=list->compute(first+at);
             ASSERT_TRUE(e)<<rec->refusal();
-            Push p{0,0,0,0,0,0,0,in.pixels,lead,batch.start,batch.size+lead,
+            Push p{0,0,0,0,0,0,in.pixels,lead,batch.start,batch.size+lead,
                    step,fixed?a:cap,a,U(share && !fixed)};
             if(at==2) {
                 p.heads=e->address(0); p.demand=e->address(1);
@@ -93,15 +92,15 @@ void submit(gpu::Device& d,Trace* trace,const Kernels& k,const Input& in,
                 if(at==3) { p.demand=e->address(2); p.refs=e->address(3); }
                 if(at==4) {
                     p.refs=e->address(2); p.demand=e->address(3);
-                    if(!fixed) p.result=e->address(4);
-                    if(p.reuse) { p.oldHeads=e->address(5); p.oldRefs=e->address(6); }
+                    p.result=e->address(4);
+                    if(p.reuse) p.oldRefs=e->address(5);
                 }
             }
             e->dispatch(pipe,&p,sizeof p,max(1u,(items+63)/64));
             e->end();
         };
         ASSERT_NO_FATAL_FAILURE(dispatch(1,k.count.get(),batch.size+lead));
-        ASSERT_NO_FATAL_FAILURE(dispatch(2,k.reserve.get(),in.pixels*4));
+        ASSERT_NO_FATAL_FAILURE(dispatch(2,k.reserve.get(),in.pixels));
         ASSERT_NO_FATAL_FAILURE(dispatch(3,k.scatter.get(),batch.size+lead));
         ASSERT_NO_FATAL_FAILURE(dispatch(4,k.resolve.get(),in.pixels));
     }
@@ -159,6 +158,7 @@ void exercise(gpu::Device& d,Trace* trace) {
         Input in=name=="deep"?deep():scene(17,name=="frozen");
         Oracle oracle(in); // certify per-lane bound even on trace
         ASSERT_LE(oracle.peak,limit);
+        ASSERT_LT(in.spans.size(),1u<<24);
         cout<<"case="<<name<<" layers="<<oracle.peak<<" ties="<<oracle.ties
             <<" hidden="<<oracle.hidden<<" late="<<oracle.late<<endl;
         if(name=="deep"){
@@ -171,6 +171,13 @@ void exercise(gpu::Device& d,Trace* trace) {
             Report full=expected(in,share);
             ASSERT_LT(*max_element(full.begin(),full.end()),1u<<24);
             U a=full[8],b=in.cap(share);
+            if(share && name=="movers"){
+                // A real accepted prefix but a condemned later phase.
+                Answer partial;
+                ASSERT_NO_FATAL_FAILURE(submit(d,trace,k,in,true,a,b-1,partial));
+                ASSERT_EQ(partial.report,full);
+                ASSERT_TRUE(partial.picture.empty());
+            }
             Answer first;
             ASSERT_NO_FATAL_FAILURE(submit(d,trace,k,in,share,a-U(a>1),b-U(b>1),first));
             ASSERT_EQ(first.report,full);
@@ -205,6 +212,7 @@ TEST(Shutter,Trace){
 }
 TEST(Shutter,DISABLED_Device){
     ASSERT_EQ(tk::executor(),"vulkan");
+    ASSERT_STREQ(getenv("PALLADION_SHUTTER_VALIDATION"),"booked-l4");
     PLD_GPU_OPEN(d,tk::options());
     PLD_GPU_COMPARES_KERNEL_BYTES(*d);
     ASSERT_TRUE(d->validationState().api);

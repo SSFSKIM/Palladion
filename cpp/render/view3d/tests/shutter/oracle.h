@@ -119,7 +119,7 @@ struct Oracle {
     vector<Picture> picture;
     U peak=0;
     I raw=0,hidden=0,ties=0,late=0;
-    explicit Oracle(const Input& in):picture(in.pixels) {
+    explicit Oracle(const Input& in,const function<void(U,U,const Stack&)>& check={}):picture(in.pixels) {
         for(U j=0;j<8;j++){
             vector<Stack> layers(in.pixels*4);
             for(auto b:{in.fixed,in.movers[j]}) for(U i=b.start;i<b.start+b.size;i++){
@@ -145,6 +145,7 @@ struct Oracle {
                         assert((a[k-1].tag&mask)<(a[k].tag&mask));
                     }
                 }
+                if(check) check(j,i,a);
                 fold(picture[i/4],j,i%4,a);
                 if(j==7 && i%4==0) late+=picture[i/4].id!=(a.empty()?0:a.front().tag>>20);
             }
