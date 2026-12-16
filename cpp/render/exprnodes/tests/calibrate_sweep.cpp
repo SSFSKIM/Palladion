@@ -67,7 +67,11 @@ check::RunExecution execute_runs(FrameSetup& f, const std::string& name) {
   return x;
 }
 
-Coefficients design_rows(gpu::DeviceClass, Evaluator ev) { return provisional_coefficients(ev); }
+Coefficients design_rows(gpu::DeviceClass cls, Evaluator ev) {
+  Coefficients c = provisional_coefficients(ev);
+  if (cls == gpu::DeviceClass::AppleTile) c.scan_ps = kDesignAppleScanPs;
+  return c;
+}
 
 Coefficients sweep_admission_rows(bool fit, gpu::DeviceClass cls, Evaluator ev) {
   return fit ? design_rows(cls, ev) : coefficients(cls, ev);
@@ -234,8 +238,8 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
                                     std::to_string(u) + "x" + std::to_string(v);
           const StreamsLayout l8 = streams_layout(u, v, 8);
           const std::uint64_t a_step = extent(Pass::Fixup, one);
-          r.points = {{Pass::Fixup, shape + ".fixup", tiny(Pass::Fixup, l8, *ops, a_step, 2)},
-                      {Pass::Flags, shape + ".flags", tiny(Pass::Flags, l8, *ops, a_step, 2)}};
+          r.points = {{Pass::Fixup, shape + ".fixup", tiny(Pass::Fixup, l8, *ops, a_step, 1)},
+                      {Pass::Flags, shape + ".flags", tiny(Pass::Flags, l8, *ops, a_step, 1)}};
           r.name = shape + ".K" + std::to_string(K);
           made.push_back(std::move(cand));
         }

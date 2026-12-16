@@ -8,8 +8,8 @@ grid, steps, seam words, operations, chunk units k and the 7 judged samples' med
 tightest upper envelope on N3's charged columns by linear programming (minimise the summed estimate over every key of
 every sweep, subject to the estimate at or above each key's median, every coefficient at or above 0), then adds 10% to
 every term. Columns, as N3's lowering charges a chunk of k units (min(total, k x worst) for a count):
-  every pass:   fixed x the declared dispatches (kDispatches: 3, 6, 6), unit x k;
-  evaluate:     kEvaluations, min(samples x steps x ops, k x 64 x ops); kDepth, 3 x ops (total = worst, per dispatch);
+  every pass:   fixed x the declared dispatches (kDispatches: 1, 1, 1, fused), unit x k;
+  evaluate:     kEvaluations, min(samples x steps x ops, k x 64 x ops); kDepth, 1 x ops (total = worst, per dispatch);
   flags:        kSeamScan, min(seam words x steps x 64 x seam words, k x 64 x seam words).
 A loop term (operations, depth, scan) that comes out at 0 leaves its pass Provisional. Every positive term is rounded up
 after the headroom; a term under a thousandth of a picosecond is dropped only where the row still covers every median.
@@ -30,7 +30,7 @@ import sys
 import numpy as np
 from scipy.optimize import linprog
 
-DISPATCHES = {0: 3, 1: 6, 2: 6}  # cost.h, kDispatches
+DISPATCHES = {0: 1, 1: 1, 2: 1}  # cost.h, kDispatches (the fused form: one dispatch a chunk)
 GROUP = 64                       # abi.h, kGroupSize
 HEADROOM = 1.10
 PASSES = {0: "evaluate", 1: "fixup", 2: "flags"}

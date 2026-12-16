@@ -1,5 +1,5 @@
 // The stamp-free calibration's synthetic recovery test (the coordinator's rule for every calibration sweep: a plan
-// meets a device only after it recovers a known row). Every run of the design (calibrate_sweep.h, its 408 points)
+// meets a device only after it recovers a known row). Every run of the design (calibrate_sweep.h, its 440 points)
 // executes once on the trace device through N3's real column path (time_each_pass, run_times, measure_point), its
 // brackets replaced by synthetic times from a known row, and N3's calibrate_cost fits all six rows (Tape and Kernel x
 // evaluate, fix-up, flags). Noise-free, the fit must return the known row exactly (the LP's unique minimum), but for
@@ -87,30 +87,21 @@ double draw(const std::string& run, std::uint32_t pass) {
 /// Fix-up's and flags' fixed term is proved by N3's whole-chunk bound (single >= median - B at a K = 1 run of two
 /// dispatches, grid and seam), which charges it once against a bracket holding two: it comes back about twice its truth
 /// before the headroom, never exact. The over-charge the coordinator accepted.
-bool whole_chunk_fixed(Pass p, const std::string& term) { return term == "fixed" && p != Pass::Evaluate; }
-
 /// The LP's tolerance on an exact recovery (relative).
 constexpr double kExact = 1e-6;
 
 /// The stated factor per pass and term: recovered / truth must lie in [1, factor]. The headroom is 1.10 on every term;
-/// 1.15 leaves the LP's rounding. Fix-up's and flags' fixed term is proved by N3's whole-chunk bound, which charges it
-/// once against a bracket holding two dispatches (grid and seam): it comes back about twice its truth, 2.2 with the
-/// headroom (the over-charge the coordinator accepted); 2.3 leaves the rounding.
-double factor(Pass p, const std::string& term) { return whole_chunk_fixed(p, term) ? 2.3 : 1.15; }
+/// 1.15 leaves the LP's rounding. Fused, every pass's K = 1 run is one dispatch, so N3's single check proves every
+/// fixed term by its first form (a one-dispatch run is its own single row) and raises none: the whole-chunk bound's
+/// two-fold over-charge on fix-up's and flags' fixed term is gone with the separate form.
+double factor(Pass, const std::string&) { return 1.15; }
 
 /// The stated factor under noise (each run's work off by up to 2% either way per pass): the minimum-sum envelope covers
 /// a noisy run's excess through whichever terms are cheapest over the sweep, so terms rise past the headroom. Seen at
 /// 9a301eb12 plus the tiny-shape B: evaluate's unit up to 2.10 (Tape: a small term beside depth, 24 ns a group,
-/// carrying S200's ms-long runs' excess), whole-chunk fixed up to 2.38, every other term up to 1.22. Stated: 2.5 on
-/// evaluate's unit and fix-up's whole-chunk fixed term, 1.3 on the rest. Flags' whole-chunk fixed term: 3.0 (the
-/// coordinator's ruling, 2026-12-16). It comes back twice its truth by the whole-chunk bound before any noise, and a
-/// widened design's large flags grids (2 x 8,192 and up: thousands of units and millions of seam words a chunk)
-/// dominate the fit, so the small grids' noise moves it furthest: 2.56 and 2.74 on two widened designs (sizing at
-/// 9e08d4976). This is the over-charge side only: every term's floor stays 1.0 (recovered at or above its truth).
-double noisy_factor(Pass p, const std::string& term) {
-  if (p == Pass::Flags && whole_chunk_fixed(p, term)) return 3.0;
-  return whole_chunk_fixed(p, term) || (p == Pass::Evaluate && term == "unit") ? 2.5 : 1.3;
-}
+/// carrying S200's ms-long runs' excess), every other term up to 1.22. Stated: 2.5 on evaluate's unit, 1.3 on the
+/// rest. This is the over-charge side only: every term's floor stays 1.0 (recovered at or above its truth).
+double noisy_factor(Pass p, const std::string& term) { return p == Pass::Evaluate && term == "unit" ? 2.5 : 1.3; }
 
 std::string shape_of(const CalRun& r) { return r.name.substr(0, r.name.rfind(".K")); }
 
@@ -148,7 +139,7 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
         EXPECT_EQ(t.chunks, r.K) << r.name << " " << pass_name(p);
         EXPECT_EQ(t.units, extent(p, r.l)) << r.name << " " << pass_name(p);
         for (std::uint32_t n : t.chunk_dispatches)
-          EXPECT_EQ(n, p == Pass::Evaluate ? 1u : 2u) << r.name << " " << pass_name(p);
+          EXPECT_EQ(n, 1u) << r.name << " " << pass_name(p);  // fused: one dispatch a chunk on every pass
         if (r.K != 1) continue;
         k1[{shape_of(r), p}] = t.columns;
       }
@@ -194,7 +185,7 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       return synthetic(r);
     };
     std::vector<CalPoint> points = measure_design(*dev, d, 2, counted);
-    EXPECT_EQ(points.size(), 408u);
+    EXPECT_EQ(points.size(), 440u);
     for (CalPoint& p : points) {
       EXPECT_EQ(p.point.refusal, "");
       EXPECT_FALSE(p.point.eligible) << "a trace device's point is never eligible";
@@ -260,37 +251,27 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       // fix-up and flags; under noise which points the LP's row meets moves, and the verdict is printed, not asserted.
       EXPECT_GT(f.fixed.determining, 0u);
       if (!truth.noise && f.pass != Pass::Evaluate) EXPECT_TRUE(f.fixed.accepted) << "best share " << f.fixed.best_share;
-      // Evaluate's K = 1 runs record one dispatch; fix-up's and flags' record two (grid and seam), proved by N3's
-      // whole-chunk bound.
-      const check::SingleForm form =
-          f.pass == Pass::Evaluate ? check::SingleForm::OneDispatchRun : check::SingleForm::WholeChunkBound;
+      // Fused, every pass's K = 1 runs record one dispatch: N3's single check's first form.
+      const check::SingleForm form = check::SingleForm::OneDispatchRun;
       for (std::uint32_t sweep : {0u, 1u}) {
         ASSERT_TRUE(f.c.single_forms.count(sweep));
         EXPECT_EQ(f.c.single_forms.at(sweep), form) << "sweep pass " << sweep;
       }
       // Recovery, per term. The large grids (128 x 128, 256 x 256: many units, little scan) keep flags' envelope off a
       // unit-only cover, which priced the scan at 0. Noise-free: the optimum (before the headroom) is the truth
-      // exactly, but the whole-chunk fixed term, at or above its truth and within twice it. Perturbed: the envelope
-      // (with the headroom) at or above its truth and within its stated factor.
+      // exactly. Perturbed: the envelope (with the headroom) at or above its truth and within its stated factor.
       for (const check::TermFit& t : f.c.fit) {
         const double stated = truth.noise ? noisy_factor(f.pass, t.name) : factor(f.pass, t.name);
         const double want = truth.at(f.ev, f.pass, t.name), fitted = t.fitted_ps / want,
                      ratio = double(t.envelope_ps) / want;
         std::printf("calibrate-expr recovery case=\"%s\" evaluator=%s pass=%s term=%s truth_ps=%.0f fitted_ps=%.3f "
-                    "fitted_ratio=%.7f raised_from_ratio=%s recovered_ps=%llu ratio=%.4f factor=%.2f%s\n",
+                    "fitted_ratio=%.7f raised_from_ratio=%s recovered_ps=%llu ratio=%.4f factor=%.2f\n",
                     truth.name, evaluator_name(f.ev), pass_name(f.pass), t.name.c_str(), want, t.fitted_ps, fitted,
                     t.raised_from_ps ? std::to_string(*t.raised_from_ps / want).c_str() : "na",
-                    (unsigned long long)t.envelope_ps, ratio, stated,
-                    whole_chunk_fixed(f.pass, t.name) ? " whole-chunk-fixed" : "");
+                    (unsigned long long)t.envelope_ps, ratio, stated);
         if (truth.noise_free) {
-          if (whole_chunk_fixed(f.pass, t.name)) {
-            EXPECT_GE(fitted, 1.0 - kExact) << t.name;
-            EXPECT_LE(fitted, 2.0 + kExact) << t.name;
-            // Where N3's two-stage fit raised it, its stage-1 figure (the LP's own) is the truth exactly.
-            if (t.raised_from_ps) EXPECT_NEAR(*t.raised_from_ps / want, 1.0, kExact) << t.name << ": stage 1 not exact";
-          } else {
-            EXPECT_NEAR(fitted, 1.0, kExact) << t.name << ": not recovered exactly from noise-free targets";
-          }
+          EXPECT_NEAR(fitted, 1.0, kExact) << t.name << ": not recovered exactly from noise-free targets";
+          EXPECT_FALSE(t.raised_from_ps) << t.name << ": raised by the single check";
         }
         EXPECT_GE(ratio, 1.0) << t.name << ": recovered under its truth";
         EXPECT_LE(ratio, stated) << t.name << ": recovered past its stated factor";

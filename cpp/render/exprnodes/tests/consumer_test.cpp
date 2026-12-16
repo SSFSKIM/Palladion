@@ -1,7 +1,9 @@
-// The consumer comparison for apple_tile's calibrated fix-up and flags rows (cost.cpp, coefficients()): every frame the
-// node's own checks plan on apple_tile, at the class's default bound, under the provisional row (old) and the table
-// (new), with each pass template's chunk count side by side. A line a frame, evaluator and pass is printed; the test
-// asserts what the rows may change (only fix-up's and flags' cuts, never evaluate's) and prints every change.
+// The consumer comparison for sitting 125436's apple_tile fix-up and flags rows (cost.cpp, sitting_125436_rows: a record,
+// withdrawn as Calibrated rows with the fused form): every frame the node's own checks plan on apple_tile, at the
+// class's default bound, under the provisional row (old) and the record's figures (new, priced as Provisional: they
+// carry no swept ranges), with each pass template's chunk count side by side. A line a frame, evaluator and pass is
+// printed; the test asserts what the rows may change (only fix-up's and flags' cuts, never evaluate's) and prints every
+// change.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -53,7 +55,13 @@ Chunks chunks_of(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot
 
 const char* kPass[] = {"evaluate", "fixup", "flags"};
 
-TEST(ExprConsumers, TheCalibratedRowsChangeOnlyFixupAndFlagsCutsOnAppleTile) {
+/// A record's figures as a lowering may price them: Provisional on every pass (a Calibrated Cost carries swept ranges).
+Coefficients priced(Coefficients c) {
+  for (auto& p : c.provenance) p = graph::Cost::Provenance::Provisional;
+  return c;
+}
+
+TEST(ExprConsumers, TheSittingsRowsChangeOnlyFixupAndFlagsCutsOnAppleTile) {
   auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
   struct Frame {
     std::string name;
@@ -84,6 +92,7 @@ TEST(ExprConsumers, TheCalibratedRowsChangeOnlyFixupAndFlagsCutsOnAppleTile) {
     for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
       Options old_o, new_o;
       old_o.coefficients = provisional_coefficients(ev);
+      new_o.coefficients = priced(sitting_125436_rows(ev));
       const auto reg_of = [&](const Options& o) {
         return ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(fr.pkg, o);
       };
@@ -108,13 +117,14 @@ TEST(ExprConsumers, TheCalibratedRowsChangeOnlyFixupAndFlagsCutsOnAppleTile) {
   std::printf("consumer compared=%u changed=%u\n", compared, changed);
 }
 
-// The calibration design reads its cap and tiny shapes from the provisional rows (design_rows): the runs it would make
-// under the table instead, by name, beside the design's own; the design the default makes is the provisional one.
-TEST(ExprConsumers, TheCalibrationDesignReadsTheProvisionalRows) {
+// The calibration design reads its cap and tiny shapes from its own rows (design_rows: the provisional rows, apple_tile's
+// seam scan at the design's price): the runs it would make under the provisional rows alone instead, by name, beside
+// the design's own; the design the default makes is design_rows'.
+TEST(ExprConsumers, TheCalibrationDesignReadsItsOwnRows) {
   auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
   const auto provisional = [](gpu::DeviceClass, Evaluator ev) { return provisional_coefficients(ev); };
-  const CalDesign old_d = calibration_design(*dev, {Evaluator::Tape, Evaluator::Kernel}, provisional);
-  const CalDesign new_d = calibration_design(*dev, {Evaluator::Tape, Evaluator::Kernel}, coefficients);
+  const CalDesign old_d = calibration_design(*dev, {Evaluator::Tape, Evaluator::Kernel}, design_rows);
+  const CalDesign new_d = calibration_design(*dev, {Evaluator::Tape, Evaluator::Kernel}, provisional);
   const CalDesign made = calibration_design(*dev, {Evaluator::Tape, Evaluator::Kernel});
   ASSERT_EQ(made.error, "");
   EXPECT_EQ(made.manifest, old_d.manifest);
@@ -126,23 +136,38 @@ TEST(ExprConsumers, TheCalibrationDesignReadsTheProvisionalRows) {
   for (const CalRun& r : old_d.runs) old_runs.insert(r.name);
   for (const CalRun& r : new_d.runs) new_runs.insert(r.name);
   for (const std::string& n : old_runs)
-    if (!new_runs.count(n)) std::printf("consumer design run=\"%s\" provisional=admitted table=dropped\n", n.c_str());
+    if (!new_runs.count(n)) std::printf("consumer design run=\"%s\" design=admitted provisional=dropped\n", n.c_str());
   for (const std::string& n : new_runs)
-    if (!old_runs.count(n)) std::printf("consumer design run=\"%s\" provisional=dropped table=admitted\n", n.c_str());
-  std::printf("consumer design provisional_runs=%zu table_runs=%zu manifest_changed=%s\n", old_runs.size(), new_runs.size(),
+    if (!old_runs.count(n)) std::printf("consumer design run=\"%s\" design=dropped provisional=admitted\n", n.c_str());
+  std::printf("consumer design design_runs=%zu provisional_runs=%zu manifest_changed=%s\n", old_runs.size(), new_runs.size(),
               old_d.manifest == new_d.manifest ? "no" : "yes");
   for (std::size_t i = 0; i < std::max(old_d.manifest.size(), new_d.manifest.size()); ++i) {
     const std::string o = i < old_d.manifest.size() ? old_d.manifest[i] : "", n = i < new_d.manifest.size() ? new_d.manifest[i] : "";
-    if (o != n) std::printf("consumer design manifest provisional=\"%s\" table=\"%s\"\n", o.c_str(), n.c_str());
+    if (o != n) std::printf("consumer design manifest design=\"%s\" provisional=\"%s\"\n", o.c_str(), n.c_str());
   }
 }
 
-// The timed sweep's fit mode admits and preflights its points by the provisional rows, judge by the table: on tape
-// 2 x 65,536, one step, a 769-unit flags chunk is over fit's 6 ms admission by the provisional rows (the guard fit's
-// forced chunk sizes rely on), and far under it by the table, past the sitting's swept seam scan.
-TEST(ExprConsumers, TheFitSweepIsAdmittedByTheProvisionalRows) {
+// The design's own admission price of apple_tile's seam scan (kDesignAppleScanPs, the coordinator's option b): 100 ps
+// in apple_tile's design, 2 ns in vulkan_core's, and production at the provisional 2 ns on both classes.
+TEST(ExprConsumers, OnlyTheDesignPricesAppleTilesSeamScanAt100ps) {
   for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
-    EXPECT_EQ(sweep_admission_rows(true, gpu::DeviceClass::AppleTile, ev), provisional_coefficients(ev));
+    EXPECT_EQ(design_rows(gpu::DeviceClass::AppleTile, ev).scan_ps, 100u);
+    EXPECT_EQ(design_rows(gpu::DeviceClass::VulkanCore, ev).scan_ps, 2'000u);
+    EXPECT_EQ(provisional_coefficients(ev).scan_ps, 2'000u);
+    for (gpu::DeviceClass cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+      EXPECT_EQ(coefficients(cls, ev).scan_ps, 2'000u);
+    Coefficients rest = design_rows(gpu::DeviceClass::AppleTile, ev);
+    rest.scan_ps = provisional_coefficients(ev).scan_ps;
+    EXPECT_EQ(rest, provisional_coefficients(ev)) << "the design differs from the provisional rows in the scan alone";
+  }
+}
+
+// The timed sweep's fit mode admits and preflights its points by the design's rows, judge by the table: on tape
+// 2 x 65,536, one step, a 769-unit flags chunk (49 million seam-scan words) is under fit's 6 ms admission at the design's
+// 100 ps a word, and over it at the table's provisional 2 ns.
+TEST(ExprConsumers, TheFitSweepIsAdmittedByTheDesignsRows) {
+  for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
+    EXPECT_EQ(sweep_admission_rows(true, gpu::DeviceClass::AppleTile, ev), design_rows(gpu::DeviceClass::AppleTile, ev));
     EXPECT_EQ(sweep_admission_rows(false, gpu::DeviceClass::AppleTile, ev), coefficients(gpu::DeviceClass::AppleTile, ev));
   }
   const StreamsLayout l = streams_layout(2, 65536, 1);
@@ -151,17 +176,20 @@ TEST(ExprConsumers, TheFitSweepIsAdmittedByTheProvisionalRows) {
                       judge = single_ps(Pass::Flags, sweep_admission_rows(false, gpu::DeviceClass::AppleTile, Evaluator::Tape), counts, l, 769);
   std::printf("consumer fit-admission grid=2x65536 units=769 pass=flags fit_ms=%.3f judge_ms=%.3f\n", double(fit) / 1e9,
               double(judge) / 1e9);
-  EXPECT_GT(fit, 6'000'000'000ull);
-  EXPECT_LT(judge, 6'000'000'000ull);
+  EXPECT_LT(fit, 6'000'000'000ull);
+  EXPECT_GT(judge, 6'000'000'000ull);
 }
 
 // The lowered plan's charge at the sitting's tight points (the coordinator's check, 2026-12-16): for each Calibrated
-// fix-up and flags row of the table, every point that determines its fixed term (fixed_determination) is priced as the
-// planner prices it: the point's frame instantiated with the table's registry on trace apple_tile, its work's PassCut
-// for the pass, and the point's own chunks (their units, from the artifact) summed through PassCut::at. That charge is
-// at most the measured time (the point's target: median less min(empty median, B) a bracket) times the headroom (1.10),
-// the whole-chunk bound (2: the single check proves fix-up's and flags' fixed term at twice its stage-1 figure) and
-// N3's tightness (1 + kTightWithin). Prints the ratio for every point. Runs on a sitting's six artifacts, named by
+// fix-up and flags row of sitting 125436's record (sitting_125436_rows), every point that determines its fixed term
+// (fixed_determination) is priced as the planner prices it: the point's frame instantiated on trace apple_tile under the
+// record's figures in the form the sitting measured (Form::Separate, declared 6 a chunk), its work's PassCut for the
+// pass, and the point's own chunks (their units, from the artifact) charged at the dispatches each recorded (one
+// dispatch's figure, the fixed term again for each further one: the charge the fused form makes exactly, declared
+// equal to recorded). That charge is at most the measured time (the point's target: median less min(empty median, B) a
+// bracket) times the headroom (1.10), the whole-chunk bound (2: the single check proved fix-up's and flags' fixed term
+// at twice its stage-1 figure) and N3's tightness (1 + kTightWithin). The charge at the declared 6 (PassCut::at) is
+// printed beside it: the over-charge the fused form removes. Runs on a sitting's six artifacts, named by
 // PLD_EXPRNODES_SITTING (a directory); skipped without it.
 TEST(ExprConsumers, TheLoweredPlanChargesTheSittingsTightPointsWithinTheirBound) {
   const char* dir = std::getenv("PLD_EXPRNODES_SITTING");
@@ -178,8 +206,11 @@ TEST(ExprConsumers, TheLoweredPlanChargesTheSittingsTightPointsWithinTheirBound)
   std::size_t judged = 0, over = 0;
   for (const SittingFit& f : fits) {
     if (f.pass == Pass::Evaluate) continue;
-    const Coefficients table = coefficients(gpu::DeviceClass::AppleTile, f.ev);
+    const Coefficients table = sitting_125436_rows(f.ev);
     if (table.provenance[int(f.pass)] != graph::Cost::Provenance::Calibrated) continue;
+    Options o;
+    o.form = Form::Separate;
+    o.coefficients = priced(table);
     ASSERT_FALSE(f.c.refused) << f.name << ": " << f.c.refusal;
     const FixedDetermination d = fixed_determination(f.name, f.art.points, f.c);
     ASSERT_GT(d.points.size(), 0u) << f.name;
@@ -197,7 +228,7 @@ TEST(ExprConsumers, TheLoweredPlanChargesTheSittingsTightPointsWithinTheirBound)
         if (x.name == run) r = &x;
       ASSERT_NE(r, nullptr) << run;
       const CalSet& set = design.sets[r->set];
-      const auto reg = f.ev == Evaluator::Tape ? tape_registry() : kernel_registry(set.pkg);
+      const auto reg = f.ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(set.pkg, o);
       FrameSetup fs(*dev, reg, r->frame, set.pkg, *set.res, r->steps);
       ASSERT_EQ(fs.error, "") << run;
       const graph::Instantiated in = graph::instantiate(fs.ic);
@@ -221,21 +252,22 @@ TEST(ExprConsumers, TheLoweredPlanChargesTheSittingsTightPointsWithinTheirBound)
         at_recorded_ps += double(cut->single(u)) + double(rec > 0 ? rec - 1 : 0) * double(cut->fixed_ps);
         units += (units.empty() ? "" : ",") + std::to_string(u);
       }
-      const double ratio = pt.target_ps > 0 ? charge_ps / pt.target_ps : 0;
-      const double ratio_at_recorded = pt.target_ps > 0 ? at_recorded_ps / pt.target_ps : 0;
+      const double ratio_declared = pt.target_ps > 0 ? charge_ps / pt.target_ps : 0;
+      const double ratio = pt.target_ps > 0 ? at_recorded_ps / pt.target_ps : 0;
       ++judged, over += ratio > bound;
       std::printf("consumer plan-charge fit=%s point=\"%s\" K=%u chunk_units=%s recorded_dispatches=%s declared_dispatches=%u "
-                  "fixed_share=%.1f%% target_ns=%.0f plan_ns=%.0f ratio=%.3f bound=%.3f%s at_recorded_ns=%.0f ratio_at_recorded=%.3f\n",
+                  "fixed_share=%.1f%% target_ns=%.0f at_declared_ns=%.0f ratio_at_declared=%.3f bound=%.3f%s "
+                  "at_recorded_ns=%.0f ratio=%.3f\n",
                   f.name.c_str(), pt.shape.c_str(), pt.chunks, units.c_str(),
                   [&] {
                     std::string d;
                     for (std::uint32_t n : q->chunk_dispatches) d += (d.empty() ? "" : ",") + std::to_string(n);
                     return d;
                   }().c_str(),
-                  cut->dispatches, 100 * pt.share, pt.target_ps / 1000, charge_ps / 1000, ratio, bound,
-                  ratio > bound ? " OVER" : "", at_recorded_ps / 1000, ratio_at_recorded);
+                  cut->dispatches, 100 * pt.share, pt.target_ps / 1000, charge_ps / 1000, ratio_declared, bound,
+                  ratio > bound ? " OVER" : "", at_recorded_ps / 1000, ratio);
       EXPECT_LE(ratio, bound) << f.name << " " << pt.shape << " K=" << pt.chunks
-                              << ": the lowered plan charges past the measured time's bound";
+                              << ": the exact charge is past the measured time's bound";
     }
   }
   std::printf("consumer plan-charge judged=%zu over=%zu\n", judged, over);

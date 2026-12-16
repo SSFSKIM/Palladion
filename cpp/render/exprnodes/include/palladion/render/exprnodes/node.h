@@ -15,8 +15,9 @@
 // fix-up with the seam's decision and flags with the seam's copy (each reads `input` and reads and writes the product).
 // Sizes reads the node's values, the opened package's lowering and the frame's leaf block (FrameData) and sizes the
 // streams exactly; the CPU work packs the job record, the leaves and the auxiliary data, checking the leaves' hash; each
-// pass pushes the 56-byte block (kernels.h, ExprPush) per dispatch. Each pass declares its cost and its cut axis (cost.h),
-// and N3's lowering cuts it under dispatch_ns; a chunk is recorded as the rectangles it covers (rects).
+// pass pushes a 56-byte block per dispatch. Each pass declares its cost and its cut axis (cost.h), and N3's lowering
+// cuts it under dispatch_ns; a chunk is one dispatch of the fused entries (kernels.h ExprPush, fused_dispatch), or in
+// the separate form (Options::form) a fix-up or flags chunk is the rectangles it covers (SeparatePush, rects).
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -42,13 +43,25 @@ struct Options {
   /// Test-only: a fixture row of coefficients in place of the table's (cost.h), for every class. With the tuning
   /// `dispatch_ns`, it sets how N3's lowering cuts the passes (finest_fixture forces the finest chunk).
   std::optional<Coefficients> coefficients;
-  /// Test-only: the interpreter's and the seam's modules in place of the generated ones (the negative controls), with
-  /// the same entries. Null: the production modules.
-  std::shared_ptr<const gpu::ShaderModule> interp, seam;
+  /// How fix-up and flags are recorded (cost.h Form): fused in production; the separate form is the comparison arm
+  /// until the re-sit's interleaved pair is read.
+  Form form = Form::Fused;
+  /// Test-only: the fused module, and the separate form's interpreter and seam modules, in place of the generated ones
+  /// (the negative controls), with the same entries. Null: the production modules.
+  std::shared_ptr<const gpu::ShaderModule> fused, interp, seam;
   /// Test-only: an implementation id other than the evaluator's, for a second registration in one test registry.
   const char* id = nullptr;
+  /// What `record` hands the encoder for one dispatch: the fused entry's block, or the separate form's rectangle and
+  /// block, and the workgroups dispatched (x by y).
+  struct Dispatched {
+    bool fused = true;
+    ExprPush push;          // fused
+    Rect rect;              // separate: the rectangle, its seam flag naming the pipeline
+    SeparatePush separate;  // separate
+    std::uint32_t x = 0, y = 0;
+  };
   /// Test-only: called by `record` before each dispatch, with what reaches the encoder.
-  std::function<void(Pass pass, const Rect& rect, const ExprPush& push)> observe;
+  std::function<void(Pass pass, const Dispatched& d)> observe;
 };
 
 /// The Tape evaluator, registered with the engine. On a registry holding the kind (register_kind); registers

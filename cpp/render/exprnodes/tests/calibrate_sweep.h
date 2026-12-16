@@ -15,15 +15,15 @@
 //    unit, sample-operation and depth terms independently across surfaces and k. Its K = 1 runs record one dispatch:
 //    the single check's points.
 //  - steps (the fix-up and flags passes): K steps of one grid of the time-dependent sqrt edge, chunks of one step (its
-//    main and seam groups: two dispatches, main and seam, each chunk), over grids 64 x 2, 64 x 8, 64 x 32, 128 x 128,
+//    main and seam groups: one fused dispatch each chunk), over grids 64 x 2, 64 x 8, 64 x 32, 128 x 128,
 //    256 x 256 and 2 x 1,024 to 2 x 8,192 (seam words 2 to 129). Its columns vary the unit term against the fixed term,
 //    and the seam scan against both. The seam-scan column, min(the node's total, 64 x seam words x the chunk's units),
 //    grows faster than K across a growing shape (main units are charged the scan once the total stops binding) while
 //    the work grows as K: without the large grids (many units, little scan) the envelope covers the long seams through
-//    the unit term at many times its worth and prices the scan at 0 (calibrate_test.cpp shows both). No chunk of these passes records one dispatch (every grid has seam words): their K = 1 runs are
-//    whole one-chunk runs of two dispatches, which prove the row's single figure by N3's whole-chunk bound (single >=
-//    median - B). The small grids (64 x 2: 4 units a step) keep the fixed term priced, which that bound charges once
-//    where a run charges it per dispatch.
+//    the unit term at many times its worth and prices the scan at 0 (calibrate_test.cpp shows both). Fused, every
+//    chunk records one dispatch: their K = 1 runs are one-dispatch runs, which prove the row's single figure as N3's
+//    single check's first form (a run of one chunk of one dispatch is its own single row). The small grids (64 x 2: 4
+//    units a step) keep the fixed term priced.
 // The cap: no chunk of any pass of a run is over 6 ms by the table's single figure (single_ps), else the run is dropped
 // by name in the manifest.
 #pragma once
@@ -100,12 +100,19 @@ struct CalDesign {
 
 /// The rows a design reads its cap and its tiny shapes from.
 using TableOf = Coefficients (*)(gpu::DeviceClass, Evaluator);
-/// The provisional rows (provisional_coefficients()), whatever the class: the design every sitting makes. A calibrated
-/// row holds only inside the ranges its sitting swept, and the design's candidates reach past them (flags on
-/// 2 x 8,192 at 4 and 8 steps: about 3.2 million seam-scan words a chunk, 4 times the swept 802,880), where the row
-/// would admit chunks the provisional row caps; a design read from the table would also move with every sitting it
-/// calibrates.
+/// The provisional rows (provisional_coefficients()), but for the design's own admission price of apple_tile's seam scan
+/// (kDesignAppleScanPs): the design every sitting makes. A calibrated row holds only inside the ranges its sitting
+/// swept, and the design's candidates reach past them (flags on 2 x 8,192 at 4 and 8 steps: about 3.2 million
+/// seam-scan words a chunk, 4 times the swept 802,880); a design read from the table would also move with every sitting
+/// it calibrates. Production's coefficients() and provisional_coefficients() never read the design's figure.
 Coefficients design_rows(gpu::DeviceClass cls, Evaluator ev);
+/// The design's admission price of a seam word the flags pass scans on apple_tile (the coordinator's ruling,
+/// 2026-12-16, option b): measured at 24 ps (Tape) and 19 ps (Kernel) over 256 to 802,880 words a chunk in sitting
+/// 20261216-125436, on the separate kernels; about 4 times that; nothing was measured above 802,880 words. The
+/// design's own, for admitting its widened grids: vulkan_core's design, and production on every class, stay at the
+/// provisional 2 ns until the re-sit's rows carry a per-class provisional figure. A re-sit chunk running more than
+/// twice its price here is a finding, reported to the coordinator before any fit.
+inline constexpr std::uint64_t kDesignAppleScanPs = 100;
 /// The rows the timed sweep (check_gpu_test.cpp, PLD_EXPRNODES_SWEEP) admits and preflights its points by: fit's are
 /// design_rows (a plan never depends on its own outputs: fit forces the admitted chunk sizes with its fixture, so the
 /// preflight is the only guard on them); judge's are the table, whose cuts it judges.

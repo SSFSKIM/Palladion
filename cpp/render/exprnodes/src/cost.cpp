@@ -1,7 +1,10 @@
 #include "palladion/render/exprnodes/cost.h"
 
 #include <algorithm>
+#include <stdexcept>
+#include <string>
 
+#include "palladion/render/exprnodes/kernels.h"
 #include "palladion/render/exprnodes/package.h"
 
 namespace palladion::render::exprnodes {
@@ -41,13 +44,13 @@ Coefficients provisional_coefficients(Evaluator ev) {
   //     4,212) at 4 to 9 units, 3.2 ns an operation over the difference. Erring high: Tape 850 ns, Kernel 8 ns.
   //     Provisional, and high: each per-dispatch bracket adds about 6 us, and on Metal a commit per stamp let idle
   //     time into some brackets (N3's stamp check). The count is per_dispatch: one depth where one dispatch is held to
-  //     dispatch_ns, Cost::dispatches (3) depths in totals (plan cost, the time rule, PassSite::estimate_ps).
+  //     dispatch_ns, Cost::dispatches (1, fused) depths in totals (plan cost, the time rule, PassSite::estimate_ps).
   // The record holds one step and no chunk; the mini's sweep (grid, steps, operations, two chunk sizes) replaces these.
   // vulkan_core holds no bound unless a test sets dispatch_ns; its rows are the same figures.
   Coefficients c;
   c.dispatch_ps[int(Pass::Evaluate)] = ev == Evaluator::Tape ? 130'000'000 : 25'000'000;
-  // Fix-up's and flags' single figures are proved by N3's whole-chunk bound alone (calibrate_sweep.h):
-  // no one-dispatch chunk exists for this pass; every grid has seam words.
+  // Fix-up's and flags' fixed figures are the separate form's two dispatches' (main and seam), charged once a fused
+  // chunk: an upper bound on one dispatch until the fused re-sit measures it.
   c.dispatch_ps[int(Pass::Fixup)] = 100'000'000;
   c.dispatch_ps[int(Pass::Flags)] = 10'000'000;
   c.group_ps[int(Pass::Evaluate)] = 24'000;
@@ -60,10 +63,19 @@ Coefficients provisional_coefficients(Evaluator ev) {
   return c;
 }
 
-Coefficients coefficients(gpu::DeviceClass cls, Evaluator ev) {
+Coefficients coefficients(gpu::DeviceClass, Evaluator ev) {
+  // Provisional on every class and form. Sitting 125436's apple_tile fix-up and flags rows (sitting_125436_rows) were
+  // withdrawn as Calibrated with the fused form (the coordinator's ruling, 2026-12-16): they were measured on the
+  // separate kernels, whose chunks record 2 and 4 dispatches, so they claim nothing of the fused kernels, and no
+  // constant declaration of the separate form equals what its chunks record. The fused re-sit's rows replace them.
+  return provisional_coefficients(ev);
+}
+
+Coefficients sitting_125436_rows(Evaluator ev) {
   Coefficients c = provisional_coefficients(ev);
-  if (cls != gpu::DeviceClass::AppleTile) return c;
-  // apple_tile's fix-up and flags rows: Calibrated (the coordinator's read, 2026-12-16), from sitting
+  // A record, priced nowhere in production (coefficients()): measured on the separate kernels (today's four fix-up and
+  // flags pipelines), whose chunks recorded 2 dispatches inside a step and 4 across steps against the 6 declared.
+  // apple_tile's fix-up and flags rows as the coordinator read them Calibrated (2026-12-16), from sitting
   // 20261216-125436-c12-n4-2d-mini-d239209-35696 (n4-expr-calibrate at d239209f6 on the mini; its artifacts record
   // the run id "artifacts", check.sh's directory name before 055fd4367), refitted by pld-exprnodes-refit at 49726664e
   // on N3's exact solver (d0b7275d7), each point entered at its larger pass, the sitting's between-pass verdict pooled
@@ -75,7 +87,7 @@ Coefficients coefficients(gpu::DeviceClass cls, Evaluator ev) {
   // grid has seam words). Calibrated holds only inside the swept ranges, one fixed a dispatch and a unit of 4 to 1,032
   // units a chunk (and for flags, expr.seam_scan 256 to 802,880 a chunk); nothing here enforces that yet: N3's
   // out-of-range line, its next row, lands before any consumer schedules on these rows. The evaluate rows stay
-  // provisional: the sitting's evaluate terms carry the wake and are written nowhere.
+  // provisional: the sitting's evaluate terms carry the wake and are written nowhere. Withdrawn with the fused form.
   if (ev == Evaluator::Tape) {
     // tape.fixup: 0 of 28 pairs disagree; B 4375 ns from the tiny shapes' empty median, over-charge 0.
     c.dispatch_ps[int(Pass::Fixup)] = 9'394'253;  // raised from 4,270,115 to 8,540,230 ps, + 10%
@@ -106,9 +118,9 @@ Coefficients finest_fixture(std::uint64_t bound_ns) {
   return c;
 }
 
-graph::Cost cost_of(Pass p, const Coefficients& c) {
+graph::Cost cost_of(Pass p, const Coefficients& c, Form f) {
   graph::Cost k;
-  k.dispatches = kDispatches[int(p)];
+  k.dispatches = dispatches_of(p, f);
   k.fixed_ps = c.dispatch_ps[int(p)];
   k.unit_ps = c.group_ps[int(p)];
   if (p == Pass::Evaluate) k.counts = {{kEvaluations, c.operation_ps}, {kDepth, c.latency_ps}};
@@ -132,7 +144,7 @@ namespace {
 /// PassCut's estimate (instance.cpp): the fixed term and each per-dispatch count `times` times, the rest once.
 std::uint64_t charged(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts, const StreamsLayout& l,
                       std::uint64_t e, std::uint64_t times) {
-  const graph::Cost k = cost_of(p, c);
+  const graph::Cost k = cost_of(p, c, Form::Fused);
   const std::uint64_t ext = extent(p, l);
   std::uint64_t t = sat_add(sat_mul(times, k.fixed_ps), sat_mul(k.unit_ps, e));
   for (const auto& [name, ps] : k.counts) {
@@ -149,8 +161,8 @@ std::uint64_t charged(Pass p, const Coefficients& c, const std::vector<graph::Co
 }  // namespace
 
 std::uint64_t estimate_ps(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts,
-                          const StreamsLayout& l, std::uint64_t e) {
-  return charged(p, c, counts, l, e, kDispatches[int(p)]);
+                          const StreamsLayout& l, std::uint64_t e, Form f) {
+  return charged(p, c, counts, l, e, dispatches_of(p, f));
 }
 
 std::uint64_t single_ps(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts,
@@ -159,6 +171,20 @@ std::uint64_t single_ps(Pass p, const Coefficients& c, const std::vector<graph::
 }
 
 std::uint64_t extent(Pass p, const StreamsLayout& l) { return per_step(p, l) * l.steps; }
+
+FusedDispatch fused_dispatch(Pass p, const StreamsLayout& l, std::uint64_t begin, std::uint64_t end) {
+  FusedDispatch d;
+  const std::uint64_t whole = extent(p, l);
+  end = std::min(end, whole);
+  if (begin >= end) return d;
+  if (whole > UINT32_MAX) throw std::logic_error("exprnodes: a pass's axis of " + std::to_string(whole) + " units");
+  const std::uint64_t units = end - begin;
+  d.begin = std::uint32_t(begin), d.end = std::uint32_t(end);
+  d.units_a_step = std::uint32_t(per_step(p, l)), d.main_units = std::uint32_t(main_groups(l));
+  d.x = std::uint32_t(std::min<std::uint64_t>(units, kFold));
+  d.y = std::uint32_t((units + kFold - 1) / kFold);
+  return d;
+}
 
 std::vector<Rect> rects(Pass p, const StreamsLayout& l, std::uint64_t begin, std::uint64_t end) {
   std::vector<Rect> out;

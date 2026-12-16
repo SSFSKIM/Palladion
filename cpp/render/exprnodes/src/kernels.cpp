@@ -8,6 +8,16 @@
 namespace palladion::render::exprnodes {
 
 namespace {
+// ExprPush's four words after the five pointers, and the entry deriving its unit (bind.py's wrapper, for one pass).
+constexpr char kMslChunkWords[] = "    uint unit_base;\n    uint unit_end;\n    uint units_a_step;\n    uint main_units;\n";
+constexpr char kMslChunkEntry[] =
+    "(uint3 pld_grp [[threadgroup_position_in_grid]], uint3 pld_lt [[thread_position_in_threadgroup]], "
+    "PldExprGroup constant* g [[buffer(0)]]) {\n"
+    "    uint pld_unit = g->unit_base + pld_grp.y * 32768u + pld_grp.x;\n"
+    "    if (pld_unit >= g->unit_end) return;\n"
+    "    uint3 gid = uint3((pld_unit % g->units_a_step) * 64u + pld_lt.x, pld_unit / g->units_a_step, 0u);\n";
+static_assert(kFold == 32768 && expr::abi::kGroupSize == 64, "kMslChunkEntry's literals");
+
 std::string replace_once(std::string text, const std::string& old, const std::string& with) {
   const std::size_t at = text.find(old);
   if (at == std::string::npos || text.find(old, at + 1) != std::string::npos)
@@ -32,11 +42,9 @@ std::string kernel_module_id(const ir::Hash& structure, const expr::EmitOptions&
 
 std::string kernel_msl(const expr::Lowered& lowered, const expr::EmitOptions& options) {
   std::string s = expr::emit_msl(lowered, options);
-  s = replace_once(std::move(s), "    device uint* out;\n};\n",
-                   "    device uint* out;\n    uint sample_base;\n    uint step_base;\n    uint group_base;\n};\n");
+  s = replace_once(std::move(s), "    device uint* out;\n};\n", "    device uint* out;\n" + std::string(kMslChunkWords) + "};\n");
   s = replace_once(std::move(s), "(uint3 gid [[thread_position_in_grid]], PldExprGroup constant* g [[buffer(0)]]) {\n",
-                   "(uint3 gid_chunk [[thread_position_in_grid]], PldExprGroup constant* g [[buffer(0)]]) {\n"
-                   "    uint3 gid = uint3(gid_chunk.x + g->sample_base, gid_chunk.y + g->step_base, gid_chunk.z);\n");
+                   std::string(kMslChunkEntry));
   return s;
 }
 

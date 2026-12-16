@@ -1,7 +1,7 @@
-// The expression modules without a GPU (D17): the generated interpreter and seam take the 56-byte block at every entry;
-// the Kernel evaluator's MSL is today's text with the two prologue replacements and nothing else; its SPIR-V target is
-// valid for Vulkan 1.3 and writes today's arithmetic, instruction for instruction; a module's id carries its structure
-// and emit options.
+// The expression modules without a GPU (D17): the generated fused module, interpreter and seam take the 56-byte block
+// at every entry; the Kernel evaluator's MSL is today's text with the two prologue replacements and nothing else; its
+// SPIR-V target is valid for Vulkan 1.3 and writes today's arithmetic, instruction for instruction, after the fused
+// prologue's one comparison; a module's id carries its structure and emit options.
 #include <gtest/gtest.h>
 
 #include <cstdio>
@@ -19,12 +19,16 @@ namespace palladion::render::exprnodes::test {
 namespace {
 
 TEST(ExprModules, EveryEntryTakesTheFiftySixByteBlockAndSixtyFourThreads) {
+  const std::vector<std::string> fused = {"exprInterpretFused", "exprFixupFused", "exprFlagsFused"};
   const std::vector<std::string> interp = {"exprInterpret", "exprFixup", "exprFlags"};
   const std::vector<std::string> seam = {"exprSeamDecide", "exprSeamCopy"};
   const std::vector<std::pair<std::shared_ptr<const gpu::ShaderModule>, std::vector<std::string>>> modules = {
-      {shaders::exprnodes_interp(), interp}, {shaders::exprnodes_seam(), seam},
-      {controls::exprnodes_a_interp(), interp}, {controls::exprnodes_f_interp(), interp},
-      {controls::exprnodes_i_interp(), interp}, {controls::exprnodes_s_seam(), seam}};
+      {shaders::exprnodes_fused(), fused},       {shaders::exprnodes_interp(), interp},
+      {shaders::exprnodes_seam(), seam},         {controls::exprnodes_a_fused(), fused},
+      {controls::exprnodes_f_fused(), fused},    {controls::exprnodes_i_fused(), fused},
+      {controls::exprnodes_s_fused(), fused},    {controls::exprnodes_a_interp(), interp},
+      {controls::exprnodes_f_interp(), interp},  {controls::exprnodes_i_interp(), interp},
+      {controls::exprnodes_s_seam(), seam}};
   for (const auto& [m, entries] : modules) {
     // Compiled as today's are: without the noContract mark (identity with today's needs today's contraction).
     EXPECT_FALSE(m->noContract) << m->id;
@@ -49,13 +53,18 @@ TEST(ExprModules, TheMslKernelIsTodaysTextWithTwoPrologueReplacements) {
     const expr::EmitOptions o = production_emit_options();
     const std::string today = expr::emit_msl(*l, o);
     std::string ours = kernel_msl(*l, o);
-    const std::string bases = "    uint sample_base;\n    uint step_base;\n    uint group_base;\n";
-    const std::string rebase = "    uint3 gid = uint3(gid_chunk.x + g->sample_base, gid_chunk.y + g->step_base, gid_chunk.z);\n";
-    ASSERT_NE(ours.find(bases), std::string::npos) << c.name;
-    ASSERT_NE(ours.find(rebase), std::string::npos) << c.name;
-    ours.erase(ours.find(bases), bases.size());
-    ours.erase(ours.find(rebase), rebase.size());
-    ours.replace(ours.find("uint3 gid_chunk [[thread_position_in_grid]]"), 15, "uint3 gid");
+    const std::string words = "    uint unit_base;\n    uint unit_end;\n    uint units_a_step;\n    uint main_units;\n";
+    const std::string entry =
+        "(uint3 pld_grp [[threadgroup_position_in_grid]], uint3 pld_lt [[thread_position_in_threadgroup]], "
+        "PldExprGroup constant* g [[buffer(0)]]) {\n"
+        "    uint pld_unit = g->unit_base + pld_grp.y * 32768u + pld_grp.x;\n"
+        "    if (pld_unit >= g->unit_end) return;\n"
+        "    uint3 gid = uint3((pld_unit % g->units_a_step) * 64u + pld_lt.x, pld_unit / g->units_a_step, 0u);\n";
+    ASSERT_NE(ours.find(words), std::string::npos) << c.name;
+    ASSERT_NE(ours.find(entry), std::string::npos) << c.name;
+    ours.erase(ours.find(words), words.size());
+    ours.replace(ours.find(entry), entry.size(),
+                 "(uint3 gid [[thread_position_in_grid]], PldExprGroup constant* g [[buffer(0)]]) {\n");
     EXPECT_EQ(ours, today) << c.name;
   }
 }
@@ -121,8 +130,10 @@ TEST(ExprModules, EveryMslModuleCompiles) {
 #else
   if (std::system("xcrun -sdk macosx -f metal > /dev/null 2>&1") != 0) GTEST_SKIP() << "no Metal toolchain";
   std::vector<std::pair<std::string, std::string>> mods;
-  for (const auto& m : {shaders::exprnodes_interp(), shaders::exprnodes_seam(), controls::exprnodes_a_interp(),
-                        controls::exprnodes_f_interp(), controls::exprnodes_i_interp(), controls::exprnodes_s_seam()})
+  for (const auto& m : {shaders::exprnodes_fused(), shaders::exprnodes_interp(), shaders::exprnodes_seam(),
+                        controls::exprnodes_a_fused(), controls::exprnodes_f_fused(), controls::exprnodes_i_fused(),
+                        controls::exprnodes_s_fused(), controls::exprnodes_a_interp(), controls::exprnodes_f_interp(),
+                        controls::exprnodes_i_interp(), controls::exprnodes_s_seam()})
     mods.emplace_back(m->id, m->msl);
   for (const SurfaceCase& c : corpus_cases()) {
     auto l = lowered(c);
@@ -143,7 +154,13 @@ TEST(ExprModules, TheSpirvTargetIsValidAndWritesTodaysArithmetic) {
     const std::vector<std::uint32_t> ours = kernel_spirv(*l, o), today = expr::emit_spirv(*l, o);
     std::string said;
     EXPECT_TRUE(spirv_valid(ours, said)) << c.name << ": " << said;
-    EXPECT_EQ(arithmetic(ours), arithmetic(today)) << c.name;
+    // The fused prologue's one comparison and its negation (past the chunk's end, return), then today's, unchanged.
+    std::vector<std::uint32_t> body = arithmetic(ours);
+    ASSERT_GE(body.size(), 2u) << c.name;
+    EXPECT_EQ(body[0], 176u /*OpULessThan*/) << c.name;
+    EXPECT_EQ(body[1], 168u /*OpLogicalNot*/) << c.name;
+    body.erase(body.begin(), body.begin() + 2);
+    EXPECT_EQ(body, arithmetic(today)) << c.name;
   }
 }
 

@@ -16,30 +16,43 @@ namespace {
 
 using namespace graph;
 namespace abi = expr::abi;
+namespace fused_layout = shaders::push::exprnodes_fused;
 namespace interp_layout = shaders::push::exprnodes_interp;
 namespace seam_layout = shaders::push::exprnodes_seam;
 
-static_assert(interp_layout::gExpr::size == sizeof(ExprPush) && seam_layout::gExpr::size == sizeof(ExprPush));
-static_assert(interp_layout::gExpr::offset::job == offsetof(ExprPush, job) &&
-              interp_layout::gExpr::offset::leaves == offsetof(ExprPush, leaves) &&
-              interp_layout::gExpr::offset::aux == offsetof(ExprPush, aux) &&
-              interp_layout::gExpr::offset::uv == offsetof(ExprPush, uv) &&
-              interp_layout::gExpr::offset::outw == offsetof(ExprPush, out) &&
-              interp_layout::gExpr::offset::sampleBase == offsetof(ExprPush, sample_base) &&
-              interp_layout::gExpr::offset::stepBase == offsetof(ExprPush, step_base) &&
-              interp_layout::gExpr::offset::groupBase == offsetof(ExprPush, group_base));
-static_assert(seam_layout::gExpr::offset::outw == offsetof(ExprPush, out) &&
-              seam_layout::gExpr::offset::groupBase == offsetof(ExprPush, group_base));
+static_assert(fused_layout::gExpr::size == sizeof(ExprPush));
+static_assert(fused_layout::gExpr::offset::job == offsetof(ExprPush, job) &&
+              fused_layout::gExpr::offset::leaves == offsetof(ExprPush, leaves) &&
+              fused_layout::gExpr::offset::aux == offsetof(ExprPush, aux) &&
+              fused_layout::gExpr::offset::uv == offsetof(ExprPush, uv) &&
+              fused_layout::gExpr::offset::outw == offsetof(ExprPush, out) &&
+              fused_layout::gExpr::offset::unitBase == offsetof(ExprPush, unit_base) &&
+              fused_layout::gExpr::offset::unitEnd == offsetof(ExprPush, unit_end) &&
+              fused_layout::gExpr::offset::unitsAStep == offsetof(ExprPush, units_a_step) &&
+              fused_layout::gExpr::offset::mainUnits == offsetof(ExprPush, main_units));
+static_assert(interp_layout::gExpr::size == sizeof(SeparatePush) && seam_layout::gExpr::size == sizeof(SeparatePush));
+static_assert(interp_layout::gExpr::offset::job == offsetof(SeparatePush, job) &&
+              interp_layout::gExpr::offset::leaves == offsetof(SeparatePush, leaves) &&
+              interp_layout::gExpr::offset::aux == offsetof(SeparatePush, aux) &&
+              interp_layout::gExpr::offset::uv == offsetof(SeparatePush, uv) &&
+              interp_layout::gExpr::offset::outw == offsetof(SeparatePush, out) &&
+              interp_layout::gExpr::offset::sampleBase == offsetof(SeparatePush, sample_base) &&
+              interp_layout::gExpr::offset::stepBase == offsetof(SeparatePush, step_base) &&
+              interp_layout::gExpr::offset::groupBase == offsetof(SeparatePush, group_base));
+static_assert(seam_layout::gExpr::offset::outw == offsetof(SeparatePush, out) &&
+              seam_layout::gExpr::offset::groupBase == offsetof(SeparatePush, group_base));
 
 constexpr std::uint64_t kJobBytes = abi::kJobWords * 4;
 constexpr const char* kPassNames[] = {"expr.evaluate", "expr.fixup", "expr.flags"};
 
 // Pipelines, in the order Executable::pipelines declares them; the evaluate pass's are last (the interpreter, or the
-// package's kernels by structure).
-enum Pipe : std::uint32_t { kFixup, kFlags, kDecide, kCopy, kEvaluate };
+// package's kernels by structure). Fused: fix-up's and flags' fused entries, then evaluate's. Separate: today's four.
+enum Pipe : std::uint32_t { kFixupFused = 0, kFlagsFused = 1, kFixup = 0, kFlags = 1, kDecide = 2, kCopy = 3 };
+std::uint32_t evaluate_pipe(Form f) { return f == Form::Fused ? 2 : 4; }
 
 struct Impl;
 const Coefficients& row_of(const Impl& im, const PlanContext& pc, Coefficients& table);
+Form form_of(const Impl& im);
 
 Fragment plan(const PlanContext& pc, const Impl& im) {
   using enum gpu::Access;
@@ -63,7 +76,7 @@ Fragment plan(const PlanContext& pc, const Impl& im) {
   Coefficients table;
   const Coefficients& row = row_of(im, pc, table);
   for (int k = 0; k < 3; ++k) {
-    f.passes[k].cost = cost_of(Pass(k), row);
+    f.passes[k].cost = cost_of(Pass(k), row, form_of(im));
     f.passes[k].cut = axis_of(Pass(k));
   }
   return f;
@@ -76,6 +89,8 @@ struct Impl {
   std::shared_ptr<const Package> package;  // Kernel: the package it was registered for
   std::map<ir::Hash, std::uint32_t> kernel_of;  // Kernel: structure -> its index among the evaluate pipelines
 };
+
+Form form_of(const Impl& im) { return im.options.form; }
 
 /// The pass costs' row: a test's fixture, else the table's for the class and evaluator.
 const Coefficients& row_of(const Impl& im, const PlanContext& pc, Coefficients& table) {
@@ -241,49 +256,68 @@ void record(RecordContext& c, const Impl& im) {
   if (end > whole || begin >= end)
     throw std::logic_error("engine.expr_surface: a chunk [" + std::to_string(begin) + ", " + std::to_string(end) +
                            ") outside its pass's extent " + std::to_string(whole));
-  const std::vector<Rect> rs = rects(pass, l, begin, end);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
-  ExprPush p;
-  p.job = e->address(c.uses[0][0]);
-  p.leaves = p.job + kJobBytes;
-  p.uv = p.job;  // grid mode: unread (abi.h)
-  p.aux = pass == Pass::Evaluate ? e->address(c.uses[1][0]) : p.job;  // read by the evaluate pass alone
-  p.out = e->address(c.uses[main_use][0]);
-  gpu::Pipeline* main = nullptr;
-  if (pass == Pass::Evaluate)
-    main = c.pipelines[kEvaluate + (im.evaluator == Evaluator::Kernel ? im.kernel_of.at(surface->structure) : 0)];
-  else
-    main = c.pipelines[pass == Pass::Fixup ? kFixup : kFlags];
-  gpu::Pipeline* seam = pass == Pass::Fixup ? c.pipelines[kDecide] : pass == Pass::Flags ? c.pipelines[kCopy] : nullptr;
-  for (const Rect& r : rs) {
-    ExprPush q = p;
-    q.sample_base = r.group * abi::kGroupSize;
-    q.step_base = r.step;
-    q.group_base = r.group;
-    if (im.options.observe) im.options.observe(pass, r, q);
-    e->dispatch(r.seam ? seam : main, &q, sizeof q, r.groups, r.steps);
+  const std::uint64_t job = e->address(c.uses[0][0]);
+  const std::uint64_t aux = pass == Pass::Evaluate ? e->address(c.uses[1][0]) : job;  // read by the evaluate pass alone
+  const std::uint64_t out = e->address(c.uses[main_use][0]);
+  const Form form = im.options.form;
+  if (pass == Pass::Evaluate || form == Form::Fused) {
+    // One dispatch: the chunk's units, each workgroup deriving its own (kernels.h ExprPush).
+    gpu::Pipeline* pipe = nullptr;
+    if (pass == Pass::Evaluate)
+      pipe = c.pipelines[evaluate_pipe(form) +
+                         (im.evaluator == Evaluator::Kernel ? im.kernel_of.at(surface->structure) : 0)];
+    else
+      pipe = c.pipelines[pass == Pass::Fixup ? kFixupFused : kFlagsFused];
+    const FusedDispatch d = fused_dispatch(pass, l, begin, end);
+    ExprPush q;
+    q.job = job, q.leaves = job + kJobBytes, q.uv = job, q.aux = aux, q.out = out;  // uv: grid mode, unread (abi.h)
+    q.unit_base = d.begin, q.unit_end = d.end, q.units_a_step = d.units_a_step, q.main_units = d.main_units;
+    if (im.options.observe) im.options.observe(pass, Options::Dispatched{true, q, {}, {}, d.x, d.y});
+    e->dispatch(pipe, &q, sizeof q, d.x, d.y);
+  } else {
+    // The separate form's fix-up and flags: the rectangles the chunk covers, main and seam pipelines apart.
+    gpu::Pipeline* main = c.pipelines[pass == Pass::Fixup ? kFixup : kFlags];
+    gpu::Pipeline* seam = c.pipelines[pass == Pass::Fixup ? kDecide : kCopy];
+    SeparatePush p;
+    p.job = job, p.leaves = job + kJobBytes, p.uv = job, p.aux = aux, p.out = out;
+    for (const Rect& r : rects(pass, l, begin, end)) {
+      SeparatePush q = p;
+      q.sample_base = r.group * abi::kGroupSize;
+      q.step_base = r.step;
+      q.group_base = r.group;
+      if (im.options.observe) im.options.observe(pass, Options::Dispatched{false, {}, r, q, r.groups, r.steps});
+      e->dispatch(r.seam ? seam : main, &q, sizeof q, r.groups, r.steps);
+    }
   }
   e->end();
 }
 
 Implementation make(const Impl& im, const char* id, const char* group,
                     std::vector<std::shared_ptr<const gpu::ShaderModule>> extra) {
-  const auto interp = im.options.interp ? im.options.interp : shaders::exprnodes_interp();
-  const auto seam = im.options.seam ? im.options.seam : shaders::exprnodes_seam();
+  const auto fused = im.options.fused ? im.options.fused : shaders::exprnodes_fused();
   Implementation i;
   i.kind = kKind;
   i.id = im.options.id ? im.options.id : id;
   i.group = group;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = {kForm, "", {}};
-  i.exec.modules = {interp, seam};
-  i.exec.pipelines = {gpu::ComputePipelineDesc{interp, "exprFixup", "expr.fixup"},
-                      gpu::ComputePipelineDesc{interp, "exprFlags", "expr.flags"},
-                      gpu::ComputePipelineDesc{seam, "exprSeamDecide", "expr.seam_decide"},
-                      gpu::ComputePipelineDesc{seam, "exprSeamCopy", "expr.seam_copy"}};
+  if (im.options.form == Form::Fused) {
+    i.exec.modules = {fused};
+    i.exec.pipelines = {gpu::ComputePipelineDesc{fused, "exprFixupFused", "expr.fixup_fused"},
+                        gpu::ComputePipelineDesc{fused, "exprFlagsFused", "expr.flags_fused"}};
+  } else {
+    const auto interp = im.options.interp ? im.options.interp : shaders::exprnodes_interp();
+    const auto seam = im.options.seam ? im.options.seam : shaders::exprnodes_seam();
+    i.exec.modules = {fused, interp, seam};
+    i.exec.pipelines = {gpu::ComputePipelineDesc{interp, "exprFixup", "expr.fixup"},
+                        gpu::ComputePipelineDesc{interp, "exprFlags", "expr.flags"},
+                        gpu::ComputePipelineDesc{seam, "exprSeamDecide", "expr.seam_decide"},
+                        gpu::ComputePipelineDesc{seam, "exprSeamCopy", "expr.seam_copy"}};
+  }
   if (im.evaluator == Evaluator::Tape)
-    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{interp, "exprInterpret", "expr.interpret"});
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{fused, "exprInterpretFused", "expr.interpret_fused"});
   for (const auto& m : extra) {
     i.exec.modules.push_back(m);
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, expr::kKernelEntry, m->id});

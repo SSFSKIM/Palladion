@@ -8,6 +8,8 @@
 
 #include <bit>
 #include <cstring>
+#include <mutex>
+#include <tuple>
 
 #include "fixtures.h"
 #include "palladion/gpu/testkit.h"
@@ -63,8 +65,8 @@ TEST(ExprNode, TapeIsRegisteredWithTheEngineAndKernelThroughThePackageHook) {
   const Implementation* k = kernel->implementation(kKind, kKernelImplementation);
   ASSERT_NE(k, nullptr);
   EXPECT_EQ(k->group_id(), "kernel");
-  EXPECT_EQ(k->exec.modules.size(), 2 + w.pkg->structures().size());
-  for (std::size_t i = 2; i < k->exec.modules.size(); ++i)
+  EXPECT_EQ(k->exec.modules.size(), 1 + w.pkg->structures().size());  // the fused module, then the kernels
+  for (std::size_t i = 1; i < k->exec.modules.size(); ++i)
     EXPECT_EQ(k->exec.modules[i]->id.rfind("exprnodes.kernel.", 0), 0u) << k->exec.modules[i]->id;
   EXPECT_NE(tape->content_hash(), kernel->content_hash());
 
@@ -94,9 +96,9 @@ TEST(ExprNode, RecordsTodaysThreePassesWithTheirDeclaredUsesAndPackedStreams) {
     for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
       SCOPED_TRACE(std::string(name(c)) + (ev == Evaluator::Tape ? " tape" : " kernel"));
       auto dev = gpu::trace::TraceDevice::running(c);
-      std::vector<std::pair<Pass, ExprPush>> seen;
+      std::vector<std::pair<Pass, Options::Dispatched>> seen;
       Options o;
-      o.observe = [&](Pass p, const Rect&, const ExprPush& q) { seen.emplace_back(p, q); };
+      o.observe = [&](Pass p, const Options::Dispatched& d) { seen.emplace_back(p, d); };
       FrameSetup f(*dev, ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(w.pkg, o), w.d, w.pkg, w.res);
       ASSERT_TRUE(f.error.empty()) << f.error;
       ASSERT_EQ(f.data->nodes().size(), 2u);
@@ -161,15 +163,20 @@ TEST(ExprNode, RecordsTodaysThreePassesWithTheirDeclaredUsesAndPackedStreams) {
       auto rec = dev->record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
       ASSERT_TRUE(record(*in.instance, 0, *rec, *dev, f.ic, &error)) << error;
-      // Uncut: per node, today's dispatches: evaluate one, fix-up and flags two each (the seam beside the main one).
-      ASSERT_EQ(seen.size(), 2u * 5u);
-      for (const auto& [p, q] : seen) {
+      // Uncut: per node, one fused dispatch a pass over its whole axis (24 x 16: 6 main groups and 1 seam word a step).
+      ASSERT_EQ(seen.size(), 2u * 3u);
+      for (const auto& [p, d] : seen) {
+        const ExprPush& q = d.push;
+        EXPECT_TRUE(d.fused);
         EXPECT_NE(q.job, 0u);
         EXPECT_EQ(q.leaves, q.job + 64);
         EXPECT_NE(q.out, 0u);
-        EXPECT_EQ(q.sample_base, 0u);
-        EXPECT_EQ(q.step_base, 0u);
-        EXPECT_EQ(q.group_base, 0u);
+        EXPECT_EQ(q.unit_base, 0u);
+        EXPECT_EQ(q.unit_end, p == Pass::Evaluate ? 6u : 7u);
+        EXPECT_EQ(q.units_a_step, p == Pass::Evaluate ? 6u : 7u);
+        EXPECT_EQ(q.main_units, 6u);
+        EXPECT_EQ(d.x, q.unit_end);
+        EXPECT_EQ(d.y, 1u);
         if (p == Pass::Evaluate) EXPECT_NE(q.aux, q.job);
       }
       gpu::Serial last = 0;
@@ -215,26 +222,133 @@ TEST(ExprNode, EachOrderOfOneGraphHasItsOwnLoweringAndAuxiliaryData) {
 TEST(ExprNode, AForcedCutRecordsEveryWorkgroupOnceAsItsOwnDispatch) {
   SurfaceCase c = seam_surfaces()[9];  // torus 2048 x 16, four steps
   World w({c});
-  auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
-  std::map<std::tuple<int, bool, std::uint32_t, std::uint32_t>, int> seen;
-  Options o;
-  o.coefficients = finest_fixture(1000);
-  o.observe = [&](Pass p, const Rect& r, const ExprPush& q) {
-    EXPECT_EQ(r.groups * r.steps, 1u);
-    EXPECT_EQ(q.group_base, r.group);
-    EXPECT_EQ(q.sample_base, r.group * 64);
-    EXPECT_EQ(q.step_base, r.step);
-    ++seen[{int(p), r.seam, r.group, r.step}];
+  for (Form form : {Form::Fused, Form::Separate}) {
+    SCOPED_TRACE(form == Form::Fused ? "fused" : "separate");
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+    std::map<std::tuple<int, bool, std::uint32_t, std::uint32_t>, int> seen;  // pass, seam, group, step
+    Options o;
+    o.form = form;
+    o.coefficients = finest_fixture(1000);
+    o.observe = [&](Pass p, const Options::Dispatched& d) {
+      EXPECT_EQ(d.x * d.y, 1u);
+      if (d.fused) {
+        const ExprPush& q = d.push;
+        ASSERT_EQ(q.unit_end, q.unit_base + 1);
+        const std::uint32_t group = q.unit_base % q.units_a_step;
+        const bool seam = group >= q.main_units;
+        ++seen[{int(p), seam, seam ? group - q.main_units : group, q.unit_base / q.units_a_step}];
+      } else {
+        const Rect& r = d.rect;
+        EXPECT_EQ(r.groups * r.steps, 1u);
+        EXPECT_EQ(d.separate.group_base, r.group);
+        EXPECT_EQ(d.separate.sample_base, r.group * 64);
+        EXPECT_EQ(d.separate.step_base, r.step);
+        ++seen[{int(p), r.seam, r.group, r.step}];
+      }
+    };
+    FrameSetup f(*dev, tape_registry(o), w.d, w.pkg, w.res, 4, Answer::Keep, {}, {{"dispatch_ns", 1000}});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const Products got = run_frame(f);
+    ASSERT_TRUE(got.error.empty()) << got.error;
+    const StreamsLayout l = f.layouts[0];
+    ASSERT_EQ(l.steps, 4u);
+    const std::uint64_t g = l.count / 64, s = l.seam_words;
+    EXPECT_EQ(seen.size(), (g + 2 * (g + s)) * 4);
+    for (const auto& [k, n] : seen) EXPECT_EQ(n, 1);
+  }
+}
+
+// D21 under the fused form: a chunk is one dispatch whose workgroups, unit_base + y kFold + x below unit_end, are its
+// units, and every chunk of every pass records exactly its Cost::dispatches (1), on both classes and evaluators: chunks
+// that straddle a step's main and seam units and its step boundary (3, 7 and 19 units of a 20-unit step), the whole
+// axis uncut, and an axis past kFold (the fold's padding: x = kFold, y = 2). Every (pass, unit) is dispatched once, and
+// the pushed n and g are the layout's.
+TEST(ExprNode, EachChunkIsOneDispatchCoveringItsUnitsOnce) {
+  auto tor = [](auto u, auto v, auto t, auto) { return torus(u, v, t); };
+  struct Case {
+    const char* name;
+    std::uint32_t u, v, chunk;  // chunk: units a chunk (0: uncut)
   };
-  FrameSetup f(*dev, tape_registry(o), w.d, w.pkg, w.res, 4, Answer::Keep, {}, {{"dispatch_ns", 1000}});
-  ASSERT_TRUE(f.error.empty()) << f.error;
-  const Products got = run_frame(f);
-  ASSERT_TRUE(got.error.empty()) << got.error;
-  const StreamsLayout l = f.layouts[0];
-  ASSERT_EQ(l.steps, 4u);
-  const std::uint64_t g = l.count / 64, s = l.seam_words;
-  EXPECT_EQ(seen.size(), (g + 2 * (g + s)) * 4);
-  for (const auto& [k, n] : seen) EXPECT_EQ(n, 1);
+  const Case cases[] = {{"48x24 by 3", 48, 24, 3},    {"48x24 by 7", 48, 24, 7}, {"48x24 by 19", 48, 24, 19},
+                        {"48x24 uncut", 48, 24, 0},   {"2x1022 by 16", 2, 1022, 16},
+                        {"1024x512 uncut (folded)", 1024, 512, 0}};
+  for (const Case& k : cases)
+    for (DeviceClass cls : kClasses)
+      for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
+        SCOPED_TRACE(std::string(k.name) + " " + name(cls) + (ev == Evaluator::Tape ? " tape" : " kernel"));
+        constexpr std::uint32_t K = 4;
+        SurfaceCase c = seam_case("chunks", k.u, k.v, {0, 1, 0, 1}, {0.0f, 0.4f, 1.3f, 2.9f}, tor);
+        World w({c});
+        const StreamsLayout l = streams_layout(k.u, k.v, K);
+        auto dev = gpu::trace::TraceDevice::running(cls);
+        Options o;
+        Coefficients unit;
+        unit.name = "one microsecond a unit";
+        // Cut: one microsecond a unit, dispatch_ns the chunk's units in microseconds. Uncut: a picosecond a unit, so no
+        // class's default bound cuts the axis.
+        for (int p = 0; p < 3; ++p) unit.group_ps[p] = k.chunk ? 1'000'000 : 1;
+        o.coefficients = unit;
+        std::map<std::pair<int, std::uint32_t>, int> units;  // (pass, unit) -> times dispatched
+        std::uint64_t padding = 0, folded = 0;
+        o.observe = [&](Pass p, const Options::Dispatched& d) {
+          ASSERT_TRUE(d.fused);
+          const ExprPush& q = d.push;
+          EXPECT_EQ(q.units_a_step, extent(p, l) / K);
+          EXPECT_EQ(q.main_units, (l.count + 63) / 64);
+          const std::uint32_t n = q.unit_end - q.unit_base;
+          EXPECT_EQ(d.x, std::min(n, kFold));
+          EXPECT_EQ(d.y, (n + kFold - 1) / kFold);
+          folded += d.y > 1;
+          for (std::uint32_t y = 0; y < d.y; ++y)
+            for (std::uint32_t x = 0; x < d.x; ++x) {
+              const std::uint64_t id = std::uint64_t(q.unit_base) + std::uint64_t(y) * kFold + x;
+              if (id >= q.unit_end) ++padding;
+              else ++units[{int(p), std::uint32_t(id)}];
+            }
+        };
+        std::vector<std::pair<std::string, std::uint64_t>> tuning;
+        if (k.chunk) tuning.push_back({"dispatch_ns", std::uint64_t(k.chunk) * 1000});
+        FrameSetup f(*dev, ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(w.pkg, o), w.d, w.pkg, w.res, K,
+                     Answer::Keep, {}, tuning);
+        ASSERT_TRUE(f.error.empty()) << f.error;
+        // Recorded against declared, per record call (N3's rule for a Calibrated row, held here for every chunk).
+        std::vector<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t>> recorded;
+        std::mutex lock;
+        f.ic.recorded_dispatches = [&](std::uint32_t u, std::uint32_t pass, std::uint64_t n) {
+          std::lock_guard<std::mutex> g(lock);
+          recorded.emplace_back(u, pass, n);
+        };
+        std::uint64_t chunks = 0, mismatched = 0;
+        const Products got = run_frame(f, [&](const graph::Instance& in, std::uint32_t ui, const gpu::Recording&) {
+          std::lock_guard<std::mutex> g(lock);
+          for (const auto& [u, pass, n] : recorded) {
+            if (u != ui) continue;
+            const PassSite& s = in.units[ui].passes[pass];
+            if (!in.units[ui].labels.passes[pass].starts_with("engine.expr_surface#")) continue;
+            ++chunks;
+            if (n != in.works[s.work].cuts[s.tmpl].dispatches || n != 1) ++mismatched;
+          }
+        });
+        ASSERT_TRUE(got.error.empty()) << got.error;
+        std::uint64_t whole = 0;
+        for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+          whole += extent(p, l);
+          for (std::uint32_t id = 0; id < extent(p, l); ++id) {
+            const auto it = units.find({int(p), id});
+            EXPECT_TRUE(it != units.end() && it->second == 1) << "pass " << int(p) << " unit " << id;
+          }
+        }
+        EXPECT_EQ(units.size(), whole);
+        EXPECT_GT(chunks, 0u);
+        EXPECT_EQ(mismatched, 0u) << "a chunk recorded other than its Cost::dispatches (1)";
+        if (std::string(k.name).find("folded") != std::string::npos) {
+          EXPECT_GT(folded, 0u);
+          EXPECT_GT(padding, 0u);
+          EXPECT_LT(padding, 2u * kFold);
+        } else {
+          EXPECT_EQ(padding, 0u);
+        }
+      }
 }
 
 // A surface held across frames is evaluated once: the second frame reads the first's published product, and sizes
@@ -401,7 +515,7 @@ TEST(ExprNode, TheLoweringReadsTheDeclaration) {
       for (int p = 0; p < 3; ++p) c.dispatch_ps[p] = 100'000, c.group_ps[p] = 150'000;
       o.coefficients = c;
       std::map<int, std::uint64_t> units;
-      o.observe = [&](Pass p, const Rect& r, const ExprPush&) { units[int(p)] += std::uint64_t(r.groups) * r.steps; };
+      o.observe = [&](Pass p, const Options::Dispatched& d) { units[int(p)] += d.push.unit_end - d.push.unit_base; };
       FrameSetup f(*dev, tape_registry(o), w.d, w.pkg, w.res, 1, Answer::Keep, {}, tuning);
       ASSERT_TRUE(f.error.empty()) << f.error;
       const Instantiated in = instantiate(f.ic);
@@ -459,8 +573,8 @@ TEST(ExprNode, DrawsDifferingOnlyInASignedZeroAreTwoNodes) {
 
 // N3's guard over provisional figures: on apple_tile the plan lists the three expression passes as provisional, and
 // no compute pass of the frame without a Cost.
-// apple_tile's fix-up and flags rows are Calibrated (cost.cpp): the plan lists evaluate alone as provisional there.
-TEST(ExprNode, ThePlanListsOnlyEvaluateAsProvisionalOnAppleTile) {
+// No row is Calibrated (cost.cpp: sitting 125436's rows were withdrawn with the fused form): the plan lists all three.
+TEST(ExprNode, ThePlanListsTheThreePassesAsProvisionalOnAppleTile) {
   World w({two_orders()[0]});
   for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
     auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
@@ -471,7 +585,24 @@ TEST(ExprNode, ThePlanListsOnlyEvaluateAsProvisionalOnAppleTile) {
       EXPECT_FALSE(c.no_cost) << c.implementation << " " << c.name;
       if (!c.no_cost) provisional.insert(c.name);
     }
-    EXPECT_EQ(provisional, (std::set<std::string>{"expr.evaluate"}));
+    EXPECT_EQ(provisional, (std::set<std::string>{"expr.evaluate", "expr.fixup", "expr.flags"}));
+  }
+}
+
+// N3's check of every declared Cost, on both classes, over the engine's registry with the Tape evaluator and a package's
+// with the Kernel evaluator, in both forms: no Calibrated row without its swept ranges, every charged term ranged.
+TEST(ExprNode, EveryDeclaredCostPassesN3sCheck) {
+  World w({two_orders()[0]});
+  for (Form form : {Form::Fused, Form::Separate}) {
+    Options o;
+    o.form = form;
+    for (const auto& reg : {tape_registry(o), kernel_registry(w.pkg, o)})
+      for (DeviceClass cls : kClasses) {
+        const std::vector<std::string> found = check_declared_costs(*reg, cls);
+        std::string all;
+        for (const std::string& f : found) all += f + "; ";
+        EXPECT_TRUE(found.empty()) << name(cls) << (form == Form::Fused ? " fused: " : " separate: ") << all;
+      }
   }
 }
 

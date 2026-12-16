@@ -1,6 +1,7 @@
-// D21's expression half without a GPU: every cut covers each workgroup of each logical dispatch exactly once, as few
-// rectangles as the chunk needs (one inside a step, at most three across steps per grid), and the bound refuses by name
-// only where its finest chunk is over it.
+// D21's expression half without a GPU: every cut covers each workgroup of each logical dispatch exactly once, fused as
+// one dispatch a chunk (its workgroups the chunk's units, kFold wide), separate as few rectangles as the chunk needs
+// (one inside a step, at most three across steps per grid), and the bound refuses by name only where its finest chunk
+// is over it.
 #include <gtest/gtest.h>
 
 #include <fstream>
@@ -11,6 +12,7 @@
 #include <map>
 
 #include "palladion/render/exprnodes/cost.h"
+#include "palladion/render/exprnodes/kernels.h"
 
 namespace palladion::render::exprnodes {
 namespace {
@@ -43,7 +45,8 @@ TEST(ExprCut, EveryChunkingCoversEachWorkgroupOnce) {
               const auto n = std::count_if(rs.begin(), rs.end(), [&](const Rect& r) { return r.seam == seam; });
               EXPECT_LE(n, 3);
             }
-            EXPECT_LE(rs.size(), kDispatches[int(p)]);  // the declared most a chunk records
+            // The declared most a chunk records (evaluate's rectangles: the separate form's evaluate is fused, 1).
+            EXPECT_LE(rs.size(), p == Pass::Evaluate ? 3u : kSeparateDispatches[int(p)]);
             all.insert(all.end(), rs.begin(), rs.end());
           }
           const auto m = covered(all);
@@ -57,6 +60,48 @@ TEST(ExprCut, EveryChunkingCoversEachWorkgroupOnce) {
           }
         }
       }
+}
+
+/// Every (pass unit) a fused dispatch's workgroups name, with its multiplicity, and its padding (workgroups past the end).
+std::map<std::uint64_t, int> fused_units(const FusedDispatch& d, std::uint64_t& padding) {
+  std::map<std::uint64_t, int> m;
+  for (std::uint64_t y = 0; y < d.y; ++y)
+    for (std::uint64_t x = 0; x < d.x; ++x) {
+      const std::uint64_t id = d.begin + y * kFold + x;
+      if (id >= d.end) ++padding;
+      else ++m[id];
+    }
+  return m;
+}
+
+TEST(ExprCut, AFusedChunkIsOneDispatchOfItsUnits) {
+  for (auto [u, v] : {std::pair{3u, 3u}, {64u, 2u}, {96u, 96u}, {2048u, 16u}, {1024u, 512u}})
+    for (std::uint32_t steps : {1u, 3u, 8u})
+      for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+        const StreamsLayout l = streams_layout(u, v, steps);
+        const std::uint64_t g = (std::uint64_t(l.count) + 63) / 64, e = extent(p, l);
+        for (std::uint64_t size : {std::uint64_t(1), std::uint64_t(3), g, g + 1, std::uint64_t(kFold) + 5, e}) {
+          SCOPED_TRACE(std::to_string(u) + "x" + std::to_string(v) + " steps " + std::to_string(steps) + " pass " +
+                       std::to_string(int(p)) + " chunk " + std::to_string(size));
+          std::map<std::uint64_t, int> all;
+          for (std::uint64_t b = 0; b < e; b += size) {
+            const std::uint64_t end = std::min(e, b + size);
+            const FusedDispatch d = fused_dispatch(p, l, b, end);
+            EXPECT_EQ(d.begin, b);
+            EXPECT_EQ(d.end, end);
+            EXPECT_EQ(d.units_a_step, e / steps);
+            EXPECT_EQ(d.main_units, g);
+            std::uint64_t padding = 0;
+            for (const auto& [id, n] : fused_units(d, padding)) all[id] += n;
+            EXPECT_EQ(padding, std::uint64_t(d.x) * d.y - (end - b));
+            EXPECT_LT(padding, kFold);
+            EXPECT_LE(d.x, kFold);
+          }
+          EXPECT_EQ(all.size(), e);
+          for (const auto& [id, n] : all) EXPECT_EQ(n, 1) << id;
+        }
+      }
+  EXPECT_EQ(fused_dispatch(Pass::Fixup, streams_layout(4, 4, 1), 2, 2), FusedDispatch{});  // an empty chunk
 }
 
 TEST(ExprCut, UncutIsTodaysTwoDispatchesAndFinestIsOneWorkgroupEach) {
@@ -79,10 +124,13 @@ TEST(ExprCut, TheDeclarationIsTheEstimateN3Reads) {
   c.group_ps[0] = 10;
   c.operation_ps = 2;
   const graph::Cost k = cost_of(Pass::Evaluate, c);
-  EXPECT_EQ(k.dispatches, 3u);  // kDispatches: a chunk's record call makes at most three
+  EXPECT_EQ(k.dispatches, 1u);  // kDispatches: fused, a chunk's record call makes exactly one
   EXPECT_EQ(k.fixed_ps, 1000u);
-  EXPECT_EQ(cost_of(Pass::Fixup, c).dispatches, 6u);
-  EXPECT_EQ(cost_of(Pass::Flags, c).dispatches, 6u);
+  EXPECT_EQ(cost_of(Pass::Fixup, c).dispatches, 1u);
+  EXPECT_EQ(cost_of(Pass::Flags, c).dispatches, 1u);
+  EXPECT_EQ(cost_of(Pass::Evaluate, c, Form::Separate).dispatches, 1u);  // evaluate is fused in both forms
+  EXPECT_EQ(cost_of(Pass::Fixup, c, Form::Separate).dispatches, 6u);
+  EXPECT_EQ(cost_of(Pass::Flags, c, Form::Separate).dispatches, 6u);
   EXPECT_EQ(k.unit_ps, 10u);
   ASSERT_EQ(k.counts.size(), 2u);
   EXPECT_EQ(k.counts[0].first, kEvaluations);
@@ -90,16 +138,21 @@ TEST(ExprCut, TheDeclarationIsTheEstimateN3Reads) {
   EXPECT_EQ(axis_of(Pass::Evaluate).extent, kGroups);
   EXPECT_EQ(axis_of(Pass::Fixup).extent, kGroupsSeam);
   // One workgroup: fixed + 10 + 2 x 64 x 100 ps (the count's worst unit is 64 samples' operations).
-  EXPECT_EQ(estimate_ps(Pass::Evaluate, c, counts, l, 1), 3000u + 10u + 12800u);
+  EXPECT_EQ(estimate_ps(Pass::Evaluate, c, counts, l, 1), 1000u + 10u + 12800u);
   // The whole pass: every sample's operations.
   const std::uint64_t e = extent(Pass::Evaluate, l);
-  EXPECT_EQ(estimate_ps(Pass::Evaluate, c, counts, l, e), 3000u + 10u * e + 2u * 512u * 512u * 100u);
+  EXPECT_EQ(estimate_ps(Pass::Evaluate, c, counts, l, e), 1000u + 10u * e + 2u * 512u * 512u * 100u);
+  // The separate form's fix-up totals charge the fixed term its 6 declared dispatches.
+  Coefficients x;
+  x.dispatch_ps[1] = 1000;
+  EXPECT_EQ(estimate_ps(Pass::Fixup, x, counts, l, 1, Form::Separate), 6000u);
+  EXPECT_EQ(estimate_ps(Pass::Fixup, x, counts, l, 1), 1000u);
   // The deepest thread's term (per_dispatch): one depth (the operations a sample) a dispatch at every chunk size, the
-  // finest and the whole: once in what the bound holds, three times (kDispatches) in the totals.
+  // finest and the whole: once in what the bound holds, and once (kDispatches) in the totals.
   Coefficients d = c;
   d.latency_ps = 5;
-  EXPECT_EQ(estimate_ps(Pass::Evaluate, d, counts, l, 1), estimate_ps(Pass::Evaluate, c, counts, l, 1) + 1500u);
-  EXPECT_EQ(estimate_ps(Pass::Evaluate, d, counts, l, e), estimate_ps(Pass::Evaluate, c, counts, l, e) + 1500u);
+  EXPECT_EQ(estimate_ps(Pass::Evaluate, d, counts, l, 1), estimate_ps(Pass::Evaluate, c, counts, l, 1) + 500u);
+  EXPECT_EQ(estimate_ps(Pass::Evaluate, d, counts, l, e), estimate_ps(Pass::Evaluate, c, counts, l, e) + 500u);
   EXPECT_EQ(single_ps(Pass::Evaluate, d, counts, l, 1), single_ps(Pass::Evaluate, c, counts, l, 1) + 500u);
   EXPECT_EQ(single_ps(Pass::Evaluate, c, counts, l, 1), 1000u + 10u + 12800u);
   // The fixture forcing the finest chunk: one unit within the bound, two over it.

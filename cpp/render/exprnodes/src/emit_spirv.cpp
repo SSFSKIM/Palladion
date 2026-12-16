@@ -1,8 +1,10 @@
 // The Vulkan target of the Kernel evaluator's modules (kernels.h): a second Target behind today's unchanged walker
 // (walk_kernel, cpp/render/expr/src/codegen.h). It is today's SPIR-V target (cpp/render/expr/src/emit_spirv.cpp) with
 // the interface changed and nothing else: abi.h's five buffers are five physical storage buffer addresses in a
-// push-constant block, followed by D21's three chunk bases, and the invocation id the walker reads is the global id plus
-// the sample and step bases. Every arithmetic instruction, constant and control structure is written exactly as there.
+// push-constant block, followed by D21's chunk (kernels.h ExprPush), and the invocation id the walker reads is derived
+// from the workgroup's unit as bind.py's wrapper derives it (unit = base + y kFold + x, returning past the end; step =
+// unit / n; id.x = (unit % n) 64 + the thread's index in its workgroup). Every arithmetic instruction, constant and
+// control structure of the body is written exactly as there.
 #include <bit>
 #include <cstddef>
 #include <cstring>
@@ -37,8 +39,8 @@ enum : std::uint32_t { GlslFAbs = 4, GlslFMax = 40 };
 enum : std::uint32_t { CapShader = 1, CapPhysicalStorageBufferAddresses = 5347, AddrPhysicalStorageBuffer64 = 5348 };
 enum : std::uint32_t { MemAligned = 2 };
 
-// The block's members: the five addresses, then the bases (kernels.h ExprPush).
-enum : std::uint32_t { kJob, kLeaves, kAux, kUv, kOut, kSampleBase, kStepBase, kGroupBase };
+// The block's members: the five addresses, then the chunk's words (kernels.h ExprPush).
+enum : std::uint32_t { kJob, kLeaves, kAux, kUv, kOut, kUnitBase, kUnitEnd, kUnitsAStep, kMainUnits };
 
 struct Words {
   std::vector<std::uint32_t> w;
@@ -61,7 +63,7 @@ class Pushed final : public Target {
     tVoid_ = id(), tFn_ = id(), tBool_ = id(), tU32_ = id(), tF32_ = id(), tUV3_ = id();
     pBufU_ = id(), pBufF_ = id(), sPush_ = id(), pPush_ = id(), pPcBufU_ = id(), pPcBufF_ = id(), pPcU_ = id();
     pInUV3_ = id(), pFnF_ = id(), pFnU_ = id(), pFnB_ = id();
-    vGid_ = id(), vPush_ = id();
+    vWg_ = id(), vLt_ = id(), vPush_ = id();
     fMain_ = id();
 
     Words& T = types_;
@@ -73,7 +75,7 @@ class Pushed final : public Target {
     T.op(OpTypeVector, {tUV3_, tU32_, 3});
     T.op(OpTypePointer, {pBufU_, ScPhysicalStorageBuffer, tU32_});
     T.op(OpTypePointer, {pBufF_, ScPhysicalStorageBuffer, tF32_});
-    T.op(OpTypeStruct, {sPush_, pBufU_, pBufF_, pBufU_, pBufF_, pBufU_, tU32_, tU32_, tU32_});
+    T.op(OpTypeStruct, {sPush_, pBufU_, pBufF_, pBufU_, pBufF_, pBufU_, tU32_, tU32_, tU32_, tU32_});
     T.op(OpTypePointer, {pPush_, ScPushConstant, sPush_});
     T.op(OpTypePointer, {pPcBufU_, ScPushConstant, pBufU_});
     T.op(OpTypePointer, {pPcBufF_, ScPushConstant, pBufF_});
@@ -82,36 +84,44 @@ class Pushed final : public Target {
     T.op(OpTypePointer, {pFnF_, ScFunction, tF32_});
     T.op(OpTypePointer, {pFnU_, ScFunction, tU32_});
     T.op(OpTypePointer, {pFnB_, ScFunction, tBool_});
-    T.op(OpVariable, {pInUV3_, vGid_, ScInput});
+    T.op(OpVariable, {pInUV3_, vWg_, ScInput});
+    T.op(OpVariable, {pInUV3_, vLt_, ScInput});
     T.op(OpVariable, {pPush_, vPush_, ScPushConstant});
 
     Words& D = deco_;
-    D.op(OpDecorate, {vGid_, DecBuiltIn, 28 /*GlobalInvocationId*/});
+    D.op(OpDecorate, {vWg_, DecBuiltIn, 26 /*WorkgroupId*/});
+    D.op(OpDecorate, {vLt_, DecBuiltIn, 27 /*LocalInvocationId*/});
     D.op(OpDecorate, {pBufU_, DecArrayStride, 4});
     D.op(OpDecorate, {pBufF_, DecArrayStride, 4});
     D.op(OpDecorate, {sPush_, DecBlock});
-    static constexpr std::uint32_t offsets[] = {0, 8, 16, 24, 32, 40, 44, 48};
-    static_assert(offsetof(ExprPush, out) == 32 && offsetof(ExprPush, sample_base) == 40 &&
-                  offsetof(ExprPush, step_base) == 44 && offsetof(ExprPush, group_base) == 48);
-    for (std::uint32_t m = 0; m < 8; ++m) D.op(OpMemberDecorate, {sPush_, m, DecOffset, offsets[m]});
+    static constexpr std::uint32_t offsets[] = {0, 8, 16, 24, 32, 40, 44, 48, 52};
+    static_assert(offsetof(ExprPush, out) == 32 && offsetof(ExprPush, unit_base) == 40 &&
+                  offsetof(ExprPush, unit_end) == 44 && offsetof(ExprPush, units_a_step) == 48 &&
+                  offsetof(ExprPush, main_units) == 52);
+    for (std::uint32_t m = 0; m < 9; ++m) D.op(OpMemberDecorate, {sPush_, m, DecOffset, offsets[m]});
 
     code_.op(OpFunction, {tVoid_, fMain_, 0, tFn_});
     code_.op(OpLabel, {id()});
-    const std::uint32_t g = id();
-    code_.op(OpLoad, {tUV3_, g, vGid_});
-    std::uint32_t raw[3];
-    for (int k = 0; k < 3; ++k) {
-      raw[k] = id();
-      code_.op(OpCompositeExtract, {tU32_, raw[k], g, static_cast<std::uint32_t>(k)});
-    }
-    const auto base = [&](std::uint32_t member) {
+    const auto component = [&](std::uint32_t var, std::uint32_t k) {
+      const std::uint32_t v = id();
+      code_.op(OpLoad, {tUV3_, v, var});
+      return inst(OpCompositeExtract, Ty::U, {v, k}).id;
+    };
+    const auto word = [&](std::uint32_t member) {
       const std::uint32_t p = id();
       code_.op(OpAccessChain, {pPcU_, p, vPush_, ulit(member).id});
       return inst(OpLoad, Ty::U, {p}).id;
     };
-    gid_[0] = inst(OpIAdd, Ty::U, {raw[0], base(kSampleBase)}).id;
-    gid_[1] = inst(OpIAdd, Ty::U, {raw[1], base(kStepBase)}).id;
-    gid_[2] = raw[2];
+    // D21's chunk, one dispatch: the workgroup's unit, past the chunk's end returning, then today's id of its thread.
+    const std::uint32_t row = inst(OpIMul, Ty::U, {component(vWg_, 1), ulit(kFold).id}).id;
+    const std::uint32_t unit =
+        inst(OpIAdd, Ty::U, {inst(OpIAdd, Ty::U, {word(kUnitBase), row}).id, component(vWg_, 0)}).id;
+    return_if(un(Un::Not, inst(OpULessThan, Ty::B, {unit, word(kUnitEnd)})));
+    const std::uint32_t n = word(kUnitsAStep);
+    const std::uint32_t group = inst(OpUMod, Ty::U, {unit, n}).id;
+    gid_[0] = inst(OpIAdd, Ty::U, {inst(OpIMul, Ty::U, {group, ulit(abi::kGroupSize).id}).id, component(vLt_, 0)}).id;
+    gid_[1] = inst(OpUDiv, Ty::U, {unit, n}).id;
+    gid_[2] = ulit(0).id;
     for (std::uint32_t b = 0; b < abi::kBindingCount; ++b) {
       const bool f = b == kLeaves || b == kUv;
       const std::uint32_t p = id();
@@ -281,7 +291,8 @@ class Pushed final : public Target {
       std::vector<std::uint32_t> ep = {5 /*GLCompute*/, fMain_};
       std::vector<std::uint32_t> name = string_words(kKernelEntry);
       ep.insert(ep.end(), name.begin(), name.end());
-      ep.push_back(vGid_);
+      ep.push_back(vWg_);
+      ep.push_back(vLt_);
       ep.push_back(vPush_);
       head.w.push_back(OpEntryPoint | static_cast<std::uint32_t>(ep.size() + 1) << 16);
       head.w.insert(head.w.end(), ep.begin(), ep.end());
@@ -328,7 +339,7 @@ class Pushed final : public Target {
   std::uint32_t next_ = 1;
   std::uint32_t glsl_, tVoid_, tFn_, tBool_, tU32_, tF32_, tUV3_, pBufU_, pBufF_, sPush_, pPush_, pPcBufU_, pPcBufF_,
       pPcU_;
-  std::uint32_t pInUV3_, pFnF_, pFnU_, pFnB_, vGid_, vPush_, fMain_;
+  std::uint32_t pInUV3_, pFnF_, pFnU_, pFnB_, vWg_, vLt_, vPush_, fMain_;
   std::uint32_t gid_[3] = {};
   std::uint32_t buf_[abi::kBindingCount] = {};
   std::uint32_t true_ = 0, false_ = 0;

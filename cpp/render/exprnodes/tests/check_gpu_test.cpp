@@ -15,9 +15,10 @@
 //   seam groups, as powers of two), its steps, its output order and its finest-chunk counts (powers of two); the
 //   evaluator is the arm's. The subset is the first frame,
 //   the middle frame and the first frame of each distinct signature; a subset that misses a signature fails.
-// Arms, each its own test: identity (uncut), the forced cut (the finest chunk on every pass), reuse across frames, the
-// two output orders, and one negative control per region (A, F, I, S; Tape), each of which must differ in its own
-// region and nowhere else. Lines on stdout, each flushed: per entry, the surfaces, steps and regions compared against
+// Arms, each its own test: identity (uncut; under "cover" the separate form's too), the forced cut (the finest chunk on
+// every pass), the straddling cut (chunks of 7 units across a step's main and seam units and its steps), reuse across
+// frames, the two output orders, and one negative control per region (A, F, I, S; Tape, fused), each of which must
+// differ in its own region and nowhere else. Lines on stdout, each flushed: per entry, the surfaces, steps and regions compared against
 // what its descriptions say, and the words that differ per region; the first mismatches; the validation as the device
 // reads it; the warm cost per structure under Kernel.
 // Run through cpp/gpu/testkit/run_battery.sh (one process per executor), as overlay2d's check is.
@@ -280,16 +281,16 @@ std::shared_ptr<const RegistrySnapshot> registry_for(Evaluator ev, const Entry& 
 }
 
 /// A frame's shape signature (the file's comment), read from what `record` records on the trace device: every dispatch
-/// uncut, in order (pass, main or seam grid, groups x steps), each node's output order, and the dispatch count per pass
-/// under the forced cut.
+/// uncut, in order (pass, its workgroups x by y, a step's units and main units), each node's output order, and the
+/// dispatch count per pass under the forced cut.
 std::string signature(gpu::Device& trace, const Entry& e, std::uint32_t frame) {
   std::ostringstream out;
   for (bool finest : {false, true}) {
     std::map<int, std::uint64_t> per_pass;
     Options o;
-    o.observe = [&](Pass p, const Rect& r, const ExprPush&) {
+    o.observe = [&](Pass p, const Options::Dispatched& d) {
       if (finest) ++per_pass[int(p)];
-      else out << int(p) << (r.seam ? 's' : 'm') << r.groups << 'x' << r.steps << ',';
+      else out << int(p) << 'f' << d.x << 'x' << d.y << '/' << d.push.units_a_step << ':' << d.push.main_units << ',';
     };
     if (finest) o.coefficients = finest_fixture(1000);
     std::vector<std::pair<std::string, std::uint64_t>> tuning;
@@ -520,13 +521,20 @@ class Check : public ::testing::Test {
   std::unique_ptr<gpu::Device> dev_;
 };
 
-// D19: every node equals today's Prepass, word for word, under each evaluator.
+// D19: every node equals today's Prepass, word for word, under each evaluator: the fused form (production), and over
+// the covering subset (validated) the separate form too (today's four fix-up and flags pipelines, the re-sit's
+// comparison arm, validated before its timed use).
 TEST_F(Check, IdentityWithTodaysPrepass) {
-  for (Evaluator ev : evaluators())
-    for (Entry& e : entries()) {
-      const Diff d = run_entry(*dev_, e, ev, {}, "identity");
-      EXPECT_EQ(d.total(), 0u) << e.name << " " << name(ev);
-    }
+  std::vector<Form> forms = {Form::Fused};
+  if (covering()) forms.push_back(Form::Separate);
+  for (Form form : forms)
+    for (Evaluator ev : evaluators())
+      for (Entry& e : entries()) {
+        Options o;
+        o.form = form;
+        const Diff d = run_entry(*dev_, e, ev, o, form == Form::Fused ? "identity" : "identity-separate");
+        EXPECT_EQ(d.total(), 0u) << e.name << " " << name(ev) << (form == Form::Fused ? "" : " separate");
+      }
 }
 
 // D21: the finest chunk on every pass, cut by N3's lowering under a fixture row (finest_fixture) and dispatch_ns,
@@ -536,9 +544,9 @@ TEST_F(Check, AForcedCutGivesTheSameBytes) {
   std::uint64_t dispatched = 0, wide = 0;
   Options o;
   o.coefficients = finest_fixture(kBoundNs);
-  o.observe = [&](Pass, const Rect& r, const ExprPush&) {
+  o.observe = [&](Pass, const Options::Dispatched& d) {
     ++dispatched;
-    if (r.groups * r.steps != 1) ++wide;
+    if (d.x * d.y != 1) ++wide;
   };
   std::printf("{\"arm\": \"forced-cut\", \"coefficients\": \"%s\", \"dispatch_ns\": %llu}\n", o.coefficients->name,
               (unsigned long long)kBoundNs);
@@ -549,6 +557,33 @@ TEST_F(Check, AForcedCutGivesTheSameBytes) {
     }
   EXPECT_GT(dispatched, 0u);
   EXPECT_EQ(wide, 0u) << "a dispatch of more than one workgroup of one step under the finest cut";
+}
+
+// D21 under the fused form: chunks of 7 units (one microsecond a unit, dispatch_ns 7 us), which straddle a step's main
+// and seam units and its step boundaries, give the uncut oracle's bytes; each is one dispatch of its units.
+TEST_F(Check, AStraddlingCutGivesTheSameBytes) {
+  constexpr std::uint64_t kUnits = 7;
+  std::uint64_t dispatched = 0, straddled = 0;
+  Options o;
+  Coefficients unit;
+  unit.name = "one microsecond a unit";
+  for (int p = 0; p < 3; ++p) unit.group_ps[p] = 1'000'000;
+  o.coefficients = unit;
+  o.observe = [&](Pass, const Options::Dispatched& d) {
+    ++dispatched;
+    const ExprPush& q = d.push;
+    const bool across_steps = q.unit_base / q.units_a_step != (q.unit_end - 1) / q.units_a_step;
+    const bool across_seam = q.unit_base % q.units_a_step < q.main_units && (q.unit_end - 1) % q.units_a_step >= q.main_units;
+    straddled += across_steps || across_seam;
+  };
+  std::printf("{\"arm\": \"straddling-cut\", \"units\": %llu}\n", (unsigned long long)kUnits);
+  for (Evaluator ev : evaluators())
+    for (Entry& e : entries()) {
+      const Diff d = run_entry(*dev_, e, ev, o, "straddling-cut", {{"dispatch_ns", kUnits * 1000}});
+      EXPECT_EQ(d.total(), 0u) << e.name << " " << name(ev);
+    }
+  EXPECT_GT(dispatched, 0u);
+  EXPECT_GT(straddled, 0u) << "no chunk straddled a step or a step's main and seam units";
 }
 
 // D19: two orders of one graph in one package differ wherever today's do, each equal to today's (the identity arm), and
@@ -598,15 +633,14 @@ TEST_F(Check, EachNegativeControlFailsItsOwnRegionOnly) {
   ASSERT_NE(torus, nullptr);
   const struct {
     char region;
-    std::shared_ptr<const gpu::ShaderModule> interp, seam;
-  } controls[] = {{'A', controls::exprnodes_a_interp(), controls::exprnodes_a_seam()},
-                  {'F', controls::exprnodes_f_interp(), controls::exprnodes_f_seam()},
-                  {'I', controls::exprnodes_i_interp(), controls::exprnodes_i_seam()},
-                  {'S', controls::exprnodes_s_interp(), controls::exprnodes_s_seam()}};
+    std::shared_ptr<const gpu::ShaderModule> fused;
+  } controls[] = {{'A', controls::exprnodes_a_fused()},
+                  {'F', controls::exprnodes_f_fused()},
+                  {'I', controls::exprnodes_i_fused()},
+                  {'S', controls::exprnodes_s_fused()}};
   for (const auto& c : controls) {
     Options o;
-    o.interp = c.interp;
-    o.seam = c.seam;
+    o.fused = c.fused;
     const Diff d = run_entry(*dev_, *torus, Evaluator::Tape, o, (std::string("control ") + c.region).c_str());
     EXPECT_EQ(d.a != 0, c.region == 'A') << c.region;
     EXPECT_EQ(d.f != 0, c.region == 'F') << c.region;
@@ -791,6 +825,9 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
                 p->c.name.c_str(), (unsigned long long)p->tape_ops, (unsigned long long)p->ops);
 
   Options o;
+  // The per-dispatch sweep reads the separate form's rectangles (its coverage and its dispatch columns are rects'); the
+  // evaluate pass is one fused dispatch a chunk in both forms.
+  o.form = Form::Separate;
   Coefficients unit_fixture;
   unit_fixture.name = "sweep: one microsecond a unit";
   for (int p = 0; p < 3; ++p) unit_fixture.group_ps[p] = 1'000'000;
@@ -1039,7 +1076,8 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
               if (p == Pass::Flags && rc.seam) w += double(rc.steps) * double(rc.groups) * 64.0 * double(pt.l.seam_words);
             }
             Seen& seen = samples[sweep][pi][{int(p), site.chunk.index}];
-            seen.pass = p, seen.d = double(rs.size()), seen.k = double(end - site.chunk.begin), seen.w = w;
+            seen.pass = p, seen.d = p == Pass::Evaluate ? 1.0 : double(rs.size()), seen.k = double(end - site.chunk.begin);
+            seen.w = w;
             seen.estimate_ps = x.estimate_ps ? *x.estimate_ps : 0;
             seen.ps.push_back(double(*x.measured_ns) * 1000);
           }

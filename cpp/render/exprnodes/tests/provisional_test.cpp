@@ -1,10 +1,9 @@
-// The provisional rows (cost.cpp, provisional_coefficients(): the table on every class but apple_tile's calibrated
-// fix-up and flags, and what the calibration design admits by) against today's Prepass record on the mini: every
-// recorded pass of every expression, under each evaluator, is estimated at or above its time, and every expression's
-// finest chunk stays within apple_tile's default dispatch_ns, under the provisional rows and the table alike. The
-// table's calibrated passes (apple_tile's fix-up and flags) are printed against the record, never asserted. Prints, per
-// evaluator, the largest measured-to-estimated ratio and the per sample-operation figure the record needs, the
-// derivation's inputs.
+// The provisional rows (cost.cpp, provisional_coefficients(): the table on every class) against today's Prepass record
+// on the mini: every recorded pass of every expression, under each evaluator, is estimated at or above its time, and
+// every expression's finest chunk stays within apple_tile's default dispatch_ns, under the provisional rows and sitting
+// 125436's record alike. The record's calibrated passes (apple_tile's fix-up and flags, sitting_125436_rows) are
+// printed against today's record, never asserted. Prints, per evaluator, the largest measured-to-estimated ratio and the
+// per sample-operation figure the record needs, the derivation's inputs.
 #include <gtest/gtest.h>
 
 #include <cstdio>
@@ -95,7 +94,7 @@ TEST(ExprProvisional, TheTableBoundsTodaysRecordAndEveryFinestChunkFits) {
     std::uint32_t u = 64, v = 96;
     if (r.samples == 1048576) u = params == 2 ? 1024 : 1048576, v = params == 2 ? 1024 : 1;
     const StreamsLayout l = streams_layout(u, v, 1);
-    const Coefficients c = provisional_coefficients(r.ev), table = coefficients(gpu::DeviceClass::AppleTile, r.ev);
+    const Coefficients c = provisional_coefficients(r.ev), table = sitting_125436_rows(r.ev);
     const auto counts = counts_of(l, n);
     for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
       // Uncut, as recorded: one dispatch per grid, each paying the fixed term.

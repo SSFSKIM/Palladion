@@ -102,8 +102,8 @@ def test_a_key_on_fewer_than_seven_samples_is_refused():
 
 def test_the_depth_is_charged_once_a_dispatch():
     r = {"pass": 0, "k": 35, "operations": 5010, "seam_words": 4, "steps": 1, "u": 128, "v": 128}
-    assert refit_mod.columns(r)[3] == 3 * 5010  # per dispatch: kDispatches times in the totals
-    assert refit_mod.columns(dict(r, k=1))[3] == 3 * 5010
+    assert refit_mod.columns(r)[3] == 5010  # per dispatch: kDispatches (1, fused) times in the totals
+    assert refit_mod.columns(dict(r, k=1))[3] == 5010
 
 
 def test_the_scripts_estimate_is_the_runtimes():
