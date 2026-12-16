@@ -369,6 +369,35 @@ TEST(Overlay2dCalibratePlan, TheRefitOfTheArtifactIsTheSittingsFit) {
   std::remove(path.c_str());
 }
 
+// The sitting is judged once over every pair of the run, and each fit takes that verdict: a sitting whose passes
+// disagree on a fifth of its points is refused by (a), printed first, and the tool exits 5; the same points with their
+// passes in agreement refit as before (exit 0, the sitting holding).
+TEST(Overlay2dCalibratePlan, TheRefitJudgesTheSittingOnceAndEachFitTakesIt) {
+  namespace check = graph::check;
+  const std::string run = "sitting";
+  const auto specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile);
+  std::vector<check::SweepPoint> points = synthetic_sitting_points(run);
+  std::size_t slowed = 0, pass1 = 0;
+  for (check::SweepPoint& p : points) {
+    if (p.pass != 1 || pass1++ % 5) continue;
+    for (std::uint64_t& x : p.samples_ns) x *= 2;
+    p.median_ps = check::median_of_ns(p.samples_ns);
+    ++slowed;
+  }
+  ASSERT_GT(slowed * 100, 5 * pass1);
+  const std::string path = temp_path("sitting");
+  std::string e;
+  ASSERT_TRUE(check::write_calibration_artifact(path, specs, points, &e)) << e;
+  const ToolRun t = run_refit(path);
+  EXPECT_EQ(t.exit, 5) << t.out;
+  const std::size_t verdict = t.out.find("{\"refit\": \"sitting\", \"run_id\": \"sitting\", \"artifacts\": 1");
+  EXPECT_NE(verdict, std::string::npos) << t.out;
+  EXPECT_LT(verdict, t.out.find("\"refit\": \"fit\"")) << "the verdict is printed before any fit: " << t.out;
+  EXPECT_NE(t.out.find("\"a\": \"(a) " + std::to_string(slowed) + " of "), std::string::npos) << t.out;
+  EXPECT_NE(t.out.find("refit refused: the sitting sitting: its passes disagree past its bounds"), std::string::npos) << t.out;
+  std::remove(path.c_str());
+}
+
 TEST(Overlay2dCalibratePlan, TheRefitRefusesByName) {
   namespace check = graph::check;
   const std::string run = "refusals";

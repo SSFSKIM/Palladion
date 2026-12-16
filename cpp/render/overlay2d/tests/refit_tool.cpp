@@ -1,56 +1,121 @@
-// pld-overlay2d-refit <artifact>: the CPU refit of the overlay's calibration sitting (pld-overlay2d-sweep's
-// Overlay2dSweep.Timed) from its artifact (graph/check/calibrate_io.h; the n4-2d-sweep job's
-// sweep/n4-2d-sweep-points.txt). No device. It reads the points, refuses by name any that is not an unvalidated
-// hardware measurement on apple_tile (on top of the reader's and calibrate_cost's own refusals, so a Calibrated row can
-// never come from another device), rebuilds the sitting's specs through overlay_calibration_specs for the artifact's run
-// and class, refits each through refit_calibration (refused by name where the rebuilt spec is not the recorded one),
+// pld-overlay2d-refit <artifact>...: the CPU refit of the overlay's calibration sitting (pld-overlay2d-sweep's
+// Overlay2dSweep.Timed) from its artifacts (graph/check/calibrate_io.h; the n4-2d-sweep job's
+// sweep/n4-2d-sweep-points.txt). No device. A sitting is one run id: every artifact named must record the same run, class
+// and specs, and their points are pooled. It refuses by name any point that is not an unvalidated hardware measurement
+// on apple_tile (on top of the reader's and calibrate_cost's own refusals, so a Calibrated row can never come from
+// another device), rebuilds the sitting's specs through overlay_calibration_specs for the run and class, refits each
+// over the pooled points through refit_calibration (refused by name where the rebuilt spec is not the recorded one),
 // and prints each fit as the sitting does (calibrate_fit.h), with a Calibrated row's initializer for the coordinator's
-// read. It writes no file: cost.cpp's row is committed only from this output.
-// Exit 0 when the fits ran (a fit the solver refuses is a result, printed), 1 when a rebuilt spec is not the recorded
-// one, 2 when the artifact does not read, 3 when a point is not an unvalidated apple_tile hardware measurement, 4 when
-// the sitting was refused (check.sh's gpu-quiet read after the timed run found a foreign palladiond or Palladion binary
-// alive and appended calibrate_io.h's `refused when=after rule=R<n> found=...` line): such an artifact is never fitted.
+// read. The sitting is judged between passes once, over every point pair of the run (judge_sitting: its pairing, (a) too
+// many disagreeing, (b) skewed to one pass, (c) a long disagreeing point), before any fit; each fit takes that verdict
+// (CalibrationSpec::sitting) for the pairing, (a) and (b), and judges (c) on its own points. The verdict is printed
+// first and last. It writes no file: cost.cpp's row is committed only from this output.
+// Exit 0 when the fits ran and the sitting holds (a fit the solver refuses is a result, printed), 1 when a rebuilt spec
+// is not the recorded one, 2 when an artifact does not read or the artifacts are not one sitting's, 3 when a point is not
+// an unvalidated apple_tile hardware measurement, 4 when the sitting was refused by check.sh's gpu-quiet read after the
+// timed run (calibrate_io.h's `refused when=after rule=R<n> found=...` line): never fitted, 5 when the sitting's passes
+// disagree past its bounds: no row comes from it.
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <map>
 #include <string>
+#include <tuple>
+#include <vector>
 
 #include "calibrate_fit.h"
 #include "calibrate_plan.h"
 #include "palladion/gpu/device_class.h"
 
+namespace {
+
+using namespace palladion;
+namespace check = graph::check;
+
+// The sitting's points as judge_sitting reads them: one a (shape, K, granularity, recorded dispatches), each pass's
+// reading once across the artifacts, its corrected median less its own empty median a bracket (B is each fit's, chosen
+// after; the verdict's pairing, (a), (b) and (c) read the medians as measured, and each fit prints the figure a
+// disagreeing point entered it at under its own B). A pass of a point recorded twice with other figures is no one
+// sitting's: `why` says so.
+std::vector<check::PassPoint> sitting_pairs(const std::vector<check::SweepPoint>& points, std::string* why) {
+  using Key = std::tuple<std::string, std::uint32_t, check::RunGranularity, std::vector<std::uint32_t>>;
+  std::map<Key, std::size_t> index;
+  std::vector<check::PassPoint> out;
+  for (const check::SweepPoint& p : points) {
+    const auto [it, fresh] = index.try_emplace(Key{p.shape, p.chunks, p.granularity, p.chunk_dispatches}, out.size());
+    if (fresh) out.push_back({p.shape, p.chunks, p.granularity, {}});
+    const __int128 subtracted = __int128(*p.empty_median_ps) * __int128(p.brackets);
+    const __int128 corrected = std::clamp<__int128>(__int128(*p.median_ps) - subtracted, INT64_MIN, INT64_MAX);
+    std::vector<check::PassDisagreement::Reading>& rs = out[it->second].readings;
+    const auto same = std::find_if(rs.begin(), rs.end(), [&](const auto& r) { return r.pass == p.pass; });
+    if (same == rs.end()) {
+      rs.push_back({p.pass, *p.median_ps, std::int64_t(corrected)});
+    } else if (same->median_ps != *p.median_ps) {
+      *why = p.shape + " K=" + std::to_string(p.chunks) + " pass " + std::to_string(p.pass) + " is recorded twice, at " +
+             std::to_string(same->median_ps) + " ps and " + std::to_string(*p.median_ps) + " ps";
+      return {};
+    }
+  }
+  return out;
+}
+
+std::string json_or_null(const std::optional<std::string>& s) { return s ? "\"" + *s + "\"" : std::string("null"); }
+
+}  // namespace
+
 int main(int argc, char** argv) {
-  using namespace palladion;
   using namespace palladion::render::overlay2d::test;
-  namespace check = graph::check;
-  if (argc != 2) {
-    std::fprintf(stderr, "usage: pld-overlay2d-refit <n4-2d-sweep-points.txt>\n");
+  if (argc < 2) {
+    std::fprintf(stderr, "usage: pld-overlay2d-refit <n4-2d-sweep-points.txt>... (one run id's artifacts)\n");
     return 2;
   }
-  // An artifact a 48fd61a32-era check.sh refused after its timed run carries its refusal beside it, as <artifact>.refused
-  // (format 1 has no refused line): refused alike.
-  if (std::ifstream marked(std::string(argv[1]) + ".refused"); marked) {
-    std::string line, why;
-    while (std::getline(marked, line)) why += (why.empty() ? "" : "; ") + line;
-    std::printf("refit refused: the sitting was refused (%s.refused: %s); no fit is run\n", argv[1], why.c_str());
-    return 4;
+  std::optional<check::CalibrationArtifact> sitting;  // the first artifact, with every artifact's points
+  for (int i = 1; i < argc; ++i) {
+    const char* path = argv[i];
+    // An artifact a 48fd61a32-era check.sh refused after its timed run carries its refusal beside it, as
+    // <artifact>.refused (format 1 has no refused line): refused alike.
+    if (std::ifstream marked(std::string(path) + ".refused"); marked) {
+      std::string line, why;
+      while (std::getline(marked, line)) why += (why.empty() ? "" : "; ") + line;
+      std::printf("refit refused: the sitting was refused (%s.refused: %s); no fit is run\n", path, why.c_str());
+      return 4;
+    }
+    std::string error;
+    std::optional<check::CalibrationArtifact> a = check::read_calibration_artifact(path, &error);
+    if (!a) {
+      std::fprintf(stderr, "pld-overlay2d-refit: %s: %s\n", path, error.c_str());
+      return 2;
+    }
+    for (const std::string& n : a->notes) std::printf("refit note: %s\n", n.c_str());
+    if (a->refused) {
+      std::printf("refit refused: the sitting was refused %s it measured (gpu-quiet %s: %s); no fit is run\n",
+                  a->refused->when.c_str(), a->refused->rule.c_str(), a->refused->found.c_str());
+      return 4;
+    }
+    if (!sitting) {
+      sitting = std::move(*a);
+      continue;
+    }
+    std::string why;
+    if (a->run_id != sitting->run_id) why = "run " + a->run_id + ", not " + sitting->run_id;
+    else if (a->device_class != sitting->device_class) why = "another device class";
+    else if (a->specs.size() != sitting->specs.size()) why = "another set of specs";
+    for (std::size_t s = 0; why.empty() && s < a->specs.size(); ++s)
+      if (a->specs[s].name != sitting->specs[s].name ||
+          !check::calibration_spec_mismatch(sitting->specs[s].spec, a->specs[s].spec).empty())
+        why = "another spec " + a->specs[s].name;
+    if (!why.empty()) {
+      std::fprintf(stderr, "pld-overlay2d-refit: %s is not the sitting's of %s: %s\n", path, argv[1], why.c_str());
+      return 2;
+    }
+    sitting->points.insert(sitting->points.end(), a->points.begin(), a->points.end());
   }
-  std::string error;
-  const std::optional<check::CalibrationArtifact> a = check::read_calibration_artifact(argv[1], &error);
-  if (!a) {
-    std::fprintf(stderr, "pld-overlay2d-refit: %s: %s\n", argv[1], error.c_str());
-    return 2;
-  }
-  for (const std::string& n : a->notes) std::printf("refit note: %s\n", n.c_str());
-  if (a->refused) {
-    std::printf("refit refused: the sitting was refused %s it measured (gpu-quiet %s: %s); no fit is run\n",
-                a->refused->when.c_str(), a->refused->rule.c_str(), a->refused->found.c_str());
-    return 4;
-  }
-  std::printf("refit run=%s class=%s points=%zu specs=%zu\n", a->run_id.c_str(),
-              a->device_class ? gpu::className(*a->device_class) : "na", a->points.size(), a->specs.size());
+  const check::CalibrationArtifact& a = *sitting;
+  std::printf("refit run=%s class=%s artifacts=%d points=%zu specs=%zu\n", a.run_id.c_str(),
+              a.device_class ? gpu::className(*a.device_class) : "na", argc - 1, a.points.size(), a.specs.size());
   std::size_t ineligible = 0;
-  for (std::size_t i = 0; i < a->points.size(); ++i) {
-    const check::SweepPoint& p = a->points[i];
+  for (std::size_t i = 0; i < a.points.size(); ++i) {
+    const check::SweepPoint& p = a.points[i];
     std::string why;
     if (p.device_class != gpu::DeviceClass::AppleTile)
       why = std::string("not apple_tile (") + (p.device_class ? gpu::className(*p.device_class) : "no class") + ")";
@@ -64,18 +129,42 @@ int main(int argc, char** argv) {
   }
   if (ineligible) {
     std::printf("refit refused: %zu of %zu points are not unvalidated apple_tile hardware measurements; no fit is run\n",
-                ineligible, a->points.size());
+                ineligible, a.points.size());
     return 3;
   }
-  if (a->device_class != gpu::DeviceClass::AppleTile) {
+  if (a.device_class != gpu::DeviceClass::AppleTile) {
     std::printf("refit refused: the artifact's class is not apple_tile\n");
     return 3;
   }
+  // The sitting's verdict, once over every pair of the run: it, not any one fit's points, says whether a row may come
+  // of it; each fit takes it.
+  std::string why;
+  const std::vector<check::PassPoint> pairs = sitting_pairs(a.points, &why);
+  if (!why.empty()) {
+    std::printf("refit refused: the artifacts are not one sitting's: %s\n", why.c_str());
+    return 2;
+  }
+  const check::SittingVerdict v = check::judge_sitting(pairs);
+  std::printf("{\"refit\": \"sitting\", \"run_id\": \"%s\", \"artifacts\": %d, \"points\": %zu, \"disagreeing\": %zu, "
+              "\"pairing\": %s, \"a\": %s, \"b\": %s, \"c\": %s, \"refused\": %s}\n",
+              a.run_id.c_str(), argc - 1, v.points, v.disagreeing.size(), json_or_null(v.pairing).c_str(),
+              json_or_null(v.a).c_str(), json_or_null(v.b).c_str(), json_or_null(v.c).c_str(), v.refused() ? "true" : "false");
   int rc = 0;
-  for (const check::NamedSpec& n : overlay_calibration_specs(a->run_id, *a->device_class)) {
-    const check::CostCalibration c = check::refit_calibration(*a, n.name, n.spec);
+  for (const check::NamedSpec& n : overlay_calibration_specs(a.run_id, *a.device_class)) {
+    check::CalibrationSpec spec = n.spec;
+    spec.sitting = v;
+    const check::CostCalibration c = check::refit_calibration(a, n.name, spec);
     print_overlay_fit("refit", n.name, c);
     if (c.refusal.rfind("refit refused: ", 0) == 0) rc = 1;
   }
-  return rc;
+  if (rc) return rc;
+  if (v.refused()) {
+    std::printf("refit refused: the sitting %s: its passes disagree past its bounds (%zu of %zu points): %s; no row comes "
+                "of it\n",
+                a.run_id.c_str(), v.disagreeing.size(), v.points, v.refusal().c_str());
+    return 5;
+  }
+  std::printf("refit sitting %s: its passes hold (%zu of %zu points disagree)\n", a.run_id.c_str(), v.disagreeing.size(),
+              v.points);
+  return 0;
 }
