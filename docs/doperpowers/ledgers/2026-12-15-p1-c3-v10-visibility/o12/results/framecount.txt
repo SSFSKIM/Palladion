@@ -1,0 +1,5 @@
+# harness/framecount.py at origin/main's tree (run framecount, 2026-12-16T14:22Z): the SDK side's frame count,
+# by the oracle adapter's list reading and by the evaluated package (pld-ir evaluate); the release has 54, 92, 54.
+v1-40 fps 30 adapter 53 evaluated 54
+v1-12 fps 30 adapter 91 evaluated 92
+v1-41 fps 30 adapter 53 evaluated 54

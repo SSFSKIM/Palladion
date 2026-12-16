@@ -129,11 +129,20 @@ struct DecodeCompare {
   bool all_nearest_own = false;             // every plane of every decoded frame strictly nearest its own source
   // Presentation times, when given: exact rationals in seconds, one per frame.
   std::optional<bool> timestamps_equal;
+  // Optional diagnostics, never part of a verdict. Plane order Y, U, V; sample index is
+  // zero-based within that plane, first in a tie. Adjacent-pair measures start at frame 1.
+  struct Quality {
+    std::array<int, 3> peak_code{};
+    std::array<size_t, 3> peak_sample{};
+    std::array<std::optional<double>, 3> residual_delta_rms;  // RMS of change in (decoded - source)
+    std::optional<bool> source_held;                         // all three source planes unchanged
+  };
+  std::vector<Quality> quality;  // parallel to frames when quality_detail is requested
 };
 // `search`: compare each decoded plane with every other source's (FD15's "nearer its own source
 // than any other frame's"); `window` > 0 restricts that to nearby sources, a diagnostic only.
 DecodeCompare decode_compare(const std::vector<YuvFrame>& sources, const std::vector<YuvFrame>& decoded, bool search,
-                             int window = 0, int threads = 0);
+                             int window = 0, int threads = 0, bool quality_detail = false);
 // One presentation time per line as `PTS TB_NUM/TB_DEN` (ffprobe's pts and time_base) or a
 // rational `NUM/DEN` in seconds; returned reduced, as (num, den).
 std::vector<std::pair<long long, long long>> read_timestamps(const std::string& path);

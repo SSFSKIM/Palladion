@@ -106,6 +106,7 @@ class Broadcast(ManimGroup, LaggedStart):
                  final_opacity: float = 0, initial_width: float = 0.0, remover: bool = True, lag_ratio: float = 0.2,
                  run_time=3, *, key: str | None = None, **kwargs):
         _handles_only([mobject], type(self).__name__)
+        self._copied_source = mobject
         self.focal_point = as_point(focal_point, "Broadcast.focal_point")
         self.n_mobs, self.initial_opacity, self.final_opacity = n_mobs, initial_opacity, final_opacity
         self.initial_width = initial_width

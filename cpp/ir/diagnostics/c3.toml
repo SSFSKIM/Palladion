@@ -201,3 +201,15 @@ fix = "Write the form the message names instead, which builds today."
 severity = "error"
 summary = "indexed() was given a list holding complex numbers; it reads a list of real numbers, or of rows of them, and a complex entry is two coordinates."
 fix = "Read the two coordinates apart, with the index and component the call gave: indexed(np.asarray(values, dtype=complex).real, i, c) and indexed(np.asarray(values, dtype=complex).imag, i, c), which takes a list, a complex array and an object array alike."
+
+# -- The surface's resolution: Manim's `Surface` counts faces, the core `Surface` node samples.
+
+[SURFACE_RESOLUTION_INVALID]
+severity = "error"
+summary = "A surface was given a resolution the engine cannot draw: Manim's `Surface` and the SDK's `ParametricSurface` count faces (at least 1 along u and along v, a whole number), the core `Surface` node's `samples` count grid vertices (at least 2 each way). The message names the value and the direction."
+fix = "Give the counts the message names: `resolution=(nu, nv)` with at least 1 face each way, or, on the core node, `samples=(nu, nv)` with at least 2 samples each way."
+
+[SURFACE_RESOLUTION_KEYWORD]
+severity = "warning"
+summary = "The core `Surface` node was given `resolution=`, which it reads as samples (grid vertices) along u and v, one more than the faces Manim's `Surface(resolution=)` and the SDK's `ParametricSurface(resolution=)` count."
+fix = "Write `samples=(nu, nv)` on the core node, or `ParametricSurface(resolution=(faces_u, faces_v))`."

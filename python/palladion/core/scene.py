@@ -905,8 +905,8 @@ class _Emitter:
                 fb.ParametricSurfaceAddUMax(b, n.u_range[1])
                 fb.ParametricSurfaceAddVMin(b, n.v_range[0])
                 fb.ParametricSurfaceAddVMax(b, n.v_range[1])
-                fb.ParametricSurfaceAddUSamples(b, n.resolution[0])
-                fb.ParametricSurfaceAddVSamples(b, n.resolution[1])
+                fb.ParametricSurfaceAddUSamples(b, n.samples[0])
+                fb.ParametricSurfaceAddVSamples(b, n.samples[1])
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
                 data = self._flat_resource(fb.MeshDataStart, [(fb.MeshDataAddPositions, n.mesh[0]),
