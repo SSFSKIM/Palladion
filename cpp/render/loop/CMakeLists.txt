@@ -21,22 +21,31 @@ target_compile_options(pld_loop_model PRIVATE -Wall -Wextra ${_pld_loop_prefix_m
 add_executable(pld_loop_model_test tests/model_test.cpp)
 target_compile_options(pld_loop_model_test PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
 target_link_libraries(pld_loop_model_test PRIVATE pld_loop_model GTest::gtest_main)
+target_compile_definitions(pld_loop_model_test PRIVATE
+  PLD_LOOP_MODEL_KINDS="${CMAKE_CURRENT_SOURCE_DIR}/tests/model_kinds.txt")
 set(_pld_loop_model_shards 16)
-# Each shard's cap, from the times measured on palladion-eng1 (16 vCPUs, unloaded, the preset's 8 ctest jobs) at
-# 3c547b5a6 with 12 shards: release 84 s whole, the slowest shard 58 s; ASan 872 s whole, the slowest shard 595 s (the
-# shards' sum 4485 s, so 16 shards even out the tail). The caps leave about ten times the slowest release shard and three
-# times the slowest ASan one for gate load. ASan runs every world at the release bound: it is there for memory errors on
-# every world's paths, the bound is release's, and no world is cut shorter under it.
+# Release explores every world exhaustively to its bound: it checks every world's logic. Under the sanitizers the gate
+# runs the coverage run (PLD_LOOP_MODEL_COVERAGE=1, tests/model.h): each world to a budget (breadth first to its state
+# budget, then seeded walks to the end, the seeds printed), reported bounded, asserting coverage in place of closure:
+# every transition kind its release run takes (tests/model_kinds.txt), every named witness, every class of end. ASan is
+# there for memory errors in the code a world executes, not for depth. The exhaustive ASan run stays a hand run on
+# palladion-eng1 (the binary per shard without PLD_LOOP_MODEL_COVERAGE), required at a head offered for landing that
+# changes the core or the model. Each shard's cap, from times measured on palladion-eng1 (16 vCPUs, unloaded, the
+# preset's 8 ctest jobs) at 3c547b5a6 with 12 shards: release 84 s whole, the slowest shard 58 s; exhaustive ASan 872 s
+# whole, the slowest shard 595 s. COVERAGE_TIMES_NOTE
 if(PALLADION_SANITIZE)
   set(_pld_loop_shard_timeout 1800)
+  set(_pld_loop_shard_env PLD_LOOP_MODEL_COVERAGE=1)
 else()
   set(_pld_loop_shard_timeout 600)
+  set(_pld_loop_shard_env)
 endif()
 math(EXPR _pld_loop_last_shard "${_pld_loop_model_shards} - 1")
 foreach(i RANGE ${_pld_loop_last_shard})
   add_test(NAME pld_loop_model_test_shard_${i} COMMAND pld_loop_model_test)
+  set(_pld_loop_env GTEST_TOTAL_SHARDS=${_pld_loop_model_shards} GTEST_SHARD_INDEX=${i} ${_pld_loop_shard_env})
   set_tests_properties(pld_loop_model_test_shard_${i} PROPERTIES
-    ENVIRONMENT "GTEST_TOTAL_SHARDS=${_pld_loop_model_shards};GTEST_SHARD_INDEX=${i}"
+    ENVIRONMENT "${_pld_loop_env}"
     TIMEOUT ${_pld_loop_shard_timeout})
 endforeach()
 add_test(NAME pld_loop_model_shards_cover

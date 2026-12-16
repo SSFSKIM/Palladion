@@ -117,6 +117,10 @@ struct WorldConfig {
   std::uint32_t maxDepth = 400;
   std::uint32_t attemptBound = 6;  // attempts one position may take before the run counts as a cycle
   std::uint64_t maxStates = 4'000'000;
+  // Under the coverage run (coverageRun()): this world's budget, when the default does not reach its coverage (0: the
+  // default). Raised per world, never the assertion dropped.
+  std::uint64_t coverageStates = 0;
+  std::uint32_t coverageWalks = 0;
 };
 
 struct Action {
@@ -160,7 +164,18 @@ struct Result {
   std::uint64_t states = 0, unique = 0, finals = 0, maxDepth = 0;  // states: transitions taken
   bool complete = false;  // the reachable space closed within the depth and state bounds
   Witness witness;
+  // The kinds of transition taken (an action's kind with the event or effect it carries: transitionKind).
+  std::set<std::uint32_t> kinds;
+  std::uint32_t walks = 0;  // seeded walks to the end (the coverage run): seeds 1..walks
 };
+
+// The coverage run (PLD_LOOP_MODEL_COVERAGE=1: the sanitizer builds' gate runs). Each world is explored to a budget,
+// breadth first to its state budget and then by seeded walks to the end, and is reported bounded, never closed; its test
+// asserts coverage in place of closure: every transition kind its exhaustive release run takes (the kinds manifest),
+// every named witness and every class of end. Mutants are the release run's (they check the checker, not memory).
+bool coverageRun();
+std::uint64_t coverageStates();
+std::uint32_t coverageWalks();
 
 class World {
  public:

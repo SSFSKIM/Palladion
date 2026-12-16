@@ -11,6 +11,8 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <set>
 #include <string>
 
 #include "model.h"
@@ -78,8 +80,68 @@ WorldConfig& longWorld(WorldConfig& w) {
   return w;
 }
 void expectClosed(const Result& r, bool closesOnlyLong) {
+  if (coverageRun()) return;  // a budget: coverage is asserted in place of closure (checkKinds, the witnesses, the ends)
   if (!closesOnlyLong || longRun()) EXPECT_TRUE(r.complete) << "the world did not close under its bound";
 }
+void expectComplete(const Result& r) { expectClosed(r, false); }
+
+// The kinds manifest (tests/model_kinds.txt: a world's name, a tab, the transition kinds its exhaustive release run
+// takes). The release unit run checks each world's kinds equal its line (a change that moves them regenerates the
+// manifest: PLD_LOOP_MODEL_KINDS_WRITE=<file> appends every world's line there instead); the coverage run checks it
+// took every one of them. Mutants and runs at another bound (PLD_LOOP_MODEL_STATES, the long job) are not checked.
+std::map<std::string, std::set<std::uint32_t>>& kindsManifest() {
+  static std::map<std::string, std::set<std::uint32_t>> m = [] {
+    std::map<std::string, std::set<std::uint32_t>> out;
+    std::FILE* f = std::fopen(PLD_LOOP_MODEL_KINDS, "r");
+    if (!f) return out;
+    char line[4096];
+    while (std::fgets(line, sizeof line, f)) {
+      const std::string l(line);
+      const std::size_t tab = l.find('\t');
+      if (tab == std::string::npos) continue;
+      std::set<std::uint32_t>& k = out[l.substr(0, tab)];
+      const char* c = l.c_str() + tab + 1;
+      while (*c) {
+        char* end = nullptr;
+        const unsigned long v = std::strtoul(c, &end, 10);
+        if (end == c) break;
+        k.insert(std::uint32_t(v));
+        c = *end ? end + 1 : end;
+      }
+    }
+    std::fclose(f);
+    return out;
+  }();
+  return m;
+}
+void checkKinds(const WorldConfig& w, const Result& r) {
+  if (w.core.mutation != Mutation::None || longRun() || std::getenv("PLD_LOOP_MODEL_STATES") || !r.ok) return;
+  if (const char* out = std::getenv("PLD_LOOP_MODEL_KINDS_WRITE")) {
+    if (coverageRun()) return;
+    std::FILE* f = std::fopen(out, "a");
+    ASSERT_NE(f, nullptr) << out;
+    std::string l = w.name + "\t";
+    for (std::uint32_t k : r.kinds) l += std::to_string(k) + ",";
+    l += "\n";
+    std::fputs(l.c_str(), f);
+    std::fclose(f);
+    return;
+  }
+  const auto it = kindsManifest().find(w.name);
+  ASSERT_NE(it, kindsManifest().end()) << w.name << " has no line in the kinds manifest (" << PLD_LOOP_MODEL_KINDS
+                                        << "): regenerate it with PLD_LOOP_MODEL_KINDS_WRITE from a release unit run";
+  if (coverageRun()) {
+    std::string missed;
+    for (std::uint32_t k : it->second)
+      if (!r.kinds.count(k)) missed += " " + std::to_string(k);
+    EXPECT_TRUE(missed.empty()) << w.name << ": the coverage run's budget missed transition kinds its release run "
+                                << "takes:" << missed << " (raise its coverageStates or coverageWalks)";
+  } else {
+    EXPECT_EQ(r.kinds, it->second) << w.name << ": its release run's transition kinds moved: regenerate the manifest "
+                                   << "with PLD_LOOP_MODEL_KINDS_WRITE";
+  }
+}
+
 
 WorldConfig world(std::string name, std::uint64_t frameLimit) {
   WorldConfig w;
@@ -94,11 +156,13 @@ WorldConfig world(std::string name, std::uint64_t frameLimit) {
 // Runs a world and reports it: its states, depth, whether the space closed, its end states.
 Result run(const WorldConfig& w) {
   Result r = explore(w);
+  checkKinds(w, r);
   std::printf("[model] %-34s states %8llu transitions %9llu finals %6llu depth %4llu %s  ends:", w.name.c_str(),
               static_cast<unsigned long long>(r.unique), static_cast<unsigned long long>(r.states),
               static_cast<unsigned long long>(r.finals), static_cast<unsigned long long>(r.maxDepth),
               r.complete ? "closed" : "BOUNDED");
   for (const std::string& e : r.witness.ends) std::printf(" {%s}", e.c_str());
+  if (r.walks) std::printf("  (coverage: walks seeded 1..%u)", r.walks);
   std::printf("\n");
   if (!r.ok) std::printf("%s\n", r.violation.c_str());
   return r;
@@ -106,6 +170,7 @@ Result run(const WorldConfig& w) {
 
 // A mutant of a case's world: it must turn the named check red.
 void expectRed(WorldConfig w, Mutation m, const std::string& check) {
+  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's: they check the checker, not memory";
   w.core.mutation = m;
   w.name += std::string("/") + name(m);
   const Result r = explore(w);
@@ -122,7 +187,7 @@ TEST(Model, OnePositionCommits) {
   w.jobs.push_back(job(1, 1));
   const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.commits, 0u);
 }
 
@@ -131,7 +196,7 @@ TEST(Model, TwoPositionsCommitInOrderUnderEveryInterleaving) {
   w.jobs.push_back(job(1, 2));
   const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
 }
 
 TEST(Model, ThreePositionsInAWindowOfTwoUnderOneFrameOfBudget) {
@@ -139,7 +204,7 @@ TEST(Model, ThreePositionsInAWindowOfTwoUnderOneFrameOfBudget) {
   w.jobs.push_back(job(1, 3));
   const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
 }
 
 TEST(Model, TwoJobsShareOneDevice) {
@@ -148,7 +213,7 @@ TEST(Model, TwoJobsShareOneDevice) {
   w.jobs.push_back(job(2, 1));
   const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
 }
 
 // ---- The named cases (M1) ----------------------------------------------------------------------------------------
@@ -164,7 +229,7 @@ WorldConfig countBeforeDelivery() {
 TEST(NamedCase, CountBeforeDelivery) {
   const Result r = run(countBeforeDelivery());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.countBeforeDelivery, 0u);
   EXPECT_GT(r.witness.gateRefusals, 0u);  // a commit checked against a count it had not attributed
   EXPECT_GT(r.witness.failClosed, 0u);
@@ -185,7 +250,7 @@ WorldConfig lateErrorSeedsReader() {
 TEST(NamedCase, LateErrorSeedsReader) {
   const Result r = run(lateErrorSeedsReader());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.trustWithheld + r.witness.failClosed, 0u);
   EXPECT_GT(r.witness.readerWaits, 0u);
 }
@@ -197,7 +262,7 @@ TEST(NamedCase, LateErrorSeedsReaderFinalBeforeOutcome) {
   w.core.settlement = Settlement::Final;
   const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_TRUE(r.witness.ends.count("incident;"));
   EXPECT_GT(r.witness.readerWaits, 0u);
 }
@@ -211,7 +276,7 @@ TEST(NamedCase, LateErrorSeedsReaderFinalInsideDone) {
   w.doneFaults = 1;
   const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.donePendingNext, 0u);
   EXPECT_GT(r.witness.trustedPastDone, 0u);
   EXPECT_TRUE(r.witness.ends.count("incident;"));  // the next submission, its own job's, carried it
@@ -230,7 +295,7 @@ TEST(NamedCase, LateErrorSeedsReaderFinalInsideDoneOutstanding) {
   w.doneFaults = 1;
   const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.doneOutstanding, 0u);
   EXPECT_GT(r.witness.trustedPastDone, 0u);
   EXPECT_TRUE(r.witness.ends.count("none;incident;"));  // the producer's job kept, the outstanding one's stopped
@@ -247,7 +312,7 @@ WorldConfig recordingErrorIdle() {
 TEST(NamedCase, RecordingErrorIdle) {
   const Result r = run(recordingErrorIdle());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.failClosed, 0u);
 }
 WorldConfig unscopedIdle() {
@@ -259,7 +324,7 @@ WorldConfig unscopedIdle() {
 TEST(NamedCase, UnscopedIdle) {
   const Result r = run(unscopedIdle());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.idleSettled, 0u);
 }
 
@@ -273,7 +338,7 @@ WorldConfig cancelThenStale() {
 TEST(NamedCase, CancelThenStale) {
   const Result r = run(cancelThenStale());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.staleRefusals, 0u);         // A's queued commit refused at the check
   EXPECT_GT(r.witness.cancelledButCommitted, 0u);  // or A's check came first, and won
   EXPECT_GT(r.witness.lateVerdicts, 0u);           // A's verdicts after B began, for accounting only
@@ -290,7 +355,7 @@ WorldConfig parks() {
 TEST(NamedCase, ParkInPrepareAndAfterGrant) {
   const Result r = run(parks());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.revokedWhilePreparing, 0u);
   EXPECT_GT(r.witness.revokedAfterGrant, 0u);
 }
@@ -300,7 +365,7 @@ TEST(NamedCase, ParksWhenEffectsDoNotReadTheMark) {
   w.effectsReadMark = false;  // safety must not rest on effects reading the mark
   const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
 }
 
 // grow-fits-binds-not (first read, 6): a growth granted in aggregate, its bind refused: cold.
@@ -315,7 +380,7 @@ WorldConfig growFitsBindsNot() {
 TEST(NamedCase, GrowFitsBindsNot) {
   const Result r = run(growFitsBindsNot());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.bindRefusals, 0u);
   EXPECT_GT(r.witness.colds, 0u);
 }
@@ -335,7 +400,7 @@ WorldConfig winnerSelfWait() {
 TEST(NamedCase, WinnerSelfWait) {
   const Result r = run(winnerSelfWait());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.colds, 0u);
   EXPECT_TRUE(r.witness.ends.count("none;"));
 }
@@ -354,7 +419,7 @@ WorldConfig rangePlusStaging(bool mappable) {
 TEST(NamedCase, RangePlusStaging) {
   const Result r = run(rangePlusStaging(true));
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.mappedFallbacks, 0u);
   const Result u = run(rangePlusStaging(false));
   ASSERT_TRUE(u.ok) << u.violation;
@@ -375,7 +440,7 @@ WorldConfig twoHalfHeads() {
 TEST(NamedCase, TwoHalfHeads) {
   const Result r = run(twoHalfHeads());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.revocations, 0u);
 }
 
@@ -407,7 +472,7 @@ TEST(NamedCase, QueuedXStageYEarlyRoomRetired) {
 TEST(NamedCase, QueuedXStageY) {
   const Result r = run(queuedXStageY());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.debtCarriedByOther + r.witness.flushes, 0u);
 }
 
@@ -424,12 +489,12 @@ WorldConfig fullHandedRing(Consumer c) {
 TEST(NamedCase, FullHandedRing) {
   const Result r = run(fullHandedRing(Consumer::Withhold));
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.drains, 0u);
   EXPECT_TRUE(r.witness.ends.count("none;"));
   const Result n = run(fullHandedRing(Consumer::Never));
   ASSERT_TRUE(n.ok) << n.violation;
-  EXPECT_TRUE(n.complete);
+  expectComplete(n);
   EXPECT_GT(n.witness.drainFailures, 0u);
   EXPECT_TRUE(n.witness.ends.count("drain-failed;"));
 }
@@ -449,7 +514,7 @@ WorldConfig mixedPackInnocentHead() {
 TEST(NamedCase, MixedPackInnocentHead) {
   const Result r = run(mixedPackInnocentHead());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.packs, 0u);
   EXPECT_GT(r.witness.packRejections, 0u);
   EXPECT_GT(r.witness.colds, 0u);  // the innocent head goes cold, without the pack
@@ -459,7 +524,7 @@ TEST(NamedCase, MixedPackInnocentHead) {
   k.core.keepCleanPackSegments = true;
   const Result c = run(k);
   ASSERT_TRUE(c.ok) << c.violation;
-  EXPECT_TRUE(c.complete);
+  expectComplete(c);
   EXPECT_GT(c.witness.packRejections, 0u);
 }
 
@@ -484,16 +549,16 @@ WorldConfig debtRide(Debt d) {
 TEST(NamedCase, DebtRide) {
   const Result r = run(debtRide(Debt::Oversized));
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.uncommittedCopies, 0u);
   EXPECT_GT(r.witness.flushes, 0u);  // its backlog has no serial to complete: a flush, with no grant, carries it
   const Result c = run(debtRide(Debt::Cancelled));
   ASSERT_TRUE(c.ok) << c.violation;
-  EXPECT_TRUE(c.complete);
+  expectComplete(c);
   EXPECT_GT(c.witness.refusedCarriers + c.witness.revokedAfterGrant, 0u);
   const Result t = run(debtRide(Debt::Transfer));
   ASSERT_TRUE(t.ok) << t.violation;
-  EXPECT_TRUE(t.complete);
+  expectComplete(t);
   EXPECT_GT(t.witness.transferCopies, 0u);
 }
 
@@ -512,7 +577,7 @@ WorldConfig packedTimeout(bool cancel) {
 TEST(NamedCase, PackedTimeout) {
   const Result r = run(packedTimeout(false));
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.packs, 0u);
   EXPECT_TRUE(r.witness.ends.count("incident;"));
   WorldConfig pc = packedTimeout(true);
@@ -537,7 +602,7 @@ WorldConfig emptyAfterRefusal() {
 TEST(NamedCase, EmptyAfterRefusal) {
   const Result r = run(emptyAfterRefusal());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.prepareRefusals, 0u);
   EXPECT_GT(r.witness.abandoned, 0u);
 }
@@ -560,7 +625,7 @@ WorldConfig callbackBeforeReturn() {
 TEST(NamedCase, CallbackBeforeReturn) {
   const Result r = run(callbackBeforeReturn());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.growBeforeReturn, 0u);
   EXPECT_GT(r.witness.earlyRooms, 0u);
 }
@@ -608,13 +673,13 @@ WorldConfig holdThenRetrySameFrame(bool growthCoversHold) {
 TEST(NamedCase, HoldThenRetrySameFrame) {
   const Result g = run(holdThenRetrySameFrame(true));
   ASSERT_TRUE(g.ok) << g.violation;
-  EXPECT_TRUE(g.complete);
+  expectComplete(g);
   EXPECT_GT(g.witness.heldRecorded, 0u);
   EXPECT_EQ(g.witness.heldRefusals, 0u);
   EXPECT_EQ(g.witness.ends, std::set<std::string>{"none;"});
   const Result r = run(holdThenRetrySameFrame(false));
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.heldRefusals, 0u);
   EXPECT_EQ(r.witness.heldRecorded, 0u);
   EXPECT_GT(r.witness.colds, 0u);
@@ -637,7 +702,7 @@ WorldConfig producerCleanFrameRetry() {
 TEST(NamedCase, ProducerCleanFrameRetry) {
   const Result r = run(producerCleanFrameRetry());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.retries, 0u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
@@ -721,7 +786,7 @@ TEST(NamedCase, WinnerOnRunningProducer) {
   }
   const Result r = run(winnerOnRunningProducer());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.runnableWaits, 0u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
@@ -904,7 +969,7 @@ WorldConfig stagedThenMapped() {
 TEST(NamedCase, StagedThenMapped) {
   const Result r = run(stagedThenMapped());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
@@ -920,7 +985,7 @@ WorldConfig ringCancelRecordInFlight() {
 TEST(NamedCase, RingCancelRecordInFlight) {
   const Result r = run(ringCancelRecordInFlight());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
@@ -1048,7 +1113,7 @@ WorldConfig fitsOnlyCold() {
 TEST(NamedCase, FitsOnlyCold) {
   const Result r = run(fitsOnlyCold());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_GT(r.witness.colds, 0u);
   EXPECT_TRUE(r.witness.ends.count("none;"));
 }
@@ -1193,7 +1258,7 @@ WorldConfig editNeedsParkedMaster() {
 TEST(Classes, EditNeedsParkedMaster) {
   const Result r = run(editNeedsParkedMaster());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(r.witness.retries, 0u);
   EXPECT_GT(r.witness.revocations, 0u);
@@ -1269,6 +1334,7 @@ TEST(NamedCase, MasterCreditWaitUnderEdit) {
     w.name += "/from-credit-wait";
     longWorld(w);
     const Result r = explore(w, *prefix);
+    checkKinds(w, r);
     std::printf("[model] %-34s states %8llu transitions %9llu finals %6llu depth %4llu %s (after a walk of %zu)\n",
                 w.name.c_str(), static_cast<unsigned long long>(r.unique), static_cast<unsigned long long>(r.states),
                 static_cast<unsigned long long>(r.finals), static_cast<unsigned long long>(r.maxDepth),
@@ -1397,6 +1463,7 @@ TEST(NamedCase, WinnerReadsSubmittedSiblingKeepClean) {
   w.name += "/from-window (bounded by design)";
   w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
   const Result r = explore(w, *prefix);
+    checkKinds(w, r);
   std::printf("[model] %-34s states %8llu transitions %9llu finals %6llu depth %4llu %s (after a walk of %zu)\n",
               w.name.c_str(), static_cast<unsigned long long>(r.unique), static_cast<unsigned long long>(r.states),
               static_cast<unsigned long long>(r.finals), static_cast<unsigned long long>(r.maxDepth),
@@ -1438,7 +1505,7 @@ TEST(NamedCase, PoolWaitIdleOtherSize) {
   for (bool thread : {false, true}) {
     const Result r = run(poolWaitIdleOtherSize(thread));
     ASSERT_TRUE(r.ok) << r.violation;
-    EXPECT_TRUE(r.complete);
+    expectComplete(r);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
     EXPECT_GT(r.witness.idleWaits, 0u);
     if (!thread) EXPECT_GT(r.witness.reclaims, 0u);
@@ -1467,7 +1534,7 @@ WorldConfig editParksBehindMaster() {
 TEST(Classes, EditParksBehindMaster) {
   const Result r = run(editParksBehindMaster());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(r.witness.revocations, 0u);
 }
@@ -1480,7 +1547,7 @@ TEST(Classes, EditNeedsParkedMasterTight) {
   w.core.frameLimit = 3;
   const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
 }
 
@@ -1503,7 +1570,7 @@ WorldConfig editBehindStagedMaster() {
 TEST(Classes, EditBehindStagedMaster) {
   const Result r = run(editBehindStagedMaster());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(r.witness.revocations, 0u);
 }
@@ -1605,7 +1672,7 @@ WorldConfig residentWaitBehindPublished() {
 TEST(Classes, DISABLED_ResidentWaitBehindPublished) {
   const Result r = run(residentWaitBehindPublished());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
 }
 
@@ -1625,7 +1692,7 @@ WorldConfig cancelledRoomWaiter() {
 TEST(Classes, CancelledRoomWaiter) {
   const Result r = run(cancelledRoomWaiter());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_TRUE(r.witness.ends.count("none;cancelled;"));
   EXPECT_GT(r.witness.reclaims, 0u);
 }
@@ -1642,7 +1709,7 @@ WorldConfig mixedClassPack() {
 TEST(Classes, MixedClassPack) {
   const Result r = run(mixedClassPack());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
 }
 
@@ -1753,7 +1820,7 @@ TEST(Credit, EditReserveMasterAboveLimit) {
   s.impossibleAllowed = true;
   const Result rs = run(s);
   ASSERT_TRUE(rs.ok) << rs.violation;
-  EXPECT_TRUE(rs.complete);
+  expectComplete(rs);
   EXPECT_EQ(rs.witness.ends, std::set<std::string>{"impossible;none;"});
 }
 TEST(Mutant, ReserveNotPrechecked) {
@@ -1779,7 +1846,7 @@ TEST(Credit, PoolLendsLargerChunk) {
   for (bool thread : {false, true}) {
     const Result r = run(poolLendsLargerChunk(thread));
     ASSERT_TRUE(r.ok) << r.violation;
-    EXPECT_TRUE(r.complete);
+    expectComplete(r);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
     EXPECT_GT(r.witness.poolFallbacks, 0u);
   }
@@ -1886,7 +1953,7 @@ TEST(Credit, BindRefusedAlone) {
     f.name += reclaimThread ? "/reclaim-thread" : "";
     const Result rf = run(f);
     ASSERT_TRUE(rf.ok) << rf.violation;
-    EXPECT_TRUE(rf.complete);
+    expectComplete(rf);
     EXPECT_EQ(rf.witness.ends, std::set<std::string>{"none;"});
     EXPECT_GT(rf.witness.bindRefusals, 0u);
     WorldConfig i = bindRefusedAlone(false);
@@ -1894,7 +1961,7 @@ TEST(Credit, BindRefusedAlone) {
     i.name += reclaimThread ? "/reclaim-thread" : "";
     const Result ri = run(i);
     ASSERT_TRUE(ri.ok) << ri.violation;
-    EXPECT_TRUE(ri.complete);
+    expectComplete(ri);
     EXPECT_EQ(ri.witness.ends, std::set<std::string>{"impossible;"});
     EXPECT_EQ(ri.witness.recordTooLarge, 1u);
   }
@@ -1939,13 +2006,13 @@ TEST(Review2, ReserveJudgesTheWholeRound) {
   for (ReserveForm f : {ReserveForm::WhileLive, ReserveForm::Standing}) {
     const Result r = run(reserveRound(f));
     ASSERT_TRUE(r.ok) << r.violation;
-    EXPECT_TRUE(r.complete);
+    expectComplete(r);
     EXPECT_EQ(r.witness.ends, f == ReserveForm::Standing ? std::set<std::string>{"impossible;"}
                                                           : std::set<std::string>{"none;none;"});
   }
   const Result c = run(reserveCarriedGrowth());
   ASSERT_TRUE(c.ok) << c.violation;
-  EXPECT_TRUE(c.complete);
+  expectComplete(c);
   for (const std::string& e : c.witness.ends) EXPECT_TRUE(e == "impossible;" || e == "none;") << e;
 }
 // conservative/reserve: the conservative scheduler under a passing reserve of three on a budget of four; a master of
@@ -1959,7 +2026,7 @@ TEST(Review2, ConservativeMasterYieldsToEdit) {
   w.jobs.push_back(editJob(2, 1, 1, true));
   const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_EQ(r.witness.maxLive, 1u);
 }
@@ -1997,7 +2064,7 @@ TEST(Review2, LentChunkOwnPartialSet) {
     w.products[kK] = UnitPlan{1, 1, 1};
     const Result r = run(w);
     ASSERT_TRUE(r.ok) << r.violation;
-    EXPECT_TRUE(r.complete);
+    expectComplete(r);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
   }
 }
@@ -2011,7 +2078,7 @@ TEST(Review2, LoneBindBoundedWhateverTheReclaimFrees) {
   w.poolChunks = true;
   const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
   WorldConfig p = world("bind-refused-alone/producer", 4);
   JobPlan j = job(1, 1, 2);
@@ -2022,7 +2089,7 @@ TEST(Review2, LoneBindBoundedWhateverTheReclaimFrees) {
   p.impossibleAllowed = true;
   const Result rp = run(p);
   ASSERT_TRUE(rp.ok) << rp.violation;
-  EXPECT_TRUE(rp.complete);
+  expectComplete(rp);
   EXPECT_EQ(rp.witness.ends, std::set<std::string>{"impossible;"});
 }
 
@@ -2039,7 +2106,7 @@ WorldConfig twoRefusedBinds() {
 TEST(Review2, TwoRefusedBindsBothFinish) {
   const Result r = run(twoRefusedBinds());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
   EXPECT_GT(r.witness.bindParks, 0u);
 }
@@ -2059,7 +2126,7 @@ TEST(Review2, ConservativeEditNotParkedBehindMastersBind) {
   w.impossibleAllowed = true;
   const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;none;none;"});
   EXPECT_EQ(r.witness.recordTooLarge, 1u);
 }
@@ -2087,7 +2154,7 @@ TEST(Review3, ParkedHolderUnwound) {
   for (bool pooled : {false, true}) {
     const Result r = run(parkedHolder(pooled));
     ASSERT_TRUE(r.ok) << r.violation;
-    EXPECT_TRUE(r.complete);
+    expectComplete(r);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
     EXPECT_GT(r.witness.bindRefusals, 0u);
     EXPECT_GT(r.witness.bindParks, 0u);
@@ -2113,13 +2180,13 @@ WorldConfig carriedArenaOrder(std::uint64_t limit) {
 TEST(Review3, CarriedArenaInTheLayersOrder) {
   const Result fresh = run(carriedArenaOrder(16));
   ASSERT_TRUE(fresh.ok) << fresh.violation;
-  EXPECT_TRUE(fresh.complete);
+  expectComplete(fresh);
   EXPECT_EQ(fresh.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(fresh.witness.arenaFresh, 0u);
   EXPECT_EQ(fresh.witness.arenaLends, 0u) << "a larger idle chunk was lent below the pool's bound";
   const Result bound = run(carriedArenaOrder(4));
   ASSERT_TRUE(bound.ok) << bound.violation;
-  EXPECT_TRUE(bound.complete);
+  expectComplete(bound);
   EXPECT_EQ(bound.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(bound.witness.arenaLends, 0u) << "no run lent the idle chunk at the pool's bound";
 }
@@ -2153,7 +2220,7 @@ TEST(Review2, PoolLoanCycleEndsByName) {
     w.impossibleAllowed = true;
     const Result r = run(w);
     ASSERT_TRUE(r.ok) << r.violation;
-    EXPECT_TRUE(r.complete);
+    expectComplete(r);
     EXPECT_TRUE(r.witness.ends.count("impossible;")) << "the cycle did not show";
     EXPECT_EQ(r.witness.selfUnwinds, 2u) << "the cap is two self-unwinds";
     EXPECT_EQ(r.witness.poolLoanCycles, 1u);
@@ -2180,7 +2247,7 @@ WorldConfig bindBlockCancelled() {
 TEST(Review2, BindBlockEndsWithTheEdit) {
   const Result r = run(bindBlockCancelled());
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_TRUE(r.witness.ends.count("none;cancelled;")) << "no run cancelled the edit";
   for (const std::string& e : r.witness.ends) EXPECT_EQ(e.rfind("none;", 0), 0u) << e;
   EXPECT_GT(r.witness.bindBlocks, 0u);
@@ -2209,7 +2276,7 @@ TEST(Review2, GrantThenReturnRefused) {
   for (bool persistent : {false, true}) {
     const Result r = run(grantThenReturn(persistent));
     ASSERT_TRUE(r.ok) << r.violation;
-    EXPECT_TRUE(r.complete);
+    expectComplete(r);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
     EXPECT_GT(r.witness.budgetRefusals, 0u);
     EXPECT_GT(r.witness.regrows, 0u);
@@ -2276,7 +2343,7 @@ TEST(Credit, ConservativeSchedulerOneAttemptAtATime) {
   w.jobs.push_back(editJob(2, 1, 1, true));
   const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectComplete(r);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_EQ(r.witness.maxLive, 1u);
   EXPECT_EQ(r.witness.packs, 0u);

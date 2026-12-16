@@ -2268,15 +2268,119 @@ struct Node {
   Action via;
 };
 
+// An action's kind with the event (a core step) or the effect (an executor's step) it carries.
+std::uint32_t transitionKind(const World& w, const Action& a) {
+  std::uint32_t sub = 0;
+  switch (a.kind) {
+    case Action::Kind::CoreStep:
+      if (!w.events.empty()) sub = 1 + std::uint32_t(w.events.front().kind);
+      break;
+    case Action::Kind::Sched:
+    case Action::Kind::SchedEarlyRoom:
+      if (!w.sched.empty()) sub = 1 + std::uint32_t(w.sched.front().kind);
+      break;
+    case Action::Kind::Pool:
+      if (a.index < w.pool.size()) sub = 1 + std::uint32_t(w.pool[a.index].kind);
+      break;
+    case Action::Kind::Stream:
+      if (a.index < w.streamQ.size() && !w.streamQ[a.index].empty()) sub = 1 + std::uint32_t(w.streamQ[a.index].front().kind);
+      break;
+    default: break;
+  }
+  return std::uint32_t(a.kind) << 8 | sub;
+}
+
+}  // namespace
+
+bool coverageRun() {
+  const char* v = std::getenv("PLD_LOOP_MODEL_COVERAGE");
+  return v && std::string(v) == "1";
+}
+std::uint64_t coverageStates() {
+  const char* v = std::getenv("PLD_LOOP_MODEL_COVERAGE_STATES");
+  return v ? std::strtoull(v, nullptr, 10) : 30'000;
+}
+std::uint32_t coverageWalks() {
+  const char* v = std::getenv("PLD_LOOP_MODEL_COVERAGE_WALKS");
+  return v ? std::uint32_t(std::strtoul(v, nullptr, 10)) : 300;
+}
+
+namespace {
+
+std::string endOf(const WorldConfig& config, const Core& core) {
+  std::string end;
+  for (const JobPlan& jp : config.jobs) end += std::string(name(core.failure(jp.spec.id))) + ";";
+  return end;
+}
+
+// The coverage run's seeded walks from `root`: each step picks among the enabled actions by its seed's sequence, until
+// no action is left or (at a final state, by the sequence) it stops; every step is checked as the exploration checks.
+void walks(const WorldConfig& config, const std::vector<Action>& prefix, const Core& root, const World& rootWorld,
+           std::uint32_t count, Result& res) {
+  for (std::uint32_t seed = 1; seed <= count; ++seed) {
+    Core core = root;
+    World world = rootWorld;
+    std::vector<Action> trace = prefix;
+    std::uint64_t x = 0x9e3779b97f4a7c15ull * seed;
+    const auto next = [&] {
+      std::uint64_t z = (x += 0x9e3779b97f4a7c15ull);
+      z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+      z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+      return z ^ (z >> 31);
+    };
+    for (std::uint32_t depth = 0;; ++depth) {
+      const std::vector<Action> acts = world.actions(core);
+      if (world.final(core)) {
+        ++res.finals;
+        if (std::string v = world.checkFinal(core); !v.empty()) {
+          res.ok = false;
+          res.violation = v + " (walk seed " + std::to_string(seed) + ")\n" + world.describe(core) + replay(config, trace);
+          return;
+        }
+        res.witness.ends.insert(endOf(config, core));
+        if (acts.empty() || (next() & 1)) break;
+      }
+      if (acts.empty()) break;
+      if (depth >= config.maxDepth) {
+        res.ok = false;
+        res.violation = "progress: a walk reached the depth bound (" + std::to_string(config.maxDepth) +
+                        " steps) without finishing (walk seed " + std::to_string(seed) + ")\n" + world.describe(core) +
+                        replay(config, trace);
+        return;
+      }
+      const Action a = acts[next() % acts.size()];
+      res.kinds.insert(transitionKind(world, a));
+      world.apply(core, a);
+      trace.push_back(a);
+      ++res.states;
+      res.maxDepth = std::max<std::uint64_t>(res.maxDepth, depth + 1);
+      res.witness.merge(world.witness());
+      if (std::string v = world.check(core); !v.empty()) {
+        res.ok = false;
+        res.violation = v + " (walk seed " + std::to_string(seed) + ")\n" + world.describe(core) + replay(config, trace);
+        return;
+      }
+    }
+  }
+  res.walks = count;
+}
+
 }  // namespace
 
 Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
   Result res;
+  const bool coverage = coverageRun() && config.core.mutation == Mutation::None;
+  const std::uint64_t maxStates =
+      coverage ? std::min(config.maxStates, config.coverageStates ? config.coverageStates : coverageStates())
+               : config.maxStates;
   std::unordered_map<Hash2, std::uint32_t, Hash2Hasher> seen;
   std::vector<std::unique_ptr<Node>> stack;
+  std::optional<Core> rootCore;
+  std::optional<World> rootWorld;
   {
     auto n = std::make_unique<Node>(Node{Core(config.core), World(config), {}, 0, {}});
     for (const Action& a : prefix) {
+      res.kinds.insert(transitionKind(n->world, a));
       n->world.apply(n->core, a);
       res.witness.merge(n->world.witness());
       if (std::string v = n->world.check(n->core); !v.empty()) {
@@ -2287,6 +2391,7 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     }
     n->acts = n->world.actions(n->core);
     seen[hashOf(n->core, n->world)] = 0;
+    if (coverage) rootCore.emplace(n->core), rootWorld.emplace(n->world);
     stack.push_back(std::move(n));
   }
   res.complete = true;
@@ -2304,6 +2409,7 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     }
     const Action a = top.acts[top.next++];
     auto child = std::make_unique<Node>(Node{top.core, top.world, {}, 0, a});
+    res.kinds.insert(transitionKind(child->world, a));
     child->world.apply(child->core, a);
     ++res.states;
     res.witness.merge(child->world.witness());
@@ -2326,9 +2432,7 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
         res.violation = v + "\n" + child->world.describe(child->core) + replay(config, traceOf(a));
         return res;
       }
-      std::string end;
-      for (const JobPlan& jp : config.jobs) end += std::string(name(child->core.failure(jp.spec.id))) + ";";
-      res.witness.ends.insert(end);
+      res.witness.ends.insert(endOf(config, child->core));
     }
     if (depth >= config.maxDepth && !child->acts.empty() && !child->world.final(child->core)) {
       // No legitimate run of these small worlds comes near the depth bound: one that reaches it is a cycle with no exit
@@ -2338,11 +2442,15 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
                       " steps) without finishing\n" + child->world.describe(child->core) + replay(config, traceOf(a));
       return res;
     }
-    if (depth >= config.maxDepth || res.states >= config.maxStates) {
+    if (depth >= config.maxDepth || res.states >= maxStates) {
       if (!child->acts.empty()) res.complete = false;
       continue;
     }
     if (!child->acts.empty()) stack.push_back(std::move(child));
+  }
+  if (coverage) {
+    res.complete = false;  // a budget, never a closure
+    walks(config, prefix, *rootCore, *rootWorld, config.coverageWalks ? config.coverageWalks : coverageWalks(), res);
   }
   return res;
 }
