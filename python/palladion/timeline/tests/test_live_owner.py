@@ -13,22 +13,43 @@ def _follow(which):
     r = P.Circle().shift(3 * P.RIGHT)
     t = P.Triangle().shift(P.LEFT + 2 * P.UP)
     owner = P.VGroup(p, r)
-    dot = P.Dot(2 * P.DOWN, key="dot")
+    dot = P.Line() if which == "ends" else P.Dot(2 * P.DOWN, key="dot")
     scene = P.Scene(fps=10)
     scene.add(owner, dot)
-    if which == "always":
+    before = []
+    if which in ("always", "gone", "still_read"):
         dot.always.next_to(owner, P.UP)
+        if which != "always":
+            before.append(P.FadeOut(dot))
+        if which == "still_read":
+            other = P.Dot()
+            other.always.next_to(dot, P.RIGHT)
+            scene.add(other)
     elif which == "nested":
         dot.next_to(P.Group(owner).live, P.UP)
+    elif which == "wrapped":
+        dot.next_to(P.Group(owner.live), P.UP)
     elif which == "alias":
-        dot.always.next_to(P.Group(p, r), P.UP)
+        dot.next_to(P.Group(p.live, r.live), P.UP)
+    elif which == "move":
+        dot.always.move_to(owner)
+    elif which == "align":
+        dot.always.align_to(owner, P.UP)
+    elif which == "centre":
+        dot.move_to(owner.live.get_center())
+    elif which == "box":
+        dot.shift(owner.live.width * P.UP)
+    elif which == "ends":
+        dot.put_start_and_end_on(P.DOWN, owner.live.get_center())
+    elif which == "sibling":
+        dot.always.next_to(r, P.UP)
     else:
         dot.always.next_to(P.Group(t, r), P.UP)
-    scene.timeline = P.Sequential(P.ReplacementTransform(p, t), t.animate.shift(P.UP))
+    scene.timeline = P.Sequential(*before, P.ReplacementTransform(p, t), t.animate.shift(P.UP))
     return scene
 
 
-@pytest.mark.parametrize("which", ["always", "nested"])
+@pytest.mark.parametrize("which", ["always", "nested", "wrapped", "alias", "move", "align", "centre", "box", "still_read"])
 def test_a_live_follower_cannot_keep_reading_the_original_list(which):
     with pytest.raises(NotImplementedError, match="LIVE_OWNER.*ReplacementTransform.*moving member.*fresh Group"):
         _follow(which).to_wire()
@@ -50,8 +71,28 @@ def test_reading_the_final_members_from_the_start_builds_and_follows_the_target(
         np.testing.assert_allclose(centre, expected, atol=1e-6)
 
 
-def test_a_different_list_holding_the_same_members_is_not_written_into():
-    assert _follow("alias").to_wire()
+def test_a_live_line_endpoint_cannot_keep_reading_the_original_list():
+    with pytest.raises(NotImplementedError, match="LIVE_OWNER"):
+        _follow("ends").to_wire()
+
+
+@pytest.mark.parametrize("which", ["gone", "sibling"])
+def test_a_follower_gone_before_the_edit_or_reading_only_a_sibling_builds(which):
+    assert _follow(which).to_wire()
+
+
+def test_an_equation_read_before_its_parts_are_declared_also_refuses():
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()):
+        eq, dot = P.MathTex("xy"), P.Dot()
+        dot.always.next_to(eq, P.UP)
+        s = P.Scene(fps=10)
+        s.add(eq, dot)
+        s.timeline = P.Sequential(P.ReplacementTransform(eq[0], P.Triangle()), P.Wait(1))
+        with pytest.raises(NotImplementedError, match="LIVE_OWNER.*MathTex"):
+            s.to_wire()
 
 
 def test_matching_still_requires_its_original_collection():

@@ -298,36 +298,35 @@ class Lens:
     def check_live(self):
         """An uncaptured reference to an original node has no item-time
         operand to rebind. Do not let it silently read the hidden source."""
-        from palladion.mobject.animate import LiveFamilyBox
         from .owners import _desc
         from .presence import _read_targets, _stated_exprs, _subtree
         from .view import _exprs
 
         compiler = self.compiler
-        edits = compiler.owners.edges
-        if not self._live_sources and not edits:
+        affected = {}
+        for edge in compiler.owners.edges:
+            # A plain group's live box has already reduced to reads of its
+            # members. Manim morphs the source itself, so another group
+            # reading that same member would see it move too.
+            if edge.index is not None:
+                for h in _family(edge.source):
+                    if h.node is not None:
+                        affected.setdefault(id(h.node), []).append(edge)
+            if edge.owner.node is not None:  # e.g. the equation draws its parts
+                affected.setdefault(id(edge.owner.node), []).append(edge)
+        if not self._live_sources and not affected:
             return
-        checked = set()
 
-        def check_family(root, item):
-            key = id(root), id(item)
-            if key in checked:
-                return
-            checked.add(key)
-            members = {id(h) for h in _family(root)}
-            for edge in edits:
-                if id(edge.owner) not in members or (item is not None and compiler.before(item, edge.item)):
-                    continue
-                raise NotImplementedError(
-                    f"LIVE_OWNER: {_site(edge.item)} changes the members of {_desc(edge.owner)}. "
-                    "In Manim a live follower tracks the moving member through the hand-over, "
-                    "then the changed list. This build keeps reading the original list. "
-                    "To follow the final members from the start instead, read a fresh Group of those members.")
+        candidates, consumed = {}, set()
 
-        def check(exprs, item=None):
+        def check(node, exprs, item=None):
             for read in _read_targets(exprs):
-                if edits and isinstance(read, LiveFamilyBox):
-                    check_family(read.family, item)
+                if affected:
+                    consumed.add(id(read.node))
+                    if not read.captured and read.channel in ("anchor_box", "points_box"):
+                        for edge in affected.get(id(read.node), ()):
+                            if item is None or not compiler.before(item, edge.item):
+                                candidates[id(node), id(edge)] = (node, edge)
                 for play in self._live_sources.get(id(read.node), ()):
                     if item is not None and (item is play or compiler.before(item, play)):
                         continue
@@ -341,10 +340,26 @@ class Lens:
         for node in nodes:
             if node.parent is not None and node.parent.type_name == "MorphPoints":
                 continue  # an invisible point or a copy the bake samples
-            check(_stated_exprs(node))
+            check(node, _stated_exprs(node))
             for clip in node.clips():
                 fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
-                check(_exprs(fields, []), compiler.item_of.get(id(clip.interval)))
+                check(node, _exprs(fields, []), compiler.item_of.get(id(clip.interval)))
+
+        for node, edge in candidates.values():
+            # Presence keeps even a removed follower under the root. A
+            # leaf gone before the play is harmless unless still read.
+            if node.parent is compiler.core.root and not node.children and id(node) not in consumed:
+                follower = next((h for h in compiler._reached if h.node is node), None)
+                if follower is not None:
+                    listed = compiler.on_lists(follower)
+                    if listed.stop is None and listed.spans and all(
+                            s.off is not None and compiler.before(s.off.item, edge.item) for s in listed.spans):
+                        continue
+            raise NotImplementedError(
+                f"LIVE_OWNER: {_site(edge.item)} changes the members of {_desc(edge.owner)}. "
+                "In Manim a live follower tracks the moving member through the hand-over, "
+                "then the changed list. This build keeps reading the original list. "
+                "To follow the final members from the start instead, read a fresh Group of those members.")
 
     def restore_operands(self):
         for item, operands, subjects in reversed(self._bound):
