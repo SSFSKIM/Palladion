@@ -2,6 +2,7 @@
 #include "picture.h"
 #ifdef PLD_PRIVATE_BOUND
 #include "bound.h"
+#include "lag.h"
 #endif
 #include "chunks.h"
 #ifdef PLD_PRIVATE_WORKER
@@ -206,7 +207,7 @@ struct FilmIO {
 // This separate run checks the post-encode product, not just strip recipes.
 struct WorkerFilm : FilmIO {
     using FilmIO::FilmIO;
-    direct_rows::ConsumerBook book{width,height,n,4u<<20,16,true};
+    direct_rows::ConsumerBook book{width,height,n,std::getenv("PQ_LAG")?0u:4u<<20,16,true};
     std::weak_ptr<const scene::OpenedScene> originalScene;
     Keys seedKeys;
     std::vector<std::array<float,4>> backgrounds;
@@ -234,6 +235,133 @@ struct WorkerFilm : FilmIO {
             "-map","0:v:0","-fps_mode","passthrough","-threads","1","-c:v","ffv1","-level","3",
             "-pix_fmt",rgb?"bgra":"yuv420p","-g","6","-slices",std::to_string(grid),"-slicecrc","1",dst.string()});
         ASSERT_EQ(result.status,0) << result.err;
+    }
+
+    // One cold pass. The oracle is not built until the file is closed.
+    void cold(const std::filesystem::path& dir) {
+        using direct_rows::Charges;
+        using direct_rows::LocalRows;
+        using direct_rows::HistoryGrid;
+        using direct_rows::Revision;
+        using direct_rows::ConsumerBook;
+        using direct_rows::Consumer;
+        using direct_rows::Rows;
+        constexpr std::array<U,3> expectedSlots{0,5,6};
+        const auto path=dir/(clip.name+".pldn");
+        const auto dest=root/"pending.mkv";
+        const auto budget=d.frameBudget().used();
+        ASSERT_EQ(clip.rate,30u);
+        ASSERT_EQ(n,18u);
+        PQLag* raw=nullptr;
+        const int rc=kernels ? pq_lag_new(&raw,dest.c_str(),225,rgb,46,n) : 0;
+        std::unique_ptr<PQLag,decltype(&pq_lag_drop)> job(raw,pq_lag_drop);
+        ASSERT_EQ(rc,0);
+        PQLagTotals totals{};
+        U densePackets=0,groups=0;
+        B copied=0, replaced=0, readback=0;
+        {
+            ir::Diagnostics diag;
+            auto opened=scene::OpenedScene::open_file(path,diag);
+            ASSERT_TRUE(opened);
+            auto get=resources(opened->evaluator());
+            scene::Worker worker(opened);
+            LocalRows assembler(pool);
+            std::array<ir::Hash,cut> keys{};
+            std::array<std::array<float,4>,cut> bg{};
+            std::unique_ptr<ConsumerBook> previousPart;
+            Charges bill;
+            std::optional<ir::Hash> previous;
+            for (U base=0;base<n;base+=cut) {
+                std::array<std::shared_ptr<const scene::FrameDescription>,cut> frames;
+                std::array<std::optional<Revision>,cut> batch;
+                HistoryGrid grid(225);
+                auto next=std::make_unique<ConsumerBook>(width,height,cut,1u<<20,16,true);
+                for (U k=0;k<cut;++k) {
+                    auto& f=frames[k];
+                    f=worker.describe(first+base+k,1,diag);
+                    ASSERT_TRUE(f);
+                    if (previous) ASSERT_NE(*previous,f->digest) << "hold needs a staged baseline";
+                    previous=f->digest;
+                    if (!base) continue;
+                    auto& r=batch[k];
+                    r=previousPart->witness(k,Consumer(*f),get,&keys[k],f->digest,
+                        d.facts().limits.maxTextureExtent,bill,false,true,true,next.get());
+                    ASSERT_TRUE(r) << bill.reason;
+                    for (U t:r->dirty) grid.mark(t);
+                }
+                auto [ids,screen,source]=grid.order();
+                ASSERT_LE(screen.size()*4,d.facts().limits.maxTextureExtent);
+                ASSERT_EQ(ids.size(),expectedSlots.at(base/cut));
+                const int mode=!base?PQ_LAG_FULL:ids.empty()?PQ_LAG_CLEAN:PQ_LAG_SPARSE;
+                for (U k=0;k<cut;++k) {
+                    auto& f=frames[k];
+                    Held held;
+                    if (!base) {
+                        Input input(scene::to_snapshot(*f),get);
+                        ASSERT_TRUE(next->add(k,Consumer(*f),f->digest,input.frame.list,bill));
+                        bg[k]=input.bg;
+                        auto s=pq::fresh(builder,input.frame.list);
+                        ASSERT_NO_FATAL_FAILURE(read_picture(d,s,held,bg[k],rgb));
+                    } else if (!ids.empty()) {
+                        auto& r=*batch[k];
+                        previousPart->widen(Consumer(*f),get,r,grid,bill);
+                        Rows rows;
+                        auto s=assembler.assemble(r.selected,screen,rows);
+                        ASSERT_EQ(rows.grid,screen.size());
+                        ASSERT_NO_FATAL_FAILURE(read_picture(d,s,held,bg[k],rgb));
+                    }
+                    keys[k]=f->digest;
+                    auto bytes=held?held->bytes().size():0;
+                    ASSERT_EQ(bytes,base?screen.size()*(rgb?1024:384):frameBytes);
+                    readback+=bytes;
+                    if (kernels) {
+                        PQLagRow row{};
+                        auto data=held?reinterpret_cast<const uint8_t*>(held->bytes().data()):nullptr;
+                        ASSERT_EQ(pq_lag_packet(job.get(),base+k,mode,int(ids.size()),ids.data(),
+                            source.data(),int(source.size()),data,int(bytes),&row),0) << base+k;
+                        copied+=row.copied;
+                        replaced+=row.replaced;
+                        densePackets+=row.dense_packets;
+                        groups+=row.bank.packets;
+                    }
+                }
+                previousPart=std::move(next);
+            }
+        }
+        d.wait(d.mark());
+        ASSERT_EQ(d.frameBudget().used(),budget);
+        ASSERT_EQ(readback,(6*8100u+6*36u*(5+6))*(rgb?1024u:384u));
+        std::cout << "cold 225-grid 6 full, 6 x 5, 6 x 6; readback=" << readback << std::endl;
+        if (!kernels) return;
+        ASSERT_EQ(pq_lag_finish(job.get(),&totals),0);
+        job.reset();
+        ASSERT_EQ(densePackets,6u);
+        ASSERT_GT(copied,0u);
+        ASSERT_EQ(groups,30u);
+        Package oracle(path,clip);
+        Raw truth;
+        for (U i=0;i<n;++i) {
+            Raw denseBytes;
+            ASSERT_NO_FATAL_FAILURE(dense(Input(oracle,first+i),denseBytes));
+            auto hash=curve::sha256(denseBytes);
+            truth.insert(truth.end(),hash.begin(),hash.end());
+        }
+        Digest digest{};
+        ASSERT_EQ(truth.size(),n*32);
+        ASSERT_EQ(pq_check(dest.c_str(),rgb,truth.data(),digest.data()),0);
+        ASSERT_NO_FATAL_FAILURE(verify_info(dest.string(),width,height,30,n,rgb));
+        const auto full=root/"dense.mkv";
+        ASSERT_NO_FATAL_FAILURE(full_encode(dest,full,225));
+        Files actual,ref;
+        ASSERT_NO_FATAL_FAILURE(packets(dest.string(),n,actual));
+        ASSERT_NO_FATAL_FAILURE(packets(full.string(),n,ref));
+        ASSERT_EQ(actual,ref);
+        ASSERT_FALSE(::testing::Test::HasFailure());
+        std::filesystem::create_hard_link(dest,root/"cold.mkv");
+        ASSERT_TRUE(std::filesystem::remove(dest));
+        std::cout << "lag dense=" << densePackets << " grouped=" << groups << " copied=" << copied
+                  << " replaced=" << replaced << " bytes=" << readback << " ring=" << totals.ring_peak
+                  << " buffers=" << totals.ring_buffer_peak << " written=" << totals.written << std::endl;
     }
 
     void deliver_parts(const std::filesystem::path& path,Profile arm) {
@@ -909,9 +1037,18 @@ TEST(JoinedFile, Flight) {
     const auto clip=selection();
 #ifdef PLD_PRIVATE_WORKER
     if (std::getenv("PQ_WORKER")) {
-        WorkerFilm test(*d,clip,clip.start,18,std::getenv("PQ_WORKER_CUT")?12u:cut);
-        ASSERT_NO_FATAL_FAILURE(test.run(dir));
-        if (std::getenv("PQ_LAG")) {
+        const bool lag=std::getenv("PQ_LAG");
+        WorkerFilm test(*d,clip,lag?12u:clip.start,18,std::getenv("PQ_WORKER_CUT")?12u:cut);
+        if (lag) {
+#ifdef PLD_PRIVATE_BOUND
+            ASSERT_EQ(clip.name,"recap");
+            ASSERT_FALSE(ir::self_check());
+            ASSERT_NO_FATAL_FAILURE(test.cold(dir));
+#else
+            FAIL() << "enable PLD_PRIVATE_BOUND";
+#endif
+        } else ASSERT_NO_FATAL_FAILURE(test.run(dir));
+        if (lag) {
             EXPECT_TRUE(test.original.empty() && test.seedKeys.empty()) << "second export or previous seed";
             EXPECT_TRUE(test.staged.empty()) << "retained whole clip";
             if (test.kernels) ASSERT_TRUE(std::filesystem::exists(test.root/"cold.mkv"));
