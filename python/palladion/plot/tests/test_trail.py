@@ -353,7 +353,8 @@ def test_a_traced_path_of_a_copys_target_is_refused_and_added_after_the_copy_it_
         f"test_trail.py:{copy.site[1]} draws it through its morph, and its trail keeps every point it takes, so it "
         f"keeps after the play what it read there: Manim's {tgt!r} starts at {src!r}'s place and style and morphs "
         f"to its own, and here it holds its own from the play's first frame. Put the TracedPath on the scene after "
-        f"the {play}: `Add(path)` there in the timeline, and not before it, so it traces from then on.")
+        f"the {play}: `Add(path)` there in the timeline, and not before it. Its trace then starts after that play, "
+        "and leaves out what Manim's traces up to the play's end.")
 
     src, tgt = palladion.Square().shift(2 * LEFT), palladion.Square().shift(2 * RIGHT)
     path = palladion.TracedPath(tgt.get_center)
@@ -361,6 +362,8 @@ def test_a_traced_path_of_a_copys_target_is_refused_and_added_after_the_copy_it_
     s.add(src)
     s.timeline = Sequential(palladion.TransformFromCopy(src, tgt), Add(path), Wait(0.3))
     held, drawn = _traced(pld_ir_build, tmp_path, s)
+    # what the remedy draws: nothing through the play (Manim's line from x = -2 to 2 left out, as it says), then
+    # the target where it stands, from the frame after the play
     assert len(held) == 14 and all(d == (0, 0) for d in drawn[:11]), drawn
     assert all(h == (2.0, 0.0) for h in held[11:]) and drawn[13] == (1, 3), (held, drawn)
 

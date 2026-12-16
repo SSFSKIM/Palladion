@@ -4016,16 +4016,20 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
 
     def attach(it, reading=None):
         r = _root_child(clock, it)
-        if trail:
+        if trail:  # what the remedy gives up, said: Manim's trace of the play itself has no form here yet
             tail = "" if reading is None else f", tracing {reading!r}"
             return (f"Put the TracedPath on the scene after the {_play(r)} at {_where(r.site)}{tail}: `Add(path)` "
-                    "there in the timeline, and not before it, so it traces from then on.")
+                    "there in the timeline, and not before it. Its trace then starts after that play, and leaves "
+                    "out what Manim's traces up to the play's end.")
         tail = "" if reading is None else f", reading {reading!r} in it"
         return (f"Attach {upd} with {ITEMS['add']}({pw.h!r}, {_code_name(fn)}) after the {_play(r)} at "
                 f"{_where(r.site)}{tail}.")
 
-    def instead(tgt) -> str:
-        return f"Read {tgt!r} in the function it traces instead." if trail else f"Read {tgt!r} in {upd} instead."
+    def instead(src, tgt) -> str:
+        if trail:
+            return (f"Read {tgt!r} in the function it traces instead. The trace then follows {tgt!r} before and "
+                    f"during the play as well, where Manim's follows {src!r} up to the play's end.")
+        return f"Read {tgt!r} in {upd} instead."
 
     for after in (True, False):
         for it, leaf, src, tgt, span in drawn:
@@ -4046,7 +4050,8 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
                 if after:
                     raise UpdaterRefused(
                         f"{head} {empty!r} after {play}: Manim's morph leaves {empty!r}, a member of {src!r} without "
-                        f"points, holding parts at their places in {tgt!r}, and here it stays empty. " + instead(tgt))
+                        f"points, holding parts at their places in {tgt!r}, and here it stays empty. "
+                        + instead(src, tgt))
                 raise UpdaterRefused(
                     f"{head} {empty!r} while {play} draws it through its morph, and {how}, so it keeps after the "
                     f"play what it read there: Manim's morph fills {empty!r}, a member of {src!r} without points, "
@@ -4055,7 +4060,7 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
             if after:
                 raise UpdaterRefused(
                     f"{head} {src!r} after {play}: Manim's {src!r} keeps {tgt!r}'s place and style from then on, "
-                    f"and here it keeps its own. " + instead(tgt))
+                    f"and here it keeps its own. " + instead(src, tgt))
             kept = (f"{head} {src!r} while {play} draws it through its morph, and {how}, so it keeps after the "
                     "play what it read there: ")
             if isinstance(it, ReplacementTransform):

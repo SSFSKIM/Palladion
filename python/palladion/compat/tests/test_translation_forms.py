@@ -236,7 +236,9 @@ def test_a_bare_mobjects_colour_of_channels_with_an_expression_reads_back_and_bu
     assert constant.color == palladion.ManimColor((1.0, 0.2, 0.3))
     dot = palladion.Dot(color=follows.color)
     assert dot.get_color()[0] is r
-    _builds(follows, constant, dot, palladion.Dot(color=constant.color))
+    again = palladion.Mobject(color=follows.color)  # one carrier's colour read back, given to another
+    assert again.color[0] is r and tuple(again.color)[1:] == (0.2, 0.3)
+    _builds(follows, constant, dot, again, palladion.Dot(color=constant.color), palladion.Dot(color=again.color))
 
 # -- a text's line spacing ------------------------------------------------------------------
 

@@ -24,7 +24,7 @@ from palladion.animation.updaters import UpdaterRefused
 from palladion.expr import time
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme import constants as C
-from palladion.timeline import Scene, Sequential, Wait
+from palladion.timeline import Parallel, Scene, Sequential, Wait
 
 from . import golden
 
@@ -714,37 +714,55 @@ def test_a_write_through_the_argument_under_the_play_is_the_holds_refusal(pld_ir
 
 def test_the_holds_refusal_names_the_clear_that_builds(pld_ir, tmp_path):
     """Where the held updater has no more to do after the play, the refusal's remedy as worded:
-    its updaters ended right before the play, or before the root's child that holds it."""
+    its updaters ended right before the play, a play nested in a Sequential lifted into the
+    root Sequential first, so the updates due before the play still run; one in another
+    container ended before the container."""
     st = SimpleNamespace(k=0)
 
     def step(m):
         m.set_x(0.1 * st.k)
         st.k += 1
 
-    for nested in (False, True):
+    def made(form, cleared):
         st.k = 0
         y = dot("y")
         y.add_updater(step)
         play = Indicate(y)
-        child = Sequential(Wait(0.1), play) if nested else play
-        s = scene(y, timeline=Sequential(Wait(0.2), child))
+        clear = [ClearUpdaters(y, recursive=False)] if cleared else []
+        if form == "root":
+            body, child = [Wait(0.2), *clear, play], play
+        elif form == "nested":
+            child = Sequential(Wait(0.1), play)
+            body = [Wait(0.2), Wait(0.1), *clear, play] if cleared else [Wait(0.2), child]
+        else:
+            child = Parallel(Wait(0.1), play)
+            body = [Wait(0.2), *clear, child]
+        return scene(y, timeline=Sequential(*body)), play, child
+
+    for form, before, last in (("root", 1, 0.1), ("nested", 2, 0.2), ("parallel", 1, 0.1)):
+        s, play, child = made(form, False)
         with pytest.raises(UpdaterRefused) as err:
             bake.record(s)
-        before = f"the Sequential at test_bake.py:{child.site[1]} that holds the play" if nested else "the play"
+        fix = {"root": "end them right before the play: `ClearUpdaters(h, recursive=False)` there in the timeline, h "
+                       "being the held object, <Dot key='y'>.",
+               "nested": f"put the items of the Sequential at test_bake.py:{child.site[1]} in the scene's root "
+                         "Sequential in its place, which plays the same (an updater item stands only between "
+                         "children of the root Sequential), and end them right before the play there: "
+                         "`ClearUpdaters(h, recursive=False)`, h being the held object, <Dot key='y'>.",
+               "parallel": f"end them right before the Parallel at test_bake.py:{child.site[1]} that holds the play: "
+                           "`ClearUpdaters(h, recursive=False)` there in the timeline, h being the held object, "
+                           "<Dot key='y'>. That holds only where nothing needs updating from the Parallel's start: "
+                           "an updater item stands only between children of the scene's root Sequential."}[form]
         assert str(err.value).endswith(
             f"Indicate at test_bake.py:{play.site[1]} suspends it within its window: a bake does not step around a "
-            "hold yet. Where its updaters have no more to do after that play, end them right before "
-            f"{before}: `ClearUpdaters(<Dot key='y'>, recursive=False)` there in the timeline."), str(err.value)
+            f"hold yet. Where its updaters have no more to do after that play, {fix}"), str(err.value)
 
-        st.k = 0
-        y = dot("y")
-        y.add_updater(step)
-        play = Indicate(y)
-        child = Sequential(Wait(0.1), play) if nested else play
-        s = scene(y, timeline=Sequential(Wait(0.2), ClearUpdaters(y, recursive=False), child))
+        s, play, child = made(form, True)
         baked(s)
-        ev = golden.Evaluated(pld_ir, s, tmp_path, name=f"nested{int(nested)}")
-        assert x(ev, "y", 1) == pytest.approx(0.1) and st.k == 2
+        ev = golden.Evaluated(pld_ir, s, tmp_path, name=form)
+        # the last value before the hold, kept through it
+        assert st.k == before + 1 and x(ev, "y", before) == pytest.approx(last), form
+        assert x(ev, "y", before + 5) == pytest.approx(last), form
 
 # -- calls at the line: made there, or left for the bake ---------------------------------------
 

@@ -78,10 +78,12 @@ def _bare_carrier(handle, manim_kwargs: dict) -> None:
     if manim_kwargs.get("color") is not None:  # its own, read back as Manim's attribute is; no member takes it
         from palladion.theme.colors import ManimColor
 
-        from .style import _given_channels, _paint_color
+        from .style import _ExpressionColor, _given_channels, _paint_color
 
         color = manim_kwargs["color"]
-        if _given_channels(color) is not None:  # sRGB channels with an expression among them: the paint setters'
+        # sRGB channels with an expression among them, given or read back (another carrier's colour): the paint
+        # setters', which ManimColor.parse reads as a list of colours, or as numbers
+        if isinstance(color, _ExpressionColor) or _given_channels(color) is not None:
             parsed = _paint_color(color)
         else:
             parsed = ManimColor.parse(color)  # Manim's: one colour, or a list of them

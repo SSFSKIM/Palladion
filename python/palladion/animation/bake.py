@@ -1485,6 +1485,35 @@ def _guard_files() -> frozenset:
 _GUARD_FILES = _guard_files()
 
 
+def _clear_before(clock, it, code: str, what: str, who: str) -> str:
+    """The hold refusal's remedy: `code`, which ends the held updaters (`what`), right before
+    the play `it` that holds them. An updater item stands only between children of the
+    scene's root `Sequential` (`schedule._placed`): a play nested in `Sequential`s alone is
+    lifted there first (a `Sequential` in a `Sequential` plays as its items do); one in
+    another container is ended before that container, which holds only where nothing needs
+    updating from its start."""
+    from palladion.timeline.animation import Sequential
+
+    from .updaters import _play, _root_child
+
+    r = _root_child(clock, it)
+    if r is it:
+        return f"end {what} right before the play: `{code}` there in the timeline{who}."
+    chain, x = [], clock.parent.get(id(it))
+    while x is not None and x is not clock.root:
+        chain.append(x)
+        x = clock.parent.get(id(x))
+    if isinstance(clock.root, Sequential) and chain and all(
+            type(x) is Sequential and x._at is None and x._until is None for x in chain):
+        inner = ", and each Sequential inside it that holds the play likewise" if len(chain) > 1 else ""
+        return (f"put the items of the Sequential at {_where(r.site)} in the scene's root Sequential in its place"
+                f"{inner}, which plays the same (an updater item stands only between children of the root "
+                f"Sequential), and end {what} right before the play there: `{code}`{who}.")
+    return (f"end {what} right before the {_play(r)} at {_where(r.site)} that holds the play: `{code}` there in "
+            f"the timeline{who}. That holds only where nothing needs updating from the {_play(r)}'s start: an "
+            "updater item stands only between children of the scene's root Sequential.")
+
+
 def _site(fn):
     from .updaters import _site_of
 
@@ -2133,7 +2162,7 @@ class _Loop:
             got = [(it, iv) for it, iv in suspenders(self.compiler, node)
                    if not self.p.sched.clock.disjoint(it, iv, run.start, run.end)]
             if got:
-                from .updaters import _play, _root_child, _trail_of
+                from .updaters import _play, _trail_of
 
                 it, iv = got[0]
                 fn = run.entries[0][1]
@@ -2141,18 +2170,18 @@ class _Loop:
                 manim_unmapped = self.compiler.frame_clock == "manim" and _item_of(self.compiler, iv) is None
                 a = _frames(self.compiler, it if manim_unmapped else iv, f"{_play(it)}'s hold")[0]
                 held = f"{_play(it)} at {_where(it.site)}"
-                r = _root_child(self.p.sched.clock, it)  # where an updater item may stand
-                before = "the play" if r is it else f"the {_play(r)} at {_where(r.site)} that holds the play"
+                clock = self.p.sched.clock
                 if _trail_of(h) is not None:  # named by the path the author made, and ended through it
                     return a, UpdaterRefused(
                         f"The TracedPath made at {_where(run.entries[0][2])} traces its point in Python here, and "
                         f"{held} suspends it within its time on the scene: a bake does not step around a hold "
-                        f"yet. Where it has no more to trace after that play, end it right before {before}: "
-                        "`ClearUpdaters(path)` there in the timeline.")
+                        "yet. Where it has no more to trace after that play, "
+                        + _clear_before(clock, it, "ClearUpdaters(path)", "it", ""))
                 return a, UpdaterRefused(
                     f"{_updater_name(fn)} steps {h!r} in Python, and {held} suspends it within its window: a bake "
-                    "does not step around a hold yet. Where its updaters have no more to do after that play, end "
-                    f"them right before {before}: `ClearUpdaters({h!r}, recursive=False)` there in the timeline.")
+                    "does not step around a hold yet. Where its updaters have no more to do after that play, "
+                    + _clear_before(clock, it, "ClearUpdaters(h, recursive=False)", "them",
+                                    f", h being the held object, {h!r}"))
         return None
 
     def _plays(self) -> list:
