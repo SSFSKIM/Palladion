@@ -332,10 +332,12 @@ int track(int variant) {
     cout<<flush;
     return traceMax<1e-8&&!reuseFailures[0]?0:1;
 }
+#include "symbolic.h"
 } // namespace glass
 int main(int argc,char**argv){
     if(argc!=2)return 2;
     string cmd=argv[1];
+    if(cmd=="frontier"||cmd=="tilt")return glass::frontier(cmd=="tilt");
     if(cmd=="check"||cmd=="alias")return glass::checks(cmd=="alias");
     if(cmd!="run")return 2;
     for(int variant:{0,1,2})if(int rc=glass::track(variant))return rc;
