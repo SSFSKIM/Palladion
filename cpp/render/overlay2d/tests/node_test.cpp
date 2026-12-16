@@ -520,7 +520,7 @@ TEST(Overlay2dNode, TheLoweringReadsTheDeclaration) {
     ASSERT_TRUE(in.refusal) << in.error;
     EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound);
     EXPECT_EQ(in.refusal->pass, 0u) << "overlay2d.resolve, the fragment's only pass";
-    EXPECT_EQ(in.refusal->estimate_ps, over.fixed_ps + over.unit_ps);
+    EXPECT_EQ(in.refusal->estimate_ps, (over.fixed.value() + over.unit.value() + 999) / 1000);
     EXPECT_EQ(in.refusal->bound_ps, bound_ps);
     EXPECT_NE(in.error.find(kResolvePass), std::string::npos) << in.error;
   }
@@ -604,7 +604,7 @@ TEST(Overlay2dNode, AFailureAfterBindingInvalidatesBoundReadersWithNoDependentEr
     dev->wait(dev->mark());
     ASSERT_EQ(readers.size(), 1u);
     EXPECT_EQ(readers[0].outcome, gpu::Outcome::Invalidated);
-    EXPECT_EQ(readers[0].errors, 0u);
+    EXPECT_TRUE(readers[0].incidents.empty()) << "no incident counted against the reader's submission";
     EXPECT_EQ(product->state(), gpu::ProductState::Failed);
     EXPECT_EQ(dev->errorCount(), 1u) << "the injected failure only, against the node's submission";
     (void)failed;
