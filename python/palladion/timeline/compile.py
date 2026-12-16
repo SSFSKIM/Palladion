@@ -624,10 +624,6 @@ class Compiler(PresenceMixin):
         self._check_clocked()
         self._check_stretches()
         self._check_tilts()
-        if self.frame_clock != "manim":
-            from . import cowrites
-
-            cowrites.check(self)  # after the specific owner/member affine checks
         self._hooks("_check")
         self._check_following()
         from palladion.mobject import constant_points
@@ -645,6 +641,10 @@ class Compiler(PresenceMixin):
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         self.never_on_screen()
         self.trackers()
+        if self.frame_clock != "manim":
+            from . import cowrites
+
+            cowrites.warn_composed(self)
 
     # -- the frame clock (`Scene(frame_clock=...)`; C3's frame-clock plan) ---------------
     @property
@@ -1047,9 +1047,8 @@ class Compiler(PresenceMixin):
           succession_turns.out's five pairs, which a table once admitted, are refused here."""
         from palladion.animation.speedmodifier import ChangeSpeed
         from palladion.mobject.animate import AnimationBuilder
-        from . import cowrites
+        from .cowrites import refuse
 
-        cowrites.check(self)
         clock_text = "under Manim's frame clock (Scene(frame_clock=\"manim\"))"
 
         def tree(x, seen):
@@ -1135,7 +1134,7 @@ class Compiler(PresenceMixin):
                     if same:
                         h = same[0]
                         n = _name(h.node) if getattr(h, "node", None) is not None else type(h).__name__
-                        raise NotImplementedError(
+                        refuse(
                             f"AnimationBuilder at {_line(u['x'])} and AnimationBuilder at {_line(w['x'])} are two "
                             f".animate builders of {n} in {play}: {clock_text} this build does not draw them (in the "
                             "release the builders of one object share one target).")
@@ -1155,17 +1154,17 @@ class Compiler(PresenceMixin):
                     who = (f"{A} at {la} and {B} at {lb} both write {_name(n)}" if rel == "" else
                            f"{A} at {la} writes {_name(n)} and {B} at {lb} its {rel} {_name(m)}")
                     if common is not None:
-                        raise NotImplementedError(
+                        refuse(
                             f"{who}, members of the {type(common).__name__} at {_line(common)} in {play}: {clock_text} "
                             "this build does not draw an object two members of one group write.")
                     if not u["chain"] or not w["chain"]:
                         pair = len(us) == 2 and not (u["chain"] or w["chain"])
                         remedy = self._cowrite_remedy(u["x"], w["x"]) if pair else ""
-                        raise NotImplementedError(
+                        refuse(
                             f"{who} in {play}: {clock_text} this build does not draw an object two animations of one "
                             f"play write on one frame.{remedy} To show both animations, put them in separate plays, "
                             "one after the other in a root Sequential. This changes the frames.")
-                    raise NotImplementedError(
+                    refuse(
                         f"{who} in {play}, on two of its branches: {clock_text} this build has no order between "
                         "animations on two branches of a play, so it does not draw an object both write.")
 

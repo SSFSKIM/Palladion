@@ -5,25 +5,40 @@ animation/transform.py:231-248 interpolates each family member *from the
 copies*, replacing points and paint, even if the AnimationBuilder only
 requested a change of colour. Moving the original beforehand does not move
 those copies. Presence at cleanup, read arguments, and private copies are
-not additional receivers. The manim clock separately checks these and
-non-simultaneous handoffs in Compiler._f1_cowrites.
+not additional receivers. The manim clock refuses via Compiler._f1_cowrites;
+the exact clock keeps per-property composition (AD18) and names the difference.
 """
 
 from functools import cache
+from typing import NoReturn
+import warnings
 
 from .animation import Parallel, Sequential, played
-from .composition import AnimationGroup, _exact
-from .presence import _name
+from .composition import AnimationGroup, Succession, _exact
+from .presence import _name, _subtree
 
 
 class PlayCoWrite(NotImplementedError):
     code = "PLAY_COWRITE"
 
 
+class PlayComposedWarning(UserWarning):
+    code = "PLAY_COWRITE_COMPOSED"
+
+    def __init__(self, message: str):
+        self.text = message
+        super().__init__(f"{self.code}: {message}")
+
+
+def refuse(message: str) -> NoReturn:
+    raise PlayCoWrite(message)
+
+
 # Each row names the writer of the author's receiver, not what an SDK clip
 # happens to update. Sources relative to CE 0.20.1 manim/animation/. "whole"
 # includes Transform subclasses (transform.py:231-248). "points" restores
-# from a copy, "move" and "flow" use current geometry, "members" changes
+# from a copy, "absolute" sets the centre on current geometry, "incremental" adds
+# one step to it (so a preceding rewrite loses history). "members" changes
 # the visible subset. None: no author receiver, or no CE play (SDK only).
 WRITES = {
     "AnimationBuilder": "whole",  # transform.py:405,442-450 (_MethodAnimation)
@@ -66,8 +81,8 @@ WRITES = {
     "ComplexHomotopy": "points",  # movement.py:124
     "ApplyWave": "points",  # indication.py:358
     "Wiggle": "points",  # indication.py:553-569
-    "MoveAlongPath": "move",  # movement.py:200-202 (move_to)
-    "PhaseFlow": "flow",  # movement.py:164-171
+    "MoveAlongPath": "absolute",  # movement.py:200-202 (move_to)
+    "PhaseFlow": "incremental",  # movement.py:164-171
     "ShowIncreasingSubsets": "members",  # creation.py:527-537
     "ShowSubmobjectsOneByOne": "opacity",  # creation.py:633-650
     "Blink": "opacity",  # indication.py:701-721 (UpdateFromFunc)
@@ -113,18 +128,24 @@ def _leaves(x, start=0, scale=1):
     run time stretches its children's windows, including a Succession's.
     """
     x = played(x)
-    if x._at is not None or isinstance(x, Sequential):
+    if isinstance(x, Sequential):
         return
     if isinstance(x, Parallel):
         for child in x.items:
-            yield from _leaves(child, start, scale)
+            if child._at is None:
+                yield from _leaves(child, start, scale)
         return
     kind = _writers().get(type(x))
     if kind == "children" or (isinstance(x, AnimationGroup) and type(x).__name__ not in WRITES):
         if x.max_end_time:
             unit = scale * _exact(x.run_time) / x.max_end_time
-            for child, (s, _) in zip(x.animations, x.timings, strict=True):
-                yield from _leaves(child, start + unit * s, unit)
+            for i, (child, (s, end)) in enumerate(zip(x.animations, x.timings, strict=True)):
+                if isinstance(x, Succession) and i + 1 < len(x.timings):
+                    # A Succession finishes one child before beginning the
+                    # next, even at lag 0 (composition.py:238-286).
+                    end = x.timings[i + 1][0]
+                if end > s and child.run_time:
+                    yield from _leaves(child, start + unit * s, unit * (end - s) / _exact(child.run_time))
     elif kind and x.length[0] == "fixed" and x.run_time > 0:
         yield x, start, start + scale * _exact(x.run_time), kind
 
@@ -133,41 +154,65 @@ def _composes(first, kind):
     """CE controls in test_clock_t: a paint change survives a later live
     move or point reset; a geometry change need not. No converse: even
     .animate.set_fill is a full Transform when listed last."""
+    from palladion.animation.fading import FadeIn, FadeOut
     from palladion.mobject.animate import AnimationBuilder
 
-    return (kind in ("points", "move") and type(first) is AnimationBuilder and
+    if kind not in ("points", "absolute"):
+        return False
+    if type(first) in (FadeIn, FadeOut):
+        return (first.shift_vector is None and not first.point_target and
+                type(first.scale_factor) in (float, int) and first.scale_factor == 1)
+    return (type(first) is AnimationBuilder and
             all(name in ("set_fill", "set_stroke", "set_color", "set_opacity")
                 for name, _, _ in first._calls))
 
 
-def check(compiler):
+def _difference(play, leaves, compiler):
     from .compile import _line
 
-    for play in compiler._root_children()[0]:
+
+    # family_nodes() includes a rigid owner's node, not its children. Walk
+    # those too, without treating two siblings as the same receiver.
+    seen = {}
+    for last, start, end, kind in leaves:
+        if end <= start:
+            continue
+        nodes = {id(n): n for h in last._grouped_mobjects() for root in h.family_nodes() for n in _subtree(root)}
+        for key, node in nodes.items():
+            for first, lo, hi in seen.get(key, ()):
+                if hi <= start or end <= lo or _composes(first, kind):
+                    continue
+                if kind not in ("whole", "points", "incremental"):
+                    continue
+                a, b = type(first).__name__, type(last).__name__
+                pair = (isinstance(play, Parallel) and len(play.items) == 2 and
+                        play.items[0] is first and play.items[1] is last)
+                detail = compiler._cowrite_remedy(first, last) if pair else ""
+                if detail.startswith(" Manim shows"):
+                    detail += " This changes the frames."
+                if kind == "whole":
+                    reason = "Manim shows the last listed animation on that object."
+                elif kind == "points":
+                    reason = "Manim takes the points from the last listed animation, losing the earlier motion."
+                else:
+                    reason = "Manim applies just one incremental step after each rewrite, not the accumulated motion."
+                return (f"{a} at {_line(first)} and {b} at {_line(last)} both write {_name(node)} in the play at "
+                        f"{_line(play)}. On the exact clock each keeps its own change. {reason}{detail}")
+            seen.setdefault(key, []).append((last, start, end))
+    return None
+
+
+def warn_composed(compiler):
+    """One warning per play, even when the shared family has many members."""
+    for play in compiler.items:
         if not isinstance(play, (Parallel, AnimationGroup)):
             continue
+        if play._at is None and isinstance(compiler.places[id(play)].parent, (Parallel, AnimationGroup)):
+            continue  # part of a larger play, checked there
         leaves = list(_leaves(play))
         if len(leaves) < 2:
             continue
-        # Index just the receiver's family. _grouped_mobjects selects
-        # TransformFromCopy's target and excludes MoveAlongPath's path.
-        seen = {}
-        for last, start, end, kind in leaves:
-            nodes = {id(n): n for h in last._grouped_mobjects() for n in h.family_nodes()}
-            for key, node in nodes.items():
-                for first, lo, hi in seen.get(key, ()):
-                    if hi <= start or end <= lo or _composes(first, kind):
-                        continue
-                    a, b = type(first).__name__, type(last).__name__
-                    who = f"{a} at {_line(first)} and {b} at {_line(last)} both write {_name(node)}"
-                    direct = isinstance(play, Parallel) and len(play.items) == 2 and \
-                        play.items[0] is first and play.items[1] is last
-                    detail = compiler._cowrite_remedy(first, last) if direct else ""
-                    reason = ("Manim's later animation rewrites the object from its copies."
-                              if kind == "whole" else
-                              "This build cannot combine these writes in Manim's order.")
-                    message = (f"{who} in the play at {_line(play)}: {reason}{detail} To show both animations, "
-                               "put them in separate plays, one after the other in a root Sequential. "
-                               "This changes the frames.")
-                    raise PlayCoWrite(message)
-                seen.setdefault(key, []).append((last, start, end))
+        message = _difference(play, leaves, compiler)
+        if message:
+            file, line = getattr(play, "_play_site", None) or play.site or ("<play>", 1)
+            warnings.warn_explicit(PlayComposedWarning(message), PlayComposedWarning, file, line)
