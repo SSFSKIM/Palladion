@@ -4,8 +4,9 @@ it, and follow it again from the animation's end. The lowering is V1's `Clip.rel
 the animation's clip of such a property is released (it holds nothing from its end), and
 a property it does not write is held at its current value by a released clip over the
 play (under the default frame clock, the animation's own interval: a direct member of a
-Parallel is frozen over its own run, not the Parallel's). Not covered: a path whose
-points follow an expression (its geometry would need holding), a named difference."""
+Parallel is frozen over its own run, not the Parallel's). A path whose points follow an
+expression is held whole by a released identity warp, where what its points read may move
+during the play (`Compiler._moves_during`)."""
 
 from __future__ import annotations
 
@@ -589,3 +590,104 @@ def test_stepped_after_the_freeze_has_planned_is_an_internal_error(monkeypatch) 
     monkeypatch.setattr(Cm.Compiler, "never_on_screen", late)
     with pytest.raises(RuntimeError, match="declared stepped after freeze_unwritten planned its holds"):
         s.to_wire()
+
+
+# -- a path's points held where what they read may move (`Compiler._moves_during`) --------------
+def _held(scene, handle) -> bool:
+    """Whether `scene` builds with `handle`'s points held: a released clip of its geometry (the
+    handle keyed "held": a node the play introduces is found by its key)."""
+    model = Model(scene.to_wire())
+    got = [c.release for c in model.clips(model.node("held"), P.Geometry)]
+    assert all(got), got
+    return bool(got)
+
+
+def _faded_beside(target, beside, *, run_time=0.8, mobjects=(), after=()):
+    """`target` faded in over `run_time` beside `beside`, in one play under Manim's clock."""
+    import palladion as PL
+
+    s = TL.Scene(fps=30, frame_clock="manim")
+    s.add(*mobjects)
+    s.timeline = TL.Sequential(TL.Parallel(PL.FadeIn(target, run_time=run_time), beside), *after)
+    return s
+
+
+def _follows_again(name: str) -> str:
+    return f"what {name} follows and FadeIn does not write would follow again from FadeIn's end"
+
+
+@pytest.mark.parametrize("moves", [True, False])
+def test_a_path_ending_at_a_dashed_line_is_held_where_the_dash_phase_moves(moves) -> None:
+    """The dashes are cut before a box is taken: a phase that moves moves the line's ends."""
+    import palladion as PL
+
+    t = PL.ValueTracker(0.0)
+    line = PL.DashedLine(C.LEFT, C.RIGHT)
+    line.node.dash_offset = t.get_value()
+    end = np.array([line.node.read_box("points", 3), 1.0, 0.0], dtype=object)
+    arrow = PL.Arrow(np.zeros(3), end, buff=0, key="held")
+    beside = t.animate(run_time=0.8).set_value(0.5) if moves else TL.Wait(0.8)
+    s = _faded_beside(arrow, beside, mobjects=(line,))
+    assert _held(s, arrow) is moves
+
+
+@pytest.mark.parametrize("moves", [True, False])
+def test_a_path_ending_at_a_traced_curve_is_held_where_the_curves_shape_moves(moves) -> None:
+    import palladion as PL
+
+    k = PL.ValueTracker(1.0)
+    graph = PL.FunctionGraph(lambda x: k.get_value() * x, x_range=[-1, 1])
+    end = np.array([1.5, graph.node.read_box("points", 4), 0.0], dtype=object)
+    arrow = PL.Arrow(np.zeros(3), end, buff=0, key="held")
+    beside = k.animate(run_time=0.8).set_value(2.0) if moves else TL.Wait(0.8)
+    s = _faded_beside(arrow, beside, mobjects=(graph,))
+    assert _held(s, arrow) is moves
+
+
+def test_a_short_item_reading_an_objects_place_builds_while_only_its_member_moves() -> None:
+    """A world transform is the object's and its parents': its member's move leaves it, so the
+    short fade holds nothing that moves and builds; a read of the member's place is refused."""
+    import palladion as PL
+
+    for read, ok in (("owner", True), ("member", False)):
+        a, b = PL.Square(), PL.Circle().shift(2 * C.RIGHT)
+        a.add(b)
+        at = (a if read == "owner" else b).node.read_world(12)
+        line = PL.Line(np.zeros(3), np.array([at, 1.0, 0.0], dtype=object), key="held")
+        s = _faded_beside(line, b.animate(run_time=1).shift(C.UP), run_time=0.5, mobjects=(a,))
+        if ok:
+            assert not _held(s, line)
+        else:
+            with pytest.raises(NotImplementedError, match=_follows_again("Line 'held'")):
+                s.to_wire()
+
+
+def test_a_value_followed_through_another_object_moves_only_where_its_source_moves() -> None:
+    """A dot placed by a tracker that a later play moves stands still under the short fade of
+    a line reading it, which builds; beside the tracker's move the fade is refused."""
+    import palladion as PL
+
+    for later in (True, False):
+        t = PL.ValueTracker(0.0)
+        dot = PL.Dot()
+        dot.node.translation = (t.get_value(), 0.0, 0.0)
+        line = PL.Line(np.zeros(3), np.array([dot.node.read("translation", 0), 1.0, 0.0], dtype=object),
+                       key="held")
+        move = t.animate(run_time=1).set_value(1.0)
+        if later:
+            s = _faded_beside(line, TL.Wait(1), run_time=0.5, mobjects=(dot,), after=(move,))
+            assert not _held(s, line)
+        else:
+            s = _faded_beside(line, move, run_time=0.5, mobjects=(dot,))
+            with pytest.raises(NotImplementedError, match=_follows_again("Line 'held'")):
+                s.to_wire()
+
+
+def test_a_path_reading_whether_another_object_shows_is_held_over_its_removal() -> None:
+    """Presence steps the other object's visibility at the shorter FadeOut's end, inside the fade."""
+    import palladion as PL
+
+    other = PL.Square()
+    line = PL.Line(np.zeros(3), np.array([other.node.read("visible", 0), 1.0, 0.0], dtype=object), key="held")
+    s = _faded_beside(line, PL.FadeOut(other, run_time=0.5), run_time=1.0, mobjects=(other,))
+    assert _held(s, line)

@@ -2676,28 +2676,89 @@ class Compiler(PresenceMixin):
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
 
     def _moves_during(self, node: Node, item: Item) -> bool:
-        """Whether what `node`'s following points read may change while `item` plays: the
-        scene's time or a runtime input; a property read that an animation the tree does not
-        order against `item` writes (or `item` itself), that an updater steps, or that follows
-        an expression itself; a read of a node's place or box, where that node or one inside it
-        is moved, turned, sized or reshaped so, or a node above it is moved, turned or sized so.
-        Where it cannot change, following is holding (`_freeze_plan` writes no warp)."""
-        from palladion.core.nodes import Prop
+        """Whether what `node`'s following points read may change while `item` plays. Each
+        read is taken to what the evaluator computes it from (`each_source`,
+        cpp/eval/src/reads.cpp): a property's value; a world transform's nodes below its
+        frame, each where the layout may move it; a box's nodes, each with its path operations,
+        its own geometry's expressions and its transform below the frame (a warp's up to the
+        world, a curve's linear part above the frame too). A value moves where an updater
+        steps it, presence steps it, an animation the tree does not order against `item` (or
+        `item` itself) writes it, or what its own expressions read moves, read by read; the
+        scene's time and a runtime input always move, and so does a trail's drawn window.
+        Where nothing moves, following is holding (`_freeze_plan` writes no warp, G1 counts
+        nothing)."""
+        from palladion.core import nodes as N
         from palladion.expr import Expr, Op
 
         from .presence import _subtree
 
         stepped = self.__dict__.get("_stepped", set())
+        presence = {id(t) for t in getattr(self, "presence_trackers", ())}
+        poses = getattr(self.core, "_layout_poses", ())
+        stack: list = []
+        values: set = set()
 
-        def moved(n, prop) -> bool:
-            if (id(n), prop) in stepped or _follows(n, prop):
+        def has(n, prop) -> bool:
+            return isinstance(getattr(type(n), prop, None), N.Prop)
+
+        def push(v) -> None:
+            stack.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
+
+        def value(n, prop) -> bool:
+            if prop is None or not has(n, prop) or (id(n), prop) in values:
+                return False
+            values.add((id(n), prop))
+            if (id(n), prop) in stepped or id(n) in presence or (prop == "visible" and n.clips("visible")):
                 return True
-            return any(w is item or not self._ordered(w, item) for w in self.leaf_writers.get((id(n), prop), ()))
+            if any(w is item or not self._ordered(w, item) for w in self.leaf_writers.get((id(n), prop), ())):
+                return True
+            if prop != "geometry":
+                push(n.base(prop))
+                return isinstance(n, N.Morph) and prop in _MORPH_STYLE_PROPS and value(n, "morph_progress")
+            return False
 
-        def props(n) -> list:
-            return list(dict.fromkeys(k for cls in type(n).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)))
+        def geometry(n) -> bool:
+            for k in ("points", "components"):
+                push(getattr(n, k, ()))
+            return isinstance(n, N.StepTrail)
 
-        stack, seen = [e for e in node.points if isinstance(e, Expr)], set()
+        def placed(n) -> bool:
+            if n.avoid is not None:
+                return any(q.container is n and not q.sets for q in poses)
+            return isinstance(n.parent, N._Container)
+
+        def world(n, frame) -> bool:
+            while n is not None and n is not frame:
+                if any(value(n, k) for k in _TRANSFORM_PROPS) or (isinstance(n, N.Glyph) and value(n, "choice")):
+                    return True
+                if placed(n):
+                    return True
+                n = n.parent
+            return False
+
+        def box(t) -> bool:
+            curve = False
+            for m in _subtree(t.node):
+                if any(value(m, k) for k in _GEOMETRY_PROPS) or (isinstance(m, N.Glyph) and value(m, "choice")):
+                    return True
+                if geometry(m) or world(m, t.frame):
+                    return True
+                if has(m, "geometry") and any(c.kind == "warp" for c in m.clips("geometry")) and world(m, None):
+                    return True
+                curve = curve or isinstance(m, N.ParametricCurve)
+            m = t.frame if curve else None
+            while m is not None:
+                if any(value(m, k) for k in _LINEAR_PROPS) or (isinstance(m, N.Glyph) and value(m, "choice")):
+                    return True
+                m = m.parent
+            return False
+
+        def prop_of(n, pid):
+            return next((k for cls in type(n).__mro__ for k, v in vars(cls).items()
+                         if isinstance(v, N.Prop) and v.pid == pid), None)
+
+        push(node.points)
+        seen: set = set()
         while stack:
             x = stack.pop()
             if id(x) in seen:
@@ -2709,18 +2770,9 @@ class Compiler(PresenceMixin):
                 return True
             elif x.op == Op.Read:
                 t = x.owner
-                if t.channel == "property":
-                    if any(moved(t.node, k) for k in props(t.node) if getattr(type(t.node), k).pid == t.property):
-                        return True
-                    continue
-                inside = [m for m in _subtree(t.node)]
-                if any(moved(m, k) for m in inside for k in props(m) if k in _BOX_PROPS):
+                if (value(t.node, prop_of(t.node, t.property)) if t.channel == "property" else
+                        world(t.node, t.frame) if t.channel == "world" else box(t)):
                     return True
-                m = t.node.parent
-                while m is not None:
-                    if any(moved(m, k) for k in props(m) if k in _PLACE_PROPS):
-                        return True
-                    m = m.parent
         return False
 
     def tween(self, node: Node, prop: str, **kw):
@@ -3713,10 +3765,13 @@ def _followed(node: Node) -> list[str]:
     return [k for k in dict.fromkeys(names) if _follows(node, k)]
 
 
-# What a node's box and place answer from: a box read follows these on the node or inside it
-# (`_BOX_PROPS`), a place in the scene also those of the nodes above it (`_PLACE_PROPS`).
-_PLACE_PROPS = frozenset(("translation", "rotation", "angle", "scale"))
-_BOX_PROPS = _PLACE_PROPS | {"geometry", "morph_progress", "choice", "trim_start", "trim_end", "visible"}
+# What a read is computed from (cpp/eval/src/reads.cpp): a world transform its nodes' transform
+# properties, a curve's sampling their linear part, a box also each node's path operations
+# (`_moves_during`), and a morph's style its progress.
+_TRANSFORM_PROPS = ("translation", "rotation", "angle", "scale")
+_LINEAR_PROPS = ("rotation", "angle", "scale")
+_GEOMETRY_PROPS = ("trim_start", "trim_end", "dash_offset", "morph_progress", "geometry")
+_MORPH_STYLE_PROPS = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 
 
 def _held_point(p, x, y):
