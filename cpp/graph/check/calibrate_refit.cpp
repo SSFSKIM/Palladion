@@ -19,14 +19,17 @@ int main(int argc, char** argv) {
     std::puts(status.line().c_str());
     return static_cast<int>(status.state);
   }
-  if (argc == 3 && (std::string_view(argv[1]) == "--guard-clear" || std::string_view(argv[1]) == "--guard-clear-chain")) {
+  const bool refusal_only = argc == 4 && std::string_view(argv[2]) == "--refusal-only";
+  if ((argc == 3 || refusal_only) &&
+      (std::string_view(argv[1]) == "--guard-clear" || std::string_view(argv[1]) == "--guard-clear-chain")) {
     std::string error;
-    if (clear_calibration_guard(argv[2], std::string_view(argv[1]) == "--guard-clear-chain", &error)) return 0;
+    if (clear_calibration_guard(argv[argc - 1], std::string_view(argv[1]) == "--guard-clear-chain", &error, refusal_only))
+      return 0;
     std::fprintf(stderr, "graph-calibrate-refit: refused: %s\n", error.c_str());
     return 2;
   }
   if (argc != 2) {
-    std::fprintf(stderr, "usage: graph-calibrate-refit [--status|--guard-clear|--guard-clear-chain] <artifact>\n");
+    std::fprintf(stderr, "usage: graph-calibrate-refit [--status|(--guard-clear|--guard-clear-chain) [--refusal-only]] <artifact>\n");
     return 2;
   }
   std::string error;

@@ -1047,10 +1047,17 @@ if [ "${STUB_CF-}" = readonly ]; then  # a complete artifact that reads (its one
 fi
 [ "${STUB_CF-}" = note ] && printf '# note a short write' >> "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
 if [ "${STUB_CF-}" = skip ]; then echo "[  SKIPPED ] GraphCost.CalibrateFilter (0 ms)"; else echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"; fi
+case "$STUB_CF" in negative|passedfail) exit 1 ;; esac
 R
 cat > "$sgd/graph-calibrate-refit" <<'R'
 #!/usr/bin/env bash
-[ "$1" = --guard-clear ] && [ "$2" = "$(dirname "$0")/out/calibrate-filter-points.txt" ] || exit 2
+[ "$1" = --guard-clear ] || exit 2
+if [ "$2" = --refusal-only ]; then
+  echo "stub refusal-only"
+  [ "$STUB_CF" = negative ] || exit 2
+  shift
+fi
+[ "$2" = "$(dirname "$0")/out/calibrate-filter-points.txt" ] || exit 2
 echo "stub guard-clear"
 [ "$STUB_CF" != clearfail ]
 R
@@ -1066,6 +1073,16 @@ if cfr STUB_CF=clearfail > /dev/null; then fail "failed guard-clear passed"; fi
   fail "high mediaanalysisd CPU is logged, validation precedes measurement: $o"; pass
 if o="$(cfr STUB_CF=badvalidation)"; then fail "failed validation passed: $o"; fi
 [[ "$o" == *"novalidation=unset"* && "$o" != *"novalidation=1"* ]] || fail "timed despite validation failure: $o"; pass
+for kind in negative passedfail; do
+  if o="$(cfr STUB_CF="$kind")"; then fail "failed job passed: $kind $o"; fi
+  [[ "$o" == *"gpu-quiet after: quiet"*"stub refusal-only"*"binary exited 1"* ]] || fail "no refusal-only: $o"
+  if [ "$kind" = negative ]; then
+    [[ "$o" == *"stub guard-clear"* ]] || fail "refusal not cleared: $o"
+  else
+    [[ "$o" != *"stub guard-clear"* ]] || fail "passing verdict on failed job cleared: $o"
+  fi
+  pass
+done
 for probe in 0 1; do
   rc=0; o="$(cfr PLD_CALIBRATE_PREFLIGHT=$probe STUB_GQ_UTIL_LAUNCH=92)" || rc=$?
   [[ "$rc" = 75 && "$o" == *"novalidation=unset"*"gpu-quiet before: device utilization sample 5: 92"* &&
