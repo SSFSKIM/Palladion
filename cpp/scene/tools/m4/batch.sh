@@ -2,7 +2,7 @@
 # N1's M4 (C12): the timed batch, from the checkout root inside tools/env, launched detached on a host held to the
 # batch alone (palladion-cpu in a booked slice; the mini under its gate job), or untimed as the rehearsal on
 # palladion-eng1. Reads what prep.sh made: the packages in $M4_PK (.m4/pk) and the links named by M4_LINKS.
-#   RUN=<name> [M4_BLOCKS="verdict random floor threads open reruns"] [M4_SEEDS="1 2 ..."] [M4_PKGS="..."]
+#   RUN=<name> [M4_BLOCKS="verdict random floor threads open reruns"] [M4_SEEDS=1-12] [M4_REPS=1] [M4_PKGS="..."]
 #   [M4_LINKS=build/shuffle/seeds/s%s/pld-scene] [M4_LOAD_MAX=16] [SLICE_END=HH:MM:SS] [M4_COMMIT=<commit>]
 #   bash cpp/scene/tools/m4/batch.sh
 # Blocks (one pld-scene process a row; a row per link seed, interleaved by seed: every row of the block for seed 1,
@@ -16,7 +16,10 @@
 #            1 and 8 steps; 3 seeds
 #   open     `open` (its first frame at 1 step) and `sheet` (12 frames, cold) on every package; 12 seeds
 #   reruns   `reruns` on foundation_seams' read-driven plot and its base at 1 and 8 steps: counts, untimed; 1 seed
-# M4_SEEDS overrides a block's seeds (a slice of a block); M4_PKGS narrows its packages. M4_LINKS names the
+# Launch parameters, not properties of the links: M4_SEEDS, the link seeds a block uses (a list and ranges, "1-6 9";
+# M4_SEEDS_<block> for one block, e.g. M4_SEEDS_threads=1-3); M4_REPS, rows per seed, repeats of the same link
+# (M4_REPS_<block> for one block); rounds of repeats run one after another, each interleaved by seed. M4_PKGS
+# narrows a block's packages. M4_LINKS names the
 # binary per seed (%s the seed): build/shuffle/seeds/s%s/pld-scene on Linux; on the mini build/release/bin/pld-scene
 # (no %s: one link, the seeds then rounds of it) or the order-file links. Every row: one process under
 # tools/measure, PALLADION_SELF_CHECK=0, a one-minute load below M4_LOAD_MAX before it starts (waiting up to 10
@@ -58,8 +61,12 @@ VERDICT="vertex_form foundation_seams morph_algebra camera_grid w_math static_pa
 THREADS="w_math camera_grid vertex_form morph_algebra"
 frames_of() { case $1 in w_math) echo "--frames 0:600" ;; static_paths) echo "--frames 0:200" ;;
   glyph_tiling_7143_glyph) echo "--frames 0:24" ;; glyph_tiling_715_glyph) echo "--frames 0:120" ;; esac; }
-seeds_of() { [ -n "${M4_SEEDS:-}" ] && { echo "$M4_SEEDS"; return; }
-  case $1 in threads) echo "1 2 3" ;; reruns) echo "1" ;; *) echo "1 2 3 4 5 6 7 8 9 10 11 12" ;; esac; }
+expand() { local x; for x in $(echo "$*" | tr ',' ' '); do case $x in *-*) seq "${x%-*}" "${x#*-}" ;; *) echo "$x" ;; esac; done | tr '\n' ' '; }
+seeds_of() {
+  local v="M4_SEEDS_$1"
+  if [ -n "${!v:-}" ]; then expand "${!v}"; elif [ -n "${M4_SEEDS:-}" ]; then expand "$M4_SEEDS"
+  else case $1 in threads) echo "1 2 3" ;; reruns) echo "1" ;; *) echo "1 2 3 4 5 6 7 8 9 10 11 12" ;; esac; fi; }
+reps_of() { local v="M4_REPS_$1"; echo "${!v:-${M4_REPS:-1}}"; }
 pkgs_of() {
   local p
   case $1 in
@@ -94,7 +101,22 @@ fi
 stamps > "$OUT/stamps-before.txt" || { cat "$OUT/stamps-before.txt"; echo "batch: a binary is missing"; exit 2; }
 echo "[$(now)] batch $RUN at $(cat .pld-sync-commit 2>/dev/null || git rev-parse HEAD): blocks $BLOCKS; links $LINKS; load $(load)"
 cat "$OUT/stamps-before.txt"
-printf "row\tblock\tstart\tend\trc\tload_before\tload_after\n" > "$OUT/rows.tsv"
+# The allocator state every row of production runs under (C12's writer, 2026-12-16: production's deep snapshot maps
+# and zeroes about 1.33 GB a frame, so its cost moves with the allocator by up to about 2x, where N1's takes no page
+# fault): THP's mode, the C library's version, and GLIBC_TUNABLES as set; recorded, never set here but by the
+# tunables arm below, for its own rows only, in rows.tsv's last column.
+{ echo "thp_enabled $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo n/a)"
+  echo "thp_defrag $(cat /sys/kernel/mm/transparent_hugepage/defrag 2>/dev/null || echo n/a)"
+  echo "glibc $( (getconf GNU_LIBC_VERSION 2>/dev/null || echo n/a) | tr ' ' '-')"
+  echo "glibc_tunables ${GLIBC_TUNABLES-unset}"; } > "$OUT/allocator.txt"
+cat "$OUT/allocator.txt"
+# The tunables arm (the same ruling): the packages of M4_TUN_PKGS in the blocks of M4_TUN_BLOCKS run a second row per
+# seed and step count with M4_TUN as GLIBC_TUNABLES for that process alone, interleaved with the default row (the
+# default first on odd seeds, the arm first on even ones). Its rows are named <block>.tun-<package>-...
+TUN=; [ "$(uname -s)" = Darwin ] || TUN=glibc.malloc.mmap_threshold=4294967296:glibc.malloc.trim_threshold=4294967296:glibc.malloc.top_pad=1073741824
+TUN=${M4_TUN-$TUN}  # empty: no arm (the default on macOS, which has no glibc)
+TUN_PKGS=${M4_TUN_PKGS-glyph_tiling_7143_glyph}; TUN_BLOCKS=${M4_TUN_BLOCKS-verdict}
+printf "row\tblock\tstart\tend\trc\tload_before\tload_after\tglibc_tunables\n" > "$OUT/rows.tsv"
 FAILED=0; ROWS=0
 row() {  # row <block> <name> <seed> <pld-scene args...>
   local blk=$1 name=$2 seed=$3; shift 3
@@ -109,13 +131,18 @@ row() {  # row <block> <name> <seed> <pld-scene args...>
     echo "[$(now)] the slice's end, $SLICE_END, is reached: stopping before $name"; touch "$OUT/stopped"; finish 4
   fi
   l0=$(load); t0=$(date -u +%s)
-  tools/measure "$(bin_of "$seed")" "$@" > "$OUT/$name.json" 2> "$OUT/$name.err"
+  local tun=${GLIBC_TUNABLES-unset}
+  if [ -n "${ROW_TUN:-}" ]; then
+    tun=$ROW_TUN; GLIBC_TUNABLES=$ROW_TUN tools/measure "$(bin_of "$seed")" "$@" > "$OUT/$name.json" 2> "$OUT/$name.err"
+  else
+    tools/measure "$(bin_of "$seed")" "$@" > "$OUT/$name.json" 2> "$OUT/$name.err"
+  fi
   rc=$?; t1=$(date -u +%s)
   if [ $rc = 75 ] && grep -q "not locked within" "$OUT/$name.err"; then
     echo "[$(now)] $name: the measurement lock was held by another run: stopping"; rm -f "$OUT/$name.json"; finish 5
   fi
   ROWS=$((ROWS + 1))
-  printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$name" "$blk" "$t0" "$t1" "$rc" "$l0" "$(load)" >> "$OUT/rows.tsv"
+  printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$name" "$blk" "$t0" "$t1" "$rc" "$l0" "$(load)" "$tun" >> "$OUT/rows.tsv"
   echo "[$(now)] $name rc $rc $((t1 - t0)) s load $l0"
   [ $rc = 0 ] || FAILED=$((FAILED + 1))
 }
@@ -130,23 +157,38 @@ finish() {
   if [ "${1:-0}" != 0 ]; then exit "$1"; fi
   [ $FAILED = 0 ]; exit $?
 }
+# armed <block> <package> <steps> <seed> <repeat> <pld-scene args...>: the row, and the tunables arm's beside it where
+# the block and package are the arm's.
+armed() {
+  local blk=$1 p=$2 st=$3 seed=$4 r=$5; shift 5
+  local base="$blk-$p-s$st-seed$seed-r$r" tun="$blk.tun-$p-s$st-seed$seed-r$r"
+  if [ -n "$TUN" ] && case " $TUN_BLOCKS " in *" $blk "*) true ;; *) false ;; esac &&
+     case " $TUN_PKGS " in *" $p "*) true ;; *) false ;; esac; then
+    if [ $((seed % 2)) = 1 ]; then row $blk "$base" "$seed" "$@"; ROW_TUN=$TUN row $blk "$tun" "$seed" "$@"
+    else ROW_TUN=$TUN row $blk "$tun" "$seed" "$@"; row $blk "$base" "$seed" "$@"; fi
+  else
+    row $blk "$base" "$seed" "$@"
+  fi
+}
 for blk in $BLOCKS; do
-  echo "[$(now)] block $blk: seeds $(seeds_of $blk | tr '\n' ' '); packages $(pkgs_of $blk | tr '\n' ' ')"
+  echo "[$(now)] block $blk: seeds $(seeds_of $blk); rows per seed $(reps_of $blk); packages $(pkgs_of $blk | tr '\n' ' ')"
+  for r in $(seq 1 "$(reps_of $blk)"); do
   for seed in $(seeds_of $blk); do
     for p in $(pkgs_of $blk); do
       f=$PK/$p.pldn; [ -f "$f" ] || { echo "missing $f"; FAILED=$((FAILED + 1)); continue; }
       # shellcheck disable=SC2046
       case $blk in
-        verdict) for st in 1 8; do row $blk "verdict-$p-s$st-seed$seed" "$seed" cost "$f" --steps $st $(frames_of $p); done ;;
-        random) for st in 1 8; do row $blk "random-$p-s$st-seed$seed" "$seed" cost "$f" --steps $st --order random $(frames_of $p); done ;;
-        floor) row $blk "floor-$p-s1-seed$seed" "$seed" cost "$f" --steps 1 --order random --every-step --no-memo $(frames_of $p) ;;
-        threads) for st in 1 8; do row $blk "threads-$p-s$st-seed$seed" "$seed" threads "$f" --steps $st $(frames_of $p); done ;;
-        open) row $blk "open-$p-seed$seed" "$seed" open "$f" --steps 1 --frames 0:1
-              row $blk "sheet-$p-seed$seed" "$seed" sheet "$f" ;;
-        reruns) for st in 1 8; do row $blk "reruns-$p-s$st-seed$seed" "$seed" reruns "$f" --steps $st; done ;;
+        verdict) for st in 1 8; do armed verdict "$p" "$st" "$seed" "$r" cost "$f" --steps $st $(frames_of $p); done ;;
+        random) for st in 1 8; do armed random "$p" "$st" "$seed" "$r" cost "$f" --steps $st --order random $(frames_of $p); done ;;
+        floor) armed floor "$p" 1 "$seed" "$r" cost "$f" --steps 1 --order random --every-step --no-memo $(frames_of $p) ;;
+        threads) for st in 1 8; do row $blk "threads-$p-s$st-seed$seed-r$r" "$seed" threads "$f" --steps $st $(frames_of $p); done ;;
+        open) row $blk "open-$p-seed$seed-r$r" "$seed" open "$f" --steps 1 --frames 0:1
+              row $blk "sheet-$p-seed$seed-r$r" "$seed" sheet "$f" ;;
+        reruns) for st in 1 8; do row $blk "reruns-$p-s$st-seed$seed-r$r" "$seed" reruns "$f" --steps $st; done ;;
         *) echo "batch: no block $blk"; finish 2 ;;
       esac
     done
+  done
   done
 done
 finish 0

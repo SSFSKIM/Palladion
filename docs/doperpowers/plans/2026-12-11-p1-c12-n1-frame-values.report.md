@@ -1913,3 +1913,16 @@ After the fixes and the merge of `6f2cd4447`, synced by commit at `530155458` on
 - `pld_scene_tool_test`: 7 of 7.
 - A one-seed run of every block with `M4_COMMIT` set: 69 rows, 0 failed, stamps unchanged.
 - `scene_values.sh` over `.m4/pk` as its root: every check passed. One root's scenes took about 30 s and the workloads about 5.5 minutes, plus the build.
+
+### Launch parameters and the allocator's state (ruled by C12's writer, 2026-12-16, after the prep on palladion-cpu)
+
+The prep ran on palladion-cpu at `5f3e0524e`, synced by commit, from 19:51:52Z to 19:53:30Z: exit 0, 12 links, and 13 packages. After it, two script-only changes went in; the links stay those built at `5f3e0524e`.
+
+- **Seeds and repeats are launch parameters.** `M4_SEEDS` is a list or ranges (`1-12`), with `M4_SEEDS_<block>` for one block. `M4_REPS` sets rows per seed, which are repeats of one link, with `M4_REPS_<block>` for one block; each round of repeats is interleaved by seed. `table.py` takes a seed's figure as the median over its repeats, then medians over seeds. Beside each verdict, random and floor row it prints two spreads: the spread within a seed (over its repeats, the median over seeds) and the spread across seeds. Those two show whether run-to-run noise or link layout dominates.
+- **The allocator's state.** Production's deep snapshot maps and zeroes about 1.33 GB a frame, so its cost moves with the allocator by up to about 2×, while N1's judged phase takes no page fault. That fault table comes from the probe on branch `c12/n1-faults-probe` (`814c80cb4`, local, not for merge).
+  - Each run records THP's mode and defrag, the glibc version and `GLIBC_TUNABLES` (`allocator.txt`), and each row records its own `GLIBC_TUNABLES` (`rows.tsv`).
+  - `table.py` refuses a row whose seeds ran under more than one state.
+  - On glyph tiling at 10^5 draws in the verdict block, at 1 and 8 steps, a second row per seed runs production with `GLIBC_TUNABLES=glibc.malloc.mmap_threshold=4294967296:glibc.malloc.trim_threshold=4294967296:glibc.malloc.top_pad=1073741824` for that process only. It is interleaved with the default row: the default first on odd seeds, the arm first on even ones.
+  - The report states that arm's ratio as the one that does not credit N1 with production's page zeroing.
+  - N1's rows take no second state, and no other scene has the arm.
+- **Rehearsal** (palladion-eng1, untimed, `RUN=tun1`, 2 seeds): each arm row took about 7 s, against 8 s for the default row. Production was 97 ms under the tunables against 124 ms by default at 1 step, and the ratio 106× against 136×. These are rehearsal figures under shared load, not results.
