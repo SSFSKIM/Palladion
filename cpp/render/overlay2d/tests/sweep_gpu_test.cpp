@@ -532,6 +532,9 @@ void sweep(bool timed) {
                   n, (double(h[(n - 1) / 2]) + double(h[n / 2])) / 2, (unsigned long long)h.front(), (unsigned long long)h.back());
     note(line);
   };
+  // The preflight's empty-bracket spread (max less min of its empty brackets): the bracket line's tolerance between the
+  // two rows' B.
+  std::optional<std::uint64_t> preflight_empty_spread;
   // N3's preflight (keep_awake.h's judge_preflight), timed on apple_tile alone: the filler's own wall time, then 50
   // executions of the tight point, each its hand-over, empty and work brackets; a verdict other than pass ends the
   // sitting, both artifacts closed with the refusal (no refit fits them), nothing more measured.
@@ -552,6 +555,7 @@ void sweep(bool timed) {
     Rig& pr = *rigs[sits[at].plan];
     ASSERT_EQ(pr.error, "") << tight << ": the preflight's rig";
     std::vector<check::AwakeSample> samples;
+    std::uint64_t preflight_min = 0, preflight_max = 0;
     std::string why;
     for (std::size_t i = 0; i < check::kPreflightExecutions; ++i) {
       const check::RunExecution x = run_once(pr, tight + " preflight", true);
@@ -571,6 +575,11 @@ void sweep(bool timed) {
       note("{\"calibrate\": \"preflight_sample\", \"sample\": " + std::to_string(i) + ", \"handover_ns\": " + opt(h) +
            ", \"empty_ns\": " + opt(empty) + ", \"work_ns\": " + opt(run_ns) + "}");
       if (h && empty && run_ns) samples.push_back({*h, *empty, *run_ns});
+      if (empty) {
+        const std::uint64_t lo = preflight_empty_spread ? preflight_min : *empty;
+        preflight_min = std::min(lo, *empty), preflight_max = std::max(preflight_max, *empty);
+        preflight_empty_spread = preflight_max - preflight_min;
+      }
     }
     const check::Preflight v = check::judge_preflight(samples);
     char line[512];
@@ -873,11 +882,13 @@ void sweep(bool timed) {
     // A recorded GTest failure before the verdict (::testing::Test::HasFailure) refuses it too; a failure after it fails
     // the battery, so check.sh never clears the artifacts (pending). Each fit is printed held to the standing its
     // artifact will read (the sitting's own: chain owed at best), so no Calibrated initializer is ever printed here.
+    check::CostCalibration row_fit[2];
     for (Row row : kListRows) {
       const std::size_t ri = row_index(row);
       const std::string rn = row_name(row);
       for (const check::NamedSpec& n : specs[ri]) {
         const check::CostCalibration c = check::calibrate_cost(points[ri], n.spec);
+        if (n.name == "row") row_fit[ri] = c;
         check::CostCalibration shown = c;
         if (n.name != "row") {
           hold_to_status(shown, {check::CalibrationState::Refused, "a comparison fit, not the artifact's publishable fit"});
@@ -920,6 +931,7 @@ void sweep(bool timed) {
       print_commands_line("calibrate", rn, commands_count(row), wc);
       print_overlay_fit("calibrate", rn + ".with-commands", wc);
     }
+    print_bracket_line("calibrate", points[0], points[1], row_fit[0], row_fit[1], preflight_empty_spread);
   }
   pairs();
   std::printf("{\"calibrate\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", \"diagnostic\": %s, "
@@ -1058,6 +1070,95 @@ void judge(bool timed) {
               awake ? "true" : "false", (unsigned long long)max_commits, since(start));
   std::fflush(stdout);
   EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// Production's rows lower every frame under each form (the tending session's ask on the boundary cut, 2026-12-16): the
+// corpus (check_corpus.h: the fixtures, PLD_OVERLAY2D_PACKAGES, the W-math capture; PLD_OVERLAY2D_FRAMES) at the
+// production width, and the identity harness's frames (the partition at 640x360, the fused grid's row boundary at
+// 5440x3084 and 5440x3088, one list past a row at 8208x2052, width 16), each set up and instantiated under the fused
+// form and the boundary cut with production's rows (cost.cpp, as this head ships them; nothing is executed). None is
+// refused; each resolve template's largest single-group charge (PassCut::single(1): the finest chunk, which the
+// dispatch bound holds) is printed with its frame and the class's bound.
+TEST(Overlay2dJudge, ProductionRowsLowerEveryFrameUnderEachForm) {
+  PLD_GPU_OPEN(d, tk::options());
+  PathStore store;
+  struct Probe {
+    std::string name;
+    std::shared_ptr<const scene::FrameDescription> frame;
+    Resources resources;
+    std::uint32_t steps, width, height;
+    int wide_w;
+  };
+  std::vector<Probe> probes;
+  const std::vector<Entry> entries = corpus(store, d->deviceClass());
+  for (const Entry& e : entries)
+    for (std::uint32_t i : e.pick)
+      probes.push_back({e.name + " frame " + std::to_string(i), e.frames[i], e.resources, e.steps, e.width, e.height, 64});
+  probes.push_back({"simple-only 640x360", pattern("solid", 2, 640, 360), kNoResources, 1, 640, 360, 64});
+  probes.push_back({"complex-only 640x360", pattern("crossing_full", 4, 640, 360), kNoResources, 1, 640, 360, 64});
+  probes.push_back({"both 640x360", pattern("mixed", 8, 640, 360), kNoResources, 1, 640, 360, 64});
+  for (const std::uint32_t h : {3084u, 3088u})
+    probes.push_back({"mixed 5440x" + std::to_string(h), pattern("mixed", 8, 5440, h), kNoResources, 1, 5440, h, 64});
+  probes.push_back({"one-list simple 8208x2052", pattern("solid", 1, 8208, 2052), kNoResources, 1, 8208, 2052, 16});
+  probes.push_back({"one-list complex 8208x2052", pattern("crossing_full", 2, 8208, 2052), kNoResources, 1, 8208, 2052, 16});
+  std::size_t refused = 0, lowered = 0;
+  for (ResolveForm form : {ResolveForm::Fused, ResolveForm::Boundary}) {
+    Options o;
+    o.form = form;
+    const auto reg = harness_registry(o);
+    std::string error;
+    const auto warmed = graph::Pipelines::warm(*reg, *d, nullptr, &error);
+    ASSERT_TRUE(warmed) << error;
+    struct Most {
+      std::uint64_t single_ps = 0;
+      std::string frame;
+      bool estimated = false;
+    };
+    std::map<std::string, Most> most;  // by template
+    std::uint64_t bound_ps = 0;
+    for (const Probe& p : probes) {
+      FrameSetup f(*d, reg, p.frame, p.resources, true, Answer::Keep, p.steps, p.width, p.height, {}, warmed, p.wide_w);
+      if (!f.error.empty()) {
+        ++refused;
+        ADD_FAILURE() << form_name(form) << " " << p.name << ": not set up: " << f.error;
+        continue;
+      }
+      const Instantiated in = instantiate(f.ic);
+      if (!in.instance) {
+        ++refused;
+        ADD_FAILURE() << form_name(form) << " " << p.name << ": refused: " << in.error;
+        std::printf("{\"production_lowering\": \"refused\", \"form\": \"%s\", \"frame\": \"%s\", \"error\": \"%s\"}\n",
+                    form_name(form), p.name.c_str(), in.error.c_str());
+        continue;
+      }
+      ++lowered;
+      bound_ps = in.instance->dispatch_bound_ps;
+      for (const graph::Work& w : in.instance->works) {
+        if (!w.fragment) continue;
+        for (std::size_t t = 0; t < w.fragment->passes.size() && t < w.cuts.size(); ++t) {
+          const std::string& name = w.fragment->passes[t].name;
+          if (!is_resolve_pass(name)) continue;
+          const PassCut& c = w.cuts[t];
+          Most& m = most[name];
+          if (!c.estimated) continue;
+          m.estimated = true;
+          const std::uint64_t one = c.extent ? c.single(1) : 0;
+          if (one > m.single_ps) m.single_ps = one, m.frame = p.name;
+        }
+      }
+    }
+    for (const auto& [name, m] : most)
+      std::printf("{\"production_lowering\": \"largest_single_group\", \"class\": \"%s\", \"form\": \"%s\", "
+                  "\"template\": \"%s\", \"estimated\": %s, \"single_group_ps\": %llu, \"frame\": \"%s\", "
+                  "\"bound_ps\": %llu}\n",
+                  class_name(d->deviceClass()), form_name(form), name.c_str(), m.estimated ? "true" : "false",
+                  (unsigned long long)m.single_ps, m.frame.c_str(), (unsigned long long)bound_ps);
+  }
+  std::printf("{\"production_lowering\": \"summary\", \"class\": \"%s\", \"frames\": %zu, \"lowerings\": %zu, "
+              "\"refused\": %zu}\n",
+              class_name(d->deviceClass()), probes.size(), lowered, refused);
+  std::fflush(stdout);
+  EXPECT_EQ(refused, 0u);
 }
 
 TEST(Overlay2dJudge, Validated) { judge(false); }

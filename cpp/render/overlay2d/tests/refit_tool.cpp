@@ -32,6 +32,7 @@
 // from it). A fused sitting of the two-dispatch form (its specs declare 2, as 130048's) refits under the Separate form's
 // specs.
 #include <algorithm>
+#include <cstdlib>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -197,6 +198,7 @@ int main(int argc, char** argv) {
               a.run_id.c_str(), argc - first, v.points, v.disagreeing.size(), json_or_null(v.pairing).c_str(),
               json_or_null(v.a).c_str(), json_or_null(v.b).c_str(), json_or_null(v.c).c_str(), v.refused() ? "true" : "false");
   int rc = 0;
+  std::map<Row, check::CostCalibration> row_fits;  // each row's "row" fit, for the bracket line
   for (const auto& [row, art] : rows) {
     // A list row's fits print under its name ("simple.row"); the fused row's as before ("row").
     const std::string prefix = row == Row::Fused ? "" : std::string(row_name(row)) + ".";
@@ -204,6 +206,7 @@ int main(int argc, char** argv) {
       check::CalibrationSpec spec = n.spec;
       spec.sitting = v;
       check::CostCalibration c = check::refit_calibration(art, n.name, spec);
+      if (n.name == "row") row_fits[row] = c;
       hold_to_status(c, standing);  // Calibrated only where every artifact of the sitting reads Calibrated
       print_overlay_fit("refit", prefix + n.name, c);
       if (c.refusal.rfind("refit refused: ", 0) == 0) rc = 1;
@@ -216,6 +219,22 @@ int main(int argc, char** argv) {
     hold_to_status(c, {check::CalibrationState::Refused, "the with-commands comparison, in no artifact's specs"});
     print_commands_line("refit", row_name(row), commands_count(row), c);
     if (with_commands) print_overlay_fit("refit", prefix + "with-commands", c);
+  }
+  // The bracket line (each row's own B, the pooled B, their difference against the preflight's empty-bracket spread),
+  // as the sitting prints it, the spread read from the preflight's sample notes.
+  if (rows.count(Row::Simple) && rows.count(Row::Complex)) {
+    std::optional<std::uint64_t> lo, hi;
+    for (const std::string& n : rows.at(Row::Simple).notes) {
+      if (n.find("\"calibrate\": \"preflight_sample\"") == std::string::npos) continue;
+      const std::size_t at = n.find("\"empty_ns\": ");
+      if (at == std::string::npos) continue;
+      const char* v = n.c_str() + at + 12;
+      if (*v < '0' || *v > '9') continue;  // null: unanswered
+      const std::uint64_t x = std::strtoull(v, nullptr, 10);
+      lo = std::min(lo.value_or(x), x), hi = std::max(hi.value_or(x), x);
+    }
+    print_bracket_line("refit", rows.at(Row::Simple).points, rows.at(Row::Complex).points, row_fits[Row::Simple],
+                       row_fits[Row::Complex], lo ? std::optional<std::uint64_t>(*hi - *lo) : std::nullopt);
   }
   if (rc) return rc;
   if (v.refused()) {

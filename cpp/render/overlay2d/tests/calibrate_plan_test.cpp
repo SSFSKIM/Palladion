@@ -1060,6 +1060,10 @@ TEST(Overlay2dCalibratePlan, TheBoundarySittingRefitsARowFromEachArtifact) {
       EXPECT_EQ(t.out.find(n + ".with-commands"), std::string::npos) << "only on request";
     }
     EXPECT_EQ(t.out.find("static const graph::Cost apple{"), std::string::npos) << "no fused row from this sitting";
+    // The bracket line: each row's own B and the pooled one (the synthetic sitting's B, 6 us, read alike by both).
+    EXPECT_NE(t.out.find("{\"refit\": \"bracket\", \"simple_B_ns\": 6000, \"complex_B_ns\": 6000, \"pooled_B_ns\": 6000"),
+              std::string::npos)
+        << t.out;
   }
   {  // --with-commands prints each list row's with-commands fit whole, never Calibrated
     const ToolRun t = run_refit({"--with-commands", clean[Row::Simple], clean[Row::Complex]});
