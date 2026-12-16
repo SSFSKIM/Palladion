@@ -155,8 +155,10 @@ void checked_sweep(const TempFile& file, const std::vector<NamedSpec>& specs, co
   for (const auto& p : points) ASSERT_TRUE(writer.add(p));
   ASSERT_TRUE(writer.close());
   const auto fit = calibrate_cost(points, specs.front().spec);
-  if (fit.provenance == Cost::Provenance::Calibrated)
+  if (fit.provenance == Cost::Provenance::Calibrated) {
     ASSERT_TRUE(writer.verdict(specs.front().name, fit.envelope, sweep_error, chain));
+    ASSERT_TRUE(clear_calibration_guard(file.path));
+  }
 }
 
 std::string contents(const TempFile& f) {
@@ -164,11 +166,11 @@ std::string contents(const TempFile& f) {
   return {std::istreambuf_iterator<char>(in), {}};
 }
 
-std::pair<int, std::string> run_refit(const std::string& path, bool status = false) {
+std::pair<int, std::string> run_refit(const std::string& path, const char* mode = nullptr) {
   const TempFile output("command-output");
   const int fd = ::open(output.path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
   if (fd < 0) return {-1, "cannot capture refit output"};
-  const char* args[] = {PLD_GRAPH_CALIBRATE_REFIT, status ? "--status" : path.c_str(), status ? path.c_str() : nullptr, nullptr};
+  const char* args[] = {PLD_GRAPH_CALIBRATE_REFIT, mode ? mode : path.c_str(), mode ? path.c_str() : nullptr, nullptr};
   const pid_t pid = ::fork();
   if (pid == 0) {
     if (::dup2(fd, STDOUT_FILENO) < 0 || ::dup2(fd, STDERR_FILENO) < 0) ::_exit(126);
@@ -187,7 +189,7 @@ std::pair<int, std::string> run_refit(const std::string& path, bool status = fal
 void expect_status(const TempFile& f, CalibrationState expected, int code, const std::string& label) {
   const auto status = calibration_status(f.path);
   EXPECT_EQ(status.state, expected) << status.reason;
-  const auto [rc, line] = run_refit(f.path, true);
+  const auto [rc, line] = run_refit(f.path, "--status");
   EXPECT_EQ(rc, code) << line;
   EXPECT_TRUE(line.starts_with("status=" + label + " reason=")) << line;
   EXPECT_EQ(line.find('\n'), line.size() - 1) << line;
@@ -283,9 +285,11 @@ TEST(CalibrateIo, SealedSweepAwaitsItsIndependentRowVerdict) {
   EXPECT_FALSE(pending.fit.empty());
   const auto fit = calibrate_cost(points, specs.front().spec);
   ASSERT_TRUE(writer.verdict(specs.front().name, fit.envelope, "", ""));
+  const auto whole = contents(file);  // the binary has finished but its wrapper has not read the guard
+  expect_status(file, CalibrationState::Pending, 4, "pending");
+  ASSERT_EQ(run_refit(file.path, "--guard-clear").first, 0);
   expect_status(file, CalibrationState::Calibrated, 0, "calibrated");
   EXPECT_EQ(row().provenance, Cost::Provenance::Calibrated);
-  const auto whole = contents(file);
   const auto v = whole.find("\nverdict ");
   const auto c = whole.find("\nchain-verdict ");
   ASSERT_NE(v, std::string::npos);
@@ -327,13 +331,24 @@ TEST(CalibrateIo, SealedSweepAwaitsItsIndependentRowVerdict) {
   changed.front().estimate_ps++;
   bad(format_calibration_artifact(specs, changed) + pair, "sweep digest");
   std::ofstream(file.path) << sweep;
-  expect_status(file, CalibrationState::ChainOwed, 6, "chain-owed");
+  expect_status(file, CalibrationState::Pending, 4, "pending");
   EXPECT_EQ(row().provenance, Cost::Provenance::Provisional);
-  checked_sweep(file, specs, points, std::nullopt);
+  ASSERT_TRUE(writer.open(file.path, specs));
+  for (const auto& p : points) ASSERT_TRUE(writer.add(p));
+  ASSERT_TRUE(writer.close());
+  ASSERT_TRUE(writer.verdict(specs.front().name, fit.envelope, "", std::nullopt));
+  expect_status(file, CalibrationState::Pending, 4, "pending");
+  ASSERT_EQ(run_refit(file.path, "--guard-clear").first, 0);
   expect_status(file, CalibrationState::ChainOwed, 6, "chain-owed");
   EXPECT_NE(contents(file).find("covers=overcharge "), std::string::npos);
+  EXPECT_NE(run_refit(file.path, "--guard-clear-chain").first, 0);
   std::ofstream(file.path, std::ios::app) << chain;
+  expect_status(file, CalibrationState::Pending, 4, "pending");
+  EXPECT_EQ(row().provenance, Cost::Provenance::Provisional);
+  EXPECT_NE(run_refit(file.path, "--guard-clear").first, 0);
+  ASSERT_EQ(run_refit(file.path, "--guard-clear-chain").first, 0);
   expect_status(file, CalibrationState::Calibrated, 0, "calibrated");
+  EXPECT_NE(run_refit(file.path, "--guard-clear-chain").first, 0);
   std::ofstream(file.path, std::ios::app) << "refused when=after rule=R1 found=another%20job\n";
   expect_status(file, CalibrationState::Refused, 3, "refused");
   EXPECT_TRUE(row().refused);
@@ -369,7 +384,7 @@ TEST(CalibrateIo, OnlyOneCellOfTheDecisionMatrixReleasesACheckedRow) {
   Key key{};
   std::size_t tested = 0, accepted = 0;
   each_key(key, [&](const Key& input) {
-    const auto [version, seal, sweep, coverage, chain, fit, digests, guard] = input;
+    const auto [version, seal, sweep, coverage, chain, fit, digests, guard, sweep_clear, chain_clear] = input;
     const auto actual = decide(input, {});
     ++tested;
     accepted += actual.state == S::Calibrated;
@@ -378,18 +393,24 @@ TEST(CalibrateIo, OnlyOneCellOfTheDecisionMatrixReleasesACheckedRow) {
     bool numerical = false;
     const bool none = coverage == Coverage::None && chain == Chain::Absent;
     const bool guarded = guard == Guard::Refused;
+    const bool checked = sweep_clear == SweepClear::Present;
+    const bool chain_checked = chain_clear == ChainClear::Present;
+    const bool no_clear = !checked && !chain_checked;
     if (digests == Digests::Match && fit == Fit::Publishable && chain != Chain::Mismatch) {
-      if (version != Version::V3 && seal == Seal::Sealed && none && (!guarded || version == Version::V2)) {
+      if (version != Version::V3 && no_clear && seal == Seal::Sealed && none && (!guarded || version == Version::V2)) {
         expected = S::Legacy;
         numerical = !guarded && (sweep == Sweep::Absent || sweep == Sweep::Pass);
       }
-      if (version == Version::V3 && sweep == Sweep::Absent && none) {
+      if (version == Version::V3 && no_clear && sweep == Sweep::Absent && none) {
         if (seal == Seal::Prefix && !guarded) expected = S::Pending;
         if (seal == Seal::Sealed) expected = guarded ? S::Refused : S::Pending;
       }
       if (version == Version::V3 && seal == Seal::Sealed && (sweep == Sweep::Pass || sweep == Sweep::Fail) &&
+          (!chain_checked || (checked && chain != Chain::Absent)) &&
           (coverage == Coverage::Both || (coverage == Coverage::Overcharge && chain == Chain::Absent))) {
-        if (guarded || sweep == Sweep::Fail || chain == Chain::Fail) expected = S::Refused;
+        if (guarded) expected = S::Refused;
+        else if (!checked || (chain != Chain::Absent && !chain_checked)) expected = S::Pending;
+        else if (sweep == Sweep::Fail || chain == Chain::Fail) expected = S::Refused;
         else if (chain == Chain::Absent) expected = S::ChainOwed;
         else if (chain == Chain::Pass) expected = S::Calibrated;
         numerical = expected == S::Calibrated;
@@ -406,13 +427,59 @@ TEST(CalibrateIo, OnlyAValidUnsealedPrefixIsPendingAndItCannotRefit) {
   const auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
   const auto whole = format_calibration_artifact(specs, filter_sweep());
   const TempFile f("sitting's sweep");
-  for (const auto stop : {"point index=0 ", "point index=1 ", "pending run_id=", "end points="}) {
+  for (const auto stop : {"# A calibration", "run run_id=", "spec name=", "point index=0 ", "point index=1 ", "pending run_id=", "end points="}) {
     std::ofstream(f.path) << whole.substr(0, whole.find(stop));
     expect_status(f, CalibrationState::Pending, 4, "pending");
     EXPECT_FALSE(read_calibration_artifact(f.path));
   }
   std::ofstream(f.path) << whole.substr(0, whole.find("point index=1 ")) << "point index=wrong\n";
   expect_status(f, CalibrationState::Unreadable, 2, "unreadable");
+}
+
+TEST(CalibrateIo, GuardClearIsBoundToTheSweepAndRefusesUnsealedDuplicateOrVoidedArtifacts) {
+  const TempFile file;
+  const auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  const auto points = filter_sweep();
+  CalibrationArtifactWriter writer;
+  ASSERT_TRUE(writer.open(file.path, specs));
+  const auto denied = [&](const std::string& reason) {
+    const auto before = contents(file);
+    const auto [rc, text] = run_refit(file.path, "--guard-clear");
+    EXPECT_NE(rc, 0);
+    EXPECT_NE(text.find(reason), std::string::npos) << text;
+    EXPECT_EQ(contents(file), before);
+  };
+  denied("not sealed");
+  for (const auto& point : points) ASSERT_TRUE(writer.add(point));
+  ASSERT_TRUE(writer.close());
+  const auto fit = calibrate_cost(points, specs.front().spec);
+  ASSERT_TRUE(writer.verdict(specs.front().name, fit.envelope, "", ""));
+  const auto unchecked = contents(file);
+  expect_status(file, CalibrationState::Pending, 4, "pending");
+  EXPECT_NE(calibration_status(file.path).reason.find("guard"), std::string::npos);
+  EXPECT_NE(run_refit(file.path).second.find("role=row provenance=provisional"), std::string::npos);
+  std::ofstream(file.path, std::ios::app) << "refused when=after rule=R1 found=busy\n";
+  denied("marked refused");
+  expect_status(file, CalibrationState::Refused, 3, "refused");
+  std::ofstream(file.path) << unchecked;
+  ASSERT_EQ(run_refit(file.path, "--guard-clear").first, 0);
+  expect_status(file, CalibrationState::Calibrated, 0, "calibrated");
+  denied("already guard-cleared");
+  auto clears = contents(file).substr(unchecked.size());
+  ASSERT_NE(clears.find("guard-clear scope=chain "), std::string::npos);
+  std::ofstream(file.path) << unchecked << clears.substr(0, clears.find("guard-clear scope=chain "));
+  expect_status(file, CalibrationState::Pending, 4, "pending");
+  std::ofstream(file.path) << unchecked << clears.substr(0, clears.size() - 1);
+  expect_status(file, CalibrationState::Unreadable, 2, "unreadable");
+  for (const std::string field : {"digest=blake3:", "verdict=blake3:"}) {
+    auto modified = clears;
+    const auto off = modified.rfind(field);
+    ASSERT_NE(off, std::string::npos);
+    auto& digit = modified.at(off + field.size());
+    digit = digit == '1' ? '2' : '1';
+    std::ofstream(file.path) << unchecked << modified;
+    expect_status(file, CalibrationState::Unreadable, 2, "unreadable");
+  }
 }
 
 TEST(CalibrateIo, LegacyStatusKeepsTheGuardAndLegacyNotesCanOnlyWithholdNumericalRefits) {
@@ -727,6 +794,7 @@ TEST(CalibrateIo, TheRefitCommandPrintsTheSittingsFit) {
     ASSERT_TRUE(w.close());
     const auto spec = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile).front();
     ASSERT_TRUE(w.verdict(spec.name, calibrate_cost(points, spec.spec).envelope, "", ""));
+    ASSERT_TRUE(clear_calibration_guard(f.path));
   }
   ASSERT_TRUE(append_calibration_note(f.path, "calibrate-filter cold first_ns=5"));
   const std::optional<CalibrationArtifact> noted = read_calibration_artifact(f.path);

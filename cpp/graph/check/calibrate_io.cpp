@@ -330,9 +330,11 @@ std::string CalibrationStatus::line() const {
 // grants standing to the records, including permission for the historical numerical refit.
 CalibrationStatus verdict::decide(const Key& key, const Reasons& why) {
   using S = CalibrationState;
-  const auto [version, seal, sweep, covers, chain, fit, digests, guard] = key;
+  const auto [version, seal, sweep, covers, chain, fit, digests, guard, sweep_clear, chain_clear] = key;
   const bool legacy = version != Version::V3;
   const bool guarded = guard == Guard::Refused;
+  const bool sweep_ok = sweep_clear == SweepClear::Present;
+  const bool chain_ok = chain_clear == ChainClear::Present;
   const bool sealed = seal == Seal::Sealed;
   const bool recorded = sweep == Sweep::Pass || sweep == Sweep::Fail;
   const bool paired = chain == Chain::Pass || chain == Chain::Fail;
@@ -346,6 +348,8 @@ CalibrationStatus verdict::decide(const Key& key, const Reasons& why) {
       {digests == Digests::RowMismatch, {S::Unreadable, "chain-verdict row digest mismatch"}},
       {fit != Fit::Publishable, {S::Unreadable, "verdict does not name the publishable fit"}},
       {chain == Chain::Mismatch, {S::Unreadable, "chain-verdict names another fit"}},
+      {(sweep_ok && (legacy || !recorded)) || (chain_ok && (!sweep_ok || !paired)),
+       {S::Unreadable, "guard clearance without its verdict"}},
       // Old files never have typed verdicts. Their notes can veto a numerical claim, never authorize publication.
       {legacy && (!sealed || covers != Coverage::None || chain != Chain::Absent || (version == Version::V1 && guarded)),
        {S::Unreadable, "invalid or incomplete legacy artifact"}},
@@ -359,6 +363,8 @@ CalibrationStatus verdict::decide(const Key& key, const Reasons& why) {
       {!sealed, {S::Pending, "sweep not sealed"}},
       {guarded, {S::Refused, why.guard}},
       {!recorded, {S::Pending, "sweep verdict pending"}},
+      {!sweep_ok, {S::Pending, "after-run sweep guard not cleared"}},
+      {paired && !chain_ok, {S::Pending, "after-run chain guard not cleared"}},
       {sweep == Sweep::Fail, {S::Refused, why.sweep}},
       {chain == Chain::Fail, {S::Refused, why.chain}},
       {chain == Chain::Absent, {S::ChainOwed, "chain verdict owed"}},
@@ -569,9 +575,10 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
     const std::string_view kind = line.substr(0, sp);
     const bool is_chain = kind == "chain-verdict";
     const bool is_verdict = kind == "verdict" || is_chain;
+    const bool is_clear = kind == "guard-clear";
     const auto next = static_cast<std::size_t>(line.data() - text.data()) + line.size() + 1;
     if (kind == kMagic) return fail("concatenated calibration artifacts");
-    if ((is_verdict || kind == "pending") && r.version < 3) return fail(std::string(kind) + " requires version 3");
+    if ((is_verdict || is_clear || kind == "pending") && r.version < 3) return fail(std::string(kind) + " requires version 3");
     if (kind == "refused") {
       // Version 2's one line after the end: the guard voided the run after it measured.
       if (r.version < 2) return fail("a refused line in a version-1 artifact (refused is version 2's)");
@@ -579,6 +586,9 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
       if (refused) return fail("a second refused line");
     } else if (refused) {
       return fail("a line after the refused line");
+    } else if (is_clear) {
+      if (!ended || !sweep_seen) return fail("guard-clear before the sweep verdict");
+      if (next > text.size()) return fail("unterminated guard-clear");
     } else if (is_verdict) {
       if (!ended) return fail("a verdict before the end line");
       if (next > text.size()) return fail("an unterminated " + std::string(kind));
@@ -598,6 +608,27 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
       if (const std::string e = f.finish(); !e.empty()) return fail(e);
       if (run_id != r.run_id) return fail("pending run id mismatch");
       pending = true;
+      continue;
+    } else if (is_clear) {
+      const auto scope = f.take("scope").value_or("");
+      const auto seal = f.take("digest").value_or("");
+      const auto receipt = f.take("verdict").value_or("");
+      if (const std::string e = f.finish(); !e.empty()) return fail(e);
+      if (seal != r.sweep_digest) return fail("guard-clear sweep digest mismatch");
+      if (scope == "sweep") {
+        if (r.sweep_cleared) return fail("sweep already guard-cleared");
+        if (receipt != r.sweep_verdict_digest) return fail("guard-clear sweep verdict digest mismatch");
+        std::get<SweepClear>(key) = SweepClear::Present;
+        r.sweep_cleared = true;
+      } else if (scope == "chain") {
+        if (!chain || !r.sweep_cleared) return fail("chain guard-clear before chain verdict or sweep clearance");
+        if (r.chain_cleared) return fail("chain already guard-cleared");
+        if (receipt != r.chain_verdict_digest) return fail("guard-clear chain verdict digest mismatch");
+        std::get<ChainClear>(key) = ChainClear::Present;
+        r.chain_cleared = true;
+      } else {
+        return fail("unknown guard-clear scope");
+      }
       continue;
     } else if (is_verdict) {
       std::string run_id, fit, reason;
@@ -622,8 +653,10 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
         return fail("malformed row digest");
       const bool passed = status == "passed";
       if ((!passed && status != "refused") || passed != reason.empty()) return fail("invalid verdict status or reason");
+      const auto receipt = digest(text.substr(next - line.size() - 1, line.size() + 1));
       if (is_chain) {
         chain = true;
+        r.chain_verdict_digest = receipt;
         std::get<Coverage>(key) = Coverage::Both;
         std::get<Chain>(key) = fit != r.row_name ? Chain::Mismatch : passed ? Chain::Pass : Chain::Fail;
         if (row != r.row_digest) std::get<Digests>(key) = Digests::RowMismatch;
@@ -634,6 +667,8 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
           if (spec.name == fit) ++matches;
         if (matches != 1 || fit != r.row_name) std::get<Fit>(key) = Fit::Other;
         sweep_seen = true;
+        r.sweep_verdict_digest = receipt;
+        r.inline_chain = std::get<Coverage>(key) == Coverage::Both;
         r.row_digest = row;
         std::get<Sweep>(key) = passed ? Sweep::Pass : Sweep::Fail;
         if (!passed) reasons.sweep = "sweep: " + reason;
@@ -762,9 +797,10 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
   };
   if (!versioned) return fail("an empty artifact");
   if (!ended) reasons.syntax = "no end line after " + std::to_string(r.points.size()) + " points: the artifact is incomplete";
-  if (!ended && (r.version < 3 || r.specs.empty())) return std::nullopt;
-  if (r.specs.empty()) return fail("no spec line");
-  if (r.version == 3 && r.row_name != r.specs.front().name) return fail("publishable fit must be the first spec");
+  if (!ended && r.version < 3) return std::nullopt;
+  if (ended && r.specs.empty()) return fail("no spec line");
+  if (r.version == 3 && !r.specs.empty() && r.row_name != r.specs.front().name)
+    return fail("publishable fit must be the first spec");
   if (r.version < 3) legacy_notes(r, key, reasons);
   std::get<Seal>(key) = ended ? Seal::Sealed : Seal::Prefix;
   return r;
@@ -804,6 +840,30 @@ Reading read_file(const std::string& path) {
 }  // namespace
 
 CalibrationStatus calibration_status(const std::string& path) { return read_file(path).status; }
+
+bool clear_calibration_guard(const std::string& path, bool chain_only, std::string* error) {
+  const auto refuse = [&](const std::string& reason) {
+    if (error) *error = reason;
+    return false;
+  };
+  const auto reading = read_file(path);
+  if (!reading.artifact)
+    return refuse(reading.status.state == CalibrationState::Pending ? "artifact not sealed" : reading.error);
+  const auto& a = *reading.artifact;
+  if (a.refused) return refuse("artifact marked refused");
+  if (a.version != 3) return refuse("legacy artifact has no guard-clear record");
+  if (chain_only ? a.chain_cleared : a.sweep_cleared) return refuse("already guard-cleared");
+  if (a.sweep_verdict_digest.empty()) return refuse("no sweep verdict");
+  if (chain_only && (!a.sweep_cleared || a.inline_chain)) return refuse("expected a cleared sweep awaiting a separate chain");
+  if ((chain_only || a.inline_chain) && a.chain_verdict_digest.empty()) return refuse("no chain verdict");
+  const auto line = [&](const std::string& scope, const std::string& receipt) {
+    return "guard-clear scope=" + scope + " digest=" + a.sweep_digest + " verdict=" + receipt + "\n";
+  };
+  std::string lines = "\n";  // even an unterminated diagnostic note cannot swallow the receipt
+  if (!chain_only) lines += line("sweep", a.sweep_verdict_digest);
+  if (chain_only || a.inline_chain) lines += line("chain", a.chain_verdict_digest);
+  return append(path, lines) || refuse("cannot append guard-clear");
+}
 
 std::optional<CalibrationArtifact> read_calibration_artifact(const std::string& path, std::string* error) {
   return read_file(path).take(error);

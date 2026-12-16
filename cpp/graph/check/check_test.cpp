@@ -669,8 +669,8 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
   EXPECT_EQ(good.judged, filters * cfg.split.size() * 2);
   ASSERT_EQ(good.planned.size(), row.charges.size());
   for (const auto& q : row.charges) EXPECT_EQ(good.planned.at(q.input), q.envelope_fs);
-  // Exercise the sitting's actual publication path: two passing verdicts in one append, not a
-  // pending sweep or a row whose chain check is owed. The sweep timings here are synthetic.
+  // The sitting appends both verdicts, but the row is still pending until its wrapper clears
+  // the after-run guard. The sweep timings here are synthetic.
   const auto path = (std::filesystem::temp_directory_path() /
                      ("pld-filter-checked-" + std::to_string(::getpid()) + ".txt")).string();
   CalibrationArtifactWriter writer;
@@ -684,6 +684,8 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
   ::testing::internal::CaptureStdout();
   finish_filter_checks(sitting, &writer);
   ::testing::internal::GetCapturedStdout();
+  EXPECT_EQ(calibration_status(path).state, CalibrationState::Pending);
+  EXPECT_TRUE(clear_calibration_guard(path));
   const auto artifact = read_calibration_artifact(path);
   std::remove(path.c_str());
   ASSERT_TRUE(artifact);
@@ -747,7 +749,7 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
     if (td_->pending().size() == 3) {
       const auto written = read_calibration_artifact(path);
       sealed_at_pair = written && written->points.size() == planned_points(cfg) &&
-                       written->status.state == CalibrationState::Refused;  // a trace can never pass
+                       !written->sweep_verdict_digest.empty() && written->status.state == CalibrationState::Pending;
     }
     td_->completeAll();
   };
@@ -761,8 +763,11 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   }
   if (GetParam() == gpu::DeviceClass::AppleTile) EXPECT_TRUE(sealed_at_pair);
   std::string e;
+  // Only the wrapper's quiet after-read exposes the verdict. A trace never passes.
+  ASSERT_TRUE(clear_calibration_guard(path, false, &e)) << e;
   const std::optional<CalibrationArtifact> a = read_calibration_artifact(path, &e);
   ASSERT_TRUE(a) << e;
+  EXPECT_EQ(a->status.state, CalibrationState::Refused);
   ASSERT_EQ(a->points.size(), r.points.size());
   for (std::size_t i = 0; i < r.points.size(); ++i) {
     EXPECT_EQ(a->points[i].samples_ns, r.points[i].samples_ns);

@@ -19,8 +19,14 @@ int main(int argc, char** argv) {
     std::puts(status.line().c_str());
     return static_cast<int>(status.state);
   }
+  if (argc == 3 && (std::string_view(argv[1]) == "--guard-clear" || std::string_view(argv[1]) == "--guard-clear-chain")) {
+    std::string error;
+    if (clear_calibration_guard(argv[2], std::string_view(argv[1]) == "--guard-clear-chain", &error)) return 0;
+    std::fprintf(stderr, "graph-calibrate-refit: refused: %s\n", error.c_str());
+    return 2;
+  }
   if (argc != 2) {
-    std::fprintf(stderr, "usage: graph-calibrate-refit [--status] <calibrate-filter-points.txt>\n");
+    std::fprintf(stderr, "usage: graph-calibrate-refit [--status|--guard-clear|--guard-clear-chain] <artifact>\n");
     return 2;
   }
   std::string error;
