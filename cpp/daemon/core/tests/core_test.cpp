@@ -653,9 +653,9 @@ TEST(MeasureStructure, AReplyPastTheFrameLimitIsRefusedNamingTheItem) {
   pd::JobRegistry r;
   pd::register_builtin_jobs(r, false);
   const pd::Roots roots{"/", dir.path(), "", ""};
-  // 60000 letters: 60000 items of 72 bytes, about 4.3 MB a structure. The first request
+  // 60000 letters: 60000 items of 76 bytes, about 4.6 MB a structure. The first request
   // measures it once; the second asks for it 20 times from the cache, and the reply
-  // passes 64 MiB at the 16th (item 15).
+  // passes 64 MiB at the 15th (item 14).
   const std::string text(60000, 'a');
   const auto one = measure_one(r, roots, wire::MeasureKind::Text, text);
   ASSERT_EQ(one.structure->items.size(), 60000u);
@@ -664,7 +664,7 @@ TEST(MeasureStructure, AReplyPastTheFrameLimitIsRefusedNamingTheItem) {
     run_measure_bytes(r, roots, measure_payload(many));
     ADD_FAILURE() << "no refusal";
   } catch (const pd::JobError& e) {
-    EXPECT_NE(std::string(e.what()).find("at request item 15 "), std::string::npos) << e.what();
+    EXPECT_NE(std::string(e.what()).find("at request item 14 "), std::string::npos) << e.what();
   }
   // The same items without the structure fit.
   const std::vector<Item> plain(20, Item{wire::MeasureKind::Text, text, 0, false});
@@ -683,7 +683,7 @@ TEST(MeasureStructure, AReplyPastTheFrameLimitIsRefusedNamingTheItem) {
     pd::encode_reply(values, true);
     ADD_FAILURE() << "no refusal";
   } catch (const pd::JobError& e) {
-    EXPECT_NE(std::string(e.what()).find("at request item 15 "), std::string::npos) << e.what();
+    EXPECT_NE(std::string(e.what()).find("at request item 14 "), std::string::npos) << e.what();
   }
   EXPECT_GT(pd::encode_reply(std::vector<pd::MeasureValue>(2, one), true).size(), 0u);
 }
@@ -765,7 +765,8 @@ TEST(MeasureKind, AMathOrTextItemReadsNoParagraphField) {
   marked.markers = {1, 3};
   const pd::Roots ra{"/", a.path(), "", ""}, rb{"/", b.path(), "", ""};
   EXPECT_EQ(run_measure_bytes(r, ra, measure_payload({math})), run_measure_bytes(r, rb, measure_payload({marked})));
-  const auto* m = flatbuffers::GetRoot<wire::MeasureRequest>(measure_payload({marked}).data());
+  const pd::Bytes payload = measure_payload({marked});
+  const auto* m = flatbuffers::GetRoot<wire::MeasureRequest>(payload.data());
   const pd::MeasureInput in = pd::measure_input(*m->items()->Get(0));
   EXPECT_TRUE(in.environment.empty());
   EXPECT_TRUE(in.markers.empty());

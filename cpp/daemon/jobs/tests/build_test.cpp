@@ -487,9 +487,10 @@ TEST(BuildJob, AnEquationsParagraphFieldsAreRefusedWhereTheyCannotBeRead) {
     refused(std::move(p), "TYPESET_INVALID", "only a TexParagraph reads");
   }
   {
+    // A mode the schema does not list is refused with the package, before any stage.
     et::Package p;
     paragraph_node(p, "x", "center", {}, 1.0, static_cast<S::EquationMode>(7));
-    refused(std::move(p), "TYPESET_INVALID", "mode 7");
+    refused(std::move(p), "PACKAGE_INVALID", "not a member of EquationMode");
   }
   {
     // External TeX stays refused, a paragraph as a math body.
