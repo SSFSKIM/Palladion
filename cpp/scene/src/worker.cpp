@@ -523,7 +523,8 @@ Worker::StateParts Worker::state_parts() const {
   const detail::Varies::Scratch& x = s_->scratch;
   out.fixed += x.properties.capacity() * sizeof(std::uint32_t) + x.transform.capacity() + x.paint.capacity() +
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
-               s_->rerun.capacity() * sizeof(std::uint32_t);
+               s_->rerun.capacity() * sizeof(std::uint32_t) + s_->hops.capacity() * sizeof(State::Hop);
+  for (const State::Hop& h : s_->hops) out.fixed += h.run.capacity() * sizeof(std::uint32_t);  // every hop kept, planned or not
   out.owned_nodes = s_->o.owned.size();
   out.draw_slots = s_->o.draw_slots;
   return out;
