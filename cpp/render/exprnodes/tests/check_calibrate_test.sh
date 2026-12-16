@@ -11,6 +11,8 @@
 #     having passed), then the refit, and exits 0 where the refit reads its rows as fitted with
 #     the chain verdict owed (its 6); a refit reading them pending (4) fails the run by name;
 #   - a battery that failed, the after-read quiet: no guard-clear, the artifacts pending, the refit's 4 a named failure;
+#   - the first line says whether the run is a rehearsal (PLD_REHEARSAL=1), which calls the same; the last, once, is
+#     the wall time;
 #   - a palladiond lingering in the job's own runtime directory (its --socket's) is the job's own, never refused;
 #   - a failed validated cover skips everything after it;
 #   - the artifacts' run id is the gate's (its env, else runs/<id>/ in the path), else local;
@@ -112,6 +114,14 @@ check quiet 0
 [[ $calls == *"battery Check.IdentityWithTodaysPrepass"*"battery Check.CalibrateStampFree"*"guard-clear calibrate-expr-tape.evaluate.txt"*"refit "* ]] ||
   fail "quiet: order: $calls"
 [[ $calls == measure* ]] || fail "quiet: not under the measure lock: $calls"
+[[ $(head -1 <<< "$out") == "n4-expr: rehearsal=0 mode=calibrate head="* ]] || fail "quiet: the first line: $(head -1 <<< "$out")"
+[[ $(grep -c '^n4-expr: wall_s=' <<< "$out") == 1 && $(tail -1 <<< "$out") == "n4-expr: wall_s="* ]] ||
+  fail "quiet: one wall-time line, last: $out"
+# A rehearsal says so on its first line, and runs the same.
+reset
+PLD_REHEARSAL=1 check rehearsal 0
+[[ $(head -1 <<< "$out") == "n4-expr: rehearsal=1 mode=calibrate "* ]] || fail "rehearsal: the first line: $(head -1 <<< "$out")"
+[[ ${calls//out-rehearsal/out-quiet} == "$(cat "$t/calls.quiet")" ]] || fail "rehearsal: other calls than a run's: $calls"
 grep -q "^gpu-quiet before: quiet" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: no before read logged"
 grep -q "^gpu-quiet after: quiet" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: no after read logged"
 [[ ! -e $t/out-quiet/calibrate-artifacts/REFUSED ]] || fail "quiet: REFUSED written"

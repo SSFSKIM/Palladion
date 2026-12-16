@@ -518,6 +518,8 @@ TEST(ExprCalibrate, TheKeepAwakeFormMakesElevenCommitsInBothForms) {
   EXPECT_NE(pre.lines.back().find("calibrate-expr preflight verdict="), std::string::npos) << pre.lines.back();
   EXPECT_FALSE(pre.verdict.verdict.empty());
   std::printf("%s\n", pre.lines.back().c_str());
+  // A trace device has no completed Metal submission to count: the tally says so, and the planned count is the check.
+  EXPECT_NE(metal_commit_line().find("none read"), std::string::npos) << metal_commit_line();
 }
 
 // The occupancy pair (calibrate_sweep.h) on a trace device: both runs are in the design; per run, executions alternate

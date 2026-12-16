@@ -1373,6 +1373,13 @@ TEST_F(Check, CalibrateStampFree) {
     std::fflush(stdout);
     if (writing) EXPECT_TRUE(artifacts.note(line, &artifact_error)) << artifact_error;
   };
+  // A rehearsal (PLD_REHEARSAL=1, the wrapper's environment) is said in the log and in every artifact's notes: printed,
+  // changing nothing measured; a rehearsal's artifacts are never offered or refit into a row.
+  {
+    const char* rh = std::getenv("PLD_REHEARSAL");
+    say(std::string("calibrate-expr rehearsal=") + (rh && std::string(rh) == "1" ? "1" : "0"));
+  }
+  reset_metal_commit_tally();
   // N3's keep-awake queue form (keep_awake.h, the coordinator's ruling) on apple_tile: every execution of the sitting
   // (warm-up, preflight, sweep, occupancy pair) is one measured submission behind an unbracketed filler, the hand-over
   // pair before the empty pair, kAwakeCommits commits. vulkan_core has no filler yet and runs the plain form.
@@ -1416,6 +1423,7 @@ TEST_F(Check, CalibrateStampFree) {
     // closed with the refused line, nothing fitted.
     const AwakePreflight pre = awake_preflight(d, [&](const CalRun& r) { return execute_run(*dev_, d, r, Form::Fused, aw, false); });
     for (const std::string& l : pre.lines) say(l);
+    say(metal_commit_line() + " (the warm-up and the preflight)");
     ASSERT_EQ(pre.error, "");
     if (pre.verdict.verdict != "pass") {
       say(handover_line(handovers));
@@ -1467,6 +1475,7 @@ TEST_F(Check, CalibrateStampFree) {
                   (unsigned long long)a.sums.handover_ns, (unsigned long long)a.sums.empty_ns,
                   (unsigned long long)a.sums.work_ns);
     }
+  std::printf("%s (the whole sitting)\n", metal_commit_line().c_str());
   const std::vector<CalFit> fits = fit_design(points, cls, run_id);
   // The verdicts (calibrate_sweep.h, record_verdicts): per fit covers=overcharge, the chain owed; a trace sitting's are
   // refused as not measured. Each artifact's state follows.

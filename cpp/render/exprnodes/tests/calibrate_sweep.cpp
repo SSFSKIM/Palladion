@@ -50,6 +50,31 @@ constexpr char kStepsSurface[] = "sqrt edge";
 
 }  // namespace
 
+namespace {
+std::mutex metal_commit_lock;
+std::map<std::size_t, std::size_t> metal_commit_counts;  // commits a completed measured submission -> submissions
+}  // namespace
+
+void reset_metal_commit_tally() {
+  std::lock_guard<std::mutex> g(metal_commit_lock);
+  metal_commit_counts.clear();
+}
+
+std::string metal_commit_line() {
+  std::lock_guard<std::mutex> g(metal_commit_lock);
+  if (metal_commit_counts.empty())
+    return "calibrate-expr metal-commits none read (not metal, or no keep-awake execution): the planned count is the check";
+  std::string counts;
+  std::size_t n = 0, off = 0;
+  for (const auto& [c, k] : metal_commit_counts) {
+    counts += (counts.empty() ? "" : ",") + std::to_string(c) + "x" + std::to_string(k);
+    n += k;
+    if (c != kAwakeCommits) off += k;
+  }
+  return "calibrate-expr metal-commits submissions=" + std::to_string(n) + " counts=" + counts +
+         " planned=" + std::to_string(kAwakeCommits) + " off_plan=" + std::to_string(off);
+}
+
 check::RunExecution execute_runs(FrameSetup& f, const std::string& name, const check::KeepAwake* awake,
                                  bool require_handover) {
   check::RunExecution x;
@@ -84,13 +109,21 @@ check::RunExecution execute_runs(FrameSetup& f, const std::string& name, const c
       for (std::uint32_t c : t.commits) got += (got.empty() ? "" : ",") + std::to_string(c);
       x.error = name + ": expected the hand-over pair and " + std::to_string(kAwakeCommits) +
                 " commits in one measured submission, unit " + std::to_string(ui) + " made [" + got + "]";
-    } else if (metal && gpu::testkit::commitTimes(f.device, measured).size() != kAwakeCommits) {
-      x.error = name + ": the completed measured submission made " +
-                std::to_string(gpu::testkit::commitTimes(f.device, measured).size()) + " commits, not the planned " +
-                std::to_string(kAwakeCommits);
-    } else if (require_handover && !t.handover_ns) {
-      x.error = name + ": an unanswered hand-over pair";
+      return;
     }
+    if (metal) {
+      const std::size_t got = gpu::testkit::commitTimes(f.device, measured).size();
+      {
+        std::lock_guard<std::mutex> g(metal_commit_lock);
+        ++metal_commit_counts[got];
+      }
+      if (got != kAwakeCommits) {
+        x.error = name + ": the completed measured submission made " + std::to_string(got) +
+                  " commits, not the planned " + std::to_string(kAwakeCommits);
+        return;
+      }
+    }
+    if (require_handover && !t.handover_ns) x.error = name + ": an unanswered hand-over pair";
   }, awake, &measured);
   if (!got.error.empty()) x.error = got.error;
   return x;

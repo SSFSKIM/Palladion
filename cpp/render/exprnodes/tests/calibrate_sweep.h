@@ -148,6 +148,11 @@ using ExecuteRun = std::function<graph::check::RunExecution(const CalRun&)>;
 /// FrameSetup of a run and execute_runs over it.
 graph::check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r);
 
+/// On Metal, the commit counts the completed measured submissions showed (testkit commitTimes on the serial
+/// KeepAwake::execute returned), tallied over every keep-awake execution since the last reset: printed by the sitting
+/// (metal_commit_line), so the count Metal reports is read, not only checked against kAwakeCommits.
+void reset_metal_commit_tally();
+std::string metal_commit_line();
 /// The same run recorded in `form` (Form::Separate needs add_separate_form first; refused by name otherwise).
 graph::check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r, Form form,
                                        const graph::check::KeepAwake* awake = nullptr, bool require_handover = true);

@@ -179,11 +179,12 @@ FixedDetermination fixed_determination(const std::string& name, std::span<const 
          std::to_string(int(kFixedShareToAccept * 100)) + "% (best " + b + " over " + std::to_string(out.determining) +
          " points): not accepted as Calibrated from this sitting");
   }
-  char b[64];
+  char b[64], fx[64];
   std::snprintf(b, sizeof b, "%.1f%%", 100 * out.best_share);
+  std::snprintf(fx, sizeof fx, "%.0f", c.fit[fixed].fitted_ps / 1000);
   line("calibrate-expr fixed " + name + " summary determining=" + std::to_string(out.determining) +
-       " accepting=" + std::to_string(out.accepting) + " best_share=" + b + " raised=" + (raised ? "yes" : "no") +
-       " accepted=" + (out.accepted ? "yes" : "no"));
+       " accepting=" + std::to_string(out.accepting) + " best_share=" + b + " fixed_fitted_ns=" + fx +
+       " raised=" + (raised ? "yes" : "no") + " accepted=" + (out.accepted ? "yes" : "no"));
   return out;
 }
 

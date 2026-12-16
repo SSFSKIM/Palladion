@@ -31,9 +31,20 @@
 #       the GPU is not quiet.
 # Executors: mac metal, kosmickrisp; l4 vulkan; linux the lock's lavapipe.
 set -euo pipefail
-. cpp/graph/check/gpu_quiet.sh
 out=${1:?missing artifact directory}
 mode=${2:-gpu}
+# The first line: whether this run is a rehearsal (PLD_REHEARSAL=1 in the environment: printed, changing nothing that is
+# measured; a rehearsal's artifacts are never offered or refit into a row), the mode and the head. The last: the
+# wrapper's wall time. Printed once, by the outer process (a timed mode re-runs itself under the measure lock).
+if [[ ${PLD_N4_EXPR_LOCKED-} != 1 ]]; then
+  echo "n4-expr: rehearsal=$([[ ${PLD_REHEARSAL-} == 1 ]] && echo 1 || echo 0) mode=$mode head=$(git rev-parse HEAD 2> /dev/null || echo unknown) start=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  n4_wall_start=$SECONDS
+  n4_wall() { echo "n4-expr: wall_s=$((SECONDS - n4_wall_start)) end=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; }
+else
+  n4_wall() { :; }
+fi
+trap n4_wall EXIT
+. cpp/graph/check/gpu_quiet.sh
 case $mode in gpu|cover|identity|sweep|judge|calibrate) ;; *) echo "n4-expr: unknown mode $mode" >&2; exit 2 ;; esac
 bin=build/release/bin
 exe=pld-exprnodes-check
@@ -72,7 +83,7 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/pld-n4-expr.XXXXXX")
 # The daemon's runtime directory sits under /tmp, not under $scratch: macOS's TMPDIR is long enough to put the
 # daemon's socket path past the platform's limit (103 bytes there, 107 on Linux). mktemp makes it mode 700.
 rt=$(mktemp -d /tmp/pld-xr.XXXXXX)
-trap 'rm -rf "$scratch" "$rt"' EXIT
+trap 'rm -rf "$scratch" "$rt"; n4_wall' EXIT
 mkdir -p "$out"
 
 # The package: expr_surface at its supported size, through this build's own daemon in a runtime directory of its own.
