@@ -9,29 +9,53 @@ from . import golden
 from .morph_golden import compare_paint
 
 
-@pytest.mark.parametrize("flag, value, extra", [
-    ("introducer", True, {}),
-    ("path_func", lambda start, end, alpha: start, {}),
-    ("path_arc_centers", [P.ORIGIN], {"path_arc": 1}),
-    ("path_arc_axis", P.RIGHT, {"path_arc": 1}),
-    ("_on_finish", lambda _: None, {}),
-    ("use_override", False, {}),
+@pytest.mark.parametrize("flag, value, extra, loss", [
+    ("introducer", True, {}, "add a to the scene first"),
+    ("path_func", lambda start, end, alpha: start, {}, "straight instead of following the custom path"),
+    ("path_arc_centers", [P.ORIGIN], {"path_arc": 1}, "straight instead of circling"),
+    ("path_arc_axis", P.RIGHT, {"path_arc": 1}, "straight instead of swinging out of the plane"),
+    ("_on_finish", lambda _: None, {}, "no Python callback"),
+    ("use_override", False, {}, "unchanged for objects without a custom Transform override"),
 ])
-def test_unavailable_transform_options_name_the_difference_and_a_plain_play(flag, value, extra):
+def test_unavailable_transform_options_name_the_difference_and_a_plain_play(flag, value, extra, loss):
     from palladion.ir.diagnostics import DiagnosticError
 
     a, b = P.Square(), P.Circle()
     with pytest.raises(DiagnosticError, match="MANIM_FORM_UNSUPPORTED") as error:
         P.Transform(a, b, **{flag: value}, **extra)
-    assert flag in str(error.value) and "Transform(a, b)" in str(error.value)
+    assert all(text in str(error.value) for text in (flag, "Transform(a, b)", loss))
     scene = P.Scene(fps=10)
     scene.add(a)
     scene.timeline = P.Sequential(P.Transform(a, b))
     assert scene.to_wire()
 
 
+@pytest.mark.parametrize("name", ["mobject", "target_mobject"])
+def test_an_empty_endpoint_names_the_drawable_alternative(name):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    a, b = P.Square(), P.Circle()
+    with pytest.raises(DiagnosticError, match=f"{name}=None.*two drawable objects"):
+        P.Transform(None, b) if name == "mobject" else P.Transform(a)
+    s = P.Scene(fps=10)
+    s.add(a)
+    s.timeline = P.Sequential(P.Transform(a, b))
+    assert s.to_wire()
+
+
+@pytest.mark.parametrize("flag", ["match_height", "match_width", "match_depth", "match_center", "stretch"])
+def test_become_names_unsupported_adjustments_and_the_plain_morph(flag):
+    a, b = P.Square(), P.Circle()
+    with pytest.raises(NotImplementedError, match=rf"become.*{flag}.*Transform\(a, b\).*without"):
+        a.animate.become(b, **{flag: True})
+    s = P.Scene(fps=10)
+    s.add(a)
+    s.timeline = P.Sequential(P.Transform(a, b))
+    assert s.to_wire()
+
+
 @pytest.mark.parametrize("positional", [False, True])
-def test_transform_with_replacement_takes_the_targets_slot_as_replacement_transform_does(positional):
+def test_transform_with_replacement_puts_the_target_in_the_sources_slot(positional):
     a, b = P.Square(), P.Circle()
     scene = P.Scene(fps=10)
     scene.add(a)

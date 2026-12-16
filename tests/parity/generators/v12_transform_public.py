@@ -83,5 +83,5 @@ if __name__ == "__main__":
         cases = [record(kind, angle)
                  for kind in ("Transform", "ReplacementTransform", "TransformFromCopy", "become", "move_to")
                  for angle in ANGLES]
-        cases.append(record("change_shape", 0.0))
+        cases.extend([record("change_shape", 0.0), record("Transform", 0.0)])
         print(write("v12_transform_public", cases, __file__))

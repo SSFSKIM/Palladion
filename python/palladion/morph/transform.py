@@ -1,4 +1,4 @@
-"""`ReplacementTransform` (C3 AD8; V5 M3), on the morph form of `morphing.py`.
+"""`ReplacementTransform` and `Transform` (C3 AD8, AD15), on the morph form of `morphing.py`.
 
 Ported from `manim/animation/transform.py` of Manim CE 0.20.1 (MIT; licences and what
 changed in NOTICE.md beside this file).
@@ -69,6 +69,35 @@ class ReplacementTransform(Morphing):
         return [(self.mobject, self.target_mobject, "play_and_after")]
 
 
+def _transform_options(mobject, target_mobject, path_func, path_arc, path_arc_axis, path_arc_centers, *,
+                       introducer=False, _on_finish=None, use_override=True):
+    from palladion.expr import call_site
+    from palladion.ir.diagnostics import DiagnosticError
+
+    def refuse(option, difference):
+        raise DiagnosticError("MANIM_FORM_UNSUPPORTED", f"Transform: {option} is not supported in this build. "
+                              f"Use Transform(a, b) instead; {difference}.", *call_site())
+
+    if mobject is None or target_mobject is None:
+        refuse("mobject=None" if mobject is None else "target_mobject=None",
+               "supply two drawable objects rather than an empty endpoint")
+    if path_func is not None:
+        refuse("path_func", "the points travel straight instead of following the custom path")
+    if path_arc_centers is not None:
+        refuse("path_arc_centers", "the points travel straight instead of circling the supplied centres")
+    if path_arc_axis is not OUT:
+        try:
+            arc_about_out(path_arc, path_arc_axis, "Transform")
+        except NotImplementedError:
+            refuse("path_arc_axis", "the points travel straight instead of swinging out of the plane")
+    if introducer:
+        refuse("introducer=True", "add a to the scene first instead of introducing it during the play")
+    if _on_finish is not None:
+        refuse("_on_finish", "no Python callback runs when the play finishes")
+    if not use_override:
+        refuse("use_override=False", "the picture is unchanged for objects without a custom Transform override")
+
+
 class Transform(Morphing):
     """Morph a persistent display without replacing its Python handle.
 
@@ -77,16 +106,23 @@ class Transform(Morphing):
     item should instead address the target's original family.
     """
 
-    def __new__(cls, *args, replace_mobject_with_target_in_scene: bool = False, **kwargs):
-        if replace_mobject_with_target_in_scene:  # Manim's ReplacementTransform, which it is
-            return ReplacementTransform(*args, **kwargs)
+    def __new__(cls, mobject=None, target_mobject=None, path_func=None, path_arc=0, path_arc_axis=OUT,
+                path_arc_centers=None, replace_mobject_with_target_in_scene=False, **kwargs):
+        if cls is Transform and replace_mobject_with_target_in_scene:
+            _transform_options(mobject, target_mobject, path_func, path_arc, path_arc_axis, path_arc_centers,
+                               _on_finish=kwargs.pop("_on_finish", None), use_override=kwargs.pop("use_override", True),
+                               introducer=kwargs.get("introducer", False))
+            return ReplacementTransform(mobject, target_mobject, path_arc=path_arc, path_arc_axis=path_arc_axis,
+                                        **kwargs)
         return super().__new__(cls)
 
-    def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0, path_arc_axis=OUT,
-                 path_arc_centers=None, replace_mobject_with_target_in_scene: bool = False, run_time=1.0,
+    def __init__(self, mobject, target_mobject=None, path_func=None, path_arc: float = 0, path_arc_axis=OUT,
+                 path_arc_centers=None, replace_mobject_with_target_in_scene: bool = False, *, run_time=1.0,
                  rate_func=smooth, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
                  name: str | None = None, remover: bool = False, suspend_mobject_updating: bool = True,
-                 introducer: bool = False, key: str | None = None):
+                 introducer: bool = False, _on_finish=None, use_override=True, key: str | None = None):
+        _transform_options(mobject, target_mobject, path_func, path_arc, path_arc_axis, path_arc_centers,
+                           introducer=introducer, _on_finish=_on_finish, use_override=use_override)
         super().__init__(mobject, target_mobject, path_func=path_func, path_arc=path_arc,
                          path_arc_axis=path_arc_axis, path_arc_centers=path_arc_centers, run_time=run_time,
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
