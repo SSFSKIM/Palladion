@@ -236,7 +236,9 @@ def _check_number(compiler, number) -> None:
                     f"{_name(w)} animates the glyphs of {number!r}, whose value changes on the timeline, and does not "
                     f"end alike on every slot (a slot is a glyph some value shows): {_SERVED}. Give every glyph of "
                     "the number one paint, the same colour or opacity on each (a number, or one expression for all), "
-                    "as `num.set_color(c)` paints the whole number", *site)
+                    "as `num.set_color(c)` paints the whole number; for a colour that follows values, "
+                    "`num.set_color((r, g, b))`, its three sRGB channels in [0, 1], each a number or an expression",
+                    *site)
             continue
         first = next((c for c in changes if not compiler.before(w, c)), None)
         if first is not None or unwritten or shown is None:
