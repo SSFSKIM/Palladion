@@ -173,22 +173,24 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   // Round up for the fixed pixel work and charge a list walk separately.
   // The mini reference uses tiles, not this compute implementation: check
   // both slopes with native timestamps before tuning the dispatch bound.
-  const auto fixed = tail::rates(apple).fixed;
-  const U pixel = apple ? 2'400 : 600;
-  const U visit = apple ? 3'000 : 600;
+  using Price = Cost::Fs;
+  const auto fixed = Price::fs(1'000 * tail::rates(apple).fixed);
+  const U pixel = apple ? 2'400'000 : 600'000;
+  const U visit = apple ? 3'000'000 : 600'000;
   auto& resolve = f.passes[Resolve];
   resolve.cut = CutAxis{"rows", 1, std::nullopt};
-  resolve.cost = Cost{fixed, 0, {{"pixels", pixel + 8 * visit}}};
+  resolve.cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel + 8 * visit)}}};
   f.passes[Arguments].cut = CutAxis{"pages", 1, std::nullopt};
   // Provisional: the M2 Pro 4K × 64 pressure run (984a28be2) took
   // 9.959 us for 22 pages, above the generic dispatch overhead.
-  f.passes[Arguments].cost = Cost{apple ? 16'000'000u : fixed, pixel, {}};
-  f.passes[Tail].cost = Cost{fixed, 0, {{"peak page work ps", 1}}};
+  f.passes[Arguments].cost = Cost{apple ? Price::fs(16'000'000'000ull) : fixed, Price::fs(pixel), {}};
+  // The reservation already priced a page in ps. Convert only its coefficient.
+  f.passes[Tail].cost = Cost{fixed, {}, {{"peak page work ps", Price::fs(1'000)}}};
   // Raster is reported, never divided. Charge the same pixel envelope
   // plus the rounded whole Step3D per triangle (~1M triangles per step).
-  const U triangle = apple ? 20'000 : 9'000;
-  f.passes[Opaque].cost = Cost{fixed, 0, {{"pixels", pixel}, {"opaque", triangle}}};
-  f.passes[Build].cost = Cost{fixed, 0, {{"pixels", pixel}, {"transparent", triangle}}};
+  const auto triangle = Price::fs(apple ? 20'000'000 : 9'000'000);
+  f.passes[Opaque].cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel)}, {"opaque", triangle}}};
+  f.passes[Build].cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel)}, {"transparent", triangle}}};
   f.judged = {{"view pools", {Slot::Readback}}};
   f.capacities = {"nodes", "edges", "tail32", "tail128", "tail512", "tail4096"};
   return f;
