@@ -306,3 +306,24 @@ else:
                 alpha = min(k / 5, 1) if len(xs) > 5 else 1 - k / 5
                 assert ev.style(key, k)[3] == pytest.approx(alpha)
             assert not any(ev.visible(key, k) for k in range(len(xs), 8))
+
+
+    @pytest.mark.parametrize("form,clock", [("member", "manim"), ("shift_scale", "manim"), ("plain", "exact")])
+    def test_the_package_checks_the_published_channel_not_the_private_copies(form, clock, pld_ir, tmp_path):
+        from dataclasses import replace
+        from palladion.ir.diagnostics import DiagnosticError
+
+        scene = _group_scene(form, clock)
+        with bake.forced(scene):
+            samples = bake.record(scene)
+        positions = [v for v in samples.served if v.prop == "translation"]
+        assert [v.at for v in positions] == list(range(5))
+        # Tamper after recording, before the other compile: its built
+        # package has to be checked against the independent log.
+        track, = samples.tracks
+        bad = (*track.values[:2], (42., 0., 0.), *track.values[3:])
+        scene = _group_scene(form, clock)
+        with bake.forced(scene):
+            bake.provide(scene, replace(samples, tracks=(replace(track, values=bad),)))
+            with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS"):
+                golden.Evaluated(pld_ir, scene, tmp_path)
