@@ -104,6 +104,11 @@ void exercise(Job job) {
     ASSERT_NO_FATAL_FAILURE(run(Placement::Centre, base, {.requested=true}));
     ASSERT_NO_FATAL_FAILURE(run(Placement::Lane, lane, {.requested=true}));
     ASSERT_EQ(lane.probes[8], base.view_nodes);
+    ASSERT_EQ(lane.probes[0], raw.probes[1]);
+    ASSERT_EQ(lane.probes[9], raw.probes[9]);
+    ASSERT_EQ(raw.probes[8], base.view_nodes);
+    ASSERT_GT(raw.probes[11], 0u);
+    ASSERT_EQ(raw.probes[6] + raw.probes[14] + lane.probes[6] + lane.probes[14], 0u);
     ASSERT_GT(lane.probes[0], 0u);
     ASSERT_GT(lane.probes[9], lane.probes[8]);
     if (job == Job::Flat) {
@@ -113,6 +118,21 @@ void exercise(Job job) {
       ASSERT_NO_FATAL_FAILURE(exact(base, raw));
     } else {
       ASSERT_NO_FATAL_FAILURE(quality(base, raw, lane, stress));
+      Result solved;
+      ASSERT_NO_FATAL_FAILURE(run(Placement::SolvedLane, solved, {.requested=true}));
+      ASSERT_EQ(solved.entity, lane.entity);
+      ASSERT_EQ(solved.view_nodes, lane.view_nodes);
+      ASSERT_EQ(solved.probes[6] + solved.probes[14], 0u);
+      U changed = 0, codes = 0, peak = 0;
+      for (U k = 0; k < count * 4; ++k) {
+        changed += lane.linear[k] != solved.linear[k];
+        const U diff = std::abs(int(lane.rgba8[k]) - int(solved.rgba8[k]));
+        codes += diff > 0;
+        peak = std::max(peak, diff);
+      }
+      std::cout << "lane Jacobian sensitivity words=" << changed << " codes=" << codes
+                << " peak=" << peak << std::endl;
+      ASSERT_NO_FATAL_FAILURE(quality(base, raw, solved, stress));
     }
   } else {
     ASSERT_TRUE(std::ranges::any_of(raw.entity, [](U id) { return id > 13; }));
@@ -146,3 +166,89 @@ TEST(Placement, Flat) { exercise(Job::Flat); }
 TEST(Placement, Source) { exercise(Job::Source); }
 TEST(Placement, Stress) { exercise(Job::Stress); }
 TEST(Placement, Retry) { exercise(Job::Retry); }
+
+// Half-pixel glossy foil: the raw mean lies exactly on the specular
+// peak, but both covered lanes are far outside the peak. A moving
+// opaque edge hides one of them on alternating steps. Offset the deep
+// stack leftward, always behind the edge, for a failed-pair control.
+TEST(Placement, Foil) {
+  ASSERT_EQ(tk::executor(), "lavapipe");
+  PLD_GPU_OPEN(device, tk::options());
+  ASSERT_TRUE(tk::runsKernels(*device) && device->validationState().api);
+  const auto single = testing::pressure(width, height, 1, 1);
+  const auto stack = testing::pressure(width, height, 1, 4097);
+  std::vector<double> positions{0,-40,0, .5,-40,0, .5,40,0, 0,40,0};
+  std::vector<double> normals;
+  for (double x : {-.2, .2, .2, -.2}) normals.insert(normals.end(), {x,0,std::sqrt(1-x*x)});
+  std::vector<U> indices{0,1,2,0,2,3};
+  flatbuffers::FlatBufferBuilder fb;
+  fb.Finish(schema::CreateMeshDataDirect(fb, &positions, &normals, nullptr, &indices));
+  std::span<const std::uint8_t> foil(fb.GetBufferPointer(), fb.GetSize());
+  auto strip = single.frame->scene3->draws.front();
+  strip.mesh = ir::blake3(foil);
+  strip.entity = 3;
+  strip.material = {{.01f,.01f,.01f,.75f},0,.10f};
+  strip.domain = schema::RadiometricDomain::SceneReferred;
+  auto wall = single.frame->scene3->draws.front();
+  wall.entity = 2;
+  wall.translucent = false;
+  wall.material.base_color = {0,0,0,1};
+  wall.model.resize(steps, wall.model.front());
+  for (U j = 0; j < steps; ++j) {
+    wall.model[j][12] = j % 2 ? -55.75f : -57.f;
+    wall.model[j][14] = 1;
+  }
+  auto pile = stack.frame->scene3->draws.front();
+  pile.model.front()[0] = pile.model.front()[5] = .03125f;
+  pile.model.front()[10] = .125f;
+  pile.model.front()[12] = -30;
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> {
+    if (h == strip.mesh) return foil;
+    return h == wall.mesh ? single.mesh : stack.mesh;
+  };
+  TestStore cache(*device);
+  ShapeCache shapes;
+  auto run = [&](Placement mode, Result& result, bool deep = false, bool share = false) {
+    scene::DescriptionBuilder b;
+    b.view(*single.frame->view);
+    b.light({{0,0,1}, {1,1,1}, .03f});  // keep the peak below AgX clipping
+    b.draw3(strip);
+    b.draw3(wall);
+    if (deep) b.draw3(pile);
+    b.overlay_step({});
+    auto desc = b.finish();
+    ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
+    placement = mode;
+    ASSERT_NO_FATAL_FAILURE(run_graph(*device, nullptr, desc, resources, cache, shapes, {}, result,
+                                      Fold::Whole, Arithmetic::Pinned, false, false,
+                                      {.enabled=true,.requested=true,.share=share}));
+  };
+  Result raw, post, base, lane, shared, fallback;
+  ASSERT_NO_FATAL_FAILURE(run(Placement::Raw, raw));
+  ASSERT_NO_FATAL_FAILURE(run(Placement::Post, post));
+  ASSERT_NO_FATAL_FAILURE(run(Placement::Centre, base));
+  ASSERT_NO_FATAL_FAILURE(run(Placement::Lane, lane));
+  ASSERT_NO_FATAL_FAILURE(run(Placement::Raw, shared, false, true));
+  ASSERT_NO_FATAL_FAILURE(run(Placement::Raw, fallback, true, true));
+  ASSERT_TRUE(fallback.paired_limit);
+  ASSERT_EQ(fallback.attempts, 2u);
+  ASSERT_NO_FATAL_FAILURE(exact(raw, shared));
+  ASSERT_NO_FATAL_FAILURE(exact(raw, fallback));
+  ASSERT_EQ(base.entity, lane.entity);
+  ASSERT_EQ(raw.entity, lane.entity);
+  ASSERT_GT(raw.probes[11], 0u);
+  const U i = (height / 2 + 32) * width + width / 2;
+  ASSERT_EQ(raw.entity[i], 3u);
+  U losses = 0;
+  for (U k = 0; k < count; ++k) {
+    auto error = [&](const Result& r) { return std::abs(int(r.rgba8[k*4]) - int(lane.rgba8[k*4])); };
+    losses += error(raw) > error(base);
+  }
+  std::cout << "foil red centre/raw/post/lane at 160,122";
+  for (auto* r : {&base,&raw,&post,&lane}) std::cout << " " << int(r->rgba8[4*i]);
+  std::cout << " losses=" << losses << " clipped=" << raw.probes[11] << std::endl;
+  EXPECT_GT(losses, 20u);
+  EXPECT_GT(raw.rgba8[4*i], lane.rgba8[4*i] + 40);
+  EXPECT_GT(raw.rgba8[4*i], post.rgba8[4*i]);
+  EXPECT_TRUE(tk::noErrors(*device));
+}

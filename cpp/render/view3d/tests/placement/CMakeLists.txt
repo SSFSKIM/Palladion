@@ -2,7 +2,7 @@ set(v "${PROJECT_SOURCE_DIR}/cpp/render/view3d")
 set(s "${PROJECT_SOURCE_DIR}/shaders/view3d")
 set(g "${CMAKE_CURRENT_BINARY_DIR}/placement")
 set(modules "")
-foreach(name raw_opaque raw_build raw_granted raw_static post_build
+foreach(name raw_opaque raw_build raw_granted raw_static post_build solved_opaque solved_build
              lane_opaque lane_build lane_shallow lane_tail_32 lane_tail_128 lane_tail_512 lane_tail_4096)
   list(APPEND modules "${g}/${name}.slang")
 endforeach()

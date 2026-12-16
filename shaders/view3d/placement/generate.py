@@ -21,18 +21,18 @@ def fixture(view, out):
     cpp = replace(cpp, "  auto* counts = regions::CounterScope::current();",
                   "  if (!build) push.counter = addr(5);\n  auto* counts = regions::CounterScope::current();")
     cpp = replace(cpp, "  const bool build = pass == Build;", """  const bool build = pass == Build;
-  if (placement == Placement::Lane && (!v.glyphs.empty() || c.sizes.slots[Nodes] / 32 >= (1u << 28)))
+  if (lane_replay() && (!v.glyphs.empty() || c.sizes.slots[Nodes] / 32 >= (1u << 28)))
     throw std::logic_error("lane replay requires mesh-only frame and 28-bit pool");""")
     cpp = replace(cpp, "    emit(build ? BuildMesh : OpaqueMesh, mesh.index_count);", """
-    if (!build && placement == Placement::Lane) {
+    if (!build && lane_replay()) {
       if (mesh.index_count > UINT32_MAX / 4) throw std::overflow_error("lane replay");
       emit(OpaqueMesh, mesh.index_count * 4);
     } else emit(build ? BuildMesh : OpaqueMesh, mesh.index_count);""")
     cpp = replace(cpp, "  gpu::RenderPipelineDesc p;", """
-  if (!metal && placement == Placement::Lane) {
+  if (!metal && lane_replay()) {
     if (capture || paired || !requested) throw std::logic_error("fresh requested reference only");
-    x.modules[0] = probe::lane_opaque();
-    x.modules[1] = probe::lane_build();
+    x.modules[0] = placement == Placement::Lane ? probe::lane_opaque() : probe::solved_opaque();
+    x.modules[1] = placement == Placement::Lane ? probe::lane_build() : probe::solved_build();
     x.modules[3] = probe::lane_shallow();
     x.modules[5] = probe::lane_tail_32();
     x.modules[6] = probe::lane_tail_128();
@@ -124,6 +124,8 @@ def shaders(out):
         gScene.nodes[b + 1] = packHalf2(c.b, c.a);
     }
     buildWrite(p, i.draw << 16, float4(0), dp, m | (side << 4));"""))
+    for name in ("opaque", "build"):
+        emit("solved_" + name, "#define SOLVED_LANE\n" + read("lane_" + name))
     shallow = section(read("view_shallow"), "    f.rg = gRes.nodes", "f.ba = gRes.nodes[b + 6];", """    uint side = gRes.nodes[b + 7] >> 4;
     uint color = (side - 1) * 8 + 2*s;
     f.rg = gRes.nodes[color];

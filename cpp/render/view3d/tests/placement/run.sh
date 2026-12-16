@@ -15,7 +15,7 @@ case "$1" in
   configure) TMPDIR="$r" exec nice -n 18 tools/env cmake --preset release -B "$b" \
     -DCMAKE_PROJECT_Palladion_INCLUDE="$PWD/$(dirname "$0")/include.cmake" ;;
   build) TMPDIR="$r" exec nice -n 18 tools/env cmake --build "$b" -j1 --target pld-placement ;;
-  Flat|Source|Stress|Retry)
+  Flat|Source|Stress|Retry|Foil)
     for name in $(compgen -e); do
       case "$name" in
         VK_ADD_LAYER_PATH|VK_LAYER_PATH) ;;

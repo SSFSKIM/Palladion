@@ -34,19 +34,11 @@ void observe(Plane p, VSOut i, uint off) {
 // differences need not span unit axes at the interpolation positions.
 // This moves only the lighting inputs. Keep depth, position and
 // draw ID unchanged, including the original depth-plane derivatives.
-VSOut placed(VSOut i, Plane p, uint mask, uint stored, uint off) {
-    charge(off, 1);
-    charge(off + 1, countbits(stored));
-    if (mask != 15) charge(off + 2, 1);
-    if (stored != mask) charge(off + 3, 1);
-    observe(p, i, off);
-    float2 sum = float2(0);
-    [ForceUnroll] for (uint s = 0; s < 4; ++s)
-        if ((mask & (1u << s)) != 0) sum += kSamplePos4[s];
-    float2 delta = floor(i.pos.xy) + sum / float(max(1u, countbits(mask))) - p.at;
+VSOut transport(VSOut i, Plane p, float2 target, uint off) {
+    float2 delta = floor(i.pos.xy) + target - p.at;
     float det = p.dx.x * p.dy.y - p.dy.x * p.dx.y;
     float energy = dot(p.dx,p.dx) + dot(p.dy,p.dy);
-    if (mask != 0 && abs(det) > max(0.0001, energy * .01) && isfinite(det)) {
+    if (abs(det) > max(0.0001, energy * .01) && isfinite(det)) {
         float2 uv = float2(delta.x*p.dy.y - delta.y*p.dy.x,
                            p.dx.x*delta.y - p.dx.y*delta.x) / det;
         float3 n = p.n + p.nx * uv.x + p.ny * uv.y;
@@ -64,9 +56,25 @@ VSOut placed(VSOut i, Plane p, uint mask, uint stored, uint off) {
     return i;
 }
 
+VSOut placed(VSOut i, Plane p, uint mask, uint stored, uint off) {
+    charge(off, 1);
+    charge(off + 1, countbits(stored));
+    if (mask != 15) charge(off + 2, 1);
+    if (stored != mask) charge(off + 3, 1);
+    observe(p, i, off);
+    if (!mask) { charge(off + 6, 1); return i; }
+    float2 sum = float2(0);
+    [ForceUnroll] for (uint s = 0; s < 4; ++s)
+        if ((mask & (1u << s)) != 0) sum += kSamplePos4[s];
+    return transport(i, p, sum / float(countbits(mask)), off);
+}
+
 // Independent unit-grid control for lavapipe only: ordinary varyings
 // evaluated at the centre. Do not use a mask centroid to select a lane.
 VSOut sampleAt(VSOut i, Plane p, uint s, uint off) {
+#ifdef SOLVED_LANE
+    return transport(i, p, kSamplePos4[s], off);
+#else
     float2 uv = kSamplePos4[s] - .5;
     float3 n = p.n + uv.x * p.nx + uv.y * p.ny;
     float4 w = p.w + uv.x * p.wx + uv.y * p.wy;
@@ -76,4 +84,5 @@ VSOut sampleAt(VSOut i, Plane p, uint s, uint off) {
         i.nrm = n;
     } else charge(off + 6, 1);
     return i;
+#endif
 }
