@@ -132,10 +132,12 @@ def withdraw(request: int) -> bytes:
 
 
 def turn(request: int, call: int, grant: int, payload: bytes,
-         query: tuple[int, bytes, str] | None = None) -> bytes:
+         query: tuple[int, bytes, str] | None = None, *, selector: bytes | None = None) -> bytes:
     """A session's Turn: the answer to call `call`, or with `query` = (index, read, state) a
     read query in it; `grant` echoes the latest grant the daemon sent in that call."""
-    floor = len(payload) + (len(query[1]) + len(query[2].encode()) if query else 0)
+    if selector is not None and query is None:
+        raise ValueError("a selector belongs to a query, not an answer")
+    floor = len(payload) + len(selector or b"") + (len(query[1]) + len(query[2].encode()) if query else 0)
     if floor > MAX_MESSAGE:
         raise ProtocolError(f"a message of at least {floor} bytes is over the limit of {MAX_MESSAGE}")
     b = flatbuffers.Builder(256 + floor)
@@ -144,10 +146,13 @@ def turn(request: int, call: int, grant: int, payload: bytes,
         index, read, state = query
         read_off = b.CreateByteVector(read)
         state_off = b.CreateString(state)
+        selector_off = b.CreateByteVector(selector) if selector is not None else None
         w.QueryStart(b)
         w.QueryAddIndex(b, index)
         w.QueryAddRead(b, read_off)
         w.QueryAddState(b, state_off)
+        if selector_off is not None:
+            w.QueryAddSelector(b, selector_off)
         query_off = w.QueryEnd(b)
     payload_off = b.CreateByteVector(payload)
     w.TurnStart(b)

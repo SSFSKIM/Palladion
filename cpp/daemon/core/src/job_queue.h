@@ -37,6 +37,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -56,6 +57,7 @@ struct TurnIn {
   Bytes read;
   std::string state;
   Bytes payload;
+  std::optional<Bytes> selector = std::nullopt;
 };
 
 // The channel of one Calls::Yes job to its client. The job's thread calls call(); the
@@ -120,7 +122,7 @@ class SessionChannel final : public Session {
   std::uint64_t grant_ = 0;          // the grant the client's next turn must echo; 0 none
   std::set<std::uint64_t> issued_;   // every grant sent in this session
   std::uint32_t next_index_ = 0;
-  std::set<std::pair<Bytes, std::string>> asked_;  // this call's (read, state) pairs
+  std::set<std::tuple<Bytes, std::string, std::optional<Bytes>>> asked_;  // this call's query identities
   std::vector<std::uint32_t> served_;
   std::optional<TurnIn> turn_;
 

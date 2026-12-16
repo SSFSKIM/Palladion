@@ -1568,8 +1568,35 @@ class Query(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # Query
+    def Selector(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 1))
+        return 0
+
+    # Query
+    def SelectorAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint8Flags, o)
+        return 0
+
+    # Query
+    def SelectorLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Query
+    def SelectorIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
 def QueryStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def QueryAddIndex(builder, index):
     builder.PrependUint32Slot(0, index, 0)
@@ -1582,6 +1609,12 @@ def QueryStartReadVector(builder, numElems):
 
 def QueryAddState(builder, state):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(state), 0)
+
+def QueryAddSelector(builder, selector):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(selector), 0)
+
+def QueryStartSelectorVector(builder, numElems):
+    return builder.StartVector(1, numElems, 1)
 
 def QueryEnd(builder):
     return builder.EndObject()

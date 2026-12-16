@@ -34,6 +34,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -91,9 +92,9 @@ enum class Replay : bool { No, Yes };
 // frame state, no lock another job waits on.
 enum class Calls : bool { No, Yes };
 
-// One read query of a call: its index within the call and what it reads, (read, state):
+// One read query of a call: its index within the call and what it reads, (read, state, selector):
 // `read` in the job's own encoding, `state` a tag of the job's closed set. The daemon
-// checks only the envelope (the index, both written and not empty, the pair not asked
+// checks only the envelope (the index, read and state written and not empty, the triple not asked
 // before in this call, compared byte for byte, so the job must refuse any spelling of a
 // read that is not its one canonical form); the job judges the rest and refuses what it
 // cannot serve by throwing JobError.
@@ -102,6 +103,7 @@ struct SessionQuery {
   std::span<const std::uint8_t> read;
   std::string_view state;
   std::span<const std::uint8_t> payload;
+  std::optional<std::span<const std::uint8_t>> selector = std::nullopt;
 };
 
 // What Session::call throws when the session is over before the call's answer: a turn

@@ -165,8 +165,8 @@ class SessionCall:
         self._index = 0
         self.answered = False
 
-    def query(self, read: bytes, state: str, payload: bytes = b"") -> bytes:
-        """Reads (read, state) from the job's state as of this call. `read` is the job's own
+    def query(self, read: bytes, state: str, payload: bytes = b"", *, selector: bytes | None = None) -> bytes:
+        """Reads (read, state, selector) from the job's state as of this call. `read` is the job's own
         encoding of what is read, `state` a tag of its closed set; the returned value echoes
         both, and one that does not ends the session. Whatever ends the session here (the
         daemon's Result, a lost or stalled connection, the deadline) ends the handler too: it
@@ -178,7 +178,7 @@ class SessionCall:
         index, c = self._index, self._client
         try:
             c._send_turn(self._job, protocol.turn(self._request, self.number, self._grant, payload,
-                                                   (index, bytes(read), state)))
+                                                   (index, bytes(read), state), selector=selector))
             msg = c._await_daemon_turn(self._job, self._deadline, time.monotonic())
         except BaseException as e:  # noqa: BLE001 - carried out of the handler whole
             raise _SessionAbort(e) from None

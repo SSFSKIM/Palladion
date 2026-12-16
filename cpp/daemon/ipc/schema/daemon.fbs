@@ -118,7 +118,7 @@ table ProtocolError {
 // next turn, a query or the answer alike, echoes it, and a grant is consumed once. A
 // call's first query has index 0 and each next one the index after the last served. A
 // turn with a stale, reused or missing grant, another call's number, a wrong index, a
-// repeated (read, state) within its call, or that arrives while the daemon
+// repeated (read, state, selector) within its call, or that arrives while the daemon
 // holds the turn or after the answer, is refused by name: the job fails with that reason
 // and its Result says so. A Turn on a connection whose request has no session is a
 // protocol error.
@@ -131,7 +131,7 @@ table Call {
   payload: [ubyte];
 }
 
-// A read query: what it reads is (read, state). `read` names the read in the job's own
+// A read query: what it reads is (read, state, selector). `read` names the read in the job's own
 // encoding (one canonical spelling per read, which the job enforces); `state` is a tag
 // from the job's closed set of states. Both are always written: an absent or empty one is
 // refused. Neither the daemon's loop nor the client's transport reads inside them.
@@ -139,6 +139,7 @@ table Query {
   index: uint32;
   read: [ubyte];
   state: string;
+  selector: [ubyte];  // session.build's query-only "selected" state; absent on every earlier tag
 }
 
 // Client to daemon: the client's turn in call `call`, a query when `query` is present,

@@ -443,6 +443,7 @@ void Server::on_turn(Conn& c, const wire::Turn& t) {
     in.index = q->index();
     if (q->read()) in.read.assign(q->read()->begin(), q->read()->end());
     if (q->state()) in.state = q->state()->str();
+    if (q->selector()) in.selector.emplace(q->selector()->begin(), q->selector()->end());
   }
   if (t.payload()) in.payload.assign(t.payload()->begin(), t.payload()->end());
   c.session->offer(std::move(in), c.read_from);

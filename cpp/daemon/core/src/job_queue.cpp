@@ -122,7 +122,7 @@ Bytes SessionChannel::call(std::span<const std::uint8_t> payload, const Serve& s
     turn_.reset();
     if (!turn.query) return std::move(turn.payload);  // offer() has made the phase Working
     lock.unlock();
-    const SessionQuery query{turn.index, turn.read, turn.state, turn.payload};
+    const SessionQuery query{turn.index, turn.read, turn.state, turn.payload, turn.selector};
     Bytes value = serve(query);  // on this thread: the job's own time, uncharged to the client
     lock.lock();
     if (ended_) throw_ended_locked();
@@ -199,9 +199,10 @@ void SessionChannel::offer(TurnIn turn, SteadyClock::time_point arrived) {
     }
     if (turn.read.empty()) return refuse_locked("query " + std::to_string(turn.index) + " names no read");
     if (turn.state.empty()) return refuse_locked("query " + std::to_string(turn.index) + " has no state tag");
-    if (!asked_.emplace(turn.read, turn.state).second) {
-      return refuse_locked("query " + std::to_string(turn.index) + " repeats an earlier query's (read, state) in call " +
-                           std::to_string(call_));
+    if (!asked_.emplace(turn.read, turn.state, turn.selector).second) {
+      const char* identity = turn.selector ? "(read, state, selector)" : "(read, state)";
+      return refuse_locked("query " + std::to_string(turn.index) + " repeats an earlier query's " + identity +
+                           " in call " + std::to_string(call_));
     }
   }
   // Accepted: the grant is consumed, and the client's interval ends where the loop last
