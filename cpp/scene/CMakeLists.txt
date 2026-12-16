@@ -59,14 +59,46 @@ pld_scene_kit(pld_scene_corpus_test)
 
 # The sparse fixture (D9): glyph tiling with one glyph moving, by cpp/eval/tests/'s tiling writer
 # (glyph_tiling.cpp, compiled from where it is and never edited) and the typesetting library.
-pld_test(pld_scene_sparse_test SOURCES tests/sparse_test.cpp "${CMAKE_SOURCE_DIR}/cpp/eval/tests/glyph_tiling.cpp"
-  DEPS pld_scene pld_ir_build pld_typeset)
+# One binary (hand runs take it whole), run by ctest as shards: gtest's own sharding (GTEST_TOTAL_SHARDS,
+# GTEST_SHARD_INDEX) gives each test to exactly one shard, so the preset's ctest jobs run them across cores, as the
+# loop's model test is run (cpp/render/loop). Whole on one core the sanitize build took about 888 s of the hosted gate's
+# lane, the suite's heaviest test. gtest deals the tests in their order, round robin; measured under the sanitize preset
+# on palladion-eng1 (alone) at f294daa56 the tests take 11.0, 9.7, 5.0, 2.3, 1.6, 115.6, 0 (release only) and 475.8 s,
+# so three shards reach the floor, the last test (ACameraMoveLeavesTheNodesUnderTheViewGroupResident) with its deal:
+# 13.3, 487.1 and 120.6 s; in release 34.2, 14.0, 3.8, 0.3, 0.2, 60.8, 25.5 and 53.0 s, dealt as 60.0, 67.2 and
+# 64.6 s. Each shard's COST is its measured seconds, so ctest starts the long one first. A test added
+# ahead of these deals them again: remeasure when the slowest shard moves off its floor (the cover check holds whatever
+# the deal). Each shard names its filter (`*`), so a GTEST_FILTER left in the environment cannot drop tests from it.
+# pld_scene_sparse_shards_cover reads the shards as ctest registered them and fails unless they are indices 0 to N-1 of
+# N, each once, each running this binary over every test (tests/shards_cover.cmake).
+add_executable(pld_scene_sparse_test tests/sparse_test.cpp "${CMAKE_SOURCE_DIR}/cpp/eval/tests/glyph_tiling.cpp")
+target_compile_options(pld_scene_sparse_test PRIVATE -Wall -Wextra)
+target_link_libraries(pld_scene_sparse_test PRIVATE pld_scene pld_ir_build pld_typeset GTest::gtest_main)
 pld_scene_kit(pld_scene_sparse_test)
+set(_pld_scene_sparse_shards 3)
+if(PALLADION_SANITIZE)
+  set(_pld_scene_sparse_costs 13 487 121)
+else()
+  set(_pld_scene_sparse_costs 60 67 65)
+endif()
 # The corpus and the sparse fixture compare every mode with the self-check on in release, whatever
 # route ctest is run by (the release test preset sets the same); a Debug build has it on always.
 # Under the sanitizer a few costly cases run smaller or with the self-check on for one walk
 # (tests/corpus.h, kSanitized).
-set_tests_properties(pld_scene_corpus_test pld_scene_sparse_test PROPERTIES ENVIRONMENT "PALLADION_SELF_CHECK=1")
+set_tests_properties(pld_scene_corpus_test PROPERTIES ENVIRONMENT "PALLADION_SELF_CHECK=1")
+math(EXPR _pld_scene_sparse_last "${_pld_scene_sparse_shards} - 1")
+foreach(i RANGE ${_pld_scene_sparse_last})
+  add_test(NAME pld_scene_sparse_test_shard_${i} COMMAND pld_scene_sparse_test --gtest_filter=*)
+  list(GET _pld_scene_sparse_costs ${i} _pld_scene_sparse_cost)
+  set_tests_properties(pld_scene_sparse_test_shard_${i} PROPERTIES
+    ENVIRONMENT "PALLADION_SELF_CHECK=1;GTEST_TOTAL_SHARDS=${_pld_scene_sparse_shards};GTEST_SHARD_INDEX=${i}"
+    COST ${_pld_scene_sparse_cost})
+endforeach()
+add_test(NAME pld_scene_sparse_shards_cover
+  COMMAND ${CMAKE_COMMAND} -DCTEST=${CMAKE_CTEST_COMMAND} -DBUILD=${CMAKE_BINARY_DIR}
+          -DBIN=$<TARGET_FILE:pld_scene_sparse_test> -DDIR=${CMAKE_CURRENT_BINARY_DIR}
+          -DPREFIX=pld_scene_sparse_test_shard_ -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/shards_cover.cmake)
+set_tests_properties(pld_scene_sparse_shards_cover PROPERTIES TIMEOUT 120)
 
 # pld-scene's measurement commands run on a package's edges (one with an empty overlay step).
 pld_test(pld_scene_tool_test SOURCES tests/tool_test.cpp DEPS pld_scene pld_ir_build)
