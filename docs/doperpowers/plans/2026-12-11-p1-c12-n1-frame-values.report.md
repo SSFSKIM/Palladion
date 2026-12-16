@@ -1824,3 +1824,23 @@ D19's choice was made once per frame (`Writer::carry_`), once per advance and on
   - W-math at 1 step: later frames.
 - **Reading.** `table3.py` reads the rows back. A head's figure is the median of its per-seed rows.
 - **Before booking.** The links must be rebuilt at the head that is booked.
+
+### The peer's retime and where its +1.3% went (side branch `c12/n1-m3d-lean`, from `75c226c18`)
+
+The peer's retime of W-math at 8 steps (steady frames, median of 12 plain-lld links per head) put M3d `ab530b5a2` at 1.1848 against the base `aba038f61`'s 1.1698 (+1.3%, p 0.157), and M3c `d385638e4` at 1.2001; first frames 2.14 against 8.61 ms. Its per-phase split (`n1_frame_split_ms`, medians over seeds) put the gap in `varies`: 0.1982 against 0.1720 (#421 0.1658), while list_hash fell 0.018 and the walk 0.004.
+
+- **The lean visit store (`f89c2b9d2`).** A kept step's last walk (`Kept::walked_at`) in place of a stamp per slot it saw: a slot a walk does not visit is hidden, and showing it again runs its paint step (inherited visibility), which stamps it after that walk. The moved stamps are a separate array, sized and read only where the package can move a draw (`Clock::moves`). On W-math the per-slot store never ran (no moves_only draw), so it is a simplification, not the gap.
+- **The varies cut (`eb0fac0e0`).** Counting-only binaries (never committed; MacBook, W-math at 8 steps, 5,642 frames, self-check off) show the query work level: per frame 8.0 `Varies::steps` calls on each head, 21,327 slots scanned against M3c's 21,313, 377 tracks searched (`clips_vary`) on both, 4,134 steps answered against 4,137, no read evaluated; only the spans differ (8 shutter-step hops summing to a frame against 8 frame-long hops), which changes clips_vary's exit for under one track per frame. The difference is order: a worker with a scene per step asked its 8 queries together; the one scene asked each after the walk and hash of the step before, which evict Varies' tables. `Worker::State::plan()` asks every hop of the frame back to back before the writer runs, and `advance()` takes the answer whose (from, to) is its own (a replay's hop to t_0 asks afresh). The counts after the cut equal M3d's by construction; whether `varies` returns to the base's level is the 24-seed retime's to show.
+- **Review.** Medium read of `75c226c18..eb0fac0e0`: no keep-test or hop-selection fault (the equivalence argument, `Clock::moves`, and the planned answers' endpoints all checked); one Important, the worker's state omitted the kept hop answers, fixed in `f3f1f4a73` (its diff-only read: correct).
+- **Checks at `86b0f386a` (the code of `f3f1f4a73` and `lean.sh`), palladion-cpu, untimed:** release `ctest -R pld_scene` 6 of 6 self-check off (12:51Z) and on (12:54Z); the sanitize preset 6 of 6 (13:04Z); twelve shuffled links (13:04Z). MacBook: 6 of 6 both ways at `eb0fac0e0`; at `f3f1f4a73` 6 of 6 off, and on 5 of 6 with `pld_scene_sparse_test` at its own 600 s timeout under a one-minute load of 225 (the x86 run above is the record).
+- **Disassembly (seed 1's links, x86-64; shape, not time):** size B / instructions / stack stores / stack loads.
+
+| function | base `aba038f61` | #421 `d385638e4` | M3d `dcae33086` | lean `86b0f386a` |
+|---|---|---|---|---|
+| the exact walk's per-node lambda (`overlay_step_exact`'s `$_3`) | (no exact walk; the walk's `$_3` 5,794 / 1,377 / 66 / 174) | 4,966 / 1,141 / 62 / 139 | 5,285 / 1,194 / 61 / 165 | 5,227 / 1,176 / 59 / 153 |
+| `overlay_step_exact` | — | 12,538 B | 12,567 / 2,642 / 202 / 416 | 12,554 / 2,640 / 199 / 417 |
+| the camera walk's lambda (`$_5`) | — | 9,035 B | 9,075 / 1,993 / 120 / 226 | 9,056 / 2,001 / 105 / 202 |
+| `Worker::State::advance` | 1,518 / 371 / 27 / 25 | 1,532 B | 820 / 187 / 10 / 12 | 1,136 / 270 / 11 / 17 |
+| `Varies::steps`, `still_holds_exact`, `keeps_plain`, `Leaf4Hasher::hash`, `leaf_group_hash` | | | identical to lean | |
+
+#421's column is from its links of the earlier record (they are gone from palladion-cpu since); `advance` grew by the planned hops' lookup, which runs once per step.
