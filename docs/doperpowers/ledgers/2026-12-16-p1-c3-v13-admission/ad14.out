@@ -21,3 +21,16 @@ Additional non-suspending tracer control, updater_calls.json:
 resume_counts: a single .animate on P with suspend_mobject_updating=False (two levels)
 Main and A both refuse at _refuse_frame_clock (0 built, 0 right builds lost).
 This is distinct from the forced-bake parity test, which does build.
+
+Owner scope of the unequal tail, not a run. Static floor on the 4,102
+[5,245] reference subset: 14 [17] scenes [files] (20 subjects) have a
+FadeOut ending before its play, including 1 [2] among 778 of the original
+792 exact passes found in that copy. Only 1 [1] has an updater directly
+on such a subject (S11_TwoDSetup, two subjects); 0 [0] of the matched
+exact passes. No tail reader was found in that scene (static, unmeasured).
+Most play-level run_time overrides give the same duration to all siblings.
+Helpers, generated groups, dynamic handles and overrides can evade the
+match. Suspension of the original does not imply that the fade's copies
+stop taking their updater calls; rows 36–38 above cover the distinction.
+Source digest, fade_tail.jsonl:
+4c6fa3a637ef61532319a95e70d607ae31c92097c740bcc012e72617b483ccd7
