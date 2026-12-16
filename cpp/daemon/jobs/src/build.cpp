@@ -67,6 +67,7 @@ const char* status_name(std::int32_t status) {
     case PLD_TS_ERR_LIMIT: return "PLD_TS_ERR_LIMIT";
     case PLD_TS_ERR_GLYPH: return "PLD_TS_ERR_GLYPH";
     case PLD_TS_ERR_INTERNAL: return "PLD_TS_ERR_INTERNAL";
+    case PLD_TS_ERR_VERSION: return "PLD_TS_ERR_VERSION: the linked library's ABI version or request size is not this program's";
     default: return "PLD_TS_ERR";
   }
 }

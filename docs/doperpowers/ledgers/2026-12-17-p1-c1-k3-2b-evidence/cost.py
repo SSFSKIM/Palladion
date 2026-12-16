@@ -86,7 +86,8 @@ def measure_rows(strings: list[str], scratch: Path) -> list[dict]:
     """Per new string, the daemon's structured measure of kind 4 against math's, cold (an
     empty cache), through the client, one batch each of the distinct strings."""
     sys.path.insert(0, str(ROOT / "python"))
-    from palladion.client import Client, Math, Roots, TexParagraph
+    from palladion.client import Client, Math, Roots, measure_item
+    from palladion.tex import Tex
 
     out = []
     for kind in ("tex", "math"):
@@ -98,7 +99,8 @@ def measure_rows(strings: list[str], scratch: Path) -> list[dict]:
         try:
             c = Client(roots=Roots(project=root, cache=run / "cache")).connect()
             c.measure([Math("x")])  # the daemon up and warm before timing
-            reqs = [TexParagraph(s, "center", (0, len(s.encode())), structure=True) if kind == "tex"
+            # a paragraph's request as the SDK makes it (its markers from the one resolution)
+            reqs = [measure_item(Tex(s)._request(), structure=True) if kind == "tex"
                     else Math(r"\text{" + s + "}", structure=True)
                     for s in strings]
             t0 = time.perf_counter()

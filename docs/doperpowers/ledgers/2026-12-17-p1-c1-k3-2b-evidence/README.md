@@ -126,20 +126,30 @@ reading outlines from the keyed cache is not worth proposing on these numbers.
 
 `tests/parity/camera/s14/statement.py` builds S14's whole translation (`--full`, which
 builds since 2b) and compares frames 0, 1, 2, 3, 4, 5, 10 and 20 (call 0 fades the
-statement from t = 0) with the pinned release's PNGs (a blob, checked by hash). The gate
-job `k3-s14-statement` runs it on a GPU host. A first run with Tier 0's CPU renderer on
-palladion-eng3 (`s14-statement-cpu.json`), the statement's two lines:
+statement from t = 0) with the pinned release's PNGs (a blob, checked by hash), over the
+whole frame and over each band of Manim's frame 0's ink. The gate job `k3-s14-statement`
+ran it on palladion-l4-spot2 (Vulkan) at d7eb2961b (`s14-statement-l4.json`; Tier 0's CPU
+renderer on palladion-eng3 gave the same frame-0 numbers). A band's aligned IoU is its ink
+masks' after the best whole-pixel shift within 4px:
 
-| band (rows) | frame 0 offset (px) | aligned IoU | aligned mean difference (codes) |
-|---|---|---|---|
-| line 1 (213–268) | −0.43, +3.28 | 0.84 | 3.07 |
-| line 2 (282–333) | +0.76, +3.11 | 0.60 | 3.52 |
+| band (rows) | holds | frame 0 | frame 10 | frame 20 |
+|---|---|---|---|---|
+| 1 (213–268) | the statement's line 1, the `Tex` | 0.837 | 0.838 | 0.833 |
+| 2 (282–333) | its line 2 | 0.851 | 0.852 | 0.859 |
+| 3 (414–499) | the system's line 1 (`MathTex`) | 0.879 | 0.876 | 0.981 |
+| 4 (541–630) | the system's line 2 | 0.906 | 0.913 | 0.956 |
+| 5 (711–773) | the choices (`MathTex`) | 0.913 | 0.876 | gone |
+| 6 (1002–1039) | the credit, a `Text` | 0.16 | 0.16 | 0.16 |
 
-The statement sits 3px lower than Manim's, as the system below it does: the choices sit
-3px higher, so the 6px are the `MathTex` system's and choices' (not a `Tex`). Its fade
-keeps Manim's progress: our ink is 0.993 to 0.995 of Manim's in frames 0, 10 and 20. The
-credit (a `Text`, not a `Tex`) is 52px wider than Pango's. The GPU run's numbers replace
-these when it is made.
+The statement's glyphs agree with Manim's: aligned mean differences 3.4 and 1.2 codes on
+its two lines. It sits 3px lower, and the choices 3px higher: Manim's arrangement holds
+the system and the choices 6px further apart, the `MathTex` system's or choices' extent,
+not the `Tex`'s. The fade keeps Manim's progress: the statement's ink is 0.99 of Manim's
+in every frame (line 2 0.93 at frame 20, where the transformed system enters its band).
+The credit is a face difference of `Text` (our Latin Modern against the Noto Serif
+fontconfig gives Manim's default, 85px wider at 1080p), which open PR #444 changes; it is
+re-scored after #444 lands. The whole frame's mean difference is 4.02 codes at frame 0 and
+2.99 at frame 20.
 
 ## Reproduction
 

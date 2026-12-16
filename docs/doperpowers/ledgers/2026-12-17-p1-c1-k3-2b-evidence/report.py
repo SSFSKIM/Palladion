@@ -17,7 +17,10 @@ material against LaTeX's widest natural line (a `\\parbox` or `minipage` case: t
 box's width). Lines: each item's line index against LaTeX's lines, with the baseline of
 a line the median of its text items' (a math request has no line index, so before 2b
 every case is one line); a box case's lines that hold text against the text items
-grouped by baseline (an item's line index is the paragraph's, which holds the box). Text: the letters and digits of the text items (words and runs
+grouped by baseline (an item's line index is the paragraph's, which holds the box). A
+line with no text item has no baseline, and its gaps are not compared. A reply of 2b's
+without line indices is unmeasured, a failure; before 2b a math reply is one line whose
+text is not read, so a one-line case's success then rests on its width. Text: the letters and digits of the text items (words and runs
 in a text font) against those of LaTeX's text-font characters outside mathematics."""
 import json
 import re
@@ -78,8 +81,10 @@ def rows_of(case, res):
     return [(y, "".join(t for _, t in sorted(v))) for y, v in sorted(rows.items())]
 
 
-def judge(case, res, latex):
-    """(success, why, width delta, worst baseline gap delta, lines ours, lines LaTeX)."""
+def judge(case, res, latex, paragraph: bool):
+    """(success, why, width delta, worst baseline gap delta, lines ours, lines LaTeX).
+    `paragraph`: the side is 2b's, whose every item has a line; a reply without them is
+    unmeasured, a failure, never a one-line success."""
     if res is None or res.get("status") != "ok":
         return False, "refused", None, None, None, None
     if latex.get("box"):  # the box's lines that hold text, and the box's width
@@ -89,7 +94,9 @@ def judge(case, res, latex):
     else:
         want = latex["lines"]
         ours = lines_of(case, res)
-        if ours is None:  # a math request: one line
+        if ours is None and paragraph:
+            return False, "unmeasured", None, None, None, len(latex["lines"])
+        if ours is None:  # a math request before 2b: one line, its text not read
             ours = [(None, None)]
         lw = max(ln["natural"] for ln in latex["lines"])
     lt = [ln["text"] for ln in want]
@@ -119,8 +126,8 @@ def main(argv):
         before[cid]["_source"] = req["tex"]
     rows = []
     for cid, case in frozen.items():
-        a = judge(case, after.get(cid), latex[cid])
-        b = judge(case, before.get(cid), latex[cid])
+        a = judge(case, after.get(cid), latex[cid], True)
+        b = judge(case, before.get(cid), latex[cid], False)
         rows.append((cid, case, a, b))
         if "--failures" in argv and not a[0]:
             print("FAIL", cid, sorted(case["sets"]), a[1:], json.dumps(case["source"][:90]), file=sys.stderr)

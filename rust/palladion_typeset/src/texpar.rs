@@ -756,7 +756,38 @@ impl Ctx<'_> {
             }
             match kind {
                 K::TokenWhiteSpace | K::TokenLineBreak => {
-                    if self.skip_next_space || self.read.inserted(self.range(&elem)) {
+                    let r = self.range(&elem);
+                    if self.read.inserted(r) {
+                        continue;
+                    }
+                    // a marker in a run of spaces: TeX reads the spaces on each side of its
+                    // `\special` as tokens of their own, so each side sets a space, and a
+                    // control word's skipped space is only one before the marker
+                    // (`Tex("one ", " two")`, `Tex(r"A\quad", " B")`)
+                    let cuts: Vec<u32> = self.markers.iter().copied().filter(|&m| m >= r.0 && m < r.1).collect();
+                    if !cuts.is_empty() && !text_of(&elem).contains('\n') {
+                        let mut ends = cuts.clone();
+                        ends.push(r.1);
+                        let mut at = r.0;
+                        let mut set = false;
+                        for &e in &ends {
+                            let skip = at == r.0 && self.skip_next_space && cuts[0] != r.0;
+                            if e > at && !skip && c.started {
+                                if set {
+                                    c.spaced = false;
+                                }
+                                if !c.spaced || c.open {
+                                    c.space(c.sf, true)?;
+                                    c.space_at = at;
+                                    set = true;
+                                }
+                            }
+                            at = e;
+                        }
+                        self.skip_next_space = false;
+                        continue;
+                    }
+                    if self.skip_next_space {
                         continue;
                     }
                     let had = c.newlines;
@@ -940,7 +971,10 @@ impl Ctx<'_> {
         let body = (self.range(open).1, self.range(close).0);
         let src = &self.read.text[body.0 as usize..body.1 as usize];
         let ts = crate::math::typeset_in(src, true)?;
-        self.formulas.push(Formula { ts, range, body: Some(body.0), scale: 1.0 });
+        // at the size in force (`{\\Huge … $x^2$}`), the 10pt formula scaled whole: LaTeX's own
+        // script sizes at other sizes (\\DeclareMathSizes) are not modelled
+        let scale = c.style.size_pt() / 10.0;
+        self.formulas.push(Formula { ts, range, body: Some(body.0), scale });
         c.cur_word += 1;
         c.push(H::Math(self.formulas.len() - 1));
         c.cur_word += 1;
@@ -1137,6 +1171,35 @@ impl Ctx<'_> {
                                 let st = Style { shape: Shape::Sl, ..c.style };
                                 self.code(c, st.font()?, 0o44, range)?;
                                 continue;
+                            }
+                            // what OT1 has no slot for, LaTeX's escapes set otherwise: `\$` is cmr's
+                            // own dollar; `\{`, `\}`, `\textbackslash` and `\_` come from
+                            // mathematics (`\ensuremath`, `\textunderscore`'s rule); `\textasciicircum`
+                            // and `\textasciitilde` are accents over nothing
+                            if !c.style.tt {
+                                let math = match ch {
+                                    '{' => Some("\\lbrace"),
+                                    '}' => Some("\\rbrace"),
+                                    '\\' => Some("\\backslash"),
+                                    '_' => Some("\\_"),
+                                    _ => None,
+                                };
+                                if let Some(tex) = math {
+                                    self.symbol_formula(c, tex, range)?;
+                                    continue;
+                                }
+                                match ch {
+                                    '$' => {
+                                        self.code(c, font, 0o44, range)?;
+                                        c.sf = crate::textmode::space_factor(c.sf, crate::textmode::sfcode(ch));
+                                        continue;
+                                    }
+                                    '^' | '~' => {
+                                        self.accent(c, font, if ch == '^' { 0o136 } else { 0o176 }, None, range)?;
+                                        continue;
+                                    }
+                                    _ => {}
+                                }
                             }
                             match ot1(ch, c.style.tt) {
                                 Some(Ot1::Code(code)) => self.code(c, font, code, range)?,

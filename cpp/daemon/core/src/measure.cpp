@@ -380,8 +380,14 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs,
   // Owned from here, so nothing below that throws leaks the arena (Y6's deleter).
   const std::unique_ptr<PldTsResults, decltype(&pld_typeset_free)> results(raw, &pld_typeset_free);
   if (status == PLD_TS_ERR_VERSION) {
-    throw JobError("the typesetting library refused the batch: " + typeset_abi_mismatch() +
-                   " (or its request size differs)");
+    // the version, else the request's size: the library takes neither but its own
+    std::string why = typeset_abi_mismatch();
+    if (why.empty()) {
+      why = "this program's PldTsRequest is " + std::to_string(sizeof(PldTsRequest)) +
+            " bytes under ABI version " + std::to_string(PLD_TS_ABI_VERSION) +
+            ", the version the linked library reports, so the library's request is another size";
+    }
+    throw JobError("the typesetting library refused the batch (PLD_TS_ERR_VERSION): " + why);
   }
   if (status != PLD_TS_OK || results == nullptr) {
     throw JobError("the typesetting library refused the batch (status " + std::to_string(status) + ")");

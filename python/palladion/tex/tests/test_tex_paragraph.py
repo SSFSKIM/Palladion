@@ -25,6 +25,7 @@ import pytest
 from palladion import runner
 from palladion.client import Client, Roots, TexParagraph, default_daemon
 from palladion.ir import container
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir import schema_fb as fb
 from palladion.mobject import using_measure_provider
 from palladion.mobject.typeset import TypesetRequest
@@ -165,8 +166,13 @@ def test_a_numerator_isolate_selects_the_numerator_alone(daemon) -> None:
     `\\frac{x}{y}` with "x" here."""
     recorded = MANIM["frac_isolate"]
     eq = Tex(*recorded["strings"], **recorded["kwargs"])
+    # the isolate is a group of the one resolution, whose markers the request carries
+    # (`$\frac{` is 7 bytes): without it the request has the part's markers alone
+    [(tex, span)] = eq._resolution.isolated[0]
+    assert tex == "x" and (span.start, span.end) == (7, 8)
+    assert eq._request().markers == (0, 7, 8, 13) and Tex(*recorded["strings"])._request().markers == (0, 13)
     iso = eq.get_part_by_tex("x")
-    assert _chars(eq, iso) == ["x"]
+    assert [g.item.source for g in iso] == [(7, 8)] and _chars(eq, iso) == ["x"]
     assert [len(p) for p in eq] == [3] and _ours(eq) == _manims_groups_of(eq, recorded)
     bar = next(g for g in eq[0] if g.item.rule)
     assert not any(g is bar for g in iso)
@@ -290,12 +296,16 @@ def test_constructor_painting_is_the_resolution_and_a_losing_key_paints_nothing(
 # ------------------------------------------------------------------------------ providers
 
 
-MARKED = [  # (name, the Tex, its glyphs' source ranges as the marked oracle sets them)
-    ("fi", lambda key: Tex("fi", key=key), [(0, 2)]),  # the fi ligature
-    ("f|i", lambda key: Tex("f", "i", key=key), [(0, 1), (1, 2)]),  # the marker stops it
-    ("office", lambda key: Tex("office", key=key), [(0, 1), (1, 4), (4, 5), (5, 6)]),  # o, ffi, c, e
-    ("office|ff|", lambda key: Tex("office", tex_to_color_map={"ff": RED}, key=key),
-     [(0, 1), (1, 3), (3, 4), (4, 5), (5, 6)]),
+# (name, the Tex, the marked oracle: each glyph's source range, its origin's x in pt and the
+# line's width in pt, as LaTeX's \showbox gives them for the string with a \special at each
+# marker; cmr10: f 3.05556, i 2.77779, o 5, ff 5.83336, ffi 8.33336, c and e 4.44446)
+MARKED = [
+    ("fi", lambda key: Tex("fi", key=key), [(0, 2)], [0.0], 5.55557),  # the fi ligature
+    ("f|i", lambda key: Tex("f", "i", key=key), [(0, 1), (1, 2)], [0.0, 3.05556], 5.83336),  # no ligature
+    ("office", lambda key: Tex("office", key=key), [(0, 1), (1, 4), (4, 5), (5, 6)],  # o, ffi, c, e
+     [0.0, 5.0, 13.33336, 17.77782], 22.22226),
+    ("office|ff|", lambda key: Tex("office", tex_to_color_map={"ff": RED}, key=key),  # o, ff, i, c, e
+     [(0, 1), (1, 3), (3, 4), (4, 5), (5, 6)], [0.0, 5.0, 10.83336, 13.61115, 18.05561], 22.50005),
 ]
 
 
@@ -303,9 +313,10 @@ MARKED = [  # (name, the Tex, its glyphs' source ranges as the marked oracle set
 def test_each_provider_answers_the_marked_pair_cold_and_warm(daemon, plain_first) -> None:
     """For each same-source pair (`Tex("fi")` and `Tex("f", "i")`; `Tex("office")` and its
     `ff` colour key), each provider's structure (the tool's, the daemon's), the daemon's
-    plain measurement and the build's glyphs equal the marked oracle, asked cold then warm
-    with either of the pair first: a cache keyed without the markers would answer one with
-    the other's glyphs."""
+    plain measurement (asked cold, before any structure of it, and again after) and the
+    build's glyphs equal the marked oracle (LaTeX's glyphs, origins and width for the string
+    with its specials), asked cold then warm with either of the pair first: a cache keyed
+    without the markers would answer one with the other's glyphs."""
     exe = typeset_tool()
     _require("pld-measure", exe is not None)
     pairs = [MARKED[0:2], MARKED[2:4]]
@@ -315,39 +326,49 @@ def test_each_provider_answers_the_marked_pair_cold_and_warm(daemon, plain_first
     tool = TypesetToolProvider(exe)
     cold = daemon.fresh("cold")
     live = DaemonMeasure(lambda: cold)
-    made = {name: make(f"eq{k}") for k, (name, make, _) in enumerate(asks)}
-    for name, _, want in asks + asks[::-1]:  # cold, then warm in the other order
+    made = {name: make(f"eq{k}") for k, (name, make, *_) in enumerate(asks)}
+
+    def plain(name, width):
+        request = made[name]._request()
+        [got] = cold.measure([TexParagraph(request.source, request.environment, request.markers)])
+        assert got.ok and got.structure is None
+        assert got.width * 10 == pytest.approx(width, abs=1e-3), name
+        return got
+
+    # each plain answer cold, before its structure was ever asked (no companion written yet)
+    first_plain = {name: plain(name, width) for name, _, _, _, width in asks}
+    for name, _, want, xs, width in asks + asks[::-1]:  # cold, then warm in the other order
         request = made[name]._request()
         assert request.kind == "tex"
         for provider in (tool, live):
             st = provider.structure(request)
             assert [it.source for it in st.items] == want, (name, type(provider).__name__)
             assert all(it.line == 0 for it in st.items)
-        [plain] = cold.measure([TexParagraph(request.source, request.environment, request.markers)])
-        assert plain.ok and plain.structure is None
-        assert plain.ink == pytest.approx(tool.structure(request).ink, abs=1e-6), name
+            assert [it.origin[0] * 10 for it in st.items] == pytest.approx(xs, abs=1e-3), (name, type(provider).__name__)
+            assert all(abs(it.origin[1]) < 1e-6 for it in st.items)
+        again = plain(name, width)
+        assert again.ink == pytest.approx(first_plain[name].ink, abs=1e-6), name
+        assert again.ink == pytest.approx(tool.structure(request).ink, abs=1e-6), name
     # The build typesets afresh: its glyphs (their count, the ligature or its absence, their
-    # positions) are the structure's.
+    # positions) are the oracle's.
     from palladion.timeline import Scene, Sequential, Wait
 
     s = Scene(fps=30)
-    for k, (name, _, _) in enumerate(asks):
+    for name, *_ in asks:
         made[name].declare_glyphs()
         s.add(made[name])
     s.timeline = Sequential(Wait(0.1))
     pkg = _build(s, daemon.tmp, "marked")
     comp, results = pkg.Composition(), _typeset(pkg)
     index = {comp.Nodes(i).Key().decode(): i for i in range(comp.NodesLength()) if comp.Nodes(i).Key()}
-    for k, (name, _, want) in enumerate(asks):
+    for k, (name, _, want, xs, _) in enumerate(asks):
         eq = made[name]
         result = results[index[f"eq{k}"]]
         items = [result.Items(j) for j in range(result.ItemsLength())]
         assert [(it.SourceStart(), it.SourceEnd()) for it in items] == want, name
         em = eq.node.style.font_size
-        st = tool.structure(eq._request())
-        for it, s_it in zip(items, st.items, strict=True):
-            assert (it.Transform(4), it.Transform(5)) == pytest.approx(
-                (s_it.origin[0] * em, s_it.origin[1] * em), abs=1e-5), name
+        assert [it.Transform(4) / em * 10 for it in items] == pytest.approx(xs, abs=1e-3), name
+        assert all(abs(it.Transform(5)) < 1e-6 for it in items), name
 
 
 # ------------------------------------------------------------------------------ order and matching
@@ -508,21 +529,35 @@ def _frozen_tex(case) -> Tex:
                tex_environment=case["environment"] or None)
 
 
+def _frozen_resolution(case) -> tuple[Tex | None, str | None]:
+    """The case's `Tex` and None when its resolution is Manim's file (its source, and its
+    markers the file's specials in order), else None or the Tex and the class."""
+    try:
+        eq = _frozen_tex(case)
+    except ValueError as e:
+        assert "is not one a Tex is set in" in str(e), (case["id"], e)
+        return None, "refused"
+    if eq.node.source != case["source"]:
+        return eq, "source"
+    if list(eq.node.markers) != case["markers"]:
+        return eq, "markers"
+    return eq, None
+
+
 def test_every_frozen_case_resolves_to_manims_markers() -> None:
     """One resolution, checked first: for every frozen case, the `Tex` made of the parts and
     isolated strings Manim compiled has Manim's source, and its markers (`R`'s group
-    boundaries) are the offsets of the file's `\\special`s, in order."""
-    got: dict[str, str] = {}
+    boundaries) are the offsets of the file's `\\special`s, in order. The set itself is
+    checked whole: its cases and their sets as frozen, each with Manim's groups."""
+    ids = [c["id"] for c in FROZEN]
+    assert ids == [f"f{k:04d}" for k in range(375)] and sorted(MANIM_FROZEN) == ids
+    sets = {name: sum(name in c["sets"] for c in FROZEN) for name in ("before300", "boxes53", "marker")}
+    assert sets == {"before300": 299, "boxes53": 53, "marker": 24}
+    got = {}
     for case in FROZEN:
-        try:
-            eq = _frozen_tex(case)
-        except ValueError:
-            got[case["id"]] = "refused"
-            continue
-        if eq.node.source != case["source"]:
-            got[case["id"]] = "source"
-        elif list(eq.node.markers) != case["markers"]:
-            got[case["id"]] = "markers"
+        _, outcome = _frozen_resolution(case)
+        if outcome is not None:
+            got[case["id"]] = outcome
     assert got == FROZEN_RESOLUTION_OUTCOME
 
 
@@ -560,12 +595,14 @@ def test_every_frozen_case_puts_each_item_in_manims_group(daemon) -> None:
     count of class "part" is the design note's Outcome line."""
     got: dict[str, str] = {}
     for case in FROZEN:
-        if case["id"] in FROZEN_RESOLUTION_OUTCOME:
-            continue  # a resolution that is not Manim's: its layout is not compared
-        eq = _frozen_tex(case)
+        eq, resolved = _frozen_resolution(case)  # the resolution first: a case not Manim's is not laid out
+        assert resolved == FROZEN_RESOLUTION_OUTCOME.get(case["id"]), case["id"]
+        if resolved is not None:
+            continue
         try:
             outcome = _frozen_part_outcome(eq, MANIM_FROZEN[case["id"]])
-        except Exception:  # noqa: BLE001 -- the library refuses the case
+        except DiagnosticError as e:  # the library refuses the case, by name
+            assert e.code == "TYPESET_CONVERT", (case["id"], e)
             outcome = "refused"
         if outcome is not None:
             got[case["id"]] = outcome

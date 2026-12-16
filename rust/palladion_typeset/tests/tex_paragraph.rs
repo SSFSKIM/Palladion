@@ -297,3 +297,43 @@ fn accents_fonts_and_sizes_are_latexs() {
     // cmcsc10 at 12pt magnified as LaTeX magnifies it
     assert!(close(c.items[2].transform[0], 1.2, 1e-6) && close(c.items[4].transform[0], 1.2, 1e-6));
 }
+
+/// LaTeX's escapes of characters OT1 has no slot for set as LaTeX sets them: `\$` is a
+/// dollar (`cost \$5`, 30.60992pt; LaTeX takes it from TS1's tcrm1000, 4.99878pt wide, and
+/// we from cmr10, 5.00002pt, so 0.00124pt wider); `\_`, `\{`, `\}` and `\textbackslash` come from
+/// mathematics (`a\_b \{x\} \textbackslash`, 41.1001pt); `\textasciicircum` and
+/// `\textasciitilde` are accents over nothing (`x\textasciicircum y\textasciitilde`,
+/// 20.55563pt).
+#[test]
+fn escaped_characters_are_set() {
+    for (src, w, tol) in [
+        (r"cost \$5", 30.60992, 1.3e-3),
+        (r"a\_b \{x\} \textbackslash", 41.1001, 2e-2), // the math pieces to their own tolerance
+        (r"x\textasciicircum y\textasciitilde", 20.55563, 2e-4),
+    ] {
+        // tolerances in pt
+        let c = tex(src);
+        assert!(close(c.width, em(w), em(tol)), "{src}: {} against {}", c.width * 10.0, w);
+    }
+}
+
+/// A formula takes the size in force: `{\Huge Area $x^2$}` is 78.94783pt, `Area` 47.58144pt
+/// of it. Its formula is the 10pt one scaled whole, 1.5pt wider than LaTeX's, whose math
+/// sizes at `\Huge` (`\DeclareMathSizes`) are not modelled; set at 10pt it was 18pt short.
+#[test]
+fn a_formula_takes_the_size_in_force() {
+    let c = tex(r"{\Huge Area $x^2$}");
+    assert!(close(c.width, em(78.94783), em(2.0)), "{}", c.width * 10.0);
+}
+
+/// A marker inside a run of spaces: TeX reads the spaces on each side of the `\special` as
+/// tokens of their own (`one \special{x} two`, 37.22226pt: two interword spaces), and a
+/// control word ended by a marker does not take the space after it (`A\quad\special{x} B`,
+/// 27.91672pt).
+#[test]
+fn a_marker_in_spaces_keeps_each_side() {
+    let (c, _) = tex_in("one  two", "center", &[0, 4, 8]);
+    assert!(close(c.width, em(37.22226), 2e-5), "{}", c.width * 10.0);
+    let (c, _) = tex_in(r"A\quad B", "center", &[0, 6, 8]);
+    assert!(close(c.width, em(27.91672), 2e-5), "{}", c.width * 10.0);
+}

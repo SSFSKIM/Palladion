@@ -250,6 +250,10 @@ def main(argv: list[str]) -> int:
     (out_groups / "manim_frozen_groups.json").write_text(
         "{\n" + ",\n".join(f"{json.dumps(k)}: {json.dumps(v, separators=(',', ':'))}" for k, v in groups.items())
         + "\n}\n")
+    unboxed = sorted(boxes - {k[0] for k, s in chosen.items() if "boxes53" in s})
+    if unboxed or n["boxes53"] != len(boxes):
+        print(f"{n['boxes53']} box cases for paragraph_lines.jsonl's {len(boxes)}; missing: {unboxed}")
+        return 1
     missing = sorted(before - {k[0] for k, s in chosen.items() if "before300" in s})
     print(f"{len(rows)} cases: {n}; before-table strings with no file under the pinned template: {len(missing)}")
     for m in missing:
