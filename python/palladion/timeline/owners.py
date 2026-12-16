@@ -785,28 +785,39 @@ def _remedy(item, root, role, held: Held, held_of) -> str:
     not keep), and where the structure has a cycle."""
     from palladion.animation import Remove
 
+    # An item that takes its subjects as arguments of their own groups them itself (Manim's
+    # `Group(*mobjects)`): the remedy is per argument, never to that group.
+    operands = list(_members_now(root)) if _wrapper(item, root) else [root]
+    trees, expanded, edges, drawn = [], [], [], []
     try:
-        tree, expanded, edges, drawn = _tree(root, held, held_of)
+        for x in operands:
+            t, ex, es, dr = _tree(x, held, held_of)
+            if t[0] == "group":
+                trees.append((x, t))
+                expanded += ex
+                edges += es
+                drawn += dr
     except _NoTree:
-        tree, expanded, edges, drawn = None, [], list(held.edges), []
+        trees, edges = None, list(held.edges)
     named = [e for e in edges if e.index is not None]
     taken = [e for e in edges if e.index is None]
     ambiguous = False
-    if tree is not None:
+    if trees:
         world = _family_of([root, *expanded, *[e.source for e in edges], *[e.target for e in edges]])
         descs: dict = {}
         for h in world:
             descs.setdefault(_desc(h), set()).add(id(h))
-        wholes, stack = [], [tree]
-        while stack:  # the objects the text would name: what the item names and each object named whole
+        wholes, stack = [x for x, _ in trees], [t for _, t in trees]
+        while stack:  # the objects the text would name: each operand replaced and each object named whole
             t = stack.pop()
             if t[0] == "whole":
                 wholes.append(t[1])
             else:
                 stack.extend(t[2])
-        ambiguous = any(len(descs.get(_desc(h), ())) > 1 for h in [root, *wholes])
-    if tree is None or drawn or ambiguous or isinstance(item, Remove):
-        return _rule(item, root, drawn, named, taken, ambiguous)
+        ambiguous = any(len(descs.get(_desc(h), ())) > 1 for h in wholes)
+    if not trees or drawn or ambiguous or isinstance(item, Remove):
+        subject = next((x for x in operands if any(h is held.owner for h in _family_of([x]))), root)
+        return _rule(item, subject, drawn, named, taken, ambiguous)
 
     def text(t) -> tuple[str, bool]:
         if t[0] == "whole":
@@ -820,7 +831,23 @@ def _remedy(item, root, role, held: Held, held_of) -> str:
         vector = all(v for _, v in parts)
         return f"a new {'VGroup' if vector else 'Group'} of ({', '.join(x for x, _ in parts)})", vector
 
-    return f"in place of {_desc(root)}, name {text(tree)[0]}, as Manim holds it there by then"
+    return "; ".join(f"in place of {_desc(x)}, name {text(t)[0]}, as Manim holds it there by then" for x, t in trees)
+
+
+def _wrapper(item, root) -> bool:
+    """Whether `root` is the group an item that takes its subjects as arguments of their own
+    made of them (`FadeOut(*mobjects)`'s `Group(*mobjects)`, `CyclicReplace`'s): a plain
+    group made at the item's line, the item's class taking `*mobjects`."""
+    import inspect
+
+    site, at = made_at(root), getattr(item, "site", None)
+    if type(root).__name__ not in ("Group", "VGroup") or site is None or at is None or tuple(site[:2]) != tuple(at[:2]):
+        return False
+    try:
+        params = list(inspect.signature(type(item).__init__).parameters.values())[1:]
+    except (TypeError, ValueError):
+        return False
+    return bool(params) and params[0].kind is inspect.Parameter.VAR_POSITIONAL
 
 
 def _rule(item, root, drawn, named, taken, ambiguous) -> str:

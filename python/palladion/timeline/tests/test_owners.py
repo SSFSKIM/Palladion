@@ -195,14 +195,21 @@ def _worded_call(err, call: str, items: dict, ns: dict) -> str:
     that class at that line whose target has that class and line; any other by the one
     handle of the case with that class and line)."""
     fix = str(err).split(O.REMEDY, 1)[1]
-    m = _CONCRETE.match(fix)
-    assert m, fix
-    assert m["root"] == O._desc(err.root), (m["root"], O._desc(err.root))
-    tree, end = _parse(m["tree"])
-    assert end == len(m["tree"]), m["tree"][end:]
+    clauses = fix[:-1].split("; ")  # one per operand replaced
     by = {id(v): k for k, v in ns.items()}
-    world = _family_of(list(ns.values()) + [x.target_mobject for x in items.values()
-                                            if getattr(x, "target_mobject", None) is not None])
+    world = _family_of([err.root] + list(ns.values()) + [x.target_mobject for x in items.values()
+                                                         if getattr(x, "target_mobject", None) is not None])
+    for clause in clauses:
+        m = _CONCRETE.match(clause + ".")
+        assert m, fix
+        tree, end = _parse(m["tree"])
+        assert end == len(m["tree"]), m["tree"][end:]
+        [root] = [x for x in world if O._desc(x) == m["root"]]
+        call = _apply(call, root, tree, items, by, world)
+    return call
+
+
+def _apply(call: str, root, tree, items: dict, by: dict, world: list) -> str:
 
     def name(h) -> str:  # an unnamed group (a replacement's target made inline) as it was written
         return by[id(h)] if id(h) in by else f"{type(h).__name__}({', '.join(name(m) for m in O._members_now(h))})"
@@ -218,9 +225,9 @@ def _worded_call(err, call: str, items: dict, ns: dict) -> str:
         return name(h)
 
     text = write(tree)
-    if id(err.root) in by:
-        out, n = re.subn(rf"(?<![\w.]){re.escape(by[id(err.root)])}(?![\w\[])", text, call)
-        assert n == 1, (call, by[id(err.root)])
+    if id(root) in by:
+        out, n = re.subn(rf"(?<![\w.]){re.escape(by[id(root)])}(?![\w\[])", text, call)
+        assert n == 1, (call, by[id(root)])
         return out
     head, inner = call.split("(", 1)  # the call's one argument, unnamed: `FadeOut(Group(a, g))`
     assert inner.endswith(")"), call
@@ -658,7 +665,7 @@ def test_the_remedy_keeps_the_operand_whole_as_a_new_group_in_manims_order():
     """Never spread into the item's arguments: a fade of the owner beside another object
     names one new group in the owner's place."""
     assert _worded_case("variadic") == "FadeOut(VGroup(t, r), d)"
-    assert _worded_case("nested") == "FadeOut(VGroup(a, VGroup(t, r)))"
+    assert _worded_case("nested") == "FadeOut(Group(a, VGroup(t, r)))"
 
 
 def test_a_swap_after_the_replacement_takes_the_new_group_and_moves_as_manims(pld_ir):
