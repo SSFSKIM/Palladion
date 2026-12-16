@@ -54,10 +54,47 @@ def test_manims_animation_is_an_idiom_that_answers_for_the_sdks_base():
 
 
 def test_a_bare_mobject_is_a_group_and_a_wrapped_node_is_a_handle():
-    _raises(lambda: palladion.Mobject(), "`Group`")
-    _raises(lambda: palladion.Mobject(color="#FFFFFF"), "`Group`")
+    # Manim's bare Mobject() is a carrier with no points: an empty Group, with Manim's keywords,
+    # which on a carrier draw nothing (Mobject.__init__ of Manim CE 0.20.1)
+    for carrier in (palladion.Mobject(), palladion.Mobject(color="#FFFFFF", name="c", dim=3, target=None, z_index=2)):
+        assert type(carrier) is palladion.Group and carrier.node is None and not carrier.submobjects
+    with pytest.raises(TypeError, match="Manim's keywords"):
+        palladion.Mobject(stroke_width=2)
     node = VMobject().node
     assert palladion.Mobject(node).node is node
+    # a subclass's own init with no node is still Manim's idiom
+    _raises(lambda: type("Mine", (palladion.Mobject,), {})(), "`Group`")
+
+
+def test_a_bare_mobjects_own_colour_and_z_index_read_back_and_reach_no_member():
+    # Manim keeps them as the carrier's attributes: `Dot(color=c.color)` takes its colour
+    c = palladion.Mobject(color=palladion.RED, z_index=3)
+    assert tuple(c.color) == tuple(c.get_color()) == tuple(palladion.RED) and c.z_index == 3
+    assert tuple(palladion.Dot(color=c.color).get_color()) == tuple(palladion.RED)
+    dot = palladion.Dot()
+    c.add(dot)
+    assert tuple(dot.get_color()) == tuple(current_theme().color) and dot.z_index == 0
+    # parsed as Manim parses it (`ManimColor.parse`): an integer, or a list read back as the list
+    assert palladion.Mobject(color=0xFF0000).color == palladion.ManimColor(0xFF0000)
+    both = palladion.Mobject(color=[palladion.RED, palladion.BLUE])
+    assert both.color == both.get_color() == [palladion.RED, palladion.BLUE]
+    other = palladion.Dot()
+    both.add(other)
+    assert tuple(other.get_color()) == tuple(current_theme().color)
+    both.set_color(palladion.GREEN)  # a colour set later is the group's, and its members'
+    assert tuple(both.get_color()) == tuple(other.get_color()) == tuple(palladion.GREEN)
+
+
+def test_a_bare_mobject_carries_what_it_is_given_into_a_scene_that_builds():
+    carrier = palladion.Mobject()
+    dot = palladion.Dot()
+    carrier.add(dot)
+    carrier.shift(np.array((1.0, 0.0, 0.0)))
+    assert np.allclose(dot.get_center(), (1.0, 0.0, 0.0))
+    scene = Scene()
+    scene.add(carrier)
+    scene.timeline = Wait(0.5)
+    assert scene.to_wire()
 
 
 def test_the_diagnosed_methods_of_ad3():

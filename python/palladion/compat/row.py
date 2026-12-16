@@ -13,7 +13,7 @@ class Row(NamedTuple):
     cls: str  # same | better | general
     counterpart: str  # the Palladion name (same, better) or the mechanism (general)
     check: str  # construct: importable under `counterpart` and constructs; raise: MANIM_IDIOM;
-    #             bare: `Mobject()` raises and `Mobject(node)` wraps; kept: the name is the counterpart's own
+    #             bare: `Mobject()` is an empty `Group` and `Mobject(node)` wraps; kept: the name is the counterpart's own
     receiver: str  # top | Mobject | Scene | Animation | config | subclass:<base> | animate | tracker | camera
     #                | class:<Name>
     access: str  # construct | call | get | set | define

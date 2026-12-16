@@ -295,6 +295,9 @@ class _Styled:
 
     submobjects = _submobjects
 
+    def _style_members(self) -> list:
+        return self._submobjects  # what a match pairs, as a handle's (`StyleMixin._style_members`)
+
     def _resolve_for_view(self) -> None:
         pass
 

@@ -83,6 +83,9 @@ pub struct TextRequest<'a> {
     pub italic: bool,
     /// Wrap width in em; `None` sets the text on one line per paragraph.
     pub wrap: Option<f32>,
+    /// The distance from each line's baseline to the next, in em; `None` sets the lines at
+    /// the face's own gap. With a gap, every line's top and bottom edges are its baseline.
+    pub line_gap: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy)]

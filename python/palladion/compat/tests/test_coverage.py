@@ -6,10 +6,12 @@ classification at a place it is written (`compat/regen.py`), and is checked:
 - `construct`: a `same` or `better` class, importable under its counterpart name, constructs;
 - `call` / `name`: a rate function is called, a supporting name is importable;
 - `has`: a `same` method or attribute is at its receiver;
-- `raise` / `bare` / `covered`: a `general` name raises MANIM_IDIOM where it is written,
-  at the author's line and naming its form;
+- `raise` / `covered`: a `general` name raises MANIM_IDIOM where it is written, at the
+  author's line and naming its form; `bare`: Manim's bare `Mobject()` is an empty `Group`;
 - `hook`: a Manim hook an author's subclass relies on raises where the subclass is used;
-- `kept`: a `general` name the SDK keeps for its counterpart is there and does not raise.
+- `kept`: a `general` name the SDK keeps for its counterpart is there and does not raise;
+- `interim`: a name whose counterpart is not built yet raises MANIM_FORM_UNSUPPORTED where
+  it is written, naming the form that builds today.
 
 So the classification and the SDK cannot drift. A row is pending only on its declared
 condition: its child is in `PENDING` and the place it is written (the name, the class or
@@ -152,11 +154,14 @@ SAMPLES = {
     "FunctionGraph": lambda cls: cls(lambda x: x * x),
     "ParametricFunction": lambda cls: cls(lambda t: (t, t * t, 0.0)),
     "ImplicitFunction": lambda cls: cls(lambda x, y: x * x + y * y - 4, max_quads=200),
+    "TracedPath": lambda cls: cls(lambda: (0.0, 0.0, 0.0)),
     "squish_rate_func": lambda f: f(palladion.smooth)(0.5),
     "not_quite_there": lambda f: f(palladion.smooth)(0.5),
 }
 
 _MISSING = object()
+# The classes refused until built (`interim` rows): their methods' place is not built either.
+_INTERIM = {r.name for r in ROWS if r.receiver == "top" and r.check == "interim"}
 
 
 def _path() -> VMobject:
@@ -279,7 +284,7 @@ def _instance(receiver: str):
         return getattr(palladion, "ValueTracker", _MISSING)
     if receiver.startswith("class:"):
         name = receiver[len("class:"):]
-        return _construct(name) if hasattr(palladion, name) else _MISSING
+        return _construct(name) if hasattr(palladion, name) and name not in _INTERIM else _MISSING
     raise AssertionError(receiver)
 
 
@@ -370,9 +375,12 @@ def test_row(row):
         _call(row)
     elif row.check == "has":
         getattr(_instance(row.receiver), row.name)
-    elif row.check == "bare":
-        _assert_raises(_op(row), row.form[:40])
+    elif row.check == "bare":  # a bare Mobject() is the empty Group it stands for
+        carrier = _op(row)()
+        assert type(carrier) is palladion.Group and not carrier.submobjects, carrier
         palladion.Mobject(VMobject().node)  # Mobject(node) stays the wrapper (design ruling D, M2)
+    elif row.check == "interim":  # not built yet: refused by name, naming what builds today
+        _assert_raises(_op(row), row.form[:60], code="MANIM_FORM_UNSUPPORTED")
     elif row.receiver == "tracker":  # a tracker's value used as a number: root I1's diagnostic (AD3)
         _assert_raises(_op(row), code="TIME_VARYING_READ")
     elif row.check in ("raise", "hook", "covered"):

@@ -22,6 +22,10 @@ table MeasureItem {
   // is answered with the same bytes, from the same cache entry, as before the flag
   // existed.
   structure: bool;
+  // text: the distance between its lines' baselines in em; 0 sets them at the face's own
+  // gap. An item without it is answered with the same bytes, from the same cache entry,
+  // as before the field existed.
+  line_gap: double;
 }
 
 table MeasureRequest {

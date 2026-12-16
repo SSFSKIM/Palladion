@@ -247,6 +247,12 @@ CacheKey TypesetCache::key(const MeasureInput& in) const {
   put_u32(h, std::bit_cast<std::uint32_t>(in.wrap_width));
   put_bytes(h, in.font);
   put_bytes(h, in.source);
+  if (in.line_gap != 0.0) {  // only when set: an item without it keys as it always did
+    put_bytes(h, "line_gap");
+    const auto bits = std::bit_cast<std::uint64_t>(in.line_gap);
+    put_u32(h, static_cast<std::uint32_t>(bits));
+    put_u32(h, static_cast<std::uint32_t>(bits >> 32));
+  }
   CacheKey key;
   blake3_hasher_finalize(&h, key.data(), key.size());
   return key;
@@ -338,6 +344,7 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs,
     r.font = {in.font.data(), in.font.size()};
     r.weight = in.weight;
     r.wrap_width = in.wrap_width;
+    r.line_gap = in.line_gap;
   }
   if (requests.empty()) return {};
   PldTsResults* raw = nullptr;
@@ -393,6 +400,7 @@ MeasureInput measure_input(const wire::MeasureItem& item) {
   in.flags = item.italic() ? PLD_TS_TEXT_ITALIC : 0u;
   in.weight = item.weight();
   in.wrap_width = item.wrap_width();
+  in.line_gap = item.line_gap();
   in.font = view(item.font());
   in.source = view(item.source());
   in.structure = item.structure();

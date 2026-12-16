@@ -1083,6 +1083,26 @@ fn text_req(t: &str) -> TextRequest<'_> {
 }
 
 #[test]
+fn a_text_line_gap_is_the_distance_between_its_baselines() {
+    // In the regular and the bold face, at gaps either side of the face's own; the box's top is
+    // the first baseline, since every line's edges are its baseline.
+    for weight in [0, 700] {
+        for gap in [0.5_f64, 0.975, 1.35, 2.25] {
+            let req = TextRequest { weight, line_gap: Some(gap), ..text_req("Ag\nAg\nAg") };
+            let b = typeset_batch(&[Request::Text(req)]);
+            let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+            let mut ys: Vec<f32> = c.items.iter().map(|it| it.transform[5]).collect();
+            ys.dedup();
+            assert_eq!(ys.len(), 3, "{weight} {gap}: {ys:?}");
+            for (k, y) in ys.iter().enumerate() {
+                assert!((f64::from(*y) + k as f64 * gap).abs() < 1e-5, "{weight} {gap}: line {k} at {y}");
+            }
+            assert_eq!(c.height, 0.0, "{weight} {gap}");
+        }
+    }
+}
+
+#[test]
 fn text_is_set_in_palladion_text() {
     // the default family of text, and its bold and italic
     assert!(fonts_of(Request::Text(text_req("Area = 1/2"))).iter().all(|f| f == "PalladionText-Regular"));

@@ -24,7 +24,7 @@ from palladion.theme import constants as C
 
 from . import manim_math as mm
 from .frame import mul
-from .placement import _linear_number, plain_scale
+from .placement import _linear_number, _turn_by_expression, plain_scale
 from .values import fold
 
 
@@ -46,6 +46,11 @@ class VectorFamily:
         return self
 
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None):
+        if _turn_by_expression(angle) is not None:
+            # An expression path turned by an expression: its points turn (Manim's matrix, its
+            # entries expressions); the sheen direction, which the package does not draw, stays.
+            super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
+            return self
         a = _linear_number(angle, "rotate")
         super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
         return self.rotate_sheen_direction(a, axis)

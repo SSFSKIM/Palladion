@@ -6,10 +6,12 @@ from __future__ import annotations
 import json
 import math
 import subprocess
+import sys
 from fractions import Fraction
 
 import pytest
 
+from palladion.animation.updaters import UpdaterRefused
 from palladion.core import Group, Scene, StepTrail, Tracker, Updater
 from palladion.plot.trail import dissipation_keep, trail
 
@@ -169,3 +171,212 @@ def test_a_built_trail_draws_its_points_samples_up_to_each_frame(pld_ir_build, t
 
 def _exe_of(built: subprocess.CompletedProcess) -> str:
     return built.args[0]  # the pld-ir the fixture ran
+
+
+# -- Manim's TracedPath, built through pld-ir ----------------------------------------------------------
+
+def _traced(pld_ir_build, tmp_path, scene, visible: list | None = None,
+            kinds: list | None = None) -> tuple[list, list]:
+    """The holder's (x, y) and the trail's drawn (first, last) at each frame of `scene`'s one
+    TracedPath, built and evaluated by pld-ir; `visible` gets whether the path is drawn, `kinds`
+    its geometry's kind."""
+    built = pld_ir_build(scene)
+    assert built.returncode == 0, built.stderr
+    exe, pldn = _exe_of(built), tmp_path / "scene.pldn"
+    dump = json.loads(subprocess.run([exe, "dump", str(pldn)], capture_output=True, text=True, check=True).stdout)
+    nodes = dump["composition"]["nodes"]
+    path = next(i for i, n in enumerate(nodes) if n.get("type_name") == "TracedPath")
+    holder = next(i for i, n in enumerate(nodes) if n.get("parent") == path)
+    ev = subprocess.run([exe, "evaluate", str(pldn)], capture_output=True, text=True)
+    assert ev.returncode == 0, ev.stderr
+    held, drawn = [], []
+    for line in ev.stdout.splitlines():
+        frame = json.loads(line)["nodes"]
+        held.append(tuple(float.fromhex(v) for v in frame[str(nodes[holder]["id"])]["properties"]["value"]))
+        g = frame[str(nodes[path]["id"])]["geometry"]
+        drawn.append((g.get("first", 0), g.get("last", 0)))
+        if visible is not None:
+            visible.append(frame[str(nodes[path]["id"])]["visible"])
+        if kinds is not None:
+            kinds.append(g["kind"])
+    return held, drawn
+
+
+@pytest.mark.parametrize("form", ["a bound method", "a function"])
+def test_a_traced_path_follows_its_point_as_it_moves(pld_ir_build, tmp_path, form) -> None:
+    # The traced function is the author's, read at each frame: a bound method of the dot, or a
+    # function that reads it.
+    import palladion
+    from palladion.rate import smooth
+    from palladion.theme import RIGHT
+    from palladion.timeline import Scene as ManimScene, Sequential, Wait
+
+    dot = palladion.Dot()
+    path = palladion.TracedPath(dot.get_center if form == "a bound method" else lambda: dot.get_center())
+    s = ManimScene(fps=10)
+    s.add(dot, path)
+    s.timeline = Sequential(dot.animate.shift(2 * RIGHT), Wait(0.3))
+    held, drawn = _traced(pld_ir_build, tmp_path, s)
+    assert len(held) == 14
+    for f in range(1, 14):  # each frame's sample is where the dot is then, drawn up to that frame
+        x, y = held[f]
+        assert x == pytest.approx(2 * smooth(min(f / 10, 1.0)), abs=1e-12) and y == 0.0, f
+        assert drawn[f] == (1, f), f
+    assert held[5][0] == 1.0 and held[13][0] == 2.0
+
+
+def test_a_traced_path_samples_from_its_add_as_manims_updater_runs(pld_ir_build, tmp_path) -> None:
+    # Manim calls update_path only while the path is on the scene: nothing of the second before
+    # the Add is drawn, and the samples count from it.
+    import palladion
+    from palladion import expr as X
+    from palladion.animation import Add
+    from palladion.timeline import Scene as ManimScene, Sequential, Wait
+
+    path = palladion.TracedPath(lambda: (X.time(), 0.0, 0.0))
+    s = ManimScene(fps=10)
+    s.timeline = Sequential(Wait(1), Add(path), Wait(1))
+    held, drawn = _traced(pld_ir_build, tmp_path, s)
+    assert len(held) == 21
+    assert all(d == (0, 0) for d in drawn[:11]), drawn
+    for f in range(11, 21):
+        assert drawn[f] == (1, f - 10), f
+        assert held[f][0] == pytest.approx(f / 10, abs=1e-12), f
+
+
+def _dot_and_path(fps: int = 10):
+    """A scene holding a dot and a TracedPath of it, and the path's line."""
+    import palladion
+    from palladion.timeline import Scene as ManimScene
+
+    dot = palladion.Dot()
+    path = palladion.TracedPath(dot.get_center)
+    line = sys._getframe().f_lineno - 1
+    s = ManimScene(fps=fps)
+    s.add(dot, path)
+    return s, dot, path, line
+
+
+def test_a_traced_path_builds_under_an_ending_fade_of_everything(pld_ir_build, tmp_path) -> None:
+    # An ending FadeOut of everything is an ordinary scene: the direct compile builds it, the
+    # trail following the dot up to the fade and gone after it.
+    import palladion
+    from palladion.rate import smooth
+    from palladion.theme import RIGHT
+    from palladion.timeline import Sequential, Wait
+
+    s, dot, path, _ = _dot_and_path()
+    s.timeline = Sequential(dot.animate.shift(2 * RIGHT), Wait(0.3), palladion.FadeOut(palladion.VGroup(dot, path)))
+    visible: list = []
+    held, drawn = _traced(pld_ir_build, tmp_path, s, visible)
+    assert len(held) == 24
+    for f in range(1, 14):
+        assert held[f][0] == pytest.approx(2 * smooth(min(f / 10, 1.0)), abs=1e-12) and drawn[f] == (1, f), f
+    assert all(visible[:23]) and not visible[23]  # FadeOut takes it off at its end
+
+
+def test_a_traced_path_through_the_builders_bake(pld_ir_build, tmp_path) -> None:
+    # A bake scene runs every updater in the bake, the path's too: a wait builds and draws the
+    # dot's samples.
+    from palladion.animation import bake
+    from palladion.timeline import Sequential, Wait
+
+    s, dot, path, _ = _dot_and_path()
+    s.timeline = Sequential(Wait(0.5))
+    with bake.forced(s):
+        bake.provide(s, bake.record(s))
+        held, drawn = _traced(pld_ir_build, tmp_path, s)
+    assert len(held) == 6 and all(h == (0.0, 0.0) for h in held) and drawn[5][1] >= 1
+
+
+def test_a_traced_path_held_in_a_bake_is_refused_with_the_remedy_that_builds(pld_ir_build, tmp_path) -> None:
+    # A Do beside a path makes the scene a bake (the path traces Python state the Do changes),
+    # which runs the path's updater too; a fade of a group over the path is a hold the bake does
+    # not step around yet, refused naming the author's TracedPath by its line. Ended right before
+    # the fade, as Manim's fade holds it to its end, it builds: the trail keeps what it traced,
+    # and the fade takes it off.
+    import palladion
+    from palladion.animation import Do, bake
+    from palladion.timeline import Scene as ManimScene, Sequential, Wait
+
+    def scene(before_fade):
+        at = [0.0]
+        dot = palladion.Dot()
+        path = palladion.TracedPath(lambda: (at[0], 0.0, 0.0))
+        line = sys._getframe().f_lineno - 1
+        s = ManimScene(fps=10)
+        s.add(dot, path)
+        fade = palladion.FadeOut(palladion.VGroup(dot, path))
+        s.timeline = Sequential(Wait(0.5), Do(lambda: at.__setitem__(0, 1.0)), Wait(0.5), *before_fade(path), fade)
+        return s, line, fade
+
+    s, line, fade = scene(lambda path: ())
+    with pytest.raises(UpdaterRefused) as info:
+        bake.record(s)
+    assert str(info.value) == (
+        f"The TracedPath made at test_trail.py:{line} traces its point in Python here, and FadeOut at "
+        f"test_trail.py:{fade.site[1]} suspends it within its time on the scene: a bake does not step around a hold "
+        "yet. Where it has no more to trace after that play, end it right before the play: `ClearUpdaters(path)` "
+        "there in the timeline.")
+
+    s, line, fade = scene(lambda path: (palladion.ClearUpdaters(path),))
+    bake.provide(s, bake.record(s))
+    visible: list = []
+    held, drawn = _traced(pld_ir_build, tmp_path, s, visible)
+    assert len(held) == 21 and held[3][0] == 0.0 and held[8][0] == 1.0, held
+    assert drawn[3][1] < drawn[9][1] and drawn[10] == drawn[20], drawn  # it traced up to the fade, and stops there
+    assert all(visible[:20]) and not visible[20]  # the fade takes it off at its end
+
+
+def test_a_traced_path_of_a_copys_target_is_refused_and_added_after_the_copy_it_builds(pld_ir_build, tmp_path) -> None:
+    # TransformFromCopy draws its target through the morph: Manim's moves from the source's place
+    # to its own, and here it holds its own place, so a trail of it would keep points Manim's
+    # never takes. Refused, naming the path by its line; added after the play, as the remedy
+    # says, it traces the target where it stands.
+    import palladion
+    from palladion.animation import Add
+    from palladion.theme import LEFT, RIGHT
+    from palladion.timeline import Scene as ManimScene, Sequential, Wait
+
+    src, tgt = palladion.Square().shift(2 * LEFT), palladion.Square().shift(2 * RIGHT)
+    path = palladion.TracedPath(tgt.get_center)
+    line = sys._getframe().f_lineno - 1
+    copy = palladion.TransformFromCopy(src, tgt)
+    s = ManimScene(fps=10)
+    s.add(src, path)
+    s.timeline = Sequential(copy, Wait(0.3))
+    with pytest.raises(UpdaterRefused) as info:
+        s.to_wire()
+    play = f"TransformFromCopy at test_trail.py:{copy.site[1]}"
+    assert str(info.value) == (
+        f"The TracedPath made at test_trail.py:{line} reads {tgt!r} while TransformFromCopy({src!r}, {tgt!r}) at "
+        f"test_trail.py:{copy.site[1]} draws it through its morph, and its trail keeps every point it takes, so it "
+        f"keeps after the play what it read there: Manim's {tgt!r} starts at {src!r}'s place and style and morphs "
+        f"to its own, and here it holds its own from the play's first frame. Put the TracedPath on the scene after "
+        f"the {play}: `Add(path)` there in the timeline, and not before it. Its trace then starts after that play, "
+        "and leaves out what Manim's traces up to the play's end.")
+
+    src, tgt = palladion.Square().shift(2 * LEFT), palladion.Square().shift(2 * RIGHT)
+    path = palladion.TracedPath(tgt.get_center)
+    s = ManimScene(fps=10)
+    s.add(src)
+    s.timeline = Sequential(palladion.TransformFromCopy(src, tgt), Add(path), Wait(0.3))
+    held, drawn = _traced(pld_ir_build, tmp_path, s)
+    # what the remedy draws: nothing through the play (Manim's line from x = -2 to 2 left out, as it says), then
+    # the target where it stands, from the frame after the play
+    assert len(held) == 14 and all(d == (0, 0) for d in drawn[:11]), drawn
+    assert all(h == (2.0, 0.0) for h in held[11:]) and drawn[13] == (1, 3), (held, drawn)
+
+
+def test_a_traced_path_no_frame_samples_builds_and_draws_nothing(pld_ir_build, tmp_path) -> None:
+    # The scene's one play fades the path out: Manim holds its updater for the play, after which
+    # the path is off the scene, so it never takes a point, and nothing is drawn.
+    import palladion
+    from palladion.theme import RIGHT
+    from palladion.timeline import AnimationGroup, Sequential
+
+    s, dot, path, _ = _dot_and_path()
+    s.timeline = Sequential(AnimationGroup(dot.animate.shift(RIGHT), palladion.FadeOut(path)))
+    kinds: list = []
+    held, drawn = _traced(pld_ir_build, tmp_path, s, kinds=kinds)
+    assert len(held) == 11 and set(kinds) == {"PathResource"}, kinds  # the empty path, not a trail

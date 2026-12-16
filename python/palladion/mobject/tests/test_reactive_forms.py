@@ -227,7 +227,7 @@ def test_a_scale_that_moves_a_centre_names_the_expression_path_and_that_form_bui
         made()
     text = str(info.value)
     assert info.value.code == "MANIM_FORM_UNSUPPORTED" and "radius" not in text, text
-    assert "constructed with `expression_points=True`" in text, text
+    assert "expression_points=True)`" in text, text
     m = made(expression_points=True)  # the remedy, as worded
     s = Scene(fps=30)
     s.add(m)

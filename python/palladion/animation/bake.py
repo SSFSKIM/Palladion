@@ -1731,6 +1731,35 @@ def _guard_files() -> frozenset:
 _GUARD_FILES = _guard_files()
 
 
+def _clear_before(clock, it, code: str, what: str, who: str) -> str:
+    """The hold refusal's remedy: `code`, which ends the held updaters (`what`), right before
+    the play `it` that holds them. An updater item stands only between children of the
+    scene's root `Sequential` (`schedule._placed`): a play nested in `Sequential`s alone is
+    lifted there first (a `Sequential` in a `Sequential` plays as its items do); one in
+    another container is ended before that container, which holds only where nothing needs
+    updating from its start."""
+    from palladion.timeline.animation import Sequential
+
+    from .updaters import _play, _root_child
+
+    r = _root_child(clock, it)
+    if r is it:
+        return f"end {what} right before the play: `{code}` there in the timeline{who}."
+    chain, x = [], clock.parent.get(id(it))
+    while x is not None and x is not clock.root:
+        chain.append(x)
+        x = clock.parent.get(id(x))
+    if isinstance(clock.root, Sequential) and chain and all(
+            type(x) is Sequential and x._at is None and x._until is None for x in chain):
+        inner = ", and each Sequential inside it that holds the play likewise" if len(chain) > 1 else ""
+        return (f"put the items of the Sequential at {_where(r.site)} in the scene's root Sequential in its place"
+                f"{inner}, which plays the same (an updater item stands only between children of the root "
+                f"Sequential), and end {what} right before the play there: `{code}`{who}.")
+    return (f"end {what} right before the {_play(r)} at {_where(r.site)} that holds the play: `{code}` there in "
+            f"the timeline{who}. That holds only where nothing needs updating from the {_play(r)}'s start: an "
+            "updater item stands only between children of the scene's root Sequential.")
+
+
 def _site(fn):
     from .updaters import _site_of
 
@@ -1742,7 +1771,11 @@ def _unwrapped(fn):
     `functools.partial`, a decorator's `__wrapped__`, a callable object's `__call__`."""
     import functools
 
+    from .updaters import SDK_SITE
+
     for _ in range(64):
+        if isinstance(fn, functools.partial) and SDK_SITE in fn.__dict__:
+            break  # an SDK updater that stands for the author's line it carries (`updaters.SDK_SITE`)
         if isinstance(fn, functools.partial):
             fn = fn.func
         elif isinstance(fn, (types.FunctionType, types.MethodType)):
@@ -2375,16 +2408,26 @@ class _Loop:
             got = [(it, iv) for it, iv in suspenders(self.compiler, node)
                    if not self.p.sched.clock.disjoint(it, iv, run.start, run.end)]
             if got:
-                from .updaters import _play
+                from .updaters import _play, _trail_of
 
                 it, iv = got[0]
                 fn = run.entries[0][1]
                 # under Manim's clock a suspension's span not an item's own is read as its item's
                 manim_unmapped = self.compiler.frame_clock == "manim" and _item_of(self.compiler, iv) is None
                 a = _frames(self.compiler, it if manim_unmapped else iv, f"{_play(it)}'s hold")[0]
-                return a, UpdaterRefused(f"{_updater_name(fn)} steps {h!r} in Python, and {_play(it)} at "
-                                         f"{_where(it.site)} suspends it within its window: a bake does not step "
-                                         "around a hold yet.")
+                held = f"{_play(it)} at {_where(it.site)}"
+                clock = self.p.sched.clock
+                if _trail_of(h) is not None:  # named by the path the author made, and ended through it
+                    return a, UpdaterRefused(
+                        f"The TracedPath made at {_where(run.entries[0][2])} traces its point in Python here, and "
+                        f"{held} suspends it within its time on the scene: a bake does not step around a hold "
+                        "yet. Where it has no more to trace after that play, "
+                        + _clear_before(clock, it, "ClearUpdaters(path)", "it", ""))
+                return a, UpdaterRefused(
+                    f"{_updater_name(fn)} steps {h!r} in Python, and {held} suspends it within its window: a bake "
+                    "does not step around a hold yet. Where its updaters have no more to do after that play, "
+                    + _clear_before(clock, it, "ClearUpdaters(h, recursive=False)", "them",
+                                    f", h being the held object, {h!r}"))
         return None
 
     def _plays(self) -> list:
@@ -2487,7 +2530,8 @@ def _canon(v: tuple) -> tuple:
 
 def _play(compiler, p: _Plan) -> None:
     """Writes each track as a step clip reading its table, with its first sample an instant at
-    the clip's start (the module's docstring)."""
+    the clip's start (the module's docstring); a property a trail traces (`StepTrail`) has no
+    instant, since its track holds only step clips and the trail draws their samples."""
     from palladion.core import Updater
 
     from .schedule import _span
@@ -2495,6 +2539,7 @@ def _play(compiler, p: _Plan) -> None:
     sched, runs = p.sched, p.runs
     updaters_by_place: dict = {}
     own: set = set()  # the clips this playback writes: not a body item's
+    traced = _trail_traced(compiler)
     for t in p.samples.tracks:
         a, b = runs[t.start], runs[t.end]
         wa, wb = _run_frames(p, t.start), _run_frames(p, t.end)
@@ -2513,13 +2558,26 @@ def _play(compiler, p: _Plan) -> None:
         pa = a.start if p.cuts is None else p.cuts[t.start][0]
         pb = b.end if p.cuts is None else p.cuts[t.end][1]
         iv = _span(compiler, sched.clock, pa, pb, fn)
-        if not _refuse_first_conflict(compiler, node, t, f0, a, own):  # an equal write there is the instant
-            own.add(id(_instant(compiler, node, t.prop, t.values[0], iv, site)))
+        if not _refuse_first_conflict(compiler, node, t, f0, a, own) and (id(node), t.prop) not in traced:
+            own.add(id(_instant(compiler, node, t.prop, t.values[0], iv, site)))  # an equal write there is it
         n = f1 - f0
         if n == 0:
             continue
         u = updaters_by_place.setdefault(t.place, Updater(key=(float(t.place),)))
         own.add(id(node.step(t.prop, _playback(t.values), during=iv, updater=u, site=site)))
+
+
+def _trail_traced(compiler) -> set:
+    """`(id(holder), prop)` of each property a trail of the scene traces (`StepTrail`)."""
+    from palladion.core.nodes import StepTrail
+
+    out, stack = set(), [compiler.core.root]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, StepTrail):
+            out.add((id(n.holder), n.prop))
+        stack.extend(n.children)
+    return out
 
 
 def _instant(compiler, node, prop: str, value: tuple, iv, site) -> None:

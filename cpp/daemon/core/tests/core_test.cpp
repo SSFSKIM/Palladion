@@ -218,9 +218,39 @@ TEST(TypesetCache, KeysCoverTheBuildAndEveryField) {
   EXPECT_TRUE(changed([](auto& in) { in.wrap_width = -0.0f; }));
   EXPECT_TRUE(changed([](auto& in) { in.font = "Palladion Text"; }));
   EXPECT_TRUE(changed([](auto& in) { in.source = "x^3"; }));
+  EXPECT_TRUE(changed([](auto& in) { in.line_gap = 1.35; }));
+  EXPECT_FALSE(changed([](auto& in) { in.line_gap = -0.0; }));  // 0 either way: the face's own gap, unset
   // Fields are length-delimited: moving a byte between font and source changes the key.
   EXPECT_NE(cache.key({2, 0, 0, 0.0f, "ab", "c"}), cache.key({2, 0, 0, 0.0f, "a", "bc"}));
   EXPECT_NE(pd::TypesetCache("/nowhere", std::string(64, 'b')).key(base), k);
+}
+
+TEST(TypesetCache, AnItemWithoutALineGapKeysAsItAlwaysDid) {
+  // The key of a two-line text with no line gap, computed as the key was computed before the
+  // field existed: its entries are the ones it always read.
+  const pd::TypesetCache cache("/nowhere", kBuild);
+  const pd::MeasureInput in{2, 0, 400, 0.0f, "Palladion Text", "one\ntwo"};
+  blake3_hasher h;
+  blake3_hasher_init(&h);
+  auto u32 = [&](std::uint32_t v) {
+    const std::uint8_t b[4] = {std::uint8_t(v), std::uint8_t(v >> 8), std::uint8_t(v >> 16), std::uint8_t(v >> 24)};
+    blake3_hasher_update(&h, b, 4);
+  };
+  auto bytes = [&](std::string_view s) {
+    u32(std::uint32_t(s.size()));
+    blake3_hasher_update(&h, s.data(), s.size());
+  };
+  bytes("palladion.typeset-cache/1");
+  bytes(kBuild);
+  u32(2);
+  u32(0);
+  u32(400);
+  u32(std::bit_cast<std::uint32_t>(0.0f));
+  bytes("Palladion Text");
+  bytes("one\ntwo");
+  pd::CacheKey want;
+  blake3_hasher_finalize(&h, want.data(), want.size());
+  EXPECT_EQ(cache.key(in), want);
 }
 
 TEST(TypesetCache, StoresAtomicallyAndRejectsBadEntries) {

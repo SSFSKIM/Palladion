@@ -93,6 +93,7 @@ struct Job {
   std::uint32_t weight = 400;
   bool italic = false;
   double size = 1;  // frame units per em
+  double line_gap = 0;  // text: baseline to baseline in em; 0 is the face's own gap (TextStyle.line_gap)
   bool tex_engine = false;
   bool items = false;  // declares Glyph children: its items go into the package (C3 AD9)
 };
@@ -126,6 +127,7 @@ std::optional<Job> job_of(const S::Node& n, std::uint32_t i, bool items) {
     j.weight = style->weight();
     j.italic = style->italic();
     j.size = style->font_size();
+    if (!j.math) j.line_gap = style->line_gap();
   }
   return j;
 }
@@ -151,6 +153,7 @@ PldTsRequest request_of(const Job& j) {
   if (!j.math) {
     r.font = {j.font.data(), j.font.size()};
     r.weight = j.weight;
+    r.line_gap = j.line_gap;
   }
   return r;
 }
@@ -353,6 +356,12 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
     }
     if (!(j.size > 0) || !std::isfinite(j.size)) {
       note(diagnostics, ir::code("TYPESET_INVALID"), j, "font_size must be a positive number of frame units");
+      ok = false;
+      continue;
+    }
+    if (!(j.line_gap >= 0) || !std::isfinite(j.line_gap)) {
+      note(diagnostics, ir::code("TYPESET_INVALID"), j,
+           "line_gap must be a number of em that is not negative (0 sets the face's own gap)");
       ok = false;
       continue;
     }

@@ -8,7 +8,7 @@
 
 ## mobjects
 # -- base types and grouping
-Mobject | general | C3 | group | the base of everything on screen; a bare Mobject used as a container is `Group`
+Mobject | general | C3 | group | the base of everything on screen; a bare `Mobject()`, a carrier with no points of its own, is an empty `Group` (Manim's keywords on it, `color`, `name`, `dim`, `target`, `z_index`, draw nothing, as in Manim), and `Mobject(node)` wraps a core node
 Group | same | C3 | Group | a collection that owns nothing; placement reduces every point of its members, as Manim's `Mobject` does (a `VGroup` reduces anchors). Style setters (`set_fill`, `set_stroke`, `set_opacity`) distribute to the members here; Manim's `Group` has none
 VMobject | same | C3 | VMobject | a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation
 VGroup | same | C3 | VGroup |
@@ -76,7 +76,7 @@ Rectangle | same | C3 | Rectangle |
 Square | same | C3 | Square |
 RoundedRectangle | same | C3 | RoundedRectangle |
 Cutout | same | C3 | Cutout | its inputs decide its structure: one that varies is refused at the author's line (AD3's guard)
-ConvexHull | better | C3 | ConvexHull | the same hull, found the same way on every run: the pinned release starts QuickHull from an unseeded random simplex and walks the result in the process's hash order, so the polygon's first vertex and direction change from run to run, and on collinear or repeated points it sometimes drops a vertex or raises. Here the cycle runs counter-clockwise from the smallest vertex, which is also Manim's most frequent outcome
+ConvexHull | better | C3 | ConvexHull | the same hull, found the same way on every run: the pinned release starts QuickHull from an unseeded random simplex and walks the result in the process's hash order, so the polygon's first vertex and direction change from run to run, and on collinear or repeated points it sometimes drops a vertex or raises. Here the cycle runs counter-clockwise from the smallest vertex, which is also Manim's most frequent outcome. To match one render whose hull starts elsewhere or runs the other way (which `Create` and `Write` show), write `Polygon(*vertices)` with the hull's vertices in that render's order
 # -- shape matchers
 SurroundingRectangle | same | C3 | SurroundingRectangle | sized from its target's box; follows a target that moves
 BackgroundRectangle | same | C3 | BackgroundRectangle |
@@ -153,7 +153,7 @@ VectorField | better | C3 | VectorField | root I1's name for the field of arrows
 ArrowVectorField | same | C3 | ArrowVectorField | also under root I1's name `VectorField`; the function is traced, so the arrows follow a field that changes
 StreamLines | same | C3 | StreamLines | integrated once at build; `start_animation` becomes a looping reveal on the timeline
 # -- things that change with time
-TracedPath | same | C3 | TracedPath | the path of a point up to the frame's time, computed from the package for any frame, so a frame does not depend on the frames before it
+TracedPath | same | C3 | TracedPath | the path of a point up to the frame's time, computed from the package for any frame, so a frame does not depend on the frames before it. Its updater is carried as every updater is, so it is refused under `Scene(frame_clock="manim")` as they are; `TracedPath.trail` is the native form
 AnimatedBoundary | same | C3 | AnimatedBoundary |
 # -- 3D (drawn through Tier 1, with Manim's colours and defaults; root I1's second deliberate difference)
 ThreeDVMobject | general | C5 | embed | a 2D path placed in the world: any path node with a world embedding

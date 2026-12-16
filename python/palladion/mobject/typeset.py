@@ -54,6 +54,7 @@ class TypesetRequest:
     font_family: str = ""
     weight: int = 400
     italic: bool = False
+    line_gap: float | None = None  # text: baseline to baseline in em; None is the face's own gap
 
 
 class MeasureProvider:
@@ -247,7 +248,7 @@ class Typeset(VectorFamily, Mobject):
         node = self.node
         engine = "tex" if getattr(node, "engine", fb.TexEngine.Typst) == fb.TexEngine.Tex else "typst"
         st = node.style
-        return TypesetRequest(self._KIND, node.source, engine, st.font_family, st.weight, st.italic)
+        return TypesetRequest(self._KIND, node.source, engine, st.font_family, st.weight, st.italic, st.line_gap)
 
     def ink_box(self) -> tuple[float, float, float, float]:
         """The ink box in the node's own coordinates, in units (the provider's em box times the em);

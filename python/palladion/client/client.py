@@ -498,6 +498,7 @@ class Text:
     italic: bool = False
     wrap_width: float = 0.0  # em; 0 sets the text on one line
     structure: bool = False  # also return the result's Structure
+    line_gap: float = 0.0  # em, baseline to baseline; 0 is the face's own gap (and not sent)
 
 
 @dataclass(frozen=True)
@@ -560,8 +561,9 @@ class Measurement:
 def measure_item(request, structure: bool = False) -> Math | Text:
     """The measure item that asks a typeset request's question (a
     `palladion.mobject.typeset.TypesetRequest`, or anything with its `kind`, `source`,
-    `font_family`, `weight` and `italic`): a math request's source as `Math`; a text request's
-    source, family, weight and slant as `Text`, set on one line. Both providers of an author's
+    `font_family`, `weight` and `italic`, and a text's `line_gap` where it has one): a math
+    request's source as `Math`; a text request's source, family, weight, slant and line gap as
+    `Text`, set on one line. Both providers of an author's
     structure ask with it (`palladion.runner.measure.DaemonMeasure` through the daemon,
     `palladion.glyphs.structure.TypesetToolProvider` through `pld-measure`), so they ask one
     question. A math request's engine is the caller's to check. ValueError for another kind."""
@@ -569,7 +571,7 @@ def measure_item(request, structure: bool = False) -> Math | Text:
         return Math(request.source, structure=structure)
     if request.kind == "text":
         return Text(request.source, font=request.font_family, weight=request.weight, italic=request.italic,
-                    structure=structure)
+                    structure=structure, line_gap=getattr(request, "line_gap", None) or 0.0)
     raise ValueError(f"a measure request is math or text, not {request.kind!r}")
 
 
@@ -594,6 +596,8 @@ def encode_measure(items: Sequence[Math | Text]) -> bytes:
             w.MeasureItemAddKind(b, w.MeasureKind.Math)
         if item.structure:  # unset otherwise: the item is the bytes it was before the flag
             w.MeasureItemAddStructure(b, True)
+        if isinstance(item, Text) and item.line_gap:  # likewise: the bytes it was before the field
+            w.MeasureItemAddLineGap(b, float(item.line_gap))
         offsets.append(w.MeasureItemEnd(b))
     w.MeasureRequestStartItemsVector(b, len(offsets))
     for off in reversed(offsets):
