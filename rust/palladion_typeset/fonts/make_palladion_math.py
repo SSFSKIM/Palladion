@@ -631,9 +631,30 @@ def onto(font, source, box):
     return draw
 
 
+def own_variants(font):
+    """Change 9, first half: / and \\backslash list TeX's sizes (the glyphs are made by
+    own_glyphs, after change 6 has copied the lists to its script variants)."""
+    tables = font["MATH"].table.MathVariants
+    cmex = tfm("cmex10")
+    vertical = tables.VertGlyphCoverage.glyphs
+    for base, sizes in OWN_DELIMITERS.items():
+        construction = tables.VertGlyphConstruction[vertical.index(base)]
+        first = construction.MathGlyphVariantRecord[0]
+        assert first.VariantGlyph == base and abs(first.AdvanceMeasurement - 1000) <= TOLERANCE, base
+        first.AdvanceMeasurement = 1000
+        records = [first]
+        for glyph, _, code in sizes:
+            record = copy.deepcopy(first)
+            record.VariantGlyph, record.AdvanceMeasurement = glyph, round((cmex[code][1] + cmex[code][2]) * 1000)
+            records.append(record)
+        construction.MathGlyphVariantRecord = records
+        construction.VariantCount = len(records)
+
+
 def own_glyphs(font):
-    """Change 9: the glyphs of OWN, OWN_DELIMITERS and OWN_ACCENTS, their code points, the
-    delimiters' variant lists and the accents' constructions."""
+    """Change 9, second half: the glyphs of OWN, OWN_DELIMITERS and OWN_ACCENTS, made at the
+    end of the glyph order (every earlier glyph keeps its id), their code points and the
+    accents' constructions."""
     math_table = font["MATH"].table
     tables = math_table.MathVariants
     axis = math_table.MathConstants.AxisHeight.Value
@@ -649,22 +670,11 @@ def own_glyphs(font):
     for glyph, (source, tex, code, point) in OWN.items():
         made(glyph, source, tex, code)
         cmap[point] = glyph
-    vertical = tables.VertGlyphCoverage.glyphs
-    for base, sizes in OWN_DELIMITERS.items():
-        construction = tables.VertGlyphConstruction[vertical.index(base)]
-        first = construction.MathGlyphVariantRecord[0]
-        assert first.VariantGlyph == base and abs(first.AdvanceMeasurement - 1000) <= TOLERANCE, base
-        first.AdvanceMeasurement = 1000
-        records = [first]
+    for sizes in OWN_DELIMITERS.values():
         for glyph, source, code in sizes:
             # TeX centres a delimiter's box (CHARHT above the baseline, CHARDP below) on the axis
             _, ht, dp, _ = metrics["cmex10"][code]
             made(glyph, source, "cmex10", code, round(axis - (ht - dp) * 500))
-            record = copy.deepcopy(first)
-            record.VariantGlyph, record.AdvanceMeasurement = glyph, round((ht + dp) * 1000)
-            records.append(record)
-        construction.MathGlyphVariantRecord = records
-        construction.VariantCount = len(records)
     accents = math_table.MathGlyphInfo.MathTopAccentAttachment
     horizontal = tables.HorizGlyphCoverage.glyphs
     for point, sizes in OWN_ACCENTS.items():
@@ -682,7 +692,7 @@ def own_glyphs(font):
         construction.MathGlyphVariantRecord = []
         for i, (glyph, _, _) in enumerate(sizes):
             record = copy.deepcopy(template)
-            # measured at the next width less one unit, the last at its own (docstring of 9)
+            # measured at the next width less one unit, the last at its own (the note of 9)
             record.VariantGlyph = glyph
             record.AdvanceMeasurement = widths[i + 1] - 1 if i + 1 < len(sizes) else widths[i]
             construction.MathGlyphVariantRecord.append(record)
@@ -753,11 +763,12 @@ def main(src, dst, record_path, kerns_path):
             kept.append(match[0])
         construction.MathGlyphVariantRecord = kept
         construction.VariantCount = len(kept)
-    own_glyphs(font)
+    own_variants(font)
 
     ssty = {base: list(alts) for base, alts in ssty.items()}
     widths, rows = script_metrics(font, ssty)
     italics.update(widths)
+    own_glyphs(font)
     set_ssty(font, ssty)
     sort_math(font)
     set_italics(font, italics)

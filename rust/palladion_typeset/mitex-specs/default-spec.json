@@ -681,7 +681,7 @@
    "kind": "env"
   },
   "acute": {
-   "alias": null,
+   "alias": "mitexacute",
    "args": {
     "kind": "right",
     "pattern": {
@@ -869,7 +869,7 @@
    "kind": "alias-sym"
   },
   "bar": {
-   "alias": null,
+   "alias": "mitexbar",
    "args": {
     "kind": "right",
     "pattern": {
@@ -1244,7 +1244,7 @@
    "kind": "cmd"
   },
   "breve": {
-   "alias": null,
+   "alias": "mitexbreve",
    "args": {
     "kind": "right",
     "pattern": {
@@ -1355,7 +1355,7 @@
    "kind": "sym"
   },
   "check": {
-   "alias": null,
+   "alias": "mitexcheck",
    "args": {
     "kind": "right",
     "pattern": {
@@ -1667,7 +1667,7 @@
    "kind": "cmd"
   },
   "ddot": {
-   "alias": null,
+   "alias": "mitexddot",
    "args": {
     "kind": "right",
     "pattern": {
@@ -1763,7 +1763,7 @@
    "kind": "alias-sym"
   },
   "dot": {
-   "alias": null,
+   "alias": "mitexdot",
    "args": {
     "kind": "right",
     "pattern": {
@@ -2138,7 +2138,7 @@
    "kind": "alias-sym"
   },
   "grave": {
-   "alias": null,
+   "alias": "mitexgrave",
    "args": {
     "kind": "right",
     "pattern": {
@@ -2185,7 +2185,7 @@
    "kind": "alias-sym"
   },
   "hat": {
-   "alias": null,
+   "alias": "mitexhat",
    "args": {
     "kind": "right",
     "pattern": {
@@ -4625,7 +4625,7 @@
    "kind": "alias-sym"
   },
   "tilde": {
-   "alias": null,
+   "alias": "mitextilde",
    "args": {
     "kind": "right",
     "pattern": {
@@ -4988,7 +4988,7 @@
    "kind": "alias-sym"
   },
   "vec": {
-   "alias": null,
+   "alias": "mitexvec",
    "args": {
     "kind": "right",
     "pattern": {
@@ -5066,7 +5066,7 @@
    "kind": "cmd"
   },
   "widehat": {
-   "alias": null,
+   "alias": "mitexwidehat",
    "args": {
     "kind": "right",
     "pattern": {
@@ -5077,7 +5077,7 @@
    "kind": "cmd"
   },
   "widetilde": {
-   "alias": null,
+   "alias": "mitexwidetilde",
    "args": {
     "kind": "right",
     "pattern": {

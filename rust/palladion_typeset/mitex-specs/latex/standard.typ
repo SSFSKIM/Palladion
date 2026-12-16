@@ -71,21 +71,28 @@
 #let operatornamewithlimits(it) = math.op(limits: true, math.upright(it))
 // Palladion Math's glyphs for commands LaTeX sets as characters of their own, where the face
 // had only another command's glyph (change 9 of fonts/README-PalladionMath.txt; the code
-// points are fonts/make_palladion_math.py's OWN and OWN_ACCENTS). A relation keeps its class:
-// a private-use character is ordinary to Typst.
+// points are fonts/make_palladion_math.py's OWN and OWN_ACCENTS). Symbols, not strings: a
+// string is a text run, which an enclosing class (\mathord) does not reach. A relation
+// keeps its class: a private-use character is ordinary to Typst.
 #let own-glyph = (
-  nleqq: "\u{EB00}", ngeqq: "\u{EB01}", nleqslant: "\u{EB02}", ngeqslant: "\u{EB03}",
-  nsubseteqq: "\u{EB04}", nsupseteqq: "\u{EB05}", varsubsetneq: "\u{EB06}",
-  varsupsetneq: "\u{EB07}", varsubsetneqq: "\u{EB08}", varsupsetneqq: "\u{EB09}",
-  preccurlyeq: "\u{EB0A}", succcurlyeq: "\u{EB0B}", smallsmile: "\u{EB0C}",
-  varpropto: "\u{EB0D}", thicksim: "\u{EB0E}", thickapprox: "\u{EB0F}",
-  varnothing: "\u{EB10}", hslash: "\u{EB11}", widehat: "\u{EB12}", widetilde: "\u{EB13}",
+  nleqq: symbol("\u{EB00}"), ngeqq: symbol("\u{EB01}"), nleqslant: symbol("\u{EB02}"),
+  ngeqslant: symbol("\u{EB03}"), nsubseteqq: symbol("\u{EB04}"),
+  nsupseteqq: symbol("\u{EB05}"), varsubsetneq: symbol("\u{EB06}"),
+  varsupsetneq: symbol("\u{EB07}"), varsubsetneqq: symbol("\u{EB08}"),
+  varsupsetneqq: symbol("\u{EB09}"), preccurlyeq: symbol("\u{EB0A}"),
+  succcurlyeq: symbol("\u{EB0B}"), smallsmile: symbol("\u{EB0C}"),
+  varpropto: symbol("\u{EB0D}"), thicksim: symbol("\u{EB0E}"), thickapprox: symbol("\u{EB0F}"),
+  varnothing: symbol("\u{EB10}"), hslash: symbol("\u{EB11}"), widehat: symbol("\u{EB12}"),
+  widetilde: symbol("\u{EB13}"),
 )
 #let own-rel(name) = of-sym(math.class("relation", own-glyph.at(name)))
 // LaTeX's math accents (fontmath.ltx: characters of cmr and cmmi, which no larger size
 // follows) keep their size over a base of any width, where Typst stretches an accent to its
 // base; \widehat and \widetilde are cmex10's, which grow by TeX's rule (change 9 again).
-#let tex-accent(accent) = define-cmd(1, handle: it => math.accent(it, accent, size: 0%))
+// Each under a name of its own: the command's would hide Typst's symbol of that name in
+// the scope (bar.v is \mid, tilde.op \sim).
+#let tex-accent(name, accent) = define-cmd(
+  1, alias: "mitex" + name, handle: it => math.accent(it, accent, size: 0%))
 #let arrow-handle(arrow-sym) = define-cmd(1, handle: it => $limits(stretch(#arrow-sym)^#it)$)
 #let _greedy-handle(fn) = (..args) => $fn(#args.pos().sum())$
 #let greedy-handle(alias, fn) = define-greedy-cmd(alias, handle: _greedy-handle(fn))
@@ -305,27 +312,29 @@
   xcancel: define-cmd(1, handle: math.cancel),
   bcancel: define-cmd(1, handle: math.cancel.with(inverted: true)),
   sout: define-cmd(1, handle: math.cancel.with(angle: 90deg)),
-  grave: tex-accent("\u{300}"),
-  acute: tex-accent("\u{301}"),
-  hat: tex-accent("\u{302}"),
+  grave: tex-accent("grave", "\u{300}"),
+  acute: tex-accent("acute", "\u{301}"),
+  hat: tex-accent("hat", "\u{302}"),
   // the base's width, without Typst's 0.5 em short fall: the face's measurements make
   // Typst's choice TeX's (fonts/README-PalladionMath.txt, change 9)
-  widehat: define-cmd(1, handle: it => math.accent(it, own-glyph.widehat, size: 100% + 0.5em)),
-  tilde: tex-accent("\u{303}"),
-  widetilde: define-cmd(1, handle: it => math.accent(it, own-glyph.widetilde, size: 100% + 0.5em)),
-  bar: tex-accent("\u{304}"),
-  breve: tex-accent("\u{306}"),
-  dot: tex-accent("\u{307}"),
-  ddot: tex-accent("\u{308}"),
+  widehat: define-cmd(
+    1, alias: "mitexwidehat", handle: it => math.accent(it, own-glyph.widehat, size: 100% + 0.5em)),
+  tilde: tex-accent("tilde", "\u{303}"),
+  widetilde: define-cmd(
+    1, alias: "mitexwidetilde", handle: it => math.accent(it, own-glyph.widetilde, size: 100% + 0.5em)),
+  bar: tex-accent("bar", "\u{304}"),
+  breve: tex-accent("breve", "\u{306}"),
+  dot: tex-accent("dot", "\u{307}"),
+  ddot: tex-accent("ddot", "\u{308}"),
   dddot: define-cmd(1, alias: "dot.triple"),
   ddddot: define-cmd(1, alias: "dot.quad"),
   H: define-cmd(1, alias: "acute.double"),
-  check: tex-accent("\u{30C}"),
+  check: tex-accent("check", "\u{30C}"),
   widecheck: define-cmd(1, alias: "caron"),
   u: define-cmd(1, alias: "breve"),
   v: define-cmd(1, alias: "caron"),
   r: define-cmd(1, alias: "circle"),
-  vec: tex-accent("\u{20D7}"),
+  vec: tex-accent("vec", "\u{20D7}"),
   overrightarrow: define-cmd(1, alias: "arrow"),
   overleftarrow: define-cmd(1, alias: "arrow.l"),
   overline: cmd1,

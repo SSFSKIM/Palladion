@@ -632,8 +632,8 @@ fn every_symbol_takes_its_tfm_width_at_each_size() {
 fn commands_with_characters_of_their_own_take_their_width_and_class() {
     // #467: LaTeX sets these as msam10's and msbm10's own characters (CHARWD from tftopl),
     // where the library drew another command's glyph; each is one item of that width, and
-    // a relation is spaced as one (a thick space, 5/18 em, on each side of a\cmd b) as the
-    // ordinary \varnothing and \hslash are not.
+    // a relation is spaced as one (a\cmd b is a thick space, 5/18 em, wider on each side
+    // than a\mathord{\cmd}b) as the ordinary \varnothing and \hslash are not.
     let cases = [
         (r"\nleqq", 0.777781, true),
         (r"\ngeqq", 0.777781, true),
@@ -661,7 +661,7 @@ fn commands_with_characters_of_their_own_take_their_width_and_class() {
         if advances.len() != 1 || !close(advances[0], wd, 1e-3) {
             bad.push(format!("{cmd}: advances {advances:?}, CHARWD {wd}"));
         }
-        let spaced = width(&format!("a{cmd}b")) - width(&format!("a{{{cmd}}}b"));
+        let spaced = width(&format!("a{cmd}b")) - width(&format!("a\\mathord{{{cmd}}}b"));
         let want = if rel { 2.0 * 5.0 / 18.0 } else { 0.0 };
         if !close(spaced, want, 0.01) {
             bad.push(format!("{cmd}: spaced {spaced}, TeX {want}"));
