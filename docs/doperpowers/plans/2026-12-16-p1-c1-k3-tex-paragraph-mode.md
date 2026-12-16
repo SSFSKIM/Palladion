@@ -1,14 +1,17 @@
 # K3 2b: `Tex` set in LaTeX's paragraph mode (design note, not built)
 
-Status: second draft, for a second architectural read; nothing here is built. It follows
-2a (#453), which put TeX's paragraph builder in the library for `\parbox` and `minipage`
-and made the SDK keep a brace group opened in text whole. **Binding** marks what a
-build must hold; the rest is advisory and gives way to evidence. This draft answers
-the first read's findings (2026-12-16) point by point, and records the owner-place
-ruling of the same day: 2b measures text with cmr's TFM metrics.
+Status: third draft, for a re-read; nothing here is built. It follows 2a (#453), which
+put TeX's paragraph builder in the library for `\parbox` and `minipage` and made the SDK
+keep a brace group opened in text whole. **Binding** marks what a build must hold; the
+rest is advisory and gives way to evidence. The second draft answered the first read's
+findings and recorded the owner-place ruling that 2b measures text with cmr's TFM
+metrics. This draft answers the second read (2026-12-16): it states the root invariant
+(One resolution) and derives from it the dot's ownership, constructor painting and the
+evidence, binds the outer box, and maps the wire kind.
 
 Order of work (coordinator, 2026-12-16):
-- first, Tex glyphs drawn from Computer Modern's own Type 1 outlines, the dvisvgm set;
+- first, Tex glyphs drawn from Computer Modern's own Type 1 outlines, the dvisvgm set
+  (#472), then the glyphs that differ from LaTeX's (#467);
 - then 2b;
 - then hyphenation with TeX's own patterns (hyph-en-us).
 
@@ -58,7 +61,7 @@ A `Tex` paragraph is one semantic request, written `P` below:
   `tex_environment=None`, `minipage}{14.5cm`, …).
 - `markers` is the sorted list of byte offsets in `source` where Manim puts a group
   marker (a `\special`). That means after each part's separator, and before and after
-  each resolved isolated substring, the `tex_to_color_map` keys included (item 3).
+  each resolved isolated substring, the `tex_to_color_map` keys included, all from one resolution (One resolution, below).
 
 The same `P` is carried, unchanged, by every path that measures or builds the
 equation. Measuring as math and building as text is impossible by construction.
@@ -67,7 +70,7 @@ equation. Measuring as math and building as text is impossible by construction.
 |---|---|---|
 | SDK request | `TypesetRequest(kind, source, engine, …)` (`mobject/typeset.py`) | kind `"tex"`, plus `environment` and `markers` |
 | layout request | `_node_request` (`layout/measure.py`) | the same three fields, read from the node |
-| measure wire | `MeasureItem` (`cpp/daemon/ipc/schema/measure.fbs`) | `MeasureKind.TexParagraph = 3`, appended fields `environment: string`, `markers: [uint]` |
+| measure wire | `MeasureItem` (`cpp/daemon/ipc/schema/measure.fbs`) | `MeasureKind.TexParagraph = 3`, appended fields `environment: string`, `markers: [uint]`; the daemon maps wire kinds to library kinds by an explicit table (below) |
 | IR | `Equation { source, style, engine }` | `mode: EquationMode` (`Math`, `TexParagraph`), `environment: string`, `markers: [uint]` |
 | build | `job_of` reads source and style (`cpp/daemon/jobs/src/build.cpp`) | reads all of `P` from the `Equation`; `request_of` makes the kind-4 request |
 | library | `PLD_TS_MATH` | `PLD_TS_TEX` (4), fields below |
@@ -80,7 +83,39 @@ equation. Measuring as math and building as text is impossible by construction.
   (`client/protocol.py`'s `protocol_id`), so changing the wire changes it. An old daemon
   then refuses the client at `Hello`, before any measurement, and an old client refuses
   a new daemon the same way.
+- **Wire kind to library kind.** The wire's `TexParagraph` is 3 and the library's
+  `PLD_TS_TEX` is 4 (3 is `PLD_TS_LAYOUT`). So `measure_input`
+  (`cpp/daemon/core/src/measure.cpp`) maps each wire kind to its library kind by an
+  explicit table (Math → `PLD_TS_MATH`, Text → `PLD_TS_TEXT`, TexParagraph →
+  `PLD_TS_TEX`), and refuses an unknown wire kind by name. This replaces today's raw cast,
+  `static_cast<std::uint32_t>(item.kind())`, which would send a paragraph to the library as
+  a layout tree.
 - **External TeX** (`engine="tex"`) stays refused at build, as today.
+
+## One resolution (**binding**: the root invariant)
+
+> Marker resolution happens once, in the SDK, and everything downstream comes from that
+> one resolved structure: the markers sent to Rust, constructor painting, glyph ownership
+> and keys, and the oracle's groups.
+
+The resolution, `R`, is what the constructor computes today: the part strings and their
+separator, the `{{ }}` splits, and `Source.isolated` over `substrings_to_isolate` and the
+colour-map keys, with Manim's first-match rule (the earliest match, and at one place the
+longest: `_locate_first_match`). Its output is each part's span and each isolated group's
+string and span, in Manim's order. From it:
+
+- **Markers.** `P.markers` is the sorted set of `R`'s group boundaries. No other layer
+  computes a marker: not the daemon, not the library, not the oracle's scripts.
+- **Constructor painting** paints `R`'s groups (Markers, below).
+- **Glyph ownership and keys.** A glyph's key is its item's source range and ordinal, as
+  today. The markers make every item whole within one of `R`'s groups, so a part or a
+  group owns exactly the glyphs inside its span. No glyph is shared, and none is cut.
+- **The oracle's groups.** For every case of the frozen set, `R`'s group boundaries equal
+  those of the file Manim compiled (its `\special` ids, in order). This is checked first.
+  A case that fails it is a fault of the resolution, and its layout is not compared.
+
+Whatever crosses a process (the wire, the IR, the cache keys) carries `R`'s markers and
+never re-derives them from the source string.
 
 ## The library's entry point (**binding**)
 
@@ -117,14 +152,31 @@ the same way in all three places it matters:
 - **Shaping.** No ligature or kern crosses a marker (the main loop of TeX's §1034 ends at
   a whatsit). Each piece is shaped in runs split at its markers.
 - **Selection.** The isolated substrings and colour-map keys of `mathtex.py` create no
-  parts, but they do create markers. They are resolved at construction, before the
-  request is made, so their spans are marker-bounded and hold whole glyphs:
+  parts, but they do create markers. They are resolved once, in `R`, before the request
+  is made, so their spans are marker-bounded and hold whole glyphs:
   `Tex("office", tex_to_color_map={"ff": RED})` sets ff and i apart, as Manim's marker
   does, and the key selects exactly the ff.
 
-`select_tex` called later adds no markers; it queries, it never mutates. It keeps its
-full-containment rule, and a span that cuts a glyph is refused by name rather than
-returning a partial selection. Part keys and their spans are unchanged.
+**Constructor painting is `R`.**
+- `tex_to_color_map` paints exactly the groups `R` gives each key: the arguments,
+  `{{ }}` groups and isolated substrings equal to it (`_manim_groups`). It never takes
+  `_by_tex`'s fallback to the key's occurrences. A span from `R` is marker-bounded, so the
+  painting cannot cut a ligature.
+- **A losing key paints nothing, as in Manim 0.20.1.** A losing key is one that `R`
+  gives no group, because every occurrence fell inside or behind another key's earlier or
+  longer match. In `Tex("office", tex_to_color_map={"ff": RED, "f": BLUE})`, f loses to
+  ff. Manim's `set_color_by_tex_to_color_map` colours only the ids it matched, so a losing
+  key colours nothing there either.
+
+`select_tex` stays separate. It is a query: it adds no markers and never mutates. It
+keeps its full-containment rule, and it refuses by name a span that cuts a glyph rather
+than return a partial selection.
+
+A later `set_color_by_tex` or `set_opacity_by_tex` keeps today's documented fallback to
+occurrences (the divergence note in `mathtex.py`), and goes through `select_tex` to get
+it. In a paragraph, an occurrence that cuts a ligature is therefore refused, naming the
+key and the remedy: isolate the key at construction. Part keys and their spans are
+unchanged.
 
 ## Glyph keys, order and matching (**binding**)
 
@@ -156,10 +208,26 @@ The library therefore returns three things for kind 4:
 3. **Text-aware matching.** `_text_nodes` recognizes text by the new node kinds as well
    as by the text commands. Term matching treats a word as a term.
 
-**Verified on a reflowed paragraph.** One mixed paragraph is set at two widths, so that
-its line breaks move. Indexing (`t[0][k]`), Write's order and `TransformMatchingTex`
-between the two settings pair the same characters. Checking the static ink is not
-enough.
+**Verified through the new matcher and the marker producer**, on built structures. A
+recorded stand-in skips the path under test, so it does not count. Checking the static
+ink is not enough.
+1. **Reflow.** One mixed paragraph is set at two widths, so that its line breaks move.
+   Indexing (`t[0][k]`), Write's order and `TransformMatchingTex` between the two settings
+   pair the same characters.
+2. **Edit and reorder.** Take a mixed paragraph and its edited, reordered successor:
+   `Tex("the ", "$x$", " and the ", "$y$")` into `Tex("then ", "$y$", " and ", "the $x$")`.
+   Their part keys are unequal, and letters repeat (two "the", a "then", repeated t and
+   h). The test asserts the word-level pairings `TransformMatchingTex` makes: each word to
+   its word, each formula to its formula, and the unpaired ones faded. It asserts the
+   pairings, not their counts.
+3. **A marked same-source pair, end to end.** The pair is `Tex("fi")` and `Tex("f", "i")`,
+   plus the colour-key case `Tex("office", tex_to_color_map={"ff": RED})`.
+   - Each goes through the SDK's `R`, `pld-measure`, the daemon's measure and the build's
+     glyphs.
+   - The built glyphs (their count, the ligature or its absence, their positions) equal
+     the marked oracle's.
+   - It runs cold and warm, alternating which of the pair is measured first. A cache key
+     that dropped the markers would then answer one with the other's glyphs.
 
 ## BulletedList (**binding**)
 
@@ -167,15 +235,39 @@ enough.
 and `\\` after each item.
 
 Its bullets leave the paragraph source. Today each part gets the math-only prefix
-`{\cdot}`, found by a span outside the author's bytes. In 2b the bullet is a synthetic
-member:
-- one `\cdot` glyph, typeset alone and keyed as the list's own;
-- placed `SMALL_BUFF` left of its item's first member;
-- white, at `dot_scale_factor` times Manim's default size, whatever the list's paint and
-  size;
-- shifting no author span.
+`{\cdot}`, found by a span outside the author's bytes. A glyph is owned by the typeset
+node whose items hold its key (`build.cpp` binds each node's declared glyphs to its own
+result's items, through `bind_glyphs` in `glyph_nodes.cpp`). A part holds only its own
+equation's glyphs (`TexSelection._assert_valid_submobjects`, `glyphs/parts.py`). So a dot
+with no source in the paragraph can be no glyph of it. 2b binds the dot as Manim does:
+- **Its own equation.** Each item's dot is a `MathTex(r"\cdot")` of its own, as Manim
+  0.20.1 makes one per part (`dot = MathTex("\\cdot")`, then `part.add_to_back(dot)`).
+  It is an ordinary math node: its glyph's key is in its own source, and its own result
+  holds the glyph. The build binds it as it binds any equation, and no key of the
+  paragraph moves or is shared.
+- **An explicit composite part.** The list's parts are a composite class, distinct from
+  `TexSelection`. Its members are the dot equation first, then the item's glyphs (the
+  paragraph's part selection, resolved by source as today).
+  - `lst[i][0]` is the dot, as in Manim; indexing, Write and `fade_all_but` walk the dot
+    first.
+  - The selection's own-equation rule stays as it is. The composite is a separate type,
+    not a selection that admits a foreign glyph.
+- **Sizing, paint and placement are today's**, as `test_tex_classes.py` pins them: white,
+  at `dot_scale_factor` times Manim's default size whatever the list's paint and size,
+  `SMALL_BUFF` left of its item's first glyph.
 
-Its sizing, paint and placement are today's, as `test_tex_classes.py` pins them.
+Rejected: synthetic items that the build adds to the paragraph's result, with keys in a
+reserved space. The declaration and the build would both have to compute them, outside
+the cached paragraph. That is two producers of one structure, which One resolution rules
+out for markers and which the separate equation does not need.
+
+**Proved by:**
+1. Two `BulletedList`s in one scene build into one package with every dot and item glyph
+   bound.
+2. `lst[i][0]` is its dot equation for every i, and Write's order puts it first.
+3. An edit to a later part leaves the earlier parts, their dots and their keys unchanged,
+   and builds: its colour, its members, or a transform of the list into one whose third
+   item differs.
 
 ## Mode selection by environment (**binding**: each class keeps its environment)
 
@@ -190,6 +282,37 @@ Its sizing, paint and placement are today's, as `test_tex_classes.py` pins them.
 Inside the paragraph:
 - Each `$…$` is its own math list in text style, so a lone relation gets no space.
 - `\\` and blank lines break as the environment makes them.
+
+### The outer box and its origin (**binding**)
+
+TeX sets each line of a `center` paragraph `\hsize` wide: the line's fil glue centres it,
+and 2a's builder reports `SetBox { width: hsize }` (`paragraph.rs`). Manim never sees that
+box. dvisvgm crops to ink, and Manim centres the mobject on its ink; the SDK's
+`_center_on_ink` (`mobject/typeset.py`) does the same.
+
+The layout does see the box. An in-flow typeset node's extent is its result's width,
+height and depth (`layout_items.cpp`, the typeset branch). A one-word `Tex` reported 345pt
+wide would push its neighbour across the frame. So a **natural paragraph** (`Tex`, `Title`
+and `BulletedList` in `center`, `None`, `flushleft` or `flushright`) is reported as
+follows:
+- **Outer width.** The union of its lines' natural extents, measured on TFM boxes before
+  any fil glue: from the leftmost line's first box to the rightmost line's last box. It is
+  not `\hsize`. A one-word centred label is that word's width.
+- **Origin.** The union's left edge on the first line's baseline. The height is the first
+  line's height above it, and the depth runs to the last line's depth.
+- **One translation.** Every item's origin, every item's ink box and the result's ink box
+  move by the same vector: minus the union's left edge. Items and box therefore agree, and
+  the SDK's ink centring is unchanged.
+
+An **explicitly sized box** (`minipage}{w`, or a `\parbox` inside) keeps TeX's: width w,
+and its origin as 2a sets it. The natural paragraph and the sized box are separate paths in
+the library and in its tests, not one path with a flag.
+
+**Checked by:**
+- A short centred label beside another layout item: a `Flex` row of `Tex("Hi")` and a
+  `Square`. The label's extent equals its natural width, its ink lies inside its box, and
+  the gap between the two is the container's.
+- The same row with the `Tex` in `minipage}{4cm`, which keeps 4 cm.
 
 ## Text metrics: cmr's TFM (ruled 2026-12-16)
 
@@ -248,7 +371,8 @@ fingerprint and both bindings are regenerated with it.
    - every owner string with a marker inside a word or a colour key.
 2. **The oracle is the marked file.** Real LaTeX sets the same `.tex` Manim compiled, and
    `\showbox` reads each line, its words, baselines and box. Where the reference set
-   holds Manim's SVG, each glyph's position comes from dvisvgm's output.
+   holds Manim's SVG, each glyph's position comes from dvisvgm's output. The oracle's
+   groups are `R`'s, checked case by case before any layout comparison (One resolution).
 3. **Both hosts, in their own form.** `pld-typeset-corpus` gains a kind-4 line format,
    JSON with `P`'s four fields, replacing `canon`'s every-line-is-math. The cases run
    through it on mac and linux and must give identical items.
@@ -260,9 +384,10 @@ fingerprint and both bindings are regenerated with it.
    - width p95 within 0.1pt;
    - the lone-relation and display-style rows gone.
 5. **Built frames, not stand-ins.** V6's generator draws rectangles, and S14's default
-   build skips the problem statement. The frame check therefore builds S14 with `--full`
-   and compares frames before call 0's fade against Manim's. The SDK tests of the order
-   and matching section run on built structures.
+   build skips the problem statement. The frame check therefore builds S14 with `--full`.
+   Call 0 starts at t=0, so no frame comes before its fade. The check compares frame 0
+   and the first frames of that fade against Manim's. The SDK tests of the order and
+   matching section run on built structures (Glyph keys, the three verifications).
 
 ## Goldens and tests expected to move
 
