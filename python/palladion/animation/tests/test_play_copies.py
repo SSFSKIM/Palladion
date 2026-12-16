@@ -482,22 +482,45 @@ def _number_drawn(ev, key, k) -> tuple:
     return 0.0, False
 
 
+@pytest.fixture
+def built(monkeypatch, tmp_path):
+    """`(pld-ir, typesetting tool)`, with a runtime directory for the run's daemon: a following
+    number's glyphs are bound by the daemon's typeset stage, which `pld-ir build` alone lacks."""
+    from palladion.glyphs.tests.test_reveal_built import _needed
+
+    tools = _needed()
+    rt = tmp_path / "rt"
+    rt.mkdir(mode=0o700)
+    monkeypatch.setenv("PALLADION_RUNTIME_DIR", str(rt))
+    yield tools
+    from palladion.client import Client
+
+    Client().stop(wait=10)
+
+
 @pytest.mark.parametrize("fade", ["n_num_fadein", "n_num_fadeout"])
 @pytest.mark.parametrize("how", ["DecimalNumber", "set_value", "Variable"])
 def test_a_number_following_a_still_value_under_its_own_fade_builds_as_the_release_draws_it(
-        pld_ir, tmp_path, how, fade):
+        built, tmp_path, how, fade):
     """A fade changes the number and every member alike, and the copies' `set_value` restates
     the number's own style on its members (`init_colors()`, numbers.py:308): the release's live
     and held frames agree, and this build's freeze draws its fill and presence each frame."""
+    from palladion import runner
+    from palladion.glyphs.structure import TypesetToolProvider
+    from palladion.mobject.typeset import using_measure_provider
+
+    pld_ir, tool = built
     want = release()[fade]
     assert apart(want) <= 1e-9
-    with _numbers():
+    with using_measure_provider(TypesetToolProvider(tool)):
         d, top, t = _following(how)
         d.node.key = "d"
         play = FadeIn if fade == "n_num_fadein" else FadeOut
         shown = (top, t) if play is FadeOut else (t,)
-        ev = golden.Evaluated(pld_ir, scene(*shown, timeline=Sequential(play(d, run_time=1), Wait(1 / FPS))),
-                              tmp_path)
+        s = scene(*shown, timeline=Sequential(play(d, run_time=1), Wait(1 / FPS)))
+        out = tmp_path / "out"
+        assert runner.run(s, ["--build", "--out", str(out)], script=tmp_path / "number.py") == runner.EXIT_OK
+    ev = golden.Evaluated(pld_ir, None, tmp_path, package=out / "number.pldn")
     for k, (rec,) in enumerate(want["frames"]):
         fill, present = _number_drawn(ev, "d", k)
         assert present == rec[2], k

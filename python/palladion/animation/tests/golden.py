@@ -187,11 +187,17 @@ def _hex(values) -> np.ndarray:
 class Evaluated:
     """A scene built to a package and evaluated at each of its frames, in doubles."""
 
-    def __init__(self, pld_ir: str, scene: Scene, tmp: Path, name: str = "scene"):
-        wire, self.package = tmp / f"{name}.wire", tmp / f"{name}.pldn"
-        wire.write_bytes(scene.to_wire())
-        built = subprocess.run([pld_ir, "build", str(wire), "-o", str(self.package)], capture_output=True, text=True)
-        assert built.returncode == 0, built.stderr
+    def __init__(self, pld_ir: str, scene: Scene | None, tmp: Path, name: str = "scene", package: Path | None = None):
+        """`scene` built by `pld-ir`, or, given, the `package` a build through the daemon made
+        (what `pld-ir build` alone cannot build, a number's glyphs bound by the typeset stage)."""
+        if package is not None:
+            self.package = package
+        else:
+            wire, self.package = tmp / f"{name}.wire", tmp / f"{name}.pldn"
+            wire.write_bytes(scene.to_wire())
+            built = subprocess.run([pld_ir, "build", str(wire), "-o", str(self.package)], capture_output=True,
+                                   text=True)
+            assert built.returncode == 0, built.stderr
         dump = json.loads(subprocess.run([pld_ir, "dump", str(self.package)], capture_output=True, text=True,
                                          check=True).stdout)
         self.ids = {n["key"]: str(n["id"]) for n in dump["composition"]["nodes"] if "key" in n}
