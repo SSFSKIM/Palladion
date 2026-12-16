@@ -13,6 +13,7 @@ first frame) draws the frames the author meant: the fix draws them too."""
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from palladion.timeline import Parallel, Scene, Sequential, Wait
@@ -184,6 +185,45 @@ def test_a_stroke_width_an_updater_gave_before_the_morph_is_not_taken_as_none() 
                                                   r"it a width .*: add the updater after the morph$"):
         scene(False).to_wire()
     assert scene(True).to_wire()
+
+
+def test_an_updater_and_an_animation_that_widen_the_stroke_are_both_named_and_moving_both_draws_as_manim(
+        pld_ir, tmp_path) -> None:
+    """A square at half fill with no stroke width, widened before the morph by an updater
+    (run over a wait, then removed) and by a `.animate` chain: the refusal names both, and
+    the edit it words (the chain played after the morph, the updater added after it) builds
+    and draws Manim's morph of the stroke of no width into two circles (the square repeated
+    as a faded copy): fill alphas (1 - a)·0.5 + a and a, and no stroke."""
+    from palladion import AddUpdater, Circle, RemoveUpdater, ReplacementTransform, Square, VGroup
+    from palladion.rate import smooth
+
+    def widen(m):
+        m.set_stroke(width=4)
+
+    def scene(after: bool):
+        s = Square(stroke_width=0, fill_opacity=0.5)
+        targets = [Circle(fill_opacity=1.0, stroke_width=0) for _ in range(2)]
+        sc = Scene(fps=30)
+        sc.add(s)
+        updater = [AddUpdater(s, widen), Wait(0.5), RemoveUpdater(s, widen)]
+        chain = [s.animate.set_stroke(width=2)]
+        morph = [ReplacementTransform(VGroup(s), VGroup(*targets), key="m")]
+        # the edit: the chain after the morph (it brings the square back on), the updater after it
+        sc.timeline = Sequential(*(morph + chain + updater if after else updater + chain + morph))
+        return sc
+
+    with pytest.raises(NotImplementedError, match=r"has no width as authored, and an updater and the `\.animate` "
+                                                  r"chain at test_transform_after_write\.py:\d+ give it a width .*: "
+                                                  r"play the `\.animate` chain at test_transform_after_write\.py:\d+ "
+                                                  r"after the morph, and add the updater after it$"):
+        scene(False).to_wire()
+    ev = golden.Evaluated(pld_ir, scene(True), tmp_path)
+    for k in range(30):
+        a = float(smooth(k / 30))
+        drawn = [ev.style(f"m.morph.{i}", k) for i in range(2)]
+        alphas = sorted(min(max(d[3], 0.0), 1.0) for d in drawn)
+        assert np.allclose(alphas, sorted([(1 - a) * 0.5 + a, a]), rtol=0, atol=1e-9), (k, alphas)
+        assert all(d[8] == 0.0 for d in drawn), (k, drawn)
 
 
 @pytest.mark.parametrize("solve", ["early", "lazy"])

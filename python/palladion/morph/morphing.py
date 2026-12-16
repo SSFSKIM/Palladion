@@ -62,6 +62,7 @@ plays. It is read only: nothing writes it.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 import numpy as np
@@ -498,7 +499,7 @@ class Morphing(ManimAnimation):
         o_s, o_t = self._node_opacity(pr.source, True, record), self._node_opacity(pr.target, False, record)
         numbers = isinstance(o_s, float) and isinstance(o_t, float)
         if numbers and o_s == o_t:
-            return (None if o_s == 1.0 else (lambda a, o=o_s: o)), False, False
+            return (None if o_s == 1.0 else _Factor(lambda a, o=o_s: o, o_s, o_s)), False, False
 
         def line(a):
             return (1 - a) * o_s + a * o_t
@@ -510,6 +511,7 @@ class Morphing(ManimAnimation):
             record[("dropped", id(pr.node))] = dropped
         if dropped:
             S, T = (S[0], 0.0), (T[0], 0.0)  # a stroke of no width at both ends draws nothing
+        line = _Factor(line, o_s, o_t)
         if S is not None and T is not None and S == T:  # one paint alpha: the straight line of the node opacities
             return line, False, dropped
         live = [] if S is None or T is None else [k for k in (0, 1) if S[k] != 0 or T[k] != 0]
@@ -520,10 +522,11 @@ class Morphing(ManimAnimation):
             return line, False, dropped
         Xs, Xt = S[live[0]], T[live[0]]
         if Xs == 0:  # only the target end paints: its alpha, scaled by the paint the bake interpolates
-            return (lambda a: o_t), False, dropped
+            return _Factor(lambda a: o_t, o_t, o_t), False, dropped
         if Xt == 0:
-            return (lambda a: o_s), False, dropped
-        return (lambda a: ((1 - a) * o_s * Xs + a * o_t * Xt) / ((1 - a) * Xs + a * Xt)), False, dropped
+            return _Factor(lambda a: o_s, o_s, o_s), False, dropped
+        return _Factor(lambda a: ((1 - a) * o_s * Xs + a * o_t * Xt) / ((1 - a) * Xs + a * Xt), o_s, o_t, Xs, Xt), \
+            False, dropped
 
     def _paint_alphas(self, end: End, record: dict | None = None, at_end: bool = False):
         """`_alphas` of `end` as the bake samples it (the source at the morph's start, the
@@ -662,15 +665,13 @@ class Morphing(ManimAnimation):
                         continue
                     held, updater = _sample_proof(compiler, node, "stroke_width", item, at_end)
                     if held is None or not _no_width(float(held[0])):
-                        earlier = [w for w in compiler.writers(node, "stroke_width")
-                                   if w is not item and not compiler.before(item, w)]
-                        who, remedy = _blame(earlier, updater)
+                        who, remedy = _width_blame(compiler, node, item, updater)
                         raise NotImplementedError(
                             f"{what} at {site[0]}:{site[1]}: the stroke of {end.handle!r} has no width as authored, "
-                            f"and {who} gives it a width the "
-                            "build cannot prove back to 0 where the morph samples it; across ends of different "
-                            "opacity (Manim's faded copy of a repeated member, or a fade) the morph draws Manim's "
-                            f"opacity from the fill alone only where neither end's stroke has a width: {remedy}")
+                            f"and {who} it a width the build cannot prove back to 0 where the morph samples it; "
+                            "across ends of different opacity (Manim's faded copy of a repeated member, or a fade) "
+                            "the morph draws Manim's opacity from the fill alone only where neither end's stroke has "
+                            f"a width: {remedy}")
             if proof:
                 S, T = self._paint_alphas(pr.source), self._paint_alphas(pr.target)
                 raise NotImplementedError(
@@ -728,61 +729,141 @@ class Morphing(ManimAnimation):
         """The morph node's opacity is drawn clamped to 0..1; where the pair's progress
         leaves 0..1 (a rate function past its end, `ease_out_back`) its factor can need more
         than 1 (or less than 0), or a pole of its own, to draw Manim's alpha, which the
-        renderer cannot: refused, naming the rate. Checked at the progress of each frame the
-        build draws the morph on (`_frame_progress`), where the drawn opacity is read."""
+        renderer cannot: refused, naming the rate. A renderer samples anywhere inside a
+        frame (a preset's shutter steps, chosen after the build), so the check holds over
+        each drawn frame's whole span: the pair's progress there is bounded
+        (`enclose.bounded`, sound for every rate function written in expressions) and the
+        factor proved drawable over that bound, to within `_SAMPLE_SLACK` of 0..1 (a progress
+        within `_ROUNDING`, 1e-12, of 0..1 counts as inside it: rounding past an end reached
+        exactly). Where the bound cannot prove it, the morph is refused, which may refuse a
+        rate whose real values pass."""
         if factor is None:
             return
+        from palladion import expr as X
+
+        from .enclose import bounded
+
         i, n = self._ready().index(pr), len(self._ready())
+        clock = compiler.clock(item)
         try:
-            alphas = [float(self._progress(p, i, n)) for p in _frame_progress(compiler, item)]
+            e = X.lift(self._progress(clock.progress(X.param(0)), i, n))
         except (TypeError, ValueError):
-            return  # a progress that is not a number here: the rate function's own check refuses it
-        outside = [a for a in alphas if not 0.0 <= a <= 1.0]
-        if not outside:
-            return  # inside 0..1 the factor is a weighted mean of the two node opacities
+            return  # a progress that is not an expression of the play's: the rate function's own check refuses it
 
-        def drawable(a):
-            try:
-                v = float(factor(a))
-            except ZeroDivisionError:
-                return False  # the blend's weights cancel: no opacity draws Manim's alpha there
-            except (TypeError, ValueError):
-                return False  # an opacity read live: the factor's range is not known here
-            return 0.0 <= v <= 1.0
-        if all([drawable(a) for a in outside]):  # each frame's, a pole's included
-            return
-        lo, hi = min(alphas), max(alphas)
+        def accept(lo, hi):
+            if -_ROUNDING <= lo and hi <= 1.0 + _ROUNDING:
+                return True  # inside 0..1 the factor is a weighted mean of the two node opacities
+            got = factor.range(lo, hi)
+            return got is not None and -_SAMPLE_SLACK <= got[0] and got[1] <= 1.0 + _SAMPLE_SLACK
+
+        frames = _drawn_frames(compiler, item, clock)
+        spans = [(0.0, 1.0)] if frames is None else [(k / frames, (k + 1) / frames) for k in range(frames)]
+        for k, (p0, p1) in enumerate(spans):
+            bad = bounded(e, p0, p1, accept)
+            if bad is not None:
+                self._refuse_overshoot(pr, item, e, factor, k, frames, p0, p1, bad[2])
+
+    def _refuse_overshoot(self, pr: _Pair, item, e, factor, k: int, frames, p0: float, p1: float, bound) -> None:
+        """`_check_overshoot`'s refusal for the span [p0, p1] (frame `k` of `frames`, or the
+        whole play where the frames are not known): where the progress at one of the span's
+        points is outside 0 to 1 and its factor not drawable, that it leaves 0 to 1 there;
+        where an operation of the rate function cannot be bounded, that operation; else that
+        it may leave 0 to 1 there, which the build cannot rule out (a conservative refusal)."""
+        from palladion import expr as X
+
+        from .enclose import unbounded_ops
+
         what, site = type(item).__name__, item.site
+        span = (f"its frame {k} of {frames} (counted from 0)" if frames is not None
+                else f"its play, between its progress {p0:.6g} and {p1:.6g}")
+        morph = f"the morph of {pr.source.handle!r} into {pr.target.handle!r}"
+        across = ("across ends of different opacity (Manim's faded copy of a repeated member, or a fade), where "
+                  "Manim's alpha needs the morph node's opacity outside 0 to 1, which the renderer clamps, and a "
+                  "renderer samples anywhere inside a frame")
+        remedy = "give the morph a rate function that stays between 0 and 1"
+        for p in np.linspace(p0, p1, 257):
+            try:
+                a = float(X._evaluate(X.substitute([e], {0: float(p)})[0]))
+            except (TypeError, ValueError, ArithmeticError):
+                continue
+            if 0.0 <= a <= 1.0:
+                continue
+            got = factor.range(a, a)
+            if got is None or not -_SAMPLE_SLACK <= got[0] <= 1.0 + _SAMPLE_SLACK:
+                raise NotImplementedError(
+                    f"{what} at {site[0]}:{site[1]}: its rate function takes {morph} outside 0 to 1 inside {span} "
+                    f"(to {a:.4g} at its progress {p:.6g}) {across}: {remedy}")
+        ops = unbounded_ops(e) if bound is None else []
+        if ops:
+            reads, without = ops[0]
+            raise NotImplementedError(
+                f"{what} at {site[0]}:{site[1]}: its rate function {reads}, so the build cannot bound the progress "
+                f"of {morph} inside {span}, which may leave 0 to 1 there (a conservative refusal) {across}: {remedy} "
+                f"and {without}")
+        reach = ("which the build cannot bound there" if bound is None
+                 else f"which the build bounds there only to {bound[0]:.4g} to {bound[1]:.4g}")
         raise NotImplementedError(
-            f"{what} at {site[0]}:{site[1]}: its rate function takes the morph of {pr.source.handle!r} into "
-            f"{pr.target.handle!r} outside 0 to 1 (from {lo:.4g} to {hi:.4g}) across ends of different opacity "
-            "(Manim's faded copy of a repeated member, or a fade), where Manim's alpha needs the morph node's "
-            "opacity outside 0 to 1, which the renderer clamps: give the morph a rate function that stays between "
-            "0 and 1")
+            f"{what} at {site[0]}:{site[1]}: the progress of {morph} may leave 0 to 1 somewhere inside {span}, "
+            f"{reach}: a conservative refusal, as the build cannot prove it stays inside, {across}: {remedy}")
 
 
-def _frame_progress(compiler, item) -> list:
-    """The clock's progress at each frame the morph of `item` is drawn on: k / N for the
-    N frames its clock's interval spans (half-open: the hand-over draws its end frame),
-    each through the clock (`Clock.progress`: a lagged member's window, Manim's alpha under
-    its frame clock), as `_write_clips_as` gives the morph's progress. The frames are the
-    clock's whole count where it has one, else the solve's; none where no solver answers
-    (the windows route of a compile that is not a build, which draws no frame: a build
-    reads the solve, or is refused for want of one)."""
-    clock = compiler.clock(item)
-    frames = clock.frames
-    if frames is None:
-        from palladion.animation.bake import _frames
-        from palladion.timeline.solve import NoSolverAnswered, SolverMissing
+# How far outside 0..1 a drawn opacity is let go: its clamp then moves the alpha by no more,
+# below a 16-bit output's step (1.5e-5). A bound reaching an end exactly needs some: a rate
+# flat at its end (`smoothererstep`) is proved within 1 + 1e-6 in a few hundred enclosures
+# per frame, and within 1 + 1e-9 in thousands.
+_SAMPLE_SLACK = 1e-6
+# A progress this close to 0..1 is inside it: the enclosure's outward rounding of a rate that
+# ends at exactly 1 (and the renderer's own float arithmetic) reaches past 1 by this much at
+# most, where a factor read live (no range to check) must still pass.
+_ROUNDING = 1e-12
 
+
+class _Factor:
+    """`_opacity`'s factor `f(a)`, the morph node's opacity at pair progress `a`:
+    `((1 - a)·o_s·X_s + a·o_t·X_t) / ((1 - a)·X_s + a·X_t)` (the straight line of the node
+    opacities where `X_s` = `X_t`, a constant where the node opacities are equal), called
+    through the expression it is written as (`fn`, the changes' and the wire's), with its
+    range over an interval of `a` (`range`) for `_check_overshoot`."""
+
+    def __init__(self, fn, o_s, o_t, xs: float = 1.0, xt: float = 1.0):
+        self.fn, self.o_s, self.o_t, self.xs, self.xt = fn, o_s, o_t, xs, xt
+
+    def __call__(self, a):
+        return self.fn(a)
+
+    def range(self, lo: float, hi: float):
+        """`(min, max)` of `f` over [lo, hi]; None where a node opacity is not a number here
+        (read live) or the interval holds a pole. `f` is a ratio of two straight lines, so
+        monotone on each side of its pole: its range is its values at the ends."""
+        if not all(isinstance(v, (int, float)) for v in (self.o_s, self.o_t)):
+            return None
+        if self.xs != self.xt:
+            pole = self.xs / (self.xs - self.xt)
+            if lo <= pole <= hi:
+                return None
         try:
-            first, last = _frames(compiler, clock.interval, f"{type(item).__name__} at {item.site[0]}:{item.site[1]}")
-        except SolverMissing as e:
-            if isinstance(e, NoSolverAnswered):  # a build: refused for want of a solver
-                raise
-            return []
-        frames = last - first
-    return [clock.progress(k / frames) for k in range(frames)] if frames > 0 else []
+            ends = float(self.fn(lo)), float(self.fn(hi))
+        except (ZeroDivisionError, TypeError, ValueError, OverflowError):
+            return None
+        return min(ends), max(ends)
+
+
+def _drawn_frames(compiler, item, clock) -> int | None:
+    """The number of frames the morph of `item` is drawn on (its clock's interval,
+    half-open): the clock's whole count where it has one, else the solve's; None where no
+    solver answers outside a build (the check then bounds the whole play as one span)."""
+    if clock.frames is not None:
+        return clock.frames
+    from palladion.animation.bake import _frames
+    from palladion.timeline.solve import NoSolverAnswered, SolverMissing
+
+    try:
+        first, last = _frames(compiler, clock.interval, f"{type(item).__name__} at {item.site[0]}:{item.site[1]}")
+    except SolverMissing as e:
+        if isinstance(e, NoSolverAnswered):  # a build: refused for want of a solver
+            raise
+        return None
+    return last - first
 
 
 def _blame(earlier: list, updater: bool) -> tuple[str, str]:
@@ -793,6 +874,41 @@ def _blame(earlier: list, updater: bool) -> tuple[str, str]:
     if updater or not earlier:
         return "an updater", "add the updater after the morph"
     return _named(earlier[-1]), f"play {_named(earlier[-1], the=True)} after the morph"
+
+
+def _width_blame(compiler, node, item, updater: bool) -> tuple[str, str]:
+    """`(who gives, remedy)` for a stroke width the morph cannot prove 0 where it samples an
+    end: every animation before or beside the morph whose writes of the width do not end
+    at 0 whatever they start from (a `Write` ends at the authored 0: not named), and the
+    updater where its clips reach the sample (`_sample_proof`), each moved after the
+    morph. Moving them all leaves the width the authored 0 there; Manim then draws the
+    stroke of no width during the morph and the width from those animations on, as here."""
+    recs = getattr(compiler, "written", {}).get((id(node), "stroke_width"), [])
+
+    def to_zero(w) -> bool:
+        ends = [end for leaf, by, end, _ in recs if leaf is w or w in by]
+        try:
+            return bool(ends) and all(end is not None and all(_no_width(float(v)) for probe in ((0.0,), (1.0,))
+                                                              for v in end(probe)) for end in ends)
+        except (TypeError, ValueError, ArithmeticError, AttributeError):
+            return False
+    earlier = [w for w in compiler.writers(node, "stroke_width") if w is not item and not compiler.before(item, w)]
+    if not updater and all(to_zero(w) for w in earlier):
+        to_zero = None  # none proved at fault (writers the order leaves unproved): every one is moved
+    named: dict[str, int] = {}
+    for w in earlier:
+        if to_zero is not None and to_zero(w):
+            continue
+        place = f"{_named(w, the=True)} at {os.path.basename(str(w.site[0]))}:{w.site[1]}"
+        named[place] = named.get(place, 0) + 1
+    plays = [p if k == 1 else p.replace("the ", f"the {k} ", 1).replace(" at ", "s at ", 1) for p, k in named.items()]
+    if not plays:
+        return "an updater gives", "add the updater after the morph"
+    listed = " and ".join([", ".join(plays[:-1]), plays[-1]] if len(plays) > 1 else plays)
+    if updater:
+        return (f"an updater and {listed} give", f"play {listed} after the morph, and add the updater after it")
+    many = len(plays) > 1 or any(k > 1 for k in named.values())
+    return f"{listed} {'give' if many else 'gives'}", f"play {listed} after the morph"
 
 
 def _named(w, the: bool = False) -> str:

@@ -316,9 +316,9 @@ def test_a_stroke_given_a_width_before_the_morph_is_refused_where_the_factor_lea
     members would)."""
     paint = ((1.0, 1.0, 0.0), (0.0, 1.0, 0.0))
     with pytest.raises(NotImplementedError, match=r"test_transform_morph.py:\d+: the stroke of .* has no width as "
-                                                  r"authored, and the `\.animate` chain gives it a width the build "
-                                                  r"cannot prove back to 0.*: play the `\.animate` chain after the "
-                                                  r"morph$"):
+                                                  r"authored, and the `\.animate` chain at test_transform_morph\.py:"
+                                                  r"\d+ gives it a width the build cannot prove back to 0.*: play the "
+                                                  r"`\.animate` chain at test_transform_morph\.py:\d+ after the morph$"):
         _opacity_scene(0.0, *paint, before=_widths(4.0)).to_wire()
     assert _opacity_scene(0.0, *paint, after=_widths(4.0)).to_wire()
     ev = golden.Evaluated(pld_ir, _opacity_scene(0.0, *paint, before=_widths(4.0, 0.0)), tmp_path)
@@ -326,6 +326,23 @@ def test_a_stroke_given_a_width_before_the_morph_is_refused_where_the_factor_lea
         got = ev.style("m.morph", 2 + k)
         assert abs(got[3]) <= golden.TOL and got[8] == 0.0, (k, got)
 
+
+
+def test_every_animation_that_widens_the_stroke_before_the_morph_is_named_and_moving_them_draws_manims_morph(
+        pld_ir, tmp_path) -> None:
+    """Two animations give the stroke a width before the morph (2, then 4): moving the last
+    alone would leave the first's 2, so the refusal names both, and the edit it words (both
+    after the morph) builds and draws Manim's morph of the stroke of no width: the fill alpha
+    (1 - a)·0·1 + a·1·0 and no stroke, the widths coming on after it."""
+    paint = ((1.0, 1.0, 0.0), (0.0, 1.0, 0.0))
+    with pytest.raises(NotImplementedError, match=r"and the 2 `\.animate` chains at test_transform_morph\.py:\d+ give "
+                                                  r"it a width .*: play the 2 `\.animate` chains at "
+                                                  r"test_transform_morph\.py:\d+ after the morph$"):
+        _opacity_scene(0.0, *paint, before=_widths(2.0, 4.0)).to_wire()
+    ev = golden.Evaluated(pld_ir, _opacity_scene(0.0, *paint, after=_widths(2.0, 4.0)), tmp_path)
+    for k in range(15):
+        got = ev.style("m.morph", 1 + k)
+        assert abs(got[3]) <= golden.TOL and got[8] == 0.0, (k, got)
 
 
 def test_equal_constant_node_opacities_with_different_fills_draw_manims_opacity(pld_ir, tmp_path) -> None:
