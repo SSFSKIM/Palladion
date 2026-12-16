@@ -86,12 +86,12 @@ RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs", "timed"}
 # A role's keys (ci/hosts.toml [host.*]), and a machine's ([machine.*]); see the file's header.
-HOST_KEYS = {"description", "machine", "prefer", "others", "local_platform", "ci", "status", "gpu", "bootstrap_extras",
+HOST_KEYS = {"description", "machine", "prefer", "standby", "others", "local_platform", "ci", "status", "gpu", "bootstrap_extras",
              "ci_env"}
 MACHINE_KEYS = {"description", "ssh", "slots", "min_free_gb", "announce_file", "foreign_job", "foreign_wait_min",
                 "hold_dir", "wake_s", "build_load", "test_workers", "budget_gb"}
 # a file without [machine.*] tables keeps the machine's keys on its roles
-LEGACY_HOST_KEYS = (HOST_KEYS | MACHINE_KEYS) - {"machine", "prefer", "others", "wake_s", "build_load", "test_workers",
+LEGACY_HOST_KEYS = (HOST_KEYS | MACHINE_KEYS) - {"machine", "prefer", "standby", "others", "wake_s", "build_load", "test_workers",
                                                   "budget_gb"}
 KEEP_RUNS_DAYS = 14
 ARRIVED = "=== on the machine\n"  # what a remote node prints first
@@ -99,6 +99,11 @@ STARTED = "=== started\n"  # and once it holds its slot
 NOTICE = "=== notice: "  # a line the client prints on its screen too
 STARTUP_TIMEOUT = 10 * 60
 CONTACT_DEFAULT_S = 120  # a first contact's bound on a machine without `wake_s`
+# The kernel's boot id, read at a machine's first contact: a node that left no verdict on a machine
+# booted since (a Spot preemption, started again by the next ssh) is lost, not failed. A test points
+# it at a file of its own fake machine's home ($HOME is the machine's there).
+BOOT_ID = os.environ.get("PALLADION_GATE_BOOT_ID", "")
+BOOT_ID = BOOT_ID if re.fullmatch(r"\$HOME/[A-Za-z0-9_.-]+", BOOT_ID) else "/proc/sys/kernel/random/boot_id"
 LABEL_EXCLUDE_RE = re.compile(r"(?:-LE|--label-exclude)(?:\s+|=)(\S+)")
 
 
@@ -213,7 +218,7 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
             continue
         if spec.get("machine") is not None and spec["machine"] not in machines:
             raise GateError(f"ci/hosts.toml: {h}: no machine {spec['machine']!r}")
-        for k in ("prefer", "others"):
+        for k in ("prefer", "standby", "others"):
             names = spec.get(k, [])
             if not isinstance(names, list) or any(x not in machines for x in names):
                 raise GateError(f"ci/hosts.toml: {h}: {k} lists machines of [machine.*], not {names!r}")
@@ -221,6 +226,14 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
                 raise GateError(f"ci/hosts.toml: {h}: {k} needs a machine to fall back on")
             if spec.get("machine") in names:
                 raise GateError(f"ci/hosts.toml: {h}: {spec['machine']} is its machine and in its {k}")
+        if spec.get("standby") and any(o.get("machine") == spec.get("machine") and o.get("standby", []) !=
+                                       spec["standby"] for o in hosts.values()):
+            raise GateError(f"ci/hosts.toml: {h}: roles on {spec['machine']} name one standby list, not two: "
+                            "the pick hands the machine's groups over together")
+        listed = [x for k in ("prefer", "standby", "others") for x in spec.get(k, [])]
+        if twice := sorted({x for x in listed if listed.count(x) > 1}):
+            raise GateError(f"ci/hosts.toml: {h}: {', '.join(twice)} is listed twice in its prefer, standby and "
+                            "others: each machine has one place")
         if type(spec.get("gpu", True)) is not bool:
             raise GateError(f"ci/hosts.toml: {h}: gpu is true or false")
         extras = spec.get("bootstrap_extras", [])
@@ -1958,6 +1971,8 @@ class Machine:
         self.commit = commit  # sync this commit's files instead of the working tree
         self.synced = False
         self.contacted = False  # its preflight (or the pick's probe, which is one) has run
+        self.verdict: tuple[str, str] | None = None  # a first contact made by the pick that refused it
+        self.boot: str | None = None  # the kernel's boot id its first contact read (Linux)
         self.lost = ""  # why it stopped answering, once it has
         self.free_gb = 0.0  # what its preflight found
         self.contact_s = 0.0  # how long a first contact made before its worker started took (the pick's probe)
@@ -2118,6 +2133,8 @@ class Machine:
             except (IndexError, ValueError):
                 return "fail", f"could not read the free space on {host}'s machine: {r.stderr.strip()}"
             installed = "install-ok" in lines
+            self.boot = self.boot or next((x.split()[1] for x in lines if x.startswith("boot ") and len(x.split()) == 2),
+                                          None)
             self.host_hold = parse_hold(lines)
             used = next((int(x.split()[1]) * 1024 for x in lines if x.startswith("used ") and x.split()[1].isdigit()),
                         None)
@@ -2248,12 +2265,16 @@ class Machine:
         st = self.follow(on_, node, run_id, token, timeout, log, launched)
         if st["stopping"]:
             return "fail", "the run is stopping"
+        if st["missing"] and not st["failed"] and (why := self.restarted(on_)):  # preempted before it wrote
+            raise Lost(why)
         if st["missing"] or st["failed"]:
             return "fail", st["failed"] or f"the node's output is missing on {self.name}"
         rc, result, size = st["rc"], st["result"], st["size"]
         if result is None and (st["expired"] or st["deadline"]):
             return "fail", f"the node ran past its deadline ({timeout / 60:g} min from its start) and was ended on " \
                            f"{self.name}"
+        if rc is None and result is None and (why := self.restarted(on_)):  # preempted (a Spot), started again
+            raise Lost(why)
         if rc is None and result is None:  # read to its end, and no last word: the node's failure, not a loss
             return "fail", (f"the node's process on {self.name} ended with no verdict (something killed it, or the "
                             f"machine restarted; the last line received: {last_line(''.join(st['tail']), 'none')!r})")
@@ -2296,6 +2317,21 @@ class Machine:
             return "unfetched", f"its job passed; its artifacts ({size / 2**20:.1f} MiB) could not be fetched " \
                                 f"from {self.name}: {err[-200:]}"
         return "pass", ""
+
+    def restarted(self, on_: list[str]) -> str:
+        """Why the machine counts as lost when a node's process ended with no verdict: its kernel's
+        boot id is no longer the one its first contact read (a Spot preemption, and the next ssh
+        started it again). Empty when it is the same, unknown, or cannot be read."""
+        if not self.boot:
+            return ""
+        try:
+            r = bounded([*on_, "--no-sync", f"cat {BOOT_ID}"], CONTACT_DEFAULT_S)
+        except Exception:  # noqa: BLE001  unread: the node's failure stands as before
+            return ""
+        now = r.stdout.strip().splitlines()[-1:] if r.returncode == 0 else []
+        if now and now[0] != self.boot:
+            return f"{self.name} restarted while the node ran (a new boot): the node left no verdict; run it again"
+        return ""
 
     def contact(self, cmd: list[str], timeout: float, what: str, budget: float | None = None, timeouts: bool = False,
                 lost: str = "", absolute: bool = False, force: bool = False) -> subprocess.CompletedProcess:
@@ -2626,7 +2662,8 @@ def preflight_command(lock_hash: str, rdir: str | None = None, slots: int = 0, b
         raise GateError(f"bad lock hash {lock_hash!r}")
     cmd = ('mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1 && '
            f'for d in "${{PALLADION_DEPS:-$HOME/.local/share/palladion-deps}}"/*/{lock_hash}; do '
-           '[ -f "$d/env.sh" ] && echo install-ok; done; true')
+           '[ -f "$d/env.sh" ] && echo install-ok; done; '
+           f'[ -r {BOOT_ID} ] && echo "boot $(cat {BOOT_ID})"; true')
     if rdir and retire:
         q = shlex.quote(rdir)
         cmd += (f"; if [ -x {q}/tools/gate ]; then (cd {q} && tools/env tools/gate reap --run-id "
@@ -2938,9 +2975,10 @@ def local_hosts(cfg: Config) -> list[str]:
 
 
 def role_choices(cfg: Config, host: str) -> list[str]:
-    """The machines a role may run on: its `machine`, then its `prefer` and `others`."""
+    """The machines a role may run on: its `machine`, then its `prefer`, `standby` and `others`."""
     spec = cfg.hosts[host]
-    return [spec["machine"], *spec.get("prefer", []), *spec.get("others", [])] if spec.get("machine") else []
+    return [spec["machine"], *spec.get("prefer", []), *spec.get("standby", []), *spec.get("others", [])] \
+        if spec.get("machine") else []
 
 
 def group_key(cfg: Config, host: str) -> str | None:
@@ -2948,8 +2986,9 @@ def group_key(cfg: Config, host: str) -> str | None:
     machines: every node of such a group runs on one machine (frames are compared on
     one host, and nodes pass artifacts to each other there)."""
     spec = cfg.hosts[host]
-    if spec.get("machine") and (spec.get("prefer") or spec.get("others")):
-        return " ".join([spec["machine"], "prefer", *spec.get("prefer", []), "others", *spec.get("others", [])])
+    if spec.get("machine") and (spec.get("prefer") or spec.get("standby") or spec.get("others")):
+        return " ".join([spec["machine"], "prefer", *spec.get("prefer", []), "standby", *spec.get("standby", []),
+                         "others", *spec.get("others", [])])
     return None
 
 
@@ -3011,9 +3050,11 @@ def cmd_run(a) -> int:
                 for key, roles in groups.items()}
     for key, roles in groups.items():
         fallback = cfg.hosts[roles[0]]["machine"]
-        if timed_in[key] and overrides.get(key, fallback) != fallback:
+        # a standby named outright takes a timed node: a series of its own, compared on it alone
+        named_ok = [fallback, *cfg.hosts[roles[0]].get("standby", [])]
+        if timed_in[key] and overrides.get(key, fallback) not in named_ok:
             raise GateError(f"{overrides[key]} takes no timed node: a timed node of {', '.join(roles)} runs only on "
-                            f"{fallback}, where the performance record is kept")
+                            f"{' or, named with --machine, '.join(named_ok)}, where its performance record is kept")
 
     head, dirty = head_and_dirty(ROOT)
     if a.post:
@@ -3171,7 +3212,9 @@ def cmd_run(a) -> int:
         kind, why = "", ""
         reached = time.time() - m.contact_s  # the first node's wait includes bringing the machine up
         m.contact_s = 0.0
-        if mine_all and not m.contacted and (need or m.ssh):
+        if mine_all and m.verdict:  # the pick's first contact, which the machine kept the group through
+            kind, why = m.verdict
+        elif mine_all and not m.contacted and (need or m.ssh):
             try:
                 first = mine_all[0].host
                 kind, why = m.preflight(need, first, lock_hash,
@@ -3253,6 +3296,64 @@ def cmd_run(a) -> int:
         extra = f"  {n.reason}" if n.reason else ""
         print(f"gate: [{tag}] {n.job}@{n.host}{where} {n.seconds:.0f}s{ran}{extra}", flush=True)
 
+    def probe(name: str, roles: list[str], notes: list[str]) -> float | None:
+        """The pick's probe of one machine: its seconds when it answered without a prompt, with the
+        lock's install and a slot free (it is then contacted, and its nodes start without another
+        first contact); None, with the reason in `notes`, when it is passed over."""
+        m = machine(name)
+        t0 = time.monotonic()
+        try:
+            kind, why = m.preflight(float(m.spec.get("min_free_gb", 0)), roles[0], lock_hash, probe=True)
+        except Exception as e:  # noqa: BLE001  a probe that cannot run passes the machine over
+            kind, why = "fail", repr(e)
+        if not kind:
+            disk = (f"{m.used_gb:.0f} GB of our {m.spec['budget_gb']:g} GB budget used"
+                    if m.used_gb is not None else f"{m.free_gb:.0f} GB free")
+            notes.append(f"reached in {time.monotonic() - t0:.0f} s; {disk}; install ok; a slot free")
+            return round(time.monotonic() - t0, 1)
+        if kind == "lost":
+            m.mark_lost(why)  # nothing else in this run contacts it
+        else:
+            m.contacted = False  # not picked: its nodes, if it gets any later, check it again
+            for h in m.holds:  # and its hold, written by the probe, keeps no paid machine up for this run
+                h.remove()
+            m.holds = []  # removed (or left to lapse): the run's end has nothing there to remove, nor to wake
+        notes.append(f"{name}: not reachable without a prompt: {why}" if kind in ("lost", "refused") else
+                     why if why.startswith(f"{name}:") else f"{name}: {why}")
+        return None
+
+    def stand_in(rec: dict, roles: list[str], main: str, standby: list[str], notes: list[str]) -> None:
+        """A group whose machine has a `standby`: the machine is contacted here, as its nodes' first
+        contact would (bringing it up), and only if it cannot be brought up (it does not answer, or
+        refuses the connection) is each standby probed in turn; the first that answers takes the
+        group. A machine that answers but fails its checks (disk, install, an earlier run's
+        processes) keeps the group, and its nodes' own first contact reports that."""
+        m = machine(main)
+        if m.contacted or m.verdict:  # another group's pick has contacted it already
+            return
+        if m.lost:
+            kind, why = "lost", m.lost
+        else:  # a loss in the run resumed is history: it is contacted now, as its nodes would be
+            try:
+                kind, why = m.preflight(float(m.spec.get("min_free_gb", 0)), roles[0], lock_hash)
+            except Exception as e:  # noqa: BLE001  as the nodes' own first contact: not a reason to move
+                kind, why = "fail", repr(e)
+            if kind == "lost":
+                m.mark_lost(why)
+        if kind not in ("lost", "refused"):
+            if kind:
+                m.verdict = (kind, why)  # its nodes fail on it, named, with no second contact
+            return
+        notes.append(f"{main}: could not be brought up: {why}")
+        for name in standby:
+            if machine(name).lost:  # lost in this attempt; a loss in the run resumed is history
+                continue
+            if (s := probe(name, roles, notes)) is not None:
+                rec.update(machine=name, how="standby", probe_s=s)
+                return
+        if kind == "refused":
+            m.verdict = (kind, why)  # its nodes fail on the refusal, named
+
     def pick(key: str, roles: list[str]) -> dict:
         """The machine for a group's nodes in this run (once per run, before its first node)."""
         spec = cfg.hosts[roles[0]]
@@ -3268,7 +3369,8 @@ def cmd_run(a) -> int:
             rec.update(machine=old["machine"], how=old.get("how", "default"),
                        reason=f"the pick of the run resumed ({old.get('reason', '')})")
         else:
-            notes = [f"{x} was lost in the run resumed" for x in [fallback, *prefer] if x in prior_lost]
+            standby = spec.get("standby", [])
+            notes = [f"{x} was lost in the run resumed" for x in [fallback, *prefer, *standby] if x in prior_lost]
             for name in prefer:
                 if name in prior_lost or machine(name).lost:
                     if machine(name).lost:
@@ -3295,6 +3397,8 @@ def cmd_run(a) -> int:
             else:
                 if prefer:
                     rec["how"] = "fallback"
+                if standby and any(n.host in roles and n.status == "pending" for n in nodes.values()):
+                    stand_in(rec, roles, fallback, standby, notes)
             rec["reason"] = "; ".join(notes) or rec["reason"] or f"{', '.join(roles)} run on {fallback}"
         print(f"gate: {','.join(roles)} -> {rec['machine']} ({rec['reason']})", flush=True)
         chosen = machine(rec["machine"])
@@ -3474,11 +3578,11 @@ def context_state(mine: list[Node], lost: dict[str, str]) -> tuple[str, str]:
 
 
 def counted(cfg: Config, host: str) -> list[str]:
-    """The machines whose runs of a role count for its commit status: the role's `machine` and
-    its `prefer` (the pick's own choices). A machine reachable only through `others` (named by
-    --machine) gives evidence, not a status; moving it to `prefer` is what makes it count."""
+    """The machines whose runs of a role count for its commit status: the role's `machine`, its
+    `prefer` and its `standby` (the pick's own choices). A machine reachable only through `others`
+    (named by --machine) gives evidence, not a status; moving it to `prefer` is what makes it count."""
     spec = cfg.hosts[host]
-    return [spec["machine"], *spec.get("prefer", [])] if spec.get("machine") else []
+    return [spec["machine"], *spec.get("prefer", []), *spec.get("standby", [])] if spec.get("machine") else []
 
 
 def post_statuses(cfg: Config, nodes: dict, hosts: list[str], here: list[str], head: str,
@@ -3498,7 +3602,7 @@ def post_statuses(cfg: Config, nodes: dict, hosts: list[str], here: list[str], h
         if any(elsewhere.values()):
             where = "; ".join(f"{h} ran on {', '.join(ms)}" for h, ms in elsewhere.items() if ms)
             print(f"gate: not posting {ctx!r}: {where}, which counts as evidence, not a status (ci/hosts.toml: "
-                  f"only a role's machine and its prefer post)", flush=True)
+                  f"only a role's machine, its prefer and its standby post)", flush=True)
             continue
         mine = [n for n in nodes.values() if n.host in chosts]
         if not mine:  # a status says jobs ran: with none planned there is nothing to say
@@ -3525,12 +3629,14 @@ def cmd_list(a) -> int:
         where = s.get("machine", "")
         if s.get("prefer"):
             where += f"; prefers {', '.join(s['prefer'])}"
+        if s.get("standby"):
+            where += f"; standby {', '.join(s['standby'])}"
         if s.get("others"):
             where += f"; --machine may name {', '.join(s['others'])}"
         print(f"  {h:8} {s.get('description', '')}" + (f" ({where})" if where else ""))
     print("machines:")
     for m, s in cfg.machines.items():
-        print(f"  {m:14} {s.get('description', '')}")
+        print(f"  {m:18} {s.get('description', '')}")
     print("groups:")
     for g, members in cfg.groups.items():
         print(f"  {g:14} {' '.join(members)}")
