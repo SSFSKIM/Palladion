@@ -119,13 +119,16 @@ void depthPieces(const Region& cell,const vector<Lines>& planes,Counts& w,vector
         }
     }
 }
-Film covered(const Frame& frame,const vector<Projection>& triangles,int x,int y,Counts& w) {
+template<class MakeHit>
+Film partitioned(const vector<Projection>& triangles,Camera cam,int x,int y,Counts& w,MakeHit makeHit) {
     vector<Region> cells={{{{0,0,1},{1,0,1},{1,1,1},{0,1,1}}, {}}};
     vector<Lines> planes;
-    for(size_t i=0;i<frame.faces.size();i++){
+    for(size_t i=0;i<triangles.size();i++){
         w.edges++;
         planes.emplace_back(triangles[i],x,y);
-        if(frame.faces[i].box.overlaps(x,y,1)) partition(cells,planes,int(i),w);
+        Box box;
+        for(auto p:triangles[i].p) box.add(p);
+        if(box.overlaps(x,y,1)) partition(cells,planes,int(i),w);
     }
     Film sum;
     vector<Polygon> pieces;
@@ -138,13 +141,11 @@ Film covered(const Frame& frame,const vector<Projection>& triangles,int x,int y,
             auto [q,weight]=centroid(poly,w);
             if(weight==0) continue;
             ++count;
-            V view=frame.cam.view(x+q.x,y+q.y);
+            V view=cam.view(x+q.x,y+q.y);
             hits.clear();
             for(int i:cell.faces){
                 w.tests++;
-                auto& f=frame.faces[i];
-                V b=f.weights(view*(-1));
-                hits.push_back({b.x,f.f.id,shade(f.f.id,f.normal(b),view,w)});
+                hits.push_back(makeHit(i,q,view,planes[i]));
             }
             area+=weight;
             sum.add(resolve(hits,w).film,weight);
@@ -173,7 +174,12 @@ Image integrateArea(const Crop& c,int f,int panels,Counts& w) {
         }
         for(int i=0;i<side*side;i++){
             auto before=w.total();
-            out[i].film.add(covered(frame,faces,c.x+i%side,c.y+i/side,w),half);
+            auto hit=[&](int j,V,V view,const Lines&){
+                auto& face=frame.faces[j];
+                V b=face.weights(view*(-1));
+                return Hit{b.x,face.f.id,shade(face.f.id,face.normal(b),view,w)};
+            };
+            out[i].film.add(partitioned(faces,frame.cam,c.x+i%side,c.y+i/side,w,hit),half);
             w.charge(i,before);
         }
     }

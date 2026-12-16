@@ -1,5 +1,5 @@
 // CPU-only. No SDK, device or third-party dependency. Run at the repository root.
-#include "area.h"
+#include "swept_area.h"
 #include <iomanip>
 #include <numeric>
 
@@ -95,6 +95,9 @@ void study(Crop c,int space,int time) {
     }),ref,opening);
     for(int panels:{1,2,4,8}) compare("P"+to_string(2*panels),run(c,[&](int i,Counts& w){
         return integrateArea(c,i,panels,w);
+    }),ref,opening);
+    for(int nodes:{1,2}) compare("C"+to_string(nodes),run(c,[&](int i,Counts& w){
+        return sweptArea(c,i,nodes,w);
     }),ref,opening);
     // Distinguish fixed-pattern error from temporal error at the same four points.
     auto fixedRef=uniform(time,2,true,false);

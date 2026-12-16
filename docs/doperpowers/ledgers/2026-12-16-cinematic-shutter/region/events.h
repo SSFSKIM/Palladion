@@ -118,7 +118,8 @@ void findSpans(Track track,vector<Span>& spans,Counts& w) {
         if(h-l>1e-11 && track.inside((l+h)/2)) spans.push_back({track,l,h});
     }
 }
-Film events(const vector<Motion>& faces,double x,double y,V view,Counts& w,bool order) {
+Film events(const vector<Motion>& faces,double x,double y,V view,Counts& w,bool order,
+            vector<double>* collect=nullptr) {
     vector<Span> spans;
     for(auto &face:faces) {
         w.edges++;
@@ -148,6 +149,10 @@ Film events(const vector<Motion>& faces,double x,double y,V view,Counts& w,bool 
             };
             Polynomial(distance(0),distance(.5),distance(1)).cut(times,w,lo,hi);
         }
+    }
+    if(collect){
+        collect->insert(collect->end(),times.begin()+2,times.end());
+        return {};
     }
     w.sorted(int(times.size())-2);
     sort(times.begin(),times.end());
