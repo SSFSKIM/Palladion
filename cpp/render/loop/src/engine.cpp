@@ -11,6 +11,21 @@ namespace {
 constexpr std::uint64_t kNoSurface = ~std::uint64_t(0);
 Core::PositionKey pk(JobId j, std::uint32_t s, std::uint32_t p) { return Core::positionKey(j, s, p); }
 Outcome outcomeOf(gpu::Outcome o) { return Outcome(std::uint8_t(o)); }  // the same three values, in the same order
+// A refusal the layer's contract excludes at an entry that answers only None, Wait or Never (an admission, a resident
+// range, a staged copy: gpu.h, Refusal), or a wait whose ticket the budget would not keep (those tickets are
+// root-scoped and always kept): the job ends by name rather than wait on nothing.
+std::string contractBreach(const char* entry, const gpu::Refusal& why, const std::string& text) {
+  std::string s = entry;
+  if (why.waits())
+    s += " waits on a ticket the budget would not keep";
+  else if (why.state() == gpu::Refusal::State::OwnEvent)
+    s += " was answered with an own event";
+  else
+    s += " was refused with no refusal state";
+  s += ", which gpu.h does not allow there";
+  if (!text.empty()) s += ": " + text;
+  return s;
+}
 }  // namespace
 
 // ---- The inbox ------------------------------------------------------------------------------------------------------
@@ -482,13 +497,12 @@ void Engine::read(const std::function<void(const Core&)>& f) const {
 // Frame::shortfall when its row lands, with Frame::grow(graph)). The placement token's span opens here, at the dry run;
 // today the core's order alone keeps it (one unit per frame, a retry round's placement after the previous round's),
 // which the model checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
-// The reclaim seam: runs the reclaim step and answers whether it freed anything. reclaim() answers only whether the call
-// was allowed (gpu.h), so a real return is read as a move of the roots' room epochs (memory the backend released is
-// one); N2's reclaim() that reports what it freed replaces this inference here.
+// The reclaim seam: runs the reclaim step and answers whether it freed anything: the non-speculative device memory
+// this step released on this thread (gpu.h, Reclaimed::freed()). A release completed on another thread is in no call's
+// figure; it wakes the waiters it serves through their own tickets, and S4's pool fallback reads only this step's.
 bool Engine::reclaimFreed() {
-  const std::uint64_t frameEpoch = dev_.frameBudget().roomEpoch(), residentEpoch = dev_.residentBudget().roomEpoch();
-  const bool allowed = dev_.reclaim();
-  return allowed && (dev_.frameBudget().roomEpoch() != frameEpoch || dev_.residentBudget().roomEpoch() != residentEpoch);
+  const gpu::Reclaimed r = dev_.reclaim();
+  return r.allowed && r.freed() != 0;
 }
 
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
@@ -796,8 +810,8 @@ void Engine::execSched(const Effect& e) {
         if (it == atts_.end() || e.round >= it->second->rounds.size()) return;
         res = it->second->rounds[e.round]->units[e.unit].reservation;
       }
-      // e.noLoan (a replay after a sibling's refusal) is not read yet: this layer has no no-loan admission. Adopting
-      // #455 sets Reservation::noLoan from it (the pool's third form; the plan's M2 entry item).
+      // A replay after an unwind its sibling's refusal caused takes no loan (Reservation::noLoan; the core's mark).
+      res.noLoan = e.noLoan;
       gpu::Budget& budget = e.flag && masterBudget_ ? *masterBudget_ : dev_.frameBudget();
       gpu::Admission adm = dev_.admit(budget, res);
       Event a;
@@ -812,19 +826,21 @@ void Engine::execSched(const Effect& e) {
         frames_[a.frame] = adm.frame;
         if (auto it = atts_.find(e.att); it != atts_.end()) it->second->frames[{e.round, e.unit}] = a.frame;
         post(a);
-      } else if (adm.never) {
-        a.answer = Answer::Never;
-        a.text = adm.what;
-        post(a);
-      } else {
+      } else if (adm.refused.waits() && budget.whenRoom(adm.refused.ticket(), [in = inbox_, req = e.req] {
+                   Event r;
+                   r.kind = Event::Kind::Room;
+                   r.req = req;
+                   in->post(r);
+                 })) {
+        // Registered before the answer is posted: a ticket already due posts its Room first, which the core keeps for
+        // the answer (the waiter ran before the answer was processed).
         a.answer = Answer::Wait;
         post(a);
-        budget.whenRoom(adm.roomEpoch, [in = inbox_, req = e.req] {
-          Event r;
-          r.kind = Event::Kind::Room;
-          r.req = req;
-          in->post(r);
-        });
+      } else {
+        // Never: the layer's text says why it is final. Anything else breaks the admission's contract (gpu.h).
+        a.answer = Answer::Never;
+        a.text = adm.refused.never() ? adm.what : contractBreach("an admission", adm.refused, adm.what);
+        post(a);
       }
       return;
     }
@@ -928,14 +944,21 @@ void Engine::execSched(const Effect& e) {
       a.kind = Event::Kind::RangeAnswer;
       a.req = e.req;
       if (r->state() == gpu::RangeState::Refused) {
-        a.answer = Answer::Wait;
+        const gpu::Refusal why = r->refused();
+        if (why.waits() && dev_.residentBudget().whenRoom(why.ticket(), [in = inbox_, req = e.req] {
+              Event x;
+              x.kind = Event::Kind::Room;
+              x.req = req;
+              in->post(x);
+            })) {
+          a.answer = Answer::Wait;
+        } else {
+          // Never ends the job by name with the layer's reason (the device's final refusal, or a request larger than
+          // the budget can ever hold); a state the range's contract excludes does too.
+          a.answer = Answer::Never;
+          a.text = why.never() ? r->refusal() : contractBreach("a resident range's allocation", why, r->refusal());
+        }
         post(a);
-        dev_.residentBudget().whenRoom(r->roomEpoch(), [in = inbox_, req = e.req] {
-          Event x;
-          x.kind = Event::Kind::Room;
-          x.req = req;
-          in->post(x);
-        });
         return;
       }
       {
@@ -963,14 +986,23 @@ void Engine::execSched(const Effect& e) {
       }
       std::unique_ptr<gpu::Staged> s = dev_.stage(r);
       if (!s || s->bytes().empty()) {
-        a.answer = Answer::Wait;
+        const gpu::Refusal why = s ? s->refused() : gpu::Refusal{};
+        if (why.waits() && dev_.residentBudget().whenRoom(why.ticket(), [in = inbox_, req = e.req] {
+              Event x;
+              x.kind = Event::Kind::Room;
+              x.req = req;
+              in->post(x);
+            })) {
+          a.answer = Answer::Wait;
+        } else {
+          const std::string text = s ? s->refusal() : std::string("the layer returned no staged copy");
+          a.answer = Answer::Never;
+          if (!why.never())
+            a.text = contractBreach("a staged copy", why, text);
+          else
+            a.text = text.empty() ? "staging for loop range " + std::to_string(e.range) + " refused for good" : text;
+        }
         post(a);
-        dev_.residentBudget().whenRoom(s ? s->roomEpoch() : dev_.residentBudget().roomEpoch(), [in = inbox_, req = e.req] {
-          Event x;
-          x.kind = Event::Kind::Room;
-          x.req = req;
-          in->post(x);
-        });
         return;
       }
       {

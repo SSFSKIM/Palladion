@@ -2704,7 +2704,8 @@ void Core::onRangeAnswer(const Event& e) {
     pending_.erase(pit);
     r.state = Range::State::Absent;
     r.req = 0;
-    if (maker) failJob(jobs_.at(maker->job), Failure::Impossible, "a resident range larger than its budget's limit");
+    if (maker) failJob(jobs_.at(maker->job), Failure::Impossible,
+                       e.text.empty() ? "a resident range larger than its budget's limit" : e.text);
     return;
   }
   // Wait.
@@ -2769,7 +2770,8 @@ void Core::onStageAnswer(const Event& e) {
   if (e.answer == Answer::Never) {
     pending_.erase(pit);
     r.state = Range::State::Allocated;
-    if (maker) failJob(jobs_.at(maker->job), Failure::Impossible, "staging larger than the resident budget's limit");
+    if (maker) failJob(jobs_.at(maker->job), Failure::Impossible,
+                       e.text.empty() ? "staging larger than the resident budget's limit" : e.text);
     return;
   }
   if (r.roomSeen) {
