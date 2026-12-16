@@ -32,7 +32,10 @@ set(_pld_loop_model_shards 16)
 # palladion-eng3 (the binary per shard without PLD_LOOP_MODEL_COVERAGE), required at a head offered for landing that
 # changes the core or the model. Each shard's cap, from times measured on palladion-eng1 (16 vCPUs, unloaded, the
 # preset's 8 ctest jobs) at 3c547b5a6 with 12 shards: release 84 s whole, the slowest shard 58 s; exhaustive ASan 872 s
-# whole, the slowest shard 595 s. COVERAGE_TIMES_NOTE
+# whole, the slowest shard 595 s.
+# The coverage run at 0d5c32ee7 on palladion-eng1 (the same 8 ctest jobs): 195 s whole, the slowest shard 196 s
+# (edit-parks-behind-master 127 s, its whole space, and queued-x-stage-y/early-room-retired 59 s), 522 core-seconds over
+# all shards, at or below the release model's (the coordinator's bar: about 450 to 600); release 96 s whole.
 if(PALLADION_SANITIZE)
   set(_pld_loop_shard_timeout 1800)
   set(_pld_loop_shard_env PLD_LOOP_MODEL_COVERAGE=1)
