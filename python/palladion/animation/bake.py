@@ -566,157 +566,216 @@ def _refuse_unkeyed(sched, items) -> None:
             "updaters covers that call, so a bake has no samples to hold what the call writes.")
 
 
-def _reads_camera(fn) -> bool:
-    """Whether updater `fn` reads the camera's frame: its code names `camera` and the frame
-    (`self.camera.frame.width`, `camera.frame_width`), or it holds the camera, its frame or
-    the frame's live sizes (a closure, a default, a `functools.partial`'s arguments). Read
-    from the function only: nothing is called."""
-    import functools
-
-    from palladion.plot.camera import Camera, CameraFrame, _Live
-
-    def held(values) -> bool:
-        return any(isinstance(v, (Camera, CameraFrame, _Live)) for v in values)
-
-    stack, seen = [fn], set()
-    while stack:
-        f = stack.pop()
-        if id(f) in seen:
-            continue
-        seen.add(id(f))
-        if isinstance(f, functools.partial):
-            if held([*f.args, *f.keywords.values()]):
-                return True
-            stack.append(f.func)
-            continue
-        f = getattr(f, "__func__", f)
-        code = getattr(f, "__code__", None)
-        if not isinstance(code, types.CodeType):
-            continue
-        names, codes = set(), [code]
-        while codes:
-            c = codes.pop()
-            names.update(c.co_names)
-            codes.extend(k for k in c.co_consts if isinstance(k, types.CodeType))
-        if "camera" in names and names & {"frame", "frame_width", "frame_height", "frame_center"}:
-            return True
-        cells = []
-        for cell in getattr(f, "__closure__", None) or ():
-            try:
-                cells.append(cell.cell_contents)
-            except ValueError:  # a cell not yet bound
-                continue
-        if held([*cells, *(getattr(f, "__defaults__", None) or ()), *(getattr(f, "__kwdefaults__", None) or {}).values()]):
-            return True
-    return False
-
-
-# What an updater that only sizes what it draws from the camera's frame may name (`_sized_from_camera`):
-# the frame's reads, the edit it makes (a stroke's width, a dot's width), and the numeric builtins
-# it may call; a keyword other than `width` is another edit.
-_CAMERA_NAMES = frozenset({"camera", "frame", "frame_width", "frame_height", "live", "width", "height", "renderer"})
-_SIZE_EDITS = {"set_stroke": "stroke", "set": "dot", "set_width": "dot", "scale_to_fit_width": "dot"}
-_NUMERIC_CALLS = frozenset({"min", "max", "abs", "float"})
-# The opcodes that call what the code does not name (a local's or a closure's function, `f(*a)`),
-# or keep Python state (a global's, a closure's, an import).
-_OPAQUE = frozenset({"PUSH_NULL", "CALL_FUNCTION_EX", "STORE_GLOBAL", "STORE_DEREF", "DELETE_ATTR", "DELETE_GLOBAL",
-                     "DELETE_DEREF", "IMPORT_NAME"})
+# An updater that sets a size from the camera's frame alone (`_sized_from_camera`), read from its
+# bytecode (CPython 3.12's, as deps.lock pins): the opcodes such a one is made of, and nothing
+# else; any other (a local, a branch, a comparison, a comprehension, a nested function) names no form.
+_PLAIN_OPS = frozenset({"RESUME", "NOP", "COPY_FREE_VARS", "LOAD_CONST", "LOAD_FAST", "LOAD_FAST_CHECK", "LOAD_DEREF",
+                        "LOAD_GLOBAL", "LOAD_ATTR", "STORE_ATTR", "BINARY_OP", "UNARY_NEGATIVE", "KW_NAMES", "CALL",
+                        "POP_TOP", "RETURN_VALUE", "RETURN_CONST"})
+# The way from the camera to the frame's size, by what each step is: the attribute read -> what it gives.
+_CAMERA_STEPS = {"camera": {"frame": ("camera", "frame"), "frame_width": ("number", True),
+                            "frame_height": ("number", True)},
+                 "frame": {"live": ("camera", "live"), "width": ("number", True), "height": ("number", True)},
+                 "live": {"width": ("number", True), "height": ("number", True)},
+                 "config": {"frame_width": ("number", False), "frame_height": ("number", False)}}
+_DOT_WIDTH = frozenset({"set", "set_width", "scale_to_fit_width"})  # a Dot's width, its one argument
 
 
 def _sized_from_camera(fn, handle) -> str | None:
-    """What updater `fn` on `handle` sizes from the camera's frame, and nothing else: "stroke"
-    (a stroke's width, `m.set_stroke(width=...)`), "dot" (a Dot's width, `m.set(width=...)`,
-    `m.set_width(...)`, `m.width = ...`); None for any other updater: one that does not read the
-    frame (`_reads_camera`), takes a step, edits anything else (`move_to`, a colour), calls a
-    function the code does not name, or keeps Python state. Read from the bytecode only: nothing
-    is called."""
+    """What updater `fn` on `handle` sets from the camera's frame alone, so that the same
+    edit written where the object is made, with the frame's live size in place of its size,
+    draws every frame alike: "stroke", one `m.set_stroke(...)` call; "dot", one edit of a Dot's
+    width (`m.set(width=w)`, `m.set_width(w)`, `m.scale_to_fit_width(w)`, `m.width = w`). Its
+    arguments are numbers and strings, and arithmetic (`+ - * / ** //`, a sign) of them and of
+    the frame's size (`frame.width`, `frame.live.width`, `camera.frame_width`, their heights),
+    at least one such read among them. None for anything else: a function of the step, a read
+    of the object itself (`m.width`, which follows its own last value) or of any other object
+    or Python attribute, any other call (`max`, `move_to`), a branch, a local, a partial or a
+    bound method. Read from the bytecode only: nothing is called."""
+    import builtins
     import dis
-    import functools
+    import inspect
 
+    from palladion import expr as X
+    from palladion.compat.idioms import _Config
     from palladion.geometry.arc import Dot
+    from palladion.mobject.handle import Mobject
+    from palladion.plot.camera import Camera, CameraFrame, _Live
+    from palladion.timeline.scene import Scene
 
     from .updaters import _takes_dt
 
-    if not _reads_camera(fn):
-        return None
+    code = getattr(fn, "__code__", None)
+    if not isinstance(fn, types.FunctionType) or not isinstance(code, types.CodeType) or code.co_argcount < 1:
+        return None  # a partial or a bound method binds what the code cannot show
     try:
         if _takes_dt(fn):
             return None
     except (TypeError, ValueError):
         return None
-    f = fn
-    while isinstance(f, functools.partial):
-        f = f.func
-    code = getattr(getattr(f, "__func__", f), "__code__", None)
-    if not isinstance(code, types.CodeType):
+    if code.co_cellvars or any(isinstance(k, types.CodeType) for k in code.co_consts):
         return None
-    kinds, codes = set(), [code]
-    while codes:
-        c = codes.pop()
-        for k in c.co_consts:
-            if isinstance(k, types.CodeType):
-                codes.append(k)
-            elif isinstance(k, tuple) and k and all(isinstance(n, str) for n in k) and set(k) != {"width"}:
-                return None  # a call's keywords other than a width
-        for ins in dis.get_instructions(c):
-            if ins.opname in _OPAQUE:
+    me = code.co_varnames[0]
+    defaults = dict(zip(code.co_varnames[code.co_argcount - len(fn.__defaults__ or ()):code.co_argcount],
+                        fn.__defaults__ or ()))
+    defaults.update(fn.__kwdefaults__ or {})
+    cells = dict(zip(code.co_freevars, fn.__closure__ or ()))
+
+    def kind(v) -> tuple | None:
+        if v is handle:
+            return ("me",)
+        for cls, step in ((Camera, "camera"), (CameraFrame, "frame"), (_Live, "live"), (_Config, "config")):
+            if isinstance(v, cls):
+                return ("camera", step)
+        if isinstance(v, bool) or isinstance(v, (Mobject, X.Expr)):
+            return None  # another object's state, or a value the stepped call reads its own way
+        if isinstance(v, (int, float, np.integer, np.floating)):
+            return ("number", False)
+        if isinstance(v, str):
+            return ("text",)
+        return ("root", v)  # the scene, or the author's object that holds the camera
+
+    def camera_of(obj):
+        """`obj.camera` where it is the scene's camera, read without running the author's code."""
+        if isinstance(obj, Scene):
+            return ("camera", "camera")
+        v = inspect.getattr_static(obj, "camera", None)
+        return ("camera", "camera") if isinstance(v, Camera) else None
+
+    stack: list = []
+    kw: tuple = ()
+    edits: list = []
+    for ins in dis.get_instructions(code):
+        op = ins.opname
+        if op not in _PLAIN_OPS:
+            return None
+        if op in ("LOAD_FAST", "LOAD_FAST_CHECK"):
+            if ins.argval == me:
+                stack.append(("me",))
+            elif ins.argval in defaults:
+                stack.append(kind(defaults[ins.argval]))
+            else:
                 return None
-            if ins.opname in ("LOAD_ATTR", "LOAD_METHOD"):
-                if ins.argval in _SIZE_EDITS:
-                    kinds.add(_SIZE_EDITS[ins.argval])
-                elif ins.argval not in _CAMERA_NAMES:
-                    return None
-            elif ins.opname == "STORE_ATTR":
-                if ins.argval != "width":
-                    return None
-                kinds.add("dot")
-            elif ins.opname == "LOAD_GLOBAL" and "NULL" in ins.argrepr and ins.argval not in _NUMERIC_CALLS:
+        elif op == "LOAD_DEREF":
+            cell = cells.get(ins.argval)
+            try:
+                stack.append(kind(cell.cell_contents) if cell is not None else None)
+            except ValueError:  # a cell not yet bound
                 return None
-    if len(kinds) != 1 or kinds == {"dot"} and not isinstance(handle, Dot):
+        elif op == "LOAD_GLOBAL":
+            if ins.arg & 1:
+                return None  # a call of a function (`max`, a helper)
+            g = fn.__globals__
+            v = g[ins.argval] if ins.argval in g else getattr(builtins, ins.argval, None)
+            stack.append(kind(v))
+        elif op == "LOAD_CONST":
+            v = ins.argval
+            stack.append(("number", False) if isinstance(v, (int, float)) and not isinstance(v, bool)
+                         else ("text",) if isinstance(v, str) or v is None else None)
+        elif op == "LOAD_ATTR":
+            top = stack.pop() if stack else None
+            if top is None:
+                return None
+            if ins.arg & 1:  # a method, to be called: only the edit, on the object itself
+                if top != ("me",) or ins.argval not in _DOT_WIDTH | {"set_stroke"}:
+                    return None
+                stack.append(("edit", ins.argval))
+            elif top[0] == "root" and ins.argval == "camera":
+                stack.append(camera_of(top[1]))
+            elif top[0] == "camera" and ins.argval in _CAMERA_STEPS[top[1]]:
+                stack.append(_CAMERA_STEPS[top[1]][ins.argval])  # `config.frame_width` is the frame as made
+            else:
+                return None  # the object's own value, another attribute, a number's attribute
+        elif op == "BINARY_OP":
+            if len(stack) < 2:
+                return None
+            b, a = stack.pop(), stack.pop()
+            if a is None or b is None or a[0] != "number" or b[0] != "number" or ins.argrepr.endswith("="):
+                return None
+            stack.append(("number", a[1] or b[1]))
+        elif op == "UNARY_NEGATIVE":
+            if not stack or stack[-1] is None or stack[-1][0] != "number":
+                return None
+        elif op == "KW_NAMES":
+            kw = ins.argval
+        elif op == "CALL":
+            n = ins.arg
+            if len(stack) < n + 1:
+                return None
+            args = [stack.pop() for _ in range(n)][::-1]
+            callee = stack.pop()
+            if callee is None or callee[0] != "edit" or any(a is None or a[0] not in ("number", "text") for a in args):
+                return None
+            edits.append((callee[1], n - len(kw), tuple(kw), any(a[0] == "number" and a[1] for a in args)))
+            kw = ()
+            stack.append(("text",))
+        elif op == "STORE_ATTR":
+            if len(stack) < 2:
+                return None
+            target, value = stack.pop(), stack.pop()
+            if target != ("me",) or ins.argval != "width" or value is None or value[0] != "number":
+                return None
+            edits.append(("width", 1, (), value[1]))
+        elif op == "POP_TOP":
+            if stack:
+                stack.pop()
+        elif op == "RETURN_VALUE":
+            break
+        elif op == "RETURN_CONST":
+            break
+    if len(edits) != 1 or not edits[0][3]:
+        return None  # one edit, the frame's size among what it sets
+    name, positional, keywords, _frame = edits[0]
+    if name == "set_stroke":
+        return "stroke"
+    if not isinstance(handle, Dot):
         return None
-    return kinds.pop()
+    if name == "width" or name in ("set_width", "scale_to_fit_width") and (positional, keywords) == (1, ()) or \
+            name == "set" and (positional, keywords) == (0, ("width",)):
+        return "dot"
+    return None
 
 
 def _whole_life(sched, handle, fn) -> bool:
-    """Whether updater `fn` runs over `handle`'s whole time in the scene: attached where the
-    object is made, and never taken off after (no removal, clear or suspension of the object's
-    updaters, at the line or on the timeline, no updater item on it, and no animation that
-    suspends its updating while it plays, Manim's `suspend_mobject_updating`). Manim runs an
-    object's updaters while it is in the scene, so such a one runs whenever it is drawn. Where
-    the timeline cannot be read for that, not proved: False."""
-    from palladion.timeline.animation import Sequential
-
-    from . import calls
-    from .updaters import _events
+    """Whether updater `fn` runs over `handle`'s whole time in the scene, and nothing else on
+    the timeline edits it: attached where the object is made; no removal, clear or suspension
+    of the object's updaters, at the line or on the timeline, and no updater item on it; and
+    no timeline item names the object, a group holding it or a member of it, but an `Add`
+    (Manim runs an object's updaters while it is in the scene, so such a one runs whenever it
+    is drawn, and is the only thing that sets what it sets). Where the timeline cannot be read
+    for that, not proved: False."""
+    from .add import Add
+    from .updaters import _UpdaterItem, _events
 
     events = _events(handle)
     if not (any(e.kind == "add" and not e.item and e.fn == fn for e in events)
             and not any(e.kind in ("remove", "clear", "suspend") for e in events)
             and not any(e.item for e, _at in sched.timed.get(id(handle), ()))):
         return False
-    clock = sched.clock
-    kids = clock._children(clock.root) if isinstance(clock.root, Sequential) else [clock.root]
+    family = {id(m) for m in handle.get_family()}
     try:
-        return not any(f is handle for k in kids for f in calls.finish_resumed(k))
-    except Exception:  # a hint only: a timeline the model does not read names no form
+        for it in sched.compiler.items:
+            if isinstance(it, (Add, _UpdaterItem)):
+                continue
+            for h in it._handles():
+                fam = getattr(h, "get_family", None)
+                if fam is not None and (id(h) in family or any(m is handle for m in fam())):
+                    return False
+    except Exception:  # a hint only: a timeline it does not read names no form
         return False
-
-
-_SIZE_FORMS = {"stroke": "for a stroke of width `base`, `m.set_stroke(width=base * scene.camera.frame.live.width / "
-                         "config.frame_width)`",
-               "dot": "for a dot of radius `r`, `Dot(point, radius=r * scene.camera.frame.live.width / "
-                      "config.frame_width)`"}
+    return True
 
 
 def _camera_form(sched, runs, dos) -> str:
-    """For a scene whose every updater that runs only sizes what it draws from the camera's
-    frame (Manim's stroke or dot held on screen as the camera zooms, `base *
-    camera.frame.width / config.frame_width`: `_sized_from_camera`) over its object's whole time
-    in the scene (`_whole_life`), and no `Do` runs: the form that needs no updater and builds
-    in one process, naming the first. Else nothing, as for an updater attached, taken off or
-    suspended on the timeline (written where the object is made, the size would follow the
-    zoom outside the updater's runs too) or beside another cause of the bake. `runs` are
-    `sched`'s, so an updater removed before it runs is not one."""
+    """For a scene whose every updater that runs sets a size from the camera's frame alone
+    (Manim's stroke or dot held on screen as the camera zooms, `base * camera.frame.width /
+    config.frame_width`: `_sized_from_camera`) over its object's whole time in the scene, with
+    nothing else on the timeline editing the object (`_whole_life`), and no `Do` runs: the form
+    that needs no updater and builds in one process, the updater's own edit written where the
+    object is made with the frame's live size, naming the first. Else nothing, as for an updater
+    attached, taken off or suspended on the timeline (written where the object is made, the
+    size would follow the zoom outside the updater's runs too) or beside another cause of the
+    bake. `runs` are `sched`'s, so an updater removed before it runs is not one."""
     if dos:
         return ""
     first, kinds, fns = None, set(), []
@@ -735,12 +794,20 @@ def _camera_form(sched, runs, dos) -> str:
     fn, handle, site = first
     at = f", attached at {_where(site)}," if site is not None else ""
     others = " (as does each other updater here)" if len(fns) > 1 else ""
-    forms = "; ".join(_SIZE_FORMS[k] for k in ("stroke", "dot") if k in kinds)
+    forms = []
+    if "stroke" in kinds:
+        forms.append("its `set_stroke(...)` call, as the updater makes it, on the object where it is made "
+                     "(`m.set_stroke(width=base * self.camera.frame.width / config.frame_width)` becomes "
+                     "`m.set_stroke(width=base * scene.camera.frame.live.width / config.frame_width)`)")
+    if "dot" in kinds:
+        forms.append("for a Dot, `Dot(point, radius=w / 2)` where it is made, `w` the width the updater sets")
     named = _named(fn)
-    return (f" {named[0].upper()}{named[1:]} on {handle!r}{at} sets only a size from the camera's frame, over the "
-            f"object's whole time in the scene{others}: written where the object is made, from the frame's live "
-            f"width, the size follows the zoom with no updater, and with no updater left the scene builds in one "
-            f"process. {forms[0].upper()}{forms[1:]}; and drop the updater{'s' if len(fns) > 1 else ''}.")
+    return (f" {named[0].upper()}{named[1:]} on {handle!r}{at} sets a size from the camera's frame alone, over the "
+            f"object's whole time in the scene{others}: write {' and, '.join(forms)}, each read of the frame's "
+            f"size made live (`scene.camera.frame.live.width` for `self.camera.frame.width` or "
+            f"`camera.frame_width`, `.live.height` for a height), and drop the updater{'s' if len(fns) > 1 else ''}. "
+            f"The size then follows the zoom with no updater, and with no updater left the scene builds in one "
+            f"process.")
 
 
 def _why(cause, dos) -> str:

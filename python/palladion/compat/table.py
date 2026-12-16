@@ -3691,7 +3691,7 @@ ROWS = (
         'classification-vocabulary.txt:71'),
     Row('np', 'names', 'numpy', 'same', 'np', 'name',
         'top', 'get', 'V3',
-        "`np` is numpy; its ufuncs trace through expressions (root I2). A numpy array indexed by a value that varies (`values[int(np.floor(x))]`) is a table the engine reads, from `palladion.expr`: `sampled(SampledTable(0, len(values) - 1, values), i)` with `i = where(floor(x) < 0, floor(x) + len(values), floor(x))` is Python's read wherever its index is valid, `-len(values) <= floor(x) < len(values)` (outside it the table holds its nearer end where Python raises IndexError); a table has at least two entries (a list of one is its number); `sampled(table, i, c)` is component `c` of row `i` of a list of rows",
+        "`np` is numpy; its ufuncs trace through expressions (root I2). A numpy array indexed by a value that varies (`values[int(np.floor(x))]`) is `indexed(values, floor(x))`: Python's read, exact at every valid index `-len(values) <= floor(x) < len(values)`, a negative one counting from the end (outside them, where Python raises IndexError, it holds the nearer end); `indexed(rows, floor(x), c)` is component `c` of a row of a list of rows",
         'classification-vocabulary.txt:72'),
     Row('rate_functions', 'names', 'rate-module', 'same', 'rate_functions', 'name',
         'top', 'get', 'V3',

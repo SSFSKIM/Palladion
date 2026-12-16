@@ -4,8 +4,8 @@ each applied as its message words it, and built.
 - a painter's sort (`items.sort(key=depth)`) names each item's `z_index` as the depth;
 - a choice between two kinds of shape (`Dot(p) if length < 0.12 else Arrow(a, b)`) names
   both shapes, each `visible` where its branch holds;
-- a list indexed by a value that varies (`values[int(np.floor(x))]`) names a sampled table
-  read at the whole index Python's would read, a negative one wrapped, rows included;
+- a list indexed by a value that varies (`values[int(np.floor(x))]`) names `indexed`, exact
+  at every index Python's read would take, a negative one counting from the end, rows included;
 - a read of a tracker's value as a number names `tracker.base`, the number Manim's
   `get_value()` gives before anything plays, and says it does not follow; where a tracker
   starts from a value that varies its base is no number, and it is not named;
@@ -21,9 +21,8 @@ import math
 import numpy as np
 import pytest
 
-from palladion import Arrow, Dot, Sequential, ValueTracker, VGroup, floor
+from palladion import Arrow, Dot, Sequential, ValueTracker, VGroup, floor, indexed
 from palladion import expr as X
-from palladion.expr import SampledTable, sampled, where
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme.constants import LEFT, ORIGIN, RIGHT
 from palladion.timeline import Scene
@@ -86,31 +85,35 @@ def _at(e, read, x: float) -> float:
     return float(v)
 
 
-def test_a_list_indexed_by_a_value_that_varies_names_a_sampled_table_read_at_pythons_index() -> None:
-    values = np.array([1.0, 2.0, 3.0, 7.0, 11.0])  # the first and the last apart
+def test_a_list_indexed_by_a_value_that_varies_names_indexed_exact_at_pythons_index() -> None:
+    values = np.zeros(23)
+    values[15] = 1.0  # one entry apart, at an index whose plain table position rounds below it
+    values[0], values[-1] = -1.0, 2.0  # the first and the last apart
     t = ValueTracker(0.0)
     x = t.get_value()
     for op in (lambda: values[int(np.floor(x))], lambda: int(np.floor(x))):
         text = _refused(op)
-        for form in ("`sampled(SampledTable(0, len(values) - 1, values), i)`",
-                     "`i = where(floor(x) < 0, floor(x) + len(values), floor(x))`", "`sampled(table, i, c)`",
-                     "`-len(values) <= floor(x) < len(values)`", "`values[0]`"):
+        for form in ("`indexed(values, floor(x))` (from `palladion`)", "`indexed(rows, floor(x), c)`",
+                     "`-len(values) <= floor(x) < len(values)`"):
             assert form in text, (form, text)
-    i = where(floor(x) < 0, floor(x) + len(values), floor(x))  # the remedy, as worded
-    read = sampled(SampledTable(0, len(values) - 1, values), i)
+    read = indexed(values, floor(x))  # the remedy, as worded
     leaf = next(v for v in X.leaves(x) if v.op == X.Op.Read)
-    for xv in (-5.0, -4.5, -1.0, -0.25, 0.0, 0.25, 1.0, 2.75, 3.5, 4.0, 4.99):  # every valid index, both signs
-        assert _at(read, leaf, xv) == pytest.approx(values[int(np.floor(xv))]), xv
-    assert _at(read, leaf, -0.25) == values[-1] and _at(read, leaf, 0.25) == values[0]
+    for k in range(-len(values), len(values)):  # every valid index, exactly, from a fraction above it
+        for xv in (float(k), k + 0.5):
+            assert _at(read, leaf, xv) == values[int(np.floor(xv))], xv
+    assert _at(read, leaf, -0.25) == 2.0 and _at(read, leaf, 0.25) == -1.0
+    assert _at(floor(read), leaf, 15.5) == 1.0  # a decision on the read sees the entry itself
+    assert _at(X.where(X.eq(read, 1.0), 1.0, 0.0), leaf, 15.0) == 1.0
     rows = np.array([[0.0, 10.0], [1.0, 20.0], [5.0, 40.0]])  # a list of rows, read at a fraction
-    table = SampledTable(0, len(rows) - 1, rows)  # the remedy's table of rows
-    j = where(floor(x) < 0, floor(x) + len(rows), floor(x))
     for xv in (1.5, 0.75, -0.5, -2.25):
         for c in range(2):
-            assert _at(sampled(table, j, c), leaf, xv) == pytest.approx(rows[int(np.floor(xv))][c]), (xv, c)
+            assert _at(indexed(rows, floor(x), c), leaf, xv) == rows[int(np.floor(xv))][c], (xv, c)
+    assert indexed([3.5], floor(x)) == 3.5 and indexed(values, 15) == 1.0  # a list of one; a number index
+    shown = Dot([read, indexed(rows, floor(x), 1) / 40.0, 0.0])
+    shown.visible = X.eq(read, 1.0)  # a choice by equality
     s = Scene(fps=30)
-    s.add(Dot([read, sampled(table, j, 1) / 40.0, 0.0]))
-    s.timeline = Sequential(t.animate.set_value(-5.0))
+    s.add(shown)
+    s.timeline = Sequential(t.animate.set_value(-23.0))
     s.to_wire()
 
 
@@ -137,6 +140,12 @@ def test_a_tracker_that_starts_from_a_value_that_varies_names_no_base() -> None:
         with pytest.raises(DiagnosticError):
             float(t.base)  # why: its base is no number
     assert "`tracker.base`" in _refused(lambda: float(other.get_value() + 1))
+
+
+def test_a_read_of_a_trackers_other_property_names_no_base() -> None:
+    t = ValueTracker(1.0)
+    for k in range(3):  # its translation, not its value: component 2 is past the value's two
+        assert "tracker.base" not in _refused(lambda: float(t.node.read("translation", k)))
 
 
 @pytest.mark.parametrize("cls, form", [("Dot", "`Dot(point, radius=w / 2)`"), ("Circle", "`Circle(radius=w / 2)`")])
