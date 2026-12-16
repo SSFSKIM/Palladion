@@ -171,6 +171,9 @@ inline std::optional<Plan> decide(const Frame& base, const StripBuffer& pinned, 
     log.reason = "slots";
     for (size_t i = 0; i < x.size(); ++i) {
       bool ax = active(x[i]), ay = active(y[i]);
+      // Keep the recipe-backed diagnostic's conservative refusal when
+      // paint slots appear or disappear. The no-recipe arm rebuilds both supports.
+      if (ax != ay && !pinned.tiles.empty()) return decline("activity");
       if (!ax && !ay) continue;
       bool moved = ax != ay || !geometry(x[i], y[i]);
       bool paint = x[i].color != y[i].color || x[i].entity != y[i].entity;

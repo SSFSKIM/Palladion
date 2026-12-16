@@ -2,8 +2,10 @@
 #include "palladion/ir/hash.h"
 
 namespace palladion::sparse {
-inline bool changed_locally(std::span<const ir::Hash>,std::span<const ir::Hash>,
-                            std::span<const uint32_t>) {
+inline bool changed_locally(std::span<const ir::Hash> before,std::span<const ir::Hash> after,
+                            std::span<const uint32_t> local) {
+    if (before.size()!=after.size()) return false;
+    for (auto i : local) if (i<before.size() && before[i]!=after[i]) return true;
     return false;
 }
 

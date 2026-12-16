@@ -99,6 +99,7 @@ struct Film {
     std::vector<U> edges;
     Files original;
     Keys staged;
+    std::vector<U> decodePatches;
     History history;
     bool full=false;
     Film(Device& dev,U start,U count) : d(dev),first(start),n(count),
@@ -173,6 +174,7 @@ struct Film {
         ASSERT_NO_FATAL_FAILURE(read_picture(d,patch,held,next.bg));
         ASSERT_EQ(held->bytes().size(),384*p->dirty.size());
         if (kernels) patch_rows(width,height,data,p->dirty,held->bytes());
+        if (arm==Arm::Decode) decodePatches.push_back(i);
         ++work.local;
         work.readback+=held->bytes().size();
     }
@@ -263,10 +265,17 @@ struct Film {
         if (!kernels) return;
         for (bool edit : {false,true}) {
             Files hashes;
+            Keys fresh;
             for (U i=0;i<n;++i) {
                 Raw data;
                 ASSERT_NO_FATAL_FAILURE(dense(Input(edit?after:before,first+i),data));
                 hashes.push_back(curve::to_hex(curve::sha256(data)));
+                fresh.push_back(ir::blake3(data));
+            }
+            if (edit) {
+                ASSERT_TRUE(changed_locally(staged,fresh,decodePatches)) << "vacuous Flight edit";
+            } else {
+                ASSERT_EQ(staged,fresh);
             }
             for (auto& name : names) {
                 if (edit==(name=="seed")) continue;
