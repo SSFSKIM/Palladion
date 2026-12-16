@@ -1,0 +1,42 @@
+S02_InsideTheFlask (apchem-u3c03-ideal-gas-kmt-real-gases), line 118.
+SDK c09fbbe18; SHA-verified native tree
+6ce0dc83d64388f929490091bb9824d5456c6e27a6bd44280b05a63d1b9c5da3.
+
+Reference: owner scenes.py as written, on CE 0.20.1 at 30 fps with
+updater_calls.py's renderer stub, original s01_he, s01_n2 and s01_co2
+saved states and seeds. Stop after the first play. Sample the 12 He and
+36 CO2 circles (last two groups of the actual FadeOut) on each of the
+45 frames it draws. The renderer stub's u.read gives centre xyz, width,
+height, fill RGBA, stroke RGBA, stroke width and on-screen membership.
+
+Comparison: the existing SDK translation s02.py (sha256
+e6de870f7fe20847b64e944efd86587b424162e6acfca7d9aad9b21e8012b3f4),
+with and without its manual fade. Remove only the two fade_out calls and
+return he.mobs and co2.mobs to the FadeOut's VGroup, as in the original.
+Keep the exact clock, the manual per-frame DT replay and every other
+workaround. Give the 48 circles keys for both builds in matching order.
+Each build runs the SDK twice in separate processes (record then provide
+with data only), compiles with for_build=True and publishes with the
+runner's verified daemon build. Evaluate the finished package at frames
+0:45 and compare each circle's world-space control-point box and paint,
+not a raster or an assertion of fidelity for the rest of the scene.
+
+Maximum absolute component error per frame, in pixels (135 px/unit).
+Restored: under 1.30e-11 on every frame. Workaround:
+0 0 2.357460 4.378455 6.995981 9.848358 12.853101 15.939168 19.033593
+22.063213 24.956397 27.644740 30.064679 32.158998 33.878181 35.181579
+36.038376 36.428314 36.342173 35.781990 34.761010 33.303372 32.637264
+33.378985 33.963859 34.387007 34.644900 34.735387 34.657712 34.412524
+34.539053 35.708853 36.744146 37.636302 38.377882 38.962705 39.385894
+39.643921 39.734637 39.657283 39.412505 39.002345 38.430220 37.700901
+36.820469
+Both: maximum style error <2.23e-16, no membership discrepancy. The
+manual fade accumulates rotations, whereas interpolation in the release
+resets the pose before each gas update.
+
+One paired observation over the whole 1,520-frame SDK scene. Seconds
+from construction through recording, and separately from reconstruction
+through acceptance. Not a speedup claim.
+                  record_s   build_s   ms/frame  tracks   bytes  bytes/frame
+restored         39.382948  4.458186     28.843    829   18534472    12194
+manual           39.675492  4.438260     29.022    925   18586632    12228
