@@ -8,8 +8,13 @@ members are what was authored, always: `g` still holds `p`. A scene that names s
 owner after the replacement would draw a picture other than Manim's, so it is refused,
 with the facts (the owner, Manim's members of it at the item's start and the replacement
 that wrote each, and each node on the way or in that structure that has a drawing of
-its own). A refusal states facts alone: no condition, no rewrite, no promise of what
-builds or of what a later refusal says. The author writes the code.
+its own). A later use (`_later`) closes on its remedy (`_remedy`, after `REMEDY`): the
+edits that make, in the owner's place, a new group of what Manim's owner holds there, as
+the replacements that wrote it state them (each target in its source's place, each one
+taken out left out), through each node on the way from what the item names; and, first,
+each node with a drawing of its own made a group of its own shape and its members. Each
+step names handles by class and line and replacements by class and line. The other
+kinds state facts alone for now (#2). The author writes the code.
 
 **The table** (`table`, once per compile, and only where an item can write into a list,
 `scenelist.may_replace`). The timeline as authored is played through the port of Manim's
@@ -699,9 +704,65 @@ def _later(item, root, role, path, held: Held, held_of) -> OwnerRefused:
     on_path = [h for h in _path(root, path) if _draws_itself(h)]
     drawn = on_path + [h for h in inside if all(h is not x for x in on_path)]
     msg = (f"{_lead(item, root, role, path, owner)}, whose members Manim's clean-up changed before it starts"
-           f"{_taken(held)}.")
+           f"{_taken(held)}.{REMEDY}{_remedy(root, path, held, held_of, drawn)}.")
     return OwnerRefused(msg, item=item, site=item.site, owner=owner, members=held.members,
                         kind="restructure" if drawn else "ordered", root=root, path=path, structure=data, drawn=drawn)
+
+
+REMEDY = " To name what Manim names here: "  # where a message's facts end and its remedy begins
+
+
+def _cls_of(members) -> str:
+    """The group a remedy names for `members`: a VGroup, or a Group where one is not a vector."""
+    return "VGroup" if members and all(getattr(m, "_VECTOR", False) for m in members) else "Group"
+
+
+def _ref(m, edges) -> str:
+    """A member as a remedy names it: by class and line, and as the target of the
+    replacement that wrote it where one did."""
+    by = [e for e in edges if e.target is m and e.index is not None]
+    return f"{_desc(m)}, the target of the {_cls(by[-1].item)} at {_site(by[-1].item)}," if by else _desc(m)
+
+
+def _held_text(held: Held, held_of, depth: int = 0) -> str:
+    """What `held.owner` holds in Manim, as the edits that make it from its members as
+    authored: each target in its source's place, each one taken out left out, in order; and
+    a member Manim wrote into too, likewise in its place."""
+    steps = []
+    for e in held.edges:
+        it = f"the {_cls(e.item)} at {_site(e.item)}"
+        if e.index is None:
+            steps.append(f"without {_desc(e.target)}, which {it} took out of it")
+        else:
+            steps.append(f"{_desc(e.target)}, the target of {it}, in place of its source")
+    for m in held.members:
+        inner = held_of(m) if depth < 8 else None
+        if inner is not None and inner.changed:
+            steps.append(f"in place of {_ref(m, held.edges)} {_held_text(inner, held_of, depth + 1)}")
+    return (f"a new {_cls_of(held.members)} of its members as authored with {_and(steps)}" if steps
+            else f"a new {_cls_of(held.members)} of its members as authored")
+
+
+def _remedy(root, path, held: Held, held_of, drawn) -> str:
+    """The remedy of `_later` (the module's docstring): its owner, and each node on the way
+    from what the item names, replaced by a new group of what it holds in Manim."""
+    out = ""
+    if drawn:
+        one = len(drawn) == 1
+        out = (f"{_and([_desc(h) for h in drawn])} {'draws' if one else 'each draw'} a shape of its own beside "
+               f"its members, which no group of members holds: where {'it is' if one else 'each is'} made, make "
+               f"{'it' if one else 'each'} a VGroup of a shape of its own, holding no members, and its members; then ")
+    text = f"in place of {_desc(held.owner)}, {_held_text(held, held_of)}"
+    vector = _cls_of(held.members) == "VGroup"  # whether the group in the child's place is a vector
+    nodes = _path(root, path) if path else [root]
+    child = held.owner
+    for node in reversed(nodes[:-1] if nodes[-1] is held.owner else nodes):
+        others = [m for m in _members_now(node) if m is not child]
+        vector = vector and all(getattr(m, "_VECTOR", False) for m in others)
+        text = (f"in place of {_desc(node)}, a new {'VGroup' if vector else 'Group'} of its members as authored "
+                f"with, {text}")
+        child = node
+    return out + f"name, {text}"
 
 
 def _in_play(item, root, role, path, held: Held, before: Held | None, play_item) -> OwnerRefused:

@@ -21,11 +21,13 @@ from __future__ import annotations
 
 import collections
 import json
+import re
 import runpy
 import sys
 from pathlib import Path
 
 import numpy as np
+
 import pytest
 
 import palladion.timeline as TL
@@ -130,12 +132,52 @@ _NOT_FACTS = ("To build", "names neither", "The timeline's structure orders", "w
               "From the scene call")
 
 
+def _facts(e) -> str:
+    """The message's facts: all of it but a later use's remedy (`O.REMEDY` on)."""
+    return str(e).split(O.REMEDY, 1)[0]
+
+
 def _facts_only(e) -> None:
-    """The refusal states facts alone: no closing sentence, no rewrite, no claim about the
-    picture or a later refusal."""
+    """The refusal's facts are facts alone: no closing sentence, no rewrite, no claim about
+    the picture or a later refusal. A later use of an owner (`ordered`, `restructure`) closes
+    on its remedy after them (`_as_worded`); every other kind states facts alone."""
     assert not hasattr(e, "closing") and not hasattr(e, "remedy"), e
+    later = e.kind in ("ordered", "restructure") and not isinstance(e, O.ModelStopped)
+    assert (O.REMEDY in str(e)) == later, (e.kind, str(e))
     for bad in _NOT_FACTS:
-        assert bad not in str(e), (bad, str(e))
+        assert bad not in _facts(e), (bad, str(e))
+
+
+_STEP = re.compile(r"(the \w+ made at \S+?:\d+), the target of the (\S+) at (\S+?:\d+), in place of its source")
+_OUT = re.compile(r"without (the \w+ made at \S+?:\d+), which the (\S+) at (\S+?:\d+) took out of it")
+
+
+def _as_worded(err, items: dict) -> list:
+    """The owner's members as the remedy's words make them: from its members as authored,
+    each step in the order written (a target, named by class and line and by the
+    replacement at its line, in that replacement's source's place; a target left out),
+    at the owner's own level. Returns them; each named handle is checked against the
+    replacement the words name."""
+    fix = str(err).split(O.REMEDY, 1)[1]
+    own = fix.split(f"in place of {made(err.owner)}, ", 1)[1]
+    own = re.split(r"(?:, | and )in place of the ", own)[0]  # a member Manim wrote into too: its own words
+    assert own.startswith(f"a new {'VGroup' if all(getattr(m, '_VECTOR', False) for m in err.members) else 'Group'}"
+                          " of its members as authored"), own
+    by_site = {at(x): x for x in items.values()}
+    steps = sorted([(m.start(), "in", m) for m in _STEP.finditer(own)] + [(m.start(), "out", m) for m in _OUT.finditer(own)],
+                   key=lambda x: x[0])
+    members = list(O._members_now(err.owner))
+    for _, kind, m in steps:
+        item = by_site[m.group(3)]
+        assert O._cls(item) == m.group(2), (m.group(0), item)
+        target = item.target_mobject
+        assert made(target) == m.group(1), (m.group(0), made(target))
+        if kind == "out":
+            members = [x for x in members if x is not target]
+        else:
+            k = next(i for i, x in enumerate(members) if x is item.mobject)
+            members[k] = target
+    return members
 
 
 def it(item) -> str:
@@ -468,11 +510,11 @@ def _message_states_the_facts(err, items: dict, handles: dict, call: str) -> Non
     """The message names the item by its class and line and the owner by its class and the
     line that made it; it lists none of Manim's members and no replacement, and no source
     expression."""
-    msg = str(err)
+    msg = _facts(err)
     assert f"at {at(err.item)}" in msg and made(err.owner) in msg, msg
     for gone in ("holds [", "wrote in place of", "wrote in turn", "has a drawing of its own"):
         assert gone not in msg, (gone, msg)
-    _no_source(msg, *handles, *_texts(call))
+    _no_source(str(err), *handles, *_texts(call))
 
 
 @pytest.mark.parametrize("name", list(REFUSED))
@@ -498,6 +540,7 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
     if kind == "restructure":
         assert err.drawn == [handles[owner]]
         _facts_only(err)
+        assert f"{made(handles[owner])} draws a shape of its own beside its members" in str(err), str(err)
         MAKERS[name]("FadeOut(VGroup(t, r))")[0].to_wire()  # changed by hand: no such refusal
         return
     if kind == "in_play":
@@ -509,6 +552,9 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
     assert _tree(err.structure, handles) == members
     _facts_only(err)
     _message_states_the_facts(err, items, handles, CALLS[name])
+    if not any(isinstance(x, list) for x in members):  # a member Manim wrote into too: `_as_worded`'s own level only
+        got = _as_worded(err, items)
+        assert len(got) == len(err.members) and all(a is b for a, b in zip(got, err.members)), (got, str(err))
     if name in MANIM["held"]:  # the owner's members, as the pinned Manim holds them after the replacements
         want = [_manim_named(k, handles) for k in MANIM["held"][name]]
         assert all(w is None or w is m for w, m in zip(want, err.members, strict=True))
@@ -525,6 +571,62 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
                 _no_source(str(again), *handles, *_texts(call))
                 met.append(again)
     assert call == final  # satisfied by hand, it builds
+
+
+def _named_by_remedy(err, items, ns) -> str:
+    """The owner as the remedy's words name it, written with the case's names: a new group
+    of `_as_worded`'s members (by `made`, each one handle of the case)."""
+    by = {made(v): k for k, v in ns.items() if O.made_at(v) is not None}
+    got = _as_worded(err, items)
+    cls = "VGroup" if all(getattr(m, "_VECTOR", False) for m in got) else "Group"
+    return f"{cls}({', '.join(by[made(m)] for m in got)})"
+
+
+def test_an_owner_that_draws_itself_made_a_group_as_the_remedy_words_it_then_builds():
+    """The restructure's remedy as worded: the owner that draws a shape of its own is made,
+    where it is made, a VGroup of a shape of its own and its members; that scene's refusal is
+    a later use, whose remedy as worded builds."""
+    p, r, t = Square(), Circle(), Triangle()
+    g = Square().add(p, r)
+    rt = ReplacementTransform(p, t)
+    err = refused(scene(g, timeline=Sequential(rt, FadeOut(g))))
+    assert err.kind == "restructure" and err.drawn == [g], str(err)
+    fix = str(err).split(O.REMEDY, 1)[1]
+    assert fix.startswith(f"{made(g)} draws a shape of its own beside its members, which no group of members "
+                          "holds: where it is made, make it a VGroup of a shape of its own, holding no members, and its "
+                          "members; then name, "), fix
+    p, r, t = Square(), Circle(), Triangle()
+    sq = Square()
+    g = VGroup(sq, p, r)  # as the remedy words it
+    rt, out = ReplacementTransform(p, t), FadeOut(g)
+    err = refused(scene(g, timeline=Sequential(rt, out)))
+    assert err.kind == "ordered", str(err)
+    _facts_only(err)
+    call = _named_by_remedy(err, dict(rt=rt, out=out), dict(sq=sq, p=p, r=r, t=t))
+    assert call == "VGroup(sq, t, r)"
+    scene(g, timeline=Sequential(rt, FadeOut(eval(call)))).to_wire()  # noqa: S307
+
+
+def test_the_fade_after_a_remove_of_a_wrapper_takes_the_remedy_as_worded_and_builds():
+    """V5's `Remove` reaches a later use (`remove_wrapper_of_member`): Manim's `self.remove(
+    VGroup(a))` changes nothing, ReplacementTransform's clean-up writes `t` into `g`, and the
+    fade of `g` is refused with the facts and the remedy, whose words make Manim's `g`: a new
+    VGroup of `t` and `b`. Named so, the scene builds."""
+    from palladion.animation import Remove
+
+    a, b, t = Square(), Dot(), Triangle()
+    g = VGroup(a, b)
+    rt, fade = ReplacementTransform(a, t), FadeOut(g)
+    err = refused(scene(g, timeline=Sequential(Indicate(g), Remove(VGroup(a)), rt, fade)))
+    assert err.item is fade and err.owner is g and err.kind == "ordered", str(err)
+    _facts_only(err)
+    assert "whose members Manim's clean-up changed before it starts" in _facts(err)
+    call = _named_by_remedy(err, dict(rt=rt, fade=fade), dict(a=a, b=b, t=t))
+    assert call == "VGroup(t, b)"
+    a, b, t = Square(), Dot(), Triangle()
+    g = VGroup(a, b)
+    scene(g, timeline=Sequential(Indicate(g), Remove(VGroup(a)), ReplacementTransform(a, t),
+                                 FadeOut(VGroup(t, b)))).to_wire()
 
 
 # -- what the remedied scenes draw, against Manim's -----------------------------------------
