@@ -378,6 +378,61 @@ NARROWING = {
 }
 
 
+# -- the shapes of the existing tests a follow on copies now refuses (C3's census of the 26):
+# each as the test writes it, live and held, the follower's frames over the play recorded
+
+def _pair(scene):
+    """timeline/tests/test_suspension.py's `pair`: `a` kept above `b` (`next_to(b, UP)`)."""
+    a = manim.VMobject().set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 0]])
+    b = manim.VMobject().set_points_as_corners([[3, 0, 0], [4, 0, 0], [4, 1, 0], [3, 1, 0], [3, 0, 0]])
+    a.set_fill(RED, opacity=1.0).set_stroke(width=0)
+    b.set_fill(manim.BLUE, opacity=1.0).set_stroke(width=0)
+    a.add_updater(lambda m: m.next_to(b, UP), call_updater=True)
+    scene.add(a, b)
+    return {"a": a, "b": b}
+
+
+def _tracked(scene):
+    """animation/tests/test_transform_kin.py's `_following`: a square whose x follows a tracker."""
+    t = manim.ValueTracker(0.0)
+    a = manim.Square()
+    a.add_updater(lambda m: m.set_x(t.get_value()), call_updater=True)
+    b = manim.Circle().shift(UP * 2)
+    scene.add(a, t)
+    return {"a": a, "b": b, "t": t}
+
+
+CENSUS = {
+    # test_suspension: a's fill beside b's move, in a Parallel (a's own 0.5 s) and in an AnimationGroup
+    "c_parallel_fill_beside_lead": (_pair, lambda o: [(None, lambda: [
+        o["a"].animate(run_time=0.5).set_fill(opacity=0.5), o["b"].animate(rate_func=manim.linear).shift(RIGHT)],
+        None)], ["a"], "a"),
+    "c_group_fill_beside_lead": (_pair, lambda o: [(None, lambda: [manim.AnimationGroup(
+        o["a"].animate(run_time=0.5).set_fill(opacity=0.5), o["b"].animate(rate_func=manim.linear).shift(RIGHT))],
+        None)], ["a"], "a"),
+    "c_nested_succession_fill_beside_lead": (_pair, lambda o: [(None, lambda: [manim.AnimationGroup(
+        manim.AnimationGroup(manim.Succession(o["a"].animate(run_time=0.5).set_fill(opacity=0.5))),
+        o["b"].animate(rate_func=manim.linear).shift(RIGHT))], None)], ["a"], "a"),
+    # test_suspension: a shift shorter than a frame (0.025 s at 30 fps)
+    "c_brief_shift": (_pair, lambda o: [(None, lambda: [o["a"].animate(run_time=0.025).shift(LEFT)], None)],
+                      ["a"], "a"),
+    # test_composition_goldens: the group freezing a followed object (its set_opacity beside the lead's move)
+    "c_golden_group_opacity_beside_lead": (_pair, lambda o: [(None, lambda: [manim.AnimationGroup(
+        o["a"].animate(run_time=0.5).set_opacity(0.5), o["b"].animate(rate_func=manim.linear).shift(RIGHT))],
+        None)], ["a"], "a"),
+    # test_transform_kin: TransformFromCopy and ReplacementTransform of a square following a moving tracker
+    "c_transform_from_copy_tracked": (_tracked, lambda o: [(None, lambda: [
+        manim.TransformFromCopy(o["a"], o["b"]), o["t"].animate.set_value(3.0)], None)], ["b"], "a"),
+    "c_replacement_tracked": (_tracked, lambda o: [(None, lambda: [
+        manim.ReplacementTransform(o["a"], o["b"]), o["t"].animate.set_value(3.0)], None)], ["a"], "a"),
+    # test_changing: a following number under its own shift and its own Indicate, its value still
+    "c_number_shift": (lambda s: _number(s, True), lambda o: [(None, lambda: [o["d"].animate.shift(UP)], None)],
+                       ["d"], "d"),
+    "c_number_indicate": (lambda s: _number(s, True), lambda o: [(None, lambda: [manim.Indicate(o["d"])], None)],
+                          ["d"], "d"),
+}
+
+
 def _held(plays, carrier: str):
     """`plays`, the follow's carrier suspended before the first (`suspend_updating()`): its
     copies are born suspended, so the release draws the play alone, as the freeze does."""
@@ -401,7 +456,7 @@ def main() -> None:
         cases += [{"case": name, "each": run_each(*spec)} for name, spec in EACH.items()]
         cases += [{"case": name, "watch": watch, "carrier": carrier, "frames": run_frames(setup, plays, watch),
                    "held": run_frames(setup, _held(plays, carrier), watch)}
-                  for name, (setup, plays, watch, carrier) in NARROWING.items()]
+                  for name, (setup, plays, watch, carrier) in {**NARROWING, **CENSUS}.items()]
     if "--check" in sys.argv:
         for r in rows:
             print(r["class"], np.round(r["live"], 4), np.round(r["held"], 4))
