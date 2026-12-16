@@ -40,6 +40,37 @@ absent. Average linearly before the test view curve and sRGB encoding. These
 are neither the owner's Cairo colours nor errors measured on a delivered
 file. The other [transfer study](transfer.md) probes actual lighting terms.
 
+## Authored timing: a reconstruction, not a captured frame manifest
+
+The retained lit run report identifies package
+`90dbed9f9464019ece505378c1bc5bebc4c17604858f491c9b00fdf018817c25`,
+2,280 frames at 30 fps, `master-1080p`. The source camera remains at
+the three-quarter pose throughout cue 7. From the translation's Beat clock
+and the example-video lead's reconstruction: cue 7 opens at zero-based frame
+1350, the 1.5-second fade takes 45 frames, then Rotate occupies 1395–1490.
+For frame 1395+k the authored angle in radians is
+
+    .55 × (σ(10(k/96 − .5)) − σ(−5)) / (1 − 2σ(−5)),  σ(x) = 1/(1+exp(−x)).
+
+See `b60c79f4b`, `python/palladion/animation/rotation.py` (Rotate, not
+Rotating), `animation/_base.py:98` and `python/palladion/rate/__init__.py:102`.
+Thus a probe bin j covers angles .55×[j,j+1]/96, **not** frame 1395+j.
+In particular, the worst U8 bin 57 maps near k=52 (frame 1447), not the
+edge-on instant. The edge-on angle falls just before k=60: reconstructed
+**frame 1455** opens at .42958414 rad, about .31 mrad past it. The scene
+lead's independent 384×216 red-mass check on the owner's Cairo video
+(Σ[R−max(G,B)]: 4041, 2228, 3977 at frames 1454–1456) supports this timing;
+it does not measure the lit output's contrast.
+
+**There was no delivered blur integration.** Both `cpp/rhi/src/preset.cpp:84`
+and `cpp/graph/src/preset.cpp:63` at this pin set one shutter step;
+`cpp/eval/src/scene.cpp:2139` places it at frame opening. No per-frame
+manifest or lit package was retained locally to establish the actual
+sample state or compare real-material contrast against a blur reference.
+These order and pick controls are for a future integration choice, not
+evidence that either the lit adaptation or the delivered video missed a
+shutter sample.
+
 ## Method and checks
 
 One rotating plane against a fixed mesh. Keep each lane's fixed positive
