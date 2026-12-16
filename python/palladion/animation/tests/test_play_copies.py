@@ -280,9 +280,14 @@ def test_finding_10_an_edge_anchored_follow_under_a_scale_is_refused():
 
 
 def test_finding_11_an_introducers_copy_in_a_group_is_live():
+    """Live, and drawn as the freeze while the dot is still (Create draws from its starting
+    copy as made: `n_i_create_still`); refused where the dot moves in the group."""
     sq, dot = mover()
-    text = refused(scene(dot, timeline=Sequential(AnimationGroup(Create(sq, run_time=1)))))
-    assert "Create at" in text and "starting copy" in text
+    scene(dot, timeline=Sequential(AnimationGroup(Create(sq, run_time=1)))).to_wire()
+    sq, dot = mover()
+    text = refused(scene(dot, timeline=Sequential(AnimationGroup(Create(sq, run_time=1),
+                                                                 dot.animate(run_time=1).shift(C.RIGHT * 2)))))
+    assert "Create at" in text and "starting copy" in text and "writes while the play may run" in text
 
 
 def test_finding_11_the_box_read_refusal_resolves_the_member():
@@ -500,7 +505,7 @@ def test_a_number_following_a_still_value_under_its_own_fade_builds_as_the_relea
             assert fill == pytest.approx(rec[1][3], abs=1e-4), k
 
 
-@pytest.mark.parametrize("how", ["DecimalNumber", "set_value", "Variable"])
+@pytest.mark.parametrize("how", ["Variable"])  # a DecimalNumber's own per-glyph reveal is refused before
 def test_a_number_following_a_still_value_under_its_own_write_is_refused(how):
     """The release's Write of such a number draws no outline (`n_num_write`: its copies'
     `set_value` ends in `init_colors`, which puts the number's own stroke back on the
@@ -722,7 +727,8 @@ def test_where_the_release_draws_other_than_the_freeze_the_follow_is_refused(cas
 def test_i_the_play_writes_the_channel_the_follow_writes():
     sq, dot = _next_to()
     text = refused(scene(dot, sq, timeline=Sequential(sq.animate(run_time=1).shift(C.RIGHT))))
-    assert re.search(r"\.animate\.shift\(\.\.\.\) itself writes Square\[sq\]'s translation, in the place and shape "
+    assert re.search(r"\.animate\.shift\(\.\.\.\) itself writes <Square key='sq'>'s translation, in the place and "
+                     r"shape "
                      r"the follow writes over on the copy each frame\.", text), text
 
 
@@ -730,7 +736,8 @@ def test_ii_what_the_follow_reads_is_written_over_the_play():
     sq, dot = mover()
     text = refused(scene(dot, sq, timeline=Parallel(sq.animate(run_time=1).set_color(RED),
                                                     dot.animate(run_time=1).shift(C.RIGHT * 2))))
-    assert re.search(r"The follow reads Dot\[dot\]'s translation, which <Dot key='dot'>\.animate\.shift\(\.\.\.\) at "
+    assert re.search(r"The follow reads <Dot key='dot'>'s translation, which "
+                     r"<Dot key='dot'>\.animate\.shift\(\.\.\.\) at "
                      r"test_play_copies\.py:\d+ writes while the play may run\.", text), text
 
 

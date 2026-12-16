@@ -686,7 +686,7 @@ def _differs(compiler, f, play, carried) -> str | None:
     if carried == _PLAY:
         for (nid, prop), ws in getattr(compiler, "authors", {}).items():
             if nid in family and channel(prop) in over and any(its(w) for w in ws):
-                return (f" {_play(play)} itself writes {_node_name(family[nid])}'s {prop}, in the "
+                return (f" {_play(play)} itself writes {_node_name(family[nid], compiler)}'s {prop}, in the "
                         f"{_CHANNEL[channel(prop)]} the follow writes over on the copy each frame.")
     elif carried & over:
         ch = sorted(carried & over)[0]
@@ -706,7 +706,7 @@ def _differs(compiler, f, play, carried) -> str | None:
         e, via = stack.pop()
         what = "the scene's time" if e.owner is None or getattr(e, "op", None) == _time_op() else None
         if what is not None:
-            return f" The follow reads the scene's time{_via(via)}, which changes over the play."
+            return f" The follow reads the scene's time{_via(via, compiler)}, which changes over the play."
         for node, prop in _inputs(e.owner):
             key = (id(node), prop)
             if key in seen:
@@ -715,19 +715,19 @@ def _differs(compiler, f, play, carried) -> str | None:
             for w in compiler.writers(node, prop):
                 if its(w) or not (compiler.before(w, at) or compiler.before(play, w)):
                     by = "" if its(w) else f" at {_site(w)}"
-                    return (f" The follow reads {_node_name(node)}'s {prop}{_via(via)}, which {_play(w)}{by} "
-                            "writes while the play may run.")
+                    return (f" The follow reads {_node_name(node, compiler)}'s {prop}{_via(via, compiler)}, which "
+                            f"{_play(w)}{by} writes while the play may run.")
             if id(node) in stepped:
-                return (f" The follow reads {_node_name(node)}'s {prop}{_via(via)}, which an updater steps each "
-                        "frame.")
+                return (f" The follow reads {_node_name(node, compiler)}'s {prop}{_via(via, compiler)}, which an "
+                        "updater steps each frame.")
             if key in own:
                 continue  # the follow's own output: still where what it reads is
             inner = _exprs_of(node, prop)
             if inner:
                 stack += [(x, via or (node, prop)) for x in _live_reads(inner)]
             elif len(node.clips(prop) if prop != "geometry" else ()) > len(compiler.written.get(key, ())):
-                return (f" The follow reads {_node_name(node)}'s {prop}{_via(via)}, which a clip this build cannot "
-                        "read as still over the play writes.")
+                return (f" The follow reads {_node_name(node, compiler)}'s {prop}{_via(via, compiler)}, which a clip "
+                        "this build cannot read as still over the play writes.")
     return None
 
 
@@ -779,8 +779,8 @@ def _whole(play) -> bool:
     return True
 
 
-def _via(via) -> str:
-    return "" if via is None else f" (through {_node_name(via[0])}'s {via[1]}, which follows it)"
+def _via(via, compiler=None) -> str:
+    return "" if via is None else f" (through {_node_name(via[0], compiler)}'s {via[1]}, which follows it)"
 
 
 def _site(item) -> str:
@@ -789,9 +789,23 @@ def _site(item) -> str:
     return _where(getattr(item, "site", None) or ("<unknown>", 0))
 
 
-def _node_name(node) -> str:
+def _node_name(node, compiler=None) -> str:
+    """The handle whose node `node` is, as the texts name objects (`<Dot key='dot'>`), else the
+    compile's name of the node."""
     from palladion.timeline.compile import _name
 
+    if compiler is not None:
+        names = compiler.__dict__.get("_copies_names")
+        if names is None:
+            names = compiler.__dict__["_copies_names"] = {}
+            for h in _handles(compiler, compiler.__dict__.get("_copies_handles", ())).values():
+                for x, _ in _paths(h).values():
+                    names.setdefault(id(x), h)
+            for h in list(names.values()):
+                names[id(h.node)] = h
+        h = names.get(id(node))
+        if h is not None and getattr(h, "node", None) is node:
+            return repr(h)
     return _name(node)
 
 
