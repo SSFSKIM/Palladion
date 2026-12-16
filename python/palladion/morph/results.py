@@ -67,23 +67,40 @@ class Result(Mobject):
         no clip writes it, else the value the timeline holds when the transform starts
         (`Compiler.held`), which is the value at its end too, since its target holds still
         while it plays and its source is read at its start; refused where the compile
-        cannot prove that value."""
+        cannot prove that value. An end that is an earlier transform's result is that
+        result's own paint (`paint`) with the clips written on its node (an animation of
+        its source after that transform) applied in the timeline's order up to this
+        transform's start (`_after`)."""
         from .morphing import _paint_of
 
-        node = None if end.point or isinstance(end.handle, Result) else getattr(end.handle, "node", None)
-        if node is None or not node.clips(prop):
-            return _paint_of(end, prop)
         t = self.transform
         compiler = t.__dict__.get("_compiler")
+        if isinstance(end.handle, Result) and not end.point:
+            node = end.handle.node
+            base = _paint_of(end, prop)
+            if not node.clips(prop):
+                return base
+            start = _numbers(base, getattr(type(node), prop).components)
+            got = None if compiler is None or start is None else _after(compiler, node, prop, start, t._held_at)
+            if got is None:
+                raise self._unproved(end, prop)
+            return got[0] if len(got) == 1 else tuple(got)
+        node = None if end.point else getattr(end.handle, "node", None)
+        if node is None or not node.clips(prop):
+            return _paint_of(end, prop)
         got = None if compiler is None else compiler.held(node, prop, at=t._held_at)
         if got is None:
-            what = type(t).__name__
-            raise NotImplementedError(
-                f"{what}{at(t)}: an animation changes the {prop} of {end.handle!r}, an end of it, to a value the "
-                "compile cannot prove where the morph samples it (an expression, a spring, or a clip the timeline "
-                f"does not order against it), and a later {what} of its source starts from that paint. Change it "
-                f"with a plain animation the Sequential plays before the {what}.")
+            raise self._unproved(end, prop)
         return got[0] if len(got) == 1 else tuple(got)
+
+    def _unproved(self, end, prop: str) -> NotImplementedError:
+        t = self.transform
+        what = type(t).__name__
+        return NotImplementedError(
+            f"{what}{at(t)}: an animation changes the {prop} of {end.handle!r}, an end of it, to a value the "
+            "compile cannot prove where the morph samples it (an expression, a spring, or a clip the timeline "
+            f"does not order against it), and a later {what} of its source starts from that paint. Change it "
+            f"with a plain animation the Sequential plays before the {what}.")
 
     def __repr__(self) -> str:
         t = self.transform
@@ -95,3 +112,57 @@ def at(item) -> str:
     """` at file:line` of `item`'s site, where it has one."""
     site = getattr(item, "site", None)
     return f" at {site[0]}:{site[1]}" if site is not None and site[1] > 0 else ""
+
+
+def _numbers(v, components: int) -> tuple[float, ...] | None:
+    """A paint value as its components when each is a number, else None."""
+    items = tuple(v) if isinstance(v, tuple) else (v,)
+    if len(items) != components or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in items):
+        return None
+    return tuple(float(x) for x in items)
+
+
+def _after(compiler, node, prop: str, start: tuple, at_item) -> tuple | None:
+    """The components `node.prop` holds when `at_item` starts, where `start` is what the
+    node holds before any clip written on it: the end of each clip the tree proves to end
+    before `at_item` starts, in the tree's order, as `Compiler.held` folds them from the
+    node's authored value (a result node's authored value is not its paint: the bake holds
+    that, and `start` is it). None where that is not a number known at compile: a clip the
+    tree orders neither before nor after `at_item` or against another before it, a clip
+    whose end is not a number, or one this compile did not write."""
+    if not compiler.recorded(node, prop):
+        return None
+    before = []
+    for leaf, by, end, _ in compiler.written.get((id(node), prop), []):
+        if leaf is at_item or by == (at_item,):
+            continue
+        if compiler.before(leaf, at_item):
+            before.append((leaf, end))
+        elif not compiler.before(at_item, leaf):
+            return None
+    for i, (a, _) in enumerate(before):
+        for b, _ in before[i + 1:]:
+            if a is not b and not compiler.before(a, b) and not compiler.before(b, a):
+                return None
+    before.sort(key=lambda r: sum(1 for o in before if o[0] is not r[0] and compiler.before(o[0], r[0])))
+    value = start
+    for _, end in before:
+        if end is None:
+            return None
+        try:
+            value = _numbers(_plain(end(value)), len(start))
+        except (TypeError, ValueError, AttributeError, ArithmeticError):
+            return None  # a value that needs the engine's state, not numbers
+        if value is None:
+            return None
+    return value
+
+
+def _plain(v):
+    """A clip's end with a constant expression read as its number."""
+    from palladion.expr import Expr
+    from palladion.ir.schema_fb import ExprOp
+
+    items = tuple(v) if isinstance(v, tuple) else (v,)
+    out = tuple(x.value if isinstance(x, Expr) and x.op == ExprOp.Const else x for x in items)
+    return out if isinstance(v, tuple) else out[0]

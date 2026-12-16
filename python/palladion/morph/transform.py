@@ -27,7 +27,6 @@ of `morphing.py`, one per pair of Manim's family alignment (`family.py`):
 
 from __future__ import annotations
 
-from palladion.mobject.handle import family_nodes
 from palladion.rate import smooth
 from palladion.theme.constants import OUT
 
@@ -213,7 +212,7 @@ class Transform(Morphing):
         self._refuse_reshaped_padding(compiler)
         super()._check(compiler)
         for node in self._result_nodes():
-            for prop in dict.fromkeys(type(node)._prop_names().values()):
+            for prop in _clipped(node):
                 if not compiler.recorded(node, prop):
                     raise NotImplementedError(
                         f"TRANSFORM_RESULT_CLIP: a clip written on {_name(node)} directly ({prop}) "
@@ -239,7 +238,7 @@ class Transform(Morphing):
                     f"{', '.join(props)}), so it may move while the play runs, and Manim copies it when the play "
                     "begins. Place the target once, with next_to before the timeline.")
 
-            for prop in dict.fromkeys(type(n)._prop_names().values()):
+            for prop in _clipped(n):
                 if not compiler.recorded(n, prop):
                     raise NotImplementedError(
                         f"TRANSFORM_TARGET_CLIP: a clip written on {_name(n)} directly ({prop}) "
@@ -297,9 +296,11 @@ class Transform(Morphing):
         for it in compiler.items:
             if it is self or not isinstance(it, Animation) or getattr(it, "animations", None):
                 continue
-            on = [*it.introduces(), *(h for h, _ in it.introduces_at_end()), *(h for h, _ in it.replaces())]
-            on = [h for h in on if isinstance(h, Mobject)]
-            shown.update(id(_top(n)) for n in family_nodes(on, type(it).__name__))
+            # what each shows is read as that item reads it: a handle stands for what an earlier
+            # transform left of it (the lens), and a replacement is the compile's one frozen answer
+            on = [*it.introduces(), *(h for h, _ in it.introduces_at_end()),
+                  *(h for h, _ in compiler.replacements.of(it))]
+            shown.update(id(_top(n)) for h in on if isinstance(h, Mobject) for n in compiler.lens.at(it, h).nodes)
         hidden = self._hidden()
         for top in tops:
             if id(top) not in shown:
@@ -388,6 +389,12 @@ def _walk(m) -> list:
 
 def _name(n) -> str:
     return n.key or n.type_name or type(n).__name__
+
+
+def _clipped(node) -> list[str]:
+    """The names of the properties a clip is written on in `node`, each once, from its clips
+    (`Node.clips`): every clip's property, whatever the node's class names it."""
+    return list(dict.fromkeys(c.prop.name for c in node.clips()))
 
 
 def _top(node):
