@@ -1,7 +1,9 @@
 // Development package pair, colour only, fixed 1-step, FFV1, no daemon.
 #include "picture.h"
 #include "chunks.h"
-#include "support.h"
+#include "consumer.h"
+#include "palladion/scene/frame_program.h"
+#include "palladion/ir/self_check.h"
 #include "previous.h"
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/scene.h"
@@ -38,6 +40,17 @@ using Raw=std::vector<uint8_t>;
 using Keys=std::vector<ir::Hash>;
 using Files=std::vector<std::string>;
 
+constexpr std::array<U,18> expected{565,573,578,581,502,547,547,551,515,
+                                    523,535,537,553,567,569,574,575,624};
+
+render::tier0::PathResource resources(const eval::SceneEvaluator& source) {
+    return [&source](const schema::Hash256& hash) {
+        ir::Hash h;
+        for (U i=0;i<32;++i) h.bytes[i]=hash.bytes()->Get(i);
+        return source.resource(h).value();
+    };
+}
+
 // Same evaluator and list expansion as the package comparison at 40eb83a29.
 struct Package {
     ir::Diagnostics diag;
@@ -52,13 +65,7 @@ struct Package {
         scene.emplace(eval::SceneEvaluator::create(*file,diag).value());
         pq::require(scene->duration()==clip.duration && scene->grid().num()==clip.rate && scene->grid().den()==1,"film");
     }
-    render::tier0::PathResource resource() {
-        return [this](const schema::Hash256& hash) {
-            ir::Hash h;
-            for (U i=0;i<32;++i) h.bytes[i]=hash.bytes()->Get(i);
-            return scene->resource(h).value();
-        };
-    }
+    render::tier0::PathResource resource() { return resources(*scene); }
     Keys keys(U first,U n) {
         Keys result;
         for (U i=0;i<n;++i) {
@@ -77,13 +84,14 @@ struct Input {
     const schema::FrameSnapshot& snapshot() const {
         return *flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data());
     }
-    Input(Package& src,U pos) : bytes(src.scene->snapshot(pos,1,src.diag).value()) {
+    Input(Package& src,U pos) : Input(src.scene->snapshot(pos,1,src.diag).value(),src.resource()) {}
+    Input(Raw data,const render::tier0::PathResource& get) : bytes(std::move(data)) {
         const auto& s=snapshot();
         auto t=s.tier1();
         pq::require(!t || ((!t->draws() || !t->draws()->size()) && (!t->cards() || !t->cards()->size())),"3D");
         const auto rgb=render::tier1::Tier1Pass::background_linear(*s.view());
         std::copy(rgb.begin(),rgb.end(),bg.begin());
-        render::tier0::overlay_lists(s,width,height,src.resource(),render::tier0::kFlattenTolerance,lists);
+        render::tier0::overlay_lists(s,width,height,get,render::tier0::kFlattenTolerance,lists);
         pq::require(lists.steps.size()==1,"shutter");
         frame.list=std::move(lists.steps.front());
         frame.camera=pq::Affine::scale(s.view()->frame_size()->x());
@@ -131,7 +139,7 @@ void check_direct(const Work& work,const pq::Charges& charges,bool rgb,bool kern
     if (kernels) EXPECT_EQ(work.decoded,B(18)*width*height*(rgb?8:3)/2);
 }
 
-struct Film {
+struct FilmIO {
     Device& d;
     const Clip& clip;
     const U first,n;
@@ -144,10 +152,7 @@ struct Film {
     std::vector<U> edges;
     Files original;
     Keys staged;
-    std::vector<U> decodePatches, supportPatches;
-    pq::SupportBook support;
-    Film(Device& dev,const Clip& input,U start,U count) : d(dev),clip(input),first(start),n(count),
-        support(width,height,n,4u<<20) {
+    FilmIO(Device& dev,const Clip& input,U start,U count) : d(dev),clip(input),first(start),n(count) {
         pq::require(n%cut==0 && (!kernels || !root.empty()),"cut");
         for (U i=0;i<=n;i+=cut) edges.push_back(i);
     }
@@ -176,6 +181,152 @@ struct Film {
         work.decoded+=old.size();
         work.disk+=std::filesystem::file_size(path);
     }
+
+};
+
+// Physics-order: every position changes; no retained evaluator or list.
+// This separate run checks the post-encode product, not just strip recipes.
+struct WorkerFilm : FilmIO {
+    using FilmIO::FilmIO;
+    pq::ConsumerBook book{width,height,n,4u<<20,16,true};
+    std::weak_ptr<const scene::OpenedScene> originalScene;
+    Keys seedKeys;
+    std::vector<std::array<float,4>> backgrounds;
+
+    void deliver(const std::filesystem::path& path,bool seed) {
+        const std::string name=seed?"worker-seed":"worker-edit";
+        SCOPED_TRACE(name);
+        ir::Diagnostics diag;
+        auto opened=scene::OpenedScene::open_file(path,diag);
+        ASSERT_TRUE(opened);
+        if (seed) originalScene=opened;
+        const auto& source=opened->evaluator();
+        ASSERT_EQ(source.duration(),clip.duration);
+        ASSERT_EQ(source.grid().num(),clip.rate);
+        ASSERT_EQ(source.grid().den(),1);
+        scene::Worker worker(opened);
+        auto get=resources(source);
+        pq::LocalRows assembler(pool);
+        pq::Charges charges;
+        Work work;
+        Files files;
+        std::string hex;
+        std::unique_ptr<media::ChildProcess> pipe;
+        if (kernels) {
+            ASSERT_TRUE(std::filesystem::create_directory(root/name));
+            std::string error;
+            pipe=encoder(segment_path(root/name).string(),width,height,error,clip.rate,cut,n/cut,rgb);
+            ASSERT_TRUE(pipe) << error;
+        }
+        for (U j=0;j<n/cut;++j) {
+            files.push_back(name+"/"+std::to_string(j)+".mkv");
+            std::string old;
+            if (kernels && !seed) ASSERT_NO_FATAL_FAILURE(decode(j,old,work));
+            for (U i=edges[j];i<edges[j+1];++i) {
+                SCOPED_TRACE(first+i);
+                auto f=worker.describe(first+i,1,diag);
+                ASSERT_TRUE(f);
+                hex+=f->digest.hex();
+                const pq::Consumer current(*f);
+                Raw data;
+                if (seed) {
+                    Input input(scene::to_snapshot(*f),get);
+                    ASSERT_NO_FATAL_FAILURE(dense(input,data));
+                    ASSERT_TRUE(book.add(i,current,f->digest,input.frame.list,charges));
+                    seedKeys.push_back(f->digest);
+                    backgrounds.push_back(input.bg);
+                    if (kernels) staged.push_back(ir::blake3(data));
+                } else {
+                    // Only decode() can authorize seedKeys for a real output.
+                    // Traces model the graph but never publish an image.
+                    const auto& key=seedKeys.at(i);
+                    ASSERT_NE(f->digest,key);
+                    auto p=book.witness(i,current,get,&key,f->digest,
+                        d.facts().limits.maxTextureExtent,charges,false,true);
+                    ASSERT_TRUE(p) << charges.reason;
+                    ASSERT_EQ(p->dirty.size(),expected.at(i));
+                    pq::Rows rows;
+                    auto patch=assembler.assemble(p->selected,p->dirty,rows);
+                    ASSERT_EQ(rows.grid,p->dirty.size());
+                    work.headers+=rows.grid;
+                    work.built+=patch.stats.segments;
+                    // witness checks the entire view identity, including background.
+                    Held held;
+                    ASSERT_NO_FATAL_FAILURE(read_picture(d,patch,held,backgrounds.at(i),rgb));
+                    ASSERT_EQ(held->bytes().size(),(rgb?1024:384)*rows.grid);
+                    ++work.local;
+                    work.readback+=held->bytes().size();
+                    if (kernels) {
+                        data.resize(frameBytes);
+                        std::memcpy(data.data(),old.data()+(i%cut)*frameBytes,frameBytes);
+                        (rgb?patch_rgba:patch_rows)(width,height,data,p->dirty,held->bytes());
+                    }
+                }
+                if (kernels) {
+                    ASSERT_EQ(data.size(),frameBytes);
+                    ASSERT_TRUE(pipe->write(std::move(data))) << pipe->diagnostics();
+                }
+            }
+        }
+        if (kernels) { ASSERT_TRUE(pipe->close()) << pipe->diagnostics(); }
+        ASSERT_EQ(hex.size(),1152u);
+        auto digest=curve::sha256({reinterpret_cast<const uint8_t*>(hex.data()),hex.size()});
+        ASSERT_EQ(curve::to_hex(digest),seed ?
+            "06344f5b7c873d72ebe76939e16b5c6ffd88c4babe84a2f85bd524464811c96f":
+            "5630a4f887d80cb280b22207c9043314f6ed42084781e2b28249ddf799db737a");
+        if (seed) {
+            ASSERT_EQ(charges.stores,n);
+            original=files;
+        } else {
+            ASSERT_EQ(charges.attempted,n);
+            check_direct(work,charges,rgb,kernels);
+        }
+        if (kernels) ASSERT_NO_FATAL_FAILURE(assemble(root,files,name,edges));
+        std::cout << name << (rgb?" rgba":" nv12") << " book=" << book.used()
+                  << " background=" << backgrounds.size()*sizeof(backgrounds.front())
+                  << " groups=" << charges.groups << " gathered=" << charges.gathered
+                  << " headers=" << work.headers << " localSegments=" << work.built
+                  << " readback=" << (seed?n*frameBytes:work.readback)
+                  << " decoded=" << work.decoded << " disk=" << work.disk
+                  << " pipe=" << n*frameBytes << std::endl;
+    }
+
+    void run(const std::filesystem::path& dir) {
+        ASSERT_EQ(first,612u);
+        ASSERT_EQ(n,expected.size());
+        ASSERT_FALSE(ir::self_check()) << "self-check rebuilds full snapshots";
+        auto budget=d.frameBudget().used();
+        for (bool seed : {true,false}) {
+            ASSERT_NO_FATAL_FAILURE(deliver(dir/(seed?"physics.pldn":"physics-edit.pldn"),seed));
+            ASSERT_TRUE(originalScene.expired());
+            d.wait(d.mark());
+            ASSERT_EQ(d.frameBudget().used(),budget);
+        }
+        if (!kernels) return;
+        // The oracle uses the old, independent SceneEvaluator snapshot route.
+        for (bool seed : {true,false}) {
+            Package oracle(dir/(seed?"physics.pldn":"physics-edit.pldn"),clip);
+            Files hashes;
+            Keys fresh;
+            for (U i=0;i<n;++i) {
+                Raw data;
+                ASSERT_NO_FATAL_FAILURE(dense(Input(oracle,first+i),data));
+                hashes.push_back(curve::to_hex(curve::sha256(data)));
+                fresh.push_back(ir::blake3(data));
+            }
+            if (seed) { ASSERT_EQ(staged,fresh); }
+            else { ASSERT_NE(staged,fresh); }
+            const std::string name=seed?"worker-seed":"worker-edit";
+            ASSERT_NO_FATAL_FAILURE(verify_flight((root/(name+".mkv")).string(),hashes,clip.rate,rgb));
+            std::cout << "verified " << name << " positions=" << n << std::endl;
+        }
+    }
+};
+
+struct Film : FilmIO {
+    using FilmIO::FilmIO;
+    std::vector<U> decodePatches, supportPatches;
+    pq::SupportBook support{width,height,n,4u<<20};
 
     void local(const pq::DisplayList& selected,const std::vector<U>& dirty,
                std::array<float,4> bg,Raw& data,Work& work) {
@@ -216,8 +367,6 @@ struct Film {
                 ASSERT_NO_FATAL_FAILURE(local(p->selected,p->dirty,{rgb[0],rgb[1],rgb[2],0},data,work));
                 if (first==612) {
                     // Frozen before this file comparison by the independent CPU replay.
-                    constexpr U expected[]{565,573,578,581,502,547,547,551,515,
-                                           523,535,537,553,567,569,574,575,624};
                     ASSERT_LT(i,std::size(expected));
                     EXPECT_EQ(p->dirty.size(),expected[i]);
                 }
@@ -322,7 +471,6 @@ struct Film {
         ASSERT_EQ(work.parts,seed || first==612 ? n/cut : n==360 ? 15u : 2u);
         if (first==612 && arm==Arm::Book) {
             ASSERT_EQ(work.local,18u);
-            if (std::getenv("PQ_WORKER")) check_direct(work,charges,rgb,kernels);
             ASSERT_EQ(work.missed,0u);
             ASSERT_EQ(work.readback,(rgb?1024:384)*10016u);
         }
@@ -421,6 +569,12 @@ TEST(JoinedFile, Flight) {
     ASSERT_TRUE(std::getenv("PQ_MVT_DIR"));
     const std::filesystem::path dir=std::getenv("PQ_MVT_DIR");
     const auto clip=selection();
+    if (std::getenv("PQ_WORKER")) {
+        WorkerFilm test(*d,clip,clip.start,18);
+        ASSERT_NO_FATAL_FAILURE(test.run(dir));
+        EXPECT_TRUE(tk::noErrors(*d));
+        return;
+    }
     Package a(dir/(clip.name+".pldn"),clip),b(dir/(clip.name+"-edit.pldn"),clip);
     const bool whole=std::getenv("PQ_FULL_FLIGHT")!=nullptr;
     Film test(*d,clip,whole?0:clip.start,whole?360:18);

@@ -24,3 +24,6 @@ target_link_libraries(pld-sparse-video PRIVATE pld_sparse_finish pld_overlay2d p
 target_sources(pld-sparse-video PRIVATE flight.cpp)
 target_link_libraries(pld-sparse-video PRIVATE pld_eval pld_render_tier0_overlay pld_render_tier1)
 set_source_files_properties(flight.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+
+include("${CMAKE_SOURCE_DIR}/cpp/render/overlay2d/tests/pq_y5/worker.cmake")
+target_link_libraries(pld-sparse-video PRIVATE pq-worker)
