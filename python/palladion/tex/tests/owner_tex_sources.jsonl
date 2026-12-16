@@ -1,0 +1,613 @@
+{"parts": ["\\begin{minipage}{17.5cm}\\raggedright Chantal and Jean start hiking from a trailhead toward a fire tower. Jean is wearing a heavy backpack and walks slower. Chantal starts walking at $4$ miles per hour. Halfway to the tower, the trail becomes really steep, and Chantal slows down to $2$ miles per hour. After reaching the tower, she immediately turns around and descends the steep part of the trail at $3$ miles per hour. She meets Jean at the halfway point. What was Jean's average speed, in miles per hour, until they meet?\\end{minipage}"], "before": "\\text{\\begin{minipage}{17.5cm}\\raggedright Chantal and Jean start hiking from a trailhead toward a fire tower. Jean is wearing a heavy backpack and walks slower. Chantal starts walking at }4\\text{ miles per hour. Halfway to the tower, the trail becomes really steep, and Chantal slows down to }2\\text{ miles per hour. After reaching the tower, she immediately turns around and descends the steep part of the trail at }3\\text{ miles per hour. She meets Jean at the halfway point. What was Jean's average speed, in miles per hour, until they meet?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{17.5cm}\\raggedright Alicia had two containers. The first was $\\tfrac{5}{6}$ full of water and the second was empty. She poured all the water from the first container into the second container, at which point the second container was $\\tfrac{3}{4}$ full of water. What is the ratio of the volume of the first container to the volume of the second container?\\end{minipage}"], "before": "\\text{\\begin{minipage}{17.5cm}\\raggedright Alicia had two containers. The first was }\\tfrac{5}{6}\\text{ full of water and the second was empty. She poured all the water from the first container into the second container, at which point the second container was }\\tfrac{3}{4}\\text{ full of water. What is the ratio of the volume of the first container to the volume of the second container?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{17.5cm}\\raggedright Amy, Bomani, Charlie, and Daria work in a chocolate factory. On Monday Amy, Bomani, and Charlie started working at $1{:}00$ PM and were able to pack $4$, $3$, and $3$ packages, respectively, every $3$ minutes. At some later time, Daria joined the group, and Daria was able to pack $5$ packages every $4$ minutes. Together, they finished packing $450$ packages at exactly $2{:}45$ PM. At what time did Daria join the group?\\end{minipage}"], "before": "\\text{\\begin{minipage}{17.5cm}\\raggedright Amy, Bomani, Charlie, and Daria work in a chocolate factory. On Monday Amy, Bomani, and Charlie started working at }1{:}00\\text{ PM and were able to pack }4\\text{, }3\\text{, and }3\\text{ packages, respectively, every }3\\text{ minutes. At some later time, Daria joined the group, and Daria was able to pack }5\\text{ packages every }4\\text{ minutes. Together, they finished packing }450\\text{ packages at exactly }2{:}45\\text{ PM. At what time did Daria join the group?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{17.5cm}\\raggedright Emily sees a ship traveling at a constant speed along a straight section of a river. She walks parallel to the riverbank at a uniform rate faster than the ship. She counts $210$ equal steps walking from the back of the ship to the front. Walking in the opposite direction, she counts $42$ steps of the same size from the front of the ship to the back. In terms of Emily's equal steps, what is the length of the ship?\\end{minipage}"], "before": "\\text{\\begin{minipage}{17.5cm}\\raggedright Emily sees a ship traveling at a constant speed along a straight section of a river. She walks parallel to the riverbank at a uniform rate faster than the ship. She counts }210\\text{ equal steps walking from the back of the ship to the front. Walking in the opposite direction, she counts }42\\text{ steps of the same size from the front of the ship to the back. In terms of Emily's equal steps, what is the length of the ship?\\end{minipage}}"}
+{"parts": ["\\parbox{12.5cm}{\\raggedright\\hyphenpenalty=10000 For which of the following numbers $x$ is $f(x) < 0$?}"], "before": "\\text{\\parbox{12.5cm}{\\raggedright\\hyphenpenalty=10000 For which of the following numbers }x\\text{ is }f(x) < 0\\text{?}}"}
+{"parts": ["\\parbox{12.5cm}{\\raggedright\\hyphenpenalty=10000 Let $f$ be a function defined on the set of positive rational numbers\\\\ with the property that}"], "before": "\\text{\\parbox{12.5cm}{\\raggedright\\hyphenpenalty=10000 Let }f\\text{ be a function defined on the set of positive rational numbers}\\\\\\text{ with the property that}}"}
+{"parts": ["\\parbox{12.5cm}{\\raggedright\\hyphenpenalty=10000 for all positive rational numbers $a$ and $b$. Suppose that $f$ also has\\\\ the property that}"], "before": "\\text{\\parbox{12.5cm}{\\raggedright\\hyphenpenalty=10000 for all positive rational numbers }a\\text{ and }b\\text{. Suppose that }f\\text{ also has}\\\\\\text{ the property that}}"}
+{"parts": ["\\parbox{11.5cm}{\\raggedright\\hyphenpenalty=10000 Two lines with slopes $\\tfrac{1}{2}$ and $2$ intersect at $(2,2)$. What is the area of the triangle enclosed by these two lines and the line $x+y=10$?}"], "before": "\\text{\\parbox{11.5cm}{\\raggedright\\hyphenpenalty=10000 Two lines with slopes }\\tfrac{1}{2}\\text{ and }2\\text{ intersect at }(2,2)\\text{. What is the area of the triangle enclosed by these two lines and the line }x+y=10\\text{?}}"}
+{"parts": ["\\parbox{12cm}{\\raggedright\\hyphenpenalty=10000 How many ordered pairs $(x,y)$ of real numbers satisfy the following\\\\ system of equations?}"], "before": "\\text{\\parbox{12cm}{\\raggedright\\hyphenpenalty=10000 How many ordered pairs }(x,y)\\text{ of real numbers satisfy the following}\\\\\\text{ system of equations?}}"}
+{"parts": ["\\parbox{11.5cm}{\\raggedright\\hyphenpenalty=10000 How many ordered pairs $(x,y)$ of real numbers satisfy the following system of equations?}"], "before": "\\text{\\parbox{11.5cm}{\\raggedright\\hyphenpenalty=10000 How many ordered pairs }(x,y)\\text{ of real numbers satisfy the following system of equations?}}"}
+{"parts": ["\\parbox{11.5cm}{\\raggedright\\hyphenpenalty=10000 Two lines with slopes $\\dfrac{1}{2}$ and $2$ intersect at $(2,2)$. What is the area of the triangle enclosed by these two lines and the line $x+y=10$?}"], "before": "\\text{\\parbox{11.5cm}{\\raggedright\\hyphenpenalty=10000 Two lines with slopes }\\dfrac{1}{2}\\text{ and }2\\text{ intersect at }(2,2)\\text{. What is the area of the triangle enclosed by these two lines and the line }x+y=10\\text{?}}"}
+{"parts": ["\\parbox{12.5cm}{\\raggedright\\hyphenpenalty=10000 for all positive rational numbers $a$ and $b$. Suppose that $f$ also has the property that}"], "before": "\\text{\\parbox{12.5cm}{\\raggedright\\hyphenpenalty=10000 for all positive rational numbers }a\\text{ and }b\\text{. Suppose that }f\\text{ also has the property that}}"}
+{"parts": ["\\parbox{12.5cm}{\\raggedright\\hyphenpenalty=10000 Let $f$ be a function defined on the set of positive rational numbers with the property that}"], "before": "\\text{\\parbox{12.5cm}{\\raggedright\\hyphenpenalty=10000 Let }f\\text{ be a function defined on the set of positive rational numbers with the property that}}"}
+{"parts": ["\\parbox{12.5cm}{for all positive rational numbers $a$ and $b$. Suppose that $f$ also has the property that}"], "before": "\\text{\\parbox{12.5cm}{for all positive rational numbers }a\\text{ and }b\\text{. Suppose that }f\\text{ also has the property that}}"}
+{"parts": ["\\parbox{12.5cm}{For which of the following numbers $x$ is $f(x) < 0$?}"], "before": "\\text{\\parbox{12.5cm}{For which of the following numbers }x\\text{ is }f(x) < 0\\text{?}}"}
+{"parts": ["\\parbox{12.5cm}{Let $f$ be a function defined on the set of positive rational numbers with the property that}"], "before": "\\text{\\parbox{12.5cm}{Let }f\\text{ be a function defined on the set of positive rational numbers with the property that}}"}
+{"parts": ["\\parbox{13.6cm}{\\raggedright Henry decides one morning to do a workout, and he walks $\\tfrac34$ of the way from his home to his gym. The gym is $2$ kilometers away from Henry's home. At that point, he changes his mind and walks $\\tfrac34$ of the way from where he is back toward home. When he reaches that point, he changes his mind again and walks $\\tfrac34$ of the distance from there back toward the gym. If Henry keeps changing his mind when he has walked $\\tfrac34$ of the distance toward either the gym or home from the point where he last changed his mind, he will get very close to walking back and forth between a point $A$ kilometers from home and a point $B$ kilometers from home. What is $|A-B|$?}"], "before": "\\text{\\parbox{13.6cm}{\\raggedright Henry decides one morning to do a workout, and he walks }\\tfrac34\\text{ of the way from his home to his gym. The gym is }2\\text{ kilometers away from Henry's home. At that point, he changes his mind and walks }\\tfrac34\\text{ of the way from where he is back toward home. When he reaches that point, he changes his mind again and walks }\\tfrac34\\text{ of the distance from there back toward the gym. If Henry keeps changing his mind when he has walked }\\tfrac34\\text{ of the distance toward either the gym or home from the point where he last changed his mind, he will get very close to walking back and forth between a point }A\\text{ kilometers from home and a point }B\\text{ kilometers from home. What is }|A-B|\\text{?}}"}
+{"parts": ["\\parbox{12.8cm}{\\raggedright Henry decides one morning to do a workout, and he walks $\\tfrac34$ of the way from his home to his gym. The gym is $2$ kilometers away from Henry's home. At that point, he changes his mind and walks $\\tfrac34$ of the way from where he is back toward home. When he reaches that point, he changes his mind again and walks $\\tfrac34$ of the distance from there back toward the gym. If Henry keeps changing his mind when he has walked $\\tfrac34$ of the distance toward either the gym or home from the point where he last changed his mind, he will get very close to walking back and forth between a point $A$ kilometers from home and a point $B$ kilometers from home. What is $|A-B|$?}"], "before": "\\text{\\parbox{12.8cm}{\\raggedright Henry decides one morning to do a workout, and he walks }\\tfrac34\\text{ of the way from his home to his gym. The gym is }2\\text{ kilometers away from Henry's home. At that point, he changes his mind and walks }\\tfrac34\\text{ of the way from where he is back toward home. When he reaches that point, he changes his mind again and walks }\\tfrac34\\text{ of the distance from there back toward the gym. If Henry keeps changing his mind when he has walked }\\tfrac34\\text{ of the distance toward either the gym or home from the point where he last changed his mind, he will get very close to walking back and forth between a point }A\\text{ kilometers from home and a point }B\\text{ kilometers from home. What is }|A-B|\\text{?}}"}
+{"parts": ["\\parbox{23cm}{\\raggedright Henry decides one morning to do a workout, and he walks $\\tfrac34$ of the way from his home to his gym. The gym is $2$ kilometers away from Henry's home. At that point, he changes his mind and walks $\\tfrac34$ of the way from where he is back toward home. When he reaches that point, he changes his mind again and walks $\\tfrac34$ of the distance from there back toward the gym. If Henry keeps changing his mind when he has walked $\\tfrac34$ of the distance toward either the gym or home from the point where he last changed his mind, he will get very close to walking back and forth between a point $A$ kilometers from home and a point $B$ kilometers from home. What is $|A-B|$?}"], "before": "\\text{\\parbox{23cm}{\\raggedright Henry decides one morning to do a workout, and he walks }\\tfrac34\\text{ of the way from his home to his gym. The gym is }2\\text{ kilometers away from Henry's home. At that point, he changes his mind and walks }\\tfrac34\\text{ of the way from where he is back toward home. When he reaches that point, he changes his mind again and walks }\\tfrac34\\text{ of the distance from there back toward the gym. If Henry keeps changing his mind when he has walked }\\tfrac34\\text{ of the distance toward either the gym or home from the point where he last changed his mind, he will get very close to walking back and forth between a point }A\\text{ kilometers from home and a point }B\\text{ kilometers from home. What is }|A-B|\\text{?}}"}
+{"parts": ["\\parbox{22cm}{\\raggedright Henry decides one morning to do a workout, and he walks $\\tfrac34$ of the way from his home to his gym. The gym is $2$ kilometers away from Henry's home. At that point, he changes his mind and walks $\\tfrac34$ of the way from where he is back toward home. When he reaches that point, he changes his mind again and walks $\\tfrac34$ of the distance from there back toward the gym. If Henry keeps changing his mind when he has walked $\\tfrac34$ of the distance toward either the gym or home from the point where he last changed his mind, he will get very close to walking back and forth between a point $A$ kilometers from home and a point $B$ kilometers from home. What is $|A-B|$?}"], "before": "\\text{\\parbox{22cm}{\\raggedright Henry decides one morning to do a workout, and he walks }\\tfrac34\\text{ of the way from his home to his gym. The gym is }2\\text{ kilometers away from Henry's home. At that point, he changes his mind and walks }\\tfrac34\\text{ of the way from where he is back toward home. When he reaches that point, he changes his mind again and walks }\\tfrac34\\text{ of the distance from there back toward the gym. If Henry keeps changing his mind when he has walked }\\tfrac34\\text{ of the distance toward either the gym or home from the point where he last changed his mind, he will get very close to walking back and forth between a point }A\\text{ kilometers from home and a point }B\\text{ kilometers from home. What is }|A-B|\\text{?}}"}
+{"parts": ["\\parbox{24cm}{\\raggedright Henry decides one morning to do a workout, and he walks $\\tfrac34$ of the way from his home to his gym. The gym is $2$ kilometers away from Henry's home. At that point, he changes his mind and walks $\\tfrac34$ of the way from where he is back toward home. When he reaches that point, he changes his mind again and walks $\\tfrac34$ of the distance from there back toward the gym. If Henry keeps changing his mind when he has walked $\\tfrac34$ of the distance toward either the gym or home from the point where he last changed his mind, he will get very close to walking back and forth between a point $A$ kilometers from home and a point $B$ kilometers from home. What is $|A-B|$?}"], "before": "\\text{\\parbox{24cm}{\\raggedright Henry decides one morning to do a workout, and he walks }\\tfrac34\\text{ of the way from his home to his gym. The gym is }2\\text{ kilometers away from Henry's home. At that point, he changes his mind and walks }\\tfrac34\\text{ of the way from where he is back toward home. When he reaches that point, he changes his mind again and walks }\\tfrac34\\text{ of the distance from there back toward the gym. If Henry keeps changing his mind when he has walked }\\tfrac34\\text{ of the distance toward either the gym or home from the point where he last changed his mind, he will get very close to walking back and forth between a point }A\\text{ kilometers from home and a point }B\\text{ kilometers from home. What is }|A-B|\\text{?}}"}
+{"parts": ["\\begin{minipage}{13.6cm}\\raggedright A red ball and a green ball are randomly and independently tossed into bins numbered with the positive integers so that for each ball, the probability that it is tossed into bin $k$ is $2^{-k}$ for $k = 1,2,3,\\ldots$. What is the probability that the red ball is tossed into a higher-numbered bin than the green ball?\\end{minipage}"], "before": "\\text{\\begin{minipage}{13.6cm}\\raggedright A red ball and a green ball are randomly and independently tossed into bins numbered with the positive integers so that for each ball, the probability that it is tossed into bin }k\\text{ is }2^{-k}\\text{ for }k = 1,2,3,\\ldots\\text{. What is the probability that the red ball is tossed into a higher-numbered bin than the green ball?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{13.6cm}\\raggedright Each of $6$ balls is randomly and independently painted either black or white with equal probability. What is the probability that every ball is different in color from more than half of the other $5$ balls?\\end{minipage}"], "before": "\\text{\\begin{minipage}{13.6cm}\\raggedright Each of }6\\text{ balls is randomly and independently painted either black or white with equal probability. What is the probability that every ball is different in color from more than half of the other }5\\text{ balls?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{17.0cm}\\raggedright Each of $6$ balls is randomly and independently painted either black or white with equal probability. What is the probability that every ball is different in color from more than half of the other $5$ balls?\\end{minipage}"], "before": "\\text{\\begin{minipage}{17.0cm}\\raggedright Each of }6\\text{ balls is randomly and independently painted either black or white with equal probability. What is the probability that every ball is different in color from more than half of the other }5\\text{ balls?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{13.6cm}\\raggedright The faces of each of $7$ standard dice are labeled with the integers from $1$ to $6$. Let $p$ be the probability that when all $7$ dice are rolled, the sum of the numbers on the top faces is $10$. What other sum occurs with the same probability as $p$?\\end{minipage}"], "before": "\\text{\\begin{minipage}{13.6cm}\\raggedright The faces of each of }7\\text{ standard dice are labeled with the integers from }1\\text{ to }6\\text{. Let }p\\text{ be the probability that when all }7\\text{ dice are rolled, the sum of the numbers on the top faces is }10\\text{. What other sum occurs with the same probability as }p\\text{?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{13.6cm}\\raggedright A box contains $5$ chips, numbered $1$, $2$, $3$, $4$, and $5$. Chips are drawn randomly one at a time without replacement until the sum of the values drawn exceeds $4$. What is the probability that $3$ draws are required?\\end{minipage}"], "before": "\\text{\\begin{minipage}{13.6cm}\\raggedright A box contains }5\\text{ chips, numbered }1\\text{, }2\\text{, }3\\text{, }4\\text{, and }5\\text{. Chips are drawn randomly one at a time without replacement until the sum of the values drawn exceeds }4\\text{. What is the probability that }3\\text{ draws are required?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{11em}\\centering multiply along a path,\\\\ add over separate paths\\end{minipage}"], "before": "\\text{\\begin{minipage}{11em}\\centering multiply along a path,}\\\\\\text{ add over separate paths\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{28em}\\raggedright A pair of fair $6$-sided dice is rolled $n$ times. What is the least value of $n$ such that the probability that the sum of the numbers face up on a roll equals $7$ at least once is greater than $\\frac{1}{2}$?\\end{minipage}"], "before": "\\text{\\begin{minipage}{28em}\\raggedright A pair of fair }6\\text{-sided dice is rolled }n\\text{ times. What is the least value of }n\\text{ such that the probability that the sum of the numbers face up on a roll equals }7\\text{ at least once is greater than }\\frac{1}{2}\\text{?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{27em}\\raggedright Two players play points until one of them leads by $2$. Player A wins each point with probability $\\frac{2}{3}$. Starting from a tie, what is the probability that A wins?\\end{minipage}"], "before": "\\text{\\begin{minipage}{27em}\\raggedright Two players play points until one of them leads by }2\\text{. Player A wins each point with probability }\\frac{2}{3}\\text{. Starting from a tie, what is the probability that A wins?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{11em}\\centering name a repeated state,\\\\ write its equation\\end{minipage}"], "before": "\\text{\\begin{minipage}{11em}\\centering name a repeated state,}\\\\\\text{ write its equation\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{11em}\\centering condition on what\\\\ already happened\\end{minipage}"], "before": "\\text{\\begin{minipage}{11em}\\centering condition on what}\\\\\\text{ already happened\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{27em}\\raggedright Ana and Ben take turns rolling a pair of fair dice, Ana first. The first person to roll a sum of $7$ wins. What is the probability that Ana wins?\\end{minipage}"], "before": "\\text{\\begin{minipage}{27em}\\raggedright Ana and Ben take turns rolling a pair of fair dice, Ana first. The first person to roll a sum of }7\\text{ wins. What is the probability that Ana wins?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{28em}\\raggedright Janet rolls a standard $6$-sided die $4$ times and keeps a running total of the numbers she rolls. What is the probability that at some point, her running total will equal $3$?\\end{minipage}"], "before": "\\text{\\begin{minipage}{28em}\\raggedright Janet rolls a standard }6\\text{-sided die }4\\text{ times and keeps a running total of the numbers she rolls. What is the probability that at some point, her running total will equal }3\\text{?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{33em}\\raggedright Two teams are in a best-two-out-of-three playoff: the teams will play at most $3$ games, and the winner of the playoff is the first team to win $2$ games. The first game is played on Team A's home field, and the remaining games are played on Team B's home field. Team A has a $\\frac{2}{3}$ chance of winning at home, and its probability of winning when playing away from home is $p$. Outcomes of the games are independent. The probability that Team A wins the playoff is $\\frac{1}{2}$. Then $p$ can be written in the form $\\frac{1}{2}(m-\\sqrt{n})$, where $m$ and $n$ are positive integers. What is $m+n$?\\end{minipage}"], "before": "\\text{\\begin{minipage}{33em}\\raggedright Two teams are in a best-two-out-of-three playoff: the teams will play at most }3\\text{ games, and the winner of the playoff is the first team to win }2\\text{ games. The first game is played on Team A's home field, and the remaining games are played on Team B's home field. Team A has a }\\frac{2}{3}\\text{ chance of winning at home, and its probability of winning when playing away from home is }p\\text{. Outcomes of the games are independent. The probability that Team A wins the playoff is }\\frac{1}{2}\\text{. Then }p\\text{ can be written in the form }\\frac{1}{2}(m-\\sqrt{n})\\text{, where }m\\text{ and }n\\text{ are positive integers. What is }m+n\\text{?\\end{minipage}}"}
+{"parts": ["\\parbox{21.00cm}{\\raggedright A dartboard is the region $B$ in the coordinate plane consisting of points $(x, y)$ such that $|x| + |y| \\le 8$. A target $T$ is the region where $(x^2 + y^2 - 25)^2 \\le 49$.}"], "before": "\\text{\\parbox{21.00cm}{\\raggedright A dartboard is the region }B\\text{ in the coordinate plane consisting of points }(x, y)\\text{ such that }|x| + |y| \\le 8\\text{. A target }T\\text{ is the region where }(x^2 + y^2 - 25)^2 \\le 49\\text{.}}"}
+{"parts": ["\\mbox{everyone plays everyone once $\\cdot$ righties $=2\\times$ lefties $\\cdot$ lefty wins $=1.4\\times$ righty wins}"], "before": "\\text{\\mbox{everyone plays everyone once }\\cdot\\text{ righties }=2\\times\\text{ lefties }\\cdot\\text{ lefty wins }=1.4\\times\\text{ righty wins}}"}
+{"parts": ["\\mbox{In rectangle $PQRS$, $PQ=8$ and $QR=6$. Points $A$ and $B$ lie on $\\overline{PQ}$, points $C$ and $D$}"], "before": "\\text{\\mbox{In rectangle }PQRS\\text{, }PQ=8\\text{ and }QR=6\\text{. Points }A\\text{ and }B\\text{ lie on }\\overline{PQ}\\text{, points }C\\text{ and }D\\text{}}"}
+{"parts": ["\\mbox{$AD = 4$, $BC = \\sqrt{13}$, $BD = 2\\sqrt{5}$, and $CD = 5$?}"], "before": "\\text{\\mbox{}AD = 4\\text{, }BC = \\sqrt{13}\\text{, }BD = 2\\sqrt{5}\\text{, and }CD = 5\\text{?}}"}
+{"parts": ["\\mbox{of $ABCD$ such that $APQCRS$ is an equilateral convex hexagon with side length $s$.}"], "before": "\\text{\\mbox{of }ABCD\\text{ such that }APQCRS\\text{ is an equilateral convex hexagon with side length }s\\text{.}}"}
+{"parts": ["\\mbox{Let $ABCD$ be a rectangle with $AB = 30$ and $BC = 28$. Point $P$ and $Q$ lie on $\\overline{BC}$}"], "before": "\\text{\\mbox{Let }ABCD\\text{ be a rectangle with }AB = 30\\text{ and }BC = 28\\text{. Point }P\\text{ and }Q\\text{ lie on }\\overline{BC}\\text{}}"}
+{"parts": ["\\mbox{Square $ABCD$ has side length $1$. Points $P$, $Q$, $R$, and $S$ each lie on a side}"], "before": "\\text{\\mbox{Square }ABCD\\text{ has side length }1\\text{. Points }P\\text{, }Q\\text{, }R\\text{, and }S\\text{ each lie on a side}}"}
+{"parts": ["\\mbox{so that $AP=BQ<4$ and the convex octagon $ABCDEFGH$ is equilateral. The length}"], "before": "\\text{\\mbox{so that }AP=BQ<4\\text{ and the convex octagon }ABCDEFGH\\text{ is equilateral. The length}}"}
+{"parts": ["\\mbox{integer lengths.}", "\\mbox{\\ What is the perimeter of $\\triangle APQ$?}"], "before": "\\text{\\mbox{integer lengths.}}\\text{\\mbox{\\ What is the perimeter of }\\triangle APQ\\text{?}}"}
+{"parts": ["\\mbox{are integers and $n$ is not divisible by the square of any prime. What is $k+m+n$?}"], "before": "\\text{\\mbox{are integers and }n\\text{ is not divisible by the square of any prime. What is }k+m+n\\text{?}}"}
+{"parts": ["\\mbox{and $\\overline{CD}$ respectively so that all sides of $\\triangle ABP$, $\\triangle PCQ$, and $\\triangle QDA$ have}"], "before": "\\text{\\mbox{and }\\overline{CD}\\text{ respectively so that all sides of }\\triangle ABP\\text{, }\\triangle PCQ\\text{, and }\\triangle QDA\\text{ have}}"}
+{"parts": ["\\mbox{lie on $\\overline{QR}$, points $E$ and $F$ lie on $\\overline{RS}$, and points $G$ and $H$ lie on $\\overline{SP}$}"], "before": "\\text{\\mbox{lie on }\\overline{QR}\\text{, points }E\\text{ and }F\\text{ lie on }\\overline{RS}\\text{, and points }G\\text{ and }H\\text{ lie on }\\overline{SP}\\text{}}"}
+{"parts": ["\\mbox{What is $s$?}"], "before": "\\text{\\mbox{What is }s\\text{?}}"}
+{"parts": ["\\mbox{What is the volume of tetrahedron $ABCD$ with edge lengths $AB = 2$, $AC = 3$,}"], "before": "\\text{\\mbox{What is the volume of tetrahedron }ABCD\\text{ with edge lengths }AB = 2\\text{, }AC = 3\\text{,}}"}
+{"parts": ["\\mbox{of a side of this octagon can be expressed in the form $k+m\\sqrt{n}$, where $k$, $m$, and $n$}"], "before": "\\text{\\mbox{of a side of this octagon can be expressed in the form }k+m\\sqrt{n}\\text{, where }k\\text{, }m\\text{, and }n\\text{}}"}
+{"parts": ["\\begin{tabular}{@{}l@{}}As shown in the figure, six semicircles lie in the\\\\[2pt]interior of a regular hexagon with side length $2$ so\\\\[2pt]that the diameters of the semicircles coincide with\\\\[2pt]the sides of the hexagon. What is the area of the\\\\[2pt]shaded region --- inside the hexagon but outside\\\\[2pt]all of the semicircles?\\end{tabular}"], "before": "\\text{\\begin{tabular}{@{}l@{}}As shown in the figure, six semicircles lie in the}\\\\\\text{[2pt]interior of a regular hexagon with side length }2\\text{ so}\\\\\\text{[2pt]that the diameters of the semicircles coincide with}\\\\\\text{[2pt]the sides of the hexagon. What is the area of the}\\\\\\text{[2pt]shaded region --- inside the hexagon but outside}\\\\\\text{[2pt]all of the semicircles?\\end{tabular}}"}
+{"parts": ["\\begin{tabular}{@{}l@{}}A regular hexagon of side length $1$ is inscribed in a\\\\[2pt]circle. Each minor arc of the circle determined by a\\\\[2pt]side of the hexagon is reflected over that side. What\\\\[2pt]is the area of the region bounded by these $6$\\\\[2pt]reflected arcs?\\end{tabular}"], "before": "\\text{\\begin{tabular}{@{}l@{}}A regular hexagon of side length }1\\text{ is inscribed in a}\\\\\\text{[2pt]circle. Each minor arc of the circle determined by a}\\\\\\text{[2pt]side of the hexagon is reflected over that side. What}\\\\\\text{[2pt]is the area of the region bounded by these }6\\\\\\text{[2pt]reflected arcs?\\end{tabular}}"}
+{"parts": ["\\begin{tabular}{@{}l@{}}All of the triangles in the diagram below are similar to isosceles triangle $ABC$,\\\\[2pt]in which $AB=AC$. Each of the $7$ smallest triangles has area $1,$ and $\\triangle ABC$\\\\[2pt]has area $40$. What is the area of trapezoid $DBCE$?\\end{tabular}"], "before": "\\text{\\begin{tabular}{@{}l@{}}All of the triangles in the diagram below are similar to isosceles triangle }ABC\\text{,}\\\\\\text{[2pt]in which }AB=AC\\text{. Each of the }7\\text{ smallest triangles has area }1,\\text{ and }\\triangle ABC\\\\\\text{[2pt]has area }40\\text{. What is the area of trapezoid }DBCE\\text{?\\end{tabular}}"}
+{"parts": ["\\begin{tabular}{@{}l@{}}A disk of radius $1$ rolls all the way around the inside of a square of side length $s>4$ and\\\\[2pt]sweeps out a region of area $A$. A second disk of radius $1$ rolls all the way around the outside\\\\[2pt]of the same square and sweeps out a region of area $2A$. The value of $s$ can be written as\\\\[2pt]$a+\\frac{b\\pi}{c}$, where $a,b$, and $c$ are positive integers and $b$ and $c$ are relatively prime.\\\\[2pt]What is $a+b+c$?\\end{tabular}"], "before": "\\text{\\begin{tabular}{@{}l@{}}A disk of radius }1\\text{ rolls all the way around the inside of a square of side length }s>4\\text{ and}\\\\\\text{[2pt]sweeps out a region of area }A\\text{. A second disk of radius }1\\text{ rolls all the way around the outside}\\\\\\text{[2pt]of the same square and sweeps out a region of area }2A\\text{. The value of }s\\text{ can be written as}\\\\\\text{[2pt]}a+\\frac{b\\pi}{c}\\text{, where }a,b\\text{, and }c\\text{ are positive integers and }b\\text{ and }c\\text{ are relatively prime.}\\\\\\text{[2pt]What is }a+b+c\\text{?\\end{tabular}}"}
+{"parts": ["\\begin{minipage}{6.6cm}\\raggedright ", "Let $ABCD$ be a rhombus with $\\angle ADC = 46^\\circ$. Let $E$ be the midpoint of $\\overline{CD}$, and let $F$ be the point on $\\overline{BE}$ such that $\\overline{AF}$ is perpendicular to $\\overline{BE}$. What is the degree measure of $\\angle BFC$?", "\\end{minipage}"], "before": "\\text{\\begin{minipage}{6.6cm}\\raggedright }\\text{Let }ABCD\\text{ be a rhombus with }\\angle ADC = 46^\\circ\\text{. Let }E\\text{ be the midpoint of }\\overline{CD}\\text{, and let }F\\text{ be the point on }\\overline{BE}\\text{ such that }\\overline{AF}\\text{ is perpendicular to }\\overline{BE}\\text{. What is the degree measure of }\\angle BFC\\text{?}\\text{\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{12.5cm}\\raggedright ", "In the figure below, $N$ congruent semicircles lie on the diameter of a large semicircle, with their diameters covering the diameter of the large semicircle with no overlap. Let $A$ be the combined area of the small semicircles and $B$ be the area of the region inside the large semicircle but outside the semicircles. The ratio $A:B$ is $1:18$. What is $N$?", "\\end{minipage}"], "before": "\\text{\\begin{minipage}{12.5cm}\\raggedright }\\text{In the figure below, }N\\text{ congruent semicircles lie on the diameter of a large semicircle, with their diameters covering the diameter of the large semicircle with no overlap. Let }A\\text{ be the combined area of the small semicircles and }B\\text{ be the area of the region inside the large semicircle but outside the semicircles. The ratio }A:B\\text{ is }1:18\\text{. What is }N\\text{?}\\text{\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{11.5cm}\\raggedright ", "A $3$-$4$-$5$ ", "right triangle is inscribed in circle", " $A$, and a $5$-$12$-$13$ ", "right triangle is inscribed in circle", " $B$. What is the ratio of the area of circle $A$ to the area of circle $B$?", "\\end{minipage}"], "before": "\\text{\\begin{minipage}{11.5cm}\\raggedright }\\text{A }3\\text{-}4\\text{-}5\\text{ }\\text{right triangle is inscribed in circle}\\text{ }A\\text{, and a }5\\text{-}12\\text{-}13\\text{ }\\text{right triangle is inscribed in circle}\\text{ }B\\text{. What is the ratio of the area of circle }A\\text{ to the area of circle }B\\text{?}\\text{\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{13.5cm}\\raggedright ", "A $3$-$4$-$5$ ", "right triangle is inscribed in circle", " $A$, and a $5$-$12$-$13$ ", "right triangle is inscribed in circle", " $B$. What is the ratio of the area of circle $A$ to the area of circle $B$?", "\\end{minipage}"], "before": "\\text{\\begin{minipage}{13.5cm}\\raggedright }\\text{A }3\\text{-}4\\text{-}5\\text{ }\\text{right triangle is inscribed in circle}\\text{ }A\\text{, and a }5\\text{-}12\\text{-}13\\text{ }\\text{right triangle is inscribed in circle}\\text{ }B\\text{. What is the ratio of the area of circle }A\\text{ to the area of circle }B\\text{?}\\text{\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{12.5cm}\\raggedright ", "Abdul and Chiang are standing $48$ feet apart in a field. Bharat is standing in the same field as far from Abdul as possible so that the angle formed by his lines of sight to Abdul and Chiang measures $60^\\circ$. What is the square of the distance (in feet) between Abdul and Bharat?", "\\end{minipage}"], "before": "\\text{\\begin{minipage}{12.5cm}\\raggedright }\\text{Abdul and Chiang are standing }48\\text{ feet apart in a field. Bharat is standing in the same field as far from Abdul as possible so that the angle formed by his lines of sight to Abdul and Chiang measures }60^\\circ\\text{. What is the square of the distance (in feet) between Abdul and Bharat?}\\text{\\end{minipage}}"}
+{"parts": ["\\parbox{10cm}{\\raggedright Andy the Ant lives on a coordinate plane and is currently at $(-20,20)$ facing east.}"], "before": "\\text{\\parbox{10cm}{\\raggedright Andy the Ant lives on a coordinate plane and is currently at }(-20,20)\\text{ facing east.}}"}
+{"parts": ["\\parbox{15.2cm}{\\raggedright Andy moves $1$ unit and then turns $90^{\\circ}$ left. From there, Andy moves $2$ units (north) and then turns $90^{\\circ}$ left. He then moves $3$ units (west) and again turns $90^{\\circ}$ left.}"], "before": "\\text{\\parbox{15.2cm}{\\raggedright Andy moves }1\\text{ unit and then turns }90^{\\circ}\\text{ left. From there, Andy moves }2\\text{ units (north) and then turns }90^{\\circ}\\text{ left. He then moves }3\\text{ units (west) and again turns }90^{\\circ}\\text{ left.}}"}
+{"parts": ["\\parbox{14.5cm}{\\raggedright Quadrilateral $ABCD$ satisfies $\\angle ABC = \\angle ACD = 90^{\\circ}$, $AC = 20$, and $CD = 30$. Diagonals $\\overline{AC}$ and $\\overline{BD}$ intersect at point $E$, and $AE = 5$. What is the area of quadrilateral $ABCD$?}"], "before": "\\text{\\parbox{14.5cm}{\\raggedright Quadrilateral }ABCD\\text{ satisfies }\\angle ABC = \\angle ACD = 90^{\\circ}\\text{, }AC = 20\\text{, and }CD = 30\\text{. Diagonals }\\overline{AC}\\text{ and }\\overline{BD}\\text{ intersect at point }E\\text{, and }AE = 5\\text{. What is the area of quadrilateral }ABCD\\text{?}}"}
+{"parts": ["\\parbox{15.2cm}{\\raggedright What is the location of the point at which Andy makes the $2020$th left turn?}"], "before": "\\text{\\parbox{15.2cm}{\\raggedright What is the location of the point at which Andy makes the }2020\\text{th left turn?}}"}
+{"parts": ["\\parbox{15.2cm}{\\raggedright Andy the Ant lives on a coordinate plane and is currently at $(-20, 20)$ facing east (that is, in the positive $x$-direction).}"], "before": "\\text{\\parbox{15.2cm}{\\raggedright Andy the Ant lives on a coordinate plane and is currently at }(-20, 20)\\text{ facing east (that is, in the positive }x\\text{-direction).}}"}
+{"parts": ["\\parbox{15.2cm}{\\raggedright In the following table, each question mark is to be replaced by ``Possible'' or ``Not Possible'' to indicate whether a nonvertical line with the given slope can contain the given number of lattice points (points both of whose coordinates are integers). How many of the $12$ entries will be ``Possible''?}"], "before": "\\text{\\parbox{15.2cm}{\\raggedright In the following table, each question mark is to be replaced by ``Possible'' or ``Not Possible'' to indicate whether a nonvertical line with the given slope can contain the given number of lattice points (points both of whose coordinates are integers). How many of the }12\\text{ entries will be ``Possible''?}}"}
+{"parts": ["\\parbox{15.2cm}{\\raggedright Andy continues his progress, increasing his distance each time by $1$ unit and always turning left.}"], "before": "\\text{\\parbox{15.2cm}{\\raggedright Andy continues his progress, increasing his distance each time by }1\\text{ unit and always turning left.}}"}
+{"parts": ["\\parbox{13.2cm}{\\raggedright Quadrilateral $ABCD$ satisfies $\\angle ABC = \\angle ACD = 90^{\\circ}$, $AC = 20$, and $CD = 30$. Diagonals $\\overline{AC}$ and $\\overline{BD}$ intersect at point $E$, and $AE = 5$. What is the area of quadrilateral $ABCD$?}"], "before": "\\text{\\parbox{13.2cm}{\\raggedright Quadrilateral }ABCD\\text{ satisfies }\\angle ABC = \\angle ACD = 90^{\\circ}\\text{, }AC = 20\\text{, and }CD = 30\\text{. Diagonals }\\overline{AC}\\text{ and }\\overline{BD}\\text{ intersect at point }E\\text{, and }AE = 5\\text{. What is the area of quadrilateral }ABCD\\text{?}}"}
+{"parts": ["\\begin{minipage}{8.90cm}\\raggedright Let $B$ be a right rectangular prism (box) with edges lengths $1,$ $3,$ and $4$, together with its interior. For real $r\\geq0$, let $S(r)$ be the set of points in $3$-dimensional space that lie within a distance $r$ of some point in $B$. The volume of $S(r)$ can be expressed as $ar^{3} + br^{2} + cr +d$, where $a,$ $b,$ $c,$ and $d$ are positive real numbers. What is $\\dfrac{bc}{ad}$?\\end{minipage}"], "before": "\\text{\\begin{minipage}{8.90cm}\\raggedright Let }B\\text{ be a right rectangular prism (box) with edges lengths }1,\\text{ }3,\\text{ and }4\\text{, together with its interior. For real }r\\geq0\\text{, let }S(r)\\text{ be the set of points in }3\\text{-dimensional space that lie within a distance }r\\text{ of some point in }B\\text{. The volume of }S(r)\\text{ can be expressed as }ar^{3} + br^{2} + cr +d\\text{, where }a,\\text{ }b,\\text{ }c,\\text{ and }d\\text{ are positive real numbers. What is }\\dfrac{bc}{ad}\\text{?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{8.60cm}\\raggedright A three-quarter sector of a circle of radius $4$ inches together with its interior can be rolled up to form the lateral surface area of a right circular cone by taping together along the two radii shown. What is the volume of the cone in cubic inches?\\end{minipage}"], "before": "\\text{\\begin{minipage}{8.60cm}\\raggedright A three-quarter sector of a circle of radius }4\\text{ inches together with its interior can be rolled up to form the lateral surface area of a right circular cone by taping together along the two radii shown. What is the volume of the cone in cubic inches?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{8.90cm}\\raggedright Seven cubes, whose volumes are $1$, $8$, $27$, $64$, $125$, $216$, and $343$ cubic units, are stacked vertically to form a tower in which the volumes of the cubes decrease from bottom to top. Except for the bottom cube, the bottom face of each cube lies completely on top of the cube below it. What is the total surface area of the tower (including the bottom) in square units?\\end{minipage}"], "before": "\\text{\\begin{minipage}{8.90cm}\\raggedright Seven cubes, whose volumes are }1\\text{, }8\\text{, }27\\text{, }64\\text{, }125\\text{, }216\\text{, and }343\\text{ cubic units, are stacked vertically to form a tower in which the volumes of the cubes decrease from bottom to top. Except for the bottom cube, the bottom face of each cube lies completely on top of the cube below it. What is the total surface area of the tower (including the bottom) in square units?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{15.40cm}\\raggedright Two right circular cones with vertices facing down as shown in the figure below contain the same amount of liquid. The radii of the tops of the liquid surfaces are $3$ cm and $6$ cm. Into each cone is dropped a spherical marble of radius $1$ cm, which sinks to the bottom and is completely submerged without spilling any liquid. What is the ratio of the rise of the liquid level in the narrow cone to the rise of the liquid level in the wide cone?\\end{minipage}"], "before": "\\text{\\begin{minipage}{15.40cm}\\raggedright Two right circular cones with vertices facing down as shown in the figure below contain the same amount of liquid. The radii of the tops of the liquid surfaces are }3\\text{ cm and }6\\text{ cm. Into each cone is dropped a spherical marble of radius }1\\text{ cm, which sinks to the bottom and is completely submerged without spilling any liquid. What is the ratio of the rise of the liquid level in the narrow cone to the rise of the liquid level in the wide cone?\\end{minipage}}"}
+{"parts": ["\\begin{minipage}{8.90cm}\\raggedright Let $B$ be a right rectangular prism (box) with edges lengths $1,$ $3,$ and $4$, together with its interior. For real $r\\geq0$, let $S(r)$ be the set of points in $3$-dimensional space that lie within a distance $r$ of some point in $B$. The volume of $S(r)$ can be expressed as $ar^{3} + br^{2} + cr +d$, where $a,$ $b,$ $c,$ and $d$ are positive real numbers. What is $\\frac{bc}{ad}?$\\end{minipage}"], "before": "\\text{\\begin{minipage}{8.90cm}\\raggedright Let }B\\text{ be a right rectangular prism (box) with edges lengths }1,\\text{ }3,\\text{ and }4\\text{, together with its interior. For real }r\\geq0\\text{, let }S(r)\\text{ be the set of points in }3\\text{-dimensional space that lie within a distance }r\\text{ of some point in }B\\text{. The volume of }S(r)\\text{ can be expressed as }ar^{3} + br^{2} + cr +d\\text{, where }a,\\text{ }b,\\text{ }c,\\text{ and }d\\text{ are positive real numbers. What is }\\frac{bc}{ad}?\\text{\\end{minipage}}"}
+{"parts": ["\\begin{tabular}{c}yes, even\\\\as a solid\\end{tabular}"], "before": "\\text{\\begin{tabular}{c}yes, even}\\\\\\text{as a solid\\end{tabular}}"}
+{"parts": ["\\begin{tabular}{c}bends\\\\(malleable)\\end{tabular}"], "before": "\\text{\\begin{tabular}{c}bends}\\\\\\text{(malleable)\\end{tabular}}"}
+{"parts": ["\\begin{tabular}{c}only melted\\\\or dissolved\\end{tabular}"], "before": "\\text{\\begin{tabular}{c}only melted}\\\\\\text{or dissolved\\end{tabular}}"}
+{"parts": ["\\begin{tabular}{c}cations in a\\\\sea of electrons\\end{tabular}"], "before": "\\text{\\begin{tabular}{c}cations in a}\\\\\\text{sea of electrons\\end{tabular}}"}
+{"parts": ["\\begin{tabular}{c}covalent bonds\\\\throughout\\end{tabular}"], "before": "\\text{\\begin{tabular}{c}covalent bonds}\\\\\\text{throughout\\end{tabular}}"}
+{"parts": ["\\begin{tabular}{c}forces between\\\\molecules (weak)\\end{tabular}"], "before": "\\text{\\begin{tabular}{c}forces between}\\\\\\text{molecules (weak)\\end{tabular}}"}
+{"parts": ["\\begin{tabular}{c}attraction of\\\\$+$ and $-$ ions\\end{tabular}"], "before": "\\text{\\begin{tabular}{c}attraction of}\\\\+\\text{ and }-\\text{ ions\\end{tabular}}"}
+{"parts": ["\\begin{tabular}{c}$\\approx$ none\\end{tabular}"], "before": "\\text{\\begin{tabular}{c}}\\approx\\text{ none\\end{tabular}}"}
+{"parts": ["Let $S_n$ be the sum of the first $n$ terms of an arithmetic sequence that has a common difference of $2$. The quotient $\\frac{S_{3n}}{S_n}$ ", "does not depend on $n$", ". What is $S_{20}$?"], "before": "\\text{Let }S_n\\text{ be the sum of the first }n\\text{ terms of an arithmetic sequence that has a common difference of }2\\text{. The quotient }\\frac{S_{3n}}{S_n}\\text{ }\\text{does not depend on }n\\text{. What is }S_{20}\\text{?}"}
+{"parts": ["of $\\mathcal{P}$ is $\\tfrac{1}{2}$. What is the length of the longest"], "before": "\\text{of }\\mathcal{P}\\text{ is }\\tfrac{1}{2}\\text{. What is the length of the longest}"}
+{"parts": ["of all $12$ edges of $\\mathcal{P}$ is $13$, the areas of"], "before": "\\text{of all }12\\text{ edges of }\\mathcal{P}\\text{ is }13\\text{, the areas of}"}
+{"parts": ["\\textbf{(B)} ", "$6$"], "before": "\\text{\\textbf{(B)} }6"}
+{"parts": ["\\textbf{(D)} ", "$30$"], "before": "\\text{\\textbf{(D)} }30"}
+{"parts": ["\\textbf{(C)} ", "$-64$"], "before": "\\text{\\textbf{(C)} }-64"}
+{"parts": ["\\textbf{(E)} ", "$16$"], "before": "\\text{\\textbf{(E)} }16"}
+{"parts": ["\\textbf{(C)} ", "$\\frac{81}{5}$"], "before": "\\text{\\textbf{(C)} }\\frac{81}{5}"}
+{"parts": ["\\textbf{(B)} ", "$180$"], "before": "\\text{\\textbf{(B)} }180"}
+{"parts": ["\\textbf{(A)} ", "$\\frac{24}{5}$"], "before": "\\text{\\textbf{(A)} }\\frac{24}{5}"}
+{"parts": ["\\textbf{(A)} $15$ seconds after $4{:}58$"], "before": "\\text{\\textbf{(A)} }15\\text{ seconds after }4{:}58"}
+{"parts": ["\\textbf{(E)} $17$"], "before": "\\text{\\textbf{(E)} }17"}
+{"parts": ["\\textbf{(B)} $14$"], "before": "\\text{\\textbf{(B)} }14"}
+{"parts": ["\\textbf{(A)} $13$"], "before": "\\text{\\textbf{(A)} }13"}
+{"parts": ["\\textbf{(E)} $10{,}200$"], "before": "\\text{\\textbf{(E)} }10{,}200"}
+{"parts": ["(base-ten) fraction $\\frac{7}{51}$ is $0.\\overline{23}_k = 0.232323\\ldots_k$. What is $k$?"], "before": "\\text{(base-ten) fraction }\\frac{7}{51}\\text{ is }0.\\overline{23}_k = 0.232323\\ldots_k\\text{. What is }k\\text{?}"}
+{"parts": ["\\textbf{(A)} $215$"], "before": "\\text{\\textbf{(A)} }215"}
+{"parts": ["can be expressed as ", "$a$", "$\\,-\\,$", "$\\frac{1}{b!}$", ", where $a$ and $b$ are positive integers."], "before": "\\text{can be expressed as }a\\,-\\,\\frac{1}{b!}\\text{, where }a\\text{ and }b\\text{ are positive integers.}"}
+{"parts": ["$|{-x}| = |x|$: \\ mirror across the $y$-axis"], "before": "|{-x}| = |x|\\text{: \\ mirror across the }y\\text{-axis}"}
+{"parts": ["\\textbf{(C)}\\ $1\\frac{1}{5}$"], "before": "\\text{\\textbf{(C)}\\ }1\\frac{1}{5}"}
+{"parts": ["\\textbf{(B)}\\ $0$"], "before": "\\text{\\textbf{(B)}\\ }0"}
+{"parts": ["\\textbf{(D)}\\ $1\\frac{1}{4}$"], "before": "\\text{\\textbf{(D)}\\ }1\\frac{1}{4}"}
+{"parts": ["$\\prod_{k=1}^{100}\\,(x-k^2)$"], "before": "\\prod_{k=1}^{100}\\,(x-k^2)"}
+{"parts": ["a fixed \\emph{number} of options each step $\\Rightarrow$ multiply"], "before": "\\text{a fixed \\emph{number} of options each step }\\Rightarrow\\text{ multiply}"}
+{"parts": ["\\textbf{(D)} $63$"], "before": "\\text{\\textbf{(D)} }63"}
+{"parts": ["\\textbf{(A)} $42$"], "before": "\\text{\\textbf{(A)} }42"}
+{"parts": ["Eve ", "out", ": $\\binom{4}{3} = 4$"], "before": "\\text{Eve }\\text{out}\\text{: }\\binom{4}{3} = 4"}
+{"parts": ["\\textbf{(C)} $56$"], "before": "\\text{\\textbf{(C)} }56"}
+{"parts": ["\\textbf{(C)} $12$"], "before": "\\text{\\textbf{(C)} }12"}
+{"parts": ["\\textbf{(A)} $\\frac{1}{8}$"], "before": "\\text{\\textbf{(A)} }\\frac{1}{8}"}
+{"parts": ["of the numbers on the top faces is $10$ can be written as $\\frac{n}{6^{7}}$,"], "before": "\\text{of the numbers on the top faces is }10\\text{ can be written as }\\frac{n}{6^{7}}\\text{,}"}
+{"parts": ["Suppose that $S$ is a subset of $\\{1, 2, 3, \\ldots, 25\\}$ such that ", "the sum of any two"], "before": "\\text{Suppose that }S\\text{ is a subset of }\\{1, 2, 3, \\ldots, 25\\}\\text{ such that }\\text{the sum of any two}"}
+{"parts": ["\\textbf{(D)}\\ $\\dfrac{5}{16}$"], "before": "\\text{\\textbf{(D)}\\ }\\dfrac{5}{16}"}
+{"parts": ["\\textbf{(E)}\\ $\\dfrac{1}{4}$"], "before": "\\text{\\textbf{(E)}\\ }\\dfrac{1}{4}"}
+{"parts": ["\\textbf{(C)}\\ $\\dfrac{1}{6}$"], "before": "\\text{\\textbf{(C)}\\ }\\dfrac{1}{6}"}
+{"parts": ["\\textbf{(C)}\\ $\\dfrac{1}{4}$"], "before": "\\text{\\textbf{(C)}\\ }\\dfrac{1}{4}"}
+{"parts": ["\\textbf{(A)}\\ $\\dfrac{1}{15}$"], "before": "\\text{\\textbf{(A)}\\ }\\dfrac{1}{15}"}
+{"parts": ["\\textbf{(B)}\\ $\\dfrac{2}{7}$"], "before": "\\text{\\textbf{(B)}\\ }\\dfrac{2}{7}"}
+{"parts": ["\\textbf{(C)}\\ $\\frac14$"], "before": "\\text{\\textbf{(C)}\\ }\\frac14"}
+{"parts": ["$P($A wins the playoff$)=\\frac{1}{2}$,\\quad find $p=\\frac{1}{2}(m-\\sqrt{n})$"], "before": "P(\\text{A wins the playoff})=\\frac{1}{2}\\text{,\\quad find }p=\\frac{1}{2}(m-\\sqrt{n})"}
+{"parts": ["The probability that the dart lands in $T$ can be expressed as $\\frac{m}{n} \\cdot \\pi$,"], "before": "\\text{The probability that the dart lands in }T\\text{ can be expressed as }\\frac{m}{n} \\cdot \\pi\\text{,}"}
+{"parts": ["$\\{1,2,3,\\ldots,10\\},\\ \\{11,12,13,\\ldots,20\\},\\ \\{21,22,23,\\ldots,30\\},\\ \\ldots,\\ \\{991,992,993,\\ldots,1000\\}$."], "before": "\\{1,2,3,\\ldots,10\\},\\ \\{11,12,13,\\ldots,20\\},\\ \\{21,22,23,\\ldots,30\\},\\ \\ldots,\\ \\{991,992,993,\\ldots,1000\\}\\text{.}"}
+{"parts": ["$P(x)=(x-1)^1(x-2)^2\\cdots(x-10)^{10}$: on how many of the $11$ intervals is $P(x)>0$?"], "before": "P(x)=(x-1)^1(x-2)^2\\cdots(x-10)^{10}\\text{: on how many of the }11\\text{ intervals is }P(x)>0\\text{?}"}
+{"parts": ["Consider the following operation. Given a positive integer $n$, if $n$ is\\\\", "a multiple of $3$, then you replace $n$ by $\\frac{n}{3}$. If $n$ is not a multiple\\\\", "of $3$, then you replace $n$ by $n+10$. Then continue this process. For\\\\", "example, beginning with $n=4$, this procedure gives\\\\", "$4 \\to 14 \\to 24 \\to 8 \\to 18 \\to 6 \\to 2 \\to 12 \\to \\cdots$.\\\\", "Suppose you start with $n=100$. What value results if you perform this\\\\", "operation ", "exactly $100$ times", "?"], "before": "\\text{Consider the following operation. Given a positive integer }n\\text{, if }n\\text{ is}\\\\\\text{a multiple of }3\\text{, then you replace }n\\text{ by }\\frac{n}{3}\\text{. If }n\\text{ is not a multiple}\\\\\\text{of }3\\text{, then you replace }n\\text{ by }n+10\\text{. Then continue this process. For}\\\\\\text{example, beginning with }n=4\\text{, this procedure gives}\\\\4 \\to 14 \\to 24 \\to 8 \\to 18 \\to 6 \\to 2 \\to 12 \\to \\cdots\\text{.}\\\\\\text{Suppose you start with }n=100\\text{. What value results if you perform this}\\\\\\text{operation }\\text{exactly }100\\text{ times}\\text{?}"}
+{"parts": ["\\textbf{(A)}\\ $3$"], "before": "\\text{\\textbf{(A)}\\ }3"}
+{"parts": ["\\textbf{(E)}\\ $59{,}048$"], "before": "\\text{\\textbf{(E)}\\ }59{,}048"}
+{"parts": ["\\textbf{(E)}\\ $11{,}110$"], "before": "\\text{\\textbf{(E)}\\ }11{,}110"}
+{"parts": ["\\textbf{(D)}\\ $11{,}000$"], "before": "\\text{\\textbf{(D)}\\ }11{,}000"}
+{"parts": ["\\textbf{(E)}\\ $8$"], "before": "\\text{\\textbf{(E)}\\ }8"}
+{"parts": ["\\textbf{(A)}\\ $9$"], "before": "\\text{\\textbf{(A)}\\ }9"}
+{"parts": ["\\textbf{(D)}\\ $3281$"], "before": "\\text{\\textbf{(D)}\\ }3281"}
+{"parts": ["$\\tfrac{p}{q}$ in lowest terms stops ", "$\\iff$ ", "$q = $", "$2^m 5^n$"], "before": "\\tfrac{p}{q}\\text{ in lowest terms stops }\\iff\\text{ }q = 2^m 5^n"}
+{"parts": ["$r=\\frac{x}{y}$ in lowest terms"], "before": "r=\\frac{x}{y}\\text{ in lowest terms}"}
+{"parts": ["\\textbf{(C)} ", "Bela will win if and only if ", "$n$ is odd", "."], "before": "\\text{\\textbf{(C)} }\\text{Bela will win if and only if }n\\text{ is odd}\\text{.}"}
+{"parts": ["forming a list of $10{,}000$ digits, beginning $123451234512\\ldots.$ He then erased"], "before": "\\text{forming a list of }10{,}000\\text{ digits, beginning }123451234512\\ldots.\\text{ He then erased}"}
+{"parts": ["Let $a_1,a_2,\\dots,a_{2018}$ be a strictly increasing sequence of positive integers"], "before": "\\text{Let }a_1,a_2,\\dots,a_{2018}\\text{ be a strictly increasing sequence of positive integers}"}
+{"parts": ["$\\text{odd}-\\text{even}$ \\ or \\ $\\text{even}-\\text{odd}$ \\ is odd"], "before": "\\text{odd}-\\text{even}\\text{ \\ or \\ }\\text{even}-\\text{odd}\\text{ \\ is odd}"}
+{"parts": ["\\textbf{(A)}\\ $2:3$"], "before": "\\text{\\textbf{(A)}\\ }2:3"}
+{"parts": ["\\textbf{(D)}\\ $32^\\circ$"], "before": "\\text{\\textbf{(D)}\\ }32^\\circ"}
+{"parts": ["\\textbf{(B)}\\ $35^\\circ$"], "before": "\\text{\\textbf{(B)}\\ }35^\\circ"}
+{"parts": ["the interior of $\\overline{BC}$ so that ", "$AC=CD$", ", ", "$DE=EB$", ","], "before": "\\text{the interior of }\\overline{BC}\\text{ so that }AC=CD\\text{, }DE=EB\\text{,}"}
+{"parts": ["square \\;\\textperiodcentered\\; $45^\\circ$ \\;\\textperiodcentered\\; $\\sqrt{2}$"], "before": "\\text{square \\;\\textperiodcentered\\; }45^\\circ\\text{ \\;\\textperiodcentered\\; }\\sqrt{2}"}
+{"parts": ["with $WX=4$ and $WZ=8$. Point $M$ lies on $\\overline{XY}$,"], "before": "\\text{with }WX=4\\text{ and }WZ=8\\text{. Point }M\\text{ lies on }\\overline{XY}\\text{,}"}
+{"parts": ["A disk of radius $1$ rolls all the way around the inside of a square of side length $s>4$ and\\\\sweeps out a region of area $A$. A second disk of radius $1$ rolls all the way around the outside\\\\of the same square and sweeps out a region of area $2A$. The value of $s$ can be written as\\\\$a+\\frac{b\\pi}{c}$, where $a,b$, and $c$ are positive integers and $b$ and $c$ are relatively prime.\\\\What is $a+b+c$?"], "before": "\\text{A disk of radius }1\\text{ rolls all the way around the inside of a square of side length }s>4\\text{ and}\\\\\\text{sweeps out a region of area }A\\text{. A second disk of radius }1\\text{ rolls all the way around the outside}\\\\\\text{of the same square and sweeps out a region of area }2A\\text{. The value of }s\\text{ can be written as}\\\\a+\\frac{b\\pi}{c}\\text{, where }a,b\\text{, and }c\\text{ are positive integers and }b\\text{ and }c\\text{ are relatively prime.}\\\\\\text{What is }a+b+c\\text{?}"}
+{"parts": ["written in the form $\\tfrac{m}{n}$, where $m$ and $n$ are"], "before": "\\text{written in the form }\\tfrac{m}{n}\\text{, where }m\\text{ and }n\\text{ are}"}
+{"parts": ["\\textbf{(B)}\\ \\ $(-1030, -990)$"], "before": "\\text{\\textbf{(B)}\\ \\ }(-1030, -990)"}
+{"parts": ["\\textbf{(D)}\\ \\ $10$"], "before": "\\text{\\textbf{(D)}\\ \\ }10"}
+{"parts": ["\\textbf{(E)}\\ \\ $12$"], "before": "\\text{\\textbf{(E)}\\ \\ }12"}
+{"parts": ["\\textbf{(C)}\\ \\ $6$"], "before": "\\text{\\textbf{(C)}\\ \\ }6"}
+{"parts": ["\\textbf{(C)}\\ \\ $350$"], "before": "\\text{\\textbf{(C)}\\ \\ }350"}
+{"parts": ["$6$ \\ \\ \\textbf{(C)}"], "before": "6\\text{ \\ \\ \\textbf{(C)}}"}
+{"parts": ["$|OP| = |OP''| = \\sqrt{17}$"], "before": "|OP| = |OP''| = \\sqrt{17}"}
+{"parts": ["$\\bullet$\\ a $90^{\\circ}$-rotation counterclockwise about the origin,"], "before": "\\bullet\\text{\\ a }90^{\\circ}\\text{-rotation counterclockwise about the origin,}"}
+{"parts": ["In rhombus $ABCD$, point $P$ lies on segment $\\overline{AD}$ so that $\\overline{BP}\\perp\\overline{AD}$, $AP = 3$, \\\\ and $PD = 2$. What is the area of $ABCD$? (Note: The figure is not drawn to scale.)"], "before": "\\text{In rhombus }ABCD\\text{, point }P\\text{ lies on segment }\\overline{AD}\\text{ so that }\\overline{BP}\\perp\\overline{AD}\\text{, }AP = 3\\text{, }\\\\\\text{ and }PD = 2\\text{. What is the area of }ABCD\\text{? (Note: The figure is not drawn to scale.)}"}
+{"parts": ["\\textbf{(A)}\\ $5\\frac12$"], "before": "\\text{\\textbf{(A)}\\ }5\\frac12"}
+{"parts": ["\\textbf{(E)}\\ $120$"], "before": "\\text{\\textbf{(E)}\\ }120"}
+{"parts": ["\\textbf{(B)}\\ $100$"], "before": "\\text{\\textbf{(B)}\\ }100"}
+{"parts": ["\\textbf{(D)}\\ $144$"], "before": "\\text{\\textbf{(D)}\\ }144"}
+{"parts": ["\\textbf{(C)}\\ $96$"], "before": "\\text{\\textbf{(C)}\\ }96"}
+{"parts": ["\\textbf{(D)}\\ $110$"], "before": "\\text{\\textbf{(D)}\\ }110"}
+{"parts": ["\\textbf{(B)}\\ $6$"], "before": "\\text{\\textbf{(B)}\\ }6"}
+{"parts": ["\\textbf{(C)}\\ $105$"], "before": "\\text{\\textbf{(C)}\\ }105"}
+{"parts": ["\\textbf{(E)}\\ $2:1$"], "before": "\\text{\\textbf{(E)}\\ }2:1"}
+{"parts": ["\\textbf{(C)}\\ $6\\frac12$"], "before": "\\text{\\textbf{(C)}\\ }6\\frac12"}
+{"parts": ["Medians $\\overline{MV}$ and $\\overline{CU}$ are perpendicular to"], "before": "\\text{Medians }\\overline{MV}\\text{ and }\\overline{CU}\\text{ are perpendicular to}"}
+{"parts": ["$\\dfrac{a}{14}+\\dfrac{b}{15}=\\dfrac{c}{210}$"], "before": "\\dfrac{a}{14}+\\dfrac{b}{15}=\\dfrac{c}{210}"}
+{"parts": ["$\\frac{a}{14}+\\frac{b}{15}=\\frac{c}{210}$"], "before": "\\frac{a}{14}+\\frac{b}{15}=\\frac{c}{210}"}
+{"parts": ["\\textbf{(E)}~$\\dfrac{1}{7}$"], "before": "\\text{\\textbf{(E)}~}\\dfrac{1}{7}"}
+{"parts": ["\\textbf{(B)}~$\\dfrac{1}{14}$"], "before": "\\text{\\textbf{(B)}~}\\dfrac{1}{14}"}
+{"parts": ["\\textbf{(B)}~$\\frac{1}{14}$"], "before": "\\text{\\textbf{(B)}~}\\frac{1}{14}"}
+{"parts": ["\\textbf{(D)}~$\\frac{2}{21}$"], "before": "\\text{\\textbf{(D)}~}\\frac{2}{21}"}
+{"parts": ["$60\\ \\text{N}\\cdot\\text{m}$ clockwise against $60\\ \\text{N}\\cdot\\text{m}$ counterclockwise about the pivot"], "before": "60\\ \\text{N}\\cdot\\text{m}\\text{ clockwise against }60\\ \\text{N}\\cdot\\text{m}\\text{ counterclockwise about the pivot}"}
+{"parts": ["complete for $\\sum \\vec{F} = m\\vec{a}$"], "before": "\\text{complete for }\\sum \\vec{F} = m\\vec{a}"}
+{"parts": ["$1\\ \\text{eV} = 1.6\\times 10^{-19}$ J"], "before": "1\\ \\text{eV} = 1.6\\times 10^{-19}\\text{ J}"}
+{"parts": ["atom: about $10^{-10}$ m"], "before": "\\text{atom: about }10^{-10}\\text{ m}"}
+{"parts": ["atomic mass in grams $\\;\\rightarrow\\;$ $6.022\\times10^{23}$ atoms, for every element"], "before": "\\text{atomic mass in grams }\\;\\rightarrow\\;\\text{ }6.022\\times10^{23}\\text{ atoms, for every element}"}
+{"parts": ["absorbs energy; O$^{2-}$ is stable only in solids"], "before": "\\text{absorbs energy; O}^{2-}\\text{ is stable only in solids}"}
+{"parts": ["O$^{2-}$"], "before": "\\text{O}^{2-}"}
+{"parts": ["acetylene, $\\mathrm{C_2H_2}$"], "before": "\\text{acetylene, }\\mathrm{C_2H_2}"}
+{"parts": ["$\\mathrm{H_2O}$: O has 4 domains"], "before": "\\mathrm{H_2O}\\text{: O has 4 domains}"}
+{"parts": ["heptane, \\ce{C7H16}, 58 e$^-$"], "before": "\\text{heptane, \\ce{C7H16}, 58 e}^-"}
+{"parts": ["ethane, \\ce{C2H6}, 18 e$^-$"], "before": "\\text{ethane, \\ce{C2H6}, 18 e}^-"}
+{"parts": ["butane, \\ce{C4H10}, 34 e$^-$"], "before": "\\text{butane, \\ce{C4H10}, 34 e}^-"}
+{"parts": ["$2.46\\times10^{22}$ molecules"], "before": "2.46\\times10^{22}\\text{ molecules}"}
+{"parts": ["liquid CO$_2$ at 63 atm, 25 $^{\\circ}$C"], "before": "\\text{liquid CO}_2\\text{ at 63 atm, 25 }^{\\circ}\\text{C}"}
+{"parts": ["homogeneous mixture $=$ \\textit{solution}"], "before": "\\text{homogeneous mixture }=\\text{ \\textit{solution}}"}
+{"parts": ["\\ce{H3O+(aq)}", "${}+{}$", "\\ce{OH-(aq)}", "${}\\longrightarrow{}$", "\\ce{2H2O(l)}"], "before": "\\text{\\ce{H3O+(aq)}}{}+{}\\text{\\ce{OH-(aq)}}{}\\longrightarrow{}\\text{\\ce{2H2O(l)}}"}
+{"parts": ["0.0500 L $\\times$ 2.00 mol/L $=$ ", "0.100 mol", " \\ce{HCl}"], "before": "\\text{0.0500 L }\\times\\text{ 2.00 mol/L }=\\text{ }\\text{0.100 mol}\\text{ \\ce{HCl}}"}
+{"parts": ["$\\times$ 17.03 g/mol $=$ ", "17.03 g \\ce{NH3}"], "before": "\\times\\text{ 17.03 g/mol }=\\text{ }\\text{17.03 g \\ce{NH3}}"}
+{"parts": ["= 0.484 mol \\ce{H2} $\\to$ 0.98 g"], "before": "\\text{= 0.484 mol \\ce{H2} }\\to\\text{ 0.98 g}"}
+{"parts": ["\\ce{H2SO4(aq)}", "${}+{}$", "\\ce{2NaOH(aq)}", "${}\\longrightarrow{}$", "\\ce{Na2SO4(aq)}", "${}+{}$", "\\ce{2H2O(l)}"], "before": "\\text{\\ce{H2SO4(aq)}}{}+{}\\text{\\ce{2NaOH(aq)}}{}\\longrightarrow{}\\text{\\ce{Na2SO4(aq)}}{}+{}\\text{\\ce{2H2O(l)}}"}
+{"parts": ["$[\\ce{H2SO4}] = {?}$"], "before": "[\\ce{H2SO4}] = {?}"}
+{"parts": ["\\ce{N2}: 5 $\\div$ 1 = 5 batches"], "before": "\\text{\\ce{N2}: 5 }\\div\\text{ 1 = 5 batches}"}
+{"parts": ["in our picture: 1 drop $=$ 1 \\ce{OH-} $+$ 1 \\ce{Na+}"], "before": "\\text{in our picture: 1 drop }=\\text{ 1 \\ce{OH-} }+\\text{ 1 \\ce{Na+}}"}
+{"parts": ["\\ce{HCl(aq)}", "$\\,+\\,$", "\\ce{H2O(l)}", "$\\;$\\ce{->}$\\;$", "\\ce{H3O+(aq)}", "$\\,+\\,$", "\\ce{Cl-(aq)}"], "before": "\\text{\\ce{HCl(aq)}}\\,+\\,\\text{\\ce{H2O(l)}}\\;\\text{\\ce{->}}\\;\\text{\\ce{H3O+(aq)}}\\,+\\,\\text{\\ce{Cl-(aq)}}"}
+{"parts": ["\\ce{MnO4-(aq)}", "${}\\longrightarrow{}$", "\\ce{Mn^2+(aq)}", "${}+{}$", "\\ce{4}", "\\ce{H2O(l)}"], "before": "\\text{\\ce{MnO4-(aq)}}{}\\longrightarrow{}\\text{\\ce{Mn^2+(aq)}}{}+{}\\text{\\ce{4}}\\text{\\ce{H2O(l)}}"}
+{"parts": ["\\ce{4}", "\\ce{Fe(s)}", "${}+{}$", "\\ce{3}", "\\ce{O2(g)}", "${}\\longrightarrow{}$", "\\ce{2}", "\\ce{Fe2O3(s)}"], "before": "\\text{\\ce{4}}\\text{\\ce{Fe(s)}}{}+{}\\text{\\ce{3}}\\text{\\ce{O2(g)}}{}\\longrightarrow{}\\text{\\ce{2}}\\text{\\ce{Fe2O3(s)}}"}
+{"parts": ["\\ce{Ag+(aq)}", "${}+{}$", "\\ce{e-}", "${}\\longrightarrow{}$", "\\ce{Ag(s)}"], "before": "\\text{\\ce{Ag+(aq)}}{}+{}\\text{\\ce{e-}}{}\\longrightarrow{}\\text{\\ce{Ag(s)}}"}
+{"parts": ["\\ce{2}", "\\ce{Ag+(aq)}", "${}+{}$", "\\ce{2e-}", "${}\\longrightarrow{}$", "\\ce{2}", "\\ce{Ag(s)}"], "before": "\\text{\\ce{2}}\\text{\\ce{Ag+(aq)}}{}+{}\\text{\\ce{2e-}}{}\\longrightarrow{}\\text{\\ce{2}}\\text{\\ce{Ag(s)}}"}
+{"parts": ["\\ce{Cu(s)}", "${}+{}$", "\\ce{Ag+(aq)}", "${}\\longrightarrow{}$", "\\ce{Cu^2+(aq)}", "${}+{}$", "\\ce{Ag(s)}"], "before": "\\text{\\ce{Cu(s)}}{}+{}\\text{\\ce{Ag+(aq)}}{}\\longrightarrow{}\\text{\\ce{Cu^2+(aq)}}{}+{}\\text{\\ce{Ag(s)}}"}
+{"parts": ["\\ce{NO3-(aq)}", "${}\\longrightarrow{}$", "\\ce{NO(g)}"], "before": "\\text{\\ce{NO3-(aq)}}{}\\longrightarrow{}\\text{\\ce{NO(g)}}"}
+{"parts": ["\\ce{3}", "\\ce{Cu(s)}", "${}+{}$", "\\ce{2}", "\\ce{NO3-(aq)}", "${}+{}$", "\\ce{8}", "\\ce{H3O+(aq)}", "${}\\longrightarrow{}$", "\\ce{3}", "\\ce{Cu^2+(aq)}", "${}+{}$", "\\ce{2}", "\\ce{NO(g)}", "${}+{}$", "\\ce{12}", "\\ce{H2O(l)}"], "before": "\\text{\\ce{3}}\\text{\\ce{Cu(s)}}{}+{}\\text{\\ce{2}}\\text{\\ce{NO3-(aq)}}{}+{}\\text{\\ce{8}}\\text{\\ce{H3O+(aq)}}{}\\longrightarrow{}\\text{\\ce{3}}\\text{\\ce{Cu^2+(aq)}}{}+{}\\text{\\ce{2}}\\text{\\ce{NO(g)}}{}+{}\\text{\\ce{12}}\\text{\\ce{H2O(l)}}"}
+{"parts": ["\\ce{4}", "\\ce{H+(aq)}", "${}+{}$", "\\ce{NO3-(aq)}", "${}+{}$", "\\ce{3e-}", "${}\\longrightarrow{}$", "\\ce{NO(g)}", "${}+{}$", "\\ce{2}", "\\ce{H2O(l)}"], "before": "\\text{\\ce{4}}\\text{\\ce{H+(aq)}}{}+{}\\text{\\ce{NO3-(aq)}}{}+{}\\text{\\ce{3e-}}{}\\longrightarrow{}\\text{\\ce{NO(g)}}{}+{}\\text{\\ce{2}}\\text{\\ce{H2O(l)}}"}
+{"parts": ["this window: $2.0\\times 10^{-5}$ M/s"], "before": "\\text{this window: }2.0\\times 10^{-5}\\text{ M/s}"}
+{"parts": ["this window: $5.2\\times 10^{-6}$ M/s"], "before": "\\text{this window: }5.2\\times 10^{-6}\\text{ M/s}"}
+{"parts": ["concentration ($10^{-3}$ M)"], "before": "\\text{concentration (}10^{-3}\\text{ M)}"}
+{"parts": ["$-\\dfrac{\\Delta[\\ce{O2}]}{\\Delta t} = 2.2\\times 10^{-5}$ M/s"], "before": "-\\dfrac{\\Delta[\\ce{O2}]}{\\Delta t} = 2.2\\times 10^{-5}\\text{ M/s}"}
+{"parts": ["$\\Delta[\\ce{O2}] = -2.0\\times10^{-4}$ M"], "before": "\\Delta[\\ce{O2}] = -2.0\\times10^{-4}\\text{ M}"}
+{"parts": ["this window: $5.3\\times 10^{-6}$ M/s"], "before": "\\text{this window: }5.3\\times 10^{-6}\\text{ M/s}"}
+{"parts": ["this window: $1.8\\times 10^{-5}$ M/s"], "before": "\\text{this window: }1.8\\times 10^{-5}\\text{ M/s}"}
+{"parts": ["this window: $4.7\\times 10^{-6}$ M/s"], "before": "\\text{this window: }4.7\\times 10^{-6}\\text{ M/s}"}
+{"parts": ["this window: $5.5\\times 10^{-6}$ M/s"], "before": "\\text{this window: }5.5\\times 10^{-6}\\text{ M/s}"}
+{"parts": ["this window: $7.6\\times 10^{-6}$ M/s"], "before": "\\text{this window: }7.6\\times 10^{-6}\\text{ M/s}"}
+{"parts": ["rate of reaction $= 2.0\\times10^{-5}$ M/s"], "before": "\\text{rate of reaction }= 2.0\\times10^{-5}\\text{ M/s}"}
+{"parts": ["this window: $6.5\\times 10^{-6}$ M/s"], "before": "\\text{this window: }6.5\\times 10^{-6}\\text{ M/s}"}
+{"parts": ["this window: $5.1\\times 10^{-6}$ M/s"], "before": "\\text{this window: }5.1\\times 10^{-6}\\text{ M/s}"}
+{"parts": ["this window: $1.6\\times 10^{-5}$ M/s"], "before": "\\text{this window: }1.6\\times 10^{-5}\\text{ M/s}"}
+{"parts": ["this window: $1.1\\times 10^{-5}$ M/s"], "before": "\\text{this window: }1.1\\times 10^{-5}\\text{ M/s}"}
+{"parts": ["$-\\dfrac{\\Delta[\\ce{O2}]}{\\Delta t} = 2.3\\times 10^{-5}$ M/s"], "before": "-\\dfrac{\\Delta[\\ce{O2}]}{\\Delta t} = 2.3\\times 10^{-5}\\text{ M/s}"}
+{"parts": ["this window: $9.2\\times 10^{-6}$ M/s"], "before": "\\text{this window: }9.2\\times 10^{-6}\\text{ M/s}"}
+{"parts": ["no $[\\ce{CO}]$"], "before": "\\text{no }[\\ce{CO}]"}
+{"parts": ["this window: $1.5\\times 10^{-5}$ M/s"], "before": "\\text{this window: }1.5\\times 10^{-5}\\text{ M/s}"}
+{"parts": ["this window: $9.9\\times 10^{-6}$ M/s"], "before": "\\text{this window: }9.9\\times 10^{-6}\\text{ M/s}"}
+{"parts": ["$[\\ce{NO}]_0$ (M)"], "before": "[\\ce{NO}]_0\\text{ (M)}"}
+{"parts": ["this window: $4.6\\times 10^{-6}$ M/s"], "before": "\\text{this window: }4.6\\times 10^{-6}\\text{ M/s}"}
+{"parts": ["this window: $7.9\\times 10^{-6}$ M/s"], "before": "\\text{this window: }7.9\\times 10^{-6}\\text{ M/s}"}
+{"parts": ["$[\\ce{NO}]$"], "before": "[\\ce{NO}]"}
+{"parts": ["this window: $8.5\\times 10^{-6}$ M/s"], "before": "\\text{this window: }8.5\\times 10^{-6}\\text{ M/s}"}
+{"parts": ["$-\\dfrac{\\Delta[\\ce{O2}]}{\\Delta t} = 2.8\\times 10^{-5}$ M/s"], "before": "-\\dfrac{\\Delta[\\ce{O2}]}{\\Delta t} = 2.8\\times 10^{-5}\\text{ M/s}"}
+{"parts": ["no $[\\mathrm{A}]_0$"], "before": "\\text{no }[\\mathrm{A}]_0"}
+{"parts": ["$^{14}$C left, as a share of the original"], "before": "^{14}\\text{C left, as a share of the original}"}
+{"parts": ["each molecule: $\\sim\\!10^{9}$ collisions per second"], "before": "\\text{each molecule: }\\sim\\!10^{9}\\text{ collisions per second}"}
+{"parts": ["\\ce{NO2(g)}", "${}+{}$", "\\ce{NO2(g)}", "$\\;\\longrightarrow\\;$", "\\ce{NO3(g)}", "${}+{}$", "\\ce{NO(g)}"], "before": "\\text{\\ce{NO2(g)}}{}+{}\\text{\\ce{NO2(g)}}\\;\\longrightarrow\\;\\text{\\ce{NO3(g)}}{}+{}\\text{\\ce{NO(g)}}"}
+{"parts": ["rate $=$ ", "$k_2$", "[\\ce{N2O2}]", "[\\ce{O2}]"], "before": "\\text{rate }=\\text{ }k_2\\text{[\\ce{N2O2}]}\\text{[\\ce{O2}]}"}
+{"parts": ["\\ce{H2O2(aq)}", "${}+{}$", "\\ce{I^-(aq)}", "$\\;\\longrightarrow\\;$", "\\ce{H2O(l)}", "${}+{}$", "\\ce{IO^-(aq)}"], "before": "\\text{\\ce{H2O2(aq)}}{}+{}\\text{\\ce{I^-(aq)}}\\;\\longrightarrow\\;\\text{\\ce{H2O(l)}}{}+{}\\text{\\ce{IO^-(aq)}}"}
+{"parts": ["rate $= k$[\\ce{NO}]$^2$[\\ce{O2}]"], "before": "\\text{rate }= k\\text{[\\ce{NO}]}^2\\text{[\\ce{O2}]}"}
+{"parts": ["rate $= k$[\\ce{NO2}]$^2$"], "before": "\\text{rate }= k\\text{[\\ce{NO2}]}^2"}
+{"parts": ["\\ce{CO} $\\times 2$ $\\;\\rightarrow\\;$ rate $\\times 1$"], "before": "\\text{\\ce{CO} }\\times 2\\text{ }\\;\\rightarrow\\;\\text{ rate }\\times 1"}
+{"parts": ["2$\\times$ \\ce{CO}"], "before": "\\text{2}\\times\\text{ \\ce{CO}}"}
+{"parts": ["\\ce{2H2O2}", "${}+{}$", "\\ce{I-}"], "before": "\\text{\\ce{2H2O2}}{}+{}\\text{\\ce{I-}}"}
+{"parts": ["\\ce{2H2O}", "${}+{}$", "\\ce{O2}", "${}+{}$", "\\ce{I-}"], "before": "\\text{\\ce{2H2O}}{}+{}\\text{\\ce{O2}}{}+{}\\text{\\ce{I-}}"}
+{"parts": ["\\ce{CH3COOCH3(aq)}", "${}+{}$", "\\ce{H2O(l)}", "\\ce{->}", "\\ce{CH3COOH(aq)}", "${}+{}$", "\\ce{CH3OH(aq)}"], "before": "\\text{\\ce{CH3COOCH3(aq)}}{}+{}\\text{\\ce{H2O(l)}}\\text{\\ce{->}}\\text{\\ce{CH3COOH(aq)}}{}+{}\\text{\\ce{CH3OH(aq)}}"}
+{"parts": ["\\ce{H2O(l)}, 20\\,$^\\circ$C $\\rightarrow$ 80\\,$^\\circ$C"], "before": "\\text{\\ce{H2O(l)}, 20\\,}^\\circ\\text{C }\\rightarrow\\text{ 80\\,}^\\circ\\text{C}"}
+{"parts": ["\\ce{CO2(g)}", "\\ce{->}", "\\ce{CO(g)}", "${}+{}$", "\\ce{1/2O2(g)}"], "before": "\\text{\\ce{CO2(g)}}\\text{\\ce{->}}\\text{\\ce{CO(g)}}{}+{}\\text{\\ce{1/2O2(g)}}"}
+{"parts": ["\\ce{Fe2O3(s)}", "${}+{}$", "\\ce{3CO(g)}"], "before": "\\text{\\ce{Fe2O3(s)}}{}+{}\\text{\\ce{3CO(g)}}"}
+{"parts": ["\\ce{CO2(g)}", "${}+{}$", "\\ce{2H2O(l)}", "\\ce{->}", "\\ce{CH4(g)}", "${}+{}$", "\\ce{2O2(g)}"], "before": "\\text{\\ce{CO2(g)}}{}+{}\\text{\\ce{2H2O(l)}}\\text{\\ce{->}}\\text{\\ce{CH4(g)}}{}+{}\\text{\\ce{2O2(g)}}"}
+{"parts": ["\\ce{C(s)}", "${}+{}$", "\\ce{2H2(g)}", "\\ce{->}", "\\ce{CH4(g)}"], "before": "\\text{\\ce{C(s)}}{}+{}\\text{\\ce{2H2(g)}}\\text{\\ce{->}}\\text{\\ce{CH4(g)}}"}
+{"parts": ["\\ce{C(s)}", "${}+{}$", "\\ce{O2(g)}"], "before": "\\text{\\ce{C(s)}}{}+{}\\text{\\ce{O2(g)}}"}
+{"parts": ["measured $\\Delta H_\\mathrm{vap}$ at 25\\,$^\\circ$C: 44.0 kJ/mol"], "before": "\\text{measured }\\Delta H_\\mathrm{vap}\\text{ at 25\\,}^\\circ\\text{C: 44.0 kJ/mol}"}
+{"parts": ["\\ce{CaCO3(s)}", " $\\;\\rightleftharpoons\\;$ ", "\\ce{CaO(s)}", " $+$ ", "\\ce{CO2(g)}"], "before": "\\text{\\ce{CaCO3(s)}}\\text{ }\\;\\rightleftharpoons\\;\\text{ }\\text{\\ce{CaO(s)}}\\text{ }+\\text{ }\\text{\\ce{CO2(g)}}"}
+{"parts": ["\\ce{N2(g)}", " $+$ ", "3", "\\ce{H2(g)}", " $\\;\\rightleftharpoons\\;$ ", "2", "\\ce{NH3(g)}"], "before": "\\text{\\ce{N2(g)}}\\text{ }+\\text{ }\\text{3}\\text{\\ce{H2(g)}}\\text{ }\\;\\rightleftharpoons\\;\\text{ }\\text{2}\\text{\\ce{NH3(g)}}"}
+{"parts": ["able to climb $E_{a,f}$:"], "before": "\\text{able to climb }E_{a,f}\\text{:}"}
+{"parts": ["heat $+$ \\ce{N2O4(g)} $\\rightleftharpoons$ \\ce{2NO2(g)}"], "before": "\\text{heat }+\\text{ \\ce{N2O4(g)} }\\rightleftharpoons\\text{ \\ce{2NO2(g)}}"}
+{"parts": ["0.10 M NaCl = $10\\,000\\times10^{-5}$ M"], "before": "\\text{0.10 M NaCl = }10\\,000\\times10^{-5}\\text{ M}"}
+{"parts": ["compare $K_{\\mathrm{sp}}$"], "before": "\\text{compare }K_{\\mathrm{sp}}"}
+{"parts": ["Ag$^{+}$"], "before": "\\text{Ag}^{+}"}
+{"parts": ["Ca$^{2+}$"], "before": "\\text{Ca}^{2+}"}
+{"parts": ["each AgCl that dissolves: +1 Ag$^{+}$, +1 Cl$^{-}$ (a 45$^\\circ$ step)"], "before": "\\text{each AgCl that dissolves: +1 Ag}^{+}\\text{, +1 Cl}^{-}\\text{ (a 45}^\\circ\\text{ step)}"}
+{"parts": ["not in $K_{\\mathrm{sp}}$"], "before": "\\text{not in }K_{\\mathrm{sp}}"}
+{"parts": ["\\ce{HCl(g)}", "${}+{}$", "\\ce{H2O(l)}", "${}\\ce{->}{}$", "\\ce{H3O+(aq)}", "${}+{}$", "\\ce{Cl-(aq)}"], "before": "\\text{\\ce{HCl(g)}}{}+{}\\text{\\ce{H2O(l)}}{}\\ce{->}{}\\text{\\ce{H3O+(aq)}}{}+{}\\text{\\ce{Cl-(aq)}}"}
+{"parts": ["$10^{-7}$ M from water: negligible"], "before": "10^{-7}\\text{ M from water: negligible}"}
+{"parts": ["\\ce{CH3COOH(aq)}", "${}+{}$", "\\ce{H2O(l)}", "\\ \\ce{<=>}\\ ", "\\ce{H3O+(aq)}", "${}+{}$", "\\ce{CH3COO-(aq)}"], "before": "\\text{\\ce{CH3COOH(aq)}}{}+{}\\text{\\ce{H2O(l)}}\\text{\\ \\ce{<=>}\\ }\\text{\\ce{H3O+(aq)}}{}+{}\\text{\\ce{CH3COO-(aq)}}"}
+{"parts": ["\\ce{CH3COO-(aq)}", "${}+{}$", "\\ce{H2O(l)}", "\\ \\ce{<=>}\\ ", "\\ce{CH3COOH(aq)}", "${}+{}$", "\\ce{OH-(aq)}"], "before": "\\text{\\ce{CH3COO-(aq)}}{}+{}\\text{\\ce{H2O(l)}}\\text{\\ \\ce{<=>}\\ }\\text{\\ce{CH3COOH(aq)}}{}+{}\\text{\\ce{OH-(aq)}}"}
+{"parts": ["20.00 mL $\\times$ 0.100 M $=$ 2.00 mmol \\ce{OH-} $=$ 2.00 mmol \\ce{HA}"], "before": "\\text{20.00 mL }\\times\\text{ 0.100 M }=\\text{ 2.00 mmol \\ce{OH-} }=\\text{ 2.00 mmol \\ce{HA}}"}
+{"parts": ["2.50 mmol \\ce{CH3COO-} in 50.00 mL $=$ 0.0500 M"], "before": "\\text{2.50 mmol \\ce{CH3COO-} in 50.00 mL }=\\text{ 0.0500 M}"}
+{"parts": ["\\ce{NH4+} is a weak acid $\\Rightarrow$ pH 5.28, below 7"], "before": "\\text{\\ce{NH4+} is a weak acid }\\Rightarrow\\text{ pH 5.28, below 7}"}
+{"parts": ["sphere $=$ the \\ce{CH3COO} group"], "before": "\\text{sphere }=\\text{ the \\ce{CH3COO} group}"}
+{"parts": ["25.00 mL $\\times$ 0.100 M $=$ 2.50 mmol \\ce{CH3COOH}"], "before": "\\text{25.00 mL }\\times\\text{ 0.100 M }=\\text{ 2.50 mmol \\ce{CH3COOH}}"}
+{"parts": ["(acetate's own \\ce{OH-}, about $10^{-6}$ M: negligible)"], "before": "\\text{(acetate's own \\ce{OH-}, about }10^{-6}\\text{ M: negligible)}"}
+{"parts": ["$\\times 10^{11}$ in $K_a$"], "before": "\\times 10^{11}\\text{ in }K_a"}
+{"parts": ["buffer: a weak acid \\emph{and} its conjugate base,\\\\both in quantity, in one solution"], "before": "\\text{buffer: a weak acid \\emph{and} its conjugate base,}\\\\\\text{both in quantity, in one solution}"}
+{"parts": ["\\ce{H2CO3(aq)}", "${}+{}$", "\\ce{H2O(l)}", "${}\\rightleftharpoons{}$", "\\ce{H3O^+(aq)}", "${}+{}$", "\\ce{HCO3^-(aq)}"], "before": "\\text{\\ce{H2CO3(aq)}}{}+{}\\text{\\ce{H2O(l)}}{}\\rightleftharpoons{}\\text{\\ce{H3O^+(aq)}}{}+{}\\text{\\ce{HCO3^-(aq)}}"}
+{"parts": ["\\ce{Mg(OH)2(s)}", "${}\\rightleftharpoons{}$", "\\ce{Mg^2+(aq)}", "${}+{}$", "\\ce{2OH^-(aq)}"], "before": "\\text{\\ce{Mg(OH)2(s)}}{}\\rightleftharpoons{}\\text{\\ce{Mg^2+(aq)}}{}+{}\\text{\\ce{2OH^-(aq)}}"}
+{"parts": ["\\ce{Ca5(PO4)3F(s)}", "${}\\rightleftharpoons{}$", "\\ce{5Ca^2+(aq)}", "${}+{}$", "\\ce{3PO4^3-(aq)}", "${}+{}$", "\\ce{F^-(aq)}"], "before": "\\text{\\ce{Ca5(PO4)3F(s)}}{}\\rightleftharpoons{}\\text{\\ce{5Ca^2+(aq)}}{}+{}\\text{\\ce{3PO4^3-(aq)}}{}+{}\\text{\\ce{F^-(aq)}}"}
+{"parts": ["\\ce{H3O^+(aq)}", "${}+{}$", "\\ce{OH^-(aq)}", "${}\\longrightarrow{}$", "\\ce{2H2O(l)}"], "before": "\\text{\\ce{H3O^+(aq)}}{}+{}\\text{\\ce{OH^-(aq)}}{}\\longrightarrow{}\\text{\\ce{2H2O(l)}}"}
+{"parts": ["\\ce{HCO3^-(aq)}", "${}+{}$", "\\ce{H3O^+(aq)}", "${}\\rightleftharpoons{}$", "\\ce{H2CO3(aq)}", "${}+{}$", "\\ce{H2O(l)}"], "before": "\\text{\\ce{HCO3^-(aq)}}{}+{}\\text{\\ce{H3O^+(aq)}}{}\\rightleftharpoons{}\\text{\\ce{H2CO3(aq)}}{}+{}\\text{\\ce{H2O(l)}}"}
+{"parts": ["\\ce{AgCl(s)}", "${}\\rightleftharpoons{}$", "\\ce{Ag^+(aq)}", "${}+{}$", "\\ce{Cl^-(aq)}"], "before": "\\text{\\ce{AgCl(s)}}{}\\rightleftharpoons{}\\text{\\ce{Ag^+(aq)}}{}+{}\\text{\\ce{Cl^-(aq)}}"}
+{"parts": ["$\\Delta n_\\text{gas} = -2$"], "before": "\\Delta n_\\text{gas} = -2"}
+{"parts": ["a process is favored when $\\Delta S_{\\text{univ}} > 0$"], "before": "\\text{a process is favored when }\\Delta S_{\\text{univ}} > 0"}
+{"parts": ["\\ce{Cu(s)}", "${}+{}$", "\\ce{2Ag+(aq)}", "${}\\longrightarrow{}$", "\\ce{Cu^2+(aq)}", "${}+{}$", "\\ce{2Ag(s)}"], "before": "\\text{\\ce{Cu(s)}}{}+{}\\text{\\ce{2Ag+(aq)}}{}\\longrightarrow{}\\text{\\ce{Cu^2+(aq)}}{}+{}\\text{\\ce{2Ag(s)}}"}
+{"parts": ["\\ce{Zn(s)}", "${}\\longrightarrow{}$", "\\ce{Zn^2+(aq)}", "${}+{}$", "\\ce{2e-}"], "before": "\\text{\\ce{Zn(s)}}{}\\longrightarrow{}\\text{\\ce{Zn^2+(aq)}}{}+{}\\text{\\ce{2e-}}"}
+{"parts": ["96{,}485 C per mol e$^-$"], "before": "\\text{96{,}485 C per mol e}^-"}
+{"parts": ["\\ce{Zn^2+(aq)}", "$\\;+\\;$", "\\ce{Cu(s)}", "$\\;\\longrightarrow\\;$", "\\ce{Zn(s)}", "$\\;+\\;$", "\\ce{Cu^2+(aq)}"], "before": "\\text{\\ce{Zn^2+(aq)}}\\;+\\;\\text{\\ce{Cu(s)}}\\;\\longrightarrow\\;\\text{\\ce{Zn(s)}}\\;+\\;\\text{\\ce{Cu^2+(aq)}}"}
+{"parts": ["less than one Cu$^{2+}$ ion left in a 100 mL beaker"], "before": "\\text{less than one Cu}^{2+}\\text{ ion left in a 100 mL beaker}"}
+{"parts": ["\\emph{at} $a$ --- only what happens \\emph{near} $a$"], "before": "\\text{\\emph{at} }a\\text{ --- only what happens \\emph{near} }a"}
+{"parts": ["--- which \\emph{reverses} the order: $\\tfrac12 > \\tfrac13$ although $2 < 3$"], "before": "\\text{--- which \\emph{reverses} the order: }\\tfrac12 > \\tfrac13\\text{ although }2 < 3"}
+{"parts": ["divide every term by $x^{2}$"], "before": "\\text{divide every term by }x^{2}"}
+{"parts": ["$\\Rightarrow\\ x=a$ is a \\textbf{vertical asymptote}"], "before": "\\Rightarrow\\ x=a\\text{ is a \\textbf{vertical asymptote}}"}
+{"parts": ["$\\frac{dy}{dt} > 0$: the ladder climbs the wall"], "before": "\\frac{dy}{dt} > 0\\text{: the ladder climbs the wall}"}
+{"parts": ["Find the critical points of $f(x) = x^{3} - 6x^{2} + 9x$"], "before": "\\text{Find the critical points of }f(x) = x^{3} - 6x^{2} + 9x"}
+{"parts": ["\\textbf{3.}\\quad find $x$ where ", "$f'(x)$ is undefined", ", but $f(x)$ is"], "before": "\\text{\\textbf{3.}\\quad find }x\\text{ where }f'(x)\\text{ is undefined}\\text{, but }f(x)\\text{ is}"}
+{"parts": ["$\\Rightarrow$ trapezoid \\textbf{over}"], "before": "\\Rightarrow\\text{ trapezoid \\textbf{over}}"}
+{"parts": ["same bend $\\Rightarrow$ midpoint \\textbf{under}"], "before": "\\text{same bend }\\Rightarrow\\text{ midpoint \\textbf{under}}"}
+{"parts": ["Make the return trip\\\\ count \\emph{for} us --- how?"], "before": "\\text{Make the return trip}\\\\\\text{ count \\emph{for} us --- how?}"}
+{"parts": ["\\textbf{2.}\\; Write $A$ in terms of $s$, then in terms of $x$"], "before": "\\text{\\textbf{2.}\\; Write }A\\text{ in terms of }s\\text{, then in terms of }x"}
+{"parts": ["Since 2019 $N_A$ is fixed at exactly $6.02214076\\times10^{23}$ mol$^{-1}$; the amu--gram match still holds to better than 1 part in $10^9$."], "before": "\\text{Since 2019 }N_A\\text{ is fixed at exactly }6.02214076\\times10^{23}\\text{ mol}^{-1}\\text{; the amu--gram match still holds to better than 1 part in }10^9\\text{.}"}
+{"parts": ["next: elimination --- actually finding $\\mathbf{x}$"], "before": "\\text{next: elimination --- actually finding }\\mathbf{x}"}
+{"parts": ["0 free:\\\\just $\\mathbf{0}$"], "before": "\\text{0 free:}\\\\\\text{just }\\mathbf{0}"}
+{"parts": ["in $\\mathbb{R}^3$:\\ \\ $\\{\\mathbf{0}\\}$,\\ \\ lines through $\\mathbf{0}$,\\ \\ ", "planes through $\\mathbf{0}$", ",\\ \\ all of $\\mathbb{R}^3$"], "before": "\\text{in }\\mathbb{R}^3\\text{:\\ \\ }\\{\\mathbf{0}\\}\\text{,\\ \\ lines through }\\mathbf{0}\\text{,\\ \\ }\\text{planes through }\\mathbf{0}\\text{,\\ \\ all of }\\mathbb{R}^3"}
+{"parts": ["a line through $\\mathbf{0}$"], "before": "\\text{a line through }\\mathbf{0}"}
+{"parts": ["$N(A) = \\{\\mathbf{0}\\}$"], "before": "N(A) = \\{\\mathbf{0}\\}"}
+{"parts": ["row space $C(A^{\\mathsf T})$: a line"], "before": "\\text{row space }C(A^{\\mathsf T})\\text{: a line}"}
+{"parts": ["$C(A^{\\mathsf T})$"], "before": "C(A^{\\mathsf T})"}
+{"parts": ["the row space $C(A^{\\mathsf T})$"], "before": "\\text{the row space }C(A^{\\mathsf T})"}
+{"parts": ["$A^{\\mathsf T}A$ invertible $\\iff$ the columns of $A$ are independent"], "before": "A^{\\mathsf T}A\\text{ invertible }\\iff\\text{ the columns of }A\\text{ are independent}"}
+{"parts": ["a 50-dim subspace of $\\mathbb{R}^{100}$"], "before": "\\text{a 50-dim subspace of }\\mathbb{R}^{100}"}
+{"parts": ["a plane in $\\mathbb{R}^3$"], "before": "\\text{a plane in }\\mathbb{R}^3"}
+{"parts": ["$A^{\\mathsf{T}}\\!A$ is $2\\times 2$, and invertible"], "before": "A^{\\mathsf{T}}\\!A\\text{ is }2\\times 2\\text{, and invertible}"}
+{"parts": ["$M_{ij}$: cross out row $i$, column $j$"], "before": "M_{ij}\\text{: cross out row }i\\text{, column }j"}
+{"parts": ["\\textbf{Markov matrix:} every entry $\\ge 0$, every column sums to $1$"], "before": "\\text{\\textbf{Markov matrix:} every entry }\\ge 0\\text{, every column sums to }1"}
+{"parts": ["$b=2$: positive \\emph{semi}definite"], "before": "b=2\\text{: positive \\emph{semi}definite}"}
+{"parts": ["speed at the instant $t = 1$: \\; $2\\ \\mathrm{m/s}$"], "before": "\\text{speed at the instant }t = 1\\text{: \\; }2\\ \\mathrm{m/s}"}
+{"parts": ["ice water, $0\\,^{\\circ}$C"], "before": "\\text{ice water, }0\\,^{\\circ}\\text{C}"}
+{"parts": ["N$_2$: $m = 4.65\\times10^{-26}$ kg, $T = 300$ K"], "before": "\\text{N}_2\\text{: }m = 4.65\\times10^{-26}\\text{ kg, }T = 300\\text{ K}"}
+{"parts": ["a tire: $N \\approx 2\\times10^{24}$"], "before": "\\text{a tire: }N \\approx 2\\times10^{24}"}
+{"parts": ["tire gauge shows $P - P_{\\text{atm}}$,\\\\ with $P_{\\text{atm}} \\approx$ 100 kPa"], "before": "\\text{tire gauge shows }P - P_{\\text{atm}}\\text{,}\\\\\\text{ with }P_{\\text{atm}} \\approx\\text{ 100 kPa}"}
+{"parts": ["$T_2 = -3\\,^{\\circ}$C $=$ 270 K"], "before": "T_2 = -3\\,^{\\circ}\\text{C }=\\text{ 270 K}"}
+{"parts": ["$N \\approx 2\\times10^{24}$: perfectly steady"], "before": "N \\approx 2\\times10^{24}\\text{: perfectly steady}"}
+{"parts": ["$600\\,\\mathrm{K}$"], "before": "600\\,\\mathrm{K}"}
+{"parts": ["isotherm, $300\\,\\mathrm{K}$"], "before": "\\text{isotherm, }300\\,\\mathrm{K}"}
+{"parts": ["countably infinite", ": there is a bijection with $\\mathbb{N}$"], "before": "\\text{countably infinite}\\text{: there is a bijection with }\\mathbb{N}"}
+{"parts": ["two-digit numbers. What is the least number of two-digit numbers"], "before": "\\text{two-digit numbers. What is the least number of two-digit numbers}"}
+{"parts": ["\\textbf{(A)} 6"], "before": "\\text{\\textbf{(A)} 6}"}
+{"parts": ["What is the maximum possible number of elements in $S$?"], "before": "\\text{What is the maximum possible number of elements in }S\\text{?}"}
+{"parts": ["more"], "before": "\\text{more}"}
+{"parts": ["All the high schools in a large school district are involved in a fundraiser"], "before": "\\text{All the high schools in a large school district are involved in a fundraiser}"}
+{"parts": ["15 yes"], "before": "\\text{15 yes}"}
+{"parts": ["\\textbf{(D)} ", "Happy", " snakes are not ", "purple", "."], "before": "\\text{\\textbf{(D)} }\\text{Happy}\\text{ snakes are not }\\text{purple}\\text{.}"}
+{"parts": ["\\textbf{(B)} ", "Purple", " snakes are ", "happy", "."], "before": "\\text{\\textbf{(B)} }\\text{Purple}\\text{ snakes are }\\text{happy}\\text{.}"}
+{"parts": ["\\textbf{(B)} 5"], "before": "\\text{\\textbf{(B)} 5}"}
+{"parts": ["\\textbf{(E)} 206"], "before": "\\text{\\textbf{(E)} 206}"}
+{"parts": ["Amy $4$"], "before": "\\text{Amy }4"}
+{"parts": ["rescale, set equal"], "before": "\\text{rescale, set equal}"}
+{"parts": ["outside the circle of radius $1$. An example with"], "before": "\\text{outside the circle of radius }1\\text{. An example with}"}
+{"parts": ["floor diagonal"], "before": "\\text{floor diagonal}"}
+{"parts": ["hiccup $n$ comes after ", "$n-1$", " gaps"], "before": "\\text{hiccup }n\\text{ comes after }n-1\\text{ gaps}"}
+{"parts": ["\\textbf{geometric sequence}"], "before": "\\text{\\textbf{geometric sequence}}"}
+{"parts": ["for $a<0$?"], "before": "\\text{for }a<0\\text{?}"}
+{"parts": ["mean ", "$7$"], "before": "\\text{mean }7"}
+{"parts": ["values of ", "$k$"], "before": "\\text{values of }k"}
+{"parts": ["He ends up going ", "back and forth between $A$ and $B$", " km from home. $|A-B|$?"], "before": "\\text{He ends up going }\\text{back and forth between }A\\text{ and }B\\text{ km from home. }|A-B|\\text{?}"}
+{"parts": ["O: 1, 3, 5, 7, 9 $\\to$ 5"], "before": "\\text{O: 1, 3, 5, 7, 9 }\\to\\text{ 5}"}
+{"parts": ["one choice, and then another"], "before": "\\text{one choice, and then another}"}
+{"parts": ["2023 AMC 10A, Problem \\#9 $\\cdot$ MAA AMC"], "before": "\\text{2023 AMC 10A, Problem \\#9 }\\cdot\\text{ MAA AMC}"}
+{"parts": ["big"], "before": "\\text{big}"}
+{"parts": ["A digital display shows the current date as an $8$-digit integer consisting of a"], "before": "\\text{A digital display shows the current date as an }8\\text{-digit integer consisting of a}"}
+{"parts": ["\\textbf{(A)}\\ 3"], "before": "\\text{\\textbf{(A)}\\ 3}"}
+{"parts": ["\\textbf{(C)}\\ 92"], "before": "\\text{\\textbf{(C)}\\ 92}"}
+{"parts": ["rule 1: siblings not side by side in a row"], "before": "\\text{rule 1: siblings not side by side in a row}"}
+{"parts": ["seating arrangements are possible for the trip?"], "before": "\\text{seating arrangements are possible for the trip?}"}
+{"parts": ["21"], "before": "\\text{21}"}
+{"parts": ["$= 60$"], "before": "= 60"}
+{"parts": ["row 7"], "before": "\\text{row 7}"}
+{"parts": ["friend 1"], "before": "\\text{friend 1}"}
+{"parts": ["$A$ of these"], "before": "A\\text{ of these}"}
+{"parts": ["$D$ equal the total number of downnos. What is ", "$|U-D|$", "?"], "before": "D\\text{ equal the total number of downnos. What is }|U-D|\\text{?}"}
+{"parts": ["No two elements of $S$ (repeats allowed) add to an element of $S$. Largest $|S|$?"], "before": "\\text{No two elements of }S\\text{ (repeats allowed) add to an element of }S\\text{. Largest }|S|\\text{?}"}
+{"parts": ["$6$ or $12$"], "before": "6\\text{ or }12"}
+{"parts": ["every chain holds exactly one"], "before": "\\text{every chain holds exactly one}"}
+{"parts": ["T"], "before": "\\text{T}"}
+{"parts": ["exactly 3 white, 3 black"], "before": "\\text{exactly 3 white, 3 black}"}
+{"parts": ["A wins"], "before": "\\text{A wins}"}
+{"parts": ["Cara"], "before": "\\text{Cara}"}
+{"parts": ["lattice points"], "before": "\\text{lattice points}"}
+{"parts": ["What is $d$ to the nearest tenth?"], "before": "\\text{What is }d\\text{ to the nearest tenth?}"}
+{"parts": ["slow way: test"], "before": "\\text{slow way: test}"}
+{"parts": ["how many ways can the farmer choose crops to plant in each of the four sections"], "before": "\\text{how many ways can the farmer choose crops to plant in each of the four sections}"}
+{"parts": ["each new tile starts with"], "before": "\\text{each new tile starts with}"}
+{"parts": ["$15$ numbers: more than one set holds"], "before": "15\\text{ numbers: more than one set holds}"}
+{"parts": ["last three digits"], "before": "\\text{last three digits}"}
+{"parts": ["2021 AMC 10B, Problem \\#16 $\\cdot$ MAA AMC"], "before": "\\text{2021 AMC 10B, Problem \\#16 }\\cdot\\text{ MAA AMC}"}
+{"parts": ["pair: 18 cells"], "before": "\\text{pair: 18 cells}"}
+{"parts": ["\\textbf{(A)} 1010"], "before": "\\text{\\textbf{(A)} 1010}"}
+{"parts": ["\\textbf{(D)} 1013"], "before": "\\text{\\textbf{(D)} 1013}"}
+{"parts": ["\\textbf{(A)}\\ 7", "\\qquad", "\\textbf{(B)}\\ 1", "\\qquad", "\\textbf{(C)}\\ 9", "\\qquad", "\\textbf{(D)}\\ 5", "\\qquad", "\\textbf{(E)}\\ 3"], "before": "\\text{\\textbf{(A)}\\ 7}\\text{\\qquad}\\text{\\textbf{(B)}\\ 1}\\text{\\qquad}\\text{\\textbf{(C)}\\ 9}\\text{\\qquad}\\text{\\textbf{(D)}\\ 5}\\text{\\qquad}\\text{\\textbf{(E)}\\ 3}"}
+{"parts": ["a perfect cube: every exponent is a multiple of 3"], "before": "\\text{a perfect cube: every exponent is a multiple of 3}"}
+{"parts": ["$M+1213$ and $M+3773$ are both perfect squares, $M$ greatest. Units digit of $M$?"], "before": "M+1213\\text{ and }M+3773\\text{ are both perfect squares, }M\\text{ greatest. Units digit of }M\\text{?}"}
+{"parts": ["\\textbf{(B)}\\ 9"], "before": "\\text{\\textbf{(B)}\\ 9}"}
+{"parts": ["In a table tennis tournament, every participant played every other"], "before": "\\text{In a table tennis tournament, every participant played every other}"}
+{"parts": ["by right-handed players. (There were no ties and no ambidextrous"], "before": "\\text{by right-handed players. (There were no ties and no ambidextrous}"}
+{"parts": ["\\textbf{(E)} 27"], "before": "\\text{\\textbf{(E)} 27}"}
+{"parts": ["$8$th, $12$th, $\\ldots$ digits from the left in what remained), and then erased"], "before": "8\\text{th, }12\\text{th, }\\ldots\\text{ digits from the left in what remained), and then erased}"}
+{"parts": ["\\textbf{(A)}\\ 160"], "before": "\\text{\\textbf{(A)}\\ 160}"}
+{"parts": ["draw the center $I$"], "before": "\\text{draw the center }I"}
+{"parts": ["If there isn't one, which ", "segment", " would make one?"], "before": "\\text{If there isn't one, which }\\text{segment}\\text{ would make one?}"}
+{"parts": ["circle, the ", "centroid", " (center of mass) of $\\triangle ABC$"], "before": "\\text{circle, the }\\text{centroid}\\text{ (center of mass) of }\\triangle ABC"}
+{"parts": ["split"], "before": "\\text{split}"}
+{"parts": ["divisible by the square of any prime. What is $a+b+c$?"], "before": "\\text{divisible by the square of any prime. What is }a+b+c\\text{?}"}
+{"parts": ["\\textbf{zero slope}"], "before": "\\text{\\textbf{zero slope}}"}
+{"parts": ["the center: 1"], "before": "\\text{the center: 1}"}
+{"parts": ["mirror swaps:"], "before": "\\text{mirror swaps:}"}
+{"parts": ["$B$ = base area"], "before": "B\\text{ = base area}"}
+{"parts": ["2014"], "before": "\\text{2014}"}
+{"parts": ["625"], "before": "\\text{625}"}
+{"parts": ["circles"], "before": "\\text{circles}"}
+{"parts": ["97"], "before": "\\text{97}"}
+{"parts": ["second tool: opposite angles"], "before": "\\text{second tool: opposite angles}"}
+{"parts": ["\\textbf{(E)}~15"], "before": "\\text{\\textbf{(E)}~15}"}
+{"parts": ["exactly $3$ of the other $9$ people: the $2$ people standing next to her or him,"], "before": "\\text{exactly }3\\text{ of the other }9\\text{ people: the }2\\text{ people standing next to her or him,}"}
+{"parts": ["I. If $\\gcd(a,14)=1$ or $\\gcd(b,15)=1$ or both, then $\\gcd(c,210)=1$."], "before": "\\text{I. If }\\gcd(a,14)=1\\text{ or }\\gcd(b,15)=1\\text{ or both, then }\\gcd(c,210)=1\\text{.}"}
+{"parts": ["velocities: shift by the frame's velocity"], "before": "\\text{velocities: shift by the frame's velocity}"}
+{"parts": ["velocities along one line add when the inner subscripts match"], "before": "\\text{velocities along one line add when the inner subscripts match}"}
+{"parts": ["whole thing for the shared $a$; one part for a force between parts"], "before": "\\text{whole thing for the shared }a\\text{; one part for a force between parts}"}
+{"parts": ["one part: the force between"], "before": "\\text{one part: the force between}"}
+{"parts": ["the sign comes from the declared sense"], "before": "\\text{the sign comes from the declared sense}"}
+{"parts": ["a sign, before any equation --- as we declared an axis"], "before": "\\text{a sign, before any equation --- as we declared an axis}"}
+{"parts": ["a hoop"], "before": "\\text{a hoop}"}
+{"parts": ["electron drift"], "before": "\\text{electron drift}"}
+{"parts": ["nm"], "before": "\\text{nm}"}
+{"parts": ["long tail"], "before": "\\text{long tail}"}
+{"parts": ["hotter"], "before": "\\text{hotter}"}
+{"parts": ["reads low --- why?"], "before": "\\text{reads low --- why?}"}
+{"parts": ["1.0 kg water"], "before": "\\text{1.0 kg water}"}
+{"parts": ["left: 1 \\quad right: 3"], "before": "\\text{left: 1 \\quad right: 3}"}
+{"parts": ["left: 32"], "before": "\\text{left: 32}"}
+{"parts": ["left: 29"], "before": "\\text{left: 29}"}
+{"parts": ["Second law: the entropy of an isolated system never decreases."], "before": "\\text{Second law: the entropy of an isolated system never decreases.}"}
+{"parts": ["left\\,|\\,right"], "before": "\\text{left\\,|\\,right}"}
+{"parts": ["heavier"], "before": "\\text{heavier}"}
+{"parts": ["O: 1 of 3"], "before": "\\text{O: 1 of 3}"}
+{"parts": ["1.000 g sample"], "before": "\\text{1.000 g sample}"}
+{"parts": ["glacier: 11.19\\% H"], "before": "\\text{glacier: 11.19\\% H}"}
+{"parts": ["from the powder?"], "before": "\\text{from the powder?}"}
+{"parts": ["He"], "before": "\\text{He}"}
+{"parts": ["Tl"], "before": "\\text{Tl}"}
+{"parts": ["$+37$"], "before": "+37"}
+{"parts": ["7733"], "before": "\\text{7733}"}
+{"parts": ["244 pm"], "before": "\\text{244 pm}"}
+{"parts": ["128 pm"], "before": "\\text{128 pm}"}
+{"parts": ["charge the visitor feels:"], "before": "\\text{charge the visitor feels:}"}
+{"parts": ["1.3"], "before": "\\text{1.3}"}
+{"parts": ["copper atoms"], "before": "\\text{copper atoms}"}
+{"parts": ["\\ce{MgO}"], "before": "\\text{\\ce{MgO}}"}
+{"parts": ["held in the gap"], "before": "\\text{held in the gap}"}
+{"parts": ["electrons left:"], "before": "\\text{electrons left:}"}
+{"parts": ["unpaired electron"], "before": "\\text{unpaired electron}"}
+{"parts": ["bond order"], "before": "\\text{bond order}"}
+{"parts": ["ethene"], "before": "\\text{ethene}"}
+{"parts": ["trans"], "before": "\\text{trans}"}
+{"parts": ["linear"], "before": "\\text{linear}"}
+{"parts": ["$\\checkmark$ yes"], "before": "\\checkmark\\text{ yes}"}
+{"parts": ["same nudge on every atom"], "before": "\\text{same nudge on every atom}"}
+{"parts": ["hydrogen bond"], "before": "\\text{hydrogen bond}"}
+{"parts": ["contacts: 7"], "before": "\\text{contacts: 7}"}
+{"parts": ["what acts between two particles?"], "before": "\\text{what acts between two particles?}"}
+{"parts": ["1085\\,$^\\circ$C"], "before": "\\text{1085\\,}^\\circ\\text{C}"}
+{"parts": ["liquid water"], "before": "\\text{liquid water}"}
+{"parts": ["vapor pressure"], "before": "\\text{vapor pressure}"}
+{"parts": ["\\ce{Cu(s)}"], "before": "\\text{\\ce{Cu(s)}}"}
+{"parts": ["atm"], "before": "\\text{atm}"}
+{"parts": ["ideal"], "before": "\\text{ideal}"}
+{"parts": ["250.0 mL"], "before": "\\text{250.0 mL}"}
+{"parts": ["0.75 L"], "before": "\\text{0.75 L}"}
+{"parts": ["sugar: a molecular solute"], "before": "\\text{sugar: a molecular solute}"}
+{"parts": ["photon energy"], "before": "\\text{photon energy}"}
+{"parts": ["photons"], "before": "\\text{photons}"}
+{"parts": ["1 mm"], "before": "\\text{1 mm}"}
+{"parts": ["calcium chloride"], "before": "\\text{calcium chloride}"}
+{"parts": ["in every bond, both shared"], "before": "\\text{in every bond, both shared}"}
+{"parts": ["a proton moves"], "before": "\\text{a proton moves}"}
+{"parts": ["only attractions between particles change"], "before": "\\text{only attractions between particles change}"}
+{"parts": ["\\ce{H3O+}"], "before": "\\text{\\ce{H3O+}}"}
+{"parts": ["family 2"], "before": "\\text{family 2}"}
+{"parts": ["its charge"], "before": "\\text{its charge}"}
+{"parts": ["forward: how much can it make?"], "before": "\\text{forward: how much can it make?}"}
+{"parts": ["eggs: 3"], "before": "\\text{eggs: 3}"}
+{"parts": ["V(\\ce{H2}) = 1.09 L"], "before": "\\text{V(\\ce{H2}) = 1.09 L}"}
+{"parts": ["V(\\ce{H2}) = 0.45 L"], "before": "\\text{V(\\ce{H2}) = 0.45 L}"}
+{"parts": ["V(\\ce{H2}) = 0.93 L"], "before": "\\text{V(\\ce{H2}) = 0.93 L}"}
+{"parts": ["V(\\ce{H2}) = 0.36 L"], "before": "\\text{V(\\ce{H2}) = 0.36 L}"}
+{"parts": ["V(\\ce{H2}) = 0.01 L"], "before": "\\text{V(\\ce{H2}) = 0.01 L}"}
+{"parts": ["V added $=$ 18.09 mL"], "before": "\\text{V added }=\\text{ 18.09 mL}"}
+{"parts": ["V added $=$ 16.53 mL"], "before": "\\text{V added }=\\text{ 16.53 mL}"}
+{"parts": ["$n$"], "before": "n"}
+{"parts": ["V added $=$ 2.62 mL"], "before": "\\text{V added }=\\text{ 2.62 mL}"}
+{"parts": ["V added $=$ 0.08 mL"], "before": "\\text{V added }=\\text{ 0.08 mL}"}
+{"parts": ["V added $=$ 0.14 mL"], "before": "\\text{V added }=\\text{ 0.14 mL}"}
+{"parts": ["V added $=$ 18.26 mL"], "before": "\\text{V added }=\\text{ 18.26 mL}"}
+{"parts": ["\\ce{NH3}: 4"], "before": "\\text{\\ce{NH3}: 4}"}
+{"parts": ["\\ce{N2}: 2"], "before": "\\text{\\ce{N2}: 2}"}
+{"parts": ["14.01 g"], "before": "\\text{14.01 g}"}
+{"parts": ["came from the water"], "before": "\\text{came from the water}"}
+{"parts": ["neutral"], "before": "\\text{neutral}"}
+{"parts": ["1. split: ", "the half that gives", ", ", "the half that takes"], "before": "\\text{1. split: }\\text{the half that gives}\\text{, }\\text{the half that takes}"}
+{"parts": ["where do the 4 O atoms go?"], "before": "\\text{where do the 4 O atoms go?}"}
+{"parts": ["32\\,$^\\circ$C"], "before": "\\text{32\\,}^\\circ\\text{C}"}
+{"parts": ["$\\Delta t = 10$ s"], "before": "\\Delta t = 10\\text{ s}"}
+{"parts": ["34\\,$^\\circ$C"], "before": "\\text{34\\,}^\\circ\\text{C}"}
+{"parts": ["$\\bullet$ higher concentration"], "before": "\\bullet\\text{ higher concentration}"}
+{"parts": ["units of $k$"], "before": "\\text{units of }k"}
+{"parts": ["half the [A], half the steepness"], "before": "\\text{half the [A], half the steepness}"}
+{"parts": ["hot W surface: every site already taken"], "before": "\\text{hot W surface: every site already taken}"}
+{"parts": ["lasts about one vibration"], "before": "\\text{lasts about one vibration}"}
+{"parts": ["how often molecules meet"], "before": "\\text{how often molecules meet}"}
+{"parts": ["reacts!"], "before": "\\text{reacts!}"}
+{"parts": ["reverse"], "before": "\\text{reverse}"}
+{"parts": ["s"], "before": "\\text{s}"}
+{"parts": ["step 2 (fast)"], "before": "\\text{step 2 (fast)}"}
+{"parts": ["step 1 is rate-determining"], "before": "\\text{step 1 is rate-determining}"}
+{"parts": ["methanol"], "before": "\\text{methanol}"}
+{"parts": ["most hits"], "before": "\\text{most hits}"}
+{"parts": ["\\ce{4Fe(s) + 3O2(g) -> 2Fe2O3(s)}"], "before": "\\text{\\ce{4Fe(s) + 3O2(g) -> 2Fe2O3(s)}}"}
+{"parts": ["a bit of plastic"], "before": "\\text{a bit of plastic}"}
+{"parts": ["energy carried back into the warm block"], "before": "\\text{energy carried back into the warm block}"}
+{"parts": ["same start, same end $\\Rightarrow$ same $\\Delta H$"], "before": "\\text{same start, same end }\\Rightarrow\\text{ same }\\Delta H"}
+{"parts": ["within 1\\%"], "before": "\\text{within 1\\%}"}
+{"parts": ["2 O=O"], "before": "\\text{2 O=O}"}
+{"parts": ["target:"], "before": "\\text{target:}"}
+{"parts": ["forward rate"], "before": "\\text{forward rate}"}
+{"parts": ["concentration (M)"], "before": "\\text{concentration (M)}"}
+{"parts": ["the real flask settles in"], "before": "\\text{the real flask settles in}"}
+{"parts": ["solids and pure liquids: left out of $Q$ and $K$"], "before": "\\text{solids and pure liquids: left out of }Q\\text{ and }K"}
+{"parts": ["the intermediate drops out"], "before": "\\text{the intermediate drops out}"}
+{"parts": ["first box, 6--6--0:"], "before": "\\text{first box, 6--6--0:}"}
+{"parts": ["exact ratio: single steps only \\quad direction from $Q_c$ vs $K_c$: every reaction"], "before": "\\text{exact ratio: single steps only \\quad direction from }Q_c\\text{ vs }K_c\\text{: every reaction}"}
+{"parts": ["water alone"], "before": "\\text{water alone}"}
+{"parts": ["cooling favors the exothermic direction"], "before": "\\text{cooling favors the exothermic direction}"}
+{"parts": ["each AgCl that dissolves adds"], "before": "\\text{each AgCl that dissolves adds}"}
+{"parts": ["salt water:"], "before": "\\text{salt water:}"}
+{"parts": ["pure liquid: left out"], "before": "\\text{pure liquid: left out}"}
+{"parts": ["negligible"], "before": "\\text{negligible}"}
+{"parts": ["\\ce{CH3COONa(aq)}"], "before": "\\text{\\ce{CH3COONa(aq)}}"}
+{"parts": ["keeps 74 in 75"], "before": "\\text{keeps 74 in 75}"}
+{"parts": ["$\\Rightarrow$ a buffer"], "before": "\\Rightarrow\\text{ a buffer}"}
+{"parts": ["equivalence pH 8.25 $>$ 7: conjugate base of a weak acid"], "before": "\\text{equivalence pH 8.25 }>\\text{ 7: conjugate base of a weak acid}"}
+{"parts": ["\\ce{ClCH2COOH}"], "before": "\\text{\\ce{ClCH2COOH}}"}
+{"parts": ["\\ce{C2H5OH}"], "before": "\\text{\\ce{C2H5OH}}"}
+{"parts": ["133 pm"], "before": "\\text{133 pm}"}
+{"parts": ["phenolphthalein"], "before": "\\text{phenolphthalein}"}
+{"parts": ["weaker acid"], "before": "\\text{weaker acid}"}
+{"parts": ["2 of each"], "before": "\\text{2 of each}"}
+{"parts": ["Henderson--Hasselbalch"], "before": "\\text{Henderson--Hasselbalch}"}
+{"parts": ["\\ce{Br^-}"], "before": "\\text{\\ce{Br^-}}"}
+{"parts": ["net: precipitates"], "before": "\\text{net: precipitates}"}
+{"parts": ["1 mol of gas"], "before": "\\text{1 mol of gas}"}
+{"parts": ["log, in air"], "before": "\\text{log, in air}"}
+{"parts": ["\\ce{A(g) <=> B(g)}"], "before": "\\text{\\ce{A(g) <=> B(g)}}"}
+{"parts": ["sign can go either way"], "before": "\\text{sign can go either way}"}
+{"parts": ["ions apart"], "before": "\\text{ions apart}"}
+{"parts": ["sugar step"], "before": "\\text{sugar step}"}
+{"parts": ["\\ce{6CO2(g)}", "\\ce{+}", "\\ce{6H2O(l)}", "\\ce{->}", "\\ce{C6H12O6(s)}", "\\ce{+}", "\\ce{6O2(g)}"], "before": "\\text{\\ce{6CO2(g)}}\\text{\\ce{+}}\\text{\\ce{6H2O(l)}}\\text{\\ce{->}}\\text{\\ce{C6H12O6(s)}}\\text{\\ce{+}}\\text{\\ce{6O2(g)}}"}
+{"parts": ["same J per C:\\0.46 V"], "before": "\\text{same J per C:\\0.46 V}"}
+{"parts": ["in the beaker: heat"], "before": "\\text{in the beaker: heat}"}
+{"parts": ["cathode: \\ce{Cu^2+(aq) + 2e- -> Cu(s)}"], "before": "\\text{cathode: \\ce{Cu^2+(aq) + 2e- -> Cu(s)}}"}
+{"parts": ["$2\\times$ zinc: $2\\times$ the charge"], "before": "2\\times\\text{ zinc: }2\\times\\text{ the charge}"}
+{"parts": ["voltage: the same ($Q$ unchanged)"], "before": "\\text{voltage: the same (}Q\\text{ unchanged)}"}
+{"parts": ["which variable moves, and where to"], "before": "\\text{which variable moves, and where to}"}
+{"parts": ["sides disagree $\\Rightarrow$ no limit"], "before": "\\text{sides disagree }\\Rightarrow\\text{ no limit}"}
+{"parts": ["and $\\sin x > 0$ on $0 < x < \\pi/2$, so nothing flips"], "before": "\\text{and }\\sin x > 0\\text{ on }0 < x < \\pi/2\\text{, so nothing flips}"}
+{"parts": ["discontinuous at $x = 2$"], "before": "\\text{discontinuous at }x = 2"}
+{"parts": ["top heavier: no horizontal asymptote"], "before": "\\text{top heavier: no horizontal asymptote}"}
+{"parts": ["suspects: where $q(a)=0$"], "before": "\\text{suspects: where }q(a)=0"}
+{"parts": ["continuous: one unbroken stroke"], "before": "\\text{continuous: one unbroken stroke}"}
+{"parts": ["multiply out"], "before": "\\text{multiply out}"}
+{"parts": ["run $=1$"], "before": "\\text{run }=1"}
+{"parts": ["the work was the rewriting"], "before": "\\text{the work was the rewriting}"}
+{"parts": ["from expanding:"], "before": "\\text{from expanding:}"}
+{"parts": ["algebra"], "before": "\\text{algebra}"}
+{"parts": ["read it like this:"], "before": "\\text{read it like this:}"}
+{"parts": ["an average rate"], "before": "\\text{an average rate}"}
+{"parts": ["in units of $f$, per unit of $x$"], "before": "\\text{in units of }f\\text{, per unit of }x"}
+{"parts": ["``over'' an interval"], "before": "\\text{``over'' an interval}"}
+{"parts": ["L/min"], "before": "\\text{L/min}"}
+{"parts": ["the same everywhere"], "before": "\\text{the same everywhere}"}
+{"parts": ["$x^2$: multiply, and you are done"], "before": "x^2\\text{: multiply, and you are done}"}
+{"parts": ["local min"], "before": "\\text{local min}"}
+{"parts": ["minus to plus"], "before": "\\text{minus to plus}"}
+{"parts": ["to simplify --- every point satisfies it"], "before": "\\text{to simplify --- every point satisfies it}"}
+{"parts": ["two views of one thing"], "before": "\\text{two views of one thing}"}
+{"parts": ["the second half of calculus"], "before": "\\text{the second half of calculus}"}
+{"parts": ["a whole number, with no $\\pi$ in it"], "before": "\\text{a whole number, with no }\\pi\\text{ in it}"}
+{"parts": ["part 1"], "before": "\\text{part 1}"}
+{"parts": ["one condition picks one curve"], "before": "\\text{one condition picks one curve}"}
+{"parts": ["antidifferentiate"], "before": "\\text{antidifferentiate}"}
+{"parts": ["$\\deg 2 \\ge \\deg 1$ --- top-heavy"], "before": "\\deg 2 \\ge \\deg 1\\text{ --- top-heavy}"}
+{"parts": ["the rules integrate --- the algebra decides which rule gets to run"], "before": "\\text{the rules integrate --- the algebra decides which rule gets to run}"}
+{"parts": ["carbon-14, decaying"], "before": "\\text{carbon-14, decaying}"}
+{"parts": ["if $f$ is ", "continuous", " on $[a,b]$ \\dots"], "before": "\\text{if }f\\text{ is }\\text{continuous}\\text{ on }[a,b]\\text{ \\dots}"}
+{"parts": ["next: spin the region instead of stacking slices"], "before": "\\text{next: spin the region instead of stacking slices}"}
+{"parts": ["radius $=$ distance from the axis to the far edge"], "before": "\\text{radius }=\\text{ distance from the axis to the far edge}"}
+{"parts": ["H-1: 99.99\\%"], "before": "\\text{H-1: 99.99\\%}"}
+{"parts": ["one mole"], "before": "\\text{one mole}"}
+{"parts": ["17 p + 20 n"], "before": "\\text{17 p + 20 n}"}
+{"parts": ["amount (mol)"], "before": "\\text{amount (mol)}"}
+{"parts": ["upper triangular: a subspace"], "before": "\\text{upper triangular: a subspace}"}
+{"parts": ["3 equations, 4 unknowns"], "before": "\\text{3 equations, 4 unknowns}"}
+{"parts": ["dim $r$"], "before": "\\text{dim }r"}
+{"parts": ["and what does that buy us?"], "before": "\\text{and what does that buy us?}"}
+{"parts": ["2. exchange rows or columns $\\Rightarrow$ sign flips"], "before": "\\text{2. exchange rows or columns }\\Rightarrow\\text{ sign flips}"}
+{"parts": ["$b=2$: a trough"], "before": "b=2\\text{: a trough}"}
+{"parts": ["pure frequencies"], "before": "\\text{pure frequencies}"}
+{"parts": ["how heat then flows: a later course"], "before": "\\text{how heat then flows: a later course}"}
+{"parts": ["then ", "$A$", " is differentiable, and ", "$A'(x) = $", "$f(x)$", "."], "before": "\\text{then }A\\text{ is differentiable, and }A'(x) = f(x)\\text{.}"}
+{"parts": ["accumulate"], "before": "\\text{accumulate}"}
+{"parts": ["how $A$ bends"], "before": "\\text{how }A\\text{ bends}"}
+{"parts": ["the work--energy theorem"], "before": "\\text{the work--energy theorem}"}
+{"parts": ["pick one frame --- use it for every piece of the calculation"], "before": "\\text{pick one frame --- use it for every piece of the calculation}"}
+{"parts": ["N$_2$, 300 K"], "before": "\\text{N}_2\\text{, 300 K}"}
+{"parts": ["constant $P$, heated"], "before": "\\text{constant }P\\text{, heated}"}
+{"parts": ["on wall"], "before": "\\text{on wall}"}
+{"parts": ["bar = average over the molecules"], "before": "\\text{bar = average over the molecules}"}
+{"parts": ["248 molecules"], "before": "\\text{248 molecules}"}
+{"parts": ["583 molecules"], "before": "\\text{583 molecules}"}
+{"parts": ["3924 molecules"], "before": "\\text{3924 molecules}"}
+{"parts": ["1060 molecules"], "before": "\\text{1060 molecules}"}
+{"parts": ["162 molecules"], "before": "\\text{162 molecules}"}
+{"parts": ["657 molecules"], "before": "\\text{657 molecules}"}
+{"parts": ["720 molecules"], "before": "\\text{720 molecules}"}
+{"parts": ["3849 molecules"], "before": "\\text{3849 molecules}"}
+{"parts": ["307 molecules"], "before": "\\text{307 molecules}"}
+{"parts": ["warmer air $\\to$ ?"], "before": "\\text{warmer air }\\to\\text{ ?}"}
+{"parts": ["(molecules at rest, in this model)"], "before": "\\text{(molecules at rest, in this model)}"}
+{"parts": ["real gases liquefy first: this is the ideal-gas extrapolation"], "before": "\\text{real gases liquefy first: this is the ideal-gas extrapolation}"}
+{"parts": ["finite unions"], "before": "\\text{finite unions}"}

@@ -1,0 +1,20 @@
+{
+  "project": "calcab-u4c05-lhospital",
+  "scene": "S05_LocalLinearity",
+  "translation_sdk": "b60c79f4b",
+  "translation_sha256": "bfa8999876a92d2277c751331e2daa2c4745eedc9d260e58493ea6dd81f2c15b",
+  "frames": 2394,
+  "fps": 30,
+  "size": [
+    1920,
+    1080
+  ],
+  "max_reference_pts_offset_frames": 0.0,
+  "reference_sha256": {
+    "scenes.py": "b7b2565b89a2551d8c97709820b0fa0a421220e23a0943b24d837b9ea2a43ab7",
+    "style.py": "42213e61994372df5cc6fe33ad28c35956da1be058fffa459078e70d4f4c8ef4",
+    "media/videos/scenes/1080p30/S05_LocalLinearity.mp4": "a58391d0bd22249d6a5a18b130cb1f7c4b8ff1dcd0b96f7d9a48b5beab44559b",
+    "beat.py": "825ae74e2594700bb87e37d2f2dbb0e7406f590313d5ba3b50d9ffe9a445f916",
+    "narration.py": "59122396c5836db5a823b298a458ab84c005f8e899f111498963d88aa1e767c7"
+  }
+}

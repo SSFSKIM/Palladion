@@ -1,0 +1,55 @@
+{
+  "project": "calcab-u7c03-separation",
+  "scene": "S16_Recap",
+  "scope": "Full visual shot from the owner's AP Calculus AB chapter on separation of variables; the panel's development slot (perf/c11/panel/manifest.json), ported to the public SDK. Not a clip of the concatenated film.",
+  "origin": {
+    "directory_in_reference_set": "calcab-u7c03-separation/source/",
+    "chapter": "https://media.opencognita.org/videos/calc-ab/calcab-u7c03-separation.mp4",
+    "producer_revision": "2aa177a",
+    "manim_ce_image_pin": "0.20.1",
+    "entry": "scenes.py:1534-1612",
+    "dependencies": "style.py:24-37,59,79-115,118-122; storyboard.md:431-455 (narration, by word count); audio/durations.json:S16_Recap; scene_checks.py:1147-1227 (guard_fades, a layout check, not ported)",
+    "sha256": {
+      "scenes.py": "2501ec4801151848a6ce364687332cd1df4c018b710ebd4e267b5e3b95abfcae",
+      "style.py": "33018fae186d36c215938fc9d53da5706543b5270b22eb797f880db5f723606a",
+      "storyboard.md": "0db9e9b924d7df9f26be780b19a65ed895a8bb9febb9ee0e118a89ad09261b67",
+      "scene_checks.py": "d129d041ee4dfaa3f3e7e483a7ed567a49eddf3df587e80ff6f76daebccc26d4",
+      "audio/durations.json": "e4aecaa1f7015c084bc766ea6e5ec129f240248304fdbe46b6b8fd2f2adcf4bd",
+      "media/videos/scenes/1080p30/S16_Recap.mp4": "9515e4a82af09eb33e48c6c915a5eab676e2b6277e8876fa3226900cf42c6472"
+    }
+  },
+  "fps": 30,
+  "frames": 1439,
+  "size": [1920, 1080],
+  "reference_stream_seconds": 47.966667,
+  "features": [
+    "Eighteen plays on Manim's frame clock, placed by narration cues computed from word counts: 15 cue waits before them and a 10.87 s closing hold",
+    "Write of 12 text lines and one equation, glyph by glyph (outline, then fill); FadeIn with scale for five badges and with a shift for five miniatures",
+    "Five MathTex miniatures with per-part role colours (x gold, y blue, the constant violet, solutions green)",
+    "Indicate of the whole card: scale 1.03 and colour to INK, there and back; then dimming to 0.45 (which fills the hollow badge rings, as in Manim) while the foreshadow writes",
+    "Staggered rows: each row is left-aligned on a box that still holds its miniature at the origin, as in the source"
+  ],
+  "edit": {
+    "change": "\"taking the branch through that point\" to \"choosing the branch through that point\" in scene.py",
+    "intent": "Echo the narration's verb in move four's gloss without moving the card, changing any other row or retiming anything.",
+    "predicted": "Positions 0-676 keep their keys; 677-1438 change (the gloss's write, the pulse, the dimming and the hold). The longer gloss stays narrower than row two's, so the card's centring is unchanged.",
+    "observed": "suite.check with edits on the SDK of 50e0d43e8: 762 positions change, 677 through 1438; 450 distinct keys shared, 306 new. Position 677 (the write's alpha 0) changes key with an identical raster: 31 empty glyph reveals are drawn. Both pld-exact and pld-tier0 hybrid64 give the same 1080p float image across versions at 677 and different images at 678."
+  },
+  "alignment": {
+    "reference_method": "CPU decode of the scene movie, zero-based frame numbers. Play boundaries from frame differences (a Write's first stroke appears one frame after its play's start, at magnitudes above 150; the start frame itself differs only by encoder noise below 15). Layout and ink from the finished card, frame 993, at 1080p: boxes of pixels whose largest channel exceeds 50, glyphs merged into lines.",
+    "checks": [
+      "Total 1439 frames, and all 18 play starts (9, 81, 190, ..., 994, 1036) equal the movie's. The same timeline on the default clock builds 1445.",
+      "Every PDL-representable frame (1399 of 1439, at 480x270, pld-tier0 hybrid64) against the movie: frame-to-frame ink increments correlate best at lag 0 (0.740, against 0.710 at either neighbour). Each Write's active span matches (title 10-55 in both).",
+      "Finished card, port geometry against movie ink (1080p): ring centres within 3 px vertically, the rows' stagger within 4 px, the card 13-17 px left; miniatures centred at x = 1547 and within 8 px of the movie's widths; text widths and heights 0.92-1.06 of the movie's (mean 0.99).",
+      "Indicate at frame 1005: the first glyph of y dy = -x dx is (164.7, 218.5, 244.8), Manim's colour interpolation at smooth(22/42) = 0.56, in the package snapshot.",
+      "Separate 1080p CPU check of frames 994-1036, including all 40 fractional-colour positions. One step, SceneEvaluator snapshot -> tier0::overlay_lists with the evaluator's path resources at kFlattenTolerance -> one-thread Hybrid64 strip build (width 64) and resolve, RGB rounded to bytes over black. The 40 positions average 7.58 absolute RGB codes per channel against the decoded movie, worst frame 8.52, minimum ink IoU 0.202 at max channel >40. The weight and layout differences matter for pixel overlap. This is not an exact-area comparison.",
+      "Last frame: the badge rings filled with DIM_C at 0.45, the foreshadow at its place (lines centred at y = 883 and 997, as in the movie)."
+    ]
+  },
+  "limitations": [
+    "Silent. Narration only drives the timing; its cues are computed from the storyboard's word counts and the measured length, as the source does, so neither speech nor its files are needed.",
+    "Palladion Text (Latin Modern Roman) replaces the image's Pango default serif. One size factor (INK_SCALE 1.09) matches the ink boxes, but the face is lighter: text carries about 0.68 of the movie's ink, against 0.95-0.97 for the equations. Glyph shapes, spacing, hinting and antialiasing differ.",
+    "The CPU overlay converter refuses the 40 tweened frames of the pulse (995-1014 and 1016-1035): PDL v1 stores 8-bit colour codes. They required the direct CPU mirror rather than the exact-area path.",
+    "Validation used CPU evaluation and CPU rasterisation, not the GPU renderer, encoding or pixel parity."
+  ]
+}

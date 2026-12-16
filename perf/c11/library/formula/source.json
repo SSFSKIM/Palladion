@@ -1,0 +1,18 @@
+{
+  "project": "calcab-u8c05-disc-method",
+  "scene": "S04_Formula",
+  "translation_sdk": "b60c79f4b",
+  "translation_sha256": "e3db7eb589a2f5aa3d090859d3bdc2a71acff6f40911b14ebc7c5f3e267b3cb0",
+  "frames": 2490,
+  "fps": 30,
+  "size": [
+    1920,
+    1080
+  ],
+  "max_reference_pts_offset_frames": 0.0,
+  "reference_sha256": {
+    "scenes.py": "71b5681d90000efe040d0703016c74324bbc82df84dc1bde6e869e5d7608b472",
+    "style.py": "a3196dcedbb27feaa5c206fa3b05c711d329f26af96620d8d5fc7c2c33dee22c",
+    "media/videos/scenes/1080p30/S04_Formula.mp4": "3c7583bd95f30f85c0971430e3d051aa6e88cbe76289af76562f9429ecc97872"
+  }
+}
