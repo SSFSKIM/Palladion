@@ -203,6 +203,10 @@ struct Result {
   // The kinds of transition taken (an action's kind with the event or effect it carries: transitionKind).
   std::set<std::uint32_t> kinds;
   std::uint32_t walks = 0;  // seeded walks to the end (the coverage run): seeds 1..walks
+  // The rank check (rankCheckRun()): states that reached one digest a second time, each compared with the first; of
+  // them, pairs whose raw tokens differ (merged by the rank alone), those holding a none token beside present ones
+  // (case a), and those whose issue counter is past the tokens present (an id retired, case b).
+  std::uint64_t rankMerges = 0, rankRenamed = 0, rankSentinel = 0, rankRetired = 0;
 };
 
 // The coverage run (PLD_LOOP_MODEL_COVERAGE=1: the sanitizer builds' gate runs). Each world is explored to a budget,
@@ -210,6 +214,9 @@ struct Result {
 // asserts coverage in place of closure: every transition kind its exhaustive release run takes (the kinds manifest),
 // every named witness and every class of end. Mutants are the release run's (they check the checker, not memory).
 bool coverageRun();
+// PLD_LOOP_MODEL_RANK_CHECK=1: every state that reaches a digest already seen is compared with the first state that
+// reached it, through each enabled action: the effects emitted, every check's verdict and the successor's digest.
+bool rankCheckRun();
 std::uint64_t coverageStates();
 std::uint32_t coverageWalks();
 
@@ -406,6 +413,10 @@ class World {
                 usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0, usedLoadSpikes = 0, usedSyncGrow = 0;
   bool loadHigh = false;  // the last load sample the world gave was above the ceiling
   bool eagerGuards = true;  // guard writes run with their step when no commit is queued (they commute otherwise)
+  // The rank check's record, not state (never digested): with recordEffects, every effect the core emitted since
+  // lastEffects was last cleared.
+  bool recordEffects = false;
+  std::vector<Effect> lastEffects;
   std::string violation;  // set by apply for a breach seen at its moment (an effect on a released frame, ...)
   Witness witness_;
 

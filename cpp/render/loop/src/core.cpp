@@ -3945,7 +3945,7 @@ struct Words {
   void operator()(std::uint64_t x) { w.push_back(x); }
   // A request token: its value now, ranked among every token present by the caller (core.h's Req).
   void operator()(Req r) {
-    if (r) reqAt.push_back(w.size());
+    reqAt.push_back(w.size());
     w.push_back(rawOf(r));
   }
 };

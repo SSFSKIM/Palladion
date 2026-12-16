@@ -611,6 +611,8 @@ class Core {
   // (a flush or submit made before the core processed the previous carrier must not carry it again).
   std::uint64_t pendingGeneration() const { return pendingGen_; }
   // The processed-event counts attribution compares (the model canonicalises event tags against them).
+  // The count of request tokens issued (the model's rank check reports a gap above the tokens present).
+  std::uint64_t issuedRequests() const { return reqs_; }
   std::vector<std::uint64_t> attributionMarks() const {
     std::vector<std::uint64_t> m{attributedTag_};
     for (const auto& [id, j] : jobs_) m.push_back(j.lastLive);

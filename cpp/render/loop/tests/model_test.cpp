@@ -233,6 +233,10 @@ Result run(const WorldConfig& world, const std::vector<Action>& prefix = {}) {
   std::printf("  ends:");
   for (const std::string& e : r.witness.ends) std::printf(" {%s}", e.c_str());
   if (r.walks) std::printf("  (coverage: walks seeded 1..%u)", r.walks);
+  if (rankCheckRun())
+    std::printf("  (rank check: merges %llu, renamed %llu, (a) none beside tokens %llu, (b) issued past retired %llu)",
+                (unsigned long long)r.rankMerges, (unsigned long long)r.rankRenamed,
+                (unsigned long long)r.rankSentinel, (unsigned long long)r.rankRetired);
   // A reported witness, not asserted: a lost waiter's re-ask deferred after a Wait, and of those, after the winner's
   // forecast changed while it waited (the long stage reports it; the unit bound does not reach it: see cover-same-stream).
   if (r.witness.coverReasks)

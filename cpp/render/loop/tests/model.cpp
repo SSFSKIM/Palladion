@@ -106,6 +106,7 @@ void World::post(Event e) {
 }
 
 void World::absorb(std::vector<Effect>& out) {
+  if (recordEffects) lastEffects.insert(lastEffects.end(), out.begin(), out.end());
   for (Effect& e : out) {
     switch (e.lane) {
       case Lane::Scheduler: {
@@ -2434,10 +2435,21 @@ std::string World::checkFinal(const Core& core) const {
   return {};
 }
 
+static void digestEffect(const Effect& e, std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqAt) {
+  w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.flag) << 8 | std::uint64_t(e.noLoan) << 9);
+  reqAt.push_back(w.size());
+  w.push_back(rawOf(e.req));
+  w.push_back(std::uint64_t(e.att) << 32 | e.unit << 16 | e.round);
+  w.push_back(e.frame ^ e.range << 20);
+  w.push_back(e.value);
+  w.push_back(std::uint64_t(e.stream) << 32 | e.pos);
+  for (const Effect::Entry& en : e.entries) w.push_back(std::uint64_t(en.att) << 32 | en.unit << 16 | en.round);
+}
+
 void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqAt, const Core& core) const {
   // A request token: its value now, ranked by hashOf among every token present in core and world (core.h's Req).
   const auto R = [&](Req r) {
-    if (r) reqAt.push_back(w.size());
+    reqAt.push_back(w.size());
     w.push_back(rawOf(r));
   };
   if (cfg.digestTally) TallyView(core.tally()).words(w);
@@ -2478,15 +2490,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
       for (Serial s : n.serials) w.push_back(s);
     }
   };
-  auto ef = [&](const Effect& e) {
-    w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.flag) << 8 | std::uint64_t(e.noLoan) << 9);
-    R(e.req);
-    w.push_back(std::uint64_t(e.att) << 32 | e.unit << 16 | e.round);
-    w.push_back(e.frame ^ e.range << 20);
-    w.push_back(e.value);
-    w.push_back(std::uint64_t(e.stream) << 32 | e.pos);
-    for (const Effect::Entry& en : e.entries) w.push_back(std::uint64_t(en.att) << 32 | en.unit << 16 | en.round);
-  };
+  auto ef = [&](const Effect& e) { digestEffect(e, w, reqAt); };
   w.push_back(0x1111);
   for (const Event& e : events) ev(e);
   w.push_back(0x2222);
@@ -2706,16 +2710,30 @@ struct Hash2Hasher {
 };
 
 // Request tokens by rank (core.h's Req): each token word becomes 1 + its index among the distinct tokens present in
-// core and world together; the none token (0) is not a token word and stays 0, below every rank. Two states equal but
+// core and world together; the none token (0) stays 0, below every rank. Two states equal but
 // for an order-preserving renaming of their tokens digest alike, and their successors do too: next() issues above every
 // token present, and no rule reads a token but by ==, < and as a key (the type holds it).
 void rankRequests(std::vector<std::uint64_t>& w, const std::vector<std::size_t>& at) {
   std::vector<std::uint64_t> ids;
   ids.reserve(at.size());
-  for (std::size_t k : at) ids.push_back(w[k]);
+  for (std::size_t k : at)
+    if (w[k]) ids.push_back(w[k]);
   std::sort(ids.begin(), ids.end());
   ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
-  for (std::size_t k : at) w[k] = 1 + std::uint64_t(std::lower_bound(ids.begin(), ids.end(), w[k]) - ids.begin());
+  for (std::size_t k : at)
+    if (w[k]) w[k] = 1 + std::uint64_t(std::lower_bound(ids.begin(), ids.end(), w[k]) - ids.begin());
+}
+
+Hash2 hashWords(const std::vector<std::uint64_t>& w) {
+  Hash2 h{0xcbf29ce484222325ull, 0x84222325cbf29ce4ull};
+  for (std::uint64_t x : w) {
+    h.a = (h.a ^ x) * 0x100000001b3ull;
+    std::uint64_t z = h.b + x + 0x9e3779b97f4a7c15ull;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    h.b = z ^ (z >> 31);
+  }
+  return h;
 }
 
 Hash2 hashOf(const Core& core, const World& world) {
@@ -2726,15 +2744,79 @@ Hash2 hashOf(const Core& core, const World& world) {
   w.push_back(0xfeedfacecafebeefull);
   world.digest(w, at, core);
   rankRequests(w, at);
-  Hash2 h{0xcbf29ce484222325ull, 0x84222325cbf29ce4ull};
-  for (std::uint64_t x : w) {
-    h.a = (h.a ^ x) * 0x100000001b3ull;
-    std::uint64_t z = h.b + x + 0x9e3779b97f4a7c15ull;
-    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
-    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
-    h.b = z ^ (z >> 31);
+  return hashWords(w);
+}
+
+
+// The rank check's view of one state: what each enabled action does from it, independent of the order actions are
+// listed in and of the tokens' values. Per action: its kind, the effects the core emitted, every check's verdict (the
+// check's name: its text names attempts) and the successor's digest, the tokens of all of it ranked together.
+struct RankView {
+  Hash2 sig;
+  bool zero = false;          // a none token beside present tokens
+  bool gap = false;           // the issue counter past the largest token present
+  Hash2 raw;                  // the digest with tokens raw
+  std::uint64_t issued = 0;
+  std::string first;          // the first action's view, for a mismatch's report
+  std::vector<std::string> lines;
+};
+
+std::string verdictName(const std::string& v) { return v.substr(0, v.find(':')); }
+std::uint32_t transitionKind(const World& w, const Action& a);
+
+RankView rankView(const Core& core, const World& world, bool explain) {
+  RankView rv;
+  {
+    std::vector<std::uint64_t> w;
+    std::vector<std::size_t> at;
+    core.digest(w, at);
+    w.push_back(0xfeedfacecafebeefull);
+    world.digest(w, at, core);
+    rv.raw = hashWords(w);
+    std::uint64_t maxPresent = 0;
+    bool none = false;
+    for (std::size_t k : at) maxPresent = std::max(maxPresent, w[k]), none |= w[k] == 0;
+    rv.zero = none && maxPresent > 0;
+    rv.issued = core.issuedRequests();
+    rv.gap = rv.issued > maxPresent;
   }
-  return h;
+  std::vector<std::pair<Hash2, std::string>> per;
+  for (const Action& a : world.actions(core)) {
+    Core c = core;
+    World x = world;
+    x.recordEffects = true;
+    x.lastEffects.clear();
+    x.apply(c, a);
+    std::vector<std::uint64_t> w{transitionKind(world, a)};
+    std::vector<std::size_t> at;
+    for (const Effect& e : x.lastEffects) digestEffect(e, w, at);
+    w.push_back(0xeffec7ull);
+    c.digest(w, at);
+    w.push_back(0xfeedfacecafebeefull);
+    x.recordEffects = false;
+    x.lastEffects.clear();
+    x.digest(w, at, c);
+    std::string verdict = verdictName(x.check(c));
+    if (verdict.empty() && x.final(c)) verdict = verdictName(x.checkFinal(c));
+    for (char ch : verdict) w.push_back(std::uint64_t(ch));
+    rankRequests(w, at);
+    std::string line;
+    if (explain)
+      line = std::string(name(a.kind)) + " kind " + std::to_string(w[0]) + " effects " +
+             std::to_string(x.lastEffects.size()) + " verdict '" + verdict + "'";
+    per.emplace_back(hashWords(w), line);
+  }
+  std::sort(per.begin(), per.end(), [](const auto& p, const auto& q) {
+    return std::tie(p.first.a, p.first.b) < std::tie(q.first.a, q.first.b);
+  });
+  std::vector<std::uint64_t> all;
+  for (const auto& [h, line] : per) {
+    all.push_back(h.a);
+    all.push_back(h.b);
+    if (explain) rv.lines.push_back(line);
+  }
+  rv.sig = hashWords(all);
+  return rv;
 }
 
 struct Node {
@@ -2771,6 +2853,10 @@ std::uint32_t transitionKind(const World& w, const Action& a) {
 
 bool coverageRun() {
   const char* v = std::getenv("PLD_LOOP_MODEL_COVERAGE");
+  return v && std::string(v) == "1";
+}
+bool rankCheckRun() {
+  const char* v = std::getenv("PLD_LOOP_MODEL_RANK_CHECK");
   return v && std::string(v) == "1";
 }
 std::uint64_t coverageStates() {
@@ -2865,6 +2951,19 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
                : config.maxStates;
   std::unordered_map<Hash2, std::uint32_t, Hash2Hasher> seen;
   std::vector<std::unique_ptr<Node>> stack;
+  // The rank check: per digest, the first state's view (rankView), and every later arrival compared with it.
+  const bool rankCheck = rankCheckRun() && config.core.mutation == Mutation::None && !coverage;
+  struct Kept {
+    Hash2 sig, raw;
+    std::uint64_t issued = 0;
+    bool gap = false;
+  };
+  std::unordered_map<Hash2, Kept, Hash2Hasher> views;
+  const auto keep = [&](const Hash2& h, const Core& c, const World& w) {
+    if (!rankCheck) return;
+    const RankView v = rankView(c, w, false);
+    views[h] = Kept{v.sig, v.raw, v.issued, v.gap};
+  };
   std::optional<Core> rootCore;
   std::optional<World> rootWorld;
   {
@@ -2880,7 +2979,9 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
       }
     }
     n->acts = n->world.actions(n->core);
-    seen[hashOf(n->core, n->world)] = 0;
+    const Hash2 h0 = hashOf(n->core, n->world);
+    seen[h0] = 0;
+    keep(h0, n->core, n->world);
     if (coverage) rootCore.emplace(n->core), rootWorld.emplace(n->world);
     stack.push_back(std::move(n));
   }
@@ -2912,8 +3013,29 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     res.maxDepth = std::max<std::uint64_t>(res.maxDepth, depth);
     const Hash2 h = hashOf(child->core, child->world);
     // Each state is expanded once. A state cut by the depth bound makes the run bounded, never closed.
-    if (!seen.emplace(h, depth).second) continue;
+    if (!seen.emplace(h, depth).second) {
+      if (rankCheck) {
+        const Kept& k = views.at(h);
+        const RankView v = rankView(child->core, child->world, false);
+        ++res.rankMerges;
+        if (v.raw != k.raw) {
+          ++res.rankRenamed;
+          if (v.zero) ++res.rankSentinel;
+          if (v.issued != k.issued && (v.gap || k.gap)) ++res.rankRetired;
+        }
+        if (v.sig != k.sig) {
+          res.ok = false;
+          std::string lines;
+          for (const std::string& l : rankView(child->core, child->world, true).lines) lines += "  " + l + "\n";
+          res.violation = "rank: a state merged with an earlier one by its digest differs from it through its actions\n" +
+                          lines + child->world.describe(child->core) + replay(config, traceOf(a));
+          return res;
+        }
+      }
+      continue;
+    }
     ++res.unique;
+    keep(h, child->core, child->world);
     child->acts = child->world.actions(child->core);
     if (child->world.final(child->core)) {
       ++res.finals;
