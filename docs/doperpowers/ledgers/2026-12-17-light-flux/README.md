@@ -19,10 +19,12 @@ not a new shading default. On an indexed, rigidly moving, consistently
 attenuating sheet the engine could preserve the full count along each
 requested direction while doing visibility work on projected edges.
 The relevant comparison is against a batched fresh traversal as well as
-individual rays. Include initial pairing, projection, binning, memory
-limits and irregular receivers; these CPU probes do not provide that
-last case. Original indices plus a position check on boundary edges
-were enough to remove the most expensive false silhouettes here.
+individual rays. On the irregular wave use one anchor ray per mesh and
+receiver, not a full new lamp projection. On a regular plane the anchor
+can instead come from one row sweep. Original indices plus a position
+check on boundary edges removed the most expensive false silhouettes.
+Any native comparison must include pairing, binning and scatter traffic,
+including failure and fallback, not only the resulting arithmetic.
 
 Where a different estimator is deliberate, the integrated count is the
 smallest extra state worth taking first: one scalar per sheet and site
@@ -48,9 +50,13 @@ between approximations and creates temporal noise.
 - [One diffuse bounce](BOUNCE.md). Test whether the light-facing
   aperture of a reflector survives edits at the receiver, and whether
   retaining an averaged value loses the overlap that matters.
+- [Irregular 3-D receiver points](RECEIVERS.md). Move the lamp above
+  W-3d's wave. Clip incident edges in homogeneous coordinates to
+  handle casters crossing the receiver's height, and scatter signed
+  updates into a temporary array instead of retaining profiles.
 
-**Transfer limits.** All tracks are prescribed primary samples on a
-plane. These tests do not solve camera coverage, shutter integration,
+**Transfer limits.** All tracks are prescribed primary samples. These
+tests do not solve camera coverage, shutter integration,
 arbitrary light/receiver geometry, smooth opacity across a triangle,
 or general global illumination. No processed video, GPU timing or
 throughput claim. The experiments that preserve a discrete estimator

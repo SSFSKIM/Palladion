@@ -1,0 +1,26 @@
+# 5e8d8cae5 CPU only. nodepth mutation exit 1, chart exit 0. Reference counters are the world-frame chart for comparison.
+wave sites 1536 height 0.850544..1.5489 gridB 43008
+chart bytes per lamp 79896
+draw faces pairs kept cells candidates below mixed clipped clippedMixed tests updates peak anchorBoxes anchorTris pointBoxes pointTris coneBoxes coneTris coneTests behind queries nonzero multi
+FAIL lamp-relative draw 7 pose 0 edit 0 site 8 anchor 0 got 1 deltas 0 0
+wave sites 1536 height 0.850544..1.5489 gridB 43008
+chart bytes per lamp 79896
+draw faces pairs kept cells candidates below mixed clipped clippedMixed tests updates peak anchorBoxes anchorTris pointBoxes pointTris coneBoxes coneTris coneTests behind queries nonzero multi
+draw7 1179648 1769472 130298 1696646 517801 6260 70 4682 0 22687 9188 20 302746 37095 19133488 2295445 1572000 1133492 6453073 1173 786432 147466 87818
+chart 7 projected 594440 faces 1179648 behind 268502 cells 1257771 candidates 636331 covered 4683 increment 3652 vertexBytes 14266560 shiftCells 968000 shiftCandidates 455164 shiftEdges 4682 shiftTests 22687 scratchPeak 1789464
+draw8 1048576 1576960 8192 121661 37843 5644 94 11167 0 32652 10915 30 295354 27214 18496766 1668242 1495922 959778 5674052 1409 786432 270094 0
+chart 8 projected 528392 faces 1048576 behind 0 cells 1378829 candidates 702203 covered 4540 increment 4355 vertexBytes 12681408 shiftCells 69412 shiftCandidates 34312 shiftEdges 11167 shiftTests 32652 scratchPeak 1591320
+draw9 130048 195072 16350 186193 54285 164 6 373 0 2112 887 18 36640 3979 2304266 240308 299400 224791 1150684 130 196608 18275 5603
+chart 9 projected 66306 faces 130048 behind 37376 cells 128615 candidates 65522 covered 457 increment 372 vertexBytes 1591344 shiftCells 112474 shiftCandidates 45805 shiftEdges 373 shiftTests 2112 scratchPeak 801816
+draw10 393216 593920 31905 332089 88758 2342 17 5162 0 23824 9773 17 85434 11055 5751404 778128 351578 296979 1673407 130 786432 63903 0
+chart 10 projected 201096 faces 393216 behind 0 cells 499297 candidates 216660 covered 906 increment 863 vertexBytes 4826304 shiftCells 216389 shiftCandidates 113404 shiftEdges 5162 shiftTests 23824 scratchPeak 609432
+draw11 130560 196096 512 5061 1621 407 0 86 0 1945 857 3 27122 1492 1713670 90658 30444 3123 72526 709 196608 13848 0
+chart 11 projected 66306 faces 130560 behind 97792 cells 59281 candidates 29288 covered 718 increment 227 vertexBytes 1591344 shiftCells 2242 shiftCandidates 1158 shiftEdges 86 shiftTests 1945 scratchPeak 801816
+draw12 64 112 24 747 134 30 29 19 2 463 175 2 3416 86 217496 5222 3684 182 9340 0 196608 2611 0
+chart 12 projected 50 faces 64 behind 0 cells 1166 candidates 422 covered 76 increment 43 vertexBytes 1200 shiftCells 392 shiftCandidates 126 shiftEdges 19 shiftTests 463 scratchPeak 6744
+draw13 64 112 24 747 134 30 29 19 2 463 175 2 3416 86 217496 5222 3684 182 9340 0 196608 2611 0
+chart 13 projected 50 faces 64 behind 0 cells 1166 candidates 422 covered 76 increment 43 vertexBytes 1200 shiftCells 392 shiftCandidates 126 shiftEdges 19 shiftTests 463 scratchPeak 6744
+ribbon 4 10 6 6980 1645 0 1645 144 144 7324 3793 1 3072 5364 196608 348068 3072 5878 376192 22983 196608 82194 0
+chart 14 projected 8 faces 4 behind 0 cells 11361 candidates 4440 covered 1654 increment 1282 vertexBytes 192 shiftCells 4659 shiftCandidates 1502 shiftEdges 144 shiftTests 7324 scratchPeak 6240
+scratch 792576 topology 5496600
+PASS packed 36864 moved RGB 6086/6144

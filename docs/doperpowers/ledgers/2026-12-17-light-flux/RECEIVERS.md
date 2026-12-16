@@ -76,3 +76,43 @@ pictures, BVH construction and memory. A real implementation still has
 to price parallel scatter or inverse gathering. These are work counts,
 not device throughput or a selection threshold. The earlier unused
 floor-helper compiler warning has no effect on this arm.
+
+## Recenter at one lamp point and remove even the anchor rays?
+
+**Keep one anchor ray per receiver and mesh when a BVH exists.** The
+[alternative](chart.h) also works on this test, but its anchor pass
+trades a single sparse query for a large rasterization. Unlike the
+regular floor, an irregular point set cannot obtain the counts by one
+horizontal sum through the projected silhouettes: depth varies across
+receivers and a surface can lie behind them.
+
+At 5e8d8cae5, [`receiver-build`, `nodepth`, `chart`](chart.txt), replace
+X with (xy−lightMin)r. The receiver grid is now lamp-specific. Its points
+and the transformed triangles seen from lightMin are in the same 2-D
+space. Rasterize only the actual receiver points in the triangle's grid
+bounds. Interpolate r barycentrically and increment only if **larger**
+than the receiver's r. Ignoring this test immediately produced one hit
+instead of zero at site 8 of the first torus pose. For the rest of the
+light, the offsets u are now nonnegative in both axes. Bound an edge's
+support per endpoint by the endpoint itself down to its maximum parallax
+shift at the lowest receiver r. Recompute the horizontal and vertical
+increments independently on this new binning.
+
+All anchor values and both arrays of signed increments matched the
+world-frame arm. This comparison is before the (shared) prefix and
+shading operations. The 3,145,728 W-3d queries plus 196,608 ribbon ones
+again matched individual and bundled rays. The arm does not need the
+BVH, though the two controls and the world-frame anchor comparison
+still use it. No generalization to clipped input or grazing degenerate
+intersections is warranted.
+
+The torus illustrates the cost. Recentring reduced the edge pass from
+1.70M to 968k bin visits and from 518k to 455k candidates (different
+chart scale as well as origin). But rasterizing the anchor took 594,440
+vertex projections, 1,257,771 bin visits and 636,331 candidate point tests
+to replace 302,746 BVH boxes and 37,095 triangle tests. Of 4,683 covered
+anchor candidates only 3,652 were in front. The head/point grid now
+costs 79,896 bytes per lamp, and the torus chart vertex and counter
+scratch 1,789,464 bytes per active pose. A BVH-free renderer has a
+different comparison to make, including the build cost; the study
+doesn't price that trade. No blanket substitution.
