@@ -676,6 +676,17 @@ struct Admission {
 Reservation needOf(const PassGraph&, DeviceClass);
 uint64_t textureBytes(const TextureDesc&);
 
+// Whether a device with these facts makes a texture of `d`: empty when it has one sample (or none given), or when its
+// format and use are one DeviceFacts::msaa states and that fact has its count; else the refusal by name, with the count
+// asked, the format, the use and the fact that denied it. The admitted uses, exactly (no subset of one, no other bit):
+//  - Depth32Float, kTexDepthTarget, with or without kTexTransient: msaa.targetDepth32Float;
+//  - RGBA16Float or R32Uint, kTexColorTarget | kTexSampled: msaa.sampledTargetRGBA16Float, msaa.sampledTargetR32Uint;
+//  - Depth32Float, kTexDepthTarget | kTexSampled: msaa.sampledTargetDepth32Float.
+// Any other multisampled texture reads "no fact states it". Standard sample locations are no part of it (MsaaFacts).
+// The device refuses with it wherever a texture is made (a recording's texture slots, a resident texture, a product's
+// component, a surface's plane); a pass states its need with it, or with the masks, when its preset is resolved.
+std::string msaaRefusal(const DeviceFacts&, const TextureDesc&);
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Pipelines
 // ---------------------------------------------------------------------------------------------------------------------
