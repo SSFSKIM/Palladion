@@ -423,3 +423,36 @@ else:
             center = (points.min(axis=0) + points.max(axis=0)) / 2
             assert center == pytest.approx((x[k], y[k], 0.), abs=1e-9)
             assert ev.style("d", k)[3] == pytest.approx(fill[k], abs=1e-9)
+
+
+    def test_a_parallel_shift_cannot_supply_an_indicates_copy(pld_ir):
+        from palladion.animation.updaters import UpdaterRefused
+
+        a, b = p.Dot(), p.Dot(c.UP)
+        a.add_updater(lambda m, dt: m.shift(c.RIGHT * dt))
+        scene = Scene(fps=FPS, frame_clock="manim")
+        scene.add(a, b)
+        scene.timeline = Sequential(p.Parallel(p.Indicate(a), b.animate.shift(c.RIGHT)))
+        with bake.forced(scene), pytest.raises(UpdaterRefused, match="Indicate"):
+            bake.record(scene)
+
+
+    @pytest.mark.parametrize("clock", ["exact", "manim"])
+    def test_a_paint_step_ending_before_the_shift_needs_no_paint_adapter(clock, pld_ir, tmp_path):
+        a = p.Dot()
+        a.node.key = "a"
+
+        def darken(m, dt):
+            m.set_fill(opacity=.5)
+
+        a.add_updater(darken)
+        scene = Scene(fps=FPS, frame_clock=clock)
+        scene.add(a)
+        scene.timeline = Sequential(Wait(.2), p.RemoveUpdater(a, darken), a.animate(run_time=.2).shift(c.UP))
+        with bake.forced(scene):
+            bake.provide(scene, bake.record(scene))
+            ev = golden.Evaluated(pld_ir, scene, tmp_path)
+        assert len(ev.frames) == 5
+        for k, y in enumerate([0., 0., 0., .5]):
+            assert ev.style("a", k)[3] == pytest.approx(.5)
+            assert ev.prop("a", "translation", k)[1] == pytest.approx(y)
