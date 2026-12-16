@@ -557,10 +557,13 @@ def test_the_cloud_builds_on_either_clock(pld_ir, tmp_path, clock):
 def test_the_cloud_draws_the_releases_dots(pld_ir, tmp_path, golden_path, extra, count):
     """Frame by frame under Manim's clock: the trackers, and each dot's position and opacity, as the release drew
     them (with a closing 0.65 s wait, which Manim plays as len(arange(0, 0.65, 0.1)) = 7 frames, not frozen as
-    6). Both sides run `cloud_common.step` on the trackers' values, so a dot differs only where those differ:
-    the release's values are numpy's `smooth` of its frame's alpha, ours the engine's evaluation of the same
-    rate, which need not agree to the last bit; a position, a sum of such values times dt, is compared within
-    1e-12, and the trackers within a relative 1e-14. An emission (a dot on or parked) must be the same."""
+    6). Both sides run `cloud_common.step` on the trackers' values, so a dot differs only where those differ.
+
+    The tolerance (C3's ruling): positions within 1e-12 absolute and the trackers within 1e-14 relative, both
+    far below one pixel at 1080p (about 0.0074 units); opacity, and so every emission (a dot on or parked),
+    exact. Why not bit for bit: only the last bit of numpy's `smooth` of the release's frame alpha against the
+    engine's evaluation of the same rate is in play, and a position sums such values times dt. The test prints
+    whether the run matched bit for bit."""
     if not golden_path.is_file():
         pytest.skip(f"no release golden at {golden_path} (tests/parity/generators/m1b_cloud.py)")
     lines = [json.loads(x) for x in golden_path.read_text().splitlines() if x.strip()]
