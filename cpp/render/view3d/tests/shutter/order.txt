@@ -1,0 +1,33 @@
+# Standalone CPU, 44baf69e5
+deep pixels=65 spans=92 fixed=80 total=656 peak=74 ties=21 hidden=215 late=1
+fresh cap=0+82 readSpans=1248 claims=656 nonempty=40 compares=11534 shifts=10951 merge=0 keyFetch=12806 alloc=40 prefixCounts=0 retryClaims=1312
+share cap=80+2 readSpans=184 claims=96 nonempty=21 compares=1412 shifts=1340 merge=382 keyFetch=2525 alloc=21 prefixCounts=40 retryClaims=192
+movers pixels=57600 spans=827640 fixed=228221 total=2519861 peak=10 ties=28366 hidden=157502 late=285
+fresh cap=0+315206 readSpans=3524938 claims=2519861 nonempty=1113625 compares=2940558 shifts=2055968 merge=0 keyFetch=6866655 alloc=279635 prefixCounts=0 retryClaims=5039722
+share cap=228221+86985 readSpans=1655280 claims=922314 nonempty=441674 compares=631660 shifts=356518 merge=714536 keyFetch=4346697 alloc=112222 prefixCounts=1023968 retryClaims=1844628
+frozen pixels=57600 spans=220081 fixed=314755 total=2518040 peak=10 ties=28448 hidden=156784 late=0
+fresh cap=0+314755 readSpans=3521296 claims=2518040 nonempty=1113000 compares=2630240 shifts=1704448 merge=0 keyFetch=6553320 alloc=279488 prefixCounts=0 retryClaims=5036080
+share cap=314755+1 readSpans=440162 claims=314755 nonempty=139125 compares=328780 shifts=213056 merge=0 keyFetch=3022450 alloc=34936 prefixCounts=1113000 retryClaims=629510
+frozenCodes=5916
+
+# TraceDevice VulkanCore, test-generated demands, NO shader execution
+case=deep layers=74 ties=21 hidden=215 late=1
+trace shared=0 cap=0+81 passes=44 scratch=4352 stream=1536 readback=2560 total=8448
+trace shared=0 cap=0+82 passes=44 scratch=4352 stream=1536 readback=2560 total=8448
+trace shared=1 cap=79+1 passes=49 scratch=4608 stream=1536 readback=2560 total=8704
+trace shared=1 cap=80+2 passes=49 scratch=4608 stream=1536 readback=2560 total=8704
+case=movers layers=10 ties=28366 hidden=157502 late=285
+trace shared=0 cap=0+315205 passes=44 scratch=4026112 stream=13242368 readback=1843456 total=19111936
+trace shared=0 cap=0+315206 passes=44 scratch=4026112 stream=13242368 readback=1843456 total=19111936
+trace shared=1 cap=228221+86984 passes=49 scratch=4026112 stream=13242368 readback=1843456 total=19111936
+trace shared=1 cap=228220+86984 passes=49 scratch=4026112 stream=13242368 readback=1843456 total=19111936
+trace shared=1 cap=228221+86985 passes=49 scratch=4026112 stream=13242368 readback=1843456 total=19111936
+case=frozen layers=10 ties=28448 hidden=156784 late=0
+trace shared=0 cap=0+314754 passes=44 scratch=4024320 stream=3521536 readback=1843456 total=9389312
+trace shared=0 cap=0+314755 passes=44 scratch=4024320 stream=3521536 readback=1843456 total=9389312
+trace shared=1 cap=314754+1 passes=49 scratch=4024576 stream=3521536 readback=1843456 total=9389568
+trace shared=1 cap=314755+1 passes=49 scratch=4024576 stream=3521536 readback=1843456 total=9389568
+frozenCodes=5916
+
+# Prior trial 9f066e933 with the extra static directory, successful movers arm
+trace shared=1 cap=228221+86985 passes=49 scratch=4947712 stream=13242368 readback=1843456 total=20033536

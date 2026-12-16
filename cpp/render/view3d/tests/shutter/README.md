@@ -1,5 +1,7 @@
 # Before the polygon port: do not pay for opening twice
 
+Follow-up: [scatter, order and full synthetic output with retries](order.md).
+
 **Try a single static raster plus eight explicit mover evaluations first.**
 Keep the opening ID from their step-zero merge. A sparse second producer on
 top of a whole opening is not an obvious win, even on a fixed camera:
