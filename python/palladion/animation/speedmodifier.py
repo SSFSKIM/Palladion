@@ -108,7 +108,9 @@ def _remap(rate_func, total: float, segments: list[tuple]):
         return modified * dur + prevnode
 
     def remapped(t):
-        x = rate_func(t)
+        return piece(rate_func(t))
+
+    def piece(x):
         out = 0.0
         for seg in segments:
             curr_time, init_speed, final_speed, dur, _ = seg
@@ -120,8 +122,58 @@ def _remap(rate_func, total: float, segments: list[tuple]):
                 out = function(x, *seg)
         return out
 
+    def as_released(t):
+        """The release's value at `t`, a number: `numpy.piecewise` keeps the type of the rate's
+        value, so where the rate gives an integer the remap is truncated to one."""
+        x = getattr(rate_func, "_as_released", rate_func)(t)
+        y = piece(float(x))
+        return int(y) if _integral_type(x) else y
+
     remapped.__name__ = f"change_speed({getattr(rate_func, '__name__', 'rate_func')})"
+    remapped._as_released = as_released
     return remapped
+
+
+def _integral_type(x) -> bool:
+    """Whether `numpy.piecewise` keeps `x`'s value as an integer (`zeros_like` of it)."""
+    import numpy as np
+
+    return np.issubdtype(np.asarray(x).dtype, np.integer) or np.asarray(x).dtype == np.bool_
+
+
+def _refuse_truncated(cs, rate) -> None:
+    """CHANGE_SPEED_TRUNCATED: the release's `func` remaps `numpy.piecewise(self.rate_func(t),
+    ...)` (speedmodifier.py:197-201), whose result keeps the type of the rate's value: where a
+    rate gives the integer 1 (`smooth(1.0)`, by its `min(..., 1)`) and the profile's last
+    segment rounds a hair under 1, the value is truncated to 0 and the release draws the held
+    animation at its start. Refused where the release's value (`_as_released`) differs from
+    this build's at the end (the state after the play), or over an interval of the play (a
+    pause at the integer 1), and where the rate cannot be read at a number. An integer 1 at
+    one instant inside the play only (`there_and_back` at its middle) draws differently only
+    on a frame of the release at that very instant, and is not refused."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    fl = _remap(rate, cs.scaled_total_time, cs._segments)
+    ce = fl._as_released
+    try:
+        def differs(a):
+            return abs(float(ce(a)) - float(fl(a))) > 1e-12
+
+        at_end = differs(1.0)
+        grid = [differs(i / 1000) for i in range(1001)]
+    except Exception:  # noqa: BLE001 - a rate this cannot read at a number: refused, as unknown
+        at_end, grid = True, []
+    if not at_end and not any(a and b for a, b in zip(grid, grid[1:])):
+        return
+    end = _remap(lambda x: x, cs.scaled_total_time, cs._segments)(1.0)
+    file, line = getattr(cs, "site", None) or (None, None)
+    raise DiagnosticError(
+        "CHANGE_SPEED_TRUNCATED",
+        f"ChangeSpeed's speed profile {dict(cs.speedinfo)!r} brings the held animation to {end!r} of its end, not "
+        f"1.0, in floating point, and its rate function {getattr(rate, '__name__', repr(rate))} returns the integer "
+        "1 (smooth does at its end): Manim's remap keeps that integer type and truncates the value to 0, so Manim "
+        "draws the held animation back at its start from that frame on, after the play included, where this "
+        "build draws its end.", file, line)
 
 
 class ChangeSpeed(ManimAnimation):
@@ -149,6 +201,12 @@ class ChangeSpeed(ManimAnimation):
 
     def _stands_for(self):
         return self.anim
+
+    def _stand_in_check(self) -> None:
+        """Refuses, once the compile has taken every stand-in (after Manim's frame clock has
+        refused any ChangeSpeed), the remap the release truncates (`_refuse_truncated`), of
+        the rate function this ChangeSpeed's stand-in took (an outer remap included)."""
+        _refuse_truncated(self, self.rate_func)
 
     def _hold(self, held) -> None:
         self.anim = held

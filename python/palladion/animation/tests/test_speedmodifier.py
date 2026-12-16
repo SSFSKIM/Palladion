@@ -95,7 +95,7 @@ def test_two_change_speeds_in_one_timeline_build() -> None:
     sq = Square()
     scene = Scene()
     scene.add(sq)
-    scene.timeline = Sequential(ChangeSpeed(Rotate(sq), {0.5: 0.5}), ChangeSpeed(Rotate(sq), {0.5: 2}))
+    scene.timeline = Sequential(ChangeSpeed(Rotate(sq), {0.5: 0.5}), ChangeSpeed(Rotate(sq), {0.3: 0.5}))
     scene.to_wire()
 
 
@@ -114,7 +114,7 @@ def test_the_held_copy_is_set_up_at_the_scenes_own_hand_over() -> None:
     sq = Square()
     scene = Scene()
     scene.add(sq)
-    held = ChangeSpeed(Rotate(sq), {0.5: 2})
+    held = ChangeSpeed(Rotate(sq), {0.3: 0.5})
     scene.timeline = Sequential(held)
     scene.to_wire()
     again = held.copy()

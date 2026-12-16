@@ -634,6 +634,9 @@ class Compiler(PresenceMixin):
         if self.frame_clock == "manim":
             self._f1_cowrites()  # every root play, read on its own (not through `_f1_items`)
             self._f1_counts()
+        for wrapper, stand in list((_STAND_INS.get() or {}).values()):  # after Manim's clock refused its own
+            if stand is not None and hasattr(wrapper, "_stand_in_check"):
+                wrapper._stand_in_check()  # a wrapper's refusal of the stand-in it gave (ChangeSpeed's)
         self._emit_base_warps()
         for wid, stand in self.stood.items():  # a pin to a wrapper is one to its stand-in
             if id(stand) in self.intervals:

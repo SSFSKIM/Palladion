@@ -236,7 +236,8 @@ def test_a_wrapper_does_not_hide_a_simultaneous_writer(wrap):
     item = {"Parallel": lambda: Parallel(a, b),
             "AnimationGroup": lambda: P.AnimationGroup(a, b),
             "LaggedStart": lambda: P.LaggedStart(a, b, lag_ratio=.5),
-            "ChangeSpeed": lambda: Parallel(P.ChangeSpeed(a, speedinfo={.5: 2.}), b)}[wrap]()
+            # a profile whose remap reaches 1.0 exactly (CHANGE_SPEED_TRUNCATED refuses {.5: 2.} under smooth)
+            "ChangeSpeed": lambda: Parallel(P.ChangeSpeed(a, speedinfo={.3: .5}), b)}[wrap]()
     s.timeline = Sequential(item)
     _check_clock(s)
 
