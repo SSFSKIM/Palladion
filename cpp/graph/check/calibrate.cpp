@@ -292,6 +292,8 @@ SweepPoint measure_point(const gpu::Device& device, const std::function<RunExecu
   return p;
 }
 
+// The envelope it returns is test support, never lowered: a Calibrated row written from it must add Cost::swept,
+// Cost::swept_run and Cost::provisional, or lowering refuses it (plan.cpp, check_swept).
 CostCalibration calibrate_cost(std::span<const SweepPoint> points, const CalibrationSpec& spec) {
   CostCalibration out;
   out.run_id = spec.run_id;

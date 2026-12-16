@@ -208,6 +208,9 @@ struct RunTime {
   /// The first chunk priced outside its Calibrated Cost's swept ranges, its reason (PassSite::cost_note); empty where
   /// none is.
   std::string outside;
+  /// The first Calibrated chunk taken below a term's minimum, its clamp (PassSite::cost_note); empty where none is.
+  /// A clamped run stays Calibrated and judged.
+  std::string clamped;
   /// Its dispatches: each chunk's recorded count where known, else its Cost's declared dispatches.
   std::uint64_t dispatches = 0;
   /// The dispatches a run its chunks' Calibrated Costs swept (Cost::swept_run; the tightest where they differ); none
@@ -318,9 +321,10 @@ struct RunJudgement {
 /// node, shadow, pass, empty). Each run's median less the subtraction RunVerdict states is compared with its sum
 /// (run_over_estimate). A run whose unit's empty bracket went unanswered in any judged execution, or that holds none,
 /// gets no verdict, by name; so does a Calibrated run without `options.calibrated_bracket_ns`, and one whose dispatches
-/// are above its Costs' swept run range ("outside the row's swept range (dispatches a run)"); a run with a chunk priced
-/// outside its swept ranges is not Calibrated (printed with the reason). Whether to judge is read from the device
-/// (Device::validationState); under `options.print_only` a judged (a) is printed alone.
+/// are above its Costs' swept run range ("outside the row's swept range (dispatches a run)", printed beside its median
+/// and estimate whatever its status); a run with a chunk priced outside its swept ranges is not Calibrated (printed
+/// with the reason), and a clamped one is (printed with the clamp). Whether to judge is read from the device
+/// (Device::validationState); under `options.print_only` a judged (a) is printed alone, and the banner says so.
 RunJudgement judge_runs(const gpu::Device& device, const std::string& name,
                         const std::vector<std::vector<RunTime>>& executions,
                         RunGranularity granularity = RunGranularity::Node, const RunJudgeOptions& options = {});

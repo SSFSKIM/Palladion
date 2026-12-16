@@ -599,12 +599,118 @@ TEST(RunTiming, ARunPastItsSweptDispatchesGetsNoVerdict) {
   ASSERT_EQ(past.no_verdicts.size(), 1u);
   EXPECT_NE(past.no_verdicts[0].find("median 30 ns"), std::string::npos) << past.no_verdicts[0];
   EXPECT_NE(past.no_verdicts[0].find("estimated sum 1 ns"), std::string::npos) << past.no_verdicts[0];
-  EXPECT_NE(past.no_verdicts[0].find(
-                "no verdict: outside the row's swept range (dispatches a run): 37 dispatches, swept 1 to 36"),
+  EXPECT_NE(past.no_verdicts[0].find("(outside the row's swept range (dispatches a run): 37 dispatches, swept 1 to 36)"),
             std::string::npos)
+      << past.no_verdicts[0];
+  EXPECT_NE(past.no_verdicts[0].find(": no verdict: outside the row's swept range (dispatches a run)"), std::string::npos)
       << past.no_verdicts[0];
   const RunJudgement at = judge_runs(d.device(), "at", with(36), RunGranularity::Node, RunJudgeOptions{5});
   EXPECT_TRUE(at.failed()) << "36 dispatches is inside: judged, and 30 ns less 5 ns is above 1 ns";
+}
+
+// A run past both limits (a chunk outside its swept ranges, and more dispatches than the swept run range) prints both
+// reasons beside its median and estimate, and gets no verdict; validated, the same line says so and nothing is judged.
+TEST(RunTiming, ARunPastBothLimitsPrintsBothReasons) {
+  Device d;
+  const std::string chunk = "outside the row's swept range: taps 239616000 a chunk, swept 320 to 170035200";
+  const std::string run = "outside the row's swept range (dispatches a run): 37 dispatches, swept 1 to 36";
+  std::vector<std::vector<RunTime>> x = run_series({90, 30, 30, 30, 30, 30, 30, 30}, empties(5), 1'000, false, 37);
+  for (std::vector<RunTime>& e : x) e[1].outside = chunk, e[1].dispatches = 37, e[1].swept_run = Cost::RunRange{1, 36};
+  for (const bool validated : {false, true}) {
+    if (validated) d.w.td->setValidationState({true, true, "the trace device, told so"});
+    const RunJudgement j = judge_runs(d.device(), "both", x, RunGranularity::Node, RunJudgeOptions{5});
+    d.w.td->setValidationState({});
+    EXPECT_EQ(j.judged, !validated);
+    EXPECT_FALSE(j.failed());
+    ASSERT_EQ(j.runs.size(), 1u);
+    EXPECT_FALSE(j.runs[0].verdict);
+    std::string all;
+    for (const std::string& l : j.lines) all += l + "\n";
+    EXPECT_NE(all.find("median 30 ns"), std::string::npos) << all;
+    EXPECT_NE(all.find("estimated sum 1 ns"), std::string::npos) << all;
+    EXPECT_NE(all.find("(" + chunk + ") (" + run + ")"), std::string::npos) << all;
+    EXPECT_NE(all.find(validated ? ": not judged (validation)" : ": provisional (printed)"), std::string::npos) << all;
+  }
+}
+
+// graph-cost's banner says (a) is print-only, by its reason, even where no run is Calibrated; graph-check's keeps
+// "fails (a)".
+TEST(RunTiming, GraphCostsBannerSaysAIsPrintOnly) {
+  Device d;
+  const std::vector<std::vector<RunTime>> x = run_series({90, 30, 30, 30, 30, 30, 30, 30}, empties(5), 1'000, false, 4);
+  RunJudgeOptions cost{5};
+  cost.print_only = "graph-cost: an unguarded job";
+  const RunJudgement printed = judge_runs(d.device(), "cost", x, RunGranularity::Node, cost);
+  ASSERT_FALSE(printed.lines.empty());
+  EXPECT_NE(printed.lines[0].find("(a) print-only (graph-cost: an unguarded job)"), std::string::npos) << printed.lines[0];
+  EXPECT_EQ(printed.lines[0].find("fails (a)"), std::string::npos) << printed.lines[0];
+  const RunJudgement checked = judge_runs(d.device(), "check", x, RunGranularity::Node, RunJudgeOptions{5});
+  EXPECT_NE(checked.lines[0].find("fails (a) above its chunks' summed estimate"), std::string::npos) << checked.lines[0];
+}
+
+// A run of clamped chunks stays Calibrated: run_times reads t.tint's Calibrated row (1 us and 1 ns a row, swept 100 to
+// 200 rows) at its 64 rows, carries the clamp, and judge_runs gives it an (a) verdict with the clamp printed.
+TEST(RunTiming, AClampedRunIsCalibratedAndJudged) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("tint", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute),
+                        use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute)})};
+      Cost c{1'000'000, 1'000, {}};
+      c.provenance = Cost::Provenance::Calibrated;
+      c.swept = {{"fixed", 1, 1}, {"unit", 100, 200}};
+      c.swept_run = Cost::RunRange{1, 36};
+      c.provisional = Cost::Terms{1'000'000, 1'000'000, {}};
+      f.passes[0].cost = c;
+      return f;
+    });
+    i.exec.regional = true;
+    return i;
+  };
+  World w(false, gpu::DeviceClass::AppleTile, o);
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}});
+  const ResolvedPreset pr = w.preset({{"timed", 1}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.empty_bracket = true;
+  Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  Runner run{*w.td};
+  std::string e;
+  ASSERT_FALSE(run.run(*in.instance, ctx, &e).empty()) << e;
+  const RunTimes t = run_times(w.td->device(), *in.instance, std::uint32_t(in.instance->units.size() - 1),
+                               *run.recordings.back(), "clamped");
+  run.release();
+  ASSERT_EQ(t.error, "");
+  const RunTime* tint = nullptr;
+  RunTime empty;
+  for (const RunTime& r : t.runs) {
+    if (r.empty) empty = r;
+    else if (r.implementation == "t.tint") tint = &r;
+  }
+  ASSERT_TRUE(tint);
+  EXPECT_TRUE(tint->calibrated);
+  EXPECT_EQ(tint->outside, "");
+  EXPECT_EQ(tint->clamped, "clamped: unit 64 units a chunk up to 100");
+  std::vector<std::vector<RunTime>> x;
+  for (std::uint64_t ns : {90, 30, 30, 30, 30, 30, 30, 30}) {
+    RunTime r = *tint, z = empty;
+    r.measured_ns = ns;
+    z.measured_ns = 5;
+    x.push_back({z, r});
+  }
+  const RunJudgement j = judge_runs(w.td->device(), "clamped", x, RunGranularity::Node, RunJudgeOptions{5});
+  EXPECT_EQ(j.error, "");
+  ASSERT_EQ(j.runs.size(), 1u);
+  EXPECT_TRUE(j.runs[0].verdict) << "a clamped run is judged";
+  std::string all;
+  for (const std::string& l : j.lines) all += l + "\n";
+  EXPECT_NE(all.find("(clamped: unit 64 units a chunk up to 100): pass"), std::string::npos) << all;
 }
 
 // graph-cost's placement (RunJudgeOptions::print_only): unvalidated, (a) is printed by name and fails nothing, a run

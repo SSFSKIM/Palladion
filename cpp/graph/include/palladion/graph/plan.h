@@ -200,11 +200,21 @@ struct Plan {
   /// list that may only shrink, and a node is accepted into production only when it is off that list in those plans.
   std::vector<ProvisionalCost> provisional_costs() const;
   /// The same, and after them each (node, implementation, pass) whose Calibrated Cost `instance` (instantiated from this
-  /// plan) priced some chunk of outside its swept ranges (Cost::swept), once, with its reason (`outside`). The plan
-  /// alone cannot list those: a chunk's extent is the instance's.
+  /// plan) priced some chunk of outside its swept ranges (Cost::swept), once, with its reason (`outside`), on every
+  /// class, one that holds no bound included. The plan alone cannot list those: a chunk's extent is the instance's.
   std::vector<ProvisionalCost> provisional_costs(const Instance& instance) const;
   std::optional<std::uint32_t> product(std::uint32_t node, Port port) const;
 };
+
+/// The lowering's check of every declaration in `registry` on `cls`, without a graph: each implementation and fused
+/// form that runs on `cls`, its fragment made for a shape synthesized from its kinds' declarations (every input port
+/// present with one element of the port's declared type in the first form it reads, each parameter at its first
+/// value: an enumeration's first listed value, else zero) and checked as lowering checks a fragment's Costs and cut
+/// axes (a Calibrated Cost lacking its swept ranges or provisional figure, say). One line per refusal, naming the
+/// implementation; a fragment callback that throws is one too. The suites run it over every registry on every trace
+/// class, so a declaration lowering would refuse fails a test before any production lowering meets it. A fragment
+/// that varies its Costs with parameter values other than the first is checked at the first alone.
+std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, gpu::DeviceClass cls);
 
 /// H over the resolved tuning's names and values (outside the preset key, and an input of the plan).
 ir::Hash tuning_hash(const ResolvedPreset& preset);

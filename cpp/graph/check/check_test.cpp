@@ -386,6 +386,18 @@ TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {
 // GraphCost.CalibrateFilter's arm on the trace device, a small sweep: every point measured (none refused), 1 + 7
 // executions each with its empty bracket, its run of K chunks of one recorded dispatch each; both fits refuse the
 // trace device's timings as ineligible, and the arm says it is not a measurement.
+// Every declaration graph-check lowers (register_check's world, with register_runs' declared table and
+// register_shutter) lowers on both trace classes, checked as lowering checks a fragment (check_declared_costs):
+// g.run.filter's Calibrated row on apple_tile carries its swept ranges and provisional figure.
+TEST(GraphCheck, EveryDeclarationLowersOnEveryTraceClass) {
+  Registry reg(*world());
+  register_runs(reg);
+  register_shutter(reg);
+  const std::shared_ptr<const RegistrySnapshot> all = reg.freeze();
+  for (const gpu::DeviceClass cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    EXPECT_EQ(check_declared_costs(*all, cls), std::vector<std::string>{}) << gpu::className(cls);
+}
+
 // g.run.filter's domain is radius 0 to kFilterMaxRadius (4): radius 4 builds, radius 5 is refused by name (T12).
 TEST(GraphCheck, TheFilterRefusesARadiusAbove4) {
   Registry reg(*world());

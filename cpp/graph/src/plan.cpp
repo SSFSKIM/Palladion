@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <map>
 #include <set>
 #include <tuple>
@@ -780,6 +781,78 @@ void runs(Plan& P, const GraphShape& s, const std::vector<const NodeKind*>& kind
 
 }  // namespace
 
+std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, gpu::DeviceClass cls) {
+  std::vector<std::string> out;
+  // A shape of `kind` read by an implementation whose input forms are `forms`: every port present, one element of its
+  // declared type, each parameter at its first value.
+  const auto shape_of = [&](const NodeKind& kind, const std::vector<std::vector<std::string>>& forms) {
+    NodeShape s;
+    s.kind = kind.id;
+    Params params;
+    for (const ParamDecl& d : kind.params) {
+      Value v;
+      v.type = d.type;
+      if (d.type == ParamType::F32) v.count = d.count;
+      if (d.type == ParamType::Enum && !d.values.empty()) v.u = d.values.front();
+      params.push_back(v);
+      if (d.shape) s.shape.push_back({d.name, v});
+    }
+    std::vector<std::vector<std::optional<ProductType>>> types;
+    for (std::size_t p = 0; p < kind.inputs.size(); ++p) {
+      const PortDecl& d = kind.inputs[p];
+      ProductType t;
+      t.domain = d.domain;
+      t.structure = d.structure;
+      t.coverage = d.coverage;
+      if (d.raster) t.raster = *d.raster;
+      InputShape in;
+      in.from = InputShape::From::Node;
+      in.type = t;
+      if (p < forms.size() && !forms[p].empty()) in.form = forms[p].front();
+      s.inputs.push_back({in});
+      types.push_back({t});
+    }
+    if (kind.output) s.type = kind.output(TypeArgs{&kind, types, params});
+    return s;
+  };
+  const PlanContext ctx{cls, 1, 1, {}};
+  const auto check = [&](const std::string& who, const Executable& exec, const std::vector<NodeShape>& shapes) {
+    if (!exec.plan) return;
+    try {
+      const Fragment f = exec.plan(shapes, ctx);
+      if (std::string e = check_cost(f, exec.regional, cls); !e.empty()) out.push_back(who + ": " + e);
+    } catch (const std::exception& x) {
+      out.push_back(who + ": its fragment callback threw on the synthesized shape: " + x.what());
+    } catch (...) {
+      out.push_back(who + ": its fragment callback threw on the synthesized shape");
+    }
+  };
+  for (const auto& impl : registry.implementations()) {
+    if (!impl->runs_on(cls)) continue;
+    const NodeKind* kind = registry.kind(impl->kind);
+    if (!kind) continue;
+    check("implementation '" + impl->id + "' of '" + impl->kind + "'", impl->exec,
+          {shape_of(*kind, impl->forms.inputs)});
+  }
+  for (const FusedForm* f : registry.fused_forms()) {
+    if (!f->runs_on(cls)) continue;
+    std::vector<NodeShape> shapes;
+    bool known = true;
+    for (std::size_t l = 0; l < f->chain.size(); ++l) {
+      const NodeKind* kind = registry.kind(f->chain[l].kind);
+      if (!kind) {
+        known = false;
+        break;
+      }
+      // A reduction's producer link stands for each of its producers.
+      const std::size_t times = f->reduction_steps && l + 1 < f->chain.size() ? f->reduction_steps : 1;
+      for (std::size_t k = 0; k < times; ++k) shapes.push_back(shape_of(*kind, {}));
+    }
+    if (known) check("fused form '" + f->id + "'", f->exec, shapes);
+  }
+  return out;
+}
+
 std::vector<ProvisionalCost> Plan::provisional_costs() const {
   std::vector<ProvisionalCost> out;
   // The classes that hold the bound: apple_tile always (dispatch_ns resolves to its default there), any other where
@@ -807,8 +880,9 @@ std::vector<ProvisionalCost> Plan::provisional_costs() const {
 }
 
 std::vector<ProvisionalCost> Plan::provisional_costs(const Instance& instance) const {
+  // The declarations' list keeps its bound gate; a site priced outside its swept ranges is listed on every class, since
+  // its figure is provisional whether or not a bound holds it.
   std::vector<ProvisionalCost> out = provisional_costs();
-  if (context.device_class != gpu::DeviceClass::AppleTile && context.tuning_value("dispatch_ns") == 0) return out;
   std::set<std::tuple<std::uint32_t, std::string, bool, std::uint32_t>> seen;
   for (const Unit& u : instance.units)
     for (const PassSite& s : u.passes) {

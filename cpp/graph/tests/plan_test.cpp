@@ -1545,7 +1545,12 @@ TEST(CostProvenance, ProvenanceMovesNoPrintHashOrCut) {
   EXPECT_EQ(calibrated.p.plan->print(), want);
   EXPECT_NE(provisional.p.plan->hash(), calibrated.p.plan->hash()) << "the ranges and the provisional figure enter it";
   ASSERT_TRUE(provisional.in.instance && calibrated.in.instance) << provisional.in.error << calibrated.in.error;
-  EXPECT_EQ(provisional.in.instance->print(), calibrated.in.instance->print());
+  // The instance print shows each chunk of a ranged Cost's status at its rows; less that, the two are the same.
+  std::string ranged = calibrated.in.instance->print();
+  EXPECT_NE(ranged.find(" cost{calibrated, 19 units}"), std::string::npos) << ranged;
+  for (std::size_t at = ranged.find(" cost{"); at != std::string::npos; at = ranged.find(" cost{"))
+    ranged.erase(at, ranged.find('}', at) - at + 1);
+  EXPECT_EQ(provisional.in.instance->print(), ranged);
   EXPECT_FALSE(provisional.in.instance->units.back().runs.empty()) << "t.tint is cut by rows";
 }
 
@@ -1596,6 +1601,9 @@ TEST(CostRanges, PastTheSweptMaximumTheProvisionalFigurePricesAndCuts) {
                                                  {19, 20'000'000, Cost::Provenance::Provisional, why},
                                                  {19, 20'000'000, Cost::Provenance::Provisional, why},
                                                  {7, 1'007'000, Cost::Provenance::Calibrated, ""}}));
+  const std::string print = c.in.instance->print();
+  EXPECT_NE(print.find(" cost{provisional, 19 units, " + why + "}"), std::string::npos) << print;
+  EXPECT_NE(print.find(" cost{calibrated, 7 units}"), std::string::npos) << print;
   const std::vector<ProvisionalCost> plan_only = c.p.plan->provisional_costs();
   const std::vector<ProvisionalCost> listed = c.p.plan->provisional_costs(*c.in.instance);
   ASSERT_EQ(listed.size(), plan_only.size() + 1);
@@ -1621,6 +1629,62 @@ TEST(CostRanges, BelowTheMinimumTheTermIsClampedAndStaysCalibrated) {
   using Site = std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::string>;
   EXPECT_EQ(tint_sites(c.in),
             (std::vector<Site>{{64, 1'100'000, Cost::Provenance::Calibrated, "clamped: unit 64 units a chunk up to 100"}}));
+  // The instantiated print names the status and the clamp at the chunk's rows.
+  const std::string print = c.in.instance->print();
+  EXPECT_NE(print.find(" cost{calibrated, 64 units, clamped: unit 64 units a chunk up to 100}"), std::string::npos)
+      << print;
+}
+
+// The fixed term's range is in dispatches a chunk, so its minimum clamps the chunk's total alone: one dispatch is
+// charged the fixed term exactly once. A Calibrated pass of two dispatches a chunk, swept at exactly 2, with a 5 ms
+// fixed term: its chunk is 10 ms and its single dispatch 5 ms, so apple_tile's default 8 ms bound holds it whole.
+TEST(CostRanges, AFixedMinimumAboveOneClampsTheChunkNotTheDispatch) {
+  PassCut c;
+  c.axis = PassCut::Axis::Rows;
+  c.extent = 64;
+  c.fixed_ps = 5'000'000'000;
+  c.unit_ps = 1'000;
+  c.dispatches = 2;
+  c.swept = {{true, 2, 2}, {true, 1, 64}};
+  c.provisional = PassCut::Provisional{5'000'000'000, 1'000, {}};
+  EXPECT_EQ(c.at(64), 10'000'064'000u);
+  EXPECT_EQ(c.single(64), 5'000'064'000u);
+  EXPECT_EQ(c.single(1), 5'000'001'000u);
+  Cost x = ranged_tint(1, 64);
+  x.fixed_ps = 5'000'000'000;
+  x.dispatches = 2;
+  x.swept = {{"fixed", 2, 2}, {"unit", 1, 64}};
+  const Costed costed(DeviceClass::AppleTile, x);
+  ASSERT_TRUE(costed.in.instance) << costed.p.error << costed.in.error;
+  using Site = std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::string>;
+  EXPECT_EQ(tint_sites(costed.in), (std::vector<Site>{{64, 10'000'064'000, Cost::Provenance::Calibrated, ""}}));
+}
+
+// An instance's outside sites are listed on a class that holds no bound too (vulkan_core with no dispatch_ns), where
+// the declarations' list is empty: t.tint swept 1 to 16 rows, its 64 rows whole and outside.
+TEST(CostRanges, AnUnboundedClassStillListsItsOutsideSites) {
+  const Costed c(DeviceClass::VulkanCore, ranged_tint(1, 16));
+  ASSERT_TRUE(c.in.instance) << c.p.error << c.in.error;
+  EXPECT_TRUE(c.p.plan->provisional_costs().empty());
+  ProvisionalCost want{c.tint_node(), "t.tint", false, 0, "tint"};
+  want.outside = "outside the row's swept range: unit 64 units a chunk, swept 1 to 16";
+  EXPECT_EQ(c.p.plan->provisional_costs(*c.in.instance), std::vector<ProvisionalCost>{want});
+}
+
+// Every declaration of the test kinds' registry lowers on both trace classes (check_declared_costs); a Calibrated
+// Cost lacking its swept ranges, planted on t.tint, is named.
+TEST(CostRanges, EveryTestKindDeclarationLowersOnEveryTraceClass) {
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    World w(false, cls);
+    EXPECT_EQ(check_declared_costs(*w.snapshot(), cls), std::vector<std::string>{});
+  }
+  Cost bare = ranged_tint(1, 16);
+  bare.swept.clear();
+  const Costed planted(DeviceClass::AppleTile, bare);
+  const std::vector<std::string> found = check_declared_costs(*planted.w->snapshot(), DeviceClass::AppleTile);
+  ASSERT_EQ(found.size(), 1u);
+  EXPECT_NE(found[0].find("implementation 't.tint' of 't.tint'"), std::string::npos) << found[0];
+  EXPECT_NE(found[0].find("is Calibrated with no swept ranges (Cost::swept)"), std::string::npos) << found[0];
 }
 
 // The estimate never decreases as any counted term grows, across both edges of every range: the fixed term (dispatches
