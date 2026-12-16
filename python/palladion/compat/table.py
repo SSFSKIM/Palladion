@@ -399,7 +399,7 @@ ROWS = (
         'classification-classes.txt:143'),
     Row('Tex', 'mobjects', 'LaTeX', 'better', 'Tex', 'construct',
         'top', 'call', 'V6',
-        'as `MathTex`, in text mode',
+        'as `MathTex`, set as LaTeX sets it: a paragraph of text in its environment, each `$...$` in text style, lines broken as TeX breaks them, with Manim\'s group markers',
         'classification-classes.txt:144'),
     Row('Title', 'mobjects', 'LaTeX', 'same', 'Title', 'construct',
         'top', 'call', 'V6',

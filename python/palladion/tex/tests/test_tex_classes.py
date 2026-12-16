@@ -18,30 +18,35 @@ def sources(collection) -> list:
     return [g.item.source for g in collection]
 
 
-def test_tex_sets_text_runs_in_text_and_maps_selections_to_them(fake) -> None:
+def test_tex_keeps_the_authors_string_with_manims_markers_and_maps_selections_to_it(fake) -> None:
     t = Tex("Hello ", r"world $x^2$")
     assert t.tex_string == "Hello world $x^2$" and t.arg_separator == "" and t.tex_environment == "center"
-    assert t.node.source == r"\text{Hello }\text{world }x^2"  # each part's text is its own run
+    # a paragraph of the author's string, in Manim's environment, broken at Manim's group markers
+    assert t.node.source == "Hello world $x^2$" and t.node.environment == "center" and t.node.markers == (0, 6, 17)
     assert [len(p) for p in t] == [5, 7]
     x2 = t.select_tex("x^2")
     assert [t.node.source.encode()[a:b].decode() for a, b in (g.item.source for g in x2)] == ["x", "2"]
-    assert Tex(r"a\\b").node.source == r"\text{a}\\\text{b}"
-    assert Tex(r"cost \$5 and \(y\)").node.source == r"\text{cost \$5 and }y"
+    assert Tex(r"a\\b").node.source == r"a\\b"
+    assert Tex(r"cost \$5 and \(y\)").node.source == r"cost \$5 and \(y\)"
+    # tex_environment=None is the request's "", and an environment a Tex is not set in is refused
+    assert Tex("a", tex_environment=None).node.environment == ""
+    assert Tex("a", tex_environment="minipage}{4cm").node.environment == "minipage}{4cm"
+    with pytest.raises(ValueError, match="tex_environment 'align\\*' is not one a Tex is set in"):
+        Tex("a", tex_environment="align*")
+    # isolated substrings and colour keys are markers too, from the one resolution
+    assert Tex("office", tex_to_color_map={"ff": RED}).node.markers == (0, 1, 3, 6)
 
 
-def test_tex_keeps_adjacent_math_runs_and_escaped_dollars_apart(fake) -> None:
+def test_tex_parts_meet_at_manims_marker_and_math_parts_at_a_space(fake) -> None:
     t = Tex(r"$\pi$", "$x$")
-    assert t.node.source == r"\pi x"  # not \pix: the space between the runs is no author's byte
-    assert [sources(p) for p in t] == [[(0, 3)], [(4, 5)]]
-    cost = Tex(r"cost $5\$+x$ today")  # an escaped dollar neither opens nor closes math
-    assert cost.node.source == r"\text{cost }5\$+x\text{ today}"
-    assert Tex(r"a \$ b").node.source == r"\text{a \$ b}"
+    assert t.node.source == r"$\pi$$x$" and t.node.markers == (0, 5, 8)  # the marker parts \pi from x
+    assert [sources(p) for p in t] == [[(1, 4)], [(6, 7)]]
+    assert [sources(p) for p in Tex(r"$\pi", "x$")] == [[(1, 4)], [(4, 5)]]
     # A part seam is a token boundary, as Manim's group marker makes it: a control word
     # ending a part never takes the next part's letters; all else is joined as written.
     sq = MathTex(r"\sq", "rt{x}", arg_separator="")
     assert sq.node.source == r"\sq rt{x}" and sq.tex_string == r"\sqrt{x}"  # fails to typeset, as in Manim
     assert [sources(p) for p in MathTex(r"\pi", "x", arg_separator="")] == [[(0, 3)], [(4, 5)]]
-    assert [sources(p) for p in Tex(r"$\pi", "x$")] == [[(0, 3)], [(4, 5)]]
     assert MathTex("a", "b", arg_separator="").node.source == "ab"
     # The boundary is after the separator, which Manim appends inside the part before it.
     assert MathTex("a", "b", arg_separator=r"\quad").node.source == r"a\quad b"

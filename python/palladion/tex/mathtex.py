@@ -9,7 +9,9 @@ by `font_size / 960`, so an em is `font_size · 72 / (96 · 72.27)` units (10 pt
 **Parts and selections.** `MathTex(*strings)` is one equation node; each string
 argument is a part, a collection of the equation's glyphs (`parts.TexSelection`):
 the items whose source byte range lies inside that argument's span of the joined
-source, an item whose range spans parts going to the part that holds its start.
+source, an item whose range spans parts going to the part that holds its start. A
+`Tex`'s parts go by the part rule instead (`resolution.ship_parts`): each item to the
+part whose group marker is open when TeX ships it, as Manim's groups follow the DVI.
 `eq[i]`, iteration and `len` give the parts. A selection by TeX substring
 (`select_tex`, the `tex` family) takes the items whose range lies inside an
 occurrence of the substring; a selection by syntax node (`select_term`) takes the
@@ -35,7 +37,9 @@ term whose node holds it reaches it: the frame of `\\bx{x}` after
 root, so `select_term` of the whole source takes it through the root's subtree and
 `select_tex` of the same string does not. A ligature is one item
 over its characters (`ffi` in `\\text{office}`), taken by a selection only when the
-selection holds the whole cluster. An extensible is the typesetter's pieces, each an
+selection holds the whole cluster; in a `Tex` paragraph a selection by TeX whose span
+cuts one is refused by name (isolate the substring at construction instead, whose markers
+set it apart as Manim's do). An extensible is the typesetter's pieces, each an
 item carrying its command's or delimiter's range: with the library as of this branch's
 base, `\\overrightarrow{AB}` is 40 pieces and its two letters, a parenthesis around five
 rows 9 pieces; each drops to one item when the library merges an assembly (a later
@@ -81,12 +85,17 @@ Differences from Manim 0.20.1, named. Manim hands a part the glyphs dvisvgm emit
 between the part's group markers (`tex_mobject.py:_break_up_by_substrings`); here a
 part is decided by source range, as above, so a construct split across arguments can
 differ (`MathTex(r"\\frac{a", r"}{b}")` and `MathTex("a", r"\\over b")`: the bar is in the
-second part there, the first here). `get_part_by_tex`,
+second part there, the first here; a `Tex` follows Manim's groups, `Tex(r"$\\frac{a",
+r"}{b}$")` putting the bar in the second part). `get_part_by_tex`,
 `set_color_by_tex`, `set_opacity_by_tex` and `tex_to_color_map` act, as Manim's, on
 exactly the arguments, `{{ }}` groups and isolated substrings (`substrings_to_isolate`,
-the map's keys) equal to the string; where none is, Manim finds nothing and changes
-nothing, and here they act on the string's occurrences (`MathTex("x^2 + x")
-.set_color_by_tex("x", RED)` colours both x here, neither in Manim).
+the map's keys) equal to the string, as one resolution of Manim's markers gives them
+(`resolution.py`). `tex_to_color_map` paints exactly those, as Manim's: a key that lost
+every occurrence to another key's earlier or longer match paints nothing. Where none is,
+Manim finds nothing and changes nothing, and here `get_part_by_tex`, `set_color_by_tex`
+and `set_opacity_by_tex` act on the string's occurrences (`MathTex("x^2 + x")
+.set_color_by_tex("x", RED)` colours both x here, neither in Manim). Every paint resolves
+its whole selection before it writes anything, so a refused one changes nothing.
 `select_tex` always selects by substring.
 A part that begins with a script mark: Manim puts its group marker between the parts,
 so the script attaches to that empty group and not to the part before
@@ -119,6 +128,7 @@ from palladion.mobject.style import apply_style
 from palladion.theme.colors import WHITE
 
 from .parts import TexGlyph, TexSelection
+from .resolution import resolve, ship_parts
 from .source import Source, prepare_tex_strings
 from .structure import Structure
 
@@ -135,7 +145,7 @@ class SingleStringMathTex(GlyphTypeset):
     A mobject added to it: the supported surface is stated in the module docstring."""
 
     _KIND = "math"
-    _TEXT_MODE = False
+    _PARAGRAPH = False  # a Tex: set as LaTeX's paragraph, with Manim's group markers
     _PARTS = False
     _GLYPH = TexGlyph
     _NOUN = "equation"
@@ -149,7 +159,7 @@ class SingleStringMathTex(GlyphTypeset):
                  font_size: float = 48, color=WHITE, engine: str = "typst", key: str | None = None, **kwargs):
         if not isinstance(tex_string, str):
             raise TypeError("SingleStringMathTex takes one TeX string")
-        self._setup([tex_string], "", None, stroke_width=stroke_width, should_center=should_center, height=height,
+        self._setup([tex_string], "", (), stroke_width=stroke_width, should_center=should_center, height=height,
                     organize_left_to_right=organize_left_to_right, tex_environment=tex_environment,
                     tex_template=tex_template, font_size=font_size, color=color, engine=engine, key=key, **kwargs)
         if organize_left_to_right:
@@ -157,7 +167,7 @@ class SingleStringMathTex(GlyphTypeset):
             self.sort(lambda p: p[0])
 
     # -- construction ---------------------------------------------------------------------
-    def _setup(self, strings: list[str], separator: str, prefixes, *, stroke_width=0, should_center=True, height=None,
+    def _setup(self, strings: list[str], separator: str, isolate, *, stroke_width=0, should_center=True, height=None,
                width=None, organize_left_to_right=False, tex_environment="align*", tex_template=None, font_size=48,
                color=WHITE, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None, opacity=None,
                engine="typst", key=None, z_index=0, name=None, sheen_factor=0.0, sheen_direction=None,
@@ -168,9 +178,14 @@ class SingleStringMathTex(GlyphTypeset):
         if tex_template is not None and engine != "tex":
             raise ValueError("tex_template: a LaTeX preamble is honoured as written only by engine='tex'; the "
                              "in-process engine takes its font and macro choices from the theme")
-        self._source = Source(strings, separator, text_mode=self._TEXT_MODE, prefixes=prefixes)
+        self._source = Source(strings, separator, paragraph=self._PARAGRAPH)
+        # The one resolution of Manim's groups (`resolution.py`): the markers, the
+        # constructor's painting and the parts all come from it.
+        self._resolution = resolve(self._source, list(isolate or ()))
+        paragraph = ({"mode": "paragraph", "environment": _paragraph_environment(type(self).__name__, tex_environment),
+                      "markers": self._resolution.markers} if self._PARAGRAPH else {})
         node = Equation(self._source.source, style=TextStyle(font_size=font_size * EM_PER_FONT_SIZE), engine=engine,
-                        key=key, type_name=type(self).__name__)
+                        key=key, type_name=type(self).__name__, **paragraph)
         self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0))
         self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
                        for i, s in enumerate(strings)] if self._PARTS else []
@@ -198,6 +213,11 @@ class SingleStringMathTex(GlyphTypeset):
             self.width = width if height is not None else width * font_size / 960
         self._selections_hear = True
 
+    @property
+    def _isolated(self):
+        """Each part's isolated groups as (string, span), the resolution's."""
+        return self._resolution.isolated
+
     # -- the lazy base's seams (`palladion.glyphs.typeset`) ------------------------------------
     def _typeset_label(self) -> str:
         return f"{type(self).__name__} {self.tex_string!r}"
@@ -216,22 +236,19 @@ class SingleStringMathTex(GlyphTypeset):
         return self._structure.in_order(indices)
 
     def _assign_parts(self, structure: Structure) -> list[list[int]]:
-        """Each part's items: those whose range starts in its span (an inserted span's
-        items lead its part); an item with no range goes with the item before it."""
+        """Each part's items. A paragraph's go by the part rule (`resolution.ship_parts`:
+        the group open when TeX ships the item). An equation's: those whose range starts
+        in its span; an item with no range goes with the item before it."""
+        if self._PARAGRAPH:
+            return ship_parts(structure, self._source.part_spans)
         src = self._source
         out: list[list[int]] = [[] for _ in self._parts]
-        lead: list[list[int]] = [[] for _ in self._parts]
         last = 0
         for i, it in enumerate(structure.items):
             if it.source is not None:
-                ins = next((k for k, sp in enumerate(src.inserted) if sp is not None and sp.holds(it.source)), None)
-                if ins is not None:
-                    lead[ins].append(i)
-                    last = ins
-                    continue
                 last = src.part_of(it.source[0])
             out[last].append(i)
-        return [a + b for a, b in zip(lead, out, strict=True)]
+        return out
 
     # -- selection (AD10) ---------------------------------------------------------------------
     def select_tex(self, tex: str, occurrence: int | None = None) -> TexSelection:
@@ -244,7 +261,7 @@ class SingleStringMathTex(GlyphTypeset):
             if not 1 <= occurrence <= len(spans):
                 raise ValueError(f"{tex!r} occurs {len(spans)} time(s) in {self.tex_string!r}, not {occurrence}")
             spans = [spans[occurrence - 1]]
-        return TexSelection(self, _tex_finder(spans, first=False), tex_string=tex, what=f"tex {tex!r}",
+        return TexSelection(self, _tex_finder(tex, spans, first=False), tex_string=tex, what=f"tex {tex!r}",
                             requery=_tex_requery(tex, occurrence))
 
     def select_term(self, term: str, occurrence: int | None = None) -> TexSelection:
@@ -283,30 +300,20 @@ class MathTex(SingleStringMathTex):
                              f"strings, not {next(t for t in self.substrings_to_isolate if not isinstance(t, str) or not t)!r}")
         organize = kwargs.pop("organize_left_to_right", False)
         strings = prepare_tex_strings(tex_strings)
-        self._setup(strings, arg_separator, self._prefixes(strings),
+        self._setup(strings, arg_separator, self.substrings_to_isolate,
                     tex_environment=tex_environment, font_size=font_size, color=color, engine=engine, key=key,
                     organize_left_to_right=organize, **kwargs)
-        self._isolated = self._source.isolated(self.substrings_to_isolate)
         self.set_color_by_tex_to_color_map(self.tex_to_color_map)
         if organize:
             self._resolve_for_view()
             self.sort(lambda p: p[0])
 
-    def _prefixes(self, strings: list[str]):
-        """Source inserted before each part, which no author byte maps to (a list's bullet)."""
-        return None
-
     # -- Manim's `tex` family -------------------------------------------------------------------
     def _manim_groups(self, tex: str) -> list:
         """What the pinned release's string keys name, in its order: each argument (or
         `{{ }}` group) equal to `tex` (its index), then the substrings of it isolated and
-        equal to `tex` (their spans)."""
-        out: list = []
-        for i, s in enumerate(self.tex_strings):
-            if s == tex:
-                out.append(i)
-            out.extend(sp for t, sp in self._isolated[i] if t == tex)
-        return out
+        equal to `tex` (their spans): the resolution's (`Resolution.groups`)."""
+        return self._resolution.groups(tex)
 
     def _by_tex(self, tex: str) -> TexSelection | None:
         """Exactly what Manim's key names, where it names anything; else every occurrence
@@ -329,25 +336,41 @@ class MathTex(SingleStringMathTex):
         spans = self._source.occurrences(tex)
         if not spans:
             return None
-        return TexSelection(self, _tex_finder(spans, first=True), tex_string=tex, what=f"tex {tex!r}")
+        return TexSelection(self, _tex_finder(tex, spans, first=True), tex_string=tex, what=f"tex {tex!r}")
 
+    # Paints are atomic: each resolves (and so validates) its whole selection before it
+    # writes anything, so a refused paint leaves every glyph's paint as it was.
     def set_color_by_tex(self, tex: str, color, **kwargs):
         sel = self._by_tex(tex)
         if sel is not None:
+            sel._submobjects  # resolved, or refused, before anything is written
             sel.set_color(color)
         return self
 
     def set_opacity_by_tex(self, tex: str, opacity: float = 0.5, remaining_opacity: float | None = None, **kwargs):
+        sel = self._by_tex(tex)
+        if sel is not None:
+            sel._submobjects  # resolved, or refused, before anything is written
         if remaining_opacity is not None:
             self.set_opacity(opacity=remaining_opacity)
-        sel = self._by_tex(tex)
         if sel is not None:
             sel.set_opacity(opacity)
         return self
 
     def set_color_by_tex_to_color_map(self, texs_to_color_map: dict, **kwargs):
+        """Each key paints exactly the groups the resolution gives it (the arguments,
+        `{{ }}` groups and isolated substrings equal to it), as Manim's colours only the
+        ids it matched: a key that lost every occurrence to another key's earlier or
+        longer match paints nothing, and no key falls back to its occurrences."""
+        plan = []
         for tex, color in list(texs_to_color_map.items()):
-            self.set_color_by_tex(tex, color)
+            groups = self._manim_groups(tex)
+            if groups:
+                plan.append((TexSelection(self, _group_finder(groups), tex_string=tex, what=f"tex {tex!r}"), color))
+        for sel, _ in plan:
+            sel._submobjects  # every selection resolved before any is painted
+        for sel, color in plan:
+            sel.set_color(color)
         return self
 
     def index_of_part(self, part) -> int:
@@ -363,14 +386,33 @@ class MathTex(SingleStringMathTex):
 
 
 class Tex(MathTex):
-    """Manim's `Tex`: text mode. The in-process engine sets each run of text in
-    `\\text{...}` and the `$...$` (or `\\(...\\)`) in it as mathematics. What may be added
-    to it, and what is refused with which rewrite, is stated in the module docstring."""
+    """Manim's `Tex`: the author's string set as LaTeX sets Manim's file, a paragraph of
+    text in `tex_environment` (`center` by default; None, `flushleft`, `flushright` and
+    `minipage}{width` too) with each `$...$` its own formula in text style, broken into
+    lines as TeX breaks it, with Manim's group markers (the parts' and the isolated
+    substrings') where Manim puts them. What may be added to it, and what is refused with
+    which rewrite, is stated in the module docstring."""
 
-    _TEXT_MODE = True
+    _PARAGRAPH = True
 
     def __init__(self, *tex_strings: str, arg_separator: str = "", tex_environment: str | None = "center", **kwargs):
         super().__init__(*tex_strings, arg_separator=arg_separator, tex_environment=tex_environment, **kwargs)
+
+
+# The environments a Tex is set in (the typesetting library's PLD_TS_TEX): as Manim writes
+# them, None for none.
+_ENVIRONMENTS = ("center", "flushleft", "flushright")
+
+
+def _paragraph_environment(cls: str, env) -> str:
+    """The environment a paragraph's request carries: Manim's `tex_environment`, "" for
+    None; one the library does not set a Tex in is refused by name here, at the call."""
+    if env is None or env == "":
+        return ""
+    if isinstance(env, str) and (env in _ENVIRONMENTS or env.startswith("minipage}")):
+        return env
+    raise ValueError(f"{cls}: tex_environment {env!r} is not one a Tex is set in (center, flushleft, flushright, "
+                     "minipage}{width}, or None); a math environment is MathTex's")
 
 
 # The finders are partials of module functions, not closures, so an equation's selections
@@ -398,12 +440,44 @@ def _find_groups(groups, eq) -> list[int]:
     return sorted(items)
 
 
-def _tex_finder(spans, *, first: bool):
-    return functools.partial(_find_tex, tuple(spans), first)
+def _tex_finder(tex: str, spans, *, first: bool):
+    return functools.partial(_find_tex, tex, tuple(spans), first)
 
 
-def _find_tex(spans, first: bool, eq) -> list[int]:
+def _text_items(structure: Structure) -> set[int]:
+    """A paragraph's items set as text (outside its formulas): the glyphs a marker keeps
+    whole, a ligature one item over its characters."""
+    syn = structure.syntax
+    if not syn or syn[0].kind != "TexParagraph":
+        return set()
+    math: set[int] = set()
+    for i, n in enumerate(syn):
+        if n.kind == "Formula":
+            math |= structure.subtree(i)
+    return {k for k, it in enumerate(structure.items) if it.node is None or it.node not in math}
+
+
+def _refuse_cut(tex: str, spans, eq) -> None:
+    """Refuses a selection by TeX whose span cuts a shaped cluster of text (a ligature):
+    that glyph is one item, which no selection takes in part."""
+    st = eq._structure
+    src = eq.node.source.encode()
+    for k in sorted(_text_items(st)):
+        r = st.items[k].source
+        if r is None:
+            continue
+        for sp in spans:
+            if r[0] < sp.end and sp.start < r[1] and not sp.holds(r):
+                raise ValueError(f"{tex!r} cuts the glyph {src[r[0]:r[1]].decode(errors='replace')!r} of "
+                                 f"{type(eq).__name__} {eq.tex_string!r} (a ligature, set as one glyph): isolate "
+                                 f"{tex!r} at construction (substrings_to_isolate, or a tex_to_color_map key), whose "
+                                 "group markers set it apart as Manim's do")
+
+
+def _find_tex(tex: str, spans, first: bool, eq) -> list[int]:
     items = eq._structure.items
+    if eq._PARAGRAPH:
+        _refuse_cut(tex, spans, eq)
     if first:
         for sp in spans:
             got = [k for k, it in enumerate(items) if it.source is not None and sp.holds(it.source)]
@@ -447,7 +521,7 @@ def _requery_tex(tex: str, occurrence: int | None, eq):
     spans = eq._source.occurrences(tex)
     if occurrence is not None:
         spans = spans[occurrence - 1:occurrence]
-    return _tex_finder(spans, first=False)
+    return _tex_finder(tex, spans, first=False)
 
 
 def _term_finder(term: str, occurrence: int | None, site, missing_ok: bool = False):
