@@ -188,3 +188,62 @@ are retained. This trades away slice parallelism and increases packet
 count; it does not establish a speedup. This Python control materializes
 the reordered input and compressed streams, and still uses the previous
 intermediate mux and verification. Not a production sink.
+
+### Frame-order encoder → single-pass join
+
+For the same Worker fixture keep one encoder per *active ordinal*, not
+per screen location. Visit marked indices in ascending order on each
+picture. Through a six-frame part a slot has one owner, so its FFV1
+history remains intact. All active slots have reached a key boundary
+at the next cut. Reassign them then, including after empty parts. A
+short final group drains instead of continuing. Limit this trial to
+18 concurrent histories and reject larger masks rather than silently
+dropping changed slices.
+
+Start from the previous section's completed control roots under
+`$pair/{nv12,rgba}/lavapipe/`. On a private branch without a delivery
+directory, bring in just the pinned test bridge before sync:
+
+```sh
+git archive c940cd9fb0d27e8ae9235107922ad4262a8c7f93 \
+  cpp/media/tests/delivery/{bridge.c,delivery.py} | tar -xf -
+```
+
+Inside tools/env on the assigned Linux CPU lane with the pinned
+FFmpeg dev libraries: `nice -n18 bash cpp/media/tests/sparse/live.sh "$pair" --join`.
+Omit `--join` and the bridge for just the supply proof. One thread,
+an RGBA→BGRA or NV12→planar conversion into the slot's frame, a
+synchronous packet, header/size/CRC relocation, and a dictionary per
+position. No raw or compressed history transpose. This does not remove
+the Worker's file-backed atlas, extra description or full expansion.
+
+Independent single-picture encodes failed on the non-key header.
+Preserving the coding contexts matched every selected packet byte in
+both layouts (312 slices each). A separate supply-only replay over
+405 positions reorders whole parts, inserts blank parts and ends with
+three positions; all 5,355 replacements matched per layout without
+requesting the next input early. Rejected short inputs, mid-part
+mask change, missing position and capacity overflow. Encoder test
+process high water including a fixed 18-frame oracle, short → long:
+45,804 → 45,796 KiB NV12 and 68,088 → 68,088 KiB RGBA. Not isolated
+codec memory. The largest single input was 559,872 / 1,492,992 bytes,
+and one position of replacement payload peaked at 28,662 / 38,102.
+
+In the join test a separate seed pass simulates retaining the verified
+seed digest, profile and two sets of slice prefixes (682 / 684 bytes)
+at original publication. Include that read if they were not retained.
+With these inputs, successful revision traffic, NV12 / RGBA:
+
+* one seed pass 2,224,068 / 2,601,535 bytes, no decoded seed material;
+* 1,744,101 / 1,972,334 copied and 467,558 / 598,523 new payload bytes;
+* 2,213,001 / 2,572,183 bytes written including header updates;
+* one final read 2,212,481 / 2,571,671 bytes, checking both continuous
+  and independent decoders against fresh frame hashes before publication.
+
+No intermediate mux or prior-edit input. A last-picture short supply
+failed before publication. The independent audit *after* the successful
+join reads the prior control to check ordered packet hash equality at
+all 18 positions. This is an untimed private comparison. It still
+requires a trusted profile, the exact fixed fixture, verified seed,
+independent truth, per-position metadata and a footprint plan: it is
+not a general admission policy or a constant-space claim for the job.
