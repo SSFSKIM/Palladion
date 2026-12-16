@@ -368,10 +368,12 @@ int run(bool parity,bool stitch){
     return 0;
 }
 #include "counts.h"
+#include "moments.h"
 } // namespace
 int main(int argc,char** argv) {
     if(argc!=2)return 2;
     string mode=argv[1];
+    if(mode=="moments"||mode=="product")return moments(mode=="product");
     if(mode=="quality"||mode=="nocorner")return quality(mode=="nocorner");
     if(mode!="parity"&&mode!="sheets"&&mode!="unstitched")return 2;
     return run(mode=="parity",mode!="unstitched");

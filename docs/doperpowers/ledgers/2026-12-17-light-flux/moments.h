@@ -125,3 +125,160 @@ Histogram integrate(const Domain& domain,SweepCost& c) {
                 out.bins.capacity()*sizeof(Histogram::Bin));
     return out;
 }
+
+// Six point quadratic interpolant on a circle plus its centre. Orthogonality
+// of the pentagon harmonics separates the linear and traceless quadratic.
+V estimate(Power p,const Site& site,double exposure,int degree){
+    if(p.a==0)return {};
+    auto f=[&](double u,double v){
+        return site.density(V{lx+u*sizeL,ly+v*sizeL,H}-site.p)*(4*sizeL*sizeL*exposure);
+    };
+    if(degree==0)return f(0,0)*p.a;
+    if(degree==1)return f(p.x/p.a,p.y/p.a)*p.a;
+    constexpr double r=.816496580927726; // sqrt(2/3)
+    V v=f(0,0)*(p.a-(p.xx+p.yy)/sq(r));
+    for(int i=0;i<5;i++){
+        double t=i*pi2/5,a=cos(t),b=sin(t);
+        double w=(p.xx+p.yy)+2*r*(a*p.x+b*p.y)+2*((a*a-b*b)*(p.xx-p.yy)+4*a*b*p.xy);
+        v=v+f(r*a,r*b)*(w/(5*sq(r)));
+    }
+    return v;
+}
+int halfPanes(bool product){
+    Domain s;
+    array<double,layers> opacity{};
+    for(int i:{0,1}) {
+        opacity[i]=.5;
+        s.root[i]=1;
+        s.edges.push_back({{.5,-.5,0},{.5,1.5,0},i,1});
+    }
+    SweepCost c;
+    auto h=integrate(s,c);
+    auto p=h.evaluate(opacity);
+    if(product)p.a=sq(.75);
+    cout<<"coincident area "<<p.a<<" expected .625; first "<<p.x<<" expected .1875\n";
+    if(p.a!=.625||abs(p.x-.1875)>1e-12){cerr<<"FAIL coincident attenuation\n";return 1;}
+    // Crossing sheets, one side of each diagonal: four cells.
+    s.edges={{{0,.25,0},{1,.75,0},0,1},{{0,.75,0},{1,.25,0},1,1}};
+    s.root={};
+    auto m=integrate(s,c);
+    assert(m.bins.size()==4);
+    for(auto& b:m.bins)assert(abs(b.p.a-(b.key[0]==b.key[1]?.375:.125))<1e-12);
+    return 0;
+}
+struct LayerTest {
+    array<Domain,S*poses> all;
+    array<array<double,layers>,S*poses> counts{};
+    struct Truth {
+        array<array<double,total>,2> t;
+        Truth(){for(auto& a:t)a.fill(1);}
+    };
+    array<Truth,sites*poses> dense;
+};
+struct Metric {
+    vector<long> x;
+    void print(){
+        sort(x.begin(),x.end());
+        cout<<" "<<accumulate(x.begin(),x.end(),0.)/x.size()<<"/"<<x[ceil(.99*x.size())-1]<<"/"<<x.back();
+    }
+};
+int moments(bool product){
+    if(int bad=halfPanes(product))return bad;
+    auto test=make_unique<LayerTest>();
+    auto draws=model::scene();
+    array<array<double,layers>,2> opacity{};
+    Work setup;
+    for(int d=0;d<layers;d++) {
+        auto& draw=draws[d];
+        opacity[0][d]=draw.opacity;opacity[1][d]=.14+.5*draw.opacity;
+        Indexed topo(draw.mesh,setup);
+        int count=draw.kind==model::Motion::Static?1:poses;
+        for(int k=0;k<count;k++) {
+            Scene scene(draw,(49+k)/60.,setup);
+            array<Profile,S> active;
+            bin(scene,topo,active,setup,true);
+            for(int j=0;j<S;j++){
+                V p=ground(j);
+                auto mean=average(scene,topo,active[j],p);
+                for(int f=k;f<(count==1?poses:k+1);f++){
+                    test->all[f*S+j].append(d,scene,topo,active[j],p);
+                    test->counts[f*S+j][d]=mean.n;
+                }
+            }
+            for(int j=0;j<sites;j++){
+                V p=ground(probe(j));
+                for(int i=0;i<total;i++){
+                    int n=scene.layers(p,lattice(i),setup.pointBox,setup.pointTri);
+                    for(int edit:{0,1}){
+                        double tr=pow(1-opacity[edit][d],n);
+                        for(int f=k;f<(count==1?poses:k+1);f++)test->dense[f*sites+j].t[edit][i]*=tr;
+                    }
+                }
+            }
+        }
+    }
+    array<Metric,11> measures;
+    long bins=0,constant=0,edgeBytes=0;
+    double err=0;
+    vector<Histogram> cache;
+    for(int i=0;i<S*poses;i++){
+        const auto& domain=test->all[i];
+        SweepCost c;
+        auto h=integrate(domain,c);
+        auto check=h.evaluate({});
+        for(double z:{check.a-1,check.x,check.y,check.xx-1./3,check.xy,check.yy-1./3})
+            err=max(err,abs(z));
+        for(int d=0;d<layers;d++){
+            double mean=0;
+            for(auto& b:h.bins)mean+=b.p.a*b.key[d];
+            err=max(err,abs(mean-test->counts[i][d]));
+        }
+        if(err>1e-8){cerr<<"FAIL moment conservation "<<i<<" "<<err<<"\n";return 1;}
+        int j=0;
+        for(long x:{long(domain.edges.size()),c.pairs,c.cross,c.events,c.slabs,c.visits,c.compares,c.cells,c.find,c.high,long(h.bins.size())})
+            measures[j++].x.push_back(x);
+        bins+=h.bins.size();constant+=h.bins.size()==1;edgeBytes+=domain.edges.size()*sizeof(Domain::Edge);
+        cache.push_back(move(h));
+    }
+    long verified=0;
+    for(int i=S*poses-1;i>=0;i--){
+        SweepCost audit;
+        auto rebuilt=integrate(test->all[i],audit);
+        Power a=cache[i].evaluate(opacity[1]),b=rebuilt.evaluate(opacity[1]);
+        assert((bit_cast<array<uint64_t,6>>(a)==bit_cast<array<uint64_t,6>>(b)));
+        ++verified;
+    }
+    cout<<scientific<<"max conservation error "<<err<<" verified "<<verified<<" bins "<<bins<<" constant "<<constant
+        <<" logicalBinB "<<bins*sizeof(Histogram::Bin)<<" expandedEdgeB "<<edgeBytes<<"\n";
+    cout<<"mean/p99/max edges pairs crossings events slabs activeVisits compares cells binScans scratchB bins\n"<<fixed<<setprecision(2);
+    for(auto& m:measures)m.print();
+    cout<<endl;
+    for(int row:{0,1,2}){
+        int edit=row==1;
+        array<Score,4> scores;
+        double exposure=edit?16.:8.;
+        for(int f=0;f<poses;f++)for(int j=0;j<sites;j++){
+            int id=probe(j);
+            V p=ground(id);
+            auto eye=model::camera_eye((49+f)/60.);
+            Site s{p,unit(V{eye.x,eye.y,eye.z}-p),{.18,.18,.18},.81};
+            if(row==2){
+                // Off-model stress: move a narrow peak through the lamp.
+                s.view=unit(V{p.x-lx+.31-.19*f,p.y-ly+.09,H});
+                s.alpha=.012;
+            }
+            V ref,coarse;
+            const auto& dense=test->dense[f*sites+j].t[edit];
+            for(int i=0;i<total;i++){
+                V v=s.density(lattice(i)-p)*(dense[i]*4*sizeL*sizeL*exposure);
+                if(i<rough)coarse=coarse+v/rough;else ref=ref+v/fine;
+            }
+            scores[0].add(coarse,ref,f,j);
+            Power power=cache[f*S+id].evaluate(opacity[edit]);
+            for(int n=0;n<3;n++)scores[n+1].add(estimate(power,s,exposure,n),ref,f,j);
+        }
+        cout<<setprecision(8)<<"row "<<row<<" linearRMS codeRMS code99 codeMax adjacentRMS negatives\n";
+        for(int i=0;i<4;i++)scores[i].print(array<string,4>{"refDelta","center","centroid","quadratic"}[i]);
+    }
+    return 0;
+}
