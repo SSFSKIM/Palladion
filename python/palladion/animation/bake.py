@@ -2839,7 +2839,7 @@ class _Working:
             return self._unserved(*replaced)
         if phase in (FRAME, FIRST_FRAME):  # after every write: `update_to_time` in the play's frame loop
             return k  # (Manim CE 0.20.1, scene/scene.py:1366-1367), after `begin_animations` (1327-1331)
-        writes = self._changes(self._instant(reach))
+        writes = self._changes(reach, self._instant(reach))
         if len(writes) > 1 or any(isinstance(c, _Merged) for (a, b), c, _, _ in reach.clips if a == b == k) or \
                 (phase == FINISH_RESUME and any(w[0] == CLEANUP for w in writes)):
             return self._invariant(reach, writes)
@@ -2877,10 +2877,12 @@ class _Working:
                                   "before that change is the value at neither frame", "time-change")
         return k - 1
 
-    def _changes(self, writes: list) -> list:
-        """`writes` (`_instant`'s) less each that changes nothing: the one write of a key, not a
-        merged presence step's, where frames k - 1 and k hold one value of the key (it leaves the
-        value it found: a hold over a play, a step to the value already there)."""
+    def _changes(self, reach: _Reach, writes: list) -> list:
+        """`writes` (`_instant`'s) less each that changes nothing: the only change of its key from
+        frame k - 1 to frame k (the key's one write there, not a merged presence step's, and the
+        key's one clip of the reach over that span), where those frames hold one value of the key,
+        so the value it leaves is the one it found (a hold over a play, a step to the value
+        already there)."""
         from .invariance import _same
 
         k = self.frame
@@ -2889,10 +2891,14 @@ class _Working:
         count: dict = {}
         for _, key, _, _, last in writes:
             count[key] = count.get(key, 0) + (1 if last else 2)  # a merged presence step's writes always count
+        spans: dict = {}  # key -> the reach's clips of it over frames k - 1 to k
+        for (a, b), c, n, _ in reach.clips:
+            if a <= k <= b:
+                spans[(id(n), c.prop.name)] = spans.get((id(n), c.prop.name), 0) + 1
         out = []
         for w in writes:
             key = w[1]
-            if count[key] == 1:
+            if count[key] == 1 and spans.get(key) == 1:
                 n, p = self._key_nodes[key]
                 held = self.positions.get(id(n))
                 if held is not None and held[0] is n:

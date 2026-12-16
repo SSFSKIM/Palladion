@@ -388,6 +388,37 @@ def test_a_read_that_follows_a_merged_write_through_another_value_is_judged_by_i
     assert w.serve(t2, "value") == (110.0, 0.0)  # the stand-in's value of t2 at frame 10
 
 
+def test_off_then_on_at_one_instant_between_frames_that_hold_on_is_refused(frames):
+    """Two writes, and the prefix between them holds off: refused though frames 9 and 10 both hold on."""
+    t, w = _judged_merged([(C, 0.0), (B, 1.0)], 1.0, 1.0, AFTER_LOOP)
+    assert w.serve(t, "value") is None
+    assert "it holds (1.0, 0.0) at frame 9 and (0.0, 0.0) after #0" in w.why[(id(t), "value")]
+
+
+def test_a_write_that_leaves_its_key_as_both_frames_hold_it_is_not_counted(frames):
+    """The end of a clip that alone changes s from frame 9 to frame 10, which both hold at one value (a hold over
+    the play), and a clean-up of t there: one write changes anything, and the after-loop call reads frame 10."""
+    t = tracker("t", (10, 10))
+    s_ = tracker("s", (0, 10))
+    u = tracker("u", base=t.read("value") + s_.read("value"))
+    w = working(t, s_, u, frame=10, phase=AFTER_LOOP)
+    w.compiled = _Facts({id(t.clips("value")[0]): bake.CLEANUP})
+    w.evaluation = _Package(3, {(1, "value"): {9: (5.0, 0.0), 10: (5.0, 0.0)}})
+    assert w.serve(u, "value") == (110.0, 0.0)
+
+
+def test_a_write_of_unknown_value_beside_another_writer_of_its_key_is_refused(frames):
+    """Frames 9 and 10 hold one value of t, and t has two writes at frame 10 (the end of an animation and a change at
+    once after it): neither is the only change of t, the end's value is not read off its clip, and the read is
+    refused."""
+    t = tracker("t", (0, 10), (10, 10))
+    w = working(t, frame=10, phase=AFTER_LOOP)
+    w.evaluation = _Package(1, {(0, "value"): {9: (5.0, 0.0), 10: (5.0, 0.0)}})
+    assert w.serve(t, "value") is None
+    assert "the bake does not know what the end of the animation of value of Tracker['t'] at " in \
+        w.why[(id(t), "value")]
+
+
 def test_more_writes_at_an_instant_than_the_bound_are_refused_by_name(frames):
     from palladion.animation import invariance
 
@@ -851,7 +882,10 @@ def _removal_scene(then: str | None = None, timed: bool = False):
 
 def test_a_read_of_presence_after_a_removal_reads_the_clean_up_and_matches_the_release(pld_ir, tmp_path):
     """FadeOut removes the dot in its clean-up, which Manim makes before the play's after-loop call: that call
-    sees it gone, as the release does, though the removal is at the instant the wait after it starts."""
+    sees it gone, as the release does (RELEASE_REMOVAL, tests/parity/generators/m1b_served_release.py's removal
+    under CE 0.20.1: on at frame 9, off at the after-loop call), though the removal is at the instant the wait after
+    it starts. The visibility predicate's hold over the fade also ends there, and leaves its value as it was: the
+    clean-up is the one write that changes what the call reads, so it is served."""
     s, seen = _removal_scene()
     got, _ = _built(pld_ir, s, tmp_path)
     assert seen == RELEASE_REMOVAL
