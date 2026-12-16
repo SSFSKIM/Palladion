@@ -2002,7 +2002,14 @@ std::string World::check(const Core& core) const {
     for (const auto& [id, r] : core.attemptRecords())
       if (++perPos[{r.job, r.stream, r.pos}] > cfg.attemptBound)
         return "progress: position " + std::to_string(r.pos) + " of job " + std::to_string(r.job) + " took more than " +
-               std::to_string(cfg.attemptBound) + " attempts";
+               std::to_string(cfg.attemptBound) + " attempts" + [&] {
+                 // Every attempt with its position and cause (built only on a violation: it reads the path).
+                 std::string l = "\n  attempts:";
+                 for (const auto& [i, a] : core.attemptRecords())
+                   l += " " + std::to_string(i) + "=job" + std::to_string(a.job) + "/pos" + std::to_string(a.pos) +
+                        (a.cold ? "/cold" : "") + ":" + name(a.cause);
+                 return l;
+               }();
   }
   // Single flight: one live producer of a key's current generation at a time.
   for (const auto& [key, c] : core.claims()) {
