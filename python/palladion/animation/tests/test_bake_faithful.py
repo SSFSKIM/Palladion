@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from palladion import Add, AddUpdater, Dot, RemoveUpdater, ResumeUpdating, SuspendUpdating, VGroup, VMobject
+from palladion import Add, AddUpdater, ClearUpdaters, Dot, RemoveUpdater, ResumeUpdating, SuspendUpdating, VGroup, VMobject
 from palladion.animation import bake
 from palladion.animation.do import Do
 from palladion.animation.schedule import BODY_RESUME
@@ -385,6 +385,23 @@ def test_call_updater_with_no_frames_of_its_own_on_the_frame_clock_is_refused(pl
     s.timeline = Sequential(Wait(0.2), AddUpdater(d, _to_three, call_updater=True), RemoveUpdater(d, _to_three),
                             Wait(0.2))
     with bake.forced(s), pytest.raises(UpdaterRefused, match=_NO_FRAMES):
+        bake.record(s)
+
+
+def test_a_second_attachment_called_at_the_join_and_then_cleared_is_refused(pld_ir):
+    """A function attached twice at one instant, the second time with its call, then cleared and
+    attached once again: Manim calls it there as its second attachment, which no run holds (the
+    run after holds one attachment). The bake has no samples for that call: refused by name."""
+    d = dot("d")
+    d.add_updater(_stateful())
+    count = _stateful()
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d)
+    s.timeline = Sequential(Wait(0.2), AddUpdater(d, count), AddUpdater(d, count, call_updater=True),
+                            ClearUpdaters(d), AddUpdater(d, count), Wait(0.2))
+    with bake.forced(s), pytest.raises(UpdaterRefused, match=r"AddUpdater\(<Dot key='d'>, count, "
+                                                             r"call_updater=True\) at test_bake_faithful\.py:\d+: "
+                                                             r"Manim calls the updater count once there, at frame 2"):
         bake.record(s)
 
 

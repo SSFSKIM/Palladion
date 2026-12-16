@@ -535,7 +535,8 @@ def _cuts(sched, runs) -> list:
 
 def _refuse_unkeyed(sched, items) -> None:
     """Under Manim's frame clock, a call the producer makes (`calls`) that no run of its
-    updater covers: Manim makes it, and the bake would have no samples to hold what it writes
+    updater covers (`calls._Trace.uncovered`, keyed by attachment, which the producer's frames
+    leave out): Manim makes it, and the bake would have no samples to hold what it writes
     (an `AddUpdater(..., call_updater=True)` whose updater is removed or suspended before its
     next frame). Refused by name. A call at the line made there (`updaters._call_now`) or left
     pending (refused by the loop) is not this refusal's."""
@@ -543,12 +544,7 @@ def _refuse_unkeyed(sched, items) -> None:
     from .updaters import _UpdaterItem
 
     t = calls._trace(sched)
-    by_handle: dict = {}
-    for r in sched.runs():
-        by_handle.setdefault(id(r.handle), []).append(r)
-    for rec in t.records:
-        if t._covering(by_handle.get(id(rec.handle), ()), rec) is not None:
-            continue
+    for rec in t.uncovered:  # by attachment: a second attachment of a function no run holds is one
         if rec.side == "before" and (any(f == rec.fn for _, f in made_at_the_line(rec.handle))
                                      or any(p.fn == rec.fn for p in pending_calls(rec.handle))):
             continue
