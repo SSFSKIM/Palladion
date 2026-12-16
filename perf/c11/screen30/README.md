@@ -19,7 +19,10 @@ tools/env python3 -B -m perf.c11.transfer30 "$COLLECTED_SITTING"
 
 The first command reproduces the predictions; the second takes the
 directory from one accepted `revision-collect`, **not** a pending set
-of timings or a component benchmark. The decision is redraw (cache off)
+of timings or a component benchmark. Both built package hashes must
+match the frozen CPU inputs, not just one another across repeated takes:
+the same scene script can build differently after an SDK change. The
+decision is redraw (cache off)
 vs reading and writing the disk cache on both invocations. Four takes
 per policy, each a cold daemon and empty frame cache for the original
 then the edit, clocked through file close. Quality is measured separately.

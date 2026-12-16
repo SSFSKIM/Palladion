@@ -1,5 +1,7 @@
 """Price the fixed policy choice on the new timelines, not on their predictors."""
 from copy import deepcopy
+import json
+from pathlib import Path
 
 import pytest
 
@@ -11,9 +13,12 @@ from perf.c11.test_ready import video
 def observed():
     plan, rows = trial(**revision.spec("palladion-l4", "recap", "master-1080p", verified=True))
     del plan["spec"]["repetitions"]
+    inputs = json.loads(Path(study.__file__).with_name("screen30").joinpath("inputs.json").read_bytes())
+    cpu = next(shot["cpu"] for shot in inputs["shots"] if shot["name"] == "recap")
+    packages = [cpu[k]["package_hash"] for k in ("first", "edit")]
     for r in rows:
         cache = r["arm"] == "write-cache"
-        files = [dict(video(), device="vulkan NVIDIA L4", package_hash=sha(i), keys_sha256=sha(i),
+        files = [dict(video(), device="vulkan NVIDIA L4", package_hash=packages[i], keys_sha256=sha(i),
                       rate=[30, 1], committed=1439, cache=cache, decoded_sha256=sha(i),
                       readbacks=1439 if cache else 0, sources=dict(rendered=1439)) for i in range(2)]
         r.update(plan_sha256=evidence.digest(plan), host="palladion-l4", driver="test",
@@ -58,4 +63,11 @@ def test_no_score_for_missing_or_wrong_measurement():
     write = next(r for r in rows if r["arm"] == "write-cache")
     write["files"][1]["readbacks"] = 0
     with pytest.raises(ValueError, match="policy"):
+        study.score(plan, rows)
+
+def test_consistent_rebuild_is_not_the_forecast_package():
+    plan, rows = observed()
+    for r in rows:
+        r["files"][1]["package_hash"] = sha("different SDK, same script and settings")
+    with pytest.raises(ValueError, match="package"):
         study.score(plan, rows)
