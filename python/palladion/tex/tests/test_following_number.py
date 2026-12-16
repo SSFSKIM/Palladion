@@ -295,6 +295,18 @@ def test_a_placement_against_a_live_view_reads_its_own_box_as_always_does(fake) 
     assert not any(isinstance(c, Expr) for c in plain.node.base("translation"))
 
 
+def test_a_placement_reads_live_only_where_it_can_follow_the_value(fake) -> None:
+    """A coordinate given as a 0-d array places any receiver as a number does; a number's depth
+    placed by a varying value reads nothing of its layout, so a later widening still builds."""
+    from palladion.geometry import Square
+
+    assert float(Square().set_x(np.array(2.0)).get_x()) == 2.0
+    d = DecimalNumber(time(), value_range=(0, 9))
+    d.set_z(time())
+    d.set_value(-12345.678)
+    assert d._follow.fmt.int_slots == 5
+
+
 def test_an_expression_deeper_than_python_evaluates_still_follows(fake) -> None:
     """An expression whose depth exceeds Python's recursion keeps the following form, and a
     plain read of its box answers at each instant."""

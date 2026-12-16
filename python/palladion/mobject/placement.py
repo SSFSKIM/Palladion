@@ -50,7 +50,7 @@ OWN_READS_LIVE: ContextVar = ContextVar("palladion_own_reads_live", default=Fals
 
 def _varies(target) -> bool:
     """Whether a target point (or one coordinate) holds an expression that varies."""
-    comps = target if isinstance(target, (list, tuple, np.ndarray)) else (target,)
+    comps = target.flat if isinstance(target, np.ndarray) else target if isinstance(target, (list, tuple)) else (target,)
     return any(is_expr(c) and is_expr(fold(c)) for c in comps)
 
 
@@ -653,7 +653,7 @@ class Placement:
         return self.rescale_to_fit(depth, 2, stretch=True, **kwargs)
 
     def set_coord(self, value, dim: int, direction=C.ORIGIN) -> Placement:
-        with _own_reads_against(value):
+        with _own_reads_against(value if dim != 2 else None):  # a number's box is planar: its depth reads nothing live
             curr = self.get_coord(dim, direction)
         shift_vect = [0.0, 0.0, 0.0]
         shift_vect[dim] = fold(value - curr)
