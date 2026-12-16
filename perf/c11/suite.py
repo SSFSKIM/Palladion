@@ -49,11 +49,50 @@ SHOTS = {
     "cube_shell": ("3d", "cube-shell", "indexed-cube", 180, 30,
                    "shared-mesh transparency relight local-motion orbit", "light", "lesson(revised=False)",
                    "lesson(revised=True)"),
+    "unit_circle": ("math", "precalc-unit-circle", "typeset-shapes", 1854, 30,
+                    "expressions trigonometry live-readouts", "marker",
+                    "color=PT_C, radius=0.1)", "color=PT_C, radius=0.14)"),
+    "experiment": ("illustration", "ap2-u15c01-blackbody-photoelectric", "science-diagrams", 1221, 30,
+                   "seeded-particles sliders sampled-tables live-readouts", "emission",
+                   "forward_pull=0.6, seed=5", "forward_pull=0.6, seed=17"),
+    "flask": ("illustration", "apchem-u3c03-ideal-gas-kmt-real-gases", "science-diagrams", 1520, 30,
+              "baked-collisions trails zoom live-tallies", "wall-hits", "HIT_C = YELLOW_C", "HIT_C = ORANGE"),
+    "discs": ("mixed", "calcab-u8c05-disc-method", "analytic-surfaces", 2280, 30,
+              "unlit transparency projected-strokes overlay orbit", "cut-plane",
+              'ERROR_C, 0.28, key="oblique"', 'ERROR_C, 0.42, key="oblique"'),
+    "formula": ("math", "calcab-u8c05-disc-method", "typeset-plots", 2490, 30,
+                "plot fills equations morph", "region",
+                "colour=REGION_C, opacity=0.5", "colour=REGION_C, opacity=0.7"),
+    "tetrahedron": ("illustration", "apchem-u2c04-vsepr-hybridization", "science-diagrams", 872, 30,
+                    "depth-sort projected-shapes spin sampled-tables", "lobes",
+                    'DOMAIN = "#FFD84D"', 'DOMAIN = "#FF9450"'),
+    "linearity": ("math", "calcab-u4c05-lhospital", "typeset-plots", 2394, 30,
+                  "plot zoom hairlines equations cancellation", "result",
+                  "color=ANS_C, buff=0.18", "color=ANS_C, buff=0.24"),
+    "tangent": ("math", "calcab-u1c01-instant-change", "typeset-plots", 2400, 30,
+                "plot secants live-readouts captions", "emphasis",
+                "Indicate(tangent, color=LIMIT_C, scale_factor=1.05", "Indicate(tangent, color=LIMIT_C, scale_factor=1.15"),
+    "mvt": ("math", "calcab-u5c01-mvt", "typeset-plots", 2115, 30,
+            "plot moving-tangent flashes live-readouts", "contact",
+            "radius=0.085, color=INST_C", "radius=0.12, color=INST_C"),
+    "area_scale": ("math", "linalg-u4c01-determinants", "typeset-shapes", 625, 30,
+                   "plane tiles affine-transform", "square", "fill_opacity=0.25", "fill_opacity=0.45"),
+    "row_swap": ("math", "linalg-u4c01-determinants", "typeset-shapes", 1412, 30,
+                 "plane matrix morph arcs live-readouts", "parallelogram",
+                 "PARA_OPACITY = 0.35", "PARA_OPACITY = 0.5"),
+    "projectile": ("illustration", "ap1-u1c03-frames-projectiles", "science-diagrams", 3025, 30,
+                   "sampled-tables trail vectors replay", "ball", "C_SUBJECT = YELLOW", "C_SUBJECT = ORANGE"),
+    "standing_wave": ("illustration", "ap2-u14c03-superposition-standing-waves", "science-diagrams", 1518, 30,
+                      "sampled-tables expression-paths interference", "sum-width", "SUM_W = 6", "SUM_W = 8"),
 }
+
+SIDECARS = {"flask": "input.json", "discs": "geometry.json.gz"}
 
 
 def _inputs(path):
     yield path
+    if path.parent.name in SIDECARS:
+        yield path.with_name(SIDECARS[path.parent.name])
     for parent in (path.parent, path.parent.parent):
         config = parent/"palladion.json"
         if config.is_file():
@@ -76,7 +115,8 @@ def catalog(names):
         except (OSError, ValueError) as exc:
             gaps[name] = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
             continue
-        shots.append(dict(name=name, family=family, project=project, asset_family=asset,
+        split = "anchor" if project in evidence.ANCHORS else "development"
+        shots.append(dict(name=name, family=family, project=project, asset_family=asset, split=split,
                           features=features.split(), frames=frames, fps=fps, script=str(script.relative_to(ROOT)),
                           inputs=hashes, input_sha256=evidence.digest(hashes), edit=edit_name,
                           edit_sha256=evidence.digest([hashes, old, new]), visual_match=None))

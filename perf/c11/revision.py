@@ -39,7 +39,7 @@ def spec(host, scene, preset, *, verified=False, height=None, isolate_cache=Fals
     if height is None:
         height = PRESETS[preset][1]
     evidence.require(preset in PRESETS and type(height) is int and height in suite.HEIGHTS, "bad shot settings")
-    case = dict(name=f"{scene}-{preset}-{height}h", workload=scene, project=shot["project"], split="development",
+    case = dict(name=f"{scene}-{preset}-{height}h", workload=scene, project=shot["project"], split=shot["split"],
                 family=shot["family"], asset_family=shot["asset_family"], edit=shot["edit"],
                 suite="revision", extent=[height*16//9, height], preset=preset, steps=1, endpoint="file",
                 method="wall", sink="hardware", cache="cold-then-revise", budget="engine-default",

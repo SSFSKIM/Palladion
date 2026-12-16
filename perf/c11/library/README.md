@@ -1,4 +1,4 @@
-# Executable development shots
+# Executable development and anchor shots
 
 Use `tools/env python3 -B perf/c11/suite.py` to list the trusted inputs.
 `--check` builds and verifies each package and evaluates every frame;
@@ -14,11 +14,11 @@ tools/env python3 -B perf/c11/suite.py --edits
 tools/env python3 -B perf/c11/suite.py --edits illustration physics
 ```
 
-The 10 original timelines here cover **7,942 positions**, and the edits
+The 23 original timelines here cover **31,668 positions**, and the edits
 repeat those durations. An edit, repeated take, resolution or sample
 count is not another workload. Count the five in-tree examples together
 as one origin, and keep shared art families (including Fluent Emoji, also
-used by W-illus) visible. The six origin groups and seven asset labels
+used by W-illus) visible. The 17 origin groups and eight asset labels
 are organizational, **not** a count of independent productions. The
 [reference panels](../panel/README.md) are separate: selecting an existing
 movie is not a port. A null visual match means this report does not
@@ -27,7 +27,8 @@ certify fidelity.
 ## What the edits exercise
 
 One shutter step. Verified by `pld-ir` on the SDK of `9cab1df93`
-(the two calculus shots on `353c4da2c`).
+(the two calculus panel shots and the 13 subsequent translations
+with the release tools from `353c4da2c`).
 “Shared” and “new” count distinct frame keys of the edit present and
 absent in the original. “Changed” counts positions whose key differs from
 the original *at the same position*. A new key can cover many positions.
@@ -44,6 +45,19 @@ the original *at the same position*. A new key can cover many positions.
 | cube_shell | 180 | light intensity | 149 | 1 | 120 |
 | recap | 1,439 | fourth gloss | 762 | 450 | 306 |
 | four_shapes | 1,584 | highlight opacity | 569 | 456 | 358 |
+| unit_circle | 1,854 | point radius | 1,854 | 0 | 1,265 |
+| experiment | 1,221 | electron emission seed | 1,069 | 116 | 1,066 |
+| flask | 1,520 | wall-hit ink | 878 | 641 | 876 |
+| discs | 2,280 | cutting plane opacity | 185 | 1,102 | 185 |
+| formula | 2,490 | shaded area opacity | 2,447 | 35 | 1,209 |
+| tetrahedron | 872 | electron lobe ink | 756 | 103 | 715 |
+| linearity | 2,394 | result highlight padding | 57 | 1,157 | 57 |
+| tangent | 2,400 | pulse scale | 47 | 666 | 24 |
+| mvt | 2,115 | point radius | 460 | 1,350 | 416 |
+| area_scale | 625 | square fill | 579 | 43 | 290 |
+| row_swap | 1,412 | parallelogram fill | 1,412 | 0 | 630 |
+| projectile | 3,025 | subject ink | 2,978 | 47 | 2,089 |
+| standing_wave | 1,518 | sum stroke width | 1,262 | 255 | 1,160 |
 
 - [The five example scenes](../../../examples/SUPPORTED) are integrated
   workloads. Two require the locked audio blobs of `ci/blobs/k9.json` in
@@ -85,6 +99,54 @@ refusals and the clock adaptations. Neither is a new holdout.
   The late opacity edit changes a key before the first highlight has
   visible length; a changed frame key need not imply changed pixels.
 
+### Thirteen more shots from SDK discovery
+
+These are adaptations of the owner's lessons, deliberately selected to
+exercise SDK gaps, **not** a random draw or replacements for unported
+panel entries. **Four are anchor excerpts**: unit_circle, experiment,
+discs and formula share the three A1 master projects. Keep these out
+of both tuning and independent evaluation; results on them do not
+validate the full productions. The other nine are development shots;
+count both determinant scenes together. All 13 are silent.
+Each `source.json` identifies the
+input translation before packaging and the reference source and movie
+by SHA-256. Compare by position: the video packet counts agree with
+the built frame counts, and the largest departure of sorted presentation
+timestamps from a 30 Hz grid starting at the first packet is under 0.07
+frames. Only unit_circle's reference is 720p; the rest are 1080p.
+The catalog separately hashes what actually runs, including the flask
+initial conditions and cues and the compressed disc geometry.
+
+These measure **the translations as written**, including build work.
+The script docstrings describe the SDK as of `b60c79f4b`. A change
+to one of these workarounds is a workload change, not an engine speedup.
+Keep fidelity issues visible when picking shots:
+
+- [unit_circle](unit_circle/scene.py) uses expressions for live triangle
+  branches and readouts. [experiment](experiment/scene.py) steps the
+  electron cloud in Python and samples its tables. [flask](flask/scene.py)
+  bakes collisions and drives a trail from a segment pool, with a separate
+  pass for the hit counter. Its chaotic simulation diverges between arm64
+  and x86-64; do not pool its pictures across architectures.
+- [discs](discs/scene.py) uses unlit translucent surfaces, tubes for axes
+  and projected strokes while the camera is stationary. No checkerboard;
+  not a lighting reference. [formula](formula/scene.py) substitutes
+  replacement morphs. [tetrahedron](tetrahedron/scene.py) bakes spin and
+  depth-sorts projected shapes; it is a 2D workload, not native 3D.
+- [linearity](linearity/scene.py) manually restores a roughly 95× camera
+  zoom. [tangent](tangent/scene.py) blends the final readout via a tracker;
+  one digit steps rather than morphing. [mvt](mvt/scene.py) builds its
+  moving tangent and number from expressions, preserving played waits.
+- [area_scale](area_scale/scene.py) applies a matrix to a group containing
+  a plane. [row_swap](row_swap/scene.py) uses replacement arcs; paint order
+  leaves the white turn arc tinted pink from 39.67 s. Number placement
+  and morph interiors also differ.
+- [projectile](projectile/scene.py) and [standing_wave](standing_wave/scene.py)
+  use sampled clocks. Their expressions keep moving during fades where
+  the originals freeze: the ball can reappear at the opposite end of the
+  trajectory, and wave arrowheads can separate from their shafts. Use
+  for workload pressure, not equal-picture comparisons with the movies.
+
 ## How much would a retained picture help?
 
 Run `tools/env python3 -B perf/c11/suite.py --retention`. This is a
@@ -113,7 +175,7 @@ advance knowledge of the edit.
 | Early reveal, 129 | 0 | 129 | 50 | 129 |
 
 **A development-set bias:** 1 GiB fits 129 packed 1080p pictures.
-For the eight library edits with shared keys, keeping the first 129
+For the eight edits with shared keys in the first ten shots, keeping the first 129
 matches the upper bound on all eight. Read/write LRU gets no prior hits
 on seven. But just changing the original curve reveal to constant speed
 instead of changing the late rider reverses which end is worth keeping.
@@ -121,6 +183,15 @@ That control changes 82 positions between 49 and 131, preserving 404
 distinct keys. It is another edit of one shot, not another project.
 Do not tune a retention policy to this panel without early changes and
 different replay orders.
+
+On the 13 additions, 11 edits share keys and keeping the first 129
+reaches the bound on only **seven**. With a fresh budget per shot the
+sum of bounds is 1,118. Keeping the first gives 770 hits, keeping the
+most recent 415, smallest hashes 574 and read/write LRU just **two**.
+For experiment and standing_wave neither end retains a single usable
+picture; the smallest hashes retain 13 and 25 respectively. For
+tetrahedron the first gives one, the recent end all 103. These are
+distinct key counts, not saved time or a production weighting.
 
 ### Can looking ahead fix eviction?
 

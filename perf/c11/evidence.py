@@ -37,6 +37,11 @@ def _positive(value):
     return type(value) is int and value > 0
 
 
+# Whole A1 chapters, including their individual shots, are neither
+# training projects nor independent holdouts.
+ANCHORS = {"precalc-unit-circle", "ap2-u15c01-blackbody-photoelectric", "calcab-u8c05-disc-method"}
+
+
 def _cases(cases):
     require(isinstance(cases, list) and cases, "no cases")
     partitions = {}
@@ -46,7 +51,10 @@ def _cases(cases):
         require(c["name"] not in names, "duplicate case")
         names.add(c["name"])
         require(re.fullmatch(SHA, c["input_sha256"]), "missing workload fingerprint")
-        require(c["split"] in ("holdout", "development"), "unknown split")
+        if c["project"] in ANCHORS:
+            require(c["split"] == "anchor", "reserved A1 anchor project")
+        else:
+            require(c["split"] in ("holdout", "development"), "unknown split")
         for key in ("project", "input_sha256"):
             prior = partitions.setdefault((key, c[key]), c["split"])
             require(prior == c["split"], f"{key} crosses splits")
