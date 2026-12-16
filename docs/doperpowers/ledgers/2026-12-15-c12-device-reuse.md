@@ -450,6 +450,19 @@ depends on the visible lanes after opaque rejection would also need
 to account for those lanes changing between steps. A fresh fallback
 must use the same shading semantics as a successful attempt.
 
+**Native L4 follow-up for stationary transparency.** Coordinator's
+validated `n4-view3d-static` run at `b891c133a`:
+`20261216-183031-c12-s3-expr-b891c13-154825`, driver 615.71.10,
+Vulkan 1.4.351, exit 0. The hidden stack refused the paired attempt
+and matched the exact fresh fallback. The eight UINT64_MAX demand
+reports in this control are intentional, one for each truncated
+view. They are refusal markers, not sizes. For the fitted Movers
+rows the L4 granted 1,393,723 links fresh vs 104,183 fixed and
+600,386 per-step links summed, with a per-step peak of 174,387 vs
+75,269. Stored reservation 63,613,952 → 63,936,000 bytes; recycled
+24,025,088 → 24,347,136. Validation only. This is a separate private
+experiment; it is not part of the N4 producer landing.
+
 ### From immutable frame description to both decoded files
 
 Private `24e70bcb4`, using incremental
