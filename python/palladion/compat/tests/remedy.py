@@ -159,7 +159,7 @@ def native(wire: bytes, *, untypeset: bool = False) -> str:
 # scene evaluator words it (cpp/eval/src/scene.cpp, glyph_nodes.cpp), and nothing else of that code.
 # The node's name is the evaluator's (its type name and its key, either free text); the whole
 # message must be that name and exactly one of the two reasons, so text after them is not taken.
-_UNTYPESET = re.compile(r".+ \(node \d+\): (no typeset result; the package was built without typesetting its text"
+_UNTYPESET = re.compile(r"(?s:.+) \(node \d+\): (no typeset result; the package was built without typesetting its text"
                         r"|(no|its alternate \d+'s item is no) typeset item; the package was built without "
                         r"typesetting its parent by items)")
 

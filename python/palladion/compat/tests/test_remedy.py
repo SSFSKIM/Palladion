@@ -236,7 +236,10 @@ def test_one_other_refusal_beside_the_untypeset_one_fails_the_build(monkeypatch,
     exe = tmp_path / "pld-ir"
     exe.write_text("")
     monkeypatch.setenv("PALLADION_PLD_IR", str(exe))
-    for stderr, want in ((untypeset, R.VALIDATED), (untypeset + "\n" + other, None), (other, None)):
+    multiline = ('{"code":"PACKAGE_INVALID","message":"MathTex[line1\\nline2] (node 1): no typeset result; the '
+                 'package was built without typesetting its text"}')  # a key with a newline, escaped in JSON
+    for stderr, want in ((untypeset, R.VALIDATED), (multiline, R.VALIDATED), (untypeset + "\n" + other, None),
+                         (other, None)):
         monkeypatch.setattr(R.subprocess, "run", lambda *a, err=stderr, **k: sp.CompletedProcess(a, 1, "", err))
         if want is None:
             with pytest.raises(AssertionError, match="does not build"):
