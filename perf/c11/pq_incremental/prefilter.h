@@ -123,6 +123,9 @@ struct Expanded {
         frame.list.draws.push_back(bind(base->frame.list.draws[i].path,d,view));
       }
     }
+    // The combined list now owns the draw records. Destroy the gathered
+    // subset's duplicate vector; the paths remain in the independent deque.
+    lists.steps.clear();
     reused = borrow.size();
   }
 

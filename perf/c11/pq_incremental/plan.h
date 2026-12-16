@@ -279,6 +279,10 @@ inline std::optional<Plan> decide(const Frame& base, const StripBuffer& pinned, 
   log.old_dirty = old.size();
   log.new_dirty = changed.size();
   if (x.size() == y.size() && !log.geom) {
+    // Without a complete incidence recipe an empty scan proves nothing.
+    if (pinned.width != a.width || pinned.height != a.height ||
+        pinned.wide_w != width || pinned.tiles.size() != cells*kTileWords)
+      return decline("recipe");
     result.route = Route::Repaint;
     for (unsigned i = 0; i < pinned.tiles.size()/kTileWords; ++i) {
       auto h = pinned.tiles.data() + i*kTileWords;

@@ -38,6 +38,8 @@ inline void precheck() {
     require(current->reused == 3 && current->frame.list.draws[1].path == old->frame.list.draws[1].path,
             "unchanged local path not reused");
     current->detach();
+    for (auto& list : current->lists.steps)
+      require(!list.draws.capacity(),"retained subset draws outside charge");
     old.reset();
     compare_expansion(current->frame.list,fresh.frame.list);
     return current;

@@ -77,6 +77,11 @@ inline void controls() {
   for (unsigned i=0; i<45; ++i) b.list.draws[i].transform.e += .125f;
   run(a,b,Route::Local);
   b = a;
+  b.list.draws[4].color[0] = .125f;
+  auto without = decide(a,{},b,16384);
+  require(!without || (without->route == Route::Local && !without->dirty.empty()),
+          "missing paint recipe treated as zero incidence");
+  b = a;
   b.list.draws[4].color = {};
   run(a,b,Route::Local);
   b = a;
