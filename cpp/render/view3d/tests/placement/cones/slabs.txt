@@ -1,0 +1,44 @@
+setup faces=993444 nodes=480287 normalBoxBytes=23053776
+verified core witnesses=7884
+f17 pilot 0.76516339 vs dense 0.76982473
+setup faces=993444 nodes=35389 normalBoxBytes=424668
+f=17 rough=0.1 times=4 marked=1313 swept=2906 delta=0
+eager gathers=5252 candidates=758051 cones=228614 clips=375007 polys=3926 fans=6828 samples=47796 rays=21260 tests=3830720 lights=21260
+slabs projected=217656 sets=412814 wordClears=20432 wordAnds=67161 peakBytes=1664
+sort=469468 keyBytes=23248 maxPosedBytes=697440 maxLinkBytes=59328
+posed=11624 projected=34872 links=29557 maxLinks=7416 groups=3095 maxGroup=26 gathers=429 candidates=72552 cones=29557 clips=100054 polys=3926 fans=6828 samples=47796 rays=21260 tests=483418 lights=21260
+f=51 rough=0.065 times=4 marked=421 swept=1085 delta=0
+eager gathers=1684 candidates=345235 cones=100101 clips=179589 polys=2144 fans=3646 samples=25522 rays=6576 tests=1402779 lights=6576
+slabs projected=89223 sets=179226 wordClears=8416 wordAnds=24765 peakBytes=1664
+sort=136916 keyBytes=8680 maxPosedBytes=260400 maxLinkBytes=20672
+posed=4340 projected=13020 links=10271 maxLinks=2584 groups=1024 maxGroup=36 gathers=140 candidates=29741 cones=10271 clips=39451 polys=2133 fans=3631 samples=25417 rays=6576 tests=203226 lights=6576
+f=31 rough=0.08 times=4 marked=399 swept=934 delta=0
+eager gathers=1596 candidates=244214 cones=52377 clips=109029 polys=1340 fans=2348 samples=16436 rays=6957 tests=933151 lights=6957
+slabs projected=54444 sets=110850 wordClears=5968 wordAnds=19114 peakBytes=1664
+sort=132879 keyBytes=7472 maxPosedBytes=224160 maxLinkBytes=19112
+posed=3736 projected=11208 links=9498 maxLinks=2389 groups=1102 maxGroup=24 gathers=146 candidates=18148 cones=9498 clips=31055 polys=1340 fans=2348 samples=16436 rays=6957 tests=131745 lights=6957
+f=83 rough=0.08 times=4 marked=452 swept=2095 delta=0
+eager gathers=1808 candidates=552717 cones=102001 clips=303976 polys=7281 fans=11599 samples=81193 rays=32575 tests=7087312 lights=32575
+slabs projected=245328 sets=495586 wordClears=23328 wordAnds=128605 peakBytes=1664
+sort=269217 keyBytes=16760 maxPosedBytes=502800 maxLinkBytes=34864
+posed=8380 projected=25140 links=17338 maxLinks=4358 groups=1279 maxGroup=57 gathers=339 candidates=81776 cones=17338 clips=86370 polys=7151 fans=11397 samples=79779 rays=32575 tests=1138809 lights=32575
+f=17 rough=0.1 times=8 marked=1313 swept=2906 delta=0
+eager gathers=10504 candidates=1516170 cones=457143 clips=750247 polys=7897 fans=13720 samples=96040 rays=42122 tests=7534158 lights=42122
+slabs projected=429639 sets=816664 wordClears=40176 wordAnds=131777 peakBytes=1536
+sort=935602 keyBytes=23248 maxPosedBytes=697440 maxLinkBytes=59288
+posed=23248 projected=69744 links=59175 maxLinks=7411 groups=6191 maxGroup=27 gathers=853 candidates=143213 cones=59175 clips=200533 polys=7897 fans=13720 samples=96040 rays=42122 tests=954008 lights=42122
+f=51 rough=0.065 times=8 marked=421 swept=1085 delta=0
+eager gathers=3368 candidates=690671 cones=200282 clips=359174 polys=4289 fans=7283 samples=50981 rays=12787 tests=2665639 lights=12787
+slabs projected=168945 sets=340941 wordClears=15856 wordAnds=46481 peakBytes=1664
+sort=274707 keyBytes=8680 maxPosedBytes=260400 maxLinkBytes=20640
+posed=8680 projected=26040 links=20479 maxLinks=2580 groups=2051 maxGroup=36 gathers=271 candidates=56315 cones=20479 clips=78585 polys=4265 fans=7251 samples=50757 rays=12787 tests=393010 lights=12787
+f=31 rough=0.08 times=8 marked=399 swept=934 delta=0
+eager gathers=3192 candidates=488420 cones=104900 clips=218574 polys=2696 fans=4709 samples=32963 rays=13926 tests=1867188 lights=13926
+slabs projected=109356 sets=223068 wordClears=11952 wordAnds=37998 peakBytes=1664
+sort=263336 keyBytes=7472 maxPosedBytes=224160 maxLinkBytes=19200
+posed=7472 projected=22416 links=19055 maxLinks=2400 groups=2195 maxGroup=26 gathers=294 candidates=36452 cones=19055 clips=62453 polys=2696 fans=4709 samples=32963 rays=13926 tests=263732 lights=13926
+f=83 rough=0.08 times=8 marked=452 swept=2095 delta=0
+eager gathers=3616 candidates=1105367 cones=204267 clips=609395 polys=14657 fans=23336 samples=163352 rays=65107 tests=14122212 lights=65107
+slabs projected=482646 sets=977226 wordClears=45968 wordAnds=256846 peakBytes=1664
+sort=534110 keyBytes=16760 maxPosedBytes=502800 maxLinkBytes=35048
+posed=16760 projected=50280 links=34758 maxLinks=4381 groups=2578 maxGroup=59 gathers=675 candidates=160882 cones=34758 clips=173058 polys=14394 fans=22921 samples=160447 rays=65107 tests=2284336 lights=65107

@@ -104,6 +104,52 @@ on the broad authored materials.
   arithmetic and divergent pixel workloads all matter. No general visibility
   guarantee follows from these examples.
 
+## Defer the visibility work, not its accuracy
+
+Retain (draw, face) keys during the same sweep, including its original mask
+writes. At each solve pose, project just these faces, emit a (pixel, posed
+face) link per bounding-box pixel, sort by pixel then posed ordinal and
+clip as before. Gather the full pixel frustum only on the first positive
+quadrature point. A clipped polygon can be outside the true circular cone;
+discarding those can change fan counts without changing any contribution.
+
+At four poses this reduces visibility gathers from 1,596–5,252 to 140–429.
+At f17 it replaces 758,051 frustum candidates with 72,552, plus 11,624
+posed faces and 29,557 links. That costs 469,468 sort comparisons. Peak
+logical payloads there: 23,248 bytes of swept keys, 697,440 of posed faces
+and 59,328 of links, excluding allocator slack, pixel outputs, local
+copies, visibility candidates, stacks and sort scratch. The largest linked
+group at four poses across the frames was 57.
+
+The remaining repeated ray tests are expensive. At the first visibility
+query, project the candidate triangles into eight x and eight y intervals
+inside this pixel. For each group of 64 faces, intersect the query's two
+64-bit occupancy masks. Test all survivors and keep the same depth order;
+near-plane straddlers get full masks. At f83, four poses, this cuts 7,087,312
+extra intersection attempts to 1,138,809 with 245,328 extra vertex
+projections, 495,586 bit insertions, 23,328 word clears and 128,605 word
+ANDs. Across all eight runs the maximum mask payload was 1,664 bytes per
+active group of pixel-time work. The full-frame linear contribution matched
+the eager per-point solve (maximum difference zero in all four frames at
+both schedules), without one-anchor reuse. This compares two implementations
+of the same approximation, not two independent references.
+
+## What escaped the map?
+
+Directly project every triangle centroid at three shutter phases, ignoring
+the angular directory, candidate bins and sampled visibility. Among unmarked
+pixels select the closest alignment and a second, closest with changing
+visible draw membership at U8. Run direct dense controls with **all** draws
+enabled. These are eight adversarial spot checks, not an exhaustive search
+or statistical bound. Even the nearest directions found were well below
+the 4% core: maximum visible D ratio .01253 across the samples. No detected
+core omission. But f51 (125,93) reached 1.59 codes of total error, 1.35
+from replacing just the untapered specular term on the reference backdrop
+with the U8 term, despite peak ratio .00248 or less. Spatial and temporal
+control sensitivities were under .004 codes. A small fraction of a very
+tall lobe can still matter. A threshold on relative D is not an error bound
+on displayed colour.
+
 ## Receipts
 
 In an admitted Linux CPU checkout run `bash cpp/render/view3d/tests/placement/cones/run.sh build`
@@ -120,3 +166,11 @@ load, memory, disk and visible linker activity at each stage.
 - `reuse.txt` (c9dae2f30): `reuse`. Per-site columns follow summary order.
   vsCore comparisons hold the coarse remainder fixed; anchorGap8 compares
   directly with M8, not with reference.
+- `queue.txt` (b4e46b26e): `check queue audit` before the mask sieve.
+  In the audit, ratio is the centroid ranking statistic, visible is the
+  largest ratio on any sampled visible layer, and space/time follow the
+  quantity being perturbed (beauty or isolated untapered specular).
+- `slabs.txt` (306efeb34): `check queue` with the mask sieve. Projected
+  counts on the slabs line are visibility vertices; those on the posed
+  line are for generating the emitter bins. Each link also projects three
+  vertices in the clipping routine.
