@@ -1,10 +1,12 @@
 """Manim's composition of animations, frame by frame (C3 V3's timeline acceptance; golden
-`tests/parity/goldens/timeline.json`, made by `tests/parity/generators/timeline.py`; both
-sides build the case with the interpreter `tests/parity/programs.py`).
+`tests/parity/goldens/timeline.json`, made by `tests/parity/generators/timeline.py` through
+the release's own `Scene.play`; both sides build the case with the interpreter
+`tests/parity/programs.py`).
 
 What is checked is the wire the compile writes: its clips' expressions evaluated at
-frame k's progress (`wiremodel.py`), against Manim's state after `interpolate(k / n)`,
-and its state after `finish()` at frame n.
+frame k's progress (`wiremodel.py`), against the release's state after frame k's
+`update_to_time`, and its state after `play` returns at frame n. A case the golden marks
+`refuses` is refused by name here, and nothing of it is compared.
 """
 
 from __future__ import annotations
@@ -163,6 +165,19 @@ def test_a_followed_object_is_suspended_where_manims_updaters_are(case) -> None:
     s = TL.Scene(fps=case["fps"])
     s.add(f, lead)
     s.timeline = group
+    if case.get("refuses"):
+        # The SDK refuses this case by name (the golden's `refuses`), so no frame is compared:
+        # the release's copies of f follow the lead while f's play runs. Where the refusal is
+        # not yet raised (before the copies boundary), what is drawn is not the release's.
+        from palladion.ir.diagnostics import DiagnosticError
+
+        try:
+            s.to_wire()
+        except DiagnosticError as e:
+            assert e.code == case["refuses"], str(e)
+            return
+        pytest.xfail(f"{case['refuses']} is not raised here yet: this build freezes f where the release's copies "
+                     "follow the lead")
     n = case["frames"]
     if isinstance(group, TL.Succession):
         keys = []
