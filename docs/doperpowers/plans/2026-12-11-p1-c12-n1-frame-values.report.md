@@ -1926,3 +1926,198 @@ The prep ran on palladion-cpu at `5f3e0524e`, synced by commit, from 19:51:52Z t
   - The report states that arm's ratio as the one that does not credit N1 with production's page zeroing.
   - N1's rows take no second state, and no other scene has the arm.
 - **Rehearsal** (palladion-eng1, untimed, `RUN=tun1`, 2 seeds): each arm row took about 7 s, against 8 s for the default row. Production was 97 ms under the tunables against 124 ms by default at 1 step, and the ratio 106× against 136×. These are rehearsal figures under shared load, not results.
+
+### The timed slices (palladion-cpu, the host alone, 2026-12-16; read by C12's writer)
+
+Both slices ran on the 12 links built at `5f3e0524e`, with `M4_SEEDS=1-12` and `M4_REPS=1`, each under a host-alone hold. Both finished with exit 0, no failed row, and stamps unmoved.
+
+- **Slice A**, 20:20:04–20:38:03Z, 304 rows:
+  - verdict: 168
+  - the tunables arm: 24
+  - floor: 84
+  - threads: 24 (4 packages, 1 and 8 steps, seeds 1–3)
+  - reruns: 4
+- **Slice B**, 20:39:04–20:48:03Z, 432 rows:
+  - random: 168
+  - open: 132
+  - sheet: 132
+
+The tables below are `table.py` over both runs, as C12's writer read them, printed to 0.1 µs. With one row per seed, the within-seed spread is not measurable, so it shows "-"; every spread given is across the 12 links.
+
+**The deep ratio, both ways.** On glyph tiling at 10^5 draws (verdict block), N1 is:
+- 130× by default: 129.96× at 1 step and 129.45× at 8 steps (production 121.2 and 122.7 ms).
+- 95–97× against production under the tunables: 95.23× at 1 step and 96.99× at 8 steps (production 92.4 and 92.5 ms).
+
+The second ratio is the one that does not credit N1 with production's page zeroing.
+
+**The floor ratios, as measured.** morph_algebra's 0.99× is parity on the first frame, not a regression. Later frames are the judged figure.
+
+
+#### verdict
+
+| package | steps | seeds x rows | production ms | N1 ms (describe) | production / N1, median (IQR) | N1 later frames ms | N1 first frame ms | spread within a seed, production / N1 (median over seeds) | spread across seeds, production / N1 |
+|---|---|---|---|---|---|---|---|---|---|
+| camera_grid | 1 | 12 x 1 | 0.5212 | 0.0028 | 187.70x (185.11-193.65) | 0.0024 | 0.1537 | - | 2.5% / 3.6% |
+| camera_grid | 8 | 12 x 1 | 2.5415 | 0.0081 | 312.58x (309.92-316.12) | 0.0077 | 0.1882 | - | 2.9% / 2.5% |
+| foundation_seams | 1 | 12 x 1 | 0.0437 | 0.0038 | 11.65x (11.43-11.80) | 0.0037 | 0.0311 | - | 3.2% / 2.6% |
+| foundation_seams | 8 | 12 x 1 | 0.0776 | 0.0089 | 8.72x (8.62-8.76) | 0.0089 | 0.0256 | - | 3.1% / 2.2% |
+| glyph_tiling_7143_glyph | 1 | 12 x 1 | 121.1623 | 0.9401 | 129.96x (112.79-133.54) | 0.0012 | 22.5322 | - | 6.1% / 27.3% |
+| glyph_tiling_7143_glyph | 8 | 12 x 1 | 122.6934 | 0.9389 | 129.45x (114.07-134.91) | 0.0013 | 22.5038 | - | 7.0% / 27.0% |
+| glyph_tiling_7143_glyph (tunables) | 1 | 12 x 1 | 92.3986 | 0.9734 | 95.23x (89.33-100.66) | 0.0012 | 23.3348 | - | 8.8% / 25.1% |
+| glyph_tiling_7143_glyph (tunables) | 8 | 12 x 1 | 92.4761 | 0.9790 | 96.99x (88.70-101.17) | 0.0013 | 23.4671 | - | 9.1% / 25.3% |
+| morph_algebra | 1 | 12 x 1 | 0.0687 | 0.0198 | 3.49x (3.43-3.50) | 0.0195 | 0.1101 | - | 4.8% / 4.1% |
+| morph_algebra | 8 | 12 x 1 | 0.1559 | 0.1391 | 1.12x (1.11-1.12) | 0.1386 | 0.3746 | - | 1.7% / 2.9% |
+| static_paths | 1 | 12 x 1 | 12.7535 | 0.0207 | 609.72x (574.99-625.16) | 0.0012 | 3.9084 | - | 3.5% / 18.8% |
+| static_paths | 8 | 12 x 1 | 12.6946 | 0.0205 | 616.49x (562.08-625.85) | 0.0013 | 3.8448 | - | 4.9% / 19.0% |
+| vertex_form | 1 | 12 x 1 | 0.0566 | 0.0210 | 2.66x (2.61-2.70) | 0.0209 | 0.0685 | - | 11.8% / 15.7% |
+| vertex_form | 8 | 12 x 1 | 0.3050 | 0.1585 | 1.91x (1.90-1.92) | 0.1585 | 0.1117 | - | 20.4% / 18.7% |
+| w_math | 1 | 12 x 1 | 1.4388 | 0.1440 | 9.96x (9.82-10.14) | 0.1432 | 0.6201 | - | 4.0% / 6.5% |
+| w_math | 8 | 12 x 1 | 5.9110 | 1.1280 | 5.26x (5.21-5.31) | 1.1266 | 2.0295 | - | 4.2% / 2.7% |
+
+Allocator state: THP always [madvise] never, defrag always defer defer+madvise [madvise] never; glibc glibc-2.35; GLIBC_TUNABLES glibc.malloc.mmap_threshold=4294967296:glibc.malloc.trim_threshold=4294967296:glibc.malloc.top_pad=1073741824
+
+Allocator state: THP always [madvise] never, defrag always defer defer+madvise [madvise] never; glibc glibc-2.35; GLIBC_TUNABLES unset
+
+#### random
+
+| package | steps | seeds x rows | production ms | N1 ms (describe) | production / N1, median (IQR) | N1 later frames ms | N1 first frame ms | spread within a seed, production / N1 (median over seeds) | spread across seeds, production / N1 |
+|---|---|---|---|---|---|---|---|---|---|
+| camera_grid | 1 | 12 x 1 | 0.5238 | 0.0028 | 187.07x (186.64-188.97) | 0.0025 | 0.1474 | - | 5.3% / 3.6% |
+| camera_grid | 8 | 12 x 1 | 2.6439 | 0.0082 | 324.39x (321.31-327.54) | 0.0074 | 0.3425 | - | 2.4% / 3.7% |
+| foundation_seams | 1 | 12 x 1 | 0.0442 | 0.0058 | 7.62x (7.55-7.66) | 0.0057 | 0.0671 | - | 4.3% / 1.7% |
+| foundation_seams | 8 | 12 x 1 | 0.0778 | 0.0126 | 6.17x (6.11-6.24) | 0.0126 | 0.1058 | - | 3.6% / 1.6% |
+| glyph_tiling_7143_glyph | 1 | 12 x 1 | 121.4197 | 0.9318 | 131.29x (113.45-135.10) | 0.0012 | 22.3331 | - | 6.8% / 27.1% |
+| glyph_tiling_7143_glyph | 8 | 12 x 1 | 121.0761 | 0.9345 | 130.42x (111.97-133.32) | 0.0013 | 22.3978 | - | 7.0% / 27.6% |
+| morph_algebra | 1 | 12 x 1 | 0.0723 | 0.0264 | 2.74x (2.72-2.75) | 0.0263 | 0.0788 | - | 2.4% / 3.4% |
+| morph_algebra | 8 | 12 x 1 | 0.1648 | 0.1366 | 1.21x (1.20-1.22) | 0.1366 | 0.0927 | - | 1.8% / 2.4% |
+| static_paths | 1 | 12 x 1 | 12.7787 | 0.0207 | 617.93x (565.64-625.58) | 0.0012 | 3.8735 | - | 1.4% / 17.9% |
+| static_paths | 8 | 12 x 1 | 12.7111 | 0.0205 | 615.44x (567.30-620.56) | 0.0013 | 3.8473 | - | 6.9% / 17.6% |
+| vertex_form | 1 | 12 x 1 | 0.0573 | 0.0171 | 3.29x (3.27-3.32) | 0.0170 | 0.0703 | - | 11.3% / 11.7% |
+| vertex_form | 8 | 12 x 1 | 0.3038 | 0.1206 | 2.53x (2.52-2.55) | 0.1202 | 0.2931 | - | 15.0% / 13.5% |
+| w_math | 1 | 12 x 1 | 1.4377 | 0.1568 | 9.17x (9.13-9.21) | 0.1561 | 0.6129 | - | 3.6% / 3.4% |
+| w_math | 8 | 12 x 1 | 5.9018 | 1.2027 | 4.91x (4.84-4.95) | 1.2013 | 2.0447 | - | 2.9% / 4.1% |
+
+Allocator state: THP always [madvise] never, defrag always defer defer+madvise [madvise] never; glibc glibc-2.35; GLIBC_TUNABLES unset
+
+#### floor
+
+| package | steps | seeds x rows | production ms | N1 ms (describe) | production / N1, median (IQR) | N1 later frames ms | N1 first frame ms | spread within a seed, production / N1 (median over seeds) | spread across seeds, production / N1 |
+|---|---|---|---|---|---|---|---|---|---|
+| camera_grid | 1 | 12 x 1 | 0.5200 | 0.2828 | 1.83x (1.81-1.85) | 0.2826 | 0.3342 | - | 2.4% / 4.5% |
+| foundation_seams | 1 | 12 x 1 | 0.0442 | 0.0304 | 1.45x (1.44-1.45) | 0.0304 | 0.0799 | - | 3.8% / 2.3% |
+| glyph_tiling_7143_glyph | 1 | 12 x 1 | 121.4401 | 82.5499 | 1.48x (1.42-1.51) | 80.6365 | 126.9381 | - | 7.9% / 11.8% |
+| morph_algebra | 1 | 12 x 1 | 0.0726 | 0.0736 | 0.99x (0.98-0.99) | 0.0735 | 0.1092 | - | 3.0% / 2.2% |
+| static_paths | 1 | 12 x 1 | 12.7075 | 7.0669 | 1.80x (1.75-1.81) | 7.0583 | 8.4830 | - | 6.0% / 11.9% |
+| vertex_form | 1 | 12 x 1 | 0.0567 | 0.0446 | 1.26x (1.25-1.27) | 0.0445 | 0.0776 | - | 13.9% / 13.7% |
+| w_math | 1 | 12 x 1 | 1.4392 | 1.0806 | 1.33x (1.32-1.35) | 1.0792 | 1.9248 | - | 3.3% / 3.5% |
+
+Allocator state: THP always [madvise] never, defrag always defer defer+madvise [madvise] never; glibc glibc-2.35; GLIBC_TUNABLES unset
+
+#### threads
+
+| package | steps | threads | seeds | N1 / production (frames a second), median of seeds (each seed) | scaling from 1 thread, production | scaling, N1 | N1 frames/s (median) | memo hits / misses, all workers |
+|---|---|---|---|---|---|---|---|---|
+| camera_grid | 1 | 1 | 3 | 182.56 (183.17, 182.56, 177.30) | 1.00 | 1.00 | 348091 | 0 / 0 |
+| camera_grid | 1 | 2 | 3 | 137.40 (138.09, 134.56, 137.40) | 1.70 | 1.28 | 444418 | 0 / 0 |
+| camera_grid | 1 | 4 | 3 | 91.74 (87.39, 92.57, 91.74) | 3.38 | 1.71 | 597862 | 0 / 0 |
+| camera_grid | 1 | 8 | 3 | 52.68 (52.83, 51.62, 52.68) | 6.63 | 1.92 | 667628 | 0 / 0 |
+| camera_grid | 1 | 16 | 3 | 33.71 (24.77, 34.83, 33.71) | 12.10 | 2.30 | 785174 | 0 / 0 |
+| camera_grid | 1 | 32 | 3 | 19.40 (19.40, 19.00, 19.66) | 18.67 | 2.05 | 701968 | 0 / 0 |
+| camera_grid | 1 | 64 | 3 | 14.62 (15.92, 14.62, 13.86) | 17.05 | 1.40 | 490313 | 0 / 0 |
+| camera_grid | 8 | 1 | 3 | 305.52 (307.85, 300.32, 305.52) | 1.00 | 1.00 | 120000 | 0 / 0 |
+| camera_grid | 8 | 2 | 3 | 270.50 (270.69, 269.71, 270.50) | 1.69 | 1.51 | 178815 | 0 / 0 |
+| camera_grid | 8 | 4 | 3 | 194.22 (194.22, 183.15, 199.86) | 3.07 | 1.95 | 233680 | 0 / 0 |
+| camera_grid | 8 | 8 | 3 | 187.70 (176.77, 187.70, 188.80) | 4.52 | 2.80 | 329538 | 0 / 0 |
+| camera_grid | 8 | 16 | 3 | 108.66 (105.62, 108.66, 108.95) | 8.65 | 3.00 | 356029 | 0 / 0 |
+| camera_grid | 8 | 32 | 3 | 80.07 (80.07, 84.69, 68.76) | 13.18 | 3.55 | 417487 | 0 / 0 |
+| camera_grid | 8 | 64 | 3 | 62.16 (60.07, 62.31, 62.16) | 12.92 | 2.63 | 316300 | 0 / 0 |
+| morph_algebra | 1 | 1 | 3 | 3.39 (3.44, 3.31, 3.39) | 1.00 | 1.00 | 49363 | 2253 / 9276 |
+| morph_algebra | 1 | 2 | 3 | 3.11 (3.17, 3.02, 3.11) | 1.88 | 1.72 | 84995 | 2253 / 9477 |
+| morph_algebra | 1 | 4 | 3 | 2.70 (2.72, 2.68, 2.70) | 3.65 | 2.90 | 142970 | 2253 / 9822 |
+| morph_algebra | 1 | 8 | 3 | 2.33 (2.38, 2.30, 2.33) | 6.87 | 4.72 | 233040 | 2250 / 10596 |
+| morph_algebra | 1 | 16 | 3 | 2.15 (2.14, 2.16, 2.15) | 11.59 | 7.35 | 362854 | 2250 / 12150 |
+| morph_algebra | 1 | 32 | 3 | 1.34 (1.34, 1.30, 1.35) | 14.08 | 5.48 | 271072 | 2187 / 15252 |
+| morph_algebra | 1 | 64 | 3 | 3.22 (3.42, 3.22, 2.83) | 9.70 | 9.46 | 467202 | 2031 / 21468 |
+| morph_algebra | 8 | 1 | 3 | 1.12 (1.13, 1.11, 1.12) | 1.00 | 1.00 | 7192 | 30990 / 72156 |
+| morph_algebra | 8 | 2 | 3 | 1.09 (1.11, 1.09, 1.07) | 1.70 | 1.66 | 11834 | 30990 / 72357 |
+| morph_algebra | 8 | 4 | 3 | 0.99 (0.99, 0.99, 0.99) | 3.08 | 2.73 | 19623 | 30990 / 72702 |
+| morph_algebra | 8 | 8 | 3 | 0.91 (0.92, 0.91, 0.91) | 6.00 | 4.90 | 34743 | 30987 / 73476 |
+| morph_algebra | 8 | 16 | 3 | 0.77 (0.79, 0.76, 0.77) | 8.12 | 5.57 | 40073 | 30987 / 75030 |
+| morph_algebra | 8 | 32 | 3 | 0.79 (0.79, 0.79, 0.78) | 11.80 | 8.39 | 59524 | 30219 / 78141 |
+| morph_algebra | 8 | 64 | 3 | 1.15 (1.15, 1.59, 1.02) | 10.88 | 11.29 | 81724 | 28686 / 84366 |
+| vertex_form | 1 | 1 | 3 | 2.58 (2.61, 2.58, 2.53) | 1.00 | 1.00 | 42170 | 24 / 5112 |
+| vertex_form | 1 | 2 | 3 | 2.16 (2.19, 2.16, 2.13) | 1.85 | 1.56 | 65578 | 24 / 5112 |
+| vertex_form | 1 | 4 | 3 | 1.64 (1.67, 1.64, 1.61) | 3.71 | 2.36 | 99654 | 12 / 5136 |
+| vertex_form | 1 | 8 | 3 | 1.61 (1.61, 1.86, 1.56) | 7.31 | 4.50 | 189920 | 12 / 5148 |
+| vertex_form | 1 | 16 | 3 | 1.62 (1.55, 1.63, 1.62) | 13.12 | 8.25 | 348067 | 12 / 5196 |
+| vertex_form | 1 | 32 | 3 | 1.32 (1.41, 1.32, 1.16) | 17.10 | 9.22 | 393627 | 6 / 5280 |
+| vertex_form | 1 | 64 | 3 | 2.62 (2.65, 2.62, 2.11) | 14.30 | 13.65 | 585709 | 6 / 5442 |
+| vertex_form | 8 | 1 | 3 | 1.91 (1.89, 1.93, 1.91) | 1.00 | 1.00 | 5591 | 24 / 40896 |
+| vertex_form | 8 | 2 | 3 | 1.52 (1.52, 1.53, 1.52) | 1.94 | 1.55 | 8644 | 24 / 40896 |
+| vertex_form | 8 | 4 | 3 | 1.25 (1.25, 1.26, 1.19) | 3.75 | 2.43 | 13569 | 12 / 40920 |
+| vertex_form | 8 | 8 | 3 | 1.21 (1.21, 1.21, 1.21) | 7.30 | 4.66 | 26065 | 12 / 40932 |
+| vertex_form | 8 | 16 | 3 | 1.20 (1.20, 1.21, 1.19) | 13.70 | 8.58 | 47978 | 12 / 40980 |
+| vertex_form | 8 | 32 | 3 | 1.07 (1.09, 1.05, 1.07) | 24.45 | 14.05 | 78740 | 6 / 41064 |
+| vertex_form | 8 | 64 | 3 | 1.78 (1.89, 1.66, 1.78) | 23.07 | 20.90 | 117105 | 6 / 41226 |
+| w_math | 1 | 1 | 3 | 10.00 (10.00, 10.19, 9.86) | 1.00 | 1.00 | 7000 | 0 / 0 |
+| w_math | 1 | 2 | 3 | 9.80 (9.91, 9.73, 9.80) | 1.80 | 1.76 | 12089 | 0 / 0 |
+| w_math | 1 | 4 | 3 | 9.87 (9.87, 10.21, 9.71) | 3.54 | 3.53 | 24316 | 0 / 0 |
+| w_math | 1 | 8 | 3 | 9.86 (9.69, 9.86, 9.86) | 6.32 | 6.13 | 42880 | 0 / 0 |
+| w_math | 1 | 16 | 3 | 11.41 (11.01, 11.41, 12.59) | 9.67 | 10.83 | 75884 | 0 / 0 |
+| w_math | 1 | 32 | 3 | 7.03 (6.20, 7.10, 7.03) | 13.87 | 9.67 | 67781 | 0 / 0 |
+| w_math | 1 | 64 | 3 | 10.41 (10.41, 10.69, 10.27) | 12.34 | 12.85 | 88112 | 0 / 0 |
+| w_math | 8 | 1 | 3 | 5.16 (5.16, 5.31, 4.93) | 1.00 | 1.00 | 879 | 0 / 0 |
+| w_math | 8 | 2 | 3 | 5.01 (5.01, 5.15, 5.01) | 1.88 | 1.83 | 1617 | 0 / 0 |
+| w_math | 8 | 4 | 3 | 4.91 (4.99, 4.91, 4.79) | 3.75 | 3.60 | 3109 | 0 / 0 |
+| w_math | 8 | 8 | 3 | 5.55 (5.57, 5.55, 5.43) | 6.74 | 7.29 | 6370 | 0 / 0 |
+| w_math | 8 | 16 | 3 | 5.82 (5.89, 5.82, 5.69) | 11.81 | 13.41 | 11791 | 0 / 0 |
+| w_math | 8 | 32 | 3 | 3.70 (3.70, 3.65, 5.24) | 18.83 | 13.91 | 12401 | 0 / 0 |
+| w_math | 8 | 64 | 3 | 4.76 (4.76, 4.72, 4.78) | 20.42 | 18.86 | 16175 | 0 / 0 |
+
+Allocator state: THP always [madvise] never, defrag always defer defer+madvise [madvise] never; glibc glibc-2.35; GLIBC_TUNABLES unset
+
+#### opening (ms, medians over seeds)
+
+| package | seeds | production read / verify / create | N1 read / verify / create / analysis / resident / records | cold sheet, production | cold sheet, N1 |
+|---|---|---|---|---|---|
+| camera_grid | 12/12 | 0.54 / 1.11 / 2.06 | 0.33 / 0.80 / 1.67 / 0.12 / 0.22 / 0.08 | 8.9 | 4.0 |
+| camera_pixels | 12/12 | 0.08 / 0.28 / 0.42 | 0.03 / 0.09 / 0.28 / 0.02 / 0.03 / 0.01 | 0.6 | 0.9 |
+| circle_area | 12/12 | 0.08 / 0.24 / 0.14 | 0.04 / 0.06 / 0.08 / 0.01 / 0.01 / 0.01 | 0.3 | 0.5 |
+| expr_surface | 12/12 | 0.15 / 0.24 / 0.18 | 0.10 / 0.07 / 0.13 / 0.01 / 0.01 / 0.01 | 0.3 | 0.6 |
+| foundation_seams | 12/12 | 0.27 / 0.36 / 0.42 | 0.17 / 0.19 / 0.33 / 0.02 / 0.28 / 0.01 | 1.4 | 1.3 |
+| glyph_tiling_7143_glyph | 12/12 | 69.95 / 193.19 / 614.64 | 64.12 / 182.51 / 606.66 / 47.71 / 75.86 / 11.74 | 924.5 | 1029.6 |
+| glyph_tiling_715_glyph | 12/12 | 7.26 / 19.22 / 56.94 | 5.08 / 15.48 / 51.09 / 4.32 / 4.84 / 0.99 | 77.9 | 94.6 |
+| morph_algebra | 12/12 | 0.68 / 1.18 / 3.58 | 0.47 / 0.92 / 3.23 / 0.11 / 0.12 / 0.02 | 5.1 | 5.9 |
+| static_paths | 12/12 | 5.20 / 15.00 / 48.70 | 3.92 / 12.84 / 42.33 / 4.05 / 4.38 / 0.90 | 206.6 | 82.5 |
+| vertex_form | 12/12 | 0.35 / 1.16 / 3.14 | 0.22 / 0.82 / 2.95 / 0.15 / 0.04 / 0.01 | 4.5 | 5.2 |
+| w_math | 12/12 | 15.95 / 13.61 / 12.70 | 13.18 / 12.73 / 10.98 / 0.60 / 1.33 / 0.21 | 42.5 | 35.2 |
+
+#### reruns (foundation_seams' read-driven plot)
+
+| package | steps | frames | frames with a generator run | generator runs | ranges |
+|---|---|---|---|---|---|
+| foundation_seams_base | 1 | 1696 | 0 | 0 | [] |
+| foundation_seams_base | 8 | 1696 | 0 | 0 | [] |
+| foundation_seams_plot | 1 | 1696 | 31 | 31 | [[0, 0], [1273, 1302]] |
+| foundation_seams_plot | 8 | 1696 | 32 | 241 | [[0, 0], [1272, 1302]] |
+
+#### The links across rows (`links.py`, `55db3b16f`; untimed, from the slices' own logs)
+
+`links.py` at `4c5f82837` ranked tied seeds in file order (s1, s10, s11, s12, …). `55db3b16f` gives ties their average rank. It also lists, but leaves out of the aggregates, any row with fewer than 10 distinct figures among its 12 seeds.
+- For N1 that is 23 of 37 rows: their later frames sit at 1.2–1.3 µs, which the 0.1 µs print leaves at 1 to 3 distinct figures. `1a8560c11` now prints pld-scene's millisecond fields to the nanosecond.
+- For production it is 5 of 37 rows.
+
+| figure | resolved rows | pairwise Spearman, median (range) | fastest link (mean rank) | slowest link (mean rank) |
+|---|---|---|---|---|
+| N1 later frames | 14 | −0.01 (−0.77 to +0.93) | s1 (5.1) | s4 (8.9) |
+| production, snapshot with frame_key | 32 | +0.12 (−0.65 to +0.97) | s9 (4.5) | s11 (9.9) |
+
+**Where a row's own slowest link loses to its fastest, by phase of N1's judged describe:**
+- **vertex_form:** advance, 98–100% of the gap.
+- **w_math:** walk 54–75%, varies 10–46%. At the floor, advance 75%.
+- **morph_algebra at 8 steps:** walk and varies.
+- **The floor's glyph and static_paths rows:** advance about 54%, walk about 46%.
+
+**The layout attribution stops here, by its own bound (C12's writer).** For N1 the order of the links does not recur across rows: the median pairwise rank correlation is −0.01 over 14 resolved rows, and the phase that dominates a gap changes with the package (walk on glyph and w_math, advance on vertex_form). So there is no profiling booking and no new link variant, and the 12-seed rule stays the way to compare heads.
+
+Production's mild recurrence, with s11 the slowest link in 10 of 32 rows, is noted and not chased: that code is C3's.
