@@ -12,7 +12,6 @@ where it began. A tracker the scene reads is put on the scene at the compile.
 from __future__ import annotations
 
 import operator
-import weakref
 
 from palladion.core import Tracker
 
@@ -24,22 +23,12 @@ from .values import fold
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
 
-# A tracker's node -> the name of the class that made it, for a refusal that holds only the node
-# (presence's read of a tracker on another scene): weak, so it keeps no node alive.
-_MADE_AS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
-
-
-def made_as(node) -> str | None:
-    """The tracker class that made `node` (`ValueTracker`, `ComplexValueTracker`), or None."""
-    return _MADE_AS.get(node)
-
 
 class ValueTracker(Mobject):
     """Manim's `ValueTracker`: a number the scene's expressions read."""
 
     def __init__(self, value=0, *, key: str | None = None):
         super().__init__(Tracker(key=key))
-        _MADE_AS[self.node] = type(self).__name__
         self._set_tracked(self._components(value))
 
     # -- the two primitives a view overrides (animate.py) ----------------------------------

@@ -5,7 +5,9 @@ naming a copy put on screen. Each remedy is applied as worded and built."""
 
 from __future__ import annotations
 
+import itertools
 import re
+import subprocess
 
 import pytest
 
@@ -13,7 +15,23 @@ from palladion import (DOWN, PI, UP, Add, AnimationGroup, Circle, FadeIn, FadeTr
                        LaggedStart, ReplacementTransform, Square, TransformFromCopy, TransformMatchingShapes, Triangle,
                        VGroup)
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.timeline import Scene, Sequential
+from palladion.timeline import Parallel, Scene, Sequential
+
+
+@pytest.fixture
+def builds(pld_ir, tmp_path):
+    """`pld-ir build` of a scene's wire, which must succeed: a remedy builds as worded only where the native
+    build takes it."""
+    n = itertools.count()
+
+    def build(s) -> None:
+        wire = tmp_path / f"s{next(n)}.wire"
+        wire.write_bytes(s.to_wire())
+        r = subprocess.run([pld_ir, "build", str(wire), "-o", str(wire.with_suffix(".pldn"))], capture_output=True,
+                           text=True)
+        assert r.returncode == 0, r.stderr or r.stdout
+
+    return build
 
 
 def _shapes():
@@ -41,7 +59,7 @@ def _written(form: str, **names):
     return eval(form, {**globals(), **names})  # noqa: S307
 
 
-def test_a_transform_from_copy_of_an_object_another_scene_added_names_its_copy_which_builds() -> None:
+def test_a_transform_from_copy_of_an_object_another_scene_added_names_its_copy_which_builds(builds) -> None:
     def case(form=None):
         s, other = Scene(fps=30), Scene(fps=30)
         sq, ci, _ = _shapes()
@@ -56,10 +74,10 @@ def test_a_transform_from_copy_of_an_object_another_scene_added_names_its_copy_w
                                         r"morph from an object of this scene")
     form = _form(message)
     assert form == "TransformFromCopy(sq.copy(), ci, path_arc=PI / 2, run_time=1.5)"
-    case(form)[0].to_wire()
+    builds(case(form)[0])
 
 
-def test_a_replacement_of_a_part_another_scene_added_names_its_copy_which_builds() -> None:
+def test_a_replacement_of_a_part_another_scene_added_names_its_copy_which_builds(builds) -> None:
     def case(form=None):
         s, other = Scene(fps=30), Scene(fps=30)
         sq, ci, _ = _shapes()
@@ -72,10 +90,10 @@ def test_a_replacement_of_a_part_another_scene_added_names_its_copy_which_builds
     s, item = case()
     form = _form(_refused(s.to_wire, item, r"ReplacementTransform morphs from <Square>, which another scene added"))
     assert form == "ReplacementTransform(g[0].copy(), ci)"
-    case(form)[0].to_wire()
+    builds(case(form)[0])
 
 
-def test_a_member_of_a_group_names_its_own_call_which_builds() -> None:
+def test_a_member_of_a_group_names_its_own_call_which_builds(builds) -> None:
     def case(form=None):
         s, other = Scene(fps=30), Scene(fps=30)
         sq, ci, _ = _shapes()
@@ -87,10 +105,10 @@ def test_a_member_of_a_group_names_its_own_call_which_builds() -> None:
     s, item = case()
     form = _form(_refused(s.to_wire, item, r"TransformFromCopy morphs from <Square>"))
     assert form == "TransformFromCopy(sq.copy(), ci)"
-    case(form)[0].to_wire()
+    builds(case(form)[0])
 
 
-def test_members_of_a_lagged_group_on_their_own_lines_name_their_own_calls_which_build() -> None:
+def test_members_of_a_lagged_group_on_their_own_lines_name_their_own_calls_which_build(builds) -> None:
     def case(first=None, second=None):
         s, other = Scene(fps=30), Scene(fps=30)
         sq, ci, c2 = _shapes()
@@ -106,10 +124,10 @@ def test_members_of_a_lagged_group_on_their_own_lines_name_their_own_calls_which
     s, _, b = case(first)
     second = _form(_refused(s.to_wire, b, r"TransformFromCopy morphs from <Square>"))
     assert second == "TransformFromCopy(sq.copy(), c2)"
-    case(first, second)[0].to_wire()
+    builds(case(first, second)[0])
 
 
-def test_two_calls_on_one_line_name_the_source_they_share_copied_which_builds() -> None:
+def test_two_calls_on_one_line_name_the_source_they_share_copied_which_builds(builds) -> None:
     def case(remedy: bool):
         s, other = Scene(fps=30), Scene(fps=30)
         sq, ci, c2 = _shapes()
@@ -124,7 +142,7 @@ def test_two_calls_on_one_line_name_the_source_they_share_copied_which_builds() 
     s, item = case(False)
     message = _refused(s.to_wire, item, r"TransformFromCopy morphs from <Square>")
     assert "Write `sq.copy()` in place of `sq` as its source, which morphs from a copy made for this scene" in message
-    case(True)[0].to_wire()
+    builds(case(True)[0])
 
 
 def _on_a_copy(message: str, **names):
@@ -135,7 +153,7 @@ def _on_a_copy(message: str, **names):
     return eval(form, scope)  # noqa: S307
 
 
-def test_a_matching_transform_from_an_object_another_scene_added_names_a_copy_on_screen_which_builds() -> None:
+def test_a_matching_transform_from_an_object_another_scene_added_names_a_copy_on_screen_which_builds(builds) -> None:
     from palladion.timeline.presence import NeverOnScreen
 
     def case(message=None):
@@ -152,20 +170,20 @@ def test_a_matching_transform_from_an_object_another_scene_added_names_a_copy_on
                        NeverOnScreen)
     assert ("make `a_copy = a.copy()` before the timeline and write `Sequential(Add(a_copy), "
             "TransformMatchingShapes(a_copy, b))` in place of `TransformMatchingShapes(a, b)`") in message
-    case(message)[0].to_wire()
+    builds(case(message)[0])
 
 
-def test_a_target_another_scene_added_still_builds() -> None:
+def test_a_target_another_scene_added_still_builds(builds) -> None:
     """Presence brings the target on at the end (Manim's play adds it), so nothing is
     refused: the check reads the tree the wire writes."""
     s, other = Scene(fps=30), Scene(fps=30)
     sq, ci, _ = _shapes()
     other.add(ci)
     s.timeline = Sequential(Add(sq), TransformFromCopy(sq, ci))
-    s.to_wire()
+    builds(s)
 
 
-def test_an_animation_of_an_object_another_scene_added_names_a_copy_on_screen_which_builds() -> None:
+def test_an_animation_of_an_object_another_scene_added_names_a_copy_on_screen_which_builds(builds) -> None:
     from palladion.timeline.presence import NeverOnScreen
 
     def case(message=None):
@@ -180,11 +198,12 @@ def test_an_animation_of_an_object_another_scene_added_names_a_copy_on_screen_wh
     message = _refused(s.to_wire, item, r"FadeTransform acts on Square, which another scene added", NeverOnScreen)
     assert ("make `sq_copy = sq.copy()` before the timeline and write `Sequential(Add(sq_copy), FadeTransform(sq_copy, "
             "ci, run_time=0.5))` in place of `FadeTransform(sq, ci, run_time=0.5)`") in message
-    case(message)[0].to_wire()
+    builds(case(message)[0])
 
 
 @pytest.mark.parametrize("wrap", ["group", "lagged"])
-def test_an_animation_in_a_group_of_an_object_another_scene_added_names_the_group_rewritten_which_builds(wrap) -> None:
+def test_an_animation_in_a_group_of_an_object_another_scene_added_names_the_group_rewritten_which_builds(
+        wrap, builds) -> None:
     """Manim's play of the group adds the subject at the group's start: the Add goes before the group, and
     only the member's subject is the copy."""
     from palladion.timeline.presence import NeverOnScreen
@@ -211,4 +230,31 @@ def test_an_animation_in_a_group_of_an_object_another_scene_added_names_the_grou
              "lagged": "LaggedStart(FadeTransform({}, ci), FadeIn(c2), lag_ratio=0.5)"}[wrap]
     assert (f"make `sq_copy = sq.copy()` before the timeline and write `Sequential(Add(sq_copy), "
             f"{group.format('sq_copy')})` in place of `{group.format('sq')}`") in message
-    case(message)[0].to_wire()
+    builds(case(message)[0])
+
+
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_an_animation_in_a_group_inside_a_parallel_names_the_top_level_play_rewritten_which_builds(clock,
+                                                                                                    builds) -> None:
+    """Manim's one play of the Parallel adds the subject at its start: the Add goes before the Parallel, whose
+    members stay together (a Sequential inside it is refused under Manim's frame clock)."""
+    from palladion.timeline.presence import NeverOnScreen
+
+    def case(message=None):
+        s, other = Scene(fps=30, frame_clock=clock), Scene(fps=30)
+        sq, ci, c2 = _shapes()
+        other.add(sq)
+        if message is not None:
+            item, member = _on_a_copy(message, sq=sq, ci=ci, c2=c2), None
+        else:
+            item = Parallel(AnimationGroup(FadeTransform(sq, ci)), FadeIn(c2))
+            member = item.items[0]
+        s.timeline = Sequential(item)
+        return s, member
+
+    s, member = case()
+    message = _refused(s.to_wire, member, r"acts on Square, which another scene added", NeverOnScreen)
+    assert ("make `sq_copy = sq.copy()` before the timeline and write `Sequential(Add(sq_copy), "
+            "Parallel(AnimationGroup(FadeTransform(sq_copy, ci)), FadeIn(c2)))` in place of "
+            "`Parallel(AnimationGroup(FadeTransform(sq, ci)), FadeIn(c2))`") in message
+    builds(case(message)[0])

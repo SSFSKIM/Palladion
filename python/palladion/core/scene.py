@@ -1176,10 +1176,12 @@ class _Emitter:
         while top.parent is not None:
             top = top.parent
         if top.parent is None and top.type_name == "Scene" and top is not self.s.root and child_of is not None:
+            prop = child_of.prop
             return (f"{what} is {_named(node)}, which is on another scene: a trail traces a holder stepped on its own "
-                    "scene (a copy carries no clips). Make one for this scene and step it over an interval of this "
-                    f"scene: `holder = Tracker()` and `holder.step({child_of.prop!r}, fn, during=...)`, traced as "
-                    "`StepTrail(holder, holder, ...)` (as `palladion.plot.trail` makes it)")
+                    "scene, and a copy keeps the holder's values but none of its clips. Make one for this scene and "
+                    f"step it over an interval of this scene: `holder = node.copy()`, `holder.step({prop!r}, fn, "
+                    f"during=...)`, traced as `StepTrail(holder, holder, prop={prop!r}, ...)` (node being "
+                    f"{_named(node)}; `holder.visible = 0.0` where it should not be drawn)")
         if top.parent is None and top.type_name == "Scene" and top is not self.s.root:
             return (f"{what} is {_named(node)}, which is on another scene: a scene's nodes are its own. Name in its "
                     "place a copy made for this scene, `node.copy()`, added with `scene.add(...)` (with "
@@ -1193,9 +1195,15 @@ class _Emitter:
                 f"{_named(top)}), with `node.visible = 0.0` where it should not be drawn")
 
     def _holder_site(self, leaf) -> tuple | None:
-        """The site of what holds an expression reaching `leaf` (a ReadTarget, or an Expr leaf):
-        the first node, in the wire's order, whose property or geometry does, else the first
-        clip that does, else None."""
+        """The site of what holds an expression reaching `leaf` (`_holder`), else None."""
+        return self._holder(leaf)[0]
+
+    def _holder(self, leaf) -> tuple:
+        """(site, sink) of what holds an expression reaching `leaf` (a ReadTarget, or an Expr
+        leaf): the first node, in the wire's order, whose property or geometry does, else
+        whose layout does, else the first clip that does, else the first layout pose; (None,
+        None) where none does. `sink` names a value the build fixes (package.fbs `baked_sink`:
+        a layout's, a pose's, a spring's target, a step), None for one evaluated each frame."""
         from palladion.expr import Expr
 
         def reaches(values) -> bool:
@@ -1225,19 +1233,23 @@ class _Emitter:
             values = [x for v in n._props.values() if not isinstance(v, N.FromCurrent) for x in flat(v)]
             values += [x for attr in ("points", "components") if isinstance(getattr(n, attr, None), tuple)
                        for x in getattr(n, attr)]
-            values += deep(n.layout_item or {})
+            if reaches(values):
+                return n.site, None
+        for n in nodes:
+            values = deep(n.layout_item or {})
             if isinstance(n, N._Container):
                 values += deep([getattr(n, m) for m in N.LAYOUT_TABLES[n.TABLE]])
             if reaches(values):
-                return n.site
+                return n.site, f"the layout of {_named(n)}"
         for n in nodes:
             for c in n._clips:
                 if reaches([*flat(c.start), *flat(c.end), c.rate, *c.expr]):
-                    return c.site
+                    sink = f"a {c.kind} clip's values" if c.kind in ("spring", "step") else None
+                    return c.site, sink
         for p in self.s._layout_poses:
             if reaches([p.rate, *deep([members for _, _, members in p.sets])]):
-                return p.site
-        return None
+                return p.site, f"the layout pose at {p.site[0]}:{p.site[1]}"
+        return None, None
 
     def vector(self, start, offsets: list[int]) -> int:
         start(self.b, len(offsets))
@@ -1357,11 +1369,13 @@ class _Emitter:
             if id(r.node) not in self.node_index:
                 raise SceneInvalid(self._absent(f"a read, {r!r},", r.node), self._holder_site(r))
             if r.frame is not None and id(r.frame) not in self.node_index:
+                # its parent, where the author made it so (the root and the camera's group are the scene's)
+                above = all(r.node.parent is not x for x in (None, self.s.root, self.s._view_group))
                 raise SceneInvalid(f"a read, {r!r}, answers in {_named(r.frame)}, which is not on this scene: a read "
                                    f"answers in its node or one of the node's ancestors. Leave out `frame=` for "
-                                   f"world coordinates, name an ancestor of {_named(r.node)} on this scene, or put "
-                                   f"{_named(r.node)} under {_named(r.frame)} (`frame.add(node)`) and the frame on "
-                                   "the scene", self._holder_site(r))
+                                   "world coordinates" + (f", or name one of {_named(r.node)}'s ancestors as `frame=` "
+                                                          f"(its parent, {_named(r.node.parent)})" if above else ""),
+                                   self._holder_site(r))
             fb.ReadStart(b)
             fb.ReadAddNode(b, self.node_index[id(r.node)])
             fb.ReadAddChannel(b, N.READ_CHANNELS[r.channel])
@@ -1577,9 +1591,13 @@ class _Emitter:
         for e in self.graph.nodes:
             if e.op == fb.ExprOp.RuntimeInput and (e.owner is not self.s._input_owner
                                                     or e.index >= len(self.s._inputs)):
+                site, sink = self._holder(e)
+                if sink is not None:  # the build refuses any runtime input there (RUNTIME_INPUT_IN_BAKED_SINK)
+                    raise SceneInvalid(f"{e!r} is not a runtime input declared by this scene, and it reaches {sink}, "
+                                       "which the build fixes, so no runtime input may: write a number in place of "
+                                       "the runtime input there", site)
                 raise SceneInvalid(f"{e!r} is not a runtime input declared by this scene: declare it with "
-                                   "`scene.runtime_input(name, ...)` and use the expression it returns",
-                                   self._holder_site(e))
+                                   "`scene.runtime_input(name, ...)` and use the expression it returns", site)
             if e.op in (fb.ExprOp.LoopIndex, fb.ExprOp.LoopState) and e.owner is not None:
                 raise SceneInvalid("a loop variable is used outside its loop (kept by the body and used after it): "
                                    "use `k` and the state only inside the body, and use what `loop(...)` returns "
