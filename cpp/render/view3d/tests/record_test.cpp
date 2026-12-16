@@ -1246,10 +1246,17 @@ TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {
   std::array<U, 26> data{80,80,24,0, 160,160,16,0, 5,0};
   const std::span<const std::byte> words[]{std::as_bytes(std::span(data))};
   auto v = impl->exec.judge(0, words);
-  ASSERT_EQ(v.count, 2u);
+  // Complementary coverage can erase every edge once the missing
+  // links arrive. Never carry the partial sample demand as a minimum.
+  ASSERT_EQ(v.count, 1u);
+  EXPECT_EQ(v.overflows[0].capacity, 0u);
   EXPECT_EQ(v.overflows[0].demand, 13u);
-  EXPECT_EQ(v.overflows[1].demand, 11u);
-  data[2] = data[6] = 0;
+  data[2] = 0;
+  v = impl->exec.judge(0, words);
+  ASSERT_EQ(v.count, 1u);
+  EXPECT_EQ(v.overflows[0].capacity, 1u);
+  EXPECT_EQ(v.overflows[0].demand, 11u);
+  data[6] = 0;
   EXPECT_TRUE(impl->exec.judge(0, words).fits());
   data[11] = 20;
   data[10] = 22;  // in-flight overshoot does not set demand
