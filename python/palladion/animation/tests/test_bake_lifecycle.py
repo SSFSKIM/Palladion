@@ -470,7 +470,13 @@ else:
             assert not any(t.live for t in samples.tracks)
             bake.provide(scene, samples)
             ev = golden.Evaluated(pld_ir, scene, tmp_path)
-        # No part of a's motion is a write by b's updater.
+        # CE 0.20.1 on the manim clock. The default clock here keeps
+        # its existing extra positive step at the second play boundary.
         assert [ev.prop("b", "translation", k)[1] for k in range(6)] == pytest.approx(
             [0., .1, .2, .3, .4, .5] if clock == "exact" else [0., .1, .2, .2, .3, .4])
-        assert ev.prop("a", "translation", 3)[0] == pytest.approx(1.)
+        for k, x in enumerate([*_UP, 1., 1., 1.]):
+            pts = ev.points("a", k)[:, 0]
+            assert (max(pts) + min(pts)) / 2 == pytest.approx(x, abs=1e-9)
+            alpha = [1., 1., 1., 1., _UP[2], _UP[1]][k]
+            assert ev.style("a", k)[3] == pytest.approx(alpha, abs=1e-9)
+            assert np.ptp(pts) == pytest.approx(.08 * (1 + alpha), abs=1e-9)

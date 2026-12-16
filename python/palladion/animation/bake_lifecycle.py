@@ -112,6 +112,33 @@ def _endpoints(item):
     return None
 
 
+def _fixed_centers(moves):
+    """Leave families needing a second, moving center to ordinary playback.
+
+    The authoring box used by a scaled fade is valid only before the
+    family's first motion. Do not try to capture a different center just
+    because a completely unrelated updater made the scene bake. A call
+    actually reaching such a play still meets the ordinary read/write or
+    hold check. Exclude the whole connected family, not unrelated plays.
+    """
+    families = {it: {id(h.node) for h in it.mobject.get_family() if h.node is not None} for it in moves}
+    moved, blocked = set(), set()
+    for it, endpoints in moves.items():
+        if endpoints.scale != 1 and moved.intersection(families[it]):
+            blocked.update(families[it])
+        moved.update(families[it])
+    if not blocked:
+        return moves
+    while True:
+        n = len(blocked)
+        for nodes in families.values():
+            if blocked.intersection(nodes):
+                blocked.update(nodes)
+        if n == len(blocked):
+            break
+    return {it: spec for it, spec in moves.items() if not blocked.intersection(families[it])}
+
+
 def record(compiler, plan):
     """Use the existing loop unchanged outside the closed set of supported plays."""
     kids = calls.root_children(compiler)
@@ -141,7 +168,11 @@ def record(compiler, plan):
         if offset is None:
             return _External(compiler, plan).run()
         moves[it] = offset
-    if not moves and not special:
+    if moves:
+        moves = _fixed_centers(moves)
+        if not moves:
+            return _External(compiler, plan).run()
+    elif not special:
         return bake._Loop(compiler, plan).run()
     if compiler.frame_clock != "manim" and type(compiler.root_item) is not Sequential:
         return bake._Loop(compiler, plan).run()
