@@ -915,7 +915,8 @@ _AXES = "xyz"
 
 
 def _written(hit) -> str:
-    """The properties written, each with its components where it is a part of one."""
+    """The properties written, each with its components where it is a part of one, in name order
+    (`hit` comes from a set, whose order the process's hash seed sets)."""
     by: dict = {}
     for _, prop, k in hit:
         by.setdefault(prop, set()).add(k)
@@ -928,7 +929,7 @@ def _written(hit) -> str:
             out.append(f"{prop} ({', '.join(_AXES[k] for k in sorted(ks))})")
         else:
             out.append(f"{prop} (component {', '.join(str(k) for k in sorted(ks))})")
-    return ", ".join(out)
+    return ", ".join(sorted(out))
 
 
 def _components() -> dict:
