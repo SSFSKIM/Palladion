@@ -226,9 +226,9 @@ def _refused_rates():
                                                 r"\(to 1\.21 "),
         "a root of a negative value": (lambda p: X.where(X.sqrt(abs(p - 0.35) - 0.005) >= 0, p, 1.2),
                                        r"outside 0 to 1 inside its frame 10 of 30 \(counted from 0\) \(to 1\.2 "),
-        "a remainder": (lambda p: X.mod(p, 1.0), r"takes a remainder \(mod\), .* and takes no remainder"),
+        "a remainder": (lambda p: X.mod(p, 1.0), r"takes a remainder \(mod\), so the build cannot bound"),
         "the time": (lambda p: p + 0 * X.time(), r"reads the scene's time"),
-        "a runtime input": (_of_scene(lambda sc: (lambda p, k=sc.runtime_input("k", 1.0): p * k)),
+        "a runtime input": (_of_scene(lambda sc: (lambda p, k=sc.core.runtime_input("k", 1.0): p * k)),
                             r"reads a runtime input"),
         "a tracker": (lambda p: p * tracker.live.get_value(), r"reads a value of the scene"),
     }
