@@ -1,0 +1,36 @@
+ba8005f75b9438a2222505d645708660d3272a7a
+free_KiB=201885660 available_KiB=60830900 load=16.45
+free_KiB=201884532 available_KiB=61684180 load=16.45
+failed mode 0 cap 1 written 0 unreachableWords 1 links 0 used 200 rest 32767 retry 32768
+failed mode 0 cap 16384 written 16384 unreachableWords 0 links 2048 used 16560 rest 16384 retry 32768
+failed mode 0 cap 32767 written 32760 unreachableWords 7 links 4095 used 32768 rest 1 retry 32768
+failed mode 1 cap 1 written 0 unreachableWords 1 links 0 used 113 rest 28987 retry 28988
+failed mode 1 cap 14494 written 14491 unreachableWords 3 links 2050 used 14534 rest 14494 retry 28988
+failed mode 1 cap 28987 written 28981 unreachableWords 6 links 4095 used 28988 rest 1 retry 28988
+failed mode 2 cap 1 written 0 unreachableWords 1 links 0 used 133 rest 25459 retry 25460
+failed mode 2 cap 12730 written 12730 unreachableWords 0 links 2048 used 12880 rest 12730 retry 25460
+failed mode 2 cap 25459 written 25455 unreachableWords 4 links 4095 used 25460 rest 1 retry 25460
+failed mode 3 cap 1 written 0 unreachableWords 1 links 0 used 22 rest 25459 retry 25460
+failed mode 3 cap 12730 written 12729 unreachableWords 1 links 2047 used 12812 rest 12730 retry 25460
+failed mode 3 cap 25459 written 25455 unreachableWords 4 links 4095 used 25460 rest 1 retry 25460
+largestHeadWitness 4160749563 cap 4160749567 tailWords 20480
+contraction 1 zBits 998244344 alternative 998244346
+width 320 f 51 steps 8
+links 1491518 coverage 1437418 35340 3522 15238 affectedLinks 1750 contractedDifferences 1753 sampleWords 1508098 tailPixels 66716 mixedSizePixels 32241
+layout 0 payload 47728576 maxView 5970784 split32 0 split64 0
+layout 1 payload 41762504 maxView 5224436 split32 1118640 split64 559320
+layout 2 payload 30121800 maxView 3767788 split32 754805 split64 377421
+layout 3 payload 30135696 maxView 3769440 split32 755404 split64 377730
+width 1920 f 51 steps 8
+links 30022994 coverage 14519454 8111736 3477752 3914052 affectedLinks 8166 contractedDifferences 8308 sampleWords 30742926 tailPixels 1304760 mixedSizePixels 3643022
+layout 0 payload 960735808 maxView 120135296 split32 0 split64 0
+layout 1 payload 840643832 maxView 105118384 split32 22517246 split64 11258624
+layout 2 payload 692041256 maxView 86539096 split32 17873489 split64 8936888
+layout 3 payload 692095436 maxView 86546732 split32 17875432 split64 8937202
+width 3840 f 51 steps 1
+links 11555529 coverage 3542156 2814199 1567779 3631395 affectedLinks 1520 contractedDifferences 1541 sampleWords 9170554 tailPixels 398811 mixedSizePixels 1566388
+layout 0 payload 369776928 maxView 369776928 split32 0 split64 0
+layout 1 payload 323554812 maxView 323554812 split32 8666646 split64 4333323
+layout 2 payload 283960768 maxView 283960768 split32 7429180 split64 3714456
+layout 3 payload 283970528 maxView 283970528 split32 7429773 split64 3715058
+OK

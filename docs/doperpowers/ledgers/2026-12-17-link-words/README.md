@@ -1,9 +1,42 @@
 # How many words does an exact transparency link need?
 
-CPU experiment at ba8005f75, authored, awaiting an assigned check. The
-same call that allocates an eight-word link can request a shorter one.
-The important question is not maximum compression: it is whether removing
-depth-plane words changes the ordering or the coincident survivor.
+**Use the plane-only layout as the exact storage control. Do not move
+depth evaluation on the strength of matching source expressions.**
+In the [Linux CPU check](observed.txt) at ba8005f75 all four layouts
+preserved all covered depths and ordered-fold inputs under one pinned
+arithmetic. But contraction alone changed 8,308 of 30,742,926 depths
+eligible for early evaluation at 1080p. The two-link control goes from
+one layer to two: the first 3/8 product loses low bits before the
+subtract in one form, not the other (depth bits 998244344 vs 998244346).
+This matters for both the blend and the reported layer count.
+
+W-3d mesh orbit, frame 51. Decimal MB summed over all steps, then
+the largest single view of the same steps. Column order follows
+`layout 0..3` in the log. **Not** GPU traffic, slot reservations or time.
+
+| width × steps | links | fixed 8 | plane 7 | sample 5–7 | guarded 5–7 |
+|---|---:|---:|---:|---:|---:|
+| 320 × 8 | 1,491,518 | 47.73 / 5.97 | 41.76 / 5.22 | 30.12 / 3.77 | 30.14 / 3.77 |
+| 1920 × 8 | 30,022,994 | 960.74 / 120.14 | 840.64 / 105.12 | 692.04 / 86.54 | 692.10 / 86.55 |
+| 3840 × 1 | 11,555,529 | 369.78 | 323.55 | 283.96 | 283.97 |
+
+At 1080p, 14.52M links cover one surviving lane and 8.11M two.
+Only 8,166 links reverted under the modeled guard (54,180 bytes).
+This is why the 28% storage reduction is plausible. The cost is
+irregular addressing on the most widely read structure. Even with
+an aligned start to every view, individual 32-byte sector straddles
+go from zero to 22,517,246 (plane) or 17,875,432 (guard); 64-byte
+straddles to 11,258,624 or 8,937,202. These count every record in
+sequence, not unique transactions or scatter order on a GPU. At
+3,643,022 pixels the guarded list itself mixes lengths. Do not
+predict a speedup from byte totals. With no storage pressure I would
+test removing dependent link loads ahead of unaligning them.
+
+All twelve short-pool attempts recovered exactly, including the
+one-word-short guarded pool: 25,455 words reachable, four unusable,
+4,095 complete links and a one-word excess, hence 25,460 words on
+retry, not 25,456. The last-head arithmetic witness was 4,160,749,563.
+The stress uses mixed cards and meshes, not the shot's occupancy.
 
 ## Encoding and what remains exact
 
