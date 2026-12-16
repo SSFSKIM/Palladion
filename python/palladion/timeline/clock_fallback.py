@@ -64,7 +64,7 @@ def handed_over(scene, hand_over):
         FrameClockWarning, file, line)
     try:
         return hand_over()
-    except BaseException:
+    except Exception:  # not a bake's record leaving the compile (`bake.record`), which keeps the clock it ran on
         scene.frame_clock = "manim"  # a refusal on the exact clock leaves the scene as it was given
         raise
 
