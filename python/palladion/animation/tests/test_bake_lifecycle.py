@@ -246,7 +246,11 @@ else:
         bake.provide(s, samples)
         ev = golden.Evaluated(pld_ir, s, tmp_path)
         for k, want in json.loads(VALUES.read_text())[name].items():
-            assert len(ev.frames) in (len(want), len(want) + 1)
+            if not clock and name in ("fade_out", "detach", "detach_offset"):
+                # CE's static wait counts int(0.3 / 0.1) = 2. The default
+                # clock's 3 frames show one more copy of that frozen frame.
+                want.append(want[-1])
+            assert len(ev.frames) == len(want) + 1  # package endpoint isn't rendered
             for f, row in enumerate(want):
                 got = _state(ev, [(watched[k], k)], f)
                 if row is None:
