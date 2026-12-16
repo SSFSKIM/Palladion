@@ -147,3 +147,121 @@ def test_the_owners_write_then_morph_builds(kind, clock) -> None:
         scene = Scene(fps=30) if clock is None else Scene(fps=30, frame_clock=clock)
         scene.timeline = Sequential(Write(a), morph)
         assert scene.to_wire()
+
+
+# -- what the morph reads of the source's paint: every clip on it, an updater's included -----------
+
+def _one_into_two(**circle):
+    """A square in a group of one into two circles: Manim's faded copy of the square, so the
+    morph's opacity reads each end's paint."""
+    from palladion import Circle, Square, VGroup
+
+    s = Square()
+    return s, VGroup(s), VGroup(Circle(**circle), Circle(**circle))
+
+
+def test_a_stroke_width_an_updater_gave_before_the_morph_is_not_taken_as_none() -> None:
+    """A square authored with no stroke width, which an updater gives a width of 4 before
+    the morph: the morph cannot draw Manim's alpha from the fill alone (the stroke is
+    drawn), so it is refused by name, and its one remedy (the same number of members) builds."""
+    from palladion import AddUpdater, Circle, RemoveUpdater, ReplacementTransform, Square, VGroup
+
+    def widen(m):
+        m.set_stroke(width=4)
+
+    def scene(two: bool):
+        s = Square(stroke_width=0)
+        targets = [Circle(fill_opacity=1.0, stroke_width=0) for _ in range(2 if two else 1)]
+        sc = Scene(fps=30)
+        sc.add(s)
+        sc.timeline = Sequential(AddUpdater(s, widen), Wait(0.5), RemoveUpdater(s, widen),
+                                 s.animate.set_fill(opacity=0.5), ReplacementTransform(VGroup(s), VGroup(*targets)))
+        return sc
+
+    with pytest.raises(NotImplementedError, match=r"the stroke of .* has no width as authored.*: give the two "
+                                                  r"families the same number of members$"):
+        scene(True).to_wire()
+    assert scene(False).to_wire()
+
+
+def test_an_updater_after_the_morph_does_not_unsettle_the_paint_it_read() -> None:
+    """An updater of the target's stroke opacity that starts after the morph (built before
+    this branch): its steps start after the morph samples the target, so the morph builds."""
+    from palladion import AddUpdater, ReplacementTransform
+
+    s, a, b = _one_into_two()
+    sc = Scene(fps=30)
+    sc.add(a)
+    sc.timeline = Sequential(ReplacementTransform(a, b), AddUpdater(b[1], lambda x: x.set_stroke(opacity=0.5)),
+                             Wait(1))
+    assert sc.to_wire()
+
+
+LAST = ["Write by its default lag over three, then the square written last repeated: half fill and stroke",
+        "Write by its default lag over three, then the square written last repeated: no stroke width"]
+
+
+@pytest.mark.parametrize("name", LAST)
+def test_write_by_its_default_lag_leaves_the_releases_paint_and_the_morph_takes_it(name, pld_ir, tmp_path) -> None:
+    """Manim 0.20.1's `get_sub_alpha` ends the last of three members at 0.9999999999999999
+    (lag 0.2), so its square's half fill is 0.4999999999999999 after the `Write`, where its
+    stroke is 0.5: the morph admits it (one ratio of fill and stroke, and no stroke width,
+    each to within `DRAWABLE_BOUND`), and its first frame holds the release's paint bit for bit."""
+    import numpy as np
+
+    by_name = {c["name"]: c for c in AFTER_CASES}
+    if name not in by_name:
+        pytest.skip("the golden v5_transform_after_write.json has no such case yet: run its generator")
+    case = by_name[name]
+    ev, objs = morph_golden.compare(case, pld_ir, tmp_path, first=sum(case["before_frames"]), gone=["a"],
+                                    timeline=lambda objs, anim: Sequential(objs["w"], anim, Wait(1 / 30)))
+    want = golden.decode(case["style"])[0]  # the release's paint of each pair at the morph's first frame
+    square = next(i for i in range(case["pairs"]) if want[i][3] not in (0.0, 1.0))
+    assert want[square][3] == 0.4999999999999999, want[square]
+    got = ev.node(f"play.morph.{square}", sum(case["before_frames"]))["properties"]["fill_opacity"]
+    assert float.fromhex(got[0]) == want[square][3]
+    assert np.isfinite(want).all()
+
+
+@pytest.mark.parametrize("clock", [None, "manim"])
+@pytest.mark.parametrize("paint", ["half fill and stroke", "half fill, no stroke width"])
+def test_write_then_a_repeated_last_member_builds(paint, clock) -> None:
+    """Write (its default lag), then TransformMatchingShapes into the same three shapes and a
+    second square: the square, written last, is repeated (Manim's faded copy), and its paint
+    at the morph's start is the release's, 1e-16 off the authored value."""
+    from palladion import Circle, Square, TransformMatchingShapes, Triangle, VGroup, Write
+
+    half = paint == "half fill and stroke"
+
+    def square(fill: float):
+        sq = Square(fill_opacity=fill) if half else Square(fill_opacity=fill, stroke_width=0)
+        return sq.set_stroke(opacity=fill) if half else sq
+
+    a = VGroup(Circle(), Triangle(), square(0.5))
+    b = VGroup(Circle(), Triangle(), square(1.0), square(1.0))
+    sc = Scene(fps=30) if clock is None else Scene(fps=30, frame_clock=clock)
+    sc.timeline = Sequential(Write(a), TransformMatchingShapes(a, b))
+    assert sc.to_wire()
+
+
+def test_an_unknown_stroke_opacity_set_beside_a_known_fill_is_named() -> None:
+    """`.animate.set_fill(opacity=.5).set_stroke(opacity=<a live value>)` before the morph:
+    the fill is known (0.5) and the stroke is not; the refusal names the stroke, and its
+    remedy (the chain after the morph, on the same subject) builds."""
+    from palladion import ReplacementTransform, ValueTracker
+
+    def scene(after: bool):
+        s, a, b = _one_into_two()
+        edit = s.animate.set_fill(opacity=0.5).set_stroke(opacity=ValueTracker(0.8).live.get_value())
+        morph = ReplacementTransform(a, b)
+        sc = Scene(fps=30)
+        sc.add(a)
+        sc.timeline = Sequential(*((morph, edit) if after else (edit, morph)))
+        return sc
+
+    with pytest.raises(NotImplementedError) as refused:
+        scene(False).to_wire()
+    text = str(refused.value)
+    assert "changes the stroke opacity of" in text and "changes the fill opacity" not in text, text
+    assert text.endswith("play the `.animate` chain after the morph"), text
+    assert scene(True).to_wire()

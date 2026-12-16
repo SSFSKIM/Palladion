@@ -80,27 +80,60 @@ def test_a_target_whose_node_opacity_follows_an_expression_is_refused_and_a_numb
     built(ReplacementTransform(a, b), adds=[a])
 
 
-def test_a_paint_opacity_changed_while_a_faded_copy_morphs_is_refused_and_before_or_after_it_builds(built) -> None:
+def test_a_paint_opacity_changed_while_a_faded_copy_morphs_is_refused_and_after_it_builds(built) -> None:
     """Across ends of different opacity (Manim's faded copy of a repeated member) the morph's
     opacity reads each end's paint when it starts: a change of it beside the morph is
-    refused; played before the morph (the remedy the refusal names), or after it, it builds."""
+    refused, naming the one remedy that builds whatever the edit: the same edit of the same
+    subject after the morph. (Before the morph, a fill of 0.5 on a square with a full stroke
+    keeps no one ratio with the circles' paint: the morph refuses that by its own name.)"""
     from palladion import Circle, ReplacementTransform, Square, VGroup
     from palladion.timeline import Parallel
 
-    def scene(where: str, make):
+    def scene(after: bool, make):
         s = Square()
         a, b = VGroup(s), VGroup(Circle(), Circle())
-        morph = ReplacementTransform(a, b)
-        if where == "after":
-            return make(morph, b[0].animate.set_stroke(opacity=0.5), adds=[a])
-        edit = s.animate.set_stroke(opacity=0.5)
-        return make(*((Parallel(edit, morph),) if where == "beside" else (edit, morph)), adds=[a])
+        edit, morph = s.animate.set_fill(opacity=0.5), ReplacementTransform(a, b)
+        return make(*((morph, edit) if after else (Parallel(edit, morph),)), adds=[a])
 
-    with pytest.raises(NotImplementedError, match=r"the `\.animate` chain changes the stroke opacity of .* while "
-                                                  r"the morph plays.*: play the `\.animate` chain before the morph$"):
-        scene("beside", _wire)
-    scene("before", built)
-    scene("after", built)
+    with pytest.raises(NotImplementedError, match=r"the `\.animate` chain changes the fill opacity of .* while "
+                                                  r"the morph plays.*: play the `\.animate` chain after the morph$"):
+        scene(False, _wire)
+    scene(True, built)
+
+
+def test_a_rate_past_its_end_across_a_faded_copy_is_refused_and_one_within_builds(built) -> None:
+    """Under `ease_out_back` the morph's progress passes 1 (1.0994 at frame 18 of 30), where
+    the faded copy's drawn alpha is Manim's interpolation past its end (0.5497 for a stroke of
+    0.8 into 0.5) and the morph node's opacity would have to scale the interpolated paint by
+    more than 1, which the renderer clamps (0.4702 drawn): refused, naming the rate. Its
+    remedy, a rate within 0 and 1, builds and draws Manim's alpha at every frame, clamped as
+    drawn."""
+    import numpy as np
+
+    from palladion import Circle, ReplacementTransform, Square, VGroup
+    from palladion.rate import ease_out_back, smooth
+    from palladion.timeline import Wait
+
+    def scene(rate, make):
+        s = Square()
+        a = VGroup(s)
+        b = VGroup(Circle().set_stroke(opacity=0.5), Circle().set_stroke(opacity=0.5))
+        return make(s.animate.set_stroke(opacity=0.8), ReplacementTransform(a, b, rate_func=rate, key="m"),
+                    Wait(1 / 30), adds=[a])
+
+    with pytest.raises(NotImplementedError, match=r"rate function .*: give the morph a rate function that stays "
+                                                  r"between 0 and 1$"):
+        scene(ease_out_back, _wire)
+    ev = scene(smooth, built)
+    for k in range(30):
+        a = float(smooth(k / 30))
+        drawn = []
+        for key in ("m.morph.0", "m.morph.1"):
+            n = ev.node(key, 30 + k)
+            opacity = min(max(float.fromhex(n["opacity"]), 0.0), 1.0)
+            drawn.append(opacity * float.fromhex(n["properties"]["stroke_opacity"][0]))
+        want = sorted([a * 0.5, (1 - a) * 0.8 + a * 0.5])  # the faded copy from 0; the square from 0.8
+        np.testing.assert_allclose(sorted(drawn), want, rtol=0, atol=1e-9, err_msg=f"frame {k}")
 
 
 def test_two_families_without_points_are_refused_and_an_empty_one_facing_members_builds(built) -> None:
