@@ -2121,3 +2121,74 @@ Allocator state: THP always [madvise] never, defrag always defer defer+madvise [
 **The layout attribution stops here, by its own bound (C12's writer).** For N1 the order of the links does not recur across rows: the median pairwise rank correlation is −0.01 over 14 resolved rows, and the phase that dominates a gap changes with the package (walk on glyph and w_math, advance on vertex_form). So there is no profiling booking and no new link variant, and the 12-seed rule stays the way to compare heads.
 
 Production's mild recurrence, with s11 the slowest link in 10 of 32 rows, is noted and not chased: that code is C3's.
+
+### N1's thread scaling, split (palladion-eng1, untimed, 2026-12-16 20:58–21:05Z)
+
+In slice A, N1's own scaling at 16 threads was 2.30× on camera_grid, against production's 12.10×. C12's writer asked for the harness to be checked before the worker, in three parts:
+- (a) the per-lane counters sat in adjacent slots of one vector;
+- (b) a lane's cold first frame was inside a short block;
+- (c) one shared scene against one scene per worker.
+
+`e9d7380ed` adds these to `pld-scene threads` as options:
+- `--counters shared|local`: local is now the default, and shared is the slices' form, kept as an arm.
+- `--laps n`.
+- `--open shared|per-worker`.
+- Each lane's start after the release, its first frame and the end of its first lap.
+
+`threads_split.sh` runs four arms over 4 packages at 1 step: the slices' form, local counters, 20 laps, and 20 laps with a scene per worker. Each arm runs at 1, 2, 4, 8 and 16 threads, three repeats, interleaved, 48 runs, all exit 0. `threads_split.py` reads them.
+
+These are untimed figures. eng1 has 16 vCPUs, and other lanes held its load at 8–15 throughout, so figures at 8 and 16 threads show this host's scheduling, not a ceiling.
+
+| camera_grid, N1 scaling from 1 thread | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|
+| the slices' form (shared counters, 1 lap) | 1.75× | 2.63× | 2.29× | 2.09× |
+| (a) lane-local counters, 1 lap | 1.71× | 2.61× | 2.41× | 1.54× |
+| (b) lane-local, 20 laps | 1.86× | 3.67× | 4.12× | 4.78× |
+| (c) lane-local, 20 laps, a scene per worker | 1.92× | 3.68× | 4.13× | 3.59× |
+| production, same runs | 1.8–1.95× | 3.5–3.65× | 4.4–4.7× | 5.9–6.5× |
+
+**What explains how much:**
+- **(a) explains nothing measurable.** Local counters equal the shared ones to within 0.02× at 2 and 4 threads. Above that, the noise is larger than any difference.
+- **(b) explains the gap.** camera_grid has 420 frames. At 16 threads a lane's block is 26 frames, about 80 µs of warm work, behind a cold first frame of 0.15–0.3 ms. Lanes also started 0.5–6 ms after the release at 8 and 16 threads on this loaded host, and the whole N1 block lasts about 1 ms, so the slices' figure measured the first frame and the release. With 20 laps, camera_grid reaches 3.67× at 4 threads (from 2.61×), and morph_algebra, vertex_form and w_math scale like production within this host's noise (6.8×, 6.8× and 8.6× at 16 threads, against production's 5.2×, 7.0× and 3.2× in the same runs).
+- **(c) is small.** The cost of a warm frame per lane, which no lane's start skew enters, stays flat on camera_grid up to 16 threads: 3.18 µs at 1 thread against 3.47 µs at 16 with the shared scene (+9%), and 3.15 against 3.25 µs with a scene per worker (+3%). So the shared scene costs at most about 6% a frame at 16 threads. On morph_algebra and vertex_form the per-frame cost rises 1.5–1.65× at 16 threads, equally with one scene per worker, so that rise is the host and not the shared scene.
+- **No search for a shared write in `scene::Worker` follows,** because no gap survives (a) and (b). A grep of `cpp/scene/src` for atomics, locks and copies of the scene's `shared_ptr` on the describe path finds none: the scene cache's mutex is taken at open only, and a description's pins are its own.
+
+What the slices' 2.30× was is a block too short for its cold start, not a describe that stops scaling.
+
+The thread rows of `M4`'s batch keep the slices' form for comparison across heads. A 16- to 64-thread ceiling would need `--laps` on a quiet host with more cores than eng1, which is C12's writer's call.
+
+### `scene-values` in premerge: wall time and placement
+
+The job is serial: one `pld-scene` process at a time, single-threaded, not sharded. Each host's run builds `pld-scene`, `pld-ir`, `pld_eval_paths_test` and `pld_scene_test`, incrementally after `build`. It then runs, in order:
+- the tripwire;
+- `verify --all-modes` and `sheet` with the self-check on, for each SUPPORTED scene of each package root;
+- the D9 workloads, built in scratch (Python SDK bytecode, `GlyphTiling.DISABLED_WritePackages`, `pld-ir`) and verified the same way.
+
+It needs `replay`'s kept packages from each root it reads, and it runs on two hosts:
+- **`mac`**: on the mini's one slot, after `build`, consuming `replay@mac`.
+- **`cross`**: on the palladion-l4 machine (2 slots), with no `needs`, building its own targets as `rhi-xbackend` does, and consuming `replay@mac` and `replay@l4`.
+
+It does not run on `l4` or on `linux`.
+
+Measured: the rehearsal on palladion-eng1 (`.m4/sv`, 19:40Z, one root, under shared load), with the check times as `scene_values.sh` records them:
+- tripwire: 1 s;
+- one root's five SUPPORTED scenes: 27 s, of which foundation_seams 14 s and vertex_form 11 s;
+- workloads: 330 s, of which w_math 116 s, static_paths 80 s, glyph 7,143 at 74 s, glyph 715 at 19 s, and the two leaf packages 19 s each.
+
+The workloads' build step was not timed: about a minute, by its parts.
+
+**Estimates.** Neither host has had a gate run yet.
+- **`cross`:** two roots (27 s × 2) plus the same 330 s of workloads, on a CPU like eng1's: about 7–9 minutes with its build.
+- **`mac`:** one root plus the workloads. The mini's cores are faster per thread than eng1's vCPUs, but N1 has no mac figure to scale by. The estimate is the eng1 time, 6–7 minutes, as an upper bound, and perhaps 4–5 minutes. All of it lands on the mini's one slot, on top of the mac half's roughly 80 minutes.
+
+**Proposed, not built (the placement is C12's writer's and main's).** Move the workloads' full frame ranges to `cross`. Keep on `mac` the SUPPORTED scenes in full, plus each workload over its first frames only, for example:
+- w_math 0:24;
+- static_paths 0:6;
+- glyph 715 0:4 and glyph 7,143 0:1;
+- the leaf packages, each over its first frames.
+
+This drops the tripwire from `mac`: it reads only sources, and `unit` runs it on `mac` anyway. That brings `mac`'s share to about 1.5–2 minutes.
+
+What `mac` uniquely proves is that the description's bytes equal production's on arm64 under Apple's toolchain. That covers floating-point contraction, the NEON hashing path, and the standard library's containers. Every frame of every mode exercises it, so a few frames of each workload keep every code path under that proof on arm64.
+
+What moves to Linux only: the later frames of the workloads on arm64, that is, the kept-record and adoption paths over many frames. Those paths are the same logic on both architectures, and `cross` runs them in full on both hosts' packages.
