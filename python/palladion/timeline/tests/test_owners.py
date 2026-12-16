@@ -369,7 +369,8 @@ def equation(fix=None):
 def taken_out(fix=None):
     """Manim's replace takes its target out of each list it searches: `h` loses `t`."""
     p, r, t, x = Square(), Circle(), Triangle(), Star()
-    h, g = VGroup(t, x), VGroup(p, r)
+    h = VGroup(t, x)  # each group on a line of its own, so the remedy can name it
+    g = VGroup(p, r)
     rt = ReplacementTransform(p, t)
     out = _ev(fix) if fix else FadeOut(h)
     return scene(h, g, timeline=Sequential(rt, out)), keyed(p=p, r=r, t=t, x=x) | dict(h=h, g=g), dict(rt=rt, out=out)
@@ -412,7 +413,8 @@ def row3(fix=None):
 
 def row9(fix=None):
     p, r, q, t = Square(), Circle(), Star(), Triangle()
-    g, h = VGroup(p, r), VGroup(p, q)
+    g = VGroup(p, r)  # each group on a line of its own, so the remedy can name it
+    h = VGroup(p, q)
     rt = ReplacementTransform(p, t)
     out = _ev(fix) if fix else FadeOut(g)
     return scene(g, h, timeline=Sequential(rt, out)), keyed(p=p, r=r, q=q, t=t) | dict(g=g, h=h), dict(rt=rt, out=out)
@@ -721,7 +723,8 @@ def test_an_owner_emptied_by_the_replacement_is_a_new_empty_group_and_the_fade_k
 
     def make(call=None):
         p, r, t = Square(), Circle(), Triangle()
-        h, g = VGroup(t), VGroup(p, r)
+        h = VGroup(t)  # each group on a line of its own, so the remedy can name it
+        g = VGroup(p, r)
         rt = ReplacementTransform(p, t)
         out = _ev(call) if call else FadeOut(h)
         return scene(h, g, timeline=Sequential(rt, out)), keyed(p=p, r=r, t=t) | dict(h=h, g=g), dict(rt=rt, out=out)
@@ -768,7 +771,8 @@ def test_an_owner_that_draws_itself_gets_the_rule_led_by_its_restructure_which_f
                           "holds there by then"), fix
 
     def make(call=None):
-        sq, p, r, t = Square(), Square(), Circle(), Triangle()
+        sq = Square()  # the rule's new shape, on a line of its own
+        p, r, t = Square(), Circle(), Triangle()
         g = VGroup(sq, p, r)  # the rule's first step
         rt = ReplacementTransform(p, t)
         out = _ev(call) if call else FadeOut(g)

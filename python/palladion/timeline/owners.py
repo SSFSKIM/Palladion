@@ -433,7 +433,7 @@ def refuse(compiler) -> None:
             held_of = lambda h, kind=kind: owners.held(item, h, kind)  # noqa: E731
             if kind == "cleanup" and not (before is not None and before.changed):
                 raise _in_play(item, root, role, path, held, before, owners.play_item)
-            raise _later(item, root, role, path, held, held_of)
+            raise _later(item, root, role, path, held, held_of, compiler)
 
 
 def _unfollowed(owner) -> OwnerRefused:
@@ -702,13 +702,13 @@ def _path(root, path) -> list:
     return out
 
 
-def _later(item, root, role, path, held: Held, held_of) -> OwnerRefused:
+def _later(item, root, role, path, held: Held, held_of, compiler=None) -> OwnerRefused:
     owner = held.owner
     data, inside = _structure(held, held_of)
     on_path = [h for h in _path(root, path) if _draws_itself(h)]
     drawn = on_path + [h for h in inside if all(h is not x for x in on_path)]
     msg = (f"{_lead(item, root, role, path, owner)}, whose members Manim's clean-up changed before it starts"
-           f"{_taken(held)}.{REMEDY}{_remedy(item, root, role, held, held_of)}.")
+           f"{_taken(held)}.{REMEDY}{_remedy(item, root, role, held, held_of, compiler)}.")
     return OwnerRefused(msg, item=item, site=item.site, owner=owner, members=held.members,
                         kind="restructure" if drawn else "ordered", root=root, path=path, structure=data, drawn=drawn)
 
@@ -773,7 +773,7 @@ def _family_of(hs) -> list:
     return out
 
 
-def _remedy(item, root, role, held: Held, held_of) -> str:
+def _remedy(item, root, role, held: Held, held_of, compiler=None) -> str:
     """The remedy of `_later` (the module's docstring). Concrete where it is proved: in place
     of what the item names, a new group with Manim's members of it in Manim's order, a node
     Manim changed (or one holding such a node) written likewise as a new group in its place
@@ -803,7 +803,10 @@ def _remedy(item, root, role, held: Held, held_of) -> str:
     taken = [e for e in edges if e.index is None]
     ambiguous = False
     if trees:
-        world = _family_of([root, *expanded, *[e.source for e in edges], *[e.target for e in edges]])
+        # everything the author could read a class and line as: the scene's handles and their
+        # families, what the item names, and each replacement's two ends
+        scope = list(compiler._declaring_handles()) if compiler is not None else []
+        world = _family_of([*scope, root, *expanded, *[e.source for e in edges], *[e.target for e in edges]])
         descs: dict = {}
         for h in world:
             descs.setdefault(_desc(h), set()).add(id(h))
