@@ -39,6 +39,11 @@ def fixture(view, out):
     x.modules[7] = probe::lane_tail_512();
     x.modules[8] = probe::lane_tail_4096();
   }
+  if (!metal && (placement == Placement::Raw || placement == Placement::Post)) {
+    x.modules[0] = probe::raw_opaque();
+    x.modules[1] = capture ? probe::raw_static() : !requested ? probe::raw_granted()
+                 : placement == Placement::Post ? probe::post_build() : probe::raw_build();
+  }
   gpu::RenderPipelineDesc p;""")
     (out / "producer.cpp").write_text(cpp)
 
@@ -76,6 +81,17 @@ def shaders(out):
     opaque = replace(opaque, "bool front : SV_IsFrontFace)", "bool front : SV_IsFrontFace, uint coverage : SV_Coverage)")
     opaque = replace(opaque, "opaque<NL>(i, front)", "opaque<NL>(i, front, coverage)")
     opaque = replace(opaque, "VSOut i, bool front) {", "VSOut i, bool front, uint coverage) {\n    Plane t = planeAt(i);")
+
+    emit("raw_opaque", replace(opaque, "    OpaqueOut o;", """    OpaqueOut o;
+    uint raw = coverage & 15u;
+    i = placed(i, t, raw, raw, 0);"""))
+    for name, base in (("raw_build", "requested"), ("raw_static", "static"),
+                       ("raw_granted", "count"), ("post_build", "requested")):
+        build = replace(read("view_" + base + "_build"), include, common)
+        build = replace(build, "    if (culled", "    Plane t = planeAt(i);\n    if (culled")
+        mask = "m" if name == "post_build" else "coverage & 15u"
+        emit(name, replace(build, "    if (m == 0) return;", f"""    if (m == 0) {{ charge(15, 1); return; }}
+    i = placed(i, t, {mask}, m, 8);"""))
 
     # One replay of each triangle per sample, in triangle order. The
     # coverage output limits colour AND depth to that replay's bit.
