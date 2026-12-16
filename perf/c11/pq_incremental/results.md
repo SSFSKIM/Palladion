@@ -103,6 +103,24 @@ second copy of the predictor. The full sweep is not a pixel or device run.
   positions yet account for 69.9% of remaining segments, 59.4% of remaining
   tile writes and 66.0% of remaining wire bytes.
 
+## C4: same policy, native 3840×2160 input
+
+Same 2,501-position pilot and two complete edit pairs; fresh strip equivalence,
+not scaled 1080p results. Playback: 21,451,381 / 55,080,000 cells, 53,649,198 /
+73,189,702 segments, 31,428 clears. Max host pinned payload 22,453,016 bytes;
+largest override 4,095 cells on top of 132,710,400 Y5 bytes. At 4K the same
+16,384-pixel cap holds just 4,096 of 32,400 cells. **237 playback refusals**
+due to extent, including 206 on vertex_form. Never assume the same hit rate.
+
+* Rider: 104,076 / 4,244,400 warm cells (131 local), plus 16,912,800 on both
+  sides for cold seeds. Flight: 130,118 / 2,883,600 warm cells (89 local,
+  18,814 clears), plus 11,664,000 on both sides. The largest Flight override
+  is 2,357 cells. Only one regenerated original at a time, not free history.
+* The first collation of the edit results incorrectly accumulated debt across
+  independent pairs; it failed its assertion. The reduction now verifies
+  a cold seed and age one for each edit before checking debt against that
+  seed. All raw runs exited zero. All 1080 rows were rechecked unchanged.
+
 ## Reproduction details
 
 See README for configure, staged packages, arguments and scope. On Linux the

@@ -61,7 +61,10 @@ def emit(root, run, shot, height, *, challenge=False):
         check(info.get("uncached", 0) == 0)
         if run.startswith("C"):
             debt, basis = 0, 1
-            for r in data:
+            for i, r in enumerate(data):
+                if arm == "edit":  # each revision starts from its own cold seed
+                    check(rows[2*i]["route"] == "cold" and int(r["age"]) == 1)
+                    debt, basis = 0, max(1, int(rows[2*i]["seg"]))
                 if r["reason"] == "debt":
                     check(r["route"] == "rebase" and debt >= 8*basis)
                 if r["route"] in ("cold", "rebase"):
