@@ -1,0 +1,13 @@
+case v1-6 row differs:order frames rel 243 sdk 243 segs [((0, 243), (0, 243))]
+steps [['add', 0, 0], ['play', 0, 123], ['play', 123, 183], ['wait', 183, 243]]
+rel 0-59 sdk 0-59 (60 fr):
+   first ORDER rel=y,a,c,w,g0,g1,z sdk=g0,g1,y,a,c,w,z
+   last  ORDER rel=y,a,c,w,g0,g1,z sdk=g0,g1,y,a,c,w,z
+rel 60-122 sdk 60-122 (63 fr):
+   first PRES rel-only=a sdk-only=
+   last  PRES rel-only=a sdk-only=
+rel 123-123 sdk 123-123 (1 fr):
+   first ORDER rel=y,c,w,g0,g1 sdk=g0,g1,y,c,w
+rel 124-242 sdk 124-242 (119 fr):
+   first ORDER rel=y,c,w,g0,g1,z sdk=g0,g1,y,c,w,z
+   last  ORDER rel=y,c,w,g0,g1,z sdk=g0,g1,y,c,w,z

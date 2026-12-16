@@ -1,0 +1,1440 @@
+// The frame loop's production driver: engine.h.
+#include "palladion/render/loop/engine.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace palladion::render::loop {
+
+namespace {
+constexpr std::uint64_t kNoSurface = ~std::uint64_t(0);
+std::uint64_t pk(JobId j, std::uint32_t s, std::uint32_t p) { return Core::positionKey(j, s, p); }
+Outcome outcomeOf(gpu::Outcome o) { return Outcome(std::uint8_t(o)); }  // the same three values, in the same order
+}  // namespace
+
+// ---- The inbox ------------------------------------------------------------------------------------------------------
+
+// Where every event goes, shared with every callback: the scheduler takes events from it in order. An event of a
+// submission waits until the core has heard of the submission (announce); once closed, nothing more is taken.
+struct Engine::Inbox {
+  std::mutex m;
+  std::condition_variable cv;
+  std::deque<Event> q;
+  std::set<gpu::Serial> announced;
+  std::map<gpu::Serial, std::vector<Event>> early;
+  bool closed = false;
+  std::atomic<std::int64_t> callbacks{0};  // layer callbacks registered that run exactly once, not yet run
+  std::uint32_t stepping = 0;              // under m: an event taken and its step's effects not yet dispatched
+  std::chrono::steady_clock::time_point start;
+
+  std::uint64_t now() const {
+    return std::uint64_t(
+               std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()) +
+           1;
+  }
+  void post(Event e) {
+    if (!e.ns) e.ns = now();
+    {
+      std::lock_guard l(m);
+      if (closed) return;
+      q.push_back(std::move(e));
+    }
+    cv.notify_one();
+  }
+  // A layer event of submission `serial`: held until the core has heard of the submission. Its final completion is the
+  // last of its events (the layer delivers every hook of a submission before its onComplete).
+  void postSerial(gpu::Serial serial, Event e) {
+    if (!e.ns) e.ns = now();
+    {
+      std::lock_guard l(m);
+      if (closed) return;
+      if (serial && !announced.count(serial)) {
+        early[serial].push_back(std::move(e));
+        return;
+      }
+      const bool last = e.kind == Event::Kind::SerialFinal;
+      q.push_back(std::move(e));
+      if (last) announced.erase(serial);
+    }
+    cv.notify_one();
+  }
+  void announce(gpu::Serial serial, Event submitted) {
+    if (!submitted.ns) submitted.ns = now();
+    {
+      std::lock_guard l(m);
+      if (closed) return;
+      q.push_back(std::move(submitted));
+      announced.insert(serial);
+      if (auto it = early.find(serial); it != early.end()) {
+        for (Event& x : it->second) {
+          const bool last = x.kind == Event::Kind::SerialFinal;
+          q.push_back(std::move(x));
+          if (last) announced.erase(serial);
+        }
+        early.erase(it);
+      }
+    }
+    cv.notify_one();
+  }
+  bool idle() {
+    std::lock_guard l(m);
+    return q.empty() && early.empty() && stepping == 0;
+  }
+};
+
+// ---- State --------------------------------------------------------------------------------------------------------
+
+// The capacity table the loop owns (L6; the cold route's interim: demands written into it, `capacities` on), read and
+// learned from pool threads.
+class Engine::Capacities final : public graph::CapacityTable {
+ public:
+  std::optional<std::uint64_t> get(const graph::CapacityId& id) const override {
+    std::lock_guard l(m_);
+    return t_.get(id);
+  }
+  void learn(const graph::CapacityId& id, std::uint64_t demand) override {
+    std::lock_guard l(m_);
+    t_.learn(id, demand);
+  }
+
+ private:
+  mutable std::mutex m_;
+  graph::LocalCapacityTable t_;
+};
+
+// One unit's recording in one round: what its hooks write and post.
+struct Engine::UnitTrack {
+  std::mutex m;
+  AttemptId att = 0;
+  JobId job = 0;
+  std::uint32_t pos = 0, unit = 0, round = 0;
+  std::shared_ptr<const graph::Instance> inst;  // held until the recording is done (its hooks judge with it)
+  std::shared_ptr<gpu::Recording> rec;
+  graph::UnitOutcome out;            // per segment, for the retry
+  std::set<gpu::Serial> errorsSent;  // a submission's errors go with its first segment event only
+  bool recordedPosted = false;
+  std::vector<std::pair<gpu::Serial, Event>> held;  // events made before its Recorded was posted
+};
+
+namespace {
+// A recording's event: held until its Recorded is posted, then posted (with a serial, once that submission is heard
+// of). Decided and posted under the track's lock, which the Recorded's handoff holds too, so no event of a submission
+// can overtake it.
+template <class Track, class In>
+void postAfterRecorded(Track& t, In& in, gpu::Serial serial, Event e) {
+  std::lock_guard l(t.m);
+  if (!t.recordedPosted) {
+    t.held.emplace_back(serial, std::move(e));
+    return;
+  }
+  in.postSerial(serial, std::move(e));
+}
+}  // namespace
+
+struct Engine::AttRt {
+  JobId job = 0;
+  std::uint32_t stream = 0, pos = 0;
+  std::shared_ptr<const Described> described;  // its frame context, held from the attempt's start (S11)
+  graph::InstanceContext ctx;
+  std::unique_ptr<Resolver> resolver;
+  std::vector<std::shared_ptr<const graph::Instance>> rounds;
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<UnitTrack>> tracks;  // (round, unit)
+  std::map<std::pair<std::uint32_t, std::uint32_t>, FrameId> frames;                    // (round, unit)
+};
+
+struct Engine::JobRt {
+  EngineJob job;
+  std::uint32_t firstStream = 0;
+  std::map<std::uint32_t, std::shared_ptr<const Described>> described;  // by position (stream 0 in M1)
+  // The commit check's state, under the job's lock (S7): written by the scheduler's Guard and Stop effects.
+  std::mutex lock;
+  bool stopped = false;
+  std::map<std::uint64_t, AttemptId> current;
+  std::set<AttemptId> cancelled;
+  std::set<std::uint64_t> committed;
+};
+
+struct Engine::StreamRt {
+  JobId job = 0;
+  std::uint32_t index = 0, local = 0;
+  std::shared_ptr<Sink> sink;
+  std::mutex m;
+  std::condition_variable cv;
+  std::deque<Effect> q;
+  bool stop = false;
+  std::thread th;
+};
+
+struct Engine::RangeRt {
+  std::shared_ptr<gpu::ResidentRange> range;
+  std::unique_ptr<gpu::Staged> staged;
+};
+
+// The resolver an attempt's instantiation asks (S3): the core decides publish or read by generation; the engine makes
+// one gpu::Product per generation. A product the derived budget refused is never handed out (binding it is a counted
+// error): the instantiation fails by its name instead.
+class Engine::Resolver final : public graph::Resolver {
+  static bool sameLayout(const gpu::Product& p, const std::vector<std::uint32_t>& split,
+                         const graph::ProductRequest& r) {
+    if (p.components() != r.components.size() || split != r.split) return false;
+    for (std::size_t i = 0; i < r.components.size(); ++i) {
+      const gpu::ComponentDesc& a = p.component(i);
+      const gpu::ComponentDesc& b = r.components[i];
+      if (a.kind != b.kind || a.bytes != b.bytes) return false;
+      if (a.kind != gpu::SlotKind::Bytes && !(a.texture == b.texture)) return false;
+    }
+    return true;
+  }
+
+ public:
+  Resolver(Engine& e, AttemptId att) : e_(e), att_(att) {}
+  std::string refused;  // set when a product was refused; the instantiation then fails by it
+  graph::Resolution resolve(const graph::ProductRequest& r) override {
+    if (r.fresh) return {graph::Answer::Keep, nullptr, {}};
+    const Key k = e_.keyOf(r.key);
+    Resolved res;
+    std::shared_ptr<gpu::Product> p;
+    std::vector<std::uint32_t> split;
+    {
+      // The answer and its product in one step under the core's lock: a generation's product is the publisher's, made
+      // from its request (its components exactly), before any reader of that generation can ask for it.
+      std::lock_guard l(e_.coreM_);
+      res = e_.core_.resolve(att_, k);
+      const std::uint64_t gen = e_.core_.claims().at(k).gen;
+      std::lock_guard el(e_.eM_);
+      auto& held = e_.products_[{k, gen}];
+      // A reader can ask for a generation before its publisher does (a winner that took a claim over owns the
+      // generation before it re-instantiates): the reader's product is then the generation's, and the publisher
+      // binds that same product. One whose layout is not the publisher's cannot be rewritten under its bound readers,
+      // so the publisher's instantiation fails by name instead (a retry resolves again).
+      if (res == Resolved::Publish && held.first && !sameLayout(*held.first, held.second, r)) {
+        if (refused.empty())
+          refused = "product '" + r.label + "' of this generation was bound by a reader at another layout";
+        return {graph::Answer::Keep, nullptr, {}};
+      }
+      if (!held.first) {
+        held.first = e_.dev_.product(e_.dev_.derivedBudget(), r.components, r.label);
+        held.second = r.split;
+      }
+      p = held.first;
+      split = held.second;
+      if (p->state() == gpu::ProductState::Refused) e_.products_.erase({k, gen});
+    }
+    if (p->state() == gpu::ProductState::Refused) {
+      if (refused.empty()) refused = "the derived budget refused product '" + r.label + "': " + p->refusal();
+      return {graph::Answer::Keep, nullptr, {}};
+    }
+    if (res == Resolved::Publish) return {graph::Answer::Publish, p, {}};
+    return {graph::Answer::Read, p, split};
+  }
+
+ private:
+  Engine& e_;
+  AttemptId att_;
+};
+
+// ---- Life ---------------------------------------------------------------------------------------------------------
+
+namespace {
+Config configFor(gpu::Device& d, Config c) {
+  if (!c.frameLimit) c.frameLimit = d.frameBudget().limit();
+  if (!c.residentLimit) c.residentLimit = d.residentBudget().limit();
+  c.log = true;
+  return c;
+}
+}  // namespace
+
+// With an immediate transfer queue, Staged::commit() makes its own submission and flushUploads() may return only a mark,
+// and the layer does not yet say which serial carried a copy; the core would keep its debt queued for a later carrier
+// (S6). Until gpu.h exposes the copy's serial, the engine runs no job on such a device: every job fails by name at add(),
+// before any effect runs (the core takes a position's ranges, and so commits its copies, before it instantiates).
+namespace {
+std::string immediateTransferRefusal(const gpu::Device& d) {
+  if (d.options().transferQueue && d.facts().transferQueue)
+    return "the device sends staged copies to its transfer queue at once, and the layer does not yet name the serial "
+           "that carries a copy (S6's debt needs it)";
+  return {};
+}
+}  // namespace
+
+Engine::Engine(gpu::Device& device, EngineOptions options)
+    : dev_(device),
+      options_(std::move(options)),
+      start_(std::chrono::steady_clock::now()),
+      core_(configFor(device, options_.core)),
+      inbox_(std::make_shared<Inbox>()),
+      rng_(options_.shuffleSeed),
+      capacities_(std::make_unique<Capacities>()) {
+  inbox_->start = start_;
+  scheduler_ = std::thread([this] { schedulerLoop(); });
+  for (std::uint32_t i = 0; i < std::max(1u, options_.poolThreads); ++i) pool_.emplace_back([this] { poolLoop(); });
+}
+
+Engine::~Engine() {
+  {
+    std::lock_guard l(inbox_->m);
+    inbox_->closed = true;  // a callback that comes later is dropped
+  }
+  inbox_->cv.notify_all();
+  scheduler_.join();
+  {
+    std::lock_guard l(pM_);
+    poolStop_ = true;
+  }
+  pCv_.notify_all();
+  for (std::thread& t : pool_) t.join();
+  std::vector<StreamRt*> ss;
+  {
+    std::lock_guard l(eM_);
+    for (auto& s : streams_) ss.push_back(s.get());
+  }
+  for (StreamRt* s : ss) {
+    {
+      std::lock_guard l(s->m);
+      s->stop = true;
+    }
+    s->cv.notify_all();
+    if (s->th.joinable()) s->th.join();
+  }
+  // What the layer made for us goes before the device does (gpu.h, Device): recordings, frames, products, ranges. Moved
+  // out first, so whatever their release calls back finds the engine's lock free.
+  std::map<AttemptId, std::unique_ptr<AttRt>> atts;
+  std::map<FrameId, std::shared_ptr<gpu::Frame>> frames;
+  decltype(products_) products;
+  std::map<RangeId, std::unique_ptr<RangeRt>> ranges;
+  {
+    std::lock_guard l(eM_);
+    atts.swap(atts_);
+    frames.swap(frames_);
+    products.swap(products_);
+    ranges.swap(ranges_);
+  }
+}
+
+void Engine::add(EngineJob job) {
+  if (const std::string why = immediateTransferRefusal(dev_); !why.empty()) {
+    std::lock_guard l(eM_);
+    refused_[job.spec.id] = why;  // never reaches the core: no effect of it runs
+    return;
+  }
+  Event e;
+  e.kind = Event::Kind::AddJob;
+  {
+    std::lock_guard l(eM_);
+    auto rt = std::make_unique<JobRt>();
+    rt->firstStream = std::uint32_t(streams_.size());
+    for (std::uint32_t s = 0; s < job.spec.streams.size(); ++s) {
+      auto st = std::make_unique<StreamRt>();
+      st->job = job.spec.id;
+      st->index = std::uint32_t(streams_.size());
+      st->local = s;
+      st->sink = s < job.sinks.size() ? job.sinks[s] : nullptr;
+      job.spec.streams[s].ring = st->sink ? st->sink->ring() : 0;
+      StreamRt* raw = st.get();
+      if (st->sink)
+        st->sink->onRelease([in = inbox_, idx = st->index](std::uint32_t i) {
+          Event r;
+          r.kind = Event::Kind::SurfaceReleased;
+          r.stream = idx;
+          r.value = i;
+          in->post(r);
+        });
+      st->th = std::thread([this, raw] { streamLoop(raw); });
+      streams_.push_back(std::move(st));
+    }
+    e.spec = job.spec;
+    rt->job = std::move(job);
+    accepted_.push_back(e.spec.id);
+    jobs_[e.spec.id] = std::move(rt);
+  }
+  post(e);
+}
+
+void Engine::cancel(JobId job) {
+  Event e;
+  e.kind = Event::Kind::Cancel;
+  e.job = job;
+  post(e);
+}
+
+bool Engine::wait(JobId job, std::chrono::milliseconds bound) {
+  {
+    std::lock_guard l(eM_);
+    if (refused_.count(job)) return true;
+  }
+  std::unique_lock l(coreM_);
+  return coreCv_.wait_for(l, bound, [&] { return core_.jobDone(job); });
+}
+
+bool Engine::settle(std::chrono::milliseconds bound) {
+  const auto until = std::chrono::steady_clock::now() + bound;
+  // Two passes in a row: a step dispatched between one pass's reads is seen by the next.
+  for (int quiet = 0;;) {
+    std::vector<JobId> accepted;
+    {
+      std::lock_guard l(eM_);
+      accepted = accepted_;
+    }
+    bool done = true;
+    {
+      std::lock_guard l(coreM_);
+      for (JobId j : accepted) done = done && core_.jobDone(j);
+      done = done && core_.quiescent();
+    }
+    if (done) {
+      std::lock_guard l(pM_);
+      done = pq_.empty() && poolBusy_ == 0;
+    }
+    if (done) done = streamBusy_.load() == 0 && inbox_->callbacks.load() == 0 && inbox_->idle();
+    quiet = done ? quiet + 1 : 0;
+    if (quiet == 2) return true;
+    if (std::chrono::steady_clock::now() >= until) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+}
+
+Failure Engine::failure(JobId job) {
+  {
+    std::lock_guard l(eM_);
+    if (refused_.count(job)) return Failure::Instantiation;
+  }
+  std::lock_guard l(coreM_);
+  return core_.failure(job);
+}
+
+std::string Engine::failureText(JobId job) {
+  {
+    std::lock_guard l(eM_);
+    if (auto it = refused_.find(job); it != refused_.end()) return it->second;
+  }
+  std::lock_guard l(coreM_);
+  return core_.failureText(job);
+}
+
+void Engine::read(const std::function<void(const Core&)>& f) const {
+  std::lock_guard l(coreM_);
+  f(core_);
+}
+
+Engine::Holding Engine::holding() {
+  std::lock_guard l(eM_);
+  Holding h;
+  h.attempts = atts_.size();
+  h.products = products_.size();
+  h.frames = frames_.size();
+  for (const auto& [id, j] : jobs_) h.described += j->described.size();
+  return h;
+}
+
+std::uint64_t Engine::now() const { return inbox_->now(); }
+
+void Engine::post(Event e) { inbox_->post(std::move(e)); }
+
+// ---- Threads --------------------------------------------------------------------------------------------------------
+
+void Engine::schedulerLoop() {
+  Inbox& in = *inbox_;
+  for (;;) {
+    Event e;
+    bool drained = false;
+    {
+      std::unique_lock l(in.m);
+      in.cv.wait(l, [&] { return in.closed || !in.q.empty(); });
+      if (in.closed) return;
+      e = std::move(in.q.front());
+      in.q.pop_front();
+      drained = in.q.empty();
+      ++in.stepping;
+    }
+    std::vector<Effect> out;
+    {
+      std::lock_guard l(coreM_);
+      core_.step(e, out);
+    }
+    coreCv_.notify_all();
+    for (Effect& f : out) dispatch(std::move(f));
+    if (++steps_ % 64 == 0 || drained) reclaim();
+    std::lock_guard l(in.m);
+    --in.stepping;
+  }
+}
+
+void Engine::dispatch(Effect e) {
+  switch (e.lane) {
+    case Lane::Scheduler: execSched(e); return;
+    case Lane::Pool: {
+      {
+        std::lock_guard l(pM_);
+        pq_.push_back(std::move(e));
+      }
+      pCv_.notify_one();
+      return;
+    }
+    case Lane::Stream: {
+      StreamRt* s = nullptr;
+      {
+        std::lock_guard l(eM_);
+        if (e.stream < streams_.size()) s = streams_[e.stream].get();
+      }
+      if (!s) return;
+      {
+        std::lock_guard l(s->m);
+        s->q.push_back(std::move(e));
+        ++streamBusy_;  // queued or running: counted until it has run
+      }
+      s->cv.notify_one();
+      return;
+    }
+  }
+}
+
+void Engine::poolLoop() {
+  for (;;) {
+    Effect e;
+    {
+      std::unique_lock l(pM_);
+      pCv_.wait(l, [&] { return poolStop_ || !pq_.empty(); });
+      if (poolStop_) return;
+      std::size_t i = 0;
+      if (options_.shuffleSeed) {
+        rng_ = rng_ * 6364136223846793005ull + 1442695040888963407ull;  // a schedule test's order, from its seed
+        i = std::size_t((rng_ >> 33) % pq_.size());
+      }
+      e = std::move(pq_[i]);
+      pq_.erase(pq_.begin() + std::ptrdiff_t(i));
+      ++poolBusy_;
+    }
+    execPool(e);
+    std::lock_guard l(pM_);
+    --poolBusy_;
+  }
+}
+
+void Engine::streamLoop(StreamRt* s) {
+  for (;;) {
+    Effect e;
+    {
+      std::unique_lock l(s->m);
+      s->cv.wait(l, [&] { return s->stop || !s->q.empty(); });
+      if (s->stop) return;
+      e = std::move(s->q.front());
+      s->q.pop_front();
+    }
+    execStream(*s, e);
+    --streamBusy_;
+  }
+}
+
+bool Engine::dead(AttemptId att) const {
+  std::lock_guard l(coreM_);
+  return core_.attemptDead(att);
+}
+
+Key Engine::keyOf(const ir::Hash& h) {
+  std::lock_guard l(eM_);
+  auto [it, fresh] = keys_.try_emplace(h, Key(keys_.size() + 1));
+  return it->second;
+}
+
+// What the engine holds and nothing needs any more: an attempt the core reports gone (its leases returned, its
+// recordings done, its submissions final), a product generation the store has moved past (a reader that bound it holds
+// it through its instance), and the description of a committed position (its attempts hold their own).
+void Engine::reclaim() {
+  std::vector<AttemptId> ids;
+  std::vector<std::pair<JobId, std::uint32_t>> heads;
+  {
+    std::lock_guard l(eM_);
+    for (const auto& [id, a] : atts_) ids.push_back(id);
+    for (const auto& [id, j] : jobs_) heads.emplace_back(id, 0);
+  }
+  std::vector<AttemptId> gone;
+  std::map<Key, std::pair<std::uint64_t, ClaimState>> claims;
+  std::set<JobId> finished;
+  {
+    std::lock_guard l(coreM_);
+    for (AttemptId id : ids)
+      if (core_.phase(id) == Phase::Gone) gone.push_back(id);
+    for (const auto& [k, c] : core_.claims()) claims[k] = {c.gen, c.state};
+    for (auto& [j, head] : heads) {
+      head = core_.committed(j, 0);
+      if (core_.jobDone(j)) finished.insert(j);
+    }
+  }
+  std::vector<std::unique_ptr<AttRt>> drop;
+  std::vector<std::shared_ptr<gpu::Product>> dropProducts;
+  std::vector<std::shared_ptr<const Described>> dropDescribed;
+  {
+    std::lock_guard l(eM_);
+    for (AttemptId id : gone)
+      if (auto it = atts_.find(id); it != atts_.end()) {
+        drop.push_back(std::move(it->second));
+        atts_.erase(it);
+      }
+    for (auto it = products_.begin(); it != products_.end();) {
+      // Passed: older than the generation the store held when read, or that generation failed or was abandoned. A
+      // generation newer than that read (published since) is kept.
+      auto c = claims.find(it->first.first);
+      const bool passed = c != claims.end() &&
+                          (it->first.second < c->second.first ||
+                           (it->first.second == c->second.first &&
+                            (c->second.second == ClaimState::Failed || c->second.second == ClaimState::Abandoned)));
+      if (!passed) {
+        ++it;
+      } else {
+        dropProducts.push_back(std::move(it->second.first));
+        it = products_.erase(it);
+      }
+    }
+    for (const auto& [j, head] : heads) {
+      auto& d = jobs_.at(j)->described;
+      for (auto it = d.begin(); it != d.end();) {
+        if (finished.count(j) || it->first < head) {
+          dropDescribed.push_back(std::move(it->second));
+          it = d.erase(it);
+        } else {
+          ++it;
+        }
+      }
+    }
+  }
+  // Destroyed here, outside the engine's lock.
+}
+
+// ---- Scheduler-lane effects -----------------------------------------------------------------------------------------
+
+void Engine::execSched(const Effect& e) {
+  switch (e.kind) {
+    case Effect::Kind::Guard:
+    case Effect::Kind::Stop: {
+      JobRt* j = nullptr;
+      {
+        std::lock_guard l(eM_);
+        if (auto it = jobs_.find(e.job); it != jobs_.end()) j = it->second.get();
+      }
+      if (!j) return;
+      std::lock_guard l(j->lock);  // the job's lock: the commit check reads these under it (S7)
+      if (e.kind == Effect::Kind::Stop) {
+        j->stopped = true;
+      } else if (e.flag) {
+        j->cancelled.insert(e.att);
+      } else {
+        j->current[pk(e.job, e.stream - j->firstStream, e.pos)] = e.att;
+      }
+      return;
+    }
+    case Effect::Kind::Attribute: {
+      std::uint64_t cur = attributed_.load();
+      while (e.value > cur && !attributed_.compare_exchange_weak(cur, e.value)) {
+      }
+      return;
+    }
+    case Effect::Kind::Admit: {
+      gpu::Reservation res;
+      {
+        std::lock_guard l(eM_);
+        auto it = atts_.find(e.att);
+        if (it == atts_.end() || e.round >= it->second->rounds.size()) return;
+        res = it->second->rounds[e.round]->units[e.unit].reservation;
+      }
+      gpu::Admission adm = dev_.admit(dev_.frameBudget(), res);
+      Event a;
+      a.kind = Event::Kind::Admitted;
+      a.req = e.req;
+      a.att = e.att;
+      if (adm.frame) {
+        std::lock_guard l(eM_);
+        a.answer = Answer::Granted;
+        a.frame = ++nextFrame_;
+        a.value = e.value;
+        frames_[a.frame] = adm.frame;
+        if (auto it = atts_.find(e.att); it != atts_.end()) it->second->frames[{e.round, e.unit}] = a.frame;
+        post(a);
+      } else if (adm.never) {
+        a.answer = Answer::Never;
+        a.text = adm.what;
+        post(a);
+      } else {
+        a.answer = Answer::Wait;
+        post(a);
+        dev_.frameBudget().whenRoom(adm.roomEpoch, [in = inbox_, req = e.req] {
+          Event r;
+          r.kind = Event::Kind::Room;
+          r.req = req;
+          in->post(r);
+        });
+      }
+      return;
+    }
+    case Effect::Kind::Grow: {
+      std::shared_ptr<gpu::Frame> f;
+      {
+        std::lock_guard l(eM_);
+        if (auto it = frames_.find(e.frame); it != frames_.end()) f = it->second;
+        if (auto it = atts_.find(e.att); it != atts_.end()) it->second->frames[{e.round, e.unit}] = e.frame;
+      }
+      Event a;
+      a.kind = Event::Kind::GrowAnswer;
+      a.req = e.req;
+      a.att = e.att;
+      if (!f) {
+        a.answer = Answer::Never;
+        post(a);
+        return;
+      }
+      // Its answer may come before grow returns (a circle refused on this thread): one more event either way. Counted
+      // until it runs, or until grow answers without waiting (then it never runs).
+      auto ran = std::make_shared<std::atomic<bool>>(false);
+      ++inbox_->callbacks;
+      const gpu::Grow g =
+          f->grow(gpu::kWholeFrame, e.value, [in = inbox_, ran, req = e.req, att = e.att](bool granted, const std::string&) {
+            Event d;
+            d.kind = Event::Kind::GrowDone;
+            d.req = req;
+            d.att = att;
+            d.flag = granted;
+            in->post(d);
+            if (!ran->exchange(true)) --in->callbacks;
+          });
+      if (g != gpu::Grow::Waiting && !ran->exchange(true)) --inbox_->callbacks;
+      a.answer = g == gpu::Grow::Granted ? Answer::Granted : g == gpu::Grow::Waiting ? Answer::Wait : Answer::Never;
+      post(a);
+      return;
+    }
+    case Effect::Kind::Release: {
+      std::shared_ptr<gpu::Frame> f;
+      {
+        std::lock_guard l(eM_);
+        if (auto it = frames_.find(e.frame); it != frames_.end()) {
+          f = std::move(it->second);
+          frames_.erase(it);
+        }
+      }
+      if (f) f->release();
+      Event r;
+      r.kind = Event::Kind::Released;
+      r.frame = e.frame;
+      post(r);
+      return;
+    }
+    case Effect::Kind::Drop: {
+      std::shared_ptr<gpu::Recording> rec;
+      {
+        std::lock_guard l(eM_);
+        if (auto it = atts_.find(e.att); it != atts_.end())
+          if (auto t = it->second->tracks.find({e.round, e.unit}); t != it->second->tracks.end()) {
+            std::lock_guard tl(t->second->m);
+            rec = t->second->rec;
+          }
+      }
+      if (rec) rec->drop();
+      return;
+    }
+    case Effect::Kind::ReadCount: {
+      Event c;
+      c.kind = Event::Kind::CountRead;
+      {
+        std::lock_guard l(coreM_);
+        c.tag = core_.processed();  // read before the count: what it processed came before the read
+      }
+      c.value = dev_.errorCount();
+      post(c);
+      return;
+    }
+    case Effect::Kind::MarkTrust: {
+      // onComplete(mark()): once every submission made so far has finished, the count is read there (S10 interim).
+      const gpu::Serial m = dev_.mark();
+      ++inbox_->callbacks;
+      dev_.onComplete(m, [in = inbox_, d = &dev_, req = e.req](const gpu::Completion&) {
+        Event t;
+        t.kind = Event::Kind::TrustCount;
+        t.req = req;
+        t.value = d->errorCount();  // the device outlives the engine and every callback it registered
+        in->post(t);
+        --in->callbacks;
+      });
+      return;
+    }
+    case Effect::Kind::Allocate: {
+      auto r = dev_.allocate(dev_.residentBudget(), e.value, "loop range " + std::to_string(e.range));
+      Event a;
+      a.kind = Event::Kind::RangeAnswer;
+      a.req = e.req;
+      if (r->state() == gpu::RangeState::Refused) {
+        a.answer = Answer::Wait;
+        post(a);
+        dev_.residentBudget().whenRoom(r->roomEpoch(), [in = inbox_, req = e.req] {
+          Event x;
+          x.kind = Event::Kind::Room;
+          x.req = req;
+          in->post(x);
+        });
+        return;
+      }
+      {
+        std::lock_guard l(eM_);
+        auto& rt = ranges_[e.range];
+        if (!rt) rt = std::make_unique<RangeRt>();
+        rt->range = std::move(r);
+      }
+      post(a);
+      return;
+    }
+    case Effect::Kind::Stage: {
+      std::shared_ptr<gpu::ResidentRange> r;
+      {
+        std::lock_guard l(eM_);
+        if (auto it = ranges_.find(e.range); it != ranges_.end()) r = it->second->range;
+      }
+      Event a;
+      a.kind = Event::Kind::StageAnswer;
+      a.req = e.req;
+      if (!r) {
+        a.answer = Answer::Never;
+        post(a);
+        return;
+      }
+      std::unique_ptr<gpu::Staged> s = dev_.stage(r);
+      if (!s || s->bytes().empty()) {
+        a.answer = Answer::Wait;
+        post(a);
+        dev_.residentBudget().whenRoom(s ? s->roomEpoch() : dev_.residentBudget().roomEpoch(), [in = inbox_, req = e.req] {
+          Event x;
+          x.kind = Event::Kind::Room;
+          x.req = req;
+          in->post(x);
+        });
+        return;
+      }
+      {
+        std::lock_guard l(eM_);
+        ranges_[e.range]->staged = std::move(s);
+      }
+      post(a);
+      return;
+    }
+    case Effect::Kind::CommitCopy: {
+      std::unique_ptr<gpu::Staged> s;
+      {
+        std::lock_guard l(eM_);
+        if (auto it = ranges_.find(e.range); it != ranges_.end()) s = std::move(it->second->staged);
+      }
+      // Under the upload lock: the copy is queued, its bookkeeping and its CopyQueued posted before any submission or
+      // flush can carry it (S6: its debt passes to the serial that carries it).
+      std::lock_guard u(uploadM_);
+      Event q;
+      q.kind = Event::Kind::CopyQueued;
+      q.req = e.req;
+      q.value = dev_.errorCount();
+      q.flag = s && s->commit();
+      if (q.flag) queuedCopies_.push_back(e.req);  // the trace device has no transfer queue: the next submission carries it
+      post(q);
+      return;
+    }
+    case Effect::Kind::MappedWrite: {
+      std::shared_ptr<gpu::ResidentRange> r;
+      {
+        std::lock_guard l(eM_);
+        if (auto it = ranges_.find(e.range); it != ranges_.end()) r = it->second->range;
+      }
+      if (r) r->publish();
+      return;
+    }
+    case Effect::Kind::Flush: {
+      std::lock_guard u(uploadM_);
+      Event f;
+      f.kind = Event::Kind::Flushed;
+      f.req = e.req;
+      if (queuedCopies_.empty()) {
+        post(f);
+        return;
+      }
+      // A flush is a non-mark submission too: it carries a pending-next incident, if one is pending and not yet carried,
+      // and its copies fail with it. No job's work rides it, so there is nothing to stop; the core settles the copies by
+      // its outcome.
+      std::uint64_t gen = 0;
+      bool carries = false;
+      {
+        std::lock_guard l(coreM_);
+        gen = core_.pendingGeneration();
+        carries = core_.pendingNext() > 0 && gen != carriedGen_;
+      }
+      const gpu::Serial s = dev_.flushUploads();
+      if (s && carries) carriedGen_ = gen;
+      f.serial = s;
+      f.copies.swap(queuedCopies_);
+      ++inbox_->callbacks;
+      dev_.onComplete(s, [in = inbox_, s](const gpu::Completion& c) {
+        Event x;
+        x.kind = Event::Kind::SerialFinal;
+        x.serial = s;
+        x.outcome = outcomeOf(c.outcome);
+        x.errors = c.incidents.size();
+        in->postSerial(s, x);
+        --in->callbacks;
+      });
+      inbox_->announce(s, f);
+      return;
+    }
+    case Effect::Kind::RetireRange: {
+      std::unique_ptr<RangeRt> r;
+      {
+        std::lock_guard l(eM_);
+        if (auto it = ranges_.find(e.range); it != ranges_.end()) {
+          r = std::move(it->second);
+          ranges_.erase(it);
+        }
+      }
+      if (r && r->range) r->range->retire();
+      return;
+    }
+    case Effect::Kind::ReturnSurface: return;  // the ring's state is the core's; nothing was given
+    default: return;
+  }
+}
+
+// ---- Pool-lane effects --------------------------------------------------------------------------------------------
+
+void Engine::execPool(const Effect& e) {
+  switch (e.kind) {
+    case Effect::Kind::Describe: {
+      std::shared_ptr<JobSource> src;
+      std::uint32_t local = 0;
+      {
+        std::lock_guard l(eM_);
+        if (auto it = jobs_.find(e.job); it != jobs_.end()) src = it->second->job.source;
+        if (e.stream < streams_.size()) local = streams_[e.stream]->local;
+      }
+      Event d;
+      d.kind = Event::Kind::Described;
+      d.job = e.job;
+      d.stream = e.stream;
+      d.pos = e.pos;
+      if (src) {
+        std::shared_ptr<const Described> desc = src->describe(local, e.pos);
+        if (desc) d.ranges = desc->ranges;
+        std::lock_guard l(eM_);
+        jobs_.at(e.job)->described[e.pos] = std::move(desc);
+      }
+      post(d);
+      return;
+    }
+    case Effect::Kind::Instantiate: doInstantiate(e, false); return;
+    case Effect::Kind::Retry: doInstantiate(e, true); return;
+    case Effect::Kind::Prepare: {
+      Event p;
+      p.kind = Event::Kind::Prepared;
+      p.req = e.req;
+      p.att = e.att;
+      if (dead(e.att)) {  // an economy: the core's leases, not this read, keep the frame alive
+        p.refusal = Refusal::Skipped;
+        post(p);
+        return;
+      }
+      std::shared_ptr<const graph::Instance> inst;
+      std::shared_ptr<gpu::Frame> frame;
+      graph::InstanceContext ctx;
+      std::shared_ptr<const Described> keep;  // the context ctx points into
+      {
+        std::lock_guard l(eM_);
+        auto it = atts_.find(e.att);
+        if (it != atts_.end() && e.round < it->second->rounds.size()) {
+          inst = it->second->rounds[e.round];
+          ctx = it->second->ctx;
+          keep = it->second->described;
+        }
+        if (auto f = frames_.find(e.frame); f != frames_.end()) frame = f->second;
+      }
+      std::string err;
+      bool ok = inst && frame;
+      if (ok) {
+        standin::WorkerScope scope;  // S12: around prepare, which runs the unit's sizes and CPU work
+        (void)scope;
+        ok = graph::prepare(*inst, e.unit, *frame, ctx, &err);
+      } else {
+        err = "no instance or frame";
+      }
+      if (!ok) {
+        p.refusal = Refusal::BeforeRecord;
+        p.text = err;
+      }
+      post(p);
+      return;
+    }
+    case Effect::Kind::Record: doRecord(e); return;
+    case Effect::Kind::Submit: doSubmit(e); return;
+    default: return;
+  }
+}
+
+void Engine::doInstantiate(const Effect& e, bool retry) {
+  Event d;
+  d.kind = Event::Kind::Instantiated;
+  d.req = e.req;
+  d.att = e.att;
+  if (dead(e.att)) {
+    post(d);
+    return;
+  }
+  // The attempt's effect lease (held until this answers) keeps its runtime: the reclaim drops only gone attempts.
+  Resolver* resolver = nullptr;
+  std::shared_ptr<const graph::Instance> prev;
+  std::shared_ptr<const Described> desc;
+  std::vector<graph::UnitOutcome> outcomes;
+  std::vector<std::shared_ptr<gpu::Frame>> prevFrames;
+  graph::InstanceContext ctx;
+  std::uint64_t estimate = 0;
+  bool missing = false;  // its description is gone
+  {
+    std::lock_guard l(eM_);
+    auto it = atts_.find(e.att);
+    if (!retry && it == atts_.end()) {
+      JobRt& j = *jobs_.at(e.job);
+      // The description may be gone (the reclaim drops a committed position's); only a dead attempt can be asking then,
+      // which is answered below, outside this lock (the core's lock comes before the engine's).
+      auto dit = j.described.find(e.pos);
+      if (dit == j.described.end() || !dit->second) {
+        missing = true;
+      } else {
+        auto rt = std::make_unique<AttRt>();
+        rt->job = e.job;
+        rt->stream = e.stream;
+        rt->pos = e.pos;
+        rt->described = dit->second;
+        rt->resolver = std::make_unique<Resolver>(*this, e.att);
+        const Described& ds = *rt->described;
+        graph::InstanceContext& c = rt->ctx;
+        c.graph = ds.graph.get();
+        c.canonical = ds.canonical.get();
+        c.plan = ds.plan.get();
+        c.registry = j.job.registry;
+        c.preset = j.job.preset.get();
+        c.resolver = rt->resolver.get();
+        c.chooser = &chooser_;
+        c.capacities = capacities_.get();
+        c.render_epoch = j.job.renderEpoch;
+        c.frame = ds.context ? ds.context->context() : nullptr;
+        // frame_at stays unset: no neighbour context is built yet (S11), and a plan that needs one is refused below.
+        c.pipelines = j.job.pipelines;
+        c.device = &dev_;
+        it = atts_.emplace(e.att, std::move(rt)).first;
+      }
+    }
+    if (!missing && it != atts_.end()) {
+      AttRt& a = *it->second;
+      resolver = a.resolver.get();
+      desc = a.described;
+      ctx = a.ctx;
+      estimate = jobs_.at(a.job)->job.estimateNs;
+      if (retry && !a.rounds.empty()) {
+        prev = a.rounds.back();
+        const std::uint32_t r = std::uint32_t(a.rounds.size() - 1);
+        for (std::uint32_t u = 0; u < prev->units.size(); ++u) {
+          auto t = a.tracks.find({r, u});
+          if (t == a.tracks.end()) {
+            outcomes.emplace_back(prev->units[u].graph.segments.size(),
+                                  graph::SegmentOutcome{false, gpu::Outcome::Completed, {}});
+          } else {
+            std::lock_guard tl(t->second->m);
+            outcomes.push_back(t->second->out);
+          }
+          auto f = a.frames.find({r, u});
+          auto fit = f != a.frames.end() ? frames_.find(f->second) : frames_.end();
+          prevFrames.push_back(fit != frames_.end() ? fit->second : nullptr);
+        }
+      }
+    }
+  }
+  if (missing) {
+    if (!dead(e.att)) d.text = "the description of position " + std::to_string(e.pos) + " is gone";
+    post(d);
+    return;
+  }
+  if (!desc) {
+    d.text = "a retry of an attempt the engine does not hold";
+    post(d);
+    return;
+  }
+  // A description with no graph or plan fails by name, before anything reads them.
+  if (!desc->graph || !desc->canonical || !desc->plan) {
+    d.text = "the description of position " + std::to_string(e.pos) + " has no graph, canonical form or plan";
+    post(d);
+    return;
+  }
+  // A node of another frame would be produced from this frame's data while frame_at is unset (N3 hands the current
+  // frame for every offset): refused by name until neighbour contexts exist (S11), never rendered wrong.
+  for (const graph::PlanNode& n : desc->plan->nodes)
+    if (n.frame != 0) {
+      d.text = "the plan holds a node of frame offset " + std::to_string(n.frame) +
+               ", and the loop builds no neighbour frame context yet (S11)";
+      post(d);
+      return;
+    }
+  graph::Instantiated made;
+  resolver->refused.clear();
+  {
+    standin::WorkerScope scope;  // S12: around instantiate and retry, which run sizes
+    (void)scope;
+    if (retry) {
+      if (!prev) {
+        d.text = "a retry with no earlier instance";
+        post(d);
+        return;
+      }
+      made = graph::retry(*prev, outcomes, ctx);
+    } else {
+      made = graph::instantiate(ctx);
+    }
+  }
+  if (!resolver->refused.empty()) {
+    d.text = resolver->refused;  // a refused product is never bound: the instantiation fails by its name
+    post(d);
+    return;
+  }
+  if (!made.instance) {
+    d.text = made.error.empty() ? "the instance could not be made" : made.error;
+    post(d);
+    return;
+  }
+  // The cold route's interim (L6): what the retry asked for is learned into the loop's table.
+  for (const auto& [id, demand] : made.instance->demands) capacities_->learn(id, demand);
+  auto inst = std::make_shared<const graph::Instance>(std::move(*made.instance));
+  for (std::uint32_t u = 0; u < inst->units.size(); ++u) {
+    const graph::Unit& unit = inst->units[u];
+    UnitSpec s;
+    s.segments = std::uint32_t(unit.graph.segments.size());
+    s.estimate = estimate;
+    if (unit.continues) {
+      s.continues = std::int32_t(*unit.continues);
+      const auto& f = *unit.continues < prevFrames.size() ? prevFrames[*unit.continues] : nullptr;
+      s.bytes = f ? graph::growth(unit, *f) : unit.reservation.total();
+    } else {
+      s.bytes = unit.reservation.total();
+    }
+    if (unit.kind == graph::Unit::Kind::Producer && unit.product) s.publishes = keyOf(inst->answers[*unit.product].key);
+    d.units.push_back(s);
+  }
+  {
+    std::lock_guard l(eM_);
+    if (auto it = atts_.find(e.att); it != atts_.end()) {
+      AttRt& a = *it->second;
+      if (retry) {
+        a.rounds.push_back(inst);
+      } else {
+        a.rounds.assign(1, inst);  // a fresh instantiation (a re-resolution starts it again)
+        a.tracks.clear();
+        a.frames.clear();
+      }
+    }
+  }
+  post(d);
+}
+
+void Engine::doRecord(const Effect& e) {
+  Event r;
+  r.kind = Event::Kind::Recorded;
+  r.req = e.req;
+  r.att = e.att;
+  if (dead(e.att)) {
+    r.refusal = Refusal::Skipped;
+    post(r);
+    return;
+  }
+  std::shared_ptr<const graph::Instance> inst;
+  std::shared_ptr<gpu::Frame> frame;
+  graph::InstanceContext ctx;
+  std::shared_ptr<const Described> keep;
+  auto t = std::make_shared<UnitTrack>();
+  {
+    std::lock_guard l(eM_);
+    auto it = atts_.find(e.att);
+    if (it != atts_.end() && e.round < it->second->rounds.size()) {
+      AttRt& a = *it->second;
+      inst = a.rounds[e.round];
+      ctx = a.ctx;
+      keep = a.described;
+      t->job = a.job;
+      t->pos = a.pos;
+      a.tracks[{e.round, e.unit}] = t;
+      a.frames[{e.round, e.unit}] = e.frame;
+    }
+    if (auto f = frames_.find(e.frame); f != frames_.end()) frame = f->second;
+  }
+  if (!inst || !frame || e.unit >= inst->units.size()) {
+    r.refusal = Refusal::Skipped;
+    post(r);
+    return;
+  }
+  const graph::Unit& u = inst->units[e.unit];
+  t->att = e.att;
+  t->unit = e.unit;
+  t->round = e.round;
+  t->inst = inst;
+  t->out.assign(u.graph.segments.size(), graph::SegmentOutcome{false, gpu::Outcome::Completed, {}});
+  const std::uint64_t before = dev_.errorCount();
+  std::shared_ptr<gpu::Recording> rec = dev_.record(frame, u.graph, u.bindings, u.labels);
+  {
+    std::lock_guard l(t->m);
+    t->rec = rec;
+  }
+  // The hooks (S2): onSegment judges and rejects, writes the outcome the retry reads and posts one event; onDone posts
+  // one event. They reach the engine only through the inbox, and the track only while the engine holds it.
+  gpu::Recording* raw = rec.get();
+  std::weak_ptr<UnitTrack> wt = t;
+  rec->onSegment([in = inbox_, wt, raw](gpu::SegmentEvent& ev) {
+    auto tr = wt.lock();
+    if (!tr) return;
+    const gpu::Completion& c = ev.completion();
+    graph::SegmentOutcome so{true, c.outcome, {}};
+    if (c.outcome == gpu::Outcome::Completed) {
+      so.verdict = graph::judge(*tr->inst, tr->unit, ev.segment(), *raw);
+      if (so.verdict.reject) ev.reject("overflowed");
+    }
+    Event d;
+    d.kind = Event::Kind::SegmentDone;
+    d.att = tr->att;
+    d.unit = tr->unit;
+    d.round = tr->round;
+    d.serial = c.serial;
+    d.outcome = outcomeOf(c.outcome);
+    d.retry = so.verdict.retry;
+    d.reject = so.verdict.reject;
+    for (std::uint8_t k = 0; k < so.verdict.count; ++k) d.demand = std::max(d.demand, so.verdict.demands[k].second);
+    {
+      std::lock_guard l(tr->m);
+      if (ev.segment() < tr->out.size()) tr->out[ev.segment()] = so;
+      if (!c.incidents.empty() && tr->errorsSent.insert(c.serial).second) d.errors = c.incidents.size();
+    }
+    postAfterRecorded(*tr, *in, c.serial, d);
+  });
+  rec->onDone([in = inbox_, wt](const gpu::Completion& c) {
+    auto tr = wt.lock();
+    if (!tr) return;
+    Event d;
+    d.kind = Event::Kind::RecordingDone;
+    d.att = tr->att;
+    d.unit = tr->unit;
+    d.round = tr->round;
+    d.outcome = outcomeOf(c.outcome);
+    d.errors = c.incidents.size();
+    postAfterRecorded(*tr, *in, c.serial, d);
+  });
+  std::string err;
+  bool ok = rec->state() != gpu::RecordingState::Refused;
+  if (ok) {
+    ok = graph::record(*inst, e.unit, *rec, dev_, ctx, &err);
+  } else {
+    err = rec->refusal();
+  }
+  if (!ok) {
+    // Refused: a counted error (its onDone delivers it), or uncounted (a bind the growth's aggregate could not place).
+    r.refusal = dev_.errorCount() != before ? Refusal::Counted : Refusal::Bind;
+    r.text = err.empty() ? rec->refusal() : err;
+  } else {
+    r.value = rec->id();
+  }
+  // The handoff, under the track's lock: Recorded, then what the hooks made before it, then direct posting. A hook of a
+  // submission the core grants after Recorded waits on the lock, so none of its events can overtake the handoff.
+  std::lock_guard l(t->m);
+  post(r);
+  for (auto& [s, x] : t->held) inbox_->postSerial(s, std::move(x));
+  t->held.clear();
+  t->recordedPosted = true;
+}
+
+void Engine::doSubmit(const Effect& e) {
+  Event s;
+  s.kind = Event::Kind::Submitted;
+  s.req = e.req;
+  bool allDead = true;
+  for (const Effect::Entry& en : e.entries) allDead &= dead(en.att);
+  if (allDead) {
+    s.refusal = Refusal::Skipped;
+    post(s);
+    return;
+  }
+  std::vector<gpu::SegmentRef> refs;
+  std::vector<SubmittedSegment> info;
+  std::vector<std::shared_ptr<UnitTrack>> tracks;
+  {
+    std::lock_guard l(eM_);
+    for (const Effect::Entry& en : e.entries) {
+      std::shared_ptr<UnitTrack> t;
+      if (auto it = atts_.find(en.att); it != atts_.end())
+        if (auto tt = it->second->tracks.find({en.round, en.unit}); tt != it->second->tracks.end()) t = tt->second;
+      std::shared_ptr<gpu::Recording> rec;
+      if (t) {
+        std::lock_guard tl(t->m);
+        rec = t->rec;
+      }
+      if (!rec || rec->state() == gpu::RecordingState::Refused || rec->state() == gpu::RecordingState::Dropped) {
+        s.refusal = Refusal::Skipped;  // a stopped recording: nothing counted, nothing submitted
+        break;
+      }
+      const graph::Unit& u = t->inst->units[en.unit];
+      for (std::uint32_t g = 0; g < rec->segments(); ++g) {
+        refs.push_back({rec, g});
+        SubmittedSegment ss{en.att, t->job, t->pos, en.unit, en.round, g, u.kind == graph::Unit::Kind::Producer, rec, {}};
+        for (const graph::JudgedSegment& j : u.judged)
+          if (j.segment == g) ss.readbacks.insert(ss.readbacks.end(), j.readbacks.begin(), j.readbacks.end());
+        info.push_back(std::move(ss));
+      }
+      tracks.push_back(t);
+    }
+  }
+  if (s.refusal == Refusal::Skipped) {
+    post(s);
+    return;
+  }
+  for (auto& t : tracks) {
+    std::lock_guard l(t->m);
+    for (graph::SegmentOutcome& o : t->out) o.submitted = true;
+  }
+  // Under the upload lock, from the copies it takes to the Submitted that names them: the copies queued now are the
+  // ones this submission carries (S6), and no other submission or flush can take them in between.
+  std::lock_guard u(uploadM_);
+  // The submission that carries a pending-next incident (S7): its attempts are Affected from the moment it is made, so
+  // its jobs are stopped under their locks atomically with the submit, before any older position of theirs can pass its
+  // commit check; the core stops them again when Submitted reaches it. A refused submit carries nothing: the incident
+  // stays pending and nothing is stopped. Under the upload lock, this is the next non-mark submission.
+  // Carried exactly once: the core's pending count stays up until it hears of the carrier, so a later submission under
+  // this lock tells a new pending incident from the one already carried by its generation.
+  std::uint64_t gen = 0;
+  bool carries = false;
+  {
+    std::lock_guard l(coreM_);
+    gen = core_.pendingGeneration();
+    carries = core_.pendingNext() > 0 && gen != carriedGen_;
+  }
+  std::vector<JobRt*> carriers;
+  if (carries) {
+    std::set<JobId> ids;
+    for (const auto& t : tracks) ids.insert(t->job);
+    std::lock_guard l(eM_);
+    for (JobId id : ids)
+      if (auto it = jobs_.find(id); it != jobs_.end()) carriers.push_back(it->second.get());  // by id: one lock order
+  }
+  std::vector<std::unique_lock<std::mutex>> jobLocks;
+  for (JobRt* j : carriers) jobLocks.emplace_back(j->lock);
+  const std::uint64_t before = dev_.errorCount();
+  const gpu::Serial serial = dev_.submit(refs);
+  if (serial && carries) {
+    for (JobRt* j : carriers) j->stopped = true;
+    carriedGen_ = gen;  // a refused submit consumes nothing
+  }
+  jobLocks.clear();
+  if (!serial) {
+    for (auto& t : tracks) {
+      std::lock_guard l(t->m);
+      for (graph::SegmentOutcome& o : t->out) o.submitted = false;
+    }
+    s.refusal = dev_.errorCount() != before ? Refusal::Counted : Refusal::Skipped;  // it carried nothing: copies stay
+    s.text = refs.empty() ? "" : refs.front().recording->refusal();
+    post(s);
+    return;
+  }
+  ++inbox_->callbacks;
+  dev_.onComplete(serial, [in = inbox_, serial](const gpu::Completion& c) {
+    Event f;
+    f.kind = Event::Kind::SerialFinal;
+    f.serial = serial;
+    f.outcome = outcomeOf(c.outcome);
+    f.errors = c.incidents.size();
+    in->postSerial(serial, f);
+    --in->callbacks;
+  });
+  s.serial = serial;
+  s.value = before;
+  s.copies.swap(queuedCopies_);
+  inbox_->announce(serial, s);
+  if (options_.onSubmitted) options_.onSubmitted(serial, info);
+}
+
+// ---- Stream-lane effects ------------------------------------------------------------------------------------------
+
+void Engine::execStream(StreamRt& s, const Effect& e) {
+  switch (e.kind) {
+    case Effect::Kind::Commit: doCommit(s, e); return;
+    case Effect::Kind::DiscardHold: return;  // interim: no hold is taken (R1), so none to drop
+    case Effect::Kind::Drain: {
+      Event d;
+      d.kind = Event::Kind::DrainAnswer;
+      d.req = e.req;
+      d.flag = s.sink && s.sink->drain();
+      post(d);
+      return;
+    }
+    case Effect::Kind::Finish: {
+      if (s.sink) s.sink->finish();
+      Event f;
+      f.kind = Event::Kind::Finished;
+      f.stream = e.stream;
+      post(f);
+      return;
+    }
+    default: return;
+  }
+}
+
+// The commit (S7): one check under the job's lock (current and not cancelled; not stopped; the gate open), then the
+// sink's I/O outside it. An incident counted before the check prevents the commit; one counted after is ordered after.
+void Engine::doCommit(StreamRt& s, const Effect& e) {
+  JobRt* j = nullptr;
+  std::uint64_t frameKey = 0;
+  {
+    std::lock_guard l(eM_);
+    if (auto it = jobs_.find(e.job); it != jobs_.end()) {
+      j = it->second.get();
+      if (auto d = j->described.find(e.pos); d != j->described.end() && d->second) frameKey = d->second->frameKey;
+    }
+  }
+  Event c;
+  c.kind = Event::Kind::Committed;
+  c.req = e.req;
+  c.att = e.att;
+  c.pos = e.pos;
+  if (!j) {
+    c.commit = CommitResult::Stale;
+    post(c);
+    return;
+  }
+  {
+    std::lock_guard l(j->lock);
+    const std::uint64_t p = pk(e.job, s.local, e.pos);
+    auto cur = j->current.find(p);
+    if (j->committed.count(p) || cur == j->current.end() || cur->second != e.att || j->cancelled.count(e.att)) {
+      c.commit = CommitResult::Stale;
+    } else if (j->stopped) {
+      c.commit = CommitResult::Stopped;
+    } else {
+      {
+        std::lock_guard cl(coreM_);
+        c.tag = core_.processed();  // before the count's read, as ReadCount's
+      }
+      c.value = dev_.errorCount();
+      if (c.value != attributed_.load()) {
+        c.commit = CommitResult::Gate;
+      } else {
+        c.commit = CommitResult::Done;
+        j->committed.insert(p);
+      }
+    }
+  }
+  c.ns = now();
+  post(c);
+  if (c.commit != CommitResult::Done) return;
+  if (s.sink) {
+    Output o;
+    o.position = e.pos;
+    o.attempt = e.att;
+    o.surface = e.value == kNoSurface ? -1 : std::int32_t(e.value);
+    o.frameKey = frameKey;
+    s.sink->commit(o);
+  }
+  Event d;
+  d.kind = Event::Kind::Delivered;
+  d.req = e.req;
+  d.att = e.att;
+  post(d);
+}
+
+}  // namespace palladion::render::loop

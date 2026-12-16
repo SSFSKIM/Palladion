@@ -121,11 +121,11 @@ def changes(y):
 MOVIES = "media/videos/scenes/1080p30"
 
 
-def inventory(root):
+def inventory(root, *, split=None):
     pool, seen = [], set()
     projects = sorted(row["id"] for row in json.loads((root / "index.json").read_text()))
     for project in projects:
-        if not cohort(project):
+        if not cohort(project) or (split is not None and cohort(project) != split):
             continue
         key = tuple(project.split("-", 2)[:2])
         if key in seen:
@@ -140,7 +140,7 @@ def inventory(root):
     return pool
 
 
-def measure(movie):
+def probe(movie):
     info = subprocess.check_output([
         "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
         "stream=width,height,r_frame_rate,nb_frames,duration", "-of", "json", movie,
@@ -149,6 +149,13 @@ def measure(movie):
     if (stream["width"], stream["height"], stream["r_frame_rate"]) != (1920, 1080, "30/1"):
         raise ValueError(f"expected 1080p30: {movie.name}")
     frames = int(stream["nb_frames"])
+    if frames <= 0:
+        raise ValueError(f"empty movie: {movie.name}")
+    return frames, float(stream["duration"])
+
+
+def measure(movie):
+    frames, seconds = probe(movie)
     raw = subprocess.check_output([
         "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-filter_threads", "1",
         "-threads", "2", "-hwaccel", "none", "-i", movie, "-map", "0:v:0", "-vf",
@@ -156,7 +163,7 @@ def measure(movie):
         "-fps_mode", "passthrough", "-f", "rawvideo", "-",
     ])
     y = np.frombuffer(raw, dtype=np.uint8).reshape((frames + 5) // 6, 180, 320)
-    return {"frames": frames, "seconds": float(stream["duration"]), "intervals": changes(y)}
+    return {"frames": frames, "seconds": seconds, "intervals": changes(y)}
 
 
 def manifest(root):

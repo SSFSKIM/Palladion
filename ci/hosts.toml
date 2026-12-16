@@ -13,11 +13,19 @@
 #                  run). Hosts naming the same machine, prefer and others share one
 #                  pick, so every node of the group runs on one machine. A run with a
 #                  timed node of the group runs it all on `machine`
+#   standby        machines tried, in order, only when `machine` cannot be brought up
+#                  (it does not answer within its wake_s, or refuses the connection),
+#                  for a group with no timed node: the pick contacts `machine` first, as
+#                  its nodes' first contact would, then probes each standby as it probes
+#                  `prefer`. A machine that answers but fails its checks keeps the group.
+#                  A standby's runs count for the role's status, like `prefer`'s. Named
+#                  with --machine, a standby takes timed nodes too: a series of its own,
+#                  never compared with `machine`'s
 #   others         machines `tools/gate run --machine <host>=<machine>` may also name,
 #                  though the pick does not try them. A run there is evidence: `--post`
-#                  posts no status for a role that ran on one (only its `machine` and
-#                  `prefer` count), so moving a machine to `prefer` is what makes its
-#                  runs count as the role's status
+#                  posts no status for a role that ran on one (only its `machine`,
+#                  `prefer` and `standby` count), so moving a machine to `prefer` is what
+#                  makes its runs count as the role's status
 #   gpu            false: no GPU there, so the gate has ctest leave out gpu-labelled
 #                  tests ($PALLADION_CTEST_LABEL_EXCLUDE, read by the test presets)
 #   local_platform the host is this machine when the gate runs on this platform
@@ -35,6 +43,16 @@
 #   ci_env         variables (PALLADION_* names, plain values) the workflow's gate step
 #                  sets for the hosted runner only: a gate run on the host's own
 #                  machines never sees them
+#   ci_lanes       the hosted check split over runners that run at once: each lane is one
+#                  workflow job (one per shard), running the premerge nodes it owns and what
+#                  they need. A lane owns the jobs it names (`jobs`); the one lane without
+#                  `jobs` owns every other node. `shards = N` runs the lane on N runners, each
+#                  given its slice of the owned nodes' suites (tools/lib/shard.py; the job
+#                  line passes the slice on). `after = "<lane>"` starts the lane once that
+#                  lane has built, from its build directory, so the build it needs is
+#                  already done. The job `premerge (<host>)` passes only when the lanes
+#                  together ran all of the host's premerge and every node passed
+#                  (tools/gate ci-verify). Without it, the host's check is one lane
 #
 # A machine's keys:
 #   ssh            how it is reached (the worktree, or with --post the exact commit,
@@ -103,21 +121,35 @@ machine = "palladion-cpu"
 gpu = false
 local_platform = "linux-x86_64"
 ci = "ubuntu-22.04"
-# The hosted runner (2 cores) runs the scene corpus reduced under the sanitizer: its value is a
+# The hosted runner (4 cores) runs the scene corpus reduced under the sanitizer: its value is a
 # clean environment, and palladion-cpu runs the whole corpus (cpp/scene/tests/corpus.h).
 ci_env = { PALLADION_REDUCED_CORPUS = "1" }
+# One runner ran all of it in 95 to 105 minutes (2026-12-15), the two builds and the two test
+# suites one after another; the suites' slices balance by ci/shards.toml.
+ci_lanes = [
+  { name = "build", jobs = ["build"] },
+  { name = "build-sanitize", jobs = ["build-sanitize"] },
+  { name = "unit", jobs = ["unit"], shards = 3, after = "build" },
+  { name = "unit-sanitize", jobs = ["unit-sanitize"], shards = 3, after = "build-sanitize" },
+  { name = "rest", after = "build" },
+]
 
 # A Linux GPU. l40s joins `prefer` once every job on these roles has passed there
 # (the C1 session reads that run first); until then only --machine l4=l40s reaches it.
+# palladion-l4-spot2 stands by when palladion-l4 cannot be brought up (no capacity): the owner's
+# ruling of 2026-12-15. It is the same GPU, driver and disk image, and replayed the thirtieth's
+# head bit-identical to palladion-l4's own premerge (every frame and key, run, replay and warm).
 [host.l4]
-description = "a Linux GPU: the L4 (Vulkan, NVENC), which timed nodes always use"
+description = "a Linux GPU: the L4 (Vulkan, NVENC), which timed nodes use unless --machine names its standby"
 machine = "palladion-l4"
+standby = ["palladion-l4-spot2"]
 others = ["l40s"]
 status = "premerge (l4)"
 
 [host.cross]
 description = "cross-host comparisons over other hosts' artifacts, where the run's Linux GPU is"
 machine = "palladion-l4"
+standby = ["palladion-l4-spot2"]
 others = ["l40s"]
 status = "premerge (cross)"
 
@@ -137,6 +169,13 @@ hold_dir = "~/locks/l4-holds"
 # the L4 hold's longest first contact (tools/lib/gate.py CONTACT_LONGEST): attempts of up to
 # 1560 s, above the on-demand hook's own 1500, and a turned-away login retried for 1020 s
 wake_s = 2760
+
+[machine.palladion-l4-spot2]
+description = "a second NVIDIA L4 (Spot), started by the first ssh; a preemption stops it, and its run's nodes are lost"
+slots = 2
+min_free_gb = 20
+hold_dir = "~/locks/l4-holds"
+wake_s = 2760  # as palladion-l4's: its start hook's bound is the same (a start, or a move when its zone has no room)
 
 [machine.palladion-cpu]
 description = "the CPU build machine (64 cores, no GPU), powered off after 30 idle minutes"

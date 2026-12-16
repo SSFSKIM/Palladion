@@ -20,6 +20,9 @@
 //                 count exactly from the frame is counted), the learned capacities and the split sizes. Called once
 //                 per work the instance records (a produced node, a taken chain, an ids shadow, a retry's
 //                 reproduction), after the resolver has answered: a node under a hit is never sized.
+//   Cost          per pass, an estimate of one dispatch's GPU time from the work's counts, and optionally an axis of its
+//                 own it is cut along (CutAxis; a regional implementation's passes are cut by rows): the lowering cuts
+//                 a pass into the fewest dispatches within `dispatch_ns`, never changing a byte.
 //   Record        per pass, the calls against the layer that fill it (gpu.h). It decides nothing: which passes exist,
 //                 their order and their uses were fixed by the instance. It runs on the frame's path, on as many
 //                 threads as the unit has lists, so it reads the instance, its node's values and its own list and
@@ -175,6 +178,21 @@ struct SlotTemplate {
   gpu::Memory memory = gpu::Memory::Scratch;  // Bytes
   gpu::Format format = gpu::Format::Undefined;
   std::uint32_t usage = 0, samples = 1;       // Texture
+  /// Declares that the slot's contents live for one lifetime at a time, so the allocator may give a Scratch byte slot
+  /// with ReadWrite uses the storage of an earlier, dead temporary of the same descriptor (instance.cpp's
+  /// reuse_scratch, which otherwise keeps every such slot to itself in case it holds a bump pool's header). The
+  /// property it states:
+  ///   - each lifetime begins with a whole Write (no part, no rows);
+  ///   - every later read in the lifetime is of words written in that lifetime;
+  ///   - no word of the slot is identified past its last use, so the slot holds no bump pool's header (the layer keys a
+  ///     pool by slot and offset for the whole recording).
+  /// What the lowering proves of it: the first half is checked by name at instantiation (a declared slot whose first
+  /// use is not a whole Write is a Refusal::Kind::Defect); the third, for pools declared through PassEncoder::bump, at
+  /// recording (a bump naming the slot is a Defect). The second is not proved: a whole Write is an access declaration,
+  /// not a proof that the pass wrote every word, which is the same trust reuse already places in a Write-first slot.
+  /// Only graph-check's per-lifetime fill (InstanceContext::lifetime_fill) checks it, on a GPU; the plan does not. A
+  /// declared slot is marked "lifetime-local" in the plan's print, so the flag moves the hash of the plans that use it.
+  bool lifetime_local = false;
   bool operator==(const SlotTemplate&) const = default;
 };
 
@@ -211,12 +229,84 @@ struct UseTemplate {
   bool operator==(const UseTemplate&) const = default;
 };
 
+/// A pass's estimate of one dispatch's GPU time (the plan's Cost row), in picoseconds: a fixed term, a term per unit of
+/// the dispatch's extent along the axis it is cut on (a row for a regional pass, a unit of its CutAxis otherwise; unused
+/// on a pass with no axis), and a term per unit of each work count it names. The counts are Sizes::counts, read when the
+/// work is sized, and the lowering's own `texels` (the work's raster, worst row its width). The coefficients are per
+/// device class (the fragment is handed its class) and are filled from a sweep of the implementation over extents and
+/// counts; like `dispatch_ns` they change the plan and no byte, and reach no product or frame key (D1).
+///
+/// A chunk of e units of an axis of extent E is estimated in total at dispatches * fixed + unit * e + sum over counts of
+/// coefficient * min(total, e * per unit), times dispatches for a Count::per_dispatch count, the per-unit figure being
+/// the count's worst unit where its sizes count one (Count::worst) and otherwise its average times kCostMargin
+/// (saturating). So the whole pass (e = E) totals dispatches * fixed + unit * E + every count's total (a per-dispatch
+/// one times dispatches), and a pass on no axis dispatches * fixed + the same counts; its single dispatch, which the
+/// bound holds, is the same with dispatches taken as 1. A dispatch whose extent the GPU writes is estimated at the maximum its argument writer clamps to: that maximum
+/// is the count its sizes give.
+///
+/// `dispatches` is the most dispatches one chunk's record call makes (a list recorded end to end on one axis, a few
+/// rectangles across a boundary), at least 1. The cut holds the worst single one within dispatch_ns: one fixed term with
+/// the chunk's unit and count terms (a Count::per_dispatch count once), the time a GPU that preempts between dispatches
+/// runs without a break, and a DispatchBound refusal names that figure. Totals charge the fixed term and each
+/// per-dispatch count once a dispatch: the site's estimate (PassSite::estimate_ps), and every rule that sums it (a
+/// list's boundaries, a submission's size). The layer puts no barrier between them; that their writes are disjoint (or ordered by the
+/// kernels themselves) is the implementation's claim. A timestamp pair (InstanceContext::time_each_dispatch, case f)
+/// brackets the graph pass, which is the chunk, so what it measures is compared with its total. The plan's print
+/// shows the declaration only where it is not 1; InstanceContext::count_dispatches checks it when testing.
+struct Cost {
+  std::uint64_t fixed_ps = 0;
+  std::uint64_t unit_ps = 0;
+  std::vector<std::pair<std::string, std::uint64_t>> counts;  // (work count, picoseconds per unit of it)
+  /// The most dispatches one chunk's record call makes (the over-count check holds a recording to it). dispatch_ns
+  /// holds the worst single one (the fixed term once, with the chunk's unit and count terms); totals, the site's
+  /// estimate and every rule built on it, charge the fixed term, and each Count::per_dispatch count, this many times.
+  std::uint32_t dispatches = 1;
+  /// Where the figures come from: a claim of the declaration, which the lowering never reads (it cuts and refuses by
+  /// the figures alone; provenance is in no print, hash or key). Provisional (the default): a conservative figure,
+  /// whose comment says what it was scaled from. A zero coefficient standing for "not measured" is not one: no
+  /// production table may hold it. Calibrated: fitted as an upper envelope from a named timed row on that class, and
+  /// judged with no underestimate by case (f)'s unvalidated form or by a lane's sweep job using the same timing.
+  /// Plan::provisional_costs lists the provisional ones a plan holds.
+  enum class Provenance : std::uint8_t { Provisional, Calibrated };
+  Provenance provenance = Provenance::Provisional;
+  bool operator==(const Cost&) const = default;
+};
+
+/// The margin on a count's average per unit of an axis where its sizes count no worst unit (Cost): a chunk of e units is
+/// estimated to hold up to this many times its share of the count, never more than the whole.
+inline constexpr std::uint64_t kCostMargin = 4;
+
+/// The lowering's own work count: the work's raster, width times height, its worst row the width. Sizes may not name it.
+inline constexpr std::string_view kTexels = "texels";
+
+/// An axis of its own that a pass's work divides along (the plan's Cut axis row): a range of tiles, chunks of a list,
+/// samples. Rows are not declared here: a regional implementation's passes are cut by rows (Executable::regional, L8).
+/// Its extent is the work count `extent` (Sizes::counts). The lowering cuts the pass into the fewest chunks whose
+/// estimates each stay within `dispatch_ns`, every chunk but the last a multiple of `finest` units, and each chunk is
+/// one record call of at most Cost::dispatches dispatches, the worst of them held to the bound, handed its range (RecordContext::chunk). A later chunk's Write of a slot is recorded as a ReadWrite, so
+/// what an earlier chunk wrote is kept. Chunks never change a byte: a pass that writes partials per chunk declares its
+/// combine, a later template of the fragment that reads them (handed the chunk count). An axis whose combine would
+/// depend on the number of chunks (a tree of floating-point partials) writes its partials per `finest` units, taking
+/// `finest` from a shape parameter so it is in the node's key, and then no cut changes a byte. Phase 2's cut by sample
+/// count is this declaration with samples as the axis.
+struct CutAxis {
+  std::string extent;                    // the work count that is its extent
+  std::uint32_t finest = 1;              // the finest chunk, in units; chunks start only at multiples of it
+  std::optional<std::uint32_t> combine;  // the template that combines the chunks' partials, after this one; no other
+                                         // pass names it (it is handed one pass's extent and chunk count)
+  bool operator==(const CutAxis&) const = default;
+};
+
 struct PassTemplate {
   std::string name;
   gpu::PassKind kind = gpu::PassKind::Compute;  // never HandOff or Timestamp: the lowering places those
   std::uint32_t flags = 0;                      // gpu::PassFlags
   Axis repeat = Axis::None;
   std::vector<UseTemplate> uses;
+  /// Its estimate of one dispatch (Cost). On apple_tile with `dispatch_ns` set, a compute pass (a Compute pass, or a
+  /// Native one with no rasterised use) with none is refused by name when lowered; a render pass with none is reported.
+  std::optional<Cost> cost;
+  std::optional<CutAxis> cut;  // an axis of its own (CutAxis); a regional fragment's passes declare none
   bool operator==(const PassTemplate&) const = default;
 };
 
@@ -237,6 +327,18 @@ struct Fragment {
   /// role, preset key), so what one frame needed serves the next, whose node has another hash.
   std::vector<std::string> capacities;
   bool cpu = false;  // it has CPU work (Executable::cpu)
+  /// Declares its main product recyclable: private per view, so that where one work reads a list of such products a
+  /// step at a time (a shutter's fold), each step's product may take the storage of the step before it once that one
+  /// has been read (instance.cpp, L4's recycling rule; Unit::recycling says whether it applied, or why not). The property
+  /// it states, as SlotTemplate::lifetime_local does of an own slot:
+  ///   - each of its components begins its lifetime with a whole Write by this work (a Write the time rule cuts counts
+  ///     when its chunks cover the cut axis exactly, the proof reuse makes of a cut whole Write);
+  ///   - nothing past the product's last read identifies its words, so no component of it holds a bump pool's header.
+  /// The plan marks the product "recyclable" where a member of its node's group declares it, so the flag moves the
+  /// hash of the plans that use it and of no other. Whether it applies is the instance's to decide, structurally: the
+  /// product is private with one reader, neither it nor its reader is fused or a stage of a run of several, and its
+  /// reader is not judged; one that is not is printed in the instance as declined, by name, never dropped silently.
+  bool recyclable = false;
   bool operator==(const Fragment&) const = default;
 };
 
@@ -251,6 +353,24 @@ struct SizeContext {
   /// none: the implementation's first size, unless it counts the capacity exactly from the frame.
   std::span<const std::optional<std::uint64_t>> learned;
   const void* frame = nullptr;  // the data of the frame the node belongs to (its description, for N4): opaque here
+  /// The bound on one dispatch the cut holds this work to, in picoseconds (dispatch_ns as resolved: on apple_tile the
+  /// class default where the tuning is absent); 0 holds none. A node that sizes its own work quanta (pages, bands, the
+  /// groups of an indirect dispatch's argument writer) sizes them from this, never from a tuning value of its own. It
+  /// enters no key or plan by itself: it follows from the tuning the plan already holds. dispatch_limit counts groups.
+  std::uint64_t dispatch_bound_ps = 0;
+};
+
+/// A work count (Sizes::counts): its total, and where the work per unit of the axis its passes are cut on is countable,
+/// the worst unit's (the worst row, for a regional pass). None: the lowering takes the average with a margin (Cost).
+struct Count {
+  std::string name;
+  std::uint64_t total = 0;
+  std::optional<std::uint64_t> worst;
+  /// Work each dispatch of a chunk's record call does again (a kernel's depth, total = worst = that depth): charged once
+  /// where one dispatch is held to dispatch_ns, and Cost::dispatches times in totals, as the fixed term is. Default
+  /// false: charged once everywhere. Like the rest of Sizes, in no key, hash or print.
+  bool per_dispatch = false;
+  bool operator==(const Count&) const = default;
 };
 
 struct Sizes {
@@ -275,6 +395,9 @@ struct Sizes {
   /// ids it does not write. Also a copy, never an input, and part of what a CPU call is handed.
   std::vector<std::vector<std::vector<std::uint64_t>>> link_output_bytes;
   std::uint32_t bands = 1, tiles = 1;
+  /// The work counts its passes' estimates name (Cost), and the extents of their own cut axes (CutAxis): a count of the
+  /// work from its values and the frame (a dispatch the GPU sizes: the maximum its argument writer clamps to).
+  std::vector<Count> counts;
   /// Non-empty: the node cannot be sized (a capacity past what one slot may hold with the smallest part); the frame
   /// fails by name.
   std::string error;
@@ -308,6 +431,11 @@ struct Judgement {
   }
 };
 
+namespace detail {
+/// The encoder a unit with a slot that holds no bump pool's header hands its record callbacks (instance.cpp).
+class CheckedEncoder;
+}  // namespace detail
+
 /// The recording a RecordContext is recording into, held so that only RecordContext::pin reaches it: a record callback
 /// cannot drop, submit or register hooks on the recording through its context. N3 makes it; a callback only passes the
 /// context it is handed.
@@ -324,6 +452,7 @@ class RecordingReach {
 
  private:
   friend struct RecordContext;
+  friend class detail::CheckedEncoder;
   gpu::Recording* recording_ = nullptr;
   mutable std::string refusal_;  // a pin refused for want of a recording, by name (RecordContext::refusal)
 };
@@ -335,6 +464,13 @@ class RecordingReach {
 struct Region {
   std::uint32_t x = 0, y = 0, width = 0, height = 0;
   bool operator==(const Region&) const = default;
+};
+
+/// A range of a pass's own cut axis (CutAxis; RecordContext::chunk).
+struct Chunk {
+  std::uint64_t begin = 0, end = 0;
+  std::uint32_t index = 0, count = 1;
+  bool operator==(const Chunk&) const = default;
 };
 
 /// What a record callback is handed for one pass. Nothing in it creates or frees: the device is its read-only half (its
@@ -370,6 +506,10 @@ struct RecordContext {
   /// `sizes` gave it, and nothing passes from one rectangle to the next through it; a Stream slot is written once, by
   /// the instance's CPU work before any pass, and read whole by every rectangle.
   Region region{};
+  /// A pass with a CutAxis: the range of its axis this dispatch computes, [begin, end), its index among the pass's
+  /// `count` chunks. A combine template: begin 0, end the axis's extent and `count` the chunks of the pass it combines.
+  /// Any other pass: {0, 0, 0, 1}.
+  Chunk chunk{};
   /// Opens the pass as declared: a Compute or Native pass; a Render pass with an attachment per target use, a Write
   /// clearing and a ReadWrite or Read loading. Copy, Fill: none (call list.copy / list.fill with `pass`).
   gpu::PassEncoder* open() const;
@@ -387,7 +527,14 @@ struct RecordContext {
   /// Refused, naming the range; `record` then fails with that refusal. A context that holds no recording (one not made
   /// by `record`) refuses every pin the same way, naming the range and the cause in refusal().
   gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& range) const;
-  /// The refusal of a pin this context could not take for want of a recording ("" when none was refused).
+  /// The refusal of a pin this context could not take for want of a recording, or of a bump the checking encoder
+  /// refused (below), by name ("" when none was refused).
+  ///
+  /// In a unit with a slot that holds no bump pool's header (Unit::no_header), `list` is a checking list: the encoders
+  /// its compute, render and native passes open (through open() or on `list` itself) forward every call to the layer's
+  /// but a bump whose use names such a slot, which they refuse here (the recording fails, typed Defect). They see only
+  /// pools declared through PassEncoder::bump: a Native pass's kernel that bumps a pool it never declared is beyond
+  /// them. In any other unit `list` is the layer's own and nothing is checked.
   const std::string& refusal() const { return recording.refusal_; }
 };
 
@@ -422,9 +569,10 @@ struct Executable {
   std::function<Judgement(std::uint32_t point, std::span<const std::span<const std::byte>> words)> judge;
   std::function<void(const CpuContext&)> cpu;
   std::optional<Pointwise> pointwise;
-  /// Regional (L8): its passes compute any rectangle of its main output, at frame coordinates, reading each input only
-  /// within that rectangle grown by the node's reach, with no judged point, render pass or repetition axis of its own.
-  /// It may have CPU work, which runs once per instance before any pass and writes only stream data its passes read.
+  /// Regional (L8): its passes compute any rectangle of its main output, at frame coordinates, reading each raster input
+  /// within that rectangle grown by the node's reach, and a Records input whole, with no judged point, render pass or
+  /// repetition axis of its own. A node that writes Records is in no run and is not cut by rows, whatever it declares (a
+  /// table has no rows; the plan's print says so beside it). It may have CPU work, which runs once per instance before any pass and writes only stream data its passes read.
   /// The lowering may then run a chain of consecutive regional nodes rectangle by rectangle (plan.h, Runs), handing
   /// each pass its rectangle (RecordContext::region), and the bytes are those of the whole-extent lowering. Each of
   /// its fragments is checked when it is lowered: every pass Compute, on no axis, no judged point, no use a part or an
