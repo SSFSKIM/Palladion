@@ -62,6 +62,7 @@ from palladion.timeline.animation import Animation, Change, _length
 from .frame import add, affine_vector
 from . import constant_points as CP
 from . import manim_math as mm
+from .edits import name as _named
 from . import stepping as _stepping
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
 from .placement import OWN_READS_LIVE
@@ -423,6 +424,7 @@ class AnimationBuilder(Animation):
                 args, kwargs = _recorded(args), _recorded(kwargs)  # the values of this call, not the author's objects
                 self._layout_calls.append((name, args, kwargs))
                 self._calls.append((name, args, kwargs))
+                _named((*args, *kwargs.values()))
                 return self
 
             self._sealed = True
@@ -448,6 +450,7 @@ class AnimationBuilder(Animation):
             args, kwargs = _recorded(args), _recorded(kwargs)  # the values of this call, for a replay (`_replay_views`)
             method(*[self._views.viewed(a) for a in args], **{k: self._views.viewed(v) for k, v in kwargs.items()})
             self._calls.append((name, args, kwargs))
+            _named((*args, *kwargs.values()))  # what the chain reads is named, as its subject is (`edits`)
             return self
 
         self._sealed = True
@@ -752,7 +755,7 @@ def _membership(real, name: str, via: str = ".animate") -> Exception:
     elif name == "remove":
         how = "take it off screen with `FadeOut(x, run_time=0)` (at once) or `FadeOut(x)`"
     else:
-        how = "set the order before the timeline names the collection"
+        how = "set the order before the first animation of the collection is made"
     return TypeError(f"`{via}.{name}(...)` on {real!r} changes its members, which is not a value that moves: {how}"
                      " (a layout container animates its members' slots; a plain collection has none)")
 
@@ -1612,7 +1615,7 @@ class _View:
     @z_index.setter
     def z_index(self, value) -> None:
         raise NotImplementedError("`.animate.set_z_index(...)`: z_index is not interpolated (Manim sets it at once); "
-                                  "set it before the timeline names the object")
+                                  "set it before the first animation of the object is made")
 
     @property
     def visible(self):
