@@ -469,7 +469,8 @@ def row11(variant):
 ROW12 = ["AnimationGroup(Indicate(P), Succession(Indicate(C), Wait)), 0.3, 0.1 and 0.1 s: C resumed by its "
          "Indicate's finish while P's Indicate runs",
          "ResumeUpdating(C, recursive=False) with P suspended, then a play of P with suspend_mobject_updating=False "
-         "and a wait"]
+         "and a wait",
+         "SuspendUpdating(P, recursive=False), a wait, ResumeUpdating(P, recursive=False), a wait: C never suspended"]
 
 
 def row12(variant):
@@ -481,11 +482,16 @@ def row12(variant):
         if variant == ROW12[0]:
             R["items"].append(["play", 0.3])
             sc.play(AnimationGroup(Indicate(p, run_time=0.3), Succession(Indicate(c, run_time=0.1), Wait(0.1))))
-        else:
+        elif variant == ROW12[1]:
             item(sc, "play", 0.1, s.animate.shift(UP))
             p.suspend_updating()
             c.resume_updating(recursive=False)
             item(sc, "play", 0.1, p.animate(suspend_mobject_updating=False).shift(RIGHT))
+        else:  # resume_updating(recursive=False) updates P alone: update(dt=0, recursive=False)
+            item(sc, "play", 0.1, s.animate.shift(UP))
+            p.suspend_updating(recursive=False)
+            item(sc, "wait", 0.1)
+            p.resume_updating(recursive=False)
         item(sc, "wait", 0.1)
     return build
 

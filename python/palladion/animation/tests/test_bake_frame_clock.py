@@ -1,5 +1,5 @@
 """The Python stepped bake under `Scene(frame_clock="manim")` (C3's order after stage 1's
-refusals): the 46 cases of the updater-calls golden (`tests/parity/goldens/updater_calls.json`,
+refusals): the 47 cases of the updater-calls golden (`tests/parity/goldens/updater_calls.json`,
 built as `test_schedule_golden.py` builds them), each made a bake scene, either bake end to
 end, making the release's calls, or are refused by name by a stage of the bake not built yet;
 none draws. A `Do` under that clock is refused by name, and a scene whose updaters trace
@@ -27,10 +27,12 @@ READ = (r"BAKE_ANIMATED_READ: the updater \w+ at \S+\.py:\d+ writes translation 
 GROUP = r"this build does not draw an object two members of one group write"
 BUILDERS = r"are two \.animate builders of Square in the play"
 NESTING = r"holds the Succession at .*: this build does not yet draw this nesting under Manim's frame clock"
-# The bake's refusal of a member's updaters while a holder above it stays suspended, which rests on
+# The bake's refusals of a member's updaters while a holder above it stays suspended, which rest on
 # reading Manim's `Mobject.update` as returning at a suspended object before its members: the
 # release updates the members (`mobject.py:932-941`; the golden's row 12).
 UNDER = r"runs while <Square> above it is suspended \(the SuspendUpdating at test_schedule_golden\.py:\d+\)"
+ALONE = (r"SuspendUpdating\(<Square>\) at test_schedule_golden\.py:\d+ suspends <Square>'s own updating alone, and "
+         r"<Square> under it has an updater \(the updater C\) that runs after it")
 
 # What stops each case the bake does not build yet, by the stage that lifts it.
 REFUSED = {
@@ -57,12 +59,14 @@ REFUSED = {
     "C resumed by its Indicate's finish while P's Indicate runs": NESTING,
     "member of a suspended holder: ResumeUpdating(C, recursive=False) with P suspended, then a play of P with "
     "suspend_mobject_updating=False and a wait": UNDER,
+    "member of a suspended holder: SuspendUpdating(P, recursive=False), a wait, ResumeUpdating(P, recursive=False), "
+    "a wait: C never suspended": ALONE,
 }
 
 
-def test_the_table_names_28_golden_cases():
+def test_the_table_names_29_golden_cases():
     names = [n for n, _, _ in BUILDS]
-    assert len(names) == 46 and set(REFUSED) <= set(names) and len(REFUSED) == 28
+    assert len(names) == 47 and set(REFUSED) <= set(names) and len(REFUSED) == 29
 
 
 @pytest.fixture
