@@ -136,3 +136,26 @@ def test_a_typeset_morph_builds_through_the_daemon(case, release, tmp_path) -> N
         red = _red()
         for _, _, source, target in morphs:
             assert source[:3] == pytest.approx(red) and target[:3] == pytest.approx((1.0, 1.0, 1.0))
+
+
+@pytest.mark.parametrize("arc", [1.5707963267948966, -1.0471975511965976], ids=["pi / 2", "-pi / 3"])
+def test_a_copy_of_a_written_equations_part_into_more_glyphs_along_an_arc_builds(arc, release, tmp_path) -> None:
+    """The owner's S10 and S13 shape: `Write(l1)`, then `TransformFromCopy(l1[4], l2[2],
+    path_arc=...)`, three glyphs into five. Manim repeats source glyphs as faded copies, so
+    the morph's opacity reads each end's paint, which the `Write` changed on the way to its
+    authored value; the morph takes the value the `Write` leaves (it was refused: "Write
+    changes the fill_opacity of <TexGlyph ...>"), and the package morphs glyphs into
+    glyphs, one morph per target glyph. Manim's frames of the shape are
+    `v5_transform_after_write_typeset`'s (C3 V5)."""
+    from palladion import DOWN, MathTex, TransformFromCopy, Write, runner
+
+    l1 = MathTex("a", "+", "b", "=", "xyz")
+    l2 = MathTex("y", "=", "abcde").shift(2 * DOWN)
+    assert (len(l1[4].family_members_with_points()), len(l2[2].family_members_with_points())) == (3, 5)
+    scene = Scene(fps=30)
+    scene.timeline = Sequential(Write(l1), TransformFromCopy(l1[4], l2[2], path_arc=arc), Wait(1 / 30))
+    out = tmp_path / "out"
+    status = runner.run(scene, ["--build", "--out", str(out)], script=tmp_path / "cell.py")
+    assert status == runner.EXIT_OK, json.loads((out / "report.json").read_text())
+    morphs = _built(out / "cell.pldn")
+    assert len(morphs) == 5 and {(s, t) for s, t, _, _ in morphs} == {(fb.NodeKind.Glyph, fb.NodeKind.Glyph)}
