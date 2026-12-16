@@ -883,6 +883,62 @@ TEST(Overlay2dCalibratePlan, TheLoweredPlanChargesEachTightPointExactlyTheFitsCh
   }
 }
 
+// Rule 16 (ii) (2) reads the real lowering: a tight point is lowered through production's lowering at the class's own
+// bound, and the chunks it emits must be the partition the point was measured at. A 7,680-group simple split measured
+// at K = 64 (120 groups a chunk) under a row of no fixed term (its charge is the same however the groups are split)
+// lowers to one chunk on apple_tile: the emitted charge equals the fit's to the femtosecond, and the check refuses on
+// the partition alone, printing both.
+TEST(Overlay2dCalibratePlan, ALoweringThatEmitsAnotherPartitionRefusesEvenAtTheSamePrice) {
+  namespace check = graph::check;
+  auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
+  CalPoint pt;
+  pt.kind = "split";
+  pt.pattern = "solid";
+  pt.n = 1;
+  pt.width = 2560;  // 40 x 192 = 7,680 wide tiles of 64 x 4, all simple
+  pt.height = 768;
+  pt.shape = "split.solid.n1.w64.2560x768";
+  pt.k = 64;
+  pt.chunk_groups = 120;
+  constexpr std::uint32_t kK = 64, kPer = 120;
+  const std::vector<CalPoint> plan = {pt};
+  SitPoint sit{0, Row::Simple, row_shape(pt.shape, Row::Simple), {}};
+  sit.cpu.chunks = kK;
+  const std::vector<SitPoint> sits = {sit};
+  ASSERT_EQ(cpu_point(pt, ResolveForm::Boundary, Row::Simple).work.simple.groups, kK * kPer);
+  check::SweepPoint p;
+  p.shape = sit.shape;
+  p.chunks = kK;
+  p.extent = kK * kPer;
+  p.columns = {{"fixed", kK}, {"unit", kK * kPer}};
+  p.chunk_columns.assign(kK, {1, kPer});
+  p.chunk_dispatches.assign(kK, 1);
+  check::CostCalibration fit;
+  fit.envelope.unit = graph::Cost::Fs::fs(1000);  // 1 ps a group, no fixed term: one chunk of 7,680 is 7.68 us
+  fit.envelope.dispatches = 1;
+  check::TightCharge q;
+  q.input = 0;
+  q.envelope_fs = (unsigned __int128)(kK * kPer) * 1000;  // 64 chunks of 120 groups, as measured
+  q.target_ps = kK * kPer;
+  q.fitted_ps = kK * kPer;
+  q.headroom = 0;
+  fit.charges = {q};
+  fit.tight = {sit.shape};
+  const std::vector<check::SweepPoint> points = {p};
+  const std::vector<PlanCharge> c = plan_charges(*dev, fit, points, plan, sits, Row::Simple);
+  ASSERT_EQ(c.size(), 1u);
+  EXPECT_EQ(c[0].measured, std::vector<std::uint64_t>(kK, kPer));
+  EXPECT_EQ(c[0].emitted, std::vector<std::uint64_t>{kK * kPer}) << "one chunk within the class's bound";
+  EXPECT_FALSE(c[0].partition_matches());
+  EXPECT_TRUE(c[0].emitted_fs == c[0].row_fs) << u128(c[0].emitted_fs) << " fs emitted, the fit " << u128(c[0].row_fs);
+  const std::string failure = plan_charge_failure(c, 1);
+  EXPECT_NE(failure.find("the lowering emits 1 x 7680 units of overlay2d.resolve.simple (7680000 fs), the point "
+                         "measured 64 x 120 (the lowered partition differs from the measured one)"),
+            std::string::npos)
+      << failure;
+  print_plan_charges("partition", "simple.row", *dev, fit, points, plan, sits, Row::Simple);
+}
+
 // Rule 16 (ii) (1)'s arithmetic (N3's check_filter_charge): the estimate over the target within headroom x rounding x
 // (1 + kTightWithin), the band's edge inclusive; an over-charge past it refuses the verdict by name, as does a charge on
 // a point of no work.

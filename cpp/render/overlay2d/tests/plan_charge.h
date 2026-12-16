@@ -3,13 +3,17 @@
 // check, which this then calls (only N3's arithmetic is mirrored here: check_filter_charge's figures and bound). For each
 // of a fit's tight charges (CostCalibration::charges), the fit's envelope is lowered as the row's candidate (its swept
 // ranges, its swept run and production's row as its provisional figure, as N3's candidate_row completes the filter's;
-// the boundary cut's other list keeps production's row), the point's frame is instantiated on the device (no
-// submission), and each of the point's chunks is priced by the row's own template's PassCut (the fused row's
-// overlay2d.resolve, a list row's overlay2d.resolve.simple or .complex; PassCut::at_fs, exact in fs) at the dispatches
-// the chunk recorded and at the declared dispatches beside it. Two checks a tight point, each refusing the verdict:
+// the boundary cut's other list takes a stand-in row), the point's frame is instantiated on the device (no submission)
+// through the production lowering at the class's own dispatch bound (no dispatch_ns override: the bound production's
+// rows are lowered at, 8 ms on apple_tile), and the chunks that lowering EMITS for the row's own template (the fused
+// row's overlay2d.resolve, a list row's overlay2d.resolve.simple or .complex) are read: their count and extents must be
+// the partition the point was measured at, or the mismatch is printed and refuses the verdict (the measurement does
+// not stand for the lowering production makes); where they are, each emitted chunk is priced by the template's PassCut
+// (PassCut::at_fs, exact in fs) at the dispatches the matching measured chunk recorded and at the declared dispatches
+// beside it. Two checks a tight point, each refusing the verdict:
 // (1) the plan's estimate over the point's target is within the headroom times the point's rounding times
 //     (1 + kTightWithin), the three factors printed;
-// (2) the recorded charge equals the fit's own (TightCharge::envelope_fs) exactly.
+// (2) the emitted chunks' charge equals the fit's own (TightCharge::envelope_fs) exactly.
 #pragma once
 #include <algorithm>
 #include <cstdio>
@@ -66,20 +70,31 @@ inline std::string u128(unsigned __int128 v) {
   return s;
 }
 
-/// The loosest dispatch bound apple_tile holds (25 ms): plan_charges lowers each frame at it, so the frame is cut as
-/// little as the class allows (each chunk is priced at the units it was measured at whatever the plan cuts).
-inline constexpr std::uint64_t kUncutNs = 25'000'000;
+/// A partition's chunk extents, short: "K x n" where every chunk holds n units, else the list (at most 8, then "...").
+inline std::string extents_text(const std::vector<std::uint64_t>& e) {
+  if (e.empty()) return "no chunk";
+  if (std::all_of(e.begin(), e.end(), [&](std::uint64_t x) { return x == e[0]; }))
+    return std::to_string(e.size()) + " x " + std::to_string(e[0]);
+  std::string s = std::to_string(e.size()) + " chunks [";
+  for (std::size_t i = 0; i < e.size() && i < 8; ++i) s += (i ? ", " : "") + std::to_string(e[i]);
+  return s + (e.size() > 8 ? ", ...]" : "]");
+}
 
 struct PlanCharge {
   std::size_t input = 0;  // the point's index in the row's points (TightCharge::input)
   std::string point;
-  std::uint32_t chunks = 0;
+  std::uint32_t chunks = 0;              // the point's measured K
+  std::vector<std::uint64_t> measured;   // the measured chunks' extents (units), in order
+  std::vector<std::uint64_t> emitted;    // the extents of the chunks the production lowering emits, in order
   unsigned __int128 row_fs = 0;          // the fit's own charge (TightCharge::envelope_fs)
-  unsigned __int128 at_recorded_fs = 0;  // the lowered plan, each chunk at its recorded dispatches
+  unsigned __int128 emitted_fs = 0;      // the emitted chunks at the declared dispatches (what the plan charges)
+  unsigned __int128 at_recorded_fs = 0;  // the emitted chunks, each at its measured chunk's recorded dispatches (0
+                                         // where the partitions differ)
   unsigned __int128 at_declared_fs = 0;  // the same at the declared dispatches (PassCut::at_fs as the plan charges it)
   std::uint64_t target_ps = 0;
   long double fitted_ps = 0, headroom = 0;
-  std::string error;  // the frame did not lower, or not as the point was measured
+  std::string error;  // the frame did not lower, or the lowering emits another partition than the point measured
+  bool partition_matches() const { return !emitted.empty() && emitted == measured; }
   /// Check (1)'s factors (N3's check_filter_charge): the plan's estimate over the target, the headroom factor
   /// (1 + headroom), the point's rounding (the fit's charge over the fitted figure times the headroom factor), and the
   /// bound they make with the tight band.
@@ -145,10 +160,11 @@ inline std::vector<PlanCharge> plan_charges(gpu::Device& dev, const graph::check
       continue;
     }
     const CalPoint& pt = plan[sit->plan];
-    // Lowered at the loosest bound (kUncutNs): each chunk is priced at the units it was measured at, whatever the plan
-    // cuts.
+    for (std::uint32_t k = 0; k < p.chunks; ++k) pc.measured.push_back(p.chunk_columns[k][unit_at]);
+    // Lowered as production lowers it: the class's own dispatch bound, no override (8 ms on apple_tile; the probes'
+    // 25 ms stand-in would let the lowering emit fewer chunks than production does).
     FrameSetup f(dev, reg, point_frame(pt), [](const ir::Hash&) { return std::span<const std::uint8_t>{}; }, true,
-                 graph::Answer::Keep, 1, pt.width, pt.height, {{"dispatch_ns", kUncutNs}}, warmed, pt.wide_w);
+                 graph::Answer::Keep, 1, pt.width, pt.height, {}, warmed, pt.wide_w);
     if (!f.error.empty()) {
       done(f.error);
       continue;
@@ -158,23 +174,36 @@ inline std::vector<PlanCharge> plan_charges(gpu::Device& dev, const graph::check
       done("not instantiated: " + in.error);
       continue;
     }
+    // The chunks the lowering emits for the row's template, in program order, and the template's cut.
     const graph::PassCut* cut = nullptr;
-    std::size_t cuts = 0;
-    for (const graph::Work& w : in.instance->works) {
-      if (!w.fragment) continue;
-      for (std::size_t t = 0; t < w.fragment->passes.size() && t < w.cuts.size(); ++t)
-        if (w.fragment->passes[t].name == row_pass(r)) cut = &w.cuts[t], ++cuts;
+    bool one_cut = true;
+    for (const graph::Unit& u : in.instance->units)
+      for (const graph::PassSite& site : u.passes) {
+        if (site.kind != graph::PassSite::Kind::Work) continue;
+        const graph::Work& w = in.instance->works[site.work];
+        if (!w.fragment || site.tmpl >= w.fragment->passes.size() || w.fragment->passes[site.tmpl].name != row_pass(r))
+          continue;
+        const graph::PassCut* c = site.tmpl < w.cuts.size() ? &w.cuts[site.tmpl] : nullptr;
+        one_cut &= c && (!cut || cut == c);
+        cut = c;
+        pc.emitted.push_back(site.chunk.end - site.chunk.begin);
+      }
+    if (!cut || !one_cut || !cut->estimated) {
+      done(std::string(row_pass(r)) + ": the lowering emits no chunk of one estimated cut");
+      continue;
     }
-    if (cuts != 1 || !cut->estimated) {
-      done(std::to_string(cuts) + " " + row_pass(r) + " cuts with an estimate, not one");
+    for (const std::uint64_t units : pc.emitted) pc.emitted_fs += cut->at_fs(units);
+    if (!pc.partition_matches()) {
+      done("the lowering emits " + extents_text(pc.emitted) + " units of " + row_pass(r) + " (" + u128(pc.emitted_fs) +
+           " fs), the point measured " + extents_text(pc.measured) +
+           " (the lowered partition differs from the measured one)");
       continue;
     }
     for (std::uint32_t k = 0; k < p.chunks; ++k) {
-      const std::uint64_t units = p.chunk_columns[k][unit_at];
       graph::PassCut at_recorded = *cut;
       at_recorded.dispatches = p.chunk_dispatches[k];
-      pc.at_recorded_fs += at_recorded.at_fs(units);
-      pc.at_declared_fs += cut->at_fs(units);
+      pc.at_recorded_fs += at_recorded.at_fs(pc.emitted[k]);
+      pc.at_declared_fs += cut->at_fs(pc.emitted[k]);
     }
     out.push_back(pc);
   }
@@ -213,12 +242,14 @@ inline std::vector<PlanCharge> print_plan_charges(const std::string& prefix, con
   const std::vector<PlanCharge> charges = plan_charges(dev, fit, points, plan, sits, r);
   for (const PlanCharge& c : charges)
     std::printf("{\"%s\": \"plan_charge\", \"fit\": \"%s\", \"template\": \"%s\", \"point\": \"%s\", \"input\": %zu, "
-                "\"chunks\": %u, \"target_ps\": %llu, \"fitted_ps\": %.6Lg, \"row_fs\": %s, \"plan_at_recorded_fs\": %s, "
+                "\"chunks\": %u, \"measured\": \"%s\", \"emitted\": \"%s\", \"partition_matches\": %s, "
+                "\"emitted_fs\": %s, \"target_ps\": %llu, \"fitted_ps\": %.6Lg, \"row_fs\": %s, \"plan_at_recorded_fs\": %s, "
                 "\"plan_at_declared_fs\": %s, \"estimate_over_target\": %.9Lf, \"headroom_factor\": %.9Lf, "
                 "\"rounding\": %.9Lf, \"tight_band\": %.9Lf, \"bound\": %.9Lf, \"within_bound\": %s, "
                 "\"plan_equals_row\": %s, \"error\": \"%s\"}\n",
                 prefix.c_str(), fit_name.c_str(), row_pass(r), c.point.c_str(), c.input, c.chunks,
-                (unsigned long long)c.target_ps, c.fitted_ps, u128(c.row_fs).c_str(), u128(c.at_recorded_fs).c_str(),
+                extents_text(c.measured).c_str(), extents_text(c.emitted).c_str(),
+                c.partition_matches() ? "true" : "false", u128(c.emitted_fs).c_str(), (unsigned long long)c.target_ps, c.fitted_ps, u128(c.row_fs).c_str(), u128(c.at_recorded_fs).c_str(),
                 u128(c.at_declared_fs).c_str(), c.ratio(), c.headroom_factor(), c.rounding(),
                 1 + graph::check::kTightWithin, c.bound(), c.error.empty() && c.within_bound() ? "true" : "false",
                 c.error.empty() && c.at_recorded_fs == c.row_fs ? "true" : "false", c.error.c_str());
