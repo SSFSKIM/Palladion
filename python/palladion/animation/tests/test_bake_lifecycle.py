@@ -327,3 +327,21 @@ else:
             bake.provide(scene, replace(samples, tracks=(replace(track, values=bad),)))
             with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS"):
                 golden.Evaluated(pld_ir, scene, tmp_path)
+
+
+    @pytest.mark.parametrize("clock", ["exact", "manim"])
+    def test_the_package_checks_a_shift_read_even_without_a_baked_writer(clock, pld_ir, tmp_path):
+        from palladion.ir.diagnostics import DiagnosticError
+
+        options = {"frame_clock": clock}
+        scene, _ = _scene("read", options)
+        with bake.forced(scene):
+            samples = bake.record(scene)
+        found = [v for v in samples.served if v.prop == "translation" and v.key == "Dot['a']"]
+        assert {v.at for v in found} >= set(range(8))
+        scene, watched = _scene("read", options)
+        watched["a"].shift(c.RIGHT)
+        with bake.forced(scene):
+            bake.provide(scene, samples)
+            with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS"):
+                golden.Evaluated(pld_ir, scene, tmp_path)
