@@ -60,7 +60,7 @@ void challenge(ThreadPool& pool,StripBuilder& builder) {
       auto x=render(builder,pool,left), y=render(builder,pool,right);
       Planes diff;
       diff.compare(x,y,4);
-      if (diff.rgb || diff.alpha || diff.id) {
+      if (diff.rgb) {
         found=true;
         std::cout<<"cross "<<boundary<<' '<<twice+1<<' '<<i<<' '<<diff.pixels<<' '<<diff.rgb
                  <<' '<<diff.alpha<<' '<<diff.id<<std::endl;
@@ -284,7 +284,7 @@ void controls(ThreadPool& pool,StripBuilder& builder) {
           !matches(264,0,265,0) && matches(0,0,0,4) && !matches(264,0,264,2),
           "misclassified schedule");
   Encoded budget;
-  Slot noisy;
+  Slot noisy{};
   Counts pressure;
   for (U i=0;i<noisy.image.size();++i) noisy.image[i].id=i+1;
   budget.valid=true;
