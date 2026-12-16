@@ -187,9 +187,9 @@ SittingVerdict judge_sitting(std::span<const PassPoint> points) {
 }
 
 EnvelopeSolution envelope_lp(const std::vector<std::vector<std::int64_t>>& X, const std::vector<std::int64_t>& t,
-                             std::size_t objective_rows) {
+                             std::size_t objective_rows, std::uint64_t bracket_ns) {
   EnvelopeSolution out;
-  if (std::string why = exact_envelope(X, t, objective_rows, out.row); !why.empty()) {
+  if (std::string why = exact_envelope(X, t, objective_rows, out.row, kLpPivotBudget, bracket_ns); !why.empty()) {
     out.status = EnvelopeSolution::Status::Failed;
     out.why = std::move(why);
     return out;
@@ -292,6 +292,8 @@ SweepPoint measure_point(const gpu::Device& device, const std::function<RunExecu
   return p;
 }
 
+// The envelope it returns is test support, never lowered: a Calibrated row written from it must add Cost::swept,
+// Cost::swept_run and Cost::provisional, or lowering refuses it (plan.cpp, check_swept).
 CostCalibration calibrate_cost(std::span<const SweepPoint> points, const CalibrationSpec& spec) {
   CostCalibration out;
   out.run_id = spec.run_id;
@@ -682,16 +684,17 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   std::vector<std::vector<std::int64_t>> Xf(m, std::vector<std::int64_t>(fitted.size()));
   for (std::size_t j = 0; j < m; ++j)
     for (std::size_t k = 0; k < fitted.size(); ++k) Xf[j][k] = X[j][fitted[k]];
-  const EnvelopeSolution c = envelope_lp(Xf, target);
+  const EnvelopeSolution c = envelope_lp(Xf, target, m, out.bracket_ns);
   if (!c) return refuse("the envelope's linear program failed: " + c.why);
   // From here to the rounding every term is an exact ratio num / den (den > 0) at WideInt's width. Its derivation:
-  // stage 1's terms are P_i / D, P_i <= 2^437 and D <= 2^436 (exact_lp.h); a single row's entries and its target are
+  // the 96-bit weighted objective changes the basis, not its minors' bounds: both the slack reduced costs P_i and
+  // determinant D omit g (exact_lp.h). P_i <= 2^437 and D <= 2^436; a single row's entries and its target are
   // at most 2^53 (checked), so its estimate and per-dispatch part over D are at most 8 x 2^53 x 2^437 = 2^493 and T D
-  // 2^489; a raise factor a / b has a <= 2^494, b <= 2^493 (two compared: 2^987); a raised term P_i a / (D b), at most
-  // 2^931 / 2^929; the fixed term's least raise sh / (D col), at most 2^489 / 2^489 (two compared: 2^978), assigned
+  // 2^489; a short row has b = pd <= all < T D, a = T D - (all - pd) <= T D (two factors compared: 2^978); P_i a / (D b)
+  // at most 2^926 / 2^925; the fixed term's least raise sh / (D col), at most 2^489 / 2^489 (two compared: 2^978), assigned
   // whole (the fixed term is 0 where it applies); a change found by cross-multiplying a term before (stage 1's,
-  // 2^437 / 2^436) and after (2^931 / 2^929), either product at most 2^1367; times the headroom's (10^6 + h) / 10^6 (h
-  // at most 10^7: < 2^24), at most 2^955 / 2^949, and the negligible-term check's further x 1000, at most 2^965. All
+  // 2^437 / 2^436) and after (2^926 / 2^925), either product at most 2^1362; times the headroom's (10^6 + h) / 10^6 (h
+  // at most 10^7: < 2^24), at most 2^950 / 2^945, and the negligible-term check's further x 1000, at most 2^960. All
   // under WideInt's 2^1536.
   struct Ratio {
     WideInt num{0}, den{1};
@@ -812,6 +815,10 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       if (!covers_all()) f.envelope_ps = kept;
     }
   }
+  // The rounding factor, from the final row (a dropped term's is 0: the row carries 0 ps).
+  for (std::size_t i : fitted)
+    if (out.fit[i].fitted_ps > 0)
+      out.fit[i].rounding = double(out.fit[i].envelope_ps) / (out.fit[i].fitted_ps * (1 + spec.headroom));
   for (std::size_t j = 0; j < m; ++j)
     if (!covers(run_rows[j], points[j]))
       return refuse(point_name(points[j]) + ": the final row estimates " + fmt("%.0f", double(estimate(run_rows[j]))) +
@@ -908,7 +915,17 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
                                   : std::string("unfitted")) +
                         ", over " + std::to_string(f.run_min) + " to " + std::to_string(f.run_max) + " a run, " +
                         fmt("%.6g", f.chunk_min) + " to " + fmt("%.6g", f.chunk_max) + " a chunk" +
+                        (f.rounding ? fmt(", rounding x%.4f", *f.rounding) : std::string()) +
                         (f.note.empty() ? "" : " (" + f.note + ")"));
+  // The rounding finding: a term the whole-picosecond ceiling raises by more than kRoundingFindingAbove past its fit
+  // times the headroom, by name. Printed, not refused: the coordinator sees it before the row is offered.
+  for (const TermFit& f : out.fit)
+    if (f.rounding && *f.rounding > 1 + kRoundingFindingAbove)
+      out.lines.push_back("calibrate " + spec.run_id + ": finding: term " + f.name + " rounded up by " +
+                          fmt("%.2f%%", (*f.rounding - 1) * 100) + " to a whole picosecond (" +
+                          std::to_string(f.envelope_ps) + " ps over " + fmt("%.6g", f.fitted_ps * (1 + spec.headroom)) +
+                          " ps, its fit with the headroom), above " + fmt("%.0f%%", kRoundingFindingAbove * 100) +
+                          "; printed, not refused");
   std::string passes;
   for (std::uint32_t p : out.passes) passes += (passes.empty() ? "" : " and ") + std::to_string(p);
   std::string varied;

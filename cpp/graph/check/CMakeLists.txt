@@ -31,10 +31,11 @@ target_compile_definitions(pld_graph_calibrate_io_test PRIVATE PLD_GRAPH_CALIBRA
 add_dependencies(pld_graph_calibrate_io_test graph-calibrate-refit)
 
 add_library(pld_graph_check OBJECT kinds.cpp harness.cpp arms.cpp run_arms.cpp exact.cpp evidence.cpp salt.cpp
-  memory_arms.cpp chunk_runs.cpp stamp_gaps.cpp calibrate_filter.cpp
+  memory_arms.cpp recycle_arm.cpp chunk_runs.cpp stamp_gaps.cpp calibrate_filter.cpp
   ../tests/test_kinds.cpp)
 target_link_libraries(pld_graph_check PUBLIC pld_graph pld_graph_dispatch_timing pld_graph_calibrate pld_graph_calibrate_io pld_graph_shaders pld_graph_control_shaders pld_graph_hw_shaders
-  pld_graph_probe_shaders pld_graph_probe_free_shaders pld_graph_cost_salt_shaders GTest::gtest)
+  pld_graph_probe_shaders pld_graph_probe_free_shaders pld_graph_cost_salt_shaders pld_graph_recycle_shaders
+  GTest::gtest)
 target_compile_options(pld_graph_check PRIVATE -Wall -Wextra -ffp-contract=off ${_pld_graph_prefix_map})
 
 # The arms on the trace device of each class: no GPU, no `gpu` label (unit and unit-sanitize).

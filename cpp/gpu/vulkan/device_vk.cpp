@@ -68,6 +68,9 @@ namespace {
 
 constexpr uint32_t kQueriesPerList = 64;  // timestamps a list may write
 
+// A driver call refused for want of memory (device or host): physical, as the core reports it (noteRefusal).
+bool outOfMemory(VkResult r) { return r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY; }
+
 // A VkResult by name, for the loss line (gpu.h, kDeviceLostExit).
 const char* vkResultName(VkResult r) {
     switch (r) {
@@ -480,6 +483,8 @@ public:
         c.hitBuilds = hitBuilds.load(), c.hitBuildNs = hitBuildNs.load();
         c.missBuilds = missBuilds.load(), c.missBuildNs = missBuildNs.load();
         c.driverNs = driverNs.load();
+        c.initialReported = true, c.initialAccepted = cacheAccepted;
+        c.initialBytes = cacheOffered, c.initialHeldBytes = cacheHeld;
         return c;
     }
     uint64_t submissionTimingWork() const override { return timingWork.load(); }
@@ -495,7 +500,12 @@ public:
     // A validation message. One raised while the device opens, before the core exists, is counted against the first
     // submission; one raised as it closes, after the core has gone (what vkDestroyDevice finds), has nothing to count
     // it and goes to stderr.
-    void message(const char* text);
+    // A validation error as the core counts it (Incident: domain Validation, its message id's number and name).
+    struct Message {
+        std::string text, idName;
+        int32_t id = 0;
+    };
+    void message(Message msg);
     // A validation error's message id, kept beside its text (validationErrorIds), before the text is raised.
     void keepErrorId(const char* id) {
         std::lock_guard<std::mutex> l(idsM);
@@ -507,16 +517,22 @@ public:
     }
     mutable std::mutex idsM;
     std::vector<std::string> errorIds;  // under idsM
-    void raiseNow(const char* text) {
-        if (core) return core->raise(text);
+    static Incident incidentOf(const Message& msg) {
+        Incident e;
+        e.source = IncidentSource::Validation, e.domain = IncidentDomain::Validation;
+        e.code = msg.id, e.codeName = msg.idName, e.text = msg.text;
+        return e;
+    }
+    void raiseNow(Message msg) {
+        if (core) return core->raise(incidentOf(msg));
         std::lock_guard<std::mutex> l(m);
         if (stopping) {
-            std::fprintf(stderr, "palladion gpu: after the device closed: %s\n", text);
+            std::fprintf(stderr, "palladion gpu: after the device closed: %s\n", msg.text.c_str());
             return;
         }
-        early.push_back(text);
+        early.push_back(std::move(msg));
     }
-    std::vector<std::string> early;
+    std::vector<Message> early;
 
     VkInstance instance = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
@@ -541,6 +557,10 @@ public:
     // disk cache shows as a miss with a small duration, and driverNs is the figure that exposes it.
     std::atomic<uint64_t> frontEnds{0}, frontEndNs{0}, hitBuilds{0}, hitBuildNs{0}, missBuilds{0}, missBuildNs{0};
     std::atomic<uint64_t> driverNs{0};
+    // testkit::CacheStats' initial fields, set once at open: the cache file's bytes offered to the driver, whether it
+    // took them, and the cache's size once made.
+    uint64_t cacheOffered = 0, cacheHeld = 0;
+    bool cacheAccepted = false;
     // Times the module's creation, the pipeline's and the driver's own figure for it.
     VkShaderModule timedModule(const ShaderModule& m);
     void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb);
@@ -677,20 +697,20 @@ struct HeldMessages {
     explicit HeldMessages(VkBackend& b) : b_(b), prev_(tlHeld) { tlHeld = this; }
     ~HeldMessages() {
         tlHeld = prev_;
-        for (const std::string& t : held) b_.message(t.c_str());  // to an outer hold, or to the core
+        for (auto& t : held) b_.message(std::move(t));  // to an outer hold, or to the core
     }
     HeldMessages(const HeldMessages&) = delete;
     HeldMessages& operator=(const HeldMessages&) = delete;
-    std::vector<std::string> held;
+    std::vector<VkBackend::Message> held;
 
 private:
     VkBackend& b_;
     HeldMessages* prev_;
 };
 
-void VkBackend::message(const char* text) {
-    if (tlHeld) return tlHeld->held.emplace_back(text), void();
-    raiseNow(text);
+void VkBackend::message(Message msg) {
+    if (tlHeld) return tlHeld->held.push_back(std::move(msg)), void();
+    raiseNow(std::move(msg));
 }
 
 VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT,
@@ -700,7 +720,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT 
     text += data->pMessage;
     auto* b = static_cast<VkBackend*>(user);
     b->keepErrorId(data->pMessageIdName ? data->pMessageIdName : "");
-    b->message(text.c_str());
+    b->message({std::move(text), data->pMessageIdName ? data->pMessageIdName : "", data->messageIdNumber});
     return VK_FALSE;
 }
 
@@ -1149,9 +1169,18 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         pci.initialDataSize = blob.size();
         pci.pInitialData = blob.empty() ? nullptr : blob.data();
     }
-    if (vkCreatePipelineCache(dev, &pci, nullptr, &cache) != VK_SUCCESS) {
+    cacheOffered = pci.initialDataSize;
+    const VkResult made = vkCreatePipelineCache(dev, &pci, nullptr, &cache);
+    if (made != VK_SUCCESS) {
         pci.initialDataSize = 0, pci.pInitialData = nullptr;  // a stale or foreign file: start empty
         vkCreatePipelineCache(dev, &pci, nullptr, &cache);
+    } else if (cacheOffered) {
+        // What the driver kept of what it was offered (testkit::CacheStats), once, at open: a driver may succeed on
+        // data it finds incompatible and start empty all the same, so accepted means the cache holds more than its
+        // header (VkPipelineCacheHeaderVersionOne).
+        size_t held = 0;
+        if (vkGetPipelineCacheData(dev, cache, &held, nullptr) == VK_SUCCESS) cacheHeld = held;
+        cacheAccepted = cacheHeld > sizeof(VkPipelineCacheHeaderVersionOne);
     }
 
     completer = std::thread([this] { complete(); });
@@ -1472,7 +1501,8 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
         if (vr == VK_ERROR_DEVICE_LOST) lostOnError(vr, 0, "a texture view's creation failed");
         if (vr != VK_SUCCESS) {  // refused before any descriptor names it: the image and its own memory undone
             t.view = VK_NULL_HANDLE;  // never the failed call's output
-            noteRefusal(std::string("its view (vkCreateImageView returned ") + vkResultName(vr) + ")");
+            noteRefusal(std::string("its view (vkCreateImageView returned ") + vkResultName(vr) + ")",
+                        outOfMemory(vr));
             countDriver(DriverOp::Released, DriverClass::TextureView);  // the view counted made above, never made
             undoMade(t);
             return false;
@@ -1639,7 +1669,8 @@ VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
     if (vr != VK_SUCCESS) {
         countDriver(DriverOp::Released, DriverClass::TextureView);  // the view counted made above, never made
         noteRefusal("the view of level " + std::to_string(level) + ", layer " + std::to_string(layer) +
-                    " it renders to (vkCreateImageView returned " + vkResultName(vr) + ")");
+                        " it renders to (vkCreateImageView returned " + vkResultName(vr) + ")",
+                    outOfMemory(vr));
         return VK_NULL_HANDLE;  // never the failed call's output
     }
     VkImageView kept;
@@ -2058,12 +2089,12 @@ void VkList::end() {
 // ---------------------------------------------------------------------------------------------------------------------
 
 void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
-    std::vector<std::string> before;
+    std::vector<Message> before;
     {
         std::lock_guard<std::mutex> l(m);
         before.swap(early);
     }
-    for (const std::string& e : before) core->raise(e);
+    for (const Message& e : before) core->raise(incidentOf(e));
     Flight f;
     f.serial = rec->serial;
     f.rec = rec;
@@ -2292,7 +2323,15 @@ void VkBackend::complete() {
                         if (n) static_cast<VkList&>(*n).giveBack();
             }
         }
-        core->backendFinished(serial, failed, failed ? f->what : std::string(), start, end, hostEnd);
+        std::vector<Incident> errs;
+        if (failed) {  // the test hook's verdict (testing::failSubmission): no native code
+            Incident e;
+            e.source = IncidentSource::Injected, e.domain = IncidentDomain::Layer;
+            e.code = int64_t(LayerRule::Injected), e.codeName = layerRuleName(LayerRule::Injected);
+            e.text = f->what;
+            errs.push_back(std::move(e));
+        }
+        core->backendFinished(serial, errs, start, end, hostEnd);
         popFront(serial);
     }
 }

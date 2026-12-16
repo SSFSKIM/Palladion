@@ -120,6 +120,11 @@ struct ExecOptions {
 /// form t.ids.
 void register_exec(Registry& r, const ExecOptions& o = {});
 
+/// An ExecOptions::wrap that declares own slot `slot` of implementation `id`'s fragments lifetime-local
+/// (SlotTemplate::lifetime_local), then calls `then`.
+std::function<void(const std::string& id, Executable&)> lifetime_local(
+    std::string id, std::uint32_t slot, std::function<void(const std::string& id, Executable&)> then = {});
+
 /// Today's kinds (today.h), the engine's forms, and stand-in implementations of the present passes' shape for both
 /// classes, with t.denoise (stage 3, spreading: the view of its step and, on a list port that reads other frames, the
 /// same place at other frames; y10.v1 in and out): engine.overlay2d (Tier 0: stream draws, bin, coarse, fine), engine.view3d (Tier 1's abuf_px_cs per step: an

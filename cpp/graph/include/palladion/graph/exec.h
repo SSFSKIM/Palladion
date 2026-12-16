@@ -178,6 +178,21 @@ struct SlotTemplate {
   gpu::Memory memory = gpu::Memory::Scratch;  // Bytes
   gpu::Format format = gpu::Format::Undefined;
   std::uint32_t usage = 0, samples = 1;       // Texture
+  /// Declares that the slot's contents live for one lifetime at a time, so the allocator may give a Scratch byte slot
+  /// with ReadWrite uses the storage of an earlier, dead temporary of the same descriptor (instance.cpp's
+  /// reuse_scratch, which otherwise keeps every such slot to itself in case it holds a bump pool's header). The
+  /// property it states:
+  ///   - each lifetime begins with a whole Write (no part, no rows);
+  ///   - every later read in the lifetime is of words written in that lifetime;
+  ///   - no word of the slot is identified past its last use, so the slot holds no bump pool's header (the layer keys a
+  ///     pool by slot and offset for the whole recording).
+  /// What the lowering proves of it: the first half is checked by name at instantiation (a declared slot whose first
+  /// use is not a whole Write is a Refusal::Kind::Defect); the third, for pools declared through PassEncoder::bump, at
+  /// recording (a bump naming the slot is a Defect). The second is not proved: a whole Write is an access declaration,
+  /// not a proof that the pass wrote every word, which is the same trust reuse already places in a Write-first slot.
+  /// Only graph-check's per-lifetime fill (InstanceContext::lifetime_fill) checks it, on a GPU; the plan does not. A
+  /// declared slot is marked "lifetime-local" in the plan's print, so the flag moves the hash of the plans that use it.
+  bool lifetime_local = false;
   bool operator==(const SlotTemplate&) const = default;
 };
 
@@ -245,16 +260,56 @@ struct Cost {
   /// The most dispatches one chunk's record call makes (the over-count check holds a recording to it). dispatch_ns
   /// holds the worst single one (the fixed term once, with the chunk's unit and count terms); totals, the site's
   /// estimate and every rule built on it, charge the fixed term, and each Count::per_dispatch count, this many times.
+  /// A Calibrated Cost's every chunk records exactly this many (the over-count check refuses another count by name); a
+  /// pass whose count varies by chunk is Provisional, or its node changes so the count is fixed.
   std::uint32_t dispatches = 1;
-  /// Where the figures come from: a claim of the declaration, which the lowering never reads (it cuts and refuses by
-  /// the figures alone; provenance is in no print, hash or key). Provisional (the default): a conservative figure,
+  /// Where the figures come from: a claim of the declaration (provenance alone is in no print, hash or key; the swept
+  /// ranges and the provisional terms that come with Calibrated are). Provisional (the default): a conservative figure,
   /// whose comment says what it was scaled from. A zero coefficient standing for "not measured" is not one: no
   /// production table may hold it. Calibrated: only once fitted on the stamp-free form, as a per-term upper envelope
-  /// over at least two passes of a named sweep run on that class (graph/check/calibrate.h), and only for the terms and
-  /// ranges that sweep varied; judged with no underestimate by case (f)'s stamp-free envelope (judge_runs, unvalidated).
-  /// Plan::provisional_costs lists the provisional ones a plan holds.
+  /// over at least two passes of a named sweep run on that class (graph/check/calibrate.h), and only inside the ranges
+  /// that sweep varied (`swept`, `swept_run`); judged with no underestimate by case (f)'s stamp-free envelope
+  /// (judge_runs, unvalidated). Plan::provisional_costs lists the provisional ones a plan holds, and with an instance
+  /// the chunks it priced outside the swept ranges.
   enum class Provenance : std::uint8_t { Provisional, Calibrated };
   Provenance provenance = Provenance::Provisional;
+
+  /// A term's swept range: "fixed" in dispatches a chunk, "unit" in axis units a chunk, a count's name in that count a
+  /// chunk (a Count::per_dispatch count: a dispatch). Bounds inclusive. "fixed" counts the Cost's declared dispatches
+  /// a chunk (`dispatches`, the most one record call makes), not the dispatches a sweep recorded: a row fills it with
+  /// its own declaration, so a Cost declaring 6 a chunk writes 6-6 even where the sitting recorded 2 (the filter's 1-1
+  /// is its declaration of 1, not a general value).
+  struct Range {
+    std::string term;
+    std::uint64_t min = 0, max = 0;
+    bool operator==(const Range&) const = default;
+  };
+  /// The ranges the calibration swept, one per term the Cost charges (fixed always; unit and each count where its
+  /// coefficient is not 0). A Calibrated Cost carries them and a Provisional one none (the lowering refuses either
+  /// otherwise, by name, as a Defect). A chunk is priced by its own charged columns (PassCut): below a term's minimum
+  /// the term is taken at the minimum and the row stays Calibrated; above a term's maximum the chunk is priced at the
+  /// larger of the row and `provisional`, Provisional, with the reason named (PassSite::cost_note). So the estimate
+  /// never decreases as any counted term grows.
+  std::vector<Range> swept;
+  /// The dispatches a run of this pass the calibration swept (its chunks' dispatches summed in one bracket), Calibrated
+  /// only; it moves no pricing: judge_runs gives a run above it no (a) verdict, by name. The calibration fills it from
+  /// recorded dispatches a run (what the run's chunks actually recorded, summed in one bracket), a different unit from
+  /// the fixed range's declared dispatches a chunk; judge_runs compares it with the run's recorded dispatches where the
+  /// run counted them, else with its chunks' declared dispatches summed (run_times).
+  struct RunRange {
+    std::uint64_t min = 0, max = 0;
+    bool operator==(const RunRange&) const = default;
+  };
+  std::optional<RunRange> swept_run;
+  /// The pass's provisional figure where the row is outside its swept ranges: Calibrated only, and required there, with
+  /// the Cost's counts, each once. A bound the row states for its own class: plain data, tied to no other form's
+  /// figures (another class's Provisional form may differ).
+  struct Terms {
+    std::uint64_t fixed_ps = 0, unit_ps = 0;
+    std::vector<std::pair<std::string, std::uint64_t>> counts;
+    bool operator==(const Terms&) const = default;
+  };
+  std::optional<Terms> provisional;
   bool operator==(const Cost&) const = default;
 };
 
@@ -313,6 +368,18 @@ struct Fragment {
   /// role, preset key), so what one frame needed serves the next, whose node has another hash.
   std::vector<std::string> capacities;
   bool cpu = false;  // it has CPU work (Executable::cpu)
+  /// Declares its main product recyclable: private per view, so that where one work reads a list of such products a
+  /// step at a time (a shutter's fold), each step's product may take the storage of the step before it once that one
+  /// has been read (instance.cpp, L4's recycling rule; Unit::recycling says whether it applied, or why not). The property
+  /// it states, as SlotTemplate::lifetime_local does of an own slot:
+  ///   - each of its components begins its lifetime with a whole Write by this work (a Write the time rule cuts counts
+  ///     when its chunks cover the cut axis exactly, the proof reuse makes of a cut whole Write);
+  ///   - nothing past the product's last read identifies its words, so no component of it holds a bump pool's header.
+  /// The plan marks the product "recyclable" where a member of its node's group declares it, so the flag moves the
+  /// hash of the plans that use it and of no other. Whether it applies is the instance's to decide, structurally: the
+  /// product is private with one reader, neither it nor its reader is fused or a stage of a run of several, and its
+  /// reader is not judged; one that is not is printed in the instance as declined, by name, never dropped silently.
+  bool recyclable = false;
   bool operator==(const Fragment&) const = default;
 };
 
@@ -405,6 +472,11 @@ struct Judgement {
   }
 };
 
+namespace detail {
+/// The encoder a unit with a slot that holds no bump pool's header hands its record callbacks (instance.cpp).
+class CheckedEncoder;
+}  // namespace detail
+
 /// The recording a RecordContext is recording into, held so that only RecordContext::pin reaches it: a record callback
 /// cannot drop, submit or register hooks on the recording through its context. N3 makes it; a callback only passes the
 /// context it is handed.
@@ -421,6 +493,7 @@ class RecordingReach {
 
  private:
   friend struct RecordContext;
+  friend class detail::CheckedEncoder;
   gpu::Recording* recording_ = nullptr;
   mutable std::string refusal_;  // a pin refused for want of a recording, by name (RecordContext::refusal)
 };
@@ -495,7 +568,14 @@ struct RecordContext {
   /// Refused, naming the range; `record` then fails with that refusal. A context that holds no recording (one not made
   /// by `record`) refuses every pin the same way, naming the range and the cause in refusal().
   gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& range) const;
-  /// The refusal of a pin this context could not take for want of a recording ("" when none was refused).
+  /// The refusal of a pin this context could not take for want of a recording, or of a bump the checking encoder
+  /// refused (below), by name ("" when none was refused).
+  ///
+  /// In a unit with a slot that holds no bump pool's header (Unit::no_header), `list` is a checking list: the encoders
+  /// its compute, render and native passes open (through open() or on `list` itself) forward every call to the layer's
+  /// but a bump whose use names such a slot, which they refuse here (the recording fails, typed Defect). They see only
+  /// pools declared through PassEncoder::bump: a Native pass's kernel that bumps a pool it never declared is beyond
+  /// them. In any other unit `list` is the layer's own and nothing is checked.
   const std::string& refusal() const { return recording.refusal_; }
 };
 

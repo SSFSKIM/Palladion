@@ -174,6 +174,30 @@ TEST(ExactLp, InputsBeyondTheAdmittedRangeAreRefusedByName) {
   EXPECT_EQ(row.num[0], row.den);
 }
 
+// A zero target and one at 2^51 ps span 32 octaves above the 1 us floor. At 31 octaves the weight fits,
+// but 4096 copies of a 2^53 count at that weight sum to 2^96. Refuse both before taking any pivot.
+TEST(ExactLp, RefusesAnOversizedWeightOrWeightedColumnBeforeSolving) {
+  ExactRow row;
+  const std::string weight = exact_envelope({{1}, {1}}, {0, kLpMaxValue / 4}, SIZE_MAX, row, 0);
+  EXPECT_NE(weight.find("row 0: weight"), std::string::npos) << weight;
+  std::vector<std::vector<std::int64_t>> X(4097, {kLpMaxValue});
+  std::vector<std::int64_t> t(X.size(), 0);
+  t.back() = kLpMaxValue / 8;
+  const std::string column = exact_envelope(X, t, SIZE_MAX, row, 0);
+  EXPECT_NE(column.find("weighted objective coefficient 0"), std::string::npos) << column;
+  X.pop_back();
+  t.erase(t.begin());
+  ASSERT_EQ(exact_envelope(X, t, SIZE_MAX, row), "");
+  EXPECT_EQ(row.num[0] * LpInt(8), row.den);
+}
+
+// At a sweep's scales a 2^16 weight on 552 million counts is ordinary, far inside the admitted range.
+TEST(ExactLp, ALongSweepCanStillGiveTheShortPointItsFullWeight) {
+  ExactRow row;
+  ASSERT_EQ(exact_envelope({{552'000'000}, {1}}, {0, 1LL << 35}, SIZE_MAX, row), "");
+  EXPECT_EQ(row.objective, (LpInt(552'000'000) * LpInt(65536) + LpInt(1)) * row.num[0]);
+}
+
 TEST(ExactLp, TheRankIsExactAtTheAdmittedMagnitudes) {
   // Two columns near 2^53, the second exactly 3 times the first: rank 1, which a relative tolerance would also see;
   // then one entry off by 1 (relatively 1e-16, under a double's resolution): rank 2.

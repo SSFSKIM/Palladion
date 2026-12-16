@@ -42,7 +42,7 @@
 //    and enters as its own row; a pair matched so whose run columns, chunk columns, charging, declared D or brackets
 //    differ measured different work, refused by name. A K = 1 point is a single row where either of its passes makes
 //    it one (below), held at its larger target.
-//  - Stage 1, the envelope: a linear program over the run points alone: minimise the summed charged estimate subject
+//  - Stage 1, the envelope: a linear program over the run points alone: minimise the relatively weighted sum subject
 //    to estimate >= target at each point and every coefficient >= 0, solved exactly in integers (envelope_lp, exact_lp.h:
 //    no tolerance anywhere; its optimum certified), each term an exact ratio: an outlier raises only the terms that bind
 //    it, never every term by one multiplier (a uniform raise came out 7 to 20 times too high). The columns and targets
@@ -112,6 +112,9 @@ inline constexpr std::uint64_t kMaxDisagreeingPercent = 5;
 inline constexpr std::uint64_t kDisagreeingMedianCeilingPs = 1'000'000'000;
 /// A point is printed as tight where the fitted row (before the headroom) is within this of its target.
 inline constexpr double kTightWithin = 0.005;
+/// A term whose rounding up to a whole picosecond (TermFit::rounding) adds more than this to its fit times the headroom
+/// is a finding, printed by name for the coordinator before the row is offered; printed, never refused.
+inline constexpr double kRoundingFindingAbove = 0.05;
 
 /// One measured run of a sweep, and what the fit reads of it.
 struct SweepPoint {
@@ -247,6 +250,10 @@ struct TermFit {
   std::string name;
   double fitted_ps = 0;        // the envelope's optimum, before the headroom
   std::uint64_t envelope_ps = 0;  // with the headroom, rounded up
+  /// The rounding factor: envelope_ps over fitted_ps x (1 + headroom), what the rounding up to a whole picosecond adds
+  /// on top of the headroom, from the final row (0 for a term dropped as negligible); none where the term is unfitted or
+  /// fits at 0. Printed on its term line, and above 1 + kRoundingFindingAbove as a finding.
+  std::optional<double> rounding;
   bool fitted = false;         // its column varied independently of the others over the points
   bool calibrated = false;     // fitted, and priced above 0
   /// Its stage-1 figure where the single check raised it (fitted_ps is then the raised figure).
@@ -394,11 +401,17 @@ struct EnvelopeSolution {
   explicit operator bool() const { return status == Status::Fitted; }
 };
 
-/// The envelope's linear program alone (exposed for its tests): minimise the summed estimate of the first
+/// Minimise the weighted sum of estimates, so long runs cannot put their noise into a short run's fixed price.
+/// For objective row j, b_j is the bit length of max(t_j, B, 1 us) in ps. Weight 2^(max b - b_j) is exact,
+/// proportional to the reciprocal of that floored target to within a factor of two. The target is a median less
+/// the bracket B, itself uncertain by a fraction of B (filter intercepts 3.9–6.2 us against B = 3.1 us). Above B
+/// the relative error this adds is bounded by that fraction; below B it is unbounded, so give a point there no
+/// more weight than one at B. The 1 us minimum protects even a sitting whose B floors at zero.
+/// The maximum and the sum range over the first
 /// `objective_rows` rows of X c (every row by default; the rest constrain only) subject to X c >= t and c >= 0, X given
 /// row-major (rows x columns; every entry and target a whole number in the admitted 0 to 2^53, a negative one Failed by
 /// name). Solved exactly on its dual (exact_lp.h), its optimum certified.
 EnvelopeSolution envelope_lp(const std::vector<std::vector<std::int64_t>>& X, const std::vector<std::int64_t>& t,
-                             std::size_t objective_rows = SIZE_MAX);
+                             std::size_t objective_rows = SIZE_MAX, std::uint64_t bracket_ns = 0);
 
 }  // namespace palladion::graph::check

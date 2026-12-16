@@ -441,10 +441,26 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
         r.estimate_ps = sat_add(r.estimate_ps, s.estimated ? s.estimate_ps : 0);
         r.estimated &= s.estimated;
         r.calibrated &= s.estimated && s.provenance == Cost::Provenance::Calibrated;
+        if (r.outside.empty() && s.estimated && s.provenance == Cost::Provenance::Provisional) r.outside = s.cost_note;
+        if (r.clamped.empty() && s.estimated && s.provenance == Cost::Provenance::Calibrated) r.clamped = s.cost_note;
         r.chunk_units.push_back(s.units);
       }
       r.recorded = recorded != nullptr;
       for (std::uint32_t p : held) r.recorded = r.recorded && p < recorded->size() && (*recorded)[p] > 0;
+      // Its dispatches, and the run range its chunks' Costs swept (the tightest; none where one has none).
+      bool every_ranged = true;
+      for (std::uint32_t p : held) {
+        const PassSite& s = u.passes[p];
+        const Work& sw = instance.works[s.work];
+        const PassCut* pc = s.tmpl < sw.cuts.size() ? &sw.cuts[s.tmpl] : nullptr;
+        r.dispatches += r.recorded ? (*recorded)[p] : pc ? pc->dispatches : 1;
+        if (!pc || !pc->swept_run) {
+          every_ranged = false;
+        } else if (!r.swept_run || pc->swept_run->max < r.swept_run->max) {
+          r.swept_run = pc->swept_run;
+        }
+      }
+      if (!every_ranged) r.swept_run.reset();
       if (r.recorded)
         for (std::uint32_t p : held) r.chunk_dispatches.push_back((*recorded)[p]);
       // The run-sum columns, where its chunks share one Cost.
@@ -610,7 +626,13 @@ RunJudgement judge_runs(const gpu::Device& device, const std::string& n, const s
     }
     if (!empty_missing.count(first[i].unit)) empty_median[first[i].unit] = median_of_ns(ns_);
   }
-  if (out.judged)
+  if (out.judged && options.print_only)
+    out.lines.push_back(n + ": judged (" + out.validation + "): (a) print-only (" + *options.print_only + "): each " +
+                        granularity_name(granularity) + " run's median over " + std::to_string(judged_runs) +
+                        " executions after " + std::to_string(kTimingWarmups) +
+                        " warm-up, corrected (each run's line names its subtraction), is printed against its chunks' summed "
+                        "estimate and fails nothing, calibrated or not");
+  else if (out.judged)
     out.lines.push_back(n + ": judged (" + out.validation + "): each " + granularity_name(granularity) + " run's median over " +
                         std::to_string(judged_runs) + " executions after " + std::to_string(kTimingWarmups) +
                         " warm-up, less min(its unit's empty bracket, B), fails (a) above its chunks' summed estimate where "
@@ -644,9 +666,18 @@ RunJudgement judge_runs(const gpu::Device& device, const std::string& n, const s
     if (!d.empty_median_ps)
       why_none = empty_missing.count(d.run.unit) ? empty_missing[d.run.unit]
                                                  : "its unit holds no empty bracket (InstanceContext::empty_bracket)";
+    // Past its Costs' swept run range, whatever else holds its verdict back or whatever its chunks' status: printed
+    // beside the median and the estimate, and no (a) verdict.
+    std::string past_run;
+    if (d.run.swept_run && d.run.dispatches > d.run.swept_run->max)
+      past_run = "outside the row's swept range (dispatches a run): " + std::to_string(d.run.dispatches) +
+                 " dispatches, swept " + std::to_string(d.run.swept_run->min) + " to " +
+                 std::to_string(d.run.swept_run->max);
     if (d.run.calibrated) {
       if (!options.calibrated_bracket_ns) why_none = "a Calibrated run with no calibrated bracket: B not supplied";
-      if (why_none.empty()) d.subtracted_ps = std::min(*d.empty_median_ps, *options.calibrated_bracket_ns * 1000);
+      if (why_none.empty() && !past_run.empty()) why_none = "outside the row's swept range (dispatches a run)";
+      if (d.empty_median_ps && options.calibrated_bracket_ns)
+        d.subtracted_ps = std::min(*d.empty_median_ps, *options.calibrated_bracket_ns * 1000);
     } else if (d.empty_median_ps) {
       d.subtracted_ps = *d.empty_median_ps;  // for the printed figure alone
     }
@@ -660,6 +691,9 @@ RunJudgement judge_runs(const gpu::Device& device, const std::string& n, const s
                        ", estimated sum " + ns(double(d.run.estimate_ps) / 1000.0) + " over " + std::to_string(d.run.chunks) +
                        " chunk" + (d.run.chunks == 1 ? "" : "s") + " (" + (d.run.calibrated ? "calibrated" : "provisional") +
                        "), sum/corrected " + ratio(double(d.run.estimate_ps), double(corrected));
+    if (!d.run.outside.empty()) line += " (" + d.run.outside + ")";
+    if (!d.run.clamped.empty()) line += " (" + d.run.clamped + ")";
+    if (!past_run.empty()) line += " (" + past_run + ")";
     if (!d.run.calibrated) {
       if (d.over_estimate) out.calibration_findings.push_back(line + ": corrected median above its provisional sum");
       line += out.judged ? ": provisional (printed)" : ": not judged (validation)";
@@ -667,6 +701,10 @@ RunJudgement judge_runs(const gpu::Device& device, const std::string& n, const s
       d.no_verdict = why_none;
       if (out.judged) out.no_verdicts.push_back(line + ": no verdict: " + why_none);
       line += out.judged ? ": no verdict: " + why_none : ": not judged (validation)";
+    } else if (out.judged && options.print_only) {
+      line += ": (a) print-only (" + *options.print_only + "): " +
+              (d.over_estimate ? "corrected median above its calibrated sum" : "within its calibrated sum");
+      out.print_only.push_back(line);
     } else if (out.judged) {
       d.verdict = true;
       d.over_envelope = d.over_estimate;

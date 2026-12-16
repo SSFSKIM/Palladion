@@ -93,6 +93,26 @@ Gpu& gpu() {
       throw JobError(std::string("the ") + rhi::backendName(backend) + " device reported " + std::to_string(e) +
                      " error(s) while it was created (see palladiond's log); the next job tries again");
     }
+    const auto& caps = g.device->caps();
+    const auto setting = [](const char* key) -> std::string_view {
+      const char* value = std::getenv(key);
+      return value ? value : "";
+    };
+    const char* level = caps.validation ? "on" : "off";
+    if (caps.backend == rhi::Backend::Metal) {
+      // The older validation entry misses shader-only instrumentation.
+      level = "unknown";
+      for (const auto& [name, value] : caps.manifest)
+        if (name == "validation_layers") level = value.c_str();
+    } else if (!caps.validation &&
+               (!setting("VK_INSTANCE_LAYERS").empty() || !setting("VK_LOADER_LAYERS_ENABLE").empty() ||
+                !setting("VK_LOADER_LAYERS_ALLOW").empty() || setting("VK_LOADER_LAYERS_DISABLE") != "~implicit~")) {
+      // Vulkan cannot enumerate implicitly enabled layers. Only the controlled
+      // launcher (as in graph-cost) excludes them, including path overrides.
+      level = "unknown";
+    }
+    std::fprintf(stderr, "palladiond: device: backend=%s adapter=%s driver=%s validation=%s\n",
+                 rhi::backendName(caps.backend), caps.adapter.c_str(), caps.driverVersion.c_str(), level);
   }
   return g;
 }

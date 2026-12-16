@@ -61,9 +61,11 @@ and grouping dropped).
 - **No moving dash offset.** No owner script moves a dash offset (`dash_offset` appears in none
   of them), so the dash arms are the real case: `Create` of a dashed shape, whose trim moves at
   every frame over the dashed constant source.
-- **The traced plot is outside lift 1; the sampled plot is inside it.** A traced plot's reveal
-  samples the curve again over its revealed range (`ParametricCurve`), with no cut, so lift 1 has
-  nothing to prepare; the plot reveal is the next head. A sampled plot is a `SampledCurve`: a
+- **The sampled plot is inside lift 1; the traced plot is cut since the plot reveal.** Before the
+  plot reveal (#389), a traced plot's reveal sampled the curve again over its revealed range
+  (`ParametricCurve`), with no cut, so lift 1 had nothing to prepare. Since it, the reveal is the
+  node's own trim, measured on the curve's parameter range and cut from the sampling the unrevealed
+  plot keeps. A sampled plot is a `SampledCurve`: a
   constant path made at prepare whose trim cuts it, and lift 1 prepares its spline as it does a
   path resource's.
 - **What is cut per frame.** The counts are read from the built package, frame by frame at
@@ -84,11 +86,14 @@ and grouping dropped).
 | `write_mathtex_p90` | 120 | 107 | 2.69 (4) | 50 (93) | 12 |
 | `write_text_p90` | 120 | 107 | 4.11 (5) | 78 (113) | 12 |
 | `create_orbit` | 252 | 251 | 1 | 240 | 0 |
+| `create_plot_traced` | 60 | 59 | 1 | 163 | 0 |
 | `create_plot_sampled` | 60 | 59 | 1 | 800 | 0 |
 | `create_dashed_circle` | 60 | 59 | 1 | 8, 60 dashes | 0 |
 | `create_dashed_rounded_rectangle` | 60 | 59 | 1 | 8, 40 dashes | 0 |
 
-  The traced plot's reveal cuts no path: it is not counted here.
+  The traced plot's row is the plot reveal's (#389, at `c96da96a5`; `measure.py --check` with that
+  tree first): its reveal is its node's own trim, cut at every frame from the sampling the
+  unrevealed plot keeps, and its curves are that sampling's segments.
 
 ## Units
 
@@ -145,7 +150,10 @@ The attribution tree is a measurement-only local commit, never pushed. Its diff 
 
 **Same workload bytes.** For every arm, the trees' wires are byte-identical apart from
 `schema_version`'s four bytes (trunk 28, the head 29); `measure.py` checks this and prints
-`wire_identical`. The attribution tree and the after tree build the same package bytes, and
+`wire_identical`. An arm whose wire a head changes on purpose is named with its reason in
+`measure.py`'s `WIRE_CHANGED`, and its row says so (`wire_exempt`): `create_plot_traced`, whose
+reveal the plot reveal writes as the node's trim where trunk wrote a tracker's range. The
+attribution tree and the after tree build the same package bytes, and
 `measure.py` checks that their snapshot hashes agree at every frame, at 1 and 8 steps
 (`same_snapshots_attribution_after`).
 
@@ -163,11 +171,12 @@ and `pld-measure`. The timed part takes the machine's measurement lock itself, t
 `--check` builds every arm in every tree once, untimed and without the lock, and prints the
 identity checks and the sizes. It refuses a label given twice, or fewer than two trees. Either
 mode stops, naming the arm and the trees, when the wires
-differ apart from `schema_version`, when the reveals' lengths differ, when the attribution and
-after trees build different packages, or when two trees with the same package differ in a
-snapshot. `--check --fault package` (the after tree given each arm's package of the next arm) and
-`--check --fault snapshot` (the last pair of trees with the same package compared one frame
-apart) show that these gates stop the run: each must exit non-zero, naming the pair.
+differ apart from `schema_version` (an arm in `WIRE_CHANGED` excepted), when the reveals' lengths
+differ, when the attribution and after trees build different packages, or when two trees with the
+same package differ in a snapshot. `--check --fault package` (the after tree given each arm's
+package of the next arm) and `--check --fault snapshot` (the last pair of trees with the same
+package compared one frame apart) show that these gates stop the run: each must exit non-zero,
+naming the pair.
 
 ## Rows
 
@@ -177,3 +186,27 @@ apart) show that these gates stop the run: each must exit non-zero, naming the p
   ms at 8); every other arm is flat within its spread; prepare is 2–4% slower on most arms (about
   0.03 ms, once per package). The table and the raw output:
   `docs/doperpowers/ledgers/2026-12-13-p1-c3-v7-lift1-rows/`.
+- **2026-12-14, palladion-cpu, run `b11-c96da96a54cd-w1845`, 7 runs (21 for prepare).** One-minute
+  load 0.00 at the start (18:17:35Z) and 0.15 at the end (18:17:47Z), 12 s. Before
+  700b824ff537f525c9d3dd54ca5cdf0a97d77de0 (main at the twenty-ninth landing), after
+  c96da96a54cdbc712b8f7a3adf12ad44c3a7cf3d (#389, the plot reveal, over it). The plot reveal makes
+  `create_plot_traced`'s frame 0.3499 → 0.0264 ms at 1 step and 2.674 → 0.0853 ms at 8, its
+  per-run ranges disjoint at both, and its prepare 1.404 → 1.228 ms (interquartile ranges disjoint).
+  The 7 controls show no resolved change a frame: before's and after's ranges overlap on every one
+  at both step counts. Prepare's interquartile ranges are also disjoint, lower after, on three
+  controls (`write_mathtex_p90`, `write_text_p90`, `create_dashed_circle`). The raw output, with
+  host paths replaced:
+  `docs/doperpowers/ledgers/2026-12-13-p1-c3-v7-plot-reveal/headB/out/b11-c96da96a54cd-w1845.txt`.
+
+  Per frame, ms: median [range over the 7 runs]. Prepare, ms: median [interquartile range over the 21].
+
+  | Arm | 1 step, before | 1 step, after | 8 steps, before | 8 steps, after | Prepare, before | Prepare, after |
+  |---|---|---|---|---|---|---|
+  | `write_mathtex_p50` | 0.0255 [0.023, 0.0267] | 0.0255 [0.0248, 0.0269] | 0.1186 [0.1167, 0.1216] | 0.1186 [0.1178, 0.1203] | 1.548 [1.529, 1.59] | 1.571 [1.532, 1.586] |
+  | `write_mathtex_p90` | 0.0508 [0.0499, 0.0511] | 0.051 [0.0503, 0.0518] | 0.2947 [0.2911, 0.2959] | 0.2919 [0.2895, 0.2948] | 2.644 [2.588, 2.671] | 2.55 [2.51, 2.583] |
+  | `write_text_p90` | 0.0712 [0.0709, 0.0722] | 0.0716 [0.0706, 0.0735] | 0.4362 [0.4313, 0.4391] | 0.4353 [0.433, 0.4366] | 3.466 [3.448, 3.498] | 3.321 [3.279, 3.358] |
+  | `create_orbit` | 0.0226 [0.0206, 0.0231] | 0.0225 [0.0209, 0.0254] | 0.0959 [0.0946, 0.0968] | 0.0965 [0.0951, 0.0973] | 1.09 [1.038, 1.111] | 1.105 [1.054, 1.117] |
+  | `create_plot_traced` | 0.3499 [0.3486, 0.3512] | 0.0264 [0.0249, 0.0272] | 2.674 [2.6567, 2.7842] | 0.0853 [0.079, 0.089] | 1.404 [1.35, 1.423] | 1.228 [1.178, 1.243] |
+  | `create_plot_sampled` | 0.0348 [0.0341, 0.0358] | 0.0345 [0.0329, 0.0359] | 0.1683 [0.1655, 0.1692] | 0.1667 [0.1652, 0.1701] | 1.258 [1.217, 1.278] | 1.268 [1.231, 1.277] |
+  | `create_dashed_circle` | 0.0873 [0.0859, 0.0888] | 0.0865 [0.0841, 0.0937] | 0.618 [0.6163, 0.6281] | 0.6185 [0.6113, 0.622] | 1.817 [1.789, 1.851] | 1.755 [1.711, 1.774] |
+  | `create_dashed_rounded_rectangle` | 0.0433 [0.0413, 0.0464] | 0.0437 [0.0429, 0.045] | 0.2864 [0.2843, 0.3] | 0.2844 [0.2833, 0.2903] | 1.586 [1.536, 1.603] | 1.545 [1.534, 1.552] |

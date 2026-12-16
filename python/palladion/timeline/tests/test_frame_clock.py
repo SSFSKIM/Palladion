@@ -2416,6 +2416,8 @@ def _exported_fixtures(a, b, line, arrow):
         "AddUpdater": P.AddUpdater(a, lambda m, dt: m.shift(P.RIGHT * dt)),
         "RemoveUpdater": P.RemoveUpdater(a, lambda m, dt: m.shift(P.RIGHT * dt)),
         "ClearUpdaters": P.ClearUpdaters(a),
+        "SuspendUpdating": P.SuspendUpdating(a), "ResumeUpdating": P.ResumeUpdating(a),
+        "Do": P.Do(lambda: None),
         "ChangingDecimal": _on_a_number(lambda d: P.ChangingDecimal(d, lambda t: 5 * t)),
         "ChangeDecimalToValue": _on_a_number(lambda d: P.ChangeDecimalToValue(d, 5)),
     }
@@ -2468,6 +2470,9 @@ _RECEIVERS = {
     # An updater item writes no property and stands only between the root Sequential's children:
     # its footprint is its handle's.
     "AddUpdater": ("a",), "RemoveUpdater": ("a",), "ClearUpdaters": ("a",),
+    "SuspendUpdating": ("a",), "ResumeUpdating": ("a",),
+    # A `Do` runs a Python function at its instant and names no object: it writes nothing.
+    "Do": (),
     # V6: the number's value tracker (its one key) and the number it puts on screen, both of its own
     "ChangingDecimal": ("own",),
     "ChangeDecimalToValue": ("own",),

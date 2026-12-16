@@ -176,6 +176,14 @@ struct CacheStats {
     uint64_t hitBuilds = 0, hitBuildNs = 0, missBuilds = 0, missBuildNs = 0;
     uint64_t archiveLookups = 0, archiveLookupNs = 0;
     uint64_t driverNs = 0;
+    // The cache the device opened with, as the backend reports it (Vulkan; Metal and the trace device report none:
+    // initialReported false). initialBytes: the bytes read from the cache file and offered to the driver (0: no file,
+    // or an empty one). initialHeldBytes: the cache's own size (vkGetPipelineCacheData) once made with them.
+    // initialAccepted: the driver took them, vkCreatePipelineCache succeeding with them and the cache holding more than
+    // its header (a driver may make an empty cache from data it finds incompatible and still succeed; refused, the
+    // device falls back to an empty cache, which is otherwise silent). What the device does is the same either way.
+    bool initialReported = false, initialAccepted = false;
+    uint64_t initialBytes = 0, initialHeldBytes = 0;
 };
 CacheStats pipelineCacheStats(Device&);  // pipelines found in, and missing from, the cache the device opened with
 // The frame pool of the frame budget (gpu.h, "Release"): the chunks it holds, lent to frames and idle; the chunks it
@@ -270,9 +278,13 @@ Residency residency(Device&);
 // otherwise): where a case looks at memory no submission of its own reads back (the poison a refused pass never
 // replaced).
 std::span<std::byte> slotBytes(Device&, Recording&, uint32_t slot);
-// An error raised with no recording or submission in scope, as a validation message on a driver thread is (gpu.h,
-// Completion::errors): counted against every outstanding submission, or the next one if none is.
+// An error raised on this thread as a backend raises one (gpu.h, Incident): counted against the submission or the
+// recording this thread is making, else with no scope, against every outstanding submission, or the next one if none
+// is.
 void raise(Device&, const std::string& what);
+// An error counted with no scope whatever this thread is doing (source Injected, LayerRule::Injected), as a validation
+// message on a driver thread or a late callback is: from any thread, a hook's included (gpu.h, Incident, pendingNext).
+void raiseUnscoped(Device&, const std::string& what);
 // Surfaces of one plane each, of `format` and extent, in memory the device allocates (no encoder session; M5's
 // testing::surfaces adds the encoder's own memory): the class's state machine, with the case as the consumer.
 std::vector<std::shared_ptr<Surface>> surfaces(Device&, Format, uint32_t width, uint32_t height, uint32_t count);

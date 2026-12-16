@@ -71,11 +71,11 @@ TEST(Products, ASecondProducerAndAReaderSubmittedBeforeItsProducerAreRefused) {
     auto P = makeProduct(*d, "p");
     const Producer prod;
     const Reader rd;
-    // A reader recorded before any producer: its segment cannot be submitted, and its refusal names no producer.
+    // A reader recorded before any producer: refused at record, counted (its caller could know), naming no producer.
     auto f0 = testkit::admit(*d, rd.g);
     auto early = d->record(f0, rd.g, bindProduct(rd.g, rd.P, P));
-    ASSERT_EQ(early->state(), RecordingState::Recording) << early->refusal();
-    EXPECT_EQ(recordAndSubmit(*d, early, rd.g, 0, *f0, copyAll), 0u);
+    EXPECT_EQ(early->state(), RecordingState::Refused);
+    EXPECT_EQ(early->lists(), 0u);
     EXPECT_NE(early->refusal().find("which nothing had produced when this recording bound it"), std::string::npos)
         << early->refusal();
     // The producer, recorded; a second one is refused at record.
@@ -106,7 +106,7 @@ TEST(Products, ASecondProducerAndAReaderSubmittedBeforeItsProducerAreRefused) {
     auto f3 = testkit::admit(*d, prod.g);
     EXPECT_EQ(d->record(f3, prod.g, bindProduct(prod.g, prod.P, P))->state(), RecordingState::Refused);
     for (auto& f : {f0, fp, fp2, f1, f2, f3}) f->release();
-    // Four refusals by rule, each a counted error: the early reader's submit, the second producer, the reader
+    // Four refusals by rule, each a counted error: the early reader's record, the second producer, the reader
     // submitted before its producer, the third producer.
     EXPECT_EQ(d->errorCount(), 4u);
 }
@@ -185,8 +185,8 @@ TEST(Products, ARejectedProducingSegmentInvalidatesItsReadersAndTheProductIsProd
 // The other orders of a reader and a failing producer, each made certain by holding delivery behind the work ahead
 // (delivery is in serial order). A reader recorded while its product was Producing names that producer: submitted after
 // the producer was delivered Failed, it is accepted and Invalidated, and gets no bytes. A reader recorded after the
-// product Failed names no producer: its segment is refused at submit, and stays refused once a new producer has begun
-// (the product was produced again after it bound it); the owner records the reader again, behind the new producer.
+// product Failed names no producer: it is refused at record, uncounted (it depends on another recording's failure);
+// the owner records the reader again, behind the new producer.
 TEST(Products, AReaderSubmittedAfterItsProducerFailedIsInvalidatedOrRefusedByWhenItWasRecorded) {
     PLD_GPU_OPEN(d, testkit::options());
     Kernels k(*d);
@@ -224,29 +224,21 @@ TEST(Products, AReaderSubmittedAfterItsProducerFailedIsInvalidatedOrRefusedByWhe
     ASSERT_NE(se, 0u) << "a reader recorded while its producer was in flight is refused: " << early->refusal();
     EXPECT_EQ(outcomeOf(*d, se), Outcome::Invalidated);
     EXPECT_TRUE(capEarly->get()[0].empty()) << "an invalidated reader's bytes were returned";
-    // Recorded after the product Failed: refused at submit, by the product's name.
+    // Recorded after the product Failed: refused at record, by the product's name, with no error counted.
+    const uint64_t beforeLate = d->errorCount();
     auto fl = testkit::admit(*d, rd.g);
     auto late = d->record(fl, rd.g, bindProduct(rd.g, rd.P, P));
-    EXPECT_EQ(recordAndSubmit(*d, late, rd.g, 0, *fl, copyAll), 0u);
+    EXPECT_EQ(late->state(), RecordingState::Refused);
+    EXPECT_EQ(late->lists(), 0u);
     EXPECT_NE(late->refusal().find("product 'p', which had failed when this recording bound it"), std::string::npos)
         << late->refusal();
-    EXPECT_EQ(late->refusal().find("before its producer is submitted"), std::string::npos) << late->refusal();
+    EXPECT_EQ(d->errorCount(), beforeLate) << "a reader of a Failed product counted an error";
     std::printf("[gpu-battery] %s: a reader recorded after its product failed: %s\n", testkit::executor().c_str(),
                 late->refusal().c_str());
-    // A second late reader, recorded now (the product Failed) and submitted after the new producer below.
-    auto fl2 = testkit::admit(*d, rd.g);
-    auto late2 = d->record(fl2, rd.g, bindProduct(rd.g, rd.P, P));
-    ASSERT_TRUE(recordList(*late2, rd.g, 0, *fl2, copyAll)) << late2->refusal();
     // Produced again: a reader recorded behind the new producer reads its bytes.
     auto fq = testkit::admit(*d, prod.g);
     auto rq = d->record(fq, prod.g, bindProduct(prod.g, prod.P, P));
     ASSERT_NE(recordAndSubmit(*d, rq, prod.g, 0, *fq, writeWith(*write, 6)), 0u) << rq->refusal();
-    // The second late reader, recorded while the product was Failed, submitted once the new producer has begun: still
-    // refused, as bound to a production the product has moved past.
-    const SegmentRef late2Ref{late2, 0};
-    EXPECT_EQ(d->submit({&late2Ref, 1}), 0u);
-    EXPECT_NE(late2->refusal().find("was produced again after this recording bound it"), std::string::npos)
-        << late2->refusal();
     auto f2 = testkit::admit(*d, rd.g);
     auto r2 = d->record(f2, rd.g, bindProduct(rd.g, rd.P, P));
     auto cap = Captured::on(r2, {rd.RB});
@@ -264,9 +256,9 @@ TEST(Products, AReaderSubmittedAfterItsProducerFailedIsInvalidatedOrRefusedByWhe
     EXPECT_NE(ofRefused->refusal().find("product 'q' was refused: component 'none' has no bytes"), std::string::npos)
         << ofRefused->refusal();
     EXPECT_EQ(ofRefused->refusal().find("before its producer is submitted"), std::string::npos) << ofRefused->refusal();
-    EXPECT_EQ(d->errorCount(), 3u) << "the late readers' two refusals and the refused product's reader; a rejection is "
-                                      "a verdict, not an error";
-    for (auto& f : {fp, fa, fl, fl2, fq, f2, fr}) f->release();
+    EXPECT_EQ(d->errorCount(), 1u) << "the refused product's reader alone: a reader of a Failed product is refused "
+                                      "uncounted, and a rejection is a verdict, not an error";
+    for (auto& f : {fp, fa, fl, fq, f2, fr}) f->release();
 }
 
 // The producer's recording: segment 0 writes the product; segment 1, a long one, writes a word its owner judges. Once

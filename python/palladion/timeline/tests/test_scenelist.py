@@ -714,3 +714,98 @@ def test_the_scenes_replace_searches_each_entry_in_full_before_the_next() -> Non
     s2.add(g, u)
     s2.replace(q, u)  # `u` leaves the scene's list and g's members, then takes q's slot
     assert g._submobjects == [u] and list(s2._handles) == [g]
+
+
+def test_the_public_seam_is_the_model_s_own_functions() -> None:
+    """V5's call producer holds these names, not the module's privates: each is the model's
+    own function, so a change to the model changes what the seam does, and a rename of a
+    private cannot break the producer silently."""
+    from palladion.timeline import listpresence as LP
+    from palladion.timeline import scenelist as SLm
+
+    assert SLm.Event is SLm._Event
+    assert {"Event", "is_scene_add", "is_scene_remove"} <= set(SLm.__all__) and LP.initial_lists.__doc__
+    assert SLm.is_scene_add(object()) is False and SLm.is_scene_remove(object(), True) is False
+
+
+def test_start_run_is_the_state_run_sets_before_its_first_event() -> None:
+    """V5's producer starts the lists with `start_run(timeline, guard=True)` and then applies
+    events itself: `run` sets its start state through the same method, with the guard it was
+    given, so the producer's start is the compile's guarded start by construction."""
+    from palladion.timeline import scenelist as SLm
+
+    calls = []
+    real = SLm.SceneList.start_run
+
+    def spy(self, timeline, *, guard=False, marks=None):
+        calls.append((timeline, guard, marks))
+        return real(self, timeline, guard=guard, marks=marks)
+
+    scene = SLm.SceneList()
+    try:
+        SLm.SceneList.start_run = spy
+        assert SLm.run(scene, None, guard=True) == []
+    finally:
+        SLm.SceneList.start_run = real
+    assert calls == [(None, True, None)]
+    assert scene._guarded is True and scene._open == set() and scene._fg_start == [] and scene._marks is None
+    fresh = SLm.SceneList()
+    fresh.start_run(None, guard=True, marks={})
+    assert (fresh._guarded, fresh._open, fresh._pads, fresh._reversed, fresh._fg_start, fresh._marks) == \
+        (True, set(), {}, {}, [], {})
+
+
+def _split_world(which):
+    """A root `Sequential` whose first child is a `Parallel` of two lengths, which the model's
+    tree splits into two plays sharing one begin (`_CoBegin`), then a play of the group."""
+    p, r, t, u = P.Square(), P.Circle(), P.Triangle(), P.Star()
+    g = P.VGroup(p, r)
+    scene = SL.SceneList().add(g, u)
+    first = P.ReplacementTransform(p, t, run_time=1) if which == "replace" else \
+        P.TransformMatchingShapes(p, t, run_time=1)
+    longer, after = P.FadeOut(u, run_time=2), P.FadeOut(g)  # `u` apart from g: the order is the tree's
+    tree = SL.from_timeline(P.Sequential(P.Parallel(first, longer), after), scene_adds=True)
+    names = {id(g): "g", id(p): "p", id(r): "r", id(t): "t", id(u): "u", id(first): "first",
+             id(longer): "longer", id(after): "after"}
+    return scene, tree, names
+
+
+def _outcome(scene, names, marks, drive):
+    """What a run of the lists leaves, by name: each list, each write, the marks and each
+    write's event; or the raise."""
+    def n(x):
+        return names.get(id(x), type(x).__name__)
+    try:
+        drive()
+    except (SL.ManimRaises, SL.Unmodelled) as e:
+        return ("raised", type(e).__name__, str(e))
+    return ([n(m) for m in scene.mobjects], [n(m) for m in scene.foreground_mobjects],
+            [(n(w.owner), w.list_name, w.index, n(w.source), n(w.target)) for w in scene.writes],
+            {(names.get(k[0], "?"), k[1]): v for k, v in marks.items()}, list(scene.write_events))
+
+
+@pytest.mark.parametrize("which", ["replace", "matching"])
+def test_a_producer_driving_the_seam_event_by_event_leaves_what_run_leaves(which) -> None:
+    """V5's producer stands in for `run`: `start_run`, then `apply_event` for each event of the
+    run's order. On a `Parallel` split by its ends into two plays with one begin, the begin is
+    made once across the run (the run's plans are the lists' own, not one play's), and each
+    event's index is the one `run` gives it, which a replacement's marks and its write record.
+    Guarded, so a `TransformMatchingShapes` bound twice would refuse its own source as padded."""
+    scene, tree, names = _split_world(which)
+    order = SL._Order(tree, 60)
+    assert any(getattr(ev.play, "co", None) is not None for ev in order.events if ev.kind == "begin")
+    marks: dict = {}
+    want = _outcome(scene, names, marks, lambda: SL.run(scene, tree, guard=True, marks=marks))
+
+    scene, tree, names = _split_world(which)
+    marks = {}
+
+    def produce():
+        scene.start_run(tree, guard=True, marks=marks)
+        for ev in SL._Order(tree, 60).events:
+            scene.apply_event(ev, 60)
+    got = _outcome(scene, names, marks, produce)
+    assert want[0] != "raised", want  # neither case refuses: equal raises would hide a twice-bound begin
+    assert got == want
+    if which == "replace":  # the replacement wrote, and marked, at events past the first
+        assert want[2] and want[4] and min(want[4]) > 0 and ("first", "start") in want[3]
