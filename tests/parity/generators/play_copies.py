@@ -701,6 +701,10 @@ def main() -> None:
     """`--cases a,b`: only those cases of the tables, each written in place of (or after) its
     namesake in the existing golden, every other entry kept as it is."""
     only = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--cases=")), None)
+    if only:
+        named = {*NARROWING, *CENSUS, *AFTER, *FAIL_CLOSED, *MODEL_ROWS, *REMEDY_ROWS}
+        if set(only) - named:
+            sys.exit(f"no such case: {sorted(set(only) - named)}")
     with tempfile.TemporaryDirectory() as media:
         _settle(media)
         rows = [] if only else [consumption(name, make) for name, make in CLASSES.items()]
@@ -729,16 +733,13 @@ def main() -> None:
                             for a, b in zip(c["frames"], c["held"], strict=True) for w in range(len(a)))
                 print(c["case"], f"live vs held: {apart:.5f}",
                       [[np.round(r[0], 4).tolist(), np.round(r[1], 3).tolist(), r[2], r[3]]
-                       for r in (c["frames"][0][0], c["frames"][15][0], c["frames"][-1][0])])
+                       for r in (c["frames"][0][0], c["frames"][len(c["frames"]) // 2][0], c["frames"][-1][0])])
             else:
                 print(c["case"], np.round(c["mid"] if "mid" in c else c["each"], 4))
         return
     if only:
         import json
 
-        missing = set(only) - {c["case"] for c in cases}
-        if missing:
-            sys.exit(f"no such case: {sorted(missing)}")
         old = json.loads((Path(__file__).resolve().parents[1] / "goldens" / "play_copies.json").read_text())["cases"]
         new = {c["case"]: c for c in cases}
         kept = [new.pop(c["case"], c) if "case" in c else c for c in old]
