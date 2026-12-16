@@ -33,3 +33,30 @@ def test_recorded_consumer_work_excludes_secondary_zoom_and_changed_holds():
     assert total["holds"] == 3002
     assert total["cells"] == sum(row["cells"] for row in report["shots"].values())
     assert report["shots"]["camera_pixels"]["writes"] == 45*8100
+
+def test_export_keeps_zoom_out_of_the_main_pair_and_checks_package_bytes(tmp_path):
+    import gzip
+    import hashlib
+    import json
+
+    from perf.c11 import suite
+    if not all(p.is_file() for p in suite.TOOLS):
+        pytest.skip("requires CPU package tools")
+    root = tmp_path/"pairs"
+    footprint.export(root, ["linearity", "zoom"])
+    manifest = json.loads((root/"manifest.json").read_bytes())
+    assert set(manifest) == {"linearity", "zoom"}
+    versions = []
+    for name, folder in (("linearity", root), ("zoom", root/"zoom")):
+        info = json.loads((folder/"linearity-edit.json").read_text())
+        a, b = json.loads(gzip.decompress((folder/"linearity.keys.gz").read_bytes()))
+        assert len(a) == len(b) == info["positions"]
+        assert manifest[name]["original_keys"] == footprint.evidence.digest(a)
+        assert manifest[name]["edited_keys"] == footprint.evidence.digest(b)
+        for path, key in [("linearity.pldn", "original_sha256"), ("linearity-edit.pldn", "edited_sha256")]:
+            assert manifest[name][key] == hashlib.sha256((folder/path).read_bytes()).hexdigest()
+        versions.append((a, b, info["edit_sha256"]))
+    assert versions[0][0] == versions[1][0]
+    assert versions[0][1] != versions[1][1] and versions[0][2] != versions[1][2]
+    with pytest.raises(FileExistsError):
+        footprint.export(root, ["linearity"])
