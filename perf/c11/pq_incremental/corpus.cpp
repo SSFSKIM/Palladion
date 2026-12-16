@@ -7,6 +7,7 @@
 #include "palladion/ir/keys.h"
 #include "palladion/render/tier0/overlay.h"
 #include "controls.h"
+#include "precheck.h"
 
 namespace palladion::pq {
 constexpr size_t max_recipe = 64 << 20;  // host variable payload per pinned base
@@ -33,26 +34,11 @@ struct Scene {
   }
 };
 
-struct Input {
-  OverlayLists lists;
-  Frame frame;
-  void expand(Scene& src, const schema::FrameSnapshot& s, int height) {
-    auto t = s.tier1();
-    require(!t || ((!t->draws() || !t->draws()->size()) && (!t->cards() || !t->cards()->size())), "Tier1");
-    overlay_lists(s, height*16/9, height, [&](const schema::Hash256& hash) {
-      ir::Hash h;
-      for (int j = 0; j < 32; ++j) h.bytes[j] = hash.bytes()->Get(j);
-      return src.scene->resource(h).value();
-    }, kFlattenTolerance, lists);
-    require(lists.steps.size() == 1, "multi-step");
-    frame.list = std::move(lists.steps.front());
-    frame.camera = Affine::scale(s.view()->frame_size()->x());
-  }
-};
+using Input = Expanded;
 
 template<class T> size_t cap(const std::vector<T>& v) { return v.capacity()*sizeof(T); }
 size_t memory(const Input& in) {
-  size_t n = cap(in.frame.list.draws) + cap(in.lists.steps);
+  size_t n = cap(in.frame.list.draws) + cap(in.lists.steps) + cap(in.source) + cap(in.borrow);
   for (auto& p : in.lists.paths) n += sizeof(p)+cap(p.points())+cap(p.verbs());
   return n;
 }
@@ -114,7 +100,13 @@ struct Study {
     bool hold = last == key;
     auto e = now();
     auto current = std::make_unique<Input>();
-    current->expand(src, s, height);  // on holds, for verification only
+    auto& observed = *current;
+    PathResource get = [&](const schema::Hash256& hash) {
+      ir::Hash h;
+      for (int j = 0; j < 32; ++j) h.bytes[j] = hash.bytes()->Get(j);
+      return src.scene->resource(h).value();
+    };
+    current->make(std::move(bytes),get,height,hold || cooldown ? nullptr : pinned.get());
     auto a = now();
     auto& list = current->frame.list;
     auto draws = list.draws.size();
@@ -159,6 +151,7 @@ struct Study {
       proof = decision-start;
       if (!plan) {
         route = last.empty() ? "cold" : pinned ? "rebase" : "uncached";
+        current->detach();  // no pointer into the previous base survives a rebase
         pinned.reset();
         builder.build(list, {}, base);
         pinned = std::move(current);
@@ -198,9 +191,13 @@ struct Study {
     // Dense reference: reuse its output vectors, charge one build per
     // non-hold. On a hold only, preserve the previous oracle to test the key.
     if (hold) std::swap(prior, oracle);
+    OverlayLists stock;
+    auto prep = now();
+    overlay_lists(observed.snapshot(),height*16/9,height,get,kFlattenTolerance,stock);
     auto d = now();
-    reference.build(list, {}, oracle);
+    reference.build(stock.steps.at(0), {}, oracle);
     auto end = now();
+    compare_expansion(list,stock.steps.front());
     dense.count(oracle, &oracle);
     if (hold) {
       verify(oracle, prior, {}, nullptr, false, pool, pixels);
@@ -218,7 +215,10 @@ struct Study {
     std::cout << ',' << change.reason << ',' << change.old_dirty << ',' << change.new_dirty
               << ',' << change.geom << ',' << change.probes << ',' << change.outline
               << ',' << rows.strips << ',' << rows.sweeps << ',' << rows.total_sweeps
-              << ',' << rows.emitted << ',' << direct.workspace();
+              << ',' << rows.emitted << ',' << direct.workspace()
+              << ',' << observed.reused << ',' << observed.stroke_count << ',' << observed.strokes_reused
+              << ',' << observed.copied << ',' << observed.gathered_bytes << ',' << observed.comparisons
+              << ',' << observed.source.size() << ',' << d-prep;
     std::cout << '\n';
     if (!valid) {
       pinned.reset();
@@ -235,6 +235,7 @@ int main(int argc, char** argv) try {
   using namespace palladion::pq;
   if (argc == 2 && !std::strcmp(argv[1], "--controls")) {
     controls();
+    precheck();
     return 0;
   }
   require(argc == 6 || argc == 7, "pq-corpus 1080|2160 commands|pixels START COUNT PACKAGE [REVISION]");
@@ -250,7 +251,7 @@ int main(int argc, char** argv) try {
           (!edit || first+int64_t(n) <= edit->scene->duration()), "range");
   Study trial(h, mode == "pixels");
   std::cout << "arm,pos,key,route,age,draws,eval_ns,expand_ns,proof_ns,plan_ns,dense_ns,input,recipe,retained,temp,clear"
-               ",dseg,dgrid,dtiles,docc,dcmd,dwire,dcomplex,seg,grid,tiles,occ,cmd,wire,complex,reason,old_dirty,new_dirty,geom,probes,outline,strips,sweeps,total_sweeps,emitted,workspace\n";
+               ",dseg,dgrid,dtiles,docc,dcmd,dwire,dcomplex,seg,grid,tiles,occ,cmd,wire,complex,reason,old_dirty,new_dirty,geom,probes,outline,strips,sweeps,total_sweeps,emitted,workspace,reused,strokes,strokes_reused,copied,gathered,checks,snapshot,dense_expand_ns\n";
   for (int i = first; i < first+n; ++i) try {
     if (edit) trial.reset();
     trial.step(original, i, edit ? "seed" : "sequence");

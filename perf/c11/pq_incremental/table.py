@@ -63,7 +63,13 @@ def emit(root, run, shot, height, *, challenge=False):
             check(info["outline"] == sum(int(r["outline"]) for r in data))
             check(all(int(r["outline"]) <= 32*grid for r in data))
             check(info.get("full_prep", 0) == sum(r["reason"] == "full_prep" for r in data))
-        if run.startswith("F"):
+        if run.startswith("P"):
+            for r in data:
+                check(int(r["copied"]) <= int(r["reused"]) <= int(r["draws"]))
+                check(int(r["strokes_reused"]) <= min(int(r["strokes"]), int(r["reused"])))
+                if r["route"] != "rebase":
+                    check(r["copied"] == "0")
+        if run.startswith(("F", "P")):
             check(info.get("rebase", 0) == sum(info.get(k, 0) for k in fields if k.startswith("miss_")))
             cooldown, streak = 0, 0
             for r in data:
@@ -80,13 +86,13 @@ def emit(root, run, shot, height, *, challenge=False):
                 streak = streak+1 if expensive else 0
                 if streak == 2:
                     cooldown, streak = 16, 0
-        if run.startswith(("S", "F")):
+        if run.startswith(("S", "F", "P")):
             check(all(r["grid"] == r["tiles"] for r in data))
             check(all(int(r["sweeps"]) <= int(r["total_sweeps"]) for r in data))
             for r in data:
                 if r["route"] == "local":
                     check(int(r["cmd"]) <= int(r["emitted"]))
-        if run.startswith(("C", "D", "S", "F")):
+        if run.startswith(("C", "D", "S", "F", "P")):
             debt, basis = 0, 1
             for i, r in enumerate(data):
                 if arm == "edit":  # each revision starts from its own cold seed
@@ -105,8 +111,12 @@ def emit(root, run, shot, height, *, challenge=False):
 if __name__ == "__main__":
     root = Path(sys.argv[1])
     variants = sys.argv[2:]
-    if any(r.startswith("F") for r in variants):
-        check(all(r.startswith("F") for r in variants))
+    if any(r.startswith("P") for r in variants):
+        check(all(r.startswith("P") for r in variants))
+        fields.extend(["draws", "reused", "strokes", "strokes_reused", "copied", "gathered", "checks",
+                       "snapshot", "max_snapshot", "max_gathered", "dense_expand_ns"])
+    if any(r.startswith(("F", "P")) for r in variants):
+        check(all(r.startswith(("F", "P")) for r in variants))
         fields.extend(["miss_cooldown", "miss_mark", "miss_all_selected", "miss_intersect",
                        "miss_paint_extent", "miss_header", "miss_width", "full_prep", "outline", "probes",
                        "strips", "full_rows", "sweeps", "total_sweeps", "kept_cmd", "emitted", "max_workspace"])
@@ -130,6 +140,8 @@ if __name__ == "__main__":
                      "S": ["standing_wave", "physics", "vertex_form", "linearity",
                            "illustration", "mvt", "recap", "projectile"],
                      "S4": ["vertex_form", "recap"],
-                     "F": wide, "F4": pilot+["pairs", "flight"]}[run]
+                     "F": wide, "F4": pilot+["pairs", "flight"],
+                     "P": pilot+["mvt", "physics", "pairs", "flight"],
+                     "P4": ["vertex_form", "flight"]}[run]
             for shot in names:
                 emit(root, run, shot, 2160 if run.endswith("4") else 1080)

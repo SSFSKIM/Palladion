@@ -50,6 +50,11 @@ with open(args.log) as f:
         if r == "hold":
             continue
         t["nonhold"] += 1
+        for k in ("draws", "reused", "strokes", "strokes_reused", "copied", "gathered",
+                  "checks", "snapshot", "dense_expand_ns"):
+            t[k] += v.get(k, 0)
+        t["max_snapshot"] = max(t["max_snapshot"], v.get("snapshot", 0))
+        t["max_gathered"] = max(t["max_gathered"], v.get("gathered", 0))
         for k in ("seg", "grid", "tiles", "occ", "cmd", "wire", "complex"):
             t[k] += v[k]
             t["d"+k] += v["d"+k]
