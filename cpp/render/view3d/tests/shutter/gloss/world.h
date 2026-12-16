@@ -81,7 +81,8 @@ struct Face {
     V u,v,w;
     double determinant;
     bool front;
-    Face(const Pose& pose,array<int,3> ids):draw(pose.d){
+    int index;
+    Face(const Pose& pose,array<int,3> ids,int ordinal=-1):draw(pose.d),index(ordinal){
         auto vertex=[&](int id,V& p,V& n){
             auto q=draw->verts[id];
             p=pose.origin+pose.rot.map(q.p);
@@ -121,9 +122,9 @@ struct Camera {
     V eye,forward,right,up;
     double focal;
     vector<Pose> poses;
-    Camera(const World& world,int w,double frame):width(w),height(w*9/16) {
+    Camera(const World& world,int w,double frame,int pin=-1):width(w),height(w*9/16) {
         double time=frame/60.;
-        eye=camera_eye(time);forward=normalize(kTarget-eye);
+        eye=camera_eye(pin>=0?pin/60.:time);forward=normalize(kTarget-eye);
         right=normalize(cross(forward,{0,0,1}));up=cross(right,forward);
         focal=.5*height/tan(.5*float(40*kPi/180));
         for(auto& d:world.draws) {
@@ -150,7 +151,7 @@ struct Camera {
                 if(!area.intersects(b)) return;
                 if(b.right){self(self,i+1);self(self,b.right);return;}
                 for(int j=b.begin;j<b.end;j++){
-                    Face f(p,p.d->faces[j]);
+                    Face f(p,p.d->faces[j],j);
                     if(!f.front && p.d->m.opacity==1) continue;
                     bool miss=false;
                     for(int k=0;k<5;k++){

@@ -1,5 +1,5 @@
 #include "study.h"
-#include "transport.h"
+#include "reuse.h"
 
 void checks(){
     Material gray{{.2,.2,.2},{},1,.5};
@@ -47,5 +47,7 @@ int main(int argc,char** argv){
     else if(argc==5 && string(argv[1])=="full") census(world,stoi(argv[2]),stoi(argv[3]),stoi(argv[4]));
     else if(argc==6 && string(argv[1])=="study") study(world,stoi(argv[2]),stoi(argv[3]),stoi(argv[4]),stoi(argv[5]));
     else if(argc==5 && string(argv[1])=="transport") transport(world,stoi(argv[2]),stoi(argv[3]),stoi(argv[4]));
+    else if(argc==7 && string(argv[1])=="reuse")
+        reuse(world,stoi(argv[2]),stoi(argv[3]),stoi(argv[4]),stoi(argv[5]),stoi(argv[6]));
     else return 2;
 }

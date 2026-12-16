@@ -31,15 +31,18 @@ struct Inputs {
     vector<Group> groups;
     Stack hits;
     array<V,4> look;
+    vector<unsigned> raw;
     bool mixed=false;
     void collect(const Camera& cam,int x,int y) {
         cam.collect(x,y,faces);
         groups.clear();mixed=false;
+        raw.assign(faces.size(),0);
         vector<int> previous;
         for(int k=0;k<4;k++) {
             V ray=cam.ray(x+dx[k],y+dy[k]);
             look[k]=normalize(ray)*(-1);
             stackAt(faces,ray,false,hits);
+            for(auto h:hits) raw[h.at]|=1u<<k;
             double T=1;
             int depth=0;
             for(auto h:hits){
