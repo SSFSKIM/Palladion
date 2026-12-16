@@ -2,6 +2,7 @@
 #pragma once
 #include "prefilter.h"
 #include "palladion/ir/keys.h"
+#include <type_traits>
 
 namespace palladion::pq {
 struct Charges {
@@ -21,8 +22,17 @@ struct Revision {
 // Scope to one immutable original, render epoch, preset, sample pattern
 // and extent. add() receives the exact display list used for that seed.
 // An unavailable slot or unchecked source can never license an override.
-class SupportBook {
+template<class Source> class BasicBook {
   using Snapshot = schema::FrameSnapshot;
+  static constexpr bool ir_source = std::is_same_v<Source,Snapshot>;
+  struct Identity { ir::Hash key, view, tier1; };
+  static Identity identity(const Source& s, Charges& c) {
+    if constexpr (ir_source) {
+      ++c.hashes;
+      auto h = ir::section_hashes(s);
+      return {ir::frame_key(h),h.view,h.tier1};
+    } else return {s.frame.digest,s.frame.view->hash,s.frame.scene3->hash};
+  }
   using SlotId = uint32_t;
   static constexpr SlotId missing = ~0u;
   struct Slot {
@@ -45,6 +55,15 @@ class SupportBook {
   }
   static auto draws(const Snapshot& s) { return s.overlay()->steps()->Get(0)->draws(); }
   static unsigned size(const Snapshot& s) { return draws(s) ? draws(s)->size() : 0; }
+  template<class T> static bool valid(const T& s) { return s.valid(); }
+  template<class T> static unsigned size(const T& s) { return s.size(); }
+  template<class T> ir::Hash block(const T& s,unsigned start,unsigned group,Charges& c) const {
+    return s.block(start,group,c);
+  }
+  template<class T> void expand(const T& s,const PathResource& get,const std::vector<unsigned>& ids,
+                                OverlayLists& lists, Charges& c) const {
+    s.expand(get,ids,lists,c,width,height);
+  }
   static uint32_t pack(Box q) {
     return unsigned(q.l) | (unsigned(q.r)<<6) | (unsigned(q.t)<<12) | (unsigned(q.b)<<22);
   }
@@ -166,11 +185,12 @@ class SupportBook {
   }
 
  public:
-  SupportBook(unsigned w, unsigned h, unsigned n, size_t budget, unsigned block_size=0, bool fit=false, unsigned minimum=1,
+  BasicBook(unsigned w, unsigned h, unsigned n, size_t budget, unsigned block_size=0, bool fit=false, unsigned minimum=1,
               bool secondary=false)
       : width(w), height(h), count(n), block_limit(block_size), adaptive(fit), exceptions(secondary), floor(minimum),
         view{0,0,int(w/64),int(h/4)} {
     require(!exceptions || floor==4, "supplement requires quartets");
+    require(ir_source || (adaptive && floor==1 && !exceptions), "description requires adaptive groups");
     require(block_limit<=16 && (!adaptive || block_limit == 16) &&
             (floor == 1 || (adaptive && floor == 4)), "block size");
     require(w && h && w%64 == 0 && h%4 == 0 && w <= 3840 && h <= 2160, "support extent");
@@ -185,7 +205,7 @@ class SupportBook {
     if (!adaptive || i>=count || slots[i].begin == missing) return block_limit;
     return slab[slots[i].begin+slots[i].size] & 255u;
   }
-  bool add(unsigned i, const Snapshot& s, const ir::Hash& key, const DisplayList& list, Charges& c) {
+  bool add(unsigned i, const Source& s, const ir::Hash& key, const DisplayList& list, Charges& c) {
     ++c.lookups;
     if (i >= count || slots[i].begin != missing || !valid(s) ||
         list.width != int(width) || list.height != int(height) || size(s) != list.draws.size() ||
@@ -200,9 +220,8 @@ class SupportBook {
       while (group<block_limit && words(group)>share) group *= 2;
     }
     if (words(group)>capacity-cursor) return false;
-    ++c.hashes;
-    auto header = ir::section_hashes(s);
-    if (ir::frame_key(header) != key) return false;
+    auto header = identity(s,c);
+    if (header.key != key) return false;
     auto begin = SlotId(cursor);
     for (auto& d : list.draws) {
       ++c.seed_boxes;
@@ -214,8 +233,10 @@ class SupportBook {
       put(header.view);
       put(header.tier1);
       for (unsigned j=0; j<size(s); j+=group) put(block(s,j,group,c));
-      if (exceptions && group==4 && words(group)<share)
-        save_exceptions(s,begin,group,std::min(nblocks(size(s),4),(share-words(group))/10),c);
+      if constexpr (ir_source) {
+        if (exceptions && group==4 && words(group)<share)
+          save_exceptions(s,begin,group,std::min(nblocks(size(s),4),(share-words(group))/10),c);
+      }
     }
     slots[i] = {key,begin,size(s)};
     ++c.stores;
@@ -236,7 +257,7 @@ class SupportBook {
     return i<count && slots[i].begin != missing && slots[i].key == key;
   }
   // Does not take an original snapshot or original resource lookup.
-  std::optional<Revision> witness(unsigned i, const Snapshot& b, const PathResource& get,
+  std::optional<Revision> witness(unsigned i, const Source& b, const PathResource& get,
       const ir::Hash* checked, const ir::Hash& expected, unsigned max_extent,
       Charges& c, bool ids=false, bool pack_full=false) const {
     auto refuse = [&](const char* why) -> std::optional<Revision> { c.reason = why; return {}; };
@@ -246,11 +267,10 @@ class SupportBook {
     if (i >= count || slots[i].begin == missing) return refuse("absent");
     const Slot& slot = slots[i];
     if (slot.key != *checked || !valid(b) || size(b)>kMaxPaints) return refuse("header");
-    auto right = ir::section_hashes(b);
-    ++c.hashes;
+    auto right = identity(b,c);
     const unsigned group = stride(i);
     size_t offset = size_t(slot.begin)+slot.size+size_t(adaptive);
-    if (ir::frame_key(right)!=expected || at(offset)!=right.view || at(offset+8)!=right.tier1)
+    if (right.key!=expected || at(offset)!=right.view || at(offset+8)!=right.tier1)
       return refuse("keys");
 
     unsigned na = slot.size, nb = size(b);
@@ -282,8 +302,10 @@ class SupportBook {
       if (found) keep(u,v);
       ++u; ++v;
     }
-    if (exceptions)
-      recover(b,offset+16+8*nblocks(na,group),slab[slot.begin+na]>>8,origin,na,c);
+    if constexpr (ir_source) {
+      if (exceptions)
+        recover(b,offset+16+8*nblocks(na,group),slab[slot.begin+na]>>8,origin,na,c);
+    }
     unsigned next = 0;
     for (unsigned j=0; j<nb; ++j) {
       if (origin[j] == missing) moved.push_back(j);
@@ -355,7 +377,7 @@ class SupportBook {
   }
 
  private:
-  std::optional<Revision> gather(const Slot& slot, const Snapshot& b, const PathResource& get,
+  std::optional<Revision> gather(const Slot& slot, const Source& b, const PathResource& get,
       const std::vector<unsigned>& origin, const std::vector<unsigned>& old,
       const std::vector<unsigned>& moved, unsigned max_extent, Charges& c, bool pack_full,
       const Snapshot* prior=nullptr, const PathResource* previous=nullptr) const {
@@ -452,4 +474,5 @@ class SupportBook {
     return out;
   }
 };
+using SupportBook = BasicBook<schema::FrameSnapshot>;
 }  // namespace palladion::pq

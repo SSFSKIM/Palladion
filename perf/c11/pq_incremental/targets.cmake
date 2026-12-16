@@ -21,3 +21,8 @@ target_include_directories(pq-corpus PRIVATE "${CMAKE_BINARY_DIR}" "${t0}")
 target_compile_options(pq-corpus PRIVATE -Wall -Wextra -ffp-contract=off)
 target_link_libraries(pq-corpus PRIVATE pld_eval pld_render_tier0_overlay)
 set_target_properties(pq-corpus PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+add_executable(pq-description EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/description.cpp")
+target_compile_options(pq-description PRIVATE -Wall -Wextra -ffp-contract=off)
+target_link_libraries(pq-description PRIVATE pld_scene pld_render_tier0_overlay)
+set_target_properties(pq-description PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
