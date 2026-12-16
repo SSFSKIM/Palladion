@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from palladion import AddUpdater, ClearUpdaters, Dot, FadeIn, Indicate, ValueTracker, VGroup
+from palladion import AddUpdater, ClearUpdaters, Dot, FadeIn, FadeOut, Indicate, ValueTracker, VGroup
 from palladion.animation import bake, running, updaters
 from palladion.animation.do import Do
 from palladion.animation.updaters import UpdaterRefused
@@ -713,21 +713,22 @@ def test_a_write_through_the_argument_under_the_play_is_the_holds_refusal(pld_ir
 
 
 def test_the_holds_refusal_names_the_clear_that_builds(pld_ir, tmp_path):
-    """Where the held updater has no more to do after the play, the refusal's remedy as worded:
-    its updaters ended right before the play, a play nested in a Sequential lifted into the
-    root Sequential first, so the updates due before the play still run; one in another
-    container ended before the container."""
+    """Where the held updater has no more to do after the play (a fade that takes its object
+    off), the refusal's remedy as worded: its updaters ended right before the play, a play
+    nested in a Sequential lifted into the root Sequential first, so the updates due before the
+    play still run; one in another container ended before the container. (The fade animates
+    no value the updater reads, which a bake does not take yet: BAKE_ANIMATED_READ.)"""
     st = SimpleNamespace(k=0)
 
     def step(m):
         m.set_x(0.1 * st.k)
         st.k += 1
 
-    def made(form, cleared):
+    def made(form, cleared, held=True):
         st.k = 0
         y = dot("y")
         y.add_updater(step)
-        play = Indicate(y)
+        play = FadeOut(y) if held else Wait(1.0)  # the reference: the same timeline with nothing held
         clear = [ClearUpdaters(y, recursive=False)] if cleared else []
         if form == "root":
             body, child = [Wait(0.2), *clear, play], play
@@ -739,7 +740,8 @@ def test_the_holds_refusal_names_the_clear_that_builds(pld_ir, tmp_path):
             body = [Wait(0.2), *clear, child]
         return scene(y, timeline=Sequential(*body)), play, child
 
-    for form, before, last in (("root", 1, 0.1), ("nested", 2, 0.2), ("parallel", 1, 0.1)):
+    calls = {}
+    for form, held_from in (("root", 2), ("nested", 3), ("parallel", 2)):
         s, play, child = made(form, False)
         with pytest.raises(UpdaterRefused) as err:
             bake.record(s)
@@ -754,15 +756,20 @@ def test_the_holds_refusal_names_the_clear_that_builds(pld_ir, tmp_path):
                            "<Dot key='y'>. That holds only where nothing needs updating from the Parallel's start: "
                            "an updater item stands only between children of the scene's root Sequential."}[form]
         assert str(err.value).endswith(
-            f"Indicate at test_bake.py:{play.site[1]} suspends it within its window: a bake does not step around a "
+            f"FadeOut at test_bake.py:{play.site[1]} suspends it within its window: a bake does not step around a "
             f"hold yet. Where its updaters have no more to do after that play, {fix}"), str(err.value)
 
-        s, play, child = made(form, True)
-        baked(s)
-        ev = golden.Evaluated(pld_ir, s, tmp_path, name=form)
-        # the last value before the hold, kept through it
-        assert st.k == before + 1 and x(ev, "y", before) == pytest.approx(last), form
-        assert x(ev, "y", before + 5) == pytest.approx(last), form
+        # applied as worded, it builds, and every update due before the play runs: the calls and the values are
+        # those of the same timeline with nothing held, up to the play and through it
+        got = []
+        for held in (True, False):
+            s, play, child = made(form, True, held)
+            baked(s)
+            ev = golden.Evaluated(pld_ir, s, tmp_path, name=f"{form}{int(held)}")
+            got.append((st.k, [x(ev, "y", f) for f in range(held_from + 5)]))
+        assert got[0] == got[1], (form, got)
+        calls[form] = got[0][0]
+    assert calls["nested"] == calls["root"] + 1 == calls["parallel"] + 1  # the nested play's update at frame 2 kept
 
 # -- calls at the line: made there, or left for the bake ---------------------------------------
 
