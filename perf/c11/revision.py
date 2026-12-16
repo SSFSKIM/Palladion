@@ -37,7 +37,11 @@ def _shot(scene):
 
 
 def spec(host, scene, preset, *, verified=False, height=None, isolate_cache=False):
-    shot = _shot(scene)
+    return _shot_spec(host, _shot(scene), preset, verified=verified, height=height, isolate_cache=isolate_cache)
+
+
+def _shot_spec(host, shot, preset, *, verified=False, height=None, isolate_cache=False):
+    scene = shot["name"]
     if height is None:
         height = PRESETS[preset][1]
     evidence.require(preset in PRESETS and type(height) is int and height in suite.HEIGHTS, "bad shot settings")

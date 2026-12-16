@@ -71,3 +71,14 @@ def test_consistent_rebuild_is_not_the_forecast_package():
         r["files"][1]["package_hash"] = sha("different SDK, same script and settings")
     with pytest.raises(ValueError, match="package"):
         study.score(plan, rows)
+
+def test_replay_uses_frozen_source_not_the_checkout_but_still_rejects_a_new_plan(monkeypatch):
+    plan, rows = observed()
+    entry = revision.suite.SHOTS["recap"]
+    monkeypatch.setitem(revision.suite.SHOTS, "recap", (*entry[:-1], "changed on main"))
+    with pytest.raises(ValueError, match="source changed"):
+        revision._check_plan(plan)
+    assert study.score(plan, rows)["workload"] == "recap"
+    changed, other = observed()
+    with pytest.raises(ValueError, match="forecast"):
+        study.score(changed, other)

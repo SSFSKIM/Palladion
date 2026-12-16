@@ -22,11 +22,11 @@ def _frozen():
     source = forecast["source"]
     baseline = source["vertex_form"]
     targets = {}
-    packages = {}
+    shots = {}
     for shot in json.loads(raw)["shots"]:
         name = shot["name"]
         cpu, n = shot["cpu"], shot["frames"]
-        packages[name] = [cpu[k]["package_hash"] for k in ("first", "edit")]
+        shots[name] = shot
         edit = cpu["revision"]
         item = dict(frames=n, revision=edit, input_sha256=shot["edit_sha256"],
                     baseline_ns=[v*n/baseline["frames"] for v in baseline["ns"]])
@@ -41,7 +41,7 @@ def _frozen():
                                     fresh*edit["new_distinct"]+hit*edit["shared_distinct"]]
         targets[name] = item
     require(targets == forecast["target"], "forecast does not reproduce")
-    return targets, packages
+    return targets, shots
 
 
 def panel():
@@ -66,15 +66,17 @@ def _price(observation, predictions, phase):
 
 
 def score(plan, rows):
-    case = revision._check_plan(plan)
+    case, = plan["spec"]["cases"]
     name = case["workload"]
-    targets, packages = _frozen()
-    require(name in targets and case["input_sha256"] == targets[name]["input_sha256"]
-            and case["frames"] == targets[name]["frames"] and case["rate"] == [30, 1]
-            and case["preset"] == "master-1080p" and case.get("verified_original") is True,
-            "wrong shot or settings")
+    targets, shots = _frozen()
+    require(name in shots, "shot outside forecast")
+    # Replay must survive SDK and fixture changes on main. The runner still
+    # requires its live input; only this reader uses the pinned CPU catalog.
+    expected = revision._shot_spec(plan["spec"]["host"], shots[name], "master-1080p", verified=True, height=1080)
+    require(evidence.digest(plan) == evidence.digest(evidence.make_plan(expected)), "plan differs from forecast")
+    packages = [shots[name]["cpu"][phase]["package_hash"] for phase in ("first", "edit")]
     point = screen._size_point((plan, rows), 1080)
-    require(point["identity"]["packages"] == packages[name], "different built package from forecast")
+    require(point["identity"]["packages"] == packages, "different built package from forecast")
     require(point["identity"]["device"] == "vulkan NVIDIA L4", "expected NVIDIA L4")
     for row in rows:
         require(tuple(map(revision._policy, row["files"])) == revision.POLICIES[row["arm"]],

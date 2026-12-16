@@ -21,9 +21,13 @@ The first command reproduces the predictions; the second takes the
 directory from one accepted `revision-collect`, **not** a pending set
 of timings or a component benchmark. Both built package hashes must
 match the frozen CPU inputs, not just one another across repeated takes:
-the same scene script can build differently after an SDK change. The
-decision is redraw (cache off)
-vs reading and writing the disk cache on both invocations. Four takes
+the same scene script can build differently after an SDK change.
+Offline scoring reconstructs the plan from the frozen catalog. Live
+collection still checks the input on disk. This matters for the mixed
+shot: the example's surface resolution argument changed from 40 to 39
+with the SDK's resolution convention. The old record belongs to the
+old pin, not today's sources. The decision is redraw (cache off) vs
+reading and writing the disk cache on both invocations. Four takes
 per policy, each a cold daemon and empty frame cache for the original
 then the edit, clocked through file close. Quality is measured separately.
 
@@ -152,3 +156,27 @@ luma. The maximum held change was only 0.1662 code values RMS in each;
 the largest single-sample luma error anywhere rose from 27 to 33 at
 position 123. A per-frame extremum and a whole-plane temporal error
 answer different questions.
+
+## Mixed scene: validation and two rejected timings
+
+The 1,696-position foundation_seams edit changes the key light in the
+last 468 positions. The solve reads a locked speech blob to place cues;
+the file clock covers **silent video**, not audio delivery. Both package
+hashes matched the forecast inputs. At `6b5461696` on 2026-12-16:
+
+- Validation `20261216-182339-main-c11-foundation-6b54616-37591`:
+  82 K4 windows passed across both versions.
+- Timing `20261216-183940-main-c11-foundation-6b54616-94099`: refused
+  at the post-take GPU check after index 3, redraw.
+- Timing `20261216-184115-main-c11-foundation-6b54616-1140`: refused
+  at the same boundary after index 0, redraw.
+
+**No timing from either attempt is used.** The strict marker returned
+76, which could be an active compute client or an unreadable sample.
+The later outer samples saw no clients, but cannot establish the state
+at the refusal. The original failure summaries said “process” because
+the caller lost the marker's output. The CLI can observe shutdown by
+socket EOF before the server process finishes destroying device state.
+The next pin waits for actual Linux daemon exit by pidfd outside both
+clocks, with the same single strict GPU check and no retry within a
+take. This closes a race; it does not retrospectively identify a client.
