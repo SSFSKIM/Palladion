@@ -18,8 +18,14 @@ Python >= 3.10 (the image's python3).
   l4agent.py summary [--since EPOCH]   what the idle clock decided, and why it did not pause, counted
 
 "In use" is decided here, on the machine, at the moment of pausing:
-  - a logged-in ssh session (an sshd process "sshd: <user>@<tty|notty>"; pre-auth
-    connections from the internet never count);
+  - an ssh session in use: a logged-in connection's sshd process ("sshd: <user>@<tty|notty>",
+    "sshd-session: ..." from OpenSSH 9.8) with a command, shell or subsystem running in it (a
+    descendant that is not itself sshd), or in which one ended since the last look (however short),
+    or younger than SESSION_GRACE_S, its command not yet started. A connection with nothing in it
+    does not count: an idle ControlMaster, an `ssh -N` forward, and the phantoms IAP tunnelling
+    leaves (a connection the client closed cleanly stays open here, childless, until sshd's
+    ClientAlive reaps it); each would otherwise keep the machine up. Pre-auth connections from the
+    internet never count;
   - a held measurement lock (~/locks/measure, read from /proc/locks, never taken);
   - an unexpired hold (~/locks/l4-holds/*.json);
   - a pending pause request is the opposite: it lets the next tick pause at once;
@@ -38,7 +44,10 @@ already in are untouched), waits for logins already under way to land, and check
 removes the file and gives up this attempt. Only then is the provider asked to pause. A refused caller
 reruns its command, which finds the machine pausing or paused and resumes it. The file never outlives a
 broken agent: the timer's unit removes it before the agent runs unless a pause call is in flight and
-younger than FENCE_MAX_S, and a boot clears /run.
+younger than FENCE_MAX_S, and a boot clears /run. A command sent over a connection already open (a
+ControlMaster's) is no login, so the fence does not stop it: that is safe while a master outlives its last
+command by less than IDLE_S (the clients' ControlPersist is 10 minutes), since every command restarts
+the idle clock.
 """
 
 from __future__ import annotations
@@ -69,6 +78,9 @@ BACKOFF_S = (5 * 60, 10 * 60, 20 * 60, 40 * 60, 60 * 60)
 FENCE_TAG = "[palladion-l4-idle]"  # marks our /run/nologin, so nothing removes systemd's own
 FENCE_MAX_S = 15 * 60     # the unit's ExecStartPre removes our nologin once the in-flight marker is older
 ACTIVE_TICKS = 50         # CPU (1/100 s) a process outside any session uses between two checks to count as working
+SESSION_GRACE_S = 60      # a connection this young counts with nothing in it yet: a login that just landed (the
+                          # fence's drain waits for those) has its command a round trip or two later
+HZ = os.sysconf("SC_CLK_TCK")  # the unit of a process's start time in /proc/<pid>/stat
 PROVIDER_DAEMONS = {"nv-hostengine", "dcgm-exporter", "nvidia-persistenced", "nvidia-powerd"}
 USER_DAEMONS = {"systemd", "(sd-pam)"}  # the per-user manager a login starts
 SSHD_SESSION = re.compile(r"^sshd(?:-session)?: (\S+)@(\S+)")
@@ -153,11 +165,14 @@ def event(paths: Paths, now: float, msg: str) -> None:
 # ------------------------------------------------------------------ processes
 
 class Proc:
-    __slots__ = ("pid", "ppid", "uid", "comm", "cmdline", "cputicks", "start", "nvidia", "cwd")
+    """`reaped`: the minor page faults of the children it has waited for (stat's cminflt), which grows by
+    hundreds whenever a command it ran ends, however briefly that command ran."""
+    __slots__ = ("pid", "ppid", "uid", "comm", "cmdline", "cputicks", "start", "nvidia", "cwd", "reaped")
 
-    def __init__(self, pid, ppid, uid, comm, cmdline, cputicks, start, nvidia, cwd=""):
+    def __init__(self, pid, ppid, uid, comm, cmdline, cputicks, start, nvidia, cwd="", reaped=0):
         self.pid, self.ppid, self.uid, self.comm = pid, ppid, uid, comm
         self.cmdline, self.cputicks, self.start, self.nvidia, self.cwd = cmdline, cputicks, start, nvidia, cwd
+        self.reaped = reaped
 
 
 def processes(paths: Paths) -> dict[int, Proc]:
@@ -195,7 +210,7 @@ def processes(paths: Paths) -> dict[int, Proc]:
         except OSError:
             cwd = ""
         out[int(d.name)] = Proc(int(d.name), int(f[1]), uid, comm, cmdline, int(f[11]) + int(f[12]), int(f[19]), nvidia,
-                                cwd)
+                                cwd, int(f[8]))
     return out
 
 
@@ -208,8 +223,45 @@ def is_sshd(p: Proc) -> bool:
 def ssh_sessions(procs: dict[int, Proc]) -> list[Proc]:
     """Authenticated ssh connections: the per-connection sshd process that runs as the logged-in user
     ("sshd: user@notty", or "sshd: user" for a connection with no session channel, as `ssh -N` makes).
-    Pre-authentication children run as root or the privilege-separation user, so they never count."""
-    return [p for p in procs.values() if is_sshd(p) and p.uid >= 1000]
+    Its parent is the connection's root monitor ("sshd: user [priv]", "sshd-session: user [priv]").
+    Pre-authentication children run as root or the privilege-separation user, so they never count. A
+    user-owned sshd forked by another (a session's child before it execs its command, an internal-sftp
+    server) is part of that connection, not one of its own."""
+    def forked(p: Proc) -> bool:
+        parent = procs.get(p.ppid)
+        return parent is not None and is_sshd(parent) and parent.uid >= 1000
+    return [p for p in procs.values() if is_sshd(p) and p.uid >= 1000 and not forked(p)]
+
+
+def live_sessions(procs: dict[int, Proc], now: float, boot: float, reaped_before: dict) -> list[Proc]:
+    """The ssh connections in use: those with a command, shell or subsystem running in them, which sshd
+    forks from the connection's user-owned process (in either layout), so a descendant of it that is not
+    itself sshd; those in which one ended since the last look (`reaped` moved from reaped_before, keyed
+    "pid:start"), so a short command between two ticks still counts; and those younger than
+    SESSION_GRACE_S, whose command may not have started yet."""
+    kids: dict[int, list[Proc]] = {}
+    for p in procs.values():
+        kids.setdefault(p.ppid, []).append(p)
+
+    def running(pid: int) -> bool:
+        stack, seen = [pid], {pid}
+        while stack:
+            for c in kids.get(stack.pop(), ()):
+                if c.pid in seen:
+                    continue
+                if not is_sshd(c):
+                    return True
+                seen.add(c.pid)
+                stack.append(c.pid)
+        return False
+
+    def young(p: Proc) -> bool:  # unknown boot time: young, so a session counts as it always did
+        return not boot or now - (boot + p.start / HZ) < SESSION_GRACE_S
+
+    def ran(p: Proc) -> bool:
+        return p.reaped != reaped_before.get(f"{p.pid}:{p.start}", 0)
+
+    return [p for p in ssh_sessions(procs) if running(p.pid) or ran(p) or young(p)]
 
 
 def preauth(procs: dict[int, Proc]) -> list[Proc]:
@@ -358,13 +410,16 @@ def idle_daemon(p: Proc) -> bool:
 
 def busy(paths: Paths, now: float, clock: dict, procs: dict[int, Proc] | None = None,
          gpu=gpu_busy, me: int | None = None, observer: bool = False) -> list[str]:
-    """Why the machine is in use now. Updates clock["cpu"] (per-process CPU seen last tick).
+    """Why the machine is in use now. Updates clock["cpu"] (per-process CPU seen last tick) and clock["ssh"]
+    (each ssh connection's `reaped` then).
     With observer=True (a status query over ssh) the caller's own connection is not counted."""
     procs = processes(paths) if procs is None else procs
     me = os.getpid() if me is None else me
     mine = ancestors(me, procs)
     reasons = []
-    sess = ssh_sessions(procs)
+    conns = ssh_sessions(procs)
+    sess = live_sessions(procs, now, boot_time(paths), clock.get("ssh", {}))
+    clock["ssh"] = {f"{p.pid}:{p.start}": p.reaped for p in conns}
     if observer:
         sess = [p for p in sess if p.pid not in mine]
     if sess:
@@ -380,7 +435,7 @@ def busy(paths: Paths, now: float, clock: dict, procs: dict[int, Proc] | None = 
     seen_before = clock.get("cpu", {})
     seen_now = {}
     working: dict[str, int] = {}
-    sids = {p.pid for p in ssh_sessions(procs)}
+    sids = {p.pid for p in conns}
     trees = [str(paths.home / "c1"), str(paths.home / ".local/share/palladion-gate/runs")]
     for p in procs.values():
         if p.pid in mine or p.uid < 1000 or p.comm in USER_DAEMONS or in_session(p.pid, procs, sids):

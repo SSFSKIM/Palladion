@@ -16,6 +16,12 @@ T0 = 1_800_000_000.0
 BOOT = "11111111-2222-3333-4444-555555555555"
 
 
+def started(t):
+    """A process's /proc start time (clock ticks since the staged boot, T0 - 3600) for one started at epoch t.
+    Box.proc's default (100) is a process an hour old at T0."""
+    return int((t - (T0 - 3600)) * l4agent.HZ)
+
+
 class Box:
     """A staged machine: a /proc tree, a home, a state directory and an etc."""
 
@@ -33,12 +39,13 @@ class Box:
         (tmp / "etc").mkdir()
         self.pause_rc(0)
 
-    def proc(self, pid, comm, cmdline, *, ppid=1, uid=1000, cpu=0, start=100, nvidia=False, cwd=None):
+    def proc(self, pid, comm, cmdline, *, ppid=1, uid=1000, cpu=0, start=100, nvidia=False, cwd=None, reaped=0):
         d = self.tmp / "proc" / str(pid)
         (d / "fd").mkdir(parents=True, exist_ok=True)
         if cwd and not (d / "cwd").is_symlink():
             os.symlink(cwd, d / "cwd")
-        fields = ["S", str(ppid)] + ["0"] * 9 + [str(cpu), "0"] + ["0"] * 6 + [str(start)] + ["0"] * 5
+        fields = (["S", str(ppid)] + ["0"] * 6 + [str(reaped)] + ["0"] * 2 + [str(cpu), "0"] + ["0"] * 6 + [str(start)]
+                  + ["0"] * 5)
         (d / "stat").write_text(f"{pid} ({comm}) {' '.join(fields)}\n")
         (d / "status").write_text(f"Name:\t{comm}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
         (d / "cmdline").write_bytes(cmdline.replace(" ", "\0").encode() + b"\0")
@@ -123,6 +130,65 @@ def test_logged_in_sessions_count_and_internet_preauth_does_not(box):
     assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == ["1 ssh session(s)"]
 
 
+def test_a_childless_session_does_not_keep_the_machine_up(box):
+    """A connection IAP left open after the client closed it, or an idle ControlMaster: logged in, nothing
+    running in it. It does not count, and the pause goes ahead past it."""
+    box.proc(20, "sshd", "sshd: dev [priv]", uid=0)
+    box.proc(21, "sshd", "sshd: dev@notty", ppid=20)
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == []
+    now = idle_box(box)
+    assert tick(box, now)[0] == "paused"
+    box.proc(22, "bash", "bash -c 'tools/gate run'", ppid=21)  # a command over that connection
+    assert l4agent.busy(box.paths, now + 60, {}, gpu=no_gpu) == ["1 ssh session(s)"]
+
+
+def test_a_session_whose_only_child_is_sshd_does_not_count(box):
+    """A user-owned sshd forked by the connection's (a session's child before it execs, an internal-sftp
+    server) is part of that connection: it is not a session of its own, nor is it something running."""
+    box.proc(20, "sshd", "sshd: dev [priv]", uid=0)
+    box.proc(21, "sshd", "sshd: dev@notty", ppid=20)
+    box.proc(23, "sshd", "sshd: dev@notty", ppid=21)
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == []
+    box.proc(24, "bash", "bash -c make", ppid=23)  # a command below the connection's sshd child
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == ["1 ssh session(s)"]
+
+
+def test_preauth_and_privsep_sshd_are_unaffected(box):
+    """Root and privilege-separation sshd processes are never sessions, whatever runs below them, and the
+    fence's drain still sees an unfinished handshake as one."""
+    box.proc(80, "sshd", "sshd: /usr/sbin/sshd -D [listener] 1 of 10-100 startups", uid=0)
+    box.proc(83, "sshd", "sshd: [accepted]", uid=0, ppid=80)
+    box.proc(84, "sshd", "sshd: dev [net]", uid=110, ppid=83)
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == []
+    assert [p.pid for p in l4agent.preauth(l4agent.processes(box.paths))] == [83]
+    box.gone(84)
+    box.proc(85, "sshd", "sshd: dev@notty", ppid=83)  # authenticated; the monitor stays root
+    box.proc(86, "bash", "bash -c make", ppid=85)
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == ["1 ssh session(s)"]  # the monitor is not a second
+    assert l4agent.preauth(l4agent.processes(box.paths)) == []
+
+
+def test_a_command_that_ended_between_two_looks_counts_once(box):
+    """A command too short for any tick to see running (over a ControlMaster, say) still restarts the idle
+    clock: the connection's sshd reaped it, and its children's page faults grew."""
+    box.proc(20, "sshd", "sshd: dev [priv]", uid=0)
+    box.proc(21, "sshd", "sshd: dev@notty", ppid=20, reaped=900)
+    clock = {}
+    assert l4agent.busy(box.paths, T0, clock, gpu=no_gpu) == ["1 ssh session(s)"]  # first look: it ran some
+    assert l4agent.busy(box.paths, T0 + 60, clock, gpu=no_gpu) == []
+    box.proc(21, "sshd", "sshd: dev@notty", ppid=20, reaped=1300)  # `tools/on l4 true` came and went
+    assert l4agent.busy(box.paths, T0 + 120, clock, gpu=no_gpu) == ["1 ssh session(s)"]
+    assert l4agent.busy(box.paths, T0 + 180, clock, gpu=no_gpu) == []
+
+
+def test_a_session_just_logged_in_counts_before_its_command_starts(box):
+    box.proc(20, "sshd", "sshd: dev [priv]", uid=0)
+    box.proc(21, "sshd", "sshd: dev@notty", ppid=20, start=started(T0))
+    assert l4agent.busy(box.paths, T0 + 1, {}, gpu=no_gpu) == ["1 ssh session(s)"]
+    assert l4agent.busy(box.paths, T0 + l4agent.SESSION_GRACE_S - 1, {}, gpu=no_gpu) == ["1 ssh session(s)"]
+    assert l4agent.busy(box.paths, T0 + l4agent.SESSION_GRACE_S, {}, gpu=no_gpu) == []
+
+
 def test_the_measurement_lock_is_read_never_taken_and_a_waiter_is_not_a_holder(box):
     box.hold_measure(waiter=True)
     assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == []
@@ -201,6 +267,7 @@ def test_a_caller_racing_the_pause_cancels_it_and_the_clock_restarts(box):
 
     def login(fw):
         box.proc(40, "sshd", "sshd: dev@notty")  # logged in just before the fence went up
+        box.proc(41, "bash", "bash -c make", ppid=40)
 
     what, fw = tick(box, now, during_grace=login)
     assert what == "pause cancelled: 1 ssh session(s)" and not fw.closed and box.pause_calls() == 0
@@ -250,8 +317,10 @@ def test_a_pause_request_skips_the_wait_but_not_the_in_use_check(box):
     box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
     l4agent.write_json(box.paths.request, {"at": T0, "by": "k0"})
     box.proc(50, "sshd", "sshd: dev@notty")
+    box.proc(51, "bash", "bash -c make", ppid=50)
     what, _ = tick(box, T0 + 30)
     assert what.startswith("busy")
+    box.gone(51)
     box.gone(50)
     what, _ = tick(box, T0 + 90)
     assert what == "paused" and not box.paths.request.exists()
@@ -330,6 +399,7 @@ def test_a_leftover_fence_is_removed_whenever_no_pause_is_under_way(box):
     fw = FakeFence()
     fw.closed = True  # restored from somewhere, or left by a crash between close and pause
     box.proc(60, "sshd", "sshd: dev@notty")
+    box.proc(61, "bash", "bash -c make", ppid=60)
     what, fw = tick(box, T0, fw=fw)
     assert what.startswith("busy") and not fw.closed
 
@@ -362,9 +432,11 @@ def test_every_decision_is_logged_and_the_summary_counts_episodes_and_reasons(bo
     box.paths.state.mkdir()
     box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
     box.proc(70, "sshd", "sshd: dev@notty")
+    box.proc(71, "bash", "bash -c make", ppid=70)
     tick(box, T0 + 60)
     hid = l4agent.add_hold(box.paths, T0, T0 + 200, "timed block", "k0")
     tick(box, T0 + 120)
+    box.gone(71)
     box.gone(70)
     tick(box, T0 + 180)
     tick(box, T0 + 200 + l4agent.IDLE_S)  # would pause
@@ -387,11 +459,11 @@ def test_the_pause_relay_worker():
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
 
 
-def test_authenticated_connections_without_a_shell_count_and_status_ignores_its_own(box):
+def test_a_connection_with_nothing_running_in_it_does_not_count_and_status_ignores_its_own(box):
     box.proc(80, "sshd", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", uid=0)
     box.proc(81, "sshd", "sshd: dev [priv]", uid=0, ppid=80)
     box.proc(82, "sshd", "sshd: dev", ppid=81)  # ssh -N: authenticated, no session channel
-    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == ["1 ssh session(s)"]
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == []
     assert l4agent.preauth(l4agent.processes(box.paths)) == []
     box.proc(90, "python3", "python3 l4agent.py status", ppid=82)  # status asked over that connection
     assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu, me=90, observer=True) == []
@@ -414,8 +486,8 @@ def test_handshakes_accepted_before_the_fence_are_drained(box):
 
     def sleep(s):
         sleeps.append(s)
-        if len(sleeps) == 3:  # it authenticates while the agent waits
-            box.proc(85, "sshd", "sshd: dev@notty", ppid=83)
+        if len(sleeps) == 3:  # it authenticates while the agent waits; its command has not started yet
+            box.proc(85, "sshd", "sshd: dev@notty", ppid=83, start=started(now + 7))
             box.gone(84)
 
     fw = FakeFence()
@@ -502,10 +574,14 @@ def test_a_refused_or_unchecked_boot_keeps_the_last_trusted_fingerprint(box):
     assert l4agent.verify(box.paths, gpu=same_gpu, vk=lambda h: "1.4.351") == []
 
 
-def test_split_process_sshd_titles_count(box):
+def test_split_process_sshd_titles_count_with_a_command_in_them(box):
+    """OpenSSH 9.8 on: the root monitor and the user's process are both sshd-session; the command is the
+    user's process's child, as with "sshd:" before."""
     box.proc(80, "sshd", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", uid=0)
     box.proc(81, "sshd-session", "sshd-session: dev [priv]", uid=0, ppid=80)
     box.proc(82, "sshd-session", "sshd-session: dev@notty", ppid=81)
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == []
+    box.proc(83, "bash", "bash -c make", ppid=82, cpu=5000)  # inside the session: covered by it
     assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == ["1 ssh session(s)"]
 
 
@@ -741,10 +817,12 @@ def test_real_work_found_at_the_recheck_restarts_the_idle_clock(box):
 
     def login(fw):
         box.proc(40, "sshd", "sshd: dev@notty")
+        box.proc(41, "bash", "bash -c make", ppid=40)
 
     what, fw = tick(box, now, during_grace=login)
     assert what == "pause cancelled: 1 ssh session(s)" and box.clock()["last_activity"] == now + l4agent.GRACE_S
-    box.gone(40)  # it finished before the next tick
+    box.gone(41)  # it finished before the next tick
+    box.gone(40)
     assert tick(box, now + 60)[0].startswith("idle ")
 
 
