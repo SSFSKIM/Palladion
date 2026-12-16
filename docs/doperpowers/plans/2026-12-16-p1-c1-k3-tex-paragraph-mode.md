@@ -360,13 +360,18 @@ height and depth (`layout_items.cpp`, the typeset branch). A one-word `Tex` repo
 wide would push its neighbour across the frame. So a **natural paragraph** (`Tex`, `Title`
 and `BulletedList` in `center`, `None`, `flushleft` or `flushright`) is reported as
 follows:
-- **Outer width.** The union of the TFM boxes at their set positions, after the line's
-  glue is set: from the leftmost line's first box to the rightmost line's last box. It
+- **Outer width.** The union of the lines' material at its set positions, after each
+  line's glue is set: each line runs from its first box or kern to its last (its `\hbox`
+  natural width), and the outer box spans the leftmost such start to the rightmost end. It
   leaves out the exterior skips (`\leftskip`, `\rightskip`, `\parfillskip` and the
   shortfall they take) but not internal glue. In `Tex(r"A\hfil B")` the shortfall is shared
   by the margins and the `\hfil` (`paragraph.rs`'s glue set), so the box runs from A's left
   to B's right with the gap included. It is not `\hsize`. A one-word centred label is that
   word's width.
+  - Built as the line's material rather than a union of TFM boxes. The literal union is
+    wrong in two cases. It widens `caf\'e` to 17.22pt, because the accent's box overhangs
+    the next letter, where LaTeX gives 16.94447pt. And it drops an italic correction (a
+    kern), so the ink after `\textit{Recipe}` pokes out of the box.
 - **Origin.** The union's left edge on the first line's baseline. The height is the first
   line's height above it, and the depth runs to the last line's depth.
 - **One translation.** Every item's origin, every item's ink box and the result's ink box
