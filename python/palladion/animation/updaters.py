@@ -344,6 +344,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import dataclasses
 import dis
 import functools
 import inspect
@@ -494,15 +495,30 @@ class _Event:
 
 
 def _record(handle, event: _Event) -> None:
-    own = event.fn.__self__ if isinstance(event.fn, types.MethodType) and event.fn.__self__ is handle else None
+    if isinstance(event.fn, Attachment):
+        own = handle  # its carrier: a copy of the handle carries it (Manim's copy keeps the updater list)
+    else:
+        own = event.fn.__self__ if isinstance(event.fn, types.MethodType) and event.fn.__self__ is handle else None
     handle.__dict__.setdefault(_LOG, []).append((event, own))
 
 
+_BOUND = "_palladion_attachments_bound"  # id(logged attachment) -> its copy bound to this handle
+
+
 def _events(handle) -> list:
-    """The handle's record as events, a method bound to the handle bound to this one."""
+    """The handle's record as events, a method bound to the handle bound to this one, and an
+    attachment recorded on the handle it was copied from bound to this one (the same object
+    on every read, so a clear or a refusal can name it)."""
     out = []
     for e, own in handle.__dict__.get(_LOG, ()):
-        if own is not None and e.fn.__self__ is not own:
+        if isinstance(e.fn, Attachment):
+            if own is not None and e.fn.carrier() is not own:
+                bound = own.__dict__.setdefault(_BOUND, {})
+                got = bound.get(id(e.fn))
+                if got is None or got.carrier() is not own:
+                    got = bound[id(e.fn)] = dataclasses.replace(e.fn, carrier=weakref.ref(own))
+                e = _Event(e.kind, got, e.index, e.site, e.item, e.n, e.call, e.top, e.recursive)
+        elif own is not None and e.fn.__self__ is not own:
             e = _Event(e.kind, types.MethodType(e.fn.__func__, own), e.index, e.site, e.item, e.n, e.call, e.top,
                        e.recursive)
         out.append(e)

@@ -967,3 +967,21 @@ def test_a_fade_transform_of_a_follower_is_refused_until_a_row_places_it(cls, ca
     if carrier == "b" or cls == "FadeTransformPieces":  # (FadeTransform's source copy has its own row)
         assert "has no record of which copies" in text
     _fade_transform_scene(cls, carrier, remedy=True).to_wire()
+
+
+def _copied_follower(remedy: bool = False):
+    a = keyed(Square(0.5).shift(C.LEFT * 2), "a")
+    a.always.set_opacity(0.8)
+    b = keyed(a.copy().shift(C.RIGHT * 4), "b")
+    play = FadeOut(b, run_time=1)
+    return scene(a, b, timeline=around(b, play) if remedy else Sequential(play))
+
+
+def test_a_copy_of_a_follower_carries_the_follow_and_is_refused_under_its_fade():
+    """Manim's `copy` keeps the updater list, so the copy's fade is drawn from copies that
+    restore its opacity each frame (`x_copy_of_follower_fadeout`: live and held apart, 0.80):
+    the copy carries the attachment, bound to it, and is refused by name; the remedy builds."""
+    assert apart(release()["x_copy_of_follower_fadeout"]) > 0.5
+    text = refused(_copied_follower())
+    assert "<Square key='b'>.always.set_opacity(...)" in text, text
+    _copied_follower(remedy=True).to_wire()
