@@ -83,6 +83,9 @@ against the golden `tests/parity/goldens/tex_glyph_order.json`):
 - Constructs whose glyph counts differ from Manim's can agree only up to their pieces:
   brace and arrow assemblies (`\\underbrace`, `\\overbrace`, `\\xrightarrow`,
   `\\overrightarrow`), `\\boxed`, `\\neq`, `\\iint`, `\\vdots`, `vmatrix`'s bars.
+- Manim's own defects, where it draws fewer glyphs than LaTeX sets and we draw LaTeX's:
+  `n \\choose k` at the top of an equation loses its parentheses in Manim's `align*`,
+  and Manim's template drops a degree sign typed as its character (`90°`).
 """
 
 from __future__ import annotations
