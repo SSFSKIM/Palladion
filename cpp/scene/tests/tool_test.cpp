@@ -223,8 +223,8 @@ TEST(SceneTool, CostAndOpenPrintWhetherACameraFrameLeavesTheGroupResident) {
   EXPECT_NE(o.out.find("\"d19\": {\"carry\": \"on\""), std::string::npos) << o.out;
 }
 
-/// A curve reading a tracker that is constant until a tween over frames 16 to 20 of 24: M4's
-/// read-driven plot in small.
+/// A curve reading a tracker that is constant until a tween over the scene's last 19 frames (17 to
+/// 35 of 36): M4's read-driven plot in small.
 std::unique_ptr<Built> late_read_curve() {
   Package s;
   Spans span{s, {}};
@@ -254,8 +254,8 @@ TEST(SceneTool, CostAtRandomAccessAndAtTheFloor) {
                                : "\"mode\": {\"order\": \"random\", \"every_step\": false, \"memos\": true}"),
               std::string::npos)
         << c.out;
-    EXPECT_EQ(number_after(c.out, "\"frames_timed\"", "n1_describe"), 24) << c.out;
-    EXPECT_EQ(number_after(c.out, "\"frames_timed\"", "snapshot_and_frame_key"), 24) << c.out;
+    EXPECT_EQ(number_after(c.out, "\"frames_timed\"", "n1_describe"), 36) << c.out;
+    EXPECT_EQ(number_after(c.out, "\"frames_timed\"", "snapshot_and_frame_key"), 36) << c.out;
   }
   const std::vector<std::string> bad{PLD_SCENE_TOOL, "cost", file.path(), "--order", "sideways"};
   const Ran b = run_program(bad);
@@ -269,13 +269,13 @@ TEST(SceneTool, ThreadsDescribeEveryFrameAtEachThreadCount) {
   ASSERT_TRUE(built);
   const PackageFile file(built->file);
   ASSERT_FALSE(file.path().empty());
-  const std::vector<std::string> argv{PLD_SCENE_TOOL, "threads", file.path(), "--threads", "1,3,30", "--steps", "8"};
+  const std::vector<std::string> argv{PLD_SCENE_TOOL, "threads", file.path(), "--threads", "1,3,40", "--steps", "8"};
   const Ran r = run_program(argv);
   ASSERT_TRUE(r.ok()) << line_of(argv) << ": exit " << r.exit_code << "\n" << r.out;
   for (const std::string t : {"1", "3"}) {
     const std::string at = "{\"threads\": " + t + ",";
     ASSERT_NE(r.out.find(at), std::string::npos) << r.out;
-    const std::size_t done = r.out.find("\"frames_done\": {\"production\": 24, \"n1\": 24}", r.out.find(at));
+    const std::size_t done = r.out.find("\"frames_done\": {\"production\": 36, \"n1\": 36}", r.out.find(at));
     EXPECT_NE(done, std::string::npos) << r.out;
     EXPECT_GT(number_after(r.out, at, "misses"), 0) << r.out;  // the first worker's geometry memo, consulted
   }
@@ -288,7 +288,7 @@ TEST(SceneTool, ThreadsDescribeEveryFrameAtEachThreadCount) {
        at = row.find("\"geometry\": {\"made\": ", at + 1))
     ++workers;
   EXPECT_EQ(workers, 3u) << row;
-  EXPECT_NE(r.out.find("{\"threads\": 30, \"skipped\": \"more threads than frames\"}"), std::string::npos) << r.out;
+  EXPECT_NE(r.out.find("{\"threads\": 40, \"skipped\": \"more threads than frames\"}"), std::string::npos) << r.out;
   EXPECT_NE(r.out.find("{\"complete\": true,"), std::string::npos) << r.out;
 }
 
@@ -301,15 +301,13 @@ TEST(SceneTool, RerunsNameTheFramesAReadDrivenCurveRunsAgain) {
   const std::vector<std::string> argv{PLD_SCENE_TOOL, "reruns", file.path()};
   const Ran r = run_program(argv);
   ASSERT_TRUE(r.ok()) << line_of(argv) << ": exit " << r.exit_code << "\n" << r.out;
-  EXPECT_NE(r.out.find("\"ranges\": [[0, 0], [1"), std::string::npos) << r.out;  // frame 0, then from frame 16 on
   const std::size_t ranges = r.out.find("\"ranges\": [[0, 0], [");
   ASSERT_NE(ranges, std::string::npos) << r.out;
   const long long again = std::atoll(r.out.c_str() + ranges + std::string("\"ranges\": [[0, 0], [").size());
-  EXPECT_GE(again, 16) << r.out;
-  EXPECT_LE(again, 17) << r.out;
-  const long long ran = number_after(r.out, "\"frames\": 24", "frames_with_a_generator_run");
-  EXPECT_GE(ran, 4) << r.out;
-  EXPECT_LE(ran, 9) << r.out;
+  EXPECT_GE(again, 16) << r.out;  // nothing between the first frame and the tween
+  EXPECT_LE(again, 18) << r.out;
+  EXPECT_NE(r.out.find(", 35]]"), std::string::npos) << r.out;  // then every frame of the tween, to the last
+  EXPECT_EQ(number_after(r.out, "\"frames\": 36", "frames_with_a_generator_run"), 1 + 36 - again) << r.out;
   EXPECT_NE(r.out.find("\"complete\": true"), std::string::npos) << r.out;
 }
 

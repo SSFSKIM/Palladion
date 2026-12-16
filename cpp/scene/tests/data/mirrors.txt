@@ -1,0 +1,2 @@
+# D2's tripwire (mirrors_test.cpp): per mirrored region of cpp/eval/, its recorded digest. Edited only
+# after N1's side has read the change to the region (the plan's D2).

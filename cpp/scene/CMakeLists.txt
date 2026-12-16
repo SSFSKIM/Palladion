@@ -34,14 +34,15 @@ target_include_directories(pld_scene_key_contract PRIVATE "${CMAKE_SOURCE_DIR}/c
 # Records, hashes and their goldens, the bridge over K4's closed-form fixtures (S3's and K6's, by
 # their OBJECT libraries; nothing under tests/reference/ is edited), and validation.
 pld_test(pld_scene_test SOURCES tests/hashes_test.cpp tests/bridge_test.cpp tests/validate_test.cpp tests/leaf4_test.cpp tests/compose_test.cpp
-  tests/readers_census_test.cpp
+  tests/readers_census_test.cpp tests/mirrors_test.cpp
   DEPS pld_scene pld_scene_key_contract pld_closedform_s3 pld_closedform_k6)
 pld_scene_private_eval(pld_scene_test)
 # leaf4_test.cpp reads the many-input routine's prototype (src/blake3_many.h), N1's own.
 target_include_directories(pld_scene_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(pld_scene_test PRIVATE PLD_SCENE_GOLDENS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/golden_leaves.txt"
   PLD_SCENE_LEAF4_GOLDENS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/golden_leaf4.txt"
-  PLD_SCENE_CENSUS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/readers_census.txt" PLD_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+  PLD_SCENE_CENSUS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/readers_census.txt" PLD_SOURCE_ROOT="${CMAKE_SOURCE_DIR}"
+  PLD_SCENE_MIRRORS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/mirrors.txt")
 
 # The key's contract with N1's key, sections_digest.
 pld_test(pld_scene_key_contract_test SOURCES tests/key_contract_test.cpp DEPS pld_scene_key_contract)
