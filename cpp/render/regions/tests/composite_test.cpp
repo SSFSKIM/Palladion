@@ -18,6 +18,21 @@
 namespace palladion::render::regions {
 namespace {
 
+TEST(Composite, OneStepOffersAnExactLinearIntermediateForOutputFusion) {
+  graph::Registry r;
+  graph::register_today_kinds(r);
+  graph::register_engine_forms(r);
+  register_composite(r);
+  const auto* impl = r.implementation("engine.composite", "motion.composite");
+  ASSERT_TRUE(impl);
+  ASSERT_TRUE(impl->exec.pointwise);
+  EXPECT_EQ(impl->exec.pointwise->function, "compositePixel");
+  ASSERT_NE(r.form(kPicture), nullptr);
+  EXPECT_EQ(r.form(kPicture)->rounding, "exact");
+  EXPECT_EQ(impl->exec.pointwise->rounding, r.form(kPicture)->rounding);
+  for (const auto& m : impl->exec.modules) EXPECT_TRUE(m->noContract);
+}
+
 TEST(Composite, AppleDispatchBudgetChargesEveryStepAndPossibleRunClose) {
   using namespace graph;
   Registry r;
