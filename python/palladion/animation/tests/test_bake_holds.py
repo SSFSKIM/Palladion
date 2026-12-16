@@ -23,6 +23,9 @@ REMEDY = 'Scene(frame_clock="manim")'
 
 def _evaluate(make, pld_ir, tmp_path):
     samples = bake.record(make())
+    # These callbacks consume dt and their own working values. No
+    # boundary value is inferred or served from an animated clip.
+    assert samples.tracks and not samples.served
     scene = make()
     bake.provide(scene, samples)
     return golden.Evaluated(pld_ir, scene, tmp_path)
@@ -58,6 +61,28 @@ def test_release_hold(stem, i, clock, pld_ir, tmp_path):
             for obj, want in ((key, row.value), ("y", row.y_x)):
                 x = ev.points(obj, k)[:, 0]
                 assert abs((min(x) + max(x)) / 2 - want) * 135 < 1e-6
+
+
+def test_a_hold_routes_the_step_to_the_bake_not_the_traced_clock(pld_ir):
+    """The first floor_step row, and the same updater without its hold.
+
+    The held case executes CE's ordered calls, with no traced emission.
+    The unheld control is traceable and meets the clock's named refusal.
+    """
+    case = RP.cases("release_parity_floor_step")[0]
+    assert case["name"] == "H bare d=1 | step"
+    held, _ = release_grid.build_scene(RP, case)
+    held.frame_clock = "manim"
+    samples = bake.record(held)
+    track, = samples.tracks
+    assert track.prop == "translation" and not samples.served
+    assert [v[0] for v in track.values[:-1]] == pytest.approx([r.value for r in RP.rows(case)])
+
+    unheld, _ = release_grid.build_scene(RP, case)
+    unheld.frame_clock = "manim"
+    unheld.timeline = Sequential(Wait(1), Wait(1))
+    with pytest.raises(UpdaterRefused, match="frame_clock"):
+        bake.record(unheld)
 
 
 def _counter_scene(**kw):
