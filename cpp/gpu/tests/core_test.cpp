@@ -7263,5 +7263,52 @@ TEST(Budget, AGrowthForAGraphsLeastFigureIsFoundHoweverManyThresholdsItCrosses) 
     EXPECT_EQ(b.used(), b.limit());
 }
 
+// The idle trim during an admission's makes (a defect at main, found by the hosted fix; forced on trace): a frame
+// budget of 96 MiB, the reclaim thread off and its idle delay zero; a 4K frame asks 32 MiB scratch and 64 MiB textures.
+// Its scratch chunk is made, then its textures chunk is held before its make while a reclaim runs on another thread,
+// held after its frees. At main the made scratch chunk sat idle for the call's retry and the device looked idle (no
+// frame in flight), so the idle step trimmed it beyond the 16 MiB floor; still counted until its free completed, it
+// left the retry at the bound, told to wait: a spurious refusal. Under the whole-request commit the call is a frame in
+// flight from its commit and its made chunk is no idle chunk: nothing is trimmed and it commits.
+TEST(FramePool, TheIdleTrimTakesNothingOfAnAdmissionBetweenItsMakes) {
+    DeviceOptions o;
+    o.budgets.frame = 96 * MiB;
+    o.reclaimIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Made);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 32 * MiB, r.textures = 64 * MiB;
+        got = f.d().admit(f.d().frameBudget(), r);
+    });
+    bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
+    if (parked) {
+        core.armPark(detail::Core::ParkPoint::Growth);
+        core.releasePark(detail::Core::ParkPoint::Made);
+        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the textures chunk about to be made
+    }
+    std::thread reclaimer;
+    bool held = false;
+    if (parked) {
+        core.armPark(detail::Core::ParkPoint::Freed);
+        reclaimer = std::thread([&] { f.d().reclaim(); });
+        held = core.waitParked(detail::Core::ParkPoint::Freed, 5000);  // its frees made, not yet counted
+    }
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    core.releasePark(detail::Core::ParkPoint::Made);
+    admitter.join();
+    core.releasePark(detail::Core::ParkPoint::Freed);
+    if (reclaimer.joinable()) reclaimer.join();
+    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
+    EXPECT_TRUE(held) << "the reclaim did not run during the makes";
+    EXPECT_EQ(f.t->framePool().freed, 0u) << "the idle trim freed a chunk of the admission in progress";
+    ASSERT_TRUE(got.frame) << "a spurious refusal: " << got.what;
+    EXPECT_EQ(got.frame->reserved(), 96 * MiB);
+    EXPECT_EQ(f.t->framePool().made, 2u);
+    got.frame->release();
+}
+
 }  // namespace
 }  // namespace palladion::gpu
