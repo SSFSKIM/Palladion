@@ -26,7 +26,7 @@ COPY = (r"is called at frame \d+ on the copy of <(Dot|Square)> that .* animates 
         r"also changes what Manim draws: the object stops following during that play\)\.$")
 HOLD = r"suspends it within its window: a bake does not step around a hold yet\.$"
 READ = (r"BAKE_ANIMATED_READ: the updater \w+ at \S+\.py:\d+ writes translation of Dot from .*, which reads .*, a "
-        r"box or position of an object an animation moves; the bake records numbers each frame\. Read a ValueTracker "
+        r"box or position of an object an animation moves\. Read a ValueTracker "
         r"that the same animation moves, with get_value\(\), not the object's box or position\.")
 # a step relative to its object's own position after a play moved it: served there, and then written by the step
 # itself (M1b's refusal of a served reach that a bake writes into)
