@@ -45,3 +45,71 @@ equally within each endpoint. Regret charges the measured excess time of
 the forecast's choice. If mirrored differences span zero, leave the winner
 and regret unknown. These intervals show the observed spread, not a
 confidence interval.
+
+## Results, 2026-12-16
+
+**Both forecasts chose redraw on both shots. Neither reliably predicted
+how long it would take.** Both reversed the policy advantage previously
+seen on the short 1080p Cross-pollination example; that earlier
+comparison was a separate sitting on a different physical host. The
+two new comparisons ran alone on a second NVIDIA L4, on one boot with
+the same binary, separate validation and timing per shot. Compare
+policies within each sitting. Do not infer a cadence or device effect.
+
+| Shot | Redraw: first + edit (s) | Cache: first + edit (s) | Extra cache seconds, two mirrored blocks |
+|---|---:|---:|---:|
+| [recap](recap.json) | 5.747 + 5.334 | 8.320 + 7.695 | 4.912–4.956 |
+| [physics](physics.json) | 10.137 + 9.553 | 14.273 + 13.766 | 7.994–8.704 |
+
+| Shot, policy | Actual both (s) | Length (s, error) | Family and counts (s, error) |
+|---|---:|---:|---:|
+| recap, redraw | 11.08 | 10.99 (−0.8%) | 6.35 (−42.7%) |
+| recap, cache | 16.01 | 20.30 (+26.8%) | 11.69 (−27.0%) |
+| physics, redraw | 19.69 | 8.48 (−56.9%) | 73.37 (+272.6%) |
+| physics, cache | 28.04 | 15.66 (−44.1%) | 81.99 (+192.4%) |
+
+Length got the **order** of the shots wrong. Physics is shorter but
+requires 1,103 new draws per redraw file vs 776 for recap. The
+count-based forecast got that order right but transferred a much too
+high price per draw from another illustration. Choosing redraw always
+would also have lost zero seconds on these two shots. This is not
+evidence that either predictor has learned a general decision rule.
+
+All 450 and 116 eligible prior keys hit respectively. The cache path
+still read back 758 + 308 pictures on recap and 1,041 + 925 on physics,
+8.84 and 16.31 GB respectively vs zero cache readback on redraw. This
+does not isolate the cost of readback. One extra uncached original each
+took 5.80 and 9.55 s through file close but **34.48 and 39.17 s through
+verification**. Do not add the nested stage clocks or infer a tail
+distribution from one probe.
+
+## Did the files change?
+
+For each version, all eight timed files matched the validation clip
+byte for byte, as did the additional original probe. The [recap](recap.frames.json.gz)
+and [physics](physics.frames.json.gz) series retain the per-position
+K4 measurements (`first`, `edit`) against each version's own pre-encode
+NV12. All 70 and 54 comparison windows respectively passed; the
+overlapping boundary picture is counted once. These are codec errors,
+not fidelity to an independent rendering reference.
+
+- Recap: in each version, 673 adjacent source pairs were identical,
+  ten more than the renderer's 663 reused positions. Decoded luma changed
+  on 664. Original median held change was 0.0051 code values RMS, maximum
+  0.6664 at position 1,140 (zero-based). Its eight largest held changes
+  all fall on multiples of 60. This suggests checking two-second encoder
+  boundaries; it does not establish frame type or visible flicker.
+- Physics: all seven holds changed on decode in both versions. The worst
+  held luma change was at position 600: 0.8172 original, 0.8242 edit.
+
+Run `python3 -m pytest perf/c11/test_screen30.py` in the test environment
+to recompute the scores from the eight takes and check the plane and
+temporal summaries. The extracts preserve run IDs and hashes, not the
+original videos or the full gate records; they cannot recertify isolation
+or rerun the decoder.
+
+Across this and the [prior campaign](../confidence.md), four distinct
+originals cover 99.7 of 770.4 development seconds (12.9%), four origin
+groups, still just math and illustration. Neither native 3D nor mixed
+delivery has been measured in this screen. There is still no independent
+production test here.
