@@ -79,6 +79,33 @@ Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,
     return sum;
 }
 
+// A separating axis of the middle triangle is tested against all three
+// Bernstein controls of every projected vertex. If separated, their entire
+// convex hull misses the pixel, hence so does the interpolant used by at().
+bool sweptOverlap(const Motion& face,int x,int y,Counts& w) {
+    auto& p=face.p;
+    for(int k=0;k<3;k++){
+        V tangent=p[1].p[k]-p[1].p[(k+1)%3];
+        V axis={tangent.y,-tangent.x,0};
+        double radius=.5*(abs(axis.x)+abs(axis.y));
+        V centre={x+.5,y+.5,0};
+        bool below=true,above=true;
+        for(int j=0;j<3;j++){
+            double a=dot(axis,p[0].p[j]-centre);
+            double b=dot(axis,p[1].p[j]-centre);
+            double c=dot(axis,p[2].p[j]-centre);
+            double m=2*b-(a+c)/2;
+            w.hulls++;
+            below &= max({a,m,c}) < -radius-1e-9;
+            above &= min({a,m,c}) > radius+1e-9;
+            if(!below && !above) break;
+        }
+        if(below||above) return false;
+    }
+    return true;
+}
+
+template<bool tight=false>
 Film silhouette(Spatial& s,Scene scene,double duration,int x,int y) {
     int i=(x-s.c.x)*s.pitch,j=(y-s.c.y)*s.pitch;
     double low=1,high=0;
@@ -104,13 +131,18 @@ Film silhouette(Spatial& s,Scene scene,double duration,int x,int y) {
         delta=max(delta,hi[k]-lo[k]);
     if(delta>.25*high){
         int count=0;
+        vector<Motion> local;
         for(auto& face:s.faces){
             s.w.edges++;
-            count+=face.box.overlaps(x,y,1);
+            if(!face.box.overlaps(x,y,1)) continue;
+            if(tight && !sweptOverlap(face,x,y,s.w)) continue;
+            if(tight) local.push_back(face);
+            ++count;
+            if(tight && count>8) break;
         }
         if(count<=8){
             s.w.areaPixels++;
-            return integrateCell(s.faces,scene,duration,x,y,2,s.w,&s);
+            return integrateCell(tight?local:s.faces,scene,duration,x,y,2,s.w,&s);
         }
     }
     return s.cell(i,j,s.pitch,1);

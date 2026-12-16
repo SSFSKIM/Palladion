@@ -122,6 +122,9 @@ void study(Crop c,int space,int time) {
     compare("layers",run(c,[&](int i,Counts& w){
         return swept(c,i,2,w,true,1,1,Policy::tangent,silhouette,true);
     }),ref,opening);
+    compare("hull",run(c,[&](int i,Counts& w){
+        return swept(c,i,2,w,true,1,1,Policy::tangent,silhouette<true>,true);
+    }),ref,opening);
     for(int panels:{1,2,4,8}) compare("P"+to_string(2*panels),run(c,[&](int i,Counts& w){
         return integrateArea(c,i,panels,w);
     }),ref,opening);
