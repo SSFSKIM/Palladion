@@ -4788,9 +4788,10 @@ TEST(FramePool, AGrowthMadeLeavesNoCallForALaterRefusal) {
 }
 
 // An admission refused at the pool's bound after taking a larger idle chunk for one part (and none serving the next)
-// gives it back idle and marks pressure: the reclaim step frees it, below the floor it keeps at an idle point, and the
-// waiter is called. Without the mark the sole idle chunk stays under the floor and no credit is owed: a wait for good.
-TEST(FramePool, AnAdmissionRolledBackAtTheBoundMarksPressureAndIsCalled) {
+// opens its need, and the chunk (which serves it not) goes to its free: the reclaim step frees it, below the floor it
+// keeps at an idle point, and the waiter is called. Without the need the sole idle chunk stays under the floor and no
+// credit is owed: a wait for good.
+TEST(FramePool, AnAdmissionRolledBackAtTheBoundOpensANeedAndIsCalled) {
     DeviceOptions o;
     o.budgets.frame = 1 * MiB;
     Fixture f(DeviceClass::VulkanCore, o);
@@ -4816,9 +4817,10 @@ TEST(FramePool, AnAdmissionRolledBackAtTheBoundMarksPressureAndIsCalled) {
 // frame goes through, leaving its chunk idle. Then each attempt admits a 1 MiB producer, which is lent the idle 4 MiB
 // chunk at the bound, and a 1 MiB frame that reads the producer's product, which waits at the bound with nothing idle.
 // The owner reclaims (nothing to free), unwinds the attempt (the producer released: the chunk idle again) and reclaims
-// at that idle point. The refusal with nothing idle is pressure, held across the reclaim that freed nothing, so the
-// second reclaim frees the chunk under the floor and the next attempt's round submits. Without the held mark the idle
-// floor keeps the chunk, the next attempt is lent it again, and the unwind cycles.
+// at that idle point. The reader's refusal with nothing idle opens its need, which its unit holds across the unwind
+// and presents to the retry: the chunk the unwind lets go serves no open need while that need is unserved, so it goes
+// to its free (under the floor), and the next attempt's round submits. Without the need the idle floor keeps the
+// chunk, the next attempt is lent it again, and the unwind cycles.
 TEST(FramePool, TheLoopsSmallestWorldSubmitsAfterOneUnwind) {
     DeviceOptions o;
     o.budgets.frame = 4 * MiB;
@@ -4833,6 +4835,7 @@ TEST(FramePool, TheLoopsSmallestWorldSubmitsAfterOneUnwind) {
     int unwinds = 0;
     bool submitted = false;
     Serial produced = 0, readAt = 0;
+    Admission reader;  // the reader's unit: its need lives across the unwind and is presented to the retry
     for (int attempt = 0; attempt < 4 && !submitted; ++attempt) {
         Admission producer = f.d().admit(f.d().frameBudget(), unit);
         ASSERT_TRUE(producer.frame) << producer.what;
@@ -4840,7 +4843,7 @@ TEST(FramePool, TheLoopsSmallestWorldSubmitsAfterOneUnwind) {
         pb.compute({{pb.product(true), W, kStageCompute}, {pb.scratch(1 * MiB), W, kStageCompute}});
         auto made = f.record(producer.frame, pb.build(), Bindings{{{p, 0, nullptr, 0}}});
         ASSERT_EQ(made->state(), RecordingState::Recording) << made->refusal();
-        Admission reader = f.d().admit(f.d().frameBudget(), unit);
+        reader = detail::admitPresenting(f.d(), f.d().frameBudget(), unit, reader);
         if (reader.frame) {
             Builder rb;
             rb.compute({{rb.product(false), R, kStageCompute}, {rb.scratch(1 * MiB), W, kStageCompute}});
@@ -4859,17 +4862,19 @@ TEST(FramePool, TheLoopsSmallestWorldSubmitsAfterOneUnwind) {
         const Reclaimed none = f.d().reclaim();  // nothing idle: it frees nothing
         ASSERT_TRUE(none);
         EXPECT_EQ(none.freed(), 0u);
-        EXPECT_FALSE(none.pressure) << "nothing idle under the mark: no pressure step";
-        // The self-unwind: the attempt's producer goes, unsubmitted, and its chunk goes back idle.
+        EXPECT_FALSE(none.pressure) << "nothing idle under the open need: no pressure step";
+        // The self-unwind: the attempt's producer goes, unsubmitted, and its chunk goes to its free, not idle (the
+        // reader's need is unserved, and a 4 MiB chunk does not serve it).
         made.reset();
         producer.frame->release();
         producer.frame.reset();
         ++unwinds;
-        ASSERT_EQ(f.t->framePool().idleBytes, 4 * MiB);
+        EXPECT_EQ(f.t->framePool().idleBytes, 0u);
+        EXPECT_EQ(detail::poolView(f.d(), f.d().frameBudget()).retiring, 4 * MiB);
         const Reclaimed at = f.d().reclaim();  // at an idle point
         ASSERT_TRUE(at);
         if (attempt == 0) {
-            EXPECT_TRUE(at.pressure) << "the mark the refusal set, held across the reclaim that freed nothing";
+            EXPECT_TRUE(at.pressure) << "the free the reader's open need started";
             EXPECT_EQ(at.frameBytes[size_t(FrameKind::Scratch)], 4 * MiB);
             EXPECT_EQ(at.frameChunks, 1u);
             EXPECT_EQ(at.freed(), 4 * MiB);
@@ -4904,10 +4909,9 @@ TEST(FramePool, AFrameLentALargerChunkHoldsMoreThanItsCharge) {
     EXPECT_EQ(lent->held(), 0u) << "a finished frame holds no chunk";
 }
 
-// The stale mark's cost: a refusal at the bound marks pressure, and the room then comes back another way (a release).
-// The mark stays, so the next reclaim step with idle chunks frees them once; after that a steady loop reuses its chunks
-// with no further pressure step, the pool stable.
-TEST(FramePool, AStaleMarkCostsOnePressureStepAndTheLoopIsSteadyAfter) {
+// No stale pressure: a refusal at the bound opens its owner's need, and once its retry is served the need closes. A
+// steady loop after it reuses its chunks with no pressure step, the pool stable.
+TEST(FramePool, AServedNeedLeavesNoPressureAndTheLoopIsSteadyAfter) {
     DeviceOptions o;
     o.budgets.frame = 8 * MiB;
     Fixture f(DeviceClass::VulkanCore, o);
@@ -4918,32 +4922,32 @@ TEST(FramePool, AStaleMarkCostsOnePressureStepAndTheLoopIsSteadyAfter) {
     Reservation two;
     two.scratch = 2 * MiB;
     Admission c = f.d().admit(f.d().frameBudget(), two);
-    ASSERT_FALSE(c.frame || c.never) << c.what;  // at the bound with nothing idle: marked
-    a->release();
-    c = f.d().admit(f.d().frameBudget(), two);  // lent the chunk `a` let go: the room came back by a release
+    ASSERT_FALSE(c.frame || c.never) << c.what;  // at the bound with nothing idle: its need opens
+    a->release();  // the 8 MiB chunk serves no open need while c's is unserved: to its free
+    const Reclaimed freed = f.d().reclaim();
+    EXPECT_TRUE(freed.pressure);
+    EXPECT_EQ(freed.frameBytes[size_t(FrameKind::Scratch)], 8 * MiB);
+    c = detail::admitPresenting(f.d(), f.d().frameBudget(), two, c);  // the room came back: served, the need closed
     ASSERT_TRUE(c.frame) << c.what;
     c.frame->release();
     a.reset(), c.frame.reset();
+    EXPECT_TRUE(detail::poolView(f.d(), f.d().frameBudget()).needs.empty());
     const uint64_t pressureFrees = detail::coreOf(f.d()).reclaimStats().pressureFrees;
     int pressureSteps = 0;
-    uint64_t made = 0, freed = 0;
+    uint64_t made = 0, freedChunks = 0;
     for (int i = 0; i < 60; ++i) {
         ASSERT_NE(frameOf(f, 4 * MiB), 0u);
         f.t->completeAll();
         const Reclaimed r = f.d().reclaim();
         ASSERT_TRUE(r);
         pressureSteps += r.pressure;
-        if (i == 0) {
-            EXPECT_TRUE(r.pressure) << "the stale mark acted on at the first step with idle chunks";
-            EXPECT_EQ(r.frameBytes[size_t(FrameKind::Scratch)], 8 * MiB);
-        }
-        if (i == 2) made = f.t->framePool().made, freed = f.t->framePool().freed;
+        if (i == 0) made = f.t->framePool().made, freedChunks = f.t->framePool().freed;
     }
-    EXPECT_EQ(pressureSteps, 1);
-    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, pressureFrees + 1) << "the idle 8 MiB chunk, once";
-    EXPECT_EQ(f.t->framePool().made, made) << "the loop made chunks after the one pressure step";
-    EXPECT_EQ(f.t->framePool().freed, freed) << "the loop freed chunks after the one pressure step";
-    EXPECT_EQ(f.t->framePool().bytes, 4 * MiB);
+    EXPECT_EQ(pressureSteps, 0);
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, pressureFrees);
+    EXPECT_EQ(f.t->framePool().made, made) << "the loop made chunks after its first frame";
+    EXPECT_EQ(f.t->framePool().freed, freedChunks) << "the loop freed chunks";
+    EXPECT_EQ(f.t->framePool().bytes, 6 * MiB) << "c's 2 MiB chunk and the loop's 4 MiB one, under the floor";
 }
 
 // Each figure of Reclaimed counts what this call freed, under its own name: frame-pool chunks by kind (a free of one
@@ -4976,7 +4980,7 @@ TEST(FramePool, ReclaimedCountsEachFreeUnderItsOwnKind) {
     ASSERT_TRUE(whole);
     whole->release();
     whole.reset();
-    // A lowered limit marks the frame root's pressure: its idle chunks go, whatever the floor; staging and kept ranges
+    // A lowered limit puts the frame root's pool over it: its idle chunks go, whatever the floor; staging and kept ranges
     // are no pool's and stay under the floor; what was retired is freed.
     f.d().frameBudget().setLimit(1 * KiB);
     const Reclaimed r = f.d().reclaim();
@@ -5049,28 +5053,28 @@ TEST(FramePool, AReclaimRefusedOnTheFramePathIsNotAllowedAndFreesNothing) {
     f.d().frameBudget().setLimit(64 * MiB);
 }
 
-// A refusal at the pool's bound marks the root's pressure on each path that meets the bound: an admission, a
-// record-time placement, a growth whose bytes do not fit under the bound, and a staged copy refused by the resident
-// budget's limit. Each comes with nothing idle under the root, so a reclaim then frees nothing and is no pressure step;
-// the mark is held, and once a chunk goes idle under the root (below the 16 MiB floor) the next step frees it as one.
-// Unmarked, the floor keeps that chunk.
+// A refusal at the pool's bound opens a need on each path that meets the bound: an admission, a record-time placement,
+// and a growth whose bytes do not fit under the bound. Each comes with nothing idle under the root, so a reclaim then
+// frees nothing and is no pressure step; the need stays open while its owner lives, and a chunk let go under the root
+// (below the 16 MiB floor) that serves it not goes to its free, which the next step completes. With no need the floor
+// keeps that chunk.
 namespace {
-void expectHeldMark(Fixture& f, const std::function<void()>& letGo, uint64_t idleBytes, FrameKind kind,
+void expectOpenNeed(Fixture& f, const std::function<void()>& letGo, uint64_t idleBytes, FrameKind kind,
                     const char* path) {
     SCOPED_TRACE(path);
     const Reclaimed none = f.d().reclaim();
     EXPECT_TRUE(none);
-    EXPECT_FALSE(none.pressure) << "nothing idle under the mark: no pressure step";
+    EXPECT_FALSE(none.pressure) << "nothing idle under the open need: no pressure step";
     EXPECT_EQ(none.freed(), 0u);
     letGo();
     const Reclaimed r = f.d().reclaim();
-    EXPECT_TRUE(r.pressure) << "the refusal's mark, held across the reclaim that freed nothing";
+    EXPECT_TRUE(r.pressure) << "the refusal's need, open across the reclaim that freed nothing";
     EXPECT_EQ(r.frameBytes[size_t(kind)], idleBytes);
     EXPECT_EQ(r.frameChunks, 1u);
 }
 }  // namespace
 
-TEST(FramePool, AnAdmissionRefusedAtTheBoundWithNothingIdleMarksPressure) {
+TEST(FramePool, AnAdmissionRefusedAtTheBoundWithNothingIdleOpensANeed) {
     DeviceOptions o;
     o.budgets.frame = 4 * MiB;
     Fixture f(DeviceClass::VulkanCore, o);
@@ -5083,10 +5087,10 @@ TEST(FramePool, AnAdmissionRefusedAtTheBoundWithNothingIdleMarksPressure) {
     const Admission a = f.d().admit(f.d().frameBudget(), r);
     ASSERT_FALSE(a.frame || a.never) << a.what;
     EXPECT_NE(a.what.find("at its bound"), std::string::npos) << a.what;
-    expectHeldMark(f, [&] { whole->release(); }, 4 * MiB, FrameKind::Scratch, "admission");
+    expectOpenNeed(f, [&] { whole->release(); }, 4 * MiB, FrameKind::Scratch, "admission");
 }
 
-TEST(FramePool, APlacementRefusedAtTheBoundWithNothingIdleMarksPressure) {
+TEST(FramePool, APlacementRefusedAtTheBoundWithNothingIdleOpensANeed) {
     DeviceOptions o;
     o.budgets.frame = 4 * MiB;
     Fixture f(DeviceClass::VulkanCore, o);
@@ -5100,11 +5104,12 @@ TEST(FramePool, APlacementRefusedAtTheBoundWithNothingIdleMarksPressure) {
     auto rec = f.d().record(frame, b.build());
     ASSERT_EQ(rec->state(), RecordingState::Refused);
     EXPECT_EQ(rec->refusalKind(), RefusalKind::Physical) << rec->refusal();
+    // The refused recording owns its need: held through the release, as its owner's retry would hold it.
+    expectOpenNeed(f, [&] { frame->release(); }, 4 * MiB, FrameKind::Scratch, "placement");
     rec.reset();
-    expectHeldMark(f, [&] { frame->release(); }, 4 * MiB, FrameKind::Scratch, "placement");
 }
 
-TEST(FramePool, AGrowthThatWaitsPastTheBoundWithNothingIdleMarksPressure) {
+TEST(FramePool, AGrowthThatWaitsPastTheBoundWithNothingIdleOpensANeed) {
     DeviceOptions o;
     o.budgets.frame = 8 * MiB;
     Fixture f(DeviceClass::VulkanCore, o);
@@ -5121,15 +5126,15 @@ TEST(FramePool, AGrowthThatWaitsPastTheBoundWithNothingIdleMarksPressure) {
     ASSERT_EQ(f.t->framePool().idleChunks, 0u);
     bool granted = false;
     EXPECT_EQ(two.frame->grow(kWholeFrame, 768 * KiB, [&](bool g, const std::string&) { granted = g; }), Grow::Waiting);
-    expectHeldMark(f, [&] { one.frame->release(); }, 4 * MiB, FrameKind::Scratch, "growth");
+    expectOpenNeed(f, [&] { one.frame->release(); }, 4 * MiB, FrameKind::Scratch, "growth");
     EXPECT_TRUE(granted) << "the release gave the child room";
     two.frame->release();
 }
 
-// A staged copy refused by the resident budget's limit sets no mark: idle chunks are not in Budget::used(), so no
+// A staged copy refused by the resident budget's limit opens no need: idle chunks are not in Budget::used(), so no
 // reclaim could change that answer (its wait is on the credit its ticket names). The root's idle chunk then stays
 // under the floor.
-TEST(FramePool, AStagedCopyRefusedByTheResidentBudgetSetsNoMark) {
+TEST(FramePool, AStagedCopyRefusedByTheResidentBudgetOpensNoNeed) {
     Fixture f;  // a resident budget of 64 KiB
     auto range = f.d().allocate(f.d().residentBudget(), 32 * KiB, "big");
     ASSERT_EQ(range->state(), RangeState::Allocated);
@@ -5143,16 +5148,17 @@ TEST(FramePool, AStagedCopyRefusedByTheResidentBudgetSetsNoMark) {
     a.frame->release();
     const Reclaimed rec = f.d().reclaim();
     EXPECT_TRUE(rec);
-    EXPECT_FALSE(rec.pressure) << "a budget refusal marked the resident root";
+    EXPECT_FALSE(rec.pressure) << "a budget refusal opened a need under the resident root";
     EXPECT_EQ(rec.freed(), 0u);
     EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, 0u);
 }
 
-// A placement of another kind made fresh under a marked root does not clear the mark the lent chunk still needs: a 4.5
-// MiB root lends its idle 4 MiB scratch chunk to an attempt of 1 MiB; the sibling's 1 MiB waits and marks (scratch,
-// 1 MiB); a 256 KiB stream region then made fresh in the first frame fits, and serves nothing the sibling needs. After
-// the unwind the reclaim is a pressure step that frees both chunks, and the next attempt is admitted whole.
-TEST(FramePool, AFreshChunkThatServesAnotherNeedLeavesTheMark) {
+// A chunk of another kind made fresh under a root with an open need leaves that need unserved: a 4.5 MiB root lends
+// its idle 4 MiB scratch chunk to an attempt of 1 MiB; the sibling's 1 MiB waits and opens its need (scratch, 1 MiB);
+// a 256 KiB stream region then made fresh in the first frame fits, and serves nothing the sibling needs. At the unwind
+// the scratch chunk goes to its free (which serves the need: the stream chunk stays idle), the reclaim is a pressure
+// step that frees it, and the next attempt is admitted whole.
+TEST(FramePool, AFreshChunkOfAnotherKindLeavesTheNeedUnserved) {
     DeviceOptions o;
     o.budgets.frame = 4 * MiB + 512 * KiB;
     Fixture f(DeviceClass::VulkanCore, o);
@@ -5169,14 +5175,17 @@ TEST(FramePool, AFreshChunkThatServesAnotherNeedLeavesTheMark) {
     first.frame->release();
     first.frame.reset();
     const Reclaimed r = f.d().reclaim();
-    EXPECT_TRUE(r.pressure) << "the stream chunk made fresh cleared the scratch need's mark";
+    EXPECT_TRUE(r.pressure) << "the stream chunk made fresh closed the scratch need";
     EXPECT_EQ(r.frameBytes[size_t(FrameKind::Scratch)], 4 * MiB);
-    EXPECT_EQ(r.frameBytes[size_t(FrameKind::Stream)], 256 * KiB);
+    // The scratch chunk's free alone serves the sibling's need (room for 1 MiB under the bound): the stream chunk
+    // stays idle.
+    EXPECT_EQ(r.frameBytes[size_t(FrameKind::Stream)], 0u);
+    EXPECT_EQ(f.t->framePool().idleBytes, 256 * KiB);
     Admission again = f.d().admit(f.d().frameBudget(), unit), beside = f.d().admit(f.d().frameBudget(), unit);
     EXPECT_TRUE(again.frame && beside.frame) << again.what << beside.what;
 }
 
-// A chunk made outside the lock for a call's retry is that retry's: a reclaim under a mark another call set meanwhile
+// A chunk made outside the lock for a call's retry is that retry's: a reclaim under a need another call opened meanwhile
 // does not free it, and the retry takes it (one chunk made, none freed).
 TEST(FramePool, AChunkMadeForARetryIsNotReclaimedBeforeTheRetryTakesIt) {
     DeviceOptions o;
@@ -5211,8 +5220,8 @@ TEST(FramePool, AChunkMadeForARetryIsNotReclaimedBeforeTheRetryTakesIt) {
 
 // A pressure step whose free the backend holds until a serial: the call that started it counts it as deferred (room
 // the serial's completion brings), not as freed; the later step that finds it released counts nothing (no call counts
-// bytes another started), acknowledges it in the pool, and the mark the first step acted on is cleared then. So a
-// chunk that goes idle after it stays pooled under the floor. Two backends' forms: the trace device's held free, which
+// bytes another started) and acknowledges it in the pool. The room it gives back serves the open needs, so a chunk
+// that goes idle after it stays pooled under the floor. Two backends' forms: the trace device's held free, which
 // the later ask releases, and Metal's park, which the device releases as the serial completes and the later ask only
 // acknowledges (TraceDevice::parkFrees).
 namespace {
@@ -5228,7 +5237,7 @@ void heldPressureFree(bool park) {
     ASSERT_TRUE(lent);
     Reservation unit;
     unit.scratch = 1 * MiB;
-    const Admission waits = f.d().admit(f.d().frameBudget(), unit);  // at the bound with nothing idle: marked
+    const Admission waits = f.d().admit(f.d().frameBudget(), unit);  // at the bound with nothing idle: its need opens
     ASSERT_FALSE(waits.frame || waits.never) << waits.what;
     // Work in flight on another root, which the backend's free of the chunk waits behind.
     Reservation small;
@@ -5266,23 +5275,23 @@ void heldPressureFree(bool park) {
     for (uint64_t x : acknowledged.deferredBytes) EXPECT_EQ(x, 0u);
     EXPECT_EQ(f.t->framePool().bytes, 512 * KiB) << "the pool's bound not given the room back";
     EXPECT_TRUE(room);
-    // The mark the first step acted on went with its free: a second chunk going idle now stays under the floor.
+    // The room back serves every open need: a second chunk going idle now stays under the floor.
     second->release();
     const Reclaimed after = f.d().reclaim();
-    EXPECT_FALSE(after.pressure) << "the mark outlived the free that answered it";
+    EXPECT_FALSE(after.pressure) << "pressure outlived the free that served the needs";
     EXPECT_EQ(f.t->framePool().idleBytes, 512 * KiB);
     if (park) f.t->parkFrees(0);
     else f.t->holdFrees(0);
 }
 }  // namespace
 
-TEST(FramePool, AHeldPressureFreeIsDeferredAndClearsItsMarkWhenItCompletes) { heldPressureFree(false); }
-TEST(FramePool, AParkedPressureFreeIsDeferredAndClearsItsMarkWhenItCompletes) { heldPressureFree(true); }
+TEST(FramePool, AHeldPressureFreeIsDeferredAndCountedOnce) { heldPressureFree(false); }
+TEST(FramePool, AParkedPressureFreeIsDeferredAndCountedOnce) { heldPressureFree(true); }
 
-// The reclaim thread acts on a held mark only when something is idle under its root: a mark with nothing idle makes
-// no step (it does not spin), and a chunk going idle under the marked root wakes it, which frees that chunk under the
-// floor (the idle step's delay set far off, so only the pressure step can).
-TEST(FramePool, TheReclaimThreadStepsOnAHeldMarkOnlyWhenAChunkIsIdleUnderIt) {
+// The reclaim thread acts for an open need only when a chunk goes to its free: a need with nothing idle makes no step
+// (it does not spin), and a chunk let go under its root wakes it, which frees that chunk under the floor (the idle
+// step's delay set far off, so only the pressure step can).
+TEST(FramePool, TheReclaimThreadStepsForAnOpenNeedOnlyWhenAChunkGoesToItsFree) {
     DeviceOptions o;
     o.budgets.frame = 4 * MiB;
     o.reclaimIdleMs = 600000;
@@ -5298,16 +5307,537 @@ TEST(FramePool, TheReclaimThreadStepsOnAHeldMarkOnlyWhenAChunkIsIdleUnderIt) {
     const auto& core = detail::coreOf(f.d());
     const uint64_t runs = core.reclaimStats().runs;
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    EXPECT_EQ(core.reclaimStats().runs, runs) << "a held mark with nothing idle under it ran a step";
+    EXPECT_EQ(core.reclaimStats().runs, runs) << "an open need with nothing idle under it ran a step";
     whole->release();
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (f.t->framePool().freed == 0 && std::chrono::steady_clock::now() < until)
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    EXPECT_EQ(f.t->framePool().freed, 1u) << "the chunk that went idle under the mark was not freed";
+    EXPECT_EQ(f.t->framePool().freed, 1u) << "the chunk let go under the open need was not freed";
     EXPECT_EQ(core.reclaimStats().pressureFrees, 1u);
     const uint64_t after = core.reclaimStats().runs;
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    EXPECT_EQ(core.reclaimStats().runs, after) << "the mark was not cleared by the step that freed under it";
+    EXPECT_EQ(core.reclaimStats().runs, after) << "the reclaim thread kept stepping after the free";
+}
+
+// ---- Needs (gpu.h, "Release"): the pool frees idle memory under a root only for an open need its owner holds ----
+
+namespace {
+// Under the exact-class rule (gpu.h, "Release"): what an owner's need (the view's entries of that owner) asks beyond
+// the idle chunks of its exact kinds and size classes; with `others`, the idle chunks serving other owners' needs
+// counted for it too.
+uint64_t missingOf(const detail::PoolView& v, uint64_t owner) {
+    uint64_t missing = 0;
+    for (const auto& n : v.needs) {
+        if (n.owner != owner) continue;
+        bool exact = false;
+        for (const auto& c : v.idle) exact = exact || (!n.room && c.kind == n.kind && c.bytes == n.bytes);
+        if (!exact) missing += n.bytes;
+    }
+    return missing;
+}
+uint64_t roomIn(const detail::PoolView& v, uint64_t retiring) {
+    const uint64_t used = v.held > retiring ? v.held - retiring : 0;
+    return v.limit > used ? v.limit - used : 0;
+}
+// Whether some open need the view lists is unserved, the room under the bound counting `retiring` (frees already
+// started) as returned.
+bool anyUnserved(const detail::PoolView& v, uint64_t retiring) {
+    for (const auto& n : v.needs)
+        if (missingOf(v, n.owner) > roomIn(v, retiring)) return true;
+    return false;
+}
+bool servesANeed(const detail::PoolView& v, const detail::PoolChunkView& c) {
+    for (const auto& n : v.needs)
+        if (!n.room && n.kind == c.kind && n.bytes == c.bytes) return true;
+    return false;
+}
+// Work in flight on the resident root, so that a free the device is asked for now waits for `s` (holdFrees,
+// parkFrees).
+Serial inFlightOnResident(Fixture& f) {
+    Reservation small;
+    small.scratch = 4 * KiB;
+    Admission other = f.d().admit(f.d().residentBudget(), small);
+    EXPECT_TRUE(other.frame) << other.what;
+    if (!other.frame) return 0;
+    Builder b;
+    b.compute({{b.scratch(4 * KiB), W, kStageCompute}});
+    const Serial s = f.submitAll(f.record(other.frame, b.build()));
+    other.frame->release();
+    return s;
+}
+}  // namespace
+
+// The low read's F1: an admission of two kinds whose second kind is made outside the lock keeps the first kind's
+// chunk, made for the same call, as its own through that make (a partial rollback across kinds): another call's
+// refusal at the bound and a reclaim meanwhile do not free it, and the retry takes it.
+TEST(FramePool, APartialRollbackAcrossKindsKeepsTheCallsOwnChunk) {
+    DeviceOptions o;
+    o.budgets.frame = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Claimed);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 1 * MiB, r.stream = 1 * MiB;  // two kinds, each made outside the lock
+        got = f.d().admit(f.d().frameBudget(), r);
+    });
+    bool parked = core.waitParked(detail::Core::ParkPoint::Claimed, 5000);  // the scratch chunk made
+    std::vector<uint64_t> own;
+    Reclaimed r;
+    if (parked) {
+        for (const auto& c : detail::poolView(f.d(), f.d().frameBudget()).claimed) own.push_back(c.id);
+        core.armPark(detail::Core::ParkPoint::Growth);
+        core.releasePark(detail::Core::ParkPoint::Claimed);
+        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the retry makes the stream chunk
+    }
+    Admission competitor;
+    if (parked) {
+        Reservation big;
+        big.scratch = 6 * MiB + 512 * KiB;  // the budget has room; the pool's bound, with the call's chunks, does not
+        competitor = f.d().admit(f.d().frameBudget(), big);
+        EXPECT_FALSE(competitor.frame || competitor.never) << competitor.what;
+        r = f.d().reclaim();
+    }
+    core.releasePark(detail::Core::ParkPoint::Claimed);
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    admitter.join();
+    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
+    EXPECT_EQ(own.size(), 1u);
+    EXPECT_EQ(r.freed(), 0u) << "the reclaim freed the call's own scratch chunk before its retry";
+    ASSERT_TRUE(got.frame) << got.what;
+    EXPECT_EQ(f.t->framePool().made, 2u) << "the retry made its scratch chunk again";
+    EXPECT_EQ(f.t->framePool().freed, 0u);
+    got.frame->release();
+}
+
+// The low read's F2: a chunk made for another call, in flight since before a need opened, does not close the need on
+// its shape: a 4.5 MiB pool, its idle 4 MiB chunk lent to a 1 MiB frame, a 512 KiB chunk being made for a third call,
+// and a waiter of 512 KiB scratch and 256 KiB readback. Once both frames go, the waiter's scratch has its exact chunk,
+// and its readback the room the 4 MiB chunk's free makes; the retry is admitted.
+TEST(FramePool, AChunkMadeBeforeANeedOpenedDoesNotCloseIt) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB + 512 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    ASSERT_NE(frameOf(f, 4 * MiB), 0u);
+    f.t->completeAll();
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Made);
+    Admission x;
+    std::thread maker([&] {
+        Reservation r;
+        r.scratch = 512 * KiB;
+        x = f.d().admit(f.d().frameBudget(), r);
+    });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);
+    Reservation one, two;
+    one.scratch = 1 * MiB;
+    two.scratch = 512 * KiB, two.readback = 256 * KiB;
+    Admission lent, waiter;
+    if (parked) {
+        lent = f.d().admit(f.d().frameBudget(), one);  // lent the idle 4 MiB chunk
+        EXPECT_TRUE(lent.frame) << lent.what;
+        waiter = f.d().admit(f.d().frameBudget(), two);
+        EXPECT_FALSE(waiter.frame || waiter.never) << waiter.what;
+    }
+    core.releasePark(detail::Core::ParkPoint::Made);
+    maker.join();
+    ASSERT_TRUE(parked);
+    ASSERT_TRUE(x.frame && lent.frame) << x.what << lent.what;
+    x.frame->release();
+    lent.frame->release();
+    f.d().reclaim();
+    waiter = detail::admitPresenting(f.d(), f.d().frameBudget(), two, waiter);
+    EXPECT_TRUE(waiter.frame) << "a stall: " << waiter.what;
+    if (waiter.frame) waiter.frame->release();
+}
+
+// The low read's F3: a free started under a need counts as returned room for it. A frame released after that free's
+// serial completed but before the reclaim that acknowledges it goes idle, and that reclaim leaves it pooled.
+TEST(FramePool, AStartedFreeServesTheNeedAChunkReleasedBeforeItsAcknowledgementStaysPooled) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB + 512 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto second = f.admit(512 * KiB);
+    ASSERT_TRUE(second);
+    ASSERT_NE(frameOf(f, 4 * MiB), 0u);
+    f.t->completeAll();
+    auto lent = f.admit(2 * MiB);  // lent the idle 4 MiB chunk
+    ASSERT_TRUE(lent);
+    Reservation unit;
+    unit.scratch = 1 * MiB;
+    const Admission waits = f.d().admit(f.d().frameBudget(), unit);  // at the bound, nothing idle: a need
+    ASSERT_FALSE(waits.frame || waits.never) << waits.what;
+    const Serial s = inFlightOnResident(f);
+    ASSERT_NE(s, 0u);
+    f.t->parkFrees(s);
+    lent->release();
+    const Reclaimed started = f.d().reclaim();
+    EXPECT_EQ(started.deferredBytes[size_t(FrameKind::Scratch)], 4 * MiB);
+    ASSERT_TRUE(f.t->complete(s));  // the device releases the parked free
+    second->release();              // before any reclaim acknowledges it
+    const Reclaimed acknowledged = f.d().reclaim();
+    EXPECT_EQ(acknowledged.freed(), 0u) << "the 512 KiB chunk freed for a need the started free already served";
+    EXPECT_EQ(f.t->framePool().idleBytes, 512 * KiB);
+    f.t->parkFrees(0);
+}
+
+// The low read's F4: two waiters of different sizes against a full pool whose idle chunk is of another kind. Their
+// needs are their own (no generation moved by a dry run): once the deferred free of that chunk is acknowledged both
+// are served by room, and a chunk released after stays pooled.
+TEST(FramePool, TwoWaitersNeedsLeaveNoStalePressureAfterADeferredFree) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB + 512 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto second = f.admit(512 * KiB);
+    ASSERT_TRUE(second);
+    {
+        auto stream = f.admit(0, 4 * MiB);  // an idle 4 MiB stream chunk: the pool is full
+        ASSERT_TRUE(stream);
+        stream->release();
+    }
+    Reservation a, b;
+    a.scratch = 1 * MiB, b.scratch = 2 * MiB;
+    const Serial s = inFlightOnResident(f);
+    ASSERT_NE(s, 0u);
+    f.t->holdFrees(s);
+    const Admission w1 = f.d().admit(f.d().frameBudget(), a), w2 = f.d().admit(f.d().frameBudget(), b);
+    ASSERT_FALSE(w1.frame || w1.never || w2.frame || w2.never) << w1.what << w2.what;
+    int called = 0;
+    f.d().frameBudget().whenRoom(w1.roomEpoch, [&] { ++called; });
+    f.d().frameBudget().whenRoom(w2.roomEpoch, [&] { ++called; });
+    f.d().reclaim();  // the stream chunk's free, held until `s`
+    ASSERT_TRUE(f.t->complete(s));
+    f.d().reclaim();  // acknowledged: room for both
+    EXPECT_EQ(called, 2);
+    second->release();
+    const Reclaimed after = f.d().reclaim();
+    EXPECT_FALSE(after.pressure) << "a stale need flushed the chunk released after the deferred free";
+    EXPECT_EQ(f.t->framePool().idleBytes, 512 * KiB);
+    f.t->holdFrees(0);
+}
+
+// Two refused units on one budget and kind each own their need: serving one (its handle presented and consumed)
+// leaves the other's open.
+TEST(FramePool, ServingOneOfTwoRefusedUnitsLeavesTheOthersNeedOpen) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    ASSERT_NE(frameOf(f, 4 * MiB), 0u);
+    f.t->completeAll();
+    auto holder = f.admit(2 * MiB);  // lent the idle 4 MiB chunk
+    ASSERT_TRUE(holder);
+    Reservation unit;
+    unit.scratch = 1 * MiB;
+    Admission u1 = f.d().admit(f.d().frameBudget(), unit), u2 = f.d().admit(f.d().frameBudget(), unit);
+    ASSERT_FALSE(u1.frame || u1.never || u2.frame || u2.never);
+    const uint64_t o1 = detail::needOwner(u1), o2 = detail::needOwner(u2);
+    EXPECT_NE(o1, 0u);
+    EXPECT_NE(o2, 0u);
+    EXPECT_NE(o1, o2);
+    holder->release();
+    f.d().reclaim();
+    u1 = detail::admitPresenting(f.d(), f.d().frameBudget(), unit, u1);
+    ASSERT_TRUE(u1.frame) << u1.what;
+    const auto v = detail::poolView(f.d(), f.d().frameBudget());
+    ASSERT_EQ(v.needs.size(), 1u);
+    EXPECT_EQ(v.needs[0].owner, o2) << "serving one unit closed the other's need";
+    u1.frame->release();
+}
+
+// A retry may ask for another reservation: refused again, the need it presented now states the new refusal alone,
+// in place (the owner never has no open need).
+TEST(FramePool, ARetryRefusedForAnotherKindReplacesItsNeedInPlace) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    ASSERT_NE(frameOf(f, 4 * MiB), 0u);
+    f.t->completeAll();
+    auto holder = f.admit(1 * MiB);  // lent the idle 4 MiB chunk
+    ASSERT_TRUE(holder);
+    Reservation first, second;
+    first.scratch = 1 * MiB, second.readback = 2 * MiB;
+    Admission a = f.d().admit(f.d().frameBudget(), first);
+    ASSERT_FALSE(a.frame || a.never) << a.what;
+    const uint64_t owner = detail::needOwner(a);
+    EXPECT_NE(owner, 0u);
+    a = detail::admitPresenting(f.d(), f.d().frameBudget(), second, a);
+    ASSERT_FALSE(a.frame || a.never) << a.what;
+    EXPECT_EQ(detail::needOwner(a), owner) << "the need was not the one presented";
+    const auto v = detail::poolView(f.d(), f.d().frameBudget());
+    ASSERT_EQ(v.needs.size(), 1u);
+    EXPECT_EQ(v.needs[0].owner, owner);
+    EXPECT_EQ(v.needs[0].kind, detail::MemKind::Readback);
+    EXPECT_EQ(v.needs[0].bytes, 2 * MiB);
+    holder->release();
+}
+
+// A need is its budget's: presented to an admission on another budget it is refused by name, and the need stays as
+// it was.
+TEST(FramePool, ANeedPresentedUnderAnotherBudgetIsRefusedByName) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    ASSERT_NE(frameOf(f, 4 * MiB), 0u);
+    f.t->completeAll();
+    auto holder = f.admit(1 * MiB);
+    ASSERT_TRUE(holder);
+    Reservation unit;
+    unit.scratch = 1 * MiB;
+    Admission a = f.d().admit(f.d().frameBudget(), unit);
+    ASSERT_FALSE(a.frame || a.never) << a.what;
+    const uint64_t owner = detail::needOwner(a);
+    Budget* other = f.d().frameBudget().child("other", 2 * MiB);
+    a = detail::admitPresenting(f.d(), *other, unit, a);
+    EXPECT_FALSE(a.frame);
+    EXPECT_TRUE(a.never);
+    EXPECT_NE(a.what.find("another budget"), std::string::npos) << a.what;
+    EXPECT_EQ(detail::needOwner(a), owner) << "the presented need did not come back as it was";
+    EXPECT_EQ(detail::poolView(f.d(), f.d().frameBudget()).needs.size(), 1u);
+    holder->release();
+}
+
+// The check that ends the rounds (the coordinator's, 2026-12-16): seeded-random interleavings of a small world on the
+// trace device (two frames and a third parked mid-admission, two kinds, three chunk sizes, a deferred free under held
+// or parked frees, two waiters of different sizes that hold, present and drop their needs), asserting after every
+// step: (a) a chunk whose free starts in the step (out of idle, or released straight to its free) starts while an open
+// need under its root is unserved, and serves no open need; (b) a call's own chunk is not freed while the call is out;
+// (c) with every frame released and no call out, each open need has its exact idle chunk, or its size is covered by
+// the room and the idle chunks that serve other open needs, or it is larger than its bound; (d) every open need's
+// owner is a handle the world still holds. The world stays under the 16 MiB floor, so no idle-point trim frees.
+// PALLADION_NEED_SEED and PALLADION_NEED_RUNS move the seed and the number of sequences.
+TEST(FramePool, TheNeedInvariantsHoldOverInterleavingsOfASmallWorld) {
+    const char* seedEnv = std::getenv("PALLADION_NEED_SEED");
+    const char* runsEnv = std::getenv("PALLADION_NEED_RUNS");
+    const uint64_t seed = seedEnv ? std::strtoull(seedEnv, nullptr, 10) : 20261216;
+    const int runs = runsEnv ? std::atoi(runsEnv) : 2000;
+    constexpr int kSteps = 40;
+    std::printf("[need-interleaving] seed %llu, %d sequences of %d steps\n", (unsigned long long)seed, runs, kSteps);
+    std::mt19937_64 rng(seed);
+    uint64_t checked = 0;
+    for (int run = 0; run < runs; ++run) {
+        DeviceOptions o;
+        o.budgets.frame = 4 * MiB + 512 * KiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        Budget& fb = f.d().frameBudget();
+        auto& core = detail::coreOf(f.d());
+        auto res = [](uint64_t s, uint64_t rb) {
+            Reservation r;
+            r.scratch = s, r.readback = rb;
+            return r;
+        };
+        const Reservation shapes[] = {res(4 * MiB, 0), res(1 * MiB, 0), res(0, 1 * MiB), res(512 * KiB, 256 * KiB)};
+        struct Waiter {
+            Reservation r;
+            Admission adm;  // its last answer; a refused one holds its need
+            std::shared_ptr<Frame> frame;
+            bool open() const { return !frame && !adm.frame && !adm.never && detail::needOwner(adm) != 0; }
+        };
+        Waiter ws[2] = {{res(1 * MiB, 0), {}, {}}, {res(512 * KiB, 1 * MiB), {}, {}}};
+        std::shared_ptr<Frame> frames[3];
+        Serial deferred = 0;
+        bool parkMode = false;
+        Admission transient;  // a refused answer the world drops after the step's check: its need open until then
+        std::string trail;
+        auto fail = [&](const std::string& what) {
+            ADD_FAILURE() << what << " (seed " << seed << ", sequence " << run << "):" << trail;
+        };
+        // The pool as the failure message shows it: held, retiring, idle, claimed and retiring chunks, open needs.
+        auto shown = [](const detail::PoolView& v) {
+            auto chunks = [](const std::vector<detail::PoolChunkView>& cs) {
+                std::string out;
+                for (const auto& c : cs)
+                    out += " " + std::string(detail::memKindName(c.kind)) + ":" + std::to_string(c.bytes / KiB) + "K#" +
+                           std::to_string(c.id);
+                return out;
+            };
+            std::string out = "held " + std::to_string(v.held / KiB) + "K, retiring " + std::to_string(v.retiring / KiB) +
+                              "K; idle" + chunks(v.idle) + "; claimed" + chunks(v.claimed) + "; retiring" +
+                              chunks(v.retiringChunks) + "; needs";
+            for (const auto& n : v.needs)
+                out += " " + std::to_string(n.owner % 100000) + "=" + (n.room ? "room" : detail::memKindName(n.kind)) +
+                       ":" + std::to_string(n.bytes / KiB) + "K";
+            return out;
+        };
+        auto check = [&](const detail::PoolView& pre, const char* step, bool parkedCall,
+                         const std::vector<uint64_t>& own) -> bool {
+            const auto post = detail::poolView(f.d(), fb);
+            ++checked;
+            auto in = [](const std::vector<detail::PoolChunkView>& v, uint64_t id) {
+                for (const auto& c : v)
+                    if (c.id == id) return true;
+                return false;
+            };
+            // (a): a free started in this step, out of idle or straight from a release.
+            std::vector<detail::PoolChunkView> started;
+            for (const auto& c : post.retiringChunks)
+                if (!in(pre.retiringChunks, c.id)) started.push_back(c);
+            if (std::string(step) == "reclaim")
+                for (const auto& c : pre.idle)
+                    if (!in(post.idle, c.id) && !in(post.retiringChunks, c.id) && !in(post.claimed, c.id))
+                        started.push_back(c);
+            for (const auto& c : started) {
+                if (!anyUnserved(pre, pre.retiring) && !anyUnserved(post, pre.retiring))
+                    return fail(std::string("(a) a chunk's free started with no open need unserved, at ") + step +
+                                " (#" + std::to_string(c.id) + "; before: " + shown(pre) + "; after: " + shown(post) + ")"),
+                           false;
+                if (servesANeed(post, c) || servesANeed(pre, c))
+                    return fail(std::string("(a) a chunk that serves an open need was freed, at ") + step + " (#" +
+                                std::to_string(c.id) + "; before: " + shown(pre) + "; after: " + shown(post) + ")"),
+                           false;
+            }
+            // (b): the parked call's own chunks are not freed while it is out.
+            if (parkedCall)
+                for (uint64_t id : own)
+                    if (!in(post.claimed, id))
+                        return fail(std::string("(b) a call's own chunk left it while the call was out, at ") + step),
+                               false;
+            // (c): every frame released and no call out.
+            bool none = !parkedCall;
+            for (auto& fr : frames) none = none && !fr;
+            for (auto& w : ws) none = none && !w.frame;
+            if (none)
+                for (const auto& n : post.needs) {
+                    // What the owner's need asks beyond its exact idle chunks is covered by the room and the idle
+                    // chunks that serve only other owners' needs (gone to it once those are served or withdrawn).
+                    uint64_t others = 0, total = 0;
+                    for (const auto& c : post.idle) {
+                        bool mine = false;
+                        for (const auto& m : post.needs)
+                            mine = mine || (m.owner == n.owner && !m.room && m.kind == c.kind && m.bytes == c.bytes);
+                        if (!mine && servesANeed(post, c)) others += c.bytes;
+                    }
+                    for (const auto& m : post.needs)
+                        if (m.owner == n.owner) total += m.bytes;
+                    if (missingOf(post, n.owner) > roomIn(post, post.retiring) + others && total <= post.limit)
+                        return fail(std::string("(c) a need stalls with every frame released, at ") + step + " (" +
+                                    shown(post) + ")"),
+                               false;
+                }
+            // (d): every open need's owner is a handle the world holds.
+            for (const auto& n : post.needs) {
+                bool held = false;
+                for (auto& w : ws) held = held || (w.open() && (n.owner == 0 || detail::needOwner(w.adm) == n.owner));
+                held = held || (n.owner != 0 && detail::needOwner(transient) == n.owner);
+                if (!held) return fail(std::string("(d) an open need whose owner is gone, at ") + step), false;
+            }
+            return true;
+        };
+        // One step of the world; `noPark`: inside a parked call's window.
+        std::function<bool(bool, const std::vector<uint64_t>&)> step = [&](bool parkedCall,
+                                                                          const std::vector<uint64_t>& own) -> bool {
+            auto pre = detail::poolView(f.d(), fb);
+            const int op = int(rng() % (parkedCall ? 9 : 10));
+            const int i = int(rng() % 2), k = int(rng() % 4);
+            const char* name = "";
+            switch (op) {
+                case 0:  // admit a frame
+                    if (!frames[i]) {
+                        Admission a = f.d().admit(fb, shapes[k]);
+                        frames[i] = a.frame;
+                        if (!a.frame) transient = std::move(a);
+                    }
+                    name = "admit";
+                    break;
+                case 1:
+                    if (frames[i]) frames[i]->release(), frames[i].reset();
+                    name = "release";
+                    break;
+                case 2:  // a waiter asks, presenting its need
+                    if (!ws[i].frame) {
+                        ws[i].adm = detail::admitPresenting(f.d(), fb, ws[i].r, ws[i].adm);
+                        ws[i].frame = ws[i].adm.frame;
+                    }
+                    name = "wait";
+                    break;
+                case 3:
+                    if (ws[i].frame) ws[i].frame->release(), ws[i].frame.reset(), ws[i].adm = {};
+                    name = "release-waiter";
+                    break;
+                case 4:
+                    ws[i].adm = {};  // dropped: the need withdrawn
+                    name = "withdraw";
+                    break;
+                case 5:
+                case 6:
+                    f.d().reclaim();
+                    name = "reclaim";
+                    break;
+                case 7:  // a deferred free: work in flight that the device's frees wait behind
+                    if (!deferred) {
+                        deferred = inFlightOnResident(f);
+                        parkMode = (rng() & 1) != 0;
+                        if (parkMode) f.t->parkFrees(deferred);
+                        else f.t->holdFrees(deferred);
+                    }
+                    name = "defer";
+                    break;
+                case 8:
+                    if (deferred) {
+                        f.t->complete(deferred);
+                        if (parkMode) f.t->parkFrees(0);
+                        else f.t->holdFrees(0);
+                        deferred = 0;
+                    }
+                    name = "complete";
+                    break;
+                case 9: {  // a call of two kinds, parked between its two makes, while the world goes on
+                    name = "parked-admit";
+                    if (frames[2]) break;
+                    const auto v = detail::poolView(f.d(), fb);
+                    const uint64_t used = v.held;
+                    bool exact = false;
+                    for (const auto& c : v.idle)
+                        exact = exact || (c.kind == detail::MemKind::Scratch && c.bytes == 512 * KiB) ||
+                                (c.kind == detail::MemKind::Readback && c.bytes == 256 * KiB);
+                    if (exact || used + 768 * KiB > v.limit || fb.used() + 768 * KiB > fb.limit()) break;
+                    trail += " parked-admit{";
+                    core.armPark(detail::Core::ParkPoint::Claimed);
+                    Admission got;
+                    std::thread t([&] { got = f.d().admit(fb, res(512 * KiB, 256 * KiB)); });
+                    bool parked = core.waitParked(detail::Core::ParkPoint::Claimed, 5000);
+                    std::vector<uint64_t> mine;
+                    if (parked) {
+                        for (const auto& c : detail::poolView(f.d(), fb).claimed) mine.push_back(c.id);
+                        core.armPark(detail::Core::ParkPoint::Growth);
+                        core.releasePark(detail::Core::ParkPoint::Claimed);
+                        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
+                    }
+                    bool ok = true;
+                    for (int n = int(rng() % 4); parked && ok && n > 0; --n) ok = step(true, mine);
+                    // What the steps inside the window did they checked; this step's own check is of the call's end.
+                    pre = detail::poolView(f.d(), fb);
+                    core.releasePark(detail::Core::ParkPoint::Claimed);
+                    core.releasePark(detail::Core::ParkPoint::Growth);
+                    t.join();
+                    frames[2] = got.frame;
+                    if (!got.frame) transient = std::move(got);
+                    trail += " }";
+                    if (!ok) return false;
+                    if (!parked) return fail("the parked call did not park"), false;
+                    break;
+                }
+            }
+            trail += std::string(" ") + name + (op <= 4 ? std::to_string(i) : "");
+            const bool ok = check(pre, name, parkedCall, own);
+            transient = {};  // dropped: its need withdrawn (a drop starts no free)
+            return ok;
+        };
+        bool ok = true;
+        for (int s = 0; ok && s < kSteps; ++s) {
+            ok = step(false, {});
+            if (s % 10 == 9 && frames[2]) frames[2]->release(), frames[2].reset();
+        }
+        for (auto& fr : frames)
+            if (fr) fr->release();
+        for (auto& w : ws)
+            if (w.frame) w.frame->release();
+        if (deferred) f.t->complete(deferred);
+        f.t->holdFrees(0);
+        f.t->parkFrees(0);
+        if (!ok) break;
+    }
+    std::printf("[need-interleaving] %llu steps checked\n", (unsigned long long)checked);
 }
 
 TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
@@ -7424,6 +7954,9 @@ TEST(Budget, AShortfallSeesFragmentation) {
     filler->release();
     EXPECT_TRUE(granted);
     EXPECT_EQ(frame->reserved(), 12 * KiB);
+    // The filler's chunk went to its free for the open needs (the growth's room, the refused recording's chunk): the
+    // pool has the room once the reclaim step completes it.
+    f.d().reclaim();
     auto r = f.record(frame, graph);
     ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
     EXPECT_EQ(frame->reserved(), 12 * KiB);
@@ -7727,6 +8260,7 @@ TEST(Budget, ARangeReturnedBetweenAGrantAndItsRecordCanChangeFirstFit) {
     ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { granted = ok; }), Grow::Waiting);
     filler->release();
     EXPECT_TRUE(granted);
+    f.d().reclaim();  // the filler's chunk went to its free for the open needs: the room is the pool's once it is done
     auto r = f.record(frame, graph);
     ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
     EXPECT_EQ(frame->reserved(), 19 * KiB);

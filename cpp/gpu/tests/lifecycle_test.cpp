@@ -1990,9 +1990,9 @@ TEST(Lifecycle, ARejectedSegmentBeforeAnEmptyOneMakesTheRecordingFailed) {
 // and resume it; grow; record and submit a one-pass graph; complete the oldest submission; release a frame; the reclaim
 // step; cap the device at its live bytes and lift the cap; allocate and release a resident range. Every sequence up to
 // the world's depth is replayed from a new trace device with no reclaim thread. Two invariants:
-//  (1) No stuck waiter. At the end of every sequence (every prefix is one), a drain resumes a held growth, releases
-//      every frame whose owner does not wait to grow, completes every submission, releases every range and runs the
-//      reclaim step, to a fixpoint: a waiter still uncalled then waited on nothing that could come back but what other
+//  (1) No stuck waiter. At the end of every sequence (every prefix is one), a drain resumes a held growth, retries an
+//      admission whose waiter was called and still holds its need (its owner's retry), releases every frame whose owner
+//      does not wait to grow, completes every submission, releases every range and runs the reclaim step, to a fixpoint: a waiter still uncalled then waited on nothing that could come back but what other
 //      waiters hold. And an admission answered never at the sequence's last operation, which the drain then admits
 //      (retried with the reclaim step between), was answered never while room could still come back.
 //  (2) No spin (the coordinator's ruling): with no real return to its root between them, a waiter (an agent's waits
@@ -2224,6 +2224,7 @@ public:
                 liveAt_[op_] = t_->liveBytes();
                 progress = true;
                 switch (o.k) {
+                    case P::Admit: admit(o.a, false); break;
                     case P::Resume: resume(o.a); break;
                     case P::Release: release(o.a); break;
                     case P::Complete: complete(); break;
@@ -2246,6 +2247,12 @@ public:
             };
             for (int i = 0; i < int(st_.size()); ++i)
                 if (st_[i].held) step({P::Resume, i});
+            // A waiter called and still holding its need retries, as its owner does (gpu.h, Admission::need): what its
+            // need keeps idle for it is its to take, and goes back when its frame is released.
+            for (int i = 0; i < int(st_.size()); ++i)
+                if (admits(i) && st_[i].need && st_[i].wait == Wait::None && (!st_[i].frame || st_[i].released) &&
+                    !st_[i].held)
+                    step({P::Admit, i});
             for (int i = 0; i < int(st_.size()); ++i)
                 if (st_[i].frame && !st_[i].released && st_[i].wait != Wait::Growth) step({P::Release, i});
             while (!pending_.empty() && !failed()) step({P::Complete});
@@ -2366,6 +2373,7 @@ private:
         int heldOp = -1;
         std::thread th;
         Admission heldAnswer;
+        NeedHandle need;  // its waiting admission's need (Admission::need), presented by its next attempt
         std::shared_ptr<std::atomic<bool>> heldDone = std::make_shared<std::atomic<bool>>(false);
         std::shared_ptr<ResidentRange> range;
         std::unique_ptr<ReadbackHold> hold;  // its readback chunk, held by its last submission's hook
@@ -2442,8 +2450,9 @@ private:
         calls_.push_back({i, c});
     }
 
-    void answer(int i, const Admission& a, int since) {
+    void answer(int i, Admission a, int since) {
         St& s = st_[i];
+        s.need = std::move(a.need);  // held while it waits, as an owner does; empty once served or answered never
         if (a.frame) {
             s.frame = a.frame, s.released = false, s.finished = false, s.pending = 0;
             reached("an admission granted");
@@ -2466,7 +2475,7 @@ private:
     void admit(int i, bool hold, detail::Core::ParkPoint at = detail::Core::ParkPoint::Growth) {
         St& s = st_[i];
         s.neverOp = -1;
-        if (!hold) return answer(i, d().admit(budgetOf(i), reservation(i)), op_);
+        if (!hold) return answer(i, d().admit(budgetOf(i), reservation(i), std::move(s.need)), op_);
         detail::Core& core = detail::coreOf(d());
         core.armPark(at);
         s.heldDone->store(false);
@@ -2475,8 +2484,8 @@ private:
         Admission* out = &s.heldAnswer;
         Budget* budget = &budgetOf(i);
         Device* dev = &d();
-        s.th = std::thread([dev, budget, r, out, done] {
-            *out = dev->admit(*budget, r);
+        s.th = std::thread([dev, budget, r, out, done, need = std::move(s.need)]() mutable {
+            *out = dev->admit(*budget, r, std::move(need));
             done->store(true);
         });
         bool parked = false;
