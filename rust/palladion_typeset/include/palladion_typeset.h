@@ -42,19 +42,25 @@
  * outline has no glyph id, and its PLD_TS_ITEM_RULE flag is clear, which tells it apart
  * from a rule.
  *
- * Fonts. Three families are linked: "Palladion Math" (equations), "Palladion Text"
- * (Latin Modern Roman 10 with the kerns of Computer Modern's cmr10, cmbx10, cmti10 and
- * cmbxti10, renamed: regular, bold, italic, bold italic), which is the default text
- * family and the face of text inside equations (\text, \textrm, \textbf, \textit and
- * kin), and "Noto Serif" (Noto Serif 2.004, unmodified: regular, bold, italic, bold
- * italic), the face of Manim's Pango text, which a text request names. Equations,
- * \text{} and text in a LaTeX family are set against the two LaTeX faces alone, so they
- * never draw from Noto Serif: a character the chosen face lacks is taken from the other
- * when that has it (Greek small letters in \text{} come from Palladion Math). Noto Serif
- * text takes a character it lacks from a LaTeX face (a minus sign). A character no face
- * the request can draw from has fails the request with PLD_TS_ERR_GLYPH instead of
- * drawing an empty box. The LaTeX faces cover Latin scripts and Greek; Noto Serif covers
- * Latin, Greek and Cyrillic; no linked face covers CJK.
+ * Fonts. The LaTeX faces are "Palladion Math" (equations) and "Palladion Text" (Latin
+ * Modern Roman 10 with the kerns of Computer Modern's cmr10, cmbx10, cmti10 and cmbxti10,
+ * renamed: regular, bold, italic, bold italic), which is the default text family and the
+ * face of text inside equations (\text, \textrm, \textbf, \textit and kin). Equations,
+ * \text{} and text in a LaTeX family are set against those two alone, so they never draw
+ * from another face: a character the chosen face lacks is taken from the other when that
+ * has it (Greek small letters in \text{} come from Palladion Math). The faces of Manim's
+ * Pango text are linked too, Debian's, unmodified, as the image the owner's videos were
+ * rendered in has them: "Noto Serif" (Manim's default), "Noto Sans", "Noto Sans Mono",
+ * "Noto Mono", "Nimbus Roman", "Nimbus Sans", "Noto Sans Symbols2", "Noto Sans Math". A
+ * text request may also name what fontconfig resolves to one of them there ("serif",
+ * "sans-serif", "monospace", "DejaVu Sans", "Arial", ...). Text in one of them takes a
+ * character it lacks from the first of the others that has it, in the order fontconfig
+ * sorts them for that family and style there (a minus sign in Noto Serif text comes from
+ * Nimbus Roman, a check mark from Noto Sans Symbols2), then from the LaTeX faces; a
+ * face's character map decides, so a character it could only compose (not equal, in
+ * Noto Serif) comes from the next face, as Pango sets it. A character no face the
+ * request can draw from has fails the request with PLD_TS_ERR_GLYPH instead of drawing
+ * an empty box. No linked face covers CJK.
  * In text in a LaTeX face (a PLD_TS_TEXT request in Palladion Text or Palladion Math,
  * and \text{} and its kin), a character Unicode
  * decomposes as <super> or <sub> (the digits of x², H₂O) is set as its base raised or

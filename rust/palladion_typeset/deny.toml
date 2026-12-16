@@ -16,7 +16,8 @@
 # Vendored and patched, licence beside each: mitex (vendor/mitex) and typst-layout
 # (vendor/typst-layout), Apache-2.0; taffy (vendor/taffy), MIT. Fonts the library embeds itself are not crates: the
 # GUST-licensed Palladion Math and Palladion Text in fonts/, with their change notices, and the
-# OFL-licensed Noto Serif, unmodified, with its licence.
+# faces of Pango's text, unmodified: Noto (OFL) and URW base35's Nimbus Roman and Nimbus Sans
+# (AGPL-3.0 with URW's font exception), each with its licence (fonts/README-Pango.txt).
 # CRATE-LICENSES.txt beside this file is the second command's output.
 
 [graph]

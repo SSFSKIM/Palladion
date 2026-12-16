@@ -29,11 +29,15 @@ when a pose declared there gives the width. Declaring the letters is not refused
 per-glyph animation of a wrapped text works; the build draws each letter where the lines
 put it.
 
-**Its face.** `font` names a linked family ("Noto Serif", "Palladion Text"); left empty,
-the text takes the current theme's `font` when it is built (`palladion.theme.default`),
-Noto Serif unless a project set another: the face Manim's own default resolves to where
-the owner's videos were rendered. The family is written into the node, so a text's face
-is part of its value. `MathTex` is not set in it: its text keeps the LaTeX face.
+**Its face.** `font` names a linked family (Noto Serif, Noto Sans, Noto Sans Mono, Noto Mono,
+Nimbus Roman, Nimbus Sans, Palladion Text, ...) or a name the owner's render image resolves
+to one, as Manim's Pango does there ("serif", "monospace", "DejaVu Sans", "Arial"; the
+typesetting library's `fallback_table`); left empty, the text takes the current theme's
+`font` when it is built (`palladion.theme.default`), Noto Serif unless a project set
+another: the face Manim's own default resolves to there. A character the face lacks comes
+from the face Pango takes it from there (a minus sign from Nimbus Roman). The name is
+written into the node, so a text's face is part of its value. `MathTex` is not set in it:
+its text keeps the LaTeX face.
 
 Differences from Manim 0.20.1, named. The count at a ligature follows the face, as it
 does in Manim (`Text("office")` is 4 members in Noto Serif and in Palladion Text, whose

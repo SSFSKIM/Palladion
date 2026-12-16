@@ -10,14 +10,17 @@ use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
 use typst::{Library, LibraryExt, World};
 
-/// A font licence the allowlist admits (C1 FD2: GUST- and OFL-licensed faces only; no
-/// GPL face is linked into the engine, ledger rule 028f9cb).
+/// A linked face's licence, its text beside the face in fonts/. Faces are chosen on
+/// engineering merit (the owner's ruling of 2026-12-07, which replaced ledger rule 028f9cb's
+/// GUST-or-OFL allowlist).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Licence {
     /// The GUST Font License (LPPL 1.3c with a request to rename modified versions).
     Gust,
     /// The SIL Open Font License 1.1.
     Ofl,
+    /// The GNU Affero General Public License 3 with URW's font exception (URW base35).
+    AgplFontException,
 }
 
 /// A linked face: its bytes, the PostScript name they must carry, and its licence.
@@ -32,9 +35,12 @@ pub(crate) struct Face {
 /// patched to Computer Modern's metrics, renamed and committed: Palladion Math is New
 /// Computer Modern Math (fonts/README-PalladionMath.txt), Palladion Text is Latin Modern
 /// Roman 10 with Computer Modern's kerns, generated from the archive deps.d/k3.lock pins
-/// (fonts/README-PalladionText.txt). Noto Serif is Debian's, unmodified: the four faces
-/// the image the owner's Manim videos were rendered in resolves Pango's text to
-/// (fonts/README-NotoSerif.txt). The LaTeX faces come first, `LATEX_FACES` of them: they
+/// (fonts/README-PalladionText.txt). The rest are the faces of Pango's text in the image
+/// the owner's Manim videos were rendered in, Debian's, unmodified: Noto Serif (Manim's
+/// default), Noto Sans, Noto Sans Mono and Noto Mono (the faces the owner's scripts name),
+/// and the faces fontconfig falls back to there for what those lack, Nimbus Roman, Nimbus
+/// Sans, Noto Sans Symbols2 and Noto Sans Math (fonts/README-Pango.txt; the order is
+/// `fallback_table`'s). The LaTeX faces come first, `LATEX_FACES` of them: they
 /// alone make the book every equation, `\text{}` and Palladion Text request is set
 /// against (`Shared::world`), and Palladion Math is first (`script_shift`).
 pub(crate) const FACES: &[Face] = &[
@@ -47,6 +53,23 @@ pub(crate) const FACES: &[Face] = &[
     Face { bytes: include_bytes!("../fonts/NotoSerif-Bold.ttf"), postscript: "NotoSerif-Bold", licence: Licence::Ofl },
     Face { bytes: include_bytes!("../fonts/NotoSerif-Italic.ttf"), postscript: "NotoSerif-Italic", licence: Licence::Ofl },
     Face { bytes: include_bytes!("../fonts/NotoSerif-BoldItalic.ttf"), postscript: "NotoSerif-BoldItalic", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoSans-Regular.ttf"), postscript: "NotoSans-Regular", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoSans-Bold.ttf"), postscript: "NotoSans-Bold", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoSans-Italic.ttf"), postscript: "NotoSans-Italic", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoSans-BoldItalic.ttf"), postscript: "NotoSans-BoldItalic", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoSansMono-Regular.ttf"), postscript: "NotoSansMono-Regular", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoSansMono-Bold.ttf"), postscript: "NotoSansMono-Bold", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoMono-Regular.ttf"), postscript: "NotoMono", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoSansSymbols2-Regular.ttf"), postscript: "NotoSansSymbols2-Regular", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoSansMath-Regular.ttf"), postscript: "NotoSansMath-Regular", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NimbusRoman-Regular.otf"), postscript: "NimbusRoman-Regular", licence: Licence::AgplFontException },
+    Face { bytes: include_bytes!("../fonts/NimbusRoman-Bold.otf"), postscript: "NimbusRoman-Bold", licence: Licence::AgplFontException },
+    Face { bytes: include_bytes!("../fonts/NimbusRoman-Italic.otf"), postscript: "NimbusRoman-Italic", licence: Licence::AgplFontException },
+    Face { bytes: include_bytes!("../fonts/NimbusRoman-BoldItalic.otf"), postscript: "NimbusRoman-BoldItalic", licence: Licence::AgplFontException },
+    Face { bytes: include_bytes!("../fonts/NimbusSans-Regular.otf"), postscript: "NimbusSans-Regular", licence: Licence::AgplFontException },
+    Face { bytes: include_bytes!("../fonts/NimbusSans-Bold.otf"), postscript: "NimbusSans-Bold", licence: Licence::AgplFontException },
+    Face { bytes: include_bytes!("../fonts/NimbusSans-Italic.otf"), postscript: "NimbusSans-Italic", licence: Licence::AgplFontException },
+    Face { bytes: include_bytes!("../fonts/NimbusSans-BoldItalic.otf"), postscript: "NimbusSans-BoldItalic", licence: Licence::AgplFontException },
 ];
 
 /// How many of `FACES`, from the first, are the LaTeX faces (Palladion Math and Palladion
@@ -88,6 +111,44 @@ pub(crate) fn script_shift() -> &'static ScriptShift {
     })
 }
 
+/// The linked family a requested name sets text in: a linked family by its name, or a name
+/// the owner's render image's fontconfig resolves to one (`fallback_table::ALIASES`:
+/// `serif`, `monospace`, DejaVu Sans, Arial, ...), case-insensitively as both match. `None`
+/// for any other name.
+pub(crate) fn resolve(name: &str) -> Option<&'static str> {
+    let linked = regular_faces().iter().find(|(f, _)| f.eq_ignore_ascii_case(name)).map(|(f, _)| f.as_str());
+    linked.or_else(|| {
+        let lower = name.to_ascii_lowercase();
+        crate::fallback_table::ALIASES.iter().find(|(n, _)| *n == lower).map(|(_, f)| *f)
+    })
+}
+
+/// The families text in linked `family` draws from, in order: the family, then, for a face of
+/// Pango's text, the other linked faces in the order fontconfig sorts them for its pattern in
+/// the owner's render image (`fallback_table::FALLBACK`; the bold row for a weight above 550,
+/// where Typst picks a family's 700 face over its 400 one, a tie going to the 400), then the
+/// LaTeX faces. A LaTeX family draws from its own world's two faces,
+/// by Typst's fallback (`Shared::world`).
+pub(crate) fn chain(family: &str, weight: u16, italic: bool) -> Vec<&'static str> {
+    let bold = weight > 550;
+    let lower = family.to_ascii_lowercase();
+    if let Some((_, _, _, fams)) =
+        crate::fallback_table::FALLBACK.iter().find(|(f, b, i, _)| *f == lower && *b == bold && *i == italic)
+    {
+        return fams.to_vec();
+    }
+    let own = resolve(family).unwrap_or(TEXT_FAMILY);
+    if own == MATH_FAMILY { vec![MATH_FAMILY, TEXT_FAMILY] } else { vec![own, MATH_FAMILY, TEXT_FAMILY] }
+}
+
+/// The characters linked `family`'s cmap lacks that its shaping would still draw in it, from
+/// a decomposition or as U+2010 for U+2011, where Pango takes another face
+/// (`fallback_table::DECOMPOSED_ONLY`), ascending: none for a LaTeX family, which keeps
+/// Typst's own behaviour.
+pub(crate) fn decomposed_only(family: &str) -> &'static [char] {
+    crate::fallback_table::DECOMPOSED_ONLY.iter().find(|(f, _)| f.eq_ignore_ascii_case(family)).map_or(&[], |(_, c)| c)
+}
+
 /// Whether `family` is one of the two LaTeX faces (Palladion Math, Palladion Text).
 pub(crate) fn is_latex_family(family: &str) -> bool {
     family.eq_ignore_ascii_case(MATH_FAMILY) || family.eq_ignore_ascii_case(TEXT_FAMILY)
@@ -95,10 +156,9 @@ pub(crate) fn is_latex_family(family: &str) -> bool {
 
 /// Whether a face a request in `family` can draw from has a glyph for `c`: a LaTeX
 /// family's world holds only the two LaTeX faces (`Shared::world`), so equations,
-/// `\text{}` and Palladion Text never reach another face; any other family's world holds
-/// every linked face, so Noto Serif borrows a character it lacks from them, by Typst's
-/// own fallback. A family's four styles cover the same characters, so its regular face
-/// answers.
+/// `\text{}` and Palladion Text never reach another face; any other family draws from
+/// every linked face (`chain`). A family's styles cover the same characters, so its
+/// regular face answers.
 pub(crate) fn covered(c: char, family: &str) -> bool {
     if is_latex_family(family) {
         own_glyph(c, MATH_FAMILY) || own_glyph(c, TEXT_FAMILY)
@@ -292,10 +352,6 @@ impl Shared {
         EqWorld { sh: self, book, main: Source::new(main_id(), main_text) }
     }
 
-    /// Whether a family is bundled (case-insensitive, as Typst matches families).
-    pub(crate) fn has_family(&self, family: &str) -> bool {
-        self.book.contains_family(&family.to_lowercase())
-    }
 }
 
 pub(crate) struct EqWorld<'a> {
@@ -349,18 +405,36 @@ mod tests {
         let want: Vec<(String, Option<String>)> = FACES
             .iter()
             .map(|f| {
-                let family = if f.postscript.starts_with("PalladionMath") {
-                    MATH_FAMILY
-                } else if f.postscript.starts_with("NotoSerif") {
-                    "Noto Serif"
-                } else {
-                    TEXT_FAMILY
-                };
-                (family.to_string(), Some(f.postscript.to_string()))
+                // a PostScript name's family part, its words spaced: NotoSansSymbols2 -> Noto Sans Symbols2
+                let stem = f.postscript.split('-').next().unwrap();
+                let mut family = String::new();
+                for (i, c) in stem.char_indices() {
+                    if i > 0 && c.is_ascii_uppercase() {
+                        family.push(' ');
+                    }
+                    family.push(c);
+                }
+                (family, Some(f.postscript.to_string()))
             })
             .collect();
         assert_eq!(faces, want);
-        assert!(sh.has_family(TEXT_FAMILY) && sh.has_family(MATH_FAMILY) && sh.has_family("Noto Serif"));
+        for (name, family) in [("Palladion Text", TEXT_FAMILY), ("noto serif", "Noto Serif"), ("Serif", "Noto Serif"),
+                               ("DejaVu Sans", "Noto Sans"), ("monospace", "Noto Mono"), ("Arial", "Nimbus Sans")] {
+            assert_eq!(resolve(name), Some(family), "{name}");
+        }
+        assert_eq!(resolve("Courier New"), None, "Nimbus Mono PS is not linked");
+        // every family of Pango's text has its order, in every style
+        for (family, _) in regular_faces().iter().filter(|(f, _)| !is_latex_family(f)) {
+            for (weight, italic) in [(400, false), (700, false), (400, true), (700, true)] {
+                let order = chain(family, weight, italic);
+                assert_eq!(order.first(), Some(&family.as_str()), "{family}");
+                let mut sorted = order.clone();
+                sorted.sort_unstable();
+                sorted.dedup();
+                assert_eq!(sorted.len(), regular_faces().len(), "{family}: {order:?}");
+            }
+            assert!(decomposed_only(family).windows(2).all(|w| w[0] < w[1]), "{family}: searched by bisection");
+        }
         // the LaTeX faces' book holds them alone
         assert_eq!(sh.latex_book.families().map(|(name, _)| name.to_string()).collect::<Vec<_>>(), ["Palladion Math", "Palladion Text"]);
     }
