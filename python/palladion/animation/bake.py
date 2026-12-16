@@ -68,7 +68,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import entropy, running
-from .schedule import BODY_RESUME, CALL_UPDATER, FIRST_FRAME, FRAME, WAIT_ENTRY
+from .schedule import BODY_RESUME, CALL_UPDATER, FINISH_RESUME, FIRST_FRAME, FRAME, WAIT_ENTRY
 from .updaters import UpdaterRefused, _where, made_at_the_line, pending_calls
 from .updaters import _updater_name as _named
 
@@ -129,7 +129,7 @@ _RECORDING = threading.local()  # .scene: the scene `record` compiles, whose bak
 # .compiled: the compile without the bakes, completed (`_Compiled`), whose facts every read of the loop is judged by
 _PLAIN = threading.local()  # .scene: the scene compiled with its bakes emitting nothing (`_without_bakes`);
 # .compiler: that compile's compiler, from its emit phase (`emit`)
-_PLAYED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # scene -> the samples its last compile played
+_COMPILING = threading.local()  # .open: the `_Holder` of each compile `compiled` runs, innermost last
 _FORCED = threading.local()  # .scenes: scenes a test makes bake scenes whatever traces (`forced`)
 
 
@@ -218,7 +218,9 @@ class _Compiled:
     (`parent`) and each property's clips and base (`fact`): what a step's read of that
     property is judged by (`_Working`). Each clip is placed on the frames as the bake places
     one (`_frames`), or, made by the compile after the solve, by the point its start is pinned
-    to (`_anchored`); one placed by neither is kept as the refusal that names it."""
+    to (`_anchored`); one placed by neither is kept as the refusal that names it. Each is kept
+    with its origin, where Manim makes its change among a frame's calls (`CLEANUP`, `BODY`,
+    `BEGIN`)."""
 
     def __init__(self, wire: bytes, core, compiler):
         self.wire = wire
@@ -226,7 +228,7 @@ class _Compiled:
         self._nodes = {id(n): n for n in self.order}
         self._parents = {id(n): n.parent for n in self.order}
         self._bases = {id(n): dict(n._props) for n in self.order}
-        self._clips: dict = {}  # (id(node), prop) -> [(frames, or the refusal of a clip not placed, clip)]
+        self._clips: dict = {}  # (id(node), prop) -> [(frames, or the refusal of a clip not placed, clip, origin)]
         self._facts: dict = {}
         self._animated: set = set()
         self.placed = compiler is not None  # a compile that never reached the bake's emit (no bake) places none
@@ -234,7 +236,8 @@ class _Compiled:
             return
         for n in self.order:
             for c in n.clips():
-                self._clips.setdefault((id(n), c.prop.name), []).append((_placed(compiler, core, c, n), c))
+                frames, origin = _placed(compiler, core, c, n)
+                self._clips.setdefault((id(n), c.prop.name), []).append((frames, c, origin))
         self._animated = {nid for nid, _ in self._clips}
 
     def _holds(self, node) -> bool:
@@ -265,19 +268,38 @@ class _Compiled:
         return id(node) in self._animated or any(_varies(v) for v in self._bases[id(node)].values())
 
 
+# Where Manim makes a clip's change among the calls of the frame it starts at (`_Working._at`):
+CLEANUP = "cleanup"  # at a play's end, before its after-loop call: its finish and `clean_up_from_scene`
+# (a write the compile pins to the end of an item whose root child has length and ends there:
+# a remover's presence step)
+BODY = "body"  # among the body's items, after the after-loop call (a set at once, an Add, an item of
+# no length)
+BEGIN = "begin"  # at a play's begin, after the body (a clip of positive length, or a write pinned to
+# the start of an item of positive length: an introducer's presence step)
+
+
+def _origin(frames) -> str:
+    """The origin of a clip the bake places itself (`_frames`): `BEGIN` where it has length,
+    else `BODY`; a clip not placed is `BODY` (its refusal is what is read)."""
+    return BEGIN if not isinstance(frames, Exception) and frames[0] < frames[1] else BODY
+
+
 def _placed(compiler, core, c, node):
     """Clip `c`'s first and last frame (`_frames`), else, for an interval the compile made after the
-    solve, by the point its start is pinned to (`_anchored`); else the refusal that names it."""
+    solve, by the point its start is pinned to (`_anchored`); else the refusal that names it. With
+    its origin (`CLEANUP`, `BODY`, `BEGIN`)."""
     text = _clip_text(c, node)
     try:
-        return _frames(compiler, c.interval, text)
+        frames = _frames(compiler, c.interval, text)
     except UpdaterRefused as e:
         got = _anchored(compiler, core, c.interval, text)
         if got is None:
-            return e
+            return e, BODY
+        frames, origin = got
         if _held_constant(c):  # presence's step: one value from its instant on, a set at once there
-            return got[0], got[0]
-        return got
+            return (frames[0], frames[0]), origin
+        return frames, origin
+    return frames, _origin(frames)
 
 
 def _held_constant(c) -> bool:
@@ -293,7 +315,10 @@ def _held_constant(c) -> bool:
 def _anchored(compiler, core, iv, text):
     """The first and last frame of `iv`, an interval of a fixed whole number of frames whose start
     the compile pins at a fixed offset of whole frames to the start or end of an interval the
-    bake places (presence's steps, at their item's edge); None for any other."""
+    bake places (presence's steps, at their item's edge), and its origin: `CLEANUP` pinned to
+    the end of an item whose root child has length and ends there (Manim's finish and
+    `clean_up_from_scene`, before the play's after-loop call), `BEGIN` pinned to the start of
+    an interval of length, `BODY` otherwise; None for any other."""
     from palladion.core import timing as T
 
     f = core.frame
@@ -310,15 +335,35 @@ def _anchored(compiler, core, iv, text):
         except UpdaterRefused:
             return None
         at = (span[0] if k.a.kind == 1 else span[1]) + k.lo // f
-        return at, at + iv.preferred // f
+        origin = BODY
+        if k.a.kind == 1 and at == span[0] < span[1]:
+            origin = BEGIN
+        elif k.a.kind == 2 and at == span[1]:
+            child = _root_span(compiler, a, text)
+            if child is not None and child[0] < child[1] == at:
+                origin = CLEANUP
+        return (at, at + iv.preferred // f), origin
     return None
+
+
+def _root_span(compiler, iv, text):
+    """The first and last frame of the root child that holds the item whose interval `iv` is
+    (`Compiler.root_child`); None where none is found or placed."""
+    item = _item_of(compiler, iv)
+    if item is None:
+        return None
+    try:
+        return _frames(compiler, compiler.root_child(item), text)
+    except (ValueError, UpdaterRefused):
+        return None
 
 
 @dataclass(frozen=True)
 class _Fact:
     """One property as a build depends on it (`_Compiled.fact`, else the live node's for a node
-    the compile without the bakes does not emit): `clips`, `(frames, clip)` of each clip that
-    writes it, `frames` its first and last frame or the refusal of a clip the bake cannot place;
+    the compile without the bakes does not emit): `clips`, `(frames, clip, origin)` of each clip
+    that writes it, `frames` its first and last frame or the refusal of a clip the bake cannot
+    place, `origin` where its change stands among its frame's calls (`CLEANUP`, `BODY`, `BEGIN`);
     `base`, its stored base; `reads`, `(node, prop)` of each node property the clips' and the
     base's expressions read; `blocker`, the first thing they read that is not a node property
     (a box, a world transform, a runtime input), or None; `timed`, whether they read the
@@ -338,7 +383,7 @@ def _fact_of(base, clips: tuple) -> _Fact:
 
     values: list = []
     step = None
-    for _, c in clips:
+    for _, c, _ in clips:
         if c.kind == "step" and step is None:
             step = c
         values += [c.start, c.end, c.rate, *c.expr]
@@ -378,23 +423,63 @@ def _preorder(root) -> list:
     return out
 
 
-def played(scene):
-    """The samples the last compile of `scene` played (`provide`'s), taken: for the build
-    that checks them against its package (`accept`); None where none was played since."""
-    return _PLAYED.pop(scene, None)
+@dataclass(frozen=True)
+class Verification:
+    """What the build of one compile's wire must check before it uses the package
+    (`accept`): `samples`, the samples that compile played (`provide`'s), or None where it
+    played none (`NOTHING`). Made by that compile (`compiled`), and travelling with its wire:
+    never read from the scene, which a later compile, or a failed one, may have played
+    other samples into."""
+
+    samples: Samples | None
 
 
-def accept(scene, package) -> None:
-    """The build's acceptance of `package`, built from the last compile of `scene`: where that
-    compile played a bake's samples (`provide`), every value the bake served its steps is
-    checked against the package (`verify`), and a value that differs refuses it
-    (`BAKE_SERVED_READ_DIFFERS`); a compile that played none needs nothing. Every path that
-    builds a package from a compile calls it before it uses the package (the runner's build,
-    the release grid's, the tests' `golden.Evaluated`): verifying is part of building from
-    played samples, never a step a caller may leave out."""
-    samples = played(scene)
-    if samples is not None:
-        verify(samples, package)
+NOTHING = Verification(None)  # a compile that played no samples: its build checks nothing
+
+
+@dataclass
+class _Holder:
+    scene: object
+    samples: Samples | None = None
+
+
+def compiled(scene, *, for_build: bool = False) -> tuple[bytes, Verification]:
+    """`scene`'s wire (`scene.to_wire()`, `for_build` passed where set) and the verification
+    its build owes (`Verification`): the samples this compile played, else `NOTHING`. A
+    compile that raises leaves no record. Every path that builds a package from a compile
+    compiles through this and accepts the package with its record (`accept`)."""
+    holder = _Holder(scene)
+    stack = _COMPILING.__dict__.setdefault("open", [])
+    stack.append(holder)
+    try:
+        wire = scene.to_wire(for_build=True) if for_build else scene.to_wire()
+    finally:
+        stack.remove(holder)
+    return wire, (NOTHING if holder.samples is None else Verification(holder.samples))
+
+
+def _played(scene, samples: Samples) -> None:
+    """Notes that the running compile of `scene` plays `samples`, in the record of the
+    innermost `compiled` that runs it."""
+    for holder in reversed(getattr(_COMPILING, "open", ())):
+        if holder.scene is scene:
+            holder.samples = samples
+            return
+
+
+def accept(verification: Verification, package) -> None:
+    """The build's acceptance of `package`, built from the wire whose compile made
+    `verification` (`compiled`): where that compile played a bake's samples, every value the
+    bake served its steps is checked against the package (`verify`), and a value that differs
+    refuses it (`BAKE_SERVED_READ_DIFFERS`); `NOTHING` needs nothing. Every path that builds a
+    package from a compile calls it before it uses the package (the runner's build, the
+    release grid's, the tests' `golden.Evaluated`): verifying is part of building from played
+    samples, never a step a caller may leave out."""
+    if not isinstance(verification, Verification):
+        raise TypeError(f"accept() takes the Verification compiled() gives with the wire, not "
+                        f"{type(verification).__name__}")
+    if verification.samples is not None:
+        verify(verification.samples, package)
 
 
 def provide(scene, samples: Samples) -> None:
@@ -922,7 +1007,7 @@ def _begin(compiler, handles, items, dos, cause) -> None:
     recording = not plain and getattr(_RECORDING, "scene", None) is scene
     samples = None if recording or plain else _SAMPLES.pop(scene, None)
     if samples is not None:
-        _PLAYED[scene] = samples
+        _played(scene, samples)
     if not recording and not plain and samples is None:
         raise _diagnostic("BAKE_NEEDS_RUNNER", f"the scene {_stem(scene)} has a Python stepped bake ({_why(cause, dos)}), "
                           "which needs two builder runs, and this compile was given no samples.") from cause
@@ -1056,8 +1141,7 @@ def _node_index(compiler, handles) -> tuple[dict, list]:
 
 # -- the builder: one call of a handle's updaters on running views ---------------------------
 
-_CALL = threading.local()  # .family: the call context running (`callform.Call`); .base: the frame of its step;
-# .do: whether that context is a Do's (for a remedy: a Do has no dt)
+_CALL = threading.local()  # .family: the call context running (`callform.Call`); .base: the frame of its step
 
 
 _MISSING = object()
@@ -1308,7 +1392,7 @@ def _context(source, who, handle, watch, carried=None, whole: bool = True, key=(
     frozen = _freeze_points(own)
     _active(1)  # before the context is set: a node access never meets a call the count misses
     token, node_token = CALL.set(call), STEPPING.set(call)
-    _CALL.family, _CALL.do = call, handle is None  # a Do's context has no handle
+    _CALL.family = call
     try:
         try:
             with running.concrete(call.reads), _guards(who), _animated_reads(who), entropy.serving(key):
@@ -1331,7 +1415,7 @@ def _context(source, who, handle, watch, carried=None, whole: bool = True, key=(
         STEPPING.reset(node_token)
         CALL.reset(token)
         _active(-1)  # after the reset
-        _CALL.family, _CALL.do = None, False
+        _CALL.family = None
         _STEP.fn = None
         try:
             written = watch.end(call, own + [r._real for r in call.views.values()], whole)  # on an exception too
@@ -1813,26 +1897,39 @@ class _Why(str):
 
 
 # What a read refused as BAKE_ANIMATED_READ depends on, by its cause: the facts that follow
-# "reads <what>, " (None: the reasons the loop gives say it), and the one remedy that builds.
+# "reads <what>, " (None: the reasons the loop gives say it), and the one remedy that builds,
+# saying what it changes where it changes the scene's timing or what it draws.
+_TIME_TRACKER = ("Read the time from a ValueTracker of its own, ValueTracker(time()) added to the scene, with "
+                 "get_value()")
 _REMEDIES = {
     "animated": ("a value another clip animates before or within the bake's window",
                  "Read the value with a ValueTracker's get_value() that no updater writes."),
     "box": ("a box or position of an object an animation moves",
             "Read a ValueTracker that the same animation moves, with get_value(), not the object's box or "
             "position."),
-    "time": ("a value a step is not given as a number", None),  # its remedy is the reader's (`_remedy`)
-    "time-change": (None, "Put a frame between this Do and that change (a Wait of one frame between them)."),
-    "written": (None, "Read a value no updater writes (a ValueTracker the timeline animates), or compute the value "
-                      "in the updater that writes what it follows."),
-    "runtime": (None, "Give the value when the scene is built: a number, or a ValueTracker the timeline animates, "
-                      "in place of the runtime input."),
-    "at-once": (None, "Move that change by a frame from this call (a Wait of one frame between them)."),
-    "between": (None, "Put a wait between the two animations."),
-    "frame0": (None, "Start that change a frame later (a Wait of one frame before it)."),
-    "entry": (None, "Start that animation a frame after the wait begins."),
+    "time": ("a value a step is not given as a number", _TIME_TRACKER + "."),
+    "time-change": (None, _TIME_TRACKER + ", and the rest of the value from a ValueTracker without the time, and "
+                          "add the two."),
+    "written": (None, "Give the value a number where it follows what an updater writes (it then no longer follows "
+                      "that write)."),
+    "runtime": (None, "Give a number in place of the runtime input (the scene then no longer takes that input)."),
+    "at-once": (None, "Put a Wait of one frame between that change and this call (it delays whichever of the two "
+                      "comes second, and everything after it, by one frame)."),
+    "between": (None, "Put a wait between the two animations (it delays the second, and everything after it, by "
+                      "the wait's length)."),
+    "frame0": (None, "Start that change a frame later, with a Wait of one frame before it (it delays that change, "
+                     "and everything after it, by one frame)."),
+    "entry": (None, "Start that animation a frame after the wait begins (it then starts, and ends, one frame "
+                    "later)."),
+    "cleanup": (None, "Put a Wait of one frame between the end of that play and that change (it delays that change, "
+                      "and everything after it, by one frame)."),
+    "cleanup-order": (None, "Take the updater off the object for that play: RemoveUpdater before it and AddUpdater "
+                            "after it (this also changes what Manim draws: the object stops following during that "
+                            "play)."),
     "unplaced": (None, "Animate the value with a play on the timeline's own frames (a ValueTracker's animate)."),
-    "undrawn": (None, "Add the object to the scene, so that the build draws it."),
-    "fade-write": (None, "Fade the object only where no updater writes its paint."),
+    "undrawn": (None, "Add the object to the scene, so that the build draws it (an object with points then shows)."),
+    "fade-write": (None, "Fade the object only where no updater writes its paint (the fade then leaves that paint "
+                         "as the updater writes it)."),
 }
 
 
@@ -1874,14 +1971,6 @@ def _animated_read(head: str, x=None, node=None, prop=None, cause=None) -> str:
 
 
 def _remedy(cause: str) -> str:
-    do = getattr(_CALL, "do", False)
-    if cause == "time":
-        if do:
-            return "A Do runs at one instant: write the time there as a number, not time()."
-        return "Add up the dt the updater is given, not time()."
-    if cause == "time-change" and not do:  # an updater is called at every such frame: no frame between helps
-        return ("Add up the dt the updater is given in place of the time the value reads, and read the rest of the "
-                "value without it.")
     return _REMEDIES[cause][1]
 
 
@@ -2300,7 +2389,7 @@ def _root_index(compiler, item):
 class _Reach:
     """A property's reach (`_Working._reach`): `keys`, `(id(node), prop) -> (node, prop)` of
     every property it is a function of, its own included; `clips`, `((first frame, last
-    frame), clip, node)` of each of their clips; `blocker`, the first thing it reads that is
+    frame), clip, node, origin)` of each of their clips (`_Fact`'s origin); `blocker`, the first thing it reads that is
     not a node property (a box, a world transform, a runtime input), or None; `timed`, whether it
     reads the scene's time."""
 
@@ -2334,7 +2423,10 @@ class _Working:
     `Do`, an item's call) read the value just before the frame's instant ("left"), which is
     the frame's where nothing in the reach starts or is set at once there, else the frame
     before's where nothing in the reach moves between the two, and the reach does not read
-    the scene's time, which runs on between them. Every served read is logged (`log`), for
+    the scene's time, which runs on between them. A play's clean-up at the instant (a
+    remover's presence step: `CLEANUP`) comes before the after-loop call and the body: those
+    read the value after it, the frame's, where nothing else changes there, and a finish's
+    resume, which Manim makes before or after it, is not served. Every served read is logged (`log`), for
     `verify` and for the loop's check that no bake writes into a served reach (`_Loop.run`).
     Its successor is the stage's read table under Y, whose rows these are a subset of.
 
@@ -2406,10 +2498,10 @@ class _Working:
                 return None
             return got
         f = self._fact(node, prop, live)
-        for fr, _ in f.clips:
+        for fr, _, _ in f.clips:
             if isinstance(fr, Exception):  # a check that cannot read its frames does not pass
                 raise fr
-        if any(fr[0] <= self.frame for fr, _ in f.clips):
+        if any(fr[0] <= self.frame for fr, _, _ in f.clips):
             return None  # a clip writes it by this frame: it varies
         b = f.base
         if type(b).__name__ == "FromCurrent":
@@ -2457,7 +2549,7 @@ class _Working:
                     fr = _frames(self.compiler, c.interval, _clip_text(c, node))
                 except UpdaterRefused as e:
                     fr = e
-                clips.append((fr, c))
+                clips.append((fr, c, _origin(fr)))
             pid = node._prop(prop).pid
             got = self._live[key] = _fact_of(node._props.get(pid, UNSET[pid]), tuple(clips))
         return got
@@ -2533,12 +2625,15 @@ class _Working:
 
     def _at(self, reach: _Reach):
         """The frame whose value at its start the running call reads, given the reach (its clips,
-        `((first, last), clip, node)`, and whether it reads the scene's time), or None with the
-        reason (the class's docstring)."""
+        `((first, last), clip, node, origin)`, and whether it reads the scene's time), or None with
+        the reason (the class's docstring). At a frame, Manim makes a play's clean-up (`CLEANUP`)
+        before the calls after its loop, the body's changes (`BODY`) after them and before the
+        body's own calls, and the next play's begin (`BEGIN`) after the body."""
         clips = reach.clips
         k, phase = self.frame, self.phase
-        starts = [(c, n) for (a, b), c, n in clips if a == k < b]
-        instants = [(c, n) for (a, b), c, n in clips if a == b == k]
+        starts = [(c, n) for (a, b), c, n, _ in clips if a == k < b]
+        cleanups = [(c, n) for (a, b), c, n, o in clips if a == b == k and o == CLEANUP]
+        instants = [(c, n, o) for (a, b), c, n, o in clips if a == b == k and o != CLEANUP]
         if phase in (FRAME, FIRST_FRAME):
             return k
         if phase == WAIT_ENTRY:
@@ -2549,23 +2644,38 @@ class _Working:
                 return self._unserved(f"{_change_text(*starts[0])} starts at frame {k}, after the wait's entry call "
                                       "there", "entry")
             return k
-        if phase in _BODY and instants:
-            return self._unserved(f"{_change_text(*instants[0], True)} at frame {k}, and the bake does not know "
+        body = [(c, n) for c, n, o in instants if o == BODY]
+        if phase in _BODY and body:
+            return self._unserved(f"{_change_text(*body[0], True)} at frame {k}, and the bake does not know "
                                   "whether this call comes before that change or after it", "at-once")
-        if not starts and not instants:
+        later = [*starts, *((c, n) for c, n, _ in instants)]
+        if cleanups:
+            cleanup = _change_text(*cleanups[0], True)
+            if phase == FINISH_RESUME:  # Manim cleans up each of the play's animations as it finishes it
+                return self._unserved(f"{cleanup} is a clean-up at the end of a play at frame {k}, which Manim makes "
+                                      "as it finishes each animation of the play, and the bake does not know whether "
+                                      "this call, an animation's finish, comes before that clean-up or after it",
+                                      "cleanup-order")
+            if not later:  # the clean-up comes before this call, and nothing else changes it there
+                return k
+            return self._unserved(f"{cleanup} is a clean-up at the end of a play at frame {k}, before this call, and "
+                                  f"{_change_text(*later[0], not starts)} changes it after this call at that frame, so "
+                                  "the value this call reads is the value at neither frame", "cleanup")
+        if not later:
             return k
-        first = (starts or instants)[0]
+        first = later[0]
+        at_once = not starts
         if k == 0:
-            return self._unserved(f"{_change_text(*first, not starts)} changes it at frame 0, and the scene has no "
+            return self._unserved(f"{_change_text(*first, at_once)} changes it at frame 0, and the scene has no "
                                   "frame before that", "frame0")
-        moving = [(c, n) for (a, b), c, n in clips if a < k <= b]
+        moving = [(c, n) for (a, b), c, n, _ in clips if a < k <= b]
         if moving:
             return self._unserved(f"at frame {k} {_change_text(*moving[0])} ends and "
-                                  f"{_change_text(*first, not starts)} changes it, and this call stands between "
+                                  f"{_change_text(*first, at_once)} changes it, and this call stands between "
                                   "the two", "between")
         if reach.timed:  # the time runs on from frame k - 1 to the instant: the value just before it is neither's
             return self._unserved(f"it follows the scene's time, which runs on from frame {k - 1} to frame {k}, and "
-                                  f"{_change_text(*first, not starts)} changes it at frame {k}, so the value just "
+                                  f"{_change_text(*first, at_once)} changes it at frame {k}, so the value just "
                                   "before that change is the value at neither frame", "time-change")
         return k - 1
 
@@ -2595,10 +2705,10 @@ class _Working:
             if f.step is not None:
                 raise RuntimeError(f"internal: {_clip_text(f.step, n)} is a step clip in the reach of a read the bake "
                                    "serves, in a scene whose updaters all bake")
-            for fr, c in f.clips:
+            for fr, c, origin in f.clips:
                 if isinstance(fr, Exception):  # a clip the bake cannot place on the frames
                     raise fr
-                clips.append((fr, c, n))
+                clips.append((fr, c, n, origin))
             blocker = blocker or f.blocker
             timed = timed or f.timed
             stack.extend(f.reads)
@@ -3212,8 +3322,8 @@ def _shown(comps) -> str:
     return "(" + ", ".join(repr(x) for x in comps) + ")" if len(comps) != 1 else repr(comps[0])
 
 
-__all__ = ["Builder", "Samples", "Served", "Track", "forced", "played", "provide", "record", "scene_seed",
-           "seed_generators", "verify", "accept"]
+__all__ = ["Builder", "NOTHING", "Samples", "Served", "Track", "Verification", "accept", "compiled", "forced",
+           "provide", "record", "scene_seed", "seed_generators", "verify"]
 
 # a dataclass's fields are read by the runner's hand-over (stage 2)
 _FIELDS = tuple(f.name for f in dataclasses.fields(Track))

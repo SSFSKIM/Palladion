@@ -10,7 +10,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-from itertools import accumulate as _accumulate
 import subprocess
 import sys
 import textwrap
@@ -164,6 +163,92 @@ def test_a_change_at_frame_0_has_no_frame_before_it(frames):
     assert "changes it at frame 0, and the scene has no frame before that" in w.why[(id(t), "value")]
 
 
+class _Facts:
+    """The completed compile's stand-in (`bake._Compiled`): each clip with the origin `origins` gives it (by the
+    clip), else the one the bake gives a clip it places itself."""
+
+    def __init__(self, origins: dict):
+        self.origins = origins
+
+    def fact(self, node, prop):
+        from palladion.core.nodes import UNSET
+
+        clips = tuple((c.interval.frames, c, self.origins.get(id(c), bake._origin(c.interval.frames)))
+                      for c in node.clips(prop))
+        pid = node._prop(prop).pid
+        return bake._fact_of(node._props.get(pid, UNSET[pid]), clips)
+
+    def parent(self, node):
+        return node.parent
+
+
+def _at_end_of_a_play(*, then=None):
+    """t: a play over (0, 10) and a step at its end, which the compile pins there (a remover's presence step: a
+    clean-up, before the play's after-loop call); with `then`, a change of t at frame 10 after it: "set" at once
+    among the body's items, "begin" at once as the next play begins, "play" a play from frame 10."""
+    t = tracker("t", (0, 10), (10, 10))
+    origins = {id(t.clips("value")[1]): bake.CLEANUP}
+    if then == "play":
+        t.tween("value", to=(2.0, 0.0), during=_span(10, 20))
+    elif then is not None:
+        t.tween("value", to=(2.0, 0.0), during=_span(10, 10))
+        origins[id(t.clips("value")[2])] = bake.BODY if then == "set" else bake.BEGIN
+    return t, _Facts(origins)
+
+
+def _judged(t, facts, phase):
+    w = working(t, frame=10, phase=phase)
+    w.compiled = facts
+    return w
+
+
+@pytest.mark.parametrize("phase", [AFTER_LOOP, CALL_UPDATER, BODY_RESUME, bake.DO])
+def test_a_call_after_a_plays_clean_up_reads_the_value_after_it(frames, phase):
+    """Manim cleans a play up (its finish, `clean_up_from_scene`: a remover leaves the list) before the play's
+    after-loop call and before the body: those calls read the frame's own value, the clean-up's."""
+    t, facts = _at_end_of_a_play()
+    w = _judged(t, facts, phase)
+    assert served(w, t) == 10
+    assert [(v.side, v.at) for v in w.log.values()] == [("left", 10)]
+
+
+@pytest.mark.parametrize("then", ["set", "begin", "play"])
+def test_a_call_between_a_clean_up_and_a_later_change_at_its_frame_is_not_served(frames, then):
+    """The after-loop call stands after the clean-up and before a change the body or the next play makes at that
+    frame: the value it reads is no whole frame's, and the read is refused by name."""
+    t, facts = _at_end_of_a_play(then=then)
+    w = _judged(t, facts, AFTER_LOOP)
+    assert w.serve(t, "value") is None
+    why = w.why[(id(t), "value")]
+    assert why.cause == "cleanup", why
+    assert re.fullmatch(r"the change at once of value of Tracker\['t'\] at .* is a clean-up at the end of a play at "
+                        r"frame 10, before this call, and the (change at once|animation) of value of Tracker\['t'\] "
+                        r"at .* changes it after this call at that frame, so the value this call reads is the value "
+                        r"at neither frame", why), why
+    assert w.log == {}
+
+
+def test_a_finishs_resume_at_a_clean_up_is_not_served(frames):
+    """Manim finishes each animation of a play and cleans it up in turn, so a finish's resume may stand before a
+    clean-up at its frame or after it: not served. No scene this build builds reaches it yet: a play that suspends an
+    object's updaters calls them on its copies first, which is refused with the same remedy
+    (`test_the_remedy_for_a_call_on_a_plays_copy_builds`)."""
+    t, facts = _at_end_of_a_play()
+    w = _judged(t, facts, FINISH_RESUME)
+    assert w.serve(t, "value") is None
+    assert w.why[(id(t), "value")].cause == "cleanup-order"
+
+
+@pytest.mark.parametrize("phase", [CALL_UPDATER, BODY_RESUME, bake.DO])
+def test_a_body_call_reads_the_value_before_the_next_plays_begin(frames, phase):
+    """A change made as the next play begins (an introducer's presence step) comes after the body: a body call
+    reads the value before it."""
+    t = tracker("t", (0, 10), (15, 15))
+    w = working(t, frame=15, phase=phase)
+    w.compiled = _Facts({id(t.clips("value")[1]): bake.BEGIN})
+    assert served(w, t) == 14
+
+
 def test_the_reach_follows_an_expression_into_another_trackers_clips(frames):
     """A tracker with no clip whose base reads another tracker is served by that tracker's clips' phase."""
     t1 = tracker("t1", (0, 10), (20, 30))
@@ -255,7 +340,8 @@ def test_a_call_not_served_names_why(frames):
                                               r"animation of value of Tracker\['t'\] at .* ends and the animation of "
                                               r"value of Tracker\['t'\] at .* changes it, and this call stands between "
                                               r"the two; the bake records numbers each frame\. Put a wait between the "
-                                              r"two animations\. Fix: Apply the one remedy the message gives"):
+                                              r"two animations \(it delays the second, and everything after it, by "
+                                              r"the wait's length\)\. Fix: Apply the one remedy the message gives"):
         bake.Builder(w).call(d, [(lambda m: m.set_x(t.get_value()), None)], 10)
 
 
@@ -359,7 +445,8 @@ def test_back_to_back_animations_of_a_read_tracker_are_refused_where_they_meet(p
                         r"Tracker\['t'\], at frame 10 the animation of value of Tracker\['t'\] at "
                         r"test_bake_served\.py:\d+ ends and the animation of value of Tracker\['t'\] at "
                         r"test_bake_served\.py:\d+ changes it, and this call stands between the two; the bake "
-                        r"records numbers each frame\. Put a wait between the two animations\." + _FIX, str(e.value))
+                        r"records numbers each frame\. Put a wait between the two animations \(it delays the "
+                        r"second, and everything after it, by the wait's length\)\." + _FIX, str(e.value))
 
 
 def test_the_remedy_for_back_to_back_animations_builds(pld_ir, tmp_path):
@@ -437,25 +524,32 @@ def test_a_read_that_follows_what_a_step_writes_is_refused_and_its_remedy_builds
 
 
 def test_time_read_in_a_step_stays_refused_and_its_remedy_builds(pld_ir, tmp_path):
-    """time() is not served; the fix line's remedy, the dt added up, builds."""
+    """time() is not served; the message's one remedy, the time read from a tracker of its own, builds, and reads
+    the time of each call's frame."""
     from palladion.expr import time
 
     d = Dot()
     d.node.key = "d"
     d.add_updater(lambda m, dt: m.set_x(1.0 if float(time()) > 0.5 else 0.0))
     s = _scene(d, timeline=Sequential(Wait(1.0)), clock="exact")
-    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
+    with bake.forced(s), pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .*the scene's time, a value a "
+                                                              r"step is not given as a number; the bake records "
+                                                              r"numbers each frame\. Read the time from a "
+                                                              r"ValueTracker of its own, ValueTracker\(time\(\)\) "
+                                                              r"added to the scene, with get_value\(\)\." + _FIX):
         bake.record(s)
-    clock = [0.0]
+    now = ValueTracker(time(), key="now")
+    seen = []
 
     def tick(m, dt):
-        clock[0] += dt
-        m.set_x(1.0 if clock[0] > 0.5 else 0.0)
+        seen.append(float(now.get_value()))
+        m.set_x(1.0 if seen[-1] > 0.5 else 0.0)
 
     e = Dot()
     e.node.key = "d"
     e.add_updater(tick)
-    _built(pld_ir, _scene(e, timeline=Sequential(Wait(1.0)), clock="exact"), tmp_path)
+    _built(pld_ir, _scene(e, now, timeline=Sequential(Wait(1.0)), clock="manim"), tmp_path)
+    assert seen[:12] == pytest.approx(RELEASE_TIME_LEFT_U[:12], abs=1e-12)  # the release's wait: t is 0 there
 
 
 def _on_copies(remedy: bool):
@@ -504,11 +598,16 @@ def test_the_remedy_for_a_call_on_a_plays_copy_builds(pld_ir, tmp_path):
 # (dt 0), one a frame, the after-loop call (dt 0)).
 
 RELEASE_PRESENCE = [False] * 12 + [True] * 12  # the dot on the scene's list: Wait(1), add(dot), Wait(1)
+# the dot on the scene's list: FadeOut(dot) (its first frame, nine frames: on; its after-loop call, after the
+# clean-up that removes it: off), then Wait(1) (off)
+RELEASE_REMOVAL = [True] * 10 + [False] * 13
 RELEASE_TIME_LEFT_DO = 0.9999999999999999  # time + t in the code between the one-second wait and the play
-# the dt Manim gives the updater over the first wait (its entry, its first frame, nine frames, its after-loop
-# call): the remedy's sum of them, which Manim's own updater would read; its time() there is 0.9999999999999999
-RELEASE_TIME_LEFT_DTS = [0, 0.0, 0.1, 0.1, 0.10000000000000003, 0.09999999999999998, 0.09999999999999998,
-                         0.10000000000000009, 0.09999999999999998, 0.09999999999999998, 0.09999999999999998, 0]
+# time + t at each call Manim makes to the updater over the first wait (its entry, its first frame, nine frames,
+# its after-loop call), then over the play that ramps t (linear: its first frame, nine frames, its after-loop call)
+RELEASE_TIME_LEFT_U = [0.0, 0.0, 0.1, 0.2, 0.30000000000000004, 0.4, 0.5, 0.6, 0.7, 0.7999999999999999,
+                       0.8999999999999999, 0.9999999999999999,
+                       0.9999999999999999, 1.2, 1.4, 1.6, 1.8000000000000003, 2.0, 2.2, 2.4000000000000004,
+                       2.6000000000000005, 2.8000000000000007, 3.0000000000000004]
 RELEASE_FADE = [  # (fill, stroke) of the square: set_fill(opacity=0.5), FadeOut, Wait(0.5); all linear, 1 s
     (1.0, 1.0), (0.9500000000000001, 1.0), (0.9, 1.0), (0.85, 1.0), (0.8, 1.0), (0.75, 1.0), (0.7, 1.0),
     (0.6499999999999999, 1.0), (0.6, 1.0), (0.55, 1.0), (0.5, 1.0),
@@ -551,49 +650,99 @@ def test_a_read_of_presence_follows_what_the_compile_generates_and_matches_the_r
     assert (after.side, after.at, after.value[0]) == ("left", 9, 0.0)
 
 
+def _removal_scene(then: str | None = None):
+    """The dot of `_presence_scene`, on the scene's list from the start, faded out (linear, one second) and so
+    removed at the fade's end, then a one-second wait. With `then` "set", the tracker its `visible` reads is set
+    at once to 0 right after the fade; "apart", a frame later."""
+    from palladion import FadeOut
+    from palladion.rate import linear
+
+    k = ValueTracker(1.0, key="k")
+    dot, m = Dot(), Dot()
+    dot.node.key, m.node.key = "dot", "m"
+    dot.visible = k.get_value() > 0.5
+    seen = []
+
+    def look(mob, dt):
+        on = bool(dot.visible)
+        seen.append(on)
+        mob.set_x(1.0 if on else 0.0)
+
+    m.add_updater(look)
+    tl = [FadeOut(dot, run_time=1.0, rate_func=linear)]
+    if then is not None:
+        tl += ([Wait(0.1)] if then == "apart" else []) + [k.animate(run_time=0).set_value(0.0)]
+    return _scene(dot, m, k, timeline=Sequential(*tl, Wait(1.0))), seen
+
+
+def test_a_read_of_presence_after_a_removal_reads_the_clean_up_and_matches_the_release(pld_ir, tmp_path):
+    """FadeOut removes the dot in its clean-up, which Manim makes before the play's after-loop call: that call
+    sees it gone, as the release does, though the removal is at the instant the wait after it starts."""
+    s, seen = _removal_scene()
+    got, _ = _built(pld_ir, s, tmp_path)
+    assert seen == RELEASE_REMOVAL
+    after = next(v for v in got.served if v.phase == AFTER_LOOP and v.frame == 10)
+    assert (after.side, after.at, after.value[0]) == ("left", 10, 0.0)
+
+
+def test_a_read_between_a_clean_up_and_a_set_at_its_frame_is_refused_and_its_remedy_builds(pld_ir, tmp_path):
+    """The after-loop call stands after the fade's clean-up and before the set the body makes at that frame: the
+    value it reads is no whole frame's. The facts, then the one remedy, which builds: a frame between the end of
+    the fade and the set (it delays the set, and what follows, by one frame)."""
+    s, _ = _removal_scene(then="set")
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(r".*test_bake_served\.py:\d+: BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:"
+                        r"\d+ .*, which reads visible of Dot\['dot'\], the change at once of .* at .* is a clean-up at "
+                        r"the end of a play at frame 10, before this call, and the change at once of value of "
+                        r"Tracker\['k'\] at test_bake_served\.py:\d+ changes it after this call at that frame, so the "
+                        r"value this call reads is the value at neither frame; the bake records numbers each frame\. "
+                        r"Put a Wait of one frame between the end of that play and that change \(it delays that "
+                        r"change, and everything after it, by one frame\)\." + _FIX, str(e.value)), str(e.value)
+    s, seen = _removal_scene(then="apart")
+    _built(pld_ir, s, tmp_path)
+    assert seen[:11] == RELEASE_REMOVAL[:11]  # the fade's calls, its after-loop call's after the clean-up
+
+
 def _time_left(clock: str, remedy: bool = False):
-    """u = time() + t, t a tracker at 0 that a play starts to move right after a one-second wait; read by the code
-    between the wait and the play (a `Do`, on the default clock), or by a dt-updater (Manim's clock). The remedy:
-    a frame between the `Do` and the play; the updater adds up its dt in place of the time."""
+    """u = time() + t, t a tracker at 0 that a play (linear) starts to move right after a one-second wait; read by
+    the code between the wait and the play (a `Do`, on the default clock), or by a dt-updater (Manim's clock). The
+    remedy: the time read from a tracker of its own and t from its own, and the two added."""
     from palladion.expr import time
+    from palladion.rate import linear
 
     t = ValueTracker(0.0, key="t")
     u = ValueTracker(time() + t.get_value(), key="u")
+    now = ValueTracker(time(), key="now")
     d = Dot()
     d.node.key = "d"
     seen = []
+
+    def read():
+        return float(now.get_value()) + float(t.get_value()) if remedy else float(u.get_value())
+
     between = []
     if clock == "exact":
         d.add_updater(lambda m, dt: m.set_x(0.0))
-        between = [Do(lambda: seen.append(float(u.get_value())))] + ([Wait(0.1)] if remedy else [])
-    elif remedy:
-        clock_ = [0.0]
-
-        def look(m, dt):
-            clock_[0] += dt
-            seen.append(clock_[0] + t.get_value())
-            m.set_x(0.0)
-
-        d.add_updater(look)
+        between = [Do(lambda: seen.append(read()))]
     else:
         def look(m, dt):
-            seen.append(float(u.get_value()))
+            seen.append(read())
             m.set_x(0.0)
 
         d.add_updater(look)
-    tl = [Wait(1.0), *between, t.animate(run_time=1.0).set_value(1.0), Wait(0.5)]
-    return _scene(d, u, t, timeline=Sequential(*tl), clock=clock), seen
+    tl = [Wait(1.0), *between, t.animate(run_time=1.0, rate_func=linear).set_value(1.0), Wait(0.5)]
+    return _scene(d, u, t, now, timeline=Sequential(*tl), clock=clock), seen
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"], ids=["a Do", "an after-loop call"])
 def test_a_read_of_time_where_a_change_starts_is_refused_not_taken_from_the_frame_before(pld_ir, clock):
     """The time runs on between two frames, so the value just before a change at frame 10 is not frame 9's (0.9)
     but time 1.0 with t before the change (the release: 0.9999999999999999). That value is no frame's, and the
-    read is refused by name, with the remedy for its reader."""
+    read is refused by name, with its one remedy."""
     s, seen = _time_left(clock)
-    remedy = (r"Put a frame between this Do and that change \(a Wait of one frame between them\)\." if clock == "exact"
-              else r"Add up the dt the updater is given in place of the time the value reads, and read the rest of "
-                   r"the value without it\.")
+    remedy = (r"Read the time from a ValueTracker of its own, ValueTracker\(time\(\)\) added to the scene, with "
+              r"get_value\(\), and the rest of the value from a ValueTracker without the time, and add the two\.")
     with bake.forced(s), pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .*reads value of "
                                                               r"Tracker\['u'\], it follows the scene's time, "
                                                               r"which runs on from frame 9 to frame 10, and the "
@@ -607,16 +756,16 @@ def test_a_read_of_time_where_a_change_starts_is_refused_not_taken_from_the_fram
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"], ids=["a Do", "an after-loop call"])
-def test_the_remedy_for_a_read_of_time_at_a_change_builds_and_reads_the_releases_value(pld_ir, tmp_path, clock):
-    """The remedy builds and reads the release's value there (Manim's time is the sum of its frames' dt, so the
-    last bit may differ): a frame between the Do and the play; the updater's own sum of its dt, and t alone, at
-    the first wait's after-loop call."""
+def test_the_remedy_for_a_read_of_time_at_a_change_builds_and_reads_the_releases_values(pld_ir, tmp_path, clock):
+    """The remedy builds, changes no timing, and reads what the release's own read of time + t gives at each call
+    (to the last bits of Manim's sum of its frames' times): the time tracker at the frame of the call, and t
+    before the play that starts there."""
     s, seen = _time_left(clock, remedy=True)
     _built(pld_ir, s, tmp_path)
     if clock == "exact":
         assert seen == [pytest.approx(RELEASE_TIME_LEFT_DO, abs=1e-12)]
     else:
-        assert seen[:12] == pytest.approx(list(_accumulate(RELEASE_TIME_LEFT_DTS)), abs=1e-12)
+        assert seen[:len(RELEASE_TIME_LEFT_U)] == pytest.approx(RELEASE_TIME_LEFT_U, abs=1e-12)
 
 
 def _fade(group: bool):
@@ -683,8 +832,14 @@ def test_the_reach_is_the_completed_compiles(pld_ir):
         c = bake._without_bakes(s)
     dot = next(n for n in c.order if getattr(n, "key", None) == "dot")
     f = c.fact(dot, "visible")
-    steps = [fr for n, p in f.reads for fr, _ in c.fact(n, p).clips]
-    assert (10, 10) in steps  # the introduction, at the first wait's end
+    steps = [(fr, origin) for n, p in f.reads for fr, _, origin in c.fact(n, p).clips]
+    assert ((10, 10), bake.BODY) in steps  # the introduction, at the first wait's end: the body's Add
+    s, _ = _removal_scene()
+    with bake.forced(s):
+        c = bake._without_bakes(s)
+    dot = next(n for n in c.order if getattr(n, "key", None) == "dot")
+    steps = [(fr, origin) for n, p in c.fact(dot, "visible").reads for fr, _, origin in c.fact(n, p).clips]
+    assert ((10, 10), bake.CLEANUP) in steps  # the removal, in the fade's clean-up
 
 
 # -- BAKE_ANIMATED_READ: one remedy per cause, each building ---------------------------------------------------------
@@ -711,8 +866,9 @@ def _cause_scene(cause: str, remedy: bool):
         d = Dot()
         d.node.key = "d"
         d.add_updater(lambda m, dt: m.set_x(0.0))
-        read = (lambda: seen.append(1.0)) if remedy else (lambda: seen.append(float(time())))
-        return _scene(d, timeline=Sequential(Wait(1.0), Do(read), Wait(0.5)), clock="exact"), seen
+        now = ValueTracker(time(), key="now")
+        read = (lambda: seen.append(float(now.get_value()))) if remedy else (lambda: seen.append(float(time())))
+        return _scene(d, now, timeline=Sequential(Wait(1.0), Do(read), Wait(0.5)), clock="exact"), seen
     if cause == "frame0":
         t = ValueTracker(0.0, key="t")
         d = Dot()
@@ -735,7 +891,9 @@ def test_each_cause_is_refused_with_its_own_facts_and_remedy_and_the_remedy_buil
     assert re.fullmatch(_CAUSE_TEXT[cause], text), text
     s, seen = _cause_scene(cause, remedy=True)
     _built(pld_ir, s, tmp_path)
-    assert seen
+    want = {"runtime": [1.0] * len(seen), "time-in-a-do": [pytest.approx(RELEASE_TIME_LEFT_DO, abs=1e-12)],
+            "frame0": [0.0]}[cause]
+    assert seen and seen == want, seen
 
 
 _FIX = re.escape(" Fix: Apply the one remedy the message gives: it is chosen by what the value read depends on (an "
@@ -744,16 +902,16 @@ _FIX = re.escape(" Fix: Apply the one remedy the message gives: it is chosen by 
 _CAUSE_TEXT = {
     "runtime": (r".*test_bake_served\.py:\d+: BAKE_ANIMATED_READ: .*reads value of Tracker\['u'\], its value follows "
                 r"a runtime input, which a step is not given as a number; the bake records numbers each frame\. Give "
-                r"the value when the scene is built: a number, or a ValueTracker the timeline animates, in place of "
-                r"the runtime input\." + _FIX),
+                r"a number in place of the runtime input \(the scene then no longer takes that input\)\." + _FIX),
     "time-in-a-do": (r".*test_bake_served\.py:\d+: BAKE_ANIMATED_READ: Do\(.*\) .*uses .* as a number \(float\(\)\) "
                      r"while it steps, which reads the scene's time, a value a step is not given as a number; the bake "
-                     r"records numbers each frame\. A Do runs at one instant: write the time there as a number, not "
-                     r"time\(\)\." + _FIX),
+                     r"records numbers each frame\. Read the time from a ValueTracker of its own, "
+                     r"ValueTracker\(time\(\)\) added to the scene, with get_value\(\)\." + _FIX),
     "frame0": (r".*test_bake_served\.py:\d+: BAKE_ANIMATED_READ: Do\(.*\) .*reads value of Tracker\['t'\], the "
                r"animation of value of Tracker\['t'\] at test_bake_served\.py:\d+ changes it at frame 0, and the "
                r"scene has no frame before that; the bake records numbers each frame\. Start that change a frame "
-               r"later \(a Wait of one frame before it\)\." + _FIX),
+               r"later, with a Wait of one frame before it \(it delays that change, and everything after it, by one "
+               r"frame\)\." + _FIX),
 }
 
 
@@ -789,42 +947,84 @@ def _built_wire(pld_ir, wire: bytes, tmp_path, name: str) -> Path:
     return pkg
 
 
+def _compiled(s, samples):
+    bake.provide(s, samples)
+    with bake.forced(s):
+        return bake.compiled(s)
+
+
 def test_a_tampered_sample_fails_the_build_of_the_compile_that_played_it(pld_ir, tmp_path):
-    """The build path itself: the samples provided, the compile that plays them, `pld-ir build` of its wire, and
-    the build's acceptance of the package (`bake.accept`): a served value off by one bit refuses the package."""
+    """The build path itself: the samples provided, the compile that plays them (`bake.compiled`, which gives its
+    wire with the verification it owes), `pld-ir build` of its wire, and the build's acceptance of the package with
+    that record (`bake.accept`): a served value off by one bit refuses the package."""
     s = _ramps(gap=True)
     with bake.forced(s):
         got = bake.record(s)
     bad, v = _tampered(got)
-    bake.provide(s, bad)
-    with bake.forced(s):
-        wire = s.to_wire()
+    wire, record = _compiled(s, bad)
+    assert record.samples is bad
     pkg = _built_wire(pld_ir, wire, tmp_path, "tampered")
     with pytest.raises(DiagnosticError, match=rf"BAKE_SERVED_READ_DIFFERS: the bake gave a step value of "
                                               rf"Tracker\['t'\] at frame {v.frame} as .*, and the package built "
                                               rf"evaluates it as .* at frame {v.at}\."):
-        bake.accept(s, pkg)
-    assert bake.played(s) is None  # taken: the next build of a compile that played nothing checks nothing
-    bake.provide(s, got)  # the samples as recorded: the same path accepts its package
+        bake.accept(record, pkg)
+    wire, record = _compiled(s, got)  # the samples as recorded: the same path accepts its package
+    bake.accept(record, _built_wire(pld_ir, wire, tmp_path, "true"))
+    with pytest.raises(TypeError, match="Verification"):
+        bake.accept(s, pkg)  # never the scene: what a later compile played is not this package's
+
+
+def test_each_wire_is_accepted_with_the_record_of_the_compile_that_made_it(pld_ir, tmp_path):
+    """Acceptance is bound to the compile, not to the scene: two wires compiled before either is accepted each
+    check their own samples; a later compile that fails (given no samples, or failing after it played them) leaves
+    no record, and the earlier ones stand; a compile that plays none (a scene with no bake) owes nothing."""
+    from palladion.core import scene as core_scene
+
+    s = _ramps(gap=True)
     with bake.forced(s):
-        wire = s.to_wire()
-    bake.accept(s, _built_wire(pld_ir, wire, tmp_path, "true"))
+        got = bake.record(s)
+    bad, _ = _tampered(got)
+    wire_bad, bad_record = _compiled(s, bad)
+    wire_good, good_record = _compiled(s, got)
+    pkg_bad = _built_wire(pld_ir, wire_bad, tmp_path, "bad")
+    pkg_good = _built_wire(pld_ir, wire_good, tmp_path, "good")
+    bake.accept(good_record, pkg_good)
+    with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS"):
+        bake.accept(bad_record, pkg_bad)
+    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_NEEDS_RUNNER"):
+        bake.compiled(s)  # a later compile of the scene given no samples: it fails, and leaves no record
+    plain = _scene(Dot(), timeline=Sequential(Wait(0.5)), clock="exact")  # no bake: nothing is played
+    wire_plain, plain_record = bake.compiled(plain)
+    assert plain_record is bake.NOTHING
+    bake.accept(plain_record, _built_wire(pld_ir, wire_plain, tmp_path, "plain"))
+
+    def fails(core, wire, node_index):
+        raise RuntimeError("the compile fails after it played the samples")
+
+    bake.provide(s, got)
+    core_scene.WRITTEN_CHECKS.append(fails)
+    try:
+        with bake.forced(s), pytest.raises(RuntimeError, match="fails after it played"):
+            bake.compiled(s)
+    finally:
+        core_scene.WRITTEN_CHECKS.remove(fails)
+    with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS"):
+        bake.accept(bad_record, pkg_bad)  # its own record still: the failed compile's samples went nowhere
+    bake.accept(good_record, pkg_good)
 
 
 def test_the_release_grid_accepts_its_package_as_a_build_does(pld_ir, tmp_path, monkeypatch):
-    """The release grid's baked path builds through `release_grid.evaluate`, which accepts the package: a played
-    sample that differs is the case's error, not a match."""
+    """The release grid's baked path builds through `release_grid.evaluate`, which accepts the package with the
+    compile's record: a played sample that differs is the case's error, not a match."""
     from . import release_grid as G
 
     s = _ramps(gap=True)
     with bake.forced(s):
         got = bake.record(s)
     bad, _ = _tampered(got)
-    bake.provide(s, bad)
-    with bake.forced(s):
-        wire = s.to_wire()
+    wire, record = _compiled(s, bad)
     with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS"):
-        G.evaluate(pld_ir, wire, tmp_path, s)
+        G.evaluate(pld_ir, wire, tmp_path, record)
 
 
 _RUNNER_SCRIPT = textwrap.dedent('''
@@ -878,15 +1078,20 @@ def test_the_runner_accepts_a_package_built_from_provided_samples(pld_ir, tmp_pa
     monkeypatch.setattr(sys, "argv", [str(script), "tampered" if tampered else "true"])
     scene = runpy.run_path(str(script))["scene"]
     out = tmp_path / "out"
+    out.mkdir()
+    before = b"a package an earlier run published"
+    (out / "provided.pldn").write_bytes(before)
     with bake.forced(scene):
         status = runner.run(scene, ["--out", str(out)], script=script)
     report = json.loads((out / "report.json").read_text())
+    assert sorted(p.name for p in out.iterdir() if "pldn" in p.name) == ["provided.pldn"]  # no staging left
     if not tampered:
         assert status == runner.EXIT_OK, report
-        assert (out / "provided.pldn").is_file()
+        assert (out / "provided.pldn").read_bytes() != before  # built, accepted, then put in its place
         return
     assert status == runner.EXIT_ERROR
     assert report["diagnostic"]["code"] == "BAKE_SERVED_READ_DIFFERS", report
+    assert (out / "provided.pldn").read_bytes() == before  # a refused package is never published
 
 
 def test_a_package_shorter_than_the_served_frames_fails_by_name(pld_ir, tmp_path):
@@ -1049,11 +1254,11 @@ _CLOUD_TWICE = textwrap.dedent('''
         s = cloud_sdk.make(clock)
         got = bake.record(s)
         bake.provide(s, got)
-        wire = s.to_wire()
+        wire, record = bake.compiled(s)
         # the build of the wire, accepted as a build accepts one: every served value checked against it
         pkg = f"{clock}.pldn"
         subprocess.run([sys.argv[2], "build", "/dev/stdin", "-o", pkg], input=wire, check=True, capture_output=True)
-        bake.accept(s, pkg)
+        bake.accept(record, pkg)
         print(clock, len(got.served), hashlib.sha256(wire).hexdigest())
 ''')
 

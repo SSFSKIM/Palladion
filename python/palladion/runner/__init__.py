@@ -868,6 +868,32 @@ def _measure_failed(runner: Runner, e: Exception) -> int:
     return EXIT_ERROR
 
 
+def _built(runner: Runner, wire: bytes, verification, package: Path) -> bool:
+    """Builds `wire` to `package`, accepted with the verification its compile made
+    (`bake.accept`). A compile that played a bake's samples is built at a sibling path of its
+    own, accepted there, and only then put in `package`'s place (`os.replace`): a package its
+    acceptance refuses is never published, and whatever `package` held stays. The sibling is
+    removed whatever happens. False where the build fails; a refusal raises."""
+    from palladion.animation import bake
+
+    if verification.samples is None:  # nothing to check: built in place
+        return runner.build(wire, package)
+    staging = package.with_name(f".{package.stem}.{os.getpid()}.{os.urandom(6).hex()}.staging{package.suffix}")
+    try:
+        if not runner.build(wire, staging):
+            return False
+        bake.accept(verification, staging)
+        os.replace(staging, package)
+    finally:
+        staging.unlink(missing_ok=True)
+    for job in reversed(runner.report["jobs"]):  # the build's record names the package published
+        if job["job"] == "build":
+            if "package" in job:
+                job["package"] = str(Path(job["package"]).with_name(package.name))
+            break
+    return True
+
+
 def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | None = None) -> int:
     """Builds `scene` through the daemon and makes the artifacts the command line asks for;
     exits the process with the run's status (returns it when `argv` is given, for tests)."""
@@ -902,6 +928,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     measuring = _measuring
     if measuring is not None:  # its daemon starts before this run, and any during it, go in this report
         measuring.attach(runner)
+    from palladion.animation import bake
+
     try:
         out.mkdir(parents=True, exist_ok=True)
         with _builder_diagnostics(runner):
@@ -910,15 +938,12 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if provide:
                 set_measure_provider(DaemonMeasure(runner.connect))
             t0 = time.perf_counter()
-            wire = scene.to_wire(for_build=True) if scene is not core else scene.to_wire()
+            wire, verification = bake.compiled(scene, for_build=scene is not core)
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
         package = out / f"{stem}.pldn"
-        if not runner.build(wire, package):
+        if not _built(runner, wire, verification, package):
             status = EXIT_ERROR
         else:
-            from palladion.animation import bake
-
-            bake.accept(scene, package)  # a compile that played a bake's samples: what it served, checked
             runner.report["generated"] = _generated_keys(wire)
             if want_lint and not runner.lint(package, out / f"{stem}.lint.json"):
                 status = EXIT_ERROR

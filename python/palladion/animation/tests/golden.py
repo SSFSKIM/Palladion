@@ -188,13 +188,14 @@ class Evaluated:
     """A scene built to a package and evaluated at each of its frames, in doubles."""
 
     def __init__(self, pld_ir: str, scene: Scene, tmp: Path, name: str = "scene"):
-        wire, self.package = tmp / f"{name}.wire", tmp / f"{name}.pldn"
-        wire.write_bytes(scene.to_wire())
-        built = subprocess.run([pld_ir, "build", str(wire), "-o", str(self.package)], capture_output=True, text=True)
-        assert built.returncode == 0, built.stderr
         from palladion.animation import bake
 
-        bake.accept(scene, self.package)  # a bake scene's: every value its loop served, checked against this package
+        wire, self.package = tmp / f"{name}.wire", tmp / f"{name}.pldn"
+        data, verification = bake.compiled(scene)
+        wire.write_bytes(data)
+        built = subprocess.run([pld_ir, "build", str(wire), "-o", str(self.package)], capture_output=True, text=True)
+        assert built.returncode == 0, built.stderr
+        bake.accept(verification, self.package)  # a bake scene's: every value its loop served, checked against it
         dump = json.loads(subprocess.run([pld_ir, "dump", str(self.package)], capture_output=True, text=True,
                                          check=True).stdout)
         self.ids = {n["key"]: str(n["id"]) for n in dump["composition"]["nodes"] if "key" in n}

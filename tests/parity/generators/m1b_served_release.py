@@ -7,6 +7,7 @@ which prints one JSON line per scene.
 
 - presence: a dot added between two one-second waits, read by another object's updater (is it on the
   scene's list?).
+- removal: the same read through a FadeOut of the dot (linear, one second), then a one-second wait.
 - time_left: `time + t`, t a tracker at 0 that a play starts to move right after a one-second wait,
   read by an updater and by the code between the wait and the play.
 - fade, fade_group: the fill and stroke opacity of a square set to a fill of 0.5, then faded out
@@ -39,6 +40,15 @@ class Presence(_Recording):
         self.segment("wait1", lambda: self.wait(1))
         self.segment("add", lambda: self.add(dot))
         self.segment("wait2", lambda: self.wait(1))
+
+
+class Removal(_Recording):
+    def construct(self):
+        dot, m = Dot(), Dot()
+        m.add_updater(lambda mob, dt: self.note(dt=dt, present=dot in self.mobjects))
+        self.add(dot, m)
+        self.segment("fade", lambda: self.play(FadeOut(dot), run_time=1, rate_func=linear))
+        self.segment("wait", lambda: self.wait(1))
 
 
 class TimeLeft(_Recording):
@@ -78,7 +88,8 @@ if __name__ == "__main__":
     config.verbosity = "ERROR"
     config.progress_bar = "none"
     config.frame_rate = FPS
-    for name, cls in (("presence", Presence), ("time_left", TimeLeft), ("fade", Fade), ("fade_group", FadeGroup)):
+    for name, cls in (("presence", Presence), ("removal", Removal), ("time_left", TimeLeft), ("fade", Fade),
+                      ("fade_group", FadeGroup)):
         s = cls()
         s.render()
         print(json.dumps({"scene": name, "release": manim.__version__, "fps": FPS, "calls": s.rec}))
