@@ -43,19 +43,21 @@ def test_the_code_is_the_messages_and_runs_as_an_author_runs_it() -> None:
     ns = _kept(text, frame)
     back = remedy(text, "frame.animate.", frame=frame, c=ns["c"], h=ns["h"])
     scene.timeline = Sequential(frame.animate(run_time=1).set(width=4).move_to((1, 1, 0)), back)
-    assert native(scene.to_wire())
 
     a, b = palladion.Square(), palladion.Circle()
     text = refusal(lambda: palladion.Transform(a, b), "MANIM_IDIOM")
     play = remedy(text, "ReplacementTransform(", a=a, b=b)
     assert isinstance(play, palladion.ReplacementTransform) and play.mobject is a
-    assert builds(a, timeline=Sequential(play, Wait(0.1)))
 
     dot, sq = palladion.Dot().shift(palladion.RIGHT), palladion.Square()
     text = refusal(lambda: palladion.MaintainPositionRelativeTo(dot, sq), "MANIM_IDIOM")
     want = dot.get_center() - sq.get_center()  # before the code, which makes the dot follow the square
     ns = remedy(text, "offset = ", dot=dot, sq=sq)
     assert np.allclose(ns["offset"], want) and ns["dot"] is dot
+
+    # the engine's builds last: without a pld-ir they skip, after every check above has run
+    assert native(scene.to_wire())
+    assert builds(a, timeline=Sequential(play, Wait(0.1)))
     assert builds(dot, sq)
 
 
@@ -178,3 +180,30 @@ def test_a_wire_the_writer_takes_and_the_engine_refuses_does_not_build() -> None
     t.add(Flex(gap=0.25))
     t.timeline = t.beat(1)
     assert native(t.to_wire())
+
+
+def test_builds_is_the_engines_build_of_the_wire(monkeypatch) -> None:
+    from palladion.compat.tests import remedy as R
+
+    seen: list = []
+    monkeypatch.setattr(R, "native", lambda wire: seen.append(wire) or wire)
+    wire = R.builds(palladion.Square())
+    assert seen == [wire]
+
+
+def test_text_the_bake_meets_untypeset_is_taken_once_validated_and_nothing_else_is() -> None:
+    # `pld-ir build` does not typeset (the daemon's build does), so a morph of equations is
+    # refused at the bake as built without typesetting, after its validation passed
+    from palladion.animation.tests import signed
+    from palladion.compat.tests.remedy import _untypeset
+    from palladion.mobject import using_measure_provider
+
+    with using_measure_provider(signed.signed()):
+        a, b = palladion.MathTex("x^2 + y"), palladion.MathTex("y + x^2")
+        assert builds(a, timeline=Sequential(palladion.TransformMatchingShapes(a, b), Wait(1 / 30)))
+
+    assert _untypeset('{"code":"PACKAGE_INVALID","message":"MathTex (node 1): no typeset result; the package '
+                      'was built without typesetting its text"}')
+    assert not _untypeset('{"code":"PACKAGE_INVALID","message":"Flex (node 1): a gap"}')
+    assert not _untypeset('{"code":"RUNTIME_INPUT_IN_BAKED_SINK","message":"built without typesetting"}')
+    assert not _untypeset("pld-ir: cannot read")
