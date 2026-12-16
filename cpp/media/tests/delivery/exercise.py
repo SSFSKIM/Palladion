@@ -1,15 +1,18 @@
 """Untimed CPU fixture. Fresh, seed and sparse supplier are separate FFV1 encodes."""
 from hashlib import sha256
+from functools import partial
 import json
 import os
 from pathlib import Path
 import resource
+import shutil
 import subprocess as sp
 import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import delivery as d
+import history
 
 BIN = Path(os.environ["PALLADION_INSTALL"]) / "bin"
 PLAN = [set(), {0, 1, 10, 49, 90, 99}, set(range(1, 100, 2)), set(range(100))]
@@ -66,9 +69,11 @@ def audit(path, rgb, hashes):
               'color_range,color_primaries,color_transfer,chroma_location:packet=pts,flags,data_hash')
     obj = json.loads(sp.check_output([BIN/'ffprobe', '-v', 'error', '-threads', '1', '-show_entries',
                                       fields, '-show_data_hash', 'sha256', '-of', 'json', path]))
-    for i, (p, digest) in enumerate(zip(obj['packets'], hashes, strict=True)):
-        assert p['data_hash'] == 'SHA256:'+digest.hex()
+    packets = sha256()
+    for i, p in enumerate(obj['packets']):
+        packets.update(bytes.fromhex(p['data_hash'].removeprefix('SHA256:')))
         assert p['flags'].startswith('K') == (i % 6 == 0) and p['pts'] == (i*1000+15)//30
+    assert packets.digest() == hashes
     stream, = obj['streams']
     assert stream['pix_fmt'] == ('bgra' if rgb else 'yuv420p') and stream['r_frame_rate'] == '30/1'
     return stream
@@ -117,6 +122,51 @@ def exercise(root, rgb):
           'child_max_kib', resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, flush=True)
 
 
+def tamper(root, seed, rgb, plan, config):
+    """One retained byte, one deliberately skipped byte, one bad commitment."""
+    damaged = root/'changed.mkv'
+    shutil.copyfile(seed, damaged)
+    with d.Reader(seed, rgb) as src:
+        row = d.split(src.take(0))
+        offsets = [src.pos+4+sum(map(len, row[:j])) for j in range(100)]
+
+    def flip(at):
+        with damaged.open('r+b') as f:
+            f.seek(at)
+            byte = f.read(1)[0]
+            f.seek(at)
+            f.write(bytes([byte^1]))
+
+    def retrieve(**changes):
+        with history.Histories(damaged, rgb, **(config | changes)) as f:
+            for i in range(config['count']):
+                f.pieces(i, plan[i//6])
+            f.finish()
+
+    def refused(reason, fn):
+        try:
+            fn()
+        except ValueError as e:
+            assert str(e) == reason, str(e)
+        else:
+            raise AssertionError(reason)
+
+    skip = max(offsets[j] for j in plan[0])
+    use = max(offsets[j] for j in range(100) if j not in plan[0])
+    assert skip > 4096 and use > 4096
+    flip(skip)
+    retrieve(mode='exact')
+    retrieve(mode='forward')
+    with d.Reader(damaged, rgb) as strict:
+        for i in range(config['count']):
+            strict.take(i)
+        assert strict.finish() != config['identity']
+    refused('wrong commitment', lambda: retrieve(mode='pages', root=bytes(32)))
+    flip(use)
+    refused('history changed', lambda: retrieve(mode='pages'))
+    print('skipped accepted (strict differs); bad root and retained mutation refused')
+
+
 def real(root, rgb):
     fixture = Path('handoff')/('rgba' if rgb else 'nv12')
     seed, edit = fixture/'worker-seed.mkv', fixture/'worker-edit.mkv'
@@ -125,20 +175,40 @@ def real(root, rgb):
     assert len(expected) == 18 and list(map(len, plan)) == [17, 18, 17]
     identity = bytes.fromhex('80f562099ba8ca21e4a03c61c4b381b71dfef5d4c425991ff920c802a387f30d'
                              if rgb else 'fc6ff5a4b1e96a6bf938f61e2ed6663602f216a8982adc009ec07ee38448364d')
-    dest = root/'published.mkv'
-    reference = []
+    index = root/'index'
+    anchor, cold = history.capture(seed, rgb, len(expected), index, identity)
+    print('capture', cold, 'index', index.stat().st_size, 'root', anchor.hex(), flush=True)
+    config = dict(index=index, count=len(expected), root=anchor, identity=identity)
+    for mode in ('strict', 'forward', 'exact', 'pages'):
+        reader = d.Reader if mode == 'strict' else partial(history.Histories, mode=mode, **config)
+        replay(root/(mode+'.mkv'), seed, edit, rgb, identity, plan, expected, reader)
+    tamper(root, seed, rgb, plan, config)
+    # Is skipping worthwhile for unrelated masks on these same packet sizes?
+    for name, marked in [('clean', set()), ('band', set(range(40, 57))),
+                         ('dispersed', set(range(0, 100, 6))), ('dense', set(range(100)))]:
+        with history.Histories(seed, rgb, mode='pages', **config) as f:
+            for i in range(len(expected)):
+                f.pieces(i, marked)
+            f.finish()
+            print('access only', name, f.io, flush=True)
+
+
+def replay(dest, seed, edit, rgb, identity, plan, expected, reader):
+    reference = sha256()
     with d.Reader(edit, rgb) as stream:
         def patches():
             for i in range(len(expected)):
                 packet = stream.take(i)
-                reference.append(sha256(packet).digest())
+                reference.update(sha256(packet).digest())
                 pieces = d.split(packet)
                 yield {j:bytes(pieces[j]) for j in plan[i//6]}
             stream.finish()
-        result, work = d.publish(seed, identity, stream.profile, plan, patches(), expected, dest, rgb)
-    assert reference == result.packets
-    assert audit(dest, rgb, result.packets) == audit(edit, rgb, reference)
-    print(fixture, 'supplier', stream.io, 'prior edit', edit.stat().st_size,
+        result, work = d.publish(seed, identity, stream.profile, plan, patches(), expected, dest, rgb,
+                                 reader=reader)
+    assert reference.digest() == result.packets
+    if dest.stem == 'pages':
+        assert audit(dest, rgb, result.packets) == audit(edit, rgb, result.packets)
+    print(edit.parent, dest.stem, 'supplier', stream.io, 'prior edit', edit.stat().st_size,
           'final', dest.stat().st_size, 'work', work, 'verified', result.io,
           'rss_kib', resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, flush=True)
 

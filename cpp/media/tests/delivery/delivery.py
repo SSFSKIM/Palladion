@@ -8,11 +8,12 @@ from tempfile import TemporaryDirectory
 
 lib = c.CDLL(str(Path(os.environ['PALLADION_RUNTIME_DIR'])/'bridge.so'))
 ptr, num, i64 = c.c_void_p, c.c_int, c.c_int64
-lib.begin.argtypes = [c.POINTER(ptr), c.c_char_p, num, ptr]
+lib.begin.argtypes = [c.POINTER(ptr), c.c_char_p, num, ptr, num]
 lib.writer.argtypes = [ptr, c.c_char_p]
+lib.prefix.argtypes = [ptr, ptr]
 lib.take.argtypes = [ptr, num, c.POINTER(ptr), c.POINTER(num), c.POINTER(i64)]
 lib.prove.argtypes = [ptr, c.c_char_p]
-lib.emit.argtypes = [ptr, c.c_char_p, num]
+lib.emit.argtypes = [ptr, c.c_char_p, num, num]
 lib.finish.argtypes = [ptr, ptr, ptr]
 lib.dispose.argtypes = [ptr]
 
@@ -28,6 +29,8 @@ def call(fn, *args):
 
 
 class Reader:
+    prefix_only = False
+
     def __init__(self, path, rgb):
         self.path, self.rgb = path, rgb
 
@@ -35,7 +38,7 @@ class Reader:
         self.handle = ptr()
         profile = c.create_string_buffer(32)
         try:
-            call(lib.begin, c.byref(self.handle), os.fsencode(self.path), self.rgb, profile)
+            call(lib.begin, c.byref(self.handle), os.fsencode(self.path), self.rgb, profile, self.prefix_only)
             self.profile = profile.raw
             return self
         except BaseException:
@@ -52,11 +55,20 @@ class Reader:
         # The view expires at take/finish/close. Don't lend it to a patch supplier.
         return memoryview((c.c_ubyte * size.value).from_address(data.value)).cast('B').toreadonly()
 
+    def pieces(self, i, marked):
+        packet = self.take(i)
+        return split(packet), len(packet)
+
+    def prefix(self):
+        data = c.create_string_buffer(4096)
+        call(lib.prefix, self.handle, data)
+        return data.raw
+
     def finish(self):
         identity = c.create_string_buffer(32)
         io = (i64 * 5)()
         call(lib.finish, self.handle, identity, io)
-        require(io[0] == self.path.stat().st_size, 'short input')
+        require(self.prefix_only or io[0] == self.path.stat().st_size, 'short input')
         self.io = dict(zip(('read', 'read_calls', 'written', 'write_calls', 'seeks'), io))
         return identity.raw
 
@@ -82,39 +94,36 @@ def split(packet):
 class Receipt:
     identity: bytes
     profile: bytes
-    packets: list
+    packets: bytes
     io: dict
 
 
 def check(path, rgb, expected, ordered=None):
-    packets = []
+    packets = sha256()
     with Reader(path, rgb) as f:
         for i, h in enumerate(expected):
             require(len(h) == 32, 'tight hash')
             packet = f.take(i)
-            digest = sha256(packet).digest()
-            require(ordered is None or digest == ordered[i], 'packet changed')
-            packets.append(digest)
+            packets.update(sha256(packet).digest())
             call(lib.prove, f.handle, h)
-        require(len(packets) > 0, 'empty timeline')
-        return Receipt(f.finish(), f.profile, packets, f.io)
+        require(expected and (ordered is None or packets.digest() == ordered), 'packet stream')
+        return Receipt(f.finish(), f.profile, packets.digest(), f.io)
 
 
-def publish(seed, identity, profile, plan, patches, expected, dest, rgb):
+def publish(seed, identity, profile, plan, patches, expected, dest, rgb, *, reader=Reader):
     """expected is independent tight SHA-256, not native FFV1 frame hash."""
     n = len(expected)
     require(n and len(plan) == (n+5)//6, 'cut count')
     work = dict(copied=0, replaced=0, max_payload=0)
-    ordered = []
+    ordered = sha256()
     with TemporaryDirectory(dir=dest.parent) as tmp:
         path = Path(tmp)/'staged.mkv'
-        with Reader(seed, rgb) as f:
+        with reader(seed, rgb) as f:
             require(f.profile == profile, 'patch configuration')
             call(lib.writer, f.handle, os.fsencode(path))
             for i, patch in zip(range(n), patches, strict=True):
                 require(set(patch) == plan[i//6] and set(patch) <= set(range(100)), 'part mask')
-                packet = f.take(i)
-                pieces = split(packet)
+                pieces, resident = f.pieces(i, plan[i//6])
                 for j, data in patch.items():
                     require(type(data) is bytes and extent(data) == len(data), 'bad replacement')
                     pieces[j] = data
@@ -123,13 +132,13 @@ def publish(seed, identity, profile, plan, patches, expected, dest, rgb):
                 work['copied'] += len(joined)-new
                 work['replaced'] += new
                 # payload only: seed + supplied bytes + Python join + C packet copy
-                work['max_payload'] = max(work['max_payload'], len(packet)+new+2*len(joined))
-                ordered.append(sha256(joined).digest())
-                call(lib.emit, f.handle, joined, len(joined))
-                del joined, pieces, patch, packet
+                work['max_payload'] = max(work['max_payload'], resident+new+2*len(joined))
+                ordered.update(sha256(joined).digest())
+                call(lib.emit, f.handle, joined, len(joined), i)
+                del joined, pieces, patch
             require(f.finish() == identity, 'seed changed')
             work.update(f.io)
-        checked = check(path, rgb, expected, ordered)
+        checked = check(path, rgb, expected, ordered.digest())
         require(checked.profile == profile, 'mux configuration')
         os.link(path, dest)
         return checked, work

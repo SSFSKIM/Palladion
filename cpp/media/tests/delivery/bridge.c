@@ -12,7 +12,8 @@
 #include <libavutil/sha.h>
 
 typedef struct {
-    int fd;
+    int fd, prefix_only;
+    uint8_t prefix[4096];
     AVIOContext *io;
     AVFormatContext *fmt;
     struct AVSHA *digest;
@@ -35,9 +36,17 @@ typedef struct {
 static int pull(void *ctx, uint8_t *buf, int n) {
     Pipe *p = ctx;
     p->calls++;
+    if (p->prefix_only) {
+        if (p->bytes >= 4096) return AVERROR_EOF;
+        if (n > 4096-p->bytes) n = (int)(4096-p->bytes);
+    }
     ssize_t got = read(p->fd, buf, n);
     if (got < 0) return AVERROR(errno);
     if (!got) return AVERROR_EOF;
+    if (p->bytes < 4096) {
+        size_t keep = got < 4096-p->bytes ? got : 4096-p->bytes;
+        memcpy(p->prefix+p->bytes, buf, keep);
+    }
     p->bytes += got;
     av_sha_update(p->digest, buf, got);
     return (int)got;
@@ -96,13 +105,14 @@ int dispose(Session *s) {
     return 0;
 }
 
-int begin(Session **handle, const char *path, int rgb, uint8_t *profile) {
+int begin(Session **handle, const char *path, int rgb, uint8_t *profile, int prefix_only) {
     Session *s = *handle = calloc(1, sizeof(*s));
     CHECK(s);
     Pipe *p = &s->in;
     s->out.fd = -1;
     s->rgb = rgb;
     p->fd = open(path, O_RDONLY);
+    p->prefix_only = prefix_only;
     s->pkt = av_packet_alloc();
     s->image = av_frame_alloc();
     s->tight = av_sha_alloc();
@@ -129,6 +139,12 @@ int begin(Session **handle, const char *path, int rgb, uint8_t *profile) {
     av_sha_update(s->tight, tags, sizeof(tags));
     av_sha_update(s->tight, c->extradata, c->extradata_size);
     av_sha_final(s->tight, profile);
+    return 0;
+}
+
+int prefix(Session *s, uint8_t *out) {
+    CHECK(s->in.bytes >= 4096);
+    memcpy(out, s->in.prefix, 4096);
     return 0;
 }
 
@@ -167,16 +183,16 @@ int take(Session *s, int i, uint8_t **data, int *size, int64_t *pos) {
     return 0;
 }
 
-int emit(Session *s, const uint8_t *data, int n) {
+int emit(Session *s, const uint8_t *data, int n, int i) {
     // av_write_frame does not take ownership. Never mutate a referenced seed.
     AVPacket *p = av_packet_alloc();
     CHECK(p);
     int rc = av_new_packet(p, n);
     if (rc >= 0) {
         memcpy(p->data, data, n);
-        p->flags = s->pkt->flags & AV_PKT_FLAG_KEY;
-        p->pts = p->dts = s->pkt->pts;
-        p->duration = s->pkt->duration;
+        p->flags = i%6 == 0 ? AV_PKT_FLAG_KEY : 0;
+        p->pts = p->dts = (1000LL*i+15)/30;
+        p->duration = 33;
         rc = av_write_frame(s->out.fmt, p);
     }
     av_packet_free(&p);
@@ -249,7 +265,7 @@ int prove(Session *s, const uint8_t *expected) {
     return 0;
 }
 
-int finish(Session *s, uint8_t *identity, int64_t *io) {
+static int drain(Session *s, uint8_t *identity) {
     av_packet_unref(s->pkt);
     CHECK(av_read_frame(s->in.fmt, s->pkt) == AVERROR_EOF && !s->in.io->error);
     int rc = flush(s, &s->whole);
@@ -261,6 +277,14 @@ int finish(Session *s, uint8_t *identity, int64_t *io) {
     while ((rc = pull(&s->in, buf, sizeof(buf))) > 0) {}
     CHECK(rc == AVERROR_EOF);
     av_sha_final(s->in.digest, identity);
+    return 0;
+}
+
+int finish(Session *s, uint8_t *identity, int64_t *io) {
+    if (!s->in.prefix_only) {
+        int rc = drain(s, identity);
+        if (rc) return rc;
+    }
     if (s->out.fmt) {
         OK(av_write_trailer(s->out.fmt));
         avio_flush(s->out.io);
