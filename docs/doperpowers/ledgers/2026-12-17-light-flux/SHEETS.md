@@ -181,3 +181,33 @@ the mate storage.
   measures and tied on peak. Corrected 64 reached .000044 / .135 /
   .180 / 1. With no points the peak is still 8 codes. This is an
   estimator-specific representation, not permission to change keys.
+
+## Can an edit reuse the actual overlap distribution?
+
+For a small area light and a rough surface, retain [six moments](moments.h)
+of each **joint** tuple of eight layer counts: area, first and second
+moments in emitter coordinates. On an opacity edit multiply each tuple's
+moments by that tuple's new transmission and sum. The joint distribution
+distinguishes two coincident half-covering panes from two unrelated ones.
+The entries are for *all* directions to this light, not the particular
+points from an earlier net. It is not a general light or BRDF cache:
+it loses the interior detail that selects a narrow reflection.
+
+Clip the surviving segments from all eight draws to the unit square.
+Sweep x at endpoints, bottom crossings and pair intersections, considering
+only pairs with overlapping x support. Keep an ordered active set per slab,
+starting its winding vector at the corner plus bottom updates. Each interval
+between adjacent lines has a constant joint tuple. Its y moments are
+polynomial, degree at most three in x, so two Gauss x nodes suffice. Merge
+the resulting moment vectors by tuple, regardless of connectivity. This
+is analytic for ideal predicates; the probe skips roundoff slivers at
+1e−13 in normalized widths or summed heights. Check unit-square moments,
+each draw's independently computed mean count and two half-plane foils.
+
+The centre predictor ignores the direction of unblocked light. The
+centroid predictor shades once at the **transmission-weighted** centre.
+The quadratic predictor fits the BRDF × geometry density in normalized
+coordinates at the light centre and a regular pentagon of radius √(2/3)
+in [−1,1]². Discrete harmonics separate constant, linear and quadratic
+terms. Integrate this polynomial against the weighted moments. These
+are separate biased estimators; none is a choice made at replay time.

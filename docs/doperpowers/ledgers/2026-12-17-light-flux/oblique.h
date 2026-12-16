@@ -36,6 +36,7 @@ struct Fit {
     }
     V displacement(V l)const{l.z=H;return (l-proxy.o)/H;}
 };
+#ifndef FIT_ONLY
 struct Pair {V plain,gradient,full;};
 Pair correct(const Boundary& edges,const Site& s) {
     if(edges.empty())return {};
@@ -145,4 +146,5 @@ int stress() {
     }
     return 0;
 }
+#endif
 } // namespace skew

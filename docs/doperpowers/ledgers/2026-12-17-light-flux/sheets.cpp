@@ -5,7 +5,10 @@
 #include <map>
 #include <tuple>
 #include <bit>
-#include "pilot.h"
+#include "integral.h"
+#define FIT_ONLY
+#include "oblique.h"
+#undef FIT_ONLY
 namespace model {
 #include "geometry.inc"
 struct Draw {Mesh mesh;float opacity; Motion kind;V3 anchor;};
@@ -373,6 +376,7 @@ int run(bool parity,bool stitch){
 int main(int argc,char** argv) {
     if(argc!=2)return 2;
     string mode=argv[1];
+    if(mode=="weighted")return moments(false,true);
     if(mode=="moments"||mode=="product")return moments(mode=="product");
     if(mode=="quality"||mode=="nocorner")return quality(mode=="nocorner");
     if(mode!="parity"&&mode!="sheets"&&mode!="unstitched")return 2;

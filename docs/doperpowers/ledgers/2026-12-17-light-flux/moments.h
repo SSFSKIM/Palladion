@@ -47,7 +47,8 @@ struct Histogram {
         return p;
     }
 };
-Histogram integrate(const Domain& domain,SweepCost& c) {
+#include "weighted.h"
+Histogram integrate(const Domain& domain,SweepCost& c,Angular* angular=nullptr) {
     struct Cut {double x;int d,jump;};
     struct Line {
         V a,b;int d,jump;
@@ -111,6 +112,17 @@ Histogram integrate(const Domain& domain,SweepCost& c) {
                 auto& m=out.bucket(count,c);
                 m.chord(2*x0-1,lo0,a,.5*(y-x));
                 m.chord(2*x1-1,lo1,b,.5*(y-x));
+                if(angular) {
+                    auto side=[&](double u,double v,double sign){
+                        return .5*(u+v)+sign*.5*sqrt(3.)*(v-u);
+                    };
+                    int bin=0;
+                    while(&out.bins[bin].p!=&m)++bin;
+                    angular->add(bin,Angular::position(x,side(lo0,lo1,-1)),
+                                     Angular::position(y,side(lo0,lo1,1)),
+                                     Angular::position(y,side(a,b,1)),
+                                     Angular::position(x,side(a,b,-1)));
+                }
             }
             lo0=a;lo1=b;
         };
@@ -182,7 +194,7 @@ struct Metric {
         cout<<" "<<accumulate(x.begin(),x.end(),0.)/x.size()<<"/"<<x[ceil(.99*x.size())-1]<<"/"<<x.back();
     }
 };
-int moments(bool product){
+int moments(bool product,bool angular=false){
     if(int bad=halfPanes(product))return bad;
     auto test=make_unique<LayerTest>();
     auto draws=model::scene();
@@ -255,7 +267,8 @@ int moments(bool product){
     cout<<endl;
     for(int row:{0,1,2}){
         int edit=row==1;
-        array<Score,4> scores;
+        array<Score,5> scores;
+        Metric edgeCosts;
         double exposure=edit?16.:8.;
         for(int f=0;f<poses;f++)for(int j=0;j<sites;j++){
             int id=probe(j);
@@ -276,9 +289,17 @@ int moments(bool product){
             scores[0].add(coarse,ref,f,j);
             Power power=cache[f*S+id].evaluate(opacity[edit]);
             for(int n=0;n<3;n++)scores[n+1].add(estimate(power,s,exposure,n),ref,f,j);
+            if(angular) {
+                Angular fit(s);
+                SweepCost work;
+                auto h=integrate(test->all[f*S+id],work,&fit);
+                scores[4].add(fit.evaluate(h,opacity[edit],exposure),ref,f,j);
+                edgeCosts.x.push_back(2*fit.count);
+            }
         }
         cout<<setprecision(8)<<"row "<<row<<" linearRMS codeRMS code99 codeMax adjacentRMS negatives\n";
-        for(int i=0;i<4;i++)scores[i].print(array<string,4>{"refDelta","center","centroid","quadratic"}[i]);
+        for(int i=0;i<(angular?5:4);i++)scores[i].print(array<string,5>{"refDelta","center","centroid","quadratic","warp"}[i]);
+        if(angular){cout<<"angles";edgeCosts.print();cout<<endl;}
     }
     return 0;
 }
