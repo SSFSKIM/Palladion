@@ -99,29 +99,36 @@ def rewrite(text: str, source: str) -> str:
     return source
 
 
-def builds(*mobjects, timeline=None) -> bytes:
-    """The wire of a scene holding `mobjects`, its timeline `timeline` (a half-second wait by
-    default), built by the engine (`native`): what the remedy made builds."""
+BUILT = "built"
+VALIDATED = "validated; its text's bake is unproved"  # see `native`
+
+
+def builds(*mobjects, timeline=None, untypeset: bool = False) -> str:
+    """`native`'s outcome for the wire of a scene holding `mobjects`, its timeline `timeline`
+    (a half-second wait by default): what the remedy made builds."""
     from palladion.timeline import Scene, Wait
 
     scene = Scene(fps=30)
     scene.add(*mobjects)
     scene.timeline = Wait(0.5) if timeline is None else timeline
-    return native(scene.to_wire())
+    return native(scene.to_wire(), untypeset=untypeset)
 
 
-def native(wire: bytes) -> bytes:
+def native(wire: bytes, *, untypeset: bool = False) -> str:
     """`wire`, built by `pld-ir build`, whose validator holds what the SDK's writer does not
-    (the binding-time sink checks, a read's frame among the node's ancestors): a remedy builds
-    only where that build passes. Without a `pld-ir` (PALLADION_PLD_IR, else this checkout's
-    release build) the build is unproved, and the test skips saying so, never passing on the
-    written wire alone; under PALLADION_REQUIRE_PLD_IR=1 it fails instead.
+    (the binding-time sink checks, a read's frame among the node's ancestors). Its outcome is
+    BUILT, VALIDATED, or a failed test where the engine refuses the wire. Without a `pld-ir`
+    (PALLADION_PLD_IR, else this checkout's release build) the build is unproved, and the test
+    skips saying so, never passing on the written wire alone; under PALLADION_REQUIRE_PLD_IR=1
+    it fails instead.
 
-    Text is typeset by the daemon's build, which `pld-ir build` does not run, so a scene whose
-    text the bake stage evaluates is refused there as built without typesetting. The validate
-    stage runs before the bake and ends the build on any refusal of its own, so a build whose
-    every refusal is that one has passed validation, and is taken: the bake of its text is the
-    daemon's build to prove."""
+    VALIDATED is a scene with text. Text is typeset by the daemon's build, which `pld-ir build`
+    does not run, so a scene whose text the bake stage evaluates is refused there as built
+    without typesetting. The validate stage runs before the bake and ends the build on any
+    refusal of its own, so a build whose every refusal is exactly that one passed validation,
+    and the bake of its text is unproved here (the parity grid builds text through the daemon).
+    It is an outcome only where the test asks for it (`untypeset=True`) and then asserts it, so
+    no reader takes it for a whole build; anywhere else it fails, saying so."""
     assert wire
     exe = os.path.abspath(os.environ.get("PALLADION_PLD_IR") or str(
         Path(__file__).resolve().parents[4] / "build" / "release" / "cpp" / "ir" / "pld-ir"))
@@ -135,17 +142,28 @@ def native(wire: bytes) -> bytes:
         src.write_bytes(wire)
         built = subprocess.run([exe, "build", str(src), "-o", str(out)], capture_output=True, text=True)
         written = out.is_file() and out.stat().st_size > 0
+    if built.returncode == 0 and written:
+        return BUILT
     refused = [ln for ln in built.stderr.splitlines() if ln.strip()]
     if built.returncode != 0 and refused and all(_untypeset(ln) for ln in refused):
-        return wire
-    assert built.returncode == 0 and written, f"the remedy's wire does not build: {built.stderr.strip()}"
-    return wire
+        assert untypeset, ("the remedy's wire passed validation, and its text's bake is unproved here: pld-ir does "
+                           "not typeset (the daemon's build does). Ask for that outcome with untypeset=True and "
+                           f"assert VALIDATED: {built.stderr.strip()}")
+        return VALIDATED
+    raise AssertionError(f"the remedy's wire does not build: {built.stderr.strip()}")
+
+
+# The one refusal VALIDATED tolerates: the bake stage's, of text it evaluates untypeset, as the
+# scene evaluator words it (cpp/eval/src/scene.cpp, glyph_nodes.cpp), and nothing else of that code.
+_UNTYPESET = re.compile(r".+ \(node \d+\): (no typeset result; the package was built without typesetting its text"
+                        r"|(no|its alternate \d+'s item is no) typeset item; the package was built without "
+                        r"typesetting its parent by items)")
 
 
 def _untypeset(line: str) -> bool:
-    """A refusal of the bake stage for want of the daemon's typesetting (`native`)."""
+    """The refusal VALIDATED tolerates (`_UNTYPESET`), and only that."""
     try:
         d = json.loads(line)
     except ValueError:
         return False
-    return d.get("code") == "PACKAGE_INVALID" and "built without typesetting" in d.get("message", "")
+    return d.get("code") == "PACKAGE_INVALID" and _UNTYPESET.fullmatch(d.get("message", "")) is not None
