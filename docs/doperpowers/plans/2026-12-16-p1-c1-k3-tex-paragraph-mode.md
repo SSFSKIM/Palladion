@@ -140,6 +140,22 @@ part 1. Each item goes to exactly one part, by one rule:
   - `\sqrt{|a}`: the marker ships inside the radicand, after the sign and the vinculum, so
     they go with part 0.
 
+**Checked item by item against Manim (binding).** Manim's groups follow pure DVI order.
+`_join_tex_strings_with_unique_deliminters` wraps each part in raw `\special`s, and
+dvisvgm opens and closes each group as it meets it. So in Manim every glyph lands in the
+group open when TeX ships it, whether or not its range spans a boundary. The first clause
+agrees with that only where TeX ships a part's items in source order.
+`Tex(r"$\sum\limits_{i}^{", r"n}$")` breaks it: TeX ships the superscript first, so
+group 1 is open when ∑ and i ship. The frozen set's oracle check therefore compares each
+item's part with Manim's group for that glyph, not only the group boundaries.
+- If no case disagrees, the rule stays as written.
+- If any case disagrees, the uniform rule replaces it: every item takes the group open
+  when it ships. The first clause is kept only where something the uniform rule breaks is
+  named and shown on a case, such as key stability.
+
+Outcome: pending; the first run of the frozen set records the number of disagreeing cases
+and the rule kept.
+
 Only shaped clusters are indivisible: a ligature (one glyph over several characters), and
 for markers a kerned pair. A math item whose range crosses a span is neither cut nor
 refused. The part rule decides its part. The containment rule (below) decides whether a
@@ -469,7 +485,8 @@ named otherwise.
 
 | test | what it proves |
 |---|---|
-| `test_a_spanning_mark_goes_to_the_part_manims_group_puts_it_in` | `Tex(r"$\frac{a", r"}{b}$")` puts the bar in part 1 and `Tex(r"$\sqrt{", r"a}$")` puts the sign and vinculum in part 0, each against Manim's groups for the same file (the part rule) |
+| `test_a_spanning_mark_goes_to_the_part_manims_group_puts_it_in` | `Tex(r"$\frac{a", r"}{b}$")` puts the bar in part 1, `Tex(r"$\sqrt{", r"a}$")` puts the sign and vinculum in part 0, and `Tex(r"$\sum\limits_{i}^{", r"n}$")` puts each item in Manim's group, each against Manim's groups for the same file (the part rule) |
+| `test_every_frozen_case_puts_each_item_in_manims_group` | over the frozen set, each item's part equals the Manim group its glyph is in; the count of disagreeing cases is the note's Outcome line |
 | `test_a_numerator_isolate_selects_the_numerator_alone` | `Tex(r"$\frac{a}{b}$", substrings_to_isolate=["a"])`: the isolate holds `a` alone, nothing is refused, and the bar keeps its part, against Manim's groups |
 | `test_a_spread_line_keeps_its_inner_gap_beside_a_neighbour` | `Tex(r"A\hfil B")` in a `Flex` row: its box includes the gap, and the neighbour does not overlap B (the outer box) |
 | `test_a_short_label_is_its_natural_width_in_a_row` | `Tex("Hi")` beside a `Square`, and the `minipage}{4cm` variant (the outer box) |
