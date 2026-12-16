@@ -1070,10 +1070,13 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
     // load (mediaanalysisd running, launch load 3.86; the after-read logged 68% device utilization). It prices the
     // awake device: the cold arm (2.495x after 5 s idle) and any wake cost are reported and never fitted. A quiet
     // re-sit is owed and replaces this row if it passes. At the six tight points the fit is within 0.49%
-    // of target before headroom; whole-ps rounding adds at most 0.46% to any term after headroom. Every other class
-    // (vulkan_core, on hardware or the trace device) keeps the Taps
-    // placeholder, Provisional, and has no B; on every class the raised arms and the chunk runs (an explicit texel_ps),
-    // the Sweep form and the Reference fixture are never the row.
+    // of target before headroom; whole-ps rounding adds at most 0.46% to any term after headroom.
+    // At 1440p r1 and r4 and 4K r4, the swept texel cap sets the default chunks, not the calibrated row reaching
+    // the time bound: 810 rows at 2560 wide, 540 at 3840. One more row invokes the costlier placeholder. Before
+    // raising that cap, recheck 1440p r1: the relative fit raised its two estimates about 7%, from 733,414 + 572,595
+    // to 786,068 + 612,808 ns. Every other class (vulkan_core, on hardware or trace) keeps the Taps placeholder,
+    // Provisional, and has no B; on every class the raised arms and chunk runs (an explicit texel_ps), the Sweep
+    // form and the Reference fixture are never the row.
     const bool row = declared && costs == RunCosts::Taps;
     i.exec.plan = [texel_ps, costs, row](std::span<const NodeShape> s, const PlanContext& ctx) {
       Fragment f = texture_pass(s[0], "filter", gpu::kPassNoAddress);
