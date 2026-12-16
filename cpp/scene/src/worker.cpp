@@ -219,6 +219,14 @@ struct Worker::State {
   detail::Kept none;  // a package in which nothing varies: no node to keep
   std::vector<std::uint32_t> inline_guess;  // the resources under path operations the last frame drew inline
   std::vector<std::uint32_t> rerun;
+  // A frame's hops between its instants and what each runs again, asked of Varies back to back
+  // before the writer moves the scene through them (plan()); `hops_planned` of them hold this frame's.
+  struct Hop {
+    std::int64_t from = 0, to = 0;
+    std::vector<std::uint32_t> run;
+  };
+  std::vector<Hop> hops;
+  std::size_t hops_planned = 0;
   WorkerCounts counts;
   detail::Memos memos;
   Leaf4Hasher leaves;  // the Draw2 lists' leaves of four (D18), its accumulators kept across frames
@@ -338,6 +346,29 @@ struct Worker::State {
     return kp;
   }
 
+  /// Asks Varies, back to back, what each hop of the frame's instants runs again: from the scene's
+  /// instant to the first, then from each to the next. The queries read only Varies' tables, so
+  /// asked together they keep them in cache, as a worker with a scene per step asked them, where
+  /// asked as the writer reaches each step they follow the walk and the hash, which evict them.
+  /// advance() takes a hop's answer where it is the one it needs (the replay's hop back to t_0 is not).
+  void plan(std::span<const std::int64_t> times) {
+    hops_planned = 0;
+    if (o.varies->ever().empty() || times.empty()) return;
+    using Clock = std::chrono::steady_clock;
+    const auto v0 = Clock::now();
+    std::int64_t from = own ? own->time : times[0];  // a scene made at t_0 needs no query to reach it
+    for (std::int64_t t : times) {
+      if (t == from) continue;
+      if (hops.size() <= hops_planned) hops.emplace_back();
+      Hop& h = hops[hops_planned++];
+      h.from = from;
+      h.to = t;
+      o.varies->steps(detail::Span::between(from, t), scratch, h.run);
+      from = t;
+    }
+    counts.varies_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - v0).count());
+  }
+
   /// The scene at instant t: made from the resident scene with every step that can vary run, or
   /// moved from its instant by the steps that can vary between the two; null when nothing can vary.
   const Scene* advance(std::int64_t t) {
@@ -360,7 +391,14 @@ struct Worker::State {
     }
     using Clock = std::chrono::steady_clock;
     const auto v0 = Clock::now();
-    if (run_list == &rerun) o.varies->steps(detail::Span::between(own->time, t), scratch, rerun);
+    if (run_list == &rerun) {
+      for (std::size_t h = 0; h < hops_planned; ++h)
+        if (hops[h].from == own->time && hops[h].to == t) {
+          run_list = &hops[h].run;
+          break;
+        }
+      if (run_list == &rerun) o.varies->steps(detail::Span::between(own->time, t), scratch, rerun);
+    }
     EvaluatedScene& sc = *own;
     sc.time = t;
     if (!run_list->empty()) {
@@ -548,6 +586,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     std::vector<detail::Kept*> kept;
     if (s.kept.size() < m) s.kept.resize(m);
     for (std::size_t k = 0; k < m; ++k) kept.push_back(varies ? &s.kept_at(k) : &s.none);
+    s.plan(std::span<const std::int64_t>(times).first(m));
     std::vector<EvaluatedScene> full;  // under the self-check: each step's full evaluation
     if (ir::self_check())
       for (std::size_t k = 0; k < m; ++k) full.push_back(o.e->evaluate(times[k]));
