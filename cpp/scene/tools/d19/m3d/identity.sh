@@ -5,13 +5,18 @@
 # trails, static_paths, w_math, read_leaf and the supported examples); the base checkout's pld-scene; then every
 # package's `pld-scene keys` (per frame the description's sections_digest and production's frame_key) at 1 and 8
 # steps from both binaries, compared byte for byte. Output under .m3d/identity; done-marker .m3d/identity/done
-# ("build suite packages keys", 0 each when clean).
+# ("build suite packages keys", 0 each when clean; the script exits non-zero otherwise). The suite's self-check-off
+# pass is ctest's: pld_scene_corpus_test and pld_scene_sparse_test set the self-check on in their own ENVIRONMENT.
 set -u
 cd "$(dirname "$0")/../../../../.." || exit 1
 O=$PWD/.m3d/identity; mkdir -p "$O/keys"; rm -f "$O/done"
 export PALLADION_RUNTIME_DIR=$PWD/.m3d/runtime-identity; mkdir -p "$PALLADION_RUNTIME_DIR"; chmod 700 "$PALLADION_RUNTIME_DIR"
 B=$HOME/c1/$1; L=(); [ -n "${PALLADION_BUILD_LOAD:-}" ] && L=(-- -l "$PALLADION_BUILD_LOAD")
-echo "identity start $(date -u +%T): this checkout at $(cat .pld-sync-commit), base $1 at $(cat "$B/.pld-sync-commit") load $(cut -d' ' -f1 /proc/loadavg)"
+H=$(cat .pld-sync-commit 2>/dev/null); BH=$(cat "$B/.pld-sync-commit" 2>/dev/null)
+echo "identity start $(date -u +%T): this checkout at $H, base $1 at $BH load $(cut -d' ' -f1 /proc/loadavg)"
+# Both checkouts synced from commits (tools/on --commit), and two different ones: else the proof names no heads.
+for c in "$H" "$BH"; do [[ $c =~ ^[0-9a-f]{40}$ ]] || { echo "CHECK FAILED: a checkout synced at '$c', not a commit"; echo "- - - 2" > "$O/done"; exit 2; }; done
+[ "$H" != "$BH" ] || { echo "CHECK FAILED: both checkouts at $H"; echo "- - - 2" > "$O/done"; exit 2; }
 T="pld-scene pld_scene_test pld_scene_corpus_test pld_scene_sparse_test pld_scene_tool_test pld_scene_math_census_test pld_scene_key_contract_test"
 { cmake --preset release > "$O/configure.log" 2>&1 && cmake --build --preset release --target $T "${L[@]}" > "$O/build.log" 2>&1; }; b=$?
 echo "build rc $b $(date -u +%T)"; ls -l --time-style=+%FT%TZ build/release/bin/pld-scene
@@ -38,3 +43,4 @@ for p in "$O"/pk/*.pldn; do
 done
 echo "keys: $n runs, $frames frames identical$( [ $k = 0 ] || echo ', SOME DIFFER') $(date -u +%T)"
 echo "$b $((off + on)) $pk $k" > "$O/done"
+[ $((off + on + pk + k)) = 0 ]
