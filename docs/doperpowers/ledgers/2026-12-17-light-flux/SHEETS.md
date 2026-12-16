@@ -57,3 +57,91 @@ equivalence, **not** convergence of the 64-point estimator.
 The input is not assumed manifold. These checks are numerical witnesses
 for nondegenerate rays, not an ownership rule at exact shared vertices,
 a robustness proof or a hardware result.
+
+## Quality question: can the same geometry reduce variance?
+
+The mean of a draw's **layer count**, not its transmission, is a sum over
+individual segments. Take the expectation of the two-part crossing query
+above on a unit square. A signed bottom jump j at x contributes j(1−x).
+An oriented segment a→b clipped to the square with winding w contributes
+w(b.x−a.x)(1−(a.y+b.y)/2), the signed area above that segment. Add
+both to the anchor count for the exact geometric mean µ. No visible
+polygon union or area sampling. [Implementation](counts.h).
+
+For each draw d, the transmission for n intersections is T_d(n)=(1−α_d)ⁿ.
+Each count differs from its anchor by a multiple of the gcd of the
+nonzero jumps. Interpolate T_d linearly between the two such integer
+counts surrounding µ_d (zero slope for a constant). At µ, evaluate the
+product of the eight interpolants and its eight derivatives D_d. The
+no-points prediction multiplies this product by shading at the light
+centre; it is generally biased. Instead, add to an ordinary point estimate
+
+    (light area × central density) × Σ D_d (µ_d − sampled mean count_d).
+
+This estimates only the discrepancy of an analytically integrated control.
+No coefficient sees the sampled counts when it is chosen. The correction
+has zero expectation for uniform marginals, and the ordinary point estimate
+still evaluates the full transmission product at each point. This does not
+claim statistical independence of the deterministic digital scrambles.
+Two overlapping sheets need not vary independently: for two identical
+half-covering panes with α=.5 the true mean transfer is .625, not the
+product .75²=.5625. Neither method is a way of simplifying exact primary
+transparency or a replacement for the engine's sample contract.
+
+## Results at 7a0cd53ff
+
+**Advance signed layer updates and the mean-count control. Do not pay
+for a full sort on every scene, and do not substitute the product of
+means for actual transmission.** [Numbers](sheets.txt), jobs `sheets-build`,
+`parity` and `nocorner` (both must fail), `sheets` and `quality`. Earlier
+5bca5e3a8 declined at load 21.17 before compilation.
+
+1. All **3,342,336** draw/pose/site/sample counts matched; 450,630
+   involved multiple hits. All final linear double words and 36,864
+   packed RGB channels agreed. All 18,432 revision channels changed.
+   Parity lost two layers at the first torus mismatch. Dropping the
+   bottom crossings gave mean 1.607 against dense point .026. The
+   two coplanar panes are included but did not exercise any positive
+   hit here (only BVH roots, no triangles).
+2. Both nets together: 110.0M BVH box tests for the reference. The
+   profile uses 861k anchor boxes and 81,904 retained projected
+   incidences across the 17 draw/poses. Updating the two 64-point nets
+   takes 512,216 candidate stratum tests, plus 3.34M prefix/apply slots
+   in this implementation. Even an empty list still pays its anchor.
+   On the torus, clipping the light to potential sign agreement brought
+   ground candidates from 457,439 to 151,224, at the price of 1,135,020
+   polygon vertex visits. Wide and narrow emitted identical lists. Do
+   not equate these counts to time. Both arms build BVHs (construction
+   unpriced); projection also scans all face planes and grouped edges.
+3. A large **cold** cost: 64.1M key comparisons sorting 35.36 MB
+   of logical topology links across draws, not counting vertices,
+   indices or vector spare capacity. Projected incidence lists total
+   864,128 bytes (8 B per segment, 8 B per site per draw/pose for a
+   logical offset + count baseline). The code also holds C++ vectors
+   and comparison state, not billed as a cache. It streams one draw at
+   a time rather than keeping all lists. The peak list of 512 on a
+   sphere is not representative of its 2,564 total incidences.
+
+Quality comparison separately on 64 fixed indices (397i+53 modulo
+1,536) × four positions, original opacity and exposure, 16 scrambles
+held across time. 161 of 256 sites had a varying draw and 46 had more
+than one. 4,181 vs 17,711 Fibonacci rays from the full triangle BVH
+differed by .00000680 scene-linear RMS and zero packed codes. Not a
+bound. `adjacent` is the RMS of changes in signed packed error along
+each prescribed ground track, not of raw frame changes.
+
+| Method | Linear RMS | Packed RMS | Peak | Adjacent RMS |
+|---|---:|---:|---:|---:|
+| No points | .001262 | 1.760 | 13 | .495 |
+| Point 16 | .000496 | .823 | 5 | .823 |
+| Corrected 16 | .000209 | .340 | 3 | .339 |
+| Point 64 | .000178 | .426 | 2 | .439 |
+| Corrected 64 | .000067 | .182 | 1 | .219 |
+
+At 16 draws the correction beats point64 on **display RMS but not
+linear RMS or peak**. No negative channel observed. Besides the point
+work, charge a signed area term per projected segment (3,443 over the
+selected unique profiles), eight interpolation factors and product
+derivatives per site, a central shading evaluation and the discrepancy
+sums. No physical per-hit absorption law, GPU execution, encoder or
+whole-picture quality measurement is implied.
