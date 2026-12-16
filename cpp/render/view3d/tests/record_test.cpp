@@ -14,6 +14,7 @@
 #include "forecast.h"
 #include "cold.h"
 #include "../src/pool_bounds.h"
+#include "../src/static.h"
 #include "scratch.h"
 #include "store.h"
 #include "palladion/graph/forms.h"
@@ -431,6 +432,33 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
 // No estimate of mesh density decides a frame. CPU only: even a packed
 // 512-layer stack with an offscreen outlier follows the same bounded
 // schedule, with actual work assigned by the GPU after the list build.
+TEST(View3dRecord, StaticCertificateIncludesMiddleLightingAndCardMaps) {
+  PreparedView view;
+  view.steps3d = 8;
+  view.steps.resize(8);
+  view.meshes.resize(1);
+  view.draw_count = 2;
+  view.record_count = 4;  // mesh, card, card depth plane and inverse glyph map
+  view.records.resize(8 * view.record_count);
+  EXPECT_TRUE(trial::fixed(view, 0));
+  EXPECT_TRUE(trial::cards(view));
+  auto* middle = view.records.data() + 3 * view.record_count;
+  middle[0].model[12] = 1;
+  EXPECT_FALSE(trial::fixed(view, 0));
+  EXPECT_TRUE(trial::cards(view));
+  middle[0] = {};
+  middle[2].mvp[1] = 1;
+  EXPECT_FALSE(trial::cards(view));
+  middle[2] = {};
+  middle[3].normal[6] = 1;
+  EXPECT_FALSE(trial::cards(view));
+  EXPECT_TRUE(trial::fixed(view, 0));
+  middle[3] = {};
+  view.steps[3].lightE[0][0] = 1;
+  EXPECT_FALSE(trial::fixed(view, 0));
+  EXPECT_FALSE(trial::cards(view));
+}
+
 void check_pressure(U draws, U sheets, bool learned, bool sparse = false) {
   const bool deep = draws * sheets > 1;
   const U width = deep ? 3840 : 320, height = deep ? 2160 : 180;

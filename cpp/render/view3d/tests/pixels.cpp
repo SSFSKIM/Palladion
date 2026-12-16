@@ -61,6 +61,7 @@ struct Result : frame::CpuFrame {
   Intervals gpu;
   regions::ProducerCounts work;
   U attempts = 0, fitted = 0, views = 0;
+  bool paired_limit = false;
   A retained_nodes = 0, view_nodes = 0, peak_nodes = 0, tail_tickets = 0;
   A initial_bytes = 0, charge = 0;
   A pages = 0, active_pages = 0;
@@ -570,6 +571,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
         const auto n = A(words[0]) / 8;
         if (inst.works[j.work].nodes.front()->kind->id == trial::source) result.retained_nodes += n;
         else {
+          if (cycle.share && words[9]) result.paired_limit = true;  // Report::truncated
           result.view_nodes += n;
           result.peak_nodes = std::max(result.peak_nodes, n);
           for (U q = 0; q < 4; ++q) result.tail_tickets += words[10 + q * 4] / 2;
@@ -949,6 +951,29 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     ASSERT_NO_FATAL_FAILURE(submit_attempt(d, trace, ctx, *inst.instance, a.frame, !y.records.empty(),
                                           cycle, result, out, id_segment));
     if (!cutoff(out)) break;
+    if (result.paired_limit) {
+      // Raw pre-occlusion depth can exceed the limit even if the visible
+      // list fits. Discard everything, including picks. Charge both runs.
+      ASSERT_TRUE(cycle.share);
+      a.frame->release();
+      a.frame.reset();
+      Result fallback;
+      cycle.share = cycle.short_capture = false;
+      cycle.per_view = count * 16;
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, source, resources, meshes, shapes, y, fallback,
+                                        fold, arithmetic, cut, control, cycle));
+      result.work += fallback.work;
+      result.attempts += fallback.attempts;
+      result.views += fallback.views;
+      result.charge = std::max(result.charge, fallback.charge);
+      result.view_nodes += fallback.view_nodes;
+      result.peak_nodes = std::max(result.peak_nodes, fallback.peak_nodes);
+      result.tail_tickets += fallback.tail_tickets;
+      result.linear = std::move(fallback.linear);
+      result.rgba8 = std::move(fallback.rgba8);
+      result.entity = std::move(fallback.entity);
+      return;
+    }
     ASSERT_TRUE(cycle.history || cycle.fail != UINT32_MAX || cycle.short_capture) << "pre-sized control overflowed";
     ASSERT_LT(result.attempts, cycle.history ? 8u : 2u) << "unexpected repeated overflow";
     ASSERT_NO_FATAL_FAILURE(replay(ctx, inst, a.frame, out, cycle, result, id_segment));
@@ -1525,7 +1550,7 @@ void validated(Control check, bool intervals = false) {
 }
 
 // Disocclusion and both sides of the draw-ID tiebreak in the same pixel.
-// Only an interior sample moves. A static list clipped at the opening,
+// Only an interior sample moves the wall. A list clipped at the opening,
 // an endpoint-only classifier, and a final-pose pick must all fail here.
 void check_ties(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   const auto shot = testing::pressure(width, height, 1, 1);
@@ -1567,6 +1592,14 @@ void check_ties(gpu::Device& d, gpu::trace::TraceDevice* trace) {
                                       Arithmetic::Pinned, false, false,
                                       {.enabled = true, .requested = true, .group_limit = 16, .share = true}));
     EXPECT_EQ(fresh.work.view_draws - shared.work.view_draws, (steps - 1) * (behind + 1));
+    if (behind > 8) {
+      Result retry;
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, source, res, cache, shapes, {}, retry, Fold::Whole,
+                                        Arithmetic::Pinned, false, false,
+                                        {.enabled = true, .requested = true, .share = true, .short_capture = true}));
+      ASSERT_EQ(retry.attempts, 2u);
+      if (!trace) ASSERT_NO_FATAL_FAILURE(exact(fresh, retry));
+    }
     if (trace) continue;
     compare_pixels(fresh, shared);
     ASSERT_EQ(fresh.linear, shared.linear);
@@ -1580,7 +1613,51 @@ void check_ties(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   }
 }
 
+// The fresh list is empty under the occluder. A static pre-pass sees
+// 4097 layers, which our paired resolver must not truncate or publish.
+void check_hidden(gpu::Device& d) {
+  const auto stack = testing::pressure(width, height, 1, 4097);
+  const auto single = testing::pressure(width, height, 1, 1);
+  const auto hash = stack.frame->scene3->draws.front().mesh;
+  const ResourceFn res = [&](const ir::Hash& h) -> std::span<const std::uint8_t> {
+    return h == hash ? stack.mesh : single.mesh;
+  };
+  scene::DescriptionBuilder b;
+  b.view(*single.frame->view);
+  auto draw = stack.frame->scene3->draws.front();
+  draw.model.front()[0] = draw.model.front()[5] = .03125f;
+  draw.model.front()[10] = .125f;
+  b.draw3(draw);
+  auto wall = single.frame->scene3->draws.front();
+  wall.entity = 2;
+  wall.translucent = false;
+  wall.material.base_color = {0,1,0,1};
+  wall.model.front()[14] = 1;
+  wall.model.resize(steps, wall.model.front());
+  wall.model[4][12] = 1;
+  b.draw3(wall);
+  b.overlay_step({});
+  auto frame = b.finish();
+  ASSERT_FALSE(scene::validate_description(*frame, steps).has_errors());
+  TestStore cache(d);
+  ShapeCache shapes;
+  Result reference, candidate;
+  const auto check = [&](bool share, Result& result) {
+    run_graph(d, nullptr, frame, res, cache, shapes, {}, result, Fold::Whole, Arithmetic::Pinned,
+              false, false, {.enabled = true, .requested = true, .share = share});
+  };
+  ASSERT_NO_FATAL_FAILURE(check(false, reference));
+  ASSERT_EQ(reference.view_nodes, 0u);
+  ASSERT_NO_FATAL_FAILURE(check(true, candidate));
+  ASSERT_TRUE(candidate.paired_limit);
+  ASSERT_EQ(candidate.attempts, 2u);
+  ASSERT_GT(candidate.work.view_triangles, reference.work.view_triangles);
+  ASSERT_NO_FATAL_FAILURE(exact(reference, candidate));
+  std::cout << "4097 hidden layers: rejected paired attempt, exact fresh fallback\n";
+}
+
 void check_shared(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  if (!trace) ASSERT_NO_FATAL_FAILURE(check_hidden(d));
   ASSERT_NO_FATAL_FAILURE(check_ties(d, trace));
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
