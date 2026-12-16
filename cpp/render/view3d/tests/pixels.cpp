@@ -60,6 +60,8 @@ struct Result : frame::CpuFrame {
   Intervals gpu;
   regions::ProducerCounts work;
   U attempts = 0, fitted = 0, views = 0;
+  A short_tickets = 0;
+  std::array<A, 8> tail32{};
   A initial_bytes = 0, charge = 0;
   A pages = 0, active_pages = 0;
   U readmissions = 0, early_mask = 0;
@@ -378,6 +380,51 @@ void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
 
 constexpr U feedback_lag = 4;
 
+enum class ShortTail { Default, Serial, Packed, Measured };
+
+void register_packed(Registry& r, ViewStorage storage, CountLinks counts, ShortTail tail) {
+  Registry source = r;
+  register_view3d(source, storage, counts);
+  for (const auto& item : source.implementations()) {
+    if (item->kind != "engine.view3d") continue;
+    auto copy = *item;
+    auto& x = copy.exec;
+    auto& pipe = std::get<gpu::ComputePipelineDesc>(x.pipelines.at(5));
+    ASSERT_EQ(pipe.label, "view3d.tail0");
+    ASSERT_EQ(pipe.module, x.modules.at(5));
+    auto module = tail == ShortTail::Measured ? check::view_measured() : check::view_packed();
+    ASSERT_NE(pipe.module->spirv, module->spirv);
+    pipe.module = x.modules[5] = module;
+    // The diagnostic has a separate report. Do not alter the graph,
+    // uploads or production report of either uninstrumented arm.
+    if (tail == ShortTail::Measured) {
+      x.sizes = [base = x.sizes](const SizeContext& c) {
+        auto s = base(c);
+        if (s.error.empty()) {
+          for (U slot : {6u, 7u, 8u}) {
+            if (s.slots.at(slot) != 104) throw std::logic_error("trial: unexpected report");
+            s.slots[slot] += 32;
+          }
+        }
+        return s;
+      };
+      x.cpu = [base = x.cpu](const CpuContext& c) {
+        base(c);
+        if (c.stream[6].size() < 136) throw std::logic_error("trial: short report");
+        std::memset(c.stream[6].data()+104, 0, 32);
+      };
+      x.record = [base = x.record](RecordContext& c) {
+        if (c.tmpl.name == "initialize pools" || c.tmpl.name == "report")
+          c.list.copy(c.pass, 0, 0, 136);
+        else base(c);
+      };
+    }
+    std::string error;
+    ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
+    for (auto cls : copy.classes) ASSERT_TRUE(r.prefer(copy.kind, cls, {copy.id}, &error)) << error;
+  }
+}
+
 struct Cycle {
   bool enabled = false;
   U fail = UINT32_MAX;  // force just this view's node overflow
@@ -390,6 +437,7 @@ struct Cycle {
   bool early_test = false, requested = false;
   bool capture_large = false;
   U group_limit = 0;
+  ShortTail short_tail = ShortTail::Default;
 };
 
 A node_capacity(const Work& w) {
@@ -547,6 +595,17 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
     out[k] = {true, event.completion().outcome, {}};
     if (out[k].outcome != gpu::Outcome::Completed) return;
     out[k].verdict = judge(inst, 0, k, *rec);
+    if (cycle.short_tail != ShortTail::Default) {
+      for (const auto& j : u.judged) {
+        if (j.segment != k) continue;
+        auto b = rec->readback(j.readbacks.front());
+        U words[34]{};
+        if (b.size() != (cycle.short_tail == ShortTail::Measured ? 136u : 104u)) continue;
+        std::memcpy(words, b.data(), b.size());
+        result.short_tickets += words[10] / 2;
+        for (U i = 0; i < result.tail32.size(); ++i) result.tail32[i] += words[26+i];
+      }
+    }
     if (cycle.position != UINT32_MAX) {
       for (const auto& j : u.judged) {
         if (j.segment != k) continue;
@@ -740,6 +799,9 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } else if (control) {
     ASSERT_NE(trace, nullptr);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
+  } else if (cycle.short_tail == ShortTail::Packed || cycle.short_tail == ShortTail::Measured) {
+    ASSERT_FALSE(trace);
+    ASSERT_NO_FATAL_FAILURE(register_packed(r, storage, counts, cycle.short_tail));
   } else {
     register_view3d(r, storage, counts);
   }
@@ -802,7 +864,10 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   // camera on Metal. Classification uses raw links before masks and
   // deduplication, not the visible layer count.
   capacities.learn({"engine.view3d", impl, "tail32", resolved->key}, 16'384);
-  capacities.learn({"engine.view3d", impl, "tail128", resolved->key}, 512);
+  // The camera at 83 needs > 880 medium tickets before any short-tail
+  // substitution. Size all three arms alike without moving other tests.
+  capacities.learn({"engine.view3d", impl, "tail128", resolved->key},
+                   cycle.short_tail == ShortTail::Default ? 512 : 1024);
   regions::Producers data;
   {
     regions::WorkerScope scope(nullptr, &shapes);
@@ -1044,6 +1109,105 @@ void exact(const Result& reference, const Result& next) {
   ASSERT_EQ(reference.linear, next.linear);
   ASSERT_EQ(reference.rgba8, next.rgba8);
   ASSERT_EQ(reference.entity, next.entity);
+}
+
+void compare_short(gpu::Device& d, const std::shared_ptr<const scene::FrameDescription>& frame,
+                   const ResourceFn& resources, bool requested, bool dense, bool thin = false) {
+  TestStore cache(d);
+  ShapeCache shapes;
+  Result serial;
+  for (auto arm : {ShortTail::Serial, ShortTail::Packed, ShortTail::Measured}) {
+    Result result;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, nullptr, frame, resources, cache, shapes, {}, result,
+                                      Fold::Whole, Arithmetic::Pinned, false, false,
+                                      {.enabled = requested && !dense, .requested = requested,
+                                       .group_limit = dense ? 16u : 0u, .short_tail = arm}));
+    ASSERT_EQ(result.attempts, 1u);
+    ASSERT_GT(result.short_tickets, 0u);
+    if (arm == ShortTail::Serial) {
+      serial = std::move(result);
+      continue;
+    }
+    ASSERT_NO_FATAL_FAILURE(exact(serial, result));
+    EXPECT_EQ(serial.short_tickets, result.short_tickets);
+    if (arm == ShortTail::Packed) {
+      EXPECT_EQ(serial.charge, result.charge);
+      EXPECT_EQ(serial.work.view_stream_bytes, result.work.view_stream_bytes);
+      continue;
+    }
+    const auto [tickets, raw, visits, pairs, packed, barriers, syncs, full] = result.tail32;
+    std::cout << "fresh-tail32 requested=" << requested << " tickets=" << tickets << " full=" << full
+              << " visits=" << raw << "/" << visits << " pairs=" << pairs << "/" << packed
+              << " barriers=" << barriers << "/" << syncs << "\n";
+    ASSERT_EQ(tickets, serial.short_tickets);
+    ASSERT_GT(visits, 0u);
+    ASSERT_GT(packed, 0u);
+    ASSERT_GT(syncs, 0u);
+    EXPECT_LT(syncs, barriers);
+    if (thin) {
+      EXPECT_EQ(full, 0u);
+      EXPECT_EQ(visits * 4, raw);
+      EXPECT_EQ(packed * 4, pairs);
+      EXPECT_EQ(result.entity[height/2*width + width/2], 27u);
+      EXPECT_EQ(std::ranges::count(result.entity, 27u), 14);
+    } else if (dense) {
+      EXPECT_GT(full, 0u);
+      EXPECT_LE(packed, pairs);
+      if (full == tickets) EXPECT_EQ(packed, pairs);
+    } else {
+      EXPECT_LT(visits, raw);
+      EXPECT_LT(packed, pairs);
+    }
+  }
+}
+
+TEST(ViewSoftware, FreshShortTail) {
+  ASSERT_EQ(tk::executor(), "lavapipe");
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  const perf::w3d::Workload workload;
+  const ResourceFn get = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  for (auto [shot, index] : {std::pair{Shot::Movers, 17u}, {Shot::NoOverlay, 51u}, {Shot::Movers, 83u}}) {
+    SCOPED_TRACE(index);
+    ir::Diagnostics diag;
+    auto desc = scene::describe_snapshot(snapshot(workload, shot, index), diag);
+    ASSERT_TRUE(desc);
+    for (bool requested : {false, true})
+      ASSERT_NO_FATAL_FAILURE(compare_short(*d, desc, get, requested, false));
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(ViewSoftware, ShortTailBounds) {
+  ASSERT_EQ(tk::executor(), "lavapipe");
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  for (U width_case : {9u, 16u, 17u, 31u, 32u, 0u}) {
+    SCOPED_TRACE(width_case);
+    const bool thin = width_case == 0;
+    const U n = thin ? 32u : width_case;
+    const auto shot = testing::pressure(width, height, n, 1);
+    const ResourceFn res = [&](const ir::Hash&) { return std::span<const std::uint8_t>(shot.mesh); };
+    scene::DescriptionBuilder b;
+    b.view(*shot.frame->view);
+    for (auto draw : shot.frame->scene3->draws) {
+      auto& m = draw.model.front();
+      m[0] = m[5] = .125f;
+      // Just sample zero at x=3/8. All 32 layers cover it, the
+      // other three permutations are empty. 27*13 mod 32 = 31.
+      if (thin) {
+        m[0] = .25f / 112.f;
+        m[12] = .375f;
+      }
+      m[14] = ((draw.entity * 13) % n) / 1024.f;
+      draw.material.base_color = {0,0,0,.0625f};
+      draw.material.base_color[draw.entity%3] = 1;
+      b.draw3(draw);
+    }
+    b.overlay_step({});
+    ASSERT_NO_FATAL_FAILURE(compare_short(*d, b.finish(), res, true, true, thin));
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
 }
 
 // Never accept a partial measurement: e.g. the failed submission
