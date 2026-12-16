@@ -1,0 +1,112 @@
+Original f83 pre-size (512 tail128 tickets):
+overflow segment=0 pool=tail128 demand=864 records
+overflow segment=1 pool=tail128 demand=871 records
+overflow segment=2 pool=tail128 demand=879 records
+overflow segment=3 pool=tail128 demand=883 records
+overflow segment=4 pool=tail128 demand=885 records
+overflow segment=5 pool=tail128 demand=894 records
+overflow segment=6 pool=tail128 demand=900 records
+overflow segment=7 pool=tail128 demand=899 records
+pre-sized control overflowed
+[  FAILED  ] Placement.Blind (9870 ms)
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] Placement.Blind
+Final runs, b16ee1058 (f83 all modes 4096 tail128 tickets):
+[ RUN      ] Area.Constant
+[       OK ] Area.Constant (0 ms)
+[ RUN      ] Area.Foil
+area r=0.1 W=0.28125 energy=0.00863442 code=24.1908 coarseDelta=0 laneEnergy=4.21421e-05 laneCode=0.00234426
+area r=0.065 W=0.28125 energy=0.0273349 code=52.6258 coarseDelta=0 laneEnergy=0.83589 laneCode=130.767
+[       OK ] Area.Foil (10 ms)
+[  PASSED  ] 2 tests.
+[ RUN      ] Placement.Direct
+[gpu-battery] lavapipe: device llvmpipe (LLVM 20.1.8, 256 bits), driver llvmpipe Mesa 25.3.6 (LLVM 20.1.8), api Vulkan 1.4.328 (as the device reports them)
+mode=2 shared=0 attempts=1 nodes=1387136 retained=0 tails=66056 peakNodes=173599 triangles=7947552 draws=104 counters 347721 962883 194985 0 0 0 0 0 1387136 1432649 1380632 57 6 24 0 85984
+mode=1 shared=0 attempts=1 nodes=2774272 retained=0 tails=66056 peakNodes=347198 triangles=8214144 draws=104 counters 962883 0 0 0 0 0 0 0 1387136 1432649 0 0 6 24 0 0
+raw rms=0.0221788 peak=1 xy=153,61 changed=85 over1=0 linear=6.37015e-06
+mode=5 shared=0 attempts=1 nodes=1387136 retained=0 tails=66056 peakNodes=173599 triangles=7947552 draws=104 counters 347721 962883 87757 0 347721 0 0 0 1387136 1432649 1357130 57 1432706 30006 0 85984
+adaptive rms=0.0213817 peak=1 xy=180,80 changed=79 over1=0 linear=4.16816e-06
+mode=6 shared=0 attempts=1 nodes=1432649 retained=0 tails=70936 peakNodes=179128 triangles=7947552 draws=104 counters 347721 962883 87757 0 347721 0 0 0 1387136 1432649 1357130 57 1432649 30006 0 85984
+separate rms=0.0198373 peak=1 xy=80,103 changed=68 over1=0 linear=2.50313e-06
+mode=7 shared=0 attempts=1 nodes=1390629 retained=0 tails=66077 peakNodes=173999 triangles=7947552 draws=104 counters 347721 962883 87757 0 347721 0 0 0 1387136 1432649 1357130 57 1439698 30006 0 85984
+sparse rms=0.0212459 peak=1 xy=180,80 changed=78 over1=0 linear=2.89212e-06
+[       OK ] Placement.Direct (45502 ms)
+[  PASSED  ] 1 test.
+[ RUN      ] Placement.Gloss
+[gpu-battery] lavapipe: device llvmpipe (LLVM 20.1.8, 256 bits), driver llvmpipe Mesa 25.3.6 (LLVM 20.1.8), api Vulkan 1.4.328 (as the device reports them)
+mode=2 shared=0 attempts=1 nodes=1386681 retained=0 tails=65986 peakNodes=173506 triangles=7947552 draws=104 counters 347653 962755 194645 0 0 0 0 0 1386681 1433401 1379641 68 0 8 0 86325
+mode=1 shared=0 attempts=1 nodes=2773362 retained=0 tails=65986 peakNodes=347012 triangles=8214144 draws=104 counters 962755 0 0 0 0 0 0 0 1386681 1433401 0 0 0 8 0 0
+raw rms=0.043368 peak=6 xy=176,103 changed=49 over1=12 linear=0.00030334
+mode=5 shared=0 attempts=1 nodes=1386681 retained=0 tails=65986 peakNodes=173506 triangles=7947552 draws=104 counters 347653 962755 88255 0 347655 2 0 0 1386681 1433401 1356309 68 1433469 30372 0 86325
+adaptive rms=0.0104859 peak=1 xy=202,53 changed=19 over1=0 linear=1.46117e-05
+mode=6 shared=0 attempts=1 nodes=1433401 retained=0 tails=70929 peakNodes=179302 triangles=7947552 draws=104 counters 347653 962755 88255 0 347655 2 0 0 1386681 1433401 1356309 68 1433401 30372 0 86325
+separate rms=0.00636469 peak=1 xy=138,60 changed=7 over1=0 linear=4.09797e-06
+mode=7 shared=0 attempts=1 nodes=1389255 retained=0 tails=66000 peakNodes=173811 triangles=7947552 draws=104 counters 347653 962755 88255 0 347655 2 0 0 1386681 1433401 1356309 68 1438622 30372 0 86325
+sparse rms=0.00991865 peak=1 xy=202,53 changed=17 over1=0 linear=4.57446e-06
+[       OK ] Placement.Gloss (45773 ms)
+[  PASSED  ] 1 test.
+[ RUN      ] Placement.Holdout
+[gpu-battery] lavapipe: device llvmpipe (LLVM 20.1.8, 256 bits), driver llvmpipe Mesa 25.3.6 (LLVM 20.1.8), api Vulkan 1.4.328 (as the device reports them)
+mode=2 shared=0 attempts=1 nodes=1490464 retained=0 tails=66723 peakNodes=186355 triangles=7947552 draws=104 counters 367705 962600 231697 0 0 0 0 0 1490464 1577911 1475264 101 1 3 0 14463
+mode=1 shared=0 attempts=1 nodes=2980928 retained=0 tails=66723 peakNodes=372710 triangles=8214144 draws=104 counters 962600 0 0 0 0 0 0 0 1490464 1577911 0 0 1 3 0 0
+raw rms=0.0383394 peak=9 xy=180,94 changed=27 over1=1 linear=0.000150682
+mode=5 shared=0 attempts=1 nodes=1490464 retained=0 tails=66723 peakNodes=186355 triangles=7947552 draws=104 counters 367705 962600 105946 0 367705 0 0 0 1490464 1577911 1436652 101 1578012 53812 0 14463
+adaptive rms=0.0217839 peak=5 xy=180,94 changed=16 over1=1 linear=8.20602e-05
+mode=6 shared=0 attempts=1 nodes=1577911 retained=0 tails=71966 peakNodes=197269 triangles=7947552 draws=104 counters 367705 962600 105946 0 367705 0 0 0 1490464 1577911 1436652 101 1577911 53812 0 14463
+separate rms=0.00721688 peak=1 xy=195,55 changed=8 over1=0 linear=8.97857e-06
+mode=7 shared=0 attempts=1 nodes=1492571 retained=0 tails=66728 peakNodes=186628 triangles=7947552 draws=104 counters 367705 962600 105946 0 367705 0 0 0 1490464 1577911 1436652 101 1582210 53812 0 14463
+sparse rms=0.00931695 peak=1 xy=195,55 changed=14 over1=0 linear=9.23723e-06
+[       OK ] Placement.Holdout (54314 ms)
+[  PASSED  ] 1 test.
+[ RUN      ] Placement.Blind
+[gpu-battery] lavapipe: device llvmpipe (LLVM 20.1.8, 256 bits), driver llvmpipe Mesa 25.3.6 (LLVM 20.1.8), api Vulkan 1.4.328 (as the device reports them)
+mode=2 shared=0 attempts=1 nodes=1543223 retained=0 tails=60141 peakNodes=193026 triangles=7947552 draws=104 counters 356690 955671 216938 0 0 0 0 0 1543223 1627222 1532135 51 2 24 0 6908
+mode=1 shared=0 attempts=1 nodes=3086446 retained=0 tails=60141 peakNodes=386052 triangles=8214144 draws=104 counters 955671 0 0 0 0 0 0 0 1543223 1627222 0 0 2 24 0 0
+raw rms=0.0168394 peak=1 xy=204,65 changed=47 over1=0 linear=1.66083e-05
+mode=5 shared=0 attempts=1 nodes=1543223 retained=0 tails=60141 peakNodes=193026 triangles=7947552 draws=104 counters 356690 955671 84709 0 356690 0 0 0 1543223 1627222 1484240 51 1627273 58983 0 6908
+adaptive rms=0.0152145 peak=1 xy=204,65 changed=40 over1=0 linear=1.3857e-05
+mode=6 shared=0 attempts=1 nodes=1627222 retained=0 tails=62916 peakNodes=203509 triangles=7947552 draws=104 counters 356690 955671 84709 0 356690 0 0 0 1543223 1627222 1484240 51 1627222 58983 0 6908
+separate rms=0.0127294 peak=1 xy=204,65 changed=28 over1=0 linear=1.35836e-05
+mode=7 shared=0 attempts=1 nodes=1547558 retained=0 tails=60141 peakNodes=193563 triangles=7947552 draws=104 counters 356690 955671 84709 0 356690 0 0 0 1543223 1627222 1484240 51 1635898 58983 0 6908
+sparse rms=0.0146329 peak=1 xy=204,65 changed=37 over1=0 linear=1.37829e-05
+[       OK ] Placement.Blind (50762 ms)
+[  PASSED  ] 1 test.
+[ RUN      ] Placement.Replay
+[gpu-battery] lavapipe: device llvmpipe (LLVM 20.1.8, 256 bits), driver llvmpipe Mesa 25.3.6 (LLVM 20.1.8), api Vulkan 1.4.328 (as the device reports them)
+mode=2 shared=0 attempts=1 nodes=1393721 retained=0 tails=67754 peakNodes=174386 triangles=7948224 draws=112 counters 347653 962755 194645 0 0 0 0 0 1386681 1433401 1379641 68 0 8 0 86325
+mode=5 shared=0 attempts=1 nodes=1393721 retained=0 tails=67754 peakNodes=174386 triangles=7948224 draws=112 counters 347653 962755 88255 0 347653 0 0 0 1386681 1433401 1356309 68 1433469 30372 0 86325
+mode=5 shared=1 attempts=1 nodes=600383 retained=104183 tails=69997 peakNodes=75268 triangles=3365044 draws=70 counters 347653 962755 88255 0 347653 0 0 0 703678 715680 693714 14 715694 9964 0 46263
+overflow segment=0 pool=nodes demand=104183 records
+mode=5 shared=1 attempts=2 nodes=1200766 retained=104184 tails=92447 peakNodes=75268 triangles=6730088 draws=140 counters 695306 1925510 176510 0 695306 0 0 0 1407356 1431360 1387428 28 1431388 19928 0 92526
+overflow segment=3 pool=nodes demand=174221 records
+mode=5 shared=0 attempts=2 nodes=2090850 retained=0 tails=101651 peakNodes=174386 triangles=12915864 draws=182 counters 564975 1564475 143494 0 564975 0 0 0 2253630 2329557 2204268 111 2329668 49362 0 140465
+mode=6 shared=0 attempts=1 nodes=1440441 retained=0 tails=72761 peakNodes=180182 triangles=7948224 draws=112 counters 347653 962755 88255 0 347653 0 0 0 1386681 1433401 1356309 68 1433401 30372 0 86325
+mode=6 shared=1 attempts=1 nodes=607390 retained=109178 tails=75002 peakNodes=76101 triangles=3365044 draws=70 counters 347653 962755 88255 0 347653 0 0 0 703678 715680 693714 14 715680 9964 0 46263
+overflow segment=0 pool=nodes demand=109178 records
+mode=6 shared=1 attempts=2 nodes=1214780 retained=109179 tails=97550 peakNodes=76101 triangles=6730088 draws=140 counters 695306 1925510 176510 0 695306 0 0 0 1407356 1431360 1387428 28 1431360 19928 0 92526
+overflow segment=3 pool=nodes demand=180055 records
+mode=6 shared=0 attempts=2 nodes=2160943 retained=0 tails=109163 peakNodes=180182 triangles=12915864 draws=182 counters 564975 1564475 143494 0 564975 0 0 0 2253630 2329557 2204268 111 2329557 49362 0 140465
+mode=7 shared=0 attempts=1 nodes=1397225 retained=0 tails=67794 peakNodes=174814 triangles=7948224 draws=112 counters 347653 962755 88255 0 347653 0 0 0 1386681 1433401 1356309 68 1440482 30372 0 86325
+mode=7 shared=1 attempts=1 nodes=603039 retained=104289 tails=70036 peakNodes=75590 triangles=3365044 draws=70 counters 347653 962755 88255 0 347653 0 0 0 703678 715680 693714 14 721223 9964 0 46263
+overflow segment=0 pool=nodes demand=104289 records
+mode=7 shared=1 attempts=2 nodes=1206078 retained=104290 tails=92537 peakNodes=75590 triangles=6730088 draws=140 counters 695306 1925510 176510 0 695306 0 0 0 1407356 1431360 1387428 28 1442446 19928 0 92526
+overflow segment=3 pool=nodes demand=174668 records
+mode=7 shared=0 attempts=2 nodes=2096084 retained=0 tails=101710 peakNodes=174814 triangles=12915864 draws=182 counters 564975 1564475 143494 0 564975 0 0 0 2253630 2329557 2204268 111 2341037 49362 0 140465
+[       OK ] Placement.Replay (141952 ms)
+[  PASSED  ] 1 test.
+[ RUN      ] Placement.Foil
+[gpu-battery] lavapipe: device llvmpipe (LLVM 20.1.8, 256 bits), driver llvmpipe Mesa 25.3.6 (LLVM 20.1.8), api Vulkan 1.4.328 (as the device reports them)
+foil red centre/raw/post/lane at 160,122 0 108 98 0 losses=40 clipped=160
+foil mode=5 red=0 nodes=800 retained=120 calls=1120 retainedCalls=160
+foil mode=6 red=0 nodes=960 retained=160 calls=960 retainedCalls=160
+foil mode=7 red=0 nodes=800 retained=120 calls=1120 retainedCalls=160
+[       OK ] Placement.Foil (21433 ms)
+[  PASSED  ] 1 test.
+[ RUN      ] Placement.Shift
+[gpu-battery] lavapipe: device llvmpipe (LLVM 20.1.8, 256 bits), driver llvmpipe Mesa 25.3.6 (LLVM 20.1.8), api Vulkan 1.4.328 (as the device reports them)
+foil red centre/raw/post/lane at 160,122 0 0 120 131 losses=0 clipped=160
+foil mode=5 red=127 nodes=800 retained=120 calls=1120 retainedCalls=160
+foil mode=6 red=131 nodes=960 retained=160 calls=960 retainedCalls=160
+foil mode=7 red=131 nodes=960 retained=160 calls=1600 retainedCalls=240
+[       OK ] Placement.Shift (19208 ms)
+[  PASSED  ] 1 test.

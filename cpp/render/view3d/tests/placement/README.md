@@ -1,5 +1,8 @@
 # One mesh lighting call at the mean of geometric coverage
 
+**Follow-up:** [Adaptive storage and an independent area integral](adaptive.md)
+show why matching the lane control below does not imply correct physical brightness.
+
 **Keep the centroid as a quality candidate, not a blanket replacement.**
 This fixes large extrapolation errors in the ordinary W3d frame even
 after actual half and output rounding. It also creates a highlight where
