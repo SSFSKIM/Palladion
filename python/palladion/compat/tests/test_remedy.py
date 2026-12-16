@@ -176,6 +176,8 @@ def test_a_wire_the_writer_takes_and_the_engine_refuses_does_not_build() -> None
     assert wire
     with pytest.raises(AssertionError, match="does not build"):
         native(wire)
+    with pytest.raises(AssertionError, match="does not build"):  # asking takes no other refusal
+        native(wire, untypeset=True)
     t = CoreScene(fps=30)
     t.add(Flex(gap=0.25))
     t.timeline = t.beat(1)
@@ -219,3 +221,25 @@ def test_text_the_bake_meets_untypeset_is_validated_only_where_asked_and_nothing
     assert not _untypeset('{"code":"RUNTIME_INPUT_IN_BAKED_SINK","message":"MathTex (node 1): no typeset '
                           'result; the package was built without typesetting its text"}')
     assert not _untypeset("pld-ir: cannot read")
+    assert _untypeset('{"code":"PACKAGE_INVALID","message":"MathTex[term[0]] (node 3): no typeset result; the '
+                      'package was built without typesetting its text"}')  # a key is free text
+
+
+def test_one_other_refusal_beside_the_untypeset_one_fails_the_build(monkeypatch, tmp_path) -> None:
+    import subprocess as sp
+
+    from palladion.compat.tests import remedy as R
+
+    untypeset = ('{"code":"PACKAGE_INVALID","message":"MathTex (node 1): no typeset result; the package was built '
+                 'without typesetting its text"}')
+    other = '{"code":"MORPH_ENDPOINT","message":"Morph (node 4): its endpoints lie on different planes"}'
+    exe = tmp_path / "pld-ir"
+    exe.write_text("")
+    monkeypatch.setenv("PALLADION_PLD_IR", str(exe))
+    for stderr, want in ((untypeset, R.VALIDATED), (untypeset + "\n" + other, None), (other, None)):
+        monkeypatch.setattr(R.subprocess, "run", lambda *a, err=stderr, **k: sp.CompletedProcess(a, 1, "", err))
+        if want is None:
+            with pytest.raises(AssertionError, match="does not build"):
+                R.native(b"wire", untypeset=True)
+        else:
+            assert R.native(b"wire", untypeset=True) == want
