@@ -38,6 +38,10 @@ int pq_bank_packet(PQBank *bank, int position, const uint8_t *seed, int size,
 int pq_bank_finish(PQBank *bank);
 void pq_bank_drop(PQBank *bank);
 
+// Alternate cold path: skip an entire aligned part when a dense encoder
+// or an unchanged compressed part supplies it instead. No codec advances.
+int pq_bank_skip_part(PQBank *bank, int first);
+
 #ifdef __cplusplus
 }
 #endif
