@@ -46,11 +46,17 @@ struct Select {
     V p;
     int primary=-1,secondary=-1;
     bool finite=false;
+    bool joint=false;
+    struct RangeGroup {
+        int index,first,end;
+        double slope,offset,stretch,capSlope,capLo,capHi;
+    };
+    vector<RangeGroup> slices;
     V n{},t{},other{};
     Square square{{1,0,0}};
     Skip first,second;
     double mass=1;
-    Select(const Case& scene,V receiver,int budget,Work& w,bool stable=false,bool coherent=false):c(scene),p(receiver) {
+    Select(const Case& scene,V receiver,int budget,Work& w,bool stable=false,bool coherent=false,bool together=false):c(scene),p(receiver) {
         if(!budget) return;
         struct Plan { int id,l,r; double score; bool clipped; };
         vector<Plan> order;
@@ -92,8 +98,36 @@ struct Select {
                 if(i==primary) first.add(square.cdf(a),square.cdf(b));
                 else second.add(a,b);
             }
+            if(together) slices.push_back({i,l,r,0,0,0,0,0,0});
             w.selected+=r-l; budget-=r-l;
             if(secondary>=0) break;
+        }
+        if(together && secondary>=0) {
+            // Sweep across both normals at once instead of almost parallel
+            // to one family. Keep the two translated lists in sorted order.
+            joint=true;
+            t=unit(n+other*(dot(n,other)>=0?1.:-1.));
+            n={t.y,-t.x,0}; other=t;
+            square=Square(n);
+            first.gaps.clear();second.gaps.clear();
+            for(auto& group:slices){
+                auto& f=c.families[group.index];
+                double z=f.z/H;
+                V u=f.normal(),v=f.tangent();
+                group.stretch=1/(z*dot(t,u));
+                group.slope=-dot(n,u)/dot(t,u);
+                group.offset=-(1-z)*dot(p,u)*group.stretch;
+                if(abs(dot(t,v))<1e-14) {
+                    // Parallel to an end-cap plane. Full span required here.
+                    assert(group.index==primary || !finite);
+                    group.capLo=-3*R; group.capHi=3*R;
+                } else {
+                    group.capSlope=-dot(n,v)/dot(t,v);
+                    group.capLo=(-f.half-(1-z)*dot(p,v))/(z*dot(t,v));
+                    group.capHi=( f.half-(1-z)*dot(p,v))/(z*dot(t,v));
+                    if(group.capLo>group.capHi) swap(group.capLo,group.capHi);
+                }
+            }
         }
         mass=clamp(first.map(1,w),0.,1.);
     }
@@ -127,6 +161,33 @@ struct Select {
     // Along a primary chord, a finite family's endpoint restriction
     // is a single interval in its normal coordinate, shared by all bars.
     void clip(double x,Skip& cut,Work& w) const {
+        if(joint) {
+            array<vector<Span>,2> list;
+            for(int i:{0,1}) {
+                auto& q=slices[i];
+                auto& f=c.families[q.index];
+                double dx=q.slope*x+q.offset;
+                double low=q.capLo+q.capSlope*x,high=q.capHi+q.capSlope*x;
+                for(int j=q.first;j<q.end;j++) {
+                    auto [a,b]=f.bars[j];
+                    double l=dx+q.stretch*a,h=dx+q.stretch*b;
+                    if(l>h) swap(l,h);
+                    w.clipped++;
+                    l=max(l,low); h=min(h,high);
+                    if(l<h) list[i].push_back({l,h});
+                }
+                if(q.stretch<0) reverse(list[i].begin(),list[i].end());
+            }
+            size_t i=0,j=0;
+            double end=-3*R;
+            while(i<list[0].size() || j<list[1].size()) {
+                w.comparisons+=i<list[0].size() && j<list[1].size();
+                auto [a,b]=j==list[1].size() || (i<list[0].size() && list[0][i]<list[1][j])
+                           ?list[0][i++]:list[1][j++];
+                cut.add(max(a,end),min(3*R,b));end=max(end,b);
+            }
+            return;
+        }
         assert(finite);
         auto& f=c.families[secondary];
         auto v=f.tangent();
@@ -162,8 +223,8 @@ struct Select {
             double a=dot(origin,other),b=dot(t,other);
             double l=a+lo*b,h=a+hi*b;
             Skip cut;
-            if(finite) clip(x,cut,w);
-            auto& active=finite?cut:second;
+            if(finite || joint) clip(x,cut,w);
+            auto& active=(finite || joint)?cut:second;
             double start=active.map(l,w),end=active.map(h,w);
             if(start==end) return 0;
             answer*=clamp((end-start)/(h-l),0.,1.);
@@ -268,6 +329,8 @@ int selectiveCheck(){
     // shortened family. Offset far enough to cross a finite endpoint.
     Select conditioned(shortBars,{0,.4,0},16,w,false,true);
     assert(conditioned.finite && conditioned.secondary>=0);
+    Select chord(shortBars,{0,.4,0},16,w,false,true,true);
+    assert(chord.joint && chord.first.gaps.empty());
     Case grid=makeCase("grid");
     // Origin sees the full tangential extent. The two axes factor.
     double truth=1;
@@ -289,7 +352,7 @@ int selectiveCheck(){
         for(int i=0;i<60;i++) for(int cap:{0,4,8,16,64}) {
             V p=c.site(i).p;
             Work setup;
-            Select sel(c,p,cap,setup,false,true);
+            Select sel(c,p,cap,setup,false,true,true);
             assert(setup.selected<=cap);
             for(int j=0;j<256;j++){
                 double u=rand01(512*i+2*j),v=rand01(512*i+2*j+1);

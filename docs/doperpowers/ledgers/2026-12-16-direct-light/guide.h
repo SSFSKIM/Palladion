@@ -30,7 +30,7 @@ struct Guide {
         return {b.m+(x-a.m)*dot(n,o),abs(jac)*(numbers::pi/4)*hypot(a.width,x-a.m)};
     }
     Guide(const Select& sel,const Site& site,bool radial=false):radial(radial),selection(sel) {
-        assert(!sel.finite || radial);
+        assert((!sel.finite && !sel.joint) || radial);
         n=sel.primary<0?V{1,0,0}:sel.n;
         t={-n.y,n.x,0};
         o=sel.secondary<0?t:sel.other;
@@ -65,8 +65,8 @@ struct Guide {
         auto given=conditional(x);
         auto [l,h]=chord(x,given);
         Skip cut,clipped;
-        if(selection.finite) selection.clip(x,clipped,w);
-        if(radial) for(auto gap:(selection.finite?clipped:secondary).gaps){
+        if((selection.finite || selection.joint)) selection.clip(x,clipped,w);
+        if(radial) for(auto gap:((selection.finite || selection.joint)?clipped:secondary).gaps){
             cut.add(given.F(gap.lo),given.F(gap.hi));
             w.recoded++;
         }
@@ -84,8 +84,8 @@ struct Guide {
         return a.pdf(x)/(hi-lo)*given.pdf(dot(o,l))*abs(jac/(end-start));
     }
 };
-Result guided(const Case& c,const Site& site,int budget,int cap,uint32_t seed,Work& w,bool split,bool radial=false,bool stable=false,bool coherent=false) {
-    Select sel(c,site.p,cap,w,stable,coherent);
+Result guided(const Case& c,const Site& site,int budget,int cap,uint32_t seed,Work& w,bool split,bool radial=false,bool stable=false,bool coherent=false,bool joint=false) {
+    Select sel(c,site.p,cap,w,stable,coherent,joint);
     Guide guide(sel,site,radial);
     int n=budget/2;
     Result result;
@@ -154,7 +154,7 @@ int guideCheck(){
         auto c=makeCase(name,true);
         Site site({0,name=="finite"?.4:0,0},true);
         Work w;
-        Select sel(c,site.p,16,w,false,true);
+        Select sel(c,site.p,16,w,false,true,true);
         if(name=="finite") assert(sel.finite);
         Guide g(sel,site,true);
         // In emitter coordinates, a glint's conditional center cannot depend
