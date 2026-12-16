@@ -44,8 +44,14 @@ def test_collect_stops_on_validation_or_output_drift(tmp_path, monkeypatch, scen
             f"palladion: started palladiond pid 123 (build {'a'*16}) at {socket}, idle exit never (env)\n")
         (path / "take.json").write_text(json.dumps(dict(job, plan_sha256=evidence.digest(plan), host="mini",
             commit="1"*40, binary="2"*64, boot="start", sitting="s1", hold="h", alone=True,
-            dirty=False, profiled=False, first_ns=200, wall_ns=100)))
+            dirty=False, profiled=False, first_ns=200_000_000, wall_ns=100_000_000)))
         for part in ("first", "edit"):
+            (path / part).mkdir()
+            report = dict(builder_seconds=.01, jobs=[
+                dict(job="build", seconds=.01, job_seconds=.009, stages=[], write_seconds=.001),
+                dict(job="encode", seconds=.07 if part == "edit" else .12, job_seconds=.06,
+                     frame_bytes_read_on_cpu=0, bitstream_bytes=1234, host_barriers=3)])
+            (path / part / "report.json").write_text(json.dumps(report))
             writing = job["arm"] == "write-cache"
             shared = 380 if part == "edit" and scene == "vertex_form" else 0
             hits = shared if writing else 0
@@ -63,15 +69,18 @@ def test_collect_stops_on_validation_or_output_drift(tmp_path, monkeypatch, scen
     assert [r["actual_route"] for r in rows] == [j["arm"] for j in plan["jobs"]]
     result = evidence.judge(plan, rows)
     pair, = result["comparisons"]
-    assert pair["control_ns"] == 100
-    assert pair["control_counters"]["first_ns_median"] == 200
+    stages = pair["candidate_counters"]["file_stages"]
+    assert stages["first"]["intervals_ns"]["encode"] == 480_000_000
+    assert stages["edit"]["intervals_ns"]["encode"] == 280_000_000
+    assert pair["control_ns"] == 100_000_000
+    assert pair["control_counters"]["first_ns_median"] == 200_000_000
     assert rows[1]["revision_work"]["prior_cache_hits"] == (380 if scene == "vertex_form" else 0)
     assert "timeline" not in rows[1]["files"][1]
     screen = pair["control_counters"]["direct_encode"]
     assert screen["takes"] == 4 and screen["rendered"] == [c["frames"]]*4
     assert screen["committed"] == c["frames"]*4
-    assert screen["elapsed_ns"] == [200]*4
-    assert screen["fps"] == c["frames"]*1e9/200
+    assert screen["elapsed_ns"] == [200_000_000]*4
+    assert screen["fps"] == c["frames"]*1e9/200_000_000
     assert "direct_encode" not in pair["candidate_counters"]
     def rejected(part, **change):
         key = tmp_path / part
@@ -118,10 +127,11 @@ def test_pilot_logs_validation_and_no_times(tmp_path, monkeypatch):
     monkeypatch.setattr(revision, "run", lambda *args, **kwargs: None)
     monkeypatch.setattr(revision, "collect", lambda *args, **kwargs: [
         dict(plan_sha256="f"*64, binary="2"*64, host="mini", commit="a"*40,
-             driver="demo", validation=True, parity=True, parity_ref="hash")])
+             driver="demo", validation=True, parity=True, parity_ref="hash", boot="a"*64)])
     pilot.main()
     result = json.loads((tmp_path / "checked.json").read_text())
     assert result["run_id"] == "ticket"
+    assert result["boot"] == "a"*64
     assert "wall_ns" not in result and not (tmp_path / "pending.json").exists()
 
 

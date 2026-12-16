@@ -15,6 +15,9 @@ through file close, including build and encoder drain. The figures in
 seconds are medians of mirrored pair means. Rates use all delivered
 positions divided by the total wall time, **not** those medians.
 
+[Transferring this choice to the mini](metal/README.md) kept the
+two-file winner but reversed the edit-only result.
+
 ## Original and one edit
 
 Four takes per policy (two rotations and their mirrors):

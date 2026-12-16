@@ -785,18 +785,24 @@ TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
 
 // ---- Which elements' ids a node reads ------------------------------------------------------------------------
 
-/// The hash of a plan's print without the tuning field `band_bytes` (L8), which a plan lowered before the field existed
-/// did not print: with no regional implementation registered, nothing else of a plan changes with it.
+/// The hash of a plan's print without what a plan lowered before them did not print: the tuning fields `band_bytes`
+/// (L8) and `dispatch_ns`, and each pass's estimate and cut axis (Cost, CutAxis), printed at the end of its line. With
+/// no regional implementation registered and no bound on vulkan_core, nothing else of a plan changes with them.
 std::string hash_before_band_bytes(const Plan& p) {
   std::string s = p.print();
-  const std::size_t at = s.find(" band_bytes=");
-  if (at != std::string::npos) s.erase(at, s.find_first_of(" \n", at + 1) - at);
+  for (const char* field : {" band_bytes=", " dispatch_ns="}) {
+    const std::size_t at = s.find(field);
+    if (at != std::string::npos) s.erase(at, s.find_first_of(" \n", at + 1) - at);
+  }
+  for (const char* tail : {" cost ", " cut "})
+    for (std::size_t at = s.find(tail); at != std::string::npos; at = s.find(tail, at)) s.erase(at, s.find('\n', at) - at);
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).hex().substr(0, 16);
 }
 
 /// The shape's hash and the plan's hash of each graph whose kinds read every element's ids, or whose ports read one
 /// element each: pinned at the commit before a kind could declare which elements' ids it reads. A compatibility test,
-/// which passes there as here (the plan's hash taken without band_bytes, which came later).
+/// which passes there as here (the plan's hash taken without band_bytes, dispatch_ns and the estimates, which came
+/// later).
 TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   std::vector<std::string> got;
   const auto pin = [&](const std::string& name, World& w, const Graph& g, const ResolvedPreset& pr) {
@@ -829,6 +835,29 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
   ASSERT_TRUE(eight.plan) << eight.error;
   EXPECT_EQ(hash_before_band_bytes(*eight.plan), "9ea84dd0e1a344fb");
+}
+
+// A slot declared lifetime-local (SlotTemplate::lifetime_local) is marked in the plan's print, so the plan's hash
+// moves for a graph whose fragments declare one and for no other: today's 2D frame holds no view and plans as before
+// when the stand-in view's "heads" is declared; today's 3D frame, which holds views, prints the mark.
+TEST(LifetimeLocal, ThePlanPrintMarksADeclaredSlotAndOnlyGraphsThatHoldOneMove) {
+  World plain(true);
+  ExecOptions o;
+  o.wrap = lifetime_local("standin.abuf", 5);
+  World flagged(true, gpu::DeviceClass::VulkanCore, o);
+  const ResolvedPreset a = plain.preset(), b = flagged.preset();
+  const Planned d2a = plan_of(built(today_2d(*plain.snapshot())), a, plain.r);
+  const Planned d2b = plan_of(built(today_2d(*flagged.snapshot())), b, flagged.r);
+  const Planned d3a = plan_of(built(today_3d(*plain.snapshot(), 1)), a, plain.r);
+  const Planned d3b = plan_of(built(today_3d(*flagged.snapshot(), 1)), b, flagged.r);
+  for (const Planned* p : {&d2a, &d2b, &d3a, &d3b}) ASSERT_TRUE(p->plan) << p->error;
+  EXPECT_EQ(d2a.plan->print(), d2b.plan->print());
+  EXPECT_EQ(d2a.plan->hash(), d2b.plan->hash());
+  EXPECT_EQ(d3a.plan->print().find("lifetime-local"), std::string::npos);
+  const std::string printed = d3b.plan->print();
+  EXPECT_NE(printed.find("slot 5 heads bytes mem 0 lifetime-local\n"), std::string::npos) << printed;
+  EXPECT_EQ(printed.find("slot 6 nodes bytes mem 0 lifetime-local"), std::string::npos) << "only the declared slot";
+  EXPECT_NE(d3a.plan->hash(), d3b.plan->hash());
 }
 
 /// The ids products of the plan's nodes of `kind`.
@@ -1079,12 +1108,14 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   }
   // Merged with #387 (runs of regional nodes): `band_bytes` joined the tuning (the memo key's tuning part moved, and
   // the plan print's tuning line, so the plan hash is taken as before band_bytes) and the runs kinds joined the
-  // registry (its part moved). The shape hashes and preset parts hold.
+  // registry (its part moved). The shape hashes and preset parts hold. Merged with the bound on one dispatch:
+  // `dispatch_ns` joined the tuning and the registry's tuning names (the memo key's tuning and registry parts moved);
+  // the plan hash is taken without it and without the passes' estimates, and holds, as do the shape and preset parts.
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view f4f088f3d615f1ee key f4f088f3e4aebcc2abe6388f610f0bc9 2592f3e07942f590",
-                     "today 3d at eight steps c67dbe50fc668952 key c67dbe50e4aebcc2abe6388f610f0bc9 9ea84dd0e1a344fb",
-                     "partial repeat 531a2013bb549ff9 key 531a2013e4aebcc2abe6388f610f0bc9 db9f088d8c0f4c7e",
-                     "other frames, still 373907566b37022b key 373907566313b7bdabe6388f557c7d54 839c7032862f8dd7",
+                     "moving overlay, one view f4f088f3d615f1ee key f4f088f3e4aebcc27aa385d3a7bdc828 2592f3e07942f590",
+                     "today 3d at eight steps c67dbe50fc668952 key c67dbe50e4aebcc27aa385d3a7bdc828 9ea84dd0e1a344fb",
+                     "partial repeat 531a2013bb549ff9 key 531a2013e4aebcc27aa385d3a7bdc828 db9f088d8c0f4c7e",
+                     "other frames, still 373907566b37022b key 373907566313b7bd7aa385d35691c4dc 839c7032862f8dd7",
                  }));
 }
 
@@ -1186,6 +1217,38 @@ TEST(GraphPlan, APresetWhoseClassTheLayerDoesNotNameIsRefused) {
   const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), pr, w.r);
   EXPECT_FALSE(p.plan);
   EXPECT_NE(p.error.find("names no class of the layer"), std::string::npos) << p.error;
+}
+
+// Lowering refusals are typed Defect, whatever the text: a preset of no class (no node), a kind the registry does not
+// hold, and an input arriving in a form its group does not read (each naming its node).
+TEST(LoweringRefusals, PresetKindAndFormRefusalsAreDefects) {
+  {
+    World w;
+    ResolvedPreset pr = w.preset();
+    pr.table.device_class = schema::DeviceClass::unset;
+    defect_at(plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), pr, w.r), Refusal::kUnknown, "no class");
+  }
+  {
+    // Built against a registry that holds t.extra, lowered against one that does not.
+    World with, without;
+    NodeKind k = *with.r.kind("t.tint");
+    k.id = "t.extra";
+    with.r.add_kind(k);
+    const Graph g = chain(*with.snapshot(), {{"t.extra", tint(0.1f)}});
+    const Planned p = plan_of(g, without.preset(), without.r);
+    defect_at(p, node_of(p, "t.extra"), "an unregistered kind");
+  }
+  {
+    // t.offset's group reads only t.r32f, and t.tint writes t.rgba16.
+    ExecOptions o;
+    o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.offset") return std::nullopt;
+      return impl("t.offset", "t.offset", "", {"t.rgba16", "", {{"t.r32f"}}}, generic);
+    };
+    World w(false, DeviceClass::VulkanCore, o);
+    const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}}), w.preset(), w.r);
+    defect_at(p, node_of(p, "t.offset"), "an input in a form its group does not read");
+  }
 }
 
 TEST(Registry, TheContentHashCoversAKindsWholeDeclaration) {
@@ -1382,6 +1445,159 @@ TEST(OrderKey, AShapeParameterChangesIt) {
   const Graph a = make(0), b = make(2);
   EXPECT_NE(a.order_key(), b.order_key());
   EXPECT_NE(canonical(a).shape.hash, canonical(b).shape.hash);
+}
+
+
+// ---- Cost provenance (exec.h, Cost::Provenance) and the guard over a plan (Plan::provisional_costs) ---------------
+
+/// fill -> t.tint -> encode, t.tint's implementation replaced by a regional one whose one pass carries `cost` (none:
+/// no Cost), on `cls` under `tuning`: the world, the plan and an instance of it.
+struct Costed {
+  /// With `edit`, the replaced fragment is edited after its one pass's Cost is set.
+  using Edit = std::function<void(Fragment&)>;
+  std::unique_ptr<World> w;
+  Graph g;
+  ResolvedPreset pr;
+  Planned p;
+  std::unique_ptr<FixedResolver> res;
+  Instantiated in;
+  Costed(DeviceClass cls, std::optional<Cost> cost, const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {},
+         Edit edit = {}) {
+    ExecOptions o;
+    o.replace = [cost, edit](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.tint") return std::nullopt;
+      Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [cost, edit](std::span<const NodeShape>, const PlanContext&) {
+        Fragment f;
+        f.passes = {pass("tint", gpu::PassKind::Compute,
+                         {use(SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute),
+                          use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute)})};
+        f.passes[0].cost = cost;
+        if (edit) edit(f);
+        return f;
+      });
+      i.exec.regional = !edit;
+      return i;
+    };
+    w = std::make_unique<World>(false, cls, o);
+    g = chain(*w->snapshot(), {{"t.tint", tint(0.1f)}});
+    pr = w->preset(tuning);
+    p = plan_of(g, pr, w->r);
+    if (!p.plan) return;
+    res = std::make_unique<FixedResolver>(w->td->device(), Answer::Keep);
+    in = instantiate(w->context(g, p.canonical, *p.plan, pr, *res));
+  }
+  std::uint32_t tint_node() const { return node_of(p, "t.tint"); }
+  /// The guard's entries for t.tint's node.
+  std::vector<ProvisionalCost> tint_entries() const {
+    std::vector<ProvisionalCost> out;
+    for (const ProvisionalCost& c : p.plan->provisional_costs())
+      if (c.node == tint_node()) out.push_back(c);
+    return out;
+  }
+};
+
+Cost tint_cost(Cost::Provenance prov) {
+  Cost c{1'000'000, 1'000'000, {}};  // 1 us and 1 us a row
+  c.provenance = prov;
+  return c;
+}
+
+// The guard lists each (node, implementation, pass) whose lowered Cost is provisional, on a class that holds the bound:
+// a planted provisional pass is listed, and once its declaration claims Calibrated it is not. The other nodes' passes
+// (the test kinds' placeholder Costs, provisional) are listed either way.
+TEST(CostProvenance, AProvisionalPassIsListedAndACalibratedOneIsNot) {
+  const Costed provisional(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Provisional));
+  const Costed calibrated(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated));
+  ASSERT_TRUE(provisional.p.plan && calibrated.p.plan) << provisional.p.error << calibrated.p.error;
+  const std::vector<ProvisionalCost> listed = provisional.tint_entries();
+  ASSERT_EQ(listed.size(), 1u);
+  EXPECT_EQ(listed[0], (ProvisionalCost{provisional.tint_node(), "t.tint", false, 0, "tint"}));
+  EXPECT_TRUE(calibrated.tint_entries().empty());
+  EXPECT_EQ(provisional.p.plan->provisional_costs().size(), calibrated.p.plan->provisional_costs().size() + 1);
+  EXPECT_FALSE(calibrated.p.plan->provisional_costs().empty()) << "fill's and encode's placeholders are provisional";
+  // vulkan_core holds the bound only where dispatch_ns is set.
+  const Costed free(DeviceClass::VulkanCore, tint_cost(Cost::Provenance::Provisional));
+  ASSERT_TRUE(free.p.plan) << free.p.error;
+  EXPECT_TRUE(free.p.plan->provisional_costs().empty());
+  const Costed bounded(DeviceClass::VulkanCore, tint_cost(Cost::Provenance::Provisional), {{"dispatch_ns", 1'000'000}});
+  ASSERT_TRUE(bounded.p.plan) << bounded.p.error;
+  EXPECT_EQ(bounded.tint_entries().size(), 1u);
+}
+
+// Lowering treats the two alike: provenance is in no print or hash, and cuts nothing differently (here t.tint, 1 us
+// and 1 us a row over 64 rows, cut by rows under 20 us on apple_tile).
+TEST(CostProvenance, ProvenanceMovesNoPrintHashOrCut) {
+  const Costed provisional(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Provisional), {{"dispatch_ns", 20'000}});
+  const Costed calibrated(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated), {{"dispatch_ns", 20'000}});
+  ASSERT_TRUE(provisional.p.plan && calibrated.p.plan);
+  EXPECT_EQ(provisional.p.plan->print(), calibrated.p.plan->print());
+  EXPECT_EQ(provisional.p.plan->hash(), calibrated.p.plan->hash());
+  ASSERT_TRUE(provisional.in.instance && calibrated.in.instance) << provisional.in.error << calibrated.in.error;
+  EXPECT_EQ(provisional.in.instance->print(), calibrated.in.instance->print());
+  EXPECT_FALSE(provisional.in.instance->units.back().runs.empty()) << "t.tint is cut by rows";
+}
+
+// The guard lists a compute pass with no Cost, as such, where the bound is held and the lowering lets it through:
+// vulkan_core with dispatch_ns set lowers it uncut and reports it (apple_tile refuses it when lowered).
+TEST(CostProvenance, TheGuardListsAComputePassWithNoCost) {
+  const Costed bounded(DeviceClass::VulkanCore, std::nullopt, {{"dispatch_ns", 1'000'000}});
+  ASSERT_TRUE(bounded.p.plan) << bounded.p.error;
+  const std::vector<ProvisionalCost> listed = bounded.tint_entries();
+  ASSERT_EQ(listed.size(), 1u);
+  ProvisionalCost want{bounded.tint_node(), "t.tint", false, 0, "tint"};
+  want.no_cost = true;
+  EXPECT_EQ(listed[0], want);
+  // Where no bound is held, nothing is listed.
+  const Costed free(DeviceClass::VulkanCore, std::nullopt);
+  ASSERT_TRUE(free.p.plan) << free.p.error;
+  EXPECT_TRUE(free.tint_entries().empty());
+}
+
+// The guard skips Copy and Fill templates, whose Cost instantiation never reads, with a Cost or without; a render pass
+// with a provisional Cost stays listed.
+TEST(CostProvenance, TheGuardSkipsCopyAndFillPasses) {
+  const Costed filled(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated), {}, [](Fragment& f) {
+    f.slots = {bytes("scratch")};
+    PassTemplate clear = pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)});
+    clear.cost = tint_cost(Cost::Provenance::Provisional);
+    PassTemplate bare = pass("bare", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)});
+    bare.cost.reset();
+    f.passes.insert(f.passes.begin(), {clear, bare});
+    f.passes.back().uses.push_back(use(SlotRef::own(0), gpu::Access::Read, gpu::kStageCompute));
+  });
+  ASSERT_TRUE(filled.p.plan) << filled.p.error;
+  EXPECT_TRUE(filled.tint_entries().empty()) << filled.tint_entries()[0].name;
+}
+
+// A missing Cost is still refused by name on a class that holds the bound; provenance is no way around it.
+TEST(CostProvenance, AMissingCostIsStillRefused) {
+  const Costed none(DeviceClass::AppleTile, std::nullopt);
+  EXPECT_FALSE(none.p.plan);
+  ASSERT_TRUE(none.p.refusal);
+  EXPECT_EQ(none.p.refusal->kind, Refusal::Kind::Defect);
+  EXPECT_NE(none.p.error.find("is a compute dispatch with no estimate (Cost)"), std::string::npos) << none.p.error;
+}
+
+// The lowering reads each tuning key through the preset's own accessor (ResolvedPreset::tuning), so the two never
+// disagree: a table holding dispatch_ns twice (8 ms, then 0), which admission refuses, still lowers with the entry the
+// accessor gives, never the smallest.
+TEST(Tuning, TheLoweringReadsATuningKeyAsThePresetsAccessorDoes) {
+  World w(false, DeviceClass::AppleTile);
+  ResolvedPreset pr = w.preset();
+  std::erase_if(pr.table.tuning->entries, [](const auto& e) { return e->name == "dispatch_ns"; });
+  for (const std::uint64_t v : {std::uint64_t(8'000'000), std::uint64_t(0)}) {
+    auto e = std::make_unique<schema::TuningEntryT>();
+    e->name = "dispatch_ns";
+    e->value = v;
+    pr.table.tuning->entries.push_back(std::move(e));
+  }
+  ASSERT_EQ(pr.tuning("dispatch_ns"), std::optional<std::uint64_t>(8'000'000));
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  EXPECT_EQ(p.plan->context.tuning_value("dispatch_ns"), 8'000'000u);
+  std::size_t entries = 0;
+  for (const auto& [name, value] : p.plan->context.tuning) entries += name == "dispatch_ns";
+  EXPECT_EQ(entries, 1u);
 }
 
 }  // namespace

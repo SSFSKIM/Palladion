@@ -34,6 +34,7 @@
 #include <filesystem>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "palladion/eval/scene.h"
@@ -51,6 +52,13 @@ struct OpenOptions {
   /// frame runs every step again. The descriptions are the same bytes (the plan's D5 soundness
   /// property; `--all-modes`' variant).
   bool every_step_varies = false;
+  /// For tests only: the live read of this index is taken as one whose channel N1 has no rule for
+  /// (D3), so its reader varies at every instant and D19 is off for the package (its fourth trap's
+  /// fall-back, which no package that opens can reach otherwise). -1: none.
+  std::int64_t unknown_read = -1;
+  /// For tests only: D19 off (OpenCounts::Carry::Switched), every node under a moving view group
+  /// evaluated and owned as at M3b.
+  bool carry_off = false;
 };
 
 /// Opening, stage by stage (untimed figures from a steady clock; the plan's D8 table).
@@ -75,7 +83,30 @@ struct OpenCounts {
   bool overlay_resident = false;     // nothing of the overlay can vary: it is realized once, at first use
   std::uint32_t memo_nodes = 0;      // nodes whose geometry step goes through the worker's memo
   std::size_t resident_scene_bytes = 0;
+  /// D19: whether a camera move leaves the nodes under the view group resident, and when the package
+  /// has a view group and it is off, why (the first reason found, named in `carry_why`).
+  enum class Carry : std::uint8_t {
+    NoViewGroup,     // nothing to carry
+    On,
+    EveryStep,       // OpenOptions::every_step_varies: the oracle's mode is D19 off
+    Switched,        // OpenOptions::carry_off (tests)
+    ReadNotFramed,   // a World or box read of the group or under it not framed at the group or below
+    BoxAboveGroup,   // a box read of a node that holds the group
+    KindUnderGroup,  // a node under the group outside validation's allow-list
+    UnknownChannel,  // a live read whose channel N1 has no rule for
+  } carry = Carry::NoViewGroup;
+  std::string carry_why;
+  bool camera_moves = false;         // the view group's transform or paint step can vary
+  std::uint32_t under_group = 0;     // nodes under the view group
+  std::uint32_t read_nodes = 0;      // of them, read nodes (evaluated whenever the group moves)
+  std::uint32_t inexact_nodes = 0;   // of them, those not evaluated on a camera frame
+  std::uint32_t owned_under_group = 0;  // nodes under the group a worker scene owns
+  /// An Opacity or Visible step can vary on the view group or above (the nodes under it then own
+  /// a paint step that varies: D19's "not gained", counted for a later ruling).
+  bool group_opacity_varies = false;
 };
+/// The reason's name as `pld-scene cost` prints it.
+const char* carry_name(OpenCounts::Carry c);
 
 /// A once-realized slot's counters, over the opened scene's life: realizations published, lost
 /// races (made by two workers at once; the loser's copy dropped), records and generated paths in
@@ -95,6 +126,7 @@ struct RealizedSlots {
   std::shared_ptr<const void> pin;
   std::vector<const Draw2*> draws;
   std::vector<const Path32*> paths;
+  std::uint64_t forms = 0;  // D19's forms published in this generation (a run's, its nodes' inline)
 };
 
 /// A memo's or cache's counters: made (outputs computed and offered to it), hits, misses,
@@ -159,6 +191,9 @@ struct WorkerOptions {
   /// For measurement only (pld-scene cost): every evaluation step timed by its class (a transform
   /// or paint step of a node under the view group, or any other), at a steady-clock read per step.
   bool time_steps = false;
+  /// For measurement only (D19's fourth property): K5.d's switch tested on each kept stretch's bound
+  /// first (true), or on every node's own bound (false). The same bytes either way.
+  bool stretch_bound = true;
 };
 
 /// What a worker did, counted since it was made.
@@ -170,6 +205,10 @@ struct WorkerCounts {
   std::uint64_t records_kept = 0;  // Draw2 records of nodes that can vary taken from the worker's previous instant (D17)
   std::uint64_t scene_maps_kept = 0;  // scene maps taken from the previous instant, not made again
   std::uint64_t resident_reads = 0;  // resident realizations read from their slots
+  /// D19: plain forms made without their records (a resident node's whose world is not exact), and
+  /// resident nodes appended one by one in a run whose records are not realized whole (a short span
+  /// a step draws plain among its exceptions).
+  std::uint64_t plain_forms_made = 0, run_nodes_appended = 0;
   std::uint64_t overlay_ns = 0;       // steady-clock time making overlay steps (walk, list and hash), untimed figures
   std::uint64_t overlay_hash_ns = 0;  // of which the overlay steps' hashes over their leaves
   std::uint64_t overlay_groups = 0;         // the overlay steps' leaf groups (L2), all of them
@@ -212,6 +251,14 @@ struct WorkerCounts {
   /// test at their end (keeps_plain); with WorkerOptions::time_steps, their time (each including one
   /// clock read).
   std::uint64_t still_holds_calls = 0, still_holds_ns = 0, keeps_plain_calls = 0, keeps_plain_ns = 0;
+  /// D19, K5.d's switch for the nodes under a moving view group whose worlds are not exact: kept
+  /// stretches certified by their bound, and not; nodes tested by their own bound, and certified;
+  /// nodes given their exact world on demand and production's test; and of them, those written for
+  /// the step from their exact world (past the switch, at exceptional values, or decided per step).
+  std::uint64_t stretches_certified = 0, stretches_tested = 0;
+  std::uint64_t stretch_members_read = 0;  // members read making a stretch of owned nodes' maximum again
+  std::uint64_t node_bound_tests = 0, node_bound_certified = 0;
+  std::uint64_t exact_tests = 0, exact_written = 0;
   MemoCounts geometry;  // a geometry step's whole effect (D7's first-level memo)
   MemoCounts narrow;    // the narrowing to float32, with the cut to the view
   MemoCounts cut;       // a clipped curve's cut to the view and its bounds (D11), across frames

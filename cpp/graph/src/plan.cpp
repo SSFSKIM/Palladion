@@ -138,7 +138,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
          (t.kind == gpu::SlotKind::Texture ? "texture fmt " + std::to_string(std::uint32_t(t.format)) + " usage " +
                                                   std::to_string(t.usage) + " samples " + std::to_string(t.samples)
                                             : std::string("bytes mem ") + std::to_string(std::uint32_t(t.memory))) +
-         "\n";
+         (t.lifetime_local ? " lifetime-local" : "") + "\n";
   }
   for (std::size_t i = 0; i < f.passes.size(); ++i) {
     const PassTemplate& p = f.passes[i];
@@ -149,6 +149,15 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
       if (u.parts == UseTemplate::kPerRepetition) o += "/part-per-rep";
       else if (u.parts) o += "/part" + std::to_string(u.part) + "of" + std::to_string(u.parts);
       if (u.accumulate) o += "/acc";
+    }
+    if (p.cost) {
+      o += " cost " + std::to_string(p.cost->fixed_ps) + "+" + std::to_string(p.cost->unit_ps) + "/unit";
+      for (const auto& [count, ps] : p.cost->counts) o += "+" + std::to_string(ps) + "/" + count;
+      if (p.cost->dispatches != 1) o += " x" + std::to_string(p.cost->dispatches) + " dispatches";  // only where not 1
+    }
+    if (p.cut) {
+      o += " cut " + p.cut->extent + "/" + std::to_string(p.cut->finest);
+      if (p.cut->combine) o += " combine " + std::to_string(*p.cut->combine);
     }
     o += "\n";
   }
@@ -245,6 +254,62 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
     return "it names " + std::to_string(f.capacities.size()) + " capacities, past the " +
            std::to_string(kMaxCapacitiesPerFragment) +
            " a judgement holds without allocating";
+  return {};
+}
+
+/// Whether a pass of a fragment is a compute dispatch for the bound on one dispatch: a Compute pass, or a Native one with
+/// no rasterised use (gpu::nativeIsRender's rule, on the template's stages).
+bool dispatches(const PassTemplate& pt) {
+  if (pt.kind == gpu::PassKind::Compute) return true;
+  if (pt.kind != gpu::PassKind::Native) return false;
+  for (const UseTemplate& u : pt.uses)
+    if (u.stages & (gpu::kStageVertex | gpu::kStageFragment | gpu::kStageColorTarget | gpu::kStageDepthTarget |
+                    gpu::kStageTile))
+      return false;
+  return true;
+}
+
+/// What a fragment's estimates and cut axes break (exec.h, Cost and CutAxis), or "": an own axis names its count and a
+/// finest chunk of at least 1, is declared by no pass of a regional fragment (whose passes are cut by rows) and by no
+/// Copy or Fill pass, and its combine is a later template with no axis of its own that no other pass names; a cost names
+/// no count twice. On
+/// apple_tile, where a bound is always held, a compute pass with no estimate is refused (design 4.6).
+std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
+  std::map<std::uint32_t, std::size_t> combined_by;  // a combine template -> the one pass whose partials it combines
+  for (std::size_t p = 0; p < f.passes.size(); ++p) {
+    const PassTemplate& pt = f.passes[p];
+    const std::string where = "pass " + std::to_string(p) + " '" + pt.name + "'";
+    if (pt.cost) {
+      std::set<std::string> named;
+      for (const auto& [count, ps] : pt.cost->counts)
+        if (count.empty() || !named.insert(count).second)
+          return where + " names work count '" + count + "' in its estimate twice or empty";
+      if (pt.cost->dispatches == 0)
+        return where + " declares 0 dispatches in its estimate (Cost::dispatches): a record call makes at least one";
+    }
+    if (cls == gpu::DeviceClass::AppleTile && dispatches(pt) && !pt.cost)
+      return where + " is a compute dispatch with no estimate (Cost): apple_tile holds every dispatch to dispatch_ns";
+    if (!pt.cut) continue;
+    if (regional)
+      return where + " declares a cut axis of its own, and its implementation is regional: its passes are cut by rows";
+    if (pt.kind == gpu::PassKind::Copy || pt.kind == gpu::PassKind::Fill)
+      return where + " is a " + pass_kind_name(pt.kind) + " pass, which no cut axis divides";
+    if (pt.cut->extent.empty()) return where + "'s cut axis names no work count as its extent";
+    if (pt.cut->extent == kTexels) return where + "'s cut axis names the lowering's own count '" + pt.cut->extent + "'";
+    if (pt.cut->finest == 0) return where + "'s cut axis declares a finest chunk of 0";
+    if (pt.cut->combine) {
+      const std::uint32_t c = *pt.cut->combine;
+      if (c <= p || c >= f.passes.size())
+        return where + "'s combine is template " + std::to_string(c) + ", not a later template of the fragment";
+      if (f.passes[c].cut) return where + "'s combine, template " + std::to_string(c) + ", is cut on an axis of its own";
+      if (f.passes[c].repeat != pt.repeat)
+        return where + "'s combine, template " + std::to_string(c) + ", repeats on another axis";
+      // A combine is handed one pass's extent and chunk count: a second pass naming it would silently replace the first.
+      if (const auto [it, fresh] = combined_by.emplace(c, p); !fresh)
+        return where + "'s combine, template " + std::to_string(c) + " '" + f.passes[c].name + "', is also the combine of " +
+               "pass " + std::to_string(it->second) + " '" + f.passes[it->second].name + "': a combine combines one pass";
+    }
+  }
   return {};
 }
 
@@ -494,6 +559,7 @@ std::string Plan::print() const {
       }
       o += "]";
     }
+    if (!n.outside_runs.empty()) o += " regional, outside runs: " + n.outside_runs;
     o += "\n";
     for (std::size_t m = 0; m < n.fragments.size(); ++m) {
       o += "  member " + n.members[m] + "\n";
@@ -508,7 +574,8 @@ std::string Plan::print() const {
     const PlanProduct& p = products[i];
     o += "product " + std::to_string(i) + " node " + std::to_string(p.node) + (p.port == Port::Ids ? " ids" : " main") +
          " form " + p.form + " " + storage_name(p.storage) + " reads " + std::to_string(p.reads) +
-         (p.root ? " root" : "") + (p.offset_read ? " offset-read" : "") + (p.place_read ? " place-read" : "") + "\n";
+         (p.root ? " root" : "") + (p.offset_read ? " offset-read" : "") + (p.place_read ? " place-read" : "") +
+         (p.recyclable ? " recyclable" : "") + "\n";
   }
   for (std::size_t i = 0; i < chains.size(); ++i) {
     o += "chain " + std::to_string(i) + " " + chains[i].id + " nodes";
@@ -577,7 +644,7 @@ void runs(Plan& P, const GraphShape& s, const std::vector<const NodeKind*>& kind
     bool all = !impls[i].empty();
     for (const Implementation* impl : impls[i]) all &= impl->exec.regional;
     const Form* form = reg.form(P.products[*P.nodes[i].main].form);
-    regional[i] = all && form && !form->surface;
+    regional[i] = all && form && !form->surface && s.nodes[i].type.structure != Structure::Records;
   }
   // b continues a run at a: it reads a's main product through a single port of its own frame, not resampled, at a's
   // raster.
@@ -658,8 +725,37 @@ void runs(Plan& P, const GraphShape& s, const std::vector<const NodeKind*>& kind
 
 }  // namespace
 
+std::vector<ProvisionalCost> Plan::provisional_costs() const {
+  std::vector<ProvisionalCost> out;
+  // The classes that hold the bound: apple_tile always (dispatch_ns resolves to its default there), any other where
+  // dispatch_ns is set.
+  if (context.device_class != gpu::DeviceClass::AppleTile && context.tuning_value("dispatch_ns") == 0) return out;
+  const auto add = [&out](std::uint32_t node, const std::string& implementation, bool ids, const Fragment& f) {
+    for (std::size_t t = 0; t < f.passes.size(); ++t) {
+      const PassTemplate& pt = f.passes[t];
+      // A Copy or a Fill is no dispatch: instantiation never reads its Cost.
+      if (pt.kind == gpu::PassKind::Copy || pt.kind == gpu::PassKind::Fill) continue;
+      if (pt.cost ? pt.cost->provenance == Cost::Provenance::Provisional : dispatches(pt))
+        out.push_back({node, implementation, ids, std::uint32_t(t), pt.name, !pt.cost});
+    }
+  };
+  for (std::uint32_t v = 0; v < nodes.size(); ++v) {
+    const PlanNode& n = nodes[v];
+    for (std::size_t m = 0; m < n.fragments.size(); ++m) add(v, n.members[m], false, n.fragments[m]);
+    for (std::size_t m = 0; m < n.ids_fragments.size(); ++m) add(v, n.members[m], true, n.ids_fragments[m]);
+  }
+  for (const PlanChain& c : chains) {
+    add(c.nodes.back(), c.id, false, c.fragment);
+    if (c.with_ids) add(c.nodes.back(), c.id, true, c.ids_fragment);
+  }
+  return out;
+}
+
 Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistrySnapshot& reg) {
-  const auto fail = [](std::string m) { return Lowered{nullptr, std::move(m)}; };
+  // Every refusal of the lowering is a Defect (plan.h, Refusal), with its node where one is known.
+  const auto fail = [](std::string m, std::uint32_t node = Refusal::kUnknown) {
+    return Lowered{nullptr, std::move(m), Refusal{Refusal::Kind::Defect, node}};
+  };
   const std::optional<gpu::DeviceClass> on = gpu_class(preset.table.device_class);
   if (!on)
     return fail("the preset's device class " + std::to_string(std::uint32_t(preset.table.device_class)) +
@@ -672,8 +768,12 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     P.context.samples = preset.table.settings->samples_3d;
     P.context.shutter_steps = preset.table.settings->shutter_steps;
   }
+  // Each key once, its value read as every other reader reads it (ResolvedPreset::tuning), so a table holding a key
+  // twice (which admission refuses) cannot lower one value and be read as another.
   if (preset.table.tuning)
-    for (const auto& t : preset.table.tuning->entries) P.context.tuning.emplace_back(t->name, t->value);
+    for (const auto& t : preset.table.tuning->entries)
+      if (std::none_of(P.context.tuning.begin(), P.context.tuning.end(), [&](const auto& x) { return x.first == t->name; }))
+        P.context.tuning.emplace_back(t->name, *preset.tuning(t->name));
   std::sort(P.context.tuning.begin(), P.context.tuning.end());
   const std::uint32_t N = std::uint32_t(s.nodes.size());
   const auto who = [&](std::uint32_t i) { return "node " + std::to_string(i) + " (" + s.nodes[i].kind + ")"; };
@@ -687,26 +787,26 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     const ShapeNode& sn = s.nodes[i];
     PlanNode& pn = P.nodes[i];
     kinds[i] = reg.kind(sn.kind);
-    if (!kinds[i]) return fail(who(i) + ": the kind is not registered");
+    if (!kinds[i]) return fail(who(i) + ": the kind is not registered", i);
     pn.group = std::string(preset.group(sn.kind));
     pn.frame = sn.frame;
     if (pn.group.empty())
-      return fail(who(i) + ": the preset resolved no implementation of the kind on " + gpu::className(cls));
+      return fail(who(i) + ": the preset resolved no implementation of the kind on " + gpu::className(cls), i);
     for (const Implementation* impl : reg.members(sn.kind, pn.group)) {
       if (!impl->runs_on(cls)) continue;
-      if (!impl->exec.plan) return fail(who(i) + ": implementation '" + impl->id + "' has no plan fragment");
+      if (!impl->exec.plan) return fail(who(i) + ": implementation '" + impl->id + "' has no plan fragment", i);
       pn.members.push_back(impl->id);
       impls[i].push_back(impl);
     }
-    if (impls[i].empty()) return fail(who(i) + ": group '" + pn.group + "' has no member on " + gpu::className(cls));
+    if (impls[i].empty()) return fail(who(i) + ": group '" + pn.group + "' has no member on " + gpu::className(cls), i);
     if (impls[i][0]->forms.main.empty())
-      return fail(who(i) + ": implementation '" + impls[i][0]->id + "' names no form for its main product");
+      return fail(who(i) + ": implementation '" + impls[i][0]->id + "' names no form for its main product", i);
     if (sn.ids && impls[i][0]->forms.ids.empty())
-      return fail(who(i) + ": its ids are demanded and implementation '" + impls[i][0]->id + "' names no ids form");
+      return fail(who(i) + ": its ids are demanded and implementation '" + impls[i][0]->id + "' names no ids form", i);
     if (sn.type.structure == Structure::Records)
       if (const Form* f = reg.form(impls[i][0]->forms.main); !f || !bytes_only(*f))
         return fail(who(i) + ": it writes Records, and implementation '" + impls[i][0]->id + "' stores it in form '" +
-                    impls[i][0]->forms.main + "': a table is stored in byte components only");
+                    impls[i][0]->forms.main + "': a table is stored in byte components only", i);
   }
   const auto main_form = [&](std::uint32_t i) -> const std::string& { return impls[i][0]->forms.main; };
 
@@ -747,7 +847,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
           std::string list;
           for (const std::string& f : *accepted) list += (list.empty() ? "" : ", ") + f;
           return fail(who(i) + ", port '" + kinds[i]->inputs[p].name + "': it arrives in form '" + is.form +
-                      "', and group '" + pn.group + "' reads only " + list);
+                      "', and group '" + pn.group + "' reads only " + list, i);
         }
         elems.push_back(std::move(is));
       }
@@ -882,10 +982,20 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         Fragment f = impl->exec.plan({&shape, 1}, P.context);
         const PortForms* forms = &impl->forms;
         if (std::string e = check_fragment(f, {&shape, 1}, {&k, 1}, {&forms, 1}, reg, nullptr); !e.empty())
-          return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e);
+          return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e, i);
+        if (std::string e = check_cost(f, impl->exec.regional, cls); !e.empty())
+          return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e, i);
         (with_ids ? pn.ids_fragments : pn.fragments).push_back(std::move(f));
       }
     }
+  }
+  // A main product a member declares recyclable is marked (Fragment::recyclable), with or without its ids.
+  for (std::uint32_t i = 0; i < N; ++i) {
+    const PlanNode& pn = P.nodes[i];
+    bool any = false;
+    for (const Fragment& f : pn.fragments) any |= f.recyclable;
+    for (const Fragment& f : pn.ids_fragments) any |= f.recyclable;
+    if (any) P.products[*pn.main].recyclable = true;
   }
   for (PlanChain& c : P.chains) {
     const FusedForm* F = nullptr;
@@ -904,14 +1014,27 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     }
     c.fragment = F->exec.plan(shapes, P.context);
     if (std::string e = check_fragment(c.fragment, shapes, ks, forms, reg, F); !e.empty())
-      return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e);
+      return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e, c.nodes.back());
+    if (std::string e = check_cost(c.fragment, F->exec.regional, cls); !e.empty())
+      return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e, c.nodes.back());
     if (F->ids && any_ids) {
       for (std::size_t l = 0; l < c.nodes.size(); ++l) shapes[l].ids = P.nodes[c.nodes[l]].shape.ids;
       c.with_ids = true;
       c.ids_fragment = F->exec.plan(shapes, P.context);
       if (std::string e = check_fragment(c.ids_fragment, shapes, ks, forms, reg, F); !e.empty())
-        return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e);
+        return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e,
+                    c.nodes.back());
+      if (std::string e = check_cost(c.ids_fragment, F->exec.regional, cls); !e.empty())
+        return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e,
+                    c.nodes.back());
     }
+  }
+  // A regional declaration that cannot take effect is named beside its node: a node that writes Records has no rows,
+  // whichever member of its group declares itself regional.
+  for (std::uint32_t i = 0; i < N; ++i) {
+    bool any = false;
+    for (const Implementation* impl : impls[i]) any |= impl->exec.regional;
+    if (any && s.nodes[i].type.structure == Structure::Records) P.nodes[i].outside_runs = "writes Records";
   }
   // A regional declaration holds of every fragment it covers, whatever the tuning (refused by name otherwise).
   for (std::uint32_t i = 0; i < N; ++i) {
@@ -921,7 +1044,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
       for (const Fragment* f : {&pn.fragments[m], m < pn.ids_fragments.size() ? &pn.ids_fragments[m] : nullptr})
         if (f)
           if (std::string e = check_regional(*f); !e.empty())
-            return fail(who(i) + ", implementation '" + impls[i][m]->id + "': " + e);
+            return fail(who(i) + ", implementation '" + impls[i][m]->id + "': " + e, i);
     }
   }
   for (const PlanChain& c : P.chains) {
@@ -932,12 +1055,13 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     for (const Fragment* f : {&c.fragment, c.with_ids ? &c.ids_fragment : nullptr})
       if (f)
         if (std::string e = check_regional(*f); !e.empty())
-          return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e);
+          return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e,
+                      c.nodes.back());
   }
   if (P.context.tuning_value("band_bytes") != 0) runs(P, s, kinds, impls, readers, reg);
   P.roots = s.roots;
   P.picture = s.picture;
-  return {plan, {}};
+  return {plan, {}, std::nullopt};
 }
 
 Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
@@ -946,7 +1070,7 @@ Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, con
     std::lock_guard<std::mutex> l(m_);
     if (auto it = plans_.find(key); it != plans_.end()) {
       ++hits_;
-      return {it->second, {}};
+      return {it->second, {}, std::nullopt};
     }
   }
   Lowered out = lower(shape, preset, registry);
@@ -967,7 +1091,7 @@ ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const
   }
   auto c = std::make_shared<const Canonical>(canonical(graph));
   Lowered l = get(c->shape, preset, registry);
-  ShapedPlan out{std::move(c), std::move(l.plan), std::move(l.error)};
+  ShapedPlan out{std::move(c), std::move(l.plan), std::move(l.error), l.refusal};
   if (out.plan) {
     std::lock_guard<std::mutex> lock(m_);
     ordered_.emplace(key, out);

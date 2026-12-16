@@ -4838,6 +4838,93 @@ TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
     EXPECT_EQ(f.t->framePool().reused, 1u);
 }
 
+// The layer's figures of what it charges (gpu.h, Device::frameCharge, growCharge, stagingCharge): the frame pool's size
+// classes part by part, the 256-byte alignment for a growth and a staged copy; each saturates at UINT64_MAX, which no
+// budget ever fits, so a reservation or growth whose figure would wrap is refused as never fitting, not charged the
+// wrapped figure.
+TEST(FramePool, TheChargeFiguresAreThePoolsRoundingAndSaturate) {
+    constexpr uint64_t kMax = UINT64_MAX;
+    Fixture f;
+    const Device& d = f.d();
+    Reservation r;
+    r.scratch = 1, r.stream = 1 * MiB + 1, r.textures = 3 * MiB + 1;
+    EXPECT_EQ(d.frameCharge(r), 256 + (1 * MiB + 128 * KiB) + (3 * MiB + 256 * KiB));
+    EXPECT_EQ(d.frameCharge(Reservation{}), 0u);
+    EXPECT_EQ(d.growCharge(0), 0u);
+    EXPECT_EQ(d.growCharge(1), 256u);
+    EXPECT_EQ(d.growCharge(3 * MiB + 1), 3 * MiB + 256);  // a growth is charged its bytes, not a chunk's size class
+    EXPECT_EQ(d.stagingCharge(1000), 1024u);
+    EXPECT_EQ(d.stagingCharge(64 * KiB + 1), 64 * KiB + 256);  // the staging pool's 128 KiB class is no budget's
+    // Saturation: a part whose alignment or size class would wrap, and parts whose sum would.
+    EXPECT_EQ(detail::framepool::chunkSize(kMax - 100), kMax);
+    EXPECT_EQ(detail::framepool::chunkSize(kMax - (uint64_t(1) << 59)), kMax);
+    Reservation huge;
+    huge.scratch = kMax - 100;
+    EXPECT_EQ(d.frameCharge(huge), kMax);
+    Reservation wraps;
+    wraps.scratch = wraps.stream = wraps.readback = wraps.textures = uint64_t(1) << 62;  // four chunks of 2^62
+    EXPECT_EQ(d.frameCharge(wraps), kMax);
+    EXPECT_EQ(d.growCharge(kMax - 10), kMax);
+    EXPECT_EQ(d.stagingCharge(kMax), kMax);
+}
+
+TEST(FramePool, AReservationWhoseChargeWouldWrapIsRefusedAsNeverFitting) {
+    Fixture f;
+    Reservation huge;
+    huge.scratch = UINT64_MAX - 100;  // aligned, wrapped to 0: a frame that holds nothing
+    Reservation wraps;
+    wraps.scratch = wraps.stream = wraps.readback = wraps.textures = uint64_t(1) << 62;  // summed, wrapped to 0
+    for (const Reservation& r : {huge, wraps}) {
+        const Admission a = f.d().admit(f.d().frameBudget(), r);
+        EXPECT_FALSE(a.frame) << "admitted, holding " << (a.frame ? a.frame->reserved() : 0) << " bytes";
+        EXPECT_TRUE(a.never) << a.what;
+        EXPECT_EQ(f.d().frameBudget().used(), 0u);
+    }
+}
+
+TEST(FramePool, AGrowthWhoseChargeWouldWrapIsRefusedAsNeverFitting) {
+    Fixture f;
+    auto fr = f.admit(8 * KiB);
+    ASSERT_TRUE(fr);
+    const uint64_t used = f.d().frameBudget().used();
+    // Aligned, wrapped to 0; and aligned without wrapping, but wrapping once added to what the frame holds.
+    for (const uint64_t bytes : {UINT64_MAX - 10, UINT64_MAX - 4 * KiB}) {
+        EXPECT_EQ(fr->grow(kWholeFrame, bytes, {}), Grow::Refused) << bytes;
+        EXPECT_EQ(f.d().frameBudget().used(), used) << bytes;
+        EXPECT_EQ(fr->reserved(), used) << bytes;
+    }
+    fr->release();
+}
+
+// At a limit of UINT64_MAX (Budget::setLimit accepts it), a saturated figure is still one the budget could never hold:
+// refused as never fitting, not charged, its fit check, charge and reservation not wrapped, and never asked of the
+// device.
+TEST(FramePool, ASaturatedReservationIsRefusedAsNeverFittingAtTheLargestLimit) {
+    Fixture f;
+    f.d().frameBudget().setLimit(UINT64_MAX);
+    Reservation huge;
+    huge.scratch = UINT64_MAX - 100;
+    ASSERT_EQ(f.d().frameCharge(huge), UINT64_MAX);
+    const Admission a = f.d().admit(f.d().frameBudget(), huge);
+    EXPECT_FALSE(a.frame);
+    EXPECT_TRUE(a.never);
+    EXPECT_NE(a.what.find("could ever hold"), std::string::npos) << a.what;
+    EXPECT_EQ(f.d().frameBudget().used(), 0u);
+}
+
+TEST(FramePool, ASaturatedGrowthIsRefusedAsNeverFittingAtTheLargestLimit) {
+    Fixture f;
+    auto fr = f.admit(8 * KiB);
+    ASSERT_TRUE(fr);
+    f.d().frameBudget().setLimit(UINT64_MAX);
+    const uint64_t used = f.d().frameBudget().used();
+    ASSERT_EQ(f.d().growCharge(UINT64_MAX - 10), UINT64_MAX);
+    EXPECT_EQ(fr->grow(kWholeFrame, UINT64_MAX - 10, {}), Grow::Refused);
+    EXPECT_EQ(f.d().frameBudget().used(), used);
+    EXPECT_EQ(fr->reserved(), used);
+    fr->release();
+}
+
 TEST(FramePool, ASteadyLoopMakesAndFreesNothingAfterWarmUp) {
     DeviceOptions o;
     o.budgets.frame = 64 * MiB;
@@ -6700,6 +6787,480 @@ TEST(Delivery, AHoldWhoseLentChunkDoesNotFitIsRefusedAndChargesNothing) {
     EXPECT_EQ(root.used(), 16 * KiB) << "only the filler's charge is left";
     EXPECT_EQ(f.t->framePool().idleBytes, 48 * KiB) << "the lent chunk is idle again";
     filler->release();
+}
+
+// ---- Growth for placement (gpu.h, Frame::shortfall and Frame::grow(graph)) -----------------------------------------
+
+// A frame's shortfall for a graph is what placing it adds beyond the frame's slack, by the placement record makes (its
+// kind, first fit, alignment, fragmentation); a byte total cannot see it. These fill the frame's budget with a second
+// frame, so that only a grant can give the graph its room. Where the grant's new chunk is of a kind the pool holds no
+// idle chunk of, the budget is a child of a larger root, so that the pool's bound (the root's limit, idle chunks
+// counted) does not refuse the chunk: that refusal is the device's, which a grant does not cover.
+
+// The frame loop's case (N3): room left in the frame's scratch chunk, the graph needs a texture, the budget is full. By
+// the byte total the frame has room (a growth of 0 is granted, and the record is refused for a new texture chunk); by
+// placement it is short a texture chunk, its growth waits, is granted as the budget gets room, and the graph places
+// with no record-time charge.
+TEST(Budget, AGrowthForAGraphCoversItsPlacementNotItsBytes) {
+    DeviceOptions o;
+    o.budgets.frame = 1 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& b = *f.d().frameBudget().child("placement", 64 * KiB);
+    auto frame = f.d().admit(b, {16 * KiB, 0, 0, 0, {}}).frame;
+    auto filler = f.d().admit(b, {48 * KiB, 0, 0, 0, {}}).frame;
+    ASSERT_TRUE(frame && filler);
+    ASSERT_EQ(b.used(), 64 * KiB);
+    Builder g;
+    const uint32_t t = g.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 16, 16);  // 1 KiB
+    g.compute({{t, W, kStageCompute}});
+    const PassGraph graph = g.build();
+    // By the byte total it fits: the frame holds 16 KiB and uses none.
+    ASSERT_LE(f.d().need(graph).total(), frame->reserved() - frame->used());
+    EXPECT_EQ(frame->shortfall(graph), 1 * KiB) << "a texture chunk of its footprint, beyond a slack of 0";
+    std::vector<std::string> calls;
+    EXPECT_EQ(frame->grow(graph, [&](bool ok, const std::string& why) { calls.push_back(ok ? "granted" : why); }),
+              Grow::Waiting);
+    EXPECT_EQ(frame->reserved(), 16 * KiB);
+    EXPECT_TRUE(calls.empty());
+    filler->release();
+    EXPECT_EQ(calls, (std::vector<std::string>{"granted"}));
+    EXPECT_EQ(frame->reserved(), 17 * KiB);
+    EXPECT_EQ(b.used(), 17 * KiB);
+    EXPECT_EQ(frame->shortfall(graph), 0u);
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 17 * KiB) << "a record-time charge after a grant";
+    EXPECT_EQ(b.used(), 17 * KiB);
+}
+
+// A graph that places as the frame is has a shortfall of 0, and its growth is granted at once with nothing charged,
+// even behind a waiting growth on its budget.
+TEST(Budget, AGraphThatPlacesHasNoShortfallAndItsGrowthChargesNothing) {
+    Fixture f;
+    Builder g;
+    const uint32_t s = g.scratch(3 * KiB), t = g.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 16, 16);
+    const uint32_t rb = g.readback(1 * KiB);
+    g.compute({{s, W, kStageCompute}, {t, W, kStageCompute}});
+    g.copy(s, rb);
+    const PassGraph graph = g.build();
+    const Reservation need = f.d().need(graph);
+    Admission a = f.d().admit(f.d().frameBudget(), need);
+    ASSERT_TRUE(a.frame) << a.what;
+    auto other = f.admit(64 * KiB - a.frame->reserved());
+    ASSERT_EQ(other->grow(kWholeFrame, 1 * KiB, {}), Grow::Waiting);
+    const uint64_t used = f.d().frameBudget().used(), reserved = a.frame->reserved();
+    EXPECT_EQ(a.frame->shortfall(graph), 0u);
+    bool called = false;
+    EXPECT_EQ(a.frame->grow(graph, [&](bool, const std::string&) { called = true; }), Grow::Granted);
+    EXPECT_FALSE(called) << "a growth granted at once calls nothing";
+    EXPECT_EQ(a.frame->reserved(), reserved);
+    EXPECT_EQ(f.d().frameBudget().used(), used);
+    auto r = f.record(a.frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(a.frame->reserved(), reserved);
+    other->release();
+}
+
+// Two kinds short at once, each past 1 MiB, are granted in one step at one figure, and the graph places with no
+// record-time charge. The figure is placement's own: with the grant, the first new chunk takes its size class (12.5%
+// over its block), which the second must not then find short.
+TEST(Budget, TwoKindsShortAtOnceAreGrantedInOneStep) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto frame = f.admit(1 * MiB);
+    Builder g;
+    const uint32_t s = g.scratch(512 * KiB);  // fits the scratch chunk
+    const uint32_t t = g.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 513, 512);  // 1 MiB + 2 KiB
+    const uint32_t rb = g.readback(1 * MiB + 1);
+    g.compute({{s, W, kStageCompute}, {t, W, kStageCompute}});
+    g.copy(s, rb);
+    const PassGraph graph = g.build();
+    const uint64_t sf = frame->shortfall(graph);
+    const uint64_t tex = detail::alignUp(textureBytes(graph.slots[t].texture)), rbBytes = detail::alignUp(1 * MiB + 1);
+    EXPECT_GE(sf, tex + rbBytes);
+    EXPECT_LE(sf, detail::framepool::chunkSize(tex) + detail::framepool::chunkSize(rbBytes));
+    Budget& b = f.d().frameBudget();
+    const uint64_t used = b.used(), reserved = frame->reserved();
+    int calls = 0;
+    EXPECT_EQ(frame->grow(graph, [&](bool, const std::string&) { ++calls; }), Grow::Granted);
+    EXPECT_EQ(calls, 0);
+    EXPECT_EQ(frame->reserved() - reserved, sf);
+    EXPECT_EQ(b.used() - used, sf);
+    EXPECT_EQ(frame->shortfall(graph), 0u);
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved() - reserved, sf) << "a record-time charge after a grant";
+    EXPECT_EQ(b.used() - used, sf);
+}
+
+// Fragmentation: the frame's free scratch adds up to the slot, but no free range holds it.
+TEST(Budget, AShortfallSeesFragmentation) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB);
+    {
+        Builder g1;  // four 2 KiB slots; the second and the fourth kept, the others returned when it is done
+        const uint32_t a = g1.scratch(2 * KiB), b = g1.scratch(2 * KiB);
+        const uint32_t c = g1.scratch(2 * KiB), d = g1.scratch(2 * KiB);
+        g1.slot(b).kept = g1.slot(d).kept = true;
+        g1.compute({{a, W, kStageCompute}, {b, W, kStageCompute}, {c, W, kStageCompute}, {d, W, kStageCompute}});
+        auto r = f.record(frame, g1.build());
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        f.submitAll(r);
+        f.t->completeAll();
+    }
+    ASSERT_EQ(frame->used(), 4 * KiB);
+    auto filler = f.admit(56 * KiB);
+    Builder g2;
+    const uint32_t s = g2.scratch(4 * KiB);
+    g2.compute({{s, W, kStageCompute}});
+    const PassGraph graph = g2.build();
+    ASSERT_LE(f.d().need(graph).total(), frame->reserved() - frame->used()) << "by its bytes it fits";
+    EXPECT_EQ(frame->shortfall(graph), 4 * KiB);
+    // Recorded as it is, it is refused for a new chunk the full budget cannot hold, and the refusal names the figure.
+    auto refused = f.record(frame, graph);
+    ASSERT_EQ(refused->state(), RecordingState::Refused);
+    EXPECT_NE(refused->refusal().find("shortfall is 4096 bytes"), std::string::npos) << refused->refusal();
+    bool granted = false;
+    EXPECT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { granted = ok; }), Grow::Waiting);
+    filler->release();
+    EXPECT_TRUE(granted);
+    EXPECT_EQ(frame->reserved(), 12 * KiB);
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 12 * KiB);
+    EXPECT_EQ(f.d().frameBudget().used(), 12 * KiB);
+}
+
+// A served wait reruns its dry run under the serving hold: the frame's own recording, done meanwhile, returned the
+// memory the graph needed, and the growth is granted at the figure it has then (here none), not the one it waited
+// with.
+TEST(Budget, AServedGrowthForAGraphIsServedAtItsFigureThen) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB);
+    Builder g1;
+    const uint32_t a = g1.scratch(8 * KiB);
+    g1.compute({{a, W, kStageCompute}});
+    auto first = f.record(frame, g1.build());
+    ASSERT_EQ(first->state(), RecordingState::Recording) << first->refusal();
+    f.submitAll(first);  // in flight: it holds the frame's scratch until it is done
+    auto filler = f.admit(56 * KiB);
+    Builder g2;
+    const uint32_t s = g2.scratch(8 * KiB);
+    g2.compute({{s, W, kStageCompute}});
+    const PassGraph graph = g2.build();
+    EXPECT_EQ(frame->shortfall(graph), 8 * KiB);
+    std::vector<bool> calls;
+    EXPECT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    f.t->completeAll();  // the first recording is done: its slot returns to the frame
+    EXPECT_EQ(calls, (std::vector<bool>{true})) << "served as the frame's own memory came back";
+    EXPECT_EQ(frame->reserved(), 8 * KiB) << "served at the 8 KiB it waited with, not at its figure then";
+    EXPECT_EQ(f.d().frameBudget().used(), 64 * KiB);
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 8 * KiB);
+    filler->release();
+}
+
+// The record-time charge stays as the backstop: its refusal names the graph's current shortfall, and one grow by that
+// figure (here the byte form, for the frame as a whole) converges, past 1 MiB, where a chunk's size class differs from
+// its block.
+TEST(Budget, TheBackstopsRefusalNamesTheShortfallAndOneGrowByItConverges) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& b = *f.d().frameBudget().child("placement", 8 * MiB);
+    auto frame = f.d().admit(b, {1 * MiB, 0, 0, 0, {}}).frame;
+    auto filler = f.d().admit(b, {7 * MiB, 0, 0, 0, {}}).frame;
+    ASSERT_TRUE(frame && filler);
+    Builder g;
+    const uint32_t s = g.scratch(4 * KiB);
+    const uint32_t t = g.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 513, 512);
+    const uint32_t rb = g.readback(1 * MiB + 1);
+    g.compute({{s, W, kStageCompute}, {t, W, kStageCompute}});
+    g.copy(s, rb);
+    const PassGraph graph = g.build();
+    auto refused = f.record(frame, graph);
+    ASSERT_EQ(refused->state(), RecordingState::Refused);
+    std::smatch m;
+    const std::string text = refused->refusal();
+    ASSERT_TRUE(std::regex_search(text, m, std::regex("shortfall is ([0-9]+) bytes"))) << text;
+    const uint64_t figure = std::stoull(m[1].str());
+    EXPECT_EQ(figure, frame->shortfall(graph));
+    filler->release();
+    const uint64_t reserved = frame->reserved();
+    ASSERT_EQ(frame->grow(kWholeFrame, figure, {}), Grow::Granted);
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), reserved + figure) << "the grow by the refusal's figure did not converge";
+    EXPECT_EQ(b.used(), frame->reserved());
+}
+
+// A readback hold dropped on a live frame makes its chunk usable again: a growth for a graph that fits that chunk, and
+// waits while it is held, is served by the drop alone, with nothing charged.
+TEST(Budget, ADroppedReadbackHoldServesAGrowthForAGraphThatFitsItsChunk) {
+    Fixture f;
+    auto frame = f.admit(0, 0, 8 * KiB);  // one readback chunk of 8 KiB
+    std::unique_ptr<ReadbackHold> hold;
+    {
+        Builder g1;
+        const uint32_t rb = g1.readback(256);
+        g1.fill(rb);
+        auto r = f.record(frame, g1.build());
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        r->onSegment([&](SegmentEvent&) { hold = r->holdReadback(rb); });
+        f.submitAll(r);
+        f.t->completeAll();
+        ASSERT_TRUE(hold);
+    }
+    auto filler = f.admit(56 * KiB);
+    ASSERT_EQ(f.d().frameBudget().used(), 64 * KiB);
+    Builder g2;
+    const uint32_t rb = g2.readback(4 * KiB);
+    g2.fill(rb);
+    const PassGraph graph = g2.build();
+    ASSERT_EQ(frame->shortfall(graph), 4 * KiB) << "a held chunk takes nothing new";
+    std::vector<bool> calls;
+    ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    hold.reset();  // the frame lives: its chunk is its own again
+    EXPECT_EQ(calls, (std::vector<bool>{true})) << "the drop did not serve the growth";
+    EXPECT_EQ(frame->reserved(), 8 * KiB);
+    EXPECT_EQ(f.d().frameBudget().used(), 64 * KiB);
+    auto r = f.record(frame, graph);
+    EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 8 * KiB);
+    filler->release();
+}
+
+// The least figure that places the graph, not the first one a rising walk meets: a larger early chunk may absorb later
+// slots, so a figure past the least one can also place. Each case is granted on a budget with exactly that much room,
+// and records with no more charged. The frame holds no scratch chunk and no slack.
+void leastFigurePlaces(const std::vector<uint64_t>& scratch, uint64_t least) {
+    DeviceOptions o;
+    o.budgets.frame = 256 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Reservation r;
+    r.textures = 4 * KiB;
+    Budget& b = *f.d().frameBudget().child("least", f.d().frameCharge(r) + least);
+    auto frame = f.d().admit(b, r).frame;
+    ASSERT_TRUE(frame);
+    Builder g;
+    for (const uint64_t bytes : scratch) g.compute({{g.scratch(bytes), W, kStageCompute}});
+    const PassGraph graph = g.build();
+    EXPECT_EQ(frame->shortfall(graph), least);
+    const uint64_t reserved = frame->reserved();
+    EXPECT_EQ(frame->grow(graph, {}), Grow::Granted) << "a budget with exactly the least figure's room";
+    EXPECT_EQ(frame->reserved(), reserved + least);
+    auto rec = f.record(frame, graph);
+    ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
+    EXPECT_EQ(frame->reserved(), reserved + least) << "a record-time charge after a grant";
+    EXPECT_EQ(b.used(), b.limit());
+}
+
+// Placed at their sizes the four need 36,860 KiB; at that reservation the second takes its size class and the fourth
+// a chunk of its own (36,920 KiB); at 36,864 KiB the first takes its size class and holds the other three.
+TEST(Budget, AGrowthForAGraphIsTheLeastFigureThatPlacesIt) {
+    leastFigurePlaces({34816 * KiB, 1856 * KiB, 4 * KiB, 184 * KiB}, 36864 * KiB);
+}
+
+// The least figure sits at a size-class threshold rather than at a trial's requirement: placed at their sizes the
+// three need 35.875 MiB + 512; there the second takes its size class (36 MiB + 256); at 36 MiB, the first's size class,
+// the first's chunk holds the other two.
+TEST(Budget, AGrowthForAGraphsLeastFigureMaySitAtASizeClass) {
+    leastFigurePlaces({32 * MiB + 256, 1 * MiB + 256, 2 * MiB + 896 * KiB}, 36 * MiB);
+}
+
+// A frame released while its recordings are live refuses its waiting growth for a graph at the release: no later
+// serve reports a grant for a frame that record() already refuses, even when one of its recordings gives back the
+// memory the graph needed.
+TEST(Budget, AReleasedFramesGrowthForAGraphIsRefusedNeverGranted) {
+    Fixture f;
+    auto frame = f.admit(16 * KiB);
+    std::vector<std::shared_ptr<Recording>> live;
+    for (int i = 0; i < 2; ++i) {
+        Builder g;
+        const uint32_t s = g.scratch(8 * KiB);
+        g.compute({{s, W, kStageCompute}});
+        live.push_back(f.record(frame, g.build()));
+        ASSERT_EQ(live.back()->state(), RecordingState::Recording) << live.back()->refusal();
+        ASSERT_NE(f.submitAll(live.back()), 0u);
+    }
+    auto filler = f.admit(48 * KiB);
+    Builder g;
+    const uint32_t s = g.scratch(8 * KiB);
+    g.compute({{s, W, kStageCompute}});
+    const PassGraph graph = g.build();
+    ASSERT_EQ(frame->shortfall(graph), 8 * KiB);
+    std::vector<bool> calls;
+    ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    frame->release();
+    EXPECT_EQ(calls, (std::vector<bool>{false})) << "not refused at the release";
+    ASSERT_TRUE(f.t->complete());  // the first recording is done: its 8 KiB return to the frame
+    EXPECT_EQ(calls, (std::vector<bool>{false})) << "a released frame's growth was granted";
+    f.t->completeAll();
+    live.clear();
+    filler->release();
+    EXPECT_EQ(f.d().frameBudget().used(), 0u);
+}
+
+// A graph that places as the frame is, asked for while the same frame's growth waits, is Granted with nothing charged,
+// and the waiting growth is left as it was: served later at its own figure.
+TEST(Budget, AGraphWithNoShortfallIsGrantedWhileItsFramesGrowthWaits) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB);
+    auto filler = f.admit(56 * KiB);
+    Builder big;
+    const uint32_t b = big.scratch(16 * KiB);
+    big.compute({{b, W, kStageCompute}});
+    const PassGraph bigGraph = big.build();
+    std::vector<bool> calls;
+    ASSERT_EQ(frame->grow(bigGraph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    Builder small;
+    const uint32_t s = small.scratch(4 * KiB);
+    small.compute({{s, W, kStageCompute}});
+    const PassGraph smallGraph = small.build();
+    ASSERT_EQ(frame->shortfall(smallGraph), 0u);
+    bool called = false;
+    EXPECT_EQ(frame->grow(smallGraph, [&](bool, const std::string&) { called = true; }), Grow::Granted);
+    EXPECT_FALSE(called);
+    EXPECT_EQ(frame->reserved(), 8 * KiB);
+    EXPECT_TRUE(calls.empty()) << "the waiting growth was answered";
+    filler->release();
+    EXPECT_EQ(calls, (std::vector<bool>{true})) << "the waiting growth was not left as it was";
+    EXPECT_EQ(frame->reserved(), 24 * KiB);
+}
+
+// A record refused for placement and one refused for physical memory are told apart without reading the text: the
+// first is RefusalKind::Placement with the graph's shortfall, the second RefusalKind::Physical with none (a growth
+// does not answer it), and its text names no shortfall.
+TEST(Budget, APlacementRefusalAndAPhysicalOneAreToldApartByKind) {
+    Builder g;
+    const uint32_t t = g.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 16, 16);  // 1 KiB
+    g.compute({{t, W, kStageCompute}});
+    const PassGraph graph = g.build();
+    {
+        // The budget is full: the new texture chunk is refused by the budget.
+        Fixture f;
+        auto frame = f.admit(16 * KiB);
+        auto filler = f.admit(48 * KiB);
+        auto r = f.record(frame, graph);
+        ASSERT_EQ(r->state(), RecordingState::Refused);
+        EXPECT_EQ(r->refusalKind(), RefusalKind::Placement) << r->refusal();
+        EXPECT_EQ(r->refusalShortfall(), 1 * KiB);
+        EXPECT_NE(r->refusal().find("shortfall is 1024 bytes"), std::string::npos) << r->refusal();
+        filler->release();
+    }
+    {
+        // The budget has room, but the pool is at its bound (the root's limit, an idle scratch chunk counted) and
+        // holds no idle texture chunk: the device refuses the new chunk.
+        Fixture f;
+        auto frame = f.admit(16 * KiB);
+        auto filler = f.admit(40 * KiB);
+        f.admit(8 * KiB)->release();  // an idle 8 KiB scratch chunk: the pool holds 64 KiB
+        ASSERT_EQ(f.d().frameBudget().used(), 56 * KiB);
+        auto r = f.record(frame, graph);
+        ASSERT_EQ(r->state(), RecordingState::Refused);
+        EXPECT_EQ(r->refusalKind(), RefusalKind::Physical) << r->refusal();
+        EXPECT_EQ(r->refusalShortfall(), 0u);
+        EXPECT_EQ(r->refusal().find("shortfall"), std::string::npos) << r->refusal();
+        EXPECT_EQ(frame->reserved(), 16 * KiB) << "a physical refusal charged the budget";
+        filler->release();
+    }
+    {
+        // Not refused, and refused for a rule: None, and Other.
+        Fixture f;
+        auto frame = f.admit(16 * KiB);
+        auto ok = f.record(frame, graph);
+        EXPECT_EQ(ok->refusalKind(), RefusalKind::None);
+        Builder bad;
+        bad.slot(bad.scratch(256)).key = kWholeFrame;  // reserved for a growth of the whole frame: a rule broken
+        bad.compute({{0, W, kStageCompute}});
+        auto r = f.record(frame, bad.build());
+        ASSERT_EQ(r->state(), RecordingState::Refused);
+        EXPECT_EQ(r->refusalKind(), RefusalKind::Other) << r->refusal();
+        EXPECT_EQ(r->refusalShortfall(), 0u);
+    }
+}
+
+// The named exception (gpu.h, Device::frameCharge): a range of the frame returned between a grant and its record can
+// change first fit. The frame's scratch holds holes of 3, 2, 3 and 4 KiB, the 1 KiB after the first held by a
+// recording in flight; a graph of 4, 1, 2, 2 and 3 KiB places in them as they are (a grant of 0). The recording then
+// completes, the first hole becomes 4 KiB, the 4 KiB slot takes it, and the 3 KiB slot finds no hole: the record ends
+// in the backstop's refusal with the new shortfall, and one more grow records.
+TEST(Budget, ARangeReturnedBetweenAGrantAndItsRecordCanChangeFirstFit) {
+    Fixture f;
+    auto frame = f.admit(16 * KiB);
+    // [a 3][x 1][k1 1][b 2][k2 1][c 3][k3 1][d 4] KiB: x and the k's kept.
+    const uint64_t sizes[] = {3 * KiB, 1 * KiB, 1 * KiB, 2 * KiB, 1 * KiB, 3 * KiB, 1 * KiB, 4 * KiB};
+    const bool keep[] = {false, true, true, false, true, false, true, false};
+    Builder g1;
+    for (uint32_t i = 0; i < 8; ++i) {
+        g1.slot(g1.scratch(sizes[i], 100 + i)).kept = keep[i];
+        g1.compute({{i, W, kStageCompute}});
+    }
+    auto r1 = f.record(frame, g1.build());
+    ASSERT_EQ(r1->state(), RecordingState::Recording) << r1->refusal();
+    f.submitAll(r1);
+    f.t->completeAll();  // a, b, c and d return: holes of 3, 2, 3 and 4 KiB
+    // A recording that carries x without keeping it, and keeps the k's: in flight, it holds x.
+    Builder g2;
+    for (const uint32_t i : {1u, 2u, 4u, 6u}) {
+        const uint32_t s = g2.scratch(sizes[i], 100 + i);
+        g2.slot(s).carried = true, g2.slot(s).kept = i != 1;
+        g2.compute({{s, R, kStageCompute}});
+    }
+    auto r2 = f.record(frame, g2.build());
+    ASSERT_EQ(r2->state(), RecordingState::Recording) << r2->refusal();
+    f.submitAll(r2);
+    auto filler = f.admit(48 * KiB);
+    Builder g3;
+    for (const uint64_t bytes : {4 * KiB, 1 * KiB, 2 * KiB, 2 * KiB, 3 * KiB})
+        g3.compute({{g3.scratch(bytes), W, kStageCompute}});
+    const PassGraph graph = g3.build();
+    ASSERT_EQ(frame->shortfall(graph), 0u);
+    ASSERT_EQ(frame->grow(graph, {}), Grow::Granted);
+    f.t->completeAll();  // the second recording is done: x returns, and the first hole is 4 KiB
+    auto refused = f.record(frame, graph);
+    ASSERT_EQ(refused->state(), RecordingState::Refused);
+    EXPECT_EQ(refused->refusalKind(), RefusalKind::Placement) << refused->refusal();
+    EXPECT_EQ(refused->refusalShortfall(), 3 * KiB) << refused->refusal();
+    EXPECT_NE(refused->refusal().find("shortfall is 3072 bytes"), std::string::npos) << refused->refusal();
+    bool granted = false;
+    ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { granted = ok; }), Grow::Waiting);
+    filler->release();
+    EXPECT_TRUE(granted);
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 19 * KiB);
+    EXPECT_EQ(f.d().frameBudget().used(), 19 * KiB);
+}
+
+// The walk to the least figure is bounded by the figure at which every new chunk takes its size class, not by a count
+// of slots: a chunk that takes its size class moves the thresholds of the chunks after it, so one slot may cross a
+// threshold again. Here the walk takes 19 trials to the least figure; it is granted on a budget with exactly that much
+// room. Nothing is recorded: the graph's chunks would be gigabytes.
+TEST(Budget, AGrowthForAGraphsLeastFigureIsFoundHoweverManyThresholdsItCrosses) {
+    constexpr uint64_t GiB = 1024 * MiB;
+    // 2 GiB + 133 MiB + 512 KiB; the figure at which every new chunk takes its size class is 2,421,817,344.
+    constexpr uint64_t least = 2287599872;
+    DeviceOptions o;
+    o.budgets.frame = 4 * GiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Reservation r;
+    r.textures = 4 * KiB;
+    Budget& b = *f.d().frameBudget().child("least", f.d().frameCharge(r) + least);
+    auto frame = f.d().admit(b, r).frame;
+    ASSERT_TRUE(frame);
+    Builder g;
+    g.compute({{g.scratch(GiB + 256), W, kStageCompute}});
+    g.compute({{g.scratch(64 * MiB + 256), W, kStageCompute}});
+    for (uint64_t k = 1; k <= 5; ++k) g.compute({{g.readback(MiB + 256 * k), W, kStageCompute}});
+    g.compute({{g.scratch(GiB + 256), W, kStageCompute}});
+    const PassGraph graph = g.build();
+    EXPECT_EQ(frame->shortfall(graph), least);
+    EXPECT_EQ(frame->grow(graph, {}), Grow::Granted) << "a budget with exactly the least figure's room";
+    EXPECT_EQ(frame->shortfall(graph), 0u) << "the grant does not place the graph";
+    EXPECT_EQ(b.used(), b.limit());
 }
 
 }  // namespace

@@ -37,6 +37,47 @@ def test_forecasts_charge_all_takes_then_price_the_miss_at_native_4k():
         screen.size_score(low, mid, forecast, high)
 
 
+def test_policy_cost_includes_the_first_write_and_scores_the_wrong_decision():
+    low, mid, high = at(720, 400), at(1080, 600), at(2160, 1000)
+    for pair in (low, mid):
+        for r in pair[1]:
+            if r["arm"] == "write-cache":
+                r["wall_ns"] -= 200  # saves 150 on the edit, costs 100 on the original
+    # The cache still saves 50 on the 4K edit alone, but costs 50 over both.
+    for r in high[1]:
+        if r["arm"] == "write-cache":
+            r["wall_ns"] -= 100
+    score = screen.size_score(low, mid, screen.size_forecast(low, mid), high)
+    small, medium, large = score["one_edit"]
+    assert small["break_even_probability"] == medium["break_even_probability"] == pytest.approx(2/3)
+    assert large["break_even_probability"] is None
+    assert large["extra_original_ns"] == 100 and large["saved_edit_ns"] == 50
+    assert large["total_ns"] == {"redraw": 1500, "write-cache": 1550}
+    for method in ("area", "affine"):
+        decision = score["predicted_policy"][method]
+        assert decision["choice"] == "write-cache" and decision["regret_ns"] == 50
+
+
+def test_do_not_select_a_policy_from_a_tie_or_nonpositive_time():
+    low, mid, high = at(720, 800), at(1080, 400), at(2160, 1000)
+    for r in mid[1]:
+        if r["arm"] == "write-cache":
+            r["wall_ns"] -= 150
+    decisions = screen.size_score(low, mid, screen.size_forecast(low, mid), high)["predicted_policy"]
+    assert decisions["affine"]["choice"] is None and decisions["affine"]["regret_ns"] is None
+    assert decisions["area"]["choice"] is None and decisions["area"]["regret_ns"] is None
+
+
+def test_equal_totals_stay_tied_when_the_split_between_files_changes():
+    low, mid, high = at(720, 400), at(1080, 601), at(2160, 1000)
+    for pair, first, edit in ((low, 500, 100), (mid, 704, 197)):
+        for r in pair[1]:
+            if r["arm"] == "write-cache":
+                r.update(first_ns=first, wall_ns=edit)
+    result = screen.size_score(low, mid, screen.size_forecast(low, mid), high)
+    assert result["predicted_policy"]["affine"]["choice"] is None
+
+
 def test_no_cherry_picking_away_an_inverted_slope():
     p = screen.size_forecast(at(720, 400), at(1080, 200))
     assert p["predicted_ns"]["redraw.first"]["affine"] == -880

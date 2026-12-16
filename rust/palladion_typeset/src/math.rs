@@ -90,6 +90,7 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
             ),
         ),
         ConvertFailure::Convert(msg) => TsError::new(ErrorKind::Convert, msg),
+        ConvertFailure::Compile(msg) => TsError::new(ErrorKind::Compile, msg),
     })?;
     let tree = timed(Phase::Convert, || syntax::build(&conv.tree, &conv.offsets, &conv.ligatures, tex.len() as u32));
     let (doc, off) = equation_doc(&conv.typst);
@@ -128,7 +129,7 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
 }
 
 /// The equation's frame: the first group on the page (the box holding the equation).
-fn find_eq_frame(page: &Frame) -> (&Frame, Point) {
+pub(crate) fn find_eq_frame(page: &Frame) -> (&Frame, Point) {
     for (p, it) in page.items() {
         if let FrameItem::Group(g) = it {
             return (&g.frame, *p);
