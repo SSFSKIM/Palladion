@@ -237,7 +237,7 @@ struct WorkerFilm : FilmIO {
         for (U base=0; base<n; base+=cut) {
             std::array<std::shared_ptr<const scene::FrameDescription>,cut> frames;
             std::array<std::optional<direct_rows::Revision>,cut> revisions;
-            std::array<bool,100> used{};
+            direct_rows::HistoryGrid used(100);
             const B prior=charges.points;
             for (U k=0;k<cut;++k) {
                 const U i=base+k;
@@ -254,23 +254,12 @@ struct WorkerFilm : FilmIO {
                     d.facts().limits.maxTextureExtent,charges,false,true,true);
                 ASSERT_TRUE(p) << charges.reason;
                 ASSERT_EQ(p->dirty.size(),expected.at(i));
-                for (U t : p->dirty) used.at(slice(t))=true;
+                for (U t : p->dirty) used.mark(t);
                 stored+=p->pending.size();
             }
             peakPoints=std::max<B>(peakPoints,charges.points-prior);
-            std::vector<U> ids, screen;
-            for (U j=0;j<used.size();++j) if (used[j]) ids.push_back(j);
+            const auto [ids,screen,source]=used.order();
             ASSERT_EQ(ids.size(),base==cut ? 18u : 17u);
-            std::vector<U> source(ids.size()*81,~0u);
-            for (U t=0;t<8100;++t) {
-                U s=slice(t);
-                if (!used[s]) continue;
-                U rank=U(std::lower_bound(ids.begin(),ids.end(),s)-ids.begin());
-                U& at=source.at(rank*81+t/30%27*3+t%3);
-                ASSERT_EQ(at,~0u);
-                at=U(screen.size());
-                screen.push_back(t);
-            }
             ASSERT_EQ(screen.size(),source.size());
             ASSERT_LE(screen.size()*4,d.facts().limits.maxTextureExtent);
             for (U k=0;k<cut;++k) {

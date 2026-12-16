@@ -1,6 +1,7 @@
 // Private immutable original-shot support. No pixels, paths or strip recipes.
 #pragma once
 #include "prefilter.h"
+#include "history_grid.h"
 #include "palladion/ir/keys.h"
 #include <type_traits>
 
@@ -380,19 +381,12 @@ template<class Source> class BasicBook {
     return gather(slot,b,get,origin,old,moved,max_extent,c,pack_full,&a,previous);
   }
 
-  // The part has a fixed 10x10 grid, with 3x27 cells per slice.
   void widen(const Source& b, const PathResource& get, Revision& out,
-             const std::array<bool,100>& used, Charges& c) const {
+             const HistoryGrid& used, Charges& c) const {
     require(width==1920 && height==1080,"slice geometry");
     std::vector<unsigned> still;
     for (auto [j,q] : out.pending) {
-      bool hit = false;
-      for (int y=q.t/27; !hit && y*27<q.b; ++y)
-        for (int x=q.l/3; !hit && x*3<q.r; ++x) {
-          ++c.probes;
-          hit=used.at(y*10+x);
-        }
-      if (hit) still.push_back(j);
+      if (used.hits(q,c.probes)) still.push_back(j);
     }
     complete(b,get,out,out.changed,still,c);
   }
