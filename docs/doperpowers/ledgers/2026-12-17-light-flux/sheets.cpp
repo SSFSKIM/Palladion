@@ -236,9 +236,11 @@ void bin(const Scene& m,const Indexed& topo,array<Profile,S>& out,Work& w,bool n
 // Count changes along the path corner -> (sample.x, bottom) -> sample.
 // x is stratified with one jittered point per stratum. Consecutive samples
 // share all previous bottom crossings, so a crossing is one range update.
-Hits lookup(const Scene& m,const Indexed& topo,const Profile& profile,V p,
-            const array<V,K>& q,Work& w,bool parity) {
-    Hits result{},advance{};
+template<size_t n>
+array<int,n> lookup(const Scene& m,const Indexed& topo,const Profile& profile,V p,
+            const array<V,n>& q,Work& w,bool parity) {
+    constexpr int N=int(n);
+    array<int,n> result{},advance{};
     for(auto mark:profile.edges) {
         auto e=topo.edges[mark.id];
         V a=project(p,m.v[e.a]),b=project(p,m.v[e.b]);
@@ -246,9 +248,9 @@ Hits lookup(const Scene& m,const Indexed& topo,const Profile& profile,V p,
             double x=a.x+(b.x-a.x)*((corner.y-a.y)/(b.y-a.y));
             if(x>=corner.x&&x<corner.x+2*sizeL) {
                 ++w.bottom;
-                int j=clamp(int((x-corner.x)*K/(2*sizeL)),0,K-1);
+                int j=clamp(int((x-corner.x)*N/(2*sizeL)),0,N-1);
                 j+=q[j].x<x;
-                if(j<K)advance[j]+=a.y<b.y?-mark.jump:mark.jump;
+                if(j<N)advance[j]+=a.y<b.y?-mark.jump:mark.jump;
             }
         }
         if(a.x==b.x)continue;
@@ -263,8 +265,8 @@ Hits lookup(const Scene& m,const Indexed& topo,const Profile& profile,V p,
         l=max(l,corner.x);h=min(h,corner.x+2*sizeL);
         if(l>=h)continue;
         ++w.range;
-        int first=max(0,int((l-corner.x)*K/(2*sizeL)));
-        int end=min(K,1+int((h-corner.x)*K/(2*sizeL)));
+        int first=max(0,int((l-corner.x)*N/(2*sizeL)));
+        int end=min(N,1+int((h-corner.x)*N/(2*sizeL)));
         for(int j=first;j<end;j++){
             ++w.tests;
             if(q[j].x<l||q[j].x>=h)continue;
@@ -273,11 +275,11 @@ Hits lookup(const Scene& m,const Indexed& topo,const Profile& profile,V p,
         }
     }
     int base=profile.root;
-    for(int i=0;i<K;i++) {
+    for(int i=0;i<N;i++) {
         base+=advance[i];result[i]+=base;
         if(parity)result[i]&=1;
     }
-    w.samples+=K;
+    w.samples+=N;
     return result;
 }
 struct Transmission {
@@ -374,10 +376,12 @@ int run(bool parity){
         <<" meanCode "<<r.weighted/packed<<"\n";
     return 0;
 }
+#include "counts.h"
 } // namespace
 int main(int argc,char** argv) {
     if(argc!=2)return 2;
     string mode=argv[1];
+    if(mode=="quality"||mode=="nocorner")return quality(mode=="nocorner");
     if(mode!="parity"&&mode!="sheets")return 2;
     return run(mode=="parity");
 }
