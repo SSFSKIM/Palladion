@@ -123,7 +123,8 @@ struct Scan {
         emitted.clear();
         machine.compiled.emit(emitted);
         for(auto [x,mask]:emitted) events.push_back({x,d,mask});
-        erase_if(a.live,[&](U i){return a.edges[i].b.y<=1024*(y+1);});
+        // bottom is viewport-clipped; a segment can continue below the last row.
+        erase_if(a.live,[&](U i){return y+1==h || a.edges[i].b.y<=1024*(y+1);});
       }
       if(a.bottom==y+1) {
         assert(a.live.empty() && a.cursor==a.edges.size());
