@@ -118,6 +118,11 @@ severity = "error"
 summary = "An animation needs its subject's points or its box, and they are not there to use. Points: a warp maps a subject's own points and a morph interpolates them, and a layout container (its items are the shapes), a surface (the build samples its function), an in-world card (its node draws its members) or a value tracker holds none. Box: a fade that fits one box onto the other reads a box the build makes (a surface's) or one a layout places, which Python reads only where the run's measure answers the layout."
 fix = "Write the form the message names for the animation and the subject's kind (it differs between them): the shapes the subject holds in its place, the map written into a surface's function, a tracker's value animated, or a fade by a shift given as numbers."
 
+[REPLACED_SOURCE_REUSED]
+severity = "error"
+summary = "The source of a ReplacementTransform is used again after that play begins: morphed, morphed into, animated, put on screen or read as an argument, itself or through a group that holds it. Manim's ReplacementTransform turns the source's own points and style into the target's and leaves them so, so Manim draws the source in the target's shape from then on; this build would draw it as made. The message names the source, the target, the ReplacementTransform and the use."
+fix = "Apply the remedy the message gives: a copy of that ReplacementTransform's target, made before the timeline, given in place of the source in this use and every later one."
+
 # -- V5, the Python stepped bake (AD13): an updater the tracer cannot follow, run in Python at
 # build and played back from its recorded samples.
 
