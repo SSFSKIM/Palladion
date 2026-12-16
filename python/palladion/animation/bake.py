@@ -2930,7 +2930,8 @@ class _Loop:
                                      f"{run.handle!r} that {what} animates (Manim runs the updaters of an object a "
                                      "play animates on that play's copies of it), and this build does not run a "
                                      "step on an animation's copy. Take the updater off the object for that play: "
-                                     "RemoveUpdater before it and AddUpdater after it.")
+                                     "RemoveUpdater before it and AddUpdater after it (this also changes what Manim "
+                                     "draws: the object stops following during that play).")
             self.current = (run, k)
             # the key's frame part: the call's frame less its run's first frame, both solved on the
             # frame grid (whole frames: no rounding of the bake's own), so a play or a wait before

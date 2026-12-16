@@ -483,7 +483,8 @@ def test_a_call_on_a_plays_copy_is_refused_before_it_reads(pld_ir):
     s, reads = _on_copies(remedy=False)
     copy = (r"^the updater fade is called at frame 0 on the copy of <Dot key='d'> that "
             r"<Dot key='d'>\.animate\.shift\(\.\.\.\) at test_bake_served\.py:\d+ animates .* RemoveUpdater before it "
-            r"and AddUpdater after it\.$")
+            r"and AddUpdater after it \(this also changes what Manim draws: the object stops following during that "
+            r"play\)\.$")
     with bake.forced(s), pytest.raises(UpdaterRefused, match=copy):
         bake.record(s)
     assert reads == []

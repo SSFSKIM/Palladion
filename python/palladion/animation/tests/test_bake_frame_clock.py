@@ -22,7 +22,8 @@ from .test_schedule_golden import BUILDS, golden_calls
 # the loop meets before the hold (the hold's refusal is the default clock's).
 COPY = (r"is called at frame \d+ on the copy of <(Dot|Square)> that .* animates \(Manim runs the updaters of an "
         r"object a play animates on that play's copies of it\), and this build does not run a step on an animation's "
-        r"copy\. Take the updater off the object for that play: RemoveUpdater before it and AddUpdater after it\.$")
+        r"copy\. Take the updater off the object for that play: RemoveUpdater before it and AddUpdater after it \(this "
+        r"also changes what Manim draws: the object stops following during that play\)\.$")
 HOLD = r"suspends it within its window: a bake does not step around a hold yet\.$"
 READ = (r"BAKE_ANIMATED_READ: the updater \w+ at \S+\.py:\d+ writes translation of Dot from .*, which reads .*, a "
         r"box or position of an object an animation moves; the bake records numbers each frame\. Read a ValueTracker "
