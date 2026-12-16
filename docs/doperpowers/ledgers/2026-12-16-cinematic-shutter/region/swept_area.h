@@ -35,7 +35,11 @@ Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,
         times.erase(unique(times.begin(),times.end(),[](double a,double b){return abs(a-b)<1e-10;}),times.end());
         // Preserve the isolated early/late cuts instead of reverting to
         // uniform steps. Merge the boundary next to the narrowest interval.
-        while(times.size()>5){
+        // At most 64 face/node visits for this integration. This is not
+        // a bound on cell count, search, pilot work or pixel lighting.
+        size_t panels=min<size_t>(4,32/max<size_t>(1,support.size()));
+        assert(panels>=1);
+        while(times.size()>panels+1){
             size_t remove=1;
             double best=2;
             for(size_t i=1;i+1<times.size();++i){
@@ -105,7 +109,7 @@ bool sweptOverlap(const Motion& face,int x,int y,Counts& w) {
     return true;
 }
 
-template<bool tight=false>
+template<bool tight=false,int cap=8>
 Film silhouette(Spatial& s,Scene scene,double duration,int x,int y) {
     int i=(x-s.c.x)*s.pitch,j=(y-s.c.y)*s.pitch;
     double low=1,high=0;
@@ -138,9 +142,9 @@ Film silhouette(Spatial& s,Scene scene,double duration,int x,int y) {
             if(tight && !sweptOverlap(face,x,y,s.w)) continue;
             if(tight) local.push_back(face);
             ++count;
-            if(tight && count>8) break;
+            if(tight && count>cap) break;
         }
-        if(count<=8){
+        if(count<=cap){
             s.w.areaPixels++;
             return integrateCell(tight?local:s.faces,scene,duration,x,y,2,s.w,&s);
         }
