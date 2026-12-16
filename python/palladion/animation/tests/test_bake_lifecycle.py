@@ -495,3 +495,18 @@ else:
         for k, x in enumerate(FADES["member"][0], start=5):
             pts = ev.points("a", k)[:, 0]
             assert (min(pts) + max(pts)) / 2 == pytest.approx(x, abs=1e-9)
+
+
+    def test_a_shorter_fade_in_a_parallel_play_keeps_the_hold_check(pld_ir):
+        from palladion.animation.updaters import UpdaterRefused
+        from . import release_grid
+
+        # The release keeps updating x's copies to frame 19: x=1.9.
+        # Exact cuts the list span to the fade itself at 15: x=1.5.
+        rp = release_grid.grid()
+        case = rp.cases("release_parity_exemption")[37]
+        assert case["name"] == "FadeOut top-level 1.5 s + M bare d=2 | step"
+        assert rp.rows(case)[19].value == pytest.approx(1.9)
+        scene, _ = release_grid.build_scene(rp, case)
+        with pytest.raises(UpdaterRefused, match="FadeOut"):
+            bake.record(scene)
