@@ -1,0 +1,53 @@
+# Lossless edit screen (private, not a delivery benchmark)
+
+Given an earlier lossless film and the exact package that produced it, can we
+revise a position without either a retained picture or expanding the complete
+old and new display lists? This harness compares a dense revision, per-draw
+support (`book`) and two full list expansions (`decode`). All arms reuse the
+same unaffected parts. The last two decode the affected parts in full, not just
+the bytes the patch will touch. No old product comes from HEVC or another
+lossy source.
+
+Generate Linux development packages per `a65955169:perf/c11/pq_incremental/README.md`
+with original streams from C11, including both versions of each shot being
+tested. `flight.sh` checks package digests. The executable hashes the ordered
+lowercase frame keys for each entire timeline against the independent C11
+streams before taking its excerpt. Uses the same one-step preset, opaque
+background from the view and 1920×1080 Hybrid64 throughout. This is the
+standalone N2 graph, not the production scheduler or hardware encoder.
+
+Inside tools/env on an assigned Linux software Vulkan host, build
+`pld-sparse-video` (release). Set `PQ_MVT_DIR` to the directory of original
+and edited packages. Select one clip at a time and a new private output
+directory per process:
+
+```sh
+t=cpp/media/tests/sparse/flight.sh
+# unset PQ_SCREEN: illustration 174–191, 60 Hz
+# PQ_SCREEN=physics: 168–185, 30 Hz
+# PQ_SCREEN=recap: 666–683, 30 Hz
+bash "$t" trace-vulkan
+bash "$t" trace-apple
+bash "$t" lavapipe "$fresh_out"
+```
+
+The trace runs neither publish files nor test pixels. For the complete 360
+positions of illustration only, set PQ_FULL_FLIGHT=1 with PQ_SCREEN unset.
+Do not compare times from this executable. It shares one original encode,
+records support during that encode, and runs full references and file probes.
+One segmented encoder writes each contiguous span with a new FFV1 keyframe
+every six pictures. Six frames occupy an exact number of milliseconds at
+these rates; this is not a general variable-frame-rate concat policy.
+The muxer treats its output as a pattern and cannot rely on -n for each
+part: only use new directories without percent signs.
+
+The seed stages each original encoder input and retains its BLAKE3 digest.
+`book` stores conservative bounds from the same list that was drawn, capped
+at 4 MiB for the index and payload, plus ordinary job inputs. It re-evaluates
+both snapshots on an edit and expands the changed and intersecting draws of
+the new picture in their original order. A missing entry or failed proof
+reverts to the dense path. Its source verification hashes, dictionary and
+payloads are not free. Pinned producer: `c33f1adb8` support.h and prefilter.h.
+Every output is verified by per-frame SHA-256 of decoded NV12 against a
+post-delivery dense render, timestamps, tags, count and ordered packet hashes.
+An unchanged frame key is a colour decision here, not proof of pick identity.

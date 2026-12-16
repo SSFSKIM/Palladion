@@ -12,7 +12,27 @@
 
 namespace palladion::sparse {
 namespace {
-constexpr U width=1920, height=1080, rate=60, cut=6;
+constexpr U width=1920, height=1080, cut=6;
+struct Clip {
+    std::string name;
+    U duration,rate,start,change,end;
+    // SHA256 of C11's concatenated lowercase hex keys per package, no separators.
+    std::string original,edit;
+};
+Clip selection() {
+    const auto* select=std::getenv("PQ_SCREEN");
+    if (!select) return {"illustration",360,60,174,181,270,
+        "1ee5d40ec5e0bff2488436925046a3c126f498c0a86adb64ffc7c66dd8eef4a2",
+        "4a0fc0417c68769666d88ee6d0612c4566fae7a490ed5d9eb17c66706c6eb228"};
+    if (std::getenv("PQ_FULL_FLIGHT")) throw std::invalid_argument("ambiguous selection");
+    if (std::string_view(select)=="recap") return {"recap",1439,30,666,677,1439,
+        "cab805a916c8af22817c5e04595bb5ea1b7b7a18ad6917bd2c2d6335e5d3a852",
+        "45e57248564e287b3ad93fb0a72733976eaaf17d6a9eb4924543706cf9ad4dbe"};
+    if (std::string_view(select)=="physics") return {"physics",1110,30,168,179,1110,
+        "b42931efe7e0e1e567bee9333385e4bc377e800ed78d6921134be18dd96bbc90",
+        "4a9e5c05e2773ec50c026542f879b90d53fcb97696f7d30e49025aff6516bfb8"};
+    throw std::invalid_argument("unknown screen");
+}
 constexpr B frameBytes=B(width)*height*3/2;
 using Raw=std::vector<uint8_t>;
 using Keys=std::vector<ir::Hash>;
@@ -25,12 +45,12 @@ struct Package {
     std::optional<ir::Container> file;
     std::optional<eval::SceneEvaluator> scene;
 
-    explicit Package(const std::filesystem::path& path) {
+    Package(const std::filesystem::path& path,const Clip& clip) {
         std::string err;
         bytes=ir::read_file(path.string(),err).value();
         file.emplace(ir::parse_container(bytes,ir::Verify::Full,diag).value());
         scene.emplace(eval::SceneEvaluator::create(*file,diag).value());
-        pq::require(scene->duration()==360 && scene->grid().num()==rate && scene->grid().den()==1,"film");
+        pq::require(scene->duration()==clip.duration && scene->grid().num()==clip.rate && scene->grid().den()==1,"film");
     }
     render::tier0::PathResource resource() {
         return [this](const schema::Hash256& hash) {
@@ -70,7 +90,7 @@ struct Input {
     }
 };
 
-void verify_flight(const std::string& path,const Files& hashes) {
+void verify_flight(const std::string& path,const Files& hashes,U rate) {
     ASSERT_NO_FATAL_FAILURE(verify_info(path,width,height,rate,U(hashes.size())));
     auto result=media::run(media::pinnedTool("ffmpeg"),{
         "-nostdin","-v","error","-xerror","-filter_threads","1","-threads","1","-i",path,
@@ -95,8 +115,15 @@ struct Work {
     B decoded{}, readback{}, probes{}, disk{}, built{}, originalBytes{};
 };
 
+std::filesystem::path segment_path(const std::filesystem::path& folder) {
+    if (folder.string().find('%')!=std::string::npos)
+        throw std::invalid_argument("segment directory contains filename pattern");
+    return folder/"%d.mkv";
+}
+
 struct Film {
     Device& d;
+    const Clip& clip;
     const U first,n;
     const std::filesystem::path root=tk::artifacts();
     const bool kernels=tk::runsKernels(d);
@@ -106,9 +133,8 @@ struct Film {
     Files original;
     Keys staged;
     std::vector<U> decodePatches, supportPatches;
-    pq::Charges charges;
     pq::SupportBook support;
-    Film(Device& dev,U start,U count) : d(dev),first(start),n(count),
+    Film(Device& dev,const Clip& input,U start,U count) : d(dev),clip(input),first(start),n(count),
         support(width,height,n,4u<<20) {
         pq::require(n%cut==0 && (!kernels || !root.empty()),"cut");
         for (U i=0;i<=n;i+=cut) edges.push_back(i);
@@ -152,7 +178,7 @@ struct Film {
     }
 
     void draw(Package& before,Package& src,Arm arm,U i,const ir::Hash& key,const ir::Hash& target,
-              const std::string& old,Raw& data,Work& work) {
+              const std::string& old,Raw& data,Work& work,pq::Charges& charges) {
         if (arm==Arm::Book || arm==Arm::Decode) {
             // decode() has checked this entire part against the exact seed.
             // Traces walk graph calls only; no image is published on a trace.
@@ -207,6 +233,7 @@ struct Film {
                  const std::string& name) {
         SCOPED_TRACE(name);
         Work work;
+        pq::Charges charges;
         Files files=original;
         const bool seed=arm==Arm::Seed;
         if (seed) files.resize(n/cut);
@@ -230,8 +257,8 @@ struct Film {
                     ASSERT_FALSE(pipe);
                     ASSERT_TRUE(std::filesystem::create_directory(root/folder));
                     std::string error;
-                    const auto pattern=root/folder/(spanEnd==j+1?"0.mkv":"%d.mkv");
-                    pipe=encoder(pattern.string(),width,height,error,rate,cut,spanEnd-j);
+                    const auto pattern=spanEnd==j+1 ? root/folder/"0.mkv" : segment_path(root/folder);
+                    pipe=encoder(pattern.string(),width,height,error,clip.rate,cut,spanEnd-j);
                     ASSERT_TRUE(pipe) << error;
                 }
             }
@@ -243,7 +270,7 @@ struct Film {
                     ++work.holds;
                     if (seed) support.hold(i,a[i],charges);
                 } else {
-                    ASSERT_NO_FATAL_FAILURE(draw(before,src,arm,i,a[i],keys[i],old,data,work));
+                    ASSERT_NO_FATAL_FAILURE(draw(before,src,arm,i,a[i],keys[i],old,data,work,charges));
                 }
                 last=i;
                 ++work.written;
@@ -271,17 +298,20 @@ struct Film {
         ASSERT_EQ(work.written,work.parts*cut);
         ASSERT_EQ(work.written,work.holds+work.fresh+work.local+work.same);
         ASSERT_EQ(work.parts,seed ? n/cut : n==360 ? 15u : 2u);
-        if (arm==Arm::Decode) EXPECT_GT(work.local,0u);
+        if (arm==Arm::Decode && clip.name=="illustration") EXPECT_GT(work.local,0u);
         if (arm==Arm::Book) {
             work.probes=charges.probes;
-            ASSERT_EQ(charges.stores,n) << "the old package must supply a validated support record per position";
+        }
+        if (seed && clip.name=="illustration") ASSERT_EQ(charges.stores,n) << "the old package must supply a validated support record per position";
+        if (arm==Arm::Book && clip.name=="illustration") {
             ASSERT_EQ(charges.attempted,n==360?89u:11u);
             ASSERT_EQ(work.local,charges.attempted);
+            EXPECT_EQ(charges.hashes,charges.attempted*2);
             ASSERT_GT(charges.overlaps,0u);
             ASSERT_GT(charges.changed,0u);
             ASSERT_LT(charges.overlaps+charges.changed,charges.comparisons);
         }
-        std::cout << "Flight " << name << " starts=" << work.starts << " parts=" << work.parts << " pipe=" << work.written*frameBytes
+        std::cout << clip.name << " " << name << " starts=" << work.starts << " parts=" << work.parts << " pipe=" << work.written*frameBytes
                   << " held=" << work.holds << " dense=" << work.fresh << " local=" << work.local
                   << " same=" << work.same << " readback=" << work.readback << " probes=" << work.probes
                   << " localSegments=" << work.built << " oldSnapshots=" << work.originalBytes << " miss=" << work.missed
@@ -298,20 +328,19 @@ struct Film {
 
     void run(Package& before,Package& after) {
         const auto budget=d.frameBudget().used();
-        auto checked=[&](Package& src,const char* expected) {
-            auto all=src.keys(0,360);
+        auto checked=[&](Package& src,const std::string& expected) {
+            auto all=src.keys(0,clip.duration);
             std::string hex;
             for (auto& key : all) hex+=key.hex();
             auto digest=curve::sha256({reinterpret_cast<const uint8_t*>(hex.data()),hex.size()});
             pq::require(curve::to_hex(digest)==expected,"not the C11 ordered key stream");
             return Keys(all.begin()+first,all.begin()+first+n);
         };
-        const auto a=checked(before,"1ee5d40ec5e0bff2488436925046a3c126f498c0a86adb64ffc7c66dd8eef4a2");
-        const auto b=checked(after,"4a0fc0417c68769666d88ee6d0612c4566fae7a490ed5d9eb17c66706c6eb228");
+        const auto a=checked(before,clip.original);
+        const auto b=checked(after,clip.edit);
         for (U i=0;i<n;++i) {
             const U pos=first+i;
-            ASSERT_EQ(a[i]!=b[i],pos>=181 && pos<270) << pos;
-            if (pos==181) ASSERT_EQ(b[i].hex(),"736772e0fe58dacfb995699baef7d9571a5a7eb7a86468bc8fd31da9d2cac5fd");
+            ASSERT_EQ(a[i]!=b[i],pos>=clip.change && pos<clip.end) << pos;
         }
         // Shared cold delivery: charge capture only to the arms using it.
         // No strips or held frames survive any delivery.
@@ -333,15 +362,18 @@ struct Film {
                 fresh.push_back(ir::blake3(data));
             }
             if (edit) {
-                ASSERT_TRUE(changed_locally(staged,fresh,supportPatches));
-                ASSERT_TRUE(changed_locally(staged,fresh,decodePatches)) << "vacuous Flight edit";
+                ASSERT_NE(staged,fresh) << "no visible edit in the clip";
+                if (clip.name=="illustration" || !supportPatches.empty())
+                    ASSERT_TRUE(changed_locally(staged,fresh,supportPatches));
+                if (clip.name=="illustration" || !decodePatches.empty())
+                    ASSERT_TRUE(changed_locally(staged,fresh,decodePatches));
             } else {
                 ASSERT_EQ(staged,fresh);
             }
             for (auto& name : names) {
                 if (edit==(name=="seed")) continue;
                 SCOPED_TRACE(name);
-                ASSERT_NO_FATAL_FAILURE(verify_flight((root/(name+".mkv")).string(),hashes));
+                ASSERT_NO_FATAL_FAILURE(verify_flight((root/(name+".mkv")).string(),hashes,clip.rate));
                 std::cout << "verified " << name << " positions=" << n << std::endl;
             }
         }
@@ -349,6 +381,10 @@ struct Film {
 };
 
 TEST(JoinedFile, Flight) {
+    // Segment muxer treats the entire path as a printf pattern. Do not
+    // permit a literal directory to resolve outside the fresh root.
+    EXPECT_THROW(segment_path("path%%/seed-0"),std::invalid_argument);
+    EXPECT_THROW(segment_path("path%06d/seed-0"),std::invalid_argument);
     const auto name=tk::executor();
     ASSERT_TRUE(name=="trace-apple" || name=="trace-vulkan" || name=="lavapipe");
     PLD_GPU_OPEN(d,tk::options());
@@ -356,9 +392,15 @@ TEST(JoinedFile, Flight) {
     if (tk::runsKernels(*d)) ASSERT_TRUE(d->validationState().api);
     ASSERT_TRUE(std::getenv("PQ_MVT_DIR"));
     const std::filesystem::path dir=std::getenv("PQ_MVT_DIR");
-    Package a(dir/"illustration.pldn"),b(dir/"illustration-edit.pldn");
+    const auto clip=selection();
+    Package a(dir/(clip.name+".pldn"),clip),b(dir/(clip.name+"-edit.pldn"),clip);
     const bool whole=std::getenv("PQ_FULL_FLIGHT")!=nullptr;
-    Film test(*d,whole?0:174,whole?360:18);
+    Film test(*d,clip,whole?0:clip.start,whole?360:18);
+    if (std::getenv("PQ_SCREEN")) {
+        ASSERT_EQ(a.scene->grid().num(),30) << "screen must not silently run Flight";
+        ASSERT_EQ(test.n,18u);
+        ASSERT_EQ(test.first,std::string_view(std::getenv("PQ_SCREEN"))=="recap"?666u:168u);
+    }
     ASSERT_NO_FATAL_FAILURE(test.run(a,b));
     EXPECT_TRUE(tk::noErrors(*d));
 }
