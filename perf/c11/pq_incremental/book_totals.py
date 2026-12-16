@@ -70,7 +70,8 @@ def check(root, label, name, height, budget, start, count, positions):
                     if not partial:
                         totals["fallback"] += 1
                 if r != "unchanged":
-                    positions.append((name,i,a[i],b[i],r,v["tiles"] if r == "local" else 0))
+                    positions.append((name,i,a[i],b[i],r,v["tiles"] if r == "local" else 0,
+                                      *(v.get(k, 0) for k in costs)))
                 for k in v:
                     totals[k] += v[k]
             require(book == v["used"] <= v["capacity"] <= budget, i)
@@ -80,6 +81,7 @@ def check(root, label, name, height, budget, start, count, positions):
             *(totals[k] for k in metrics),sha]
 
 
+costs = "full_prep actual draws seg dseg clear oldsnap hashes comparisons reads probes gathered".split()
 metrics = """fallback cold_snapbytes cold_seg cold_draws cold_tiles cold_lookups cold_hashes cold_seed_boxes
 cold_seed_points snapbytes oldsnap draws actual seg dseg tiles dtiles clear lookups hashes comparisons
 reads probes changed overlaps points gathered attempted""".split()
@@ -94,6 +96,7 @@ if __name__ == "__main__":
     p.add_argument("--count", type=int, default=0)
     p.add_argument("--routes", type=Path, help="new private gzip CSV for independent C11 replay")
     p.add_argument("--full-prep", action="store_true", help="also report the small-output full-selection arm")
+    p.add_argument("--details", type=Path, help="new private per-position cost gzip CSV")
     args = p.parse_args()
     if args.full_prep:
         metrics.append("full_prep")
@@ -106,4 +109,9 @@ if __name__ == "__main__":
         with gzip.open(args.routes,"xt",newline="") as f:
             out = csv.writer(f)
             out.writerow(["name","position","original","edit","route","dirty"])
-            out.writerows(positions)
+            out.writerows(row[:6] for row in positions)
+    if args.details:
+        with gzip.open(args.details,"xt",newline="") as f:
+            out = csv.writer(f)
+            out.writerow(["name","position",*costs])
+            out.writerows(row[:2]+row[6:] for row in positions)
