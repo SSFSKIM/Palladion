@@ -66,22 +66,36 @@ void writeLit<let NL : int>(VSOut i, Plane t, bool front, int2 p, DepthPlane dp,
         return;
     }
     charge(13, 1);
-#ifdef SEPARATE
-    // Diagnostic only. Each emitted bit must be charged by the real
-    // pool and walk guards. No new resolve layout or extra pointer.
+#ifndef SEPARATE
+    // One link, no side store. Average premultiplied lighting before
+    // packing. Alpha is constant and must not be re-rounded here.
+    charge(12, countbits(raw));
+    float3 sum = float3(0);
+    float3 lo = float3(0), hi = float3(0);
+    for (uint bits = raw; bits != 0; bits &= bits-1u) {
+        float3 c = shade<NL>(atBit(i,t,bits,8), front).rgb;
+        sum += c;
+        lo = bits == raw ? c : min(lo, c);
+        hi = bits == raw ? c : max(hi, c);
+    }
+#ifdef SPARSE_LINKS
+    // Bound a single node's pre-pack absolute channel loss. Re-evaluate
+    // only on a large spread instead of keeping four colours live.
+    if (all(hi - lo <= 1.0/256.0))
+#endif
+    {
+        buildWrite(p, key, float4(sum / float(countbits(raw)), viewDraws()[i.draw].base.a), dp, m);
+        return;
+    }
+#endif
+#if defined(SEPARATE) || defined(SPARSE_LINKS)
+    // Each emitted bit is charged by the real pool and walk guards.
+    // Only emission sees the stored mask; classification always uses raw.
     charge(12, countbits(m));
     for (uint bits = m; bits != 0; bits &= bits-1u) {
         uint bit = bits & (0u - bits);
         buildWrite(p, key, shade<NL>(atBit(i,t,bit,8), front), dp, bit);
     }
-#else
-    // One link, no side store. Average premultiplied lighting before
-    // packing. Alpha is constant and must not be re-rounded here.
-    charge(12, countbits(raw));
-    float3 sum = float3(0);
-    for (uint bits = raw; bits != 0; bits &= bits-1u)
-        sum += shade<NL>(atBit(i,t,bits,8), front).rgb;
-    buildWrite(p, key, float4(sum / float(countbits(raw)), viewDraws()[i.draw].base.a), dp, m);
 #endif
 }
 #endif

@@ -44,10 +44,12 @@ def fixture(view, out):
     x.modules[1] = capture ? probe::raw_static() : !requested ? probe::raw_granted()
                  : placement == Placement::Post ? probe::post_build() : probe::raw_build();
   }
-  if (!metal && (placement == Placement::Adaptive || placement == Placement::Separate)) {
+  if (!metal && (placement == Placement::Adaptive || placement == Placement::Separate || placement == Placement::Sparse)) {
     x.modules[0] = probe::adapt_opaque();
     if (placement == Placement::Separate)
       x.modules[1] = capture ? probe::split_static() : requested ? probe::split_build() : probe::split_granted();
+    else if (placement == Placement::Sparse)
+      x.modules[1] = capture ? probe::sparse_static() : requested ? probe::sparse_build() : probe::sparse_granted();
     else
       x.modules[1] = capture ? probe::adapt_static() : requested ? probe::adapt_build() : probe::adapt_granted();
   }
@@ -59,6 +61,8 @@ def fixture(view, out):
     cpp = '#include <cmath>\n#include "mode.h"\n' + pixels[:pixels.index("TEST(")]
     cpp += pixels[pixels.index("void exact("):pixels.index("// Never accept a partial")]
     cpp += pixels[pixels.index("void check_hidden("):pixels.index("void check_shared(")]
+    cpp = replace(cpp, "struct Cycle {", "struct Cycle {\n  U tail128 = 512;")
+    cpp = replace(cpp, '"tail128", resolved->key}, 512);', '"tail128", resolved->key}, cycle.tail128);')
     cpp = replace(cpp, "  Intervals gpu;", "  Intervals gpu;\n  std::array<A, 16> probes{};")
     cpp = replace(cpp, """        if (bytes.size() != sizeof(U) * 26) continue;
         U words[26];
@@ -114,6 +118,7 @@ def shaders(out):
     writeLit<NL>(i, t, front, p, dp, coverage & 15u, m);""")
         emit("adapt_" + name, build)
         emit("split_" + name, "#define SEPARATE\n" + build)
+        emit("sparse_" + name, "#define SPARSE_LINKS\n" + build)
 
     # One replay of each triangle per sample, in triangle order. The
     # coverage output limits colour AND depth to that replay's bit.

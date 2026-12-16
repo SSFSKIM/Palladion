@@ -30,7 +30,7 @@ void adaptive_test(F run, bool replay, bool ordinary) {
     ASSERT_EQ(lane.probes[6] + lane.probes[14], 0u);
     ASSERT_NO_FATAL_FAILURE(score("raw", raw, lane));
   }
-  for (auto mode : {Placement::Adaptive, Placement::Separate}) {
+  for (auto mode : {Placement::Adaptive, Placement::Separate, Placement::Sparse}) {
     Result fresh;
     ASSERT_NO_FATAL_FAILURE(run(mode, fresh, {.requested=true}));
     const auto& p = fresh.probes;
@@ -54,12 +54,18 @@ void adaptive_test(F run, bool replay, bool ordinary) {
       ASSERT_EQ(fresh.view_nodes, raw.view_nodes);
       ASSERT_EQ(fresh.tail_tickets, raw.tail_tickets);
       ASSERT_GT(p[12], p[9]);  // raw average keeps even the partially hidden lanes
-    } else {
+    } else if (mode == Placement::Separate) {
       ASSERT_EQ(fresh.view_nodes, raw.view_nodes + p[9] - p[8]);
       ASSERT_EQ(p[12], p[9]);
+    } else {
+      ASSERT_GE(fresh.view_nodes, raw.view_nodes);
+      ASSERT_LT(fresh.view_nodes, raw.view_nodes + p[9] - p[8]);
+      ASSERT_GE(p[12], p[9] + p[11] + fresh.view_nodes - raw.view_nodes);
     }
     if (!replay) {
-      ASSERT_NO_FATAL_FAILURE(score(mode == Placement::Adaptive ? "adaptive" : "separate", fresh, lane));
+      const char* name = mode == Placement::Adaptive ? "adaptive" :
+                         mode == Placement::Separate ? "separate" : "sparse";
+      ASSERT_NO_FATAL_FAILURE(score(name, fresh, lane));
       continue;
     }
     Result shared, retry, suffix;

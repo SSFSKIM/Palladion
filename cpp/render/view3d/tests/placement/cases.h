@@ -63,7 +63,7 @@ void quality(const Result& base, const Result& raw, const Result& lane, bool str
 }
 
 #include "adaptive.h"
-enum class Job { Flat, Source, Stress, Retry, Direct, Gloss, Holdout, Replay };
+enum class Job { Flat, Source, Stress, Retry, Direct, Gloss, Holdout, Replay, Blind };
 void exercise(Job job) {
   ASSERT_EQ(tk::executor(), "lavapipe");
   PLD_GPU_OPEN(device, tk::options());
@@ -76,12 +76,13 @@ void exercise(Job job) {
   ShapeCache shapes;
   const bool stress = job == Job::Stress;
   auto bytes = snapshot(workload, job == Job::Source || job == Job::Direct ? Shot::NoOverlay : Shot::Movers,
-                        job == Job::Holdout ? 51 : 17);
+                        job == Job::Holdout ? 51 : job == Job::Blind ? 83 : 17);
   std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
   if (job != Job::Retry && job != Job::Replay) snap->tier1->cards.clear();
   if (job == Job::Flat) snap->tier1->lights.clear();
-  if (stress || job == Job::Gloss || job == Job::Holdout)
-    for (auto& draw : snap->tier1->draws) draw->material->roughness = job == Job::Holdout ? .065f : .10f;
+  if (stress || job == Job::Gloss || job == Job::Holdout || job == Job::Blind)
+    for (auto& draw : snap->tier1->draws)
+      draw->material->roughness = job == Job::Holdout ? .065f : job == Job::Blind ? .08f : .10f;
   flatbuffers::FlatBufferBuilder fb;
   fb.ForceDefaults(true);
   fb.Finish(schema::FrameSnapshot::Pack(fb, snap.get()));
@@ -91,6 +92,7 @@ void exercise(Job job) {
   ASSERT_TRUE(desc && !scene::validate_description(*desc, steps).has_errors());
   auto run = [&](Placement mode, Result& result, Cycle cycle) {
     placement = mode;
+    if (job == Job::Blind) cycle.tail128 = 4096;  // f83 raw requested up to 900; headroom for splits
     ASSERT_NO_FATAL_FAILURE(run_graph(*device, nullptr, desc, resources, cache, shapes, {}, result,
                                       Fold::Whole, Arithmetic::Pinned, false, false, cycle));
     std::cout << "mode=" << int(mode) << " shared=" << cycle.share << " attempts=" << result.attempts
@@ -179,6 +181,7 @@ TEST(Placement, Direct) { exercise(Job::Direct); }
 TEST(Placement, Gloss) { exercise(Job::Gloss); }
 TEST(Placement, Holdout) { exercise(Job::Holdout); }
 TEST(Placement, Replay) { exercise(Job::Replay); }
+TEST(Placement, Blind) { exercise(Job::Blind); }
 
 // Half-pixel glossy foil: the raw mean lies exactly on the specular
 // peak, but both covered lanes are far outside the peak. A moving
@@ -268,7 +271,7 @@ void foil_test(bool shift) {
     EXPECT_GT(raw.rgba8[4*i], lane.rgba8[4*i] + 40);
     EXPECT_GT(raw.rgba8[4*i], post.rgba8[4*i]);
   }
-  for (auto mode : {Placement::Adaptive, Placement::Separate}) {
+  for (auto mode : {Placement::Adaptive, Placement::Separate, Placement::Sparse}) {
     Result fresh, retained, failed;
     ASSERT_NO_FATAL_FAILURE(run(mode, fresh));
     ASSERT_NO_FATAL_FAILURE(run(mode, retained, false, true));
@@ -281,7 +284,7 @@ void foil_test(bool shift) {
     std::cout << "foil mode=" << int(mode) << " red=" << int(fresh.rgba8[4*i])
               << " nodes=" << fresh.view_nodes << " retained=" << retained.retained_nodes
               << " calls=" << fresh.probes[12] << " retainedCalls=" << retained.probes[12] << std::endl;
-    if (mode == Placement::Separate) {
+    if (mode == Placement::Separate || (mode == Placement::Sparse && shift)) {
       ASSERT_EQ(fresh.view_nodes, lane.probes[9]);
       EXPECT_EQ(fresh.rgba8[4*i], lane.rgba8[4*i]);
     } else ASSERT_EQ(fresh.view_nodes, raw.view_nodes);
