@@ -75,3 +75,14 @@ One-minute load at pair start and end: 12.94 to 7.45, then 21.62 to
 not verification. No claim about net speed from one pair under changing
 contention. On 21c9806b6 the timing and cost probes completed before
 the separate test suite was stopped to release its slot.
+
+M1b (ii) 4c6b0366f merged through the hold lift, same native bundle.
+SDK         mode      record_s  build_s  check_s   total_s    net_s
+eded9bb4f   restored  45.120962 6.028810 1.333573 51.149771 49.816198
+            manual    42.397988 5.058359 0.393850 47.456346 47.062496
+
+One-minute load at start/end 6.69 / 10.91. Restored 33.651 ms and
+12,171 bytes per frame, manual 31.221 ms and 12,205 bytes per frame.
+Unchanged counts (4,321 and 1), package sizes and maximum errors.
+Same combined run: 8,174 passed, 1 skipped (composed scene not yet
+written), 23 expected failures, all five SUPPORTED hashes unchanged.
