@@ -2194,7 +2194,10 @@ class _Working:
         instants = [(c, n) for (a, b), c, n in clips if a == b == k]
         if phase in (FRAME, FIRST_FRAME):
             return k
-        if phase == WAIT_ENTRY:  # after the body's sets, before anything the wait's frames begin
+        if phase == WAIT_ENTRY:
+            # A deviation from C3's phase rule, accepted by C3: a value set at once at k is served here (only an
+            # animation starting at k is refused), since the wait's entry call follows the body's sets, so right(k)
+            # is the value there (the read table's row 7 at E).
             if starts:
                 return self._unserved(f"{_change_text(*starts[0])} starts at frame {k}, after the wait's entry call "
                                       "there")
