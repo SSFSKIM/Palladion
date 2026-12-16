@@ -7320,7 +7320,7 @@ TEST(SpeculativeRelease, AReleaseCountedByTheCoreCarriesTheBitAndAHeldOneCountsO
         ASSERT_EQ(b.countsReleases(), !core);
         (void)b.takeReleasedHere();
         const ReleaseCounts c0 = releaseCounts(b);
-        const detail::Allocation spec = backendMade(b, 4 * KiB, true), kept = backendMade(b, 2 * KiB, false);
+        detail::Allocation spec = backendMade(b, 4 * KiB, true), kept = backendMade(b, 2 * KiB, false);
         ASSERT_EQ(detail::freeAsReclaimed(f.d(), kept), 0u);
         ASSERT_EQ(detail::freeAsReclaimed(f.d(), spec), 0u);
         const ReleaseCounts c1 = releaseCounts(b);
@@ -7331,7 +7331,7 @@ TEST(SpeculativeRelease, AReleaseCountedByTheCoreCarriesTheBitAndAHeldOneCountsO
         EXPECT_EQ(r.speculative, 4 * KiB);
 
         // Held: a submission in flight names it (holdFrees), so the free answers its serial and releases nothing.
-        const detail::Allocation late = backendMade(b, 16 * KiB, true), plain = backendMade(b, 1 * KiB, false);
+        detail::Allocation late = backendMade(b, 16 * KiB, true), plain = backendMade(b, 1 * KiB, false);
         Builder g;
         g.compute({{g.scratch(), W, kStageCompute}});
         const PassGraph graph = g.build();
@@ -7343,6 +7343,10 @@ TEST(SpeculativeRelease, AReleaseCountedByTheCoreCarriesTheBitAndAHeldOneCountsO
         f.t->holdFrees(s);
         EXPECT_EQ(detail::freeAsReclaimed(f.d(), late), s);
         EXPECT_EQ(detail::freeAsReclaimed(f.d(), plain), s);
+        // What the core keeps to ask again is what is asked again below: the bit must survive in it.
+        EXPECT_TRUE(late.speculative) << "the core's held record lost the bit";
+        EXPECT_FALSE(plain.speculative);
+        ASSERT_NE(late.id, 0u);
         const ReleaseCounts c2 = releaseCounts(b);
         EXPECT_EQ(c2.bytes, c1.bytes) << "a held free counted as released";
         EXPECT_EQ(c2.speculative, c1.speculative);
@@ -7353,6 +7357,7 @@ TEST(SpeculativeRelease, AReleaseCountedByTheCoreCarriesTheBitAndAHeldOneCountsO
         const ReleaseCounts c3 = releaseCounts(b);
         EXPECT_EQ(detail::freeAsReclaimed(f.d(), late), 0u);
         EXPECT_EQ(detail::freeAsReclaimed(f.d(), plain), 0u);
+        EXPECT_EQ(late.id, 0u) << "freed, and still kept to ask again";
         const ReleaseCounts c4 = releaseCounts(b);
         EXPECT_EQ(c4.bytes - c3.bytes, 17 * KiB);
         EXPECT_EQ(c4.speculative - c3.speculative, 16 * KiB) << "the bit did not reach the late release";

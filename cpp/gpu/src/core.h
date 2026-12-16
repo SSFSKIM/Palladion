@@ -215,11 +215,11 @@ struct Allocation {
     std::byte* cpu = nullptr;  // mapped kinds
     uint64_t bytes = 0;
     MemKind kind = MemKind::Scratch;
-    uint64_t texture = 0;  // a texture allocation (BackendImpl::allocateTexture): the backend's texture object
     // Memory a call made and never published, going to its free because that call was refused or undone: its release
     // is no memory coming back to anyone who waits (BackendImpl::releasedSpeculative). Only the core sets it; a backend
-    // reads it at free() and carries it to the release.
+    // reads it at free() and carries it to the release. Beside `kind`, in its padding: the record's size is unchanged.
     bool speculative = false;
+    uint64_t texture = 0;  // a texture allocation (BackendImpl::allocateTexture): the backend's texture object
 };
 
 // One upload of a submission's head: a staged copy into a resident range.
@@ -599,8 +599,9 @@ Core& coreOf(Device&);
 BackendImpl& backendOf(Device&);
 // Testing: `a` freed as the reclaim step frees a retired allocation (the backend asked, and the release counted by the
 // core for a backend that does not count its own), with no lock of the layer's held. The serial the backend answered
-// (0: freed). For an allocation the test made on the backend itself, so the core's own accounting never held it.
-Serial freeAsReclaimed(Device&, const Allocation& a);
+// (0: freed), and `a` replaced by what the core keeps to ask again (none once freed). For an allocation the test made
+// on the backend itself, so the core's own accounting never held it.
+Serial freeAsReclaimed(Device&, Allocation& a);
 // Testing: the fills' and copies' byte ranges a recording tracks for unguarded bump headers.
 size_t trackedByteWrites(Recording&);
 // Testing: credits past what a budget had charged (a core bug; a build with assertions aborts at the first).

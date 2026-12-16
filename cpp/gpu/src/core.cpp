@@ -5879,10 +5879,12 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const D
 
 Core& coreOf(Device& d) { return static_cast<DeviceImpl&>(d); }
 BackendImpl& backendOf(Device& d) { return *static_cast<DeviceImpl&>(d).backend_; }
-Serial freeAsReclaimed(Device& d, const Allocation& a) {
+Serial freeAsReclaimed(Device& d, Allocation& a) {
     DeviceImpl::Retired r;
     r.alloc = a;
-    return static_cast<DeviceImpl&>(d).freeNow({r}).front().after;
+    const DeviceImpl::Retired left = static_cast<DeviceImpl&>(d).freeNow({r}).front();
+    a = left.alloc;
+    return left.after;
 }
 size_t trackedByteWrites(Recording& r) {
     auto& ri = static_cast<RecordingImpl&>(r);
