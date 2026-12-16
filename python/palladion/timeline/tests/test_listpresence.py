@@ -362,17 +362,57 @@ def test_a_succession_holding_a_succession_is_decided_by_the_model() -> None:
 def test_a_nested_successions_later_member_takes_its_source_off_at_its_own_set_up(pld_ir) -> None:
     """The reader's case: the outer Succession's second member is a Succession whose own
     later member replaces `a`; Manim draws `a` until that member's set-up at frame 60, not
-    from the inner Succession's set-up at frame 30."""
+    from the inner Succession's set-up at frame 30. Both FadeOuts' objects stay faded until
+    the play's clean-up (V5's shape A row `reader`, the pinned release on palladion-cpu)."""
     s = TL.Scene(fps=30)
     a, b, c, t = P.Square(), P.Circle(), P.Dot(), P.Triangle()
     s.add(a, b, c)
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=1), P.Succession(
         P.FadeOut(c, run_time=1), P.ReplacementTransform(a, t, run_time=1))))
     assert _stop_of(s) is None
-    shown = _shown(pld_ir, s)
+    shown = _shown(pld_ir, s)[:90]
+    assert _runs(shown) == [[3, 30], [2, 30], [1, 30]]
     assert shown[45] == [(0.0, 1.0), (0.5, 0.5)]  # a, and c fading
-    assert shown[59][-1] == (0.0, 1.0)  # a, still drawn
-    assert len(shown[75]) == 1  # the morph alone
+    assert shown[59] == [(0.0, 0.0), (0.0, 1.0)]  # a, still drawn
+    assert shown[75] == [(0.0, 1.0)]  # the morph alone
+
+
+def test_a_succession_members_remover_keeps_its_object_faded_until_the_plays_clean_up(pld_ir) -> None:
+    """Manim's FadeOut restores its object (`interpolate(0)`) in its `clean_up_from_scene`,
+    after taking it off; a Succession's member is finished at its hand-off and cleaned up
+    only when the play ends, so `b` stays faded out, not drawn whole, until then (the
+    reader's row shows it for a FadeOut ending at frame 30 of 90)."""
+    s = TL.Scene(fps=30)
+    a, b, c = P.Square(), P.Circle(), P.Dot()
+    s.add(a, b, c)
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b), P.Indicate(a)))
+    shown = _shown(pld_ir, s)
+    assert _runs(shown[:60]) == [[3, 30], [2, 30]]  # b faded out from frame 30 on
+    assert shown[45] == [(0.0, 1.0), (1.0, 1.0)]
+
+
+def test_a_remover_in_a_succession_inside_a_group_is_cleaned_up_at_the_groups_end(pld_ir) -> None:
+    """The Succession ends at frame 60 of the group's 90: Manim cleans up its FadeOut when
+    the play ends, so `b` stays faded out from 60 to 90."""
+    s = TL.Scene(fps=30)
+    a, b, c = P.Square(), P.Circle(), P.Dot()
+    s.add(a, b, c)
+    s.timeline = TL.Sequential(P.AnimationGroup(P.Succession(P.Indicate(c), P.FadeOut(b)),
+                                                P.Indicate(a, run_time=3)))
+    shown = _shown(pld_ir, s)
+    assert _runs(shown[:90]) == [[3, 60], [2, 30]]
+    assert shown[75] == [(0.0, 1.0), (1.0, 1.0)]
+
+
+def test_a_remover_whose_object_a_later_member_plays_still_builds(pld_ir) -> None:
+    """A later member of the Succession playing the remover's object keeps the restore at
+    the remover's own end, as before (a hold to the clean-up would write over that member's
+    clips): the scene builds."""
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    s.add(a, b)
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b), P.FadeIn(b)))
+    assert pld_ir.build(s).returncode == 0
 
 
 @pytest.mark.parametrize("inner,first", [("indicate", "fade_out"), ("fade_transform", "indicate")])
