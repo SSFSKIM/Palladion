@@ -583,10 +583,11 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
     const std::string_view kind = line.substr(0, sp);
     const bool is_chain = kind == "chain-verdict";
     const bool is_verdict = kind == "verdict" || is_chain;
-    const bool is_clear = kind == "guard-clear";
+    const bool negative = kind == "guard-refusal";
+    const bool is_receipt = negative || kind == "guard-clear";
     const auto next = static_cast<std::size_t>(line.data() - text.data()) + line.size() + 1;
     if (kind == kMagic) return fail("concatenated calibration artifacts");
-    if ((is_verdict || is_clear || kind == "pending") && r.version < 3) return fail(std::string(kind) + " requires version 3");
+    if ((is_verdict || is_receipt || kind == "pending") && r.version < 3) return fail(std::string(kind) + " requires version 3");
     if (kind == "refused") {
       // Version 2's one line after the end: the guard voided the run after it measured.
       if (r.version < 2) return fail("a refused line in a version-1 artifact (refused is version 2's)");
@@ -594,9 +595,9 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
       if (refused) return fail("a second refused line");
     } else if (refused) {
       return fail("a line after the refused line");
-    } else if (is_clear) {
-      if (!ended || !sweep_seen) return fail("guard-clear before the sweep verdict");
-      if (next > text.size()) return fail("unterminated guard-clear");
+    } else if (is_receipt) {
+      if (!ended || !sweep_seen) return fail("guard receipt before the sweep verdict");
+      if (next > text.size()) return fail("unterminated guard receipt");
     } else if (is_verdict) {
       if (!ended) return fail("a verdict before the end line");
       if (next > text.size()) return fail("an unterminated " + std::string(kind));
@@ -617,27 +618,38 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
       if (run_id != r.run_id) return fail("pending run id mismatch");
       pending = true;
       continue;
-    } else if (is_clear) {
+    } else if (is_receipt) {
       const auto scope = f.take("scope").value_or("");
       const auto seal = f.take("digest").value_or("");
       const auto receipt = f.take("verdict").value_or("");
       const auto attempt = scope == "chain" ? f.take("attempt").value_or("") : std::string_view{};
       if (const std::string e = f.finish(); !e.empty()) return fail(e);
-      if (seal != r.sweep_digest) return fail("guard-clear sweep digest mismatch");
+      if (seal != r.sweep_digest) return fail("guard receipt sweep digest mismatch");
       if (scope == "sweep") {
         if (r.sweep_cleared) return fail("sweep already guard-cleared");
-        if (receipt != r.sweep_verdict_digest) return fail("guard-clear sweep verdict digest mismatch");
+        if (receipt != r.sweep_verdict_digest) return fail("guard receipt sweep verdict digest mismatch");
+      } else if (scope == "chain") {
+        if (!chain || (!r.sweep_cleared && !(negative && r.inline_chain)))
+          return fail("chain receipt before chain verdict or sweep clearance");
+        if (r.chain_cleared) return fail("chain already guard-cleared");
+        if (attempt != r.chain_attempt) return fail("guard receipt chain attempt mismatch");
+        if (receipt != r.chain_verdict_digest) return fail("guard receipt chain verdict digest mismatch");
+      } else {
+        return fail("unknown guard receipt scope");
+      }
+      if (negative) {
+        const bool failed = scope == "chain" ? std::get<Chain>(key) == Chain::Fail : std::get<Sweep>(key) == Sweep::Fail;
+        if (!failed) return fail("guard-refusal names a passing verdict");
+        // Terminal for publication, but not a voided measurement: preserve the fit and the recorded reason.
+        std::get<Guard>(key) = Guard::Refused;
+        reasons.guard = scope == "chain" ? reasons.chain : reasons.sweep;
+        refused = true;
+      } else if (scope == "sweep") {
         std::get<SweepClear>(key) = SweepClear::Present;
         r.sweep_cleared = true;
-      } else if (scope == "chain") {
-        if (!chain || !r.sweep_cleared) return fail("chain guard-clear before chain verdict or sweep clearance");
-        if (r.chain_cleared) return fail("chain already guard-cleared");
-        if (attempt != r.chain_attempt) return fail("guard-clear chain attempt mismatch");
-        if (receipt != r.chain_verdict_digest) return fail("guard-clear chain verdict digest mismatch");
+      } else {
         std::get<ChainClear>(key) = ChainClear::Present;
         r.chain_cleared = true;
-      } else {
-        return fail("unknown guard-clear scope");
       }
       continue;
     } else if (is_verdict) {
@@ -867,25 +879,29 @@ bool clear_calibration_guard(const std::string& path, bool chain_only, std::stri
   if (!reading.artifact)
     return refuse(reading.status.state == CalibrationState::Pending ? "artifact not sealed" : reading.error);
   const auto& a = *reading.artifact;
-  if (a.refused) return refuse("artifact marked refused");
+  if (std::get<verdict::Guard>(reading.key) == verdict::Guard::Refused) return refuse("artifact marked refused");
   if (a.version != 3) return refuse("legacy artifact has no guard-clear record");
   if (chain_only ? a.chain_cleared : a.sweep_cleared) return refuse("already guard-cleared");
   if (a.sweep_verdict_digest.empty()) return refuse("no sweep verdict");
   if (chain_only && (!a.sweep_cleared || a.inline_chain)) return refuse("expected a cleared sweep awaiting a separate chain");
   if ((chain_only || a.inline_chain) && a.chain_verdict_digest.empty()) return refuse("no chain verdict");
-  if (refusal_only) {
-    // Check the recorded outcome of this job, not a reason string or an earlier job's failure.
-    const bool failed_sweep = !chain_only && std::get<verdict::Sweep>(reading.key) == verdict::Sweep::Fail;
-    const bool failed_chain = (chain_only || a.inline_chain) && std::get<verdict::Chain>(reading.key) == verdict::Chain::Fail;
-    if (!failed_sweep && !failed_chain) return refuse("no negative verdict for this job");
-  }
-  const auto line = [&](const std::string& scope, const std::string& receipt) {
-    return "guard-clear scope=" + scope + (scope == "chain" ? " attempt=" + a.chain_attempt : "") +
-           " digest=" + a.sweep_digest + " verdict=" + receipt + "\n";
+  // The receipt for a failed job names only a failed verdict. Never issue a transferable clearance
+  // for the other half of a mixed pair, even when the caller didn't request refusal-only mode.
+  const bool failed_sweep = !chain_only && std::get<verdict::Sweep>(reading.key) == verdict::Sweep::Fail;
+  const bool failed_chain = (chain_only || a.inline_chain) && std::get<verdict::Chain>(reading.key) == verdict::Chain::Fail;
+  const auto line = [&](bool chain, bool negative) {
+    return std::string(negative ? "guard-refusal scope=" : "guard-clear scope=") +
+           (chain ? "chain attempt=" + a.chain_attempt : "sweep") + " digest=" + a.sweep_digest +
+           " verdict=" + (chain ? a.chain_verdict_digest : a.sweep_verdict_digest) + "\n";
   };
   std::string lines = "\n";  // even an unterminated diagnostic note cannot swallow the receipt
-  if (!chain_only) lines += line("sweep", a.sweep_verdict_digest);
-  if (chain_only || a.inline_chain) lines += line("chain", a.chain_verdict_digest);
+  if (failed_sweep || failed_chain) {
+    lines += line(!failed_sweep, true);
+  } else {
+    if (refusal_only) return refuse("no negative verdict for this job");
+    if (!chain_only) lines += line(false, false);
+    if (chain_only || a.inline_chain) lines += line(true, false);
+  }
   return append(path, lines) || refuse("cannot append guard-clear");
 }
 
