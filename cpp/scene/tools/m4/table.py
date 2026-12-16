@@ -194,13 +194,16 @@ def threads_table():
     if not keys:
         return
     print("\n### threads\n")
-    print("| package | steps | threads | seeds | N1 / production (frames a second), median of seeds (each seed) "
+    print("N1's laps: 1 is the whole block, each worker's cold first frame and the release's skew included (M4's slices "
+          "of 2026-12-16); more is warm describes, every lap counted (`pld-scene threads --laps`).\n")
+    print("| package | steps | N1 laps | threads | seeds | N1 / production (frames a second), median of seeds (each seed) "
           "| scaling from 1 thread, production | scaling, N1 | N1 frames/s (median) | memo hits / misses, all workers |")
-    print("|---|---|---|---|---|---|---|---|---|")
+    print("|---|---|---|---|---|---|---|---|---|---|")
     for k in keys:
         if not one_state(k):
             continue
         per_t = defaultdict(dict)  # threads -> seed -> the seed's row: frames a second the median over its repeats
+        laps = sorted({o.get("laps", 1) for objs in rows[k].values() for obj in objs for o in obj if "deal" in o})
         for seed, objs in rows[k].items():
             by_t = defaultdict(list)
             for obj in objs:
@@ -220,7 +223,7 @@ def threads_table():
             hits = sum(w[m]["hits"] for o in r.values() for w in o["workers"] for m in ("geometry", "narrow", "cut", "lattice"))
             miss = sum(w[m]["misses"] for o in r.values() for w in o["workers"] for m in ("geometry", "narrow", "cut", "lattice"))
             each = ", ".join(f"{ratio[s]:.2f}" for s in sorted(ratio))
-            print(f"| {k[1]} | {k[2]} | {t} | {len(r)} | {med(list(ratio.values())):.2f} ({each}) | {med(sp):.2f} "
+            print(f"| {k[1]} | {k[2]} | {'/'.join(map(str, laps))} | {t} | {len(r)} | {med(list(ratio.values())):.2f} ({each}) | {med(sp):.2f} "
                   f"| {med(sn):.2f} | {med([o['frames_per_s']['n1'] for o in r.values()]):.0f} | {hits} / {miss} |")
     state_note(keys)
 

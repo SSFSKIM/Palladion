@@ -6,21 +6,29 @@
 # host-alone slices.
 
 [[job]]
-# The frame program against the present evaluator on the packages `replay` keeps on this host
-# (<scene>/run/scene.pldn), with the self-check on: `pld-scene verify --all-modes` and `pld-scene sheet` on each scene of
-# examples/SUPPORTED; the workloads of D9 built here and verified the same way, the long ones over their first frames;
-# and D2's tripwire on the mirrored regions of cpp/eval/ with D19's readers' census
-# (cpp/scene/tools/m4/scene_values.sh). Its summary is scene-values.txt in the artifacts.
+# The frame program against the present evaluator, with the self-check on (cpp/scene/tools/m4/scene_values.sh):
+# `pld-scene verify --all-modes` and `pld-scene sheet` on each scene of examples/SUPPORTED as `replay` kept it
+# (<scene>/run/scene.pldn); the workloads of D9 built here and verified the same way; D2's tripwire on the mirrored
+# regions of cpp/eval/ with D19's readers' census. Its summary is scene-values.txt in the artifacts.
+# What each host runs (C12's recommendation, placed by the Phase 1 writer, 2026-12-16): `cross` runs everything in full
+# (about 7-9 minutes); `mac` runs the SUPPORTED scenes in full and each workload over its first frames
+# (`--workload-frames first`) with no tripwire (`--no-tripwire`; `unit` runs it on mac), about 1.5-2 minutes of the
+# mini's one slot in place of 6-7. Parity: what mac alone proves is that a description's bytes equal production's
+# on arm64 under Apple's toolchain (floating-point contraction, the NEON hash path, the standard library's
+# containers), which every frame of every mode exercises, so a workload's first frames keep each of its paths under
+# that proof. What moved to cross: the workloads' later frames (the kept-record and adoption paths over many
+# frames), logic that is the same on both architectures and that cross runs in full on both hosts' packages.
 name = "scene-values"
 hosts = ["mac"]
 needs = ["build"]
 consumes = [{ job = "replay", hosts = ["mac"] }]
-run = 'bash cpp/scene/tools/m4/scene_values.sh "$PALLADION_ARTIFACTS" "$PALLADION_GATE_INPUTS/replay/mac/replay"'
+run = 'bash cpp/scene/tools/m4/scene_values.sh --workload-frames first --no-tripwire "$PALLADION_ARTIFACTS" "$PALLADION_GATE_INPUTS/replay/mac/replay"'
 groups = ["premerge"]
 timeout = 60
 
 [[job]]
-# The same on Linux over both hosts' packages: what `replay` kept on `mac` and on `l4`, each verified here.
+# The same on Linux over both hosts' packages, everything in full: what `replay` kept on `mac` and on `l4`, each
+# verified here.
 name = "scene-values"
 hosts = ["cross"]
 consumes = [{ job = "replay", hosts = ["mac", "l4"] }]

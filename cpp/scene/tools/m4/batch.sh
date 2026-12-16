@@ -14,7 +14,8 @@
 #   random   the same rows at random access (`--order random`, the same asked frames on every seed); 12 seeds
 #   floor    the same packages at 1 step: random access, every step varying, no memo; 12 seeds
 #   threads  `threads` from 1 thread to every core on W-math, the camera scene, vertex_form and the morph scene, at
-#            1 and 8 steps; 3 seeds
+#            1 and 8 steps, N1's side over M4_THREAD_LAPS laps of each worker's block (default 20: warm describes;
+#            1 is the whole block with each worker's cold first frame, as the slices of 2026-12-16 ran); 3 seeds
 #   open     `open` (its first frame at 1 step) and `sheet` (12 frames, cold) on every package; 12 seeds
 #   reruns   `reruns` on foundation_seams' read-driven plot and its base at 1 and 8 steps: counts, untimed; 1 seed
 # Launch parameters, not properties of the links: M4_SEEDS, the link seeds a block uses (a list and ranges, "1-6 9";
@@ -185,7 +186,7 @@ for blk in $BLOCKS; do
         verdict) for st in 1 8; do armed verdict "$p" "$st" "$seed" "$r" cost "$f" --steps $st $(frames_of $p); done ;;
         random) for st in 1 8; do armed random "$p" "$st" "$seed" "$r" cost "$f" --steps $st --order random $(frames_of $p); done ;;
         floor) armed floor "$p" 1 "$seed" "$r" cost "$f" --steps 1 --order random --every-step --no-memo $(frames_of $p) ;;
-        threads) for st in 1 8; do row $blk "threads-$p-s$st-seed$seed-r$r" "$seed" threads "$f" --steps $st $(frames_of $p); done ;;
+        threads) for st in 1 8; do row $blk "threads-$p-s$st-seed$seed-r$r" "$seed" threads "$f" --steps $st --laps "${M4_THREAD_LAPS:-20}" $(frames_of $p); done ;;
         open) row $blk "open-$p-seed$seed-r$r" "$seed" open "$f" --steps 1 --frames 0:1
               row $blk "sheet-$p-seed$seed-r$r" "$seed" sheet "$f" ;;
         reruns) for st in 1 8; do row $blk "reruns-$p-s$st-seed$seed-r$r" "$seed" reruns "$f" --steps $st; done ;;

@@ -1,6 +1,8 @@
 #!/bin/bash
 # N1's scene-values gate job (the plan's D14; ci/jobs.d/n1.toml), from the checkout root inside tools/env:
-#   scene_values.sh <out dir> <package root>...
+#   scene_values.sh [--workload-frames full|first] [--no-tripwire] <out dir> <package root>...
+# --workload-frames first verifies each D9 workload over its first frames only (the frame lists below), and
+# --no-tripwire leaves the tripwire to `unit`: the mac job's share (ci/jobs.d/n1.toml says why); the defaults run all.
 # Each package root holds the scenes of examples/SUPPORTED as `replay` keeps them (<root>/<scene>/run/scene.pldn) or
 # as files (<root>/<scene>.pldn). With the self-check on (PALLADION_SELF_CHECK=1): for each root and scene,
 # `pld-scene verify --all-modes` and `pld-scene sheet`; the workloads of D9 built here (static_paths at 10^4, the
@@ -10,6 +12,15 @@
 # output beside it; exits 1 when any check failed. Packages built here go to a scratch directory removed at the end.
 set -u
 cd "$(dirname "$0")/../../../.." || exit 1
+WFRAMES=full; TRIPWIRE=1
+while [ $# -gt 0 ]; do
+  case $1 in
+    --workload-frames) WFRAMES=$2; shift 2 ;;
+    --no-tripwire) TRIPWIRE=0; shift ;;
+    *) break ;;
+  esac
+done
+case $WFRAMES in full|first) ;; *) echo "scene_values: --workload-frames full|first"; exit 2 ;; esac
 OUT=$1; shift; mkdir -p "$OUT/logs"
 [ $# -gt 0 ] || { echo "scene_values: no package root"; exit 2; }
 B=build/release
@@ -29,7 +40,7 @@ cmake --preset release > "$OUT/logs/configure.txt" 2>&1 &&
   { note "FAIL build"; tail -20 "$OUT/logs/build.txt"; exit 1; }
 export PALLADION_SELF_CHECK=1
 
-check tripwire $B/cpp/scene/pld_scene_test --gtest_filter='Mirrors.*:ReadersCensus.*'
+[ $TRIPWIRE = 1 ] && check tripwire $B/cpp/scene/pld_scene_test --gtest_filter='Mirrors.*:ReadersCensus.*'
 
 n=0
 for root in "$@"; do
@@ -57,8 +68,14 @@ env -u PYTHONDONTWRITEBYTECODE python3 -m compileall -q python/palladion > /dev/
   $B/cpp/ir/pld-ir build "$W/leaf-time.wire" -o "$W/leaf-time.pldn" &&
   $B/cpp/ir/pld-ir build "$W/leaf-read.wire" -o "$W/leaf-read.pldn"; } > "$OUT/logs/workloads-build.txt" 2>&1 ||
   { note "FAIL workloads-build"; FAILED=1; }
-for w in "static_paths 0:60" "w_math 0:240" "glyph_tiling_715_glyph 0:24" "glyph_tiling_7143_glyph 0:4" \
-         "leaf-time" "leaf-read"; do
+if [ $WFRAMES = full ]; then
+  WL=("static_paths 0:60" "w_math 0:240" "glyph_tiling_715_glyph 0:24" "glyph_tiling_7143_glyph 0:4" "leaf-time" "leaf-read")
+else
+  WL=("static_paths 0:6" "w_math 0:24" "glyph_tiling_715_glyph 0:4" "glyph_tiling_7143_glyph 0:1" "leaf-time 0:12"
+      "leaf-read 0:12")
+fi
+note "workloads: $WFRAMES frames; tripwire: $( [ $TRIPWIRE = 1 ] && echo run || echo left to unit)"
+for w in "${WL[@]}"; do
   set -- $w
   f=$W/$1.pldn; [ -f "$f" ] || { note "FAIL $1: not built"; FAILED=1; continue; }
   check "$1-verify" $B/bin/pld-scene verify "$f" --all-modes ${2:+--frames $2}
