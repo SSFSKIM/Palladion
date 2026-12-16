@@ -33,6 +33,9 @@ elif [[ ${1-} == --groups ]]; then
 elif [[ ${1-} == --native ]]; then
     source=("$p/native.c")
     driver=native
+elif [[ ${1-} == --lag ]]; then
+    source=("$p/lag_test.c")
+    driver=lag_test
 fi
 cc -std=c11 -O2 -Wall -Wextra -Werror -shared -fPIC -I"$prefix/include" "${source[@]}" \
    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lavformat -lavcodec -lavutil -o "$PALLADION_RUNTIME_DIR/bridge.so"
