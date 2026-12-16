@@ -89,5 +89,13 @@ def test_the_remedy_for_a_held_write_is_the_unscaled_settings():
     def half_given(a):
         return ChangeSpeed(P.Write(a, run_time=2), {0: 1})
 
-    with pytest.raises(NotImplementedError, match=r"TRANSFORM_DEFAULT.*run_time=2.*lag_ratio=0.2"):
-        _write_after_morph(15, half_given)
+    # Manim 0.20.1 caps Write's lag at 0.2: 15 changes only the duration,
+    # whereas at 25 members the default lag falls to 4 / 25.
+    assert _write_after_morph(15, half_given)
+    with pytest.raises(NotImplementedError, match=r"TRANSFORM_DEFAULT.*run_time=2.*lag_ratio=0.16"):
+        _write_after_morph(25, half_given)
+
+    def both_given(a):
+        return ChangeSpeed(P.Write(a, run_time=2, lag_ratio=0.16), {0: 1})
+
+    assert _write_after_morph(25, both_given)

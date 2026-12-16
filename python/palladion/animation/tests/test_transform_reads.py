@@ -18,13 +18,13 @@ def scene(*handles, timeline):
 
 
 @pytest.mark.parametrize("moved", ["source", "target"])
-def test_a_later_box_belongs_to_the_result_not_the_endpoint(moved, pld_ir):
+def test_a_later_box_belongs_to_the_result_not_the_endpoint(moved, pld_ir, tmp_path):
     x, target = P.Square(), P.Circle().shift(2 * P.UP)
     label = P.Dot(key="marker")
     shift = x if moved == "source" else target
     s = scene(x, label, target, timeline=P.Sequential(
         Transform(x, target), shift.animate.shift(P.RIGHT), label.animate.move_to(x)))
-    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    ev = Evaluated(pld_ir, s, tmp_path)
     pts = ev.points("marker", 30)
     expected = 2 * P.UP + (P.RIGHT if moved == "source" else 0.)
     np.testing.assert_allclose((pts.min(0) + pts.max(0)) / 2, expected, atol=1e-6)
