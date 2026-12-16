@@ -203,3 +203,69 @@ sweep and the largest linear RMS discrepancy was below 1e−16 (not bit
 identity). Refused rows only check finite fallback energy and count its
 work. The cap is diagnostic, not a bound on overall memory or a reason
 to switch methods in motion: abrupt bias/noise changes would be visible.
+
+## Experiment D — a finite, moving mirror and a moved lamp
+
+[Physical and unfolded arms](relay.h). Test one reflected contribution.
+An ideal planar mirror at z=3.3 relays an upward-emitting rectangle at z=1.2
+to the same glossy receivers. Its image lies at H=5.4. It cannot be treated
+as an ordinary direct light: a path can miss the moving finite mirror or be
+blocked on **either** segment. The geometry ensures the outbound ray cannot
+intersect the lamp itself. The primary eye is below the ceiling; its own
+segment is tested against the moving cards.
+
+Reflect into the same virtual light plane. Every opaque card between the
+receiver and ceiling is an outbound blocker. Every card **above the lamp**
+also casts a reflected shadow: add its image at 2M−z. Each ray intersects
+the mirror at fraction M/H of the unfolded path. Project the finite mirror
+onto the light and intersect with the lamp; an empty window needs no solve.
+Clip the blocker-free trapezoids to this window before integrating. The
+mirror has unit reflectance, no diffuse component and no thickness. No
+environment, multiple reflections, glossy mirror or off-plane emitter.
+
+The experiment uses a fixed virtual-plane square [−1.7,1.7]². A change of
+source position, colour, surface material or eye direction can reuse the
+same aperture for a world point **if the entire requested window fits**.
+An escape solves afresh around the current lamp centre. That choice is
+determined by geometry and the fixed recipe, never cache contents.
+Only shadows are cached: not light radiance, the visible window or display
+values. The miss policy does not extrapolate old occlusion as black or open.
+
+Both point controls know the same lamp/mirror intersection and use uniform
+and glossy draws restricted to it. They test outgoing and returning physical
+segments. The independent quadrature clips directly on those physical
+segments along each row, merges blocked intervals, and uses composite
+four-point Gauss in each gap. It computes direction from receiver to mirror
+and distance as the sum of segment lengths. Both sides share ideal-mirror
+geometry, point shading and the display transform.
+
+**The aperture remains useful, but the lobe approximation is now the
+limitation.** [Measurements](relay.txt), 50e03e72e jobs `oneleg` (mutation,
+exit 1), `relay`. Of 308,224 point checks, 115,429 were open, 112,584 missed
+the mirror, 50,963 hit a card going to it and 29,248 were blocked only
+on return. The first mismatch when the latter shadows were removed was
+at frame 0, site 0, sample 6.
+
+| Packed RMS / adjacent RMS | Base | Moved lamp + eye + material | Revision reveals |
+|---|---:|---:|---:|
+| 4096 vs 8192 oracle | .00/.00 | .066/.102 | .00 |
+| point64 | 1.64/1.99 | 2.15/2.91 | 2.11 |
+| point1024 | .32/.44 | .39/.56 | .41 |
+| analytic | .51/.47 | .61/.51 | .65 |
+
+The 1024-draw control beats analytic on displayed RMS for both shots.
+It loses on linear RMS at base (.000666 vs .000346) but wins on the
+revision (.000453 vs .000821). The reference's corresponding linear
+deltas were .0000036/.0000022. 11/12 base/revision motion reveals.
+
+149 initial points (180,336 logical bytes plus 5,760 directory). 141
+of 152 revised points reused the aperture exactly against their own
+fresh analytic calculation, 11 needed a solve. Six windows escaped;
+four had prior slots, **all four** changed packed values under invalid
+reuse (up to 1.15 RGB RMS codes). No empty windows here. 12 initial
+setups, seven additional setups across the revision, 362 map comparisons
+each. Each cold solve averaged 205 segment pairs, 686 visits, 1,101
+sort comparisons. Every visible point still scans 25 source trapezoids
+on average and pays cropping, 102 angular integrals (p99 184) and peak
+evaluation. Contrast 415 physical card tests and 38 BRDF evaluations
+at 64 draws, 6,649 and 611 at 1,024 draws. Not a cost equivalence.
