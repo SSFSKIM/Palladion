@@ -1,5 +1,6 @@
 // CPU-only. No SDK, device or third-party dependency. Run at the repository root.
 #include "swept_area.h"
+#include "scan.h"
 #include <iomanip>
 #include <numeric>
 
@@ -67,6 +68,7 @@ void compare(string label,const Result& row,const Result& ref,const Result& open
     if(ids && mismatch) throw runtime_error("opening picks disagree");
 }
 
+bool sliced=false;
 void study(Crop c,int space,int time) {
     cout<<"crop "<<c.name<<" xy "<<c.x<<" "<<c.y<<" local frames "<<c.first<<"+"<<c.length
         <<" reference "<<space<<"x"<<space<<" x "<<time<<endl;
@@ -77,12 +79,21 @@ void study(Crop c,int space,int time) {
         return run(c,[&](int f,Counts& w){return swept(c,f,g,w,order,parts);});
     };
     auto opening=uniform(1,2);
-    auto ref=uniform(time,space,true,false);
+    auto scanRef=[&](int n,int order) {
+        return run(c,[&](int i,Counts& w){return scan(c,i,n,order,w);});
+    };
+    auto ref=sliced?scanRef(time,3):uniform(time,space,true,false);
     cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
           "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells areaPixels panels worstIndex massOps"<<endl;
-    compare("halfS",uniform(time,space/2,true,false),ref,opening,false);
-    compare("halfT",uniform(time/2,space,true,false),ref,opening,false);
-    if(primitiveSide){
+    if(sliced) {
+        compare("GL2",scanRef(time,2),ref,opening,false);
+        compare("halfT",scanRef(time/2,3),ref,opening,false);
+        compare("lattice",uniform(time,space,true,false),ref,opening,false);
+    } else {
+        compare("halfS",uniform(time,space/2,true,false),ref,opening,false);
+        compare("halfT",uniform(time/2,space,true,false),ref,opening,false);
+    }
+    if(primitiveSide && !sliced){
         primitiveSide=false;
         auto old=uniform(time,space,true,false);
         primitiveSide=true;
@@ -168,11 +179,13 @@ Crop band(int k,bool bottom){
 }
 int main(int argc,char**argv){
     if(argc<2) return 2;
-    if(string(argv[1])=="face"){
+    if(string(argv[1])=="face" || string(argv[1])=="scan"){
+        sliced=string(argv[1])=="scan";
         primitiveSide=true;
         argc--; argv++;
         if(argc<2) return 2;
         cout<<"triangle facing"<<endl;
+        if(sliced) cout<<"GL3 scanline reference, spatial grid denotes lattice control only"<<endl;
     }
     if(string(argv[1])=="light"){
         cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
