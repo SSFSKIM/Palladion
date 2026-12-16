@@ -506,6 +506,42 @@ def test_a_package_that_evaluates_a_served_value_otherwise_fails_by_name(pld_ir,
         bake.verify(got, other.package)
 
 
+def test_a_package_shorter_than_the_served_frames_fails_by_name(pld_ir, tmp_path):
+    """`pld-ir evaluate` refuses a range past the package's end before it prints a frame: that refusal is the
+    build's by name (the package has no such frame), not a failure of the tool."""
+    got, ev = _built(pld_ir, _ramps(gap=True), tmp_path)
+    last = got.served[-1]
+    past = dataclasses.replace(last, frame=last.frame + 1000, at=last.at + 1000)
+    with pytest.raises(DiagnosticError, match=rf"BAKE_SERVED_READ_DIFFERS: the bake gave a step value of "
+                                              rf"Tracker\['t'\] at frame {past.frame}, and the package built has "
+                                              rf"no frame {past.at}\."):
+        bake.verify(dataclasses.replace(got, served=(*got.served, past)), ev.package)
+    with pytest.raises(RuntimeError, match="pld-ir dump") as other:  # any other failure: the tool's own
+        bake.verify(got, tmp_path / "missing.pldn")
+    assert not isinstance(other.value, DiagnosticError)
+
+
+def _fake_pld_ir(tmp_path, monkeypatch, line: str, err: str, code: int):
+    exe = tmp_path / "pld-ir"
+    dump = json.dumps({"composition": {"timing": {"root": 0}}, "baked": {"solved": [{"start": 0, "end": 0}]}})
+    exe.write_text(f"#!/bin/sh\nif [ \"$1\" = dump ]; then printf '%s\\n' '{dump}'; exit 0; fi\n"
+                   f"printf '%s\\n' '{line}'\necho '{err}' >&2\nexit {code}\n")
+    exe.chmod(0o755)
+    monkeypatch.setenv("PALLADION_PLD_IR", str(exe))
+
+
+def test_verify_reads_the_evaluation_to_its_end_and_checks_how_it_exits(tmp_path, monkeypatch):
+    """A tool that prints every frame asked and then fails is a failure: the stream is read to its end, where the
+    tool's exit is checked, never closed after the last frame wanted."""
+    v = bake.Served(0, "Tracker['t']", "value", 0, FRAME, "right", 0, (1.0, 0.0))
+    line = json.dumps({"frame": 0, "nodes": {"1": {"properties": {"value": ["0x1.0p+0", "0x0.0p+0"]}}}})
+    _fake_pld_ir(tmp_path, monkeypatch, line, "boom", 0)
+    bake.verify(bake.Samples((), (v,)), tmp_path / "p.pldn")  # it exits 0: accepted
+    _fake_pld_ir(tmp_path, monkeypatch, line, "boom", 3)
+    with pytest.raises(RuntimeError, match="boom"):
+        bake.verify(bake.Samples((), (v,)), tmp_path / "p.pldn")
+
+
 # -- the third compile: what it runs, and its nodes ---------------------------------------------------------------
 
 def test_the_compile_without_the_bakes_runs_no_step_and_no_do(pld_ir, monkeypatch):

@@ -220,9 +220,21 @@ def _pld_ir(what: str) -> str:
     return exe
 
 
+class _OutOfRange(RuntimeError):
+    """`pld-ir evaluate`'s refusal of a range of frames the package does not have (`frame`, the
+    first end it checked that is out of range): a package shorter than the frames asked."""
+
+    def __init__(self, message: str, frame: int):
+        super().__init__(message)
+        self.frame = frame
+
+
 def _evaluated_lines(exe: str, package: str, frames=None):
     """`pld-ir evaluate`'s lines for `package` (over `frames`, `(a, b)`, else the scene's),
-    streamed: `(frame, line)`, the line unparsed. Its process is ended when the stream is."""
+    streamed: `(frame, line)`, the line unparsed. Its process is ended when the stream is. A
+    range the package does not have raises `_OutOfRange` (the tool checks both ends before it
+    prints a frame); any other failure of the tool, a RuntimeError."""
+    import re
     import subprocess
     import tempfile
 
@@ -234,7 +246,11 @@ def _evaluated_lines(exe: str, package: str, frames=None):
                 yield line
             if proc.wait() != 0:
                 err.seek(0)
-                raise RuntimeError(f"pld-ir evaluate {package}: {err.read().decode(errors='replace').strip()}")
+                text = err.read().decode(errors="replace").strip()
+                out = re.fullmatch(r"pld-ir: frame (-?\d+) is out of range", text)
+                if out is not None:
+                    raise _OutOfRange(f"pld-ir evaluate {package}: {text}", int(out.group(1)))
+                raise RuntimeError(f"pld-ir evaluate {package}: {text}")
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -353,23 +369,51 @@ def verify(samples: Samples, package) -> None:
     if not served:
         return
     exe = _pld_ir("the build checks the values the bake gave its steps against the package it built")
+    last = _last_frame(exe, package)
+    past = next((v for v in served if v.at > last), None)
+    if past is not None:  # `pld-ir evaluate` gives a frame past the scene's end as its held values: refused first
+        raise _missing_frame(past)
     a, b = served[0].at, served[-1].at + 1
     wanted = {v.node for v in served}
-    j = 0
+    j = count = 0
     lines = _evaluated_lines(exe, str(package), (a, b))
     try:
-        for frame, line in zip(range(a, b), lines):
+        for frame, line in enumerate(lines, a):  # to the stream's end, where the tool's exit is checked
+            count += 1
+            if frame >= b:
+                raise RuntimeError(f"internal: pld-ir evaluate gave more than the {b - a} frames {a}:{b} asked")
             if j < len(served) and served[j].at != frame:
                 continue
             _verify_frame(served, j, frame, _properties(line, wanted))
             while j < len(served) and served[j].at == frame:
                 j += 1
+    except _OutOfRange as e:  # the package is shorter than the frames the bake served
+        v = next((v for v in served if v.at == e.frame), served[-1])
+        raise _missing_frame(v) from e
     finally:
-        lines.close()
-    if j < len(served):
-        raise _diagnostic("BAKE_SERVED_READ_DIFFERS",
-                          f"the bake gave a step {served[j].prop} of {served[j].key} at frame {served[j].frame}, "
-                          f"and the package built has no frame {served[j].at}.")
+        lines.close()  # early only where a value differs: the process is ended
+    if count != b - a or j < len(served):
+        raise _missing_frame(served[j] if j < len(served) else served[-1])
+
+
+def _last_frame(exe: str, package) -> int:
+    """The last frame of the built package: its root interval's solved end (the frame at the
+    scene's end, which `pld-ir evaluate` gives with the others)."""
+    import json
+    import subprocess
+
+    done = subprocess.run([exe, "dump", str(package)], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise RuntimeError(f"pld-ir dump {package}: {done.stderr.strip()}")
+    dump = json.loads(done.stdout)
+    root = dump["composition"]["timing"].get("root", 0)
+    return int(dump["baked"]["solved"][root]["end"])
+
+
+def _missing_frame(v: Served):
+    return _diagnostic("BAKE_SERVED_READ_DIFFERS",
+                       f"the bake gave a step {v.prop} of {v.key} at frame {v.frame}, and the package built has no "
+                       f"frame {v.at}.")
 
 
 def _verify_frame(served, j: int, frame: int, nodes: list) -> None:
