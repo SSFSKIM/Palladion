@@ -234,6 +234,11 @@ or rotate.
 - 19 [24] of those scenes reach the number through a group. The pinned `suspend_updating` is recursive by default,
   so the group's play suspends x too.
 
+**ApplyMethod or MoveToTarget of a follower inside an AnimationGroup or LaggedStart** (V5's;
+`am_follow.py` → `am_follow.md`). A follower is any name with an add_updater, an always_redraw result, `.always` or
+f_always earlier in the same function and not ended between. The result is 0 [0] scenes, 0 sites. `ApplyMethod`
+appears nowhere in the set, and none of `MoveToTarget`'s 38 source lines is a follower's inside either group.
+
 Runs, on palladion-eng2 under `~/c1/c3-v10-k1/` with nice 10:
 
 | run | start (load) | end | rc |
@@ -242,6 +247,7 @@ Runs, on palladion-eng2 under `~/c1/c3-v10-k1/` with nice 10:
 | `cmp_ad18.py` | 17:14:26Z (3.88) | 17:15:13Z | 0 |
 | `fn_all.py` (run 3; runs 1–2 superseded) | 17:34:14Z (2.93) | 17:40:18Z | 0 |
 | `fn_recount.py` | 17:42:54Z (22.69) | 17:43:45Z | 0 |
+| `am_follow.py` | 18:14:57Z (12.38) | 18:20:39Z | 0 |
 
 ## Runs (palladion-cpu, nice 10, each started below a one-minute load of 48 in the same command, own runtime directory)
 
@@ -302,4 +308,4 @@ Listed by sha256 in `raw.sha256`: the hand and shrink release records (`hand/rel
 - `owner/`: `owner_shapes.md` and `owner_shapes.jsonl`.
 - `ad14/`, `curves/`, `glyphs/`: V10's shape matches, filed here.
 - `wholeset/`: K1's whole-set shape matches (S as `AD18`'s named difference, the comparison with `AD18`, the
-  following number and V5's recount), each script beside its output.
+  following number, V5's recount and V5's ApplyMethod/MoveToTarget count), each script beside its output.
