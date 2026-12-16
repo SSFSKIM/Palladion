@@ -13,22 +13,43 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <span>
 #include <string>
 
+#include "palladion/gpu/gpu.h"
 #include "palladion/graph/exec.h"
 #include "palladion/ir/hash.h"
 
 namespace palladion::render::loop {
 
-// What the bytes are. Equal keys mean equal bytes, on every device, in every job.
-// (4) M3 may add texture entries; today a key names one buffer range.
+// What the bytes are and what they may serve. Equal keys mean equal bytes and equal capability, on every device, in
+// every job. (4) M3 may add texture entries; today a key names one buffer range.
 struct ResidentKey {
   ir::Hash content;            // the source's content hash (a package resource's hash)
   std::string layout;          // the client's layout id, e.g. "view3d.mesh.packed"
   std::uint32_t version;       // a changed layout takes a new version, never a new meaning
+  // What the range may serve: an Index range is allocated index-capable, so an indexed draw may read indices from it
+  // (gpu.h, Device::allocate); a Bytes range is allocated as every other range. It is part of the key because a hit
+  // skips measure: the same bytes requested both ways are two entries, and a hit never hands a pulled range to an
+  // indexed draw or an index range to a request for bytes.
+  gpu::ResidentUsage usage = gpu::ResidentUsage::Bytes;
+  friend bool operator==(const ResidentKey&, const ResidentKey&) = default;
+};
+
+// The hash every store keys entries by: all four fields. The content is a BLAKE3 hash already, so its first eight
+// bytes stand for it.
+struct ResidentKeyHash {
+  std::size_t operator()(const ResidentKey& k) const noexcept {
+    std::uint64_t content = 0;
+    std::memcpy(&content, k.content.bytes.data(), sizeof content);
+    std::size_t h = std::hash<std::string>{}(k.layout);
+    for (const std::uint64_t v : {content, std::uint64_t(k.version), std::uint64_t(k.usage)})
+      h ^= std::hash<std::uint64_t>{}(v) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    return h;
+  }
 };
 
 // What a miss needs: the size and the metadata, then the bytes. Both are deterministic functions of the key; measure may
@@ -53,6 +74,8 @@ class ResidentEntry {
  public:
   virtual ~ResidentEntry() = default;
   virtual const ResidentKey& key() const = 0;
+  // What the range may serve: its key's usage, which its allocation was made with.
+  gpu::ResidentUsage usage() const { return key().usage; }
   virtual std::uint64_t generation() const = 0;
   virtual std::span<const std::byte> metadata() const = 0;
   // Pins the range for this recording through N3's RecordContext::pin, and records the pin against the recording,
