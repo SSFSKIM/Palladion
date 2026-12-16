@@ -475,8 +475,9 @@ def test_every_call_the_producer_finds_lands_in_a_refused_run_or_is_refused_by_i
     over every updater-calls golden case and every reads-golden scene, traced on Manim's clock,
     each call the producer records is held by a run, and the scene is then refused with the runs,
     or held by none (`calls._Trace.uncovered`), and refused by itself unless the script's line
-    made it. None is left unaccounted. A scene refused before the producer runs (the admission,
-    or the compile's own refusal of a play it does not draw on that clock) is refused whole."""
+    made it. None is left unaccounted. A scene refused before the producer runs (the admission, an
+    updater that does not trace, or the compile's own refusal of a play it does not draw on that
+    clock) is refused whole."""
     seen = []
     real = manimsteps.refuse
 
@@ -487,10 +488,11 @@ def test_every_call_the_producer_finds_lands_in_a_refused_run_or_is_refused_by_i
         return real(compiler, schedule)
 
     monkeypatch.setattr(manimsteps, "refuse", refuse)
-    with bake._withheld(), pytest.raises((UpdaterRefused, NotImplementedError)) as err:
+    with bake._withheld(), pytest.raises((UpdaterRefused, NotImplementedError, DiagnosticError)) as err:
         make().to_wire()
     if not seen:
-        assert isinstance(err.value, NotImplementedError) or "is not admitted" in str(err.value), str(err.value)
+        assert isinstance(err.value, (NotImplementedError, DiagnosticError)) or "is not admitted" in str(err.value), \
+            str(err.value)
         return
     records, held, uncovered, runs = seen[-1]
     assert records == held + len(uncovered)
