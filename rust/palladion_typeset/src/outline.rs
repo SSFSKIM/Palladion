@@ -177,6 +177,8 @@ pub(crate) struct GlyphKey {
     font_data: usize,
     font_index: u32,
     pub glyph: u16,
+    /// Drawn with Computer Modern's outline where LaTeX sets one (LaTeX content).
+    cm: bool,
 }
 
 pub(crate) struct Glyph {
@@ -184,19 +186,21 @@ pub(crate) struct Glyph {
     pub font_name: Arc<str>,
 }
 
-/// A glyph's outline in em (1 em = the font's units per em), read once per process.
-pub(crate) fn glyph(instance: &FontInstance, id: u16) -> (GlyphKey, Arc<Glyph>) {
+/// A glyph's outline in em (1 em = the font's units per em), read once per process. In
+/// LaTeX content (`tex`) a glyph LaTeX sets as a Computer Modern character is that
+/// character's outline (crate::cm).
+pub(crate) fn glyph(instance: &FontInstance, id: u16, tex: bool) -> (GlyphKey, Arc<Glyph>) {
     let font = instance.font();
     static CACHE: OnceLock<Mutex<HashMap<GlyphKey, Arc<Glyph>>>> = OnceLock::new();
-    let key = GlyphKey { font_data: font.data().as_ptr() as usize, font_index: font.index(), glyph: id };
+    let key = GlyphKey { font_data: font.data().as_ptr() as usize, font_index: font.index(), glyph: id, cm: tex };
     let cache = CACHE.get_or_init(Default::default);
     if let Some(g) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return (key, g.clone());
     }
     let name: Arc<str> = font.post_script_name().unwrap_or_else(|| font.info().family.clone()).into();
-    // a glyph LaTeX sets as a Computer Modern character is drawn with that character's own
-    // outline (crate::cm); any other with the face's
-    let path = crate::cm::glyph(&name, id).unwrap_or_else(|| {
+    // in LaTeX content a glyph LaTeX sets as a Computer Modern character is drawn with that
+    // character's own outline (crate::cm); any other with the face's
+    let path = tex.then(|| crate::cm::glyph(&name, id)).flatten().unwrap_or_else(|| {
         let ttf = instance.ttf();
         let mut b = GlyphBuilder { path: Path::default(), scale: 1.0 / f32::from(ttf.units_per_em()) };
         ttf.outline_glyph(ttf_parser::GlyphId(id), &mut b);

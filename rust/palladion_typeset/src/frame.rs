@@ -42,6 +42,10 @@ pub(crate) struct RawItem {
 pub(crate) struct Output {
     pub origin: Point,
     pub em: f64,
+    /// LaTeX content (an equation, a Tex body), drawn with Computer Modern's own outlines
+    /// where LaTeX sets a Computer Modern character (crate::cm); a Text (Manim's Pango text,
+    /// drawn from the font file) keeps the face's.
+    pub tex: bool,
 }
 
 impl Output {
@@ -73,7 +77,7 @@ pub(crate) fn rgba(paint: &Paint) -> u32 {
 pub(crate) fn collect(frame: &Frame, ts: Affine, to_out: &Output, out: &mut Vec<RawItem>) -> Result<(), TsError> {
     let out_affine = to_out.affine();
     let mut missing = Vec::new();
-    timed(Phase::Walk, || walk(frame, ts, &out_affine, out, &mut 0, &mut missing));
+    timed(Phase::Walk, || walk(frame, ts, &out_affine, to_out.tex, out, &mut 0, &mut missing));
     if missing.is_empty() {
         return Ok(());
     }
@@ -135,7 +139,7 @@ fn tex_extensible(parts: &[RawItem], top: f64, bottom: f64, origin: (f64, f64)) 
     Some(path.finish())
 }
 
-fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, runs: &mut u32, missing: &mut Vec<char>) {
+fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, tex: bool, out: &mut Vec<RawItem>, runs: &mut u32, missing: &mut Vec<char>) {
     for (pos, item) in frame.items() {
         let at = ts * Affine::translate((pos.x.to_pt(), pos.y.to_pt()));
         match item {
@@ -145,14 +149,15 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
             // so the f32 outline holds no large offset), with the provenance its parts share.
             FrameItem::Group(g) if g.label.is_some_and(|l| l.resolve().as_str() == typst_layout::ASSEMBLY_LABEL) => {
                 let mut parts = Vec::new();
-                walk(&g.frame, at * to_affine(&g.transform), out_affine, &mut parts, runs, missing);
+                walk(&g.frame, at * to_affine(&g.transform), out_affine, tex, &mut parts, runs, missing);
                 let Some((e0, f0)) = parts.first().map(|p| (p.transform[4], p.transform[5])) else { continue };
                 // the group holds the parts' text item at its origin, and a vertical assembly's
                 // baseline is its bottom (it has none of its own, vendor/typst-layout
                 // glyph.rs `into_frame`): the parts rise the frame's height above the origin
                 let extent = *out_affine * at * to_affine(&g.transform);
                 let (bottom, top) = (extent * kurbo::Point::ZERO, extent * kurbo::Point::new(0.0, -g.frame.size().y.to_pt()));
-                let path = tex_extensible(&parts, top.y, bottom.y, (e0, f0)).unwrap_or_else(|| {
+                let drawn = if tex { tex_extensible(&parts, top.y, bottom.y, (e0, f0)) } else { None };
+                let path = drawn.unwrap_or_else(|| {
                     Path::concat(parts.iter().map(|p| {
                         let [a, b, c, d, e, f] = p.transform;
                         let local = [a, b, c, d, e - e0, f - f0];
@@ -165,7 +170,7 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
                 let first = parts.into_iter().next().expect("a part");
                 out.push(RawItem { ink: Ink::Assembly(Arc::new(path)), transform: [1.0, 0.0, 0.0, 1.0, e0, f0], advance: 0.0, ..first });
             }
-            FrameItem::Group(g) => walk(&g.frame, at * to_affine(&g.transform), out_affine, out, runs, missing),
+            FrameItem::Group(g) => walk(&g.frame, at * to_affine(&g.transform), out_affine, tex, out, runs, missing),
             FrameItem::Text(t) => {
                 let size = t.size.to_pt();
                 let mut x = 0.0;
@@ -183,7 +188,7 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
                         missing.extend(t.text.get(g.range()).unwrap_or("\u{fffd}").chars());
                         continue;
                     }
-                    let (key, glyph) = timed(Phase::Outline, || outline::glyph(&t.font, g.id));
+                    let (key, glyph) = timed(Phase::Outline, || outline::glyph(&t.font, g.id, tex));
                     if glyph.path.is_empty() {
                         continue;
                     }
@@ -399,9 +404,9 @@ mod tests {
         let w = world::shared().world(doc);
         let doc = math::compile(&w).expect(tex);
         let page = &doc.pages()[0].frame;
-        let to_out = Output { origin: Point::zero(), em: 10.0 }.affine();
+        let to_out = Output { origin: Point::zero(), em: 10.0, tex: true }.affine();
         let mut merged = Vec::new();
-        walk(page, Affine::IDENTITY, &to_out, &mut merged, &mut 0, &mut Vec::new());
+        walk(page, Affine::IDENTITY, &to_out, true, &mut merged, &mut 0, &mut Vec::new());
         let mut parts = Vec::new();
         fn find(frame: &Frame, ts: Affine, to_out: &Affine, out: &mut Vec<Vec<RawItem>>) {
             for (pos, item) in frame.items() {
@@ -410,7 +415,7 @@ mod tests {
                     let inner = at * to_affine(&g.transform);
                     if g.label.is_some_and(|l| l.resolve().as_str() == typst_layout::ASSEMBLY_LABEL) {
                         let mut p = Vec::new();
-                        walk(&g.frame, inner, to_out, &mut p, &mut 0, &mut Vec::new());
+                        walk(&g.frame, inner, to_out, true, &mut p, &mut 0, &mut Vec::new());
                         out.push(p);
                     } else {
                         find(&g.frame, inner, to_out, out);
