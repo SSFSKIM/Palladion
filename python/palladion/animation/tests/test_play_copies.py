@@ -928,10 +928,10 @@ def test_a_group_member_s_refusal_says_what_the_remedy_changes_for_either_manim_
     `.animate` form before and follows: the text says so (the composition golden's
     AnimationGroup row is the ApplyMethod form). Beside the play in a Parallel, no group
     suspends the object first, and the text does not."""
-    sq, dot = mover()
+    def text(group) -> str:
+        sq, dot = mover()
+        return refused(scene(dot, sq, clock=clock, timeline=Sequential(group(
+            sq.animate(run_time=0.5).set_fill(opacity=0.5), dot.animate(run_time=1).shift(C.RIGHT * 2)))))
 
-    def play():
-        return [sq.animate(run_time=0.5).set_fill(opacity=0.5), dot.animate(run_time=1).shift(C.RIGHT * 2)]
-
-    assert GROUP_FORMS in refused(scene(dot, sq, clock=clock, timeline=Sequential(AnimationGroup(*play()))))
-    assert "ApplyMethod" not in refused(scene(dot, sq, clock=clock, timeline=Sequential(Parallel(*play()))))
+    assert GROUP_FORMS in text(AnimationGroup)
+    assert "ApplyMethod" not in text(Parallel)
