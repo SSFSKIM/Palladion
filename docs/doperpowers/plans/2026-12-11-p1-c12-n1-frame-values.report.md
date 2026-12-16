@@ -2287,3 +2287,41 @@ The proposed row is a worker-local pin that holds the generation, so the describ
 The removal is its own row, branch `c12/n1-resident-pin`, off this head, and M4 does not wait for it. Its target property: a later-frame describe performs no atomic read-modify-write on a line shared between workers, and copies no `shared_ptr` per shutter step. That gives one pin per description, from a worker-private control block, and the worker holds the generation strongly, refreshed on an epoch move. No generation may be kept alive only by workers that are not describing, past an event the frame loop already produces.
 
 The cause above is a reading. The row's own block in this form on palladion-cpu tests it.
+
+### C3's #506 through M4's harness (palladion-cpu, the host alone, 2026-12-16 22:37–23:01Z)
+
+The row: production alone (`cost --production-only`) on the deep vertical-zoom tiling at 7,143 glyphs, frames 0:24, at 1 and 8 steps. Its figure is the snapshot-and-key pass, every frame of which is a later frame.
+- Base `f294daa56` against `c4537d0ef`, each on 12 shuffled links built with `shuffle.sh` beside it: `27fa2c02e` and `0bb69a44d`.
+- Default malloc and the three tunables (the `prod` block, `pair.sh`), interleaved by seed. Read with `pair.py`.
+
+It ran in two consecutive parts in one host-alone sitting: seeds 1–10 until the first part's clean stop at 22:56Z, then seeds 11–12 under a renewed hold. That is 96 rows, all complete.
+
+C3 made one ssh read of the host at 22:37:36Z, during seed 1's before-rows. Seed 1's ratios lie inside the other eleven seeds' range in all four rows, so it is kept. The median without it is given beside each row.
+
+| steps | allocator | before ms | after ms | after / before, median (range) | without seed 1 | seeds lower |
+|---|---|---|---|---|---|---|
+| 1 | default | 103.2 | 72.8 | 0.706 (0.650–0.776) | 0.696 | 12 of 12 |
+| 8 | default | 672.0 | 358.9 | 0.541 (0.438–0.597) | 0.509 | 12 of 12 |
+| 1 | tunables | 73.2 | 73.3 | 1.005 (0.903–1.106) | 0.982 | 6 of 12 |
+| 8 | tunables | 371.8 | 359.3 | 0.991 (0.762–1.207) | 0.981 | 6 of 12 |
+
+### The resident-pin row's curve (palladion-cpu, the host alone, 2026-12-16 23:03:08–23:03:52Z)
+
+The threads block, laps 20, on camera_grid and vertex_form at 1–64 threads, 3 seeds, before and after interleaved (`pair.sh`, 24 rows, all complete):
+- before: M4's links at `e33c0eebd`;
+- after: `a38af4df3` on `c12/n1-resident-pin`.
+
+Each lane's warm cost per frame against 1 thread (`lanes.py`), before and after:
+
+| package, steps | 16 threads | 32 threads | 64 threads |
+|---|---|---|---|
+| camera_grid, 1 | 2.63× → 1.08× | 3.88× → 1.22× | 5.22× → 1.53× |
+| camera_grid, 8 | 2.01× → 1.41× | 2.72× → 1.49× | 4.28× → 1.66× |
+| vertex_form, 1 | 1.35× → 1.11× | 1.72× → 1.21× | 2.32× → 1.49× |
+| vertex_form, 8 | 1.16× → 1.11× | 1.26× → 1.15× | 1.72× → 1.54× |
+
+N1's own scaling on camera_grid at 1 step went from 5.08× to 10.09× at 16 threads (production's is 12.0–12.4×), and from 7.79× to 13.21× at 64.
+
+At one thread the cost moved by −0.4% to −1.5%. That is not claimed: three seeds cannot resolve it.
+
+What remains at 64 threads, about 1.5×, matches morph_algebra's and w_math's figures in the earlier block.
