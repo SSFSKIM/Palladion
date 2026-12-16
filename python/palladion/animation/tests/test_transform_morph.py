@@ -411,8 +411,11 @@ def test_the_morph_paints_in_its_sources_z_index_band(pld_ir, tmp_path) -> None:
 
 
 def test_a_copy_owns_its_morph_node(pld_ir, tmp_path) -> None:
-    """A copy made after a hand-over makes its own morph node: both play, each Manim's."""
+    """A copy made after a hand-over makes its own morph node, and plays Manim's morph. Both
+    on one timeline replay the source after its replacement, which Manim draws in the
+    target's shape: refused (`REPLACED_SOURCE_REUSED`)."""
     from palladion import ReplacementTransform
+    from palladion.ir.diagnostics import DiagnosticError
     from palladion.timeline import Sequential, Wait
 
     case = next(c for c in CASES if c["name"] == "a square into a circle by the defaults")
@@ -426,10 +429,12 @@ def test_a_copy_owns_its_morph_node(pld_ir, tmp_path) -> None:
     again = first.copy()
     again.key = "m2"
     scene.timeline = Sequential(Wait(1 / 30), first, again, Wait(1 / 30))
+    with pytest.raises(DiagnosticError, match="REPLACED_SOURCE_REUSED"):
+        scene.to_wire()
+    scene.timeline = Sequential(Wait(1 / 30), again, Wait(1 / 30))
     ev = golden.Evaluated(pld_ir, scene, tmp_path)
     assert again.morph is not first.morph
-    _same_points(ev, "m.morph", 1, case)
-    _same_points(ev, "m2.morph", 31, case)
+    _same_points(ev, "m2.morph", 1, case)
 
 
 @pytest.mark.parametrize("drawn, refused", [

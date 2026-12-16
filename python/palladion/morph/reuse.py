@@ -19,10 +19,11 @@ the build cannot tell (no solver) is refused, naming that. A pure removal (Manim
 holds `s` is a use of `s`; a group that Manim's clean-up wrote `t` into is the owners'
 refusal's (`timeline.owners`), asked before this.
 
-Not refused: a source and a target drawn alike when the play begins (both as made, no
-item before it changing either, member by member the same points and paint, numbers the
-compile knows), where Manim's morph leaves the source as it was. Where the compile cannot
-read one of those, the message names it.
+Not refused: a use of what Manim's morph leaves as it was. Both ends as made (no item
+before the play changing either), each member of the source the use reaches (all of them
+where it names the source or a group holding it) aligned with a member of the target drawn
+alike, the same points and paint, numbers the compile knows, neither end repeated nor a
+point. Where the compile cannot read one of those, the message names it.
 
 What Manim's `s` holds from then on is `t`'s points and style as they stand when the play
 begins, with `s`'s own `z_index` (Manim's interpolation leaves it). Where no item before
@@ -55,9 +56,9 @@ def refuse(compiler, r) -> None:
         order = _order(compiler, r, x)
         if order is None:
             continue
-        alike, unread = _alike(compiler, r)
-        if alike:  # Manim's morph leaves the source as it was: every later use draws as Manim's
-            return
+        alike, unread = _alike(compiler, r, hit[0])
+        if alike:  # Manim's morph leaves what this use reaches as it was: it draws as Manim's
+            continue
         raise _error(compiler, r, x, *hit, order, unread)
 
 
@@ -67,16 +68,22 @@ def _real(h):
     return h.__dict__.get("_real", h)
 
 
-def _family_ids(h) -> set:
-    """`h` and every member it holds now, at any depth, by id (nothing declared)."""
-    out, stack = set(), [_real(h)]
+def _family_list(h) -> list:
+    """`h` and every member it holds now, at any depth, in Manim's order (nothing declared)."""
+    out, seen, stack = [], set(), [_real(h)]
     while stack:
         m = stack.pop()
-        if id(m) in out:
+        if id(m) in seen:
             continue
-        out.add(id(m))
-        stack.extend(members_now(m))
+        seen.add(id(m))
+        out.append(m)
+        stack.extend(reversed(members_now(m)))
     return out
+
+
+def _family_ids(h) -> set:
+    """`_family_list(h)` by id."""
+    return {id(m) for m in _family_list(h)}
 
 
 def _named(x) -> list:
@@ -112,8 +119,14 @@ def _named(x) -> list:
 
 
 def _removes_only(x) -> bool:
-    """Whether `x` is an instant that only takes its subjects off (Manim's `Scene.remove`):
-    it draws nothing of them."""
+    """Whether `x` draws nothing of what it names: an instant that only takes its subjects
+    off (Manim's `Scene.remove`), or a call Manim makes between plays that changes no list
+    (`add_updater` and its kin, `scenelist._no_play`: an updater on an object off the scene
+    is never called)."""
+    from palladion.timeline.scenelist import _no_play
+
+    if _no_play(x):
+        return True
     return manim_flags(x) == (False, True) and x.run_time == 0 and not tuple(x.introduces())
 
 
@@ -222,12 +235,19 @@ def _touched_before(compiler, r, h):
     """The first item, in authored order, that may begin before `r` begins and animates,
     edits or restyles `h` or a member of it (as its subject, a morph's source or its
     group), else None: where there is none, `h` stands as made when `r` begins. Being a
-    morph's target, read as an argument or put on screen by `Add` changes nothing."""
+    morph's target, read as an argument, put on screen by `Add` or taken off by a removal
+    changes nothing; an updater attached to it may; so may a morph of it, but for
+    `TransformFromCopy`, which morphs a copy of its source."""
+    from .kin import TransformFromCopy
+
     family = _family_ids(h)
     for x in compiler.items:
-        if x is r or not isinstance(x, Animation) or compiler.before(r, x) or _removes_only(x):
+        if x is r or not isinstance(x, Animation) or compiler.before(r, x):
             continue
-        if any(role in ("subject", "source", "group") and _family_ids(m) & family for m, role in _named(x)):
+        if manim_flags(x) == (False, True) and x.run_time == 0 and not tuple(x.introduces()):
+            continue
+        changes = ("subject", "group") if isinstance(x, TransformFromCopy) else ("subject", "source", "group")
+        if any(role in changes and _family_ids(m) & family for m, role in _named(x)):
             return x
     return None
 
@@ -247,70 +267,61 @@ def _numbers(v):
     return tuple(float(c) for c in comps)
 
 
-def _members(h) -> list:
-    """`h`'s family in Manim's order (`get_family`), read without declaring anything."""
-    out, seen, stack = [], set(), [_real(h)]
-    while stack:
-        m = stack.pop()
-        if id(m) in seen:
-            continue
-        seen.add(id(m))
-        out.append(m)
-        stack.extend(reversed(members_now(m)))
-    return out
-
-
-def _drawing(h):
-    """Per member of `h`'s family, its points in the scene (None where it has none of its
-    own) and the numbers of its paint and node opacity; or, where one is not a number the
-    compile knows, the words naming it."""
+def _own(m):
+    """`m`'s own points in the scene and the numbers of its paint and node opacity; or, where
+    one is not a number the compile knows, the words naming it."""
     import numpy as np
 
-    out = []
-    for m in _members(h):
-        node = getattr(m, "node", None)
-        if node is None:  # a collection, which draws nothing of its own
-            out.append((None, []))
-            continue
-        try:
-            own = m._has_own_points()
-            names = (*_DRAW, "opacity") if own else ("opacity",)
-            paint = [_numbers(node.base(p)) for p in names]
-            pts = np.asarray(m.points) if own else None
-        except Exception:  # noqa: BLE001  a value the compile cannot read now (a layout, a provider)
-            return f"the points or paint of {_handle(m)}"
-        bad = next((p for p, v in zip(names, paint, strict=True) if v is None), None)
-        if bad is not None:
-            return f"the {bad} of {_handle(m)}"
-        if pts is not None and pts.dtype == object:
-            return f"the points of {_handle(m)}"
-        out.append((pts, paint))
-    return out
+    names = (*_DRAW, "opacity")
+    try:
+        node = m.node
+        paint = [_numbers(node.base(p)) for p in names]
+        pts = np.asarray(m.points)
+    except Exception:  # noqa: BLE001  a value the compile cannot read now (a layout, a provider)
+        return f"the points or paint of {_handle(m)}"
+    bad = next((p for p, v in zip(names, paint, strict=True) if v is None), None)
+    if bad is not None:
+        return f"the {bad} of {_handle(m)}"
+    if pts.dtype == object:
+        return f"the points of {_handle(m)}"
+    return pts, paint
 
 
-def _alike(compiler, r) -> tuple[bool, str | None]:
-    """Whether `r`'s source and target are drawn alike when `r` begins, both as made (no
-    item before `r` changes either), member by member, with the same points and paint:
-    then Manim's morph leaves the source as it was, and a later use draws what Manim draws.
-    Else False, and the words naming what the compile could not read, where that is why."""
+def _alike(compiler, r, h) -> tuple[bool, str | None]:
+    """Whether Manim's morph `r` leaves what the use's handle `h` reaches of the source as it
+    was: both ends as made (no item before `r` changes either), and each member of the
+    source that `h` reaches (all of them where `h` is the source or holds it, else `h`'s
+    family) aligned with a member of the target drawn alike (the same points and paint),
+    none of them repeated or a point on either side (Manim's padding adds or collapses a
+    member). Else False, and, where nothing compared differs but the compile cannot read
+    something it needs, the words naming it."""
     import numpy as np
 
-    x = _touched_before(compiler, r, r.mobject)
-    if x is not None:
-        return False, f"{_item(x)} changes {_handle(r.mobject)} before that play"
     if _touched_before(compiler, r, r.target_mobject) is not None:
         return False, None  # the remedy names the change
-    a, b = _drawing(r.mobject), _drawing(r.target_mobject)
-    if isinstance(a, str) or isinstance(b, str):
-        return False, a if isinstance(a, str) else b
-    if len(a) != len(b):
-        return False, None
-    for (pa, ca), (pb, cb) in zip(a, b, strict=True):
-        if ca != cb or (pa is None) != (pb is None):
+    s = r.mobject
+    reached = _family_ids(s) if id(_real(s)) in _family_ids(h) else _family_ids(h)
+    try:
+        pairs = r._families()
+    except Exception:  # noqa: BLE001  what the morph refuses is its own refusal, asked at its line
+        return False, f"the alignment of {_handle(s)} with {_handle(r.target_mobject)}"
+    unread = None
+    for a, b in pairs:
+        if a.handle is not None and id(a.handle) not in reached:
+            continue
+        if a.handle is None or a.faded or a.point or b.handle is None or b.faded or b.point:
             return False, None
-        if pa is not None and (pa.shape != pb.shape or not np.array_equal(pa, pb)):
+        got, want = _own(a.handle), _own(b.handle)
+        if isinstance(got, str) or isinstance(want, str):
+            unread = unread or (got if isinstance(got, str) else want)
+            continue
+        (pa, ca), (pb, cb) = got, want
+        if ca != cb or pa.shape != pb.shape or not np.array_equal(pa, pb):
             return False, None
-    return True, None
+    x = _touched_before(compiler, r, s)
+    if x is not None:  # alike as made, and changed before the play
+        return False, f"{_item(x)} changes {_handle(s)} before that play"
+    return unread is None, unread
 
 
 def _error(compiler, r, x, h, role: str, order: str, unread: str | None):
@@ -320,10 +331,14 @@ def _error(compiler, r, x, h, role: str, order: str, unread: str | None):
     S, T, R = _handle(s), _handle(t), _item(r)
     if h is s:
         used = S
-    elif _real(h) is not s and id(s) in _family_ids(h):
+    elif id(s) in _family_ids(h):
         used = f"{_handle(h)}, which holds {S},"
-    else:
+    elif id(h) in _family_ids(s):
         used = f"{_handle(h)}, a member of {S},"
+    else:  # the two share a member
+        shared = _family_ids(h) & _family_ids(s)
+        m = next(m for m in _family_list(h) if id(m) in shared)
+        used = f"{_handle(h)}, which holds {_handle(m)}, a member of {S},"
     when = {"after": "after that play", "during": "while that play runs",
             "unordered": "in a branch this build cannot order against that play without the build's solve"}[order]
     facts = (f"{R} replaces {S} with {T}, and {_item(x)} uses {used} {when}, {_ROLES[role]}. Manim's "

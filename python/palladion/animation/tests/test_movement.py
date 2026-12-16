@@ -84,7 +84,10 @@ def _bend(x, y, z, t):
 @pytest.mark.parametrize("change", ["Homotopy", "ReplacementTransform"])
 def test_a_move_after_or_beside_a_change_of_its_paths_shape_is_refused(change, order) -> None:
     """The move walks the points Python holds; Manim walks the shape a warp or a morph
-    left on the path."""
+    left on the path. A replaced path read after its play is the replacement's own refusal
+    (`REPLACED_SOURCE_REUSED`), asked before the move's."""
+    from palladion.ir.diagnostics import DiagnosticError
+
     dot, path = _dot_and_path()
     scene = Scene(fps=30)
     scene.add(dot, path)
@@ -92,6 +95,10 @@ def test_a_move_after_or_beside_a_change_of_its_paths_shape_is_refused(change, o
               else palladion.ReplacementTransform(path, palladion.Circle()))
     move = palladion.MoveAlongPath(dot, path)
     scene.timeline = Sequential(shaper, move) if order == "before" else Sequential(Parallel(shaper, move))
+    if change == "ReplacementTransform" and order == "before":
+        with pytest.raises(DiagnosticError, match="REPLACED_SOURCE_REUSED.*MoveAlongPath.*as an argument it reads"):
+            scene.to_wire()
+        return
     with pytest.raises(NotImplementedError, match=f"{WALKS_BUILT_SHAPE[:60]}.*{change}"):
         scene.to_wire()
 
