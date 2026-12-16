@@ -33,10 +33,12 @@ def test_every_library_rate_is_proved_within_its_bound_for_every_argument(name) 
 
 
 @pytest.mark.parametrize("name", ["ease_out_back", "ease_in_back", "ease_in_out_back", "running_start", "wiggle",
-                                  "ease_in_expo", "ease_out_elastic"])
+                                  "ease_in_expo", "ease_out_elastic", "ease_out_circ"])
 def test_a_rate_left_out_is_not_proved(name) -> None:
-    """Past 0..1 (the `back` eases, `running_start`, `wiggle`), or not taken by the proof (a
-    power whose exponent varies, a comparison for equality: the `expo` and `elastic` eases)."""
+    """Past 0..1 (the `back` eases, `running_start`, `wiggle`); not taken by the proof (a
+    power whose exponent varies, a comparison for equality: the `expo` and `elastic` eases);
+    or defined only where a C library returns pow(-1, 2) as exactly 1, which no contract
+    gives (`ease_out_circ`'s root of 1 - pow(t - 1, 2) at t = 0)."""
     assert prove_rate(getattr(R, name), (-2.0 ** -30, 1.0 + 2.0 ** -30)) is not None
 
 

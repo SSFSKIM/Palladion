@@ -771,8 +771,9 @@ class Morphing(ManimAnimation):
         a pair's clock can give it (`LIBRARY_RATES`, `morph/tests/rate_proof.py`): any other
         is refused by name. Where that bound, through this morph's progress
         (`_progress_bound`), passes 0 or 1 (by rounding: within 2^-30), the factor must stay
-        drawable over the whole excursion, pole included: its range over each, within
-        `_SAMPLE_SLACK` of 0..1 (a node opacity read live has no range: refused)."""
+        within 0..1, with no tolerance, over the whole excursion, pole included (a node
+        opacity read live has no range: refused). Each refusal names the rates proved within
+        0..1 exactly (`EXACT_RATES`), which need no such check."""
         if factor is None:
             return
         what, site = type(item).__name__, item.site
@@ -780,29 +781,27 @@ class Morphing(ManimAnimation):
         across = ("across ends of different opacity (Manim's faded copy of a repeated member, or a fade), where "
                   "Manim's alpha needs the morph node's opacity outside 0 to 1 wherever the progress leaves 0 to 1, "
                   "which the renderer clamps")
-        ends = ("or ends of one opacity, under which any rate function builds (families of the same number of "
-                "members, at one node opacity when it plays)")
+        remedy = (f"give the morph one of the library's rate functions the build proves within 0 and 1 exactly, "
+                  f"{', '.join(EXACT_RATES)}, or ends of one opacity, under which any rate function builds (families "
+                  "of the same number of members, at one node opacity when it plays)")
         name = _library_name(self.rate_func)
         if name is None:
             raise NotImplementedError(
                 f"{what} at {site[0]}:{site[1]}: its rate function {_rate_named(self.rate_func)} is not one of the "
                 f"library's rate functions the build proves within 0 to 1 for every pair, as the renderer computes "
-                f"them, and {morph} reads it {across}: give the morph one of the library's "
-                f"{', '.join(LIBRARY_RATES)}, {ends}")
+                f"them, and {morph} reads it {across}: {remedy}")
         lo, hi = self._progress_bound(*LIBRARY_RATES[name])
-        for a, b in ((lo, 0.0), (1.0, hi)):
+        for a, b in ((1.0, hi), (lo, 0.0)):
             if a >= b:
                 continue
             got = factor.range(a, b)
-            if got is None or not (-_SAMPLE_SLACK <= got[0] and got[1] <= 1.0 + _SAMPLE_SLACK):
-                exact = [n for n, bound in LIBRARY_RATES.items() if bound == (0.0, 1.0)]
+            if got is None or not (0.0 <= got[0] and got[1] <= 1.0):
                 reach = ("a node opacity of its ends read as the scene renders" if got is None and
                          not factor.numbers() else "the pole or the range of its opacity there")
                 raise NotImplementedError(
                     f"{what} at {site[0]}:{site[1]}: its rate function {name} computes the progress of {morph} "
                     f"from {lo!r} to {hi!r} as the renderer rounds it, and between {a!r} and {b!r} {reach} takes "
-                    f"the morph node's opacity outside 0 to 1, {across}: give the morph one of the library's rate "
-                    f"functions the build proves within 0 and 1 exactly, {', '.join(exact)}, {ends}")
+                    f"the morph node's opacity outside 0 to 1, {across}: {remedy}")
 
     def _progress_bound(self, lo: float, hi: float) -> tuple[float, float]:
         """The pair's progress (`_progress`) bounded, its rate function's computed values
@@ -814,8 +813,10 @@ class Morphing(ManimAnimation):
 # within a bound for every argument a pair's clock can give them (`morph/tests/rate_proof.py`):
 # exactly 0..1, or that widened by 2^-30 where rounding may take them past an end. A morph
 # across ends of different opacity takes one of these; a refusal names them. Not here: those
-# whose values leave 0..1 (the `back` and `elastic` eases, `running_start`, `wiggle`) and the
-# `expo` eases (a power whose exponent varies, which the proof does not take).
+# whose values leave 0..1 (the `back` and `elastic` eases, `running_start`, `wiggle`), the
+# `expo` eases (a power whose exponent varies, which the proof does not take), and
+# `ease_out_circ`, whose root of 1 - pow(t - 1, 2) at t = 0 is defined only where pow(-1, 2)
+# is exactly 1, which no C library contract gives.
 _D = 2.0 ** -30
 LIBRARY_RATES = {
     **{name: (0.0, 1.0) for name in (
@@ -823,11 +824,16 @@ LIBRARY_RATES = {
         "lingering", "ease_in_sine", "ease_in_out_sine", "ease_in_quad", "ease_out_quad", "ease_in_out_quad",
         "ease_in_cubic", "ease_out_cubic", "ease_in_out_cubic", "ease_in_quart", "ease_out_quart",
         "ease_in_out_quart", "ease_in_quint", "ease_out_quint", "ease_in_out_quint", "ease_in_circ",
-        "ease_out_circ", "ease_in_out_circ", "ease_in_bounce", "ease_out_bounce", "ease_in_out_bounce")},
+        "ease_in_out_circ", "ease_in_bounce", "ease_out_bounce", "ease_in_out_bounce")},
     **{name: (-_D, 1.0 + _D) for name in (
         "smoothstep", "smootherstep", "smoothererstep", "rush_into", "rush_from", "exponential_decay",
         "ease_out_sine")},
 }
+
+
+# Those proved within 0..1 exactly: no excursion to check, so they build across any ends; a
+# refusal names these.
+EXACT_RATES = tuple(n for n, bound in LIBRARY_RATES.items() if bound == (0.0, 1.0))
 
 
 def _library_name(rate) -> str | None:
@@ -840,11 +846,6 @@ def _library_name(rate) -> str | None:
 def _rate_named(rate) -> str:
     name = getattr(rate, "__name__", None)
     return repr(rate) if not name or name == "<lambda>" else name
-
-
-# How far outside 0..1 a drawn opacity is let go: its clamp then moves the alpha by no more,
-# below a 16-bit output's step (1.5e-5).
-_SAMPLE_SLACK = 1e-6
 
 
 class _Factor:

@@ -10,7 +10,7 @@ the expression carries:
   product, quotient or square root is its op of the ends of its operands' `v`, rounded to
   nearest as the renderer rounds it: rounding is monotone, so that bounds every rounded op
   between. A C library function's is widened by 2 units in the last place, except a power
-  every library returns exactly.
+  C's Annex F fixes (pow(1, y) = 1, pow(0, y) = 0).
 - where it is known, the real function `g` the node computes without rounding (each
   `where` taking the branch its condition takes in doubles over the whole piece): `r`, an
   outward enclosure of `g` over the piece; `e`, a bound on |computed - g| over the piece
@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import math
 import struct
-from fractions import Fraction
+import sys
 
 from palladion.expr import Expr, Op
 
@@ -41,7 +41,7 @@ ETA = 2.0 ** -1074  # an underflow's absolute error
 _INF = math.inf
 # the regions of the argument: below 0, the unit interval, above 1 (a pair's clock with a lag
 # gives any finite argument; a library rate is 0 or 1 outside the unit interval by its wrapper)
-REGIONS = ((-1e300, -ETA), (0.0, 1.0), (math.nextafter(1.0, 2.0), 1e300))
+REGIONS = ((-sys.float_info.max, -ETA), (0.0, 1.0), (math.nextafter(1.0, 2.0), sys.float_info.max))
 
 
 class Unproved(Exception):
@@ -288,10 +288,11 @@ def walk(e: Expr, lo: float, hi: float, derivative: bool = True) -> _N:
             def end(x, up, single=a.v[0] == a.v[1]):
                 """The C library's pow at the end x, widened 2 units (it is within 1 of the
                 true power, as Python's is, and the true power is monotone between the
-                ends); unwidened where the operand is the one double x and its power is a
-                double, which a library within 1 unit returns exactly (pow(1, 2) = 1)."""
+                ends); unwidened only where the operand is the one double x and C's Annex F
+                fixes the result: pow(+1, y) = 1, and pow(+-0, y) = +-0 for a whole y > 0
+                (no contract makes another exact power exact: pow(-1, 2) is widened)."""
                 p = x ** n
-                if single and Fraction(x) ** n == Fraction(p):
+                if single and (x == 1.0 or x == 0.0):
                     return p
                 return _up(p, 2) if up else _dn(p, 2)
             if n == 0:
