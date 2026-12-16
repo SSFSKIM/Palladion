@@ -1,9 +1,48 @@
 # Cull grid cells before projecting their vertices?
 
-**Question:** can a view-independent approximation used only for candidate
-selection remove enough vertex and primitive work to pay for inverse
-queries, even when the camera moves? Code at 40c9914de. The first Linux
-CPU turn was declined at load 15.15 before compilation. No result yet.
+**No case here warrants a device port.** At 1080p, even removing the
+query cutoff only culled 1,460 of 982,272 triangles in the opening pose.
+At 180p coarse patch rejection scarcely worked. A cell mask did eliminate
+a third of faces there, but patch-local projection lost nearly all the
+vertex savings, before charging any discovery or compaction.
+
+[Observed](observed.txt), Linux CPU at f3423be8f. The first turn at
+40c9914de was declined before compile; same geometry code, later guest
+launch guards. All checks passed: no culled triangle hit a sample. Except
+where noted, eight poses. Per pose 494,966 indexed positions (including
+three unreferenced), 982,272 triangles, 7,680 patches; the six grids
+require a total of 737,280 extra resident bytes and 622,080 vertex visits
+to fit. That product is shared by all poses. The full indexed control
+has 3,959,728 vertex slots over eight poses, not three vertices per face.
+
+| height, frame | probes | coarse faces | selected faces | selected unique vertices | patch-local vertices |
+|---|---:|---:|---:|---:|---:|
+| 180, 17 | 500,221 | 7,775,872 | 5,633,146 | 3,356,182 | 4,046,639 |
+| 180, 51 | 565,889 | 7,774,592 | 5,300,639 | 3,281,239 | 3,929,411 |
+| 180, 83 | 562,377 | 7,779,328 | 5,313,258 | 3,308,346 | 3,955,651 |
+| 180, 51 uncapped | 3,470,806 | 7,769,984 | 4,380,825 | 3,179,940 | 3,722,772 |
+| 540, 51 | 7,162 | 7,858,176 | 7,854,090 | 3,959,161 | 4,975,566 |
+| 1080, 51 | 0 | 7,858,176 | 7,858,176 | 3,959,704 | 4,976,640 |
+| 1080, 51 uncapped, **one pose** | 15,553,407 | 982,272 | 980,812 | 494,926 | 621,898 |
+
+The vertex columns bound two different realizations: global indexing
+with ideal sharing, or projecting each marked cell's vertices once per
+patch (includes incident collapsed pole vertices). The first needs global
+selection or an index stream: writing just the kept indices at 180p f51
+would cost 63,607,668 bytes over eight poses at 12 B/triangle. The latter
+can use 61,440 bytes of cell masks per pose but duplicates patch borders.
+An equivalent unfiltered patch-local control has 4,976,640 slots over
+eight poses. No native cache hit rate or instruction time follows.
+
+At 180p f51, 31,543 of 61,440 patch queries bypassed at the 32-point
+cutoff. Even with it, the 565,889 inverse probes marked 757,365 cells
+including duplicates, reducing the fine triangle-box sample tests only
+from 4,977,796 to 4,713,336. Holding the opening mask would miss **101,192**
+later hit-bearing face occurrences. The all-step union still calls for
+841,213 triangles at every pose. At 1080p every patch bypassed. Even an
+oracle rejecting every face that hits nothing can eliminate only 921,125
+of 7,858,176 faces there. Look instead at downstream costs when the
+camera is fixed and only part of the geometry moves.
 
 ## What is actually being culled
 

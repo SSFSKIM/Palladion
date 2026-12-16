@@ -1,9 +1,41 @@
 # Stationary gaps between moving contributions
 
-**Question:** after sorting stationary layers just once, can a moving
-raster trigger only the pixels that actually need another resolve, without
-caching their last colour or applying it after disocclusion? The test at
-429aa269e is authored but not yet run. The bound below is analytical.
+**Yes, a moving raster can schedule just the extra resolves.** At f17
+1080p, against sorting stationary layers once and merging only until
+opaque, deferred gaps removed 72.6% of pixel resolves and 42.8% of
+visible layer folds. They removed **no merge comparisons**. Test tile
+scheduling next: 46,297 active 8×8 tile-steps cover 2,818,081 dirty
+pixel-steps, only 144,927 extra pixel places. A known static region
+could also retire its layers immediately after a single resolve.
+
+[Observed](observed.txt) at f3423be8f, Linux standalone CPU. All sample
+terms, front and opaque outputs, final ordered sums and opening IDs
+matched the full sort. Not production pixels or a speed measurement.
+
+| pixels, frame | stream resolves | dirty tickets | static gaps | deferred resolves | visible layer folds stream → deferred |
+|---|---:|---:|---:|---:|---:|
+| 320×180, 17 frozen | 460,800 | 0 | 57,600 | 57,600 | 2,361,304 → 295,163 |
+| 320×180, 7 | 460,800 | 69,402 | 49,025 | 118,427 | 2,386,118 → 1,399,653 |
+| 320×180, 17 | 460,800 | 79,556 | 47,729 | 127,285 | 2,362,386 → 1,357,608 |
+| 320×180, 51 | 460,800 | 59,263 | 50,276 | 109,539 | 2,513,439 → 1,354,353 |
+| 320×180, 83 | 460,800 | 54,037 | 50,882 | 104,919 | 2,564,682 → 1,386,782 |
+| 1920×1080, 17 | 16,588,800 | 2,818,081 | 1,724,149 | 4,542,230 | 85,051,427 → 48,614,764 |
+
+1080p: the full sort took 116,253,442 comparator calls. Both other
+arms needed 6,475,324 static and 26,720,345 moving sort comparisons,
+plus 22,188,208 merge comparisons. Both retain 8,060,184 stationary
+sample records after opaque clipping and peak at 3,098,934 movers. At
+the checker's 12 B/record these alone would cost 133,909,416 bytes
+if held across the full image. Production links are not these records.
+
+The 1080p deferred arm sets bits for 24,742,769 surviving moving samples
+before coalescing, scans 518,400 mask words and needs at most 353,500
+32-bit pixel tickets per step here. Flagging all moving coverage **before**
+static depth filtering would issue only 15,781 extra tickets across all
+eight steps. Holding the prior step when no mover remains instead of
+closing a gap is wrong at 1,506 pixel transitions; taking picks at the
+last step changes 10,539. The bitset and full-width queue can be sized
+a priori; no artificial short-allocation result is claimed.
 
 ## A priori bound and a cheaper scheduling competitor
 

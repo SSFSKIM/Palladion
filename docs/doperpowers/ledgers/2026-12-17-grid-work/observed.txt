@@ -1,0 +1,24 @@
+f3423be8ff96538d552b44ab20e71dd7eca065b9
+free_KiB=208330800 available_KiB=63308812 load=8.13
+free_KiB=208330708 available_KiB=63185500 load=8.13
+grid 512x512 positions 263169 faces 524288 patches 4096
+grid 384x192 positions 74305 faces 147456 patches 1152
+grid 256x256 positions 66049 faces 131072 patches 1024
+grid 256x128 positions 33153 faces 65024 patches 512
+grid 512x48 positions 25137 faces 49152 patches 384
+grid 256x128 positions 33153 faces 65280 patches 512
+h 180 f 17 steps 8 cutoff 32 patchBytes 737280 patchLocalVertices 4046639 dispatched 60797 full 36420 unionFacesOnce 869467
+grid poses 48 patches 61440 boxEmpty 73 bypass 34899 probes 500221 ill 0 markCell 746716 faces 7858176 coarse 7775872 compact 5633146 used 1389325 verts 3959728 coarseVerts 3926131 compactVerts 3356182 points 4346026 coarsePoints 4341945 compactPoints 4218890 hits 1474205 staleHitFaces 79816 staleAdmission 469198 changedBits 470424 changedWords 21990
+h 180 f 51 steps 8 cutoff 32 patchBytes 737280 patchLocalVertices 3929411 dispatched 60787 full 32577 unionFacesOnce 841213
+grid poses 48 patches 61440 boxEmpty 68 bypass 31543 probes 565889 ill 0 markCell 757365 faces 7858176 coarse 7774592 compact 5300639 used 1382369 verts 3959728 coarseVerts 3925279 compactVerts 3281239 points 4977796 coarsePoints 4966674 compactPoints 4713336 hits 1512441 staleHitFaces 101192 staleAdmission 532045 changedBits 529162 changedWords 25341
+h 180 f 83 steps 8 cutoff 32 patchBytes 737280 patchLocalVertices 3955651 dispatched 60824 full 32448 unionFacesOnce 850222
+grid poses 48 patches 61440 boxEmpty 95 bypass 31174 probes 562377 ill 0 markCell 829656 faces 7858176 coarse 7779328 compact 5313258 used 1425010 verts 3959728 coarseVerts 3926446 compactVerts 3308346 points 4982072 coarsePoints 4969930 compactPoints 4731602 hits 1570738 staleHitFaces 104404 staleAdmission 528930 changedBits 535963 changedWords 25367
+h 180 f 51 steps 8 cutoff 10000000 patchBytes 737280 patchLocalVertices 3722772 dispatched 60751 full 12842 unionFacesOnce 798319
+grid poses 48 patches 61440 boxEmpty 68 bypass 0 probes 3470806 ill 0 markCell 5136054 faces 7858176 coarse 7769984 compact 4380825 used 1382369 verts 3959728 coarseVerts 3923226 compactVerts 3179940 points 4977796 coarsePoints 4964667 compactPoints 4369259 hits 1512441 staleHitFaces 198387 staleAdmission 808881 changedBits 808361 changedWords 42396
+h 540 f 51 steps 8 cutoff 32 patchBytes 737280 patchLocalVertices 4975566 dispatched 61440 full 61294 unionFacesOnce 982092
+grid poses 48 patches 61440 boxEmpty 0 bypass 61145 probes 7162 ill 0 markCell 68793 faces 7858176 coarse 7858176 compact 7854090 used 5157887 verts 3959728 coarseVerts 3959704 compactVerts 3959161 points 44192542 coarsePoints 44192542 compactPoints 44192515 hits 13609374 staleHitFaces 128 staleAdmission 1668 changedBits 1623 changedWords 137
+h 1080 f 51 steps 8 cutoff 32 patchBytes 737280 patchLocalVertices 4976640 dispatched 61440 full 61440 unionFacesOnce 982272
+grid poses 48 patches 61440 boxEmpty 0 bypass 61440 probes 0 ill 0 markCell 0 faces 7858176 coarse 7858176 compact 7858176 used 6937051 verts 3959728 coarseVerts 3959704 compactVerts 3959704 points 176180637 coarsePoints 176180637 compactPoints 176180637 hits 54437648 staleHitFaces 0 staleAdmission 0 changedBits 0 changedWords 0
+h 1080 f 51 steps 1 cutoff 10000000 patchBytes 737280 patchLocalVertices 621898 dispatched 7680 full 7616 unionFacesOnce 980812
+grid poses 6 patches 7680 boxEmpty 0 bypass 0 probes 15553407 ill 0 markCell 22774402 faces 982272 coarse 982272 compact 980812 used 867253 verts 494966 coarseVerts 494963 compactVerts 494926 points 21973663 coarsePoints 21973663 compactPoints 21956559 hits 6800502 staleHitFaces 0 staleAdmission 0 changedBits 0 changedWords 0
+OK

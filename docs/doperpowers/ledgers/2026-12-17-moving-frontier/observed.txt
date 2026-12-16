@@ -1,0 +1,40 @@
+f3423be8ff96538d552b44ab20e71dd7eca065b9
+free_KiB=208330788 available_KiB=63338844 load=7.29
+free_KiB=208330672 available_KiB=63179432 load=7.29
+width 320 frame 17 frozen 1 faces 993444 moving 0 clipped 0
+fixedHits 314755 movingHits 0 spans 220081 faceBands 1011894 fixedSort 397027 movingSort 0 hiddenByStatic 0 retainedFixed 295163 peakMovers 0
+tickets 0 peakTickets 0 ticketsBeforeStaticDepth 0 peakRawTickets 0 active8x8 0 maskWords 14400 staticOnly 57600 gaps 57600 catchup 0 wrongLast 0 wrongSticky 0
+fresh pixels 460800 visited 2518040 visible 2361304 fixed 2361304 orderTests 3176216
+stream pixels 460800 visited 2361304 visible 2361304 fixed 2361304 orderTests 0
+defer pixels 57600 visited 295163 visible 295163 fixed 295163 orderTests 0
+width 320 frame 7 frozen 0 faces 993446 moving 336704 clipped 2
+fixedHits 234181 movingHits 626195 spans 756654 faceBands 3420740 fixedSort 181239 movingSort 655670 hiddenByStatic 4325 retainedFixed 229501 peakMovers 77899
+tickets 69402 peakTickets 8694 ticketsBeforeStaticDepth 69683 peakRawTickets 8730 active8x8 1377 maskWords 14400 staticOnly 48823 gaps 49025 catchup 83 wrongLast 230 wrongSticky 83
+fresh pixels 460800 visited 2499643 visible 2386118 fixed 1800175 orderTests 3225583
+stream pixels 460800 visited 2386118 visible 2386118 fixed 1800175 orderTests 736554
+defer pixels 118427 visited 1399653 visible 1399653 fixed 813710 orderTests 736554
+width 320 frame 17 frozen 0 faces 993444 moving 336704 clipped 0
+fixedHits 228221 movingHits 694093 spans 827640 faceBands 3429903 fixedSort 179680 movingSort 741818 hiddenByStatic 7177 retainedFixed 223937 peakMovers 86047
+tickets 79556 peakTickets 9980 ticketsBeforeStaticDepth 80080 peakRawTickets 10046 active8x8 1549 maskWords 14400 staticOnly 47588 gaps 47729 catchup 34 wrongLast 286 wrongSticky 34
+fresh pixels 460800 visited 2519861 visible 2362386 fixed 1734897 orderTests 3227724
+stream pixels 460800 visited 2362386 visible 2362386 fixed 1734897 orderTests 616006
+defer pixels 127285 visited 1357608 visible 1357608 fixed 730119 orderTests 616006
+width 320 frame 51 frozen 0 faces 993444 moving 336704 clipped 0
+fixedHits 248383 movingHits 597809 spans 738593 faceBands 3419256 fixedSort 211296 movingSort 837313 hiddenByStatic 3086 retainedFixed 244919 peakMovers 74392
+tickets 59263 peakTickets 7430 ticketsBeforeStaticDepth 59263 peakRawTickets 7430 active8x8 1185 maskWords 14400 staticOnly 50103 gaps 50276 catchup 68 wrongLast 86 wrongSticky 68
+fresh pixels 460800 visited 2584873 visible 2513439 fixed 1934732 orderTests 3805208
+stream pixels 460800 visited 2513439 visible 2513439 fixed 1934732 orderTests 739260
+defer pixels 109539 visited 1354353 visible 1354353 fixed 775646 orderTests 739260
+width 320 frame 83 frozen 0 faces 993444 moving 336704 clipped 0
+fixedHits 253807 movingHits 580972 spans 727674 faceBands 3412731 fixedSort 213567 movingSort 820377 hiddenByStatic 3840 retainedFixed 250734 peakMovers 72280
+tickets 54037 peakTickets 6784 ticketsBeforeStaticDepth 54053 peakRawTickets 6786 active8x8 1088 maskWords 14400 staticOnly 50805 gaps 50882 catchup 66 wrongLast 104 wrongSticky 66
+fresh pixels 460800 visited 2611428 visible 2564682 fixed 1997149 orderTests 4004275
+stream pixels 460800 visited 2564682 visible 2564682 fixed 1997149 orderTests 808380
+defer pixels 104919 visited 1386782 visible 1386782 fixed 819249 orderTests 808380
+width 1920 frame 17 frozen 0 faces 993444 moving 336704 clipped 0
+fixedHits 8215543 movingHits 24985916 spans 19493464 faceBands 3816591 fixedSort 6475324 movingSort 26720345 hiddenByStatic 243147 retainedFixed 8060184 peakMovers 3098934
+tickets 2818081 peakTickets 353500 ticketsBeforeStaticDepth 2833862 peakRawTickets 355489 active8x8 46297 maskWords 518400 staticOnly 1718616 gaps 1724149 catchup 1506 wrongLast 10539 wrongSticky 1506
+fresh pixels 16588800 visited 90710260 visible 85051427 fixed 62446548 orderTests 116253442
+stream pixels 16588800 visited 85051427 visible 85051427 fixed 62446548 orderTests 22188208
+defer pixels 4542230 visited 48614764 visible 48614764 fixed 26009885 orderTests 22188208
+OK
