@@ -13,16 +13,28 @@ the timeline) states which is meant and is never named.
 What is recorded: a read the author's code makes (its caller outside the package; its
 tests count as outside), of a number (an expression already follows the engine), on a
 handle and not a view (`.animate`'s, `.live`'s), outside a compile and a stepped bake's
-call. What names it (`check`, once the compile has written every clip): a writer of
-the geometry of the handle's node or of a node above it (translation, rotation, angle,
-scale), or of any node of its family (those and its points), made before the read (by
+call. Its value and its array arguments are copied as the read returns. What names it
+(`check`, once the compile has written every clip): an author of a clip (the animation
+the script made, not the group or holder the clip is written over) writing the geometry
+of the handle's node or of a node above it (translation, rotation, angle, scale), or of
+any node of its family (those and its points), made before the read (by
 the making order items and reads share, an item's taken when its construction ends;
 an item with none by its line in the read's file, and one written in another file is
 taken as made before), whose clip ends other
 than where it starts or not on a number. An `.animate` chain that has a view of the
-handle answers the read itself, as its chain leaves it: named where that differs from
-the base by more than `TOLERANCE`. Any other writer may move it, and is named as such.
-A chain never played writes no clip, and names nothing.
+handle answers the read itself, as its chain leaves it (the view's answer, in the boxes it
+captured at the chain's start, taken at the base, `_at_base`), where that number is proved,
+and is named with it where it differs from the base by more than `TOLERANCE`. Any other
+writer may move it, and is named as such. A chain never played writes no clip, and names
+nothing.
+
+The warning states a number ("moves it to X") only where the number is proved, which is
+three things together: the chain's change is known from the base (every box it read is one
+the view captured at its start); every node whose box is substituted, the read handle's and
+each operand's (its family and the nodes above it), holds its base when the chain's clip
+starts; and the chain's rate function, and each group's it plays in, reach 1 at its end.
+Everywhere else it says the chain "may move it", which is never wrong. A move proved
+within `TOLERANCE` is never named.
 
 The check names a read and does not refuse: a read beside the animation in one play
 reads the base in Manim too, and no rule here tells that one from a read after it.
@@ -124,20 +136,28 @@ def _holds_expr(value) -> bool:
     return False
 
 
-def _number(value, *, view: bool = False) -> np.ndarray | None:
-    """The read's value as floats, or None where it is not numbers: an author's read of an
-    expression that varies, which converting would refuse as a concrete read. A chain's
-    view (`view`) answers in reads of the state it captured, which convert to where the
-    chain leaves the object."""
-    if not view and _holds_expr(value):
+def _number(value) -> np.ndarray | None:
+    """The read's value as floats, or None where it is not numbers (an expression that
+    varies, which converting would refuse as a concrete read)."""
+    if _holds_expr(value):
         return None
     try:
         if isinstance(value, tuple):
             value = [np.asarray(v, dtype=float) for v in value]
             return np.concatenate([v.ravel() for v in value])
-        return np.asarray(value, dtype=float).ravel()
+        return np.array(value, dtype=float).ravel()  # a copy: the caller may change the array it was given
     except (TypeError, ValueError):
         return None
+
+
+def _held(a):
+    """An argument as the read was given it: a mutable array copied, so a later change of the
+    caller's array does not change the query the check replays."""
+    if isinstance(a, np.ndarray):
+        return a.copy()
+    if isinstance(a, list):
+        return [_held(x) for x in a]
+    return a
 
 
 def note(handle, name: str, args: tuple, kwargs: dict, value, depth: int) -> None:
@@ -155,6 +175,7 @@ def note(handle, name: str, args: tuple, kwargs: dict, value, depth: int) -> Non
     entry = _READS.get(id(handle))
     if entry is None or entry[0]() is not handle:
         entry = _READS[id(handle)] = (weakref.ref(handle), [])
+    args, kwargs = tuple(_held(a) for a in args), {k: _held(v) for k, v in kwargs.items()}
     entry[1].append(Read(next(SEQ), (caller.f_code.co_filename, caller.f_lineno), name, args, kwargs, number))
 
 
@@ -266,6 +287,118 @@ def _moves(compiler, node, prop: str, leaf, end) -> bool:
     return any(abs(a - b) > 1e-12 for a, b in zip(e, start, strict=True))
 
 
+class _NotNumbers(Exception):
+    pass
+
+
+def _elements(v) -> list:
+    from palladion.expr import Expr
+
+    if isinstance(v, (Expr, int, float, np.floating, np.integer)):
+        return [v]
+    if isinstance(v, np.ndarray) and v.dtype != object:
+        return list(v.ravel())
+    try:
+        return [x for e in v for x in _elements(e)]
+    except TypeError:
+        raise _NotNumbers from None
+
+
+def _base_box(h, channel: str, component: int) -> float:
+    """Component (0-2 min x, y, z; 3-5 max) of the box placement reads reduce for handle `h`
+    at its base, over its anchors ("anchor_box") or every point ("points_box"): what the
+    engine's box read of its node, captured where a clip starts from the base, answers."""
+    from .placement import _end
+    from .values import lin_reduce
+
+    groups = [g for g in h._placed_groups(channel == "anchor_box") if len(g[0])]
+    if not groups:
+        raise _NotNumbers
+    d, low = component % 3, component < 3
+    v = lin_reduce([_end(a, off, d, low) for a, off in groups], low).value()
+    if isinstance(v, (int, float, np.floating, np.integer)):
+        return float(v)
+    raise _NotNumbers
+
+
+def _ends_at_one(x) -> bool:
+    """Whether `x`'s rate function (none: the identity) reaches 1 at its end, so what it
+    animates ends where the requested change puts it."""
+    from palladion import expr as X
+
+    rate = getattr(x, "rate_func", None)
+    if rate is None:
+        return True
+    try:
+        v = rate(1.0)
+        v = X._evaluate(v) if isinstance(v, X.Expr) else float(v)
+    except Exception:  # noqa: BLE001 - a rate not evaluated here: not proved
+        return False
+    return abs(v - 1.0) <= 1e-9
+
+
+def _at_base(compiler, h, w, answer) -> np.ndarray | None:
+    """A chain's view's answer in numbers, where it is proved (the module's docstring): the
+    view answers in the boxes it captured at the chain's start, each taken here at its
+    handle's base, which is what the engine reads there where every node whose box is taken
+    (the read handle's and each operand's: its family and the nodes above it) holds its
+    base when the chain starts, and the chain's rate, and each group's it plays in, reach 1
+    at its end. Else None: it may move it."""
+    from palladion import expr as X
+    from palladion.timeline.compile import _numbers
+
+    leaves = []  # the leaves the chain's clips are written over: what it is ordered by
+    for node, props in _nodes(h):
+        for prop in props:
+            for leaf, by, _e, _b in compiler.written.get((id(node), prop), ()):
+                if any(a is w for a in by) and all(leaf is not x for x in leaves):
+                    leaves.append(leaf)
+    if not leaves or not _ends_at_one(w) or not all(_ends_at_one(x) for x in leaves):
+        return None
+
+    def at_base(handle) -> bool:
+        for node, props in _nodes(handle):
+            for prop in props:
+                if not compiler.written.get((id(node), prop)) and not node.clips(prop):
+                    continue  # nothing animates it: it holds its base
+                base = _numbers(node.base(prop), getattr(type(node), prop).components)
+                if base is None:
+                    return False
+                for leaf in leaves:
+                    start = compiler.held(node, prop, at=leaf)
+                    if start is None or any(abs(a - b) > 1e-12 for a, b in zip(start, base, strict=True)):
+                        return False
+        return True
+
+    handles = {id(v._real.node): v._real for v in w._views.views.values() if getattr(v._real, "node", None) is not None}
+    proved: dict = {}
+
+    class Base(X._Eval):
+        def value(self, e, frame):
+            if e.op != X.Op.Read:
+                return super().value(e, frame)
+            t = e.owner
+            h = handles.get(id(t.node))
+            if not t.captured or t.frame is not None or t.channel not in ("anchor_box", "points_box") or h is None:
+                raise _NotNumbers
+            if id(h) not in proved:
+                proved[id(h)] = at_base(h)
+            if not proved[id(h)]:
+                raise _NotNumbers
+            v = self.memo.get(id(e))
+            if v is None:
+                v = self.memo[id(e)] = np.float64(_base_box(h, t.channel, t.component))
+            return v
+
+    ev = Base()
+    try:
+        with np.errstate(all="ignore"):
+            return np.array([float(ev.value(x, None)) if isinstance(x, X.Expr) else float(x)
+                             for x in _elements(answer)])
+    except (_NotNumbers, TypeError, ValueError, KeyError, AttributeError):
+        return None
+
+
 def _made_before(w, read: Read) -> bool:
     made = getattr(w, "_made_seq", None)
     if made is not None:
@@ -290,13 +423,25 @@ def _where(site) -> str:
     return f"{site[0].rsplit('/', 1)[-1]}:{site[1]}"
 
 
-def _fmt(v: np.ndarray) -> str:
-    return "(" + ", ".join(f"{x:.3g}" for x in v) + ")" if v.size > 1 else f"{v[0]:.3g}"
+def _fmt(v) -> str:
+    v = np.asarray(v, dtype=float).ravel()
+    return "(" + ", ".join(f"{x:.3g}" for x in v) + ")" if v.size != 1 else f"{v[0]:.3g}"
+
+
+def _arg(a) -> str:
+    """An argument as the message writes it: an array as its numbers (any shape the read
+    takes, `[[1, 0, 0]]` as `(1, 0, 0)`), anything else as written."""
+    if isinstance(a, np.ndarray):
+        try:
+            return _fmt(a)
+        except (TypeError, ValueError):
+            pass
+    return repr(a)
 
 
 def _call(read: Read) -> str:
-    parts = [repr(a) if not isinstance(a, np.ndarray) else _fmt(np.asarray(a, dtype=float)) for a in read.args]
-    parts += [f"{k}={v!r}" for k, v in read.kwargs.items()]
+    parts = [_arg(a) for a in read.args]
+    parts += [f"{k}={_arg(v)}" for k, v in read.kwargs.items()]
     return f"{read.name}({', '.join(parts)})" if read.name not in PROPERTIES else read.name
 
 
@@ -312,12 +457,19 @@ def check(compiler) -> None:
         entry = _READS.get(id(h))
         if entry is None or entry[0]() is not h:
             continue
-        writers = {}  # id(leaf) -> leaf, every writer whose clip moves what a read of h answers
+        # id(author) -> author: every item that authored a clip moving what a read of h answers.
+        # The clip's leaf is what it is written over (a group, a folded clip's holder); its
+        # authors are the animations the script made, which order against the read.
+        writers, moving = {}, set()
         for node, props in _nodes(h):
             for prop in props:
-                for leaf, _by, end, _begin in compiler.written.get((id(node), prop), ()):
-                    if id(leaf) not in writers and _moves(compiler, node, prop, leaf, end):
-                        writers[id(leaf)] = leaf
+                for leaf, by, end, _begin in compiler.written.get((id(node), prop), ()):
+                    if id(leaf) in moving and all(id(a) in writers for a in by):
+                        continue
+                    if _moves(compiler, node, prop, leaf, end):
+                        moving.add(id(leaf))
+                        for a in by or (leaf,):
+                            writers.setdefault(id(a), a)
         if not writers:
             continue
         for read in entry[1]:
@@ -335,8 +487,8 @@ def check(compiler) -> None:
                     continue
                 try:
                     with Off():
-                        there = _number(getattr(view, read.name)(*read.args, **read.kwargs)
-                                        if read.name not in PROPERTIES else getattr(view, read.name), view=True)
+                        there = _at_base(compiler, h, w, getattr(view, read.name)(*read.args, **read.kwargs)
+                                         if read.name not in PROPERTIES else getattr(view, read.name))
                 except Exception:  # noqa: BLE001 - a view that cannot answer: the chain may move it
                     there = None
                 if there is None or there.shape != read.value.shape:
