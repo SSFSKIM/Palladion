@@ -19,17 +19,19 @@ typesets.
 - `vendor/mitex/` — the LaTeX parser, patched (`vendor/mitex/PATCHES.md`); `mitex-specs/` —
   its command specification, embedded as committed JSON so that the build never runs a
   `typst` binary.
-- `fonts/` — the three families the library links. Two are GUST-licensed faces patched to
-  Computer Modern's metrics, renamed, with their licence, change notices and generating
-  scripts: Palladion Math, New Computer Modern Math with classic TeX script constants,
-  primes, ring and delimiter sizes (`fonts/README-PalladionMath.txt`); Palladion Text,
-  Latin Modern Roman 10 with Computer Modern's kerns (`fonts/README-PalladionText.txt`),
-  generated from GUST's archive pinned in `deps.d/k3.lock`. The third is Noto Serif,
-  Debian's faces unmodified (OFL), the face of Manim's Pango text in the owner's render
-  image (`fonts/README-NotoSerif.txt`). Every linked face is in one allowlist, `FACES` in
-  `src/world.rs` (GUST or OFL only; no GPL face is linked, ledger rule 028f9cb).
-  Equations and text in a LaTeX family are set against a font book of the LaTeX faces
-  alone (`Shared::world`), so linking another face changes none of them.
+- `fonts/` — the faces the library links. The LaTeX faces are two GUST-licensed families
+  patched to Computer Modern's metrics, renamed, with their licence, change notices and
+  generating scripts: Palladion Math, New Computer Modern Math with classic TeX script
+  constants, primes, ring and delimiter sizes (`fonts/README-PalladionMath.txt`); Palladion
+  Text, Latin Modern Roman 10 with Computer Modern's kerns (`fonts/README-PalladionText.txt`),
+  generated from GUST's archive pinned in `deps.d/k3.lock`. The faces of Manim's Pango text
+  are Debian's, unmodified, as the owner's render image has them (Noto Serif, Noto Sans, Noto
+  Sans Mono, Noto Mono, Nimbus Roman, Nimbus Sans, Noto Sans Symbols2, Noto Sans Math;
+  `fonts/README-Pango.txt`), with the order fontconfig falls back through them there and the
+  names it resolves to them (`src/fallback_table.rs`, written by `gen/gen_fallback.py`).
+  Every linked face is in one list, `FACES` in `src/world.rs`, its licence beside it in
+  `fonts/`. Equations and text in a LaTeX family are set against a font book of the LaTeX
+  faces alone (`Shared::world`), so linking another face changes none of them.
 - `layout/score_manim.py` — equation layout against Manim's own output (`S2`'s
   second-registration measure), over a drawn sample of the owner's Tex cache read in
   place; `layout/draw_manim.py` rebuilds `S2`'s population and draws `FD15`'s holdout;

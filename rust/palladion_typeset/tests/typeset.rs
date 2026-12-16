@@ -1140,10 +1140,9 @@ fn noto_serif_is_a_family_of_its_own_four_faces() {
         let got = noto(weight, italic, "Area = 1/2, \u{0436}");
         assert!(got.iter().all(|f| f == face), "{weight} {italic}: {got:?}");
     }
-    // a character it lacks is borrowed from a LaTeX face (the minus sign)
-    let minus = noto(400, false, "a\u{2212}b");
-    assert_eq!((minus[0].as_str(), minus[2].as_str()), ("NotoSerif-Regular", "NotoSerif-Regular"), "{minus:?}");
-    assert!(minus[1].starts_with("Palladion"), "{minus:?}");
+    // a character it lacks comes from the face fontconfig falls back to in the owner's image
+    // (`pango_text_falls_back_as_fontconfig_does_in_the_owners_image`)
+    assert_eq!(noto(400, false, "a\u{2212}b"), ["NotoSerif-Regular", "NimbusRoman-Regular", "NotoSerif-Regular"]);
     // ... and one no linked face has is still an error
     let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Noto Serif"), ..text_req("a \u{4e2d}") })]);
     assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Glyph), "{:?}", b.results[0]);
@@ -1210,6 +1209,105 @@ fn noto_serif_lines_are_manims_distance_apart() {
     let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
     assert_eq!(c.items.len(), 2);
     assert!((c.items[0].transform[5] - c.items[1].transform[5] - 0.975).abs() < 1e-4, "{:?}", c.items);
+}
+
+/// Text in Noto Serif with a character it lacks sets every glyph where Manim CE 0.20.1 with
+/// ManimPango 0.7.0 does, the borrowed one in Nimbus Roman, as in four of the owner's renders
+/// (the S07, S02 and S05 labels of the c2 quant chapter; origins in em from the first glyph,
+/// read from their `media/texts` SVGs at Pango's size, as
+/// `noto_serif_sets_glyphs_where_manim_with_manimpango_0_7_does` reads them).
+#[test]
+fn pango_text_sets_fallback_glyphs_where_manim_does() {
+    let cases: &[(&str, &[f32])] = &[
+        ("informed 10% → 12¢", &[0.00000, 0.32007, 0.96504, 1.33403, 1.91104, 2.38213, 3.32725, 3.86221, 4.73628, 5.29526, 5.85425, 7.01030, 7.99233, 8.55132, 9.11030]),  // font_size 24
+        ("loss ≈ $440 million", &[0.00000, 0.31002, 0.88699, 1.33796, 2.04896, 3.30903, 3.86810, 4.42716, 4.98623, 5.80533, 6.75033, 7.07035, 7.38036, 7.69038, 8.01040, 8.58737]),  // font_size 32
+        ("P&E: −$77 million", &[0.00000, 0.59400, 1.33598, 1.95899, 2.50498, 3.06899, 3.62806, 4.18712, 5.00623, 5.95122, 6.27124, 6.58126, 6.89128, 7.21129, 7.78827]),  // font_size 32
+        ("market move: −0.5%", &[0.00000, 0.94500, 1.50804, 1.97903, 2.54407, 3.07911, 3.69111, 4.63611, 5.21308, 5.79206, 6.32710, 6.87318, 7.43722, 7.99623, 8.24623, 8.80525]),  // font_size 28
+    ];
+    for (text, want) in cases {
+        let req = TextRequest { family: Some("Noto Serif"), ..text_req(text) };
+        let b = typeset_batch(&[Request::Text(req)]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{text}: {:?}", b.results[0]) };
+        let got: Vec<f32> = c.items.iter().map(|it| it.transform[4] - c.items[0].transform[4]).collect();
+        assert_eq!(got.len(), want.len(), "{text}: {got:?}");
+        let worst = got.iter().zip(want.iter()).map(|(g, w)| (g - w).abs()).fold(0.0f32, f32::max);
+        assert!(worst < 1.5e-3, "{text}: worst {worst} em\n got {got:?}\nwant {want:?}");
+        let fonts = fonts_of(Request::Text(req));
+        for (it, font) in c.items.iter().zip(&fonts) {
+            let ch = &text[it.source.0 as usize..it.source.1 as usize];
+            let want = if matches!(ch, "\u{2192}" | "\u{2248}" | "\u{2212}") { "NimbusRoman-Regular" } else { "NotoSerif-Regular" };
+            assert_eq!(font, want, "{text}: {ch}");
+        }
+    }
+}
+
+/// A character a face of Pango's text lacks comes from the face Pango takes it from in the
+/// image the owner's videos were rendered in: the first face of fontconfig's sort for the
+/// text's pattern that has it (`src/fallback_table.rs`), read here from that image's fonts and
+/// configuration with fontconfig (`gen/gen_fallback.py`'s sandbox, `fc-match -a`, then the
+/// first face whose charset covers the character), for every character outside Latin-1 that
+/// the owner's Text strings use and some linked face has. The outlines of the minus sign,
+/// approximately equal, the arrows and the double arrow in the owner's renders are these
+/// faces' (`pango_text_sets_fallback_glyphs_where_manim_does` holds two such renders).
+#[test]
+fn pango_text_falls_back_as_fontconfig_does_in_the_owners_image() {
+    const URW: &str = "\u{2212}\u{2248}\u{2192}\u{2190}\u{2191}\u{2193}\u{21d2}\u{221a}\u{2265}\u{2194}\u{22a5}\u{2264}\u{2260}\u{221e}";
+    let face_of = |family: &'static str, weight: u16, italic: bool, c: char| {
+        let s: &'static str = Box::leak(c.to_string().into_boxed_str());
+        let got = fonts_of(Request::Text(TextRequest { family: Some(family), weight, italic, ..text_req(s) }));
+        assert_eq!(got.len(), 1, "{family} {c}: {got:?}");
+        got[0].clone()
+    };
+    let cases: &[(&str, u16, bool, &str, &str)] = &[
+        // Manim's unnamed family (Pango's "serif"): Noto Serif, then Nimbus Roman
+        ("Noto Serif", 400, false, URW, "NimbusRoman-Regular"),
+        ("Noto Serif", 700, false, URW, "NimbusRoman-Bold"),
+        ("Noto Serif", 400, true, URW, "NimbusRoman-Italic"),
+        ("Noto Serif", 400, false, "\u{2713}\u{2717}", "NotoSansSymbols2-Regular"),
+        ("Noto Serif", 700, false, "\u{2713}\u{2717}", "NotoSansSymbols2-Regular"),
+        ("Noto Serif", 400, false, "\u{22ef}\u{22ee}", "NotoSansMath-Regular"),
+        // named Noto Sans: Nimbus Sans; and Noto Sans Mono for the tilde operator
+        ("Noto Sans", 400, false, URW, "NimbusSans-Regular"),
+        ("Noto Sans", 400, false, "\u{2713}\u{2717}", "NotoSansSymbols2-Regular"),
+        ("Noto Sans", 400, false, "\u{22ef}\u{22ee}", "NotoSansMath-Regular"),
+        ("Noto Sans", 400, false, "\u{223c}", "NotoSansMono-Regular"),
+        // named Noto Sans Mono has its own
+        ("Noto Sans Mono", 400, false, URW, "NotoSansMono-Regular"),
+        ("Noto Sans Mono", 400, false, "\u{22ef}", "NotoSansMath-Regular"),
+        // monospace and DejaVu Sans Mono resolve to Noto Mono, which borrows arrows from Noto Sans Mono
+        ("monospace", 400, false, "\u{2212}\u{2248}\u{221a}\u{2265}\u{2264}\u{2260}\u{221e}", "NotoMono"),
+        ("DejaVu Sans Mono", 400, false, "\u{2192}\u{2190}\u{21d2}\u{2194}\u{22a5}", "NotoSansMono-Regular"),
+    ];
+    for (family, weight, italic, chars, want) in cases {
+        for c in chars.chars() {
+            assert_eq!(face_of(family, *weight, *italic, c), *want, "{family} {weight} {italic} {c} U+{:04X}", u32::from(c));
+        }
+    }
+}
+
+/// The names the owner's scripts give a face, and the generic and common names, resolve as
+/// fontconfig resolves them in the owner's image; a name it resolves to a face not linked
+/// (Courier New: Nimbus Mono PS) is refused as before.
+#[test]
+fn pango_text_names_resolve_as_in_the_owners_image() {
+    for (name, face) in [
+        ("Noto Sans", "NotoSans-Regular"),
+        ("DejaVu Sans", "NotoSans-Regular"),
+        ("sans-serif", "NotoSans-Regular"),
+        ("serif", "NotoSerif-Regular"),
+        ("DejaVu Serif", "NotoSerif-Regular"),
+        ("Noto Sans Mono", "NotoSansMono-Regular"),
+        ("Monospace", "NotoMono"),
+        ("Arial", "NimbusSans-Regular"),
+        ("Times New Roman", "NimbusRoman-Regular"),
+    ] {
+        let got = fonts_of(Request::Text(TextRequest { family: Some(name), ..text_req("Ag") }));
+        assert!(got.iter().all(|f| f == face), "{name}: {got:?}");
+    }
+    let bold = fonts_of(Request::Text(TextRequest { family: Some("Noto Sans"), weight: 700, italic: true, ..text_req("Ag") }));
+    assert!(bold.iter().all(|f| f == "NotoSans-BoldItalic"), "{bold:?}");
+    let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Courier New"), ..text_req("x") })]);
+    assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Invalid), "{:?}", b.results[0]);
 }
 
 #[test]

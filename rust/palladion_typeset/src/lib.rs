@@ -28,6 +28,7 @@ pub mod phases;
 mod spec;
 mod syntax;
 mod dots_table;
+mod fallback_table;
 mod texclass_table;
 mod script_chars_table;
 mod texspace;

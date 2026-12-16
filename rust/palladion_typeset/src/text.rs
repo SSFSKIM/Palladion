@@ -26,10 +26,10 @@ pub(crate) fn script_char(c: char) -> Option<(Script, &'static str)> {
 /// (for a fraction, numerator, U+2044 and denominator). The vulgar fractions ¼ ½ ¾ keep
 /// the face's own glyphs, and so does a letter or symbol in its own right (category Lo or
 /// So: ª º ™ ℠) that a face the family draws from covers (`world::covered`). Decomposing
-/// is the LaTeX faces' rule: a family of Pango's text (Noto Serif) draws every character
-/// its own face has, as Pango does, and decomposes only what it lacks.
+/// is the LaTeX faces' rule: text in a face of Pango's text draws every character a face it
+/// draws from has, as Pango does, and decomposes only what none has.
 pub(crate) fn script_char_in(c: char, family: &str) -> Option<(Script, &'static str)> {
-    if matches!(c, '¼' | '½' | '¾') || (!world::is_latex_family(family) && world::own_glyph(c, family)) {
+    if matches!(c, '¼' | '½' | '¾') || (!world::is_latex_family(family) && world::covered(c, family)) {
         return None;
     }
     let t = crate::script_chars_table::SCRIPT_CHARS;
@@ -140,15 +140,25 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
             format!("text is {} bytes; the limit is {MAX_SOURCE_BYTES}", t.text.len()),
         ));
     }
-    let family = t.family.filter(|f| !f.is_empty()).unwrap_or(TEXT_FAMILY);
-    if !world::shared().has_family(family) || family.contains(['"', '\\']) {
-        return Err(TsError::new(ErrorKind::Invalid, format!("no bundled font family {family:?}")));
-    }
+    let requested = t.family.filter(|f| !f.is_empty()).unwrap_or(TEXT_FAMILY);
+    let family = match world::resolve(requested) {
+        Some(f) if !requested.contains(['"', '\\']) => f,
+        _ => return Err(TsError::new(ErrorKind::Invalid, format!("no bundled font family {requested:?}"))),
+    };
     let weight = if t.weight == 0 { 400 } else { t.weight };
     if !(100..=900).contains(&weight) {
         return Err(TsError::new(ErrorKind::Invalid, format!("weight {weight} is outside 100-900")));
     }
     let style = if t.italic { "italic" } else { "normal" };
+    // A LaTeX family is named as requested, its fallback Typst's own within its world's two
+    // faces (the document it always had); a face of Pango's text names its whole order
+    // (`world::chain`), with nothing past it.
+    let font = if world::is_latex_family(family) {
+        format!("\"{requested}\"")
+    } else {
+        let names: Vec<String> = world::chain(family, weight, t.italic).iter().map(|f| family_entry(f, t.text)).collect();
+        format!("({},), fallback: false", names.join(", "))
+    };
     let (body, mut pieces) = body(t.text, family);
     let wrap = match wrap {
         // zero is a layout's min-content measure: every break taken
@@ -178,7 +188,7 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
         _ => String::new(),
     };
     let head = format!(
-        "{}#set smartquote(enabled: false)\n#set text(font: \"{family}\", weight: {weight}, style: \"{style}\")\n{lines}",
+        "{}#set smartquote(enabled: false)\n#set text(font: {font}, weight: {weight}, style: \"{style}\")\n{lines}",
         page_setup()
     );
     let at = head.len() + placed.find(&body).expect("the body is placed");
@@ -193,6 +203,25 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
 /// font_size / 4.8 pt at 96 dpi, font_size / 3.6 (`DEFAULT_LINE_SPACING_SCALE` 0.3,
 /// `TEXT2SVG_ADJUSTMENT_FACTOR` 4.8; ManimPango's `text2svg` moves to each line's start).
 pub(crate) const MANIM_LINE_GAP: f64 = 1.3 * 3.6 / 4.8;
+
+/// A family of a font list: its name, or, when `text` has characters its cmap lacks that
+/// it could still draw from their decomposition (`world::decomposed_only`), the name with a
+/// `covers` that leaves those to a later family, as Pango, which picks a face by its cmap,
+/// does. Only the characters `text` has are named: a coverage regex is compiled with each
+/// document (about 0.2 ms of CPU for one character; the chain's whole lists cost about 3 ms
+/// a request, measured on an Apple M-series core).
+fn family_entry(family: &str, text: &str) -> String {
+    let skip = world::decomposed_only(family);
+    let mut chars: Vec<char> = text.chars().filter(|c| !c.is_ascii() && skip.binary_search(c).is_ok()).collect();
+    chars.sort_unstable();
+    chars.dedup();
+    let class: String = chars.iter().map(|c| format!("\\u{{{:x}}}", u32::from(*c))).collect();
+    if class.is_empty() {
+        format!("\"{family}\"")
+    } else {
+        format!("(name: \"{family}\", covers: regex(\"[^{class}]\"))")
+    }
+}
 
 /// How far, in em, a line may exceed a wrap width `w` and still fit it: 1e-4 em, or
 /// 2e-7 of the width where that is more. Above an f32 width's rounding (at most 6e-8 of
