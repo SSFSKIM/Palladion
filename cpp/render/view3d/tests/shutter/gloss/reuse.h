@@ -1,17 +1,19 @@
 #pragma once
 #include "transport.h"
 #include <bit>
-enum Strategy { Centre,Post,AllRaw,StaticRaw,PostFilter,RawFilter,HybridFilter,Truth,NStrategies };
-const char* names[]={"center","post","raw","hybrid","postD","rawD","hybridD","sample"};
+enum Strategy { Centre,Post,AllRaw,StaticRaw,PostFilter,RawFilter,HybridFilter,Split,Truth,NStrategies };
+const char* names[]={"center","post","raw","hybrid","postD","rawD","hybridD","hotSplit","sample"};
 struct Node {
     int draw,face;
     unsigned raw,seen=0;
     array<unsigned,8> admitted{};
     V base[2],filtered[2];
+    unsigned split=0;
+    array<V,4> perLane{};
 };
 struct CountsReuse {
     long long cached=0,never=0,late=0,changes=0,changesNonzero=0,part=0,active=0,rawSteps=0;
-    long long repeated=0;
+    long long repeated=0,hot=0,extra=0,maxExtra=0;
 };
 struct Exchange {
     Film out[2][NStrategies]{};
@@ -40,7 +42,7 @@ struct Exchange {
             auto e=lookup(f);
             assert(e && e->raw==in.raw[i]); e->seen|=1u<<j; c.rawSteps++;
         }
-        auto interpolate=[&](const Face& f,unsigned mask,bool stress){
+        auto interpolate=[&](const Face& f,unsigned mask,bool stress,Node* store=nullptr){
             Material m=material(f,stress);
             auto anchor=[&](int i,int j){int k=(i&1)+2*(j&1);return fields(f,cam,i+dx[k],j+dy[k]);};
             Quad q{anchor(x,y),anchor(x^1,y),anchor(x,y^1)};
@@ -57,6 +59,10 @@ struct Exchange {
                 for(int k=0;k<4;k++) if(mask&(1u<<k)){
                     auto l=q.at(x+dx[k],y+dy[k],true);
                     ratio+=sq(d/denom(m,l.n,l.v));
+                    if(store) {
+                        store->perLane[k]=shade(m,l.n,l.v).total();
+                        store->split|=1u<<k;
+                    }
                 }
                 filtered=a.other+a.spec*(ratio/n);
             }
@@ -67,7 +73,7 @@ struct Exchange {
             if(!in.raw[i] || !fixed(f)) continue;
             auto node=lookup(f);
             for(int stress:{0,1}) {
-                auto [r,d]=interpolate(f,node->raw,stress);
+                auto [r,d]=interpolate(f,node->raw,stress,node);
                 node->base[stress]=r;node->filtered[stress]=d;
             }
         }
@@ -96,6 +102,13 @@ struct Exchange {
                 put(Centre,shade(m,n,normalize(ray)*(-1)).total());
                 put(Post,p);put(AllRaw,r);put(StaticRaw,e?e->base[stress]:p);
                 put(PostFilter,pd);put(RawFilter,rd);put(HybridFilter,e?e->filtered[stress]:pd);
+                if(stress && e && e->split){
+                    assert((e->split&live)==live);
+                    V subtotal{};
+                    for(int k=0;k<4;k++) if(live&(1u<<k))
+                        subtotal=subtotal+e->perLane[k]*g.weight[k];
+                    put(Split,subtotal/W);
+                } else put(Split,e?e->filtered[stress]:pd);
                 V correct{};
                 for(int k=0;k<4;k++) if(live&(1u<<k))
                     correct=correct+shade(m,g.n[k],in.look[k]).total()*g.weight[k];
@@ -104,8 +117,13 @@ struct Exchange {
         }
     }
     void finish(CountsReuse& c){
+        int extra=0;
         for(auto& e:cache){
             assert(e.seen==255);
+            if(e.split) {
+                assert(e.split==e.raw);
+                extra+=popcount(e.split)-1; c.hot++;
+            }
             unsigned sets=0;
             for(auto m:e.admitted) sets|=1u<<m;
             c.never+=sets==1;
@@ -113,6 +131,7 @@ struct Exchange {
             c.changes+=popcount(sets)>1;
             c.changesNonzero+=popcount(sets&~1u)>1;
         }
+        c.extra+=extra;c.maxExtra=max(c.maxExtra,(long long)extra);
     }
 };
 void reuse(const World& world,int width,int frame,int stride,bool pin,bool wall) {
@@ -152,7 +171,8 @@ void reuse(const World& world,int width,int frame,int stride,bool pin,bool wall)
         <<" stationary="<<c.cached<<" never="<<c.never<<" late="<<c.late<<" maskChanges="<<c.changes
         <<" liveChanges="<<c.changesNonzero<<" visibleTrans="<<c.active<<" partialTrans="<<c.part<<endl;
     for(int k=0;k<2;k++) {
-        cout<<"stress="<<k<<" staticRepeated="<<c.repeated<<endl;
+        cout<<"stress="<<k<<" staticRepeated="<<c.repeated<<" splitNodes="<<k*c.hot
+            <<" extraRecords="<<k*c.extra<<" peakExtra="<<k*c.maxExtra<<endl;
         for(int j=0;j<Truth;j++) stats[k][j].report(names[j]);
         stats[k][Truth].report("raw-post");stats[k][Truth+1].report("hybrid-post");
         stats[k][Truth+2].report("hybridD-postD");
