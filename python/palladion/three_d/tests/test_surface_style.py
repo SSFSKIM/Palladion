@@ -64,6 +64,17 @@ def test_manims_default_surface_is_refused_printing_the_whole_call_that_draws_on
     assert _built(s) and _colour(s) == srgb_to_linear(BLUE_D) and s.node.base("opacity") == 1.0
 
 
+def test_the_printed_call_keeps_the_authors_other_arguments():
+    # Manim's checkerboard paints over fill_color: the call names the first face's colour, and the
+    # arguments other than the three it prints stay as the author wrote them
+    e = _refused(lambda: Surface(f, u_range=(0, 2), resolution=(3, 2), fill_color=RED, fill_opacity=0.5))
+    call = _printed(e)
+    assert "its arguments other than these three as they are" in str(e)
+    s = eval(call[:-1] + ", u_range=(0, 2), resolution=(3, 2), fill_opacity=0.5)")
+    assert _built(s) and _colour(s) == srgb_to_linear(BLUE_D) and s.node.base("opacity") == 0.5
+    assert s.node.samples == (4, 3) and s.u_range == (0, 2)
+
+
 def test_a_checkerboard_of_two_colours_prints_the_first_as_the_fill():
     e = _refused(lambda: Surface(f, checkerboard_colors=[RED, GREEN], stroke_width=0))
     call = _printed(e)
@@ -173,21 +184,34 @@ def test_parametric_surface_keeps_its_own_defaults_and_refuses_what_surface_does
     assert _colour(ParametricSurface(f, fill_color=RED, fill_opacity=0.5)) == srgb_to_linear(RED)
 
 
-def test_a_stroke_set_on_a_surface_is_refused_naming_the_setters_calls():
-    s = ParametricSurface(f)
+def _calls(e: DiagnosticError, on: str) -> list[str]:
+    """The setter calls the message names on `on` (`s.` or `s.animate.`), as worded."""
+    return re.findall(rf"`({re.escape(on)}set_\w+\([^`]*\))`", str(e))
+
+
+@pytest.mark.parametrize("refused", [lambda s: s.set_stroke(width=2), lambda s: s.set_style(stroke_width=2),
+                                     lambda s: s.set_stroke(color=RED, width=1)])
+def test_a_stroke_set_on_a_surface_is_refused_naming_the_setters_calls(refused):
+    s = Surface(f, checkerboard_colors=False, stroke_width=0)
     with pytest.raises(NotImplementedError) as info:  # the refusal it was, now named
-        s.set_stroke(width=2)
+        refused(s)
     e = info.value
     assert isinstance(e, DiagnosticError) and e.code == "MANIM_FORM_UNSUPPORTED" and e.file == __file__
-    assert "`s.set_stroke(width=0)`" in str(e) and "`s.set_style(stroke_width=0)`" in str(e)
-    s.set_stroke(width=0)  # the calls, as named
-    s.set_style(stroke_width=0)
+    calls = _calls(e, "s.")
+    assert calls == ["s.set_stroke(width=0)", "s.set_style(stroke_width=0)"], str(e)
+    for call in calls:  # the calls, as worded
+        exec(call, {"s": s})
+    assert _built(s)
+
+
+def test_a_stroke_on_the_timeline_is_refused_naming_the_animated_calls():
+    s = ParametricSurface(f)
     with pytest.raises(DiagnosticError) as info:
         s.animate.set_stroke(width=2)
-    assert "`s.animate.set_stroke(width=0)`" in str(info.value) and "`s.animate.set_style(stroke_width=0)`" in \
-        str(info.value)
+    calls = _calls(info.value, "s.animate.")
+    assert calls == ["s.animate.set_stroke(width=0)", "s.animate.set_style(stroke_width=0)"], str(info.value)
     scene = _scene(s)
-    scene.timeline = palladion.Sequential(s.animate.set_stroke(width=0), s.animate.set_style(stroke_width=0))
+    scene.timeline = palladion.Sequential(*(eval(call, {"s": s}) for call in calls))  # as worded
     assert scene.to_wire()
 
 
@@ -203,13 +227,25 @@ def test_a_gradient_that_gives_a_surfaces_faces_different_colours_is_refused_nam
     _refused(lambda: Group(_two(), Square()).set_color_by_gradient(RED, BLUE))
     _refused(lambda: _two().animate.set_color_by_gradient(RED, BLUE))
     _refused(lambda: s.set_submobject_colors_by_gradient(RED, BLUE))
-    s.set_color(RED.to_hex())  # the remedy, as named
+    (direct,) = re.findall(r"`(s\.set_color\('#[0-9A-Fa-f]{6}'\))`", str(e))
+    exec(direct, {"s": s})  # the remedy, as printed
     assert _built(s) and _colour(s) == srgb_to_linear(RED)
     s = Surface(f, resolution=4, checkerboard_colors=False, stroke_width=0)
     (animated,) = re.findall(r"`(s\.animate\.set_color\('#[0-9A-Fa-f]{6}'\))`", str(e))
     scene = _scene(s)
     scene.timeline = eval(animated)  # the timeline's remedy, as printed
     assert scene.to_wire()
+
+
+def test_a_gradient_over_a_group_with_a_surface_is_remedied_as_worded():
+    # the surface coloured with the one colour named, the gradient given to the other members apart
+    s, a, b = _two(), Square(), Square()
+    e = _refused(lambda: Group(s, a, b).set_color_by_gradient(RED, BLUE))
+    assert "give the gradient to the other members apart" in str(e)
+    (direct,) = re.findall(r"`(s\.set_color\('#[0-9A-Fa-f]{6}'\))`", str(e))
+    exec(direct, {"s": s})
+    Group(a, b).set_color_by_gradient(RED, BLUE)
+    assert _built(Group(s, a, b)) and _colour(s) == srgb_to_linear(RED)
 
 
 def test_a_gradient_that_gives_a_surfaces_faces_one_colour_paints_it():
