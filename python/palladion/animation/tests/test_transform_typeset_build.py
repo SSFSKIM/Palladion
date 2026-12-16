@@ -141,6 +141,8 @@ def test_a_typeset_morph_builds_through_the_daemon(case, release, tmp_path) -> N
 
 
 _AFTER_WRITE = golden.load("v5_transform_after_write_typeset")
+_COPIES = [c for c in _AFTER_WRITE if c["steps"][-1][2] == "TransformFromCopy"]
+_S08 = [c for c in _AFTER_WRITE if c["name"].startswith("S08")]
 
 
 def _copy_after_write(arc: float) -> Scene:
@@ -161,6 +163,33 @@ def _copy_after_write(arc: float) -> Scene:
     return scene
 
 
+def _s08() -> Scene:
+    """S08's line (`tests/parity/transform/elastic.py:177`, the golden's third case):
+    `Write(kform)`, then `ReplacementTransform(kform, karith)` of the whole equation at arc
+    0, eight glyphs into seventeen; `kform`'s glyphs keyed `s0`..`s7` and `karith`'s
+    `t0`..`t16`, in their family's order."""
+    import numpy as np
+
+    from palladion import MathTex, ReplacementTransform, Write
+
+    kform = MathTex(r"K = \tfrac{1}{2} m v^2", color="#6FCF8B", font_size=30).move_to(np.array([0.0, -2.95, 0.0]))
+    karith = MathTex(r"\tfrac{1}{2}(2)(3.0)^2 = 9.0\ \text{J}", color="#6FCF8B",
+                     font_size=26).move_to(np.array([0.0, -2.95, 0.0]))
+    def declared(h) -> None:  # an equation declares its members when they are read, as the morph reads them
+        for k in h.submobjects:
+            declared(k)
+
+    for prefix, whole in (("s", kform), ("t", karith)):
+        declared(whole)
+        for j, g in enumerate(whole.family_members_with_points()):
+            g.node.key = f"{prefix}{j}"
+    assert (len(kform.family_members_with_points()), len(karith.family_members_with_points())) == (8, 17)
+    scene = Scene(fps=30)
+    scene.timeline = Sequential(Write(kform, run_time=2.0, key="w"),
+                                ReplacementTransform(kform, karith, run_time=1.6, key="m"), Wait(1 / 30))
+    return scene
+
+
 def _ends(model, key: str) -> tuple[str, str]:
     """The keys of the nodes the morph node `key` morphs from and into, on the wire."""
     n = model.comp.Nodes(model.node(key))
@@ -172,7 +201,7 @@ def _ends(model, key: str) -> tuple[str, str]:
     return model.keys[morph.Source()], model.keys[morph.Target()]
 
 
-@pytest.mark.parametrize("case", _AFTER_WRITE, ids=lambda c: c["name"])
+@pytest.mark.parametrize("case", _COPIES, ids=lambda c: c["name"])
 def test_a_copy_of_a_written_equations_part_into_more_glyphs_along_an_arc_builds_and_draws_manims_alpha(
         case, release, tmp_path) -> None:
     """Manim repeats two source glyphs as faded copies, so the morph's opacity reads each
@@ -204,6 +233,49 @@ def test_a_copy_of_a_written_equations_part_into_more_glyphs_along_an_arc_builds
         j = next(j for j, (_, _, t, _) in enumerate(case["pairs_at"]) if f"t{t}" == target)
         if source is not None and source.startswith("s"):
             assert source == f"s{case['pairs_at'][j][0]}", (i, source, case["pairs_at"][j])
+        at[i] = j
+    assert sorted(at.values()) == list(range(case["pairs"]))
+    for k in range(case["frames"]):
+        a = float(smooth(k / case["frames"]))
+        for i, j in at.items():
+            node = model.node(f"m.morph.{i}")
+            opacity = model.base.get((node, fb.PropertyId.Opacity), (1.0,))
+            for clip in model.clips(node, fb.PropertyId.Opacity):
+                opacity = model.clip_value(clip, k / case["frames"], opacity)
+            drawn = min(max(opacity[0], 0.0), 1.0) * ((1 - a) * 1.0 + a * 1.0)
+            assert abs(drawn - want[k, j, 3]) <= 1e-9, (k, i, j, drawn, want[k, j, 3])
+
+
+@pytest.mark.parametrize("case", _S08, ids=lambda c: c["name"])
+def test_s08s_written_equation_replaced_by_one_of_more_glyphs_draws_manims_pairs_and_alpha(
+        case, release, tmp_path) -> None:
+    """S08's line: Manim pads the written equation's eight glyphs with nine faded copies
+    (the first glyph twice, each other once) to meet the seventeen of the one replacing it,
+    so the morph's opacity reads each end's paint, which the `Write` changed on the way to
+    its authored value (main refused it: "Write changes the fill_opacity of <TexGlyph 0 'K'
+    of MathTex>"). The package the run built morphs glyphs into glyphs, one morph per pair,
+    each end's fill baked at the authored 1. Each morph node is Manim's pair of the same
+    target glyph (`pairs_at`), from the same source glyph, and draws that pair's alpha at
+    each of the morph's 48 frames. The glyph outlines, LaTeX's in Manim, are not compared."""
+    from palladion import runner
+    from palladion.rate import smooth
+
+    assert case["before_frames"] == [60] and case["frames"] == 48 and case["rate_func"] == "smooth"
+    assert case["glyphs"] == [8, 17] and [p[1] for p in case["pairs_at"] if p[0] == 0] == [False, True, True]
+    out = tmp_path / "out"
+    status = runner.run(_s08(), ["--build", "--out", str(out)], script=tmp_path / "cell.py")
+    assert status == runner.EXIT_OK, json.loads((out / "report.json").read_text())
+    morphs = _built(out / "cell.pldn")
+    assert len(morphs) == case["pairs"] == 17 and {(s, t) for s, t, _, _ in morphs} == {(fb.NodeKind.Glyph,) * 2}
+    for _, _, source, target in morphs:  # fill opacity at the morph's start and end: the authored 1
+        assert source[3] == 1.0 and target[3] == 1.0, (source, target)
+    model = Model(_s08().to_wire())
+    want = golden.decode(case["style"])  # frames x pairs x 9: fill RGBA, stroke RGBA, width
+    at = {}  # morph node -> Manim's pair of the same target glyph
+    for i in range(case["pairs"]):
+        source, target = _ends(model, f"m.morph.{i}")
+        j = next(j for j, (_, _, t, _) in enumerate(case["pairs_at"]) if f"t{t}" == target)
+        assert source == f"s{case['pairs_at'][j][0]}", (i, source, case["pairs_at"][j])
         at[i] = j
     assert sorted(at.values()) == list(range(case["pairs"]))
     for k in range(case["frames"]):
