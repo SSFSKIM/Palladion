@@ -537,8 +537,13 @@ def test_the_evaluations_nodes_are_the_nodes_the_compile_emitted_by_key(pld_ir, 
 # -- the cloud (S09-like): two trackers the timeline ramps, read by a dt-updater ---------------------------------
 
 def _cloud_dots(ev, frame):
-    return [[ev.prop(f"e{i}", "translation", frame)[0], ev.prop(f"e{i}", "translation", frame)[1],
-             ev.prop(f"e{i}", "fill_opacity", frame)[0]] for i in range(K.N)]
+    """Each dot's centre (its box's, in world coordinates, as Manim's `get_x` and `get_y` take it) and opacity."""
+    out = []
+    for i in range(K.N):
+        pts = ev.points(f"e{i}", frame)
+        centre = (pts.min(axis=0) + pts.max(axis=0)) / 2
+        out.append([float(centre[0]), float(centre[1]), ev.prop(f"e{i}", "fill_opacity", frame)[0]])
+    return out
 
 
 @pytest.mark.parametrize("clock", ["manim", "exact"])

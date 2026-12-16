@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import cloud_common as K  # noqa: E402
-from palladion import Dot, ValueTracker, VGroup  # noqa: E402
+from palladion import Dot, ValueTracker, VMobject  # noqa: E402
 from palladion.timeline import Scene, Sequential, Wait  # noqa: E402
 
 
@@ -17,7 +17,11 @@ def make(frame_clock: str = "manim", extra_wait: float | None = None) -> Scene:
     for i, d in enumerate(dots):
         d.node.key = f"e{i}"
         d.set_opacity(0.0)
-    cloud = VGroup(*dots)
+    # The release's cloud is a VGroup. Here a VMobject holds the dots: an updater on a VGroup, which has no node in
+    # this SDK, is not admitted (clause 2) and does not bake, so the carrier needs a node of its own; an empty
+    # path draws nothing, and the dots, the step's only writes, are the same objects either way.
+    cloud = VMobject()
+    cloud.add(*dots)
     state = K.new_state()
 
     def emit(m, dt):
