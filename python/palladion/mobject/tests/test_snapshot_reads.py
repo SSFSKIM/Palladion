@@ -27,6 +27,7 @@ def test_a_snapshot_after_a_move_is_named_once_at_the_authors_line(method):
     assert warning.message.code == "PLAIN_READ_IS_BASE"
     assert f".base.{method}()" in str(warning.message)
     assert "may move" in str(warning.message)
+    assert "before constructing" in str(warning.message)
 
 
 @pytest.mark.parametrize("method", ["copy", "generate_target", "save_state"])
@@ -37,6 +38,13 @@ def test_the_explicit_base_snapshot_preserves_the_pose_without_a_warning(method)
     pose = a.saved_state if method == "save_state" else result
     assert pose.node is not a.node
     assert not named(_scene(a, move))
+
+
+@pytest.mark.parametrize("method", ["copy", "generate_target", "save_state"])
+def test_a_snapshot_before_constructing_the_move_is_not_named(method):
+    a = P.Square()
+    getattr(a, method)()
+    assert not named(_scene(a, a.animate.shift(P.RIGHT)))
 
 
 def test_a_snapshot_before_the_move_or_after_an_immaterial_move_is_not_named():
