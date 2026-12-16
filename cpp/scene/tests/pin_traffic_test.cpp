@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <set>
@@ -58,7 +59,9 @@ std::vector<std::string> words(const char* s) {
 template <class T>
 const void* control(const std::shared_ptr<T>& p) {
   static_assert(sizeof(p) == 2 * sizeof(void*));
-  return reinterpret_cast<const void* const*>(&p)[1];
+  const void* block = nullptr;
+  std::memcpy(&block, reinterpret_cast<const unsigned char*>(&p) + sizeof(void*), sizeof block);
+  return block;
 }
 
 /// The watched addresses (a control block's count words) and their hits, by slot: the signal
