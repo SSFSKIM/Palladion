@@ -400,9 +400,11 @@ class AnimationBuilder(Animation):
                 "MANIM_FORM_UNSUPPORTED", f".animate.become cannot combine with {why}. "
                 "Use Transform(a, b) to morph directly to b as it stands, without those adjustments.", *call_site())
         run_time = self.length[1:] if self.length[0] == "elastic" else self.run_time
-        return Transform(self.mobject, mobject, path_arc=self._path_arc or 0.0, run_time=run_time,
+        play = Transform(self.mobject, mobject, path_arc=self._path_arc or 0.0, run_time=run_time,
                          rate_func=self.rate_func, lag_ratio=self.lag_ratio, key=self.key,
                          suspend_mobject_updating=self.__dict__.get("suspend_mobject_updating", True))
+        play._at, play._until = self._at, self._until
+        return play
 
     def __getattr__(self, name: str):
         if name.startswith("_") or "_views" not in self.__dict__:

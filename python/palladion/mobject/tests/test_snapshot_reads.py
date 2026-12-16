@@ -73,3 +73,26 @@ def test_a_snapshot_sees_a_prior_persistent_morph_as_a_possible_change():
     warning, = named(_scene(a, play))
     assert "Transform" in str(warning.message)
     assert ".base.save_state()" in str(warning.message)
+
+
+@pytest.mark.parametrize("method", ["copy", "generate_target", "save_state"])
+def test_a_snapshot_of_a_group_sees_a_replacement_written_into_it(method):
+    """Manim's clean-up writes the target into the group's member list (`compiler.owners`), so
+    `group.copy()` after the replacement copies it while the SDK copies the authored member."""
+    a, b, c = P.Square(), P.Circle().shift(2 * P.RIGHT), P.Triangle()
+    group = P.VGroup(a, c)
+    replace = P.Transform(a, b, replace_mobject_with_target_in_scene=True)
+    line = sys._getframe().f_lineno + 1
+    getattr(group, method)()
+    warning, = named(_scene(group, replace))
+    assert (warning.filename, warning.lineno) == (__file__, line)
+    assert "replace a member" in str(warning.message) and f".base.{method}()" in str(warning.message)
+
+
+def test_a_group_snapshot_made_before_the_replacement_or_stated_as_base_is_not_named():
+    a, b, c = P.Square(), P.Circle().shift(2 * P.RIGHT), P.Triangle()
+    group = P.VGroup(a, c)
+    group.copy()  # made before the replacement is constructed
+    replace = P.Transform(a, b, replace_mobject_with_target_in_scene=True)
+    group.base.copy()  # stated: the authored pose, on purpose
+    assert not named(_scene(group, replace))

@@ -118,6 +118,7 @@ NAME_CHILD = {
 # A row whose child is not its name's or its receiver's: (receiver, name) -> (child, reason).
 ROW_CHILD = {
     # `.animate`'s rows that M3's lowering does not build (review of M3, 2026-12-07).
+    ("animate", "become"): ("V12", "a persistent Transform under `.animate` (AD15)"),
     ("animate", "apply_function"): ("V5", "a pointwise map under `.animate` is a warp (AD8), V5's"),
     ("animate", "apply_complex_function"): ("V5", "a pointwise map under `.animate` is a warp (AD8), V5's"),
     ("animate", "set_angle"): ("V5", "a line's angle under `.animate`, V5's animation of a line's ends"),

@@ -449,8 +449,12 @@ def _call(read: Read) -> str:
 
 
 def _pose_writers(compiler, h, writers):
-    """The same movement proof as for a geometry read, plus a snapshot's
-    paint and held Transform results, which do not move the base node."""
+    """The same movement proof as for a geometry read, plus what a snapshot's pose
+    holds that does not move the base node: paint, held Transform results, and an
+    owner replacement (Manim's clean-up writes the target into the owner's member
+    list, so `group.copy()` after it copies the target while the SDK copies the
+    authored member). Each is an item that may change the copy, ordered by the
+    making order as any writer is."""
     from .edits import PAINT
 
     changed = {k: w for k, w in writers.items() if not _within(compiler, h, w)}
@@ -465,6 +469,14 @@ def _pose_writers(compiler, h, writers):
                     if _moves(compiler, member.node, prop, leaf, end):
                         for author in by or (leaf,):
                             changed[id(author)] = author
+    owners = compiler.__dict__.get("_owners")
+    if owners is not None and owners.edges:
+        family = {id(m.__dict__.get("_real", m)) for m in h.get_family()}
+        for edge in owners.edges:
+            if id(edge.owner) in family:
+                item = edge.item if edge.item is not None else owners.play_item(edge)
+                if item is not None:
+                    changed[id(item)] = item
     return changed.values()
 
 
@@ -503,9 +515,10 @@ def check(compiler) -> None:
                 if previous is not None:
                     named.add(key)
                     call = _call(read)
-                    message = (f"{h!r}.{call} copies the authored pose. {_name(previous)} may move it or change "
-                               "its paint before this point in Manim. Make the copy before constructing that "
-                               f"animation, or write {h!r}.base.{call} to copy the authored pose on purpose.")
+                    message = (f"{h!r}.{call} copies the authored pose. {_name(previous)} may move it, change its "
+                               "paint or replace a member before this point in Manim. Make the copy before "
+                               f"constructing that animation, or write {h!r}.base.{call} to copy the authored "
+                               "pose on purpose.")
                     warnings.warn_explicit(PlainReadWarning(CODE, message), PlainReadWarning, *read.site)
                 continue
             made = [w for w in writers.values() if _made_before(w, read)]

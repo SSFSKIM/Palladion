@@ -123,6 +123,22 @@ class Transform(Morphing):
                  introducer: bool = False, _on_finish=None, use_override=True, key: str | None = None):
         _transform_options(mobject, target_mobject, path_func, path_arc, path_arc_axis, path_arc_centers,
                            introducer=introducer, _on_finish=_on_finish, use_override=use_override)
+        if replace_mobject_with_target_in_scene:
+            # Only plain Transform dispatches to ReplacementTransform in __new__.
+            # CE 0.20.1: pose_replacements in tests/parity/generators/v12_transform_public.py.
+            from palladion.expr import call_site
+            from palladion.ir.diagnostics import DiagnosticError
+
+            if isinstance(self, Restore):
+                form = ("ReplacementTransform(a, a.saved_state). This puts the saved object itself "
+                        "on screen, not the copy Manim creates when Restore begins.")
+            elif isinstance(self, MoveToTarget):
+                form = "ReplacementTransform(a, a.target). The target replaces a, as in Manim."
+            else:
+                form = "ReplacementTransform(a, b) to put b on screen instead of a."
+            raise DiagnosticError(
+                "MANIM_FORM_UNSUPPORTED", f"{type(self).__name__}: replace_mobject_with_target_in_scene=True "
+                f"needs an explicit replacement. Write {form}", *call_site())
         super().__init__(mobject, target_mobject, path_func=path_func, path_arc=path_arc,
                          path_arc_axis=path_arc_axis, path_arc_centers=path_arc_centers, run_time=run_time,
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
@@ -166,7 +182,6 @@ class Transform(Morphing):
 
     def _end_node(self, end: End):
         from palladion.core import Group as CoreGroup
-        from palladion.ir.diagnostics import DiagnosticError
 
         if isinstance(end.handle, _FadedCopy):
             node = end.handle.node
@@ -175,13 +190,28 @@ class Transform(Morphing):
             return node
         node = None if end.point or end.handle is None else end.handle.node
         if isinstance(node, CoreGroup) and node.type_name != "Morphs":
-            raise DiagnosticError(
-                "SUBJECT_GEOMETRY_UNAVAILABLE",
-                f"{type(self).__name__}: {end.handle!r} draws its members through its own node, which has "
-                "no control points to morph. To morph the shapes without their owner's placement, use "
-                "a VGroup of fresh shapes (for example VGroup(Square(), Circle())) instead of that owner "
-                "from the outset.", *self.site)
+            raise self._owner_without_points(end.handle)
         return super()._end_node(end)
+
+    def _refuse_no_points(self, bare):
+        # The usual VGroup(*layout.submobjects) still has the layout as the
+        # members' node parent, which cannot hold a persistent result (_refuse_inner).
+        from palladion.core import Flex, Grid
+
+        for _, handle in bare:
+            if isinstance(handle.node, (Flex, Grid)):
+                return self._owner_without_points(handle)
+        return super()._refuse_no_points(bare)
+
+    def _owner_without_points(self, owner):
+        from palladion.ir.diagnostics import DiagnosticError
+
+        return DiagnosticError(
+            "SUBJECT_GEOMETRY_UNAVAILABLE",
+            f"{type(self).__name__}: {owner!r} draws its members through its own node, which has "
+            "no control points to morph. To morph the shapes without their owner's placement, use "
+            "a VGroup of fresh shapes (for example VGroup(Square(), Circle())) instead of that owner "
+            "from the outset.", *self.site)
 
     def _replaced(self):
         if not hasattr(self, "_source"):

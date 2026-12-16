@@ -66,6 +66,70 @@ def test_transform_with_replacement_puts_the_target_in_the_sources_slot(position
     assert scene.to_wire()
 
 
+@pytest.mark.parametrize("kind,attr", [("MoveToTarget", "target"), ("Restore", "saved_state")])
+def test_pose_replacement_names_which_handle_to_animate_afterwards(kind, attr, pld_ir, tmp_path):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    a = P.Square()
+    if kind == "MoveToTarget":
+        a.generate_target().shift(P.RIGHT)
+    else:
+        a.save_state().shift(P.RIGHT)
+    pose = getattr(a, attr)
+    pose.node.key = "pose"
+    with pytest.raises(DiagnosticError, match=kind + ".*replace_mobject_with_target_in_scene") as error:
+        getattr(P, kind)(a, replace_mobject_with_target_in_scene=True)
+    assert f"ReplacementTransform(a, a.{attr})" in str(error.value)
+    s = P.Scene(fps=10)
+    s.add(a)
+    s.timeline = P.Sequential(P.ReplacementTransform(a, pose), P.Wait(0.1), P.FadeOut(pose), P.Wait(0.1))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert ev.visible("pose", 10) and not ev.visible("pose", 21)
+
+
+def test_become_keeps_the_builders_start_and_elastic_end(pld_ir, tmp_path):
+    a, b = P.Square(), P.Square().shift(4 * P.RIGHT)
+    a.node.key = "source"
+    move = a.animate(run_time=(1, 3), rate_func=P.linear, key="play").at(1).until(3).become(b)
+    s = P.Scene(fps=10)
+    s.add(a)
+    s.timeline = P.Parallel(P.Wait(4), move)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert ev.visible("source", 9) and ev.visible("play.morph", 10)
+    for frame, x in ((10, 0), (20, 2), (30, 4)):
+        np.testing.assert_allclose(ev.points("play.morph", frame)[:, 0].mean(), x, atol=golden.TOL)
+
+
+@pytest.mark.parametrize("layout", ["flex", "grid"])
+@pytest.mark.parametrize("kind", ["Transform", "MoveToTarget", "Restore"])
+def test_layout_morph_remedy_uses_fresh_shapes_without_the_layout(layout, kind, pld_ir, tmp_path):
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.layout import Flex, Grid
+
+    def play(a):
+        if kind == "Transform":
+            return P.Transform(a, P.Circle())
+        if kind == "MoveToTarget":
+            a.generate_target().shift(P.RIGHT)
+            return P.MoveToTarget(a)
+        a.save_state()
+        a.shift(P.RIGHT)
+        return P.Restore(a)
+
+    a = (Flex(P.Square(), P.Circle(), gap=0.5) if layout == "flex" else
+         Grid(P.Square(), P.Circle(), columns=2, column_gap=0.5))
+    s = P.Scene(fps=10)
+    s.add(a)
+    s.timeline = P.Sequential(play(a))
+    with pytest.raises(DiagnosticError, match=r"SUBJECT_GEOMETRY_UNAVAILABLE.*without.*placement.*fresh.*VGroup"):
+        s.to_wire()
+    a = P.VGroup(P.Square(), P.Circle())
+    s = P.Scene(fps=10)
+    s.add(a)
+    s.timeline = P.Sequential(play(a))
+    assert golden.Evaluated(pld_ir, s, tmp_path).frames
+
+
 def _check(ev, key, frame, points, paint):
     assert ev.visible(key, frame)
     np.testing.assert_allclose(ev.points(key, frame), points, rtol=0, atol=golden.TOL, err_msg=f"frame {frame}")

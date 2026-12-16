@@ -3174,7 +3174,7 @@ ROWS = (
         'for `mob.animate.restore()`, animate `mob` back by `mob.animate.<...>` to the values of the properties the scene changed, kept by the author (a copy holds them only for a pose set before the timeline)',
         'classification-vocabulary.txt:59'),
     Row('become', 'animate', 'animate-become', 'same', 'animate', 'has',
-        'animate', 'call', 'V3-M3',
+        'animate', 'call', 'V12',
         "morph the subject to the supplied object as it stands. This is a single method on the builder, with the builder's timing and arc",
         'classification-vocabulary.txt:60'),
     Row('change_bar_values', 'animate', 'animate-data', 'same', 'animate', 'has',

@@ -121,6 +121,35 @@ def test_only_an_offscreen_pose_used_exclusively_as_a_destination_is_not_a_base(
         assert any("fill_color" in m for m in messages)
 
 
+@pytest.mark.parametrize("pose", ["move", "restore"])
+@pytest.mark.parametrize("wrapper, use", [
+    (wrapper, use) for wrapper in ("group", "speed", "nested")
+    for use in ("private", "source", "group", "consumer") if (wrapper, use) != ("speed", "group")
+])
+def test_wrappers_expose_only_their_own_uses_of_a_destination(pose, wrapper, use) -> None:
+    from palladion.mobject import edits
+
+    a = P.Square()
+    if pose == "move":
+        target = a.generate_target()
+        play = P.MoveToTarget(a)
+    else:
+        a.save_state()
+        play, target = P.Restore(a), a.saved_state
+    if wrapper != "speed":
+        play = P.AnimationGroup(play, group=target if use == "group" else None)
+    if wrapper != "group":
+        play = P.ChangeSpeed(play, {0: 1})
+    (a if use == "source" else target).shift(P.UP)
+    s = TL.Scene(fps=10)
+    s.add(a)
+    s.timeline = TL.Sequential(play, *([P.FadeIn(target)] if use == "consumer" else []))
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        edits.check(s)
+    assert any(isinstance(w.message, BaseEditWarning) for w in got) == (use != "private")
+
+
 def test_an_animation_never_played_names_nothing() -> None:
     s, t = _tracked()
     t.animate.set_value(3)  # made, never played

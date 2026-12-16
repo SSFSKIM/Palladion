@@ -71,6 +71,27 @@ def record(kind, angle):
     return dict(kind=kind, angle=angle, fps=FPS, points=f64(np.asarray(points)), paint=f64(paint))
 
 
+def pose_replacements():
+    """The handle left by clean-up is not observable in the points and paint rows."""
+    for cls in (M.MoveToTarget, M.Restore):
+        scene, a = M.Scene(), M.Square()
+        if cls is M.MoveToTarget:
+            pose = a.generate_target().shift(M.RIGHT)
+        else:
+            a.save_state().shift(M.RIGHT)
+            pose = a.saved_state
+        scene.add(a)
+        play = cls(a, replace_mobject_with_target_in_scene=True)
+        play.begin()
+        play.finish()
+        play.clean_up_from_scene(scene)
+        held, = scene.mobjects
+        print(cls.__name__, "replacement:", "pose" if held is pose else "source" if held is a else "copy")
+        assert held is play.target_mobject and held is not a
+        assert (held is pose) == (cls is M.MoveToTarget)
+        np.testing.assert_allclose(held.get_center(), pose.get_center(), atol=1e-9)
+
+
 def default_target():
     """Probe the optional target separately; do not infer support from the signature."""
     a = M.Square()
@@ -89,6 +110,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as media, M.tempconfig(
             {"frame_rate": FPS, "media_dir": media, "dry_run": True, "verbosity": "ERROR"}):
         default_target()
+        pose_replacements()
         cases = [record(kind, angle)
                  for kind in ("Transform", "ReplacementTransform", "TransformFromCopy", "become", "move_to")
                  for angle in ANGLES]

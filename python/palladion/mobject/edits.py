@@ -246,9 +246,11 @@ def _uses(scene, items):
 
     MoveToTarget and Restore read their copy at play time in Manim too: editing it after
     making the item changes the destination, not the first frame. Only exempt a whole
-    pose that neither the scene nor any item uses otherwise, even through a member.
+    pose that neither the scene nor any item uses otherwise, even through a member. A group
+    or wrapper uses what it names itself, not what its members name (each is an item here).
     """
     from palladion.morph.transform import MoveToTarget, Restore
+    from palladion.timeline.composition import AnimationGroup
 
     poses = {id(it): _family([it.target_mobject]) for it in items if isinstance(it, (MoveToTarget, Restore))}
     exposed = set(_identities(_family(scene._handles))) if poses else set()
@@ -260,7 +262,15 @@ def _uses(scene, items):
             poses.clear()  # cannot prove exclusive use
             continue
         if poses:
-            exposed.update(_identities(_family(item.mobjects) if id(item) in poses else family))
+            if id(item) in poses:
+                used = _family(item.mobjects)  # the source
+            elif isinstance(item, AnimationGroup):
+                used = _family([item.group])  # only an explicit group is its own
+            elif item._stands_for() is not None:
+                used = []  # ChangeSpeed delegates to the held animation
+            else:
+                used = family
+            exposed.update(_identities(used))
         for h in family:
             if h.__dict__.get("_edits"):
                 first.setdefault(id(h), (h, item))
