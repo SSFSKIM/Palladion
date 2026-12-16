@@ -5840,6 +5840,245 @@ TEST(FramePool, TheNeedInvariantsHoldOverInterleavingsOfASmallWorld) {
     std::printf("[need-interleaving] %llu steps checked\n", (unsigned long long)checked);
 }
 
+// ---- The medium read of 1e0fa1fa7..1e9207a92 (2026-12-16 15:45Z): its findings as named cases ----------------------
+
+namespace {
+Reservation parts(uint64_t scratch, uint64_t stream, uint64_t readback) {
+    Reservation r;
+    r.scratch = scratch, r.stream = stream, r.readback = readback;
+    return r;
+}
+// Retries each waiter presenting its need, a reclaim before each round, until one is admitted: the one admitted, or -1.
+int firstAdmitted(Fixture& f, std::vector<std::pair<Reservation, Admission*>> ws, int rounds = 3) {
+    for (int round = 0; round < rounds; ++round) {
+        f.d().reclaim();
+        for (size_t i = 0; i < ws.size(); ++i) {
+            *ws[i].second = detail::admitPresenting(f.d(), f.d().frameBudget(), ws[i].first, *ws[i].second);
+            if (ws[i].second->frame) return int(i);
+        }
+    }
+    return -1;
+}
+}  // namespace
+
+// M1: an open need protects every idle chunk of its exact shape, not the one it can use. A 2 MiB root holds two 1 MiB
+// scratch frames; a request of 1 MiB scratch and 1 MiB stream waits; both frames go. Both scratch chunks stay idle for
+// the one scratch part, the stream part has no room, and no reclaim or retry gets it further.
+TEST(FramePool, M1RedundantCopiesOfAProtectedShapeStrandTheRequestThatProtectsThem) {
+    DeviceOptions o;
+    Fixture f(DeviceClass::VulkanCore, o);
+    const Reservation one = parts(1 * MiB, 0, 0), both = parts(1 * MiB, 1 * MiB, 0);
+    f.d().frameBudget().setLimit(std::max(2 * f.d().frameCharge(one), f.d().frameCharge(both)));
+    auto a = f.admit(1 * MiB), b = f.admit(1 * MiB);
+    ASSERT_TRUE(a && b);
+    Admission r = f.d().admit(f.d().frameBudget(), both);
+    ASSERT_FALSE(r.frame || r.never) << r.what;
+    a->release(), b->release();
+    const int got = firstAdmitted(f, {{both, &r}});
+    EXPECT_EQ(got, 0) << "the request stranded behind its own protection: "
+                      << detail::poolView(f.d(), f.d().frameBudget()).idle.size() << " chunks idle";
+    if (r.frame) r.frame->release();
+}
+
+// M1's circular form: scratch and stream held, then released, under two requests that each need one of them and a
+// readback chunk; each protects the chunk whose free the other's readback needs. At least one whole request must get
+// through.
+TEST(FramePool, M1TwoRequestsDoNotProtectEachOthersOnlyRoom) {
+    DeviceOptions o;
+    Fixture f(DeviceClass::VulkanCore, o);
+    const Reservation p = parts(1 * MiB, 0, 1 * MiB), q = parts(0, 1 * MiB, 1 * MiB);
+    f.d().frameBudget().setLimit(std::max(f.d().frameCharge(p), f.d().frameCharge(q)));
+    auto s = f.admit(1 * MiB), t = f.admit(0, 1 * MiB);
+    ASSERT_TRUE(s && t);
+    Admission pa = f.d().admit(f.d().frameBudget(), p), qa = f.d().admit(f.d().frameBudget(), q);
+    ASSERT_FALSE(pa.frame || pa.never) << pa.what;
+    ASSERT_FALSE(qa.frame || qa.never) << qa.what;
+    s->release(), t->release();
+    const int got = firstAdmitted(f, {{p, &pa}, {q, &qa}});
+    EXPECT_NE(got, -1) << "neither request got through: each protects the other's only room";
+    if (pa.frame) pa.frame->release();
+    if (qa.frame) qa.frame->release();
+}
+
+// M2: a protecting need that goes away schedules nothing. A 1 MiB root holds 1 MiB scratch; a scratch and a stream
+// waiter of that size queue; the release keeps the scratch chunk idle for its waiter, which then withdraws. The stream
+// waiter can run only once that chunk is freed, and the reclaim thread (its idle step set far off) has no work under
+// the floor: its waiter is never called.
+TEST(FramePool, M2AWithdrawnProtectionWakesTheReclaimThreadForTheOtherWaiter) {
+    DeviceOptions o;
+    o.reclaimIdleMs = 600000;
+    Fixture f(DeviceClass::VulkanCore, o, true);
+    const Reservation sc = parts(1 * MiB, 0, 0), st = parts(0, 1 * MiB, 0);
+    f.d().frameBudget().setLimit(std::max(f.d().frameCharge(sc), f.d().frameCharge(st)));
+    auto h = f.admit(1 * MiB);
+    ASSERT_TRUE(h);
+    Admission s = f.d().admit(f.d().frameBudget(), sc), t = f.d().admit(f.d().frameBudget(), st);
+    ASSERT_FALSE(s.frame || s.never) << s.what;
+    ASSERT_FALSE(t.frame || t.never) << t.what;
+    std::atomic<int> called{0};
+    f.d().frameBudget().whenRoom(t.roomEpoch, [&] { ++called; });
+    h->release();
+    ASSERT_EQ(f.t->framePool().idleBytes, 1 * MiB) << "the scratch chunk is idle for its waiter";
+    s = {};  // withdrawn
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (called.load() == 0 && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    EXPECT_EQ(called.load(), 1) << "the stream waiter was never called after the protecting need was withdrawn (runs "
+                                << detail::coreOf(f.d()).reclaimStats().runs << ", idle "
+                                << f.t->framePool().idleBytes << ")";
+}
+
+// M3: no bound on speculative frees for a waiter that cannot fit. A 4 MiB root holds 3 MiB; a 2 MiB stream waiter
+// queues. A 1 MiB scratch frame admitted, released and reclaimed, again and again: no free of its chunk makes room
+// for the waiter (1 MiB at most), yet the waiter retires every replacement. The chunk should stay pooled.
+TEST(FramePool, M3AWaiterThatCannotFitStartsNoFreeOfAReplacement) {
+    DeviceOptions o;
+    Fixture f(DeviceClass::VulkanCore, o);
+    f.d().frameBudget().setLimit(4 * MiB);
+    auto h = f.admit(3 * MiB);
+    ASSERT_TRUE(h);
+    const Reservation st = parts(0, 2 * MiB, 0);
+    Admission w = f.d().admit(f.d().frameBudget(), st);
+    ASSERT_FALSE(w.frame || w.never) << w.what;
+    const uint64_t made0 = f.t->framePool().made, freed0 = f.t->framePool().freed;
+    for (int i = 0; i < 5; ++i) {
+        auto x = f.admit(1 * MiB);
+        ASSERT_TRUE(x);
+        x->release();
+        f.d().reclaim();
+    }
+    EXPECT_EQ(f.t->framePool().made - made0, 1u) << "a chunk made again for each frame";
+    EXPECT_EQ(f.t->framePool().freed - freed0, 0u) << "each replacement freed for a waiter it could not let fit";
+}
+
+// M4: the reclaim thread spins on protected bytes. A waiting 32 MiB scratch + 8 MiB stream admission keeps its idle
+// 32 MiB scratch chunk; past the idle deadline the thread sees idle bytes over the 16 MiB floor, its step keeps the
+// protected chunk, and the next pass sees the same: empty steps repeat. Counted, not timed: the case waits until the
+// thread has run 50 steps that freed nothing, or 500 ms pass.
+TEST(FramePool, M4TheReclaimThreadDoesNotStepEmptyOnProtectedIdleBytes) {
+    DeviceOptions o;
+    o.reclaimIdleMs = 1;
+    Fixture f(DeviceClass::VulkanCore, o, true);
+    const Reservation wr = parts(32 * MiB, 8 * MiB, 0);
+    f.d().frameBudget().setLimit(f.d().frameCharge(wr));
+    auto h = f.admit(32 * MiB);
+    ASSERT_TRUE(h);
+    Admission w = f.d().admit(f.d().frameBudget(), wr);
+    ASSERT_FALSE(w.frame || w.never) << w.what;
+    h->release();
+    h.reset();
+    auto& core = detail::coreOf(f.d());
+    // The first idle step (the deadline's) and whatever the release's free asked run first.
+    const auto settle = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    while (std::chrono::steady_clock::now() < settle) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    ASSERT_EQ(f.t->framePool().idleBytes, 32 * MiB) << "the protected chunk is idle";
+    const uint64_t runs = core.reclaimStats().runs, freed = f.t->framePool().freed;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (core.reclaimStats().runs < runs + 50 && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    const uint64_t empty = core.reclaimStats().runs - runs;
+    EXPECT_EQ(f.t->framePool().freed, freed) << "the steps freed something";
+    EXPECT_LE(empty, 1u) << "the reclaim thread ran " << empty << " empty steps over protected idle bytes";
+}
+
+// M5: a retry presenting its need that the device then refuses comes back with a handle whose need is quiet: the owner
+// holds no open need. A 3 MiB root holds a 512 KiB frame; a 2 MiB scratch request waits; a 2 MiB readback chunk let go
+// goes to its free; with the device capped at its live bytes, the retry presenting the need is refused by the device.
+TEST(FramePool, M5ARetryTheDeviceRefusesKeepsItsNeedOpen) {
+    DeviceOptions o;
+    Fixture f(DeviceClass::VulkanCore, o);
+    f.d().frameBudget().setLimit(3 * MiB);
+    auto small = f.admit(512 * KiB);
+    auto rb = f.admit(0, 0, 2 * MiB);
+    ASSERT_TRUE(small && rb);
+    const Reservation big = parts(2 * MiB, 0, 0);
+    Admission a = f.d().admit(f.d().frameBudget(), big);
+    ASSERT_FALSE(a.frame || a.never) << a.what;
+    rb->release();
+    f.d().reclaim();
+    f.t->capMemory(f.t->liveBytes());
+    a = detail::admitPresenting(f.d(), f.d().frameBudget(), big, a);
+    f.t->capMemory(~uint64_t(0));
+    ASSERT_FALSE(a.frame) << "the device was to refuse the retry's chunk";
+    ASSERT_FALSE(a.never) << a.what;
+    EXPECT_TRUE(bool(a.need)) << "the handle did not come back";
+    EXPECT_NE(detail::needOwner(a), 0u) << "the retry's need is quiet after the device's refusal (" << a.what << ")";
+    EXPECT_EQ(detail::poolView(f.d(), f.d().frameBudget()).needs.size(), 1u);
+}
+
+// M7: on the trace device a parked free's id goes straight back to the same-size reuse list when its serial lands. A
+// replacement allocated with that id and freed before the core acknowledges the old free consumes the old release's
+// acknowledgement: the replacement's memory is not released.
+TEST(FramePool, M7AReplacementFreedBeforeAParkedAcknowledgementIsReleased) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    const Serial s = inFlightOnResident(f);
+    ASSERT_NE(s, 0u);
+    detail::BackendImpl& b = detail::backendOf(f.d());
+    f.t->parkFrees(s);
+    detail::Allocation c;
+    ASSERT_TRUE(b.allocate(detail::MemKind::Scratch, 64 * KiB, c));
+    EXPECT_EQ(b.free(c), s) << "parked under the submission";
+    ASSERT_TRUE(f.t->complete(s));  // released on the completing thread
+    f.t->parkFrees(0);
+    const uint64_t live = f.t->liveBytes();
+    detail::Allocation n;
+    ASSERT_TRUE(b.allocate(detail::MemKind::Scratch, 64 * KiB, n));
+    EXPECT_EQ(f.t->liveBytes(), live + 64 * KiB);
+    const bool sameId = n.id == c.id;
+    EXPECT_EQ(b.free(n), 0u);
+    EXPECT_EQ(f.t->liveBytes(), live) << "the replacement (id " << n.id << (sameId ? ", the parked one's" : "")
+                                      << ") was not released: its free took the old acknowledgement";
+    EXPECT_EQ(b.free(c), 0u) << "the old free's acknowledgement";
+    EXPECT_EQ(f.t->liveBytes(), live) << "the acknowledgement released memory";
+}
+
+// M8: `pressure` reports a step that started no qualifying free. (1) A deferred pressure free keeps its mark across
+// the backend's hold, so the call that only acknowledges its release reports pressure again. (2) A device's refusal
+// with nothing anywhere to free reports a pressure step.
+namespace {
+void ackOnly(bool park) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB + 512 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    ASSERT_NE(frameOf(f, 4 * MiB), 0u);
+    f.t->completeAll();
+    auto lent = f.admit(2 * MiB);
+    ASSERT_TRUE(lent);
+    Reservation unit;
+    unit.scratch = 1 * MiB;
+    const Admission waits = f.d().admit(f.d().frameBudget(), unit);
+    ASSERT_FALSE(waits.frame || waits.never) << waits.what;
+    const Serial s = inFlightOnResident(f);
+    if (park) f.t->parkFrees(s);
+    else f.t->holdFrees(s);
+    lent->release();
+    const Reclaimed started = f.d().reclaim();
+    EXPECT_TRUE(started.pressure);
+    EXPECT_EQ(started.deferredBytes[size_t(FrameKind::Scratch)], 4 * MiB);
+    ASSERT_TRUE(f.t->complete(s));
+    const Reclaimed ack = f.d().reclaim();
+    EXPECT_EQ(ack.freed(), 0u);
+    EXPECT_FALSE(ack.pressure) << "the acknowledgement-only call reported pressure";
+    if (park) f.t->parkFrees(0);
+    else f.t->holdFrees(0);
+}
+}  // namespace
+TEST(FramePool, M8AnAcknowledgementOnlyReclaimReportsNoPressureHeld) { ackOnly(false); }
+TEST(FramePool, M8AnAcknowledgementOnlyReclaimReportsNoPressureParked) { ackOnly(true); }
+TEST(FramePool, M8ADeviceRefusalWithNothingToFreeReportsNoPressure) {
+    Fixture f;
+    f.t->refuseAllocationsAfter(0);
+    EXPECT_EQ(f.d().allocate(f.d().residentBudget(), 16 * KiB, "refused")->state(), RangeState::Refused);
+    f.t->refuseAllocationsAfter(~uint64_t(0));
+    const Reclaimed r = f.d().reclaim();
+    EXPECT_TRUE(r);
+    EXPECT_EQ(r.freed(), 0u);
+    for (uint64_t x : r.deferredBytes) EXPECT_EQ(x, 0u);
+    EXPECT_FALSE(r.pressure) << "a step with an empty worklist reported pressure";
+}
+
 TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
     using detail::framepool::chunkSize;
     EXPECT_EQ(chunkSize(1), 256u);
