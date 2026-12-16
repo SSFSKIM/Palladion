@@ -1,5 +1,5 @@
 #pragma once
-#include "area.h"
+#include "chord.h"
 
 // Reconstruct screen-space poses from three evaluations. Each pixel chooses
 // temporal panels using its corner crossings. Silhouette motion can still
@@ -13,7 +13,7 @@ Projection at(const Motion& face,double t) {
     }
     return result;
 }
-enum class Overflow { merge, spill, facing };
+enum class Overflow { merge, spill, facing, chord, chordAll };
 
 // A large stack need not move quickly. Distinguish an almost static edge
 // from one whose signed projected area can vanish in the exposure.
@@ -76,6 +76,14 @@ Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,
         }
     }
     vector<Projection> triangles;
+    bool useLine=spill==Overflow::chordAll || (spill==Overflow::chord && support.size()>8);
+    bool vertical=false;
+    if(useLine){
+        int i=(x-pilot->c.x)*Spatial::pitch,j=(y-pilot->c.y)*Spatial::pitch;
+        auto weight=[&](int a,int b){return pilot->fetch(i+a*Spatial::pitch,j+b*Spatial::pitch).weight;};
+        double ll=weight(0,0),lr=weight(1,0),ul=weight(0,1),ur=weight(1,1);
+        vertical=abs(ul+ur-ll-lr)>abs(lr+ur-ll-ul);
+    }
     Film sum;
     for(size_t i=1;i<times.size();i++){
         double dt=times[i]-times[i-1];
@@ -102,7 +110,8 @@ Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,
                 V colour=response?response->eval(face.id,normal,view,w,back):shade(face.id,normal,view,w);
                 return Hit{1/dot(q,planes.depth),face.id,colour};
             };
-            sum.add(partitioned(triangles,cam,x,y,w,hit),dt/rule);
+            if(useLine) sum.add(chords(triangles,cam,x,y,w,hit,vertical),dt/rule);
+            else sum.add(partitioned(triangles,cam,x,y,w,hit),dt/rule);
         }
     }
     return sum;

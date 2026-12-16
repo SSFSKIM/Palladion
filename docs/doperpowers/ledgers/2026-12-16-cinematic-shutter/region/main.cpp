@@ -137,6 +137,12 @@ void study(Crop c,int space,int time) {
     compare("facing",run(c,[&](int i,Counts& w){
         return swept(c,i,2,w,true,1,1,Policy::tangent,silhouette<true,32,Overflow::facing>,true,true);
     }),ref,opening);
+    compare("chord",run(c,[&](int i,Counts& w){
+        return swept(c,i,2,w,true,1,1,Policy::tangent,silhouette<true,32,Overflow::chord>,true,true);
+    }),ref,opening);
+    compare("chordAll",run(c,[&](int i,Counts& w){
+        return swept(c,i,2,w,true,1,1,Policy::tangent,silhouette<true,32,Overflow::chordAll>,true,true);
+    }),ref,opening);
     // Separate the discretization change in isolation from its effect on
     // event search and scheduling. Compare at equal sample positions and times.
     compare("meshDelta",run(c,[&](int i,Counts& w){
