@@ -4838,6 +4838,93 @@ TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
     EXPECT_EQ(f.t->framePool().reused, 1u);
 }
 
+// The layer's figures of what it charges (gpu.h, Device::frameCharge, growCharge, stagingCharge): the frame pool's size
+// classes part by part, the 256-byte alignment for a growth and a staged copy; each saturates at UINT64_MAX, which no
+// budget ever fits, so a reservation or growth whose figure would wrap is refused as never fitting, not charged the
+// wrapped figure.
+TEST(FramePool, TheChargeFiguresAreThePoolsRoundingAndSaturate) {
+    constexpr uint64_t kMax = UINT64_MAX;
+    Fixture f;
+    const Device& d = f.d();
+    Reservation r;
+    r.scratch = 1, r.stream = 1 * MiB + 1, r.textures = 3 * MiB + 1;
+    EXPECT_EQ(d.frameCharge(r), 256 + (1 * MiB + 128 * KiB) + (3 * MiB + 256 * KiB));
+    EXPECT_EQ(d.frameCharge(Reservation{}), 0u);
+    EXPECT_EQ(d.growCharge(0), 0u);
+    EXPECT_EQ(d.growCharge(1), 256u);
+    EXPECT_EQ(d.growCharge(3 * MiB + 1), 3 * MiB + 256);  // a growth is charged its bytes, not a chunk's size class
+    EXPECT_EQ(d.stagingCharge(1000), 1024u);
+    EXPECT_EQ(d.stagingCharge(64 * KiB + 1), 64 * KiB + 256);  // the staging pool's 128 KiB class is no budget's
+    // Saturation: a part whose alignment or size class would wrap, and parts whose sum would.
+    EXPECT_EQ(detail::framepool::chunkSize(kMax - 100), kMax);
+    EXPECT_EQ(detail::framepool::chunkSize(kMax - (uint64_t(1) << 59)), kMax);
+    Reservation huge;
+    huge.scratch = kMax - 100;
+    EXPECT_EQ(d.frameCharge(huge), kMax);
+    Reservation wraps;
+    wraps.scratch = wraps.stream = wraps.readback = wraps.textures = uint64_t(1) << 62;  // four chunks of 2^62
+    EXPECT_EQ(d.frameCharge(wraps), kMax);
+    EXPECT_EQ(d.growCharge(kMax - 10), kMax);
+    EXPECT_EQ(d.stagingCharge(kMax), kMax);
+}
+
+TEST(FramePool, AReservationWhoseChargeWouldWrapIsRefusedAsNeverFitting) {
+    Fixture f;
+    Reservation huge;
+    huge.scratch = UINT64_MAX - 100;  // aligned, wrapped to 0: a frame that holds nothing
+    Reservation wraps;
+    wraps.scratch = wraps.stream = wraps.readback = wraps.textures = uint64_t(1) << 62;  // summed, wrapped to 0
+    for (const Reservation& r : {huge, wraps}) {
+        const Admission a = f.d().admit(f.d().frameBudget(), r);
+        EXPECT_FALSE(a.frame) << "admitted, holding " << (a.frame ? a.frame->reserved() : 0) << " bytes";
+        EXPECT_TRUE(a.never) << a.what;
+        EXPECT_EQ(f.d().frameBudget().used(), 0u);
+    }
+}
+
+TEST(FramePool, AGrowthWhoseChargeWouldWrapIsRefusedAsNeverFitting) {
+    Fixture f;
+    auto fr = f.admit(8 * KiB);
+    ASSERT_TRUE(fr);
+    const uint64_t used = f.d().frameBudget().used();
+    // Aligned, wrapped to 0; and aligned without wrapping, but wrapping once added to what the frame holds.
+    for (const uint64_t bytes : {UINT64_MAX - 10, UINT64_MAX - 4 * KiB}) {
+        EXPECT_EQ(fr->grow(kWholeFrame, bytes, {}), Grow::Refused) << bytes;
+        EXPECT_EQ(f.d().frameBudget().used(), used) << bytes;
+        EXPECT_EQ(fr->reserved(), used) << bytes;
+    }
+    fr->release();
+}
+
+// At a limit of UINT64_MAX (Budget::setLimit accepts it), a saturated figure is still one the budget could never hold:
+// refused as never fitting, not charged, its fit check, charge and reservation not wrapped, and never asked of the
+// device.
+TEST(FramePool, ASaturatedReservationIsRefusedAsNeverFittingAtTheLargestLimit) {
+    Fixture f;
+    f.d().frameBudget().setLimit(UINT64_MAX);
+    Reservation huge;
+    huge.scratch = UINT64_MAX - 100;
+    ASSERT_EQ(f.d().frameCharge(huge), UINT64_MAX);
+    const Admission a = f.d().admit(f.d().frameBudget(), huge);
+    EXPECT_FALSE(a.frame);
+    EXPECT_TRUE(a.never);
+    EXPECT_NE(a.what.find("could ever hold"), std::string::npos) << a.what;
+    EXPECT_EQ(f.d().frameBudget().used(), 0u);
+}
+
+TEST(FramePool, ASaturatedGrowthIsRefusedAsNeverFittingAtTheLargestLimit) {
+    Fixture f;
+    auto fr = f.admit(8 * KiB);
+    ASSERT_TRUE(fr);
+    f.d().frameBudget().setLimit(UINT64_MAX);
+    const uint64_t used = f.d().frameBudget().used();
+    ASSERT_EQ(f.d().growCharge(UINT64_MAX - 10), UINT64_MAX);
+    EXPECT_EQ(fr->grow(kWholeFrame, UINT64_MAX - 10, {}), Grow::Refused);
+    EXPECT_EQ(f.d().frameBudget().used(), used);
+    EXPECT_EQ(fr->reserved(), used);
+    fr->release();
+}
+
 TEST(FramePool, ASteadyLoopMakesAndFreesNothingAfterWarmUp) {
     DeviceOptions o;
     o.budgets.frame = 64 * MiB;

@@ -609,9 +609,10 @@ public:
             if (b->used_ + bytes > b->lim()) return false;
         return true;
     }
+    // UINT64_MAX is a saturated charge (core.h, charges): never fits, a limit of UINT64_MAX included.
     bool everFits(uint64_t bytes) const {
         for (const BudgetImpl* b = this; b; b = b->parent_)
-            if (bytes > b->lim()) return false;
+            if (bytes == UINT64_MAX || bytes > b->lim()) return false;
         return true;
     }
     uint64_t room() const {
@@ -1223,6 +1224,12 @@ public:
     Budget& frameBudget() override { return *frame_; }
     Budget& surfaceBudget() override { return *surface_; }
     Admission admit(Budget&, const Reservation&) override;
+    uint64_t frameCharge(const Reservation& r) const override {
+        uint64_t parts[4];
+        return charges::frame(r, parts);
+    }
+    uint64_t growCharge(uint64_t bytes) const override { return charges::growth(bytes); }
+    uint64_t stagingCharge(uint64_t bytes) const override { return charges::staging(bytes); }
     Reservation need(const PassGraph&) override;
     std::shared_ptr<Recording> record(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
                                       const GraphLabels&) override;
@@ -1786,13 +1793,13 @@ DeviceImpl::Answer DeviceImpl::answer(const Waiter& w) {
 // under its root can come back (canComeBack, as admitOnce answers); else it stays.
 DeviceImpl::Answer DeviceImpl::admissionAnswer(const Need& n) {
     // Larger than its budget could ever hold (a limit lowered since it was told to wait: Budget::setLimit): never.
-    if (!n.budget->everFits(n.parts[0] + n.parts[1] + n.parts[2] + n.parts[3])) return Answer::Never;
+    if (!n.budget->everFits(charges::total(n.parts))) return Answer::Never;
     for (const auto& w : n.surfaces)
         if (auto sf = w.lock(); sf && sf->state_ != SurfaceState::Free) return Answer::Stays;
     bool growthWaits = false;
     forWaiting([&](FrameImpl* f) { growthWaits |= f->budget_->sharesChain(n.budget); });
     if (growthWaits) return Answer::Stays;
-    const uint64_t total = n.parts[0] + n.parts[1] + n.parts[2] + n.parts[3];
+    const uint64_t total = charges::total(n.parts);
     if (!n.budget->fits(total)) return Answer::Stays;
     BudgetImpl* root = n.budget->root();
     const FramePool& p = root->pool;
@@ -2080,10 +2087,10 @@ Grow FrameImpl::grow(uint32_t key, uint64_t bytes, std::function<void(bool, cons
     Grow result = Grow::Granted;
     {
         DeviceLock l(dev_->m_);
-        const uint64_t size = alignUp(bytes);
+        const uint64_t size = charges::growth(bytes);
         if (released_ || waiting) {
             result = Grow::Refused;
-        } else if (!budget_->everFits(reserved_ + size)) {
+        } else if (!budget_->everFits(satAdd(reserved_, size))) {
             result = Grow::Refused;
             refuseStreams(key, "a growth of " + std::to_string(size) + " bytes is larger than budget '" +
                                    budget_->name() + "' could ever hold",
@@ -2165,7 +2172,7 @@ void DeviceImpl::serveGrowths(Deferred& d) {
     for (FrameImpl* f : waiters) {
         // Larger than its budget could ever hold (a limit lowered since it began to wait): refused, as grow refuses one
         // at once.
-        if (!f->budget_->everFits(f->reserved_ + f->waitBytes)) {
+        if (!f->budget_->everFits(satAdd(f->reserved_, f->waitBytes))) {
             f->setWaiting(false);
             std::string why = "a growth of " + std::to_string(f->waitBytes) + " bytes is larger than budget '" +
                               f->budget_->name() + "' could ever hold";
@@ -3988,10 +3995,7 @@ DeviceImpl::Need DeviceImpl::admissionNeed(const Reservation& r, Why why, const 
     n.credits = at.credits;
     n.why = why;
     n.admission = true;
-    const uint64_t parts[4] = {r.scratch ? framepool::chunkSize(r.scratch) : 0, r.stream ? framepool::chunkSize(r.stream) : 0,
-                               r.readback ? framepool::chunkSize(r.readback) : 0,
-                               r.textures ? framepool::chunkSize(r.textures) : 0};
-    for (int k = 0; k < 4; ++k) n.parts[k] = parts[k];
+    charges::frame(r, n.parts);
     for (const auto& sf : r.surfaces)
         if (sf) n.surfaces.push_back(std::static_pointer_cast<SurfaceImpl>(sf));
     const uint64_t live = std::max(at.live, liveNow());  // as creationTicket: raised to now, under the lock; the ratchet
@@ -4009,11 +4013,9 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
         out.roomEpoch = ticket(b, admissionNeed(r, why, at, own));
         return out;
     };
-    // Each kind is one chunk of the frame pool, of the part's size class (core.h, framepool), which the budget charges.
-    const uint64_t parts[4] = {r.scratch ? framepool::chunkSize(r.scratch) : 0, r.stream ? framepool::chunkSize(r.stream) : 0,
-                               r.readback ? framepool::chunkSize(r.readback) : 0,
-                               r.textures ? framepool::chunkSize(r.textures) : 0};
-    const uint64_t total = parts[0] + parts[1] + parts[2] + parts[3];
+    // Each kind is one chunk of the frame pool, of the part's size class, which the budget charges (core.h, charges).
+    uint64_t parts[4];
+    const uint64_t total = charges::frame(r, parts);
     if (!b->everFits(total)) {
         out.never = true;
         out.what = "a reservation of " + std::to_string(total) + " bytes is larger than budget '" + b->name() +
@@ -5309,7 +5311,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
         if (!r || r->dev_ != this || r->state_ != RangeState::Allocated) return s;
         // The budget counts the copy's bytes; the pool's memory is of a few sizes (stagingClass), its rounding no budget's.
         size = stagingClass(r->bytes_);
-        const uint64_t charge = alignUp(r->bytes_);
+        const uint64_t charge = charges::staging(r->bytes_);
         if (!resident_->fits(charge)) {  // refused: no bytes, and the range stays Allocated
             s->ticket_ = creationTicket(resident_.get(), charge, Why::Budget, sampleLocked(resident_.get()));
             return s;
