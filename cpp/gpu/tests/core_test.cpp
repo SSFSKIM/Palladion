@@ -4812,6 +4812,63 @@ TEST(FramePool, AnAdmissionRolledBackAtTheBoundMarksPressureAndIsCalled) {
     if (retry.frame) retry.frame->release();
 }
 
+// The frame loop's smallest world (`pool-loan-cycle`): a frame budget of 4 MiB, under the 16 MiB idle floor. One 4 MiB
+// frame goes through, leaving its chunk idle. Then each attempt admits a 1 MiB producer, which is lent the idle 4 MiB
+// chunk at the bound, and a 1 MiB frame that reads the producer's product, which waits at the bound with nothing idle.
+// The owner reclaims (nothing to free), unwinds the attempt (the producer released: the chunk idle again) and reclaims
+// at that idle point. The refusal with nothing idle is pressure, held across the reclaim that freed nothing, so the
+// second reclaim frees the chunk under the floor and the next attempt's round submits. Without the held mark the idle
+// floor keeps the chunk, the next attempt is lent it again, and the unwind cycles.
+TEST(FramePool, TheLoopsSmallestWorldSubmitsAfterOneUnwind) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    ASSERT_NE(frameOf(f, 4 * MiB), 0u);
+    f.t->completeAll();
+    ASSERT_EQ(f.t->framePool().idleBytes, 4 * MiB);
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "product"}}, "product");
+    ASSERT_EQ(p->state(), ProductState::Empty);
+    Reservation unit;
+    unit.scratch = 1 * MiB;
+    int unwinds = 0;
+    bool submitted = false;
+    for (int attempt = 0; attempt < 4 && !submitted; ++attempt) {
+        Admission producer = f.d().admit(f.d().frameBudget(), unit);
+        ASSERT_TRUE(producer.frame) << producer.what;
+        Builder pb;
+        pb.compute({{pb.product(true), W, kStageCompute}, {pb.scratch(1 * MiB), W, kStageCompute}});
+        auto made = f.record(producer.frame, pb.build(), Bindings{{{p, 0, nullptr, 0}}});
+        ASSERT_EQ(made->state(), RecordingState::Recording) << made->refusal();
+        Admission reader = f.d().admit(f.d().frameBudget(), unit);
+        if (reader.frame) {
+            Builder rb;
+            rb.compute({{rb.product(false), R, kStageCompute}, {rb.scratch(1 * MiB), W, kStageCompute}});
+            auto read = f.record(reader.frame, rb.build(), Bindings{{{p, 0, nullptr, 0}}});
+            ASSERT_EQ(read->state(), RecordingState::Recording) << read->refusal();
+            f.submitAll(made);
+            f.submitAll(read);
+            producer.frame->release();
+            reader.frame->release();
+            submitted = true;
+            break;
+        }
+        ASSERT_FALSE(reader.never) << reader.what;
+        ASSERT_TRUE(f.d().reclaim());  // nothing idle: it frees nothing
+        // The self-unwind: the attempt's producer goes, unsubmitted, and its chunk goes back idle.
+        made.reset();
+        producer.frame->release();
+        producer.frame.reset();
+        ++unwinds;
+        ASSERT_EQ(f.t->framePool().idleBytes, 4 * MiB);
+        ASSERT_TRUE(f.d().reclaim());  // at an idle point
+    }
+    EXPECT_TRUE(submitted) << "the attempt never submitted: lent the same 4 MiB chunk after each of " << unwinds
+                           << " unwinds";
+    EXPECT_EQ(unwinds, 1);
+    f.t->completeAll();
+    EXPECT_EQ(f.t->framePool().bytes, 2 * MiB) << "the round's two 1 MiB chunks, made after the 4 MiB one was freed";
+}
+
 TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
     using detail::framepool::chunkSize;
     EXPECT_EQ(chunkSize(1), 256u);
