@@ -279,6 +279,16 @@ int pq_bank_packet(PQBank *b, int position, const uint8_t *seed, int size,
     return 0;
 }
 
+int pq_bank_skip_part(PQBank *b, int first) {
+    REQUIRE_BANK(b && !b->blocked);
+    b->blocked = 1;
+    REQUIRE_BANK(first == b->next && first%6 == 0 && first < b->positions);
+    int left = b->positions-first;
+    b->next += left < 6 ? left : 6;
+    b->blocked = 0;
+    return 0;
+}
+
 int pq_bank_finish(PQBank *b) {
     REQUIRE_BANK(b && !b->blocked && b->next == b->positions);
     b->blocked = 1;
