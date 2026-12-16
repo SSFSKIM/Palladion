@@ -1,8 +1,10 @@
 #include "palladion/graph/instance.h"
 
 #include <algorithm>
+#include <compare>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -180,6 +182,19 @@ struct Carry {
 };
 
 /// One pass before ordering.
+/// A piece of a slot a use resolves to, by identity: an own slot (work, slot template) or a product's piece (product,
+/// piece, shadow). Two uses naming one piece differently (an output, and a component of it) resolve to the same.
+struct PieceId {
+  bool own = false;
+  std::uint32_t x = 0, y = 0;
+  bool shadow = false;
+  auto operator<=>(const PieceId&) const = default;
+};
+/// The pass with no chunks (work, template, repetition) that alone would have written a piece.
+struct Skipped {
+  std::uint32_t work = 0, tmpl = 0, rep = 0;
+};
+
 struct Pending {
   gpu::PassDecl decl;
   std::vector<gpu::UseDecl> uses;
@@ -1642,7 +1657,6 @@ class Build {
 
   std::uint32_t slot_product(Asm& a, std::uint32_t q, std::uint32_t k, bool shadow = false) {
     if (auto it = a.product.find({q, k, shadow}); it != a.product.end()) return it->second;
-    if (lookup_only_) return kNone;
     const PlanProduct& pp = ctx_.plan->products[q];
     const Piece& pc = pieces_of(q, shadow)[k];
     const ProductAnswer& ans = I_.answers[q];
@@ -1724,7 +1738,6 @@ class Build {
 
   std::uint32_t slot_own(Asm& a, std::uint32_t w, std::uint32_t t) {
     if (auto it = a.own.find({w, t}); it != a.own.end()) return it->second;
-    if (lookup_only_) return kNone;
     const Work& work = I_.works[w];
     const SlotTemplate& st = work.fragment->slots[t];
     gpu::SlotDecl d;
@@ -1761,27 +1774,36 @@ class Build {
   /// The slots one use template names at a repetition of `count`, each with whether the use is of the whole slot: a
   /// per-repetition use of a byte component cut into as many parts as the axis has repetitions names part `rep` alone,
   /// whole (parts_of, exec.h).
+  /// `keep`, when given, is asked of each piece's identity before its slot is found or made: a piece it declines is
+  /// left out (no slot is made for it). `ids`, when given, receives each piece's identity, aligned with the result.
   std::vector<std::pair<std::uint32_t, bool>> resolve(Asm& a, std::uint32_t w, const UseTemplate& u, std::uint32_t rep,
-                                                      std::uint32_t count) {
+                                                      std::uint32_t count,
+                                                      const std::function<bool(const PieceId&)>* keep = nullptr,
+                                                      std::vector<PieceId>* ids = nullptr) {
     const Plan& P = *ctx_.plan;
     const Work& work = I_.works[w];
     const SlotRef& r = u.slot;
     std::vector<std::pair<std::uint32_t, bool>> out;
     const bool per_rep = u.parts == UseTemplate::kPerRepetition;
+    const auto take = [&](const PieceId& id, bool whole) {
+      if (keep && !(*keep)(id)) return;
+      out.push_back({id.own ? slot_own(a, id.x, id.y) : slot_product(a, id.x, id.y, id.shadow), whole});
+      if (ids) ids->push_back(id);
+    };
     const auto pieces = [&](std::uint32_t q, std::uint32_t component, bool shadow) {
       const std::vector<Piece>& all = pieces_of(q, shadow);
       for (std::uint32_t k = 0; k < all.size(); ++k) {
         const Piece& pc = all[k];
         if (component != SlotRef::kAll && pc.component != component) continue;
         if (per_rep && pc.parts > 1 && pc.parts == count) {
-          if (pc.part == rep) out.push_back({slot_product(a, q, k, shadow), true});
+          if (pc.part == rep) take({false, q, k, shadow}, true);
           continue;
         }
-        out.push_back({slot_product(a, q, k, shadow), false});
+        take({false, q, k, shadow}, false);
       }
     };
     switch (r.space) {
-      case SlotRef::Space::Own: out.push_back({slot_own(a, w, r.index), false}); break;
+      case SlotRef::Space::Own: take({true, w, r.index, false}, false); break;
       case SlotRef::Space::Input: {
         const std::uint32_t node = work.links[r.link];
         const auto& port = P.nodes[node].wiring[r.index];
@@ -1931,48 +1953,34 @@ class Build {
     return {};
   }
 
-  /// A cut pass with no chunks (an extent of 0) writes nothing: what it would have written is unwritten unless an
-  /// earlier writer, its combine or a complementary set wrote it. Where the first use in the unit of a slot it names
-  /// is no Write (or the slot is here and nothing uses it), the frame would read what was never written: refused by
-  /// name, typed Defect, naming the pass, the slot and the axis. Slots it names that are not in the unit are read by
-  /// nothing here; carried, stream and read-only product slots are complete without a writer.
-  template <class Unwritten>
-  std::string check_unwritten(Asm& a, const std::vector<Pending>& prog, const std::vector<Unwritten>& unwritten) {
-    if (unwritten.empty()) return {};
-    std::map<std::uint32_t, std::pair<std::size_t, gpu::Access>> first;  // slot -> its first use: pass, access
-    for (std::size_t i = 0; i < prog.size(); ++i)
-      for (const gpu::UseDecl& use : prog[i].uses) first.emplace(use.slot, std::pair{i, use.access});
-    for (const Unwritten& x : unwritten) {
-      const Work& work = I_.works[x.work];
-      const PassTemplate& pt = work.fragment->passes[x.tmpl];
-      for (const UseTemplate& ut : pt.uses) {
-        if (!writes(ut.access)) continue;
-        lookup_only_ = true;
-        const std::vector<std::pair<std::uint32_t, bool>> slots = resolve(a, x.work, ut, x.rep, x.count);
-        lookup_only_ = false;
-        if (!a.error.empty()) return assembly_error(a);
-        for (const auto& [slot, whole] : slots) {
-          if (slot == kNone) continue;
-          const gpu::SlotDecl& d = a.slots[slot];
-          if (d.carried || (d.own == gpu::Ownership::FrameLocal && d.kind == gpu::SlotKind::Bytes &&
-                            d.memory == gpu::Memory::Stream) ||
-              (d.own == gpu::Ownership::SharedDerived && !d.produced))
-            continue;
-          const auto it = first.find(slot);
-          if (it != first.end() && it->second.second == gpu::Access::Write) continue;
-          const std::string use = it == first.end()
-                                      ? std::string("nothing in the unit uses it")
-                                      : "its first use, by '" + prog[it->second.first].label + "', is a " +
-                                            (it->second.second == gpu::Access::Read ? "Read" : "ReadWrite");
-          return refuse(Refusal::Kind::Defect, work.node,
-                        "L5.chunks: " + who(work.node) + ", implementation '" + work.implementation + "', pass " +
-                            std::to_string(x.tmpl) + " '" + pt.name + "' is cut on '" + pt.cut->extent +
-                            "', whose extent is 0, so it has no chunks: it writes " + a.labels[slot] + ", and " + use +
-                            "; with no chunks it is unwritten; give it an earlier writer or a combine");
-        }
-      }
+  /// The slot a piece has in the unit, or kNone: none is made.
+  static std::uint32_t slot_of_piece(const Asm& a, const PieceId& id) {
+    if (id.own) {
+      const auto it = a.own.find({id.x, id.y});
+      return it == a.own.end() ? kNone : it->second;
     }
-    return {};
+    const auto it = a.product.find({id.x, id.y, id.shadow});
+    return it == a.product.end() ? kNone : it->second;
+  }
+  /// A slot whose content is there without a writer in the unit: carried in, a Stream slot (the CPU writes it), or a
+  /// product read here that another unit or frame made.
+  static bool complete_slot(const gpu::SlotDecl& d) {
+    return d.carried || (d.own == gpu::Ownership::FrameLocal && d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream) ||
+           (d.own == gpu::Ownership::SharedDerived && !d.produced);
+  }
+  /// The refusal of what a pass with no chunks left unwritten (L5.chunks), typed Defect.
+  std::string unwritten_text(const Asm& a, const Skipped& x, const PieceId& id, const std::string& why) const {
+    const Work& work = I_.works[x.work];
+    const PassTemplate& pt = work.fragment->passes[x.tmpl];
+    const std::uint32_t slot = slot_of_piece(a, id);
+    const std::string piece = slot != kNone ? a.labels[slot]
+                              : id.own      ? "its own slot " + std::to_string(id.y) + " ('" + work.fragment->slots[id.y].role + "')"
+                                            : "piece " + std::to_string(id.y) + " of product " + std::to_string(id.x) +
+                                                  (id.shadow ? " (shadow)" : "");
+    return "L5.chunks: " + who(work.node) + ", implementation '" + work.implementation + "', pass " +
+           std::to_string(x.tmpl) + " '" + pt.name + "' is cut on '" + pt.cut->extent +
+           "', whose extent is 0, so it has no chunks, and it is the only writer of " + piece + ": " + why +
+           "; with no chunks it is unwritten; give it an earlier writer or a combine";
   }
 
   std::string assemble(Unit& u, std::uint32_t unit_id) {
@@ -1983,15 +1991,16 @@ class Build {
     std::vector<Pending> prog;
     std::vector<std::uint32_t> work_of_pass;
     Recycle rc;  // the recycled groups (recycle_groups), decided once the runs are settled
-    struct Unwritten {
-      std::uint32_t work, tmpl, rep, count;
-    };
-    std::vector<Unwritten> unwritten;  // a cut pass with no chunks, at a repetition: what it writes, it left unwritten
+    // What a pass with no chunks would have written, decided once on resolved pieces: each piece (at its repetition)
+    // whose only writer so far is such a pass, with that pass. A later Write takes it out; its combine at a count of 0
+    // drops a read of it and binds a ReadWrite of it as the Write; any other use of it, or the unit's need of it (a
+    // root, or the product the unit publishes), is refused by name (L5.chunks).
+    std::map<PieceId, Skipped> skipped;
+    std::set<std::uint32_t> written;  // slots a pass emitted so far writes
     /// One pass of a work's template at a repetition, computing `region`; inside a run, `rows` gives each use's rows.
     const auto emit = [&](std::uint32_t w, std::size_t t, std::uint32_t rep, std::uint32_t count, const Region& region,
                           std::int32_t run, std::uint32_t band, const std::function<UsePart(const UseTemplate&)>& rows,
-                          const Chunk& chunk = {}, bool later = false, const std::vector<SlotRef>* kept = nullptr,
-                          const std::vector<std::uint8_t>* absent = nullptr) {
+                          const Chunk& chunk = {}, bool later = false, const std::vector<SlotRef>* kept = nullptr) {
       if (!a.error.empty()) return;  // the first refusal stands; the work's later passes are not made
       const Work& work = I_.works[w];
       const PassTemplate& pt = work.fragment->passes[t];
@@ -2043,15 +2052,11 @@ class Build {
                  (run >= 0 ? "{" + std::to_string(region.y) + "+" + std::to_string(region.height) + "}" : "");
       for (const UseTemplate& ut : pt.uses) {
         std::vector<std::uint32_t> at_uses;
-        if (absent && (*absent)[std::size_t(&ut - pt.uses.data())]) {  // an absent element (RecordContext::uses)
-          pd.site.uses.push_back(std::move(at_uses));
-          continue;
-        }
-        gpu::Access acc = ut.accumulate ? (rep == 0 ? gpu::Access::Write : gpu::Access::ReadWrite) : ut.access;
-        if (later && acc == gpu::Access::Write) acc = gpu::Access::ReadWrite;  // a later chunk keeps what earlier ones wrote
+        gpu::Access use_acc = ut.accumulate ? (rep == 0 ? gpu::Access::Write : gpu::Access::ReadWrite) : ut.access;
+        if (later && use_acc == gpu::Access::Write) use_acc = gpu::Access::ReadWrite;  // a later chunk keeps what earlier ones wrote
         // A later member of a complementary set keeps what the set's earlier chunks wrote (Fragment::complements).
-        if (kept && acc == gpu::Access::Write && std::find(kept->begin(), kept->end(), ut.slot) != kept->end())
-          acc = gpu::Access::ReadWrite;
+        if (kept && use_acc == gpu::Access::Write && std::find(kept->begin(), kept->end(), ut.slot) != kept->end())
+          use_acc = gpu::Access::ReadWrite;
         // The part this use writes of a slot it does not cut, before it is narrowed to a use's 16 bits.
         std::uint32_t part_k = 0, part_n = 0;
         if (ut.parts == UseTemplate::kPerRepetition) part_k = rep, part_n = count;
@@ -2059,9 +2064,34 @@ class Build {
         UsePart part;
         part.part = std::uint16_t(part_k), part.parts = std::uint16_t(part_n);
         const UsePart by_rows = rows ? rows(ut) : UsePart{};
-        const std::vector<std::pair<std::uint32_t, bool>> resolved = resolve(a, w, ut, rep, count);
+        // This pass, a combine at a count of 0 (its pass had no chunks), reads nothing that pass alone would have
+        // written: such a read is left out, an absent piece (RecordContext::uses).
+        const auto mine = [&](const Skipped& x) {
+          const PassTemplate& cut_pt = I_.works[x.work].fragment->passes[x.tmpl];
+          return x.work == w && x.rep == rep && cut_pt.cut->combine && *cut_pt.cut->combine == t;
+        };
+        const std::function<bool(const PieceId&)> keep = [&](const PieceId& id) {
+          const auto it = skipped.find(id);
+          return use_acc != gpu::Access::Read || it == skipped.end() || !mine(it->second);
+        };
+        std::vector<PieceId> ids;
+        const std::vector<std::pair<std::uint32_t, bool>> resolved = resolve(a, w, ut, rep, count, &keep, &ids);
         if (!a.error.empty()) return;  // resolve refused: its text and type stand, and no later use is made
-        for (const auto& [slot, whole] : resolved) {
+        for (std::size_t r = 0; r < resolved.size(); ++r) {
+          const auto [slot, whole] = resolved[r];
+          gpu::Access acc = use_acc;
+          if (const auto it = skipped.find(ids[r]); it != skipped.end()) {
+            // A ReadWrite by its combine at a count of 0 writes what the pass would have (an identity): its Write.
+            if (acc == gpu::Access::ReadWrite && mine(it->second)) acc = gpu::Access::Write;
+            if (acc != gpu::Access::Write) {
+              a.error = unwritten_text(a, it->second, ids[r], "'" + pd.label + "' " +
+                                                                  (acc == gpu::Access::Read ? "reads" : "keeps") + " it");
+              a.refusal = Refusal{Refusal::Kind::Defect, I_.works[it->second.work].node};
+              return;
+            }
+            skipped.erase(it);
+          }
+          if (writes(acc)) written.insert(slot);
           if (!whole && part_n && (part_n > 0xFFFF || part_k >= part_n)) {
             a.error = "L5.parts: pass '" + pd.label + "' writes part " + std::to_string(part_k) + " of " +
                       std::to_string(part_n) + " of " + a.labels[slot] + ", past the 65,535 parts a use can name";
@@ -2123,25 +2153,30 @@ class Build {
       const auto chunks_of = [&](std::size_t t) -> std::uint64_t {
         if (t >= work.cuts.size() || work.cuts[t].axis != PassCut::Axis::Own) return 1;
         const PassCut& c = work.cuts[t];
-        return (c.extent + c.most - 1) / c.most;
+        return c.extent / c.most + (c.extent % c.most != 0);  // no wrap near 2^64
       };
       std::vector<std::optional<Chunk>> combines(f.passes.size());
-      // A combine of no chunk: per template use, whether it is a read of a slot the pass it combines writes, which that
-      // pass did not write, so the combine is handed no use of it (an absent element).
-      std::vector<std::vector<std::uint8_t>> absent(f.passes.size());
       for (std::size_t t = 0; t < f.passes.size(); ++t)
-        if (f.passes[t].cut && f.passes[t].cut->combine && t < work.cuts.size()) {
-          const std::uint32_t c = *f.passes[t].cut->combine;
-          const std::uint64_t n = chunks_of(t);
-          combines[c] = Chunk{0, work.cuts[t].extent, 0, std::uint32_t(n)};
-          if (n) continue;
-          absent[c].assign(f.passes[c].uses.size(), 0);
-          for (std::size_t k = 0; k < f.passes[c].uses.size(); ++k) {
-            const UseTemplate& x = f.passes[c].uses[k];
-            if (writes(x.access)) continue;
-            for (const UseTemplate& y : f.passes[t].uses) absent[c][k] |= writes(y.access) && y.slot == x.slot;
+        if (f.passes[t].cut && f.passes[t].cut->combine && t < work.cuts.size())
+          combines[*f.passes[t].cut->combine] = Chunk{0, work.cuts[t].extent, 0, std::uint32_t(chunks_of(t))};
+      // A pass with no chunks at a repetition: each piece it would have written that no pass emitted so far writes, and
+      // that is not complete without a writer, is left to it alone (`skipped`). No slot is made for it.
+      const auto skip = [&](std::size_t t, std::uint32_t rep, std::uint32_t count) {
+        for (const UseTemplate& ut : f.passes[t].uses) {
+          if (!writes(ut.access)) continue;
+          std::vector<PieceId> ids;
+          const std::function<bool(const PieceId&)> none = [&](const PieceId& id) {
+            ids.push_back(id);
+            return false;
+          };
+          resolve(a, w, ut, rep, count, &none);
+          for (const PieceId& id : ids) {
+            const std::uint32_t slot = slot_of_piece(a, id);
+            if (slot != kNone && (written.count(slot) || complete_slot(a.slots[slot]))) continue;
+            skipped.emplace(id, Skipped{w, std::uint32_t(t), rep});
           }
         }
+      };
       // Complementary sets: per set and repetition, whether a chunk of a member was emitted (its slots written).
       std::vector<std::optional<std::size_t>> set_of(f.passes.size());
       for (std::size_t k = 0; k < f.complements.size(); ++k)
@@ -2158,7 +2193,7 @@ class Build {
             const std::uint64_t n = chunks_of(t);
             if (t < work.cuts.size() && work.cuts[t].axis == PassCut::Axis::Own) {
               const PassCut& c = work.cuts[t];
-              if (n == 0) unwritten.push_back({w, std::uint32_t(t), rep, count});  // checked once the unit is emitted
+              if (n == 0) skip(t, rep, count);
               const std::optional<std::size_t> set = set_of[t];
               const std::vector<SlotRef>* kept = set && set_written[*set][rep] ? &f.complements[*set].slots : nullptr;
               for (std::uint64_t k = 0; k < n; ++k) {
@@ -2168,8 +2203,7 @@ class Build {
               }
               if (set && n) set_written[*set][rep] = 1;
             } else {
-              emit(w, t, rep, count, whole, -1, 0, nullptr, combines[t].value_or(Chunk{}), false, nullptr,
-                   absent[t].empty() ? nullptr : &absent[t]);
+              emit(w, t, rep, count, whole, -1, 0, nullptr, combines[t].value_or(Chunk{}));
               if (!a.error.empty()) return;
             }
           }
@@ -2271,7 +2305,21 @@ class Build {
           for (std::uint32_t k = 0; k < layout_[q].size(); ++k) slot_product(a, q, k);
       }
     if (!a.error.empty()) return assembly_error(a);
-    if (std::string e = check_unwritten(a, prog, unwritten); !e.empty()) return e;
+    // What a pass with no chunks alone would have written and nothing here used: refused where the unit must write it
+    // (a root of the frame, the picture, or the product a producer unit publishes) or where its slot is bound here.
+    for (const auto& [id, x] : skipped) {
+      const std::uint32_t slot = slot_of_piece(a, id);
+      if (slot != kNone && complete_slot(a.slots[slot])) continue;
+      std::string why;
+      if (!id.own && !id.shadow) {
+        if (u.kind == Unit::Kind::Producer && u.product && *u.product == id.x) why = "it is the product the unit publishes";
+        else if (u.kind == Unit::Kind::Frame && (P.products[id.x].root || P.nodes[P.picture].main == id.x))
+          why = "it is a root of the frame, which the unit must write";
+      }
+      if (why.empty() && slot != kNone) why = "its slot is bound in the unit";
+      if (why.empty()) continue;  // read by nothing here, and no slot made
+      return refuse(Refusal::Kind::Defect, I_.works[x.work].node, unwritten_text(a, x, id, why));
+    }
 
     // Recycling, on the emitted passes (recycle_groups decided the rest): each product of a group begins with a whole
     // Write by its own work, and is used otherwise only by the group's reader, which only reads it; its slots are
@@ -3055,7 +3103,6 @@ class Build {
   std::uint64_t lists_ = 1, limit_ = 0, dispatch_ = 0;
   std::uint64_t bound_ps_ = 0;  // dispatch_ns, in picoseconds; 0: no bound
   std::optional<Refusal> refusal_;  // the first typed refusal (refuse), which ends the run
-  bool lookup_only_ = false;  // slot_own and slot_product find a slot and make none (check_unwritten)
   bool timed_ = false, no_reuse_ = false, caps_on_ = true;
   std::uint32_t width_ = 0, height_ = 0;  // the preset's output size: every frame's extent
   std::map<std::int32_t, const void*> frames_;
