@@ -30,7 +30,9 @@ play per root child (the frame-clock plan's B2), and records every updater call 
 5. **The body** between two plays, in the timeline's order: `AddUpdater` (with
    `call_updater=True`, one call at its instant, whether or not the object is suspended, as
    Manim's `add_updater` makes it), `RemoveUpdater`, `ClearUpdaters`, `SuspendUpdating`,
-   `ResumeUpdating` (Manim's recursive resume, calling at its instant), and `Add` and `Remove`
+   `ResumeUpdating` (calling at its instant: by default each member resumes first and the
+   object then calls its whole family at `dt` 0; with `recursive=False` it resumes and
+   calls the object alone at `dt` 0, as Manim's `update(recursive=False)`), and `Add` and `Remove`
    of no length on the lists; then, before a wait that is not static
    (`Compiler.static`), the scene's pass at `dt` 0, before the wait's first frame. A static
    wait calls nothing.
@@ -198,11 +200,13 @@ class _Model:
         sl.start_run(None, guard=True)
         return sl
 
-    def apply(self, kind: str, play, data, sl, plans: dict, fps: float) -> None:
+    def apply(self, kind: str, play, data, sl, index: int, fps: float) -> None:
         """One event of a play on the lists (`SceneList.apply_event`): "begin" (the add pass,
         the set-ups and begins), "frame" (a `Succession`'s hand-off, `data` its `(frame,
-        order, succession, k)`) or "end" (the finishes and clean-ups)."""
-        sl.apply_event(self.SL.Event(kind, play, play, data), plans, fps)
+        order, succession, k)`) or "end" (the finishes and clean-ups). `index` is the event's
+        position in the run the lists started (`lists`), which the model records as the event of
+        each write; the run's plans are the lists' own."""
+        sl.apply_event(self.SL.Event(kind, play, play, data, index), fps)
 
     def between(self, item) -> bool:
         """An `Add` of no length between plays: Manim's `Scene.add`."""
@@ -368,7 +372,7 @@ class _Loop:
         self.sl = self.model.lists(compiler.s)
         self.lists_stopped = False
         self.ever_on: set = set(self.sl.get_mobject_family_members())  # every object listed so far, by id
-        self.plans: dict = {}
+        self.events = 0  # the lists' events applied so far in this run: the next event's index
 
     # -- updaters and suspension, on objects and copies ----------------------------------
     def start(self) -> None:
@@ -690,7 +694,8 @@ class _Loop:
         if self.lists_stopped:
             return
         try:
-            self.model.apply(kind, self.play, data, self.sl, self.plans, 1.0 / self.T)
+            index, self.events = self.events, self.events + 1
+            self.model.apply(kind, self.play, data, self.sl, index, 1.0 / self.T)
         except (SL.ManimRaises, SL.Unmodelled):
             self.stop()
             return

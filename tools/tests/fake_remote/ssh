@@ -29,6 +29,7 @@ home = os.path.join(machines, host) if machines else os.environ["HOME"]
 with open(os.path.join(machines or home, "ssh.log"), "a") as f:
     f.write(f"{host} {cmd}\n")
 env = dict(os.environ)
+env.pop("PALLADION_HOST_HOLD", None)  # ssh carries no environment: tools/on passes the token on itself
 fault = inject.take("ssh", host, cmd)
 if fault == "delay":
     time.sleep(6)
@@ -82,4 +83,4 @@ if machines:
             sys.exit(255)
         time.sleep(0.01)  # a gate run makes dozens of calls: a coarse poll adds up
     sys.exit(p.returncode)
-sys.exit(subprocess.run(["bash", "-c", cmd], cwd=home).returncode)
+sys.exit(subprocess.run(["bash", "-c", cmd], cwd=home, env=env).returncode)

@@ -35,7 +35,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
-from functools import cmp_to_key
+from functools import cached_property, cmp_to_key
 
 from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node
@@ -164,6 +164,8 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
         return done.wire
     finally:
         if replaced is not None:
+            if "lens" in compiler.__dict__:
+                compiler.lens.close()
             _REPLACEMENTS.reset(replaced)
         scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
@@ -216,6 +218,12 @@ class Compiler(PresenceMixin):
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
         self.current: Item | None = None
+
+    @cached_property
+    def lens(self):
+        from .lens import Lens
+
+        return Lens(self)
 
     @property
     def owners(self) -> owners.Owners:
@@ -614,9 +622,9 @@ class Compiler(PresenceMixin):
             self.__dict__["_owners"] = owners.table(self)
             owners.refuse(self)
             self._declare()  # on the default clock no count waits on it (`frames` and `static` are the option's)
-        self._check_member_targets()
         self._assign_during()
         self._hooks("_plan")
+        self._check_member_targets()
         self._write_generated()
         self._updaters("_plan_updaters")
         self.emit_leaves()
@@ -625,6 +633,8 @@ class Compiler(PresenceMixin):
         self._check_stretches()
         self._check_tilts()
         self._hooks("_check")
+        if "lens" in self.__dict__:
+            self.lens.restore_operands()
         self._check_following()
         from palladion.mobject import constant_points
 
@@ -641,6 +651,8 @@ class Compiler(PresenceMixin):
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         self.never_on_screen()
         self.trackers()
+        if "lens" in self.__dict__:
+            self.lens.check_live()
 
     # -- the frame clock (`Scene(frame_clock=...)`; C3's frame-clock plan) ---------------
     @property
@@ -2539,6 +2551,64 @@ class Compiler(PresenceMixin):
                 return [spans[k] for k in order]
         return sorted(spans, key=cmp_to_key(lambda x, y: -1 if self._before(x[0][0], y[0][0]) else 1))
 
+    # -- the release's suspension, from the play's run (the release-spans page; `run.py`) -----------------
+    def release_run(self):
+        """The play's run (`run.run`), made once per compile at the first ask: the events the pinned release applies,
+        on the solved frames. Asked from `Animation._plan` on (the intervals made) and while compiling."""
+        got = self.__dict__.get("_release_run")
+        if got is None:
+            if "leaves" not in self.__dict__:
+                raise RuntimeError("internal: the play's run is asked before the timeline's intervals are made (ask "
+                                   "from Animation._plan on)")
+            from . import run as play_run
+
+            got = self.__dict__["_release_run"] = play_run.run(self)
+        return got
+
+    def release_spans(self, node: Node, prop: str | None = None):
+        """`[(start_frame, end_frame, opener, closer)]`: the frames on which the pinned release's suspension flag holds
+        `node` at the scene's update pass, as half-open runs in solved frames, in time order, each with the item whose
+        begin opened it and the item whose finish closed it; or `run.Unknown`, with its reason (the release-spans
+        page). The flag is the object's, whatever property is asked (`prop`): presence, live copies and zero-step
+        calls are not suspension (the page's item 3)."""
+        del prop
+        return self.release_run().spans(node)
+
+    def release_calls(self, handle):
+        """`run.Calls`: the frames on which the pinned release calls `handle`'s updaters on the object itself (its flag
+        clear, the object in the family of the scene's list as `on_lists` places it) and on an animation's copies of
+        it, with each play's first frame, where every call's dt is 0 (the release-spans page's item 3). From the same
+        run as `release_spans`; asked from the declaration pass on."""
+        from . import run as play_run
+
+        return play_run.calls(self, self.release_run(), handle)
+
+    def release_parity(self, node: Node, prop: str | None = None) -> list:
+        """`[run.Parity]`, one for each span `suspension_spans(node, prop)` gives: "proved" where the release's flag
+        holds `node` over exactly that span's solved frames, "differs" where it does not, "unknown" where the run
+        or the route cannot tell (`why` says which); with the item that closes, and the frame that ends, the
+        release's span holding the compile's span's first frame (None where none does). From the same run as
+        `release_spans`, for refusal messages and cost."""
+        from . import run as play_run
+
+        spans = self.release_spans(node, prop)
+        out = []
+        for items, iv in self.suspension_spans(node, prop):
+            if isinstance(spans, play_run.Unknown):
+                out.append(play_run.Parity(items, iv, "unknown", None, None, spans.reason))
+                continue
+            try:
+                s, e = self.solved_frame(iv, "start"), self.solved_frame(iv, "end")
+            except solve.WindowsRouteUnanswered as x:
+                out.append(play_run.Parity(items, iv, "unknown", None, None, str(x)))
+                continue
+            holding = next((x for x in spans if x[0] <= s < x[1]), None)
+            proved = holding is not None and holding[0] == s and holding[1] == e
+            out.append(play_run.Parity(items, iv, "proved" if proved else "differs",
+                                       None if holding is None else holding[3],
+                                       None if holding is None else holding[1], None))
+        return out
+
     def _suspends(self, item: Item, iv, node: Node) -> bool:
         """Whether `item`, a suspending leaf over `iv` that holds `node` (`suspended`), takes
         part in its suspension: an interval of a frame or more, and the node not read-only
@@ -2815,6 +2885,8 @@ class Compiler(PresenceMixin):
         authored order, its hook `name` with this compiler."""
         for it in self.items:
             if isinstance(it, Animation):
+                if name == "_plan" and (it.__dict__.get("_deferred") or getattr(it, "_result_source", None) is not None):
+                    self.lens.prepare(it)
                 getattr(it, name)(self)
 
     def _updaters(self, name: str) -> None:
@@ -2948,19 +3020,26 @@ class Compiler(PresenceMixin):
         written after, are not among them."""
         return list(dict.fromkeys(self.authors.get((id(node), prop), ())))
 
-    def held(self, node: Node, prop: str, *, at: Item) -> tuple[float, ...] | None:
+    def recorded(self, node: Node, prop: str) -> bool:
+        """Whether every clip on this property was recorded by the timeline,
+        including clips written inside a group but not a raw core tween."""
+        return len(node.clips(prop)) == len(self.written.get((id(node), prop), ()))
+
+    def held(self, node: Node, prop: str, *, at: Item, base=_current) -> tuple[float, ...] | None:
         """The components `node.prop` holds when `at` starts, read from the clips written
         (in `Animation._check`): the base, then the end of each clip the tree proves to end
         before `at` starts, in that order. None when that is not a number known at compile:
         an expression, a clip the tree does not order against `at` or against another one
         before it, a clip whose end is not a number (a spring, an additive tween, a value
         reading the engine's state), or a clip on the property this compile did not write.
-        `at`'s own clips (and a group's clip `at` alone writes) are not before it."""
+        `at`'s own clips (and a group's clip `at` alone writes) are not before it.
+        A morph's terminal paint, not its node's authoring default, is the
+        starting value of a later paint clip. Its caller passes that base."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
-        if len(node.clips(prop)) != len(recs):  # a clip this compile did not write
+        if not self.recorded(node, prop):  # a clip this compile did not write
             return None
-        value = _numbers(node.base(prop), p.components)
+        value = _numbers(node.base(prop) if base is _current else base, p.components)
         if value is None:
             return None
         before = []
@@ -3064,7 +3143,7 @@ class Compiler(PresenceMixin):
             return
         owner = read_only_by(h)[0]
         for w in writers:
-            if w is not None and not self._owned_by(w, owner):
+            if w is not None and not self._owned_by(w, owner) and not self.lens.permits(w, node):
                 refuse_read_only(h, f"{type(w).__name__}'s clip on {prop}", site=w.site)
 
     def _foreign_to(self, node: Node, item: Item) -> bool:
@@ -3072,7 +3151,7 @@ class Compiler(PresenceMixin):
         from palladion.mobject.handle import read_only_by, read_only_node
 
         h = read_only_node(node)
-        return h is not None and not self._owned_by(item, read_only_by(h)[0])
+        return h is not None and not self._owned_by(item, read_only_by(h)[0]) and not self.lens.permits(item, node)
 
     def _owned_by(self, w: Item, owner) -> bool:
         """Whether `w` writes as `owner`: it is the owner, a copy of it (`Item.copy`, the

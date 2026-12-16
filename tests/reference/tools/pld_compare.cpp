@@ -30,6 +30,8 @@ static const char* kUsage = R"(usage:
       decode or --search; --window K limits it to nearby sources, a diagnostic the decode profile
       refuses. --timestamps: one presentation time per line, 'PTS NUM/DEN' (ffprobe's pts and
       time_base) or 'NUM/DEN' seconds; decode-scene needs them
+      --quality-detail: per-plane peak error, sample index and temporal residual RMS, plus
+      exact source holds; diagnostic only, never changes a profile
   pld-compare identical A B          byte-for-byte equality
 
 image options:
@@ -62,7 +64,7 @@ struct Opts {
   std::optional<int> max_code;
   std::optional<double> min_psnr, max_fraction;
   std::vector<std::pair<int, double>> max_fraction_over;
-  bool search = false;
+  bool search = false, quality_detail = false;
   std::string ts_src, ts_dec;
 };
 
@@ -239,6 +241,7 @@ int main(int argc, char** argv) {
       else if (s == "--pix-fmt") o.pix_fmt = a.next("--pix-fmt");
       else if (s == "--window") o.window = std::stoi(a.next("--window"));
       else if (s == "--search") o.search = true;
+      else if (s == "--quality-detail") o.quality_detail = true;
       else if (s == "--timestamps") { o.ts_src = a.next("--timestamps SRC"); o.ts_dec = a.next("--timestamps DEC"); }
       else if (!s.empty() && s[0] == '-') throw std::runtime_error("unknown option " + s);
       else pos.push_back(s);
@@ -255,7 +258,7 @@ int main(int argc, char** argv) {
                  "--max-code", "--min-psnr", "--max-fraction-over"}},
         {"coverage", {"--size", "--format", "--cand-format", "--channel", "--profile", "--json"}},
         {"entity", {"--size", "--max-fraction", "--json"}},
-        {"yuv", {"--size", "--pix-fmt", "--window", "--search", "--timestamps", "--profile", "--min-psnr", "--json"}},
+        {"yuv", {"--size", "--pix-fmt", "--window", "--search", "--quality-detail", "--timestamps", "--profile", "--min-psnr", "--json"}},
         {"identical", {"--json"}}};
     auto it = allowed.find(mode);
     if (it == allowed.end()) throw std::runtime_error("unknown mode " + mode);
@@ -314,7 +317,8 @@ int main(int argc, char** argv) {
                          : throw std::runtime_error("--pix-fmt nv12|yuv420p");
       bool search = o.search || std::find(o.profiles.begin(), o.profiles.end(), "decode") != o.profiles.end();
       if (o.window && !search) throw std::runtime_error("--window limits the search; add --search");
-      DecodeCompare d = decode_compare(read_yuv_frames(pos[0], w, h, layout), read_yuv_frames(pos[1], w, h, layout), search, o.window);
+      DecodeCompare d = decode_compare(read_yuv_frames(pos[0], w, h, layout), read_yuv_frames(pos[1], w, h, layout),
+                                       search, o.window, 0, o.quality_detail);
       if (!o.ts_src.empty()) {
         auto ts = read_timestamps(o.ts_src), td = read_timestamps(o.ts_dec);
         d.timestamps_equal = ts == td && ts.size() == d.source_frames && td.size() == d.decoded_frames;
@@ -325,8 +329,22 @@ int main(int argc, char** argv) {
       if (d.searched) j.kv("all_nearest_own", d.all_nearest_own);
       if (d.timestamps_equal) j.kv("timestamps_equal", *d.timestamps_equal);
       j.key("frames").arr();
-      for (const auto& F : d.frames) {
+      for (size_t i = 0; i < d.frames.size(); ++i) {
+        const auto& F = d.frames[i];
         j.obj().key("plane_psnr_db").arr().val(F.plane_psnr_db[0]).val(F.plane_psnr_db[1]).val(F.plane_psnr_db[2]).end();
+        if (o.quality_detail) {
+          const auto& q = d.quality[i];
+          j.key("quality").obj().key("source_held");
+          if (q.source_held) j.val(*q.source_held);
+          else j.null();
+          auto triple = [&](const char* key, const auto& values) {
+            j.key(key).arr().val(values[0]).val(values[1]).val(values[2]).end();
+          };
+          triple("peak_code", q.peak_code);
+          triple("peak_sample", q.peak_sample);
+          triple("residual_delta_rms", q.residual_delta_rms);
+          j.end();
+        }
         if (d.searched) {
           j.key("nearest_source").arr().val(F.nearest_source[0]).val(F.nearest_source[1]).val(F.nearest_source[2]).end();
           j.key("own_mse").arr().val(F.own_mse[0]).val(F.own_mse[1]).val(F.own_mse[2]).end();
