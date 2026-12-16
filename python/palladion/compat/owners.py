@@ -212,7 +212,10 @@ KEPT = {
     ("methods", "updaters", "add_updater"): (
         "V5", "V5's emitter (`animation/updaters.py`) builds the updater as step clips on what it writes, one step a "
               "frame from the scene's start while its object is on the scene; during the scene, `AddUpdater(mob, fn)`; a form it does not build it "
-              "refuses when the scene is compiled, naming the updater"),
+              "refuses when the scene is compiled, naming the updater. Under `Scene(frame_clock=\"manim\")` the steps are the "
+              "calls Manim makes, with Manim's dt; one difference: a first call that falls where a play writing the same "
+              "property ends shows a frame late (none for a step linear in dt; 1/64 to 1/32 unit, 2-4 px at 1080p, in "
+              "the golden's constant-step cases)"),
     ("methods", "updaters", "remove_updater"): (
         "V5", "the updater's step clips end at the scene's start; during the scene, `RemoveUpdater(mob, fn)`: "
               "V5's emitter"),
