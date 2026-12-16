@@ -1011,8 +1011,13 @@ def _drop_script(new, site=None) -> None:
 def run_construct(scene) -> bool:
     """Runs the body of a scene class (Manim's `construct`, with `setup` and `tear_down`)
     where it has not run, as the hand-over does: True when it ran. The runner's, before
-    anything of its run reads what the scene declares; not the author's (not exported)."""
-    if not isinstance(scene, Scene) or scene.__dict__.get("_constructed"):
+    anything of its run reads what the scene declares; not the author's (not exported). A
+    body that raised before (a run of the same scene again) is refused here
+    (CONSTRUCT_INCOMPLETE), before anything publishes what it declared as complete."""
+    if not isinstance(scene, Scene):
+        return False
+    if scene.__dict__.get("_constructed"):
+        scene._refuse_incomplete()
         return False
     scene._run_construct()
     return bool(scene.__dict__.get("_constructed"))
