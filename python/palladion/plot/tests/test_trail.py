@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 from fractions import Fraction
 
@@ -173,9 +174,9 @@ def _exe_of(built: subprocess.CompletedProcess) -> str:
 
 # -- Manim's TracedPath, built through pld-ir ----------------------------------------------------------
 
-def _traced(pld_ir_build, tmp_path, scene) -> tuple[list, list]:
+def _traced(pld_ir_build, tmp_path, scene, visible: list | None = None) -> tuple[list, list]:
     """The holder's (x, y) and the trail's drawn (first, last) at each frame of `scene`'s one
-    TracedPath, built and evaluated by pld-ir."""
+    TracedPath, built and evaluated by pld-ir; `visible` gets whether the path is drawn."""
     built = pld_ir_build(scene)
     assert built.returncode == 0, built.stderr
     exe, pldn = _exe_of(built), tmp_path / "scene.pldn"
@@ -191,6 +192,8 @@ def _traced(pld_ir_build, tmp_path, scene) -> tuple[list, list]:
         held.append(tuple(float.fromhex(v) for v in frame[str(nodes[holder]["id"])]["properties"]["value"]))
         g = frame[str(nodes[path]["id"])]["geometry"]
         drawn.append((g.get("first", 0), g.get("last", 0)))
+        if visible is not None:
+            visible.append(frame[str(nodes[path]["id"])]["visible"])
     return held, drawn
 
 
@@ -218,8 +221,8 @@ def test_a_traced_path_follows_its_point_as_it_moves(pld_ir_build, tmp_path, for
 
 
 def test_a_traced_path_samples_from_its_add_as_manims_updater_runs(pld_ir_build, tmp_path) -> None:
-    # Manim's update_path takes dt, so it runs only while the path is on the scene: nothing of the
-    # second before the Add is drawn, and the samples count from it.
+    # Manim calls update_path only while the path is on the scene: nothing of the second before
+    # the Add is drawn, and the samples count from it.
     import palladion
     from palladion import expr as X
     from palladion.animation import Add
@@ -234,3 +237,56 @@ def test_a_traced_path_samples_from_its_add_as_manims_updater_runs(pld_ir_build,
     for f in range(11, 21):
         assert drawn[f] == (1, f - 10), f
         assert held[f][0] == pytest.approx(f / 10, abs=1e-12), f
+
+
+def _dot_and_path(fps: int = 10):
+    import palladion
+    from palladion.timeline import Scene as ManimScene
+
+    dot = palladion.Dot()
+    path = palladion.TracedPath(dot.get_center)
+    s = ManimScene(fps=fps)
+    s.add(dot, path)
+    return s, dot, path
+
+
+def test_a_traced_path_builds_under_an_ending_fade_of_everything(pld_ir_build, tmp_path) -> None:
+    # An ending FadeOut of everything is an ordinary scene: the direct compile builds it, the
+    # trail following the dot up to the fade and gone after it.
+    import palladion
+    from palladion.rate import smooth
+    from palladion.theme import RIGHT
+    from palladion.timeline import Sequential, Wait
+
+    s, dot, path = _dot_and_path()
+    s.timeline = Sequential(dot.animate.shift(2 * RIGHT), Wait(0.3), palladion.FadeOut(palladion.VGroup(dot, path)))
+    visible: list = []
+    held, drawn = _traced(pld_ir_build, tmp_path, s, visible)
+    assert len(held) == 24
+    for f in range(1, 14):
+        assert held[f][0] == pytest.approx(2 * smooth(min(f / 10, 1.0)), abs=1e-12) and drawn[f] == (1, f), f
+    assert all(visible[:23]) and not visible[23]  # FadeOut takes it off at its end
+
+
+def test_a_traced_path_through_the_builders_bake(pld_ir_build, tmp_path) -> None:
+    # A bake scene runs every updater in the bake, the path's too: a wait builds and draws the
+    # dot's samples; a fade of the group over the path is a hold the bake does not step around
+    # yet, refused naming the author's TracedPath and its line.
+    import palladion
+    from palladion.animation import bake
+    from palladion.timeline import Sequential, Wait
+
+    s, dot, path = _dot_and_path()
+    s.timeline = Sequential(Wait(0.5))
+    with bake.forced(s):
+        bake.provide(s, bake.record(s))
+        held, drawn = _traced(pld_ir_build, tmp_path, s)
+    assert len(held) == 6 and all(h == (0.0, 0.0) for h in held) and drawn[5][1] >= 1
+
+    s, dot, path = _dot_and_path()
+    s.timeline = Sequential(Wait(0.5), palladion.FadeOut(palladion.VGroup(dot, path)))
+    with bake.forced(s), pytest.raises(Exception) as info:
+        bake.record(s)
+    text = str(info.value)
+    assert "TracedPath" in text and "ComplexValueTracker" not in text, text
+    assert "test_trail.py:" in text and re.search(r"(?<!test_)trail\.py:", text) is None, text  # the author's line

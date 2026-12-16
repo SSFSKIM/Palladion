@@ -138,6 +138,17 @@ def _refuse_expression_channels(value) -> None:
         "`set_color((r, g, b))`, or `color=(r, g, b)` at construction", file, line)
 
 
+def _constants_as_numbers(value):
+    """`value` with each constant expression replaced by its number (a float, as an expression
+    holds it); every other item keeps its type, so the float-or-byte reading is the numbers'."""
+    from palladion.expr import Expr, Op
+
+    items = list(value.reshape(-1)) if isinstance(value, np.ndarray) else list(value)
+    if not any(isinstance(x, Expr) for x in items):
+        return value
+    return [(x.value if x.op == Op.Const else float(x)) if isinstance(x, Expr) else x for x in items]
+
+
 class ManimColor(Color):
     """Manim's colour: `ManimColor("#FC6255")`, `ManimColor(RED)`, `ManimColor((r, g, b))`
     (floats in [0, 1], or integers in [0, 255] when any item is not a float, as Manim
@@ -164,6 +175,7 @@ class ManimColor(Color):
             if n not in (3, 4):
                 raise ValueError(f"ManimColor only accepts lists/tuples/arrays of length 3 or 4, not {n}")
             _refuse_expression_channels(value)
+            value = _constants_as_numbers(value)
             if _floats(value):
                 rgba = (*(float(x) for x in value[:3]), float(value[3]) if n == 4 else alpha)
             else:

@@ -74,6 +74,15 @@ def test_a_bare_mobjects_own_colour_and_z_index_read_back_and_reach_no_member():
     dot = palladion.Dot()
     c.add(dot)
     assert tuple(dot.get_color()) == tuple(current_theme().color) and dot.z_index == 0
+    # parsed as Manim parses it (`ManimColor.parse`): an integer, or a list read back as the list
+    assert palladion.Mobject(color=0xFF0000).color == palladion.ManimColor(0xFF0000)
+    both = palladion.Mobject(color=[palladion.RED, palladion.BLUE])
+    assert both.color == both.get_color() == [palladion.RED, palladion.BLUE]
+    other = palladion.Dot()
+    both.add(other)
+    assert tuple(other.get_color()) == tuple(current_theme().color)
+    both.set_color(palladion.GREEN)  # a colour set later is the group's, and its members'
+    assert tuple(both.get_color()) == tuple(other.get_color()) == tuple(palladion.GREEN)
 
 
 def test_a_bare_mobject_carries_what_it_is_given_into_a_scene_that_builds():

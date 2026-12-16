@@ -1496,7 +1496,11 @@ def _unwrapped(fn):
     `functools.partial`, a decorator's `__wrapped__`, a callable object's `__call__`."""
     import functools
 
+    from .updaters import SDK_SITE
+
     for _ in range(64):
+        if isinstance(fn, functools.partial) and SDK_SITE in fn.__dict__:
+            break  # an SDK updater that stands for the author's line it carries (`updaters.SDK_SITE`)
         if isinstance(fn, functools.partial):
             fn = fn.func
         elif isinstance(fn, (types.FunctionType, types.MethodType)):
@@ -2241,7 +2245,8 @@ def _canon(v: tuple) -> tuple:
 
 def _play(compiler, p: _Plan) -> None:
     """Writes each track as a step clip reading its table, with its first sample an instant at
-    the clip's start (the module's docstring)."""
+    the clip's start (the module's docstring); a property a trail traces (`StepTrail`) has no
+    instant, since its track holds only step clips and the trail draws their samples."""
     from palladion.core import Updater
 
     from .schedule import _span
@@ -2249,6 +2254,7 @@ def _play(compiler, p: _Plan) -> None:
     sched, runs = p.sched, p.runs
     updaters_by_place: dict = {}
     own: set = set()  # the clips this playback writes: not a body item's
+    traced = _trail_traced(compiler)
     for t in p.samples.tracks:
         a, b = runs[t.start], runs[t.end]
         wa, wb = _run_frames(p, t.start), _run_frames(p, t.end)
@@ -2267,13 +2273,26 @@ def _play(compiler, p: _Plan) -> None:
         pa = a.start if p.cuts is None else p.cuts[t.start][0]
         pb = b.end if p.cuts is None else p.cuts[t.end][1]
         iv = _span(compiler, sched.clock, pa, pb, fn)
-        if not _refuse_first_conflict(compiler, node, t, f0, a, own):  # an equal write there is the instant
-            own.add(id(_instant(compiler, node, t.prop, t.values[0], iv, site)))
+        if not _refuse_first_conflict(compiler, node, t, f0, a, own) and (id(node), t.prop) not in traced:
+            own.add(id(_instant(compiler, node, t.prop, t.values[0], iv, site)))  # an equal write there is it
         n = f1 - f0
         if n == 0:
             continue
         u = updaters_by_place.setdefault(t.place, Updater(key=(float(t.place),)))
         own.add(id(node.step(t.prop, _playback(t.values), during=iv, updater=u, site=site)))
+
+
+def _trail_traced(compiler) -> set:
+    """`(id(holder), prop)` of each property a trail of the scene traces (`StepTrail`)."""
+    from palladion.core.nodes import StepTrail
+
+    out, stack = set(), [compiler.core.root]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, StepTrail):
+            out.add((id(n.holder), n.prop))
+        stack.extend(n.children)
+    return out
 
 
 def _instant(compiler, node, prop: str, value: tuple, iv, site) -> None:

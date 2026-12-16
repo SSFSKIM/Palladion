@@ -76,7 +76,12 @@ def _bare_carrier(handle, manim_kwargs: dict) -> None:
     if manim_kwargs.get("name") is not None:
         handle.name = manim_kwargs["name"]
     if manim_kwargs.get("color") is not None:  # its own, read back as Manim's attribute is; no member takes it
-        handle.set_color(manim_kwargs["color"], family=False)
+        from palladion.theme.colors import ManimColor
+
+        parsed = ManimColor.parse(manim_kwargs["color"])  # Manim's: one colour, or a list of them
+        if not isinstance(parsed, list):
+            handle.set_color(parsed, family=False)
+        handle.__dict__["_manim_color"] = parsed  # what `color` and `get_color()` give until a colour is set
     if manim_kwargs.get("z_index") is not None:
         handle.z_index = manim_kwargs["z_index"]
 

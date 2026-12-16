@@ -118,7 +118,7 @@ def _paint_color(c) -> Color:
     if channels is not None:
         if any(is_expr(v) for v in channels):  # a colour that follows a value: its sRGB channels, on the node
             return _expression_color(channels)
-        c = tuple(channels)  # every expression constant: the numbers they are, a colour like any other
+        return _color(tuple(channels))  # every expression constant: the numbers they are, a colour like any other
     if isinstance(c, (list, tuple)) and c and not isinstance(c, Color) and not isinstance(c[0], (int, float)):
         if len(c) == 1:  # Manim's list of one colour (`get_style()`, what `match_style` passes)
             return BLACK if c[0] is None else _paint_color(c[0])
@@ -250,6 +250,8 @@ class StyleMixin:
     # -- setters ---------------------------------------------------------------------------
     def set_fill(self, color=None, opacity=None, family: bool = True):
         _guard_family(self, family)
+        if color is not None:
+            self.__dict__.pop("_manim_color", None)
         if family:
             for s in self._style_members():
                 s.set_fill(color, opacity, family)
@@ -261,6 +263,8 @@ class StyleMixin:
 
     def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
         _guard_family(self, family)
+        if color is not None and not background:
+            self.__dict__.pop("_manim_color", None)
         if background and width is not None and (is_expr(fold(width)) or fold(width) != 0):
             _pending("a background stroke", "C2's stroke layers")
         if family:
@@ -503,6 +507,9 @@ class StyleMixin:
         return bool(self.get_stroke_width()) and any(self.get_stroke_opacities())
 
     def get_color(self) -> Color:
+        own = self.__dict__.get("_manim_color")  # a bare carrier's colour as Manim parsed it (`_bare_carrier`)
+        if own is not None:
+            return own
         if np.all(np.array([float(self.get_fill_opacity())]) == 0):
             return self.get_stroke_color()
         return self.get_fill_color()

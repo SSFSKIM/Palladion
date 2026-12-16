@@ -198,19 +198,26 @@ def test_a_colour_that_follows_a_value_is_kept_through_a_style_copy() -> None:
 def test_a_constant_expression_among_a_colours_channels_is_the_number_it_is() -> None:
     from palladion import expr as X
 
-    # a ManimColor reads it as it reads the numbers beside it (bytes here, as for (255, 128, 0))
+    # a ManimColor reads it as the float it holds, beside the numbers as they are: floats in [0, 1]
+    # (RGB and RGBA), or bytes where a number beside it is an integer, as for (255, 128, 0)
+    assert palladion.ManimColor((X.const(1.0), 0.2, 0.3)) == palladion.ManimColor((1.0, 0.2, 0.3))
+    assert palladion.ManimColor((X.const(1.0), 0.2, 0.3, X.const(0.5))) == palladion.ManimColor((1.0, 0.2, 0.3, 0.5))
+    assert palladion.ManimColor(np.array([X.const(1.0), 0.2, 0.3], dtype=object)) == palladion.ManimColor((1.0, 0.2, 0.3))
+    assert palladion.rgb_to_color((X.const(1.0), 0.2, 0.3)) == palladion.rgb_to_color((1.0, 0.2, 0.3))
     assert palladion.ManimColor((X.const(255), 128, 0)) == palladion.ManimColor((255, 128, 0))
     assert palladion.rgb_to_color((X.const(255), 128, 0)) == palladion.rgb_to_color((255, 128, 0))
     # a shape's colour of channels that are constant is a colour like any other, not a gradient
     sq = palladion.Square().set_fill(color=(X.const(0.5), 0.2, 0.3), opacity=1)
     assert tuple(sq.get_fill_color()) == pytest.approx((0.5, 0.2, 0.3))
+    scalar = palladion.Square().set_fill(color=np.array([np.float32(0.5), X.const(0.2), 0.3], dtype=object), opacity=1)
+    assert tuple(scalar.get_fill_color()) == pytest.approx((0.5, 0.2, 0.3))
     t = palladion.ValueTracker(0.25)
     ramp = np.linspace(t.get_value(), 1, 4)
     assert isinstance(ramp[-1], X.Expr) and not ramp[-1].has_time  # numpy's endpoint: a constant expression
     made = [palladion.Square().set_fill(color=(v, 0.2, 0.3), opacity=1) for v in ramp]
     assert tuple(made[-1].get_fill_color()) == pytest.approx((1.0, 0.2, 0.3))
     assert made[0].get_fill_color()[0] is ramp[0]
-    _builds(sq, *made)
+    _builds(sq, scalar, *made)
 
 
 # -- a text's line spacing ------------------------------------------------------------------
@@ -268,6 +275,24 @@ def test_a_traced_path_takes_a_style_directly_and_through_a_group() -> None:
     copied = palladion.Square().match_style(path)  # the path's own style, as Manim's path has no members
     assert tuple(path.get_stroke_color()) == tuple(copied.get_stroke_color()) == tuple(palladion.YELLOW)
     path.fade(0.5)
+    _builds(group)
+
+
+def test_a_traced_paths_style_reaches_the_members_an_author_added_and_never_its_holder() -> None:
+    dot = palladion.Dot()
+    path = palladion.TracedPath(dot.get_center)
+    before, after = palladion.Dot(), palladion.Dot()
+    path.add(after)  # after the hidden holder
+    path.add_to_back(before)  # before it
+    path.set_color(palladion.RED).set_opacity(0.5).set_z_index(2)
+    for m in (before, after):
+        assert tuple(m.get_color()) == tuple(palladion.RED) and m.get_fill_opacity() == 0.5 and m.z_index == 2
+    group = palladion.VGroup(path, dot).set_color(palladion.GREEN)
+    assert tuple(before.get_color()) == tuple(after.get_color()) == tuple(palladion.GREEN)
+    path.match_style(palladion.VGroup(palladion.Square().set_stroke(palladion.YELLOW),
+                                      palladion.Circle().set_stroke(palladion.BLUE)))  # paired member by member
+    assert tuple(before.get_stroke_color()) == tuple(palladion.YELLOW)
+    assert tuple(after.get_stroke_color()) == tuple(palladion.BLUE)
     _builds(group)
 
 

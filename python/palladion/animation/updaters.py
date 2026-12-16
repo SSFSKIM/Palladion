@@ -509,6 +509,31 @@ def _events(handle) -> list:
     return out
 
 
+# An updater the SDK attaches whose writes are a record of where something was (TracedPath's):
+# stateless for every rule (the admission, a suspension's path rule), each write a function of
+# the frame's reads alone, and cut to its object's time on Manim's scene lists as a stateful
+# write is, since Manim calls it only there (`_plan_segment`).
+_ON_SCREEN = "_palladion_steps_on_screen"
+
+
+def steps_on_screen(fn: functools.partial) -> functools.partial:
+    """Marks `fn`, an updater the SDK attaches (a `functools.partial` of its own function), as
+    one whose writes are cut to its object's time on Manim's scene lists while it stays
+    stateless for every other rule: a trail's samples begin where the path is added."""
+    fn.__dict__[_ON_SCREEN] = True
+    return fn
+
+
+def _on_screen(fn) -> bool:
+    return isinstance(fn, functools.partial) and fn.__dict__.get(_ON_SCREEN, False)
+
+
+# An updater the SDK attaches as a `functools.partial` of its own function may carry the
+# author's line it stands for (the line that made the object it serves), which a refusal
+# names it by in place of the SDK's own function (`_site_of`; the bake's `_unwrapped`).
+SDK_SITE = "_palladion_site"
+
+
 def _takes_dt(fn) -> bool:
     """Manim 0.20.1's test, exactly (`Mobject.update`, `add_updater`): the step goes to a
     parameter named `dt` of `inspect.signature(fn)`, so a `functools.partial` is read with
@@ -3680,6 +3705,8 @@ def emit(compiler, handles) -> None:
 
 
 def _site_of(fn):
+    if isinstance(fn, functools.partial) and SDK_SITE in fn.__dict__:
+        return fn.__dict__[SDK_SITE]
     code = getattr(getattr(fn, "__func__", fn), "__code__", None)
     return (code.co_filename, code.co_firstlineno) if code is not None else None
 
@@ -3721,7 +3748,7 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         if stateful and not alone:
             _refuse_partly_together(clock, lists, h, w, entries, s0, s1)
         p0, p1 = s0, s1
-        if stateful or _replaced_before(compiler, clock, h, s1):
+        if stateful or _on_screen(fn) or _replaced_before(compiler, clock, h, s1):
             got = lists.cut(fn, s0, s1)
             if got is None:
                 continue
