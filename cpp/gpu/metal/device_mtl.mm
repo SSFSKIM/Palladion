@@ -598,8 +598,8 @@ private:
             go.clear();
         }
         if (textures) countDriver(DriverOp::Released, DriverClass::Texture, textures);  // as on Vulkan: destroyed now
-        releasedHere(bytes - spec, false);  // after the objects went
-        releasedHere(spec, true);
+        if (bytes > spec) releasedHere(bytes - spec, false);  // after the objects went
+        if (spec) releasedHere(spec, true);
     }
     uint64_t resAdded = 0, resRemoved = 0;  // since the last commit
     ResidencyStats resStats;

@@ -799,6 +799,7 @@ TEST(Budget, ASpeculativeRemovalReleasedAfterItsMakersRetryStillCountsAsSpeculat
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
+    testkit::Drained drained(d);  // after `write`: an early return opens the hold, drains, then drops the pipeline
     detail::BackendImpl& b = detail::backendOf(*d);
     HeldDelivery held;
     ASSERT_TRUE(held.start(*d, *write)) << "the hook never ran";
@@ -818,7 +819,7 @@ TEST(Budget, ASpeculativeRemovalReleasedAfterItsMakersRetryStillCountsAsSpeculat
     held.hold->open();
     d->wait(second.serial);
     const ReleaseCounts c2 = releaseCounts(b);
-    EXPECT_GE(c2.bytes - c0.bytes, made.bytes) << "not released once the work in flight at its removal ended";
+    EXPECT_EQ(c2.bytes - c0.bytes, made.bytes) << "not released once (exactly) the work in flight at its removal ended";
     EXPECT_EQ(c2.speculative - c0.speculative, made.bytes) << "its late release did not count as speculative";
     EXPECT_LE(c2.speculative, c2.bytes);
     EXPECT_EQ(b.free(made), 0u) << "asked again after its serial: answered held";
@@ -852,6 +853,7 @@ TEST(Budget, ASpeculativeAndAPublishedRemovalBatchedUnderOneSerialSplitTheirCoun
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
+    testkit::Drained drained(d);  // after `write`: an early return opens the hold, drains, then drops the pipeline
     detail::BackendImpl& b = detail::backendOf(*d);
     HeldDelivery held;
     ASSERT_TRUE(held.start(*d, *write)) << "the hook never ran";
@@ -873,7 +875,7 @@ TEST(Budget, ASpeculativeAndAPublishedRemovalBatchedUnderOneSerialSplitTheirCoun
     held.hold->open();
     d->wait(second.serial);
     const ReleaseCounts c2 = releaseCounts(b);
-    EXPECT_GE(c2.bytes - c0.bytes, spec.bytes + published.bytes) << "not both released once their serial ended";
+    EXPECT_EQ(c2.bytes - c0.bytes, spec.bytes + published.bytes) << "not both released, once, when their serial ended";
     EXPECT_EQ(c2.speculative - c0.speculative, spec.bytes) << "the batch's speculative part, counted wrong";
     EXPECT_LE(c2.speculative, c2.bytes);
     EXPECT_EQ(b.free(spec), 0u);
@@ -900,6 +902,7 @@ TEST(Budget, APinnedSpeculativeTextureReleasedAfterItsSerialCountsAsSpeculative)
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
+    testkit::Drained drained(d);  // after `write`: an early return opens the hold, drains, then drops the pipeline
     detail::BackendImpl& b = detail::backendOf(*d);
     HeldDelivery held;
     ASSERT_TRUE(held.start(*d, *write)) << "the hook never ran";
