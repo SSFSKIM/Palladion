@@ -153,7 +153,7 @@ struct Witness {
                 loadPauses = 0, poolFallbacks = 0, maxLive = 0, silentCharges = 0, limitChanges = 0,
                 reserveLowers = 0, bindWaits = 0, budgetRefusals = 0, regrows = 0, bindBlocks = 0, selfUnwinds = 0, poolLoanCycles = 0, recordTooLarge = 0,
                 bindParks = 0, parkUnwinds = 0, arenaFresh = 0, arenaLends = 0, revokedForEdit = 0, coverDeferrals = 0, coverEndsRoom = 0, coverEndsNeed = 0,
-                coverEndsWinner = 0, coverReasks = 0, coverNeedsAbove = 0,
+                coverEndsWinner = 0, coverReasks = 0, coverReasksNeed = 0, coverNeedsAbove = 0,
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);

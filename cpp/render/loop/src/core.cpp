@@ -1382,6 +1382,15 @@ std::vector<AttemptId> Core::parkedHolders() const {
   return out;
 }
 
+std::vector<Req> Core::winnerWaitReqs() const {
+  std::vector<Req> out;
+  const Attempt* w = attempt(winnerAttempt());
+  if (!w || w->death != Death::None || w->rounds.empty()) return out;
+  for (const Unit& u : w->rounds.back().units)
+    if (u.wait == Unit::Wait::Room || u.wait == Unit::Wait::GrowDone) out.push_back(u.req);
+  return out;
+}
+
 std::vector<std::uint64_t> Core::winnerRoomNeeds() const {
   std::vector<std::uint64_t> out;
   const Attempt* w = attempt(winnerAttempt());
@@ -1843,34 +1852,54 @@ void Core::onRecorded(const Event& e) {
               (config_.mutation == Mutation::LostOnOwnStream || (o->id != a->id && o->pos <= wh->second)))
             holds = true;
         bool growthWaits = false;
-        std::uint64_t asked = 0;  // the winner's asks the layer may already have placed: not room for the waiter
-        if (const Attempt* w = attempt(winnerAttempt()); w && w->death == Death::None && !w->rounds.empty())
+        // The winner's asks the layer may already have placed (not room for the waiter), on the root and, for a unit on
+        // the master class's child, on the child too; and what the winner holds on each.
+        std::uint64_t asked = 0, askedC = 0, winnerRoot = 0, winnerChild = 0;
+        if (const Attempt* w = attempt(winnerAttempt()); w && w->death == Death::None && !w->rounds.empty()) {
           for (const Unit& x : w->rounds.back().units)
-            if (x.wait == Unit::Wait::Admit || x.wait == Unit::Wait::Grow) holds = true, asked += x.spec.bytes;
+            if (x.wait == Unit::Wait::Admit || x.wait == Unit::Wait::Grow) {
+              holds = true;
+              asked += x.spec.bytes;
+              if (x.onChild) askedC += x.spec.bytes;
+            }
+          for (const auto& [fid, f] : frames_)
+            if (f.att == w->id) winnerRoot += f.bytes, winnerChild += f.child ? f.bytes : 0;
+          winnerRoot += asked;
+          winnerChild += askedC;
+        }
         for (const auto& [id, o] : attempts_)
           for (const Unit& x : o.rounds.empty() ? std::vector<Unit>{} : o.rounds.back().units)
             growthWaits |= x.wait == Unit::Wait::Grow || x.wait == Unit::Wait::GrowDone;
         if (holds) {
           // Its own need, learned: the record needed more than its frame's charge and the room free then on the budget
-          // that limits it (the master class's child for a master on it). A growth waiting refuses placements whatever
-          // the room (the layer's chain), so then only one more than its charge is learned.
-          std::uint64_t room = 0;
-          if (!growthWaits || config_.mutation == Mutation::LearnRootRoom) {
-            const std::uint64_t held = heldBytes() + asked;
-            room = config_.frameLimit > held ? config_.frameLimit - held : 0;
-            if (u.onChild && config_.mutation != Mutation::LearnRootRoom) {
-              std::uint64_t childHeld = asked;
-              for (const auto& [fid, f] : frames_)
-                if (f.child) childHeld += f.bytes;
-              room = std::min(room, masterLimit() > childHeld ? masterLimit() - childHeld : 0);
-            }
+          // that limits it (the master class's child for a frame charged there: the frame's own budget, a carried
+          // frame's included). A growth waiting refuses placements whatever the room (the layer's chain), so then only
+          // one more than its charge is learned.
+          const auto fr = frames_.find(u.frame);
+          const bool onChild = fr != frames_.end() ? fr->second.child : u.onChild;
+          const std::uint64_t held = heldBytes() + asked;
+          const std::uint64_t rootRoom = config_.frameLimit > held ? config_.frameLimit - held : 0;
+          std::uint64_t childRoom = rootRoom;
+          if (onChild) {
+            std::uint64_t childHeld = askedC;
+            for (const auto& [fid, f] : frames_)
+              if (f.child) childHeld += f.bytes;
+            childRoom = masterLimit() > childHeld ? masterLimit() - childHeld : 0;
           }
-          std::uint64_t& n = p.lostNeeds[pd.unit];
-          n = std::max(n, frameCharged(u.frame) + room + 1);
-          // Learned on the budget that refused it, a need is never above that budget's limit: the winner held some of
-          // it (the model's cover-need check).
-          const std::uint64_t limit = u.onChild ? std::min(config_.frameLimit, masterLimit()) : config_.frameLimit;
-          if (n > limit) ++counters_.coverNeedsAbove;
+          const bool byChild = onChild && childRoom < rootRoom;  // the budget whose room bounds it
+          std::uint64_t room = 0;
+          if (!growthWaits || config_.mutation == Mutation::LearnRootRoom)
+            room = config_.mutation == Mutation::LearnRootRoom ? rootRoom : std::min(rootRoom, childRoom);
+          const std::uint64_t fresh = frameCharged(u.frame) + room + 1;
+          const std::uint64_t limit = byChild ? masterLimit() : config_.frameLimit;
+          // Where the winner holds some of that budget, a need learned on it is never above its limit (the model's
+          // cover-need check). Where it holds none there, a need above the limit is a frame that cannot fit on its own:
+          // left to the impossible-request path, not learned.
+          if (fresh > limit && (byChild ? winnerChild : winnerRoot) > 0) ++counters_.coverNeedsAbove;
+          if (fresh <= limit || config_.mutation == Mutation::LearnRootRoom) {
+            std::uint64_t& n = p.lostNeeds[pd.unit];
+            n = std::max(n, fresh);
+          }
           lostToWinner(*a);
         }
       }
@@ -2667,6 +2696,7 @@ void Core::onRangeAnswer(const Event& e) {
     }
     for (auto& [id, a] : attempts_)
       if (id != maker->id && revocableAttempt(a) && !a.pinned.empty()) {
+        lostToWinner(a);
         cause(a, Cause::Revoked);
         kill(a, Death::Revoked);
         break;
@@ -3038,6 +3068,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
           if (a.coverAsked && !a.coverReasked) {
             a.coverReasked = true;
             ++counters_.coverReasks;
+            if (needSeen != a.coverAskNeed) ++counters_.coverReasksNeed;
           }
           return changed;
         }
@@ -3059,7 +3090,11 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       }
       u.req = next();
       u.wait = Unit::Wait::Admit;
-      if (lp.lostToWinner) a.coverAsked = true;
+      if (lp.lostToWinner) {
+        a.coverAsked = true;
+        const std::optional<std::uint64_t> wn = winnerNextNeed();
+        a.coverAskNeed = wn ? *wn + 1 : 0;
+      }
       if (underEdit) ++counters_.masterAdmitsUnderEdit;
       ++(effClass(a) == Class::Edit ? counters_.editAdmits : counters_.masterAdmits);
       Effect x;
@@ -3901,6 +3936,7 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
       std::uint64_t(a.reresolve) << 33 | std::uint64_t(a.holdsOutput) << 34 | std::uint64_t(a.surfaceBound) << 35 |
       std::uint64_t(a.sourcesLost) << 36 | std::uint64_t(a.coverDeferred) << 37 | std::uint64_t(a.coverCounted) << 38);
     h(a.coverLatch);
+    h(a.coverAskNeed ^ 0xa5c0000000ull);
     h(a.coverNeedSeen ^ (std::uint64_t(a.coverWaiting) | std::uint64_t(a.coverAsked) << 1 |
                          std::uint64_t(a.coverReasked) << 2) << 56);
     h(a.retries);

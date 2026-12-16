@@ -1908,6 +1908,7 @@ void World::apply(Core& core, const Action& a) {
   witness_.coverEndsNeed = std::max(witness_.coverEndsNeed, c.coverEndsNeed);
   witness_.coverEndsWinner = std::max(witness_.coverEndsWinner, c.coverEndsWinner);
   witness_.coverReasks = std::max(witness_.coverReasks, c.coverReasks);
+  witness_.coverReasksNeed = std::max(witness_.coverReasksNeed, c.coverReasksNeed);
   witness_.coverNeedsAbove = std::max(witness_.coverNeedsAbove, c.coverNeedsAbove);
   witness_.maxLive = std::max<std::uint64_t>(witness_.maxLive, core.liveAttempts());
   for (const auto& [kg, p] : products)
@@ -1928,11 +1929,17 @@ void World::apply(Core& core, const Action& a) {
 std::string World::coverCheck(const Core& core) const {
   const std::vector<std::uint64_t> needs = core.winnerRoomNeeds();
   if (needs.empty()) return {};
-  // An answer the layer has already posted (a growth served, a room waiter called) and the core not yet processed: the
-  // wait is not stranded, whatever the layer's frames show meanwhile (a growth served from a release the core has not
+  // An answer the layer has already posted for the winner's wait (a growth served, a room waiter called) and the core
+  // not yet processed: that wait is not stranded, whatever the layer's frames show meanwhile (a growth served from a release the core has not
   // seen either).
-  for (const Event& e : events)
-    if (e.kind == Event::Kind::GrowDone || e.kind == Event::Kind::Room) return {};
+  // Only the wait so answered is skipped (by its request): another callback posted meanwhile proves nothing of it.
+  const std::vector<Req> reqs = core.winnerWaitReqs();  // in the order of `needs`
+  const auto answered = [&](std::size_t i) {
+    for (const Event& e : events)
+      if ((e.kind == Event::Kind::GrowDone || e.kind == Event::Kind::Room) && i < reqs.size() && e.req == reqs[i])
+        return true;
+    return false;
+  };
   const AttemptId w = core.winnerAttempt();
   const auto inFlight = [&](AttemptId att) {
     if (core.attemptDead(att)) return true;
@@ -1979,8 +1986,8 @@ std::string World::coverCheck(const Core& core) const {
   };
   // A need that revoking every holder would not cover either is the layer's to answer (never, or after a grant the
   // core has not yet seen), not the cover's: the core revokes nothing for it.
-  for (std::uint64_t need : needs)
-    if (free + flight + parked >= need && (!child || roomC(flightC + parkedC) >= need) &&
+  for (std::size_t i = 0; i < needs.size(); ++i)
+    if (const std::uint64_t need = needs[i]; !answered(i) && free + flight + parked >= need && (!child || roomC(flightC + parkedC) >= need) &&
         (free + flight < need || (child && roomC(flightC) < need)))
       return "cover: the winner (attempt " + std::to_string(w) + ") waits for " + std::to_string(need) +
              " bytes, " + std::to_string(free) + " free and " + std::to_string(flight) +

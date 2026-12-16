@@ -233,6 +233,11 @@ Result run(const WorldConfig& world, const std::vector<Action>& prefix = {}) {
   std::printf("  ends:");
   for (const std::string& e : r.witness.ends) std::printf(" {%s}", e.c_str());
   if (r.walks) std::printf("  (coverage: walks seeded 1..%u)", r.walks);
+  // A reported witness, not asserted: a lost waiter's re-ask deferred after a Wait, and of those, after the winner's
+  // forecast changed while it waited (the long stage reports it; the unit bound does not reach it: see cover-same-stream).
+  if (r.witness.coverReasks)
+    std::printf("  (cover re-asks %llu, after a forecast change %llu)", (unsigned long long)r.witness.coverReasks,
+                (unsigned long long)r.witness.coverReasksNeed);
   std::printf("\n");
   if (!r.ok) std::printf("%s\n", r.violation.c_str());
   return r;
@@ -2005,6 +2010,8 @@ TEST(Mutant, CoverWaitLatched) { expectRed(bindRefusedWaits(false), Mutation::Co
 // frames at or before the head, or its asks), so the refusal is no loss and no readmission of it is deferred. The
 // revert that counts the refused attempt's own frames as the winner's (lost-on-own-stream) defers it. Bounded: the
 // world does not close in minutes; the revert defers past a million transitions, so it runs at four.
+// Not reached at the unit bound (reported by the long stage: cover re-asks): a lost waiter's ask answered Wait, then a
+// rise of the winner's forecast before the wake, which needs a third job's grant the layer has made and the core not.
 WorldConfig coverSameStream() {
   WorldConfig w = world("cover-same-stream (bounded by design)", 4);
   w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 4'000'000);
@@ -2559,6 +2566,7 @@ TEST(Mutant, IgnoreRetry) { expectRed(fitsOnlyCold(), Mutation::IgnoreRetry, "cl
 TEST(Mutant, PrepareBeforeProducer) {
   expectRed(lateErrorSeedsReader(), Mutation::PrepareBeforeProducer, "order");
 }
+
 
 }  // namespace
 }  // namespace palladion::render::loop::model

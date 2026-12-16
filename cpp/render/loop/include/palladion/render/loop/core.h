@@ -533,6 +533,7 @@ class Core {
   std::vector<AttemptId> parkedHolders() const;
   // What the progress winner waits for, in bytes of the frame budget: each unit's room wait or growth wait (S4).
   std::vector<std::uint64_t> winnerRoomNeeds() const;
+  std::vector<Req> winnerWaitReqs() const;  // the requests those waits are answered under (Room, GrowDone)
   // The progress winner's next need in bytes of the frame budget, the loop's own forecast: what its current round has
   // still to take (units not admitted at their instantiated size, growths not granted); with no round yet, its capacity
   // table entry, else its stream's last round. None only when neither exists (a first frame of a new shape); 0 with no
@@ -571,6 +572,9 @@ class Core {
     // How the cover rule's deferrals ended: the room returned (winner and its forecast unchanged), the winner's
     // forecast changed, the winner changed (or the waiter became it); and deferrals of a re-ask after a Wait answer.
     std::uint64_t coverEndsRoom = 0, coverEndsNeed = 0, coverEndsWinner = 0, coverReasks = 0;
+    // Re-asks deferred whose winner's forecast changed between the ask and the deferral (a Wait answer, then a forecast
+    // rise before the wake): reported by the long stage, not asserted (cover-same-stream's comment says why).
+    std::uint64_t coverReasksNeed = 0;
     std::uint64_t coverNeedsAbove = 0;  // a refused bind's learned need above its budget's limit: stays zero
     std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
     std::uint64_t conservativeYields = 0;  // a conservative master revoked for an edit's head (S5 under the baseline)
@@ -638,6 +642,7 @@ class Core {
     std::uint64_t coverNeedSeen = 0;  // the winner's forecast then, plus one (0: unknown)
     bool coverWaiting = false;    // deferred since its last pass (how the deferral ends is counted once)
     bool coverAsked = false;      // asked for admission while its position was lost (a Wait's re-ask is judged again)
+    std::uint64_t coverAskNeed = 0;  // the winner's forecast at that ask, plus one (0: unknown)
     bool coverReasked = false;    // such a re-ask deferred (counted once)
     std::uint32_t leases = 0;     // effects in flight (S4)
     std::uint32_t retries = 0;
