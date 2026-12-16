@@ -14,6 +14,8 @@
 #     the refit's 4 a named failure;
 #   - the first line says whether the run is a rehearsal (PLD_REHEARSAL=1), which calls the same; the last, once, is
 #     the wall time;
+#   - both forms: the separate six (calibrate-artifacts/separate) are cleared, marked refused and refit beside the
+#     fused six, and the closing line says whether the measurement is valid (the guard clear and the sitting's line);
 #   - a palladiond lingering in the job's own runtime directory (its --socket's) is the job's own, never refused;
 #   - a failed validated cover skips everything after it;
 #   - the artifacts' run id is the gate's (its env, else runs/<id>/ in the path), else local;
@@ -74,6 +76,9 @@ for c in ${GTEST_FILTER//:/ }; do
   if [[ $c == Check.IdentityWithTodaysPrepass && -e $T/cover_fails ]]; then echo "[  FAILED  ] $c (1 ms)"; continue; fi
   if [[ $c == Check.CalibrateStampFree ]]; then
     : > "$PLD_EXPRNODES_ARTIFACT_DIR/calibrate-expr-tape.evaluate.txt"
+    mkdir -p "$PLD_EXPRNODES_ARTIFACT_DIR/separate"
+    : > "$PLD_EXPRNODES_ARTIFACT_DIR/separate/calibrate-expr-tape.evaluate.txt"
+    echo "calibrate-expr measurement valid=yes preflight=pass commits=on-plan submissions=6784"
     [[ -e $T/render_mid_run ]] && echo "900 1 /elsewhere/build/release/bin/palladiond" >> "$T/procs"
     [[ -e $T/own_lingers ]] && echo "901 1 /x/build/release/bin/palladiond" >> "$T/procs"
     [[ -e $T/log_readonly ]] && chmod a-w "$(cat "$T/log_readonly")"
@@ -119,6 +124,13 @@ check quiet 0
 [[ $calls == *"battery Check.IdentityWithTodaysPrepass"*"battery Check.CalibrateStampFree"*"guard-clear calibrate-expr-tape.evaluate.txt"*"refit "* ]] ||
   fail "quiet: order: $calls"
 [[ $calls == measure* ]] || fail "quiet: not under the measure lock: $calls"
+# Both forms: the separate six beside the fused six are cleared too, then the fused refit, then the separate one; and
+# the closing line says the measurement is valid (the guard clear, the sitting's own line valid).
+[[ $calls == *"guard-clear calibrate-expr-tape.evaluate.txt"*"guard-clear calibrate-expr-tape.evaluate.txt"*"refit "*"/calibrate-artifacts"$'\n'"refit "*"/calibrate-artifacts/separate"* ]] ||
+  fail "quiet: both forms' clearance and refits: $calls"
+grep -qx guard-clear "$t/out-quiet/calibrate-artifacts/separate/calibrate-expr-tape.evaluate.txt" || fail "quiet: the separate artifact not cleared"
+[[ $out == *"n4-expr: measurement valid=yes guard=clear sitting: calibrate-expr measurement valid=yes preflight=pass"* ]] ||
+  fail "quiet: the measurement line: $out"
 [[ $(head -1 <<< "$out") == "n4-expr: rehearsal=0 mode=calibrate head="* ]] || fail "quiet: the first line: $(head -1 <<< "$out")"
 [[ $(grep -c '^n4-expr: wall_s=' <<< "$out") == 1 && $(tail -1 <<< "$out") == "n4-expr: wall_s="* ]] ||
   fail "quiet: one wall-time line, last: $out"
@@ -168,6 +180,10 @@ grep -q "^refused: gpu-quiet after: R1: palladiond pid 900 (/elsewhere/build/rel
 [[ $(tail -1 "$t/out-after/calibrate-artifacts/calibrate-expr-tape.evaluate.txt") == "refused when=after rule=R1 found=palladiond%20pid%20900"* ]] ||
   fail "after: the artifact's typed record: $(tail -2 "$t/out-after/calibrate-artifacts/calibrate-expr-tape.evaluate.txt")"
 [[ $out == *"the sitting's artifacts do not refit to a fitted row (exit 3"* ]] || fail "after: the refit's exit: $out"
+[[ $(tail -1 "$t/out-after/calibrate-artifacts/separate/calibrate-expr-tape.evaluate.txt") == "refused when=after rule=R1 "* ]] ||
+  fail "after: the separate artifact's typed record"
+[[ -e $t/out-after/calibrate-artifacts/separate/REFUSED ]] || fail "after: no REFUSED beside the separate six"
+[[ $out == *"n4-expr: measurement valid=no guard=refused-after "* ]] || fail "after: the measurement line: $out"
 
 # A battery that failed after the seal (the occupancy pair, say) and an AFTER refusal: the guard still reads after it,
 # and the artifacts take the typed record.

@@ -201,7 +201,7 @@ quiet() {  # quiet before|after [--artifacts <dir>]
       # of the directory is removed.
       if [[ -n $artifacts ]]; then
         local a
-        for a in "$artifacts"/calibrate-expr-*.txt; do
+        for a in "$artifacts"/calibrate-expr-*.txt "$artifacts/$separate_dir"/calibrate-expr-*.txt; do
           [[ -f $a ]] || continue
           grep -q '^refused ' "$a" && continue
           if ! printf '\nrefused when=after rule=%s found=%s\n' "$gpu_quiet_rule" "$(gpu_quiet_pct "$gpu_quiet_found")" \
@@ -211,13 +211,17 @@ quiet() {  # quiet before|after [--artifacts <dir>]
         done
       fi
       if [[ -n $artifacts ]]; then
-        if mkdir -p "$artifacts" 2> /dev/null && echo "$line" 2> /dev/null > "$artifacts/REFUSED"; then
-          :
-        elif rm -f "$artifacts"/* 2> /dev/null && [[ -z $(ls -A "$artifacts" 2> /dev/null) ]]; then
-          echo "gpu-quiet $phase: REFUSED did not write: the artifacts were removed" >> "$f"
-        else
-          echo "gpu-quiet $phase: REFUSED did not write and the artifacts could not be removed: they are no measurement" >> "$f"
-        fi
+        local ad
+        for ad in "$artifacts" "$artifacts/$separate_dir"; do  # the fused six's directory, and the separate six's
+          [[ $ad == "$artifacts" || -d $ad ]] || continue
+          if mkdir -p "$ad" 2> /dev/null && echo "$line" 2> /dev/null > "$ad/REFUSED"; then
+            :
+          elif rm -f "$ad"/calibrate-expr-*.txt 2> /dev/null && [[ -z $(ls "$ad"/calibrate-expr-*.txt 2> /dev/null) ]]; then
+            echo "gpu-quiet $phase: REFUSED did not write in $ad: its artifacts were removed" >> "$f"
+          else
+            echo "gpu-quiet $phase: REFUSED did not write in $ad and its artifacts could not be removed: they are no measurement" >> "$f"
+          fi
+        done
       fi
     fi
   fi
@@ -265,6 +269,7 @@ timed() {
   quiet before || g=$?
   if [[ $g != 0 ]]; then
     echo "n4-expr: $executor $run: refused: gpu-quiet before (exit $g; n4-expr-gpu-quiet.log): nothing was measured"
+    guard_state=refused-before
     return 1
   fi
   local b=0
@@ -273,8 +278,10 @@ timed() {
   if [[ $g != 0 ]]; then
     void_log "$out/n4-expr-$executor-$run.log"
     echo "n4-expr: $executor $run: refused: gpu-quiet after (exit $g; n4-expr-gpu-quiet.log): the run is invalid${artifacts:+, its artifacts marked REFUSED}"
+    guard_state=refused-after
     return 1
   fi
+  guard_state=clear
   # The after-read passed: each sealed artifact takes N3's guard-clear record (guard_clear, below), the order being
   # before-read, the sitting (its seal and verdicts), after-read, guard-clear, refit. Without the record a sealed sweep
   # reads pending (4) however its verdict went; an after-read refusal (above) or an interrupted wrapper writes none.
@@ -282,7 +289,7 @@ timed() {
   if [[ -n $artifacts ]]; then
     [[ $b == 0 ]] ||
       echo "n4-expr: $executor $run: the battery failed: refusal-only clearance; a passing verdict stays pending"
-    for a in "$artifacts"/calibrate-expr-*.txt; do
+    for a in "$artifacts"/calibrate-expr-*.txt "$artifacts/$separate_dir"/calibrate-expr-*.txt; do
       [[ -f $a ]] || continue
       guard_clear "$a" "$b" || { echo "n4-expr: $executor $run: $(basename "$a") did not take its guard-clear record (exit $?)"; b=1; }
     done
@@ -293,6 +300,8 @@ timed() {
 # The run id every artifact records (refit pools a sitting by it): the gate's ($PALLADION_GATE_RUN_ID where set, else
 # from its artifact path, runs/<id>/...), else "local". Never the output directory's own name: under the gate that is
 # "artifacts" for every run.
+separate_dir=separate  # the separate form's six beside the fused six (calibrate_sweep.h, kSeparateArtifactDir)
+guard_state=unread
 run_id=local
 if [[ -n ${PALLADION_GATE_RUN_ID-} ]]; then
   run_id=$PALLADION_GATE_RUN_ID
@@ -334,6 +343,25 @@ for executor in ${executors//,/ }; do
     elif [[ $s != 0 ]]; then
       echo "n4-expr: the sitting's artifacts do not refit to a fitted row (exit $s; $out/n4-expr-refit.log)"; rc=1
     fi
+    # The separate form's six, a sitting of their own (their verdicts derived as the fused six's; each fit declares
+    # kSeparateDispatches while a chunk records 2, so a refused verdict there is expected and fails nothing). Only
+    # artifacts that do not read whole (2 unreadable, 7 incomplete) fail the run: the measurement is not all recorded.
+    if [[ -d $artifacts/$separate_dir ]]; then
+      set +e
+      "$bin/pld-exprnodes-refit" "$artifacts/$separate_dir" > "$out/n4-expr-refit-separate.log" 2>&1
+      s=$?
+      set -e
+      echo "n4-expr: the separate form's six refit with exit $s (n4-expr-refit-separate.log)"
+      if [[ $s == 2 || $s == 7 ]]; then
+        echo "n4-expr: the separate form's artifacts do not read whole (exit $s)"; rc=1
+      fi
+    fi
+    # One line on the measurement's validity (the coordinator's ruling: a sitting is a measurement): the guard's two
+    # reads (clear), and the sitting's own line (preflight passed, commits on plan, every point measured and written).
+    sitting=$(grep -h '^calibrate-expr measurement ' "$out/n4-expr-$executor-calibrate.log" 2> /dev/null | tail -1 || :)
+    valid=no
+    [[ $guard_state == clear && $sitting == *" valid=yes "* ]] && valid=yes
+    echo "n4-expr: measurement valid=$valid guard=$guard_state sitting: ${sitting:-none (the sitting printed no measurement line)}"
     continue
   fi
   if [[ $mode == sweep || $mode == judge ]]; then

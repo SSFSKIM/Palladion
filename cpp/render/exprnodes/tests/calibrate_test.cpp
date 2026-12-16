@@ -602,6 +602,95 @@ TEST(ExprCalibrate, TheKeepAwakeFormMakesElevenCommitsInBothForms) {
 // fused and separate, 1 + 15 of each; every arm (run, form, pass template) has its 15 judged brackets; and the separate
 // form records each fix-up and flags chunk as its rectangles (more than one dispatch where a chunk holds main and seam
 // units), the fused one dispatch a chunk.
+// The both-forms sweep (measure_design_forms): within a pass each run's executions alternate fused and separate, fused
+// first; each template gets a point per form; the separate point's shape names its form (separate_shape, undone by
+// fused_shape) and its dispatches are the separate form's recorded ones (2 a fix-up or flags chunk, 1 an evaluate
+// chunk), the fused point's 1. The separate six declare kSeparateDispatches and take only separate points.
+TEST(ExprCalibrate, TheBothFormsSweepAlternatesTheFormsAndMarksTheSeparatePoints) {
+  auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
+  CalDesign d = calibration_design(*dev, {Evaluator::Tape, Evaluator::Kernel});
+  ASSERT_EQ(d.error, "");
+  ASSERT_EQ(add_separate_form(*dev, d), "");
+  std::vector<CalRun> kept;
+  for (const CalRun& r : d.runs)
+    if (r.name == kPreflightRun || r.name == "tape.steps.sqrt edge.2x1024.K2" || r.name == "kernel.steps.sqrt edge.64x8.K1")
+      kept.push_back(r);
+  ASSERT_EQ(kept.size(), 3u);
+  d.runs = kept;
+  std::vector<std::pair<std::string, Form>> order;
+  const std::vector<CalPoint> points = measure_design_forms(*dev, d, 1, [&](const CalRun& r, Form f) {
+    order.emplace_back(r.name, f);
+    return execute_run(*dev, d, r, f);
+  }, true);
+  const std::size_t each = check::kTimingWarmups + check::kTimingRepeats;
+  ASSERT_EQ(order.size(), d.runs.size() * 2 * each);
+  for (std::size_t i = 0; i < order.size(); ++i) {
+    EXPECT_EQ(order[i].first, d.runs[i / (2 * each)].name) << i;
+    EXPECT_EQ(order[i].second, i % 2 ? Form::Separate : Form::Fused) << i;
+  }
+  std::size_t templates = 0;
+  for (const CalRun& r : d.runs) templates += r.points.size();
+  ASSERT_EQ(points.size(), 2 * templates);
+  std::size_t separate = 0;
+  for (const CalPoint& p : points) {
+    SCOPED_TRACE(p.point.shape);
+    EXPECT_EQ(p.point.refusal, "");
+    const bool sep = p.form == Form::Separate;
+    separate += sep;
+    EXPECT_EQ(p.point.shape.find("-separate.") != std::string::npos, sep);
+    EXPECT_EQ(separate_shape(fused_shape(p.point.shape)), sep ? p.point.shape : separate_shape(p.point.shape));
+    EXPECT_EQ(fused_shape(separate_shape(fused_shape(p.point.shape))), fused_shape(p.point.shape));
+    ASSERT_FALSE(p.point.chunk_dispatches.empty());
+    for (std::uint32_t n : p.point.chunk_dispatches) EXPECT_EQ(n, sep && p.pass != Pass::Evaluate ? 2u : 1u);
+    EXPECT_FALSE(p.point.samples_ns.empty());
+    EXPECT_FALSE(p.point.empty_samples_ns.empty());
+  }
+  EXPECT_EQ(separate, templates);
+  EXPECT_EQ(separate_shape("tape.steps.sqrt edge.2x1024.fixup"), "tape.steps-separate.sqrt edge.2x1024.fixup");
+  // The over-charge of a separate fit is lowered in the separate form, its point found by its fused run: a tight
+  // separate fix-up point is rebuilt and charged (whatever the charge comes to), not refused as unknown.
+  {
+    std::vector<check::SweepPoint> mine;
+    for (const CalPoint& p : points)
+      if (p.form == Form::Separate && p.ev == Evaluator::Tape && p.pass == Pass::Fixup) mine.push_back(p.point);
+    ASSERT_FALSE(mine.empty());
+    check::CostCalibration c;
+    c.envelope.fixed = graph::Cost::Fs::fs(10'000'000'000);
+    c.envelope.unit = graph::Cost::Fs::fs(10'000'000);
+    c.tight = {"the separate point"};
+    check::TightCharge q;
+    q.input = 0, q.target_ps = 1'000'000, q.fitted_ps = 1'000'000, q.envelope_fs = 1, q.headroom = 0.1;
+    c.charges = {q};
+    for (Form f : {Form::Separate, Form::Fused}) {
+      const Overcharge oc = overcharge_at_tight_points(gpu::DeviceClass::AppleTile, Evaluator::Tape, Pass::Fixup, c, mine, f);
+      for (const std::string& l : oc.lines) std::printf("%s\n", l.c_str());
+      EXPECT_EQ(oc.judged, 1u) << oc.failure;
+      EXPECT_EQ(oc.failure.find("the design holds no run"), std::string::npos) << oc.failure;
+      EXPECT_NE(oc.failure.find("not the fit's"), std::string::npos) << oc.failure;
+    }
+  }
+  // The separate six: D is the separate form's, and a fused point is refused there.
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::path(::testing::TempDir()) / "exprnodes-separate";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  CalArtifacts a;
+  std::string e;
+  ASSERT_TRUE(a.open(dir.string(), "forms", gpu::DeviceClass::AppleTile, &e, Form::Separate)) << e;
+  for (const CalPoint& p : points)
+    if (p.form == Form::Separate) EXPECT_TRUE(a.add(p, &e)) << e;
+    else EXPECT_FALSE(a.add(p, &e)) << p.point.shape;
+  ASSERT_TRUE(a.close(&e)) << e;
+  for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel})
+    for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+      const auto art = check::read_calibration_artifact((dir / calibration_artifact_file(calibration_fit_name(ev, p))).string(), &e);
+      ASSERT_TRUE(art) << e;
+      EXPECT_EQ(art->specs.front().spec.dispatches, kSeparateDispatches[int(p)]);
+      for (const check::SweepPoint& q : art->points) EXPECT_NE(q.shape.find("-separate."), std::string::npos) << q.shape;
+    }
+  fs::remove_all(dir);
+}
+
 TEST(ExprCalibrate, TheOccupancyPairInterleavesTheFormsAtItsTwoRuns) {
   auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
   CalDesign d = calibration_design(*dev, {Evaluator::Tape, Evaluator::Kernel});

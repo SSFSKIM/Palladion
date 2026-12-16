@@ -62,11 +62,26 @@ constexpr char kStepsSurface[] = "sqrt edge";
 
 namespace {
 std::mutex metal_commit_lock;
-std::map<std::size_t, std::size_t> metal_commit_counts;  // commits a completed measured submission -> submissions
+// Per form ("fused", "separate": the execution's name ends ".separate"), commits a measured submission -> submissions:
+// as the plan's sites count them, and on Metal as the completed submission shows them.
+std::map<std::string, std::map<std::size_t, std::size_t>> planned_commit_counts, metal_commit_counts;
+std::string form_of_execution(const std::string& name) {
+  return name.size() >= 9 && name.compare(name.size() - 9, 9, ".separate") == 0 ? "separate" : "fused";
+}
+std::string tally_text(const std::map<std::size_t, std::size_t>& t, std::size_t* n, std::size_t* off) {
+  std::string counts;
+  for (const auto& [c, k] : t) {
+    counts += (counts.empty() ? "" : ",") + std::to_string(c) + "x" + std::to_string(k);
+    *n += k;
+    if (c != kAwakeCommits) *off += k;
+  }
+  return counts;
+}
 }  // namespace
 
 void reset_metal_commit_tally() {
   std::lock_guard<std::mutex> g(metal_commit_lock);
+  planned_commit_counts.clear();
   metal_commit_counts.clear();
 }
 
@@ -74,15 +89,32 @@ std::string metal_commit_line() {
   std::lock_guard<std::mutex> g(metal_commit_lock);
   if (metal_commit_counts.empty())
     return "calibrate-expr metal-commits none read (not metal, or no keep-awake execution): the planned count is the check";
-  std::string counts;
+  std::string out = "calibrate-expr metal-commits";
   std::size_t n = 0, off = 0;
-  for (const auto& [c, k] : metal_commit_counts) {
-    counts += (counts.empty() ? "" : ",") + std::to_string(c) + "x" + std::to_string(k);
-    n += k;
-    if (c != kAwakeCommits) off += k;
+  for (const auto& [form, t] : metal_commit_counts) {
+    std::size_t fn = 0, foff = 0;
+    out += " " + form + "=" + tally_text(t, &fn, &foff);
+    n += fn, off += foff;
   }
-  return "calibrate-expr metal-commits submissions=" + std::to_string(n) + " counts=" + counts +
-         " planned=" + std::to_string(kAwakeCommits) + " off_plan=" + std::to_string(off);
+  return out + " submissions=" + std::to_string(n) + " planned=" + std::to_string(kAwakeCommits) +
+         " off_plan=" + std::to_string(off);
+}
+
+CommitTally commit_tally() {
+  std::lock_guard<std::mutex> g(metal_commit_lock);
+  CommitTally out;
+  out.metal_read = !metal_commit_counts.empty();
+  std::string line = "calibrate-expr commits";
+  for (const auto* tally : {&planned_commit_counts, &metal_commit_counts})
+    for (const auto& [form, t] : *tally) {
+      std::size_t n = 0, off = 0;
+      line += std::string(" ") + (tally == &planned_commit_counts ? "planned." : "metal.") + form + "=" + tally_text(t, &n, &off);
+      out.submissions += tally == &planned_commit_counts ? n : 0;
+      out.off_plan += off;
+    }
+  out.line = line + " plan=" + std::to_string(kAwakeCommits) + " cap=" + std::to_string(check::kCalibrationMaxCommits) +
+             " off_plan=" + std::to_string(out.off_plan);
+  return out;
 }
 
 check::RunExecution execute_runs(FrameSetup& f, const std::string& name, const check::KeepAwake* awake,
@@ -114,6 +146,10 @@ check::RunExecution execute_runs(FrameSetup& f, const std::string& name, const c
     x.units.push_back(check::run_times(f.device, in, ui, rec, name, check::RunGranularity::Pass, &recorded));
     const check::RunTimes& t = x.units.back();
     if (!awake || !t.error.empty() || !x.error.empty()) return;
+    {
+      std::lock_guard<std::mutex> g(metal_commit_lock);
+      ++planned_commit_counts[form_of_execution(name)][t.commits.size() == 1 ? t.commits.front() : 0];
+    }
     if (t.commits.size() != 1 || t.commits.front() != kAwakeCommits || in.units[ui].empty_bracket != 2) {
       std::string got;
       for (std::uint32_t c : t.commits) got += (got.empty() ? "" : ",") + std::to_string(c);
@@ -125,7 +161,7 @@ check::RunExecution execute_runs(FrameSetup& f, const std::string& name, const c
       const std::size_t got = gpu::testkit::commitTimes(f.device, measured).size();
       {
         std::lock_guard<std::mutex> g(metal_commit_lock);
-        ++metal_commit_counts[got];
+        ++metal_commit_counts[form_of_execution(name)][got];
       }
       if (got != kAwakeCommits) {
         x.error = name + ": the completed measured submission made " + std::to_string(got) +
@@ -466,9 +502,16 @@ std::vector<OccupancyArm> occupancy_pair(const CalDesign& d, const ExecuteForm& 
 }
 
 bool CalArtifacts::open(const std::string& dir, const std::string& run_id, std::optional<gpu::DeviceClass> cls,
-                        std::string* error) {
+                        std::string* error, Form form) {
   writers_.clear();
-  for (const check::NamedSpec& n : calibration_specs(run_id, cls)) {
+  form_ = form;
+  std::vector<check::NamedSpec> specs = calibration_specs(run_id, cls);
+  if (form == Form::Separate)
+    for (check::NamedSpec& n : specs)
+      for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel})
+        for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags})
+          if (calibration_fit_name(ev, p) == n.name) n.spec.dispatches = dispatches_of(p, Form::Separate);
+  for (const check::NamedSpec& n : specs) {
     auto w = std::make_unique<check::CalibrationArtifactWriter>();
     std::string e;
     const std::string path = dir + "/" + calibration_artifact_file(n.name);
@@ -482,6 +525,10 @@ bool CalArtifacts::open(const std::string& dir, const std::string& run_id, std::
 }
 
 bool CalArtifacts::add(const CalPoint& p, std::string* error) {
+  if (p.form != form_) {
+    if (error) *error = "a point of the other form: " + p.point.shape;
+    return false;
+  }
   const std::string name = calibration_fit_name(p.ev, p.pass);
   for (auto& [n, w] : writers_)
     if (n == name) return w->add(p.point, error);
@@ -593,7 +640,7 @@ std::string u128_text(unsigned __int128 v) {
 }  // namespace
 
 Overcharge overcharge_at_tight_points(gpu::DeviceClass cls, Evaluator ev, Pass p, const check::CostCalibration& c,
-                                      std::span<const check::SweepPoint> points) {
+                                      std::span<const check::SweepPoint> points, Form form) {
   Overcharge out;
   const std::string fit = calibration_fit_name(ev, p);
   const auto fail = [&](const std::string& why) {
@@ -619,7 +666,7 @@ Overcharge overcharge_at_tight_points(gpu::DeviceClass cls, Evaluator ev, Pass p
   }
   for (auto& pr : row.provenance) pr = graph::Cost::Provenance::Provisional;
   Options o;
-  o.form = Form::Fused;
+  o.form = form;
   o.coefficients = row;
   auto dev = gpu::trace::TraceDevice::running(cls);
   const CalDesign d = calibration_design(*dev, {ev});
@@ -635,7 +682,8 @@ Overcharge overcharge_at_tight_points(gpu::DeviceClass cls, Evaluator ev, Pass p
       continue;
     }
     const check::SweepPoint& pt = points[q.input];
-    const std::string run = pt.shape.substr(0, pt.shape.rfind('.')) + ".K" + std::to_string(pt.chunks);
+    const std::string fused = fused_shape(pt.shape);
+    const std::string run = fused.substr(0, fused.rfind('.')) + ".K" + std::to_string(pt.chunks);
     const CalRun* r = nullptr;
     for (const CalRun& x : d.runs)
       if (x.name == run) r = &x;
@@ -692,7 +740,8 @@ Overcharge overcharge_at_tight_points(gpu::DeviceClass cls, Evaluator ev, Pass p
 
 SittingVerdicts record_verdicts(CalArtifacts& artifacts, const std::string& dir, gpu::DeviceClass cls, bool measured,
                                 std::optional<double> handover_median_ns,
-                                const std::function<void(const std::string&, check::CostCalibration&)>& before_check) {
+                                const std::function<void(const std::string&, check::CostCalibration&)>& before_check,
+                                Form form) {
   SittingVerdicts out;
   const std::vector<std::string> paths = calibration_artifact_paths(dir);
   std::string e;
@@ -714,7 +763,7 @@ SittingVerdicts record_verdicts(CalArtifacts& artifacts, const std::string& dir,
     } else {
       const FixedDetermination fixed = fixed_determination(f.name, f.art.points, f.c);
       if (!fixed.accepted) failure = "its fixed term is not identified: " + fixed.refusal;
-      const Overcharge oc = overcharge_at_tight_points(cls, f.ev, f.pass, f.c, f.art.points);
+      const Overcharge oc = overcharge_at_tight_points(cls, f.ev, f.pass, f.c, f.art.points, form);
       out.lines.insert(out.lines.end(), oc.lines.begin(), oc.lines.end());
       if (!oc.failure.empty()) failure += std::string(failure.empty() ? "" : "; ") + "over-charge: " + oc.failure;
     }
@@ -752,38 +801,63 @@ SittingVerdicts record_verdicts(CalArtifacts& artifacts, const std::string& dir,
   return out;
 }
 
+std::string separate_shape(const std::string& shape) {
+  const auto a = shape.find('.');
+  const auto b = a == std::string::npos ? std::string::npos : shape.find('.', a + 1);
+  if (b == std::string::npos) return shape + "-separate";
+  return shape.substr(0, b) + "-separate" + shape.substr(b);
+}
+
+std::string fused_shape(const std::string& shape) {
+  const auto at = shape.find("-separate.");
+  return at == std::string::npos ? shape : shape.substr(0, at) + shape.substr(at + 9);
+}
+
 std::vector<CalPoint> measure_design(const gpu::Device& dev, const CalDesign& d, std::uint32_t passes,
                                      const ExecuteRun& execute, const std::function<void(const CalPoint&)>& on_point) {
+  return measure_design_forms(dev, d, passes, [&](const CalRun& r, Form) { return execute(r); }, false, on_point);
+}
+
+std::vector<CalPoint> measure_design_forms(const gpu::Device& dev, const CalDesign& d, std::uint32_t passes,
+                                           const ExecuteForm& execute, bool both,
+                                           const std::function<void(const CalPoint&)>& on_point) {
   std::vector<CalPoint> out;
+  std::vector<Form> forms = {Form::Fused};
+  if (both) forms.push_back(Form::Separate);
   for (std::uint32_t pass = 0; pass < passes; ++pass)
     for (const CalRun& r : d.runs) {
-      // One set of executions serves every template the run is a point of.
-      std::vector<check::RunExecution> xs;
-      for (std::size_t e = 0; e < check::kTimingWarmups + check::kTimingRepeats; ++e) xs.push_back(execute(r));
-      for (const auto& [p, shape, growing] : r.points) {
-        std::size_t next = 0;
-        const std::uint32_t tmpl = std::uint32_t(p);
-        CalPoint cp;
-        cp.ev = d.sets[r.set].ev, cp.pass = p, cp.run = r.name;
-        cp.point = check::measure_point(
-            dev, [&]() { return next < xs.size() ? xs[next++] : check::RunExecution{{}, "no execution left"}; },
-            extent(p, r.l), r.K, pass,
-            check::PointShape{shape, growing, check::RunGranularity::Pass,
-                              [tmpl](const check::RunTime& t) { return t.pass == tmpl && ours(t.implementation); }});
-        const check::SweepPoint& sp = cp.point;
-        std::string cols;
-        for (const auto& [name, v] : sp.columns) cols += (cols.empty() ? "" : ",") + name + "=" + std::to_string(v);
-        std::printf("calibrate-expr point shape=%s growing=%d K=%u pass=%u template=%s grid=%ux%u steps=%u ops=%llu median_ps=%s "
-                    "empty_median_ps=%s samples_ns=%s empty_samples_ns=%s dispatches=%s columns=%s eligible=%d refusal=%s\n",
-                    shape.c_str(), growing ? 1 : 0, r.K, pass, pass_name(p), r.u, r.v, r.steps, (unsigned long long)r.ops,
-                    sp.median_ps ? std::to_string(*sp.median_ps).c_str() : "na",
-                    sp.empty_median_ps ? std::to_string(*sp.empty_median_ps).c_str() : "na",
-                    joined(sp.samples_ns).c_str(), joined(sp.empty_samples_ns).c_str(),
-                    joined(std::vector<std::uint64_t>(sp.chunk_dispatches.begin(), sp.chunk_dispatches.end())).c_str(),
-                    cols.c_str(), sp.eligible ? 1 : 0, sp.refusal.empty() ? "none" : sp.refusal.c_str());
-        if (on_point) on_point(cp);
-        out.push_back(std::move(cp));
-      }
+      // One set of executions a form serves every template the run is a point of; the forms alternate execution by
+      // execution, fused first.
+      std::vector<std::vector<check::RunExecution>> xs(forms.size());
+      for (std::size_t e = 0; e < check::kTimingWarmups + check::kTimingRepeats; ++e)
+        for (std::size_t fi = 0; fi < forms.size(); ++fi) xs[fi].push_back(execute(r, forms[fi]));
+      for (std::size_t fi = 0; fi < forms.size(); ++fi)
+        for (const auto& [p, fused_name, growing] : r.points) {
+          const std::string shape = forms[fi] == Form::Fused ? fused_name : separate_shape(fused_name);
+          std::size_t next = 0;
+          const std::uint32_t tmpl = std::uint32_t(p);
+          const std::vector<check::RunExecution>& mine = xs[fi];
+          CalPoint cp;
+          cp.ev = d.sets[r.set].ev, cp.pass = p, cp.run = r.name, cp.form = forms[fi];
+          cp.point = check::measure_point(
+              dev, [&]() { return next < mine.size() ? mine[next++] : check::RunExecution{{}, "no execution left"}; },
+              extent(p, r.l), r.K, pass,
+              check::PointShape{shape, growing, check::RunGranularity::Pass,
+                                [tmpl](const check::RunTime& t) { return t.pass == tmpl && ours(t.implementation); }});
+          const check::SweepPoint& sp = cp.point;
+          std::string cols;
+          for (const auto& [name, v] : sp.columns) cols += (cols.empty() ? "" : ",") + name + "=" + std::to_string(v);
+          std::printf("calibrate-expr point shape=%s growing=%d K=%u pass=%u template=%s grid=%ux%u steps=%u ops=%llu median_ps=%s "
+                      "empty_median_ps=%s samples_ns=%s empty_samples_ns=%s dispatches=%s columns=%s eligible=%d refusal=%s\n",
+                      shape.c_str(), growing ? 1 : 0, r.K, pass, pass_name(p), r.u, r.v, r.steps, (unsigned long long)r.ops,
+                      sp.median_ps ? std::to_string(*sp.median_ps).c_str() : "na",
+                      sp.empty_median_ps ? std::to_string(*sp.empty_median_ps).c_str() : "na",
+                      joined(sp.samples_ns).c_str(), joined(sp.empty_samples_ns).c_str(),
+                      joined(std::vector<std::uint64_t>(sp.chunk_dispatches.begin(), sp.chunk_dispatches.end())).c_str(),
+                      cols.c_str(), sp.eligible ? 1 : 0, sp.refusal.empty() ? "none" : sp.refusal.c_str());
+          if (on_point) on_point(cp);
+          out.push_back(std::move(cp));
+        }
     }
   std::fflush(stdout);
   return out;

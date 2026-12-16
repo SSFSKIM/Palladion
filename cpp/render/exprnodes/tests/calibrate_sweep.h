@@ -153,6 +153,14 @@ graph::check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, con
 /// (metal_commit_line), so the count Metal reports is read, not only checked against kAwakeCommits.
 void reset_metal_commit_tally();
 std::string metal_commit_line();
+/// The same tally, per form, of the plan's commits (every keep-awake execution, any executor) and Metal's (on Metal):
+/// `off_plan` submissions whose commits are not kAwakeCommits (each such execution is also refused by name).
+struct CommitTally {
+  std::string line;  // "calibrate-expr commits planned.fused=11xN planned.separate=11xM [metal.<form>=...] ..."
+  std::size_t submissions = 0, off_plan = 0;
+  bool metal_read = false;
+};
+CommitTally commit_tally();
 /// The same run recorded in `form` (Form::Separate needs add_separate_form first; refused by name otherwise).
 graph::check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r, Form form,
                                        const graph::check::KeepAwake* awake = nullptr, bool require_handover = true);
@@ -207,6 +215,7 @@ std::string handover_line(std::vector<std::uint64_t> samples_ns);
 struct CalPoint {
   Evaluator ev = Evaluator::Tape;
   Pass pass = Pass::Evaluate;
+  Form form = Form::Fused;  // the separate form's points carry it in their shape too (separate_shape)
   std::string run;  // CalRun::name
   graph::check::SweepPoint point;
 };
@@ -216,6 +225,21 @@ struct CalPoint {
 /// `on_point`, where set, is told each point as it is measured (the sitting's artifact writer).
 std::vector<CalPoint> measure_design(const gpu::Device& dev, const CalDesign& d, std::uint32_t passes,
                                      const ExecuteRun& execute, const std::function<void(const CalPoint&)>& on_point = {});
+/// The same over both forms (the coordinator's both-forms sitting, 2026-12-16): in each pass, each run's executions
+/// alternate fused and separate (fused first), every one counted, and each run gives each template a point per form.
+/// A separate point's shape names its form (separate_shape) and its chunk_dispatches are the separate form's recorded
+/// ones; fused points are exactly measure_design's. With `both` false, the fused form alone.
+std::vector<CalPoint> measure_design_forms(const gpu::Device& dev, const CalDesign& d, std::uint32_t passes,
+                                           const ExecuteForm& execute, bool both,
+                                           const std::function<void(const CalPoint&)>& on_point = {});
+/// A separate point's shape: the design token marked, "<ev>.<design>-separate.<surface>.<grid>.<pass>"; fused_shape
+/// undoes it (and leaves a fused shape as it is).
+std::string separate_shape(const std::string& shape);
+std::string fused_shape(const std::string& shape);
+/// Where the separate form's six artifacts go beside the fused six (which stay exactly as a fused-only sitting writes
+/// them): a directory of its own, the same file names, so a reader given the sitting's directory reads the fused six
+/// and one given this one reads the separate six as a sitting of its own.
+inline constexpr char kSeparateArtifactDir[] = "separate";
 
 /// The warm-up before the first judged point. The mini's sitting ran the first twelve points of pass 0 1.3 to 2.5x
 /// slower than the same points of pass 1 (later points within about 1%): a cold device. So the sitting first repeats
@@ -248,7 +272,9 @@ WarmUp warm_device(const gpu::Device& dev, const CalDesign& d, const ExecuteRun&
 /// end at close. Every point is written, a refused or ineligible one included.
 class CalArtifacts {
  public:
-  bool open(const std::string& dir, const std::string& run_id, std::optional<gpu::DeviceClass> cls, std::string* error);
+  /// `form`: the separate form's six declare kSeparateDispatches (D) and take only separate points.
+  bool open(const std::string& dir, const std::string& run_id, std::optional<gpu::DeviceClass> cls, std::string* error,
+            Form form = Form::Fused);
   bool add(const CalPoint& p, std::string* error);
   /// A `# note` line in every artifact (N3's writer: read back as notes, never fitted), such as the warm-up's rounds.
   bool note(const std::string& text, std::string* error);
@@ -260,6 +286,7 @@ class CalArtifacts {
 
  private:
   std::vector<std::pair<std::string, std::unique_ptr<graph::check::CalibrationArtifactWriter>>> writers_;
+  Form form_ = Form::Fused;
 };
 
 /// The sitting's over-charge at a fit's tight points (the coordinator's covers=overcharge verdict, 2026-12-16; the CPU
@@ -275,7 +302,7 @@ struct Overcharge {
   std::string failure;
 };
 Overcharge overcharge_at_tight_points(gpu::DeviceClass cls, Evaluator ev, Pass p, const graph::check::CostCalibration& c,
-                                      std::span<const graph::check::SweepPoint> points);
+                                      std::span<const graph::check::SweepPoint> points, Form form = Form::Fused);
 
 /// The coordinator's evaluate condition (2026-12-16, with the evaluate fits judged on their merits): an evaluate fit's
 /// fitted fixed term (before the headroom) within this of the sitting's hand-over median is a finding for the
@@ -301,7 +328,8 @@ struct SittingVerdicts {
 SittingVerdicts record_verdicts(CalArtifacts& artifacts, const std::string& dir, gpu::DeviceClass cls, bool measured,
                                 std::optional<double> handover_median_ns = std::nullopt,
                                 const std::function<void(const std::string& fit, graph::check::CostCalibration&)>&
-                                    before_check = {});
+                                    before_check = {},
+                                Form form = Form::Fused);
 
 struct CalFit {
   Evaluator ev = Evaluator::Tape;
