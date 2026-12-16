@@ -114,6 +114,16 @@ def _endpoints(item):
     return None
 
 
+def _whole_play(compiler, item):
+    """CE runs the copies until the longest sibling ends. A shorter exact
+    leaf's list and clips end earlier, so it cannot own those calls."""
+    root = compiler.root_child(item)
+    if root is item:
+        return True
+    return (type(root) is Parallel and
+            bake._frames(compiler, item, "the animated subject") == bake._frames(compiler, root, "the play"))
+
+
 def _fixed_centers(moves, blocked):
     """Leave families needing a second, moving center to ordinary playback.
 
@@ -165,7 +175,7 @@ def record(compiler, plan):
             # Do not invent an interpolation rule for a separate receiver.
             # Its compiled clips and the ordinary bake's checks still apply.
             offset = None if type(a) in (Create, Indicate) else _endpoints(a)
-            if offset is not None:
+            if offset is not None and _whole_play(compiler, a):
                 moves[a] = offset
             else:
                 blocked.update(id(h.node) for h in a.mobject.get_family() if h.node is not None)
@@ -317,7 +327,8 @@ class _External(bake._Loop):
             plays = [(a, b, it) for a, b, it, ids in self.plays if a <= k <= b and key[0] in ids]
             if len(plays) == 1 and key[1] in ("translation", "rotation", "angle", "scale"):
                 a, b, item = plays[0]
-                if type(item) in (FadeIn, FadeOut) and item.shift_vector is None and not item.point_target and \
+                if type(item) in (FadeIn, FadeOut) and _whole_play(self.compiler, item) and \
+                        item.shift_vector is None and not item.point_target and \
                         type(item.scale_factor) in (float, int) and item.scale_factor == 1 and not node.clips(key[1]):
                     current = self.working._read(node, key[1])
                     if current is not None:

@@ -497,7 +497,8 @@ else:
             assert (min(pts) + max(pts)) / 2 == pytest.approx(x, abs=1e-9)
 
 
-    def test_a_shorter_fade_in_a_parallel_play_keeps_the_hold_check(pld_ir):
+    @pytest.mark.parametrize("clock", ["exact", "manim"])
+    def test_a_shorter_fade_in_a_parallel_play_keeps_the_hold_check(pld_ir, clock):
         from palladion.animation.updaters import UpdaterRefused
         from . import release_grid
 
@@ -508,5 +509,7 @@ else:
         assert case["name"] == "FadeOut top-level 1.5 s + M bare d=2 | step"
         assert rp.rows(case)[19].value == pytest.approx(1.9)
         scene, _ = release_grid.build_scene(rp, case)
-        with pytest.raises(UpdaterRefused, match="FadeOut"):
+        scene.frame_clock = clock
+        refusal = UpdaterRefused if clock == "exact" else NotImplementedError
+        with pytest.raises(refusal, match="FadeOut"):
             bake.record(scene)
