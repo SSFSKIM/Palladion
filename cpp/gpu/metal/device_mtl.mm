@@ -531,6 +531,7 @@ private:
     // bytes, whatever objects it removed (a buffer and its heap).
     std::vector<id> removing;
     uint64_t removingBytes = 0;
+    uint64_t removingSpeculative = 0;  // of removingBytes, a speculative allocation's (Allocation::speculative)
     uint64_t removingTextures = 0;  // textures among `removing`: Released(Texture) is counted as they are released
     std::vector<FreeKey> removingHeld;
     mutable std::mutex parkM;
@@ -539,6 +540,7 @@ private:
         std::vector<id> objects;
         uint64_t bytes = 0;
         uint64_t textures = 0;  // textures among `objects` (counted as released when they are)
+        uint64_t speculativeBytes = 0;  // of `bytes`, a speculative allocation's (released as such)
     };
     std::vector<Parked> parked;
     std::map<FreeKey, Serial> heldFrees;
@@ -589,14 +591,15 @@ private:
             parked.erase(it, parked.end());
         }
         if (go.empty()) return;
-        uint64_t bytes = 0, textures = 0;
-        for (const Parked& x : go) bytes += x.bytes, textures += x.textures;
+        uint64_t bytes = 0, textures = 0, spec = 0;
+        for (const Parked& x : go) bytes += x.bytes, textures += x.textures, spec += x.speculativeBytes;
         {
             Pool pool;
             go.clear();
         }
         if (textures) countDriver(DriverOp::Released, DriverClass::Texture, textures);  // as on Vulkan: destroyed now
-        releasedHere(bytes);  // after the objects went
+        if (bytes > spec) releasedHere(bytes - spec, false);  // after the objects went
+        if (spec) releasedHere(spec, true);
     }
     uint64_t resAdded = 0, resRemoved = 0;  // since the last commit
     ResidencyStats resStats;
@@ -629,8 +632,8 @@ private:
             for (const FreeKey& k : removingHeld)  // the serial they are released after, as their next answer
                 if (auto it = heldFrees.find(k); it != heldFrees.end()) it->second = std::max(it->second, at);
             removingHeld.clear();
-            parked.push_back({at, std::move(removing), removingBytes, removingTextures});
-            removing.clear(), removingBytes = 0, removingTextures = 0;
+            parked.push_back({at, std::move(removing), removingBytes, removingTextures, removingSpeculative});
+            removing.clear(), removingBytes = 0, removingTextures = 0, removingSpeculative = 0;
         }
         return at;
     }
@@ -894,7 +897,7 @@ MtlBackend::~MtlBackend() {
         }
         // Released inside this pool: their deallocation autoreleases. The removals still held (item G) go first: no
         // submission is left to complete, and the set goes below.
-        removing.clear(), removingHeld.clear(), removingBytes = 0;
+        removing.clear(), removingHeld.clear(), removingBytes = 0, removingSpeculative = 0;
         parked.clear(), heldFrees.clear();
         mems.clear();
         textures.clear();
@@ -1038,6 +1041,7 @@ Serial MtlBackend::free(const Allocation& a) {
             removing.push_back(t->texture);  // released after the removal's commit and what was in flight then
             t.reset();  // its only reference is now `removing`'s, before answerFree can publish the removal
             removingBytes += a.bytes;
+            if (a.speculative) removingSpeculative += a.bytes;
             ++removingTextures;  // Released(Texture) counted when it is released (releaseParked)
             countDriver(DriverOp::Residency, DriverClass::ResidencySet);
             ++resRemoved;
@@ -1046,7 +1050,7 @@ Serial MtlBackend::free(const Allocation& a) {
         }
         t.reset();  // released at once
         countDriver(DriverOp::Released, DriverClass::Texture);
-        releasedHere(a.bytes);
+        releasedHere(a.bytes, a.speculative);
         return 0;
     }
     MtlMem mem;
@@ -1063,6 +1067,7 @@ Serial MtlBackend::free(const Allocation& a) {
     if (mem.buffer) [residency removeAllocation:mem.buffer], removing.push_back(mem.buffer);
     if (mem.heap) [residency removeAllocation:mem.heap], removing.push_back(mem.heap);
     removingBytes += a.bytes;
+    if (a.speculative) removingSpeculative += a.bytes;
     countDriver(DriverOp::Residency, DriverClass::ResidencySet);
     ++resRemoved;
     residencyDirty = true;

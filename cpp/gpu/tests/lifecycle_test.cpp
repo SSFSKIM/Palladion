@@ -45,6 +45,8 @@ namespace {
 using namespace testing;
 using namespace symharness;
 
+bool resized(const Refusal& r) { return !r; }  // Product::resize answered None
+
 // ---- Worlds -----------------------------------------------------------------------------------------------------------
 
 enum class K : uint8_t {
@@ -671,7 +673,7 @@ public:
                 break;
             }
             case K::Reclaim: {
-                const bool ok = h_->d().reclaim();
+                const bool ok = h_->d().reclaim().allowed;
                 if (!ok) disagree("reclaim on the owner's thread returned false (gpu.h, Device::reclaim)");
                 break;
             }
@@ -1512,7 +1514,7 @@ private:
     }
 
     void resize(int p) {
-        const bool ok = prods_[p]->resize(0, 256);
+        const bool ok = resized(prods_[p]->resize(0, 256));
         const PS st = mp_[p].st;
         // gpu.h, Product::resize: "Failed (or Empty): a component's new size ... New memory at once"; false only for
         // want of room, the device's refusal, or zero bytes.
@@ -1557,7 +1559,7 @@ private:
             if (waiting_[i]) continue;
             waiting_[i] = true;
             Budget* b = budgets[i];
-            b->whenRoom(b->roomEpoch(), [this, b, i]() {
+            b->whenRoom(detail::rootTicket(h_->d(), *b), [this, b, i]() {
                 waiting_[i] = false;
                 hookCheck("in a room waiter of budget " + b->name());
             });
@@ -1990,9 +1992,9 @@ TEST(Lifecycle, ARejectedSegmentBeforeAnEmptyOneMakesTheRecordingFailed) {
 // and resume it; grow; record and submit a one-pass graph; complete the oldest submission; release a frame; the reclaim
 // step; cap the device at its live bytes and lift the cap; allocate and release a resident range. Every sequence up to
 // the world's depth is replayed from a new trace device with no reclaim thread. Two invariants:
-//  (1) No stuck waiter. At the end of every sequence (every prefix is one), a drain resumes a held growth, releases
-//      every frame whose owner does not wait to grow, completes every submission, releases every range and runs the
-//      reclaim step, to a fixpoint: a waiter still uncalled then waited on nothing that could come back but what other
+//  (1) No stuck waiter. At the end of every sequence (every prefix is one), a drain resumes a held growth, retries an
+//      admission whose waiter was called and still holds its need (its owner's retry), releases every frame whose owner
+//      does not wait to grow, completes every submission, releases every range and runs the reclaim step, to a fixpoint: a waiter still uncalled then waited on nothing that could come back but what other
 //      waiters hold. And an admission answered never at the sequence's last operation, which the drain then admits
 //      (retried with the reclaim step between), was answered never while room could still come back.
 //  (2) No spin (the coordinator's ruling): with no real return to its root between them, a waiter (an agent's waits
@@ -2028,7 +2030,6 @@ struct AgentSpec {
     int root = 0;           // with no child budget, the root it admits on: 0 frame, 1 resident, 2 derived
     uint64_t product = 0;   // a product of two byte components of this size each, on the derived budget
     uint64_t planes = 0;    // a surface of two byte planes of this size each, on the surface budget
-    bool bare = false;      // a range's owner waits with the epoch it read before the attempt, not the refusal's ticket
     bool hold = false;      // its frame writes a readback slot, which its hook holds (Recording::holdReadback) until a
                             // drop-hold: the chunk stays charged to its budget past the frame's finish
 };
@@ -2058,6 +2059,7 @@ struct Return {
     uint64_t liveAfter = 0;  // device memory freed (a reclaim's, a release's): the device's live bytes after it
     bool device = false;     // returned only below the waiter's live bytes when it sampled (any root)
     bool rollback = false;   // a refused attempt's own memory given back (held and rolled back, or freed in one operation)
+    bool mark = false;       // a marked change under the root (gpu.h, "Release", "Room"): it calls admission tickets only
 };
 
 struct PShared {
@@ -2224,6 +2226,7 @@ public:
                 liveAt_[op_] = t_->liveBytes();
                 progress = true;
                 switch (o.k) {
+                    case P::Admit: admit(o.a, false); break;
                     case P::Resume: resume(o.a); break;
                     case P::Release: release(o.a); break;
                     case P::Complete: complete(); break;
@@ -2246,6 +2249,12 @@ public:
             };
             for (int i = 0; i < int(st_.size()); ++i)
                 if (st_[i].held) step({P::Resume, i});
+            // A waiter called retries, as its owner does (gpu.h, Budget::whenRoom): its retry may schedule the batch
+            // its room needs (gpu.h, "Release", "Room").
+            for (int i = 0; i < int(st_.size()); ++i)
+                if (admits(i) && st_[i].called && st_[i].wait == Wait::None && (!st_[i].frame || st_[i].released) &&
+                    !st_[i].held)
+                    step({P::Admit, i});
             for (int i = 0; i < int(st_.size()); ++i)
                 if (st_[i].frame && !st_[i].released && st_[i].wait != Wait::Growth) step({P::Release, i});
             while (!pending_.empty() && !failed()) step({P::Complete});
@@ -2289,7 +2298,7 @@ public:
                                     "), and the drain then admitted it",
                                 "(1) an admission answered never while room could come back");
                 }
-                if (a.never) break;
+                if (a.refused.never()) break;
                 ++op_;
                 reclaim();
             }
@@ -2310,7 +2319,7 @@ public:
         if (a.planes) {
             PlaneDesc pl;
             pl.kind = SlotKind::Bytes, pl.bytes = a.planes;
-            return t_->surface({pl, pl}, a.name) != nullptr;
+            return t_->surface({pl, pl}, a.name).surface != nullptr;
         }
         return false;
     }
@@ -2357,15 +2366,15 @@ private:
         std::string neverWhat;
         bool held = false;  // its admission is held at the pool's growth, or its range at its creation
         detail::Core::ParkPoint heldAt = detail::Core::ParkPoint::Growth;
-        uint64_t heldEpoch = 0;  // a held range's: the epoch its owner read before the attempt
         std::shared_ptr<ResidentRange> heldRange;
         enum class Held : uint8_t { Admit, Range, Product, Surface } heldKind = Held::Admit;
         std::shared_ptr<Product> heldProduct;
         std::shared_ptr<Surface> heldSurface;
-        uint64_t heldTicket = 0;  // a held surface creation's
+        RoomTicket heldTicket;  // a held surface creation's
         int heldOp = -1;
         std::thread th;
         Admission heldAnswer;
+        bool called = false;  // its waiting admission was called and has not retried since
         std::shared_ptr<std::atomic<bool>> heldDone = std::make_shared<std::atomic<bool>>(false);
         std::shared_ptr<ResidentRange> range;
         std::unique_ptr<ReadbackHold> hold;  // its readback chunk, held by its last submission's hook
@@ -2442,14 +2451,14 @@ private:
         calls_.push_back({i, c});
     }
 
-    void answer(int i, const Admission& a, int since) {
+    void answer(int i, Admission a, int since) {
         St& s = st_[i];
         if (a.frame) {
             s.frame = a.frame, s.released = false, s.finished = false, s.pending = 0;
             reached("an admission granted");
             return;
         }
-        if (a.never) {
+        if (a.refused.never()) {
             s.neverOp = op_, s.neverSince = since, s.neverWhat = a.what;
             reached("an admission answered never");
             return;
@@ -2459,13 +2468,14 @@ private:
                                                                          : "an admission told to wait on the device's refusal");
         s.wait = Wait::Room;
         sampled(i, since);
-        budgetOf(i).whenRoom(a.roomEpoch, [this, i] { logCall(i, Call::Room); });
+        budgetOf(i).whenRoom(a.refused.ticket(), [this, i] { logCall(i, Call::Room); });
     }
 
     // Held at `at`: Growth, its growth held before the driver call; Made, after it.
     void admit(int i, bool hold, detail::Core::ParkPoint at = detail::Core::ParkPoint::Growth) {
         St& s = st_[i];
         s.neverOp = -1;
+        s.called = false;
         if (!hold) return answer(i, d().admit(budgetOf(i), reservation(i)), op_);
         detail::Core& core = detail::coreOf(d());
         core.armPark(at);
@@ -2475,7 +2485,7 @@ private:
         Admission* out = &s.heldAnswer;
         Budget* budget = &budgetOf(i);
         Device* dev = &d();
-        s.th = std::thread([dev, budget, r, out, done] {
+        s.th = std::thread([dev, budget, r, out, done]() mutable {
             *out = dev->admit(*budget, r);
             done->store(true);
         });
@@ -2500,7 +2510,7 @@ private:
             if (s.heldKind == St::Held::Product) return productAnswer(i, std::move(s.heldProduct), s.heldOp, true);
             if (s.heldKind == St::Held::Surface)
                 return surfaceAnswer(i, std::move(s.heldSurface), s.heldTicket, s.heldOp, true);
-            return rangeAnswer(i, std::move(s.heldRange), s.heldEpoch, s.heldOp, true);
+            return rangeAnswer(i, std::move(s.heldRange), s.heldOp, true);
         }
         const uint64_t made = t_->framePool().made;
         detail::coreOf(d()).releasePark(s.heldAt);
@@ -2539,7 +2549,7 @@ private:
         if (rec->state() != RecordingState::Recording) return fail("record refused: " + rec->refusal(), "record refused");
         if (hold)  // delivered on the thread that completes it (this one): a hold made before an earlier one's drop
             rec->onSegment([this, i, r = rec.get()](SegmentEvent&) {
-                st_[i].hold = r->holdReadback(0);
+                st_[i].hold = r->holdReadback(0).hold;
                 if (!st_[i].hold) fail(w_.agents[i].name + "'s readback was not held", "a readback hold refused");
             });
         List* l = rec->list(0);
@@ -2610,8 +2620,7 @@ private:
     // Held at `at`: Create, its reservation held before the driver call; Made, its answer held after it.
     void range(int i, bool hold, detail::Core::ParkPoint at = detail::Core::ParkPoint::Create) {
         St& s = st_[i];
-        const uint64_t epoch = d().residentBudget().roomEpoch();  // read before the attempt (Budget::whenRoom)
-        if (!hold) return rangeAnswer(i, d().allocate(d().residentBudget(), w_.agents[i].range, w_.agents[i].name), epoch,
+        if (!hold) return rangeAnswer(i, d().allocate(d().residentBudget(), w_.agents[i].range, w_.agents[i].name),
                                       op_, false);
         detail::Core& core = detail::coreOf(d());
         core.armPark(at);
@@ -2631,14 +2640,14 @@ private:
         if (!parked) {
             core.releasePark(at);
             s.th.join();
-            return rangeAnswer(i, std::move(s.heldRange), epoch, op_, false);
+            return rangeAnswer(i, std::move(s.heldRange), op_, false);
         }
-        s.held = true, s.heldOp = op_, s.heldAt = at, s.heldEpoch = epoch, s.heldKind = St::Held::Range;
+        s.held = true, s.heldOp = op_, s.heldAt = at, s.heldKind = St::Held::Range;
         reached(at == detail::Core::ParkPoint::Made ? "a range's answer held after its driver call"
                                                      : "a range's reservation held while its memory is made");
     }
 
-    void rangeAnswer(int i, std::shared_ptr<ResidentRange> r, uint64_t epoch, int since, bool wasHeld) {
+    void rangeAnswer(int i, std::shared_ptr<ResidentRange> r, int since, bool wasHeld) {
         St& s = st_[i];
         if (r->state() != RangeState::Refused) {
             s.range = std::move(r);
@@ -2652,8 +2661,7 @@ private:
         reached(byDevice ? "a range refused by the device" : "a range refused by its budget");
         s.wait = Wait::Room;
         sampled(i, since);
-        // The refusal's ticket (Budget::whenRoom), or a bare epoch read before the attempt.
-        d().residentBudget().whenRoom(w_.agents[i].bare ? epoch : r->roomEpoch(), [this, i] { logCall(i, Call::Room); });
+        d().residentBudget().whenRoom(r->refused().ticket(), [this, i] { logCall(i, Call::Room); });
     }
 
     // An operation run on its own thread and held at `at` (ParkPoint::Made: after its first driver call, before it
@@ -2704,25 +2712,27 @@ private:
         reached(byDevice ? "a product refused by the device" : "a product refused by its budget");
         s.wait = Wait::Room;
         sampled(i, since);
-        d().derivedBudget().whenRoom(p->roomEpoch(), [this, i] { logCall(i, Call::Room); });
+        d().derivedBudget().whenRoom(p->refused().ticket(), [this, i] { logCall(i, Call::Room); });
     }
 
-    std::shared_ptr<Surface> createSurface(int i, uint64_t* ticket) {
+    std::shared_ptr<Surface> createSurface(int i, RoomTicket* ticket) {
         PlaneDesc pl;
         pl.kind = SlotKind::Bytes, pl.bytes = w_.agents[i].planes;
-        return t_->surface({pl, pl}, w_.agents[i].name, ticket);
+        detail::SurfaceAnswer a = t_->surface({pl, pl}, w_.agents[i].name);
+        *ticket = a.refused.ticket();
+        return std::move(a.surface);
     }
     void makeSurface(int i, bool hold) {
         St& s = st_[i];
-        uint64_t ticket = 0;
+        RoomTicket ticket;
         if (!hold) return surfaceAnswer(i, createSurface(i, &ticket), ticket, op_, false);
         std::shared_ptr<Surface>* out = &s.heldSurface;
-        uint64_t* t = &s.heldTicket;
+        RoomTicket* t = &s.heldTicket;
         if (!holdAt(i, detail::Core::ParkPoint::Made, St::Held::Surface, [this, i, out, t] { *out = createSurface(i, t); }))
             return surfaceAnswer(i, std::move(s.heldSurface), s.heldTicket, op_, false);
         reached("a surface's answer held after its first driver call");
     }
-    void surfaceAnswer(int i, std::shared_ptr<Surface> sf, uint64_t ticket, int since, bool wasHeld) {
+    void surfaceAnswer(int i, std::shared_ptr<Surface> sf, const RoomTicket& ticket, int since, bool wasHeld) {
         St& s = st_[i];
         if (sf) {
             s.surface = std::move(sf);
@@ -2746,6 +2756,17 @@ private:
 
     // The calls made during the operation, judged by invariant (2).
     void settle() {
+        // The marked changes under each root since the last settle (gpu.h, "Release", "Room"): returns to the
+        // admission tickets under it, which are called by scope.
+        {
+            Budget* roots[] = {&d().frameBudget(), &d().residentBudget(), &d().derivedBudget(), &d().surfaceBudget()};
+            const Root names[] = {Root::Frame, Root::Resident, Root::Derived, Root::Surface};
+            for (int r = 0; r < 4; ++r) {
+                const uint64_t m = detail::roomMarks(d(), *roots[r]);
+                if (m != marks_[r]) returns_.push_back({op_, names[r], -1, 0, false, false, true});
+                marks_[r] = m;
+            }
+        }
         std::vector<std::pair<int, Call>> calls;
         {
             std::lock_guard<std::mutex> l(callsM_);
@@ -2758,9 +2779,10 @@ private:
                 return fail(who + "'s waiter was called with nothing waiting (a second call)", "(2) a waiter called twice");
             if (c != Call::Refused) {
                 const Root root = rootOf(i);
+                const bool admission = admits(i);
                 auto returned = [&](int after) {  // a return to it at an operation past `after`
                     for (const Return& r : returns_)
-                        if ((r.root == root || r.root == Root::All) && r.op > after &&
+                        if ((r.root == root || r.root == Root::All) && r.op > after && (!r.mark || admission) &&
                             (r.heldSince < 0 || r.heldSince < s.since) && (!r.device || r.liveAfter < s.liveAtSince))
                             return true;
                     return false;
@@ -2773,7 +2795,9 @@ private:
                 // most one call per actor with only rollbacks between real returns.
                 auto realReturn = [&](int after) {
                     for (const Return& r : returns_)
-                        if ((r.root == root || r.root == Root::All) && r.op > after && !r.rollback) return true;
+                        if ((r.root == root || r.root == Root::All) && r.op > after && !r.rollback &&
+                            (!r.mark || admission))
+                            return true;
                     return false;
                 };
                 if (s.lastCall < 0 || realReturn(s.lastCall)) s.byRollbacks = 0;
@@ -2791,6 +2815,7 @@ private:
             }
             if (c == Call::Refused) reached("a waiting growth refused");
             else if (op_ == dropOp_) reached("a waiter answered by a held chunk's drop");
+            if (c == Call::Room && admits(i)) s.called = true;
             s.wait = Wait::None;
         }
         circles();
@@ -2817,6 +2842,10 @@ private:
                     if (b < 0 && a.root != 0) continue;     // not under the frame root
                     // A finished frame's held chunk is memory held on the budget that its drop brings back: no circle.
                     if (st_[j].finished && st_[j].hold) any = true, all = false;
+                    // An admission held between its commit and its makes holds its reservation and progresses on its
+                    // own (gpu.h, "Release", "Room"): a holder that waits for no growth, so no circle.
+                    if (st_[j].held && st_[j].heldKind == St::Held::Admit && a.scratch + a.readback != 0)
+                        any = true, all = false;
                     if (!st_[j].frame || st_[j].finished || a.scratch + a.readback == 0) continue;
                     any = true;
                     all &= st_[j].wait == Wait::Growth && !st_[j].released;
@@ -2839,6 +2868,7 @@ private:
     int dropOp_ = -1;  // the operation that last dropped a hold after its frame's finish  // the finishing frame's budget's used bytes before its release or its delivery
     std::deque<int> pending_;
     std::vector<Return> returns_;
+    uint64_t marks_[4] = {};  // each root's marked changes at the last settle
     std::map<int, uint64_t> liveAt_;  // the device's live bytes as each operation began
     std::mutex callsM_;
     std::vector<std::pair<int, Call>> calls_;
@@ -3118,18 +3148,6 @@ PWorld rollbackExchangeWorld() {
     w.mustReach = {"a product refused by the device", "a product's answer held after its first driver call"};
     return w;
 }
-// Ranges whose owners wait with a bare epoch read before the attempt (called on any real return under the root).
-PWorld residentBareWorld() {
-    PWorld w;
-    w.name = "pressure-resident-bare";
-    AgentSpec r1{"R1"}, r2{"R2"};
-    r1.range = r2.range = 32 * KiB, r1.bare = r2.bare = true;
-    w.agents = {r1, r2};
-    w.alphabet = {P::Range, P::ReleaseRange, P::Reclaim, P::Cap, P::Uncap};
-    w.depth = 5;
-    w.mustReach = {"a range refused by the device"};
-    return w;
-}
 // Admissions on the resident root beside ranges whose reservations are held while their memory is made.
 PWorld residentAdmitWorld() {
     PWorld w;
@@ -3197,7 +3215,6 @@ TEST(Pressure, AdmissionsOnTwoRootsUnderOneDevice) { explore(twoRootsWorld()); }
 TEST(Pressure, CreationsBesideAFrameInFlight) { explore(creationInFlightWorld()); }
 TEST(Pressure, ARollbackOnlyExchange) { explore(rollbackExchangeWorld()); }
 TEST(Pressure, AGrowthCircleUnderAChildBudget) { explore(childCircleWorld()); }
-TEST(Pressure, RangesWaitingOnABareEpoch) { explore(residentBareWorld()); }
 TEST(Pressure, AdmissionsOnTheResidentRootBesideHeldRanges) { explore(residentAdmitWorld()); }
 TEST(Pressure, AChunkLentAtTheBound) { explore(lentWorld()); }
 TEST(Pressure, ASurfaceWaitedForOnTwoRoots) { explore(surfaceRootsWorld()); }
@@ -3220,7 +3237,6 @@ const Named kNamed[] = {
     {"C3Delivered", surfaceWorld, {"admit(X)", "submit(X)", "admit(Y)", "release(X)", "complete"}, false},
     {"C8", growthWorld, {"grow(A)", "submit(C)", "release(C)", "grow(B)", "complete"}, false},
     {"I2", residentWorld, {"cap", "range(R1)", "range(R1)"}, false},
-    {"I2Bare", residentBareWorld, {"cap", "range(R1)", "range(R1)"}, false},
     {"StaleDevice", poolWorld, {"admit(A)", "cap", "admit(B)", "admit(C)"}, true},
     {"P1", poolWorld, {"admit-held(A)", "admit(B)", "cap", "resume(A)"}, true},
     {"P2", poolWorld, {"admit-held(A)", "admit(B)", "cap", "admit(C)"}, true},
@@ -3291,7 +3307,7 @@ int d1HeldRollback(int more, bool twice) {
         return -1;
     }
     auto first = x.range(8 * KiB);
-    const uint64_t ticket = first->roomEpoch();
+    const RoomTicket ticket = first->refused().ticket();
     for (int i = 0; i < more; ++i) (void)x.range(8 * KiB);
     std::atomic<int> calls{0};
     x.d().residentBudget().whenRoom(ticket, [&] { ++calls; });
@@ -3331,7 +3347,7 @@ TEST(Pressure, D4AReleaseIsCalledOnTheThreadThatMadeIt) {
     ASSERT_EQ(refused->state(), RangeState::Refused);
     std::mutex m;
     std::vector<std::thread::id> calledOn;
-    d.residentBudget().whenRoom(refused->roomEpoch(), [&] {
+    d.residentBudget().whenRoom(refused->refused().ticket(), [&] {
         std::lock_guard<std::mutex> l(m);
         calledOn.push_back(std::this_thread::get_id());
     });
@@ -3376,8 +3392,8 @@ TEST(Pressure, D8ASurfaceFreedIsNoMemoryForADeviceWait) {
     for (int round = 0; round < 3; ++round) {
         const Admission a = d.admit(d.frameBudget(), big);
         ASSERT_FALSE(a.frame);
-        ASSERT_FALSE(a.never);
-        d.frameBudget().whenRoom(a.roomEpoch, [&] { ++calls; });
+        ASSERT_FALSE(a.refused.never());
+        d.frameBudget().whenRoom(a.refused.ticket(), [&] { ++calls; });
         const Admission s = d.admit(d.frameBudget(), surfaceOnly);
         ASSERT_TRUE(s.frame);
         s.frame->release();
@@ -3405,11 +3421,11 @@ TEST(Pressure, D12AnAdmissionsOwnChunksAreNoProgress) {
         const int before = calls.load();
         const Admission a = d.admit(d.frameBudget(), r);
         ASSERT_FALSE(a.frame);
-        if (a.never) {
+        if (a.refused.never()) {
             ended = true;
             break;
         }
-        d.frameBudget().whenRoom(a.roomEpoch, [&] { ++calls; });
+        d.frameBudget().whenRoom(a.refused.ticket(), [&] { ++calls; });
         d.reclaim();  // the owner's reclaim step, under the pressure the refusal marked
         ended = calls.load() == before;  // a wait nothing called: its owner waits for a real return
     }
@@ -3435,14 +3451,15 @@ TEST(Pressure, D3AnotherDevicesSurfaceAfterABusyOneIsNever) {
     both.surfaces = {sa[0], sb[0]};
     const Admission a = ta->device().admit(ta->device().frameBudget(), both);
     EXPECT_FALSE(a.frame);
-    EXPECT_TRUE(a.never) << "told to wait for the busy surface: " << a.what;
+    EXPECT_TRUE(a.refused.never()) << "told to wait for the busy surface: " << a.what;
     EXPECT_NE(a.what.find("another device's"), std::string::npos) << a.what;
     holder.frame->release();
 }
 
-// D11: a chunk an admission made for itself and its retry left unused (it stopped at a busy surface) is room another
-// admission waits for at the pool's bound: that one is called.
-TEST(Pressure, D11AChunkItsMakerLeftUnusedAnswersAnotherWaiter) {
+// D11: an admission secures its surfaces at its commit, with its chunks (gpu.h, "Release", "Room"), so it cannot stop
+// at a busy surface after making a chunk and leave it unused: a call for that surface while A's chunk is being made
+// waits, A gets its frame, and B, waiting at the bound beside A's growing chunk, is called as A's frame goes.
+TEST(Pressure, D11AnAdmissionHoldsItsSurfaceWhileItsChunkIsMade) {
     DeviceOptions o;
     o.reclaimThread = false;
     o.budgets.frame = 64 * KiB;
@@ -3460,18 +3477,19 @@ TEST(Pressure, D11AChunkItsMakerLeftUnusedAnswersAnotherWaiter) {
     plain.scratch = 64 * KiB;
     const Admission b = d.admit(d.frameBudget(), plain);  // the pool's room is A's growing chunk: a wait at the bound
     std::atomic<int> calls{0};
-    if (!b.frame && !b.never) d.frameBudget().whenRoom(b.roomEpoch, [&] { ++calls; });
+    if (!b.frame && !b.refused.never()) d.frameBudget().whenRoom(b.refused.ticket(), [&] { ++calls; });
     Reservation onlyX;
     onlyX.surfaces = {x[0]};
-    const Admission c = d.admit(d.frameBudget(), onlyX);  // X taken
+    const Admission c = d.admit(d.frameBudget(), onlyX);  // X is A's already
     core.releasePark(detail::Core::ParkPoint::Growth);
     th.join();
     ASSERT_TRUE(parked);
     ASSERT_FALSE(b.frame);
-    ASSERT_TRUE(c.frame);
-    EXPECT_FALSE(a.frame) << "A stops at busy X";
-    EXPECT_EQ(calls.load(), 1) << "B's retry takes the chunk A left idle, but B was not called";
-    c.frame->release();
+    EXPECT_FALSE(c.frame || c.refused.never()) << "X was A's from its commit: " << c.what;
+    ASSERT_TRUE(a.frame) << a.what;
+    EXPECT_EQ(calls.load(), 0) << "B was called with nothing back";
+    a.frame->release();
+    EXPECT_EQ(calls.load(), 1) << "A's frame went, and B was not called";
 }
 
 // D12's correction: another admission's rollback on the retire list is room that can come back. B (16 KiB of scratch,
@@ -3499,9 +3517,9 @@ TEST(Pressure, D12AnothersRollbackIsRoomThatCanComeBack) {
     rc.scratch = 8 * KiB;
     const Admission c = d.admit(d.frameBudget(), rc);
     EXPECT_FALSE(c.frame);
-    EXPECT_FALSE(c.never) << "answered never beside B's rolled-back chunk, which the reclaim step frees: " << c.what;
+    EXPECT_FALSE(c.refused.never()) << "answered never beside B's rolled-back chunk, which the reclaim step frees: " << c.what;
     std::atomic<int> calls{0};
-    if (!c.frame && !c.never) d.frameBudget().whenRoom(c.roomEpoch, [&] { ++calls; });
+    if (!c.frame && !c.refused.never()) d.frameBudget().whenRoom(c.refused.ticket(), [&] { ++calls; });
     ASSERT_TRUE(d.reclaim());
     EXPECT_EQ(calls.load(), 1);
     const Admission retry = d.admit(d.frameBudget(), rc);
@@ -3542,10 +3560,48 @@ TEST(Pressure, F3MemoryCountedBeforeTheWaiterRegistersIsInItsBound) {
     ASSERT_NE(product->state(), ProductState::Refused);
     ASSERT_EQ(range->state(), RangeState::Refused);
     std::atomic<int> calls{0};
-    d.residentBudget().whenRoom(range->roomEpoch(), [&] { ++calls; });
+    d.residentBudget().whenRoom(range->refused().ticket(), [&] { ++calls; });
     product.reset();
     EXPECT_EQ(calls.load(), 1) << "A's bound did not count B's memory, counted before A registered";
     EXPECT_NE(d.allocate(d.residentBudget(), 8 * KiB, "a")->state(), RangeState::Refused);
+}
+
+// B2 of the fourth form's design read, red until the fourth form: F3 with its resume order reversed, beside one
+// persistent unit. B's derived product fills the device's cap but is held after its driver call, before its memory is
+// counted; A's resident range is refused by the device and registers before B goes on, so every sample A took is the
+// persistent unit alone. B is counted, published and dropped: the device's live bytes return to A's samples, not
+// below; only the derived root's credit moved; the persistent range keeps A from never. A's retry fits, so A must be
+// called.
+TEST(Pressure, B2ADeviceWaiterIsCalledWhenMemoryCountedAfterItsSamplesComesBack) {
+    DeviceOptions o;
+    o.reclaimThread = false;
+    o.budgets.resident = 64 * KiB, o.budgets.derived = 64 * KiB;
+    auto t = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
+    Device& d = t->device();
+    detail::Core& core = detail::coreOf(d);
+    auto persistent = d.allocate(d.residentBudget(), 8 * KiB, "persistent");
+    ASSERT_NE(persistent->state(), RangeState::Refused);
+    t->capMemory(t->liveBytes() + 8 * KiB);
+    core.armPark(detail::Core::ParkPoint::Driven);
+    std::shared_ptr<Product> product;
+    std::thread tb([&] {
+        ComponentDesc c;
+        c.kind = SlotKind::Bytes, c.bytes = 8 * KiB, c.label = "c";
+        product = d.product(d.derivedBudget(), {c}, "b");
+    });
+    const bool bParked = core.waitParked(detail::Core::ParkPoint::Driven, 5000);
+    std::shared_ptr<ResidentRange> range = d.allocate(d.residentBudget(), 8 * KiB, "a");
+    std::atomic<int> calls{0};
+    if (range->state() == RangeState::Refused) d.residentBudget().whenRoom(range->refused().ticket(), [&] { ++calls; });
+    core.releasePark(detail::Core::ParkPoint::Driven);
+    tb.join();
+    ASSERT_TRUE(bParked);
+    ASSERT_EQ(range->state(), RangeState::Refused) << "A was not refused by the device";
+    ASSERT_NE(product->state(), ProductState::Refused);
+    product.reset();
+    d.reclaim();
+    EXPECT_EQ(calls.load(), 1) << "A sleeps though B's memory, counted after A's samples, came back";
+    EXPECT_NE(d.allocate(d.residentBudget(), 8 * KiB, "a")->state(), RangeState::Refused) << "A's retry does not fit";
 }
 
 // F2: with the reclaim thread on and a frame open (no idle point), an admission the device refused waits for a
@@ -3589,7 +3645,7 @@ TEST(Pressure, L2AHeldChunkWakesNoEmptyReclaimSteps) {
     const uint64_t before = core.reclaimStats().runs;
     auto refused = d.allocate(d.residentBudget(), 8 * KiB, "r");  // a creation the device refuses, another root
     ASSERT_EQ(refused->state(), RangeState::Refused);
-    d.residentBudget().whenRoom(refused->roomEpoch(), [&calls] { ++calls; });
+    d.residentBudget().whenRoom(refused->refused().ticket(), [&calls] { ++calls; });
     ASSERT_TRUE(waitFor([&] { return core.reclaimStats().runs > before; }));  // the refusal's step: the chunk held
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     const uint64_t settled = core.reclaimStats().runs;
@@ -3623,8 +3679,8 @@ TEST(Pressure, F2AKeptRangeIsFreedForADeviceWaitWhileAFrameStaysOpen) {
     r.scratch = 8 * KiB;
     const Admission a = d.admit(d.frameBudget(), r);
     ASSERT_FALSE(a.frame);
-    ASSERT_FALSE(a.never) << "D13: the range under another root can come back";
-    d.frameBudget().whenRoom(a.roomEpoch, [&calls] { ++calls; });
+    ASSERT_FALSE(a.refused.never()) << "D13: the range under another root can come back";
+    d.frameBudget().whenRoom(a.refused.ticket(), [&calls] { ++calls; });
     auto waitFor = [](auto pred) {
         for (int k = 0; k < 400 && !pred(); ++k) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         return pred();
@@ -3644,7 +3700,7 @@ TEST(Pressure, D1ATicketPassedBackAfterItsIdWrapped) {
     ASSERT_NE(full->state(), RangeState::Refused);
     auto first = x.range(8 * KiB);
     ASSERT_EQ(first->state(), RangeState::Refused);
-    const uint64_t ticket = first->roomEpoch();
+    const RoomTicket ticket = first->refused().ticket();
     for (int i = 0; i < 65535; ++i) (void)x.range(72 * KiB);
     std::atomic<int> calls{0};
     x.d().residentBudget().whenRoom(ticket, [&] { ++calls; });
