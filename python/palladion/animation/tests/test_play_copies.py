@@ -764,12 +764,62 @@ def test_a_refused_compile_leaves_nothing_behind(clock):
 
 
 @pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
-def test_a_play_no_longer_than_a_frame_shows_no_copy_and_builds(clock):
-    """The release draws a 0.025 s shift at 30 fps at its first frame only, from its copies
-    as made (`c_brief_shift`: live and held agree), as the freeze does; a frame longer, it is
-    refused."""
-    assert apart(release()["c_brief_shift"]) <= 1e-9
+def test_a_play_no_frame_shows_past_its_start_builds(clock):
+    """The release draws a play no longer than a frame at its first frame only, from its
+    copies as made, and the frame after it at its end: live and held agree for a 0.025 s
+    shift, one with its input moving in it, and a shift of exactly a frame; a hair over a frame
+    shows a second frame inside the play, where they part (`c_hair_over_a_frame_shift`), and
+    that is refused."""
+    for case in ("c_brief_shift", "c_brief_moving_input", "c_one_frame_shift"):
+        assert apart(release()[case]) <= 1e-9, case
+    assert apart(release()["c_hair_over_a_frame_shift"]) >= 0.5
+    for run_time in (0.025, 1 / FPS):
+        sq, dot = _next_to()
+        scene(dot, sq, clock=clock, timeline=Sequential(sq.animate(run_time=run_time).shift(C.RIGHT),
+                                                        Wait(1 / FPS))).to_wire()
+    sq, dot = mover()
+    scene(dot, sq, clock=clock, timeline=Sequential(Parallel(sq.animate(run_time=0.025).set_color(RED),
+                                                             dot.animate(run_time=0.025).shift(C.RIGHT * 2)),
+                                                    Wait(1 / FPS))).to_wire()
     sq, dot = _next_to()
-    scene(dot, sq, clock=clock, timeline=Sequential(sq.animate(run_time=0.025).shift(C.RIGHT), Wait(1 / FPS))).to_wire()
-    sq, dot = _next_to()
-    refused(scene(dot, sq, clock=clock, timeline=Sequential(sq.animate(run_time=0.05).shift(C.RIGHT))))
+    refused(scene(dot, sq, clock=clock, timeline=Sequential(sq.animate(run_time=1 / FPS + 1e-6).shift(C.RIGHT))))
+
+
+WHOLE_CHANGES = {
+    "shift": lambda d: d.animate(run_time=1).shift(C.UP),
+    "indicate": lambda d: Indicate(d, run_time=1),
+    "move_to": lambda d: d.animate(run_time=1).move_to(C.RIGHT * 2),
+    "next_to": lambda d: d.animate(run_time=1).next_to(C.RIGHT * 2, C.UP),
+    "align_to": lambda d: d.animate(run_time=1).align_to(C.RIGHT * 2, C.LEFT),
+    "to_edge": lambda d: d.animate(run_time=1).to_edge(C.LEFT),
+    "to_corner": lambda d: d.animate(run_time=1).to_corner(C.UP + C.LEFT),
+    "set_x": lambda d: d.animate(run_time=1).set_x(2.0),
+    "set_y": lambda d: d.animate(run_time=1).set_y(1.0),
+    "set_z": lambda d: d.animate(run_time=1).set_z(0.5),
+    "scale": lambda d: d.animate(run_time=1).scale(2.0),
+    "FadeToColor": lambda d: FadeToColor(d, RED, run_time=1),
+    "set_color": lambda d: d.animate(run_time=1).set_color(RED),
+    "set_fill": lambda d: d.animate(run_time=1).set_fill(RED, opacity=0.5),
+    "set_stroke": lambda d: d.animate(run_time=1).set_stroke(RED, width=2),
+    "set_opacity": lambda d: d.animate(run_time=1).set_opacity(0.5),
+    "fade": lambda d: d.animate(run_time=1).fade(0.5),
+}
+
+
+@pytest.mark.parametrize("change", sorted(WHOLE_CHANGES))
+def test_a_still_following_number_changed_as_a_whole_builds(change):
+    """The release's `set_value` restates the copy's own place, height-read size and style
+    (numbers.py:296, :140, :308): each family of change made to the number as a whole draws
+    as the freeze (`c_number_<change>`: live and held agree)."""
+    assert apart(release()[f"c_number_{change}"]) <= 1e-9
+    with _numbers():
+        d, top, t = _following("DecimalNumber")
+        scene(top, t, timeline=Sequential(WHOLE_CHANGES[change](d))).to_wire()
+
+
+def test_a_still_following_number_rotated_is_refused():
+    """A turn is no change `set_value` restates (it reads the size from the height): refused,
+    as are a stretch and any method off the measured list."""
+    with _numbers():
+        d, top, t = _following("DecimalNumber")
+        refused(scene(top, t, timeline=Sequential(d.animate(run_time=1).rotate(0.5))))

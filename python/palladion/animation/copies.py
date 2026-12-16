@@ -190,7 +190,9 @@ CARRIES: dict[str, dict[str, object]] = {
 # whose copy is changed so (`_create_faded_mobject`, fading.py:77, a shift, a scale and
 # `VMobject.fade`, vectorized_mobject.py:544, on the family; `Indicate.create_target`,
 # indication.py:164, a scale and `set_color`; `FadeToColor`, transform.py:543), and `.animate`'s
-# methods that change the number so (`WHOLE_METHODS`, each on the family).
+# methods that change the number so (`WHOLE_METHODS`, each on the family). Each is admitted on a
+# release row, a still following number changed so, live and held agreeing (`play_copies.json`'s
+# `n_num_fadein`, `n_num_fadeout`, `c_number_*`).
 WHOLE = frozenset({"FadeIn", "FadeOut", "Indicate", "FadeToColor"})
 WHOLE_METHODS = frozenset({"shift", "move_to", "next_to", "to_edge", "to_corner", "align_to", "set_x", "set_y",
                            "set_z", "scale", "set_color", "set_fill", "set_stroke", "set_opacity", "fade"})
