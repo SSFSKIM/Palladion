@@ -229,16 +229,14 @@ def _check_number(compiler, number) -> None:
                 f"{where} (or follows an expression): its glyphs are slots that show and hide with the value, so "
                 f"{_SERVED}. Animate the whole number, or a constant DecimalNumber")
         if kind == "whole":
-            if not _uniform(compiler, w, props, slots):
+            apart = _ends_apart(compiler, w, props, slots)
+            if apart:
                 site = getattr(w, "site", None) or (None, None)
                 raise NumberAnimationRefused(
                     "MANIM_FORM_UNSUPPORTED",
                     f"{_name(w)} animates the glyphs of {number!r}, whose value changes on the timeline, and does not "
-                    f"end alike on every slot (a slot is a glyph some value shows): {_SERVED}. Give every glyph of "
-                    "the number one paint, the same colour or opacity on each (a number, or one expression for all), "
-                    "as `num.set_color(c)` paints the whole number; for a colour that follows values, "
-                    "`num.set_color((r, g, b))`, its three sRGB channels in [0, 1], each a number or an expression",
-                    *site)
+                    f"end alike on every slot (a slot is a glyph some value shows), its {', '.join(apart)} apart: "
+                    f"{_SERVED}. {_one_paint(apart)}", *site)
             continue
         first = next((c for c in changes if not compiler.before(w, c)), None)
         if first is not None or unwritten or shown is None:
@@ -393,21 +391,46 @@ def _same(a, b) -> bool:
                for x, y in zip(a, b, strict=True))
 
 
-def _uniform(compiler, w, props, slots) -> bool:
-    """Whether `w` writes each property on every slot, ending on one value known at compile:
-    numbers, or one expression on every slot (a paint that follows a value, the same on each
-    glyph, ends alike on every slot whatever value it takes)."""
-    for nids in props.values():
-        if len(nids) != len(slots):
-            return False
+def _ends_apart(compiler, w, props, slots) -> list:
+    """The properties `w` does not end alike on every slot, in order: one it writes on some
+    slots only, or one whose ends differ. Alike is one value known at compile: numbers, or
+    one expression on every slot (a paint that follows a value, the same on each glyph, ends
+    alike on every slot whatever value it takes)."""
+    apart = []
     for prop, nids in props.items():
+        if len(nids) != len(slots):
+            apart.append(prop)
+            continue
         ends = [_end_of(compiler, w, slots[nid].node, prop)[0] for nid in nids]
         if all(_close(e, ends[0]) for e in ends):
             continue
         ends = [_end_of(compiler, w, slots[nid].node, prop, exprs=True)[0] for nid in nids]
         if not all(_same(e, ends[0]) for e in ends):
-            return False
-    return True
+            apart.append(prop)
+    return apart
+
+
+_COLOURS = ("fill_color", "stroke_color")
+_OPACITIES = ("fill_opacity", "stroke_opacity", "opacity")
+
+
+def _one_paint(apart) -> str:
+    """The form that gives every glyph of a number one paint, for what ends apart (`apart`,
+    property names): the colour forms for a colour, `set_opacity` for an opacity, both where
+    both differ, and the property itself named for anything else."""
+    forms = []
+    if any(p in _COLOURS for p in apart):
+        forms.append("one colour, as `num.set_color(c)` paints the whole number, or for a colour that follows "
+                     "values `num.set_color((r, g, b))`, its three sRGB channels in [0, 1], each a number or an "
+                     "expression")
+    if any(p in _OPACITIES for p in apart):
+        forms.append("one opacity, as `num.set_opacity(a)` gives every glyph the opacity `a` (a number, or one "
+                     "expression for all)")
+    rest = [p for p in apart if p not in _COLOURS and p not in _OPACITIES]
+    if rest:
+        forms.append(f"one {', '.join(rest)} on every glyph, set on the whole number (a number, or one expression "
+                     "for all)")
+    return f"Before it plays, give every glyph of the number {'; and '.join(forms)}"
 
 
 def _ends_as_found(compiler, w, props, slots) -> bool:

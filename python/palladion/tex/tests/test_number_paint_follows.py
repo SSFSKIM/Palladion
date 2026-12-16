@@ -55,14 +55,55 @@ def test_glyphs_painted_apart_are_refused_by_name_and_one_paint_builds(fake) -> 
     e = info.value
     assert e.code == "MANIM_FORM_UNSUPPORTED" and isinstance(e, NotImplementedError), str(e)
     assert "`num.set_color(c)`" in str(e) and "`num.set_color((r, g, b))`" in str(e) and e.file == __file__, str(e)
-    num, h, settle, colour = _following()
-    nodes = _glyph_nodes(num)
-    nodes[0].fill_color = colour
-    for n in nodes[1:]:
-        n.fill_color = tuple(1.0 - c for c in colour)
-    num.set_color(colour)  # the remedy, as worded: the varying colour, one paint for the whole number
-    assert all(all(a is b for a, b in zip(n.fill_color, colour)) for n in _glyph_nodes(num))  # each glyph's
+    for one in ("#3DDC84", "varying"):  # the remedy's two forms, as worded: one colour, and the varying one
+        num, h, settle, colour = _following()
+        nodes = _glyph_nodes(num)
+        nodes[0].fill_color = colour
+        for n in nodes[1:]:
+            n.fill_color = tuple(1.0 - c for c in colour)
+        num.set_color(one if one != "varying" else colour)
+        if one == "varying":  # every glyph holds the channels themselves
+            assert all(all(a is b for a, b in zip(n.fill_color, colour)) for n in _glyph_nodes(num))
+        scene = Scene(fps=30)
+        scene.add(num)
+        scene.timeline = Sequential(Indicate(num), h.animate.set_value(0.1), settle.animate.set_value(1.0),
+                                    Indicate(num))
+        scene.to_wire()
+
+
+def test_glyphs_whose_opacities_end_apart_name_set_opacity_and_it_builds(fake) -> None:
+    def made():
+        num, h, _settle, _colour = _following()
+        _glyph_nodes(num)[0].fill_opacity = 0.4  # one glyph fainter than the rest
+        return num, h
+
+    def played(num, h):
+        scene = Scene(fps=30)
+        scene.add(num)
+        scene.timeline = Sequential(num.animate(rate_func=lambda p: p / 2).set_opacity(0.5), h.animate.set_value(0.1))
+        return scene
+
+    with pytest.raises(DiagnosticError) as info:
+        played(*made()).to_wire()  # halfway to 0.5 from where each glyph starts: apart
+    e = info.value
+    assert e.code == "MANIM_FORM_UNSUPPORTED" and "`num.set_opacity(a)`" in str(e), str(e)
+    assert "`num.set_color(" not in str(e), str(e)  # the opacity differs, not the colour
+    num, h = made()
+    num.set_opacity(0.8)  # the remedy, as worded, before the animation
+    played(num, h).to_wire()
+
+
+def test_a_format_of_a_value_that_varies_names_a_following_decimal_number_and_it_builds(fake) -> None:
+    from palladion.expr import time
+
+    h = ValueTracker(1.0)
+    value = 10 + 5 * h.get_value()
+    for op in (lambda: format(value, ".2f"), lambda: round(value, 2), lambda: format(time(), ".1f")):
+        with pytest.raises(DiagnosticError) as info:
+            op()
+        assert "`DecimalNumber(value)` following the value" in str(info.value), str(info.value)
+    num = DecimalNumber(value, num_decimal_places=2)  # the remedy, as worded
     scene = Scene(fps=30)
     scene.add(num)
-    scene.timeline = Sequential(Indicate(num), h.animate.set_value(0.1), settle.animate.set_value(1.0), Indicate(num))
+    scene.timeline = Sequential(h.animate.set_value(0.1))
     scene.to_wire()

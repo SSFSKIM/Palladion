@@ -54,6 +54,11 @@ def test_a_painters_sort_names_the_z_index_and_that_form_builds() -> None:
     s.add(*items)
     s.timeline = Sequential(yaw.animate.set_value(3.0))
     s.to_wire()
+    leaf = next(v for v in X.leaves(yaw.get_value()) if v.op == X.Op.Read)
+    for y in (0.0, 1.2, 2.5, 3.0):  # at each yaw, the paint order is the sort's by depth there
+        z = {id(item): _at(item.node.base("z_index"), leaf, y) for item in items}
+        by_sort = [id(item) for item in sorted(items, key=lambda item: np.sin(y + order[id(item)]))]
+        assert [id(item) for item in sorted(items, key=lambda item: z[id(item)])] == by_sort, y
 
 
 def test_a_choice_between_shapes_names_visible_and_that_form_builds() -> None:
@@ -69,8 +74,11 @@ def test_a_choice_between_shapes_names_visible_and_that_form_builds() -> None:
     s.add(dot, arrow)
     s.timeline = Sequential(t.animate.set_value(0.0))
     s.to_wire()
-    # Where the arrow is hidden its points stay numbers, down to a length of 0.
     read = next(leaf for leaf in X.leaves(length) if leaf.op == X.Op.Read)
+    for v, dot_shown in ((0.05, 1.0), (0.11, 1.0), (0.12, 0.0), (1.0, 0.0)):  # the script's choice at each length
+        shown = [_at(m.node.base("visible"), read, v) for m in (dot, arrow)]  # visible, stored as 1 or 0
+        assert shown == [dot_shown, 1.0 - dot_shown], v
+    # Where the arrow is hidden its points stay numbers, down to a length of 0.
     for m in arrow.get_family():
         if m.node is None or not len(m.points):
             continue
@@ -156,6 +164,17 @@ def test_a_list_holding_complex_numbers_is_refused_by_name_and_read_by_its_coord
     s.to_wire()
 
 
+def test_a_float_of_a_value_that_varies_names_keeping_it_an_expression_and_that_builds() -> None:
+    t = ValueTracker(0.0)
+    x = 0.5 + t.get_value()
+    for op in (lambda: float(x), lambda: complex(x)):
+        assert "keep it an expression (attach it to a property" in _refused(op)
+    s = Scene(fps=30)
+    s.add(Dot([x, 0.0, 0.0]))  # the remedy, as worded: the expression attached to a property
+    s.timeline = Sequential(t.animate.set_value(1.0))
+    s.to_wire()
+
+
 def test_a_trackers_value_read_as_a_number_names_its_base() -> None:
     t = ValueTracker(2.5)
     for op in (lambda: float(t.get_value()), lambda: float(3 * t.get_value() + 1), lambda: bool(t.get_value() > 1)):
@@ -163,6 +182,7 @@ def test_a_trackers_value_read_as_a_number_names_its_base() -> None:
         assert "`tracker.base`" in text and "does not follow later changes" in text, text
     assert "maximum(a, b)" in _refused(lambda: bool(t.get_value() > 1))  # the branch's forms follow
     assert float(t.base) == 2.5  # the remedy, as worded: a number
+    assert float(3 * t.base + 1) == 8.5  # Manim's `float(3 * t.get_value() + 1)` before anything plays
     for op in (lambda: float(X.time()), lambda: float(t.get_value() + X.time())):  # time is not a tracker's
         assert "tracker.base" not in _refused(op)
 
@@ -205,6 +225,44 @@ def test_a_circles_size_by_an_expression_names_its_radius_and_that_form_builds(c
     assert float(width) == pytest.approx(0.4)  # the width `set(width=w)` asked for
     s = Scene(fps=30)
     s.add(made)
+    s.timeline = Sequential(t.animate.set_value(1.0))
+    s.to_wire()
+
+
+def test_a_circles_scale_by_an_expression_names_its_radius_times_k_and_that_form_builds() -> None:
+    import palladion
+
+    t = ValueTracker(0.0)
+    k = 1.0 + t.get_value()
+    r = 0.5
+    with pytest.raises(DiagnosticError) as info:
+        palladion.Circle(radius=r).scale(k)
+    assert "`radius=k * r` for `scale(k)` of radius `r`" in str(info.value), str(info.value)
+    made = palladion.Circle(radius=k * r)  # the remedy, as worded
+    read = next(leaf for leaf in X.leaves(k) if leaf.op == X.Op.Read)
+    for v in (0.0, 0.5, 2.0):  # the width Manim's `Circle(radius=r).scale(1 + v)` gives
+        width, = X.replace_leaves([made.width], lambda leaf: v if leaf is read else None)
+        assert float(width) == pytest.approx(palladion.Circle(radius=r).scale(1.0 + v).width), v
+    s = Scene(fps=30)
+    s.add(made)
+    s.timeline = Sequential(t.animate.set_value(1.0))
+    s.to_wire()
+
+
+def test_a_scale_that_scales_the_stroke_names_no_radius_and_the_expression_path_builds() -> None:
+    import palladion
+
+    t = ValueTracker(0.0)
+    k = 1.0 + t.get_value()
+    for scale_stroke in (True, False):
+        with pytest.raises(DiagnosticError) as info:
+            palladion.Circle(stroke_width=8).scale(k, scale_stroke=scale_stroke)
+        text = str(info.value)
+        assert info.value.code == "MANIM_FORM_UNSUPPORTED" and "expression_points=True)`" in text, text
+        assert ("`radius=k * r`" in text) is not scale_stroke, text  # a radius keeps the stroke as it is
+    m = palladion.Circle(stroke_width=8, expression_points=True).scale(k, scale_stroke=True)  # the form named
+    s = Scene(fps=30)
+    s.add(m)
     s.timeline = Sequential(t.animate.set_value(1.0))
     s.to_wire()
 

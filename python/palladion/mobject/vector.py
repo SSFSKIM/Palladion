@@ -24,7 +24,7 @@ from palladion.theme import constants as C
 
 from . import manim_math as mm
 from .frame import mul
-from .placement import _linear_number, _turn_by_expression, plain_scale
+from .placement import _linear_factor, _linear_number, _turn_by_expression, plain_scale
 from .values import fold
 
 
@@ -37,6 +37,8 @@ class VectorFamily:
     @plain_scale  # the stroke only where asked (`scale_stroke`), which put_start_and_end_on does not
     def scale(self, scale_factor, scale_stroke: bool = False, *, about_point=None, about_edge=None):
         if scale_stroke:
+            # Refused here, not centred: a radius given where it is made does not scale the stroke.
+            _linear_factor(self, scale_factor, "scale")
             k = abs(fold(scale_factor))
             widths = mul(k, self.get_stroke_width()), mul(k, self.get_stroke_width(background=True))
         super().scale(scale_factor, about_point=about_point, about_edge=about_edge)
