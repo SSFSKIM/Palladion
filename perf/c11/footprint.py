@@ -66,25 +66,24 @@ def export(destination, names):
                      "expected distinct 2D development shots or zoom")
     archive = json.loads(gzip.decompress(Path(__file__).with_name("footprints.json.gz").read_bytes()))
     destination.mkdir(mode=0o700)
+    original, edits = destination/"input", destination/"edits"
+    original.mkdir()
+    edits.mkdir()
     manifest = {}
     for label in names:
         zoom = label == "zoom"
-        name = "linearity" if zoom else label
-        shot = panel[name]
-        folder = destination/"zoom" if zoom else destination
-        if zoom:
-            folder.mkdir()
+        shot = panel["linearity" if zoom else label]
         with suite.private_build(shot) as (root, script, env):
             a, b, edit_id, info = _pair(shot, zoom, root, script, env)
             identity = dict(original_keys=evidence.digest(a), edited_keys=evidence.digest(b), edit_input=edit_id)
-            for phase, stem, key in [("first", name, "original_sha256"), ("edit", name+"-edit", "edited_sha256")]:
-                path = folder/(stem+".pldn")
+            for phase, path, key in [("first", original/(label+".pldn"), "original_sha256"),
+                                     ("edit", edits/(label+"-edit.pldn"), "edited_sha256")]:
                 shutil.copyfile(root/phase/"scene.pldn", path)
                 identity[key] = hashlib.sha256(path.read_bytes()).hexdigest()
-            metadata = dict(name=name, original_sha256=identity["original_sha256"], sha256=identity["edited_sha256"],
+            metadata = dict(name=label, original_sha256=identity["original_sha256"], sha256=identity["edited_sha256"],
                             original_keys=identity["original_keys"], edit_sha256=edit_id, **info)
-            (folder/(name+"-edit.json")).write_text(json.dumps(metadata)+"\n")
-            (folder/(name+".keys.gz")).write_bytes(gzip.compress(json.dumps([a, b]).encode(), mtime=0))
+            (edits/(label+"-edit.json")).write_text(json.dumps(metadata)+"\n")
+            (edits/(label+".keys.gz")).write_bytes(gzip.compress(json.dumps([a, b]).encode(), mtime=0))
             prior = archive["shots"].get(label, {})
             manifest[label] = dict(identity, matches_archive=all(prior.get(k) == v for k, v in identity.items()))
     (destination/"manifest.json").write_text(json.dumps(manifest, indent=2)+"\n")
