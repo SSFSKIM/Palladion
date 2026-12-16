@@ -307,12 +307,20 @@ Result dense(const Mesh& mesh,const Site& site,int n,int stride,double a,double 
     return out;
 }
 
+struct StripFamily {
+    double angle,z,half;
+    vector<Span> bars;
+    V normal() const { return {cos(angle),sin(angle),0}; }
+    V tangent() const { return {-sin(angle),cos(angle),0}; }
+};
 struct Case {
     string name;
     Mesh mesh;
     bool sharp;
     V center,extent;
     int cols=10,rows=6;
+    vector<StripFamily> families{};
+    Mesh rest{};
     Site site(int i) const {
         return {{center.x+extent.x*((i%cols+.5)/cols-.5),
                  center.y+extent.y*((i/cols+.5)/rows-.5),0},sharp};
@@ -320,9 +328,14 @@ struct Case {
 };
 Case makeCase(string name,bool sharp=false,bool reduced=false) {
     Case c{name,{},sharp,{0,0,0},{1.7,1.25,0}};
-    auto bar=[&](double a,double u,double w,double z) {
+    auto bar=[&](double a,double u,double w,double z,double half=3.) {
         V x={cos(a),sin(a),0},y={-x.y,x.x,0};
-        c.mesh.quad(x*u-y*3+V{0,0,z},x*w,y*6);
+        c.mesh.quad(x*u-y*half+V{0,0,z},x*w,y*(2*half));
+        if(c.families.empty() || c.families.back().angle!=a || c.families.back().z!=z)
+            c.families.push_back({a,z,half,{}});
+        auto& f=c.families.back();
+        assert(f.half==half && (f.bars.empty() || f.bars.back().second<=u));
+        f.bars.emplace_back(u,u+w);
     };
     if(name=="contact") {
         bar(.32,0,3,.115);
@@ -330,17 +343,23 @@ Case makeCase(string name,bool sharp=false,bool reduced=false) {
     } else if(name=="wires" || name=="cross" || name=="glint" || name=="grid") {
         for(int i=-10;i<=10;i++) bar(name=="grid"?0:.21,.117*i,.009,.53);
         if(name!="wires") for(int i=-12;i<=12;i++) bar(name=="grid"?numbers::pi/2:1.49,.109*i,.014,1.23);
-    } else if(name=="washer" || name=="rim") {
+    } else if(name=="finite" || name=="oblique" || name=="skew") {
+        for(int i=-10;i<=10;i++) bar(.49,.117*i,.009,.53,name=="finite"?.41:3.);
+        for(int i=-12;i<=12;i++) bar(name=="skew"?.61:1.96,.109*i,.014,1.23);
+    } else if(name=="washer" || name=="rim" || name=="mixed") {
         for(auto f:mesh({true,208},true,reduced)) {
             V h{0,0,2.62};
             c.mesh.t.push_back({f.a.p+h,f.b.p+h,f.c.p+h});
         }
         c.center={1.93,-.1,0}; c.extent={2.35,3.8,0};
+        c.rest=c.mesh;
+        if(name=="mixed") for(int i=-5;i<=22;i++) bar(.24,.155*i,.026,1.05,5.);
     } else if(name=="slot") {
         bar(.17,-3,2.989,.55); bar(.17,.011,3,.55);
         c.extent={.36,.37,0};
     } else assert(name=="clear");
     c.mesh.finish();
+    c.rest.finish();
     return c;
 }
 
@@ -516,6 +535,7 @@ void test(const Case& scene) {
     for(size_t j=0;j<plans.size();++j)stats[j].print(plans[j].name);
     cout<<flush;
 }
+#include "select.h"
 } // namespace
 
 int main(int argc,char** argv) {
@@ -523,6 +543,8 @@ int main(int argc,char** argv) {
     string cmd=argv[1];
     if(cmd=="check"||cmd=="red") return controls(cmd=="red");
     if(cmd=="bounded-check") return boundedControls();
+    if(cmd=="select-check") return selectiveCheck();
+    if(cmd=="select") return selectiveRun();
     if(cmd=="compact") {
         auto reduced=makeCase("washer",false,true);
         auto original=makeCase("washer");
