@@ -52,6 +52,8 @@ struct Item {
   std::string source;
   float wrap_width = 0;
   bool structure = false;
+  std::string environment;  // TexParagraph
+  std::vector<std::uint32_t> markers;
 };
 
 pd::Bytes measure_payload(const std::vector<Item>& items) {
@@ -59,7 +61,8 @@ pd::Bytes measure_payload(const std::vector<Item>& items) {
   std::vector<flatbuffers::Offset<wire::MeasureItem>> offsets;
   for (const Item& it : items) {
     offsets.push_back(wire::CreateMeasureItemDirect(fbb, it.kind, it.source.c_str(), "", 0, false, it.wrap_width,
-                                                    it.structure));
+                                                    it.structure, it.environment.empty() ? nullptr : it.environment.c_str(),
+                                                    it.markers.empty() ? nullptr : &it.markers));
   }
   fbb.Finish(wire::CreateMeasureRequestDirect(fbb, &offsets));
   return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
@@ -579,7 +582,7 @@ TEST(MeasureStructure, ACachedStructureIsCheckedBeforeUse) {
   auto item = [](const wire::MeasuredItem& it, std::uint32_t node, std::uint32_t s, std::uint32_t e, bool inked,
                  wire::Ink ink) {
     return wire::MeasuredItem(node, s, e, it.x(), it.y(), it.rule(), it.rectangle(), inked, ink,
-                              flatbuffers::span<const std::uint8_t, 32>(it.signature()->data(), 32));
+                              flatbuffers::span<const std::uint8_t, 32>(it.signature()->data(), 32), it.line());
   };
   EXPECT_EQ(pd::check_value(in, first), "");
   EXPECT_NE(broken([](auto& st) { st.nodes[1] = wire::SyntaxNode(5, 0, 1, 0); }), "");          // a later parent
@@ -594,7 +597,8 @@ TEST(MeasureStructure, ACachedStructureIsCheckedBeforeUse) {
   EXPECT_NE(broken([&](auto& st) {  // a rectangle with no ink
     const wire::MeasuredItem& it = st.items[0];
     st.items[0] = wire::MeasuredItem(it.node(), it.source_start(), it.source_end(), it.x(), it.y(), it.rule(), true,
-                                     false, wire::Ink(), flatbuffers::span<const std::uint8_t, 32>(it.signature()->data(), 32));
+                                     false, wire::Ink(), flatbuffers::span<const std::uint8_t, 32>(it.signature()->data(), 32),
+                                     it.line());
   }), "");
   EXPECT_NE(broken([&](auto& st) {
     st.items[0] = item(st.items[0], 1, 0, 1, true, wire::Ink(0, 0, std::numeric_limits<float>::infinity(), 1));
@@ -682,4 +686,208 @@ TEST(MeasureStructure, AReplyPastTheFrameLimitIsRefusedNamingTheItem) {
     EXPECT_NE(std::string(e.what()).find("at request item 15 "), std::string::npos) << e.what();
   }
   EXPECT_GT(pd::encode_reply(std::vector<pd::MeasureValue>(2, one), true).size(), 0u);
+}
+
+// ------------------------------------------------------------- Tex paragraphs (K3 2b)
+
+namespace {
+
+// A Tex paragraph straight through the library (PLD_TS_TEX), with its structure.
+pd::MeasureValue tex_directly(std::string_view source, std::string_view environment,
+                              const std::vector<std::uint32_t>& markers, bool structure) {
+  pd::MeasureInput in;
+  in.kind = PLD_TS_TEX;
+  in.source = source;
+  in.environment = environment;
+  in.markers = markers;
+  in.structure = structure;
+  return pd::measure_uncached(std::span(&in, 1))[0];
+}
+
+Item tex_item(std::string source, std::vector<std::uint32_t> markers, bool structure,
+              std::string environment = "center") {
+  Item it;
+  it.kind = wire::MeasureKind::TexParagraph;
+  it.source = std::move(source);
+  it.structure = structure;
+  it.environment = std::move(environment);
+  it.markers = std::move(markers);
+  return it;
+}
+
+}  // namespace
+
+TEST(MeasureKind, EachWireKindIsMeasuredAsItsLibraryKindByTable) {
+  EXPECT_EQ(pd::library_kind(wire::MeasureKind::Math), PLD_TS_MATH);
+  EXPECT_EQ(pd::library_kind(wire::MeasureKind::Text), PLD_TS_TEXT);
+  // The wire's 3 is the library's 4: a cast would send the paragraph as a layout tree.
+  EXPECT_EQ(static_cast<std::uint32_t>(wire::MeasureKind::TexParagraph), PLD_TS_LAYOUT);
+  EXPECT_EQ(pd::library_kind(wire::MeasureKind::TexParagraph), PLD_TS_TEX);
+  for (const std::uint8_t k : {0, 4, 5, 255}) EXPECT_FALSE(pd::library_kind(static_cast<wire::MeasureKind>(k))) << int(k);
+
+  // Through the job: a paragraph is answered as PLD_TS_TEX answers it, each item with its line;
+  // a math item's lines are the library's none.
+  TempDir dir;
+  pd::JobRegistry r;
+  pd::register_builtin_jobs(r, false);
+  const pd::Roots roots{"/", dir.path(), "", ""};
+  const std::string source = R"(Swap rows $\Rightarrow$ the sign flips)";
+  const auto got = run_measure(r, roots, measure_payload({tex_item(source, {}, true), {wire::MeasureKind::Math, "x", 0, true}}));
+  ASSERT_EQ(got.size(), 2u);
+  ASSERT_EQ(got[0].status, PLD_TS_OK) << got[0].message;
+  EXPECT_EQ(got[0], tex_directly(source, "center", {}, true));
+  ASSERT_FALSE(got[0].structure->items.empty());
+  for (const auto& it : got[0].structure->items) EXPECT_EQ(it.line(), 0u);
+  EXPECT_EQ(got[0].structure->kinds.front(), "TexParagraph");
+  for (const auto& it : got[1].structure->items) EXPECT_EQ(it.line(), PLD_TS_NONE);
+
+  // An unknown wire kind never reaches the library and is refused by its number.
+  const auto refused = run_measure(r, roots, measure_payload({{static_cast<wire::MeasureKind>(7), "x"}}));
+  ASSERT_EQ(refused.size(), 1u);
+  EXPECT_EQ(refused[0].status, PLD_TS_ERR_INVALID);
+  EXPECT_NE(refused[0].message.find("not wire kind 7"), std::string::npos) << refused[0].message;
+  // Every kind the table lists is taken.
+  for (const wire::MeasureKind k : {wire::MeasureKind::Math, wire::MeasureKind::Text, wire::MeasureKind::TexParagraph}) {
+    pd::MeasureInput in;
+    in.kind = *pd::library_kind(k);
+    EXPECT_FALSE(pd::refused_kind(in));
+  }
+}
+
+TEST(MeasureKind, AMathOrTextItemReadsNoParagraphField) {
+  // The paragraph's fields are unread for the other kinds: the same key and the same answer.
+  TempDir a, b;
+  pd::JobRegistry r;
+  pd::register_builtin_jobs(r, false);
+  Item math{wire::MeasureKind::Math, R"(\frac{a}{b})", 0, true};
+  Item marked = math;
+  marked.environment = "center";
+  marked.markers = {1, 3};
+  const pd::Roots ra{"/", a.path(), "", ""}, rb{"/", b.path(), "", ""};
+  EXPECT_EQ(run_measure_bytes(r, ra, measure_payload({math})), run_measure_bytes(r, rb, measure_payload({marked})));
+  const auto* m = flatbuffers::GetRoot<wire::MeasureRequest>(measure_payload({marked}).data());
+  const pd::MeasureInput in = pd::measure_input(*m->items()->Get(0));
+  EXPECT_TRUE(in.environment.empty());
+  EXPECT_TRUE(in.markers.empty());
+}
+
+TEST(TypesetCache, ATexParagraphIsKeyedByItsSourceEnvironmentAndMarkers) {
+  const pd::TypesetCache cache("/nowhere", kBuild);
+  const std::vector<std::uint32_t> one{1}, two{1, 2}, none;
+  pd::MeasureInput base;
+  base.kind = PLD_TS_TEX;
+  base.source = "fi";
+  base.environment = "center";
+  const pd::CacheKey k = cache.key(base);
+  auto key_with = [&](auto edit) {
+    pd::MeasureInput in = base;
+    edit(in);
+    return cache.key(in);
+  };
+  EXPECT_NE(key_with([&](auto& in) { in.markers = one; }), k);
+  EXPECT_NE(key_with([&](auto& in) { in.markers = one; }), key_with([&](auto& in) { in.markers = two; }));
+  EXPECT_NE(key_with([](auto& in) { in.source = "fl"; }), k);
+  EXPECT_NE(key_with([](auto& in) { in.environment = ""; }), k);
+  EXPECT_NE(key_with([](auto& in) { in.structure = true; }), k);
+  EXPECT_NE(key_with([&](auto& in) { in.structure = true; in.markers = one; }),
+            key_with([&](auto& in) { in.markers = one; }));
+  EXPECT_NE(pd::TypesetCache("/nowhere", std::string(64, 'b')).key(base), k);
+  EXPECT_NE(key_with([](auto& in) { in.kind = PLD_TS_MATH; }), k);
+  // Fields the paragraph does not read do not split its entries.
+  EXPECT_EQ(key_with([](auto& in) { in.font = "Palladion Text"; in.weight = 700; in.flags = 1; in.wrap_width = 3; }), k);
+  // Length-delimited: a byte moved between source and environment changes the key.
+  EXPECT_NE(key_with([](auto& in) { in.source = "fic"; in.environment = "enter"; }), k);
+}
+
+TEST(TexParagraphCache, AMarkerSeparatesTheAnswersColdAndWarmInBothOrders) {
+  // Tex("fi") and Tex("f", "i"): one source, a marker between f and i in the second, which stops
+  // the ligature. A key that dropped the markers would answer one with the other's glyphs.
+  const std::string source = "fi";
+  const std::vector<std::uint32_t> unmarked, marked{1};
+  const pd::MeasureValue lig = tex_directly(source, "center", unmarked, true);
+  const pd::MeasureValue split = tex_directly(source, "center", marked, true);
+  ASSERT_EQ(lig.status, PLD_TS_OK) << lig.message;
+  ASSERT_EQ(split.status, PLD_TS_OK) << split.message;
+  EXPECT_EQ(lig.structure->items.size(), 1u) << "the fi ligature";
+  EXPECT_EQ(split.structure->items.size(), 2u) << "f and i apart";
+  const pd::MeasureValue lig_plain = tex_directly(source, "center", unmarked, false);
+  const pd::MeasureValue split_plain = tex_directly(source, "center", marked, false);
+  EXPECT_NE(lig_plain.width, split_plain.width) << "no kern or ligature across a marker changes the width";
+
+  pd::JobRegistry r;
+  pd::register_builtin_jobs(r, false);
+  for (const bool lig_first : {true, false}) {
+    for (const bool structured_first : {true, false}) {
+      SCOPED_TRACE(std::string(lig_first ? "fi first" : "f|i first") + (structured_first ? ", structured first" : ", plain first"));
+      TempDir dir;
+      const pd::Roots roots{"/", dir.path(), "", ""};
+      const std::vector<std::uint32_t>& first = lig_first ? unmarked : marked;
+      const std::vector<std::uint32_t>& second = lig_first ? marked : unmarked;
+      auto want = [&](const std::vector<std::uint32_t>& m, bool structure) -> const pd::MeasureValue& {
+        return m.empty() ? (structure ? lig : lig_plain) : (structure ? split : split_plain);
+      };
+      // Cold: the first of the pair, each kind of answer, then the second; warm: all four again,
+      // in the other order. Each answer is its own, whatever was stored before it.
+      std::vector<std::pair<const std::vector<std::uint32_t>*, bool>> asks;
+      for (const auto* m : {&first, &second})
+        for (const bool s : {structured_first, !structured_first}) asks.emplace_back(m, s);
+      for (int pass = 0; pass < 2; ++pass) {
+        for (const auto& [m, structure] : asks) {
+          const auto got = run_measure(r, roots, measure_payload({tex_item(source, *m, structure)}));
+          ASSERT_EQ(got.size(), 1u);
+          EXPECT_EQ(got[0], want(*m, structure)) << "pass " << pass << ", markers " << m->size()
+                                                 << (structure ? ", structured" : ", plain");
+        }
+        std::reverse(asks.begin(), asks.end());
+      }
+      // Four entries: plain and structured for each of the pair, none overwritten by another.
+      EXPECT_EQ(count_files(dir.path() / "typeset", false), 4u);
+      const pd::TypesetCache cache(dir.path() / "typeset", kBuild);
+      for (const auto* m : {&unmarked, &marked})
+        for (const bool s : {false, true}) {
+          pd::MeasureInput in;
+          in.kind = PLD_TS_TEX;
+          in.source = source;
+          in.environment = "center";
+          in.markers = *m;
+          in.structure = s;
+          EXPECT_EQ(cache.load(cache.key(in), in), want(*m, s));
+        }
+    }
+  }
+}
+
+TEST(MeasureStructure, ATexParagraphsItemsCarryTheirLinesInDisplayOrder) {
+  // A forced break: two lines, every item of the second after every item of the first.
+  const std::string source = R"(one $x$\\ two)";
+  const pd::MeasureValue v = tex_directly(source, "center", {}, true);
+  ASSERT_EQ(v.status, PLD_TS_OK) << v.message;
+  std::set<std::uint32_t> lines;
+  for (std::size_t i = 0; i < v.structure->items.size(); ++i) {
+    lines.insert(v.structure->items[i].line());
+    if (i) EXPECT_LE(v.structure->items[i - 1].line(), v.structure->items[i].line());
+  }
+  EXPECT_EQ(lines, (std::set<std::uint32_t>{0, 1}));
+
+  // A cached entry whose lines break the order, or that a paragraph's items lack, is refused.
+  pd::MeasureInput in;
+  in.kind = PLD_TS_TEX;
+  in.source = source;
+  in.environment = "center";
+  in.structure = true;
+  EXPECT_EQ(pd::check_value(in, v), "");
+  auto with_line = [&](std::size_t i, std::uint32_t line) {
+    pd::MeasureValue w = v;
+    const wire::MeasuredItem& it = w.structure->items[i];
+    w.structure->items[i] = wire::MeasuredItem(it.node(), it.source_start(), it.source_end(), it.x(), it.y(), it.rule(),
+                                               it.rectangle(), it.inked(), it.ink(),
+                                               flatbuffers::span<const std::uint8_t, 32>(it.signature()->data(), 32), line);
+    return w;
+  };
+  EXPECT_NE(pd::check_value(in, with_line(0, PLD_TS_NONE)), "");
+  EXPECT_NE(pd::check_value(in, with_line(0, 1)), "") << "the first item on the second line, the next on the first";
+  pd::MeasureInput math = in;
+  math.kind = PLD_TS_MATH;
+  pd::MeasureValue m = tex_directly("x", "center", {}, true);
+  EXPECT_NE(pd::check_value(math, m), "") << "a line in a math result";
 }

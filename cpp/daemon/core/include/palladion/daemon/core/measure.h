@@ -17,16 +17,25 @@
 
 namespace palladion::daemon {
 
-// One item as the library takes it (PldTsRequest's fields for PLD_TS_MATH and PLD_TS_TEXT).
+// One item as the library takes it (PldTsRequest's fields for PLD_TS_MATH, PLD_TS_TEXT and
+// PLD_TS_TEX).
 struct MeasureInput {
-  std::uint32_t kind = 1;  // PLD_TS_MATH or PLD_TS_TEXT
+  std::uint32_t kind = 1;  // PLD_TS_MATH, PLD_TS_TEXT or PLD_TS_TEX; 0 for a wire kind the job does not take
   std::uint32_t flags = 0; // PLD_TS_TEXT_ITALIC
   std::uint32_t weight = 0;
   float wrap_width = 0.0f;
   std::string_view font;
   std::string_view source;
   bool structure = false;  // also return the result's structure (wire::MeasureItem.structure)
+  std::string_view environment;            // PLD_TS_TEX: the environment as Manim writes it
+  std::span<const std::uint32_t> markers;  // PLD_TS_TEX: sorted byte offsets of Manim's group markers
+  std::uint32_t wire_kind = 0;             // the request's wire kind, named when it maps to no library kind
 };
+
+// The library kind a wire kind is measured as, by an explicit table (Math -> PLD_TS_MATH,
+// Text -> PLD_TS_TEXT, TexParagraph -> PLD_TS_TEX; the wire's and the library's numbers
+// differ: the library's 3 is PLD_TS_LAYOUT); nullopt for a wire kind it does not list.
+std::optional<std::uint32_t> library_kind(wire::MeasureKind kind);
 
 // A result's structure, as wire::MeasureStructure holds it (its comments are the
 // contract): the syntax nodes and the items in the library's order, kinds interned.
@@ -52,7 +61,9 @@ struct MeasureValue {
 // every parent an earlier node (the root, node 0, has none); every kind, item node and
 // source range inside its table or source, or unknown in the header's form (0xFFFFFFFF;
 // in both ends, for a range); an uninked item's ink zero, an inked one's finite and
-// ordered (x0 <= x1, y0 <= y1); a rectangle inked. A cached entry that fails it
+// ordered (x0 <= x1, y0 <= y1); a rectangle inked; a Tex paragraph's items each on a line,
+// in display order (lines never go up), with a tree, and every other kind's on none. A cached
+// entry that fails it
 // is a miss; a library result that fails it fails the job.
 std::string check_value(const MeasureInput& in, const MeasureValue& v);
 
@@ -61,7 +72,11 @@ using CacheKey = std::array<std::uint8_t, 32>;
 // The entries of <cache root>/typeset/, one file per measured item and kind of answer:
 // typeset/<first two hex digits>/<64 hex digits of the key>, a wire::TypesetCacheEntry.
 // The key is BLAKE3-256 of the engine build id and the item's every field, so an entry
-// is never read by another build. An item without the structure flag has the key it
+// is never read by another build. A Tex paragraph (PLD_TS_TEX) is keyed in domains of its
+// own over what its result depends on: the build id, its source, environment and markers
+// (Tex("fi") and Tex("f", "i") share a source and differ in a marker, and set different
+// glyphs); its plain and structured answers are two domains again, so neither entry is
+// ever written under the other's key. An item without the structure flag has the key it
 // had before the flag existed, and its entry holds no structure; with the flag it has a
 // key of its own (another domain string over the same fields) whose entry holds the
 // structure. Two keys rather than one entry for both, so that an answer without the
@@ -118,8 +133,9 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs,
 // A request item as the job reads it; its views point into `item`.
 MeasureInput measure_input(const wire::MeasureItem& item);
 
-// The job's answer to an item of a kind it does not take (neither Math nor Text), which
-// never reaches the library; nullopt for the kinds it takes.
+// The job's answer to an item of a kind it does not take (a wire kind library_kind does not
+// list), which never reaches the library and is never cached, naming the wire kind; nullopt for
+// the kinds it takes.
 std::optional<MeasureValue> refused_kind(const MeasureInput& in);
 
 // A wire::MeasureReply of `values`, in order, each result built as the job builds it; when
