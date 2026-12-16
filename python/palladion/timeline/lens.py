@@ -251,7 +251,7 @@ class Lens:
         sees the substituted operands; its products, including any replayed
         chain, live until this compile unwinds.
         """
-        from palladion.mobject.handle import settling
+        from palladion.mobject.handle import setting_up, settling
 
         producer = getattr(item, "_result_source", None) is not None
         old = vars(item).copy()
@@ -261,15 +261,25 @@ class Lens:
             item._nodes, item._marked, item._ghosts = [], [], {}
             return
         views = {id(h): self.view(item, h) for h in item._handles() if isinstance(h, Mobject)}
+        if getattr(item, "_requires_authored_family", False):
+            if any(id(v) != key for key, v in views.items()):
+                raise NotImplementedError(
+                    f"TRANSFORM_MATCHING_FAMILY: {_site(item)} builds its matches and copies before "
+                    "the earlier transform's result is known. Use ReplacementTransform for "
+                    "the earlier play and match its target instead.")
+            return  # no substitution; retain the matches made at hand-over
         check = getattr(item, "_check_view_defaults", None)
         if check is not None:
             check(views[id(item.mobject)])
-        with settling():
+        with settling(), setting_up(item):
             replay = getattr(item, "_replay_views", None)
             if replay is not None:
                 replay(views)
                 return
-            operands = {k: v for k, v in old.items() if id(v) in views}
+            # A prepared copy (FadeTransform._copy) is itself among the
+            # handles. Restore only rebound operands, not a fresh product
+            # of _prepare: presence must introduce the copy the clips use.
+            operands = {k: v for k, v in old.items() if id(v) in views and views[id(v)] is not v}
             try:
                 item.mobjects = tuple(views.get(id(h), h) for h in old["mobjects"])
                 for k, v in operands.items():
@@ -296,8 +306,11 @@ def prepare_items(items):
         if touched and getattr(item, "_result_source", None) is None and (
                 hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)):
             if any(id(m) in touched for h in item._handles() if isinstance(h, Mobject) for m in _family(h)):
-                item.__dict__.pop("_prepared", None)
-                item.__dict__.pop("_framed", None)
+                if getattr(item, "_requires_authored_family", False):
+                    item._prepare()  # declares the inner copies; validate substitution at plan
+                else:
+                    item.__dict__.pop("_prepared", None)
+                    item.__dict__.pop("_framed", None)
                 item._deferred = True
                 continue
         item._prepare()

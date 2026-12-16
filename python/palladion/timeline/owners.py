@@ -387,7 +387,7 @@ def refuse(compiler) -> None:
             if not operands:
                 continue
 
-            def hits(h, kind=kind):
+            def hits(h, root, path, kind=kind):
                 if id(h) not in edited:
                     return False
                 if owners.unordered(item, h, kind) is not None:
@@ -395,10 +395,22 @@ def refuse(compiler) -> None:
                 held = owners.held(item, h, kind)
                 if held is None or not held.changed:
                     return False
-                if h.node is None and (getattr(item, "_can_defer", False) or hasattr(item, "_replay_views")):
-                    views.add(id(item))
-                    return False
-                return True
+                if getattr(item, "_requires_authored_family", False):
+                    return True
+                if not (getattr(item, "_can_defer", False) or hasattr(item, "_replay_views")):
+                    return True
+                if any(x.node is not None for x in _path(root, path)):
+                    return True
+                if kind == "cleanup":
+                    # A write which occurs only during this play's cleanup
+                    # cannot redirect an earlier clip onto a moving source.
+                    # A Succession, too, keeps the morph until this cleanup.
+                    before = owners.held(item, h)
+                    n = len(before.edges) if before is not None else 0
+                    if any(e.index is not None for e in held.edges[n:]):
+                        return True
+                views.add(id(item))
+                return False
 
             hit = _reach(operands, hits)
             if hit is None:
@@ -591,7 +603,7 @@ def _reach(named, hits):
         stack, seen = [(root, ())], set()
         while stack:
             h, path = stack.pop()
-            if hits(h):
+            if hits(h, root, path):
                 return root, role, path, h
             if id(h) in seen:
                 continue

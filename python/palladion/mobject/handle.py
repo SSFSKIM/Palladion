@@ -87,6 +87,8 @@ class Mobject(Placement, StyleMixin):
 
     def _init_family(self) -> None:
         self._submobjects: list[Mobject] = []
+        if _SETTING_UP:
+            _SETTING_UP[-1][1][id(self)] = self
         self._parents: dict[int, weakref.ref] = {}  # the handles whose member this is (membership.follow)
         self._style_init()
 
@@ -208,12 +210,17 @@ class Mobject(Placement, StyleMixin):
         them, as the SDK's own). A baked call changes no members (`stepping.CALL`)."""
         if _IN_CALL and (call := CALL.get()) is not None:
             call.refuse_members(self, self._submobjects, members)
+        if _EMITTING[0]:
+            if not _SETTING_UP:
+                raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
+                                   "written; members (an equation's glyphs) are declared before emission starts, at "
+                                   "the hand-over, so every clip written after sees them: what needs them asks there")
+            item, fresh = _SETTING_UP[-1]
+            if fresh.get(id(self)) is not self or self.node is not None:
+                raise RuntimeError(f"internal: {type(item).__name__}'s deferred setup tried to change {self!r}; "
+                                   "only a plain group made by that setup may acquire members")
         _guard_edit(self, membership=True)
         MEMBERSHIP[0] += 1  # before and after: a read in between keys on neither count
-        if _EMITTING[0]:
-            raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
-                               "written; members (an equation's glyphs) are declared before emission starts, at "
-                               "the hand-over, so every clip written after sees them: what needs them asks there")
         from .membership import link
 
         old, self._submobjects = self._submobjects, members
@@ -678,6 +685,28 @@ def settling():
         yield
     finally:
         _QUIET[0] -= 1
+
+
+_SETTING_UP = []
+
+
+@contextlib.contextmanager
+def setting_up(item):
+    """Allow the deferred hand-over to assemble its own temporary collections,
+    never to edit an existing family or change the settled drawing tree."""
+    from .membership import link
+
+    made = {}
+    _SETTING_UP.append((item, made))
+    try:
+        yield
+    finally:
+        _SETTING_UP.pop()
+        # No parent link from an authored member out to a scratch group,
+        # even if the item keeps the group or its preparation failed.
+        for h in made.values():
+            if h.__dict__.get("node") is None:
+                link(h, h._submobjects, [])
 
 
 _EMITTING = [0]  # > 0 while a scene's clips are written, after the hand-over settled its tree

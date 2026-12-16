@@ -1,20 +1,12 @@
-"""The owners table and the refusal of a later use of an owner Manim wrote into (C3 V3,
-`timeline/owners.py`; the owner-over-time note's first head).
+"""AD14 owner histories against the scene-list record and Manim CE 0.20.1.
 
-Each refusal case is written once, as a function that builds the scene with the refused
-item, or, given a call written by hand, with that text in its place (`eval`): the test
-asserts the refusal, its facts and the property it states (each handle by its class and
-the line that made it, no source expression: `_no_source`), then satisfies the property
-by hand (`_by_hand`: what an author writes) and builds. Where the pinned Manim's result for the unported scene is recorded
-(`scenelist_gen/owners_manim.json`, made by `scenelist_gen/owners_manim.py`: the tests
-never import Manim), the remedy's members are Manim's, and the remedied scene's end is
-compared with Manim's on `pld-ir`: what is on screen per object, or where a placed dot
-ends (not for the equation, whose glyphs `pld-ir` alone does not typeset). Rows of the note's case table that
-name no owner Manim wrote into build to the bytes they built to before the table
-existed. A generated check takes the timelines of the scene-list record and of the owner
-cases that the SDK can write, satisfies every refusal's property by hand until the scene
-builds, and judges a fade of each group at the end against the pinned Manim: refused
-exactly where Manim's members of it are not what was authored.
+A later use of a plain group reads the members its earlier plays left.
+The release rows below check these projections, placements, fades and
+removals; test_owner_views.py also checks intermediate paint and geometry.
+Where the SDK still cannot project the owner, the refusal must name facts
+the model observed (never inferred source text). The same scene with the
+property satisfied by hand must build unless another documented limit
+applies. The generated cases at the end check both sides of this boundary.
 """
 
 from __future__ import annotations
@@ -89,6 +81,19 @@ def refused(s) -> O.OwnerRefused:
     with pytest.raises(O.OwnerRefused) as e:
         s.to_wire()
     return e.value
+
+
+def projected(s, owner, item=None):
+    """Build as authored, then inspect the list the chosen item starts from."""
+    s.to_wire()
+    c = Compiler(s)
+    if item is None:
+        item = c.items[-1]
+    held = c.owners.held(item, owner)
+    assert held is not None and held.changed
+    view = c.lens.view(item, owner)
+    assert [c.lens._origin(m) for m in O._members_now(view)] == list(held.members)
+    return held
 
 
 def made(h) -> str:
@@ -475,7 +480,23 @@ def _message_states_the_facts(err, items: dict, handles: dict, call: str) -> Non
     _no_source(msg, *handles, *_texts(call))
 
 
-@pytest.mark.parametrize("name", list(REFUSED))
+# Groups of animations still take their own constructor operands at
+# hand-over. A simultaneous write and fade is not an ordered substitution.
+GUARDED_USES = ("equation", "drawn", "same_play", "flash", "circumscribe", "lagged_map")
+
+
+@pytest.mark.parametrize("name", sorted(set(REFUSED) - set(GUARDED_USES)))
+def test_ordered_use_takes_the_runtime_members_without_a_rewrite(name):
+    _, owner, members, _ = REFUSED[name]
+    s, handles, items = MAKERS[name]()
+    held = projected(s, handles[owner], items["out"])
+    assert _tree(O._structure(held, lambda _: None)[0], handles) == members
+    if name in MANIM["held"]:
+        want = [_manim_named(k, handles) for k in MANIM["held"][name]]
+        assert all(w is None or w is m for w, m in zip(want, held.members, strict=True))
+
+
+@pytest.mark.parametrize("name", GUARDED_USES)
 def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name):
     """The refusal states the facts (the item, the owner, Manim's members of it at the
     item's start and the replacement that wrote each, by class and line: checked against
@@ -504,8 +525,9 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
         _facts_only(err)
         with provider():
             s, handles, items = MAKERS[name](CALLS[name])  # changed by hand: played after the replacement
-            err = refused(s)
-        assert err.kind == "ordered"
+            held = projected(s, handles[owner], items["out"])
+        assert _tree(O._structure(held, lambda _: None)[0], handles) == members
+        return
     assert _tree(err.structure, handles) == members
     _facts_only(err)
     _message_states_the_facts(err, items, handles, CALLS[name])
@@ -537,29 +559,31 @@ def _evaluated(pld_ir, s):
 
 @pytest.mark.parametrize("name", ["plain", "nested", "chain", "taken_out", "same_play", "row3", "row9", "row17",
                                   "variadic", "both"])
-def test_a_remedied_scene_ends_with_manims_objects_on_screen(name, pld_ir):
+@pytest.mark.parametrize("explicit", [False, True])
+def test_owner_and_explicit_members_end_with_manims_objects_on_screen(name, explicit, pld_ir):
     """What is on screen at the end, per object, is Manim's for the scene as written for
     it. Row 9's `p`, which Manim keeps in `h` wearing `t`'s shape, is the note's named
     difference (rows 6 and 12) and is not compared."""
-    s, handles, _, _ = build_case(name, REFUSED[name][3])
+    call = REFUSED[name][3] if explicit else CALLS[name] if name == "same_play" else None
+    s, handles, _, _ = build_case(name, call)
     ev, last = _evaluated(pld_ir, s)
     want = {k: v for k, v in MANIM[name].items() if not (name == "row9" and k == "p")}
     got = {k: ev.visible(k, last) for k in want}
     assert got == want
 
 
-def test_a_remedied_read_places_the_dot_where_manim_does(pld_ir):
-    """Manim's placement after the edge follows `[t, r]`; so does the remedy (the
-    unremedied one follows `p`, 2 units lower)."""
-    s, _, _, _ = build_case("read_after", REFUSED["read_after"][3])
+@pytest.mark.parametrize("call", [None, REFUSED["read_after"][3]])
+def test_owner_read_places_the_dot_where_manim_does(call, pld_ir):
+    s, _, _, _ = build_case("read_after", call)
     ev, last = _evaluated(pld_ir, s)
     pts = ev.points("d", last)
     centre = 0.5 * (pts.min(axis=0) + pts.max(axis=0))
     np.testing.assert_allclose(centre, MANIM["read_after"], atol=1e-6)
 
 
-def test_a_remedied_move_moves_what_manims_owner_holds(pld_ir):
-    s, _, _, _ = build_case("moved_after", REFUSED["moved_after"][3])
+@pytest.mark.parametrize("call", [None, REFUSED["moved_after"][3]])
+def test_owner_move_moves_what_manim_holds(call, pld_ir):
+    s, _, _, _ = build_case("moved_after", call)
     ev, last = _evaluated(pld_ir, s)
     for k in ("t", "r"):
         pts = ev.points(k, last)
@@ -582,24 +606,18 @@ def test_an_empty_group_stops_the_model_where_manim_raises_and_builds(group):
 
 
 def test_a_target_whose_name_names_another_object_is_carried_as_the_object():
-    """`t` names another object at the fade: the refusal carries the target itself (the
-    Triangle, not what `t` names now) and the replacement that wrote it, and the message
-    names no name; written by hand with a name that names it (`kept`), the scene builds."""
+    """Rebinding a name after the replacement does not change the inserted object."""
     s, it = rebound()
-    err = refused(s)
-    (m, run, _), _ = err.structure
-    assert type(m).__name__ == "Triangle" and [e.item for e in run] == [it['rt']], str(err)
-    _no_source(str(err), "kept")
+    held = projected(s, it["out"].mobject)
+    assert isinstance(held.members[0], Triangle)
+    assert [edge.item for edge in held.edges] == [it["rt"]]
     rebound(bound=True, fix="FadeOut(VGroup(kept, g[1]))")[0].to_wire()
 
 
 def test_nothing_reaches_the_removed_covered_fade():
-    """A fade that names the targets beside the owner (`FadeOut(g, t)`) is refused as any
-    other use of an owner Manim wrote into, whether or not the source may come back
-    (`FadeIn(p)`): no exception covers it (the covered fade is removed). An owner that
-    draws itself gets the property that its drawing becomes a member of a group; with
-    that satisfied by hand, the next refusal lists the members, and with those named in
-    its place the scene builds."""
+    """Even where a target is named beside the owner, the owner must
+    itself be projectable. An owner with ink of its own must first be
+    restructured; after that both uses need no special-case code."""
     assert not any(hasattr(O, f) for f in ("_covered", "_reintroduced", "_brings", "_added", "_plain_fade",
                                            "_Names", "_neighbours", "_in_turn", "_siblings"))
 
@@ -619,17 +637,11 @@ def test_nothing_reaches_the_removed_covered_fade():
         assert err.kind == "restructure" and err.drawn == [h["g"]]
         _no_source(str(err), *h, *_texts("FadeOut(g, t)"))
         s, h = make(True, back)
-        err = refused(s)
-        assert err.kind == "ordered" and _tree(err.structure, h) == ["sq", "t", "r"]
-        call = _by_hand("FadeOut(g, t)", err, h)
-        assert call == "FadeOut(VGroup(sq, t, r), t)"
-        make(True, back, call)[0].to_wire()
+        assert list(projected(s, h["g"]).members) == [h["sq"], h["t"], h["r"]]
 
 
-def test_a_fade_of_several_owners_names_each_in_turn():
-    """`FadeOut(g, h)` packs its operands into one group: the refusal names the first
-    owner Manim wrote into and its members; with that satisfied by hand, the next refusal
-    names the other, and with both the fade builds."""
+def test_a_fade_of_several_owners_reads_both():
+    """A variadic FadeOut packs the two owners into one operand."""
     def make(fix=None):
         p, r, q, w, t, u = Square(), Circle(), Square(), Circle(), Triangle(), Star()
         g, h = VGroup(p, r), VGroup(q, w)
@@ -638,15 +650,8 @@ def test_a_fade_of_several_owners_names_each_in_turn():
             dict(p=p, r=r, q=q, w=w, t=t, u=u, g=g, h=h)
 
     s, ns = make()
-    err = refused(s)
-    assert err.owner is ns["g"] and _tree(err.structure, ns) == ["t", "r"]
-    call = _by_hand("FadeOut(g, h)", err, ns)
-    s, ns = make(call)
-    again = refused(s)
-    assert again.owner is ns["h"] and _tree(again.structure, ns) == ["u", "w"]
-    call = _by_hand(call, again, ns)
-    assert call == "FadeOut(VGroup(t, r), VGroup(u, w))"
-    make(call)[0].to_wire()
+    for key, names in (("g", "tr"), ("h", "uw")):
+        assert list(projected(s, ns[key]).members) == [ns[k] for k in names]
 
 
 def test_a_replace_before_the_timeline_is_played_on_manims_list():
@@ -725,9 +730,8 @@ def test_an_unordered_use_is_ordered_then_remedied_with_the_members_after_that_r
     assert f"ReplacementTransform at {at(rt)} and Indicate at {at(ind)}" in msg
     _order_facts(e.value, rt, ind)
     _no_source(msg, "first", "second", "ind", "rt")
-    s, (_, _, _, _, t, r, ns) = make(True)
-    err = refused(s)
-    assert _by_hand("Indicate(g)", err, ns) == "Indicate(VGroup(t, r))" and list(err.members) == [t, r]
+    s, (_, ind, _, _, t, r, ns) = make(True)
+    assert list(projected(s, ns["g"], ind).members) == [t, r]
     assert MANIM["held"]["ordered_after"] == ["t", "g[1]"]
     make(True, "Indicate(VGroup(t, r))")[0].to_wire()
 
@@ -755,8 +759,7 @@ def test_branches_the_solve_places_are_refused_where_a_replacement_reads_their_o
     """Placed by the solve, the order of the three changes where the replacement writes
     (Manim's replace takes `t` out of `j` when `j` is on the scene): refused, naming two
     of them and the Sequential that orders them. Timed by their waits, the same Parallel
-    is played in the order of its times, as the Sequential is: the same refusal of the
-    fade, with the same remedy."""
+    is played in the order of its times, as the Sequential is."""
     from palladion.timeline.scenelist import OrderRefused
 
     for how in ("placed", "timed_add"):  # the solve's placing; a kind the windows are not allowed
@@ -764,15 +767,13 @@ def test_branches_the_solve_places_are_refused_where_a_replacement_reads_their_o
         with pytest.raises(OrderRefused, match="cannot establish the order of .* from the timeline.s structure"):
             s.to_wire()
     timed, ordered = three_branches("timed"), three_branches("ordered")
-    assert _tree(refused(timed[0]).structure, timed[1]) == _tree(refused(ordered[0]).structure, ordered[1])
+    for s, ns in (timed, ordered):
+        assert projected(s, ns["j"]).members == (ns["r"],)
 
 
 def test_three_branches_ordered_draw_manims_picture(pld_ir):
-    """Ordered as the waits order them, the fade of `j` is refused (Manim's `j` lost `t`),
-    and its remedy, as worded, draws Manim's picture: `t` stays."""
-    s, ns = three_branches("ordered")
-    err = refused(s)
-    s, _ = three_branches("ordered", _by_hand("FadeOut(j)", err, ns))
+    """The fade of j no longer takes t off after the replacement took it out."""
+    s, _ = three_branches("ordered")
     ev, last = _evaluated(pld_ir, s)
     assert {k: ev.visible(k, last) for k in "pqrt"} == MANIM["three_branches"]
 
@@ -855,14 +856,14 @@ def _named(err, **handles) -> list:
 def test_b7_a_foreground_group_is_on_manims_list_twice():
     """`add_foreground_mobject(g)` puts `g` on Manim's list twice (the add, and the
     foreground put back on top): the replacement of `g` takes the first, and the
-    replacement of `p` writes `u` into the second `g`, so the fade of `g` is refused."""
+    replacement of `p` writes `u` into the second `g`, which the fade then reads."""
     p, q, t1, t2, u = Square(), Circle(), Triangle(), Star(), Dot()
     g, t = VGroup(p, q), VGroup(t1, t2)
     s = TL.Scene(fps=30)
     s.add_foreground_mobject(g)
     assert [x is g for x in s._manim_list] == [True] * len(REVIEW["b7"]["mobjects_first"])
     s.timeline = Sequential(ReplacementTransform(g, t), ReplacementTransform(p, u), FadeOut(g))
-    assert _named(refused(s), u=u, q=q) == REVIEW["b7"]["g"]
+    assert _named(projected(s, g), u=u, q=q) == REVIEW["b7"]["g"]
 
 
 def test_b8_manims_remove_takes_off_only_what_it_is_given():
@@ -874,14 +875,14 @@ def test_b8_manims_remove_takes_off_only_what_it_is_given():
     s.add_foreground_mobject(g)
     s.remove(VGroup(p))
     s.timeline = Sequential(ReplacementTransform(p, t), FadeOut(g))
-    assert _named(refused(s), t=t, r=r) == REVIEW["b8"]["g"]
+    assert _named(projected(s, g), t=t, r=r) == REVIEW["b8"]["g"]
 
 
 def test_b9_a_replace_before_the_timeline_runs_manims_search_on_manims_lists():
     """Manim's list holds `eq`'s parts (`add(eq[1])` dissolved it), so its replace of `p`
     by `x` finds `p` on the top level and leaves `h` holding `x`; the SDK's own search
     (over its handles, `eq` whole) takes `x` out of `h`. The second replacement of `x`
-    writes into Manim's `h`, so the fade of `h` is refused."""
+    writes into Manim's `h`, which the fade then reads."""
     with using_measure_provider(FakeStructures()):
         x, y, p, u, v = Square(), Circle(), Square(), Triangle(), Star()
         h, eq = VGroup(x, y), MathTex("a", "+", "b")
@@ -891,37 +892,31 @@ def test_b9_a_replace_before_the_timeline_runs_manims_search_on_manims_lists():
         s.add(eq[1])
         s.replace(p, x)
         s.timeline = Sequential(ReplacementTransform(x, u), ReplacementTransform(x, v), FadeOut(h))
-        assert _named(refused(s), v=v, y=y) == REVIEW["b9"]["h"]
+        assert _named(projected(s, h), v=v, y=y) == REVIEW["b9"]["h"]
 
 
 def _covered_case(between=(), after=()):
     p, r, t, q = Square(), Circle(), Triangle(), Dot()
     g = VGroup(p, r)
-    ns = dict(p=p, r=r, t=t, q=q, g=g)
+    ns = keyed(p=p, r=r, t=t, q=q) | dict(g=g)
     tl = Sequential(ReplacementTransform(p, t), *(eval(x, globals(), ns) for x in between), FadeOut(g, t),
                     *(eval(x, globals(), ns) for x in after))
     return scene(g, q, timeline=tl), ns
 
 
-def test_c10_a_replacement_that_writes_the_source_back_counts_as_bringing_it_on():
-    """`ReplacementTransform(q, p)` puts `p` back on the scene at its clean-up; Manim's
-    `FadeOut(g)` then leaves `p` on, which `FadeOut(g, t)` takes off: refused."""
-    assert REVIEW["c10"]["p"] is True
-    refused(_covered_case(between=["ReplacementTransform(q, p)"])[0])
+def test_c10_an_independently_reintroduced_source_stays_on(pld_ir):
+    s, _ = _covered_case(between=["ReplacementTransform(q, p)"])
+    ev, last = _evaluated(pld_ir, s)
+    assert ev.visible("p", last) == REVIEW["c10"]["p"]
 
 
-def test_c11_a_fade_of_the_owner_and_its_target_is_refused_with_no_source_brought_back():
-    """`FadeIn(p)` after the fade is after its clean-up, and the fade of `g` and `t` takes
-    off what Manim's does (`c11`); with the covered fade removed it is refused all the
-    same, and its property, satisfied by hand, names Manim's members."""
-    assert REVIEW["c11"]["t"] is False
-    s, ns = _covered_case(after=["FadeIn(p)"])
-    assert _by_hand("FadeOut(g, t)", refused(s), ns) == "FadeOut(VGroup(t, r), t)"
+def test_c11_fading_the_owner_and_its_target_takes_the_target_off(pld_ir):
+    s, _ = _covered_case(after=["FadeIn(p)"])
+    ev, last = _evaluated(pld_ir, s)
+    assert ev.visible("t", last) == REVIEW["c11"]["t"]
 
 
-def test_c12_a_fade_towards_an_owner_manim_wrote_into_names_each_operand_in_turn(pld_ir):
-    """`FadeOut(g, target_position=h)` with both written into: the refusal names `g`'s
-    members, then, so satisfied by hand, `h`'s; with both it builds."""
+def test_c12_a_fade_towards_an_edited_owner_reads_each_operand(pld_ir):
     def make(fix=None):
         p, r, q, w, t, u = Square(), Circle(), Square(), Circle(), Triangle(), Star()
         g, h = VGroup(p, r), VGroup(q, w)
@@ -930,13 +925,10 @@ def test_c12_a_fade_towards_an_owner_manim_wrote_into_names_each_operand_in_turn
             dict(p=p, r=r, q=q, w=w, t=t, u=u, g=g, h=h)
 
     s, ns = make()
-    first = _by_hand("FadeOut(g, target_position=h)", refused(s), ns)
-    assert first == "FadeOut(VGroup(t, r), target_position=h)"
-    s, ns = make(first)
-    again = refused(s)
-    assert again.owner is ns["h"] and _tree(again.structure, ns) == ["u", "w"]
+    assert list(projected(s, ns["g"]).members) == [ns["t"], ns["r"]]
+    assert list(projected(s, ns["h"]).members) == [ns["u"], ns["w"]]
     assert MANIM["held"]["c12_g"] == ["t", "g[1]"] and MANIM["held"]["c12_h"] == ["u", "h[1]"]
-    _package(pld_ir, make(_by_hand(first, again, ns))[0])
+    _package(pld_ir, s)
 
 
 def _pinned(ordered: bool, unpin: bool = False):
@@ -1357,12 +1349,8 @@ def test_an_ancestor_that_draws_itself_is_restructured_and_then_draws_manims_pic
     _facts_only(err)
     _no_source(str(err), *h, *_texts("FadeOut(outer)"))
     s, h = _ancestor(grouped=True)
-    err = refused(s)
-    assert err.kind == "ordered" and err.owner is h["inner"] and _tree(err.structure, h) == ["tgt"]
-    assert R4["ancestor"]["inner"] == ["t"]  # Manim's `inner` holds the target alone
-    call = _by_hand("FadeOut(outer)", err, h)
-    assert call == "FadeOut(VGroup(sq, VGroup(tgt)))"
-    s, h = _ancestor(call, grouped=True)
+    assert projected(s, h["inner"]).members == (h["tgt"],)
+    assert R4["ancestor"]["inner"] == ["t"]
     ev, last = _evaluated(pld_ir, s)
     mid = (last + 30) // 2  # half way through the one-second fade, which starts after the replacement
     assert ev.style("sq", mid)[7] == pytest.approx(R4["ancestor"]["mid"]["outer"], abs=1e-6)
@@ -1373,10 +1361,7 @@ def test_an_ancestor_that_draws_itself_is_restructured_and_then_draws_manims_pic
 
 
 def test_a_target_whose_own_members_manim_changed_is_carried_with_them_and_draws_manims_picture(pld_ir):
-    """`grp` gets `held` in `src`'s slot, then `held` gets `tgt` in `first`'s: the refusal
-    carries `grp`'s members with `held`'s own, each with the replacement that wrote it, so
-    naming that structure names no owner Manim changed (the read's remedy named `held` and
-    was refused again). Satisfied by hand it builds, and draws Manim's picture."""
+    """The target is itself edited before the outer group is used."""
     def make(fix=None):
         src = Square()
         rest = Circle()
@@ -1391,28 +1376,19 @@ def test_a_target_whose_own_members_manim_changed_is_carried_with_them_and_draws
             keyed(src=src, rest=rest, first=first, second=second, tgt=tgt) | dict(grp=grp, held=held), (rp, ra)
 
     s, h, (rp, ra) = make()
-    err = refused(s)
-    assert err.kind == "ordered" and _tree(err.structure, h) == [["held", ["tgt", "second"]], "rest"]
+    outer = projected(s, h["grp"])
+    inner = projected(s, h["held"])
+    assert outer.members == (h["held"], h["rest"]) and outer.edges[0].item is rp
+    assert inner.members == (h["tgt"], h["second"]) and inner.edges[0].item is ra
     want = R4["nested_target"]
     assert [want["g"], want["h"]] == [["h", "r"], ["t", "b"]]
-    msg = str(err)
-    (_, run, sub), _ = err.structure
-    assert [e.item for e in run] == [rp] and [[e.item for e in r] for _, r, _ in sub] == [[ra], []]
-    _facts_only(err)
-    _no_source(msg, *h, *_texts("FadeOut(grp)"))
-    call = _by_hand("FadeOut(grp)", err, h)
-    assert call == "FadeOut(VGroup(VGroup(tgt, second), rest))"
-    s, h, _ = make(call)
     ev, last = _evaluated(pld_ir, s)
     names = dict(src="p", rest="r", first="a", second="b", tgt="t")
     assert {k: ev.visible(k, last) for k in names} == {k: want["on"][v] for k, v in names.items()}
 
 
-def test_an_owner_reached_through_a_group_the_call_names_is_named_by_class_and_line(pld_ir):
-    """`Indicate(grp)` names `grp` earlier; `FadeOut(outer)` names `outer`, which holds it.
-    The message names `outer` and `grp` by class and line (no name an earlier call gave
-    either); satisfied by hand (`outer` written out with `grp`'s structure in its place),
-    the scene builds and draws Manim's picture (`review4`'s `alias`)."""
+def test_an_owner_reached_through_an_earlier_alias_draws_manims_picture(pld_ir):
+    """An indication before a replacement and a fade of the outer group after it."""
     def make(fix=None):
         src = Square()
         rest = Circle()
@@ -1424,14 +1400,7 @@ def test_an_owner_reached_through_a_group_the_call_names_is_named_by_class_and_l
             keyed(src=src, rest=rest, tgt=tgt) | dict(grp=grp, outer=outer)
 
     s, h = make()
-    err = refused(s)
-    assert err.kind == "ordered" and err.owner is h["grp"] and err.root is h["outer"]
-    assert f"within its subject ({made(h['outer'])}), {made(h['grp'])}" in str(err)
-    assert _tree(err.structure, h) == ["tgt", "rest"] and R4["alias"]["g"] == ["t", "r"]
-    _no_source(str(err), *h, *_texts("FadeOut(outer)"), "Indicate(grp)")
-    call = _by_hand("FadeOut(outer)", err, h)
-    assert call == "FadeOut(Group(VGroup(tgt, rest)))"
-    s, h = make(call)
+    assert _named(projected(s, h["grp"]), t=h["tgt"], r=h["rest"]) == R4["alias"]["g"]
     ev, last = _evaluated(pld_ir, s)
     names = dict(src="p", rest="r", tgt="t")
     assert {k: ev.visible(k, last) for k in names} == {k: R4["alias"]["on"][v] for k, v in names.items()}
@@ -1557,10 +1526,8 @@ def test_a_neighbours_stop_names_no_anchor_into_an_animation_group_member(pld_ir
     _package(pld_ir, make(True, unpin=True)[0])
 
 
-def test_an_animate_chain_that_names_the_owner_twice_names_the_structure_at_both(pld_ir):
-    """`grp.animate.next_to(grp)` after `ReplacementTransform(src, tgt)`: Manim moves the
-    group holding `[tgt, rest]` next to that same group. The property names this call;
-    satisfied by hand at both places, it builds."""
+def test_an_animate_chain_replays_the_owner_in_subject_and_argument(pld_ir):
+    """After a replacement, move [tgt, rest] next to that same group."""
     def make(fix=None):
         src = Square()
         rest = Circle()
@@ -1571,11 +1538,8 @@ def test_an_animate_chain_that_names_the_owner_twice_names_the_structure_at_both
             dict(src=src, rest=rest, tgt=tgt, grp=grp)
 
     s, h = make()
-    err = refused(s)
-    _no_source(str(err), *h, *_texts("grp.animate.next_to(grp)"))
-    call = _by_hand("grp.animate.next_to(grp)", err, h)
-    assert call == "VGroup(tgt, rest).animate.next_to(VGroup(tgt, rest))"
-    _package(pld_ir, make(call)[0])
+    assert projected(s, h["grp"]).members == (h["tgt"], h["rest"])
+    _package(pld_ir, s)
 
 
 @pytest.mark.parametrize("nested", [False, True])
@@ -1741,17 +1705,17 @@ def test_every_refusal_states_facts_alone_and_a_hand_change_ends_it(kind, reques
     if kind in ("unordered", "order"):
         request.getfixturevalue("windows_route")
     if kind == "ordered":
-        s, h, items = plain()
+        s, h, items = flash()
         e = refused(s)
         assert e.kind == "ordered"
         _facts_only(e)
-        _message_states_the_facts(e, items, h, "FadeOut(g)")
-        fixed = plain("FadeOut(VGroup(t, r))")[0]
+        _message_states_the_facts(e, items, h, "Flash(g)")
+        fixed = flash("Flash(VGroup(t, r))")[0]
     elif kind == "restructure":
         s, h, out = _inner_drawn()
         e = refused(s)
-        assert e.kind == "restructure" and e.owner is h["g"] and e.drawn == [h["h"]]
-        assert _tree(e.structure, h) == [("q"), ["h", ["t"]]]
+        assert e.kind == "restructure" and e.owner is h["h"] and e.drawn == [h["h"]]
+        assert _tree(e.structure, h) == ["t"]
         _facts_only(e)
         _no_source(str(e), *h, "hsq")
         fixed = _inner_drawn(True)[0]
@@ -1892,9 +1856,10 @@ def test_a_copy_is_named_by_the_line_that_copied_it():
         part = eq[1]
         again, line = part.copy(), sys._getframe().f_lineno
         assert O.made_at(again) == (__file__, line) != O.made_at(part)
-    s = scene(copied, timeline=Sequential(ReplacementTransform(copied[0], Square()), FadeOut(copied)))
-    e = refused(s)
-    assert e.owner is copied and f"names, as its subject, {made(copied)}" in str(e)
+    target = Square()
+    s = scene(copied, timeline=Sequential(ReplacementTransform(copied[0], target), FadeOut(copied)))
+    assert projected(s, copied).members == (target,)
+    assert original[0] is not copied[0] and copied[0] is not target
 
 
 def test_a_transform_the_tree_proves_after_a_manim_raise_is_no_stop():
@@ -1955,17 +1920,14 @@ def test_own0522s_shape_stops_with_no_replacement(tmp_path):
     assert e.kind == "neighbour" and at_line[e.site[1]] == "a1"
 
 
-def test_an_animation_groups_arguments_name_no_handle():
-    """`LaggedStart(ind)`'s argument is an animation, not a handle: the refusal of the
-    indication in it names the owner by its class and line, never by an argument's text."""
+def test_lagged_indicate_reads_the_owners_members():
     x = Square()
     y = Circle()
     tgt = Triangle()
     grp = VGroup(x, y)
     ind = Indicate(grp)
-    err = refused(scene(grp, timeline=Sequential(ReplacementTransform(x, tgt), LaggedStart(ind))))
-    assert err.owner is grp and made(grp) in str(err) and f"The Indicate at {at(ind)}" in str(err)
-    _no_source(str(err), "ind", "grp", "tgt", "Indicate(grp)", "LaggedStart(ind)")
+    s = scene(grp, timeline=Sequential(ReplacementTransform(x, tgt), LaggedStart(ind)))
+    assert projected(s, grp, ind).members == (tgt, y)
 
 
 def test_events_not_proven_after_a_raise_are_judged(windows_route):
@@ -1986,7 +1948,7 @@ def test_events_not_proven_after_a_raise_are_judged(windows_route):
 
 def test_p1_2_a_member_the_author_adds_after_a_replace_is_manims_too():
     """`g.add(q)` after `s.replace(p, t)`: Manim's `g` is `[t, r, q]`, and the replacement
-    of `q` writes `u` into it, so the fade of `g` is refused with Manim's members."""
+    of `q` writes `u` into it, so the fade sees all three members."""
     p, r, t, q, u = Square(), Circle(), Triangle(), Dot(), Star()
     g = VGroup(p, r)
     s = TL.Scene(fps=30)
@@ -1994,7 +1956,7 @@ def test_p1_2_a_member_the_author_adds_after_a_replace_is_manims_too():
     s.replace(p, t)
     g.add(q)
     s.timeline = Sequential(ReplacementTransform(q, u), FadeOut(g))
-    assert _named(refused(s), t=t, r=r, u=u) == R3["p1_2"]
+    assert _named(projected(s, g), t=t, r=r, u=u) == R3["p1_2"]
 
 
 def test_an_edit_of_manims_members_the_model_cannot_follow_is_refused():
@@ -2046,31 +2008,38 @@ def test_bring_to_back_of_a_group_off_the_lists_takes_none_of_its_members_off():
     assert [c.key for c in s.core.root.children] == ["r", "p", "q"]
 
 
-def test_p1_4_a_descendant_of_the_replaced_source_brought_back_refuses_the_covered_fade():
+def test_p1_4_an_independently_reintroduced_descendant_survives_the_fade(pld_ir):
     assert R3["p1_4"]["p"] is True
     p, b, r, t, q = Square(), Circle(), Star(), Triangle(), Dot()
     a = VGroup(p, b)
     g = VGroup(a, r)
-    refused(scene(g, q, timeline=Sequential(ReplacementTransform(a, t), ReplacementTransform(q, p), FadeOut(g, t))))
+    p.node.key = "p"
+    s = scene(g, q, timeline=Sequential(ReplacementTransform(a, t), ReplacementTransform(q, p), FadeOut(g, t)))
+    ev, last = _evaluated(pld_ir, s)
+    assert ev.visible("p", last) == R3["p1_4"]["p"]
 
 
-def test_p2_5_an_animation_groups_own_group_brings_its_members_on():
+def test_p2_5_an_animation_groups_own_group_brings_its_members_on(pld_ir):
     assert R3["p2_5"]["p"] is True
     p, r, t, w, x = Square(), Circle(), Triangle(), Star(), Dot()
     g = VGroup(p, r)
-    refused(scene(g, x, timeline=Sequential(ReplacementTransform(p, t),
-                                            AnimationGroup(Indicate(x), group=VGroup(p, w)), FadeOut(g, t))))
+    p.node.key = "p"
+    s = scene(g, x, timeline=Sequential(ReplacementTransform(p, t),
+                                        AnimationGroup(Indicate(x), group=VGroup(p, w)), FadeOut(g, t)))
+    ev, last = _evaluated(pld_ir, s)
+    assert ev.visible("p", last) == R3["p2_5"]["p"]
 
 
-def test_p2_6_a_fade_of_the_owner_and_its_target_is_refused_where_it_matches_manims():
-    """The animation group's group is `g` itself, set up at its start, before its
-    replacement's clean-up: the fade of `g` and `t` takes off what Manim's does (`p2_6`).
-    With the covered fade removed it is refused all the same, naming Manim's members."""
+def test_p2_6_a_fade_of_an_owner_and_its_target_takes_both_off(pld_ir):
+    """The animation group's own group is read before the replacement's cleanup."""
     assert R3["p2_6"]["g"] == ["t", "r"] and not any(R3["p2_6"]["on"].values())
     p, r, t = Square(), Circle(), Triangle()
     g = VGroup(p, r)
-    err = refused(scene(g, timeline=Sequential(AnimationGroup(ReplacementTransform(p, t), group=g), FadeOut(g, t))))
-    assert _tree(err.structure, dict(t=t, r=r)) == ["t", "r"]
+    keyed(p=p, r=r, t=t)
+    s = scene(g, timeline=Sequential(AnimationGroup(ReplacementTransform(p, t), group=g), FadeOut(g, t)))
+    assert _named(projected(s, g), t=t, r=r) == R3["p2_6"]["g"]
+    ev, last = _evaluated(pld_ir, s)
+    assert not any(ev.visible(k, last) for k in ("p", "r", "t"))
 
 
 def _two_owners(written: str, fixed: bool = False):
@@ -2082,28 +2051,22 @@ def _two_owners(written: str, fixed: bool = False):
     else:
         out = (FadeOut(VGroup(t, r), target_position=VGroup(t, r)) if fixed
                else FadeOut(g, target_position=g))
-    _two_owners.handles = dict(p=p, r=r, q=q, w=w, t=t, u=u, d=d, g=g, h=h)
+    keyed(p=p, r=r, q=q, w=w, t=t, u=u, d=d)
     return scene(g, h, d, timeline=Sequential(ReplacementTransform(p, t), ReplacementTransform(q, u), out))
 
 
-@pytest.mark.parametrize("written, call, first", [
-    ("variadic", "FadeOut(g, d, target_position=h)", "FadeOut(VGroup(t, r), d, target_position=h)"),
-    ("repeated", "FadeOut(g, target_position=g)", "FadeOut(VGroup(t, r), target_position=VGroup(t, r))"),
-])
-def test_p2_7_the_structure_stands_for_the_owner_wherever_the_call_names_it(written, call, first, pld_ir):
-    """Satisfied by hand, Manim's members stand in place of the owner wherever the call
-    names it (a repeated owner, both places); another owner the call names is refused in
-    its turn."""
-    assert MANIM["held"]["r3_g"] == ["t", "g[1]"] and MANIM["held"]["r3_h"] == ["u", "h[1]"]
-    err = refused(_two_owners(written))
-    assert _by_hand(call, err, _two_owners.handles) == first
-    _package(pld_ir, _two_owners(written, fixed=True))
+@pytest.mark.parametrize("written", ["variadic", "repeated"])
+def test_p2_7_implicit_and_explicit_owner_operands_draw_the_same_fade(written, pld_ir):
+    a, last = _evaluated(pld_ir, _two_owners(written))
+    b, end = _evaluated(pld_ir, _two_owners(written, fixed=True))
+    assert last == end
+    for k in "truwd":
+        assert a.visible(k, last) == b.visible(k, last)
+        np.testing.assert_allclose(a.points(k, last - 15), b.points(k, end - 15), atol=1e-6)
 
 
 def test_p2_8_an_unnamed_target_is_carried_as_the_replacements_member():
-    """`h`'s new member is a `Star()` the author gave no name: once `g` is satisfied by
-    hand, the refusal of `h` carries the replacement that wrote that star as data, and
-    says nothing of an owner drawing itself."""
+    """An unnamed target keeps its identity as a member of the second owner."""
     def make(fix=None):
         p, r, q, w, t = Square(), Circle(), Square(), Circle(), Triangle()
         g, h = VGroup(p, r), VGroup(q, w)
@@ -2112,14 +2075,11 @@ def test_p2_8_an_unnamed_target_is_carried_as_the_replacements_member():
                                                _ev(fix) if fix else FadeOut(g, target_position=h))), \
             dict(p=p, r=r, q=q, w=w, t=t, g=g, h=h), rq
 
-    s, ns, _ = make()
-    err = refused(s)
-    assert err.owner is ns["g"]
-    s, ns, rq = make(_by_hand("FadeOut(g, target_position=h)", err, ns))
-    err = refused(s)
-    msg = str(err)
-    assert err.owner is ns["h"] and "draws itself" not in msg
-    assert [e.item for _, run, _ in err.structure for e in run] == [rq], msg
+    s, ns, rq = make()
+    assert projected(s, ns["g"]).members == (ns["t"], ns["r"])
+    held = projected(s, ns["h"])
+    assert held.members == (rq.target_mobject, ns["w"])
+    assert [edge.item for edge in held.edges] == [rq]
 
 
 def _crossed(ordered: bool, unpin: bool = False):
@@ -3532,14 +3492,11 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
     """The timelines of the scene-list record and of the owner cases (`owners_manim.json`)
     that the SDK can write and that build today with no table, each
     as recorded and then with a fade of each of its groups at the end. Every refusal's
-    remedy, as worded, is applied until the scene builds. For the fades at the end (where
-    the timeline's plays are Manim's), the decision is checked against the pinned Manim:
-    a fade is refused exactly when Manim's members of the group, or of a group in its
-    family, are not what was authored (the record's last `after`), and the remedy's
-    members are Manim's. That is the over-refusal side: an owner Manim did not write into
-    is never refused. (Judged where the recorded timeline needed no remedy, so the
-    timeline is the recorded one, and where the model reaches its end.)"""
-    refused_scenes = remedies = judged = refused_fades = 0
+    remedy, as worded, is applied until the scene builds. For a supported
+    final fade, compare the actual item-time projection with the pinned
+    release's member lists, including replacements of nested groups.
+    A remaining refusal must name an owner that did change."""
+    refused_scenes = remedies = judged = refused_fades = projected_fades = 0
     blocked: dict[str, Exception] = {}
     for case in [RECORD_CASES[n] for n in GENERATED] + MANIM["cases"]:
         name = case["name"]
@@ -3579,7 +3536,15 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
                 continue  # refused elsewhere (not an owner's refusal): a fade the SDK does not build here
             judged += 1
             changed = [n for n in _family(case, group) if manim[n] != authored[n]]
-            assert bool(met) == bool(changed), f"{name}: FadeOut({group}) refused {bool(met)}, Manim changed {changed}"
+            if not met:
+                c = Compiler(ns["s"])
+                lens = c.lens
+                names = {id(ns[k]): k for k in (*authored, *case["leaves"])}
+                for n in _family(case, group):
+                    projected_group = lens.view(ns["i_end"], ns[n])
+                    got = [names.get(id(lens._origin(m))) for m in O._members_now(projected_group)]
+                    assert got == manim[n], (name, group, n, got, manim[n])
+                projected_fades += bool(changed)
             for label, e, ens in met:
                 assert label == "end", f"{name}: {e}"
                 names = {id(v): k for k, v in ens.items() if not k.startswith("_")}
@@ -3587,8 +3552,8 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
                 assert owner in changed and [names.get(id(m)) for m in e.members] == manim[owner], f"{name}: {e}"
             refused_fades += bool(met)
     print(f"\n{refused_scenes} recorded scenes refused ({remedies} remedies), {judged} fades at the end judged, "
-          f"{refused_fades} refused; {len(blocked)} remedied scenes met another refusal of the SDK")
-    assert judged >= 500 and refused_fades >= 25
+          f"{projected_fades} projected, {refused_fades} refused; {len(blocked)} remedied scenes met another refusal")
+    assert judged >= 500 and projected_fades >= 25
     for name, e in blocked.items():  # each remedied scene builds, but where a named limit of the SDK refuses it
         if name in PARALLEL_PRICE:
             assert getattr(e, "guard", None) == "padding" and _MET in str(e), f"{name}: {e!r}"

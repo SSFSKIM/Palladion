@@ -58,17 +58,19 @@ def substitute(compiler):
                         raise NotImplementedError(
                             f"LIVE_OWNER: {_site(edge.item)} changes the members drawn by {h!r}, "
                             "which has its own node. Use a VGroup of the parts as the live reader instead.")
-                return h.node.read_box(which, dim)
+                return h.node.read_box(which, dim), True
             visiting.add(key)
-            value = None
+            value, any_part = 0., False
             for member in members_now(h):
                 current = member
-                part = visit(current)
+                part, present = visit(current)
                 for edge in edges.get(key, ()):
                     if edge.index is None and current is edge.target:
-                        raise NotImplementedError(
-                            f"LIVE_OWNER_REMOVAL: {_site(edge.item)} removes the target from a live group. "
-                            "Use a VGroup of the surviving members as the live reader instead.")
+                        # Scene.replace removes an existing occurrence of
+                        # the target from every list it searches. An absent
+                        # slot cannot contribute 0 to a min/max reduction.
+                        present = X.logical_and(present, X.logical_not(step(edge, True)))
+                        break
                     if edge.index is None or current is not edge.source:
                         continue
                     pairs = compiler.replacements.of(edge.item)
@@ -78,13 +80,23 @@ def substitute(compiler):
                             "Use a ReplacementTransform of that member instead.")
                     moving = pairs[0][0].node.read_box(which, dim)
                     current = edge.target
-                    part = X.where(step(edge, False), moving, part)
-                    part = X.where(step(edge, True), visit(current), part)
-                value = part if value is None else reduce(value, part)
+                    start, end = step(edge, False), step(edge, True)
+                    arriving, holds = visit(current)
+                    part = X.where(end, arriving, X.where(start, moving, part))
+                    if present is not True or holds is not True:
+                        present = X.where(end, holds, X.logical_or(start, present))
+                if any_part is False:
+                    value, any_part = part, present
+                    continue
+                both = reduce(value, part)
+                choose = both if any_part is True else X.where(any_part, both, part)
+                value = choose if present is True else X.where(present, choose, value)
+                any_part = True if present is True or any_part is True else X.logical_or(any_part, present)
             visiting.remove(key)
-            return value if value is not None else 0.
+            return value, any_part
 
-        return visit(root)
+        value, any_part = visit(root)
+        return value if any_part is True else X.where(any_part, value, 0.)
 
     def leaf(e):
         if e.op != ExprOp.Read or not isinstance(e.owner, FamilyBox):
