@@ -361,6 +361,7 @@ from fractions import Fraction
 import numpy as np
 
 from palladion.expr import Expr, call_site
+from palladion.ir.diagnostics import DiagnosticError
 
 from ._base import ManimAnimation
 # The plan: the scene's one schedule (`schedule`), read here for every interval, order and split.
@@ -3730,6 +3731,8 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
             _refuse_stranded(lists, w, fn, site, s0, s1)
         _refuse_after_replacement(compiler, clock, h, p0, fn, site)
         through, _, dropped, splits = classify(w, live, frozen, animated)  # the path rule, per live play
+        for it, _ in through:
+            _refuse_copy_geometry(it, w, fn, site, animated[id(it)])
         if _follows(w.node, w.prop):
             _refuse_followed(w, _updater_name(fn), site)
         _declare_stepped(compiler, w.node, w.prop)
@@ -3785,6 +3788,67 @@ def _refuse_passed(item, w: Write, fn, site) -> None:
             f"unchanged, which {_play(item)} at {_where(item.site)} changes while it plays: Manim's copies carry "
             f"that change under the updater, and this build drops the play's change of {w.prop} where the updater "
             "writes it.")
+
+
+class CopyGeometryRefused(UpdaterRefused, DiagnosticError):
+    """`FOLLOW_ON_COPY_GEOMETRY` (cpp/ir/diagnostics/c3.toml), raised where an updater refusal
+    is: deferred to the emit like the plan's other refusals (`plan`), and the registry's
+    diagnostic, its fix appended."""
+
+    def __init__(self, message: str, site):
+        file, line = site if site is not None else (None, None)
+        DiagnosticError.__init__(self, "FOLLOW_ON_COPY_GEOMETRY", message, file, line)
+
+
+def _copy_drawn(item) -> str | None:
+    """How `item` draws its object other than as Manim's copies hold it, where Manim's
+    interpolation reads the play's starting copy whole: "partly drawn" for a reveal (Manim's
+    `ShowPartial.interpolate_submobject`, `DrawBorderThenFill`'s), "warped" for a homotopy
+    (Manim's `Homotopy.interpolate_submobject` maps the starting copy's points afresh each
+    frame), None for every other play. The engine draws a reveal by trimming the node and a
+    homotopy by mapping its points, so a box read of the node during the play reads what is
+    drawn so far, where Manim's copy's box is its whole, unmapped shape. A pointwise function
+    (`ApplyMatrix`, `ApplyPointwiseFunction`) is a transform in Manim, between two copies the
+    updater keeps anchored: there the read is at most a frame late (measured 1.1 px for a
+    shear of a 0.5 square), the named difference, and builds."""
+    from palladion.timeline.animation import played
+
+    from .creation import DrawBorderThenFill, ShowPartial
+    from .movement_warp import Homotopy
+
+    x = played(item)
+    if isinstance(x, (ShowPartial, DrawBorderThenFill)):
+        return "partly drawn"
+    if isinstance(x, Homotopy):
+        return "warped"
+    return None
+
+
+_BOX_CHANNELS = ("anchor_box", "points_box")
+
+
+def _refuse_copy_geometry(item, w: Write, fn, site, animated: set) -> None:
+    """A write through `item`'s live copies whose step reads the box of a node the play
+    draws partly or warped (`_copy_drawn`): Manim runs the updater on the play's copy, whose
+    box is the whole shape, and this build's step would read the box of what is drawn so far
+    (measured against the release: a `next_to` follower under `Create`, `Write` or `Uncreate`
+    is off by up to 0.5 units, 67.5 px at 1080p, under a homotopy by 13 px). Under a play that
+    keeps the shape whole (a transform, a recolour) the box read is the copy's, at most a frame
+    late, and builds. The later cure runs the step on the copies'
+    states (`calls.py`'s producer, `live_copies.TABLE`)."""
+    how = _copy_drawn(item)
+    if how is None:
+        return
+    read = next((n for n, channel, _ in _reads(w) if channel in _BOX_CHANNELS and id(n) in animated), None)
+    if read is None:
+        return
+    h = w.handle
+    drawn = "what is drawn so far" if how == "partly drawn" else "the warped shape"
+    raise CopyGeometryRefused(
+        f"{_updater_name(fn)}, attached to {h!r} at {_where(site)}, reads the box of {_node_name(read)} (at "
+        f"{_lines(w.lines)}) to set its {w.prop}, while {_play(item)} at {_where(item.site)} draws {h!r} {how}. "
+        f"Manim runs the updater on the play's copy of {h!r}, which keeps its whole shape, and draws the play "
+        f"from that copy; this build would read the box of {drawn} and move {h!r} with it.", site)
 
 
 def _play_moves(item, node, prop):
