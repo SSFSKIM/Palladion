@@ -498,3 +498,19 @@ the sparse plan suite including the second pass again. Both layout
 pairs still matched the earlier full decoded staging hashes. See
 `cpp/media/tests/sparse/{SCREEN,RECEIPT}.md` at the new pin for
 reproduction and the distinction from C11's proposed native job.
+
+### One-step recovery through the shared queue protocol
+
+Private `85583480c` on the merged N3 calibration study `996e13188`.
+The earlier fixture submitted the measured graph alone on both trace
+classes. On the Apple class require the real KeepAwake filler and the
+measured submission to be pending together, with a separate answered
+hand-over pair before the empty pair. On Vulkan keep one submission
+and no hand-over. Both must return exactly the empty and composite runs
+and fit under the commit ceiling. Without the filler the first Apple
+point (32×8, K=1) observed one submission instead of two.
+
+The release trace sweep passed all 136 runs and 222 composite dispatches
+per class; the noisy synthetic ratios stayed in 1.123–1.168. No trace
+duration enters the fit. This does not perform the 50-execution hardware
+preflight or supply measured, sealed calibration rows.
