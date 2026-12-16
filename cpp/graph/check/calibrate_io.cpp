@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <random>
 #include <sstream>
 
 #include "calibrate_io_decision.h"
@@ -461,6 +462,13 @@ bool CalibrationArtifactWriter::close(std::string* error, const std::optional<Ar
   return ok && closed;
 }
 
+std::string calibration_chain_attempt() {
+  std::random_device random;
+  char id[33];
+  for (unsigned i = 0; i < 4; ++i) std::snprintf(id + 8 * i, 9, "%08x", random());
+  return id;
+}
+
 bool CalibrationArtifactWriter::verdict(std::string_view fit, const Cost& row, std::string_view sweep_failure,
                                         std::optional<std::string_view> chain_failure, std::string* error) {
   if (digest_.empty() || (sweep_failure.empty() && row.provenance != Cost::Provenance::Calibrated)) {
@@ -477,7 +485,7 @@ bool CalibrationArtifactWriter::verdict(std::string_view fit, const Cost& row, s
     return std::string(why.empty() ? " status=passed reason=" : " status=refused reason=") + esc(why) + "\n";
   };
   std::string lines = "verdict" + binding + " covers=overcharge" + (chain_failure ? ",chain" : "") + result(sweep_failure);
-  if (chain_failure) lines += "chain-verdict" + binding + result(*chain_failure);
+  if (chain_failure) lines += "chain-verdict" + binding + " attempt=" + calibration_chain_attempt() + result(*chain_failure);
   digest_.clear();  // a short write may have appended one verdict; do not append a second
   const bool ok = append(path_, lines);
   if (!ok && error) *error = "the verdict does not append";
@@ -613,6 +621,7 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
       const auto scope = f.take("scope").value_or("");
       const auto seal = f.take("digest").value_or("");
       const auto receipt = f.take("verdict").value_or("");
+      const auto attempt = scope == "chain" ? f.take("attempt").value_or("") : std::string_view{};
       if (const std::string e = f.finish(); !e.empty()) return fail(e);
       if (seal != r.sweep_digest) return fail("guard-clear sweep digest mismatch");
       if (scope == "sweep") {
@@ -623,6 +632,7 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
       } else if (scope == "chain") {
         if (!chain || !r.sweep_cleared) return fail("chain guard-clear before chain verdict or sweep clearance");
         if (r.chain_cleared) return fail("chain already guard-cleared");
+        if (attempt != r.chain_attempt) return fail("guard-clear chain attempt mismatch");
         if (receipt != r.chain_verdict_digest) return fail("guard-clear chain verdict digest mismatch");
         std::get<ChainClear>(key) = ChainClear::Present;
         r.chain_cleared = true;
@@ -636,7 +646,13 @@ std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict:
       f.get("fit", str(&fit));
       const auto sweep = f.take("digest").value_or("");
       const auto row = f.take("row").value_or("");
-      if (!is_chain)
+      if (is_chain)
+        f.get("attempt", [&](std::string_view v) {
+          if (v.size() != 32 || v.find_first_not_of("0123456789abcdef") != std::string_view::npos) return false;
+          r.chain_attempt = v;
+          return true;
+        });
+      else
         f.get("covers", [&](std::string_view v) {
           if (v == "overcharge") std::get<Coverage>(key) = Coverage::Overcharge;
           else if (v == "overcharge,chain") std::get<Coverage>(key) = Coverage::Both;
@@ -810,6 +826,7 @@ struct Reading {
   std::optional<CalibrationArtifact> artifact;
   CalibrationStatus status;
   std::string error;
+  verdict::Key key{};
 
   std::optional<CalibrationArtifact> take(std::string* why) && {
     if (why && !artifact) *why = error;
@@ -826,7 +843,7 @@ Reading read_records(std::string_view text, std::string io_error = {}) {
   if (status.state == CalibrationState::Unreadable) return {std::nullopt, status, status.reason};
   if (std::get<verdict::Seal>(key) != verdict::Seal::Sealed) return {std::nullopt, status, reasons.syntax};
   a->status = status;
-  return {std::move(a), status, {}};
+  return {std::move(a), status, {}, key};
 }
 
 Reading read_file(const std::string& path) {
@@ -841,7 +858,7 @@ Reading read_file(const std::string& path) {
 
 CalibrationStatus calibration_status(const std::string& path) { return read_file(path).status; }
 
-bool clear_calibration_guard(const std::string& path, bool chain_only, std::string* error) {
+bool clear_calibration_guard(const std::string& path, bool chain_only, std::string* error, bool refusal_only) {
   const auto refuse = [&](const std::string& reason) {
     if (error) *error = reason;
     return false;
@@ -856,8 +873,15 @@ bool clear_calibration_guard(const std::string& path, bool chain_only, std::stri
   if (a.sweep_verdict_digest.empty()) return refuse("no sweep verdict");
   if (chain_only && (!a.sweep_cleared || a.inline_chain)) return refuse("expected a cleared sweep awaiting a separate chain");
   if ((chain_only || a.inline_chain) && a.chain_verdict_digest.empty()) return refuse("no chain verdict");
+  if (refusal_only) {
+    // Check the recorded outcome of this job, not a reason string or an earlier job's failure.
+    const bool failed_sweep = !chain_only && std::get<verdict::Sweep>(reading.key) == verdict::Sweep::Fail;
+    const bool failed_chain = (chain_only || a.inline_chain) && std::get<verdict::Chain>(reading.key) == verdict::Chain::Fail;
+    if (!failed_sweep && !failed_chain) return refuse("no negative verdict for this job");
+  }
   const auto line = [&](const std::string& scope, const std::string& receipt) {
-    return "guard-clear scope=" + scope + " digest=" + a.sweep_digest + " verdict=" + receipt + "\n";
+    return "guard-clear scope=" + scope + (scope == "chain" ? " attempt=" + a.chain_attempt : "") +
+           " digest=" + a.sweep_digest + " verdict=" + receipt + "\n";
   };
   std::string lines = "\n";  // even an unterminated diagnostic note cannot swallow the receipt
   if (!chain_only) lines += line("sweep", a.sweep_verdict_digest);

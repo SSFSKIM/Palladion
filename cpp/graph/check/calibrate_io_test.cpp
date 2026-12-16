@@ -166,11 +166,15 @@ std::string contents(const TempFile& f) {
   return {std::istreambuf_iterator<char>(in), {}};
 }
 
-std::pair<int, std::string> run_refit(const std::string& path, const char* mode = nullptr) {
+std::pair<int, std::string> run_refit(const std::string& path, const char* mode = nullptr, bool refusal_only = false) {
   const TempFile output("command-output");
   const int fd = ::open(output.path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
   if (fd < 0) return {-1, "cannot capture refit output"};
-  const char* args[] = {PLD_GRAPH_CALIBRATE_REFIT, mode ? mode : path.c_str(), mode ? path.c_str() : nullptr, nullptr};
+  const char* args[5] = {PLD_GRAPH_CALIBRATE_REFIT};
+  int argc = 1;
+  if (mode) args[argc++] = mode;
+  if (refusal_only) args[argc++] = "--refusal-only";
+  args[argc] = path.c_str();
   const pid_t pid = ::fork();
   if (pid == 0) {
     if (::dup2(fd, STDOUT_FILENO) < 0 || ::dup2(fd, STDERR_FILENO) < 0) ::_exit(126);
@@ -479,6 +483,79 @@ TEST(CalibrateIo, GuardClearIsBoundToTheSweepAndRefusesUnsealedDuplicateOrVoided
     digit = digit == '1' ? '2' : '1';
     std::ofstream(file.path) << unchecked << modified;
     expect_status(file, CalibrationState::Unreadable, 2, "unreadable");
+  }
+}
+
+TEST(CalibrateIo, AChainReceiptCannotClearAnotherExecutionOfTheSameRow) {
+  const TempFile file, attempt("attempt");
+  const auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  const auto points = filter_sweep();
+  checked_sweep(file, specs, points, std::nullopt);
+  const auto base = contents(file);
+  const auto run = [&] {
+    checked_sweep(attempt, specs, points);
+    const auto text = contents(attempt);
+    const auto at = text.find("chain-verdict ");
+    return text.substr(at, text.find('\n', at) + 1 - at);
+  };
+  const auto first = run();
+  std::ofstream(file.path, std::ios::app) << first;
+  ASSERT_EQ(run_refit(file.path, "--guard-clear-chain").first, 0);
+  const auto receipt = contents(file).substr(base.size() + first.size());
+  const auto second = run();
+  EXPECT_NE(first, second);
+  std::ofstream(file.path) << base << second << receipt;
+  expect_status(file, CalibrationState::Unreadable, 2, "unreadable");
+  EXPECT_NE(calibration_status(file.path).reason.find("attempt mismatch"), std::string::npos);
+  std::ofstream(file.path) << base << second;
+  expect_status(file, CalibrationState::Pending, 4, "pending");
+  EXPECT_NE(run_refit(file.path, "--guard-clear-chain", true).first, 0);
+  ASSERT_EQ(run_refit(file.path, "--guard-clear-chain").first, 0);
+  expect_status(file, CalibrationState::Calibrated, 0, "calibrated");
+  auto missing = second;
+  const auto at = missing.find(" attempt=");
+  ASSERT_NE(at, std::string::npos);
+  const auto end = missing.find(' ', at + 1);
+  const auto id = missing.substr(at, end - at);
+  ASSERT_EQ(id.size(), std::string_view(" attempt=").size() + 32);
+  auto old = contents(file);
+  const auto clear = old.find("guard-clear scope=chain ");
+  ASSERT_NE(clear, std::string::npos);
+  const auto clear_id = old.find(id, clear);
+  ASSERT_NE(clear_id, std::string::npos);
+  old.at(clear_id + id.size() - 1) = old.at(clear_id + id.size() - 1) == '1' ? '2' : '1';
+  std::ofstream(file.path) << old;
+  expect_status(file, CalibrationState::Unreadable, 2, "unreadable");
+  missing.erase(at, end - at);
+  std::ofstream(file.path) << base << missing;
+  expect_status(file, CalibrationState::Unreadable, 2, "unreadable");
+}
+
+TEST(CalibrateIo, FailedJobCanClearOnlyARecordedRefusal) {
+  const TempFile file;
+  const auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  const auto points = filter_sweep();
+  for (const auto& failure : {std::string("overcharge"), std::string("chain"), std::string()}) {
+    CalibrationArtifactWriter writer;
+    ASSERT_TRUE(writer.open(file.path, specs));
+    for (const auto& point : points) ASSERT_TRUE(writer.add(point));
+    ASSERT_TRUE(writer.close());
+    const auto fit = calibrate_cost(points, specs.front().spec);
+    ASSERT_TRUE(writer.verdict(specs.front().name, fit.envelope, failure == "overcharge" ? "excess charge" : "",
+                               failure == "chain" ? "underestimate" : ""));
+    const auto before = contents(file);
+    const auto [rc, result] = run_refit(file.path, "--guard-clear", true);
+    if (failure.empty()) {
+      EXPECT_NE(rc, 0);
+      EXPECT_EQ(contents(file), before);
+      expect_status(file, CalibrationState::Pending, 4, "pending");
+    } else {
+      EXPECT_EQ(rc, 0) << result;
+      expect_status(file, CalibrationState::Refused, 3, "refused");
+      const auto output = run_refit(file.path).second;
+      EXPECT_NE(output.find(failure == "overcharge" ? "excess charge" : "underestimate"), std::string::npos);
+      EXPECT_EQ(output.find("role=row provenance=calibrated"), std::string::npos);
+    }
   }
 }
 
