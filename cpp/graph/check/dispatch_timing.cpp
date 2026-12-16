@@ -630,7 +630,7 @@ RunJudgement judge_runs(const gpu::Device& device, const std::string& n, const s
     out.lines.push_back(n + ": judged (" + out.validation + "): (a) print-only (" + *options.print_only + "): each " +
                         granularity_name(granularity) + " run's median over " + std::to_string(judged_runs) +
                         " executions after " + std::to_string(kTimingWarmups) +
-                        " warm-up, less min(its unit's empty bracket, B), is printed against its chunks' summed "
+                        " warm-up, corrected (each run's line names its subtraction), is printed against its chunks' summed "
                         "estimate and fails nothing, calibrated or not");
   else if (out.judged)
     out.lines.push_back(n + ": judged (" + out.validation + "): each " + granularity_name(granularity) + " run's median over " +
