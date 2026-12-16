@@ -79,10 +79,18 @@ def test_a_captured_box_used_before_the_transform_remains_legal():
     scene(a, marker, timeline=P.Sequential(marker.animate.next_to(a), Transform(a, b))).to_wire()
 
 
-def test_a_following_replacement_keeps_no_transient_result_buffers():
+@pytest.mark.parametrize("failed", [False, True])
+def test_a_following_replacement_keeps_no_transient_result_buffers(failed):
     a, b, c = P.Square(), P.Circle(), P.Triangle()
     later = P.ReplacementTransform(a, c)
     s = scene(a, timeline=P.Sequential(Transform(a, b), later))
-    assert s.to_wire() == s.to_wire()
+    if failed:
+        # The producer rejects this in _check, after the consumer
+        # has made its pairs. Failure must roll back both preparations.
+        b.node.tween("translation", to=(1, 0, 0), during=s.core.beat(1))
+        with pytest.raises(NotImplementedError, match="TRANSFORM_TARGET_CLIP"):
+            s.to_wire()
+    else:
+        assert s.to_wire() == s.to_wire()
     assert not later._nodes and not later._marked and not later._ghosts
     assert later._single is None
