@@ -167,9 +167,28 @@ def _composes(first, kind):
                 for name, _, _ in first._calls))
 
 
-def _difference(play, leaves, compiler):
-    from .compile import _line
+def _covered(first, last, node, writes):
+    """A later member owns all the earlier member's keys throughout.
 
+    CE's begin() first interpolates at zero, before the next member
+    takes its copy. A FadeIn has already changed that copy; a default
+    FadeOut hasn't. Never sample an author's rate function to decide.
+    Morph progress lives on private nodes: an empty set of known keys
+    on the receiver is not evidence of coverage.
+    """
+    from palladion.rate import linear, smooth, there_and_back
+
+    if (getattr(first, "introducer", False) or getattr(first, "reverse_rate_function", False)
+            or first.lag_ratio < 0 or not any(first.rate_func is f for f in (smooth, linear, there_and_back))):
+        return False
+    earlier = writes(id(first), id(node))
+    return bool(earlier) and earlier <= writes(id(last), id(node))
+
+
+def _difference(play, leaves, compiler, writes):
+    from palladion.morph.transform import ReplacementTransform
+
+    from .compile import _line
 
     # family_nodes() includes a rigid owner's node, not its children. Walk
     # those too, without treating two siblings as the same receiver.
@@ -184,14 +203,20 @@ def _difference(play, leaves, compiler):
                     continue
                 if kind not in ("whole", "points", "incremental"):
                     continue
+                replaces = type(first) is type(last) is ReplacementTransform and first.mobject is last.mobject
+                if not replaces and kind == "whole" and start <= lo and hi <= end and _covered(first, last, node, writes):
+                    continue
                 a, b = type(first).__name__, type(last).__name__
                 pair = (isinstance(play, Parallel) and len(play.items) == 2 and
                         play.items[0] is first and play.items[1] is last)
                 detail = compiler._cowrite_remedy(first, last) if pair else ""
                 if detail.startswith(" Manim shows"):
                     detail += " This changes the frames."
-                if kind == "whole":
-                    reason = "Manim shows the last listed animation on that object."
+                if replaces:
+                    reason = ("Manim draws the last listed replacement during the overlap, then raises at cleanup "
+                              "when the second replacement cannot find the original.")
+                elif kind == "whole":
+                    reason = "Manim shows the last listed animation on that object during the overlap."
                 elif kind == "points":
                     reason = "Manim takes the points from the last listed animation, losing the earlier motion."
                 else:
@@ -204,6 +229,19 @@ def _difference(play, leaves, compiler):
 
 def warn_composed(compiler):
     """One warning per play, even when the shared family has many members."""
+    # Invert the compiler's existing per-property authors only when
+    # overlapping windows first ask for a coverage proof.
+    keys = None
+
+    def writes(author, node):
+        nonlocal keys
+        if keys is None:
+            keys = {}
+            for (nid, prop), authors in compiler.authors.items():
+                for a in authors:
+                    keys.setdefault((id(a), nid), set()).add(prop)
+        return keys.get((author, node), set())
+
     for play in compiler.items:
         if not isinstance(play, (Parallel, AnimationGroup)):
             continue
@@ -212,7 +250,7 @@ def warn_composed(compiler):
         leaves = list(_leaves(play))
         if len(leaves) < 2:
             continue
-        message = _difference(play, leaves, compiler)
+        message = _difference(play, leaves, compiler, writes)
         if message:
             file, line = getattr(play, "_play_site", None) or play.site or ("<play>", 1)
             warnings.warn_explicit(PlayComposedWarning(message), PlayComposedWarning, file, line)
