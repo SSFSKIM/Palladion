@@ -274,3 +274,61 @@ def test_placing_a_play_does_not_hide_its_internal_writers(placement):
     pair = Parallel(d.animate.shift(P.UP), P.FadeOut(d))
     s.timeline = Sequential(pair.at(1) if placement == "pinned" else Parallel(Wait(2), Sequential(Wait(1), pair)))
     _check_clock(s)
+
+
+def _group_pair(pair, window):
+    s = Scene(fps=10)
+    d = P.Dot(key="d")
+    s.add(d)
+    if pair == "replace":
+        first = P.ReplacementTransform(d, P.Dot(P.UP, key="a"))
+        last = P.ReplacementTransform(d, P.Dot(2 * P.RIGHT, key="b"))
+    else:
+        first = (P.FadeIn if pair == "in-out" else P.FadeOut)(d, run_time=.5 if window == "covered" else 1)
+        if window == "offset":
+            first.set_rate_func(lambda t: .25 + .75 * t)
+        last = P.FadeOut(d, run_time=.5 if window == "short" else 1)
+    s.timeline = Sequential(P.AnimationGroup(first, last, lag_ratio=.5 if window == "stagger" else 0), Wait(.5))
+    return s
+
+
+@pytest.mark.parametrize("window", ["same", "covered", "stagger", "short", "offset"])
+@pytest.mark.parametrize("pair", ["in-out", "out-out"])
+def test_later_fade_must_cover_an_unchanged_start(pld_ir, tmp_path, pair, window):
+    # CE 0.20.1: begin() of the first fade sets the opacity copied by
+    # the next. These are the release's drawn frames, before cleanup.
+    fade = [1, .98855342, .95871434, .88596347, .73419342, .5, .26580658,
+            .11403653, .04128566, .01144658]
+    prefix = fade[:5] if window == "stagger" else []
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        ev = Evaluated(pld_ir.exe, _group_pair(pair, window), tmp_path)
+    n = len(prefix) + len(fade)
+    assert len(ev.frames) == n + 6
+    assert [ev.visible("d", i) for i in range(n + 5)] == [True] * n + [False] * 5
+    alpha = [ev.style("d", i)[3] for i in range(n)]
+    warnings_here = [w for w in got if getattr(w.message, "code", None) == "PLAY_COWRITE_COMPOSED"]
+    if pair == "out-out" and window in ("same", "covered"):
+        np.testing.assert_allclose(alpha, fade, atol=1e-8)
+        assert not warnings_here
+    elif window == "stagger" and pair == "out-out":
+        # This sampling happens to agree; the later window does not
+        # cover the earlier window, so there is no structural proof.
+        np.testing.assert_allclose(alpha, prefix + fade, atol=1e-8)
+    else:
+        assert len(warnings_here) == 1
+        if pair == "in-out" and window not in ("short", "offset"):
+            # CE stays transparent once FadeOut starts. Exact, drawing
+            # FadeOut from the group's start value, is opaque there.
+            assert alpha[len(prefix)] == pytest.approx(1)
+        if window == "short":
+            assert alpha[6] > .25  # CE still has the second FadeOut's 0
+
+
+@pytest.mark.parametrize("window", ["same", "stagger"])
+def test_two_replacements_of_the_same_source_name_the_release_error(pld_ir, tmp_path, window):
+    # On CE 0.20.1 the second replace raises "Could not find Dot in
+    # scene" on cleanup. The exact build keeps both targets.
+    with pytest.warns(UserWarning, match="PLAY_COWRITE_COMPOSED.*raises.*cleanup"):
+        ev = Evaluated(pld_ir.exe, _group_pair("replace", window), tmp_path)
+    assert sorted(ev.drawn(len(ev.frames) - 2)) == ["a", "b"]
