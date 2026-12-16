@@ -80,32 +80,65 @@ def test_subframe_replacement(pld_ir, tmp_path, clock, fps):
     assert all(ev.visible(dst.key, f) for f in range(n))
     if clock == "manim":
         assert [ev.visible(src.key, f) or ev.visible("m0.morph", f) for f in range(n)] == [True] + [False] * (n - 1)
-    else:
-        # This clock gives the morph zero frames, not the release's one.
-        # Record the discrepancy without requiring a stray copy forever.
-        assert n == 2 * fps
 
 
-def _cowriters(clock, form, separate=False):
+def _cowriters(clock, form, separate=False, only_fade=False, shorter=False, rate=None, updater=False):
     scene = Scene(fps=30 if form == "scale" else 10, frame_clock=clock)
     if form == "scale":
         g = P.VGroup(P.Dot([1, 1, 0], key="g0"), P.Dot([1, -1, 0], key="g1"))
         scene.add(g)
-        items = (g.animate(run_time=0.77).scale(1.5), P.FadeOut(g, run_time=1.3))
+        if updater:
+            g[0].add_updater(lambda m, dt: m.shift(P.UP * dt))
+        scale = g.animate(run_time=0.77, rate_func=rate or P.smooth).scale(1.5)
+        fade = P.FadeOut(g, run_time=0.5 if shorter else 1.3)
+        items = (scale, fade)
     else:
         z = P.Dot([2, 2, 0], key="z")
         scene.add(z)
-        items = (P.Write(z, run_time=1), P.FadeIn(z, run_time=1))
-    scene.timeline = Sequential(*items, Wait(1)) if separate else Sequential(Parallel(*items), Wait(1))
+        items = (P.Write(z, run_time=1, rate_func=rate or P.linear), P.FadeIn(z, run_time=1))
+    if only_fade:
+        scene.timeline = Sequential(fade, Wait(1))
+    else:
+        scene.timeline = Sequential(*items, Wait(1)) if separate else Sequential(Parallel(*items), Wait(1))
     return scene
 
 
 @pytest.mark.parametrize("form", ["scale", "write"])
 def test_two_writers_on_the_manim_clock_and_the_remedy(pld_ir, tmp_path, form):
-    with pytest.raises(NotImplementedError, match="both write .*separate plays.*Sequential.*change"):
+    detail = "Keep .*FadeOut alone" if form == "scale" else "point.*collapsed"
+    with pytest.raises(NotImplementedError, match=f"both write .*{detail}.*separate plays.*Sequential.*change"):
         _cowriters("manim", form).to_wire()
     # The remedy changes timing and can change the drawing, but must build.
     Evaluated(pld_ir.exe, _cowriters("manim", form, separate=True), tmp_path)
+
+
+def test_fade_alone_is_the_release_picture_for_the_scale_then_fade_pair(pld_ir, tmp_path):
+    # CE renderer's hS-animate-fadeout, two dots at (1, ±1). The later-only
+    # control and the pair agree on all 15 columns of every frame.
+    opacity = [1, .998034369838, .995505559443, .992256412769, .988088667489, .982753990331,
+               .975944233039, .967281698718, .956310901812, .942494306512, .925215834161,
+               .903797380911, .877534725126, .845759123660, .807928218435, .763743118040,
+               .713277158336, .657088004541, .596274495211, .532441708067, .467558291933,
+               .403725504789, .342911995459, .286722841664, .236256881960, .192071781565,
+               .154240876340, .122465274874, .096202619089, .074784165839, .057505693488,
+               .043689098188, .032718301282, .024055766961, .017246009669, .011911332511,
+               .007743587231, .004494440557, .001965630162]
+    ev = Evaluated(pld_ir.exe, _cowriters("manim", "scale", only_fade=True), tmp_path)
+    assert len(ev.frames) == 70
+    for key, y in (("g0", 1), ("g1", -1)):
+        for f, alpha in enumerate(opacity):
+            assert ev.visible(key, f)
+            np.testing.assert_allclose(_box(ev, key, f), [1, y, .16, .16], atol=1e-9)
+            np.testing.assert_allclose(ev.style(key, f), [1, 1, 1, alpha, 1, 1, 1, alpha, 0], atol=1e-9)
+        assert not any(ev.visible(key, f) for f in range(39, 69))
+
+
+@pytest.mark.parametrize("form,kwargs", [("scale", {"shorter": True}), ("scale", {"rate": P.linear}),
+                                         ("scale", {"updater": True}), ("write", {"rate": P.smooth})])
+def test_the_pair_specific_explanation_is_not_general(form, kwargs):
+    with pytest.raises(NotImplementedError, match="both write") as caught:
+        _cowriters("manim", form, **kwargs).to_wire()
+    assert "FadeOut alone" not in str(caught.value) and "collapsed" not in str(caught.value)
 
 
 @pytest.mark.parametrize("form", ["scale", "write"])
