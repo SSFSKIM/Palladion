@@ -27,6 +27,28 @@ inline void controls() {
     }
     verify(fresh(builder, next.list), base, patch, rank ? &*rank : nullptr, true, pool, true);
   };
+  // A thin ring crossing the viewport. Its bounding box alone exceeds
+  // strip capacity. Stale interior and edge-only complexity are both bugs.
+  curve::Path ring;
+  ring.move_to({-30,10}).line_to({1900,10}).line_to({1900,1020})
+      .line_to({-30,1020}).close()
+      .move_to({-28,12}).line_to({-28,1018}).line_to({1898,1018})
+      .line_to({1898,12});  // implicit close
+  Frame c = a;
+  c.list.draws.push_back({&ring, {}, {.5f,0,0,.5f}, FillRule::NonZero, 700});
+  auto d = c;
+  d.list.draws.back().transform = Affine::translate(.25f,3.9999f);
+  run(c,d,Route::Local);
+  c.list.draws.back().rule = FillRule::EvenOdd;
+  d.list.draws.back().rule = FillRule::EvenOdd;
+  run(c,d,Route::Local);
+  auto thin = decide(c,fresh(builder,c.list),d,16384);
+  require(thin && thin->dirty.size() < 1024, "hollow support did not shrink");
+  curve::Path solid;
+  solid.move_to({1,10}).line_to({1900,10}).line_to({1900,1020})
+       .line_to({1,1020});  // would be mistaken for a hollow centre if winding were lost
+  d.list.draws.back().path = &solid;
+  require(!decide(c, fresh(builder,c.list), d, 16384), "missing filled interior");
   auto b = a;
   b.list.draws.insert(b.list.draws.begin()+12, at(63.9999f, 3.9999f, 501));
   run(a,b,Route::Local);

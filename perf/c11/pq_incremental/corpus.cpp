@@ -199,7 +199,7 @@ struct Study {
     dense.print();
     candidate.print();
     std::cout << ',' << change.reason << ',' << change.old_dirty << ',' << change.new_dirty
-              << ',' << change.geom << ',' << change.probes;
+              << ',' << change.geom << ',' << change.probes << ',' << change.outline;
     std::cout << '\n';
     if (!valid) {
       pinned.reset();
@@ -231,7 +231,7 @@ int main(int argc, char** argv) try {
           (!edit || first+int64_t(n) <= edit->scene->duration()), "range");
   Study trial(h, mode == "pixels");
   std::cout << "arm,pos,key,route,age,draws,eval_ns,expand_ns,proof_ns,plan_ns,dense_ns,input,recipe,retained,temp,clear"
-               ",dseg,dgrid,dtiles,docc,dcmd,dwire,dcomplex,seg,grid,tiles,occ,cmd,wire,complex,reason,old_dirty,new_dirty,geom,probes\n";
+               ",dseg,dgrid,dtiles,docc,dcmd,dwire,dcomplex,seg,grid,tiles,occ,cmd,wire,complex,reason,old_dirty,new_dirty,geom,probes,outline\n";
   for (int i = first; i < first+n; ++i) try {
     if (edit) trial.reset();
     trial.step(original, i, edit ? "seed" : "sequence");

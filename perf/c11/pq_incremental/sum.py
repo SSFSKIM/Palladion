@@ -30,6 +30,8 @@ with open(args.log) as f:
         t[r] += 1
         if r == "rebase":
             t["miss_"+row["reason"]] += 1
+        if row["reason"] == "full_prep":
+            t["full_prep"] += 1
         t["frames"] += 1
         v = {k: int(val) for k, val in row.items() if k not in ("key", "route", "arm", "reason")}
         for k in ("recipe", "retained", "temp", "age", "input"):
@@ -37,6 +39,8 @@ with open(args.log) as f:
         t["max_host_pinned"] = max(t["max_host_pinned"], v["recipe"]+v["retained"])
         t["eval_ns"] += v["eval_ns"]
         t["all_tiles"] += v["dtiles"]
+        t["outline"] += v.get("outline", 0)
+        t["probes"] += v["probes"]
         if r == "hold":
             continue
         t["nonhold"] += 1

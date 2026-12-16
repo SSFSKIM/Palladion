@@ -133,11 +133,88 @@ inline bool same_path(const curve::Path* x, const curve::Path* y) {
                                           x->points().size() * sizeof(curve::Point))));
 }
 
+// Screen-space linear contours only. Mark every possible edge cell (even
+// if no coverage command is emitted) and carry the Hybrid gap winding to
+// the other cells. All four-pixel rows share one width-sized bit mask.
+struct Outline {
+  std::vector<int> delta;
+  std::vector<uint64_t> edges;
+  static uint64_t mask(int l, int r) { return (uint64_t(1)<<r) - (uint64_t(1)<<l); }
+  enum Result { BoxOnly, Refine, Exhausted };
+
+  Result scan(const Draw& d, Box box, Box view, size_t& work, size_t budget) {
+    size_t cells = size_t(box.r-box.l)*(box.b-box.t);
+    if (cells < size_t(view.r*view.b)/64) return BoxOnly;
+    auto& path = *d.path;
+    if (path.verbs().size() > budget-work) return Exhausted;
+    work += path.verbs().size();
+    for (auto v : path.verbs())
+      if (v == curve::Verb::Cubic || v == curve::Verb::Quad) return BoxOnly;
+    if (cells > budget-work) return Exhausted;
+    work += cells;
+    int stride = box.r-box.l;
+    delta.assign(cells, 0);
+    edges.assign(box.b-box.t, 0);
+    auto valid = [](curve::Point p) {
+      return std::abs(p.x) <= 16384 && std::abs(p.y) <= 16384;
+    };
+    auto segment = [&](curve::Point p, curve::Point q) {
+      if (p == q) return true;
+      int dir = p.y <= q.y ? 1 : -1;
+      if (dir < 0) std::swap(p,q);
+      int t = std::max(box.t, int(std::floor(p.y/4)));
+      int b = std::min(box.b, int(std::floor(q.y/4))+1);
+      auto col = [&](float x) { return std::clamp(int(std::floor(x/64)), 0, view.r); };
+      int l = col(std::min(p.x,q.x)-1);
+      int r = col(std::max(p.x,q.x)+1+64);
+      for (int j=t; j<b; ++j) {
+        if (work == budget) return false;
+        ++work;
+        edges[j-box.t] |= mask(l,r);
+        // Same half-open k=0 test as make_pieces at the first pixel
+        // of the row. The whole guarded x span is already marked.
+        float sample = 4*j + standard_pattern().y[0];
+        if (p.y <= sample && sample < q.y && r < box.r)
+          delta[(j-box.t)*stride + r-box.l] += dir;
+      }
+      return true;
+    };
+    auto pts = path.points().data();
+    curve::Point first{}, cur{};
+    bool open = false;
+    for (auto v : path.verbs()) {
+      if (v != curve::Verb::Line) {
+        if (open && !segment(cur,first)) return Exhausted;
+        open = false;
+        if (v == curve::Verb::Close) { cur = first; continue; }
+      }
+      auto p = d.transform.apply(*pts++);
+      if (!valid(p)) return BoxOnly;
+      if (v == curve::Verb::Move) first = p;
+      else {
+        if (!segment(cur,p)) return Exhausted;
+        open = true;
+      }
+      cur = p;
+    }
+    if (open && !segment(cur,first)) return Exhausted;
+    for (int y=0; y<box.b-box.t; ++y) {
+      int winding = 0;
+      for (int x=0; x<stride; ++x) {
+        winding += delta[y*stride+x];
+        if (d.rule == FillRule::EvenOdd ? (winding%2 != 0) : winding != 0)
+          edges[y] |= uint64_t(1) << (x+box.l);
+      }
+    }
+    return Refine;
+  }
+};
+
 // Policy B. A matched draw cannot be moved across another match. Every
 // other draw, even a disappearing or reordered one, dirties its own support.
 struct Change {
   const char* reason = "none";
-  size_t old_dirty = 0, new_dirty = 0, geom = 0, probes = 0;
+  size_t old_dirty = 0, new_dirty = 0, geom = 0, probes = 0, outline = 0;
 };
 
 inline bool active(const Draw& d) { return d.color[3] && !d.path->empty(); }
@@ -217,11 +294,15 @@ inline std::optional<Plan> decide(const Frame& base, const StripBuffer& pinned, 
   auto mask = [](Box box) { return (uint64_t(1) << box.r) - (uint64_t(1) << box.l); };
   size_t probes = 8*cells + x.size()+y.size();
   size_t n = 0;
+  Outline outline;
+  auto& work = log.outline;
   auto mark = [&](const Draw& d) {
     auto box = bounds(d, screen, width);
-    auto bits = mask(box);
+    auto kind = outline.scan(d, box, screen, work, 32*cells);
+    if (kind == Outline::Exhausted) return false;
     for (int r=box.t; r<box.b; ++r) {
       if (++log.probes > probes) return false;
+      auto bits = kind == Outline::Refine ? outline.edges[r-box.t] : mask(box);
       n += std::popcount(bits & ~rows[r]);
       if (n > limit) return false;
       rows[r] |= bits;
@@ -242,7 +323,10 @@ inline std::optional<Plan> decide(const Frame& base, const StripBuffer& pinned, 
       }
     }
   }
-  if (!y.empty() && result.selected.draws.size() == y.size()) return decline("all_selected");
+  if (!y.empty() && result.selected.draws.size() == y.size()) {
+    if (n > cells/4) return decline("all_selected");
+    log.reason = "full_prep";
+  }
   result.dirty.reserve(n);
   for (int r=0; r<screen.b; ++r)
     for (auto bits=rows[r]; bits; bits &= bits-1)
