@@ -388,6 +388,33 @@ TEST(SceneOpening, AWorkersStateCountsTheGeometryItsKeptRecordsHold) {
                                            << narrowed << " bytes";
 }
 
+/// The test-only switches of D19 (OpenOptions::carry_off, unknown_read) are not in the cache's key:
+/// an open with either is never served from the cache nor kept in it, so it gets the decision it
+/// asked for, and a normal open after it still gets D19 on.
+TEST(SceneOpening, AnOpenWithATestOnlySwitchIsNeverCachedNorServedFromTheCache) {
+  const auto b = std::move(sheets()[1].second);  // the zooming view group: D19 on
+  ASSERT_TRUE(b);
+  SceneCache cache(4);
+  ir::Diagnostics d;
+  const auto on = cache.open(b->file, d);
+  ASSERT_TRUE(on) << messages(d);
+  EXPECT_EQ(on->counts().carry, OpenCounts::Carry::On);
+  OpenOptions off;
+  off.carry_off = true;
+  const auto switched = cache.open(b->file, d, off);
+  ASSERT_TRUE(switched) << messages(d);
+  EXPECT_NE(switched, on);
+  EXPECT_EQ(switched->counts().carry, OpenCounts::Carry::Switched);
+  const auto again = cache.open(b->file, d);
+  EXPECT_EQ(again, on);
+  EXPECT_EQ(again->counts().carry, OpenCounts::Carry::On);
+  SceneCache fresh(4);  // the switched open first: it must not become the key's scene
+  ASSERT_TRUE(fresh.open(b->file, d, off));
+  const auto normal = fresh.open(b->file, d);
+  ASSERT_TRUE(normal) << messages(d);
+  EXPECT_EQ(normal->counts().carry, OpenCounts::Carry::On);
+}
+
 /// The cache's key resolves omitted runtime inputs from the package: the defaults given
 /// explicitly and left implicit are one scene, created once.
 TEST(SceneOpening, ImplicitAndExplicitDefaultInputsAreOneScene) {

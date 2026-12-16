@@ -15,7 +15,8 @@ pass() { n=$((n + 1)); }
 # The binary stand-in. Listing (no device): nine GraphCheck tests, or for a cost filter the cost tests it matches
 # (gtest's patterns as globs), by family: Sizes/GraphCost (twelve), GraphCostWarm (one; STUB_LIST=nowarm drops it),
 # GraphCostWarmCache (one), Threads/GraphCostWarmThreads (three, one per thread count), GraphCostMemory (three;
-# STUB_LIST=nomemory drops them) and Sizes/GraphCostRuns (two; STUB_LIST=noruns drops them). A cost run: a line of what it
+# STUB_LIST=nomemory drops them), Sizes/GraphCostRuns (two; STUB_LIST=noruns drops them) and case (f)'s judge,
+# GraphCost.TimestampsAgainstEstimates (one; STUB_LIST=nojudge drops it). A cost run: a line of what it
 # was handed (its filter, the switches, the cache directories by name and the files the layer's held when it started)
 # and whether it holds the cost lock and is the process the battery's pid file names; then it plays the caches (a file
 # in the layer's directory when it names one; one in the driver's when its switch is on, or always under
@@ -35,6 +36,7 @@ tests+=(GraphCostText.M GraphCostWarmCache.P Threads/GraphCostWarmThreads.T/1 Th
 tests+=(GraphCostMsl.W GraphCostOffline.L)
 [ "${STUB_LIST-}" = nomemory ] || tests+=(GraphCostMemory.F GraphCostMemory.C GraphCostMemory.B)
 [ "${STUB_LIST-}" = noruns ] || tests+=(Sizes/GraphCostRuns.R/2560x1440 Sizes/GraphCostRuns.R/3840x2160)
+[ "${STUB_LIST-}" = nojudge ] || tests+=(GraphCost.TimestampsAgainstEstimates)
 matching() {  # the tests a gtest filter selects
   local IFS=: p t
   for t in "${tests[@]}"; do for p in $1; do [[ "$t" == $p ]] && { echo "$t"; break; }; done; done
@@ -111,7 +113,7 @@ while read -r t; do
     [ "${PALLADION_GRAPH_COST_LAUNCH-}" = first ] && r="  FAILED  "
   [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_PROBE_FAIL-}" = 1 ] && r="  FAILED  "
   case "$t" in
-    Sizes/*|GraphCostMemory.*) ;;
+    Sizes/*|GraphCostMemory.*|GraphCost.TimestampsAgainstEstimates) ;;
     GraphCostMsl.W)
       if [ -n "${PALLADION_GRAPH_COST_MSL_DIR-}" ]; then
         k=12; [ "${STUB_WRITER-}" = short ] && k=11
@@ -408,6 +410,9 @@ if o="$(STUB_LIST=nomemory cost)"; then fail "a listing without GraphCostMemory 
 [[ "$o" == *"lists no GraphCostMemory test"* && "$o" != *"cost executor"* ]] || fail "a missing memory family: $o"; pass
 if o="$(STUB_LIST=noruns cost)"; then fail "a listing without Sizes/GraphCostRuns passed: $o"; fi
 [[ "$o" == *"lists no Sizes/GraphCostRuns test"* && "$o" != *"cost executor"* ]] || fail "a missing runs family: $o"; pass
+#    Case (f)'s judge (the only job that runs it unvalidated) is required by its exact name before any launch.
+if o="$(STUB_LIST=nojudge cost)"; then fail "a listing without GraphCost.TimestampsAgainstEstimates passed: $o"; fi
+[[ "$o" == *"lists no GraphCost.TimestampsAgainstEstimates test"* && "$o" != *"cost executor"* ]] || fail "a missing judge: $o"; pass
 if o="$(STUB_SKIP_FILTER='GraphCostMemory.*' cost)"; then fail "a memory launch whose tests skipped passed: $o"; fi
 [[ "$o" == *"launch 'the memory arms': the cost family GraphCostMemory completed 0 of its 3 tests"* \
    && "$(grep -c 'completed 0 of its' <<<"$o")" = 1 ]] || fail "the memory launch skipped: $o"; pass
@@ -461,7 +466,7 @@ want_launches+='warming, caches off, unsalted again|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, the directory the previous launch filled, salted|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, unsalted|warming, driver cache on, unsalted again|'
 [ "$gpu" = metal ] && want_launches+="library from data, salted|"
-want_launches+='the kernels|the memory arms|the runs (L8)|'
+want_launches+='the kernels|the memory arms|the runs (L8)|the judge (case f)|'
 [ "$launches" = "$want_launches" ] || fail "the launches: '$launches'"
 [[ "$o" == *"graph-cost $gpu: every launch runs with the Vulkan loader's implicit layers disabled"*"every implicit Vulkan layer off"* ]] || fail "the implicit layers' line: $o"
 nl=$(tr -cd '|' <<<"$want_launches" | wc -c | tr -d ' ')
@@ -474,6 +479,7 @@ want_ran+="GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarmCache.P GraphC
 for t in A B C D; do for i in 0 1 2; do want_ran+="Sizes/GraphCost.$t/$i "; done; done
 want_ran+="GraphCostMemory.F GraphCostMemory.C GraphCostMemory.B "
 want_ran+="Sizes/GraphCostRuns.R/2560x1440 Sizes/GraphCostRuns.R/3840x2160 "
+want_ran+="GraphCost.TimestampsAgainstEstimates "
 [ "$ran" = "$want_ran" ] || fail "the tests each launch ran: '$ran'"
 #    The layer's cache: the same directory, empty at the first launch, holding what the earlier one wrote at the next.
 for want in "launch=first layer=graph-cost-layer-cache layerfiles=0 " "launch=second layer=graph-cost-layer-cache layerfiles=1 " \
@@ -547,10 +553,10 @@ if [ "$gpu" = metal ]; then
 fi
 pass
 
-# 11. Every warming launch's dispatches wrote the same bytes (every launch but the kernels', the memory arms' and the
-#     runs'): one digest across them, said once; one launch's digest
+# 11. Every warming launch's dispatches wrote the same bytes (every launch but the kernels', the memory arms', the
+#     runs' and the judge's): one digest across them, said once; one launch's digest
 #     differing, or no digest at all, fails the run by name.
-[[ "$o" == *"graph-cost $gpu warming: every launch's dispatches wrote the same bytes (digest 0123456789abcdef, $((nl - 3 - $([ "$gpu" = metal ] && echo 3 || echo 0))) launches)"* ]] \
+[[ "$o" == *"graph-cost $gpu warming: every launch's dispatches wrote the same bytes (digest 0123456789abcdef, $((nl - 4 - $([ "$gpu" = metal ] && echo 3 || echo 0))) launches)"* ]] \
   || fail "the digest line: $o"
 if o4="$(STUB_DIGEST_FILTER='Threads/GraphCostWarmThreads.*/4' cost)"; then fail "differing digests passed: $o4"; fi
 [[ "$o4" == *"the warming launches' dispatches differ in what they wrote"* && "$o4" == *"1 fedcba9876543210"* ]] \

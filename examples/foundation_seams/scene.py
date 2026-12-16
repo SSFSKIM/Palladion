@@ -130,7 +130,7 @@ stray.node.translation = (12.0, 0.0, 0.0)
 # z = (x^2 + y^2) / 2.5 over a square, traced to ExprIR and evaluated by the preset's
 # expression evaluator. A mid-rough teal dielectric with a touch of metal.
 bowl = ParametricSurface(lambda u, v: (u, v, (u * u + v * v) / 2.5), u_range=(-1.1, 1.1), v_range=(-1.1, 1.1),
-                         resolution=(40, 40), color=TEAL, metalness=0.1, roughness=0.35, key="bowl")
+                         resolution=(39, 39), color=TEAL, metalness=0.1, roughness=0.35, key="bowl")
 bowl.node.double_sided = True
 
 # The card: an equation on a rounded backing, stood upright behind the surface and turned to

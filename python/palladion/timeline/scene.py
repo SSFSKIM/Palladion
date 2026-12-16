@@ -670,8 +670,9 @@ class Scene:
             handles = _emitted(list(self._handles) + self._timeline_handles())
             for m in handles:
                 m._hand_over()
-            for item in self._timeline_items():
-                item._prepare()
+            from .lens import prepare_items
+
+            prepare_items(self._timeline_items())
             handles = _emitted(list(self._handles) + self._timeline_handles())  # with what a prepare declared
         for m in handles:
             refuse_off_plane(m)

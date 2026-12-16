@@ -23,6 +23,7 @@ mod boxtree;
 mod layout;
 mod math;
 pub mod outline;
+mod paragraph;
 #[doc(hidden)]
 pub mod phases;
 mod spec;
@@ -32,6 +33,7 @@ mod texclass_table;
 mod script_chars_table;
 mod texspace;
 mod text;
+mod textmode;
 mod world;
 
 pub use math::MAX_SOURCE_BYTES;
@@ -382,6 +384,7 @@ pub fn debug_typst(tex: &str) -> Result<String, TsError> {
     match emitter::convert(tex) {
         Ok(c) => Ok(c.typst),
         Err(emitter::ConvertFailure::Convert(m)) => Err(TsError::new(ErrorKind::Convert, m)),
+        Err(emitter::ConvertFailure::Compile(m)) => Err(TsError::new(ErrorKind::Compile, m)),
         Err(emitter::ConvertFailure::Limit(l)) => Err(TsError::new(ErrorKind::Limit, format!("{l:?}"))),
     }
 }

@@ -1,0 +1,5 @@
+case hO~4 row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]
+steps [['add', 0, 0], ['play', 0, 4], ['wait', 4, 14]]
+rel 1-2 sdk 1-2 (2 fr):
+   first BOX c 6.4px rel=[+0.000,+2.000,+1.818,+1.575] sdk=[+0.000,+2.000,+1.866,+1.616]
+   last  BOX c 20.1px rel=[+0.000,+2.000,+2.315,+2.005] sdk=[+0.000,+2.000,+2.464,+2.134]

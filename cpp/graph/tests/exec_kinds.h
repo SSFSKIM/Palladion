@@ -28,6 +28,13 @@ std::shared_ptr<const gpu::ShaderModule> module(const std::string& id, bool no_c
 
 UseTemplate use(SlotRef s, gpu::Access a, std::uint32_t stages, std::uint16_t parts = 0, bool accumulate = false,
                 std::uint16_t part = 0);
+/// PLACEHOLDER estimate, not measured (the plan's Cost row): 10 us a dispatch and 0.5 ns a texel of the work's raster
+/// (the lowering's count `texels`). Every test implementation and stand-in declares it on each pass that dispatches or
+/// draws, so apple_tile, which refuses a compute dispatch with no estimate, lowers them; real coefficients come from
+/// graph-cost's sweep of an engine implementation, and none of these is one. The fixed term stays under the smallest
+/// value of dispatch_ns's sweep (100 us), with room for 64 by 64 to 160 by 160 rasters.
+Cost placeholder_cost();
+/// A pass template; one that is no Copy or Fill carries placeholder_cost().
 PassTemplate pass(std::string name, gpu::PassKind k, std::vector<UseTemplate> uses, Axis repeat = Axis::None);
 SlotTemplate bytes(std::string role, gpu::Memory m = gpu::Memory::Scratch);
 SlotTemplate texture(std::string role, gpu::Format f, std::uint32_t usage, std::uint32_t samples = 1);
@@ -90,6 +97,9 @@ struct ExecOptions {
   /// fragments compute any rectangle), and so does t.fuse.tint_offset unless `regional_fused` is false.
   bool regional = false;
   bool regional_fused = true;
+  /// The graph tuning fields (register_graph_tuning); false leaves a registry with none, whose plans read every field at
+  /// its fallback.
+  bool tuning = true;
   /// For a kind it answers, the implementation registered in place of the usual one (a seeded bad implementation).
   std::function<std::optional<Implementation>(const std::string& kind)> replace;
   /// Called with the id and the executable of each implementation and fused form register_exec (or, for a world of
@@ -109,6 +119,11 @@ struct ExecOptions {
 /// and the graph tuning fields. t.ids_shared (reuse shared) and t.ids_offset are pointwise kinds with an ids port, in
 /// form t.ids.
 void register_exec(Registry& r, const ExecOptions& o = {});
+
+/// An ExecOptions::wrap that declares own slot `slot` of implementation `id`'s fragments lifetime-local
+/// (SlotTemplate::lifetime_local), then calls `then`.
+std::function<void(const std::string& id, Executable&)> lifetime_local(
+    std::string id, std::uint32_t slot, std::function<void(const std::string& id, Executable&)> then = {});
 
 /// Today's kinds (today.h), the engine's forms, and stand-in implementations of the present passes' shape for both
 /// classes, with t.denoise (stage 3, spreading: the view of its step and, on a list port that reads other frames, the
@@ -153,6 +168,7 @@ struct Planned {
   Canonical canonical;
   std::shared_ptr<const Plan> plan;
   std::string error;
+  std::optional<Refusal> refusal;  // Lowered::refusal
 };
 Planned plan_of(const Graph& g, const ResolvedPreset& p, const Registry& r);
 
