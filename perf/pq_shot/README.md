@@ -17,6 +17,20 @@ for the same reuse:
   expression. The final words may all change together. This is useful only if getting the
   program costs less than the work it replaces over the **whole** job.
 
+## Follow-ups, with distinct numerical domains
+
+* [Strict winding compiler](winding.md) — an end-to-end alternative using
+  [the sample lattice](lattice.md) to emit a sparse derivative instead of
+  sorting sample intersections. Both packed palettes verified. The
+  [actor-space field](actors.md) was a competing solution to parallax;
+  stop merged packets, which enlarge the uncertain region.
+* [Eight-step exposures](exposure.md) — overlapping span streams rather
+  than independent pictures. Reuse colour evaluations locally; building
+  a persistent dictionary of joint tuples loses on the dense case.
+* [Actual strip observer](observe.md) — zero spills on six real positions.
+  The [finite-slot experiment](finite.md) and [exact continuation](peel.md)
+  characterize a risk under stress, not grounds for a production fork.
+
 ## Experiment, not a render preset
 
 From git `5197ba019`, W-math (all 120 positions of the captured Manim play) and W-illus

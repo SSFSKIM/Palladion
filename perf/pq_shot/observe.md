@@ -3,6 +3,8 @@
 **No on six inspected positions. Stop the general quality fork here.** The
 advisor reported the following on 2026-12-16 UTC (performance-quality
 message d0905098:130), running `578cb6585:cpp/media/tests/sparse/observe.cpp`.
+The log, reproduction commands and projected IR keys are at
+`c89a9d069:cpp/media/tests/sparse/OBSERVE.md`.
 I verified its source and that the observer is byte-identical to the header
 here (blob e192b35e6); the counts are the advisor's run, not independently
 repeated. In each case the input was the complete fresh Hybrid64 first step
