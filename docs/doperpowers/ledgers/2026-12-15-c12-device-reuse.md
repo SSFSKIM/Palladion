@@ -561,3 +561,37 @@ RGBA or 3,110,400 NV12, and the same four tight-stream hashes as both
 previous cut policies. Peak here excludes all queued encoder inputs,
 kernel pipes and codec internals. No reduction in raw bytes processed
 or evidence that FFV1 is the right choice for an accelerated master.
+
+### Sort only the covered samples of short tails
+
+Private `37bc1f5c2` over the stationary-capture control `b891c133a`.
+Run `ViewSoftware.ShareStatic` on validated software Vulkan at 320×180.
+On Movers f17, 69,771 of the 69,997 paired tickets had 9–32 links.
+None in that bucket covered all four samples on every link. Keep the
+other buckets and the unpaired control unchanged. During the serial
+link walk count each coverage bit independently in a packed byte.
+Scatter into four separate permutations. Eight lanes per sample
+compare only up to its own padded extent; the group synchronizes
+through the largest. Check visibility before deduplicating, as before.
+
+The serial control `0f7781485` failed all three strict work reductions
+in both storage modes. Using the same list lengths and mask populations,
+per-dispatch counters summed over the eight views give the following
+algorithmic counts (not hardware counters or timings):
+
+| 9–32 links only | Serial | Compact |
+|---|---:|---:|
+| Fold visits before the opaque test | 4,268,720 | 1,094,958 |
+| Compare-exchange slots, including padding | 36,464,960 | 3,223,304 |
+| Group barriers excluding instrumentation | 3,790,828 | 489,810 |
+
+Both storage modes matched fresh linear bits, packed pixels and opening
+IDs, including refitting and the short-capture retry. Checked tiebreaks,
+disocclusion and full-coverage controls around 8/9, 16/17 and 32/33,
+plus the existing 4097-hidden-link discard and fresh fallback. Trace
+passed. Independent review found no material issue. No native run.
+Dense lists save **no** compare slots. The new kernel adds prefix and
+scatter work and raises group storage from 768 to 1,676 bytes. The
+diagnostic adds eight atomics per ticket and 32 bytes per view per
+report copy; strip it before considering timing. Compare on fresh
+raster as well before deciding whether to couple this to reuse.
