@@ -35,14 +35,17 @@ set(_pld_loop_model_shards 16)
 # whole, the slowest shard 595 s.
 # The coverage run's budget (the coordinator's bar, as ruled at 15:55Z on 2026-12-16): the whole model under ASan at or
 # below 850 core-seconds, raised from about 450-600 so per-world budgets could meet the coverage assertion; no single
-# world past 200 core-seconds. Measured at f4ef1e9c6 on palladion-eng1 (16 vCPUs, the preset's 8 ctest jobs, nothing
-# else of this lane running there; other users' load not controlled): 149 s whole, 728 core-seconds summed over the
-# tests. Per world (core-seconds): edit-parks-behind-master 149 (its whole space), edit-reserve-forms 78 (none/2 at a
+# world past 200 core-seconds, both judged on palladion-eng1 (AMD EPYC 9B45, Zen 5), where the bar was set. Measured at
+# f4ef1e9c6 on palladion-eng1 (16 vCPUs, the preset's 8 ctest jobs, nothing else of this lane running there; other
+# users' load not controlled): 149 s whole, 728 core-seconds summed over the tests. Per world (core-seconds): edit-parks-behind-master 149 (its whole space), edit-reserve-forms 78 (none/2 at a
 # million), cross-instance-reader 70, queued-x-stage-y/early-room-retired 64, empty-after-refusal 32 (its whole space),
 # pack-quarantine-retry 30, lent-master-over-backlog 27, producer-parks-under-waiting-winner 24, pool-lends-larger-chunk
 # 22, winner-on-producer-waiting-on-claim 20, winner-on-two-neighbours 20, winner-reads-submitted-sibling keep-clean 15;
 # the other 95 tests 177 together. The two costliest run as tests of their own (below); the slowest test is
-# edit-parks-behind-master's own at 149 s. Release at the same head: 111 s whole.
+# edit-parks-behind-master's own at 149 s. Release at the same head: 111 s whole. At 783239ea2 (the third form's worlds
+# added, about 10 core-seconds together): 729 core-seconds on palladion-eng1, the largest world edit-parks-behind-master
+# at 158; the same tree on palladion-eng3 (AMD EPYC 7B13, Zen 3) 1,024 and 216, a ratio of 1.40: a figure measured on
+# palladion-eng3 is divided by 1.40 before it is judged against the bar.
 if(PALLADION_SANITIZE)
   set(_pld_loop_shard_timeout 1800)
   set(_pld_loop_shard_env PLD_LOOP_MODEL_COVERAGE=1)
