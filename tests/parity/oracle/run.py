@@ -21,7 +21,7 @@ subject itself) and a fade-transform's copy (`<key>.target.<i>`, a matching tran
 as its target's copy (`t'`); a family morph's pairs (`<key>.morph.<i>`, the adapter's `morph_groups`) as the
 subject's members in order, `unknown:morph-pairs` where they cannot be matched; `?` entries are left out on both
 sides. Frames compared: every frame, inside plays too, on what paints (`shown`). Where the two
-sides draw different counts of frames (the SDK's exact clock against Manim's arithmetic), each item of the root
+sides draw different counts of frames (the SDK on the exact clock against Manim's arithmetic), each item of the root
 `Sequential` is compared from its own start over the frames both draw (`_segments`): a difference there is
 `differs`; items of unequal length and no difference are `unknown:frame-count`.
 
@@ -702,7 +702,8 @@ def main():
         p.add_argument(k, required=True)
     p.add_argument("--adapter", choices=("list", "spans"), required=True)
     p.add_argument("--pld-ir")
-    p.add_argument("--clock", default="exact")
+    p.add_argument("--clock", choices=("exact", "manim", "auto"), default="auto",
+                   help="the SDK side's frame clock (adapter.py's --clock); auto: manim unless the case pins an item")
     p.add_argument("--workers", type=int, default=16)
     c = sub.add_parser("compare")
     for k in ("--cases", "--release", "--sdk", "--out"):
@@ -724,7 +725,8 @@ def main():
         rp.add_argument(k, required=True)
     rp.add_argument("--pld-ir")
     rp.add_argument("--adapter", choices=("list", "spans"), help="only the goldens of this adapter")
-    rp.add_argument("--clock", default="exact", help="for a golden whose SDK record names no clock")
+    rp.add_argument("--clock", default="exact", help="for a golden whose SDK record names no clock (recorded before "
+                                                      "records named one, on the adapter's then default, exact)")
     rp.add_argument("--workers", type=int, default=4)
     a = ap.parse_args()
     if a.cmd == "replay":

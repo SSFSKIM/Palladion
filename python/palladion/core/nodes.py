@@ -13,10 +13,12 @@ Python callable is never stored: trace it into an Expr, or sample it at build ti
 
 from __future__ import annotations
 
+import decimal
 import functools
 import inspect
 import itertools
 import math
+import numbers
 import operator
 import re
 from collections.abc import Callable, Mapping
@@ -29,6 +31,7 @@ from palladion.core.properties import UNSET
 from palladion.core.timing import site_of
 from palladion.expr import Expr, call_site, lift, param, read, trace
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 
 P = fb.PropertyId
 
@@ -898,7 +901,45 @@ class TextStyle:
     italic: bool = False
     # A Text's distance from one line's baseline to the next, in em; None sets the lines at
     # the face's own gap and writes nothing, so the package is the bytes it was without it.
+    # The package and a measure request take it through `line_gap_em`.
     line_gap: float | None = None
+
+
+def line_gap_em(gap):
+    """`TextStyle.line_gap` as the package and a measure request take it: None for unset and
+    for a zero of any kind (the face's own gap, so the bytes are a text's without one); a
+    float for a real number (Python's, NumPy's, a `Fraction` or a `Decimal`, a 0-d array's,
+    a constant expression's); an expression that varies as it is, refused where it is read
+    as a number. A gap that is no real number (a Boolean, a Boolean expression, a complex
+    number, a string, anything else) is refused by name: a Boolean's 1 or 0 is no distance."""
+    if gap is None:
+        return None
+    v, seen = gap, set()
+    while isinstance(v, np.ndarray) and v.ndim == 0 and id(v) not in seen:  # a 0-d array: what it holds
+        seen.add(id(v))
+        v = v.item()
+    if isinstance(v, Expr):
+        if v.type == fb.ExprType.F64:
+            if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
+                return v
+            v = float(v)
+            return v if v != 0 else None
+        what = f"a {'Boolean' if v.type == fb.ExprType.Bool else 'tuple'} expression ({v._shown()})"
+    elif isinstance(v, (numbers.Real, decimal.Decimal)) and not isinstance(v, (bool, np.bool_)):
+        v = float(v)
+        return v if v != 0 else None
+    else:
+        what = "a Boolean" if isinstance(v, (bool, np.bool_)) else f"a {type(v).__name__}"
+    file, line = call_site()
+    raise LineGapRefused(
+        "TYPESET_INVALID",
+        f"TextStyle(line_gap={gap!r}) is {what}, and a line gap is a distance in em from one baseline to the "
+        "next: give `line_gap` a real number (None, or 0, for the face's own gap).", file, line)
+
+
+class LineGapRefused(DiagnosticError, TypeError):
+    """A `TextStyle.line_gap` that is no number (`line_gap_em`): TYPESET_INVALID, as the build
+    refuses a negative one, and a TypeError as the refusal of a value of the wrong kind."""
 
 
 class Text(_Shape):
@@ -1310,7 +1351,7 @@ class Surface(Node):
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
                                 "old name")
             samples = resolution
-            _warn_resolution_keyword(resolution)
+            _warn_resolution_keyword(f"Surface(resolution={resolution!r})")
         super().__init__(*children, **kw)
         self.double_sided = bool(double_sided)
         if fn is not None:
@@ -1325,6 +1366,17 @@ class Surface(Node):
             self.mesh = (_array(positions, np.float64, "positions").reshape(-1),
                          _array(indices, np.uint32, "indices").reshape(-1))
 
+    @property
+    def resolution(self) -> tuple[int, int]:
+        """The old name of `samples`, read and written as it, with the warning on a write."""
+        return self.samples
+
+    @resolution.setter
+    def resolution(self, value) -> None:
+        written = f"surface.resolution = {value!r}"
+        _warn_resolution_keyword(written)
+        self.samples = surface_counts(value, 2, "samples", written=written)
+
 
 class SurfaceKeywordWarning(UserWarning):
     """SURFACE_RESOLUTION_KEYWORD (a registered warning code, cpp/ir/diagnostics/), at the
@@ -1335,7 +1387,7 @@ class SurfaceKeywordWarning(UserWarning):
         super().__init__(f"{self.code}: {message}")
 
 
-def _warn_resolution_keyword(resolution) -> None:
+def _warn_resolution_keyword(written: str) -> None:
     import warnings
 
     from palladion.ir.diagnostics import registry
@@ -1343,7 +1395,7 @@ def _warn_resolution_keyword(resolution) -> None:
     file, line = call_site()
     fix = registry()["SURFACE_RESOLUTION_KEYWORD"].fix
     warnings.warn_explicit(SurfaceKeywordWarning(
-        f"Surface(resolution={resolution!r}) on the core node counts samples (grid vertices), not Manim's faces. "
+        f"{written} on the core node counts samples (grid vertices), not Manim's faces. "
         f"Fix: {fix}"), SurfaceKeywordWarning, file, line)
 
 
@@ -1360,23 +1412,22 @@ def surface_counts(value, least: int, keyword: str, *, written: str | None = Non
         nu, nv = pair
     except (TypeError, ValueError):
         nu = nv = None
-    out = []
-    for name, n in (("u", nu), ("v", nv)):
+    for n in (nu, nv):
         if isinstance(n, bool) or not isinstance(n, (int, np.integer)):
             file, line = call_site()
             raise DiagnosticError("SURFACE_RESOLUTION_INVALID", f"{written}: {keyword} is a whole number of {unit}, "
                                   f"or a pair of them along u and v, not {value!r}.", file, line)
-        if n < least:
-            file, line = call_site()
-            fixed = (least, nv) if name == "u" else (nu, least)
-            manim = (" Manim's Surface draws nothing with no face along a direction, and here a surface has at "
-                     "least one each way: give it one, or leave the surface out of the scene."
-                     if least == 1 and n == 0 else "")
-            raise DiagnosticError("SURFACE_RESOLUTION_INVALID", f"{written}: {n} {unit} along {name}, and a surface "
-                                  f"has at least {least} each way: write {keyword}=({fixed[0]}, {fixed[1]}).{manim}",
-                                  file, line)
-        out.append(int(n))
-    return out[0], out[1]
+    short = [(name, int(n)) for name, n in (("u", nu), ("v", nv)) if n < least]
+    if short:  # the count it names raises every short one, so it builds as written
+        file, line = call_site()
+        fixed = tuple(max(int(n), least) for n in (nu, nv))
+        where = " and ".join(f"{n} {unit} along {name}" for name, n in short)
+        manim = (" Manim's Surface draws nothing with no face along a direction, and here a surface has at "
+                 "least one each way: give it one, or leave the surface out of the scene."
+                 if least == 1 and any(n == 0 for _, n in short) else "")
+        raise DiagnosticError("SURFACE_RESOLUTION_INVALID", f"{written}: {where}, and a surface has at least "
+                              f"{least} each way: write {keyword}=({fixed[0]}, {fixed[1]}).{manim}", file, line)
+    return int(nu), int(nv)
 
 
 class Camera(Node):

@@ -1,0 +1,3 @@
+case hB-10fps row equal frames rel 21 sdk 21 segs [((0, 21), (0, 21))]
+steps [['add', 0, 0], ['play', 0, 1], ['play', 1, 11], ['wait', 11, 21]]
+clock manim

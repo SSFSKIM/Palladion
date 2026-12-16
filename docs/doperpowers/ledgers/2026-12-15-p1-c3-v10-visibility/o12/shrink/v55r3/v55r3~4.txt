@@ -1,0 +1,2 @@
+case v55r3~4 row equal frames rel 33 sdk 33 segs [((0, 33), (0, 33))]
+steps [['add', 0, 0], ['play', 0, 13], ['play', 13, 23], ['wait', 23, 33]]

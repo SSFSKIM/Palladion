@@ -1,0 +1,18 @@
+{
+  "project": "linalg-u4c01-determinants",
+  "scene": "S02_RulesOneTwo",
+  "translation_sdk": "b60c79f4b",
+  "translation_sha256": "f98d32758f928cab7e1665f5a6c554dbafa2c13bff62d87201940392ced0d069",
+  "frames": 1412,
+  "fps": 30,
+  "size": [
+    1920,
+    1080
+  ],
+  "max_reference_pts_offset_frames": 0.009766,
+  "reference_sha256": {
+    "scenes.py": "78cd676790dff1c0db5aaa6193fb6f198f375085ed3d6bb2b963e8732cefefba",
+    "style.py": "ba64112ed0766e655d2730d0fc8ca12c725dfda43ed5961f98a79a66ae9e7851",
+    "media/videos/scenes/1080p30/S02_RulesOneTwo.mp4": "1be5332b310d7369154ce17b9da6e1c333641b292b0e909afa28e6434e345697"
+  }
+}

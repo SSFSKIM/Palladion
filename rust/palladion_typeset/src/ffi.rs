@@ -7,7 +7,37 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{Batch, Content, ErrorKind, LayoutNode, Leaf, Output, Request, TextRequest};
 
-pub const ABI_VERSION: u32 = 7;
+/// The C interface's version: `PLD_TS_ABI_VERSION` in `include/palladion_typeset.h`, the one
+/// place it is written, read from the header as the crate compiles (`header_abi_version`).
+/// The library reports it (`pld_typeset_abi_version`, `PldTsOutput.abi_version`), and the
+/// C link test checks what it reports against the header a C++ caller compiles with.
+pub const ABI_VERSION: u32 = header_abi_version(include_str!("../include/palladion_typeset.h"));
+
+/// The number of the header's `#define PLD_TS_ABI_VERSION <n>u` line; a header without one,
+/// or with no digits after it, fails the build.
+const fn header_abi_version(header: &str) -> u32 {
+    let h = header.as_bytes();
+    let key = b"#define PLD_TS_ABI_VERSION ";
+    let mut i = 0;
+    while i + key.len() <= h.len() {
+        let mut j = 0;
+        while j < key.len() && h[i + j] == key[j] {
+            j += 1;
+        }
+        if j == key.len() {
+            let mut k = i + j;
+            let mut n: u32 = 0;
+            while k < h.len() && h[k].is_ascii_digit() {
+                n = n * 10 + (h[k] - b'0') as u32;
+                k += 1;
+            }
+            assert!(k > i + j, "PLD_TS_ABI_VERSION has no number in the header");
+            return n;
+        }
+        i += 1;
+    }
+    panic!("the header defines no PLD_TS_ABI_VERSION")
+}
 
 pub const PLD_TS_MATH: u32 = 1;
 pub const PLD_TS_TEXT: u32 = 2;
@@ -537,6 +567,14 @@ mod tests {
 
     use super::*;
     use crate::{Item, LayoutBox, Outline, Path, SyntaxNode};
+
+    #[test]
+    fn the_abi_version_is_the_headers_define() {
+        let sample = "/* 6: older */\n#define PLD_TS_ABI_VERSION 12u\n#define PLD_TS_NONE 0u\n";
+        assert_eq!(header_abi_version(sample), 12);
+        let header = include_str!("../include/palladion_typeset.h");
+        assert!(header.contains(&format!("#define PLD_TS_ABI_VERSION {ABI_VERSION}u\n")));
+    }
 
     fn content(n: u32) -> Content {
         Content {

@@ -1,0 +1,44 @@
+hT-shift release frames 41 evaluated 42
+0 rel [-3.0, 1.0, 2.0, 2.0] sdk [np.float64(-3.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+1 rel [-2.9894, 1.0, 2.0, 2.0] sdk [np.float64(-2.9894), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+2 rel [-2.9629, 1.0, 2.0, 2.0] sdk [np.float64(-2.9629), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+3 rel [-2.9004, 1.0, 2.0, 2.0] sdk [np.float64(-2.9004), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+4 rel [-2.7704, 1.0, 2.0, 2.0] sdk [np.float64(-2.7704), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+5 rel [-2.56, 1.0, 2.0, 2.0] sdk [np.float64(-2.56), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+6 rel [-2.3263, 1.0, 2.0, 2.0] sdk [np.float64(-2.3263), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+7 rel [-2.1542, 1.0, 2.0, 2.0] sdk [np.float64(-2.1542), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+8 rel [-2.0621, 1.0, 2.0, 2.0] sdk [np.float64(-2.0621), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+9 rel [-2.0209, 1.0, 2.0, 2.0] sdk [np.float64(-2.0209), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+10 rel [-2.0041, 1.0, 2.0, 2.0] sdk [np.float64(-2.0041), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+11 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+12 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+13 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+14 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+15 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+16 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+17 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+18 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+19 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+20 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+21 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+22 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+23 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+24 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+25 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+26 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+27 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+28 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+29 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+30 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+31 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+32 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+33 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+34 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+35 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+36 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+37 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+38 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+39 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+40 rel [-2.0, 1.0, 2.0, 2.0] sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 0.00px
+41 rel None sdk [np.float64(-2.0), np.float64(1.0), np.float64(2.0), np.float64(2.0)] 
+clock manim

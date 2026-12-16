@@ -35,6 +35,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from palladion.core.nodes import line_gap_em
 from palladion.ir import schema_fb as fb
 
 from .frame import add, authored, frame_of
@@ -248,7 +249,8 @@ class Typeset(VectorFamily, Mobject):
         node = self.node
         engine = "tex" if getattr(node, "engine", fb.TexEngine.Typst) == fb.TexEngine.Tex else "typst"
         st = node.style
-        return TypesetRequest(self._KIND, node.source, engine, st.font_family, st.weight, st.italic, st.line_gap)
+        return TypesetRequest(self._KIND, node.source, engine, st.font_family, st.weight, st.italic,
+                              line_gap_em(st.line_gap))
 
     def ink_box(self) -> tuple[float, float, float, float]:
         """The ink box in the node's own coordinates, in units (the provider's em box times the em);

@@ -12,6 +12,7 @@ from fractions import Fraction
 import pytest
 
 from palladion.animation.updaters import UpdaterRefused
+from palladion.compat.tests.remedy import refusal, remedy
 from palladion.core import Group, Scene, StepTrail, Tracker, Updater
 from palladion.plot.trail import dissipation_keep, trail
 
@@ -311,15 +312,14 @@ def test_a_traced_path_held_in_a_bake_is_refused_with_the_remedy_that_builds(pld
         return s, line, fade
 
     s, line, fade = scene(lambda path: ())
-    with pytest.raises(UpdaterRefused) as info:
-        bake.record(s)
-    assert str(info.value) == (
+    text = refusal(lambda: bake.record(s), UpdaterRefused)
+    assert text == (
         f"The TracedPath made at test_trail.py:{line} traces its point in Python here, and FadeOut at "
         f"test_trail.py:{fade.site[1]} suspends it within its time on the scene: a bake does not step around a hold "
         "yet. Where it has no more to trace after that play, end it right before the play: `ClearUpdaters(path)` "
         "there in the timeline.")
 
-    s, line, fade = scene(lambda path: (palladion.ClearUpdaters(path),))
+    s, line, fade = scene(lambda path: (remedy(text, "ClearUpdaters(", path=path),))  # as worded
     bake.provide(s, bake.record(s))
     visible: list = []
     held, drawn = _traced(pld_ir_build, tmp_path, s, visible)
@@ -328,13 +328,29 @@ def test_a_traced_path_held_in_a_bake_is_refused_with_the_remedy_that_builds(pld
     assert all(visible[:20]) and not visible[20]  # the fade takes it off at its end
 
 
+def _added_after_the_play(held, drawn, visible, at) -> None:
+    """What a path added right after a one-second play at 10 fps draws, tracing a point that
+    stands at `at`: nothing through the play, then the point from the frame after it, its
+    trail one segment longer each frame, on the scene from its Add."""
+    assert len(held) == len(drawn) == len(visible) == 14, (held, drawn)
+    assert drawn[:11] == [(0, 0)] * 11 and drawn[11:] == [(1, 1), (1, 2), (1, 3)], drawn
+    assert held[11:] == [at] * 3, held
+    assert visible == [False] * 10 + [True] * 4, visible
+
+
+def _traced_throughout(held, drawn, visible, at) -> None:
+    """What a path on the scene from the start draws, tracing a point that stands at `at`."""
+    assert len(held) == len(drawn) == len(visible) == 14, (held, drawn)
+    assert held[1:] == [at] * 13 and drawn[1:] == [(1, f) for f in range(1, 14)], (held, drawn)
+    assert all(visible), visible
+
+
 def test_a_traced_path_of_a_copys_target_is_refused_and_added_after_the_copy_it_builds(pld_ir_build, tmp_path) -> None:
     # TransformFromCopy draws its target through the morph: Manim's moves from the source's place
     # to its own, and here it holds its own place, so a trail of it would keep points Manim's
     # never takes. Refused, naming the path by its line; added after the play, as the remedy
     # says, it traces the target where it stands.
     import palladion
-    from palladion.animation import Add
     from palladion.theme import LEFT, RIGHT
     from palladion.timeline import Scene as ManimScene, Sequential, Wait
 
@@ -345,10 +361,9 @@ def test_a_traced_path_of_a_copys_target_is_refused_and_added_after_the_copy_it_
     s = ManimScene(fps=10)
     s.add(src, path)
     s.timeline = Sequential(copy, Wait(0.3))
-    with pytest.raises(UpdaterRefused) as info:
-        s.to_wire()
+    text = refusal(s.to_wire, UpdaterRefused)
     play = f"TransformFromCopy at test_trail.py:{copy.site[1]}"
-    assert str(info.value) == (
+    assert text == (
         f"The TracedPath made at test_trail.py:{line} reads {tgt!r} while TransformFromCopy({src!r}, {tgt!r}) at "
         f"test_trail.py:{copy.site[1]} draws it through its morph, and its trail keeps every point it takes, so it "
         f"keeps after the play what it read there: Manim's {tgt!r} starts at {src!r}'s place and style and morphs "
@@ -360,12 +375,12 @@ def test_a_traced_path_of_a_copys_target_is_refused_and_added_after_the_copy_it_
     path = palladion.TracedPath(tgt.get_center)
     s = ManimScene(fps=10)
     s.add(src)
-    s.timeline = Sequential(palladion.TransformFromCopy(src, tgt), Add(path), Wait(0.3))
-    held, drawn = _traced(pld_ir_build, tmp_path, s)
+    s.timeline = Sequential(palladion.TransformFromCopy(src, tgt), remedy(text, "Add(", path=path), Wait(0.3))
+    visible: list = []
+    held, drawn = _traced(pld_ir_build, tmp_path, s, visible)
     # what the remedy draws: nothing through the play (Manim's line from x = -2 to 2 left out, as it says), then
     # the target where it stands, from the frame after the play
-    assert len(held) == 14 and all(d == (0, 0) for d in drawn[:11]), drawn
-    assert all(h == (2.0, 0.0) for h in held[11:]) and drawn[13] == (1, 3), (held, drawn)
+    _added_after_the_play(held, drawn, visible, (2.0, 0.0))
 
 
 def test_a_traced_path_no_frame_samples_builds_and_draws_nothing(pld_ir_build, tmp_path) -> None:
@@ -380,3 +395,138 @@ def test_a_traced_path_no_frame_samples_builds_and_draws_nothing(pld_ir_build, t
     kinds: list = []
     held, drawn = _traced(pld_ir_build, tmp_path, s, kinds=kinds)
     assert len(held) == 11 and set(kinds) == {"PathResource"}, kinds  # the empty path, not a trail
+
+
+@pytest.mark.parametrize("after", [False, True], ids=["during", "after"])
+def test_a_traced_path_of_a_replaced_source_is_refused_and_each_remedy_builds_as_worded(
+        pld_ir_build, tmp_path, after) -> None:
+    # ReplacementTransform draws its source through the morph, and Manim's source keeps the
+    # target's place after it. A trail of the source is refused: read after the play, with the
+    # remedy of tracing the target (which then follows the target throughout, as it says); read
+    # only during it, with the remedy of adding the path after the play, tracing the target.
+    import palladion
+    from palladion.theme import LEFT, RIGHT
+    from palladion.timeline import Scene as ManimScene, Sequential, Wait
+
+    def pair():
+        return palladion.Square().shift(2 * LEFT), palladion.Square().shift(2 * RIGHT)
+
+    src, tgt = pair()
+    path = palladion.TracedPath(src.get_center)
+    line = sys._getframe().f_lineno - 1
+    replace = palladion.ReplacementTransform(src, tgt)
+    s = ManimScene(fps=10)
+    s.add(src, path)
+    s.timeline = Sequential(replace, Wait(0.3)) if after else Sequential(replace)
+    text = refusal(s.to_wire, UpdaterRefused)
+    play = f"ReplacementTransform({src!r}, {tgt!r}) at test_trail.py:{replace.site[1]}"
+    head = f"The TracedPath made at test_trail.py:{line} reads {src!r}"
+    visible: list = []
+    if after:
+        assert text == (
+            f"{head} after {play}: Manim's {src!r} keeps {tgt!r}'s place and style from then on, and here it keeps "
+            f"its own. Read {tgt!r} in the function it traces instead. The trace then follows {tgt!r} before and "
+            f"during the play as well, where Manim's follows {src!r} up to the play's end.")
+        src, tgt = pair()
+        path = palladion.TracedPath(tgt.get_center)  # the remedy, as worded
+        s = ManimScene(fps=10)
+        s.add(src, path)
+        s.timeline = Sequential(palladion.ReplacementTransform(src, tgt), Wait(0.3))
+        held, drawn = _traced(pld_ir_build, tmp_path, s, visible)
+        _traced_throughout(held, drawn, visible, (2.0, 0.0))  # the target's place throughout
+        return
+    assert text.endswith(
+        f"Put the TracedPath on the scene after the ReplacementTransform at test_trail.py:{replace.site[1]}, tracing "
+        f"{tgt!r}: `Add(path)` there in the timeline, and not before it. Its trace then starts after that play, and "
+        "leaves out what Manim's traces up to the play's end."), text
+    src, tgt = pair()
+    s = ManimScene(fps=10)
+    s.add(src)
+    s.timeline = Sequential(palladion.ReplacementTransform(src, tgt),
+                            remedy(text, "Add(", path=palladion.TracedPath(tgt.get_center)), Wait(0.3))  # as worded
+    held, drawn = _traced(pld_ir_build, tmp_path, s, visible)
+    _added_after_the_play(held, drawn, visible, (2.0, 0.0))
+
+
+@pytest.mark.parametrize("after", [False, True], ids=["during", "after"])
+def test_a_traced_path_of_a_morphs_empty_member_is_refused_and_each_remedy_builds_as_worded(
+        pld_ir_build, tmp_path, after) -> None:
+    # The source's empty member, which Manim's morph fills with parts that move (and leaves holding
+    # them at their places in the target): here it stays empty. Each remedy as worded, with what it draws.
+    import palladion
+    from palladion.theme import RIGHT
+    from palladion.timeline import Scene as ManimScene, Sequential, Wait
+
+    def pair():
+        return (palladion.VGroup(palladion.Square(), palladion.VGroup()),
+                palladion.VGroup(palladion.Square(), palladion.VGroup(palladion.Square().shift(4 * RIGHT))))
+
+    src, tgt = pair()
+    path = palladion.TracedPath(src[1].get_center)
+    line = sys._getframe().f_lineno - 1
+    replace = palladion.ReplacementTransform(src, tgt)
+    s = ManimScene(fps=10)
+    s.add(src, path)
+    s.timeline = Sequential(replace, Wait(0.3)) if after else Sequential(replace)
+    text = refusal(s.to_wire, UpdaterRefused)
+    play = f"ReplacementTransform({src!r}, {tgt!r}) at test_trail.py:{replace.site[1]}"
+    assert text.startswith(f"The TracedPath made at test_trail.py:{line} reads {src[1]!r} "
+                           f"{'after' if after else 'while'} {play}"), text
+    src, tgt = pair()
+    s = ManimScene(fps=10)
+    visible: list = []
+    if after:
+        assert text.endswith(f"Read {tgt!r} in the function it traces instead. The trace then follows {tgt!r} before "
+                             f"and during the play as well, where Manim's follows {src!r} up to the play's end."), text
+        s.add(src, palladion.TracedPath(tgt.get_center))  # the remedy, as worded
+        s.timeline = Sequential(palladion.ReplacementTransform(src, tgt), Wait(0.3))
+        held, drawn = _traced(pld_ir_build, tmp_path, s, visible)
+        _traced_throughout(held, drawn, visible, (2.0, 0.0))  # the target's centre throughout
+        return
+    assert "its trail keeps every point it takes" in text and text.endswith(
+        f"Put the TracedPath on the scene after the ReplacementTransform at test_trail.py:{replace.site[1]}, tracing "
+        f"{tgt!r}: `Add(path)` there in the timeline, and not before it. Its trace then starts after that play, and "
+        "leaves out what Manim's traces up to the play's end."), text
+    s.add(src)
+    s.timeline = Sequential(palladion.ReplacementTransform(src, tgt),
+                            remedy(text, "Add(", path=palladion.TracedPath(tgt.get_center)), Wait(0.3))  # as worded
+    held, drawn = _traced(pld_ir_build, tmp_path, s, visible)
+    _added_after_the_play(held, drawn, visible, (2.0, 0.0))
+
+
+def test_a_traced_path_of_a_paint_opacity_under_a_fade_is_refused_and_the_remedy_builds_as_worded(
+        pld_ir_build, tmp_path) -> None:
+    # A fade writes its node's opacity, not the paint opacity a read gives, where Manim's fade changes
+    # the paint itself: a trail of the square's fill opacity through a fade of its owner is refused.
+    import palladion
+    from palladion.animation.updaters import _node_name
+    from palladion.core import Group
+    from palladion.mobject.owner import Owner
+    from palladion.timeline import Scene as ManimScene, Sequential, Wait
+
+    def faded():
+        sq = palladion.Square().set_fill(opacity=1.0)
+        return sq, Owner(Group(), sq)
+
+    sq, g = faded()
+    path = palladion.TracedPath(lambda: (sq.get_fill_opacity(), 0.0, 0.0))
+    line = sys._getframe().f_lineno - 1
+    fade = palladion.FadeIn(g)
+    s = ManimScene(fps=10)
+    s.add(path)
+    s.timeline = Sequential(fade, Wait(0.3))
+    text = refusal(s.to_wire, UpdaterRefused)
+    assert text == (
+        f"The TracedPath made at test_trail.py:{line} reads {_node_name(sq.node)}'s fill_opacity while FadeIn at "
+        f"test_trail.py:{fade.site[1]} fades {_node_name(g.node)}, and its trail keeps every point it takes: the fade "
+        "writes the node's opacity, which a read of fill_opacity does not include, where Manim's fade changes "
+        f"fill_opacity itself. Put the TracedPath on the scene after the FadeIn at test_trail.py:{fade.site[1]}: "
+        "`Add(path)` there in the timeline, and not before it. Its trace then starts after that play, and leaves out "
+        "what Manim's traces up to the play's end.")
+    sq, g = faded()
+    s = ManimScene(fps=10)
+    path = palladion.TracedPath(lambda: (sq.get_fill_opacity(), 0.0, 0.0))
+    s.timeline = Sequential(palladion.FadeIn(g), remedy(text, "Add(", path=path), Wait(0.3))  # as worded
+    visible: list = []
+    held, drawn = _traced(pld_ir_build, tmp_path, s, visible)
+    _added_after_the_play(held, drawn, visible, (1.0, 0.0))

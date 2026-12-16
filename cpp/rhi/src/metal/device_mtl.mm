@@ -1370,6 +1370,15 @@ bool MtlDev::checkManifest() {
     entry("shader_route", caps_.spirvCrossMsl ? "spirv-cross" : "slang", false, true);
     // What validation the environment turned on: "api+shader" (Caps::validation), "api" (the debug layer alone), "off".
     entry("validation", caps_.validation ? "api+shader" : apiValidation ? "api" : "off", false, true);
+    // For timing, include a wrapped device and shader-only instrumentation
+    // without changing the battery's validation contract above.
+    const auto instrumented = [](const char* key) {
+        const char* value = std::getenv(key);
+        return value && *value && std::strcmp(value, "0") != 0;
+    };
+    const bool api = instrumented("MTL_DEBUG_LAYER") || [NSStringFromClass([device class]) containsString:@"Debug"];
+    const bool shader = instrumented("MTL_SHADER_VALIDATION");
+    entry("validation_layers", api ? (shader ? "api+shader" : "api") : (shader ? "shader" : "off"), false, true);
     return ok;
 }
 

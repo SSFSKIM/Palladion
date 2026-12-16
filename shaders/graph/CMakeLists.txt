@@ -14,6 +14,10 @@ pld_gpu_shader_library(pld_graph_shaders NAMESPACE palladion::graph::shaders NO_
           pkg_filter.slang effect_encode.slang grain_encode.slang cost.slang unorm8_check.slang shutter.slang
           run_ops.slang)
 
+# graph-check's recycle arm (cpp/graph/check/kinds.cpp's register_recycle): a library of its own, outside the warmed
+# class graph-cost salts, like the extensions it is registered beside.
+pld_gpu_shader_library(pld_graph_recycle_shaders NAMESPACE palladion::graph::rshaders NO_CONTRACT SOURCES recycle.slang)
+
 # The unpinned build of the same fused kernels, test-only and in no graph: graph-cost's pin pair (what the pin costs) and
 # the build-time reading's own control (pld_graph_pin_test: the reading sees the marks missing and Metal contracting).
 # The fusion arm's control is not this build: it is the pinned fused form on an operand one ulp off (cpp/graph/check/

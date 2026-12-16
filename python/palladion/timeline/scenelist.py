@@ -237,8 +237,11 @@ class SceneList:
         `run` sets it (`run` calls this): `guard` (a play the model does not port raises
         `Unported` at its begin, as the compile runs it), the guard's records kept across
         runs, the plays another may be open beside, the foreground entries before the
-        timeline with their families, and `marks` (`run`'s)."""
+        timeline with their families, `marks` (`run`'s), and the run's plans of its open plays
+        (one dict for the whole run: the plays a `Parallel` splits into by their ends share one
+        begin, made once at the first of them, `_CoBegin`)."""
         self._guarded = guard
+        self._plans: dict = {}
         # `_guard`'s and `ReversedWrite`'s: kept on the scene, so plays run one `run` at a time
         # (a replay) see what earlier ones marked
         self._pads, self._reversed = getattr(self, "_pads", {}), getattr(self, "_reversed", {})
@@ -248,11 +251,13 @@ class SceneList:
         self._fg_start = [(f, self.family(f)) for f in self.foreground_mobjects]
         self._marks = marks
 
-    def apply_event(self, event: "Event", plans: dict, fps: float) -> None:
+    def apply_event(self, event: "Event", fps: float) -> None:
         """Apply one event of a play (`Event`: its begin, a frame's activations, or its
-        finish) to these lists, as `run` does in order; `plans` is the caller's dict, kept
-        across one play's events."""
-        _apply(event, self, plans, fps)
+        finish) to these lists after `start_run`, as `run` does in order (`run` calls this).
+        `event.index` is the event's position in the run (`run`'s order), which a
+        replacement's marks and `write_events` record; the plans are the run's own."""
+        self._event = event.index
+        _apply(event, self, self._plans, fps)
 
     # -- members and families --------------------------------------------------------
     def submobjects(self, m) -> list | tuple:
@@ -1858,7 +1863,6 @@ def _origins(scene: SceneList, ids: set) -> list:
 
 
 def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tuple:
-    plans: dict = {}
     present: dict[int, set] = {}  # a quiet play's begin (`_quiet`) -> the family members on the scene before it
     results: list[PlayResult] = []
     play_writes: dict[int, list] = {}
@@ -1869,11 +1873,10 @@ def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tu
             per_event.append(())
             continue
         n = len(scene.writes)
-        scene._event = ev.index
         if check and _QUIET and ev.kind == "begin" and _quiet(ev.play):
             present[ev.index] = scene.get_mobject_family_members()
         try:
-            _apply(ev, scene, plans, fps)
+            scene.apply_event(ev, fps)
         except (ManimRaises, Unmodelled) as e:
             attempt = getattr(e, "attempt", None)
             per_event.append(tuple(scene.writes[n:]) + ((attempt,) if attempt is not None else ()))
