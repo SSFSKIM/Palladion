@@ -21,16 +21,18 @@ fi
 if [[ $1 = bounce || $1 = stale ]]; then
     exec nice -n 18 "$TMPDIR/diffuse" "$@"
 fi
-if [[ $1 = sheets-build ]]; then
+if [[ $1 = sheets-build || $1 = receiver-build ]]; then
     # Same pinned W-3d source sections as the 5f6681ad6 indexed study.
     w=perf/tools/w3d/src/w3d.cpp
     test "$(git hash-object "$w")" = 55da1ea0c2c92259df459bdbf7563c612a9e3ca3
     sed -n '22,76p;92,180p;374s/\[&\]/[]/;374,386p' "$w" > "$TMPDIR/geometry.inc"
     sed -n '239,294p' "$w" > "$TMPDIR/draws.inc"
-    exec nice -n 18 c++ -std=c++20 -O2 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic -I"$TMPDIR" "$d/sheets.cpp" -o "$TMPDIR/sheets"
+    mode=()
+    if [[ $1 = receiver-build ]]; then mode+=(-DRECEIVER_STUDY); fi
+    exec nice -n 18 c++ -std=c++20 -O2 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic "${mode[@]}" -I"$TMPDIR" "$d/sheets.cpp" -o "$TMPDIR/sheets"
 fi
 case "$1" in
-    sheets|parity|quality|nocorner|unstitched|moments|product|weighted|raster)
+    sheets|parity|quality|nocorner|unstitched|moments|product|weighted|raster|receivers|wrongside)
         exec nice -n 18 "$TMPDIR/sheets" "$@" ;;
 esac
 if [[ $1 = build ]]; then

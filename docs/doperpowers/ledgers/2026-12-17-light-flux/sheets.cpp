@@ -136,6 +136,7 @@ struct Polygon {
         *this=q;
     }
 };
+#ifndef RECEIVER_STUDY
 // Clip one incidence to the light rectangle, keeping its jump across
 // the bottom boundary separately even when the segment is vertical.
 struct Profile {
@@ -293,6 +294,7 @@ array<int,n> lookup(const Scene& m,const Indexed& topo,const Profile& profile,V 
     w.samples+=N;
     return result;
 }
+#endif
 struct Transmission {
     array<double,K> t;
     Transmission(){t.fill(1);}
@@ -302,6 +304,7 @@ struct Transmission {
 };
 using Picture=array<Transmission,S>;
 using Shots=array<array<Picture,2>,poses>;
+#ifndef RECEIVER_STUDY
 V shade(int j,int f,int edit,const Transmission& tr) {
     auto eye=model::camera_eye((49+f)/60.);
     V p=ground(j);
@@ -408,7 +411,11 @@ int run(bool parity,bool stitch,bool raster){
 }
 #include "counts.h"
 #include "moments.h"
+#endif
 } // namespace
+#ifdef RECEIVER_STUDY
+#include "receivers.h"
+#else
 int main(int argc,char** argv) {
     if(argc!=2)return 2;
     string mode=argv[1];
@@ -418,3 +425,4 @@ int main(int argc,char** argv) {
     if(mode!="parity"&&mode!="sheets"&&mode!="unstitched"&&mode!="raster")return 2;
     return run(mode=="parity",mode!="unstitched",mode=="raster");
 }
+#endif
