@@ -2534,11 +2534,11 @@ class Compiler(PresenceMixin):
         as it stands when the play starts (AD7), and the freeze holds a path's points
         (`_held_point`) but not a function. Refused where the freeze would hold it were it a
         path: a suspending leaf of a frame or more holds the node (`_suspends`), the emitter
-        neither steps its geometry nor declared it live for that leaf, no warp of it starts
-        before the leaf ends or beside it (a warp holds what it captured), and what its
-        function reads changes while the leaf plays (`_moves_during`; a runtime input is
-        fixed for the render, so it does not). Where nothing it reads changes, following is
-        holding, and nothing is refused."""
+        neither steps its geometry nor declared it live for that leaf, no warp of it holds it
+        from the leaf's start on (`_warp_holds`: a warp holds what it captured), and what its
+        function reads changes while the leaf suspends it (`_moves_during` asked for a
+        refusal, `span`). Where nothing it reads changes, following is holding, and nothing
+        is refused."""
         from palladion.core.nodes import ParametricCurve, Surface
 
         stepped = self.__dict__.get("_stepped", set())
@@ -2551,22 +2551,60 @@ class Compiler(PresenceMixin):
                     continue
                 if (id(n), "geometry") in stepped or (live and self._is_live(n, "geometry", item)):
                     continue
-                if any(not self._before(item, w) for w in self.leaf_writers.get((id(n), "geometry"), ())):
+                if any(self._warp_holds(w, item, iv) for w in self.leaf_writers.get((id(n), "geometry"), ())):
                     continue
-                if not self._moves_during(n, item, inputs_move=False):
+                if not self._moves_during(n, item, span=iv):
                     continue
                 what, kind = type(item).__name__, "plot" if isinstance(n, ParametricCurve) else "surface"
+                reads = _function_reads(n)
                 example = (", `ax.plot(lambda x: 1.0 * x**2)` for `ax.plot(lambda x: a.get_value() * x**2)` where `a` "
                            "holds 1.0 then" if kind == "plot" else "")
+                other = ("" if reads == ["the scene's time"] else
+                         f"; or change what it reads in a play of its own, before or after {what}, in a Sequential")
                 raise FollowingFunctionRefused(
                     "MANIM_FORM_UNSUPPORTED",
-                    f"{what} at {_line(item)} animates {_name(n)}, a {kind} whose function reads {_function_reads(n)}, "
+                    f"{what} at {_line(item)} animates {_name(n)}, a {kind} whose function reads {', '.join(reads)}, "
                     f"which changes while {what} plays. Manim keeps an object it animates as it stands when the play "
                     f"starts until the play ends (its redraw is suspended), and here a {kind} follows what it reads in "
                     f"every frame. Play {what} on a {kind} of numbers in its place: the same {kind} with each value its "
-                    f"function reads written as the number it holds as the play starts{example}; or change what it "
-                    f"reads in a play of its own, before or after {what}, in a Sequential",
+                    f"function reads written as the number it holds as the play starts{example}{other}",
                     *_item_site(item))
+
+    def _warp_holds(self, w: Item, item: Item, span) -> bool:
+        """Whether a warp of a function's node that `w` writes holds the node from `item`'s
+        suspension (`span`) on: `w` is `item`, or starts by its start, as the tree proves
+        (ordered before it, or starting at the same instant) or the solved frames do where
+        the solve was read. A function's warp is not released (`released`: its geometry is
+        not a followed property), so once started it holds what it captured."""
+        if w is item or self._before(w, item):
+            return True
+        ivw = self.intervals.get(id(w)) or self.intervals.get(id(self.stood.get(id(w), w)))
+        if ivw is None:
+            return False
+        if self.canonical(_Event(1.0, ivw, "start", w, 0)) == self.canonical(_Event(1.0, span, "start", item, 0)):
+            return True
+        frames = self._solved_pair(ivw, span)
+        return frames is not None and frames[0][0] <= frames[1][0]
+
+    def _solved_pair(self, a, b) -> tuple | None:
+        """The solved `(start, end)` frames of intervals `a` and `b` where this compile has
+        read the solve on the default clock, else None (no solve is read for this: a scene
+        the tree cannot order, `_needs_solve`, has it read at step 3 where a solver is found)."""
+        got = None if self._manim_clock() else self.__dict__.get("_solved")
+        if got is None:
+            return None
+        fa, fb = self._interval_frames(a, got), self._interval_frames(b, got)
+        return None if fa is None or fb is None else (fa, fb)
+
+    def _overlaps(self, w: Item, span) -> bool:
+        """Whether writer `w`, which the tree does not order against the suspension `span`, may
+        write in its frames: unless the solved frames, where read, put the two apart."""
+        ivw = self.intervals.get(id(w)) or self.intervals.get(id(self.stood.get(id(w), w)))
+        frames = None if ivw is None else self._solved_pair(ivw, span)
+        if frames is None:
+            return True
+        (ws, we), (ss, se) = frames
+        return ws < se and ss < we if we > ws else ss < ws < se
 
     def suspension_spans(self, node: Node, prop: str | None = None) -> list[tuple[tuple[Item, ...], T.Interval]]:
         """Where Manim's suspension holds `node`'s updaters still (AD7), clustered: each
@@ -2882,7 +2920,7 @@ class Compiler(PresenceMixin):
         self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
 
-    def _moves_during(self, node: Node, item: Item, *, inputs_move: bool = True) -> bool:
+    def _moves_during(self, node: Node, item: Item, *, span=None) -> bool:
         """Whether what `node`'s following points (a curve's components) read may change while
         `item` plays. Each
         read is taken to what the evaluator computes it from (`each_source`,
@@ -2894,8 +2932,12 @@ class Compiler(PresenceMixin):
         `item` itself) writes it, or what its own expressions read moves, read by read; the
         scene's time and a runtime input always move, and so do a trail's drawn window and an
         item of a flex or grid (its flow's lengths and poses), an avoiding node where a pose
-        re-chooses it. A runtime input is fixed for the render: with `inputs_move` False it
-        does not move (what a refusal needs); the freeze counts it as moving.
+        re-chooses it.
+        Asked for a refusal, with `span` the suspension's interval: a runtime input is fixed
+        for the render and does not move; a clip on a read property the timeline did not
+        write (a raw core tween) moves it; and a writer the tree does not order against
+        `item` moves it only where its frames may meet the span's (`_overlaps`). The freeze
+        asks without `span`: a hold where nothing moves is harmless.
         Where nothing moves, following is holding (`_freeze_plan` writes no warp, G1 counts
         nothing)."""
         from palladion.core import nodes as N
@@ -2919,10 +2961,11 @@ class Compiler(PresenceMixin):
             if prop is None or not has(n, prop) or (id(n), prop) in values:
                 return False
             values.add((id(n), prop))
-            if (id(n), prop) in stepped:
+            if (id(n), prop) in stepped or (span is not None and not self.recorded(n, prop)):
                 return True
             leaves, steps = self.leaf_writers.get((id(n), prop), ()), presence.get((id(n), prop), ())
-            if any(w is item or id(w) not in self.places or not self._ordered(w, item) for w in (*leaves, *steps)):
+            if any(w is item or id(w) not in self.places or
+                   (not self._ordered(w, item) and (span is None or self._overlaps(w, span))) for w in (*leaves, *steps)):
                 return True
             if prop == "visible" and not leaves and len(n.clips(prop)) > len(steps):
                 return True  # a visibility clip neither an animation nor presence wrote (a core tween)
@@ -2981,7 +3024,7 @@ class Compiler(PresenceMixin):
             seen.add(id(x))
             if x.args:
                 stack.extend(x.args)
-            elif x.op == Op.Time or (x.op == Op.RuntimeInput and inputs_move):
+            elif x.op == Op.Time or (x.op == Op.RuntimeInput and span is None):
                 return True
             elif x.op == Op.Read:
                 t = x.owner
@@ -3998,7 +4041,7 @@ def _followed(node: Node) -> list[str]:
     return [k for k in dict.fromkeys(names) if _follows(node, k)]
 
 
-def _function_reads(node: Node) -> str:
+def _function_reads(node: Node) -> list[str]:
     """What a function curve's or surface's components read, as a refusal names it: each object's
     property, place or box it reads directly, and the scene's time, in the order first met."""
     from palladion.core.nodes import Prop
@@ -4026,7 +4069,7 @@ def _function_reads(node: Node) -> str:
             continue
         if got not in out:
             out.append(got)
-    return ", ".join(out) if out else "what it reads"
+    return out or ["what it reads"]
 
 
 class PointsNotHeldWarning(UserWarning):

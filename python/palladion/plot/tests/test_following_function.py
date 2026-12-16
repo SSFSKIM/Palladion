@@ -18,7 +18,8 @@ from palladion import rate as R
 from palladion.animation import ApplyMatrix, Create, FadeIn, Indicate, Uncreate
 from palladion.mobject import RecordedBoxes, using_measure_provider
 from palladion.plot import Axes
-from palladion.timeline import Parallel, Scene, Sequential
+from palladion.timeline import Parallel, Scene, Sequential, Wait
+from palladion.timeline.animation import Animation
 from palladion.timeline.compile import Compiler, FollowingFunctionRefused
 
 BOXES = RecordedBoxes(default=(-0.3, -0.35, 0.3, 0.35))
@@ -27,20 +28,28 @@ PLAYS = {"Create": Create, "Uncreate": Uncreate, "FadeIn": FadeIn, "Indicate": I
 FIX = ("Manim keeps an object it animates as it stands when the play starts until the play ends (its redraw is "
        "suspended), and here a {kind} follows what it reads in every frame. Play {what} on a {kind} of numbers in its "
        "place: the same {kind} with each value its function reads written as the number it holds as the play "
-       "starts{example}; or change what it reads in a play of its own, before or after {what}, in a Sequential "
-       "Fix: Write the form the message names instead, which builds today.")
+       "starts{example}{other} Fix: Write the form the message names instead, which builds today.")
+OTHER = "; or change what it reads in a play of its own, before or after {what}, in a Sequential"
 PLOT_EXAMPLE = (", `ax.plot(lambda x: 1.0 * x**2)` for `ax.plot(lambda x: a.get_value() * x**2)` where `a` holds 1.0 "
                 "then")
 
 
-def _scene(make):
-    """A scene of axes, a tracker `a` at 1.0 and what `make(ax, a)` gives: (scene, the
-    timeline's items it returns)."""
+class _Direct(Animation):
+    """Tweens a tracker's value by a clip on its node itself, beside the compiler."""
+
+    def emit(self, compiler, interval) -> None:
+        self.mobject.node.tween("value", to=(2.0, 0.0), during=interval)
+
+
+def _scene(make, *, axes: bool = True):
+    """A scene of a tracker `a` at 1.0, the axes (unless `axes` is False: a plot is placed
+    where the axes are when it is made, and need not be drawn with them) and what
+    `make(s, ax, a)` adds, its timeline what that returns."""
     with using_measure_provider(BOXES):
         ax = Axes(x_range=(-2, 2, 1), y_range=(-1, 5, 1), key="axes")
         a = ValueTracker(1.0, key="a")
         s = Scene(fps=30)
-        s.add(ax, a)
+        s.add(*((ax,) if axes else ()), a)
         s.timeline = make(s, ax, a)
     return s
 
@@ -57,10 +66,11 @@ def _refusal(s) -> FollowingFunctionRefused:
     return got.value
 
 
-def _worded(what: str, name: str, kind: str, reads: str, example: str) -> str:
+def _worded(what: str, name: str, kind: str, reads: str, example: str, *, movable: bool = True) -> str:
+    other = OTHER.format(what=what) if movable else ""
     return (rf"^.+:\d+: MANIM_FORM_UNSUPPORTED: {what} at .+:\d+ animates {re.escape(name)}, a {kind} whose function "
             rf"reads {re.escape(reads)}, which changes while {what} plays\. "
-            + re.escape(FIX.format(kind=kind, what=what, example=example)) + "$")
+            + re.escape(FIX.format(kind=kind, what=what, example=example, other=other)) + "$")
 
 
 @pytest.mark.parametrize("play", sorted(PLAYS))
@@ -83,8 +93,42 @@ def test_the_scenes_time_is_named_as_what_the_plot_reads() -> None:
         return Sequential(Create(g, run_time=1.0))
 
     got = _refusal(_scene(make))
-    assert re.match(_worded("Create", "ParametricFunction 'g'", "plot", "the scene's time", PLOT_EXAMPLE), str(got)), \
-        str(got)
+    assert re.match(_worded("Create", "ParametricFunction 'g'", "plot", "the scene's time", PLOT_EXAMPLE,
+                            movable=False), str(got)), str(got)
+
+
+@pytest.mark.parametrize("case", ["a warp of it starts after the play ends", "a raw clip on what it reads"])
+def test_a_change_the_tree_does_not_order_or_record_is_refused(case) -> None:
+    """A warp holds the plot only from its own start on; a clip on the tracker the timeline
+    did not write (an animation's own core tween) changes what the plot reads as well."""
+
+    def make(s, ax, a):
+        g = ax.plot(lambda x: a.get_value() * x ** 2, key="g")
+        s.add(g)
+        if case == "a raw clip on what it reads":
+            return Sequential(Parallel(Indicate(g, run_time=1.0), _Direct(a, run_time=1.0)))
+        return Sequential(Parallel(Indicate(g, run_time=1.0), a.animate(run_time=1.0).set_value(2.0),
+                                   Sequential(Wait(2.0), ApplyMatrix(np.array([[1.0, 0.5], [0.0, 1.0]]), g,
+                                                                     run_time=1.0))))
+
+    got = _refusal(_scene(make))
+    assert re.match(_worded("Indicate", "ParametricFunction 'g'", "plot", "the value of Tracker 'a'", PLOT_EXAMPLE),
+                    str(got)), str(got)
+
+
+def test_a_change_the_solve_puts_after_the_play_is_not_refused(pld_ir_build) -> None:
+    """On the default clock a play suspends the plot over its own run: a change of what it
+    reads on another branch, which the solved frames put after that run, is not refused."""
+
+    def make(s, ax, a):
+        g = ax.plot(lambda x: a.get_value() * x ** 2, key="g")
+        s.add(g)
+        return Sequential(Parallel(Create(g, run_time=1.0), Sequential(Wait(2.0),
+                                                                        a.animate(run_time=1.0).set_value(2.0))))
+
+    with using_measure_provider(BOXES):
+        p = pld_ir_build(_scene(make))
+    assert p.returncode == 0, p.stderr
 
 
 def test_a_surface_moved_while_what_it_reads_changes_is_refused_as_worded() -> None:
@@ -172,7 +216,7 @@ def test_end_to_end_the_refused_form_would_draw_another_frame_and_the_named_one_
             return Sequential(Parallel(Create(g, rate_func=R.linear, run_time=1.0),
                                        a.animate(run_time=1.0, rate_func=R.linear).set_value(2.0)))
 
-        return _scene(make)
+        return _scene(make, axes=False)  # the plot is the snapshot's one stroked path
 
     named = _draw_points(pld_ir_build, scene(lambda a: (lambda x: 1.0 * x ** 2)), 15)
     monkeypatch.setattr(Compiler, "_refuse_following_functions", lambda self: None)
