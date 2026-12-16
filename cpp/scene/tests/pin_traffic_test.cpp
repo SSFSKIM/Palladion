@@ -8,7 +8,10 @@
 // and each pin the description holds; for the describe and for the description's drop apart. A
 // second pass watches the generation's paths that records the worker writes hold (a constant
 // geometry's), when a description has any.
-// PLD_SCENE_PIN_STEPS (default "1 8") and PLD_SCENE_PIN_FRAMES (default 12) set the rest.
+// PLD_SCENE_PIN_STEPS (default "1 8") and PLD_SCENE_PIN_FRAMES (default 12) set the rest, and
+// PLD_SCENE_PIN_TRACE=1 prints each hit's backtrace (symbolize the offsets with addr2line -f -C).
+// Each hit is counted by the signal it raises (sample period 1, sigtrap), not by the event's own
+// count, which on one heap layout read 8 more per frame than the hits the signals showed.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -31,7 +34,11 @@
 #include <linux/perf_event.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
+#include <execinfo.h>
+#include <signal.h>
 #include <unistd.h>
+
+#include <atomic>
 #define PLD_PIN_TRAFFIC 1
 #endif
 
@@ -54,39 +61,75 @@ const void* control(const std::shared_ptr<T>& p) {
   return reinterpret_cast<const void* const*>(&p)[1];
 }
 
-/// Writes to a control block's count words by this thread, counted by a hardware breakpoint.
+/// The watched addresses (a control block's count words) and their hits, by slot: the signal
+/// handler's, so plain atomics.
+constexpr std::size_t kSlots = 4;
+std::atomic<std::uintptr_t> g_watched[kSlots];
+std::atomic<std::uint64_t> g_hits[kSlots];
+bool g_trace = false;
+
+void on_hit(int, siginfo_t* si, void*) {
+  const auto at = reinterpret_cast<std::uintptr_t>(si->si_addr);
+  for (std::size_t k = 0; k < kSlots; ++k)
+    if (g_watched[k].load(std::memory_order_relaxed) == at) g_hits[k].fetch_add(1, std::memory_order_relaxed);
+  if (g_trace) {
+    void* frames[32];
+    const int n = backtrace(frames, 32);
+    static const char kHit[] = "pin-traffic hit\n";
+    if (write(2, kHit, sizeof kHit - 1) < 0) return;
+    backtrace_symbols_fd(frames, n, 2);
+  }
+}
+
+/// Writes to a control block's count words by this thread, each counted by the SIGTRAP its hardware
+/// breakpoint raises.
 class Writes {
  public:
-  explicit Writes(const void* block) {
+  Writes(const void* block, std::size_t slot) : slot_(slot) {
+    static const bool installed = [] {
+      g_trace = std::getenv("PLD_SCENE_PIN_TRACE") != nullptr;
+      void* warm[1];
+      backtrace(warm, 1);  // loads what backtrace needs before a handler calls it
+      struct sigaction sa {};
+      sa.sa_flags = SA_SIGINFO;
+      sa.sa_sigaction = on_hit;
+      return sigaction(SIGTRAP, &sa, nullptr) == 0;
+    }();
+    const std::uintptr_t at = reinterpret_cast<std::uintptr_t>(block) + 8;
+    g_watched[slot_].store(at);
     perf_event_attr a{};
     a.type = PERF_TYPE_BREAKPOINT;
     a.size = sizeof a;
     a.bp_type = HW_BREAKPOINT_W;
-    a.bp_addr = reinterpret_cast<std::uintptr_t>(block) + 8;
+    a.bp_addr = at;
     a.bp_len = HW_BREAKPOINT_LEN_8;
+    a.sample_period = 1;
+    a.sigtrap = 1;
+    a.remove_on_exec = 1;
     a.disabled = 1;
     a.exclude_kernel = 1;
     a.exclude_hv = 1;
-    fd_ = int(syscall(SYS_perf_event_open, &a, 0, -1, -1, 0));
+    if (installed) fd_ = int(syscall(SYS_perf_event_open, &a, 0, -1, -1, 0));
   }
   ~Writes() {
     if (fd_ >= 0) close(fd_);
+    g_watched[slot_].store(0);
   }
   Writes(const Writes&) = delete;
   Writes& operator=(const Writes&) = delete;
   bool ok() const { return fd_ >= 0; }
   void start() const {
-    ioctl(fd_, PERF_EVENT_IOC_RESET, 0);
+    g_hits[slot_].store(0);
     ioctl(fd_, PERF_EVENT_IOC_ENABLE, 0);
   }
   std::uint64_t stop() const {
     ioctl(fd_, PERF_EVENT_IOC_DISABLE, 0);
-    std::uint64_t n = 0;
-    return read(fd_, &n, sizeof n) == ssize_t(sizeof n) ? n : ~std::uint64_t(0);
+    return g_hits[slot_].load();
   }
 
  private:
   int fd_ = -1;
+  std::size_t slot_;
 };
 
 using Blocks = std::vector<std::pair<std::string, const void*>>;
@@ -109,10 +152,10 @@ void count(const std::string& path, const std::shared_ptr<const OpenedScene>& o,
   }
   const Blocks blocks = choose(*last);
   last.reset();
-  ASSERT_LE(blocks.size(), 4u) << "four hardware breakpoints at most";
+  ASSERT_LE(blocks.size(), kSlots) << "four hardware breakpoints at most";
   std::vector<std::unique_ptr<Writes>> watch;
   for (const auto& [name, b] : blocks) {
-    watch.push_back(std::make_unique<Writes>(b));
+    watch.push_back(std::make_unique<Writes>(b, watch.size()));
     if (!watch.back()->ok()) GTEST_SKIP() << "perf_event_open refused a breakpoint (perf_event_paranoid; run as root)";
   }
   std::vector<std::uint64_t> made(blocks.size(), 0), dropped(blocks.size(), 0);
