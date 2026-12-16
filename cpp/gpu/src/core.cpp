@@ -701,7 +701,7 @@ struct FramePool {
     uint64_t held = 0, chunks = 0;
     // Chunks counted in `held` while they are made outside the lock (makeChunk): room that can come back (canComeBack),
     // as the grower's frame goes, or at once if the device refuses the chunk (decide() sees `held` fall).
-    uint64_t growing = 0, growingBytes = 0;
+    uint64_t growing = 0;
     uint64_t made = 0, freed = 0, reused = 0;
     uint64_t textureMade = 0, textureFreed = 0;  // of made and freed, the chunks of texture memory
     uint64_t backendHeld = 0;  // its chunks on the retire list that the backend held until a serial (not teardown)
@@ -1527,6 +1527,8 @@ public:
     Answer answer(const Waiter& w, DeviceStays* stays = nullptr, needplan::Obstacle* stop = nullptr);
     Answer admissionAnswer(const Need& n, DeviceStays* stays = nullptr, needplan::Obstacle* stop = nullptr);
     void decide();
+    // A registered admission ticket that stays at the pool's bound, called anyway (needplan::callsAtBound).
+    bool callsAtBound(const Waiter& w, needplan::Obstacle stop) const;
     static void decideHook(void* d) { static_cast<DeviceImpl*>(d)->decide(); }
     std::vector<Waiter> waiters_;
     static constexpr size_t kNeeds = 1024;  // the latest refusals' records: a ring (an older ticket answers "retry now")
@@ -2203,15 +2205,10 @@ DeviceImpl::Answer DeviceImpl::admissionAnswer(const Need& n, DeviceStays* stays
     if (d.obstacle == needplan::Obstacle::None) return Answer::Grant;
     const bool device = d.obstacle == needplan::Obstacle::Device;
     if (!canComeBack(n.budget, device)) return Answer::Never;
-    // `stop`: the obstacle once the growths in flight settle (their room counted out): a bound that only a growth
-    // in flight makes comes back if the device refuses it, and is decided again when it is made.
-    if (stop)
-        *stop = d.obstacle == needplan::Obstacle::Bound && p.growingBytes
-                    ? needplan::admission(n.parts, p.idle, p.held - p.growingBytes, root->limit(), n.loan, deviceGives)
-                          .obstacle
-                    : d.obstacle;
-    // At the bound its owner's need (Admission::need) drives the planner (and a handleless device waiter is called to
-    // state one: decide()); under a refusing device (any root's, then) decide() presses the device.
+    if (stop) *stop = d.obstacle;
+    // At the bound its owner's live need (Admission::need) drives the planner; with none stating it, decide() calls
+    // the ticket so that its retry states one (needplan::callsAtBound). Under a refusing device (any root's, then)
+    // decide() presses the device.
     if (device && stays) stays->any = true, stays->roots.push_back(root);
     return Answer::Stays;
 }
@@ -2230,13 +2227,12 @@ void DeviceImpl::decide() {
     planAll();
     DeviceStays stays;
     for (size_t i = 0; i < waiters_.size();) {
-        // A device refusal's ticket whose owner holds no need, now stopped at the pool's bound, is called: its retry
-        // states the need that drives the planner (no driver otherwise). The call is a "retry now"; the dry answer
-        // only reports the obstacle.
+        // Every registration is answered: a ticket stopped at the pool's bound whose owner holds no live need stating
+        // its request is called when the need its retry would state would drive (needplan::callsAtBound). The call is
+        // a "retry now" and consumes the ticket; the dry answer only reports the obstacle.
         needplan::Obstacle stop = needplan::Obstacle::None;
         const Waiter& w = waiters_[i];
-        if (answer(w, &stays, &stop) == Answer::Stays &&
-            !needplan::callsAtBound(stop, w.need.why == Why::Device, !w.need.rec.expired())) {
+        if (answer(w, &stays, &stop) == Answer::Stays && !callsAtBound(w, stop)) {
             ++i;
             continue;
         }
@@ -2246,6 +2242,17 @@ void DeviceImpl::decide() {
     }
     pressDevice(stays);
     m_.defer(d);
+}
+
+bool DeviceImpl::callsAtBound(const Waiter& w, needplan::Obstacle stop) const {
+    if (stop != needplan::Obstacle::Bound) return false;
+    const Need& n = w.need;
+    const std::shared_ptr<NeedRec> rec = n.rec.lock();
+    bool holds = rec && rec->budget == n.budget && !rec->room;  // a live need stating this request
+    for (int k = 0; holds && k < 4; ++k) holds = rec->parts[k] == n.parts[k];
+    const FramePool& p = n.budget->root()->pool;
+    return needplan::callsAtBound(stop, holds, n.parts, true, p.idle, p.held - std::min(p.held, p.retiring),
+                                  p.idle.bytes(), n.budget->root()->limit());
 }
 
 void DeviceImpl::plan(BudgetImpl* root, const std::vector<const NeedRec*>& sleeping) {
@@ -4101,7 +4108,7 @@ bool DeviceImpl::takeStep(BudgetImpl* root, MemKind kind, uint64_t size, needpla
         case needplan::Step::Fresh:
             if (need) {
                 p.held += size;  // counted from now: no other growth takes the room while this one is made
-                ++p.growing, p.growingBytes += size;
+                ++p.growing;
                 *need = {root, kind, size};
                 return false;
             }
@@ -4125,7 +4132,7 @@ bool DeviceImpl::makeChunk(Growth& g, uint64_t* made) {
     {
         DeviceLock l(m_);
         FramePool& p = g.root->pool;
-        --p.growing, p.growingBytes -= g.size;
+        --p.growing;
         if (!ok) {
             // The room it held in the pool comes back: decide() answers an admission told to wait beside it (its dry
             // run now fits), and not the grower, whose answer waits for the device (admit).

@@ -404,10 +404,14 @@ public:
     // or staged copy's roomEpoch(), or the surface creation's ticket. With it, `fn` is called once, when what refused
     // the call has changed so that its retry gets further (its budget has room, its surface is free, the pool or the
     // device has the memory its parts need), or when nothing outstanding can change its answer (an admission's retry
-    // then answers never); not on a rollback, the caller's own refusal or another root's change. An admission the
-    // device refused, whose owner holds no need, is called too when the pool's bound becomes what stops it: its retry
-    // states the need that drives the pool (Release, "Needs"). A call means "retry now", and a spurious one is allowed:
-    // a retry refused again waits again. A bare roomEpoch()
+    // then answers never); not on a rollback, the caller's own refusal or another root's change. Every
+    // registration is answered. An admission's ticket that the pool's bound stops, whatever it was refused for, is
+    // called at exactly the moments a live need for its request would begin driving the pool (Release, "Needs": it is
+    // eligible, and its projected fit fails with the frees already started counted out), unless the need it was
+    // registered with is still open and states this request, compared by identity (that need drives for it; another
+    // need of the owner's for the same request, such as a later retry's, is dormant for this ticket); otherwise the
+    // room that comes back answers it. The retry states the need. A call means "retry now" and consumes the ticket; a
+    // spurious one is allowed: a retry refused again waits again with a new ticket. A bare roomEpoch()
     // read before the attempt is called on any real return under the root since it was read. A ticket the layer no
     // longer keeps a record of (many refusals came since), or passed to another root's budget, is called at once: its
     // retry leaves a fresh one. Each wait registered with one ticket is answered. Either way: before this
@@ -590,11 +594,12 @@ public:
 // room it makes wakes every waiter. A device with no reclaim thread makes progress by Device::reclaim, which its owner
 // calls when an admission says "wait" and none of its frames is in flight.
 // Needs. What a refused request asks of a frame pool is a need, open while its owner holds it and closed only through
-// it: an admission that waits (for any cause; an initial refusal by the device opens none, its ticket called once the
-// pool's bound stops it instead, and a retry that carries a need and is refused by the device restates it, never
-// included), owned by the handle it returns (Admission::need), restated in place by a differing retry; a record-time placement refused at the pool's bound, owned by the refused recording; a stream
-// region refused there, owned by its frame until a later region is placed; and a waiting growth's room, owned by its
-// frame while it waits. A staged copy asks no pool for anything, so its refusal opens none.
+// it: an admission that waits (for any cause; an initial refusal by the device opens none, and a retry that carries a
+// need and is refused by the device restates it, never included), owned by the handle it returns (Admission::need),
+// restated in place by a differing retry (a ticket stopped at the pool's bound whose own need is no longer open, or
+// states another request, is called when a need for its request would drive: Budget::whenRoom; its retry opens it); a
+// record-time placement refused at the pool's bound, owned by the refused recording; a stream region refused there,
+// owned by its frame until a later region is placed; and a waiting growth's room, owned by its frame while it waits. A staged copy asks no pool for anything, so its refusal opens none.
 // Nothing is protected, assigned or earmarked: no chunk belongs to a need, and the pool keeps no order among siblings
 // (who may overtake whom is the caller's to gate). At every change under a root (held bytes, idle chunks, its limit, a
 // budget's credit, its needs, a ticket registered), before any callback, the device plans: with H its held bytes less

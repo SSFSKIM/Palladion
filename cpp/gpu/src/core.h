@@ -311,11 +311,25 @@ Decision admission(const uint64_t parts[4], const View& v, uint64_t held, uint64
     }
     return d;
 }
-// Whether a sleeping admission ticket that stays is called anyway: stopped at the pool's bound, refused by the device
-// (`deviceRefused`), its owner holding no need (no driver: its retry states one). A ticket that does not stay is
-// called.
-inline bool callsAtBound(Obstacle o, bool deviceRefused, bool holdsNeed) {
-    return o == Obstacle::Bound && deviceRefused && !holdsNeed;
+// Every registration is answered. A sleeping admission ticket that stays (a ticket that does not stay is called) is
+// called anyway when the pool's bound stops it (`o`), whatever it registered under, unless the need it was registered
+// with is still open and states this request (`holdsNeed`; not so: none opened, its handle dropped, restated for
+// another request, or a later retry's other need, which this ticket does not drive) and the need
+// its retry would state would drive the plan now: eligible (credit, and (H - I) + T <= L) and its projected fit not
+// holding (H + M > L, M over `v`'s exact chunks). Its real retry opens that need, which drives. A projected fit that
+// holds already (started frees, or a growth in flight that the device may refuse) or an ineligible need is answered by
+// the room that comes back, not by a call; so a caller that drops its handle on every wait is called once per batch,
+// never in a loop.
+template <class View>
+bool callsAtBound(Obstacle o, bool holdsNeed, const uint64_t parts[4], bool credit, const View& v, uint64_t H,
+                  uint64_t I, uint64_t L) {
+    if (o != Obstacle::Bound || holdsNeed || !credit) return false;
+    uint64_t T = 0, M = 0;
+    for (int k = 0; k < 4; ++k) {
+        T += parts[k];
+        if (parts[k] && !v.hasExact(MemKind(k), parts[k])) M += parts[k];
+    }
+    return (H > I ? H - I : 0) + T <= L && H + M > L;
 }
 // A View over a list of idle chunks (the model's).
 struct IdleView {

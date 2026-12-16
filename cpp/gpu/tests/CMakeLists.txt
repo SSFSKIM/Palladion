@@ -9,6 +9,26 @@ target_compile_options(pld_gpu_derive_test PRIVATE ${_pld_gpu_prefix_map})
 
 pld_test(pld_gpu_core_test SOURCES core_test.cpp brackets_test.cpp pools_test.cpp DEPS pld_gpu_trace)
 target_compile_options(pld_gpu_core_test PRIVATE ${_pld_gpu_prefix_map})
+# The frame pool planner's exhaustive model is an entry of its own (the same binary, filtered), so the balancer places
+# it apart; the main entry leaves it out. It runs the gate's bounded world (core_test.cpp, PALLADION_NEED_MODEL_STALE;
+# 7 runs the whole world, as row evidence on an engineering host). Not under the sanitizers: it exercises pure
+# functions and test code, and the device code it stands for runs there in the walk and the named cases.
+# Its stamp's guard (TheNeedModelsWholeWorldStampMatchesItsSources) reads the sources it digests.
+target_compile_definitions(pld_gpu_core_test PRIVATE PLD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+set(_pld_need_model "FramePool.TheDemandPlannerHoldsItsInvariantsAndProgressOverEveryStateOfASmallWorld")
+set_tests_properties(pld_gpu_core_test PROPERTIES ENVIRONMENT "GTEST_FILTER=-${_pld_need_model}")
+if(NOT PALLADION_SANITIZE AND NOT PALLADION_THREAD_SANITIZE)
+  # About 160 CPU-seconds on its 8 threads and 1.4 GB at its peak (12.2 million states).
+  add_test(NAME pld_gpu_core_model_test COMMAND pld_gpu_core_test --gtest_filter=${_pld_need_model})
+  set_tests_properties(pld_gpu_core_model_test PROPERTIES PROCESSORS 8)
+else()
+  # Under the sanitizers, a smoke of the same model code bounded at 16 steps (about 1.5 million states, 50 CPU-seconds
+  # sanitized): it proves nothing about closure; it shows the checker's own hashing, state store and threads rely on
+  # no undefined behaviour.
+  add_test(NAME pld_gpu_core_model_smoke COMMAND pld_gpu_core_test --gtest_filter=${_pld_need_model})
+  set_tests_properties(pld_gpu_core_model_smoke PROPERTIES PROCESSORS 8
+                       ENVIRONMENT "PALLADION_NEED_MODEL_DEPTH=16")
+endif()
 
 # The symbolic checker: a model of what each API's dependencies mean (sync_model.*, ported from cpp/rhi's, not linked),
 # judging what each lowering records over seeded random scenarios.

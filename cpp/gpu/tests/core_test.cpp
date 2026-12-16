@@ -5575,19 +5575,21 @@ TEST(FramePool, ANeedPresentedUnderAnotherBudgetIsRefusedByName) {
 
 // The device-level walk (M6), kept beside the exhaustive model below for what that model cannot reach: the device's
 // lock boundary under real threads, real whenRoom tickets, a call parked in its first-make window (before its first
-// chunk is made) or its second (between its two makes) while the world goes on, and owners dropped mid-wait. A small
-// world on the trace device: two frames, the parked call's third frame, two kinds, three chunk sizes, a deferred free
-// under held or parked frees, and two waiters that hold, present and drop their needs and register a ticket on each
-// refusal; one waiter and, at random, the parked call are under a child budget of the root. Steps: admit, release,
-// wait, release-waiter, withdraw, reclaim, defer, complete, parked-admit (either window), release-third, child-limit
-// (the child's credit varied: its limit between 2 MiB and 512 KiB) and device-fail (the next wait's attempt meets the
-// device capped at its live bytes: an initial device refusal). After every step: (u) every chunk the pool holds in view is in exactly one state (idle,
-// claimed or retiring); (b) the parked call's own chunks stay its own while it is out; (d) every open need's owner is
-// a handle the world holds; (t) no registration is called twice. At each sequence's end, the drain: every frame
-// released, the child's limit restored, everything completed, reclaimed once and then until nothing is retiring; then every waiter
-// whose registered ticket is still out (with a handle or without: an initial device refusal) has been called, and
-// each such waiter's retry presenting its need is admitted within three rounds of reclaim and retry. PALLADION_NEED_SEED and PALLADION_NEED_RUNS move the seed and the number
-// of sequences.
+// chunk is made) or its second (between its two makes) while the world goes on, owners dropped mid-wait, and
+// restatements of another request. A small world on the trace device: two frames, the parked call's third frame, two
+// kinds, three chunk sizes, a deferred free under held or parked frees, and two waiters that hold, present and drop
+// their needs and register a ticket on each refusal; one waiter and, at random, the parked call are under a child
+// budget of the root. Steps: admit, release, wait, release-waiter, withdraw (the handle dropped, its ticket left
+// registered), reclaim, defer, complete, parked-admit (either window), release-third, child-limit (the child's limit
+// between 2 MiB and 512 KiB), device-fail (the next wait's attempt meets the device capped at its live bytes: an
+// initial device refusal) and restate (a retry of the waiter's other request presenting its need, its earlier ticket
+// left registered). After every step: (u) every chunk the pool holds in view is in exactly one state (idle, claimed or
+// retiring); (b) the parked call's own chunks stay its own while it is out; (d) every open need's owner is a handle the
+// world holds; (t) no registration is called twice. At each sequence's end, the drain: every frame released, the
+// child's limit restored, everything completed, reclaimed once and then until nothing is retiring; then every
+// registration the waiters made, the latest or one left behind, has been called, and each waiter's retry presenting its
+// need is admitted within three rounds of reclaim and retry. PALLADION_NEED_SEED and PALLADION_NEED_RUNS move the seed
+// and the number of sequences.
 TEST(FramePool, TheDeviceWalkKeepsClaimsOwnersAndTicketsAndDrains) {
     const char* seedEnv = std::getenv("PALLADION_NEED_SEED");
     const char* runsEnv = std::getenv("PALLADION_NEED_RUNS");
@@ -5612,14 +5614,15 @@ TEST(FramePool, TheDeviceWalkKeepsClaimsOwnersAndTicketsAndDrains) {
         };
         const Reservation shapes[] = {res(4 * MiB, 0), res(1 * MiB, 0), res(0, 1 * MiB), res(512 * KiB, 256 * KiB)};
         struct Waiter {
-            Reservation r;
+            Reservation r, alt;  // its request, and the other it may restate its need as (restate)
             Budget* bud = nullptr;
             Admission adm;  // its last answer; a refused one holds its need
             std::shared_ptr<Frame> frame;
             std::shared_ptr<std::atomic<int>> ticket;  // its latest registration's calls (null: none out)
             bool open() const { return !frame && detail::needOwner(adm) != 0; }
         };
-        Waiter ws[2] = {{res(1 * MiB, 0), child, {}, {}, {}}, {res(512 * KiB, 1 * MiB), &fb, {}, {}, {}}};
+        Waiter ws[2] = {{res(1 * MiB, 0), res(0, 1 * MiB), child, {}, {}, {}},
+                        {res(512 * KiB, 1 * MiB), res(1 * MiB, 0), &fb, {}, {}, {}}};
         std::vector<std::shared_ptr<std::atomic<int>>> registrations;
         std::shared_ptr<Frame> frames[3];
         Serial deferred = 0;
@@ -5672,7 +5675,7 @@ TEST(FramePool, TheDeviceWalkKeepsClaimsOwnersAndTicketsAndDrains) {
         };
         std::function<bool(bool, const std::vector<uint64_t>&)> step = [&](bool parkedCall,
                                                                           const std::vector<uint64_t>& own) -> bool {
-            int op = int(rng() % (parkedCall ? 11 : 13));
+            int op = int(rng() % (parkedCall ? 11 : 14));
             if (parkedCall && op >= 9) op += 2;  // inside a window: no nested parked call, the child's credit and the cap
             const int i = int(rng() % 2), k = int(rng() % 4);
             const char* name = "";
@@ -5698,9 +5701,12 @@ TEST(FramePool, TheDeviceWalkKeepsClaimsOwnersAndTicketsAndDrains) {
                     name = "release-waiter";
                     break;
                 case 4:
-                    ws[i].adm = {};  // dropped mid-wait: the need withdrawn, its ticket still registered
-                    ws[i].ticket.reset();
+                    ws[i].adm = {};  // dropped mid-wait: the need withdrawn, its ticket still registered (and checked)
                     name = "withdraw";
+                    break;
+                case 13:  // a retry of the other request, presenting the need: restated, its old ticket still out
+                    if (!ws[i].frame) std::swap(ws[i].r, ws[i].alt), wait(ws[i]);
+                    name = "restate";
                     break;
                 case 5:
                     f.d().reclaim();
@@ -5802,13 +5808,18 @@ TEST(FramePool, TheDeviceWalkKeepsClaimsOwnersAndTicketsAndDrains) {
             for (int n = 0; n < 8 && (n == 0 || detail::poolView(f.d(), fb).retiring); ++n) f.t->completeAll(), f.d().reclaim();
             ok = check("drain", false, {});
             if (ok && detail::poolView(f.d(), fb).retiring) ok = false, fail("frees still started after the drain");
-            for (auto& w : ws) {
-                if (!ok || w.frame || !w.ticket) continue;
-                // Eligible now: every frame released, the child's limit restored, and its demand under the limits.
-                if (w.ticket->load() == 0)
-                    ok = false, fail(std::string("a waiter's registered ticket was never called after the drain (") +
-                                     (w.open() ? "with" : "without") + " a handle)");
-            }
+            // Every registration is answered: each one the waiters made, the latest or one left behind by a dropped
+            // handle, a restatement or an admission, has been called (every request fits now: frames released, the
+            // child's limit restored, the device's cap lifted).
+            for (size_t r = 0; ok && r < registrations.size(); ++r)
+                if (registrations[r]->load() == 0) {
+                    bool latest = false, handle = false;
+                    for (auto& w : ws)
+                        if (w.ticket == registrations[r]) latest = true, handle = w.open();
+                    ok = false, fail(std::string("a registration was never answered after the drain (") +
+                                     (latest ? "a waiter's latest" : "a stale one") +
+                                     (latest ? (handle ? ", with a handle)" : ", without a handle)") : ")"));
+                }
             for (auto& w : ws) {
                 if (!ok || (!w.open() && !w.ticket)) continue;
                 for (int n = 0; n < 3 && !w.frame; ++n) {
@@ -5834,23 +5845,68 @@ TEST(FramePool, TheDeviceWalkKeepsClaimsOwnersAndTicketsAndDrains) {
                 (unsigned long long)calls);
 }
 
+// ---- The whole world's stamp ----------------------------------------------------------------------------------------
+// The exhaustive model below closes its whole world (PALLADION_NEED_MODEL_STALE=7, about 58 million states) only on an
+// engineering host; the gate runs a bounded world. So that a head changing the planner or the model cannot pass the
+// gate without the whole world having run, the whole run prints a stamp (a digest of their sources, its closing step
+// and its state and transition counts), committed as cpp/gpu/tests/need_model.stamp, and
+// TheNeedModelsWholeWorldStampMatchesItsSources fails by name when the sources' digest no longer matches it. The digest
+// (FNV-1a, 64 bits) covers, in this order, each file's path and then its text between two marker lines, both included:
+//  - cpp/gpu/src/core.h, from "namespace needplan {" to "}  // namespace needplan";
+//  - cpp/gpu/src/core.cpp, from "namespace needplan {" to "}  // namespace needplan";
+//  - cpp/gpu/tests/core_test.cpp, from "// ---- need-model sources: begin" to "// ---- need-model sources: end".
+// After a change to any of them: run the whole world on an engineering host and commit the line it prints.
+namespace needstamp {
+constexpr const char* kSources[3][3] = {
+    {"cpp/gpu/src/core.h", "namespace needplan {", "}  // namespace needplan"},
+    {"cpp/gpu/src/core.cpp", "namespace needplan {", "}  // namespace needplan"},
+    {"cpp/gpu/tests/core_test.cpp", "// ---- need-model sources: begin", "// ---- need-model sources: end"},
+};
+// The digest's hex; empty with `err` set when a file or a marker is missing.
+std::string digest(std::string* err) {
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](const std::string& t) {
+        for (unsigned char c : t) h = (h ^ c) * 1099511628211ull;
+    };
+    for (const auto& src : kSources) {
+        const std::string path = std::string(PLD_SOURCE_DIR) + "/" + src[0];
+        std::FILE* fp = std::fopen(path.c_str(), "rb");
+        if (!fp) return *err = "cannot read " + std::string(src[0]), std::string();
+        std::string text;
+        char buf[65536];
+        for (size_t n; (n = std::fread(buf, 1, sizeof buf, fp)) > 0;) text.append(buf, n);
+        std::fclose(fp);
+        const size_t a = text.find(std::string("\n") + src[1]);
+        const size_t b = a == std::string::npos ? a : text.find(std::string("\n") + src[2], a + 1);
+        if (b == std::string::npos) return *err = std::string(src[0]) + ": a marker is missing", std::string();
+        mix(src[0]), mix("\n"), mix(text.substr(a + 1, b + 1 + std::strlen(src[2]) - (a + 1)));
+    }
+    char hex[17];
+    std::snprintf(hex, sizeof hex, "%016llx", (unsigned long long)h);
+    return hex;
+}
+}  // namespace needstamp
+
+// ---- need-model sources: begin
 // The exhaustive model of the frame pool's demand planner (the coordinator's proof, binding). It runs production's
 // pure functions, the same ones the device runs: needplan::inputs builds the planner's inputs (H, I, the idle set; the
 // matches are needplan::matches over it) from the pool's chunks and needs; needplan::plan decides the victims and which
 // needs are disarmed; needplan::admission decides each admission, real and dry (each part's step and the first
-// obstacle: fresh memory the device refuses, or the bound); needplan::callsAtBound decides the one call a dry answer
-// that stays makes. Production keeps no other loop that decides them (DeviceImpl::plan, takeChunk, admitOnce,
+// obstacle: fresh memory the device refuses, or the bound); needplan::callsAtBound decides the call a dry answer that
+// stays at the bound makes. Production keeps no other loop that decides them (DeviceImpl::plan, takeChunk, admitOnce,
 // admissionAnswer, decide). The world is small and canonical, every state reachable within the depth explored. Bytes
 // are units; two kinds (scratch, readback), sizes 1 and 2; a root of limit 4 that a step lowers to 3 and raises back;
 // three owners, A (2 scratch, on a child budget whose credit a step lowers to nothing and back), B (1 scratch + 1
 // readback) and C (2 readback), on a budget of the root's limit; a device that a step makes refuse new memory and give
 // it again. Steps: admit or retry (presenting its need; a chunk made outside the lock is claimed and the call stays
-// out; refused by the device, what the call made goes to its free, what it took back idle, and an owner that presented
-// no need waits with none), claim (the call's retry after its make: under a lowered child credit it is refused and its
-// claims go back idle), release, withdraw, register (a ticket, with or without a need), reclaim (the first asks: the
-// backend frees now, or holds until a serial), acknowledge (the held frees), the limit, the child's credit and the
-// device. After every step the planner runs (the limit's excess, then the plan), then the tickets are answered dry.
-// Asserted after every step:
+// out; refused by the device, the chunks the call made go to their free, kept as its own through every retry, and what
+// it took goes back idle; an owner that presented no need waits with none), claim (the call's retry after its make:
+// under a lowered child credit it is refused and its claims go back idle), release, withdraw (the handle dropped),
+// register (a ticket, with or without a need), reclaim (the first asks: the backend frees now, or holds until a
+// serial), acknowledge (the held frees), the limit, the child's credit and the device. A registration stays until it
+// is called: a dropped handle, a retry or a release leaves it out (a stale registration), and it sleeps for the
+// owner's need only when it was registered for that need. After every step the planner runs (the limit's excess, then
+// the plan), then the registrations are answered dry. Asserted after every step:
 //  (1) every chunk is in exactly one state, consistent with its owner (held by a holding owner, one per part; claimed
 //      by a call that is out);
 //  (2) every victim is justified, checked by a reference written apart from the planner: by a driving, eligible need
@@ -5858,18 +5914,16 @@ TEST(FramePool, TheDeviceWalkKeepsClaimsOwnersAndTicketsAndDrains) {
 //  (3) first asks and acknowledgements are disjoint: a free is counted once, at its first ask;
 //  (4) no need is open whose owner is gone;
 //  (5) no need stays armed whose projected fit holds (the reference's, in the state the plan left).
-// Progress, from every reachable state (the coordinator's statement): "with arrivals frozen, claims drained, every
-// acknowledgement delivered and every owner whose ticket fired having retried, each driving eligible need has passed
-// the real admission or stands refused with its need re-armed and its ticket registered again, and no pressure step
-// finds work." The drain gives the device its memory and the child its credit back, then runs to a fixpoint: the calls
-// out complete, each called owner retries presenting its need (a refused retry registers its ticket again), reclaim
-// and every acknowledgement run. "No pressure step finds work" is checked by the planner and by the reference (no idle
-// chunk is a justified victim); no handleless device ticket with credit sleeps (it is called: its retry states the
-// need). Only driving needs are checked: a dormant handle (its batch done, no ticket) drives nothing (point 5; the trace
-// case ADormantHandleDrivesOneBatchAndNoChurnAfter). A called waiter can be overtaken by a call already out: gating
-// that is the caller's (the trace case ACalledWaiterOvertakenByACallAlreadyOutRetriesAndIsAdmitted). Bound: the
-// drain's retirements are at most the idle chunks of its stable snapshot and the claims the drain returns (those not
-// taken by their call). M3's scenario retires nothing.
+// And over the exploration: a two-part call refused by the device at a later make rolls back its earlier made chunk.
+// Progress, from every reachable state: arrivals frozen, the drain gives the device its memory and the child its credit
+// back, then runs to a fixpoint: the calls out complete, each called owner retries presenting its need, tracked through
+// all its makes and registered again if refused at last, reclaim and every acknowledgement run. Then no plan finds
+// work, and the reference finds no justified victim; the drain retires at most the idle chunks of its stable snapshot
+// and the claims it returns. And every registration is answered (the header's promise): at quiescence each one still
+// out stands for one of a closed list of reasons, each asserted: (a) its owner's budget chain lacks credit, or (b) the
+// pool's held memory less its idle chunks leaves its request no room ((H - I) + T > L); every class of owner is named.
+// A called waiter can be overtaken by a call already out: gating that is the caller's (the trace case
+// ACalledWaiterOvertakenByACallAlreadyOutRetriesAndIsAdmitted). M3's scenario retires nothing.
 namespace {
 namespace model {
 using detail::MemKind;
@@ -5887,10 +5941,23 @@ struct Chunk {
 enum class Os : uint8_t { None, Holding, Waiting, Making };
 struct Owner {
     Os st = Os::None;
-    bool need = false, armed = false, ticket = false, called = false;
-    bool dev = false;    // Waiting: its refusal was the device's
-    uint16_t order = 0;  // when its need opened (the pool's order of needs)
+    bool need = false, armed = false;  // its live need (it holds the handle), and that need's batch
+    bool dev = false;                  // Waiting: its last refusal was the device's
+    // Its outstanding registration, which nothing but a call removes (a dropped handle, a retry or a release leaves
+    // it): what it was refused for (the device), and whether it sleeps for the owner's live need (that need's own
+    // registration; one registered before the handle was dropped sleeps for none).
+    bool ticket = false, tdev = false, tneed = false;
+    bool called = false;  // Waiting: a call arrived, its retry pending
+    uint16_t order = 0;   // when its need opened (the pool's order of needs)
 };
+std::atomic<uint64_t> gRollbacks{0};  // two-part calls refused at a later make, their earlier made chunk rolled back
+// Which owners' registrations stay out as production keeps them (until called, past a dropped handle, a retry, an
+// admission or a release); another owner's goes with its wait. PALLADION_NEED_MODEL_STALE: a mask of owners (A = 1,
+// B = 2, C = 4); 7 is the whole world (about 58 million states, row evidence on an engineering host). The default, the
+// gate's bound, is B's alone: the two-part owner, whose stale tickets meet both kinds and the rollback of a make.
+unsigned gStale = 2;
+bool keeps(int w) { return (gStale >> w) & 1u; }
+void forget(Owner& x) { x.ticket = false, x.tdev = false, x.tneed = false; }
 struct World {
     std::vector<Chunk> chunks;
     Owner o[3];
@@ -5936,7 +6003,7 @@ std::vector<int> needOrder(const World& s) {
 np::NeedState stateOf(const World& s, int w) {
     np::NeedState n;
     for (int k = 0; k < 4; ++k) n.parts[k] = kParts[w][k];
-    n.credit = credit(s, w), n.armed = s.o[w].armed, n.sleeping = s.o[w].ticket;
+    n.credit = credit(s, w), n.armed = s.o[w].armed, n.sleeping = s.o[w].ticket && s.o[w].tneed;
     return n;
 }
 // The planner's inputs, by production's builder; `at[i]`: the index in s.chunks of the builder's chunk i.
@@ -5974,7 +6041,7 @@ bool refJustified(const World& s, size_t victim, std::string* why) {
     for (const Chunk& c : s.chunks) I += c.st == Cs::Idle ? c.size : 0;
     if (H > s.L) return *why = "the limit's excess", true;
     for (int w = 0; w < 3; ++w) {
-        if (!s.o[w].need || !(s.o[w].armed || s.o[w].ticket)) continue;
+        if (!s.o[w].need || !(s.o[w].armed || (s.o[w].ticket && s.o[w].tneed))) continue;
         if (!credit(s, w) || (H - I) + total(w) > s.L) continue;  // not eligible
         std::vector<size_t> m;
         const uint64_t M = refMissing(s, w, &m);
@@ -5995,12 +6062,20 @@ bool dryCalls(const World& s, int w) {
     const Owner& x = s.o[w];
     if (!credit(s, w)) return false;
     const auto idle = idleOf(s);
-    const np::Decision d = np::admission(kParts[w], np::IdleView{idle}, held(s), s.L, true, !x.dev || !s.cap);
-    return d.obstacle == np::Obstacle::None || np::callsAtBound(d.obstacle, x.dev, x.need);
+    const np::Decision d = np::admission(kParts[w], np::IdleView{idle}, held(s), s.L, true, !x.tdev || !s.cap);
+    if (d.obstacle == np::Obstacle::None) return true;
+    uint64_t I = 0;
+    for (const auto& c : idle) I += c.bytes;
+    // A live need that states the request and that this registration sleeps for (production: the need it was
+    // registered with, by identity, still open and stating it); another need of the owner's, opened by a later
+    // retry, is dormant for it and drives nothing on its behalf.
+    const bool holds = x.need && x.tneed;
+    return np::callsAtBound(d.obstacle, holds, kParts[w], true, np::IdleView{idle}, held(s) - retiring(s), I, s.L);
 }
 // The planner's run: the limit's excess (the least recently used first), then the plan; tickets answered.
 // Returns the retirements; an unjustified one fails `err`.
-int planned(World& s, std::string* err) {
+int planned(World& s, std::string* err, bool decides = true) {
+    if (!decides) return 0;  // no change production marks: decide() does not run
     int n = 0;
     for (;;) {  // the limit's excess (DeviceImpl::trimToLimit)
         if (held(s) - retiring(s) <= s.L) break;
@@ -6028,14 +6103,35 @@ int planned(World& s, std::string* err) {
     }
     for (int w = 0; w < 3; ++w) {  // the tickets, on real held bytes
         Owner& x = s.o[w];
-        if (x.ticket && dryCalls(s, w)) x.ticket = false, x.called = true;
+        if (x.ticket && dryCalls(s, w)) x.ticket = false, x.tneed = false, x.called = x.st == Os::Waiting;
     }
     return n;
+}
+// Whether a step is a change production marks (DeviceMutex::changed), so that decide() runs as its lock is let go:
+// an admission's, a credit's (a release, a limit), a registration's, a free's (memory back: a reclaim that freed, an
+// acknowledgement). A dropped handle marks none (the need closes outside the lock), nor do a backend's held frees asked
+// or the device's own memory coming and going outside the layer (a silent cap lift is no notification).
+constexpr bool kCreditRejudges = true;  // credit arriving (a release, a raised limit or child credit) re-judges
+constexpr bool kAckRejudges = true;     // in-flight frees acknowledged (memory back) re-judge
+bool marks(int step, const World& before, const World& after) {
+    switch (step) {
+        case 0:
+        case 1:
+        case 4: return true;
+        case 2: return kCreditRejudges;
+        case 3:
+        case 8: return false;
+        case 5: return after.chunks.size() != before.chunks.size();  // freed now (held until a serial: not yet)
+        case 6: return kAckRejudges && after.chunks.size() != before.chunks.size();
+        case 7: return after.L > before.L ? kCreditRejudges : true;
+        default: return after.childLow ? true : kCreditRejudges;
+    }
 }
 void wait(World& s, int w) {
     Owner& x = s.o[w];
     if (!x.need) x.order = ++s.clock;
-    x.st = Os::Waiting, x.need = true, x.armed = true, x.ticket = false, x.called = false, x.dev = false;
+    x.st = Os::Waiting, x.need = true, x.armed = true, x.called = false, x.dev = false;
+    if (!keeps(w)) forget(x);
 }
 // Each of owner w's chunks in state `st`, in kind order (as production gives a frame's arenas or a call's claims back;
 // never the vector's order, which the canonical key does not keep).
@@ -6104,10 +6200,10 @@ void admit(World& s, int w) {
                 }
                 break;
             case np::Step::Fresh:
-                for (size_t t : taken) s.chunks[t].st = Cs::Claimed, s.chunks[t].owner = int8_t(w), s.chunks[t].made = false;
+                for (size_t t : taken) s.chunks[t].st = Cs::Claimed, s.chunks[t].owner = int8_t(w);  // made kept (F1)
                 if (s.cap) {  // the device refuses the make: what the call made goes to its free, what it took idle
                     eachOwned(s, w, Cs::Claimed, [&](Chunk& c) {
-                        if (c.made) retire(s, c);
+                        if (c.made) retire(s, c), ++gRollbacks;  // rollBackOwn: the call's own make, to its free
                         else toIdle(s, c, true);
                     });
                     if (x.need) {  // a retry that carries a need restates it
@@ -6115,7 +6211,8 @@ void admit(World& s, int w) {
                         x.dev = true;
                         return;
                     }
-                    x.st = Os::Waiting, x.armed = false, x.ticket = false, x.called = false, x.dev = true;
+                    x.st = Os::Waiting, x.armed = false, x.called = false, x.dev = true;
+                    if (!keeps(w)) forget(x);
                     return;
                 }
                 {  // made outside the lock: claimed, the call stays out
@@ -6133,11 +6230,13 @@ void admit(World& s, int w) {
             return;
         }
         Chunk& c = s.chunks[size_t(pick)];
-        c.st = Cs::Held, c.owner = int8_t(w), c.fresh = false, c.made = false;
+        c.st = Cs::Held, c.owner = int8_t(w), c.fresh = false;  // a made claim keeps `made` until the call returns
         taken.push_back(size_t(pick));
     }
+    for (size_t t : taken) s.chunks[t].made = false;
     callReturns(s, w);
-    x.st = Os::Holding, x.need = false, x.armed = false, x.ticket = false, x.dev = false;
+    x.st = Os::Holding, x.need = false, x.armed = false, x.dev = false, x.tneed = false;
+    if (!keeps(w)) forget(x);
 }
 std::string invariants(const World& s) {
     for (int w = 0; w < 3; ++w) {
@@ -6193,8 +6292,8 @@ std::string key(const World& s) {
     for (size_t i = 0; i < nc; ++i) k.push_back(char(cs[i] & 0xff)), k.push_back(char(cs[i] >> 8));
     for (const Owner& x : s.o)
         k.push_back(char(unsigned(x.st) | (x.need << 2) | (x.armed << 3) | (x.ticket << 4) | (x.called << 5) |
-                         (x.dev << 6))),
-            k.push_back(char(x.need ? rank(orders, no, x.order) : 0));
+                         (x.dev << 6) | (x.tdev << 7))),
+            k.push_back(char((x.need ? rank(orders, no, x.order) : 0) | (x.tneed << 4)));
     return k;
 }
 }  // namespace model
@@ -6204,6 +6303,7 @@ TEST(FramePool, TheDemandPlannerHoldsItsInvariantsAndProgressOverEveryStateOfASm
     using namespace model;
     const char* depthEnv = std::getenv("PALLADION_NEED_MODEL_DEPTH");
     const int depth = depthEnv ? std::atoi(depthEnv) : 96;  // past the world's closure
+    if (const char* m = std::getenv("PALLADION_NEED_MODEL_STALE")) gStale = unsigned(std::atoi(m)) & 7u;
     // Explored breadth first on up to 8 threads: the canonical states reached, in shards each under its own mutex.
     const unsigned T = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
     struct Shard {
@@ -6250,12 +6350,20 @@ TEST(FramePool, TheDemandPlannerHoldsItsInvariantsAndProgressOverEveryStateOfASm
         switch (step) {
             case 0:
             case 1: admit(s, w); return step ? "claim" : "admit";
-            case 2:
+            case 2: {  // its registration, if one is out, stays (only a call removes it)
                 eachOwned(s, w, Cs::Held, [&](Chunk& c) { toIdle(s, c); });
-                s.o[w] = Owner{};
+                Owner y;
+                if (keeps(w)) y.ticket = s.o[w].ticket, y.tdev = s.o[w].tdev;
+                s.o[w] = y;
                 return "release";
-            case 3: s.o[w] = Owner{}; return "withdraw";
-            case 4: s.o[w].ticket = true; return "register";
+            }
+            case 3: {  // the handle dropped mid-wait: the need closes; a registration out stays, and so does the wait
+                Owner& x = s.o[w];
+                if ((!x.ticket || !keeps(w)) && !x.called) x = Owner{};
+                else x.need = false, x.armed = false, x.tneed = false;
+                return "withdraw";
+            }
+            case 4: s.o[w].ticket = true, s.o[w].tdev = s.o[w].dev, s.o[w].tneed = s.o[w].need; return "register";
             case 5:
                 for (auto it = s.chunks.begin(); it != s.chunks.end();) {
                     if (it->st != Cs::Retiring) {
@@ -6285,9 +6393,10 @@ TEST(FramePool, TheDemandPlannerHoldsItsInvariantsAndProgressOverEveryStateOfASm
         World s;
         std::string t, err;
         for (size_t i = path.size(); i-- > 0;) {
+            const World before = s;
             t += std::string(" ") + apply(s, path[i].step, path[i].w);
             if (path[i].step <= 4) t += std::string("(") + char('A' + path[i].w) + ")";
-            planned(s, &err);
+            planned(s, &err, marks(path[i].step, before, s));
         }
         return t;
     };
@@ -6303,20 +6412,36 @@ TEST(FramePool, TheDemandPlannerHoldsItsInvariantsAndProgressOverEveryStateOfASm
                 claims.push_back(c.id);
             }
         }
+        // The device's memory and the child's credit come back: a free and a raised limit, each a change production
+        // marks. A device wait that stands holds the device's mark, which the drain's reclaim spends: memory freed
+        // under pressure comes back, a change too (production does not notice a device that gives again of itself).
+        bool deviceWait = false;
+        for (const Owner& x : s.o) deviceWait = deviceWait || (x.ticket && x.tdev);
+        const bool restored = s.cap || deviceWait || (s.childLow && kCreditRejudges);
         s.cap = false, s.childLow = false;
-        uint64_t retired = uint64_t(planned(s, &err));
+        uint64_t retired = uint64_t(planned(s, &err, restored));
         bool settled = false;
+        bool retrying[3] = {}, wasCalled[3] = {};
         for (int round = 0; round < 32 && !settled; ++round) {
             const std::string before = key(s) + std::to_string(s.started);
             for (int w = 0; w < 3; ++w) {  // the calls out, and the called owners' retries (an owner retries when called)
-                const bool called = s.o[w].st == Os::Waiting && s.o[w].called;
-                if (s.o[w].st != Os::Making && !called) continue;
+                Owner& x = s.o[w];
+                const bool calledNow = x.st == Os::Waiting && x.called;
+                if (x.st != Os::Making && !calledNow) continue;
+                retrying[w] = retrying[w] || calledNow;  // a called retry, tracked through all its makes (F2)
+                wasCalled[w] = wasCalled[w] || calledNow;
                 admit(s, w);
-                if (called && s.o[w].st == Os::Waiting) s.o[w].ticket = true;  // refused: its ticket registered again
+                if (x.st != Os::Making) {
+                    // Refused at last, a called retry registers its ticket again.
+                    if (x.st == Os::Waiting && retrying[w]) x.ticket = true, x.tdev = x.dev, x.tneed = x.need;
+                    retrying[w] = false;
+                }
                 retired += uint64_t(planned(s, &err));
             }
-            apply(s, 5, 0), retired += uint64_t(planned(s, &err));
-            apply(s, 6, 0), retired += uint64_t(planned(s, &err));
+            for (int st : {5, 6}) {  // reclaim (freed now), then every acknowledgement
+                const World b = s;
+                apply(s, st, 0), retired += uint64_t(planned(s, &err, marks(st, b, s)));
+            }
             if (!err.empty()) return err + " in the drain";
             if (const std::string inv = invariants(s); !inv.empty()) return inv + " in the drain";
             settled = key(s) + std::to_string(s.started) == before;
@@ -6339,20 +6464,23 @@ TEST(FramePool, TheDemandPlannerHoldsItsInvariantsAndProgressOverEveryStateOfASm
             if (s.chunks[i].st == Cs::Idle && refJustified(s, i, &why))
                 return "the reference finds work after the drain (" + why + ")";
         }
+        // Every registration is answered: at quiescence each one still out stands for one of a closed list of reasons,
+        // each asserted; every class of owner is named.
         const uint64_t H = held(s) - retiring(s);
         uint64_t I = 0;
         for (const Chunk& c : s.chunks) I += c.st == Cs::Idle ? c.size : 0;
         for (int w = 0; w < 3; ++w) {
             const Owner& x = s.o[w];
-            if (x.called) return std::string("owner ") + char('A' + w) + " was called and did not retry";
-            if (x.st == Os::Waiting && !x.need && x.ticket && credit(s, w))
-                return std::string("owner ") + char('A' + w) + "'s handleless device ticket sleeps with credit and no driver";
-            if (!x.need) continue;  // passed the real admission (or withdrew before the freeze)
-            if (!(x.armed || x.ticket) || !credit(s, w) || (H - std::min(H, I)) + total(w) > s.L) continue;
-            // Driving and eligible: it stands refused, its need re-armed and its ticket registered again.
-            if (!(x.armed && x.ticket))
-                return std::string("owner ") + char('A' + w) + ", driving and eligible, neither passed nor stands "
-                                                               "refused re-armed with its ticket registered again";
+            const std::string who = std::string("owner ") + char('A' + w);
+            if (x.st == Os::Making) return who + "'s call is still out after the drain";
+            if (x.called) return who + " was called and did not retry";
+            if (wasCalled[w] && x.st == Os::Waiting && !x.ticket)
+                return who + ", called, was refused at last and did not register again";
+            if (!x.ticket) continue;  // no registration out: holding, gone, or waiting unregistered (its choice)
+            if (!credit(s, w)) continue;  // (a) its budget chain lacks credit: a holder's release answers it
+            if ((H - std::min(H, I)) + total(w) > s.L) continue;  // (b) held frames leave it no room: a release does
+            return who + "'s registration stands with credit and room the pool could make: never answered" +
+                   (x.need ? " (its live need states it)" : " (no live need states it)");
         }
         return {};
     };
@@ -6383,7 +6511,7 @@ TEST(FramePool, TheDemandPlannerHoldsItsInvariantsAndProgressOverEveryStateOfASm
                         World t = s;
                         apply(t, step, w);
                         std::string err;
-                        planned(t, &err);
+                        planned(t, &err, marks(step, s, t));
                         if (err.empty()) err = invariants(t);
                         ++o.transitions;
                         if (!err.empty()) {
@@ -6431,13 +6559,49 @@ TEST(FramePool, TheDemandPlannerHoldsItsInvariantsAndProgressOverEveryStateOfASm
         const auto pl = np::plan(np::inputs(4, 0, 4, {{MemKind::Scratch, 1, 1, false, false}}, {w}));
         EXPECT_TRUE(pl.victims.empty()) << "M3: an ineligible need retired a chunk";
     }
-    std::printf("[need-model] depth %d: %llu states, %llu transitions, progress checked from %llu; the most a drain "
-                "retired: %llu%s\n",
-                depth, (unsigned long long)states, (unsigned long long)transitions, (unsigned long long)progressChecked,
-                (unsigned long long)maxDrainRetirements,
+    const std::string world = gStale == 7   ? std::string("whole")
+                              : gStale == 2 ? std::string("bounded (B's stale registrations)")
+                                            : "stale mask " + std::to_string(gStale);
+    std::printf("[need-model] %s world, depth %d: %llu states, %llu transitions, progress checked from %llu; the "
+                "most a drain retired: %llu; two-part rollbacks %llu%s\n",
+                world.c_str(), depth, (unsigned long long)states, (unsigned long long)transitions,
+                (unsigned long long)progressChecked,
+                (unsigned long long)maxDrainRetirements, (unsigned long long)gRollbacks.load(),
                 closedAt >= 0 ? (" (closed: no new state after step " + std::to_string(closedAt - 1) + ")").c_str() : "");
     EXPECT_TRUE(failure.empty()) << failure;
     if (!depthEnv) EXPECT_TRUE(frontier.empty()) << "the world did not close within " << depth << " steps";
+    if (!depthEnv)
+        EXPECT_GT(gRollbacks.load(), 0u) << "no two-part call refused by the device at a later make rolled back its "
+                                        "earlier made chunk (rollBackOwn's branch)";
+    if (gStale == 7 && closedAt >= 0 && failure.empty()) {  // the whole world closed: its stamp, to commit
+        std::string err;
+        const std::string d = needstamp::digest(&err);
+        std::printf("[need-model] stamp (commit as cpp/gpu/tests/need_model.stamp):\nfnv1a64 %s closes-after %d states "
+                    "%llu transitions %llu\n",
+                    d.empty() ? err.c_str() : d.c_str(), closedAt - 1, (unsigned long long)states,
+                    (unsigned long long)transitions);
+    }
+}
+// ---- need-model sources: end
+
+// The gate's guard on the whole world (the stamp's comment above): the committed stamp's digest is the sources' now.
+TEST(FramePool, TheNeedModelsWholeWorldStampMatchesItsSources) {
+    std::string err;
+    const std::string d = needstamp::digest(&err);
+    ASSERT_FALSE(d.empty()) << err;
+    const std::string path = std::string(PLD_SOURCE_DIR) + "/cpp/gpu/tests/need_model.stamp";
+    std::FILE* fp = std::fopen(path.c_str(), "rb");
+    ASSERT_TRUE(fp) << "no committed stamp at cpp/gpu/tests/need_model.stamp";
+    char line[512] = {};
+    const bool read = std::fgets(line, sizeof line, fp) != nullptr;
+    std::fclose(fp);
+    ASSERT_TRUE(read) << "the stamp is empty";
+    char hex[64] = {};
+    ASSERT_EQ(std::sscanf(line, "fnv1a64 %63s", hex), 1) << "the stamp's line is malformed: " << line;
+    EXPECT_EQ(std::string(hex), d)
+        << "the planner's or the model's sources changed since the whole world last closed: run "
+           "PALLADION_NEED_MODEL_STALE=7 pld_gpu_core_test --gtest_filter=FramePool.TheDemandPlanner* on an "
+           "engineering host and commit the stamp line it prints (cpp/gpu/tests/need_model.stamp)";
 }
 
 // A refused recording destroyed mid-wait closes its need: the placement refused at the bound opens the recording's
@@ -6981,6 +7145,153 @@ TEST(FramePool, R4ARegisteredNoLoanTicketIsNotCalledForALoan) {
     ASSERT_TRUE(w.frame) << w.what;
     EXPECT_EQ(w.frame->held(), w.frame->reserved()) << "the no-loan retry was lent";
     w.frame->release();
+}
+
+// ---- The closing read of 8ea3495dc..99463b565 (2026-12-16 ~17:20Z): its production finding as a named case --------
+
+// F3: every registration is answered. A 1 MiB root holds a 1 MiB scratch frame; a 1 MiB stream request is refused on
+// its budget and registers its ticket; its owner drops the handle (the need closes; the ticket stays registered); the
+// scratch frame is released, its chunk idle below the floor and no match. The ticket's retry is stopped at the pool's
+// bound with no live need to drive the plan: it must be called, and its retry (which opens the need) admitted after a
+// reclaim.
+TEST(FramePool, F3ATicketWhoseHandleWasDroppedIsCalledAtTheBound) {
+    DeviceOptions o;
+    o.budgets.frame = 1 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    auto h = f.admit(1 * MiB);
+    ASSERT_TRUE(h);
+    const Reservation rs = parts(0, 1 * MiB, 0);
+    Admission w = f.d().admit(fb, rs);
+    ASSERT_FALSE(w.frame || w.never) << w.what;
+    ASSERT_TRUE(bool(w.need)) << "the budget's refusal opens a need";
+    std::atomic<int> calls{0};
+    fb.whenRoom(w.roomEpoch, [&] { ++calls; });
+    w.need = NeedHandle{};  // dropped: the need closes, the ticket stays registered
+    h->release();
+    for (int i = 0; i < 3 && !calls.load(); ++i) f.d().reclaim();
+    EXPECT_EQ(calls.load(), 1) << "the registration was never answered: the idle scratch chunk stays";
+    for (int i = 0; i < 3 && calls.load() && !w.frame; ++i) {
+        w = f.d().admit(fb, rs);  // its retry, holding no need: it opens one
+        if (!w.frame) f.d().reclaim();
+    }
+    EXPECT_TRUE(w.frame) << w.what;
+    if (w.frame) w.frame->release();
+}
+
+// The loop's consumer shape (#419's engine, Engine::execSched's Admit): every Wait registers whenRoom at once, the
+// handle drops as soon as admit returns, and every call (a spurious one included) re-asks with a fresh request, whose
+// Wait registers again. On a device with the reclaim thread (the daemon's), such a unit makes its own progress though
+// it never holds a need past its admit: the refusal's batch starts at its lock boundary, before admit returns, and its
+// room comes back as a call.
+namespace {
+struct LoopUnit {
+    struct Calls {
+        std::mutex m;
+        std::condition_variable cv;
+        int calls = 0, seen = 0;
+    };
+    Device& d;
+    Budget& b;
+    Reservation r;
+    std::shared_ptr<Calls> c = std::make_shared<Calls>();
+    int asks = 0;
+    Admission ask() {
+        ++asks;
+        Admission a = d.admit(b, r);
+        if (!a.frame && !a.never)
+            b.whenRoom(a.roomEpoch, [c = c] {
+                std::lock_guard<std::mutex> l(c->m);
+                ++c->calls;
+                c->cv.notify_all();
+            });
+        a.need = NeedHandle{};  // dropped as soon as admit returns
+        return a;
+    }
+    bool called(int ms = 5000) {  // the next call, consumed
+        std::unique_lock<std::mutex> l(c->m);
+        if (!c->cv.wait_for(l, std::chrono::milliseconds(ms), [&] { return c->calls > c->seen; })) return false;
+        ++c->seen;
+        return true;
+    }
+    // Re-asks on each call until admitted or refused for good, at most `maxCalls` calls.
+    Admission run(Admission a, int maxCalls, std::string* why) {
+        for (int n = 0; !a.frame && !a.never; ++n) {
+            if (n == maxCalls) {
+                *why = "more than " + std::to_string(maxCalls) + " calls";
+                return a;
+            }
+            if (!called()) {
+                *why = "a Wait never called within 5 s, after " + std::to_string(n) + " calls";
+                return a;
+            }
+            a = ask();
+        }
+        return a;
+    }
+};
+}  // namespace
+
+// Bounds, per batch the projected fit needs (here one each): a unit refused at the pool's bound is called once, when
+// its batch's frees complete; one refused on its budget first is called once more, when the bound becomes what stops
+// it (its retry states the need whose batch then runs).
+TEST(FramePool, TheLoopsShapeDroppingItsHandleAtOnceIsAdmittedWithinItsCallBound) {
+    constexpr int kBatches = 1;
+    {  // at the budget first (F3's world), then at the pool's bound with a mismatched idle chunk below the floor
+        DeviceOptions o;
+        o.budgets.frame = 1 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+        auto h = f.admit(1 * MiB);
+        ASSERT_TRUE(h);
+        LoopUnit u{f.d(), f.d().frameBudget(), parts(0, 1 * MiB, 0)};
+        Admission a = u.ask();
+        ASSERT_FALSE(a.frame || a.never) << a.what;
+        h->release();
+        std::string why;
+        a = u.run(std::move(a), 1 + kBatches, &why);
+        EXPECT_TRUE(a.frame) << why << " (" << a.what << ")";
+        EXPECT_LE(u.c->seen, 1 + kBatches) << "calls";
+        std::printf("[loop-shape] budget, then bound: admitted after %d calls (bound %d)\n", u.c->seen, 1 + kBatches);
+        if (a.frame) a.frame->release();
+    }
+    {  // at the bound from the start: its batch starts at the refusal's lock boundary, before admit returns
+        DeviceOptions o;
+        o.budgets.frame = 1 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+        {
+            auto x = f.admit(512 * KiB), y = f.admit(512 * KiB);
+            ASSERT_TRUE(x && y);
+            x->release(), y->release();
+        }
+        LoopUnit v{f.d(), f.d().frameBudget(), parts(0, 0, 1 * MiB)};
+        Admission a = v.ask();
+        ASSERT_FALSE(a.frame || a.never) << a.what;
+        EXPECT_GT(detail::poolView(f.d(), f.d().frameBudget()).retiring + f.t->framePool().freed, 0u)
+            << "the refusal's batch did not start before admit returned";
+        std::string why;
+        a = v.run(std::move(a), kBatches, &why);
+        EXPECT_TRUE(a.frame) << why << " (" << a.what << ")";
+        EXPECT_LE(v.c->seen, kBatches) << "calls";
+        std::printf("[loop-shape] bound: admitted after %d calls (bound %d)\n", v.c->seen, kBatches);
+        if (a.frame) a.frame->release();
+    }
+}
+
+TEST(FramePool, TheLoopsShapeOnAPoolThatCannotFitItReachesANamedRefusal) {
+    DeviceOptions o;
+    o.budgets.frame = 1 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    auto h = f.admit(1 * MiB);
+    ASSERT_TRUE(h);
+    LoopUnit u{f.d(), f.d().frameBudget(), parts(0, 1 * MiB, 0)};
+    Admission a = u.ask();
+    ASSERT_FALSE(a.frame || a.never) << a.what;
+    f.d().frameBudget().setLimit(512 * KiB);  // the request can never fit now
+    std::string why;
+    a = u.run(std::move(a), 1, &why);
+    EXPECT_TRUE(a.never) << why << " (" << a.what << ")";
+    EXPECT_NE(a.what.find("could ever hold"), std::string::npos) << a.what;
+    h->release();
 }
 
 TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
