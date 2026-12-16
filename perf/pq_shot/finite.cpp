@@ -27,7 +27,8 @@ struct Result {
 };
 // Numerical analogue of the six-slot applyMask path. All commands here are MASK,
 // even those with full coverage. Transparent base, pre-Y5 arithmetic only.
-static Result finite6(const Recipe& q,const vector<RGBA>& palette) {
+using Exit=Result(*)(const Recipe&,const vector<RGBA>&,size_t,const L*,const RGBA*,U);
+static Result finite6(const Recipe& q,const vector<RGBA>& palette,Exit tail=nullptr) {
   L masks[6]={full};
   RGBA c[6]={};
   Result r;
@@ -45,6 +46,7 @@ static Result finite6(const Recipe& q,const vector<RGBA>& palette) {
       if(same>=0) masks[same]|=m;
       else if(free>=0) { masks[free]=m; c[free]=p; }
       else {
+        if(tail) return tail(q,palette,cmd,masks,c,0);
         for(int j=0;j<6;++j) {
           U d=distance2(c[j],p);
           if(d<best) { near=j; best=d; }
@@ -66,6 +68,7 @@ static Result finite6(const Recipe& q,const vector<RGBA>& palette) {
           int k=countr_zero(free); free&=free-1;
           masks[k]=hit; c[k]=over; masks[j]=miss;
         } else {
+          if(tail) return tail(q,palette,cmd,masks,c,occupied & (63u<<j));
           c[j]=mean(c[j],popcount(miss),over,popcount(hit)); ++r.overflow;
         }
       }
@@ -80,6 +83,7 @@ static U points(L m) {
   for(int i=0;i<4;++i) bits|=U(m>>(8+16*i)&1)<<i;
   return bits;
 }
+#ifndef PEEL_STUDY
 using Pair=array<RGBA,2>;
 struct Versions {
   vector<RGBA> base,edit;
@@ -251,3 +255,4 @@ int main(int argc,char** argv) {
     b.report("parallax");
   }
 }
+#endif

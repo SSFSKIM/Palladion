@@ -28,7 +28,7 @@ struct Snapshot {
   RGB bg;
 };
 // Independent per-sample control: no split/merge state, no expression intern.
-static Sums direct(const Snapshot& s,const Active& active) {
+[[maybe_unused]] static Sums direct(const Snapshot& s,const Active& active) {
   Sums sum{};
   bool solid=true;
   for(auto [d,m]:active) solid &= m==full;
