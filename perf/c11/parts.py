@@ -12,9 +12,10 @@ require = evidence.require
 ARCHIVE = Path(__file__).with_name("part-keys.json.gz")
 
 
-def replay(before, after, *, cut, slots, admissions=None):
+def replay(before, after, *, cut, slots, admissions=None, savings=None):
     require(len(before) == len(after) > 0 and evidence._positive(cut)
             and type(slots) is int and slots >= 0, "invalid replay")
+    require(savings is None or (slots == 0 and admissions is not None), "savings need measured routes without history")
     # Two append-only controls. No prior knowledge of which positions will change.
     kept = set()
     for key in before:
@@ -37,7 +38,10 @@ def replay(before, after, *, cut, slots, admissions=None):
     for start in range(0, n, cut):
         stop = min(start+cut, n)
         if not any(changed[start:stop]):
+            if savings is not None:
+                savings.append((stop-start, 0))
             continue
+        saved = 0
         dirty += 1
         piped += stop-start
         pipe_spans += start != last+1
@@ -60,11 +64,15 @@ def replay(before, after, *, cut, slots, admissions=None):
                     broken += route == "hold"
                     fresh += 1
                     continue
+            if savings is not None:
+                saved += 8100 - (cells if changed[i] else 0)
             for mode, present in (("position", i < slots), ("distinct", before[i] in kept)):
                 if present:
                     histories[mode]["changed" if changed[i] else "same"] += 1
                 else:
                     missing.add(mode)
+        if savings is not None:
+            savings.append((stop-start, saved))
         # A missing old source forces a complete old-part decode for this policy,
         # even if every other position is retained. Not a bound on partial seek.
         for mode in missing:
@@ -134,8 +142,11 @@ def build(destination):
         f.write(gzip.compress(json.dumps(archive, sort_keys=True, separators=(",", ":")).encode(), mtime=0))
 
 
-def _decisions():
-    archive = json.loads(gzip.decompress(ARCHIVE.with_name("part-routes.json.gz").read_bytes()))
+PRODUCERS = {"c33f1adb8": "part-routes.json.gz", "f48b0849e": "part-routes-f48b0849e.json.gz"}
+
+
+def _decisions(producer="c33f1adb8"):
+    archive = json.loads(gzip.decompress(ARCHIVE.with_name(PRODUCERS[producer]).read_bytes()))
     require(archive["key_archive_sha256"] == hashlib.sha256(gzip.decompress(ARCHIVE.read_bytes())).hexdigest()
             and archive["shots"].keys() == _shots().keys(), "producer used another panel")
     result = {}

@@ -115,3 +115,59 @@ accounting for refusals. A one-part bridge drops that to 57 for 228
 additional pictures. Physics alone explains 36 of those 38 eliminated
 starts (708 decoded frames in 38 spans → 924 in two). Recap needs 360 in
 four, Flight 90 in one. Keep the encoder and decoder schedules separate.
+
+## Which old parts are worth opening?
+
+More accepted patches can mean **more old pictures to decode**. Under
+the same 4 MiB limit, [ordered support](part-routes-f48b0849e.json.gz)
+at `f48b0849e` reduces modeled NV12 readback from 4.946 to 1.905 GB
+(decimal), but raises whole-part decode from 7,544 to 8,462 pictures
+(1,258 to 1,411 parts). These are unconditional requests at six-frame
+cuts, not times. Same 11,326 changed positions and exact pairs of keys;
+source gzip SHA-256
+`befb577c691976849a192cb0e119921bfd16ad0c2fae8cca2dc0bdc232973816`.
+Of 8,127 local results, 680 still need full preparation. On physics
+612–629 the new mask matches a separate RGBA8 FFV1 probe (`6d13f4688`):
+10,016 cells × 1,024 bytes, **not** the 384-byte NV12 cell used here.
+
+```sh
+tools/env python3 -B -m perf.c11.part_prices --producer f48b0849e --price 1/2 --startup 6 --reset 1
+# Compare --producer c33f1adb8, or vary --cut, --price, --startup, --reset.
+```
+
+With no raw retention, choosing a part buys its actual avoided readback
+(including unchanged neighbors, excluding staged holds) at the cost of
+decoding every old position in that part. Otherwise draw fresh. The
+model charges decoded pictures at `price` times one dense readback,
+plus `startup` pictures per decoder process and `reset` pictures per
+part opened. Each shot starts independently. Output `*_cost` is measured
+in **readback-byte equivalents**; the other counts are physical units.
+
+- **Myopic:** decide each part alone, charging a start unless continuing.
+- **Spans:** optimize globally over contiguous runs, including the option
+  to pay through gaps. One process per run.
+- **Selected:** one process per nonempty shot with an explicit ordered
+  list of compatible independent parts. Only profitable parts are opened,
+  and only if together they pay for startup. Feasibility on small FFV1
+  samples: `97ee94074`. A logical span is not a mandatory process launch.
+
+| Price / startup / reset | Myopic | Spans | Selected | Selected positions / opens / starts |
+|---|---:|---:|---:|---:|
+| ¼ / 6 / 1 | 37.85% | 37.74% | 36.90% | 8,342 / 1,391 / 15 |
+| ½ / 6 / 1 | 100% | 67.47% | 65.77% | 8,120 / 1,354 / 15 |
+| ½ / 30 / 1 | 100% | 73.73% | 67.92% | 8,120 / 1,354 / 15 |
+| ¾ / 30 / 1 | 100% | 96.34% | 95.36% | 5,544 / 924 / 7 |
+| ¾ / 30 / 2 | 100% | 100% | 100% | 0 / 0 / 0 |
+
+Percent of the 26,062,041,600-byte fresh control at six-frame cuts,
+`f48b0849e`. At the last price, even saving **every** readback cannot
+repay a six-picture decode plus two-picture reset: ¾ × (6 + 2) = 6.
+At 30-frame cuts, selected falls to 23.876 GB equivalent at those prices,
+but sends 11,541 positions to the encoder instead of 11,390.
+
+**Measure reset cost separately from launch and decode.** These are
+hypothetical prices, not calibrated weights. Even the myopic control
+knows the current part's admissions. Neither optimum is a runtime
+predictor. Missing costs include discovery, old snapshot regeneration,
+rendering, storage, patch application, re-encoding and overlap. No claim
+about elapsed time or a best cut length follows from the table.
