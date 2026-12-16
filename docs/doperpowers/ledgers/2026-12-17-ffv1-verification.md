@@ -7,6 +7,14 @@ The expensive work left at verification is two decodes, repacks and
 SHA-256s for each output position. A local revision with lots of retained
 pixels can still need two whole-movie decodes.
 
+That is the **private probe's** contract. The stock readback sink
+and the independent C11 observation are different endpoints.
+`57958c608:perf/c11/README.md` requires post-take fresh verification
+including native and explicit staged-layout **stream** hashes. A
+commitment over per-picture tight hashes is not either stream digest
+and cannot replace that external audit. No saving from its removal
+is claimed here.
+
 ## What can be transferred
 
 Treat the verifier as a deterministic function of an **exact decoder
@@ -137,3 +145,57 @@ and output queues. Under the single-process probe there is no parallel
 execution. In a future overlapping design, keep packet ownership until
 both mux and verifier release it. Charge backlog, producer stalls and
 the last unfinished verifier work through publication.
+
+## Results
+
+`4d7d24166`, `nice -n18 bash cpp/media/tests/delivery/probe.sh --verify`
+inside the assigned eng1 serial CPU guest, one translation unit, no
+child tools within the probe. No timings. Both layouts passed the
+13-position A → B → C → C → A fixture from
+[the publication chain](2026-12-17-ffv1-grid.md), adding the no-op
+remux as a whole-hit control. Counts below are per layout. Each new
+output becomes the next input via its immediately preceding trusted
+seal; the earlier A is not a fallback cache when returning to A.
+
+| Applied verifier | Continuous | Reset | Tight SHA | Native compares |
+|---|---:|---:|---:|---:|
+| Full, each step | 13 | 13 | 26 | 0 |
+| Paired without any inheritance, each step | 13 | 13 | 13 | 13 |
+| Inherit A→B, first part changed | 13 | 6 | 13 | 6 |
+| Inherit B→C, second and short tail changed | 13 | 7 | 13 | 7 |
+| Inherit C→C, same complete invocation | 0 | 0 | 0 | 0 |
+| Inherit C→A, all parts changed | 13 | 13 | 13 | 13 |
+
+The three post-close arms returned identical seals on each candidate.
+The independent original verifier without normalization also checked
+every output. Each arm read the entire final file, even on C→C. The
+driver deliberately repeated reads for controls; the candidate alone
+does not require those extra reads. It still needs the full input
+identity, the fresh expected digest stream and per-position packet
+hashing, plus the supplier: a full fresh oracle file in this test,
+not the live Worker.
+
+The separate pre-close arm consumed 13 continuous packets at **every**
+step (even C→C), plus 6, 7, 0, 13 reset packets respectively.
+Its closed verifier consumed zero decoder positions and obtained
+the same commitments as the post-close checks. The **full reads** in
+order were 5,037,130 / 5,110,010 / 5,110,010 / 5,034,977 bytes for
+NV12 and 12,571,299 / 12,661,866 / 12,661,866 / 12,567,393 for RGBA.
+Those files also passed the unnormalized verifier separately. Whole
+process high water 292,932 KiB including all control arms.
+
+Both layouts refused all six negative attempts before linking:
+last-packet payload change on inherited and prechecked whole hits,
+last expected hash changed under a whole hit, false clean assertion
+at write time, final visible V byte or alpha byte flipped on the
+second decoder, and wrong old-file identity. The injected decoder
+error was detected by the native row comparison. The fault is
+deliberately in a byte that RGB-only or luma-only checks would miss.
+
+**Recommendation:** keep full-file identity and closed demux. If a
+second tight hash is an actual cost, compare the paired verifier
+first: even an all-changed edit can use that equivalence without
+depending on cached decoder state. Certified resets help only on
+complete matching cuts. Pre-close verification is a scheduling option
+if expected truth is available and spare resources exist. Do not
+substitute any of these measurements for the independent audit.
