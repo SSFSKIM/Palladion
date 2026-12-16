@@ -365,6 +365,57 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
   }
 }
 
+TEST(View3dRecord, EachViewNeedsTheExactSampledTargetsAndStandardPositions) {
+  using M = gpu::MsaaFacts;
+  struct Target {
+    U M::*mask;
+    const char* name;
+  };
+  constexpr Target targets[] = {
+      {&M::targetDepth32Float, "depth-only Depth32Float"},
+      {&M::sampledTargetRGBA16Float, "sampled RGBA16Float"},
+      {&M::sampledTargetR32Uint, "sampled R32Uint"},
+      {&M::sampledTargetDepth32Float, "sampled Depth32Float"},
+  };
+  for (auto count : {CountLinks::Granted, CountLinks::Requested}) {
+    Registry r;
+    register_today_kinds(r);
+    register_engine_forms(r);
+    register_graph_tuning(r);
+    register_view3d(r, ViewStorage::Stored, count);
+    const auto registry = r.freeze();
+    const auto preset = builtin_preset("preview", *registry);
+    ASSERT_TRUE(preset);
+    for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+      SCOPED_TRACE(view_implementation(cls, count));
+      const auto full = gpu::trace::factsFor(cls);
+      std::string why;
+      ASSERT_TRUE(resolve_preset(*preset, *registry, cls, full, &why)) << why;
+      const auto refused = [&](const M& msaa, const char* need) {
+        SCOPED_TRACE(need);
+        auto facts = full;
+        facts.msaa = msaa;
+        ASSERT_NE(facts.sampleCounts & 4, 0u);
+        std::string error;
+        EXPECT_FALSE(resolve_preset(*preset, *registry, cls, facts, &error));
+        EXPECT_NE(error.find("engine.view3d"), std::string::npos) << error;
+        EXPECT_NE(error.find(need), std::string::npos) << error;
+      };
+      for (const auto& target : targets) {
+        auto msaa = full.msaa;
+        msaa.*target.mask &= ~4u;  // keep the other sample counts
+        refused(msaa, target.name);
+      }
+      auto nonstandard = full.msaa;
+      nonstandard.standardSampleLocations = false;
+      refused(nonstandard, "standard sample locations");
+      M colour_only{};
+      colour_only.standardSampleLocations = true;
+      refused(colour_only, "sampled R32Uint");
+    }
+  }
+}
+
 TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) {
   // An orthographic 8 x 4 view at 32 pixels per unit. The camera translation
   // cancels the mesh's local x offset and lifts its triangle above mid-frame.
