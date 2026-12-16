@@ -34,6 +34,15 @@ def record(kind, angle):
         play = a.animate(**kwargs).become(b)
     elif kind == "change_shape":
         play = a.animate(**kwargs).become(M.Circle(radius=0.75).shift(M.UP))
+    elif kind in ("MoveToTarget", "Restore"):
+        if kind == "MoveToTarget":
+            a.generate_target()
+            play, target = M.MoveToTarget(a, **kwargs), a.target
+        else:
+            a.save_state()
+            play, target = M.Restore(a, **kwargs), a.saved_state
+        # Neither animation snapshots the endpoint at construction.
+        target.shift(3 * M.RIGHT).set_fill(opacity=0.8)
     else:
         play = getattr(M, kind)(a, b, **kwargs)
 
@@ -83,5 +92,5 @@ if __name__ == "__main__":
         cases = [record(kind, angle)
                  for kind in ("Transform", "ReplacementTransform", "TransformFromCopy", "become", "move_to")
                  for angle in ANGLES]
-        cases.extend([record("change_shape", 0.0), record("Transform", 0.0)])
+        cases.extend(record(kind, 0.0) for kind in ("change_shape", "Transform", "MoveToTarget", "Restore"))
         print(write("v12_transform_public", cases, __file__))

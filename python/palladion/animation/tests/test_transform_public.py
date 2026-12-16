@@ -140,8 +140,23 @@ def test_the_public_transform_holds_the_result_for_a_later_fade():
     assert scene.to_wire() == scene.to_wire()
 
 
+def test_restore_after_resaving_names_the_order_that_restores_the_fresh_pose():
+    from palladion.ir.diagnostics import DiagnosticError
+
+    a = P.Square().save_state()
+    old = P.Restore(a)
+    a.shift(P.UP).save_state()
+    s = P.Scene(fps=10)
+    s.add(a)
+    s.timeline = P.Sequential(old)
+    with pytest.raises(DiagnosticError, match=r"Restore.*save_state.*after the last"):
+        s.to_wire()
+    s.timeline = P.Sequential(P.Restore(a))
+    assert s.to_wire()
+
+
 @pytest.mark.parametrize("kind", ["Transform", "ReplacementTransform", "TransformFromCopy", "become",
-                                  "move_to", "change_shape"])
+                                  "move_to", "change_shape", "MoveToTarget", "Restore"])
 def test_public_forms_follow_manims_points_and_paint(kind, pld_ir, tmp_path):
     cases = [c for c in golden.load("v12_transform_public") if c["kind"] == kind]
     assert cases
@@ -156,6 +171,14 @@ def test_public_forms_follow_manims_points_and_paint(kind, pld_ir, tmp_path):
             play = a.animate(**opts).become(b)
         elif kind == "change_shape":
             play = a.animate(**opts).become(P.Circle(radius=0.75).shift(P.UP))
+        elif kind in ("MoveToTarget", "Restore"):
+            if kind == "MoveToTarget":
+                a.generate_target()
+                play, target = P.MoveToTarget(a, **opts), a.target
+            else:
+                a.save_state()
+                play, target = P.Restore(a, **opts), a.saved_state
+            target.shift(3 * P.RIGHT).set_fill(opacity=0.8)
         else:
             play = getattr(P, kind)(a, b, **opts)
         play.key = "play"
