@@ -2164,20 +2164,19 @@ TEST(Review3, ParkedHolderUnwound) {
   }
 }
 // master-behind-edits-bind (the low read of the third read's fixes): a master position of two units (a product of its
-// own instance of one, then its frame of two) whose second unit waits for room while an older master's frame of two
-// holds it, beside an edit arriving at any point whose frame of one meets a record-time charge of three in a budget of
-// four. Refused at its bind while the master holds its first unit, the edit keeps master admission out (S5 across the
-// cold gap); when the room comes, the master's second unit is asked again under that gate: parked there, it holds
-// nothing (it is unwound cold, its park checked before the class gate), so the edit's next record fits. All finish.
+// own instance of one, then its frame of two) in a budget of three, beside an edit arriving at any point whose frame of
+// one meets a record-time charge of two. Refused at its bind while the master holds its first unit, the edit keeps
+// master admission out (S5 across the cold gap); the master's second unit, asked under that gate, parks behind the
+// refused bind: parked there it holds nothing (it is unwound cold, its park checked before the class gate), so the
+// edit's next record fits. Both finish.
 WorldConfig masterBehindEditsBind() {
-  WorldConfig w = world("master-behind-edits-bind", 4);
-  w.jobs.push_back(job(3, 1, 2));
+  WorldConfig w = world("master-behind-edits-bind", 3);
   JobPlan m = job(1, 1, 2);
   m.positions[0].reads = {kK};
   w.jobs.push_back(m);
   w.products[kK] = UnitPlan{1, 1, 1};
   JobPlan e = editJob(2, 1, 1, true);
-  e.positions[0].frame.bindCharge = 3;
+  e.positions[0].frame.bindCharge = 2;
   w.jobs.push_back(e);
   return w;
 }
@@ -2185,7 +2184,7 @@ TEST(Review3, MasterParkedBehindEditsBindHoldsNothing) {
   const Result r = run(masterBehindEditsBind());
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
-  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(r.witness.bindParks, 0u);
   EXPECT_GT(r.witness.parkUnwinds, 0u) << "no run parked the master holding its first unit";
 }
