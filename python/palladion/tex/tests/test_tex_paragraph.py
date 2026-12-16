@@ -463,3 +463,110 @@ def test_selections_inside_a_brace_group_name_the_glyphs_they_do_outside_one(dae
         assert sorted(_chars(a, a.select_tex(tex))) == sorted(_chars(b, b.select_tex(tex))), tex
     parts = Tex(r"\parbox{8cm}{Let ", "$x^2$", r" be}")
     assert [sorted(_chars(parts, p)) for p in parts] == [["L", "e", "t"], ["2", "x"], ["b", "e"]]
+
+
+# ------------------------------------------------------------------------------ the frozen set
+
+# The frozen case set ("Proving the gap closes", step 1): each case a full Manim `Tex` as the
+# reference set compiled it, with the parts and isolated strings that file was compiled from
+# (`rust/palladion_typeset/corpus/tex_frozen.py` writes both files). Manim's groups for each
+# case are the SVG dvisvgm made of that file: each glyph's part and ink centre.
+FROZEN = [json.loads(line) for line in
+          (Path(__file__).resolve().parents[4] / "rust/palladion_typeset/corpus/tex-frozen.jsonl").read_text().splitlines()]
+MANIM_FROZEN = json.loads(Path(__file__).with_name("manim_frozen_groups.json").read_text())
+
+# Cases whose resolution is not Manim's file, each with its class (the ledger
+# 2026-12-17-p1-c1-k3-2b-evidence names them one by one): "refused", an environment a Tex is
+# not set in until it is measured (`tabular}{l`).
+FROZEN_RESOLUTION_OUTCOME: dict[str, str] = {"f0002": "refused", "f0003": "refused", "f0004": "refused"}
+
+# Cases whose items are not each in Manim's group for its glyph, with the class: "part", an
+# item paired with Manim's glyph in another part (the part rule's Outcome line counts these:
+# none); "unpaired", the two layouts differ, so no item-by-item pairing exists (the four-class
+# report's failures, each a failure before 2b too); "refused", the case does not typeset here.
+FROZEN_PART_OUTCOME: dict[str, str] = {
+    "f0009": "unpaired",  # `{:}` set as a relation (2.78pt each side, a math defect before 2b)
+    "f0301": "unpaired",  # its `{:}`s lengthen a line, which then breaks elsewhere
+    "f0314": "unpaired",  # LaTeX hyphenates a word (hyphenation is 2b's follow-up)
+    "f0317": "unpaired",  # a \tfrac line 0.14pt taller than TeX's takes \lineskip (1.1pt lower each)
+    "f0318": "unpaired",  # the same
+    "f0319": "unpaired",  # the same
+    # `\ce` (mhchem), which the library does not set in a Tex paragraph
+    "f0117": "refused", "f0119": "refused", "f0139": "refused", "f0140": "refused",
+    "f0149": "refused", "f0151": "refused", "f0156": "refused", "f0160": "refused",
+    "f0163": "refused", "f0164": "refused", "f0166": "refused", "f0167": "refused",
+    "f0172": "refused", "f0176": "refused", "f0180": "refused", "f0183": "refused",
+    "f0184": "refused", "f0201": "refused", "f0202": "refused", "f0208": "refused",
+    "f0211": "refused", "f0212": "refused", "f0218": "refused", "f0225": "refused",
+    "f0226": "refused", "f0228": "refused", "f0230": "refused", "f0237": "refused",
+    "f0238": "refused", "f0240": "refused", "f0242": "refused", "f0268": "refused",
+}
+
+
+def _frozen_tex(case) -> Tex:
+    return Tex(*case["parts"], substrings_to_isolate=case["isolate"] or None,
+               tex_environment=case["environment"] or None)
+
+
+def test_every_frozen_case_resolves_to_manims_markers() -> None:
+    """One resolution, checked first: for every frozen case, the `Tex` made of the parts and
+    isolated strings Manim compiled has Manim's source, and its markers (`R`'s group
+    boundaries) are the offsets of the file's `\\special`s, in order."""
+    got: dict[str, str] = {}
+    for case in FROZEN:
+        try:
+            eq = _frozen_tex(case)
+        except ValueError:
+            got[case["id"]] = "refused"
+            continue
+        if eq.node.source != case["source"]:
+            got[case["id"]] = "source"
+        elif list(eq.node.markers) != case["markers"]:
+            got[case["id"]] = "markers"
+    assert got == FROZEN_RESOLUTION_OUTCOME
+
+
+def _frozen_part_outcome(eq, manim: list) -> str | None:
+    """None when every item pairs with a Manim glyph in its own part; "part" when the pairing
+    holds and some item is in another part; "unpaired" when no pairing exists. Items pair
+    with Manim's glyphs one to one by the nearest ink centre, within 0.1 units (a glyph's
+    neighbours are a quarter of a unit away or more), after the two are aligned by the
+    median offset of each item to its nearest glyph: each is centred on its own ink, so an
+    ink extent that differs anywhere moves every centre alike. How far the layouts agree
+    is the four-class report's measure, not this pairing's."""
+    ours = [(k, np.asarray(g.get_center())[:2]) for k, p in enumerate(eq) for g in p]
+    if len(ours) != len(manim):
+        return "unpaired"
+    centres = np.array([m[1:] for m in manim])
+    at = np.array([c for _, c in ours])
+    nearest = [int(np.argmin(np.linalg.norm(centres - c, axis=1))) for c in at]
+    at = at - np.median(at - centres[nearest], axis=0)
+    used = np.zeros(len(manim), dtype=bool)
+    wrong = False
+    for (k, _), c in zip(ours, at):
+        d = np.linalg.norm(centres - c, axis=1)
+        d[used] = np.inf
+        j = int(np.argmin(d))
+        if d[j] >= 0.1:
+            return "unpaired"
+        used[j] = True
+        wrong |= manim[j][0] != k
+    return "part" if wrong else None
+
+
+def test_every_frozen_case_puts_each_item_in_manims_group(daemon) -> None:
+    """Over the frozen set, each item's part (the part rule) equals the group Manim's SVG
+    holds its glyph in. The cases where it does not are FROZEN_PART_OUTCOME, by class; the
+    count of class "part" is the design note's Outcome line."""
+    got: dict[str, str] = {}
+    for case in FROZEN:
+        if case["id"] in FROZEN_RESOLUTION_OUTCOME:
+            continue  # a resolution that is not Manim's: its layout is not compared
+        eq = _frozen_tex(case)
+        try:
+            outcome = _frozen_part_outcome(eq, MANIM_FROZEN[case["id"]])
+        except Exception:  # noqa: BLE001 -- the library refuses the case
+            outcome = "refused"
+        if outcome is not None:
+            got[case["id"]] = outcome
+    assert got == FROZEN_PART_OUTCOME
