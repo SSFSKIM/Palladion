@@ -1348,10 +1348,15 @@ int Core::bindPark(Attempt& a, bool grow) {
 std::vector<AttemptId> Core::parkedHolders() const {
   std::vector<AttemptId> out;
   for (const auto& [id, a] : attempts_) {
-    if (a.death != Death::None || a.rounds.empty()) continue;
-    bool out_ = false;
-    for (const Unit& u : a.rounds.back().units) out_ |= u.wait != Unit::Wait::None;
-    if (!out_ && heldBy(a) > 0 && parkedBehindBind(a)) out.push_back(id);
+    if (a.death != Death::None || a.rounds.empty() || a.phase != Phase::Admitting) continue;
+    // Where admitUnits parks it: its first unit not yet admitted or grown, with no request out.
+    bool parks = false;
+    for (const Unit& u : a.rounds.back().units) {
+      if (u.admitted && (u.grownOk || u.refusedDone)) continue;
+      parks = u.wait == Unit::Wait::None && !u.refusedDone;
+      break;
+    }
+    if (parks && heldBy(a) > 0 && parkedBehindBind(a)) out.push_back(id);
   }
   return out;
 }
