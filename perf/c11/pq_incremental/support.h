@@ -7,7 +7,7 @@ namespace palladion::pq {
 struct Charges {
   uint64_t lookups{}, hashes{}, seed_boxes{}, seed_points{}, comparisons{}, reads{}, stores{},
            probes{}, changed{}, overlaps{}, points{}, gathered{}, attempted{};
-  uint64_t full_prep{};
+  uint64_t full_prep{}, fingerprints{}, groups{};
   const char* reason = "none";
 };
 
@@ -29,7 +29,7 @@ class SupportBook {
     SlotId begin = missing, size = 0;
   };
   static_assert(sizeof(Slot) == 40);
-  unsigned width, height, count;
+  unsigned width, height, count, group;
   Box view;
   size_t capacity = 0, cursor = 0;
   std::unique_ptr<Slot[]> slots;
@@ -47,6 +47,32 @@ class SupportBook {
   }
   static Box unpack(uint32_t x) {
     return {int(x&63),int((x>>12)&1023),int((x>>6)&63),int(x>>22)};
+  }
+  size_t nblocks(size_t n) const { return (n+group-1)/group; }
+  ir::Hash block(const Snapshot& s, unsigned start, Charges& c) const {
+    // Fixed records: canonical Draw2D including every semantic dependency,
+    // plus its explicitly non-semantic entity (not a pick certificate).
+    std::array<uint8_t,36*16> buf;
+    size_t n = 0;
+    for (unsigned i=start; i<std::min(start+group,size(s)); ++i) {
+      auto d = draws(s)->Get(i);
+      auto digest = ir::canonical_hash(*d);
+      ++c.fingerprints;
+      std::memcpy(buf.data()+n,digest.bytes.data(),32);
+      n += 32;
+      for (int k=0; k<4; ++k) buf[n++] = uint8_t(d->entity()>>(8*k));
+    }
+    ++c.groups;
+    return ir::blake3(std::span<const uint8_t>(buf.data(),n));
+  }
+  void put(const ir::Hash& h) {
+    std::memcpy(slab.get()+cursor,h.bytes.data(),32);
+    cursor += 8;
+  }
+  ir::Hash at(size_t offset) const {
+    ir::Hash h;
+    std::memcpy(h.bytes.data(),slab.get()+offset,32);
+    return h;
   }
   static bool match(const schema::Draw2D& a, const schema::Draw2D& b) {
     return a.entity() == b.entity() && a.fill_rule() == b.fill_rule() && a.opacity() == b.opacity() &&
@@ -72,8 +98,9 @@ class SupportBook {
   }
 
  public:
-  SupportBook(unsigned w, unsigned h, unsigned n, size_t budget)
-      : width(w), height(h), count(n), view{0,0,int(w/64),int(h/4)} {
+  SupportBook(unsigned w, unsigned h, unsigned n, size_t budget, unsigned block_size=0)
+      : width(w), height(h), count(n), group(block_size), view{0,0,int(w/64),int(h/4)} {
+    require(group<=16,"block size");
     require(w && h && w%64 == 0 && h%4 == 0 && w <= 3840 && h <= 2160, "support extent");
     if (!n || budget/sizeof(Slot) < n) { count = 0; return; }
     capacity = std::min<size_t>((budget-size_t(n)*sizeof(Slot))/4,missing-1);
@@ -86,14 +113,21 @@ class SupportBook {
     ++c.lookups;
     if (i >= count || slots[i].begin != missing || !valid(s) ||
         list.width != int(width) || list.height != int(height) || size(s) != list.draws.size() ||
-        size(s) > capacity-cursor) return false;
+        size(s) > kMaxPaints || size(s)+(group ? 16+8*nblocks(size(s)) : 0) > capacity-cursor)
+      return false;
     ++c.hashes;
-    if (ir::frame_key(s) != key) return false;
+    auto header = ir::section_hashes(s);
+    if (ir::frame_key(header) != key) return false;
     auto begin = SlotId(cursor);
     for (auto& d : list.draws) {
       ++c.seed_boxes;
       c.seed_points += d.path->points().size();
       slab[cursor++] = pack(bounds(d,view,64));
+    }
+    if (group) {
+      put(header.view);
+      put(header.tier1);
+      for (unsigned j=0; j<size(s); j+=group) put(block(s,j,c));
     }
     slots[i] = {key,begin,size(s)};
     ++c.stores;
@@ -112,6 +146,64 @@ class SupportBook {
   bool has(unsigned i, const ir::Hash& key, Charges& c) const {
     ++c.lookups;
     return i<count && slots[i].begin != missing && slots[i].key == key;
+  }
+  // Does not take an original snapshot or original resource lookup.
+  std::optional<Revision> witness(unsigned i, const Snapshot& b, const PathResource& get,
+      const ir::Hash* checked, const ir::Hash& expected, unsigned max_extent,
+      Charges& c, bool ids=false, bool pack_full=false) const {
+    auto refuse = [&](const char* why) -> std::optional<Revision> { c.reason = why; return {}; };
+    ++c.attempted;
+    if (!checked || ids || !group) return refuse("source");
+    ++c.lookups;
+    if (i >= count || slots[i].begin == missing) return refuse("absent");
+    const Slot& slot = slots[i];
+    if (slot.key != *checked || !valid(b) || size(b)>kMaxPaints) return refuse("header");
+    auto right = ir::section_hashes(b);
+    ++c.hashes;
+    size_t offset = size_t(slot.begin)+slot.size;
+    if (ir::frame_key(right)!=expected || at(offset)!=right.view || at(offset+8)!=right.tier1)
+      return refuse("keys");
+
+    unsigned na = slot.size, nb = size(b);
+    std::vector<ir::Hash> hashes;
+    hashes.reserve(nblocks(nb));
+    for (unsigned j=0; j<nb; j+=group) hashes.push_back(block(b,j,c));
+    std::vector<unsigned> old, moved, origin(nb,missing);
+    auto same = [&](unsigned u, unsigned v) {
+      ++c.comparisons;
+      return std::min(group,na-u*group)==std::min(group,nb-v*group) &&
+             at(offset+16+8*u)==hashes[v];
+    };
+    unsigned aend = nblocks(na), bend = nblocks(nb);
+    auto keep = [&](unsigned u, unsigned v) {
+      for (unsigned k=0; k<group && v*group+k<nb; ++k) origin[v*group+k] = u*group+k;
+    };
+    while (aend && bend && same(aend-1,bend-1)) {
+      --aend; --bend;
+      keep(aend,bend);
+    }
+    unsigned u=0,v=0;
+    while (u<aend && v<bend) {
+      if (same(u,v)) { keep(u++,v++); continue; }
+      bool found = false;
+      for (unsigned k=1; k<=8; ++k) {
+        if (u+k<aend && same(u+k,v)) { u+=k; found=true; break; }
+        if (v+k<bend && same(u,v+k)) { v+=k; found=true; break; }
+      }
+      if (found) keep(u,v);
+      ++u; ++v;
+    }
+    unsigned next = 0;
+    for (unsigned j=0; j<nb; ++j) {
+      if (origin[j] == missing) moved.push_back(j);
+      else {
+        require(next<=origin[j] && origin[j]<na, "nonmonotone witness");
+        while (next<origin[j]) old.push_back(next++);
+        ++next;
+      }
+    }
+    while (next<na) old.push_back(next++);
+    return gather(slot,b,get,origin,old,moved,max_extent,c,pack_full);
   }
   // 'checked' links the original picture already verified by the caller
   // to its manifest frame key. Neither a readback nor a digest of one is
@@ -167,6 +259,15 @@ class SupportBook {
     }
     while (i0<u0) old.push_back(i0++);
     while (j0<v0) moved.push_back(j0++);
+    return gather(slot,b,get,origin,old,moved,max_extent,c,pack_full);
+  }
+
+ private:
+  std::optional<Revision> gather(const Slot& slot, const Snapshot& b, const PathResource& get,
+      const std::vector<unsigned>& origin, const std::vector<unsigned>& old,
+      const std::vector<unsigned>& moved, unsigned max_extent, Charges& c, bool pack_full) const {
+    auto refuse = [&](const char* why) -> std::optional<Revision> { c.reason = why; return {}; };
+    unsigned na = slot.size, nb = size(b);
     if (nb && moved.size() == nb) return refuse("all_changed");
     Revision out;
     out.selected = {int(width),int(height),{}};

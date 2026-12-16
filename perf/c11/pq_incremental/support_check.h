@@ -28,6 +28,8 @@ inline void support_check() {
   ThreadPool pool(1);
   StripBuilder builder(pool);
   const auto base = fresh(builder,old.frame.list);
+  SupportBook blocks(1920,1080,1,212,1);
+  require(blocks.add(0,old.snapshot(),key,old.frame.list,c),"block seed");
   auto check = [&](bool admitted) {
     Expanded now;
     now.make(scene.pack(),get,1080,nullptr);
@@ -43,8 +45,13 @@ inline void support_check() {
     require(!test(0,&key,next,1,false), "override extent");
     auto p = test(1,&key,next,16384,false);
     require(bool(p) == admitted, "unexpected support admission");
+    auto q = blocks.witness(0,now.snapshot(),get,&key,next,16384,c);
+    require(bool(q) == admitted, "unavailable or stale block admission");
     if (!p) return;
     require(!p->dirty.empty(), "no override");
+    Rank other(base.tiles.size()/4,q->dirty);
+    auto qstrip = compact(fresh(builder,q->selected),q->dirty);
+    verify(fresh(builder,now.frame.list),base,qstrip,&other,true,pool,true);
     Rank rank(base.tiles.size()/4,p->dirty);
     auto strip = compact(fresh(builder,p->selected),p->dirty);
     verify(fresh(builder,now.frame.list),base,strip,&rank,true,pool,true);

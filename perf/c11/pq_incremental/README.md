@@ -1,5 +1,22 @@
 # Private C11 package replay
 
+## Start here
+
+- [Playback](bounded.md): 16 complete 2D timelines, 1080p and a 4K pilot,
+  proof/fallback counts, operator costs, original revision controls.
+- [Revision baseline](book.md): keep 4 bytes of support per draw instead
+  of original paths or strips. This is metadata, not the old image.
+- [Ordered matching](order.md): two separated edits need not invalidate
+  the slots in between. Includes the full-vs-compact preparation distinction.
+- [Expansion](expansion.md): complementary case where an expanded base
+  is still available. Different memory assumptions.
+- [Header and row preparation](rows.md), [hollow outlines](outline.md)
+  and the [initial pilot](results.md) explain what the earlier policies missed.
+
+Portable reproduction and individual pins are in each study. The GPU trial
+lives on the separate unmodified a702f5cde pin. A kernel fixture pass there
+does not validate these later policies or their throughput.
+
 ## Which version?
 
 This is an experiment log with reproducible local pins, **not a recommended

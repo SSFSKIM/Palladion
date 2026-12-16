@@ -36,6 +36,12 @@ def check(root, label, name, height, budget, start, count, positions):
         for (arm, i, key), row in zip(expected, csv.DictReader(f), strict=True):
             v = {k:int(x) for k,x in row.items() if k not in ("arm","route","key")}
             r = row["route"]
+            group = v.get("group", 0)
+            if group:
+                require(v["oldsnap"] == 0, i)
+                expected_groups = (v["draws"]+group-1)//group
+                require(v["groups"] == expected_groups and v["fingerprints"] == v["draws"]
+                        or (v["groups"] == v["fingerprints"] == 0 and not v["hashes"]), i)
             require((arm,i,key) == (row["arm"],v["pos"],row["key"]), (name,i))
             seed = arm == "seed"
             if seed:
@@ -46,6 +52,10 @@ def check(root, label, name, height, budget, start, count, positions):
                     else:
                         require(v["seed_boxes"] == v["draws"] and v["hashes"] == 1, i)
                         book += 4*v["seed_boxes"]
+                        if group:
+                            book += 64+32*v["groups"]
+                            totals["cold_fingerprints"] += v["fingerprints"]
+                            totals["cold_groups"] += v["groups"]
                     stored.add(i)
                 for k in ("snapbytes","seg","draws","tiles","lookups","hashes","seed_boxes","seed_points"):
                     totals["cold_"+k] += v[k]
@@ -56,8 +66,8 @@ def check(root, label, name, height, budget, start, count, positions):
                     require((i>start and b[i] == b[i-1]) == (r == "hold"), i)
                 if r not in ("hold", "unchanged"):
                     require((r == "absent") == (i not in stored), i)
-                    require(v["hashes"] == (0 if i not in stored else 2), i)
-                    require(v["lookups"] == (1 if i not in stored else 2), i)
+                    require(v["hashes"] == (0 if i not in stored else 1 if group else 2), i)
+                    require(v["lookups"] == (1 if i not in stored or group else 2), i)
                     require(v["dtiles"] == grid, i)
                     partial = r in ("same","local")
                     if v.get("full_prep"):
@@ -97,7 +107,10 @@ if __name__ == "__main__":
     p.add_argument("--routes", type=Path, help="new private gzip CSV for independent C11 replay")
     p.add_argument("--full-prep", action="store_true", help="also report the small-output full-selection arm")
     p.add_argument("--details", type=Path, help="new private per-position cost gzip CSV")
+    p.add_argument("--witness", action="store_true")
     args = p.parse_args()
+    if args.witness:
+        metrics.extend(["cold_fingerprints", "cold_groups", "fingerprints", "groups"])
     if args.full_prep:
         metrics.append("full_prep")
     positions = []

@@ -9,7 +9,9 @@ inline void support_run(Scene& original, Scene& edit, int h, int first, int n,
   int w = h*16/9;
   const char* opt = std::getenv("PQ_PACK_FULL");
   bool pack_full = opt && !std::strcmp(opt,"1");
-  SupportBook book(w,h,n,budget);
+  auto grouping = std::getenv("PQ_GROUP");
+  unsigned group = grouping ? std::stoul(grouping) : 0;
+  SupportBook book(w,h,n,budget,group);
   ThreadPool pool(1);
   StripBuilder builder(pool), oracle(pool);
   auto get = [](Scene& src) -> PathResource {
@@ -33,7 +35,7 @@ inline void support_run(Scene& original, Scene& edit, int h, int first, int n,
   std::vector<ir::Hash> keys(n);
   std::cout << "arm,pos,key,route,stored,used,capacity,snapbytes,oldsnap,draws,actual,seg,dseg,tiles,dtiles,"
                "clear,lookups,hashes,seed_boxes,seed_points,comparisons,reads,stores,probes,changed,overlaps,"
-               "points,gathered,attempted,full_prep\n";
+               "points,gathered,attempted,full_prep,group,fingerprints,groups\n";
   for (int pass=0; pass<2; ++pass) {
     auto& src = pass ? edit : original;
     std::optional<ir::Hash> previous;
@@ -63,7 +65,10 @@ inline void support_run(Scene& original, Scene& edit, int h, int first, int n,
       } else {
         std::vector<uint8_t> old;
         std::optional<Revision> p;
-        if (book.has(i,keys[i],c)) {
+        if (group) {
+          // No access to the original evaluator on the candidate path.
+          p = book.witness(i,s,get(src),&keys[i],key,max_strip,c,false,pack_full);
+        } else if (book.has(i,keys[i],c)) {
           old = original.scene->snapshot(first+i,1,original.diag).value();
           oldbytes = old.size();
           p = book.patch(i,snap(old),s,get(src),&keys[i],key,max_strip,c,false,pack_full);
@@ -93,6 +98,7 @@ inline void support_run(Scene& original, Scene& edit, int h, int first, int n,
           seg = dseg;
           cells = dense;
         } else {
+          if (group) old = original.scene->snapshot(first+i,1,original.diag).value();  // oracle only
           auto prior = full(original,snap(old));
           auto base = fresh(oracle,prior.steps.front());
           verify(control,base,patch,rank ? &*rank : nullptr,true,pool,pixels);
@@ -107,7 +113,8 @@ inline void support_run(Scene& original, Scene& edit, int h, int first, int n,
                 << ',' << cells << ',' << dense << ',' << clear << ',' << c.lookups << ',' << c.hashes
                 << ',' << c.seed_boxes << ',' << c.seed_points << ',' << c.comparisons << ',' << c.reads
                 << ',' << c.stores << ',' << c.probes << ',' << c.changed << ',' << c.overlaps
-                << ',' << c.points << ',' << c.gathered << ',' << c.attempted << ',' << c.full_prep << '\n';
+                << ',' << c.points << ',' << c.gathered << ',' << c.attempted << ',' << c.full_prep
+                << ',' << group << ',' << c.fingerprints << ',' << c.groups << '\n';
     } catch (...) {
       std::cerr << "support pass " << pass << " position " << first+i << ": ";
       throw;
