@@ -61,8 +61,8 @@ from palladion.rate import smooth
 
 from ._base import ManimAnimation
 from ._complex import Traced, traced_complex
-from ._warp import (Z, bind, captured, check_depth, keeps_z, live_reads, point_map, reads, receiver_smooths, warped,
-                    zero)
+from ._warp import (WarpRefused, Z, affine_map, bind, captured, check_depth, keeps_z, live_reads, point_map, reads,
+                    receiver_smooths, smoothing_keeps, warped, zero)
 from .recorded import Recorded
 
 # Manim's (utils/paths.py, constants.py).
@@ -205,12 +205,14 @@ class _PointwiseWarp(ManimAnimation):
         # Manim's drawn members, in its order: the units a lag staggers. A member that
         # smooths its handles after a function is refused (the module's docstring).
         what = type(self).__name__
-        if receiver_smooths(self.mobject, what, affine=self._affine):
-            raise NotImplementedError(
+        if receiver_smooths(self.mobject, what, affine=self._affine, site=self.site) and not (
+                self._affine and smoothing_keeps(self.mobject.family_members_with_points())):
+            raise WarpRefused(
+                "MANIM_FORM_UNSUPPORTED",
                 f"{what}: {self.mobject!r} smooths its handles after applying a function "
-                "(make_smooth_after_applying_functions), so Manim moves its family's handles toward the smoothed "
-                "target's, which no map of each point gives; the same frames come from ReplacementTransform(subject, "
-                "subject.copy().apply_function(f))")
+                "(make_smooth_after_applying_functions), and smoothing changes them (a corner, a curve, a glyph), so "
+                "Manim moves its family's handles toward the smoothed target's, which no map of each point gives; the "
+                "same frames come from `ReplacementTransform(mob, mob.copy().apply_function(f))`", *self.site)
         return warped(self, self.mobject.family_members_with_points())
 
     _affine = False  # whether every map of the class is affine (`receiver_smooths`)
@@ -244,6 +246,8 @@ class ApplyPointwiseFunction(_PointwiseWarp):
         super().__init__(mobject, run_time=run_time, **kwargs)
         self.function = function
         self._image, self._plane_only = traced_point_map(function, type(self).__name__)
+        # An affine map (a matrix written as a function): Manim's handles agree carried or as points.
+        self._affine = affine_map(self._image)
 
 
 class ApplyComplexFunction(_PointwiseWarp):
@@ -261,6 +265,7 @@ class ApplyComplexFunction(_PointwiseWarp):
             self._image = traced_complex(function, Traced(_X, _Y))
         except Exception as e:
             raise _refused(what, e) from e
+        self._affine = affine_map(self._image)  # `a * z + b`
 
 
 class ApplyMatrix(ApplyPointwiseFunction):
@@ -287,6 +292,7 @@ class ApplyMatrix(ApplyPointwiseFunction):
             return [sum(_terms(v, m[r])) + a[r] for r in (0, 1)] + [z]
 
         super().__init__(func, mobject, **kwargs)
+        self._affine = True
 
     @staticmethod
     def initialize_matrix(matrix) -> np.ndarray:

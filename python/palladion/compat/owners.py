@@ -163,7 +163,7 @@ ATTRIBUTE_RECEIVER = {
     "tex_string": "class:SingleStringMathTex", "tex_strings": "class:MathTex",
     "lines": ("class:Angle", "class:Flash"), "brackets": "class:Matrix", "elements": "class:Matrix", "bars": "class:BarChart",
     "vertices": "class:Graph", "edges": "class:Graph", "get_edges": "class:Graph",
-    "foreground_mobjects": "Scene", "sections": "Scene",
+    "foreground_mobjects": "Scene", "sections": "Scene", "renderer": "Scene",
     "run_time": "Animation", "rate_func": "Animation", "lag_ratio": "Animation", "path_arc": "Animation",
     "path_func": "Animation", "mobject": "Animation", "starting_mobject": "Animation",
 }
@@ -254,6 +254,11 @@ EXAMPLES = {
         "`offset = dot.get_center() - sq.get_center(); dot.always.move_to(sq.live.get_center() + offset)` "
         "keeps `dot` at its offset from `sq` from the line it is written, for the rest of the scene (Manim's "
         "stops with the animation)"),
+    ("methods", "renderer"): (
+        "keep the time in the script, under `Scene(frame_clock=\"manim\")`: add `len(np.arange(0, run_time, 1 / fps)) / "
+        "fps` for each play (its run_time raised to one frame where shorter), and `int(d / (1 / fps)) / fps` for a "
+        "`Wait(d)` while no mobject of the scene has a time-based updater (one that takes `dt`: Manim's static wait; "
+        "otherwise a wait counts as a play)"),
     ("methods", "updaters"): (
         "an updater is attached with `mob.add_updater(fn)` (at the scene's start) or `AddUpdater(mob, fn)` (during "
         "the scene); what is attached is not read back or stepped by hand"),
