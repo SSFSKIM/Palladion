@@ -95,11 +95,13 @@ struct Sweep {
   Rows rows;
   vector<vector<Line>> bands;
   vector<int> ys,changes;
+  vector<Line>* capture=nullptr;
   Sweep(int width,int height, Stats& s): w(width),h(height),st(s),rows(h),bands(h) {}
   void line(P p,P q) {
     ++st.segments;
     auto snap=[](P z) { return Edge{int(lround(z.x*1024)),int(lround(z.y*1024))}; };
     Edge a=snap(p),b=snap(q);
+    if(capture) { capture->push_back({a,b}); return; }
     if(a.y==b.y) return;
     int lo=max(0,min(a.y,b.y)), hi=min(h*1024,max(a.y,b.y));
     if(lo>=hi) return;
