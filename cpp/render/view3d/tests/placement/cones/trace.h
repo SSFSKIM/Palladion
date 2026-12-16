@@ -11,10 +11,17 @@ struct Image {
     Film beauty;
     V shine{};
     double mass=0;
+    V spec{};
+    unsigned any=0,all=~0u;
+    double maxRatio=0;
     void add(const Image& q,double scale) {
         beauty.add(q.beauty,scale);
         shine=shine+q.shine*scale;
         mass+=q.mass*scale;
+        spec=spec+q.spec*scale;
+        any|=q.any;
+        all&=q.all;
+        maxRatio=max(maxRatio,q.maxRatio);
     }
 };
 struct Trace {
@@ -35,7 +42,9 @@ struct Trace {
             work.tries+=faces.size();
             work.hits+=stack.size();
             double through=1;
+            unsigned draws=0;
             for(auto& h:stack) {
+                draws|=1u<<h.draw;
                 Material m=w.draws[h.draw-1].m;
                 if(rough) m.rough=rough;
                 auto light=shade(m,h.normal,eye);
@@ -47,6 +56,8 @@ struct Trace {
                 double nh=clamp(dot(h.normal,half),0.,1.);
                 double a2=sq(max(.002,sq(m.rough)));
                 double ratio=sq(a2/(1-(1-a2)*nh*nh));
+                out.spec=out.spec+light.spec*a;
+                out.maxRatio=max(out.maxRatio,ratio);
                 double z=clamp((ratio-.04)/.12,0.,1.);
                 if(z>0) {
                     requireMask(mask,h.draw);
@@ -57,6 +68,8 @@ struct Trace {
                 through*=1-m.opacity;
                 if(!through) break;
             }
+            out.any|=draws;
+            out.all&=draws;
         };
         if(n==4) {
             sample(.375,.125,.25);sample(.875,.375,.25);sample(.125,.625,.25);sample(.625,.875,.25);

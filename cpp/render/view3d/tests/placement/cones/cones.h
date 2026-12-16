@@ -8,6 +8,8 @@ struct Work {
 struct Plan {
     int width,height;
     vector<unsigned> map;
+    struct Key {int draw,face;};
+    vector<Key> keys;
     Work work;
     Plan(int w):width(w),height(w*9/16),map(width*height) {}
     void report(string label) const {
@@ -121,7 +123,7 @@ struct Index {
         cout<<"setup faces="<<faces<<" nodes="<<nodes<<" normalBoxBytes="<<storage<<endl;
     }
 
-    Plan collect(int width,int frame,double rough) const {
+    Plan collect(int width,int frame,double rough,bool retain=false) const {
         Plan p(width);
         Camera mid(world,width,frame+.25),start(world,width,frame),end(world,width,frame+.5);
         for(auto& pose:mid.poses) {
@@ -196,7 +198,10 @@ struct Index {
                     Bounds xyz,n;
                     for(int id:d.faces[j]) {xyz.add(d.verts[id].p);n.add(d.verts[id].n);}
                     ++p.work.faces;
-                    if(possible(xyz,n)) emit(d.faces[j]);
+                    if(possible(xyz,n)) {
+                        if(retain) p.keys.push_back({d.id,j});
+                        emit(d.faces[j]);
+                    }
                 }
             };
             visit(visit,0,0);
