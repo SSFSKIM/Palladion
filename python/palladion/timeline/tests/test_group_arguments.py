@@ -28,12 +28,14 @@ def test_play_arguments_on_a_timeline_group_are_refused_naming_the_animation_gro
     assert e.file == __file__ and e.line is not None
     assert f"Write `{form}(..., run_time=3, rate_func=linear)`" in str(e)
     assert "scales their timings to its run time" in str(e)
-    # The forms named, as worded: the animation group with the arguments, or each animation its own.
+    # The forms named, as worded: the animation group with the arguments, or each animation its own
+    # (each scene its own squares: a shape is on one scene).
     made = {"AnimationGroup": AnimationGroup, "Succession": Succession}[form](
         FadeIn(a), FadeIn(b, run_time=2), run_time=3, rate_func=linear)
     assert made.run_time == 3
     _build(made, a, b)
-    _build(group(FadeIn(a, run_time=3, rate_func=linear), FadeIn(b, run_time=3, rate_func=linear)), a, b)
+    c, d = Square(), Square().shift((2.0, 0.0, 0.0))
+    _build(group(FadeIn(c, run_time=3, rate_func=linear), FadeIn(d, run_time=3, rate_func=linear)), c, d)
 
 
 def test_the_animation_group_scales_its_members_to_its_run_time() -> None:

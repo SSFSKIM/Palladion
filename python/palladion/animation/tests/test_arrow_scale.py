@@ -11,6 +11,7 @@ import pytest
 from palladion import RED, UP, Arrow, GrowArrow, GrowFromCenter, GrowFromEdge, Indicate, Square, Wiggle
 from palladion import rate as R
 from palladion.geometry import DoubleArrow, Line
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VGroup
 from palladion.timeline import AnimationGroup, Scene, Sequential, Wait
 
@@ -100,7 +101,6 @@ def test_a_grower_of_a_double_arrow_is_refused_naming_why_and_growarrow_builds(m
     the line became out to its base, or not, by a rounding that differs between machines.
     The refusal names GrowArrow, which builds."""
     from palladion import FadeIn
-    from palladion.ir.diagnostics import DiagnosticError
 
     s = Scene(fps=FPS)
     s.timeline = Sequential(grower := make(DoubleArrow((-1.0, 0.0, 0.0), (1.0, 1.0, 0.0))))
@@ -251,10 +251,18 @@ def test_indicate_of_a_double_arrow_by_zero_is_refused_however_zero_is_given(zer
     arrow = DoubleArrow((-1.0, 0.0, 0.0), (1.0, 0.0, 0.0))
     s = Scene(fps=FPS)
     s.add(arrow)
-    s.timeline = Sequential(Indicate(arrow, scale_factor=factor))
-    with pytest.raises(NotImplementedError, match=r"^Indicate of <DoubleArrow>: Manim's Indicate goes to a copy of the "
-                                                  r"double arrow scaled by 0.*Indicate it by a factor other than 0$"):
+    refused = Indicate(arrow, scale_factor=factor)
+    s.timeline = Sequential(refused)
+    with pytest.raises(NotImplementedError, match=r"MANIM_FORM_UNSUPPORTED: Indicate of <DoubleArrow>: Manim's Indicate "
+                                                  r"goes to a copy of the double arrow scaled by 0.*Indicate it by a "
+                                                  r"factor other than 0, as Manim's default: `Indicate\(arrow\)`") as info:
         s.to_wire()
+    assert isinstance(info.value, DiagnosticError) and (info.value.file, info.value.line) == tuple(refused.site[:2])
+    arrow = DoubleArrow((-1.0, 0.0, 0.0), (1.0, 0.0, 0.0))  # the remedy as worded, on its own scene
+    s = Scene(fps=FPS)
+    s.add(arrow)
+    s.timeline = Sequential(Indicate(arrow))
+    s.to_wire()
 
 
 @pytest.mark.parametrize("make", [GrowFromCenter, Indicate], ids=["GrowFromCenter", "Indicate"])

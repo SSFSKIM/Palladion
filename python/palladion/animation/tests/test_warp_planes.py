@@ -78,9 +78,9 @@ def test_an_affine_function_carries_a_group_and_one_that_bends_is_refused_by_nam
             as info:
         _build(ApplyPointwiseFunction(lambda p: np.array([p[0], p[1] + 0.1 * p[0] * p[0], p[2]]), bend), bend)
     assert isinstance(info.value, NotImplementedError)
-    square = bend.submobjects[0]
-    vg = VGroup(*bend.submobjects)  # the remedy as worded
-    _build(ApplyPointwiseFunction(lambda p: np.array([p[0], p[1] + 0.1 * p[0] * p[0], p[2]]), vg), square)
+    mob = Group(Square())  # the same subject again (a shape is on one scene)
+    vg = VGroup(*mob.submobjects)  # the remedy as worded
+    _build(ApplyPointwiseFunction(lambda p: np.array([p[0], p[1] + 0.1 * p[0] * p[0], p[2]]), vg), vg)
 
 
 @pytest.mark.parametrize("group", [Group, VGroup])

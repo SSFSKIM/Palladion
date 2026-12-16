@@ -295,7 +295,8 @@ def test_a_plot_is_dashed_by_manims_control_points_and_one_that_varies_is_refuse
         DashedVMobject(moving)
     assert info.value.line is not None
     v = t.base  # the remedy as worded: the value as a number where the dashes are made
-    fixed = DashedVMobject(ax.plot(lambda x: v * np.sqrt(x), x_range=(0, 4)))
+    ax2 = Axes(x_range=(0, 4, 1), y_range=(0, 2, 1))  # a shape is on one scene
+    fixed = DashedVMobject(ax2.plot(lambda x: v * np.sqrt(x), x_range=(0, 4)))
     s2 = Scene(fps=30)
-    s2.add(ax, fixed)
+    s2.add(ax2, fixed)
     s2.to_wire()
