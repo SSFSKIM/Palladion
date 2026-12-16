@@ -671,7 +671,7 @@ ROWS = (
         'classification-classes.txt:254'),
     Row('ApplyMethod', 'animations', 'transforms', 'general', 'tween', 'raise',
         'top', 'call', 'V3',
-        '`ApplyMethod(mob.shift, UP)` is `mob.animate.shift(UP)`',
+        "`ApplyMethod(mob.shift, UP)` is `mob.animate.shift(UP)`. For example: inside an `AnimationGroup`, which suspends its objects' updaters, an `ApplyMethod` of an object that follows another (`f.always.next_to(lead, UP)`), written `f.animate.<method>(...)`, is refused with FOLLOW_ON_PLAY_COPY, since Manim's own `.animate` keeps its copy following there; `Sequential(SuspendUpdating(f), AnimationGroup(f.animate.set_opacity(0.5), ...), ResumeUpdating(f))` builds and draws `ApplyMethod`'s freeze",
         'classification-classes.txt:255'),
     Row('ApplyPointwiseFunction', 'animations', 'transforms', 'same', 'ApplyPointwiseFunction', 'construct',
         'top', 'call', 'V5',
