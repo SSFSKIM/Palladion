@@ -165,3 +165,67 @@ def test_a_later_rewriter_of_a_shared_member_is_not_disjoint(clock, kind):
     with pytest.raises(NotImplementedError) as exc:
         scene.to_wire()
     assert exc.value.code == "PLAY_COWRITE"
+
+
+def test_ce_writer_table_covers_every_exported_animation():
+    from palladion.timeline.cowrites import WRITES
+    from palladion.timeline.tests.test_frame_clock import _RECEIVERS
+
+    assert WRITES.keys() == _RECEIVERS.keys()
+
+
+def _move_scene(first, later, clock="exact"):
+    d = P.Dot(key="d")
+    s = Scene(fps=10, frame_clock=clock)
+    s.add(d)
+    make = {"fill": lambda: d.animate.set_fill(opacity=.25), "scale": lambda: d.animate.scale(1.5),
+            "move": lambda: P.MoveAlongPath(d, P.Line(P.ORIGIN, 2 * P.RIGHT))}
+    s.timeline = Sequential(Parallel(make[first](), make[later]()), Wait(.5))
+    return s
+
+
+@pytest.mark.parametrize("first", ["fill", "scale"])
+def test_later_move_to_keeps_the_first_writers_paint_or_scale(pld_ir, tmp_path, first):
+    # CE 0.20.1, 10 fps. MoveAlongPath moves the current object, not a
+    # starting copy. At frame 5 both runs have x=1; reversing the pair
+    # (MoveAlongPath then .animate.set_fill) leaves x=0 on all 15 frames.
+    ev = Evaluated(pld_ir.exe, _move_scene(first, "move"), tmp_path)
+    xs = [0, .022893159077, .082571319572, .228073060179, .531613156098, 1,
+          1.468386843902, 1.771926939821, 1.917428680428, 1.977106840923] + [2] * 5
+    assert len(ev.frames) == len(xs) + 1
+    for k, x in enumerate(xs):
+        width = .16 + (.04 * x if first == "scale" else 0)
+        np.testing.assert_allclose(_box(ev, "d", k), [x, 0, width, width], atol=1e-8)
+        assert ev.style("d", k)[3] == pytest.approx(1 - (.375 * x if first == "fill" else 0))
+
+
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_order_decides_whether_a_partial_writer_survives(clock):
+    with pytest.raises(NotImplementedError) as exc:
+        _move_scene("move", "fill", clock).to_wire()
+    assert exc.value.code == "PLAY_COWRITE"
+
+
+@pytest.mark.parametrize("wrap", ["Parallel", "AnimationGroup", "LaggedStart", "ChangeSpeed"])
+def test_a_wrapper_does_not_hide_a_simultaneous_writer(wrap):
+    s = Scene(fps=10)
+    d = P.Dot()
+    s.add(d)
+    a, b = d.animate.shift(P.RIGHT), P.FadeOut(d)
+    item = {"Parallel": lambda: Parallel(a, b),
+            "AnimationGroup": lambda: P.AnimationGroup(a, b),
+            "LaggedStart": lambda: P.LaggedStart(a, b, lag_ratio=.5),
+            "ChangeSpeed": lambda: Parallel(P.ChangeSpeed(a, speedinfo={.5: 2.}), b)}[wrap]()
+    s.timeline = Sequential(item)
+    with pytest.raises(NotImplementedError) as exc:
+        s.to_wire()
+    assert exc.value.code == "PLAY_COWRITE"
+
+
+def test_same_family_in_turn_and_disjoint_families_in_parallel_build():
+    s = Scene(fps=10)
+    a, b = P.Dot(), P.Dot()
+    s.add(a, b)
+    s.timeline = Sequential(Parallel(a.animate.shift(P.UP), P.FadeOut(b)),
+                            P.Succession(a.animate.shift(P.RIGHT), P.FadeOut(a)))
+    s.to_wire()
