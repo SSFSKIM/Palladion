@@ -7345,5 +7345,43 @@ TEST(FramePool, AnAdmissionsHeldChunksAreTrimmedOnceItEnds) {
     EXPECT_EQ(f.t->framePool().freed, 2u) << "an ended admission's chunks stayed held against the idle trim";
 }
 
+// The same with the reclaim thread on and no reclaim called: as the admission ends the device is idle and the thread,
+// which found no work while the chunks were held (they are no idle work), is woken by the call's settling and trims
+// both. Without that wake it sleeps on, and an idle device keeps the chunks until its next activity.
+TEST(FramePool, TheReclaimThreadTrimsAnEndedAdmissionsHeldChunks) {
+    DeviceOptions o;
+    o.budgets.frame = 96 * MiB;
+    o.reclaimIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    Budget* job = f.d().frameBudget().child("job", 96 * MiB);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Made);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 32 * MiB, r.textures = 64 * MiB;
+        got = f.d().admit(*job, r);
+    });
+    bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
+    if (parked) {
+        core.armPark(detail::Core::ParkPoint::Growth);
+        core.releasePark(detail::Core::ParkPoint::Made);
+        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the textures chunk about to be made
+    }
+    if (parked) job->setLimit(32 * MiB);
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    core.releasePark(detail::Core::ParkPoint::Made);
+    admitter.join();
+    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
+    ASSERT_FALSE(got.frame) << "the lowered limit was to end the admission without a frame";
+    ASSERT_EQ(f.t->framePool().made, 2u);
+    // Bounded, generously: the trim follows the wake at once (no idle delay).
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (f.t->framePool().idleChunks != 0 && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_EQ(f.t->framePool().idleChunks, 0u) << "the reclaim thread was not woken when the held chunks were settled";
+    EXPECT_EQ(f.t->framePool().freed, 2u);
+}
+
 }  // namespace
 }  // namespace palladion::gpu

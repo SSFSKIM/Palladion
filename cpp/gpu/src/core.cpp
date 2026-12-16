@@ -508,6 +508,8 @@ struct FramePool {
         uint64_t age = 0;    // when it went idle (the pool's count): the reclaim step keeps the most recent
         // The admission in progress that holds it idle for its retry (one it made, or one it took and gave back to
         // grow another), 0 for none: the idle trim leaves it until that call settles it as it ends (DeviceImpl::admit).
+        // No reservation: a pressure step outranks it and takes a marked chunk too; the call's retry then waits like
+        // any other call's, answered as room comes back, so no waiter is stranded by a mark.
         uint64_t call = 0;
     };
     // The idle chunks, by kind and size, each shape's oldest first: an admission's lookup is a search of the shapes,
