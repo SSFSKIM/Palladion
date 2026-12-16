@@ -1,6 +1,6 @@
 """2D transfer: paraboloid slope field, directional specular, swept disk visibility."""
 from dataclasses import dataclass
-from math import atan, cos, pi, sin, sqrt
+from math import atan, cos, log, pi, sin, sqrt
 from typing import NamedTuple
 
 from shot import finish, pool
@@ -71,8 +71,10 @@ def point(x, y, u, a, beam, work):
 class Count:
     roots: int = 0
     cuts: int = 0
+    sort: int = 0
     spans: int = 0
     projects: int = 0
+    measures: int = 0
     shade: int = 0
 
 
@@ -154,9 +156,37 @@ def moments(lo, hi, peak, width):
     return m, min(hi, max(lo, peak+width*t)), max(0., var)
 
 
-def integrate(lobe, lo, hi, gain):
-    nx, ny, nv, a, peak, width, scale = lobe
-    mass, u, variance = moments(lo, hi, peak, width)
+def pair(lo, hi, u, var):
+    # Match moments 0,1,2 without leaving the interval. For offsets -a,b,
+    # choose weights b/(a+b), a/(a+b); the variance is ab.
+    var = min(var, (u-lo)*(hi-u))
+    if var <= 0:
+        return ((u, 1.),)
+    a = min(u-lo, sqrt(var))
+    b = min(hi-u, var/a)
+    a = var/b
+    return ((max(lo, u-a), b/(a+b)), (min(hi, u+b), a/(a+b)))
+
+
+def gauss(lo, hi, peak, width, mass, u, var):
+    # The third central moment divided by variance fixes b−a. Fall back to
+    # the quadratic rule if subtracting large, close moments loses support.
+    if var <= 0:
+        return ((u, 1.),)
+    p, q = (lo-peak)/width, (hi-peak)/width
+    l, h = 1+p*p, 1+q*q
+    raw3 = .5*(log(h/l)+1/h-1/l)/mass
+    delta = u-peak
+    d = (width**3*raw3-delta**3)/var - 3*delta
+    a = 2*var/(sqrt(d*d+4*var)+d) if d > 0 else (sqrt(d*d+4*var)-d)/2
+    b = var/a
+    if u-a < lo or u+b > hi:
+        return pair(lo, hi, u, var)
+    return ((u-a, b/(a+b)), (u+b, a/(a+b)))
+
+
+def residual(lobe, u):
+    nx, ny, nv, a, _, _, _ = lobe
     p, q = K*(LX+VX*u-W/2), K*(LY+VY*u-H/2)
     norm = 1+p*p+q*q
     nl = nv*(2*(1+nx*p+ny*q)/norm-1)
@@ -164,18 +194,40 @@ def integrate(lobe, lo, hi, gain):
         return 0.
     fresnel = .75+.25*(1-1/sqrt(norm))**5
     smith = .5/(nl*sqrt(a*a+(1-a*a)*nv*nv)+nv*sqrt(a*a+(1-a*a)*nl*nl))
-    return scale*mass*norm*norm*fresnel*smith*nl*(gain(u, variance) if gain else 1.)
+    return norm*norm*fresnel*smith*nl
+
+
+def integrate(lobe, lo, hi, gain, mode='moment', work=None):
+    mass, u, variance = moments(lo, hi, lobe.peak, lobe.width)
+    if mode == 'gauss':
+        nodes = gauss(lo, hi, lobe.peak, lobe.width, mass, u, variance)
+    elif mode in ('pair', 'horizon'):
+        nodes = pair(lo, hi, u, variance)
+    else:
+        nodes = ((u, 1.),)
+    if work is not None:
+        work.shade += len(nodes)
+    value = 0.
+    for t, w in nodes:
+        intensity = gain(t, variance if mode == 'moment' else 0.) if gain else 1.
+        value += w*residual(lobe, t)*intensity
+    return lobe.scale*mass*value
 
 
 def event_lane(x, y, start, a, beam, work, mode):
     bodies = [PANE, DISK, SHADOW]
     if beam and mode != 'blind':
         bodies.append(BEAM)
+    if mode in ('horizon', 'gauss'):
+        # n·l changes sign at |slope(H) - slope(N)|² = 1 + |slope(N)|².
+        bodies.append((LX, LY, VX, VY, sqrt(1/(K*K)+(x-W/2)**2+(y-H/2)**2)))
     knots = [start, start+1]
     for body in bodies:
         work.roots += 1
         knots.extend(events(x, y, start, body))
-    work.cuts += len(knots)-2
+    n = len(knots)-2
+    work.cuts += n
+    work.sort += n*(n-1).bit_length()
     knots.sort()
     work.projects += 1
     lobe = project(x, y, a)
@@ -187,8 +239,7 @@ def event_lane(x, y, start, a, beam, work, mode):
     def gain(u, variance):
         # Once the support is split, the in-beam gain is quadratic in time.
         _, _, vx, vy, r = BEAM
-        v = variance if mode == 'moment' else 0.
-        return 1+GAIN*max(0., margin(BEAM, u)-(vx*vx+vy*vy)*v)/(r*r)
+        return 1+GAIN*max(0., margin(BEAM, u)-(vx*vx+vy*vy)*variance)/(r*r)
 
     light = energy = 0.
     for lo, hi in zip(knots, knots[1:]):
@@ -202,8 +253,8 @@ def event_lane(x, y, start, a, beam, work, mode):
         base = (.114 if pane else 0.) + trans*(.012 if opaque else .055)
         light += (hi-lo)*base
         if not opaque and margin(SHADOW, m) <= 0:
-            work.shade += 1
-            energy += trans*integrate(lobe, lo, hi, gain if beam else None)
+            work.measures += 1
+            energy += trans*integrate(lobe, lo, hi, gain if beam else None, mode, work)
     return light+energy, energy
 
 
