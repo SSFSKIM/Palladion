@@ -191,8 +191,8 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
     // transform. For direct L4 readback budget the measured 156.66 ms
     // per 4K RGBA32F including composite, scaled to the 20-byte output.
     const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
-    const U ps = replay ? 400 : apple ? 1'000 : 24'000;
-    p.cost = Cost{apple ? 6'500'000u : 8'000'000u, 0, {{"pixels", ps}}};
+    const auto pixel = Cost::Fs::fs(replay ? 400'000 : apple ? 1'000'000 : 24'000'000);
+    p.cost = Cost{Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull), {}, {{"pixels", pixel}}};
     p.cut = CutAxis{"rows", 1, std::nullopt};
     if (replay) {
       f.cpu = true;
