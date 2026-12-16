@@ -357,8 +357,6 @@ struct WorkerFilm : FilmIO {
         ASSERT_NO_FATAL_FAILURE(packets(full.string(),n,ref));
         ASSERT_EQ(actual,ref);
         ASSERT_FALSE(::testing::Test::HasFailure());
-        std::filesystem::create_hard_link(dest,root/"cold.mkv");
-        ASSERT_TRUE(std::filesystem::remove(dest));
         std::cout << "lag dense=" << densePackets << " grouped=" << groups << " copied=" << copied
                   << " replaced=" << replaced << " bytes=" << readback << " ring=" << totals.ring_peak
                   << " buffers=" << totals.ring_buffer_peak << " written=" << totals.written << std::endl;
@@ -761,6 +759,7 @@ struct WorkerFilm : FilmIO {
                         ASSERT_EQ(actual,control);
                         ASSERT_NO_FATAL_FAILURE(verify_info(candidate.string(),width,height,clip.rate,n,rgb));
                     }
+                    ASSERT_TRUE(tk::noErrors(d));
                     ASSERT_FALSE(::testing::Test::HasFailure()) << "refusing failed metadata or work checks";
                     std::filesystem::create_hard_link(candidate,out/"worker-edit.mkv");
                     ASSERT_TRUE(std::filesystem::remove(candidate));
@@ -1049,11 +1048,16 @@ TEST(JoinedFile, Flight) {
 #endif
         } else ASSERT_NO_FATAL_FAILURE(test.run(dir));
         if (lag) {
-            EXPECT_TRUE(test.original.empty() && test.seedKeys.empty()) << "second export or previous seed";
-            EXPECT_TRUE(test.staged.empty()) << "retained whole clip";
-            if (test.kernels) ASSERT_TRUE(std::filesystem::exists(test.root/"cold.mkv"));
+            ASSERT_TRUE(test.original.empty() && test.seedKeys.empty()) << "second export or previous seed";
+            ASSERT_TRUE(test.staged.empty()) << "retained whole clip";
+            d->wait(d->mark());
         }
-        EXPECT_TRUE(tk::noErrors(*d));
+        ASSERT_TRUE(tk::noErrors(*d));
+        if (lag && test.kernels) {
+            ASSERT_FALSE(::testing::Test::HasFailure());
+            std::filesystem::create_hard_link(test.root/"pending.mkv",test.root/"cold.mkv");
+            ASSERT_TRUE(std::filesystem::remove(test.root/"pending.mkv"));
+        }
         return;
     }
 #endif
