@@ -1,5 +1,6 @@
 #pragma once
 #include "events.h"
+#include <iomanip>
 
 // Whole-frame candidate census. Deliberately charge every tile against
 // every layer retained there. No lighting or per-pixel quality prediction.
