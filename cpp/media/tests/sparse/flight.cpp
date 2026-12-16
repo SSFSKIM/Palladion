@@ -389,6 +389,15 @@ struct WorkerFilm : FilmIO {
                 EXPECT_EQ(work.readback,std::filesystem::file_size(root/"atlas.raw"));
             } else check_direct(work,charges,rgb,kernels);
         }
+        if (!seed && std::getenv("PQ_BOUND")) {
+            // Full histories of 17, 18 and 17 slots, not individual dirty
+            // cells or one common atlas with 18 for every part.
+            EXPECT_EQ(work.headers,81u*6*(17+18+17));
+            EXPECT_EQ(work.readback,(rgb?1024u:384u)*81*6*(17+18+17));
+            EXPECT_LT(work.built,413341u); // full-expansion control
+            EXPECT_EQ(work.decoderStarts,0u);
+            if (kernels) EXPECT_FALSE(std::filesystem::exists(root/"atlas.raw"));
+        }
         if (kernels && !atlas) ASSERT_NO_FATAL_FAILURE(assemble(root,files,name,edges));
         std::cout << name << (rgb?" rgba":" nv12") << " book=" << book.used()
                   << " parts=" << parts << " reserved=" << book.bytes() << " keys=" << seedKeys.size()*sizeof(ir::Hash)
