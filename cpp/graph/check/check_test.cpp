@@ -255,6 +255,8 @@ TEST_P(Trace, TheFiltersEstimateIsItsClasssRow) {
     std::map<std::string, std::vector<std::uint64_t>> estimates;  // per implementation
     std::map<std::string, Cost::Provenance> provenance;
     r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+      if (GetParam() == gpu::DeviceClass::AppleTile)
+        EXPECT_NE(I.print().find("accepted by ruling, legacy v2"), std::string::npos);
       for (const DispatchTime& t : dispatch_times(d, I, ui, rec, r.name).dispatches)
         if (t.estimate_ps) {
           estimates[I.works[t.work].implementation].push_back(*t.estimate_ps);
@@ -315,7 +317,7 @@ TEST_P(Trace, TheTimestampArmTakesItsClasssBracket) {
     if (line.rfind("runs.", 0) != 0 || line.find(" g.run.filter#") == std::string::npos) continue;
     ++filters;
     EXPECT_NE(line.find(apple ? "B 3083 ns" : "B none"), std::string::npos) << line;
-    EXPECT_NE(line.find(apple ? "(calibrated)" : "(provisional)"), std::string::npos) << line;
+    EXPECT_NE(line.find(apple ? "(accepted by ruling, legacy v2)" : "(provisional)"), std::string::npos) << line;
     EXPECT_NE(line.find(apple ? ": pass" : ": provisional (printed)"), std::string::npos) << line;
   }
   EXPECT_GT(filters, 0u) << out.substr(0, 400);
@@ -665,9 +667,15 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
   ASSERT_FALSE(row.charges.empty());
   std::optional<KeepAwake> awake;
   if (GetParam() == gpu::DeviceClass::AppleTile) awake.emplace(td_->device(), ex_.settle);
+  const auto path = (std::filesystem::temp_directory_path() /
+                     ("pld-filter-checked-" + std::to_string(::getpid()) + ".txt")).string();
+  CalibrationArtifactWriter writer;
+  ASSERT_TRUE(writer.open(path, calibrate_filter_specs(spec.run_id, GetParam())));
+  for (const auto& point : points) ASSERT_TRUE(writer.add(point));
+  ASSERT_TRUE(writer.close());
   const auto check = [&](const CostCalibration& c) {
     ::testing::internal::CaptureStdout();
-    auto checks = check_filter_candidate(ex_, c, points, cfg.split, awake ? &*awake : nullptr);
+    auto checks = check_filter_candidate(ex_, c, points, cfg.split, awake ? &*awake : nullptr, path);
     ::testing::internal::GetCapturedStdout();
     return checks;
   };
@@ -681,12 +689,6 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
   for (const auto& q : row.charges) EXPECT_EQ(good.planned.at(q.input), q.envelope_fs);
   // The sitting appends both verdicts, but the row is still pending until its wrapper clears
   // the after-run guard. The sweep timings here are synthetic.
-  const auto path = (std::filesystem::temp_directory_path() /
-                     ("pld-filter-checked-" + std::to_string(::getpid()) + ".txt")).string();
-  CalibrationArtifactWriter writer;
-  ASSERT_TRUE(writer.open(path, calibrate_filter_specs(spec.run_id, GetParam())));
-  for (const auto& point : points) ASSERT_TRUE(writer.add(point));
-  ASSERT_TRUE(writer.close());
   CalibrateFilterResult sitting;
   sitting.measured = true;
   sitting.fits.emplace_back(std::string(kFilterRowFit), row);
@@ -697,7 +699,6 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
   EXPECT_EQ(calibration_status(path).state, CalibrationState::Pending);
   EXPECT_TRUE(clear_calibration_guard(path));
   const auto artifact = read_calibration_artifact(path);
-  std::remove(path.c_str());
   ASSERT_TRUE(artifact);
   EXPECT_EQ(artifact->status.state, CalibrationState::Calibrated) << artifact->status.reason;
   EXPECT_EQ(refit_calibration(*artifact, std::string(kFilterRowFit), spec).provenance, Cost::Provenance::Calibrated);
@@ -713,6 +714,7 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
   row.envelope.fixed = Cost::Fs::fs(1);
   for (auto& count : row.envelope.counts) count.price = {};
   const auto too_low = check(row);
+  std::remove(path.c_str());
   ASSERT_FALSE(too_low.failures.empty());
   EXPECT_NE(too_low.failures.front().find("filter2.mad16"), std::string::npos) << too_low.failures.front();
   EXPECT_NE(too_low.failures.front().find("FAIL (a)"), std::string::npos) << too_low.failures.front();

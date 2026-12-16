@@ -683,6 +683,8 @@ class Build {
         // A Calibrated Cost's swept ranges by term index (the lowering checked every name: check_swept), its run range,
         // and its provisional figure resolved against the same counts.
         if (!pt.cost->swept.empty()) {
+          if (const auto* row = w.exec->calibration(*pt.cost, ctx_.plan->context.device_class))
+            c.ruled = !row->ruling.empty();
           c.swept.assign(2 + c.terms.size(), {});
           for (const Cost::Range& r : pt.cost->swept) {
             std::size_t k = r.term == "fixed" ? 0 : r.term == "unit" ? 1 : c.swept.size();
@@ -3829,7 +3831,8 @@ std::string Instance::print() const {
             if (s.kind == PassSite::Kind::Work && s.estimated && s.work < works.size() &&
                 s.tmpl < works[s.work].cuts.size() && !works[s.work].cuts[s.tmpl].swept.empty())
               o += std::string(" cost{") +
-                   (s.provenance == Cost::Provenance::Calibrated ? "calibrated" : "provisional") + ", " +
+                   (s.provenance == Cost::Provenance::Provisional ? "provisional"
+                    : works[s.work].cuts[s.tmpl].ruled ? kRuledCalibration : "calibrated") + ", " +
                    std::to_string(s.units) + " units" + (s.cost_note.empty() ? "" : ", " + s.cost_note) + "}";
           }
           o += "\n";

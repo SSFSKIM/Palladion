@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "../tests/calibration_fixture.h"
 #include "../tests/support.h"
 #include "palladion/gpu/trace.h"
 
@@ -667,6 +668,7 @@ TEST(RunTiming, AClampedRunIsCalibratedAndJudged) {
       f.passes[0].cost = c;
       return f;
     });
+    i.exec.calibrations.push_back(fixture_registration(kind, gpu::DeviceClass::AppleTile, *i.exec.plan({}, {}).passes[0].cost));
     i.exec.regional = true;
     return i;
   };

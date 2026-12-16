@@ -7,6 +7,7 @@
 #include <set>
 #include <type_traits>
 
+#include "calibration_fixture.h"
 #include "support.h"
 
 namespace palladion::graph {
@@ -1465,7 +1466,7 @@ struct Costed {
   Costed(DeviceClass cls, std::optional<Cost> cost, const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {},
          Edit edit = {}) {
     ExecOptions o;
-    o.replace = [cost, edit](const std::string& kind) -> std::optional<Implementation> {
+    o.replace = [cost, edit, cls](const std::string& kind) -> std::optional<Implementation> {
       if (kind != "t.tint") return std::nullopt;
       Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [cost, edit](std::span<const NodeShape>, const PlanContext&) {
         Fragment f;
@@ -1476,6 +1477,8 @@ struct Costed {
         if (edit) edit(f);
         return f;
       });
+      if (cost && cost->provenance == Cost::Provenance::Calibrated)
+        i.exec.calibrations.push_back(fixture_registration("t.tint", cls, *cost));
       i.exec.regional = !edit;
       return i;
     };
@@ -1555,6 +1558,14 @@ std::vector<std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::stri
 // The guard lists each (node, implementation, pass) whose lowered Cost is provisional, on a class that holds the bound:
 // a planted provisional pass is listed, and once its declaration claims Calibrated it is not. The other nodes' passes
 // (the test kinds' placeholder Costs, provisional) are listed either way.
+TEST(CostProvenance, ACalibratedPassCannotAppearOutsideItsRegistration) {
+  const Costed missing(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Provisional), {}, [](Fragment& f) {
+    f.passes.front().cost = tint_cost(Cost::Provenance::Calibrated);
+  });
+  EXPECT_FALSE(missing.p.plan);
+  EXPECT_NE(missing.p.error.find("calibration registration"), std::string::npos) << missing.p.error;
+}
+
 TEST(CostProvenance, AProvisionalPassIsListedAndACalibratedOneIsNot) {
   const Costed provisional(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Provisional));
   const Costed calibrated(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated));

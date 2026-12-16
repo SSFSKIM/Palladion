@@ -81,6 +81,7 @@ struct DispatchTime {
   /// The dispatches its record call made, as InstanceContext::count_dispatches counted them (dispatch_times'
   /// `recorded`); none where not counted, and then the bracket is judged as one dispatch's.
   std::optional<std::uint32_t> recorded;
+  bool ruled = false;  // label the legacy evidence separately from a checked v3 calibration
 };
 
 struct DispatchTimes {
@@ -129,6 +130,7 @@ struct DispatchVerdict {
   std::optional<std::uint64_t> median_ps, min_ns, max_ns;
   bool over_estimate = false;  // a median above its estimate, whatever its provenance: a calibration finding, printed
   bool over_bound = false;     // fails (b), judged, whatever the provenance (DispatchJudgement)
+  bool ruled = false;  // label the legacy evidence separately from a checked v3 calibration
 };
 
 /// Per call that recorded n > 1 dispatches, keyed by its DispatchKey: the median interval in ns of each of its
@@ -231,6 +233,7 @@ struct RunTime {
   /// Per chunk, its columns at one dispatch (what PassCut::single charges), in `columns`' order.
   std::vector<std::vector<std::uint64_t>> chunk_columns;
   std::optional<std::uint64_t> measured_ns;  // none where the device did not answer both stamps
+  bool ruled = false;  // label the legacy evidence separately from a checked v3 calibration
 };
 
 struct RunTimes {

@@ -74,7 +74,7 @@ Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint3
 /// explicit figure for the placeholder form on every class. `costs` Reference is the whole-extent oracle's fixture
 /// (kinds.h, RunCosts), for reference_run alone.
 Exec runs_exec(const Exec& base, std::string* error, std::optional<std::uint64_t> texel_ps = std::nullopt,
-               RunCosts costs = RunCosts::Taps, std::optional<Cost> candidate = std::nullopt);
+               RunCosts costs = RunCosts::Taps, std::optional<CalibrationRegistration> candidate = std::nullopt);
 /// The whole-extent oracle, graph-check's standing oracle: `ch` at `width` x `height` with band_bytes 0 over
 /// `reference` (runs_exec(..., RunCosts::Reference)), each dispatch bracketed on its own. On every class it fails unless
 /// the instance lowered no run and no time cut (no cut arm is compared with a baseline itself cut), and it prints its

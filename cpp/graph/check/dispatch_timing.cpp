@@ -25,8 +25,13 @@ std::string ns(double v) {
   return b;
 }
 
-const char* provenance_name(Cost::Provenance p) {
-  return p == Cost::Provenance::Calibrated ? "calibrated" : "provisional";
+bool ruled(const Instance& instance, const PassSite& site) {
+  return site.work < instance.works.size() && site.tmpl < instance.works[site.work].cuts.size() &&
+         instance.works[site.work].cuts[site.tmpl].ruled;
+}
+
+const char* provenance_name(Cost::Provenance p, bool legacy) {
+  return p == Cost::Provenance::Provisional ? "provisional" : legacy ? kRuledCalibration : "calibrated";
 }
 
 std::string ratio(double over, double under) {
@@ -41,10 +46,10 @@ bool above(std::uint64_t measured_ns, std::uint64_t ps) { return (unsigned __int
 
 /// The strict comparison of one interval: against its estimate (estimate/measured, and its provenance) and the bound.
 std::string sample_line(std::uint64_t measured_ns, std::optional<std::uint64_t> estimate_ps, Cost::Provenance provenance,
-                        std::uint64_t bound_ps) {
+                        std::uint64_t bound_ps, bool legacy) {
   std::string l = "measured " + ns(double(measured_ns));
   if (estimate_ps)
-    l += ", estimated " + ns(double(*estimate_ps) / 1000.0) + " (" + provenance_name(provenance) + "), estimate/measured " +
+    l += ", estimated " + ns(double(*estimate_ps) / 1000.0) + " (" + provenance_name(provenance, legacy) + "), estimate/measured " +
          ratio(double(*estimate_ps) / 1000.0, double(measured_ns)) + (above(measured_ns, *estimate_ps) ? ", above its estimate" : "");
   else
     l += ", no estimate";
@@ -101,6 +106,7 @@ DispatchTimes dispatch_times(const gpu::Device& device, const Instance& instance
       d.key = {instance.works[s.work].node, instance.works[s.work].shadow, s.tmpl, s.repetition, s.band, s.region.y,
                s.chunk.index};
     if (s.estimated) d.estimate_ps = s.estimate_ps, d.provenance = s.provenance;
+    d.ruled = ruled(instance, s);
     d.bound_ps = instance.dispatch_bound_ps;
     if (recorded && p < recorded->size() && (*recorded)[p]) d.recorded = (*recorded)[p];
     const std::string where = std::string(name) + " " + d.label;
@@ -120,7 +126,7 @@ DispatchTimes dispatch_times(const gpu::Device& device, const Instance& instance
       out.lines.push_back(where + ": no interval (a timestamp not answered)");
     } else {
       out.compared += d.estimate_ps.has_value();
-      out.lines.push_back(where + ": " + sample_line(*d.measured_ns, d.estimate_ps, d.provenance, d.bound_ps));
+      out.lines.push_back(where + ": " + sample_line(*d.measured_ns, d.estimate_ps, d.provenance, d.bound_ps, d.ruled));
     }
     out.dispatches.push_back(std::move(d));
   }
@@ -201,6 +207,7 @@ DispatchJudgement judge_dispatches(const gpu::Device& device, std::string_view n
     d.label = first[i].label;
     d.estimate_ps = first[i].estimate_ps;
     d.provenance = first[i].provenance;
+    d.ruled = first[i].ruled;
     d.bound_ps = first[i].bound_ps;
     d.recorded = first[i].recorded;
     const std::string where = n + " " + d.label;
@@ -216,7 +223,7 @@ DispatchJudgement judge_dispatches(const gpu::Device& device, std::string_view n
       // The strict per-sample comparison: a single sample above its estimate or the bound is printed, by name.
       if ((d.estimate_ps && above(*x.measured_ns, *d.estimate_ps)) || (d.bound_ps && above(*x.measured_ns, d.bound_ps)))
         out.samples_over.push_back(where + ": execution " + std::to_string(kTimingWarmups + r) + ": " +
-                                   sample_line(*x.measured_ns, d.estimate_ps, d.provenance, d.bound_ps));
+                                   sample_line(*x.measured_ns, d.estimate_ps, d.provenance, d.bound_ps, d.ruled));
     }
     if (d.measured_ns.size() != judged_runs) {
       out.lines.push_back(where + ": " + std::to_string(judged_runs - d.measured_ns.size()) + " of " +
@@ -235,7 +242,7 @@ DispatchJudgement judge_dispatches(const gpu::Device& device, std::string_view n
     std::string line = where + ": median " + ns(double(*d.median_ps) / 1000.0) + " (min " + ns(double(*d.min_ns)) + ", max " +
                        ns(double(*d.max_ns)) + ", " + std::to_string(judged_runs) + " executions)";
     if (d.estimate_ps)
-      line += ", estimated " + ns(double(*d.estimate_ps) / 1000.0) + " (" + provenance_name(d.provenance) +
+      line += ", estimated " + ns(double(*d.estimate_ps) / 1000.0) + " (" + provenance_name(d.provenance, d.ruled) +
               "), estimate/median " + ratio(double(*d.estimate_ps), double(*d.median_ps));
     else
       line += ", no estimate";
@@ -246,7 +253,7 @@ DispatchJudgement judge_dispatches(const gpu::Device& device, std::string_view n
     // A median above its estimate, whatever its provenance, is a calibration finding, printed; it fails nothing (the
     // envelope is judged on stamp-free runs, judge_runs).
     if (d.over_estimate)
-      out.calibration_findings.push_back(line + ": median above its " + provenance_name(d.provenance) + " estimate");
+      out.calibration_findings.push_back(line + ": median above its " + provenance_name(d.provenance, d.ruled) + " estimate");
     if (out.judged) {
       // (b). A call of n > 1 recorded dispatches is bracketed whole: under the bound, each of them is; above it, each
       // supplied interval is judged, and with none supplied (or a count other than n) the call fails, by name.
@@ -449,6 +456,7 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
         r.units += s.units;
         r.estimate_ps = sat_add(r.estimate_ps, s.estimated ? s.estimate_ps : 0);
         r.estimated &= s.estimated;
+        r.ruled |= ruled(instance, s);
         r.calibrated &= s.estimated && s.provenance == Cost::Provenance::Calibrated;
         if (r.outside.empty() && s.estimated && s.provenance == Cost::Provenance::Provisional) r.outside = s.cost_note;
         if (r.clamped.empty() && s.estimated && s.provenance == Cost::Provenance::Calibrated) r.clamped = s.cost_note;
@@ -502,7 +510,7 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
     l += r.measured_ns ? "measured " + ns(double(*r.measured_ns)) : std::string("no interval (a timestamp not answered)");
     if (!r.empty)
       l += ", " + std::to_string(r.chunks) + " chunk" + (r.chunks == 1 ? "" : "s") + ", estimated sum " +
-           ns(double(r.estimate_ps) / 1000.0) + " (" + (r.calibrated ? "calibrated" : "provisional") + ")";
+           ns(double(r.estimate_ps) / 1000.0) + " (" + (!r.calibrated ? "provisional" : r.ruled ? kRuledCalibration : "calibrated") + ")";
     out.lines.push_back(l);
     out.runs.push_back(std::move(r));
   }
@@ -698,7 +706,7 @@ RunJudgement judge_runs(const gpu::Device& device, const std::string& n, const s
                        (options.calibrated_bracket_ns ? ns(double(*options.calibrated_bracket_ns)) : std::string("none")) +
                        ", subtracted " + ns(double(d.subtracted_ps) / 1000.0) + ", corrected " + ns(double(corrected) / 1000.0) +
                        ", estimated sum " + ns(double(d.run.estimate_ps) / 1000.0) + " over " + std::to_string(d.run.chunks) +
-                       " chunk" + (d.run.chunks == 1 ? "" : "s") + " (" + (d.run.calibrated ? "calibrated" : "provisional") +
+                       " chunk" + (d.run.chunks == 1 ? "" : "s") + " (" + (!d.run.calibrated ? "provisional" : d.run.ruled ? kRuledCalibration : "calibrated") +
                        "), sum/corrected " + ratio(double(d.run.estimate_ps), double(corrected));
     if (!d.run.outside.empty()) line += " (" + d.run.outside + ")";
     if (!d.run.clamped.empty()) line += " (" + d.run.clamped + ")";

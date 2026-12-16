@@ -51,10 +51,13 @@ std::string inspect_point(const Exec& ex, const SweepPoint& p, unsigned __int128
 
 FilterChecks check_filter_candidate(const Exec& base, const CostCalibration& candidate, std::span<const SweepPoint> points,
                                     std::span<const std::pair<std::uint32_t, std::uint32_t>> sizes,
-                                    const KeepAwake* awake) {
+                                    const KeepAwake* awake, const std::string& artifact_path) {
   FilterChecks out;
   std::string error;
-  const Exec ex = runs_exec(base, &error, std::nullopt, RunCosts::Taps, candidate_row(candidate));
+  // A private measurement registry points at the pending sweep; never install it as an adopted row.
+  const CalibrationRegistration trial{"g.run.filter", base.device->deviceClass(), candidate_row(candidate), candidate.run_id,
+                                      artifact_path, calibration_row_digest(candidate.envelope), {}};
+  const Exec ex = runs_exec(base, &error, std::nullopt, RunCosts::Taps, trial);
   if (!ex.pipelines) {
     out.failures.push_back("production-chain pipelines: " + error);
     return out;

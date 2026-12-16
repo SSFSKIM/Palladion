@@ -1,6 +1,8 @@
 // A calibration sitting's artifact (palladion/graph/check/calibrate_io.h).
 #include "palladion/graph/check/calibrate_io.h"
 
+#include <zlib.h>
+
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -495,6 +497,7 @@ bool CalibrationChainWriter::open(const std::string& path, std::string_view fit,
     if (error) *error = std::string(fit) + ": " + reason;
     return false;
   };
+  if (path.ends_with(".gz")) return refuse("a committed artifact is read-only; use a decompressed copy");
   if (a->status.state != CalibrationState::ChainOwed || a->inline_chain)
     return refuse("not a cleared sweep awaiting a separate chain");
   if (a->row_name != fit) return refuse("publishable fit mismatch: " + a->row_name);
@@ -903,6 +906,17 @@ Reading read_records(std::string_view text, std::string io_error = {}) {
 }
 
 Reading read_file(const std::string& path) {
+  if (path.ends_with(".gz")) {
+    gzFile file = gzopen(path.c_str(), "rb");
+    if (!file) return read_records({}, "the compressed artifact does not open");
+    std::string bytes;
+    char buffer[16384];
+    const bool compressed = !gzdirect(file);
+    int n;
+    while ((n = gzread(file, buffer, sizeof buffer)) > 0) bytes.append(buffer, n);
+    if (gzclose(file) != Z_OK || !compressed || n < 0) return read_records({}, "invalid gzip artifact");
+    return read_records(bytes);
+  }
   std::ifstream in(path, std::ios::binary);
   if (!in) return read_records({}, "the artifact does not open");
   std::ostringstream text;
@@ -919,6 +933,7 @@ bool clear_calibration_guard(const std::string& path, bool chain_only, std::stri
     if (error) *error = reason;
     return false;
   };
+  if (path.ends_with(".gz")) return refuse("a committed artifact is read-only; use a decompressed copy");
   const auto reading = read_file(path);
   if (!reading.artifact)
     return refuse(reading.status.state == CalibrationState::Pending ? "artifact not sealed" : reading.error);

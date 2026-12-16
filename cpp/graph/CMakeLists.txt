@@ -42,9 +42,9 @@ pld_graph_test(pld_graph_preset_test SOURCES tests/preset_test.cpp DEPS pld_grap
 # M2: the plan (the same cold and warm, instances as L2 says, fusion's conditions, the roots, y10.v1, the order key) and
 # the instances (valid over every tuning sweep and run through the trace backend, L5's refusals, the verdict and the
 # retry, stage 7, units of two frames). No device beyond the trace backend.
-pld_graph_test(pld_graph_plan_test SOURCES tests/plan_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+pld_graph_test(pld_graph_plan_test SOURCES tests/plan_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace pld_graph_calibrate_io)
 pld_graph_test(pld_graph_instance_test SOURCES tests/instance_test.cpp
-  DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+  DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace pld_graph_calibrate_io)
 
 # L8: runs of regional nodes (which chains are runs, the lagged row bands, the rectangle a record callback is handed,
 # L5's rows), on the trace backend.

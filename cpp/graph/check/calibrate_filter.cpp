@@ -39,7 +39,7 @@ std::string fmt_line(const char* f, ...) {
   return buf;
 }
 
-void production_chain_check(const Exec& base, const KeepAwake* awake, CalibrateFilterResult& out) {
+void production_chain_check(const Exec& base, const KeepAwake* awake, CalibrateFilterResult& out, const std::string& path) {
   std::printf("calibrate-filter production-chain check%s\n", out.measured ? "" : ": not measured");
   if (!out.measured) return;
   const auto& candidate = out.fits.front().second;  // the row, not the comparison
@@ -48,7 +48,7 @@ void production_chain_check(const Exec& base, const KeepAwake* awake, CalibrateF
   // Like the sweep, the chain verdict prices an awake device. Without the filler and hand-over pair
   // a wake penalty would look like an underestimate of work the row never claimed to cover. Production
   // wake cost is measured separately by the submission pair, reported and never fitted.
-  out.checks = check_filter_candidate(base, candidate, out.points, sizes, awake);
+  out.checks = check_filter_candidate(base, candidate, out.points, sizes, awake, path);
 }
 
 }  // namespace
@@ -497,7 +497,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   if (!cfg.points_file.empty() && !ended) return out;
   report_handovers();
   out.fits = fit_filter_points(out.points, cfg.run_id, dev.deviceClass(), /*defer_checks=*/true);
-  production_chain_check(base, awake ? &*awake : nullptr, out);
+  production_chain_check(base, awake ? &*awake : nullptr, out, cfg.points_file);
   finish_filter_checks(out, ended ? &record : nullptr);
   for (const auto& failure : out.checks.failures) note("calibrate-filter row failed: " + failure);
   if (awake) pairs();

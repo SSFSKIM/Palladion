@@ -40,6 +40,7 @@
 #pragma once
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
@@ -116,6 +117,15 @@ class CalibrationChainWriter {
   std::string path_;
   std::optional<CalibrationArtifact> sweep_;
 };
+
+/// Audit committed evidence once in a CPU ctest at the repository root. The registry overload
+/// also checks the lowered declarations on each class and visits implementation and fusion rows.
+struct CalibrationAudit {
+  std::vector<std::string> lines, errors;
+};
+CalibrationAudit check_calibration_adoptions(std::span<const CalibrationRegistration> rows,
+                                              const std::filesystem::path& root);
+CalibrationAudit check_calibration_adoptions(const RegistrySnapshot& registry, const std::filesystem::path& root);
 
 /// A fresh 128-bit attempt id for each chain execution, even for retries on the same sweep and row.
 /// The inline writer generates it; a separate chain writer calls this once per verdict, never per clearance.

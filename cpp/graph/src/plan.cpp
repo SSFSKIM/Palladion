@@ -330,7 +330,7 @@ std::string check_swept(const Cost& c) {
 /// Copy or Fill pass, and its combine is a later template with no axis of its own that no other pass names; a cost names
 /// no count twice. On
 /// apple_tile, where a bound is always held, a compute pass with no estimate is refused (design 4.6).
-std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
+std::string check_cost(const Fragment& f, const Executable& exec, gpu::DeviceClass cls) {
   std::map<std::uint32_t, std::size_t> combined_by;  // a combine template -> the one pass whose partials it combines
   for (std::size_t p = 0; p < f.passes.size(); ++p) {
     const PassTemplate& pt = f.passes[p];
@@ -343,11 +343,16 @@ std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
       if (pt.cost->dispatches == 0)
         return where + " declares 0 dispatches in its estimate (Cost::dispatches): a record call makes at least one";
       if (std::string e = check_swept(*pt.cost); !e.empty()) return where + e;
+      if (pt.cost->provenance == Cost::Provenance::Calibrated) {
+        const auto* proof = exec.calibration(*pt.cost, cls);
+        if (!proof || proof->name.empty() || proof->run_id.empty() || proof->artifact_path.empty() || proof->row_digest.empty())
+          return where + " is Calibrated without a matching calibration registration (run id, artifact path, row digest)";
+      }
     }
     if (cls == gpu::DeviceClass::AppleTile && dispatches(pt) && !pt.cost)
       return where + " is a compute dispatch with no estimate (Cost): apple_tile holds every dispatch to dispatch_ns";
     if (!pt.cut) continue;
-    if (regional)
+    if (exec.regional)
       return where + " declares a cut axis of its own, and its implementation is regional: its passes are cut by rows";
     if (pt.kind == gpu::PassKind::Copy || pt.kind == gpu::PassKind::Fill)
       return where + " is a " + pass_kind_name(pt.kind) + " pass, which no cut axis divides";
@@ -821,7 +826,7 @@ std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, 
     if (!exec.plan) return;
     try {
       const Fragment f = exec.plan(shapes, ctx);
-      if (std::string e = check_cost(f, exec.regional, cls); !e.empty()) out.push_back(who + ": " + e);
+      if (std::string e = check_cost(f, exec, cls); !e.empty()) out.push_back(who + ": " + e);
     } catch (const std::exception& x) {
       out.push_back(who + ": its fragment callback threw on the synthesized shape: " + x.what());
     } catch (...) {
@@ -1133,7 +1138,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         const PortForms* forms = &impl->forms;
         if (std::string e = check_fragment(f, {&shape, 1}, {&k, 1}, {&forms, 1}, reg, nullptr); !e.empty())
           return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e, i);
-        if (std::string e = check_cost(f, impl->exec.regional, cls); !e.empty())
+        if (std::string e = check_cost(f, impl->exec, cls); !e.empty())
           return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e, i);
         (with_ids ? pn.ids_fragments : pn.fragments).push_back(std::move(f));
       }
@@ -1165,7 +1170,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     c.fragment = F->exec.plan(shapes, P.context);
     if (std::string e = check_fragment(c.fragment, shapes, ks, forms, reg, F); !e.empty())
       return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e, c.nodes.back());
-    if (std::string e = check_cost(c.fragment, F->exec.regional, cls); !e.empty())
+    if (std::string e = check_cost(c.fragment, F->exec, cls); !e.empty())
       return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e, c.nodes.back());
     if (F->ids && any_ids) {
       for (std::size_t l = 0; l < c.nodes.size(); ++l) shapes[l].ids = P.nodes[c.nodes[l]].shape.ids;
@@ -1174,7 +1179,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
       if (std::string e = check_fragment(c.ids_fragment, shapes, ks, forms, reg, F); !e.empty())
         return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e,
                     c.nodes.back());
-      if (std::string e = check_cost(c.ids_fragment, F->exec.regional, cls); !e.empty())
+      if (std::string e = check_cost(c.ids_fragment, F->exec, cls); !e.empty())
         return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e,
                     c.nodes.back());
     }

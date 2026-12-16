@@ -102,7 +102,7 @@ Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint3
 }
 
 Exec runs_exec(const Exec& base, std::string* error, std::optional<std::uint64_t> texel_ps, RunCosts costs,
-               std::optional<Cost> candidate) {
+               std::optional<CalibrationRegistration> candidate) {
   Registry reg(*(base.registry ? base.registry : world()));
   register_runs(reg, texel_ps, costs, std::move(candidate));
   Exec ex = base;

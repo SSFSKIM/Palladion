@@ -7,7 +7,7 @@
 pld_library(pld_graph_dispatch_timing SOURCES dispatch_timing.cpp PUBLIC_DEPS pld_graph)
 target_compile_options(pld_graph_dispatch_timing PRIVATE ${_pld_graph_prefix_map})
 pld_graph_test(pld_graph_dispatch_timing_test SOURCES dispatch_timing_test.cpp
-  DEPS pld_graph_dispatch_timing pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+  DEPS pld_graph_dispatch_timing pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace pld_graph_calibrate_io)
 
 # The stamp-free calibration (include/palladion/graph/check/calibrate.h): measure_point over a caller's own graph and the
 # per-term envelope fit. Test-support only, linking pld_graph and the timing rule alone (never graph-check's kinds or
@@ -21,7 +21,9 @@ pld_graph_test(pld_graph_calibrate_test SOURCES calibrate_test.cpp
 pld_graph_test(pld_graph_exact_lp_test SOURCES exact_lp_test.cpp DEPS pld_graph_calibrate)
 # A sitting's record (include/palladion/graph/check/calibrate_io.h) and the filter's fits apart from its kernels
 # (calibrate_filter_fit.h): the sitting and the CPU refit, graph-calibrate-refit <record>, fit through the same specs.
-pld_library(pld_graph_calibrate_io SOURCES calibrate_io.cpp calibration_checks.cpp calibrate_filter_fit.cpp PUBLIC_DEPS pld_graph_calibrate)
+find_package(ZLIB REQUIRED)
+pld_library(pld_graph_calibrate_io SOURCES calibrate_io.cpp calibration_checks.cpp calibrate_filter_fit.cpp adoption.cpp
+  PUBLIC_DEPS pld_graph_calibrate DEPS ZLIB::ZLIB)
 target_compile_options(pld_graph_calibrate_io PRIVATE ${_pld_graph_prefix_map})
 add_executable(graph-calibrate-refit calibrate_refit.cpp)
 target_compile_options(graph-calibrate-refit PRIVATE -Wall -Wextra ${_pld_graph_prefix_map})
@@ -43,6 +45,10 @@ target_compile_options(pld_graph_check PRIVATE -Wall -Wextra -ffp-contract=off $
 pld_graph_test(pld_graph_check_test SOURCES check_test.cpp DEPS pld_graph_check pld_gpu_trace)
 # graph-cost's memory arms (memory_arms.h) without a GPU: their schedules on the CPU and their graphs on the trace device.
 pld_graph_test(pld_graph_memory_test SOURCES memory_test.cpp DEPS pld_graph_check pld_gpu_trace)
+
+# Audit adopted rows on the CPU. Never invoke an external gzip or load fixtures on a render path.
+pld_graph_test(pld_graph_adoption_test SOURCES adoption_test.cpp DEPS pld_graph_check pld_motion_composite ZLIB::ZLIB)
+set_tests_properties(pld_graph_adoption_test PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 # The pin's evidence at build time: the compiled modules read on the CPU (SPIR-V everywhere, Metal's intermediate code
 # where the host has Apple's compiler).

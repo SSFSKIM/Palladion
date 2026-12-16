@@ -17,6 +17,7 @@
 #include <tuple>
 #include <type_traits>
 
+#include "calibration_fixture.h"
 #include "support.h"
 
 namespace palladion::graph {
@@ -508,6 +509,11 @@ ExecOptions counted_pool(bool bump, std::uint32_t dispatches, std::uint32_t decl
       }
       return f;
     });
+    if (calibrated) {
+      const auto cost = *i.exec.plan({}, {}).passes[1].cost;
+      for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+        i.exec.calibrations.push_back(fixture_registration(kind, cls, cost));
+    }
     i.exec.record = [bump, dispatches](RecordContext& c) {
       if (c.tmpl.kind == gpu::PassKind::Fill) {
         c.list.fill(c.pass, 0, sizeof(gpu::BumpCounterWords), 0);

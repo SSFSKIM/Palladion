@@ -975,7 +975,7 @@ std::uint64_t filter_taps(std::uint32_t radius) {
 }
 
 void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, RunCosts costs,
-                   std::optional<Cost> candidate) {
+                   std::optional<CalibrationRegistration> candidate) {
   Reg g{r, {}};
   // Every regional pass registered here carries the placeholder's form with `texel_ps` a texel (PLACEHOLDER, not
   // measured: graph-check's time-cut arms raise it so that the time rule cuts these stages and nothing else). None is
@@ -1060,7 +1060,7 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
     //
     // THE ROW (apple_tile only, the declared table under RunCosts::Taps): relative envelope in femtoseconds per
     // counted unit, preserving the whole-ps fit: 4,489,641,000 fs a dispatch, 21,000 a tap, 166,000 a texel and
-    // 190,508,000 a level of depth per dispatch, Calibrated; B (kinds.h, filter_bracket_ns) 3,083 ns.
+    // 190,508,000 a level of depth per dispatch, accepted by ruling, legacy v2. B (filter_bracket_ns) 3,083 ns.
     // Same sitting 20261216-124225-c12-n3-gate-cal-2b2cd1a-30891 on the mini (Apple M2 Pro), slack 1.1769. The
     // absolute envelope (8,655,797, 22, 129, 107,229 ps; slack 1.1865) let long runs put their noise into fixed.
     // Weighting by inverse target (calibrate.h) gives the short runs a say without relaxing any constraint.
@@ -1079,32 +1079,28 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
     // to 786,068 + 612,808 ns. Every other class (vulkan_core, on hardware or trace) keeps the Taps placeholder,
     // Provisional, and has no B; on every class the raised arms and chunk runs (an explicit texel_ps), the Sweep
     // form and the Reference fixture are never the row.
-    const bool row = declared && costs == RunCosts::Taps;
-    i.exec.plan = [texel, costs, row, candidate = std::move(candidate)](std::span<const NodeShape> s, const PlanContext& ctx) {
+    if (!candidate && declared && costs == RunCosts::Taps) {
+      Cost row;
+      row.fixed = Cost::Fs::fs(4'489'641'000);
+      row.counts = {{"taps", Cost::Fs::fs(21'000)}, {std::string(kTexels), Cost::Fs::fs(166'000)},
+                    {"depth", Cost::Fs::fs(190'508'000)}};
+      row.swept = {{"fixed", 1, 1}, {"taps", 320, 170'035'200}, {std::string(kTexels), 160, 2'073'600}, {"depth", 2, 82}};
+      row.swept_run = Cost::RunRange{1, 36};
+      const auto fallback = placeholder_cost();
+      row.provisional = Cost::Terms{fallback.fixed, fallback.unit, {{"taps", texel}, {std::string(kTexels), {}}, {"depth", {}}}};
+      row.provenance = Cost::Provenance::Calibrated;
+      const std::string id = "20261216-124225-c12-n3-gate-cal-2b2cd1a-30891";
+      candidate = CalibrationRegistration{"g.run.filter", gpu::DeviceClass::AppleTile, row, id,
+          "cpp/graph/check/calibration/g.run.filter." + id + ".points.txt.gz",
+          "blake3:e6d859e441b8308c708e7ec5db5c54678ea05e1c01289dbbe12db27fff4fa30a", "e4, 2026-12-16"};
+    }
+    if (candidate) i.exec.calibrations.push_back(*candidate);
+    i.exec.plan = [texel, costs, candidate = std::move(candidate)](std::span<const NodeShape> s, const PlanContext& ctx) {
       Fragment f = texture_pass(s[0], "filter", gpu::kPassNoAddress);
       for (PassTemplate& p : f.passes)
         if (p.cost) {
-          if (candidate) {
-            p.cost = candidate;
-            continue;
-          }
-          if (row && ctx.device_class == gpu::DeviceClass::AppleTile) {
-            // Outside the swept ranges: this row's own choice, today's Taps placeholder for the same pass (the
-            // texels term, which that form does not price, at 0).
-            p.cost->provisional =
-                Cost::Terms{p.cost->fixed,
-                            p.cost->unit,
-                            {{std::string("taps"), texel}, {std::string(kTexels), {}}, {std::string("depth"), {}}}};
-            p.cost->fixed = Cost::Fs::fs(4'489'641'000);
-            p.cost->unit = {};
-            p.cost->counts = {{"taps", Cost::Fs::fs(21'000)}, {std::string(kTexels), Cost::Fs::fs(166'000)},
-                               {"depth", Cost::Fs::fs(190'508'000)}};
-            p.cost->swept = {{"fixed", 1, 1},
-                             {"taps", 320, 170'035'200},
-                             {std::string(kTexels), 160, 2'073'600},
-                             {"depth", 2, 82}};
-            p.cost->swept_run = Cost::RunRange{1, 36};
-            p.cost->provenance = Cost::Provenance::Calibrated;
+          if (candidate && ctx.device_class == candidate->device_class) {
+            p.cost = candidate->row;
             continue;
           }
           p.cost->counts = {{costs == RunCosts::Reference ? std::string(kTexels) : std::string("taps"), texel}};

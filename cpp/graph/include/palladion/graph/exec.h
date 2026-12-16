@@ -613,6 +613,19 @@ struct Pointwise {
   bool operator==(const Pointwise&) const = default;
 };
 
+/// A registry's finite inventory of rows, including those selected only on a particular shape.
+/// Lowering checks that the exact Cost is registered for this class. Artifact IO belongs to the
+/// adoption test, never the render path. Neither paths nor evidence enter plan bytes or keys.
+struct CalibrationRegistration {
+  std::string name;
+  gpu::DeviceClass device_class;
+  Cost row;
+  std::string run_id, artifact_path, row_digest;
+  std::string ruling;  // only for the one historical adoption without typed verdicts
+};
+
+inline constexpr const char* kRuledCalibration = "accepted by ruling, legacy v2";
+
 /// The functions of an implementation or a fused form.
 struct Executable {
   /// The plan fragment. For a single node `shapes` holds one shape; for a fused form, one per chain link.
@@ -651,6 +664,12 @@ struct Executable {
   /// by an Owner when the implementation is warmed on a device (Pipelines::warm), never on the frame's path, and handed
   /// to `record` in this order (RecordContext::pipelines).
   std::vector<std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>> pipelines;
+  std::vector<CalibrationRegistration> calibrations;
+  const CalibrationRegistration* calibration(const Cost& cost, gpu::DeviceClass cls) const {
+    for (const auto& r : calibrations)
+      if (r.device_class == cls && r.row == cost) return &r;
+    return nullptr;
+  }
 };
 
 /// The forms an implementation writes and reads. The members of one identity group declare equal forms.

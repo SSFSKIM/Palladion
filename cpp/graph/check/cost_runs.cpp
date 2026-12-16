@@ -248,7 +248,7 @@ TEST(GraphCost, CalibrateFilterChain) {
     ASSERT_TRUE(base) << error;
     KeepAwake awake(*d);
     constexpr std::pair<std::uint32_t, std::uint32_t> sizes[] = {{2560, 1440}, {3840, 2160}};
-    const auto result = check_filter_candidate(*base, fit, a.points, sizes, &awake);
+    const auto result = check_filter_candidate(*base, fit, a.points, sizes, &awake, path);
     std::string failure;
     if (!result.failures.empty()) failure = result.failures.front();
     else if (!result.judged) failure = "no production filter judged";
