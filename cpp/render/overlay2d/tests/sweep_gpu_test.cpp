@@ -192,7 +192,10 @@ static_assert(kAwakeCommits <= check::kCalibrationMaxCommits);
 /// One execution of the rig's instance: admitted, prepared, recorded, submitted and waited on, then its runs read. With
 /// `awake` (apple_tile), the one measured segment is submitted behind N3's unbracketed filler on the same queue
 /// (KeepAwake::execute, which waits on it), and the unit's hand-over pair is read apart from its runs.
-check::RunExecution execute(gpu::Device& dev, Rig& r, const std::string& name, const check::KeepAwake* awake = nullptr) {
+/// `committed`, where given: on Metal, the commits the measured submission made as the device reports them after it
+/// completed (testkit::commitTimes on its own serial, the filler's apart); unset elsewhere.
+check::RunExecution execute(gpu::Device& dev, Rig& r, const std::string& name, const check::KeepAwake* awake = nullptr,
+                            std::optional<std::size_t>* committed = nullptr) {
   check::RunExecution x;
   const Instance& inst = r.inst();
   const Unit& u = inst.units[0];
@@ -224,6 +227,7 @@ check::RunExecution execute(gpu::Device& dev, Rig& r, const std::string& name, c
   }
   if (x.error.empty())
     x.units.push_back(check::run_times(dev, inst, 0, *rec, name, check::RunGranularity::Pass, r.recorded.get()));
+  if (committed && x.error.empty() && tk::executor() == "metal") *committed = tk::commitTimes(dev, last).size();
   a.frame->release();
   return x;
 }
@@ -292,14 +296,21 @@ void sweep(bool timed) {
   // One execution as measure_point calls it: exactly one measured submission of the expected commits (7 behind the
   // filler, 5 without), its hand-over pair answered (the preflight's may not be: it judges what it reads).
   const auto run_once = [&](Rig& rr, const std::string& name, bool preflight = false) {
-    check::RunExecution x = execute(*d, rr, name, awake);
+    std::optional<std::size_t> committed;
+    check::RunExecution x = execute(*d, rr, name, awake, &committed);
     if (!x.error.empty() || x.units.size() != 1) return x;
     const check::RunTimes& t = x.units[0];
     for (std::uint32_t c : t.commits) max_commits = std::max<std::uint64_t>(max_commits, c);
+    if (committed) max_commits = std::max<std::uint64_t>(max_commits, *committed);
     const std::uint32_t want = awake ? kAwakeCommits : kCommits;
+    // The plan's topology (segment_commits, every executor, trace included) and, on Metal, what the completed
+    // submission committed.
     if (t.commits != std::vector<std::uint32_t>{want} || (awake && rr.inst().units[0].empty_bracket != 2))
       x.error = name + ": expected one measured submission of " + std::to_string(want) + " commits" +
                 (awake ? " (the hand-over, empty and run pairs)" : "") + ", got [" + joined32(t.commits) + "]";
+    else if (committed && *committed != want)
+      x.error = name + ": Metal reports " + std::to_string(*committed) + " commits for the measured submission, not " +
+                std::to_string(want);
     else if (awake && t.handover_ns) handovers.push_back(*t.handover_ns);
     else if (awake && !preflight) x.error = name + ": unanswered hand-over pair";
     return x;
@@ -634,19 +645,11 @@ void sweep(bool timed) {
       const auto swarmed = graph::Pipelines::warm(*sreg, *d, nullptr, &we);
       ASSERT_TRUE(swarmed) << we;
       constexpr std::uint32_t kRounds = 3;
-      for (const auto& [kind, shape] : {std::pair<std::string, std::string>{"depth", "depth.solid.n16.w64.g64"},
-                                        {"depth", "depth.crossing_full.n16.w64.g64"},
-                                        {"mixed-whole", "mixed.mixed.n8.w64.640x360"}}) {
-        std::size_t i = 0;
-        while (i < plan.size() && !(plan[i].shape == shape && plan[i].kind == kind)) ++i;
-        ASSERT_LT(i, plan.size()) << kind << " " << shape << ": not in the plan";
-        const CalPoint& pt = plan[i];
-        const CpuPoint& want = cpu[i];
+      // One pair: the fused rig against a separate rig of the same frame and cut, interleaved over kRounds rounds.
+      const auto run_pair = [&](const std::string& shape, const CalPoint& pt, const CpuPoint& want, Rig& fused) {
         const char* lists = want.work.simple.groups && want.work.complex.groups ? "straddling"
                             : want.work.complex.groups                           ? "complex-only"
                                                                                  : "simple-only";
-        set_up(i);
-        ASSERT_EQ(rigs[i]->error, "") << shape;
         const auto separate = rig(*d, sreg, swarmed, pattern(pt.pattern, pt.n, pt.width, pt.height), kNoResources, 1,
                                   pt.width, pt.height, pt.wide_w, {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}},
                                   awake != nullptr);
@@ -654,7 +657,7 @@ void sweep(bool timed) {
         std::vector<double> medians[2];
         for (std::uint32_t round = 0; round < kRounds; ++round)
           for (int f = 0; f < 2; ++f) {
-            Rig& rr = f == 0 ? *rigs[i] : *separate;
+            Rig& rr = f == 0 ? fused : *separate;
             const std::string name = shape + (f == 0 ? " fused" : " separate") + " round " + std::to_string(round);
             const std::function<check::RunExecution()> once = [&]() { return run_once(rr, name); };
             const check::SweepPoint p = check::measure_point(*d, once, want.extent, want.chunks, 0,
@@ -678,6 +681,37 @@ void sweep(bool timed) {
                       shape.c_str(), lists, (unsigned long long)want.extent, kRounds, mid(medians[0]) / 1000,
                       mid(medians[1]) / 1000, mid(medians[1]) > 0 ? mid(medians[0]) / mid(medians[1]) : 0.0);
         note(line);
+      };
+      for (const auto& [kind, shape] : {std::pair<std::string, std::string>{"depth", "depth.solid.n16.w64.g64"},
+                                        {"depth", "depth.crossing_full.n16.w64.g64"},
+                                        {"mixed-whole", "mixed.mixed.n8.w64.640x360"}}) {
+        std::size_t i = 0;
+        while (i < plan.size() && !(plan[i].shape == shape && plan[i].kind == kind)) ++i;
+        ASSERT_LT(i, plan.size()) << kind << " " << shape << ": not in the plan";
+        set_up(i);
+        ASSERT_EQ(rigs[i]->error, "") << shape;
+        run_pair(shape, plan[i], cpu[i], *rigs[i]);
+      }
+      // The fused grid's row boundary (the coordinator's condition): a mixed frame, uncut, of exactly 65,535 groups (one
+      // full row) and one just past it (two rows, compact), each fused against separate. Pair-only frames, never fitted.
+      for (const std::uint32_t height : {3084u, 3088u}) {  // 85 x 771 = 65,535 and 85 x 772 = 65,620 wide tiles
+        CalPoint pt;
+        pt.kind = "mixed-boundary";
+        pt.pattern = "mixed";
+        pt.n = 8;
+        pt.width = 5440;
+        pt.height = height;
+        pt.chunk_groups = 1u << 20;
+        pt.shape = shape_name("mixed", "mixed", pt.n, pt.wide_w, "5440x" + std::to_string(height));
+        const CpuPoint want = cpu_point(pt);
+        ASSERT_EQ(want.error, "") << pt.shape;
+        const std::uint64_t groups = std::uint64_t(want.work.simple.groups) + want.work.complex.groups;
+        EXPECT_EQ(groups, height == 3084u ? 65535u : 65620u) << pt.shape << ": the frame's groups";
+        const auto fused = rig(*d, reg, warmed, pattern(pt.pattern, pt.n, pt.width, pt.height), kNoResources, 1, pt.width,
+                               pt.height, pt.wide_w, {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}},
+                               awake != nullptr);
+        ASSERT_EQ(fused->error, "") << pt.shape;
+        run_pair(pt.shape, pt, want, *fused);
       }
     }
     // The sitting's own fit is printed for the read; a row is committed only from pld-overlay2d-refit over the artifact,
@@ -776,12 +810,15 @@ void judge(bool timed) {
       ASSERT_EQ(r->error, "") << name;
       std::vector<std::vector<check::RunTime>> executions;
       for (std::uint32_t k = 0; k < runs; ++k) {
-        check::RunExecution x = execute(*d, *r, name, awake);
+        std::optional<std::size_t> committed;
+        check::RunExecution x = execute(*d, *r, name, awake, &committed);
         ASSERT_EQ(x.error, "") << name;
         ASSERT_EQ(x.units.size(), 1u) << name;
         ASSERT_EQ(x.units[0].error, "") << name;
         EXPECT_EQ(x.units[0].commits, std::vector<std::uint32_t>{awake ? kAwakeCommits : kCommits}) << name;
+        if (committed) EXPECT_EQ(*committed, awake ? kAwakeCommits : kCommits) << name << ": Metal's own count";
         for (std::uint32_t c : x.units[0].commits) max_commits = std::max<std::uint64_t>(max_commits, c);
+        if (committed) max_commits = std::max<std::uint64_t>(max_commits, *committed);
         ASSERT_TRUE(the_run(x)) << name << ": not one resolve run beside the empty pair";
         EXPECT_EQ(x.units[0].unanswered, 0u) << name << ": the device did not answer a bracket";
         executions.push_back(std::move(x.units[0].runs));
