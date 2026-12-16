@@ -98,8 +98,8 @@ exact, unreadable as before (`control/oracle_control.jsonl`, `manim`; per case i
 - 1 is refused by the release too.
 
 The other 9 of the 12 trunk candidates do not build on Manim's clock. Their differences are exact-clock shapes or
-shapes the manim clock refuses by name (`../o12/`). One of them, v1-30, is refused by a nesting refusal that (a2) marks
-`clock_only`, so a play-form translation of it falls back to the exact clock. The grid has no case that builds, so it has no control; its
+shapes the manim clock refuses by name (`../o12/`). One of them, v1-30 (a nesting refusal), falls back to
+exact under (a2)'s generic fallback. The grid has no case that builds, so it has no control; its
 reader is `release_grid.run`'s own value read.
 
 **Signed offset.** The readers record the signed SDK-minus-release x offset. At value level it is
@@ -164,7 +164,7 @@ it says stacked.
 |---|---:|---|
 | implicit add (`presence.never_on_screen`, ValueError) | 8643 | visibly different in oracle cases only (presence on most frames), not attributed; 4 of 10 cannot be read. On manim (6 manim, 4 exact): 1 within tolerance, 1 visibly different (oracle, not attributed), 4 refused by another family, 4 cannot be read |
 | not-implemented `timeline/compile.py` | 4673 | 7 of 10 stay refused: 3 by `_f1_cowrites`, whose raise ends a loop in a function that returns a value; the rest by another family. The 2 read differ visibly (oracle, not attributed). On manim: 7 stay refused, 1 cannot be read, none differs |
-| bake `_Loop._refuse_held` (UpdaterRefused) | 2604 | On exact, **visibly different**: of 20 cases (17 grid across every stem, 3 updater-calls), 16 differ by 135–540 px in x, the SDK ahead of the release. 1 is within tolerance in x but its stroke width differs by 0.1 (style). 3 stay refused (`_Loop._calls` twice, `BAKE_ANIMATED_READ` once; the updater-calls 3, already on manim). **On manim** (the 17 grid cases): the difference is gone. 11 are within tolerance at 0 px; 2 stay refused by `_Loop._calls`; 4 are refused by the manim clock's nesting refusal (`LaggedStart` holding an `AnimationGroup`, which (a2) marks `clock_only`, so a play-form translation falls back to exact and its 202.5 px). The grid is written in the timeline form, which stays on exact under (a2) |
+| bake `_Loop._refuse_held` (UpdaterRefused) | 2604 | On exact, **visibly different**: of 20 cases (17 grid across every stem, 3 updater-calls), 16 differ by 135–540 px in x, the SDK ahead of the release. 1 is within tolerance in x but its stroke width differs by 0.1 (style). 3 stay refused (`_Loop._calls` twice, `BAKE_ANIMATED_READ` once; the updater-calls 3, already on manim). **On manim** (the 17 grid cases): the difference is gone. 11 are within tolerance at 0 px; 2 stay refused by `_Loop._calls`; 4 are refused by the manim clock's nesting refusal (`LaggedStart` holding an `AnimationGroup`, which falls back to exact under (a2)'s generic fallback, with its 202.5 px). The grid is written in the timeline form, which stays on exact under (a2) |
 | engine `PROPERTY_CONFLICT` | 3277 | no admit path (C++ engine) |
 | idiom (MANIM_IDIOM) | 1551 | no admit path |
 | `TIME_VARYING_READ` | 1283 | no admit path, found by switching: 10 of 10 then fail in `expr._EvalRules.__missing__`, since nothing computes the read |

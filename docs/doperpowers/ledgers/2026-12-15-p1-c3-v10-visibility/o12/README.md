@@ -23,8 +23,8 @@ difference, and v1-8, v1-19 and v1-60 lose their T and B parts. S and E are refu
 writers; `_refuse_short`). A and D remain silent at the same figures. Of the 12 visible cases:
 
 - 3 stay silent: v1-8, v1-19 and v1-60, all through A.
-- 9 are refused by name. One of them, v1-30, is refused by a nesting refusal that (a2) marks `clock_only`. A
-  play-form translation of it falls back to the exact clock, where its exact reading stands.
+- 9 are refused by name. One of them, v1-30 (a nesting refusal), falls back to exact under (a2)'s generic
+  fallback in a play-form translation, where its exact reading stands.
 
 The three timing-only cases read equal, frame counts included.
 
@@ -94,7 +94,7 @@ manim the adapter's count is Manim's (v1-40: 54, 54), and every case below align
 
 "On manim": max px / frames over 1 px / presence / order frames, and the shapes left, from
 `results/manim/control-auto.jsonl` (every one of these cases resolves to manim: none pins an item). A refusal names
-its site. `clock_only` says (a2) marks that refusal so that a play-form translation falls back to the exact clock,
+its site. Under (a2)'s generic fallback a play-form translation that Manim's clock refuses falls back to exact,
 where the exact reading stands.
 
 | case | fps | shapes, exact (the visible one first) | max px | frames > 1 px | presence / order frames | at every head (exact) | on manim |
@@ -105,7 +105,7 @@ where the exact reading stands.
 | v1-15 | 10 | T (`ChangeSpeed(RT(a,b,2.05))`) | 29.8 | 15 | 0 / 0 | still silent | refused: `_f1_cowrites` (ChangeSpeed) |
 | v1-19 | 60 | A; T (1.2 px) | 810.0 | 221 | 0 / 0 | still silent | **still silent**: 810.0 / 179 / 0 / 0; A only (T gone) |
 | v1-25 | 30 | A; paint order around replaced sources; presence of a, g0, g1 during `FadeOut(a, g)`, shown by the release only (not isolated: a bare `FadeOut` of an absent g matches, shrink/hG~1) | 810.0 | 171 | 101 / 225 | still silent | refused: `_check_frame_clock` (a Sequential below a Parallel) |
-| v1-30 | 60 | A; B (`RT(b,c,0.0083)`); paint order | 810.0 | 368 | 401 / 77 | still silent | refused: `_admitted_shapes` nesting, `clock_only` under (a2): a play-form translation builds on exact, with the exact reading |
+| v1-30 | 60 | A; B (`RT(b,c,0.0083)`); paint order | 810.0 | 368 | 401 / 77 | still silent | refused: `_admitted_shapes` nesting; falls back to exact under (a2)'s generic fallback, with the exact reading |
 | v1-35 | 60 | E (`FadeTransform(z,b,1.0)` in a 2.05 s play: `b'` co-located with b) | 0.0 | 0 | 63 / 0 | still silent; reader-visible only: no pixel differs | refused: `_refuse_short` |
 | v1-55 | 10 | F (x missing for 45 frames); T (5.5 px); paint order in the third play (not isolated; nothing there overlaps) | 5.5 | 15 | 45 / 40 | still silent | refused: `_check_frame_clock` (a Sequential below a Parallel) |
 | v1-57 | 10 | S (`Write(z)` with `FadeIn(z)`: z drawn by the SDK only, 21.6 px for 62 frames); T (1.3 px) | 21.6 | 62 | 0 / 0 | still silent | refused: `_f1_cowrites` (ChangeSpeed) |
