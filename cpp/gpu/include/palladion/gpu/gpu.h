@@ -586,23 +586,26 @@ public:
 // A refusal frees nothing on the refused thread: the reclaim step frees idle memory, each such free counted, and the
 // room it makes wakes every waiter. A device with no reclaim thread makes progress by Device::reclaim, which its owner
 // calls when an admission says "wait" and none of its frames is in flight.
-// Needs. What a refused request asks of a frame pool is a need, open while its owner holds it: an admission that waits
-// (for any cause but the device's refusal: a budget's or a growth's wait is the pool's next, once it clears), owned by
-// the handle it returns (Admission::need); a record-time placement refused at the pool's bound, owned by the refused
-// recording; a stream region refused there, owned by its frame until a later region is placed; and a growth that waits
-// with bytes that do not fit under the root's pool bound (owned by its frame while it waits). A pool held over a
-// lowered limit (Budget::setLimit) is its root's own need until it is back within. A staged copy asks no pool for
-// anything, so its refusal by the resident budget's limit opens none.
-// A need states chunks (a kind and a size class each) or bytes of room, and closes only through its owner. It is
-// unserved while what it states beyond the idle chunks of its exact kinds and size classes (a larger one could only be
-// lent at the bound, and serves nothing) is more than the room under its bound, counting the frees already started as
-// returned. Nothing marks or clears a root: while some open need under it is unserved (and only then), idle chunks of
-// that root that serve no open need go to their free, as they go idle and as the need opens, and the reclaim step frees
-// them past the 16 MiB floor (Reclaimed::pressure); a chunk that serves an open need, and a chunk a call made or took
-// for its retry (that call's until it returns, outside the idle set), are never freed for it. A started free's room is
-// the pool's to make a chunk in once the step completes it (the room it makes wakes the waiters). The device's own
-// refusals (a chunk, a range, a product, a surface, a staged copy's memory) are pressure on every pool, spent by the
-// next step, which frees every pool's idle chunks but those serving an open need, and the idle staging and kept ranges.
+// Needs. What a refused request asks of a frame pool is a need, open while its owner holds it and closed only through
+// it: an admission that waits (for any cause; an initial refusal by the device opens none, and a retry that carries a
+// need and is refused by the device restates it), owned by the handle it returns (Admission::need), restated in place
+// by a differing retry; a record-time placement refused at the pool's bound, owned by the refused recording; a stream
+// region refused there, owned by its frame until a later region is placed; and a waiting growth's room, owned by its
+// frame while it waits. A staged copy asks no pool for anything, so its refusal opens none.
+// Nothing is protected, assigned or earmarked: no chunk belongs to a need, and the pool keeps no order among siblings
+// (who may overtake whom is the caller's to gate). At every change under a root (held bytes, idle chunks, its limit, a
+// budget's credit, its needs, a ticket registered), before any callback, the device plans: with H its held bytes less
+// those whose free has started, I its unclaimed idle bytes, L its limit and T a need's whole rounded demand, a need is
+// eligible when its budget chain has credit for its incremental charge and (H - I) + T <= L; each eligible need that
+// drives, on its own, while H + M > L (M: T less one exact idle match per part), sends to its free an idle chunk that
+// is not one of its matches, one that matches no other need's part first, then the least recently used. A need drives
+// from a real refusal until its projected fit first holds (one batch per refusal), and beyond that only while a
+// registered ticket of its owner sleeps (Budget::whenRoom, late registration included); a waiting growth drives while
+// it waits. No free makes any need's H + M rise, so the plan cannot cycle; a grant rests on real held bytes only, so a
+// started free's room is the pool's once the reclaim step completes it (the room it makes wakes the waiters). Other
+// reasons to free are separate: a lowered limit's excess (Budget::setLimit), the device's own refusals (a chunk, a
+// range, a product, a surface, a staged copy's memory: pressure on every pool, spent by the next step, which frees
+// every pool's idle chunks and the idle staging and kept ranges), and the idle point's trim past the floor.
 // This is what bounds depth in flight on a slow GPU: a frame that does not fit waits.
 //
 // Inside a frame, a recording's slots take the frame's memory, each its own: the layer never puts two slots of a graph
@@ -627,6 +630,11 @@ constexpr size_t kFrameKinds = 4;
 struct Reservation {
     uint64_t scratch = 0, stream = 0, readback = 0, textures = 0;
     std::vector<std::shared_ptr<Surface>> surfaces;  // the surfaces the frame ends in
+    // An admission that takes an exact idle chunk or fresh memory for each part, never a larger idle chunk lent at the
+    // pool's bound (its wait's dry answer keeps the same rule). For a replay after an unwind a sibling's refusal caused:
+    // a unit replayed first that borrowed the chunk its sibling's room needs would borrow it again (gpu.h, "Release",
+    // "Needs"). The pool keeps no state for it.
+    bool noLoan = false;
     uint64_t total() const { return scratch + stream + readback + textures; }
 };
 
@@ -1287,7 +1295,7 @@ struct SegmentRef {
 //    the call (a staging, kept or retired free the device holds is counted by no figure).
 struct Reclaimed {
     bool allowed = false;   // false: refused on a frame-path thread (an incident counted), nothing done
-    bool pressure = false;  // it started a free for an unserved need or a device's refusal (past the idle floor)
+    bool pressure = false;  // it newly started a qualifying free: a driving need's, a lowered limit's, the device's
     uint64_t frameBytes[kFrameKinds] = {};     // frame-pool chunks released, every root's, by FrameKind
     uint64_t frameChunks = 0;                  // how many
     uint64_t deferredBytes[kFrameKinds] = {};  // frame-pool chunks whose release waits for a serial, by FrameKind
@@ -1442,9 +1450,8 @@ public:
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) = 0;
 
     // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, and idle memory beyond the
-    // pools' floors is freed when no frame is in flight; while a need under a root is unserved (Release, "Needs"), that
-    // root's idle chunks that serve no open need, whatever the floor, and on a device's refusal every pool's idle chunks
-    // but those serving an open need, and staging memory too. For an owner whose device has no reclaim thread
+    // pools' floors is freed when no frame is in flight; what the plan sent to its free (Release, "Needs"), whatever
+    // the floor; and on a device's refusal every pool's idle chunks, and staging memory too. For an owner whose device has no reclaim thread
     // (DeviceOptions::reclaimThread false): it calls this when an admission says "wait" and none of its frames is in
     // flight. Called on a thread that is recording, committing, submitting or delivering (inside a hook), it is
     // refused: not allowed, nothing done, and an error counted. What it answers is Reclaimed.

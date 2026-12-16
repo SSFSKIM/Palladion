@@ -208,6 +208,47 @@ struct ResidencyStats {
 enum class MemKind : uint8_t { Scratch, Stream, Readback, Textures, Resident, Staging, Product, Surface };
 const char* memKindName(MemKind);
 
+// The frame pool's demand planner (gpu.h, "Release", "Needs"): pure functions of one root's state and its open needs,
+// which the device runs at every state change under the root and the exhaustive model (tests/core_test.cpp) runs on
+// its own states. H: the root's held bytes less those whose free has started; I: its unclaimed idle bytes; L: its
+// limit; a need's T: its whole rounded demand. Nothing is protected: a need's matches decide only what it does not
+// itself retire.
+namespace needplan {
+// One unclaimed idle chunk: its shape and its age (larger: used more recently).
+struct Idle {
+    MemKind kind = MemKind::Scratch;
+    uint64_t bytes = 0, age = 0;
+};
+// One open need under the root.
+struct Demand {
+    uint64_t room = 0;       // bytes of room of any kind (a waiting growth's)
+    uint64_t parts[4] = {};  // chunks by kind (scratch, stream, readback, textures): their size class; 0: none
+    bool credit = true;      // its budget chain has credit for its incremental charge (a placement's is charged)
+    bool drives = false;     // armed by a real refusal until its projected fit first holds, or its owner's ticket sleeps
+};
+uint64_t total(const Demand&);  // T
+// Its matches among `idle`: one exact chunk per part, the most recently used of that shape.
+std::vector<bool> matches(const Demand&, const std::vector<Idle>& idle);
+uint64_t missing(const Demand&, const std::vector<Idle>& idle);  // M: T less its matches
+// Eligible: credit, and (H - I) + T <= L. An ineligible need drives nothing.
+bool eligible(const Demand&, uint64_t H, uint64_t I, uint64_t L);
+bool fits(const Demand&, const std::vector<Idle>& idle, uint64_t H, uint64_t L);  // its projected fit: H + M <= L
+// The chunk need `d` retires next while it does not fit: not one of its matches; one that matches no other open need's
+// part first, then the least recently used. -1: none.
+long victim(size_t d, const std::vector<Demand>& needs, const std::vector<Idle>& idle);
+// The plan: each eligible driving need on its own, in order, retires victims while H + M > L, recomputing after each.
+// `victims`: indices into `idle`, in order; `fit[i]`: need i's projected fit held at its turn's end.
+struct Plan {
+    std::vector<size_t> victims;
+    std::vector<bool> fit;
+};
+Plan plan(const std::vector<Demand>& needs, const std::vector<Idle>& idle, uint64_t H, uint64_t L);
+// The pool's half of an admission, real or dry: each part in kind order takes an exact idle chunk, else fresh memory
+// under the bound (held + part <= L, held the real held bytes), else, `loan`, an idle chunk of its kind at least as
+// large (the smallest). False: at the bound.
+bool admits(const uint64_t parts[4], const std::vector<Idle>& idle, uint64_t held, uint64_t L, bool loan);
+}  // namespace needplan
+
 // One backend allocation. address == gpuAddress(buffer) (location().offset is relative to it).
 struct Allocation {
     uint64_t id = 0;  // unique for the device's life: a memory identity
