@@ -68,6 +68,16 @@ def test_do_not_select_a_policy_from_a_tie_or_nonpositive_time():
     assert decisions["area"]["choice"] is None and decisions["area"]["regret_ns"] is None
 
 
+def test_equal_totals_stay_tied_when_the_split_between_files_changes():
+    low, mid, high = at(720, 400), at(1080, 601), at(2160, 1000)
+    for pair, first, edit in ((low, 500, 100), (mid, 704, 197)):
+        for r in pair[1]:
+            if r["arm"] == "write-cache":
+                r.update(first_ns=first, wall_ns=edit)
+    result = screen.size_score(low, mid, screen.size_forecast(low, mid), high)
+    assert result["predicted_policy"]["affine"]["choice"] is None
+
+
 def test_no_cherry_picking_away_an_inverted_slope():
     p = screen.size_forecast(at(720, 400), at(1080, 200))
     assert p["predicted_ns"]["redraw.first"]["affine"] == -880

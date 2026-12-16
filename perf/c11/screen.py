@@ -1,4 +1,5 @@
 """A historical file-rate alert, not a paired comparison or regression attribution."""
+from math import isclose
 import re
 from statistics import mean
 
@@ -135,7 +136,8 @@ def size_score(low, mid, forecast, high):
         times = {key: values[method] for key, values in forecast["predicted_ns"].items()}
         totals = _both(times)
         choice = regret = None
-        if min(times.values()) > 0 and totals["redraw"] != totals["write-cache"]:
+        # Rounding the two affine terms separately can break an exact tie.
+        if min(times.values()) > 0 and not isclose(*totals.values(), rel_tol=1e-14):
             choice = min(totals, key=totals.get)
             regret = actual_totals[choice] - min(actual_totals.values())
         decisions[method] = dict(total_ns=totals, choice=choice, regret_ns=regret)
