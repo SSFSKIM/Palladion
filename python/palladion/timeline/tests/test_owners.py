@@ -148,36 +148,75 @@ def _facts_only(e) -> None:
         assert bad not in _facts(e), (bad, str(e))
 
 
-_STEP = re.compile(r"(the \w+ made at \S+?:\d+), the target of the (\S+) at (\S+?:\d+), in place of its source")
-_OUT = re.compile(r"without (the \w+ made at \S+?:\d+), which the (\S+) at (\S+?:\d+) took out of it")
+_MEMBER = re.compile(r"(the \w+ made at \S+?:\d+)(?: \(the target of the (\S+) at (\S+?:\d+)\)"
+                     r"| \(its member (\d+) as authored\))?")
+
+
+def _parse(text: str, i: int = 0):
+    """A remedy's group, `a new VGroup of (...)`, as `("group", cls, [child])`, each child a
+    group or `("member", class and line, replacement's class, its line, place as authored)`;
+    and where it ends."""
+    m = re.compile(r"a new (VGroup|Group) of \(").match(text, i)
+    assert m, text[i:]
+    out, i = [], m.end()
+    while True:
+        if text.startswith("a new ", i):
+            child, i = _parse(text, i)
+        else:
+            mm = _MEMBER.match(text, i)
+            assert mm, text[i:]
+            child, i = ("member", mm.group(1), mm.group(2), mm.group(3), mm.group(4)), mm.end()
+        out.append(child)
+        if text.startswith(", ", i):
+            i += 2
+            continue
+        assert text[i] == ")", text[i:]
+        return ("group", m.group(1), out), i + 1
+
+
+def _resolve(tree, node, items: dict) -> list:
+    """The handles a parsed group names, in place of `node`: a target by the replacement its
+    words name, a member by its place as authored where given, else the one member of
+    `node` as authored with that class and line; a group stays a parsed group."""
+    by_site = {at(x): x for x in items.values()}
+    authored = list(O._members_now(node))
+    out = []
+    for c in tree[2]:
+        if c[0] == "group":
+            out.append(c)
+        elif c[2] is not None:
+            item = by_site[c[3]]
+            assert O._cls(item) == c[2] and made(item.target_mobject) == c[1], (c, item)
+            out.append(item.target_mobject)
+        elif c[4] is not None:
+            m = authored[int(c[4]) - 1]
+            assert O._desc(m) == c[1], (c, m)
+            out.append(m)
+        else:
+            [m] = [x for x in authored if O._desc(x) == c[1]]
+            out.append(m)
+    return out
+
+
+def _worded_tree(err):
+    fix = str(err).split(O.REMEDY, 1)[1]
+    nodes = O._path(err.root, err.path) if err.path else [err.root]
+    top = nodes[0] if nodes[-1] is not err.owner or len(nodes) > 1 else err.owner
+    lead = f"in place of {O._desc(top)} use "
+    assert lead in fix, fix
+    tree, end = _parse(fix, fix.index(lead) + len(lead))
+    assert fix[end:].startswith(f": what {O._desc(err.owner)} holds in Manim by then"), fix[end:]
+    return tree, nodes
 
 
 def _as_worded(err, items: dict) -> list:
-    """The owner's members as the remedy's words make them: from its members as authored,
-    each step in the order written (a target, named by class and line and by the
-    replacement at its line, in that replacement's source's place; a target left out),
-    at the owner's own level. Returns them; each named handle is checked against the
-    replacement the words name."""
-    fix = str(err).split(O.REMEDY, 1)[1]
-    own = fix.split(f"in place of {made(err.owner)}, ", 1)[1]
-    own = re.split(r"(?:, | and )in place of the ", own)[0]  # a member Manim wrote into too: its own words
-    assert own.startswith(f"a new {'VGroup' if all(getattr(m, '_VECTOR', False) for m in err.members) else 'Group'}"
-                          " of its members as authored"), own
-    by_site = {at(x): x for x in items.values()}
-    steps = sorted([(m.start(), "in", m) for m in _STEP.finditer(own)] + [(m.start(), "out", m) for m in _OUT.finditer(own)],
-                   key=lambda x: x[0])
-    members = list(O._members_now(err.owner))
-    for _, kind, m in steps:
-        item = by_site[m.group(3)]
-        assert O._cls(item) == m.group(2), (m.group(0), item)
-        target = item.target_mobject
-        assert made(target) == m.group(1), (m.group(0), made(target))
-        if kind == "out":
-            members = [x for x in members if x is not target]
-        else:
-            k = next(i for i, x in enumerate(members) if x is item.mobject)
-            members[k] = target
-    return members
+    """The owner's members as the remedy's words name them (`_resolve`), down the path from
+    what the item names to the owner."""
+    tree, nodes = _worded_tree(err)
+    for k, i in enumerate(err.path if nodes[-1] is not err.owner or len(nodes) > 1 else ()):
+        tree = tree[2][i]
+        assert tree[0] == "group", tree
+    return _resolve(tree, err.owner, items)
 
 
 def it(item) -> str:
@@ -574,12 +613,11 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
 
 
 def _named_by_remedy(err, items, ns) -> str:
-    """The owner as the remedy's words name it, written with the case's names: a new group
-    of `_as_worded`'s members (by `made`, each one handle of the case)."""
-    by = {made(v): k for k, v in ns.items() if O.made_at(v) is not None}
+    """The owner as the remedy's words name it (`_as_worded`), written with the case's names."""
+    tree, _ = _worded_tree(err)
+    by = {id(v): k for k, v in ns.items()}
     got = _as_worded(err, items)
-    cls = "VGroup" if all(getattr(m, "_VECTOR", False) for m in got) else "Group"
-    return f"{cls}({', '.join(by[made(m)] for m in got)})"
+    return f"{tree[1]}({', '.join(by[id(m)] for m in got)})"
 
 
 def test_an_owner_that_draws_itself_made_a_group_as_the_remedy_words_it_then_builds():

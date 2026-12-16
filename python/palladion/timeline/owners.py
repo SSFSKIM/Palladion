@@ -8,12 +8,12 @@ members are what was authored, always: `g` still holds `p`. A scene that names s
 owner after the replacement would draw a picture other than Manim's, so it is refused,
 with the facts (the owner, Manim's members of it at the item's start and the replacement
 that wrote each, and each node on the way or in that structure that has a drawing of
-its own). A later use (`_later`) closes on its remedy (`_remedy`, after `REMEDY`): the
-edits that make, in the owner's place, a new group of what Manim's owner holds there, as
-the replacements that wrote it state them (each target in its source's place, each one
-taken out left out), through each node on the way from what the item names; and, first,
-each node with a drawing of its own made a group of its own shape and its members. Each
-step names handles by class and line and replacements by class and line. The other
+its own). A later use (`_later`) closes on its remedy (`_remedy`, after `REMEDY`): in
+place of what the item names, a new group of what Manim holds there, member by member
+(a target also as the target of the replacement at its line, a member whose class and
+line a sibling shares also by its place as authored, a member Manim wrote into too as a
+new group likewise), through each node on the way down to the owner; and, first, each
+node with a drawing of its own made a group of its own shape and its members. The other
 kinds state facts alone for now (#2). The author writes the code.
 
 **The table** (`table`, once per compile, and only where an item can write into a list,
@@ -717,52 +717,59 @@ def _cls_of(members) -> str:
     return "VGroup" if members and all(getattr(m, "_VECTOR", False) for m in members) else "Group"
 
 
-def _ref(m, edges) -> str:
-    """A member as a remedy names it: by class and line, and as the target of the
-    replacement that wrote it where one did."""
+def _member_named(m, edges, twins: bool, slot) -> str:
+    """A member as a remedy names it: by class and line, as the target of the replacement
+    that wrote it where one did, and by its place as authored where a sibling shares both."""
     by = [e for e in edges if e.target is m and e.index is not None]
-    return f"{_desc(m)}, the target of the {_cls(by[-1].item)} at {_site(by[-1].item)}," if by else _desc(m)
+    out = _desc(m)
+    if by:
+        out += f" (the target of the {_cls(by[-1].item)} at {_site(by[-1].item)})"
+    elif twins and slot is not None:
+        out += f" (its member {slot + 1} as authored)"
+    return out
+
+
+def _group(members, parts) -> str:
+    return f"a new {_cls_of(members)} of ({', '.join(parts)})"
 
 
 def _held_text(held: Held, held_of, depth: int = 0) -> str:
-    """What `held.owner` holds in Manim, as the edits that make it from its members as
-    authored: each target in its source's place, each one taken out left out, in order; and
-    a member Manim wrote into too, likewise in its place."""
-    steps = []
-    for e in held.edges:
-        it = f"the {_cls(e.item)} at {_site(e.item)}"
-        if e.index is None:
-            steps.append(f"without {_desc(e.target)}, which {it} took out of it")
-        else:
-            steps.append(f"{_desc(e.target)}, the target of {it}, in place of its source")
-    for m in held.members:
+    """What `held.owner` holds in Manim, member by member: a member Manim wrote into too,
+    likewise as a new group of what it holds."""
+    slots = {id(m): k for k, m in enumerate(held.authored)}  # its place as the SDK's owner holds it
+    descs = [_desc(m) for m in held.members]
+    parts = []
+    for m, d in zip(held.members, descs):
         inner = held_of(m) if depth < 8 else None
         if inner is not None and inner.changed:
-            steps.append(f"in place of {_ref(m, held.edges)} {_held_text(inner, held_of, depth + 1)}")
-    return (f"a new {_cls_of(held.members)} of its members as authored with {_and(steps)}" if steps
-            else f"a new {_cls_of(held.members)} of its members as authored")
+            parts.append(_held_text(inner, held_of, depth + 1))
+        else:
+            parts.append(_member_named(m, held.edges, descs.count(d) > 1, slots.get(id(m))))
+    return _group(held.members, parts)
 
 
 def _remedy(root, path, held: Held, held_of, drawn) -> str:
-    """The remedy of `_later` (the module's docstring): its owner, and each node on the way
-    from what the item names, replaced by a new group of what it holds in Manim."""
+    """The remedy of `_later` (the module's docstring): in place of what the item names, a
+    new group of what Manim holds there, member by member, down to the owner."""
     out = ""
     if drawn:
         one = len(drawn) == 1
-        out = (f"{_and([_desc(h) for h in drawn])} {'draws' if one else 'each draw'} a shape of its own beside "
-               f"its members, which no group of members holds: where {'it is' if one else 'each is'} made, make "
-               f"{'it' if one else 'each'} a VGroup of a shape of its own, holding no members, and its members; then ")
-    text = f"in place of {_desc(held.owner)}, {_held_text(held, held_of)}"
-    vector = _cls_of(held.members) == "VGroup"  # whether the group in the child's place is a vector
+        out = (f"first, where {_and([_desc(h) for h in drawn])} {'is' if one else 'are'} made, make "
+               f"{'it' if one else 'each'} a VGroup of a shape of its own, holding no members, and its members "
+               f"({'it draws' if one else 'each draws'} a shape of its own beside them, which no group of members "
+               "holds); then ")
+    text = _held_text(held, held_of)
     nodes = _path(root, path) if path else [root]
-    child = held.owner
+    child, top = held.owner, held.owner
     for node in reversed(nodes[:-1] if nodes[-1] is held.owner else nodes):
-        others = [m for m in _members_now(node) if m is not child]
-        vector = vector and all(getattr(m, "_VECTOR", False) for m in others)
-        text = (f"in place of {_desc(node)}, a new {'VGroup' if vector else 'Group'} of its members as authored "
-                f"with, {text}")
-        child = node
-    return out + f"name, {text}"
+        members = _members_now(node)
+        descs = [_desc(m) for m in members]
+        parts = [text if m is child else _member_named(m, (), descs.count(d) > 1, k) for k, (m, d) in enumerate(zip(members, descs))]
+        vector = text.startswith("a new VGroup") and all(getattr(m, "_VECTOR", False) for m in members if m is not child)
+        text = f"a new {'VGroup' if vector else 'Group'} of ({', '.join(parts)})"
+        child = top = node
+    return (f"{out}in place of {_desc(top)} use {text}: what {_desc(held.owner)} holds in Manim by then, "
+            "where the SDK's still holds its members as authored")
 
 
 def _in_play(item, root, role, path, held: Held, before: Held | None, play_item) -> OwnerRefused:
