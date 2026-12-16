@@ -935,8 +935,10 @@ TEST(TraceLoop, ParkCountsUnderSaturatedMaster) {
     r.gpu->start();
     constexpr std::uint32_t kUnits = 400;
     r.engine->add(jobAt(r, 60, Class::Master, 64, kUnits, 3, master));
+    std::size_t masterAtEdit = 0;
     if (withEdit) {
       for (int i = 0; i < 5000 && master->committed().size() < 20; ++i) std::this_thread::sleep_for(100us);
+      masterAtEdit = master->committed().size();
       r.engine->add(jobAt(r, 61, Class::Edit, 64, 40, 3, edit));
       ASSERT_TRUE(r.engine->wait(61, 60s));
       EXPECT_EQ(r.engine->failure(61), Failure::None) << r.engine->failureText(61);
@@ -950,9 +952,11 @@ TEST(TraceLoop, ParkCountsUnderSaturatedMaster) {
       const auto per = [&](std::uint64_t n) { return 1000.0 * double(n) / double(kUnits); };
       std::printf("[trace] ParkCounts/%-9s per 1000 master units: refused-bind waits %.1f, bind parks at admission %.1f, "
                   "at growth %.1f, park unwinds %.1f, credit waits %.1f, reserve unwinds %.1f (cold %.1f, revocations "
-                  "%.1f)\n",
+                  "%.1f; the edit arrived after %zu master commits, edit admissions %llu, reserve lowers %llu)\n",
                   withEdit ? "edit-live" : "no-edit", per(k.bindWaits), per(k.bindParksAdmit), per(k.bindParksGrow),
-                  per(k.parkUnwinds), per(k.creditWaits), per(k.reserveUnwinds), per(k.cold), per(k.revocations));
+                  per(k.parkUnwinds), per(k.creditWaits), per(k.reserveUnwinds), per(k.cold), per(k.revocations),
+                  masterAtEdit, (unsigned long long)k.editAdmits, (unsigned long long)k.reserveLowers);
+      if (withEdit) EXPECT_LT(masterAtEdit, std::size_t(kUnits)) << "the edit arrived after the master finished";
     });
   }
 }

@@ -1198,7 +1198,7 @@ TEST(Classes, EditNeedsParkedMaster) {
   EXPECT_GT(r.witness.retries, 0u);
   EXPECT_GT(r.witness.revocations, 0u);
 }
-TEST(Mutant, RetryRoundsHeld) { expectRed(editNeedsParkedMaster(), Mutation::RetryRoundsHeld, "progress"); }
+TEST(Mutant, RetryRoundsHeld) { expectRed(editNeedsParkedMaster(), Mutation::RetryRoundsHeld, "cover"); }
 
 // master-credit-wait-under-edit (the coordinator's word, 2026-12-14): a master producer P waits for credit behind
 // another master's submitted backlog while the master winner reads its product (P is runnable: S3's credit-only wait);
@@ -1670,7 +1670,7 @@ TEST(Classes, LentMasterOverBacklog) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
 }
 TEST(Mutant, CoverAtAnswerOnly) {
-  expectRed(editParksBehindMaster(), Mutation::CoverAtAnswerOnly, "progress");
+  expectRed(editParksBehindMaster(), Mutation::CoverAtAnswerOnly, "cover");
   expectRed(editBehindStagedMaster(), Mutation::CoverAtAnswerOnly, "progress");
 }
 TEST(Mutant, ReclaimForLiveOnly) { expectRed(cancelledRoomWaiter(), Mutation::ReclaimForLiveOnly, "no leak"); }
@@ -2289,7 +2289,7 @@ TEST(Mutant, StopOutsideLock) { expectRed(countBeforeDelivery(), Mutation::StopO
 TEST(Mutant, CancelledCommits) { expectRed(cancelThenStale(), Mutation::CancelledCommits, "stale"); }
 TEST(Mutant, ReadBeforeTrust) { expectRed(crossInstanceReader(2), Mutation::ReadBeforeTrust, "trust"); }
 TEST(Mutant, KeepClaimOnRefusal) { expectRed(emptyAfterRefusal(), Mutation::KeepClaimOnRefusal, "progress"); }
-TEST(Mutant, NonWinnerWaitsHolding) { expectRed(twoHalfHeads(), Mutation::NonWinnerWaitsHolding, "progress"); }
+TEST(Mutant, NonWinnerWaitsHolding) { expectRed(twoHalfHeads(), Mutation::NonWinnerWaitsHolding, "cover"); }
 TEST(Mutant, NoColdRoute) { expectRed(fitsOnlyCold(), Mutation::NoColdRoute, "progress"); }
 // The lost answer leaves the winner waiting on a growth the layer already answered. Since the winner's waits are judged
 // again at every pump (coverWinner), the core does not wait for ever: the wait unwinds cold, and its position, whose

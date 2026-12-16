@@ -386,8 +386,11 @@ bool Core::revocableAttempt(const Attempt& a) const {
   // submitted recording uses drains), so it is revocable like a first round.
   if (!a.outstanding.empty()) return false;
   if (config_.mutation == Mutation::RetryRoundsHeld && !a.serials.empty()) return false;
+  // A retry being instantiated (or waiting on its reads) has no round of its own yet: the last round is the finished one
+  // whose submissions are all final (none outstanding), so it holds only the frames it carries, revocable as above.
+  const bool noRoundYet = a.phase == Phase::Instantiating || a.phase == Phase::WaitingClaims;
   // A submit step between its grant and its submit is still revocable: what it submits then drains (S4).
-  if (!a.rounds.empty())
+  if (!a.rounds.empty() && !noRoundYet)
     for (const Unit& u : a.rounds.back().units)
       if (u.submitted) return false;
   if (config_.mutation == Mutation::NonWinnerWaitsHolding) return false;
