@@ -662,6 +662,50 @@ def moved_after(s):
     return {"t": _centre(t), "r": _centre(r), "p": _centre(p)}
 
 
+def swap(s):
+    """A structure-sensitive item after the replacement: `Swap` moves each operand to the next
+    one's centre, so the owner's members in Manim's order decide the picture."""
+    p, r, t, g, d = _placed()
+    s.add(g, d)
+    s.play(M.ReplacementTransform(p, t))
+    s.play(M.Swap(g, d))
+    return {"t": _centre(t), "r": _centre(r), "d": _centre(d)}
+
+
+def remove_split(s):
+    """`self.remove(r)` splits the listed `g` into its other members, so a later
+    `self.remove(g)` takes nothing off: `t`, which Manim's replace wrote into `g`, stays."""
+    p, r, t = M.Square(), M.Circle(), M.Triangle()
+    g = M.VGroup(p, r)
+    s.add(g)
+    s.play(M.ReplacementTransform(p, t))
+    s.remove(r)
+    s.remove(g)
+    s.wait(1)
+    return _on(s, {"p": p, "r": r, "t": t})
+
+
+def emptied(s):
+    """Manim's replace takes `t` out of `h`, its one member, so `h` is empty at the fade:
+    the fade takes nothing off and `t` stays (in `g`)."""
+    p, r, t = M.Square(), M.Circle(), M.Triangle()
+    h, g = M.VGroup(t), M.VGroup(p, r)
+    s.add(h, g)
+    s.play(M.ReplacementTransform(p, t))
+    _held("emptied", h, {})
+    s.play(M.FadeOut(h))
+    return _on(s, {"p": p, "r": r, "t": t})
+
+
+def empty_fade(s):
+    """Whether Manim 0.20.1 plays `FadeOut(VGroup())` (the empty operand's form)."""
+    try:
+        s.play(M.FadeOut(M.VGroup()))
+    except Exception as e:  # noqa: BLE001 - recorded, not raised
+        return {"raises": type(e).__name__}
+    return {"raises": None}
+
+
 def guards(s):
     """The guards' cases (`test_owners`' guard tests): own0844 as written for Manim, which
     guard P1 #2 spares (what is on the scene at the end); and the read's
@@ -690,7 +734,7 @@ def guards(s):
 
 CASES = [plain, nested, chain, equation, taken_out, same_play, succession, row3, row9, row17, read_after,
          moved_after, variadic, both, drawn, ordered_after, three_branches, shared, quiet, review, review3, review4,
-         guards]
+         guards, swap, remove_split, emptied, empty_fade]
 
 
 def _writable(case) -> bool:
