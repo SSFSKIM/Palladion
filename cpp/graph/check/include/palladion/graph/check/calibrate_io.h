@@ -17,13 +17,14 @@
 //   verdict run_id=<s> digest=<d> fit=<s> row=<d> covers=overcharge[,chain] status=passed|refused reason=<s>
 //   chain-verdict run_id=<s> digest=<d> fit=<s> row=<d> attempt=<32 lowercase hex> status=passed|refused reason=<s>
 //   guard-clear scope=sweep|chain [attempt=<32 lowercase hex>] digest=<d> verdict=<d>   attempt required for chain only
+//   guard-refusal scope=sweep|chain [attempt=<32 lowercase hex>] digest=<d> verdict=<d>   failed verdict only
 //   refused when=after rule=R1|R2|preflight found=<s>   v2+, at most once, last: guard/preflight voids the
 //                                               measurement, overriding even two passing verdicts. No refit fits it.
 // Only v3 has verdicts, each at most once, newline-terminated. The sweep verdict names the fitted spec, whether
 // its job ran the chain too, and the outcome of the sweep checks. A pass without a matching chain verdict still
 // owes that check. The chain verdict may arrive from another job. Both carry digest=blake3:<64 lowercase hex>
 // over all original bytes through the end newline (including comments) and row=blake3:<64 lowercase hex> over
-// the lowered prices and dispatch count (calibration_row_digest). Each guard-clear binds the same sealed
+// the lowered prices and dispatch count (calibration_row_digest). Each guard receipt binds the same sealed
 // digest and BLAKE3 of its verdict record through its newline. This detects accidental edits and mix-ups,
 // not forgery. Only typed records count in v3. Post-seal notes are informational even if they say a check passed.
 // A string is percent-escaped (%XX for a byte at or below a space, at or above 0x7f, or one of `%=,:;`); a list is
@@ -106,7 +107,8 @@ std::string calibration_chain_attempt();
 /// graph-calibrate-refit --guard-clear <artifact>         sweep, including its inline chain if run
 /// graph-calibrate-refit --guard-clear-chain <artifact>   separate chain job, after appending its own verdict
 /// If the binary failed but the after-read was quiet, insert --refusal-only before <artifact> and keep
-/// the job failure: this exposes a recorded negative result without authorizing a passing verdict.
+/// the job failure. A negative receipt names only the failed verdict; it never clears the other half of a
+/// mixed pair. Unlike a guard veto, a negative verdict preserves the numerical refit and refusal reason.
 /// A failed after-read appends refused instead. A direct or interrupted v3 sitting without a matching
 /// clearance remains pending, even if the verdicts pass. A separate chain needs both jobs' clearances.
 bool clear_calibration_guard(const std::string& path, bool chain_only = false, std::string* error = nullptr,
