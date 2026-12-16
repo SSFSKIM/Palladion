@@ -258,9 +258,9 @@ else:
     }
 
 
-    def _group_scene(name, clock, lead=False):
+    def _group_scene(name, clock, lead=False, owned=False):
         a, b, d = p.Dot(c.LEFT, key="a"), p.Dot(c.RIGHT, key="b"), p.Dot(2 * c.DOWN, key="d")
-        g = p.VGroup(a, b)
+        g = golden.Owned(a, b) if owned else p.VGroup(a, b)
 
         def step(m, dt):
             if dt > 0:
@@ -290,10 +290,20 @@ else:
 
     @pytest.mark.parametrize("name,clock", [(k, "manim") for k in FADES] + [("plain", "exact"), ("member", "exact"), ("shift_scale", "exact")])
     def test_group_fades_before_the_external_step_and_after_its_own_copies(name, clock, pld_ir, tmp_path):
-        scene = _group_scene(name, clock)
+        _compare_group(name, clock, False, pld_ir, tmp_path)
+
+
+    @pytest.mark.parametrize("clock", ["exact", "manim"])
+    def test_an_owned_member_inherits_the_shift_exactly_once(clock, pld_ir, tmp_path):
+        # The same release VGroup, represented by a rigid parent node.
+        _compare_group("member", clock, True, pld_ir, tmp_path)
+
+
+    def _compare_group(name, clock, owned, pld_ir, tmp_path):
+        scene = _group_scene(name, clock, owned=owned)
         with bake.forced(scene):
             samples = bake.record(scene)
-        scene = _group_scene(name, clock)
+        scene = _group_scene(name, clock, owned=owned)
         with bake.forced(scene):
             bake.provide(scene, samples)
             ev = golden.Evaluated(pld_ir, scene, tmp_path)
