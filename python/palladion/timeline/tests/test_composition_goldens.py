@@ -149,8 +149,11 @@ def test_a_successions_members_on_one_object_equal_manims_state_at_every_frame(c
 
 
 UPDATED = [c for c in GOLDEN["cases"] if c["kind"] == "updated"]
-# The rows whose play the follow-on-copies boundary refuses (`animation/copies.py`): the lead
-# moves while f's play runs, and Manim's copies of f follow it there.
+# The rows whose play, written here as `.animate`, the follow-on-copies boundary refuses
+# (`animation/copies.py`): the lead moves while f's play runs. The row's Manim form is
+# ApplyMethod, whose target the group's begin makes once it has suspended f, so the release
+# draws the play alone, as this build's freeze does; Manim's `.animate` makes its target at its
+# line, before that, and its copies follow the lead.
 REFUSES_ON_COPIES = {"an AnimationGroup freezes a followed object until the group's end"}
 
 
@@ -167,15 +170,18 @@ def test_a_followed_object_is_suspended_where_manims_updaters_are(case) -> None:
     s.add(f, lead)
     s.timeline = group
     if case["name"] in REFUSES_ON_COPIES:
-        # The lead moves while f's play runs, and Manim's copies of f follow it there (the release's
-        # Scene.play runs a play's update_mobjects; this golden's row, stepped without it, is being
-        # regenerated): refused by name, on what the follow reads (`animation/copies.py`, (ii)).
+        # refused by name, on what the follow reads (`animation/copies.py`, (ii)), the text saying
+        # what the remedy changes for either Manim form; the remedy as worded, f suspended around
+        # the play, builds and draws the row (its ApplyMethod form)
+        from palladion import ResumeUpdating, SuspendUpdating
         from palladion.ir.diagnostics import DiagnosticError
 
         with pytest.raises(DiagnosticError) as got:
             s.to_wire()
-        assert got.value.code == "FOLLOW_ON_PLAY_COPY" and "writes while the play may run" in str(got.value)
-        return
+        text = str(got.value)
+        assert got.value.code == "FOLLOW_ON_PLAY_COPY" and "writes while the play may run" in text
+        assert "Written as ApplyMethod, the target is made as the group begins" in text
+        s.timeline = TL.Sequential(SuspendUpdating(f), group, ResumeUpdating(f))
     n = case["frames"]
     if isinstance(group, TL.Succession):
         keys = []
