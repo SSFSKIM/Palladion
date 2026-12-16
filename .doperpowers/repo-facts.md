@@ -213,6 +213,14 @@ requirements and never relaxes a plan.
     (`gpu = false`), so the gate has ctest leave out every test labelled `gpu` there through the
     test presets (`$PALLADION_CTEST_LABEL_EXCLUDE`); a job line on `linux` may not add another
     `-LE`, which would weaken that.
+  - The hosted check `premerge (linux)` runs the role's premerge on parallel runners, its lanes
+    (`ci_lanes` in `ci/hosts.toml`), and its last job passes only when the lanes together ran all
+    of it (`tools/gate ci-verify`). A new premerge job on `linux` joins the lane without `jobs`.
+    Rerun one lane locally with `tools/gate run premerge --host linux --as linux --skip-consumers
+    --no-remote --lane <lane> [--shard K/N]`. `unit` and `unit-sanitize` run there in shards:
+    their ctest goes through `tools/lib/shard.py` and their pytest takes `--shard`, which run the
+    shard's slice and record it for the check; anything else on their lines runs whole in every
+    shard.
   - The mini is shared with other projects' CI, and Palladion's jobs come first there (the
     owner's ruling of 2026-12-08). The gate's jobs run at normal priority and wait for no line
     of the mini's quiet file (`~/.local/state/ci-quiet`).

@@ -3,9 +3,11 @@
   tools/gate list [--json]
   tools/gate run <job|group>... [--host h1,h2] [--as h1,h2] [--run-dir DIR]
                  [--post] [--resume] [--skip-consumers] [--no-remote]
+                 [--lane L [--shard K/N]]
   tools/gate hold <host> [--timed] [--timeout MIN] -- <command>
   tools/gate blobs run <manifest> '<command>' | add <manifest> <name> <file>
   tools/gate ci-workflow [--check]
+  tools/gate ci-verify --host <host> <lanes dir>
 
 Jobs live in ci/jobs.d/*.toml as `[[job]]` entries; several files may add
 entries to one job name (each child adds to `unit` from its own file, say). An
@@ -80,6 +82,7 @@ import gate_blobs
 import gate_announce
 import host_hold
 import on
+import shard as shards_lib
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
@@ -87,7 +90,8 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs", "timed"}
 # A role's keys (ci/hosts.toml [host.*]), and a machine's ([machine.*]); see the file's header.
 HOST_KEYS = {"description", "machine", "prefer", "standby", "others", "local_platform", "ci", "status", "gpu", "bootstrap_extras",
-             "ci_env"}
+             "ci_env", "ci_lanes"}
+LANE_KEYS = {"name", "jobs", "shards", "after"}
 MACHINE_KEYS = {"description", "ssh", "slots", "min_free_gb", "announce_file", "foreign_job", "foreign_wait_min",
                 "hold_dir", "wake_s", "build_load", "test_workers", "budget_gb"}
 # a file without [machine.*] tables keeps the machine's keys on its roles
@@ -246,6 +250,12 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
                 re.fullmatch(r"PALLADION_[A-Z0-9_]+", k) and isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_.-]*", v)
                 for k, v in ci_env.items()):
             raise GateError(f"ci/hosts.toml: {h}: ci_env maps PALLADION_* names to plain values, not {ci_env!r}")
+    for h, spec in hosts.items():
+        if "ci_lanes" in spec:
+            if not spec.get("ci"):
+                raise GateError(f"ci/hosts.toml: {h}: ci_lanes split the hosted check, and {h} has no `ci`")
+            if why := lanes_problem(spec["ci_lanes"]):
+                raise GateError(f"ci/hosts.toml: {h}: ci_lanes: {why}")
     entries: list[Entry] = []
     for path in sorted(k for k in sources if k.startswith("ci/jobs.d/")):
         try:
@@ -302,6 +312,11 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
     for g in cfg.groups:
         if g in cfg.jobs:
             raise GateError(f"{g!r} is both a group and a job")
+    for h, spec in hosts.items():
+        for lane in spec.get("ci_lanes", []):
+            for j in lane.get("jobs", []):
+                if j not in cfg.jobs:
+                    raise GateError(f"ci/hosts.toml: {h}: lane {lane['name']!r} names unknown job {j!r}")
     for e in entries:
         for n in e.needs:
             if n not in cfg.jobs:
@@ -334,6 +349,7 @@ class Node:
     seconds: float = 0.0  # from the driver's start of the node to its end: run_s plus the wait
     run_s: float | None = None  # the job's own run on its machine, from its slot to its end
     machine: str = ""  # where it ran: a [machine.*] name, or "local"
+    shard: tuple[int, int] | None = None  # (K, N): it runs the K-th of N slices of its suites (--lane --shard)
     cause: str = ""  # a skipped node's root cause: "fail" when any dependency failed, else "lost"
     foreign_wait_s: int | None = None  # a timed node's wait for another project's job
 
@@ -355,6 +371,66 @@ def left_out(cfg: Config, names: list[str], hosts: list[str]) -> list[Entry]:
             else cfg.jobs.get(n, [])
         out += [e for e in asked if not set(e.hosts) & set(hosts) and e not in out]
     return out
+
+
+def lanes_problem(lanes) -> str:
+    """What is wrong with a host's `ci_lanes`, or ""."""
+    if not isinstance(lanes, list) or not lanes or not all(isinstance(x, dict) for x in lanes):
+        return "a list of lane tables"
+    names: list[str] = []
+    claimed: dict[str, str] = {}
+    for lane in lanes:
+        if set(lane) - LANE_KEYS or "name" not in lane:
+            return f"a lane has a name and may have jobs, shards and after; not {sorted(lane)}"
+        name = lane["name"]
+        if not isinstance(name, str) or not NAME_RE.match(name) or name in names:
+            return f"lane names are distinct [a-z0-9-] names, not {name!r}"
+        names.append(name)
+        if "jobs" in lane:
+            jobs = lane["jobs"]
+            if not isinstance(jobs, list) or not jobs or not all(isinstance(j, str) and NAME_RE.match(j) for j in jobs):
+                return f"lane {name!r}: jobs lists job names"
+            for j in jobs:
+                if j in claimed:
+                    return f"job {j!r} is in lanes {claimed[j]!r} and {name!r}"
+                claimed[j] = name
+        n = lane.get("shards", 1)
+        if type(n) is not int or not 1 <= n <= shards_lib.MAX_SHARDS:
+            return f"lane {name!r}: shards is a whole number from 1 to {shards_lib.MAX_SHARDS}, not {n!r}"
+    rest = [lane["name"] for lane in lanes if "jobs" not in lane]
+    if len(rest) != 1:
+        return f"exactly one lane has no `jobs` and runs every node the others do not name, not {len(rest)}"
+    by_name = {lane["name"]: lane for lane in lanes}
+    for lane in lanes:
+        if "after" in lane:
+            up = by_name.get(lane["after"])
+            if up is None or up is lane:
+                return f"lane {lane['name']!r}: after names another lane, not {lane['after']!r}"
+            if "after" in up or up.get("shards", 1) != 1:
+                return (f"lane {lane['name']!r}: after names a lane that hands on its build directory, so one "
+                        f"that is neither sharded nor after another, and {up['name']!r} is")
+    return ""
+
+
+def lane_owner(lanes: list[dict], job: str) -> str:
+    """The lane that runs `job` as its own: the one naming it, else the lane without `jobs`."""
+    for lane in lanes:
+        if job in lane.get("jobs", []):
+            return lane["name"]
+    return next(lane["name"] for lane in lanes if "jobs" not in lane)
+
+
+def lane_nodes(nodes: dict, lanes: list[dict], name: str) -> tuple[dict, set]:
+    """The nodes a lane runs: its own (lane_owner), and what they need, which it runs too (a build
+    the lane's `after` handed on is then up to date). Returns (those nodes, the keys of its own)."""
+    own = {k for k in nodes if lane_owner(lanes, k[0]) == name}
+    keep, stack = set(own), list(own)
+    while stack:
+        for d in nodes[stack.pop()].deps:
+            if d in nodes and d not in keep:
+                keep.add(d)
+                stack.append(d)
+    return {k: n for k, n in nodes.items() if k in keep}, own
 
 
 def selection_key(groups) -> str:
@@ -1014,6 +1090,11 @@ def node_env(cfg: Config, host: str, machine: str) -> dict[str, str]:
     return env
 
 
+def shard_env(n: Node) -> dict[str, str]:
+    """A sharded lane's own node runs the K-th of N slices of its suites (tools/lib/shard.py)."""
+    return {"PALLADION_GATE_SHARD": str(n.shard[0]), "PALLADION_GATE_SHARDS": str(n.shard[1])} if n.shard else {}
+
+
 def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path, log,
                  run_id: str, extra: dict | None = None, job_record: Path | None = None,
                  inputs: Path | None = None) -> tuple[str, str]:
@@ -1043,8 +1124,9 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
     art.mkdir(parents=True)
     env = dict(os.environ)
     env.pop(on.LIVE_ENV, None)  # a job's own tools/on is not the run's sync
-    for k in ("PALLADION_CTEST_LABEL_EXCLUDE", "PALLADION_BUILD_LOAD", "PYTEST_XDIST_AUTO_NUM_WORKERS"):
-        env.pop(k, None)  # only the node's machine and role set these
+    for k in ("PALLADION_CTEST_LABEL_EXCLUDE", "PALLADION_BUILD_LOAD", "PYTEST_XDIST_AUTO_NUM_WORKERS",
+              "PALLADION_GATE_SHARD", "PALLADION_GATE_SHARDS"):
+        env.pop(k, None)  # only the node's machine, role and lane set these
     env.update(extra or {})
     rt = runtime_dir(run_id)
     # Made here, mode 700 as the client requires of it, so that the bytecode prefix below, which
@@ -3038,7 +3120,6 @@ def cmd_run(a) -> int:
                     consumers.add(k)
                     changed = True
         nodes = {k: n for k, n in nodes.items() if k not in consumers}
-
     # The groups of roles with a choice of machine, and what the caller named for them.
     overrides = parse_overrides(cfg, a.machine)
     groups: dict[str, list[str]] = {}
@@ -3058,7 +3139,8 @@ def cmd_run(a) -> int:
 
     head, dirty = head_and_dirty(ROOT)
     if a.post:
-        if a.names != ["premerge"] or a.host or a.as_ or a.resume or a.skip_consumers or a.no_remote or a.run_dir:
+        if a.names != ["premerge"] or a.host or a.as_ or a.resume or a.skip_consumers or a.no_remote or a.run_dir \
+                or a.lane:
             raise GateError("--post runs exactly `tools/gate run premerge --post [--machine ROLE=MACHINE]`: a status "
                             "says the whole of premerge ran at that commit, so no filter or resume goes with it")
         if dirty or not (ROOT / ".git").exists():
@@ -3067,6 +3149,32 @@ def cmd_run(a) -> int:
         if subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{head}", "--silent"], cwd=ROOT,
                           capture_output=True).returncode:
             raise GateError(f"--post: {head[:12]} is not on GitHub yet; push it first")
+    lane_rec = None
+    if a.lane:
+        lanes = ci_lanes(cfg.hosts[hosts[0]]) if len(hosts) == 1 and cfg.hosts[hosts[0]].get("ci") else None
+        if not lanes:
+            raise GateError("--lane runs one lane of a hosted check (ci_lanes, ci/hosts.toml): name that host alone "
+                            "with --host")
+        if not a.no_remote:
+            raise GateError("--lane runs a lane here, as its hosted runner does: give --no-remote")
+        lane = next((x for x in lanes if x["name"] == a.lane), None)
+        if lane is None:
+            raise GateError(f"{hosts[0]} has no lane {a.lane!r}; its lanes: {', '.join(x['name'] for x in lanes)}")
+        n_shards = lane.get("shards", 1)
+        k_n = shards_lib.parse(a.shard) if a.shard else (1, 1)
+        if k_n[1] != n_shards:
+            raise GateError(f"lane {a.lane} runs in {n_shards} shard{'s' if n_shards > 1 else ''}: "
+                            + (f"give --shard K/{n_shards}" if n_shards > 1 else "give no --shard"))
+        nodes, own = lane_nodes(nodes, lanes, a.lane)
+        for k in own:
+            nodes[k].shard = k_n if n_shards > 1 else None
+        needed = sorted(set(nodes) - own)
+        print(f"gate: lane {a.lane}{f' shard {k_n[0]}/{k_n[1]}' if n_shards > 1 else ''} runs "
+              f"{', '.join(f'{j}@{h}' for j, h in sorted(own)) or 'nothing'}"
+              f"{'; and what those need, ' + ', '.join(f'{j}@{h}' for j, h in needed) if needed else ''}", flush=True)
+        lane_rec = {"lane": a.lane, "shard": list(k_n), "own": sorted([j, h] for j, h in own)}
+    elif a.shard:
+        raise GateError("--shard goes with --lane")
     run_dir = Path(a.run_dir).resolve() if a.run_dir else None
     id_file = run_dir / "run-id" if run_dir else None
     if a.resume and id_file and id_file.is_file():
@@ -3125,7 +3233,8 @@ def cmd_run(a) -> int:
             return
         rec = json.loads(st.read_text())
         if (rec.get("status") == "pass" and rec.get("selection") == selection_key(n.groups)
-                and rec.get("machine") == n.machine):  # a record that does not say where it ran is rerun
+                and rec.get("machine") == n.machine  # a record that does not say where it ran is rerun
+                and rec.get("shard") == (list(n.shard) if n.shard else None)):  # nor one of another slice
             n.status, n.reason = "pass", "resumed"
 
     lock_hash = subprocess.run([str(ROOT / "tools/env"), "--lock-hash"], capture_output=True, text=True,
@@ -3268,7 +3377,7 @@ def cmd_run(a) -> int:
                         sys.stdout.write(s)
                 try:
                     status, reason = m.run_node(ROOT, run_dir, run_id, n, d, log, spec_of(n, mkey),
-                                                node_env(cfg, n.host, m.name))
+                                                {**node_env(cfg, n.host, m.name), **shard_env(n)})
                 except Lost as e:
                     m.mark_lost(str(e))
                     status, reason = "lost", str(e)
@@ -3285,6 +3394,7 @@ def cmd_run(a) -> int:
                 write_status(d, {"job": n.job, "host": n.host, "machine": n.machine, "status": status,
                                  "reason": reason, "seconds": n.seconds, "run_s": n.run_s, "commit": head,
                                  "selection": selection_key(n.groups),
+                                 **({"shard": list(n.shard)} if n.shard else {}),
                                  **({"foreign_wait_s": n.foreign_wait_s} if n.foreign_wait_s is not None else {})})
                 report(n)
                 cv.notify_all()
@@ -3514,6 +3624,7 @@ def cmd_run(a) -> int:
                "requested": a.names, "hosts": hosts, "as": here,
                "picks": picks, "lost": lost, "gate_errors": crashed, "ended": ended, "kept": kept,
                "left_out": [{"job": e.name, "entry": e.source, "hosts": e.hosts} for e in dropped],
+               **(lane_rec or {}),
                "nodes": [{"job": n.job, "host": n.host, "machine": n.machine, "status": n.status, "reason": n.reason,
                           "seconds": round(n.seconds, 1),
                           "run_s": None if n.run_s is None else round(n.run_s, 1),
@@ -3677,33 +3788,70 @@ def cmd_sweep(a) -> int:
 WORKFLOW = ".github/workflows/gate.yml"
 
 
-# The hosted job's caches. Only a run on main saves (SAVES); a pull request restores and
-# never saves, since a cache saved on a pull request's merge ref serves that pull request
-# alone and, at about 0.8 GB a save, pushes the repository past GitHub's 10 GB, whose
-# eviction then takes main's too. So the caches a pull request restores are main's newest:
-# the newest of a prefix is the one restored, and every restore refreshes its last access,
-# which is what eviction goes by (oldest first), so eviction reaches main's newest entries
-# last. Older entries are never restored again and are what eviction removes.
+# The hosted check of a role with `ci` (ci/hosts.toml) runs on several runners at once: one job per
+# lane of its `ci_lanes` (one per shard of a sharded lane), then the job named `premerge (<host>)`,
+# the check tools/land reads, which passes only when `tools/gate ci-verify` finds that the lanes
+# together ran every premerge node of the role, each passed, and the shards of a sharded node ran
+# its suites whole. A lane with `after` starts once that lane has built, from its build directory
+# (the `build-<host>-<lane>` artifact), so the build its own nodes need is up to date there: it
+# runs that build node again, and the node finds nothing to do unless the hand-on failed.
+#
+# The caches. Only a run on main saves (SAVES); a pull request restores and never saves, since a
+# cache saved on a pull request's merge ref serves that pull request alone and, at about 0.5 GB a
+# save, pushes the repository past GitHub's 10 GB, whose eviction then takes main's too. So the
+# caches a pull request restores are main's newest: the newest of a prefix is the one restored,
+# and every restore refreshes its last access, which is what eviction goes by (oldest first), so
+# eviction reaches main's newest entries last. Older entries are never restored again and are what
+# eviction removes.
 # - deps: the packages under pkgs/, one directory per recipe. A lock that changes restores
-#   main's newest by prefix, and tools/bootstrap builds only the recipes it lacks.
-# - sccache: a new key per main run (a key is immutable once saved). Before the save, every
-#   entry the run neither read nor wrote is dropped (sccache stamps an entry's mtime when it
-#   reads it), so a saved cache is one commit's two builds and does not grow with history.
-#   Saved only after a gate that passed.
+#   main's newest by prefix, and tools/bootstrap builds only the recipes it lacks. Every lane
+#   restores it; the first lane saves it.
+# - sccache: one per lane that builds (a lane without `after`; its first shard saves), a new key
+#   per main run (a key is immutable once saved). Before the save, every entry the run neither
+#   read nor wrote is dropped (sccache stamps an entry's mtime when it reads it), so a saved
+#   cache is one commit's build of that lane and does not grow with history. Saved only after a
+#   gate that passed. A lane with `after` restores its builder's (a hand-on that is not up to
+#   date then rebuilds from it) and saves none. The prefix ends in `.` so no lane's matches
+#   another's; the last restore key is the one cache of the runs before lanes.
 DEPS_DIR = "~/.local/share/palladion-deps/linux-x86_64"
 SCCACHE_DIR = f"{DEPS_DIR}/cache/sccache"
 SCCACHE_MARK = "$RUNNER_TEMP/sccache-restored"
+SCCACHE_KEY = "sccache-linux-x86_64"
 ON_MAIN = "github.ref == 'refs/heads/main'"
 SAVES = f"{ON_MAIN} && !cancelled()"  # not led by `!`, which YAML reads as a tag
+HANDOFF = "$RUNNER_TEMP/handoff"
+# The hand-on goes as this many artifacts, which download-artifact fetches at once: one stream of
+# the sanitizer build's 3.2 GB took a shard 1 to 8 minutes while its siblings took one (runs
+# 49551833973, 49564216692). `.part` keeps one lane's names from matching another's pattern.
+HANDOFF_PARTS = 4
+# A Linux test binary carries the debug information of every library it links, so the sanitizer
+# build repeats the same bytes across a hundred binaries, further apart than zstd's default window:
+# a 1 GiB window (which the reader names too) finds them.
+HANDOFF_ZSTD = "zstd --long=30"
+# A checkout's files are as old as this in a lane that starts from a hand-on, so every output the
+# builder made is newer than its sources and ninja finds the build up to date.
+SOURCES_TIME = "2000-01-01T00:00:00Z"  # in the form GNU and BSD touch -d both read
+DEFAULT_LANES = [{"name": "all"}]
+
+
+def ci_lanes(spec: dict) -> list[dict]:
+    return spec.get("ci_lanes") or DEFAULT_LANES
+
+
+def lane_job_id(h: str, lane: dict) -> str:
+    return f"{h}-{lane['name']}"
 
 
 def render_workflow(cfg: Config) -> str:
     out = [
         "# Generated by `tools/gate ci-workflow` from ci/hosts.toml; edit that and regenerate.",
-        "# A thin wrapper: the job runs the same tools/bootstrap and tools/gate commands an",
-        "# agent runs by hand, so a red check reproduces locally. Jobs are read from",
-        "# ci/jobs.d/ at run time; children never edit this file. Only GitHub-hosted",
-        "# runners: the owner's machines post their own statuses (tools/gate run premerge --post).",
+        "# A thin wrapper: each job runs the same tools/bootstrap and tools/gate commands an",
+        "# agent runs by hand, so a red check reproduces locally (a lane: tools/gate run premerge",
+        "# --host <host> --as <host> --skip-consumers --no-remote --lane <lane> [--shard K/N]).",
+        "# Jobs are read from ci/jobs.d/ at run time; children never edit this file. Only",
+        "# GitHub-hosted runners: the owner's machines post their own statuses (tools/gate run",
+        "# premerge --post). The check `premerge (<host>)` is the last job: it passes only when the",
+        "# host's lanes (ci/hosts.toml ci_lanes) together ran all of its premerge (tools/gate ci-verify).",
         "# The repository is public: no job prints its environment, and no session approves",
         "# a fork's workflow run (.doperpowers/repo-facts.md).",
         "# Caches: only a run on main saves; a pull request restores main's (tools/lib/gate.py).",
@@ -3731,40 +3879,119 @@ def render_workflow(cfg: Config) -> str:
     for h, spec in cfg.hosts.items():
         if not spec.get("ci"):
             continue
-        out += [
-            f"  premerge-{h}:",
-            f"    name: premerge ({h})",
-            f"    runs-on: {spec['ci']}",
-            "    timeout-minutes: 180",
-            "    steps:",
-            "      - uses: actions/checkout@v7",
-            "        with:",
-            "          ref: ${{ github.event.pull_request.head.sha || github.sha }}",
-            *cache_steps(),
-            "      # bootstrap checks for the Rust rust-toolchain.toml pins and installs none",
-            "      - run: rustup toolchain install --profile minimal \"$(sed -n 's/^channel = \"\\(.*\\)\"$/\\1/p' rust-toolchain.toml)\"",
-            "      - id: bootstrap",
-            "        run: tools/bootstrap" + "".join(f" --extra {x}" for x in spec.get("bootstrap_extras", [])),
-            "      - id: gate",
-            f"        run: tools/gate run premerge --host {h} --as {h} --skip-consumers --no-remote"
-            " --run-dir \"$RUNNER_TEMP/gate\"",
-            *(["        env:"] + [f"          {k}: \"{v}\"" for k, v in sorted(spec["ci_env"].items())]
-              if spec.get("ci_env") else []),
-            "      - if: always() && steps.bootstrap.outcome == 'success'",
-            "        run: tools/env sccache --stop-server || true",
-            "      - if: always()",
-            "        uses: actions/upload-artifact@v7",
-            "        with:",
-            f"          name: gate-{h}",
-            "          path: ${{ runner.temp }}/gate",
-            "          if-no-files-found: ignore",
-            "          retention-days: 7",
-            *cache_save_steps(),
-        ]
+        lanes = ci_lanes(spec)
+        for i, lane in enumerate(lanes):
+            out += lane_job(h, spec, lane, first=i == 0, builder=any(x.get("after") == lane["name"] for x in lanes))
+        out += verdict_job(h, spec, lanes)
     return "\n".join(out) + "\n"
 
 
-def cache_steps() -> list[str]:
+def checkout_step() -> list[str]:
+    return [
+        "      - uses: actions/checkout@v7",
+        "        with:",
+        "          ref: ${{ github.event.pull_request.head.sha || github.sha }}",
+    ]
+
+
+def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list[str]:
+    name, n, after = lane["name"], lane.get("shards", 1), lane.get("after")
+    shard = " --shard ${{ matrix.shard }}/" + str(n) if n > 1 else ""
+    out = [
+        f"  {lane_job_id(h, lane)}:",
+        f"    name: {h} {name}" + (f" ${{{{ matrix.shard }}}}/{n}" if n > 1 else ""),
+        *([f"    needs: [{h}-{after}]"] if after else []),
+        f"    runs-on: {spec['ci']}",
+        "    timeout-minutes: 180",
+        *(["    strategy:", "      fail-fast: false", "      matrix:", f"        shard: [{', '.join(map(str, range(1, n + 1)))}]"]
+          if n > 1 else []),
+        "    steps:",
+        *checkout_step(),
+    ]
+    if after:
+        out += [
+            "      # the builder's outputs, newer than every source here: its build is up to date",
+            f"      - run: git ls-files -z | xargs -0 touch -h -d {SOURCES_TIME}",
+            "      - uses: actions/download-artifact@v8",
+            "        with:",
+            f"          pattern: build-{h}-{after}.part*",
+            f"          path: {HANDOFF.replace('$RUNNER_TEMP', '${{ runner.temp }}')}",
+            "          merge-multiple: true",
+            f"      - run: cat \"{HANDOFF}\"/build.tar.zst.* | {HANDOFF_ZSTD} -d | tar -xf - && rm -r \"{HANDOFF}\" "
+            "&& df -h .",
+        ]
+    first_shard = "matrix.shard == 1" if n > 1 else ""
+    out += cache_steps(after or name, saves=not after, only=first_shard)
+    out += [
+        "      # bootstrap checks for the Rust rust-toolchain.toml pins and installs none",
+        "      - run: rustup toolchain install --profile minimal \"$(sed -n 's/^channel = \"\\(.*\\)\"$/\\1/p' rust-toolchain.toml)\"",
+        "      - id: bootstrap",
+        "        run: tools/bootstrap" + "".join(f" --extra {x}" for x in spec.get("bootstrap_extras", [])),
+        "      - id: gate",
+        f"        run: tools/gate run premerge --host {h} --as {h} --skip-consumers --no-remote"
+        f" --run-dir \"$RUNNER_TEMP/gate\" --lane {name}{shard}",
+        *(["        env:"] + [f"          {k}: \"{v}\"" for k, v in sorted(spec["ci_env"].items())]
+          if spec.get("ci_env") else []),
+        "      - if: always() && steps.bootstrap.outcome == 'success'",
+        "        run: tools/env sccache --stop-server || true",
+        "      - if: always()",
+        "        uses: actions/upload-artifact@v7",
+        "        with:",
+        f"          name: gate-{h}-{name}" + ("-${{ matrix.shard }}" if n > 1 else ""),
+        "          path: ${{ runner.temp }}/gate",
+        "          if-no-files-found: ignore",
+        "          retention-days: 7",
+        "          overwrite: true  # a rerun of the job replaces its record, which the judge then reads",
+    ]
+    if builder:
+        out += [
+            "      # the build directory, for the lanes that start after this one",
+            "      - if: steps.gate.outcome == 'success'",
+            f"        run: du -sh build && mkdir \"{HANDOFF}\" && tar -cf - build | {HANDOFF_ZSTD} -T0 -3 "
+            f"-o \"{HANDOFF}/build.tar.zst\" && split -n {HANDOFF_PARTS} -d \"{HANDOFF}/build.tar.zst\" "
+            f"\"{HANDOFF}/build.tar.zst.\" && rm \"{HANDOFF}/build.tar.zst\" && ls -l \"{HANDOFF}\"",
+        ]
+        for i in range(HANDOFF_PARTS):
+            out += [
+                "      - if: steps.gate.outcome == 'success'",
+                "        uses: actions/upload-artifact@v7",
+                "        with:",
+                f"          name: build-{h}-{name}.part{i}",
+                f"          path: {HANDOFF.replace('$RUNNER_TEMP', '${{ runner.temp }}')}/build.tar.zst.{i:02}",
+                "          retention-days: 1",
+                "          compression-level: 0",
+                "          overwrite: true",
+            ]
+    out += cache_save_steps(name, deps=first, sccache=not after, only=first_shard)
+    return out
+
+
+def verdict_job(h: str, spec: dict, lanes: list[dict]) -> list[str]:
+    return [
+        f"  premerge-{h}:",
+        f"    name: premerge ({h})",
+        f"    needs: [{', '.join(lane_job_id(h, x) for x in lanes)}]",
+        "    # a lane that failed or was skipped fails it, by name; only a cancelled run skips it",
+        "    if: ${{ !cancelled() }}",
+        f"    runs-on: {spec['ci']}",
+        "    timeout-minutes: 20",
+        "    steps:",
+        *checkout_step(),
+        "      - uses: actions/setup-python@v7",
+        "        with:",
+        "          python-version: '3.12'",
+        "      - uses: actions/download-artifact@v8",
+        "        with:",
+        f"          pattern: gate-{h}-*",
+        "          path: ${{ runner.temp }}/lanes",
+        f"      - run: tools/gate ci-verify --host {h} \"$RUNNER_TEMP/lanes\"",
+        "        env:",
+        "          PALLADION_CI_NEEDS: ${{ toJSON(needs) }}",
+    ]
+
+
+def cache_steps(key_lane: str, saves: bool, only: str) -> list[str]:
+    mark = " && ".join(x for x in (ON_MAIN, only) if x)
     return [
         "      - id: deps",
         "        uses: actions/cache/restore@v6",
@@ -3777,42 +4004,50 @@ def cache_steps() -> list[str]:
         "      - uses: actions/cache/restore@v6",
         "        with:",
         f"          path: {SCCACHE_DIR}",
-        "          key: sccache-linux-x86_64-${{ github.run_id }}",
-        "          restore-keys: sccache-linux-x86_64-",
-        f"      - if: {ON_MAIN}",
-        f"        run: touch \"{SCCACHE_MARK}\"",
+        f"          key: {SCCACHE_KEY}.{key_lane}.${{{{ github.run_id }}}}",
+        "          restore-keys: |",
+        f"            {SCCACHE_KEY}.{key_lane}.",
+        f"            {SCCACHE_KEY}-",
+        *([f"      - if: {mark}", f"        run: touch \"{SCCACHE_MARK}\""] if saves else []),
     ]
 
 
-def cache_save_steps() -> list[str]:
-    deps = f"{SAVES} && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'"
-    # only after a gate that passed: one that failed may have built neither preset, and the trim
-    # would then leave less than was restored, which the next pull request would restore
-    sccache = f"{SAVES} && steps.gate.outcome == 'success'"
-    return [
-        f"      - if: {deps}",
-        "        run: tools/bootstrap --gc",
-        f"      - if: {deps}",
-        "        uses: actions/cache/save@v6",
-        "        with:",
-        "          path: |",
-        f"            {DEPS_DIR}/pkgs",
-        f"            {DEPS_DIR}/tools",
-        "          key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}",
-        f"      - if: {sccache}",
-        "        id: trim",
-        "        run: |",
-        f"          find {SCCACHE_DIR} -type f ! -newer \"{SCCACHE_MARK}\" -delete",
-        f"          find {SCCACHE_DIR} -mindepth 1 -type d -empty -delete",
-        f"          du -sh {SCCACHE_DIR}",
-        f"      - if: {sccache} && steps.trim.outcome == 'success'",
-        "        uses: actions/cache/save@v6",
-        "        with:",
-        f"          path: {SCCACHE_DIR}",
-        # the run's id, not its attempt: a rerun of a run that saved (an older commit, perhaps)
-        # finds the key taken and saves nothing over the newer commits' cache
-        "          key: sccache-linux-x86_64-${{ github.run_id }}",
-    ]
+def cache_save_steps(lane: str, deps: bool, sccache: bool, only: str) -> list[str]:
+    out: list[str] = []
+    if deps:
+        cond = f"{SAVES} && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'"
+        cond += f" && {only}" if only else ""
+        out += [
+            f"      - if: {cond}",
+            "        run: tools/bootstrap --gc",
+            f"      - if: {cond}",
+            "        uses: actions/cache/save@v6",
+            "        with:",
+            "          path: |",
+            f"            {DEPS_DIR}/pkgs",
+            f"            {DEPS_DIR}/tools",
+            "          key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}",
+        ]
+    if sccache:
+        # only after a gate that passed: one that failed may have built nothing, and the trim
+        # would then leave less than was restored, which the next pull request would restore
+        cond = f"{SAVES} && steps.gate.outcome == 'success'" + (f" && {only}" if only else "")
+        out += [
+            f"      - if: {cond}",
+            "        id: trim",
+            "        run: |",
+            f"          find {SCCACHE_DIR} -type f ! -newer \"{SCCACHE_MARK}\" -delete",
+            f"          find {SCCACHE_DIR} -mindepth 1 -type d -empty -delete",
+            f"          du -sh {SCCACHE_DIR}",
+            f"      - if: {cond} && steps.trim.outcome == 'success'",
+            "        uses: actions/cache/save@v6",
+            "        with:",
+            f"          path: {SCCACHE_DIR}",
+            # the run's id, not its attempt: a rerun of a run that saved (an older commit, perhaps)
+            # finds the key taken and saves nothing over the newer commits' cache
+            f"          key: {SCCACHE_KEY}.{lane}.${{{{ github.run_id }}}}",
+        ]
+    return out
 
 
 def required_checks(cfg: Config) -> list[str]:
@@ -3840,6 +4075,97 @@ def cmd_ci_workflow(a) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
     print(f"wrote {WORKFLOW}")
+    return 0
+
+
+def ci_verify(cfg: Config, host: str, lanes_dir: Path, head: str, needs: dict) -> list[str]:
+    """Why the host's hosted check fails, or []: the lanes' gate runs (one run directory each under
+    `lanes_dir`, as their jobs uploaded them) must together be the whole of what
+    `tools/gate run premerge --host <host> --as <host> --skip-consumers --no-remote` runs there,
+    on `head`: every node passed in the lane that owns it, in each of its shards, and a sharded
+    node's shards ran each of its suites whole (tools/lib/shard.py)."""
+    problems = [f"job {j}: {v.get('result')}" for j, v in sorted(needs.items()) if v.get("result") != "success"]
+    lanes = ci_lanes(cfg.hosts[host])
+    nodes = plan(cfg, ["premerge"], [host])
+    consumers = {k for k, n in nodes.items() if n.inputs}
+    changed = True
+    while changed:  # as `run --skip-consumers` leaves them out
+        changed = False
+        for k, n in nodes.items():
+            if k not in consumers and any(d in consumers for d in n.deps):
+                consumers.add(k)
+                changed = True
+    expected = {k for k in nodes if k not in consumers}
+    runs: dict[tuple[str, int], tuple[Path, dict]] = {}
+    for p in sorted(lanes_dir.glob("*/summary.json")):
+        try:
+            s = json.loads(p.read_text())
+        except (OSError, ValueError) as e:
+            problems.append(f"{p.parent.name}: an unreadable summary ({e})")
+            continue
+        key = (s.get("lane") or "", (s.get("shard") or [1, 1])[0])
+        if key in runs:
+            problems.append(f"lane {key[0]} shard {key[1]}: two runs ({runs[key][0].name}, {p.parent.name})")
+        runs[key] = (p.parent, s)
+    known = {(lane["name"], k) for lane in lanes for k in range(1, lane.get("shards", 1) + 1)}
+    for key in sorted(set(runs) - known):
+        problems.append(f"{runs[key][0].name}: a run of no lane of {host} ({key[0] or 'none'} shard {key[1]})")
+    for lane in lanes:
+        n_shards = lane.get("shards", 1)
+        own = {k for k in expected if lane_owner(lanes, k[0]) == lane["name"]}
+        for i in range(1, n_shards + 1):
+            where = f"lane {lane['name']}" + (f" shard {i}/{n_shards}" if n_shards > 1 else "")
+            got = runs.get((lane["name"], i))
+            if got is None:
+                problems.append(f"{where}: no record of its gate run (its job failed before the gate ran, "
+                                "or did not run)")
+                continue
+            d, s = got
+            if s.get("commit") != head or s.get("dirty"):
+                problems.append(f"{where}: ran {str(s.get('commit'))[:12]}{' dirty' if s.get('dirty') else ''}, "
+                                f"not {head[:12]}")
+            if list(s.get("shard") or [1, 1]) != [i, n_shards]:
+                problems.append(f"{where}: its run was shard {s.get('shard')}")
+            ran = {(x["job"], x["host"]): x for x in s.get("nodes", [])}
+            for k, x in sorted(ran.items()):
+                if x["status"] != "pass":
+                    problems.append(f"{where}: {k[0]}@{k[1]} {x['status']}{': ' + x['reason'] if x.get('reason') else ''}")
+            said = {tuple(x) for x in s.get("own", [])}
+            if said != own:
+                problems.append(f"{where}: ran as its own {sorted(said)}, and this commit's premerge gives it "
+                                f"{sorted(own)}")
+            for k in sorted(own - set(ran)):
+                problems.append(f"{where}: did not run {k[0]}@{k[1]}")
+        if n_shards > 1:
+            for job, h in sorted(own):
+                found = {i: [json.loads(p.read_text()) for p in sorted(
+                    (runs[(lane["name"], i)][0] / h / job / "artifacts").glob("shard-*.json"))]
+                    for i in range(1, n_shards + 1) if (lane["name"], i) in runs}
+                if len(found) == n_shards:
+                    problems += [f"{job}@{h}: {x}" for x in shards_lib.check(n_shards, found)]
+    return problems
+
+
+def cmd_ci_verify(a) -> int:
+    cfg = load_config(ROOT)
+    if a.host not in cfg.hosts or not cfg.hosts[a.host].get("ci"):
+        raise GateError(f"{a.host!r} is not a host with a hosted check (`ci` in ci/hosts.toml)")
+    try:
+        needs = json.loads(os.environ.get("PALLADION_CI_NEEDS") or "{}")
+    except ValueError as e:
+        raise GateError(f"PALLADION_CI_NEEDS is not JSON: {e}")
+    head = git("rev-parse", "HEAD")
+    problems = ci_verify(cfg, a.host, Path(a.lanes_dir), head, needs)
+    for x in problems:
+        print(f"ci-verify: {x}", flush=True)
+    lanes = ci_lanes(cfg.hosts[a.host])
+    if problems:
+        print(f"ci-verify: premerge ({a.host}) fails on {head[:12]}: {len(problems)} problem"
+              f"{'s' if len(problems) > 1 else ''}", flush=True)
+        return 1
+    print(f"ci-verify: premerge ({a.host}) passes on {head[:12]}: its {len(lanes)} lanes ("
+          + ", ".join(x["name"] + (f" in {x['shards']} shards" if x.get("shards", 1) > 1 else "") for x in lanes)
+          + ") ran all of its premerge, and every node passed", flush=True)
     return 0
 
 
@@ -3888,6 +4214,8 @@ def main(argv=None) -> int:
     p.add_argument("--skip-consumers", action="store_true", help="leave out jobs that consume across hosts")
     p.add_argument("--no-remote", action="store_true", help="never reach another machine (CI)")
     p.add_argument("--strict", action="store_true", help="a skipped job fails the run")
+    p.add_argument("--lane", help="run one lane of the host's ci_lanes (ci/hosts.toml), as its hosted runner does")
+    p.add_argument("--shard", metavar="K/N", help="with --lane: the K-th of the lane's N shards")
     p.add_argument("--machine", action="append", default=[], metavar="ROLE=MACHINE",
                    help="run that role's group on this machine instead of picking one (ci/hosts.toml)")
     p.add_argument("--post", action="store_true",
@@ -3960,6 +4288,10 @@ def main(argv=None) -> int:
     p = sub.add_parser("ci-workflow", help=f"write {WORKFLOW} from ci/hosts.toml")
     p.add_argument("--check", action="store_true", help="fail if the committed file differs")
     p.set_defaults(fn=cmd_ci_workflow)
+    p = sub.add_parser("ci-verify", help="judge a hosted check from its lanes' gate runs (the workflow's last job)")
+    p.add_argument("--host", required=True)
+    p.add_argument("lanes_dir", help="a directory holding one lane's run directory per subdirectory")
+    p.set_defaults(fn=cmd_ci_verify)
     argv = list(sys.argv[1:] if argv is None else argv)
     command: list[str] = []
     if argv[:1] == ["hold"] and "--" in argv:  # the command is everything after `--`, options included
