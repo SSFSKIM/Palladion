@@ -256,6 +256,10 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       if (truth.empty_extra_ns) EXPECT_NE(f.c.bracket_source.find("intercept"), std::string::npos) << f.c.bracket_source;
       for (const check::TermFit& t : f.c.fit) EXPECT_TRUE(t.fitted) << t.name << ": " << t.note;
       EXPECT_EQ(f.c.provenance, graph::Cost::Provenance::Calibrated) << f.c.refusal;
+      // What fixes the fixed term is named, a small grid among it (fixed_determination; flags' acceptance rests on it).
+      EXPECT_GT(f.fixed.determining, 0u);
+      if (f.pass != Pass::Evaluate) EXPECT_GT(f.fixed.small, 0u) << "no small grid determines the fixed term";
+      EXPECT_TRUE(f.fixed.accepted);
       // Evaluate's K = 1 runs record one dispatch; fix-up's and flags' record two (grid and seam), proved by N3's
       // whole-chunk bound.
       const check::SingleForm form =
@@ -365,6 +369,44 @@ TEST(ExprCalibrate, TheDesignWarmsOnItsHeaviestRunAndSeparatesDepthFromFixed) {
                 evaluator_name(ev), (unsigned long long)depth["sqrt edge"], deep.c_str());
     EXPECT_NE(deep, "") << "no deep surface at k = 2, K = 1 separates depth from fixed";
   }
+}
+
+// fixed_determination: a flags fit whose fixed term only a large grid's point meets is not accepted from the sitting;
+// with a small grid's point tight beside it, it is.
+TEST(ExprCalibrate, AFlagsFixedTermNoSmallGridDeterminesIsNotAccepted) {
+  check::CostCalibration c;
+  c.provenance = graph::Cost::Provenance::Calibrated;
+  c.bracket_ns = 0;
+  for (const auto& [name, ps] : std::vector<std::pair<std::string, double>>{{"fixed", 5e6}, {"unit", 1000}, {kSeamScan, 20}}) {
+    check::TermFit t;
+    t.name = name, t.fitted_ps = ps, t.fitted = t.calibrated = true;
+    c.fit.push_back(t);
+  }
+  const auto point = [](const std::string& grid, std::uint64_t units, std::uint64_t scan, std::uint64_t median_ps) {
+    check::SweepPoint q;
+    q.shape = "tape.steps.sqrt edge." + grid + ".flags";
+    q.chunks = 1;
+    q.columns = {{"fixed", 2}, {"unit", units}, {kSeamScan, scan}};
+    q.median_ps = median_ps, q.empty_median_ps = 0;
+    return q;
+  };
+  // 2 x 8,192: met exactly (31.685 us); 64 x 2: its row (10.009 us) far over its target (5 us).
+  std::vector<check::SweepPoint> pts = {point("2x8192", 385, 1'065'024, 0), point("64x2", 4, 256, 5'000'000)};
+  pts[0].median_ps = 2 * 5'000'000ull + 385 * 1000ull + 1'065'024ull * 20;
+  FixedDetermination d = fixed_determination("tape.flags", Pass::Flags, pts, c);
+  for (const auto& l : d.lines) std::printf("%s\n", l.c_str());
+  EXPECT_EQ(d.determining, 1u);
+  EXPECT_EQ(d.small, 0u);
+  EXPECT_FALSE(d.accepted);
+  EXPECT_NE(d.lines.front().find("grid=2x8192"), std::string::npos) << d.lines.front();
+  // The same fit for fix-up is named but not judged by the rule.
+  EXPECT_TRUE(fixed_determination("tape.fixup", Pass::Fixup, pts, c).accepted);
+  // 64 x 2 met too: accepted.
+  pts[1].median_ps = 2 * 5'000'000ull + 4 * 1000ull + 256ull * 20;
+  d = fixed_determination("tape.flags", Pass::Flags, pts, c);
+  EXPECT_EQ(d.determining, 2u);
+  EXPECT_EQ(d.small, 1u);
+  EXPECT_TRUE(d.accepted);
 }
 
 }  // namespace

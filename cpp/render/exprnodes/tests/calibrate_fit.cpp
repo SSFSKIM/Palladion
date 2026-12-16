@@ -1,7 +1,9 @@
 // engine.expr_surface's six calibration fits apart from any device (calibrate_fit.h).
 #include "calibrate_fit.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <map>
 #include <filesystem>
 #include <fstream>
 
@@ -86,6 +88,87 @@ void print_calibration_fit(const std::string& name, std::size_t points, const ch
   if (name.find(".evaluate") == std::string::npos)
     std::printf("calibrate-expr row %s single check by the whole-chunk bound alone: %s\n", name.c_str(), kNoOneDispatch);
   std::fflush(stdout);
+}
+
+FixedDetermination fixed_determination(const std::string& name, Pass p, std::span<const check::SweepPoint> points,
+                                       const check::CostCalibration& c) {
+  FixedDetermination out;
+  const auto line = [&](const std::string& l) { out.lines.push_back(l); };
+  std::size_t fixed = c.fit.size();
+  for (std::size_t i = 0; i < c.fit.size(); ++i)
+    if (c.fit[i].name == "fixed") fixed = i;
+  if (c.refused || fixed == c.fit.size() || !c.fit[fixed].fitted) {
+    line("calibrate-expr fixed " + name + " determined by nothing: the term was not fitted (" +
+         (c.refusal.empty() ? std::string("unfitted") : c.refusal) + ")");
+    out.accepted = p != Pass::Flags || c.provenance != graph::Cost::Provenance::Calibrated;
+    return out;
+  }
+  // Each point once, at its larger pass's target (as N3's fit enters it).
+  struct Entered {
+    const check::SweepPoint* p = nullptr;
+    long double target = 0;
+  };
+  std::map<std::pair<std::string, std::uint32_t>, Entered> entered;
+  for (const check::SweepPoint& q : points) {
+    if (!q.median_ps || !q.empty_median_ps) continue;
+    const long double sub = (long double)std::min<std::uint64_t>(*q.empty_median_ps, c.bracket_ns * 1000) * q.brackets;
+    const long double t = std::max<long double>((long double)*q.median_ps - sub, 0);
+    Entered& e = entered[{q.shape, q.chunks}];
+    if (!e.p || t > e.target) e = {&q, t};
+  }
+  const auto value = [&](const check::SweepPoint& q, const std::vector<std::uint64_t>* single, bool stage1) {
+    long double row = 0, fixed_part = 0;
+    for (std::size_t i = 0; i < c.fit.size(); ++i) {
+      const check::TermFit& t = c.fit[i];
+      const double ps = stage1 && t.raised_from_ps ? *t.raised_from_ps : t.fitted_ps;
+      std::uint64_t col = 0;
+      for (std::size_t k = 0; k < q.columns.size(); ++k)
+        if (q.columns[k].first == t.name) col = single && k < single->size() ? (*single)[k] : q.columns[k].second;
+      row += (long double)ps * col;
+      if (i == fixed) fixed_part = (long double)ps * col;
+    }
+    return std::pair{row, fixed_part};
+  };
+  const auto units_of = [](const check::SweepPoint& q) -> std::uint64_t {
+    for (const auto& [n, v] : q.columns)
+      if (n == "unit") return q.chunks ? v / q.chunks : v;
+    return 0;
+  };
+  const auto grid_of = [](const std::string& shape) {
+    // "<ev>.<design>.<surface>.<u>x<v>[-rows].<pass>": the token before the pass.
+    const auto last = shape.rfind('.');
+    const auto prev = last == std::string::npos ? std::string::npos : shape.rfind('.', last - 1);
+    return prev == std::string::npos ? shape : shape.substr(prev + 1, last - prev - 1);
+  };
+  const bool raised = c.fit[fixed].raised_from_ps.has_value();
+  for (const auto& [key, e] : entered) {
+    const check::SweepPoint& q = *e.p;
+    const char* how = nullptr;
+    long double row = 0, fixed_part = 0;
+    if (auto [r1, f1] = value(q, nullptr, true); r1 <= e.target * (1 + check::kTightWithin)) how = "stage 1 tight", row = r1, fixed_part = f1;
+    if (!how && raised && q.chunks == 1 && !q.chunk_columns.empty())
+      if (auto [r2, f2] = value(q, &q.chunk_columns[0], false); r2 <= e.target * (1 + check::kTightWithin))
+        how = "single check tight", row = r2, fixed_part = f2;
+    if (!how) continue;
+    const std::uint64_t units = units_of(q);
+    const bool small = units <= kSmallGridMaxUnits;
+    ++out.determining, out.small += small;
+    char b[160];
+    std::snprintf(b, sizeof b, " K=%u (sweep pass %u) grid=%s units_a_chunk=%llu %s: target %.0f ns, row %.0f ns, fixed %.0f%%%s",
+                  q.chunks, q.pass, grid_of(q.shape).c_str(), (unsigned long long)units, how, double(e.target / 1000),
+                  double(row / 1000), row > 0 ? double(100 * fixed_part / row) : 0.0, small ? " small-grid" : "");
+    line("calibrate-expr fixed " + name + " determined by " + q.shape + b);
+  }
+  if (p == Pass::Flags && c.provenance == graph::Cost::Provenance::Calibrated && out.small == 0) {
+    out.accepted = false;
+    line("calibrate-expr unaccepted " + name + " term=fixed: no tight point among the small grids (64 x 2, 64 x 8, 64 x "
+         "32; at most " + std::to_string(kSmallGridMaxUnits) + " units a chunk) determines it (" +
+         std::to_string(out.determining) + " determining points): not accepted as Calibrated from this sitting");
+  }
+  line("calibrate-expr fixed " + name + " summary determining=" + std::to_string(out.determining) +
+       " small_grid=" + std::to_string(out.small) + " raised=" + (raised ? "yes" : "no") +
+       " accepted=" + (out.accepted ? "yes" : "no"));
+  return out;
 }
 
 void print_sitting_verdict(const std::string& run_ids, std::size_t artifacts, const check::SittingVerdict& v) {

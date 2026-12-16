@@ -463,6 +463,8 @@ std::vector<CalFit> fit_design(const std::vector<CalPoint>& points, gpu::DeviceC
       f.terms = spec.spec.terms;
       f.c = check::calibrate_cost(mine, spec.spec);
       print_calibration_fit(spec.name, mine.size(), f.c);
+      f.fixed = fixed_determination(spec.name, p, mine, f.c);
+      for (const std::string& l : f.fixed.lines) std::printf("%s\n", l.c_str());
       out.push_back(std::move(f));
     }
   std::fflush(stdout);
