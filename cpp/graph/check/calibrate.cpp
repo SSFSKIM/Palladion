@@ -775,6 +775,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       if (e > WideInt(std::uint64_t(UINT64_MAX)))
         return refuse("term '" + f.name + "' comes to " + e.to_string() + " ps after the headroom, above 2^64");
       f.envelope_ps = e.limb(0);
+      if (f.fitted_ps > 0) f.rounding = double(f.envelope_ps) / (f.fitted_ps * (1 + spec.headroom));
       negligible[i] = term[i].num.sign() > 0 && term[i].num * hnum * WideInt(1000) < term[i].den * hden;
     }
   } catch (const exact::Overflow& e) {
@@ -910,7 +911,17 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
                                   : std::string("unfitted")) +
                         ", over " + std::to_string(f.run_min) + " to " + std::to_string(f.run_max) + " a run, " +
                         fmt("%.6g", f.chunk_min) + " to " + fmt("%.6g", f.chunk_max) + " a chunk" +
+                        (f.rounding ? fmt(", rounding x%.4f", *f.rounding) : std::string()) +
                         (f.note.empty() ? "" : " (" + f.note + ")"));
+  // The rounding finding: a term the whole-picosecond ceiling raises by more than kRoundingFindingAbove past its fit
+  // times the headroom, by name. Printed, not refused: the coordinator sees it before the row is offered.
+  for (const TermFit& f : out.fit)
+    if (f.rounding && *f.rounding > 1 + kRoundingFindingAbove)
+      out.lines.push_back("calibrate " + spec.run_id + ": finding: term " + f.name + " rounded up by " +
+                          fmt("%.2f%%", (*f.rounding - 1) * 100) + " to a whole picosecond (" +
+                          std::to_string(f.envelope_ps) + " ps over " + fmt("%.6g", f.fitted_ps * (1 + spec.headroom)) +
+                          " ps, its fit with the headroom), above " + fmt("%.0f%%", kRoundingFindingAbove * 100) +
+                          "; printed, not refused");
   std::string passes;
   for (std::uint32_t p : out.passes) passes += (passes.empty() ? "" : " and ") + std::to_string(p);
   std::string varied;

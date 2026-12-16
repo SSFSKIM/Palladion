@@ -202,6 +202,31 @@ TEST(Calibrate, EveryTermIsRoundedUpAfterTheHeadroom) {
   EXPECT_NEAR(double(term(c, "fixed").envelope_ps), 1'358'024.0, 1'358'024.0 * 2e-3);
 }
 
+// The rounding factor (TermFit::rounding): each term's whole-picosecond ceiling over its fit times the headroom, on its
+// term line; a term raised more than 5% (taps at 2.5 ps: 2.75 to 3, x1.09) is a finding by name, one under it (texels
+// at 19.45 ps: 21.395 to 22, x1.03) is not, and neither refuses.
+TEST(Calibrate, ARoundingAbove5PercentIsAFindingByName) {
+  Truth t = kTruth;
+  t["taps"] = 2.5;
+  t["texels"] = 19.45;
+  const CostCalibration c = calibrate_cost(split_sweep(2, t), spec());
+  ASSERT_FALSE(c.refused) << c.refusal;
+  EXPECT_EQ(c.provenance, Cost::Provenance::Calibrated) << c.refusal;
+  const std::string lines = all_lines(c);
+  for (const TermFit& f : c.fit) {
+    ASSERT_TRUE(f.rounding) << f.name;
+    EXPECT_DOUBLE_EQ(*f.rounding, double(f.envelope_ps) / (f.fitted_ps * 1.1)) << f.name;
+    EXPECT_NE(lines.find("term " + f.name + ": "), std::string::npos) << lines;
+  }
+  EXPECT_GT(*term(c, "taps").rounding, 1.05);
+  EXPECT_LT(*term(c, "texels").rounding, 1.05);
+  EXPECT_GT(*term(c, "texels").rounding, 1.0);
+  EXPECT_NE(lines.find(", rounding x1."), std::string::npos) << lines;
+  EXPECT_NE(lines.find("finding: term taps rounded up by"), std::string::npos) << lines;
+  EXPECT_EQ(lines.find("finding: term texels"), std::string::npos) << lines;
+  EXPECT_EQ(lines.find("finding: term fixed"), std::string::npos) << lines;
+}
+
 // Medians scattered below the generating form (up to 9%): the envelope covers every target of every pass with the
 // headroom.
 TEST(Calibrate, TheEnvelopeCoversEveryTargetWithItsHeadroom) {
