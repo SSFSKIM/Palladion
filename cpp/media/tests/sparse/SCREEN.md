@@ -302,5 +302,33 @@ against independently expanded full lists. With both actual layouts
 under `$bound/{nv12,rgba}/lavapipe`, compare against the earlier
 verified pair using `python3 -IB "$p/check_bound.py" "$pair" "$bound"`.
 
-The C++ producer build and testkit runs are pending. The CPU control
-does not establish their correctness.
+**Advance the direct producer as the sparse control, not a default.**
+At `6370a6b70` the release build, trace-vulkan full strip comparison
+and validated software Vulkan (Mesa 25.3.6) passed. The missing-Worker
+negative was refused. The pre-change trace had emitted only 10,016
+individual cells, not enough to replace complete compressed slices.
+The file-backed control failed the no-raw-intermediate check.
+
+| Revision, 18 positions | File-backed | Direct |
+|---|---:|---:|
+| Worker descriptions | 36 | 18 |
+| Segments for selected output | 413,341 | 310,273 |
+| 64×4 cells | 26,244 | 25,272 |
+| New readback, NV12 / RGBA bytes | 10,077,696 / 26,873,856 | 9,704,448 / 25,878,528 |
+| Raw file, bytes written **and** same read, NV12 / RGBA | 10,077,696 / 26,873,856 | 0 / 0 |
+
+Of 1,706 visible draws, 124 changed and 771 of the 1,582 remaining
+draws overlapped the widened part masks. The direct arm gathered 203,036
+snapshot bytes with 10,196 probes. Up to 4,966 changed path points
+accumulated before closing a part. Charge the six **deep** description
+pins and the geometry and codec contexts too; this is not a memory
+saving claim. The smaller 10,016-cell renderer instead needs decoded
+seed material. Those two controls address different bottlenecks.
+
+Both layouts matched the same fresh SHA-256 streams, all 18 previous
+compressed packets, tags, timestamps and the three independent decodes.
+The old and replacement compressed byte counts and writer traffic were
+unchanged from the frame-order join above. No speed, native GPU, general
+scene or long-edit inference. Compare against optimized full redraw
+through publication with the same seed and verification obligations
+before choosing a policy.
