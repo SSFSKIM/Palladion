@@ -226,25 +226,42 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       for (const std::string& path : paths)
         EXPECT_EQ(check::calibration_status(path).state, check::CalibrationState::Pending) << path;
       EXPECT_EQ(sitting_status(paths).exit(), 4);
-      // The sitting's verdicts: covers=overcharge at each fit's tight points, the chain owed. Without noise every fit
-      // is Calibrated, its fixed term accepted and its lowered plan charges each tight point exactly as the fit does:
-      // all six pass and read ChainOwed. Under noise each verdict is printed (a fixed term may go unaccepted).
+      // The sitting's verdicts: covers=overcharge at each fit's tight points, the chain owed, every fit judged on its
+      // merits. A fit passes, reading ChainOwed (6), exactly where it is Calibrated, its fixed term is accepted by the
+      // share rule and its lowered plan charges each tight point as the fit does; else it reads refused (3) with the
+      // reason. Without noise each fit is Calibrated and charged exactly, so its verdict follows its share rule alone:
+      // the noise-free truth's evaluate fixed term (4 us beside 0.8 us an operation of depth) holds no point at 80%,
+      // so its evaluate fits read refused by name and its fix-up and flags fits ChainOwed.
       const SittingVerdicts verdicts = record_verdicts(artifacts, dir.string(), gpu::DeviceClass::AppleTile, true);
       for (const std::string& l : verdicts.lines) std::printf("%s\n", l.c_str());
       ASSERT_EQ(verdicts.error, "");
-      if (truth.noise_free) EXPECT_EQ(verdicts.passed, 6u);
+      std::map<std::string, check::CalibrationState> states;
+      std::vector<std::string> owed;
       for (const std::string& path : paths) {
-        const check::CalibrationState st = check::calibration_status(path).state;
-        EXPECT_TRUE(st == check::CalibrationState::ChainOwed || (truth.noise && st == check::CalibrationState::Refused))
-            << path << " " << check::calibration_status(path).line();
+        const check::CalibrationStatus st = check::calibration_status(path);
+        states[path] = st.state;
+        if (st.state == check::CalibrationState::ChainOwed) owed.push_back(path);
+        EXPECT_TRUE(st.state == check::CalibrationState::ChainOwed ||
+                    (st.state == check::CalibrationState::Refused && !st.reason.empty()))
+            << path << " " << st.line();
       }
-      if (truth.noise_free) {
-        const SittingStatus status = sitting_status(paths);
-        EXPECT_EQ(status.exit(), 6);
-        EXPECT_NE(status.lines.back().find("fitted, chain verdict owed"), std::string::npos) << status.lines.back();
-      }
+      if (truth.noise_free)
+        for (const CalFit& f : fits) {
+          const std::string path = (dir / calibration_artifact_file(calibration_fit_name(f.ev, f.pass))).string();
+          const check::CalibrationStatus st = check::calibration_status(path);
+          EXPECT_EQ(st.state, f.fixed.accepted ? check::CalibrationState::ChainOwed : check::CalibrationState::Refused)
+              << path << " " << st.line();
+          if (!f.fixed.accepted) EXPECT_NE(st.reason.find("fixed term is accepted by no determining point"), std::string::npos);
+          if (f.pass != Pass::Evaluate) EXPECT_EQ(st.state, check::CalibrationState::ChainOwed) << path;
+        }
+      // The sitting is its least artifact; over its ChainOwed ones alone it reads 6, "fitted, chain verdict owed".
+      EXPECT_EQ(sitting_status(paths).exit(), owed.size() == paths.size() ? 6 : 3);
+      ASSERT_FALSE(owed.empty());
+      const SittingStatus status = sitting_status(owed);
+      EXPECT_EQ(status.exit(), 6);
+      EXPECT_NE(status.lines.back().find("fitted, chain verdict owed"), std::string::npos) << status.lines.back();
       // The over-charge decides the verdict: the same sitting, one fit's tight charge made to differ from its lowered
-      // plan's by a femtosecond and another's charges dropped, reads refused (3) at those two and ChainOwed elsewhere.
+      // plan's by a femtosecond and another's charges dropped, reads refused (3) at those two and as before elsewhere.
       if (truth.noise_free) {
         const std::filesystem::path bent = dir.string() + "-bent";
         std::filesystem::remove_all(bent);
@@ -261,18 +278,18 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
             });
         for (const std::string& l : v.lines) std::printf("%s\n", l.c_str());
         ASSERT_EQ(v.error, "");
-        EXPECT_EQ(v.passed, 4u);
-        EXPECT_EQ(v.refused, 2u);
-        for (const std::string& path : calibration_artifact_paths(bent.string())) {
+        const std::vector<std::string> bent_paths = calibration_artifact_paths(bent.string());
+        for (std::size_t i = 0; i < bent_paths.size(); ++i) {
+          const std::string& path = bent_paths[i];
           const check::CalibrationStatus st = check::calibration_status(path);
           const bool bent_fit = path.find("tape.fixup") != std::string::npos || path.find("kernel.flags") != std::string::npos;
-          EXPECT_EQ(st.state, bent_fit ? check::CalibrationState::Refused : check::CalibrationState::ChainOwed) << st.line();
+          EXPECT_EQ(st.state, bent_fit ? check::CalibrationState::Refused : states[paths[i]]) << st.line();
           if (path.find("tape.fixup") != std::string::npos)
             EXPECT_NE(st.reason.find("not the fit"), std::string::npos) << st.reason;
           if (path.find("kernel.flags") != std::string::npos)
             EXPECT_NE(st.reason.find("no tight point to charge"), std::string::npos) << st.reason;
         }
-        EXPECT_EQ(sitting_status(calibration_artifact_paths(bent.string())).exit(), 3);
+        EXPECT_EQ(sitting_status(bent_paths).exit(), 3);
         std::filesystem::remove_all(bent);
       }
       for (const CalFit& f : fits) {

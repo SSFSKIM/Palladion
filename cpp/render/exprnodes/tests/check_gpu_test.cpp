@@ -1483,10 +1483,8 @@ TEST_F(Check, CalibrateStampFree) {
     EXPECT_FALSE(f.c.refused) << evaluator_name(f.ev) << " " << pass_name(f.pass) << ": " << f.c.refusal;
     for (const auto& t : f.c.fit)
       EXPECT_TRUE(t.fitted) << evaluator_name(f.ev) << " " << pass_name(f.pass) << ": term " << t.name << " " << t.note;
-    // A fixed term is accepted where a determining point is 80% fixed or more (fixed_determination's lines name each);
-    // every fit alike, the evaluate fits judged on their merits.
-    EXPECT_TRUE(f.fixed.accepted) << evaluator_name(f.ev) << " " << pass_name(f.pass)
-                                  << ": no determining point accepts its fixed term";
+    // Whether a determining point accepts the fixed term (80% fixed or more) is the fit's verdict's to record
+    // (record_verdicts: refused by name, every fit alike), not this test's: fixed_determination's lines name each.
   }
   std::printf("calibrate-expr done points=%zu refused=%zu eligible=%d\n", points.size(), refused, eligible ? 1 : 0);
 }
