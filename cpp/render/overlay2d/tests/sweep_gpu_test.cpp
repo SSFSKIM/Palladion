@@ -669,12 +669,12 @@ void sweep(bool timed) {
       const ListWork& lw = row_complex(sp.row) ? want.work.complex : want.work.simple;
       std::printf("{\"calibrate\": \"point\", \"pass\": %u, \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", "
                   "\"diagnostic\": %s, \"eligible\": %s, \"device\": \"%s\", \"row\": \"%s\", \"shape\": \"%s\", "
-                  "\"kind\": \"%s\", \"pattern\": \"%s\", \"n\": %u, \"n_complex\": %u, \"width\": %d, \"size\": \"%ux%u\", "
+                  "\"kind\": \"%s\", \"pattern\": \"%s\", \"n\": %u, \"n2\": %u, \"width\": %d, \"size\": \"%ux%u\", "
                   "\"chunk_groups\": %llu, \"growing\": %s, \"extent\": %llu, \"chunks\": %u, \"declared_dispatches\": %u, "
                   "\"chunk_dispatches\": [%s], \"list_depth\": [%llu, %llu], \"columns\": {",
                   pass, cls, tk::executor().c_str(), validation.on() ? "on" : "off", diagnostic ? "true" : "false",
                   p.eligible ? "true" : "false", p.device.c_str(), row_name(sp.row), sp.shape.c_str(), pt.kind.c_str(),
-                  pt.pattern.c_str(), pt.n, pt.n_complex, pt.wide_w, pt.width, pt.height,
+                  pt.pattern.c_str(), pt.n, pt.n2, pt.wide_w, pt.width, pt.height,
                   (unsigned long long)pt.chunk_groups, pt.growing ? "true" : "false", (unsigned long long)p.extent,
                   p.chunks, p.declared_dispatches, joined32(p.chunk_dispatches).c_str(),
                   (unsigned long long)lw.worst_tile_commands, (unsigned long long)lw.worst_thread_data_words);
@@ -784,11 +784,18 @@ void sweep(bool timed) {
           EXPECT_EQ(separate.chunk_dispatches, std::vector<std::uint32_t>{2}) << pt.shape;
           EXPECT_EQ(boundary.chunk_dispatches, (std::vector<std::uint32_t>{1, 1})) << pt.shape;
         }
+        // A frame of one list: until N3's zero-cut commit the boundary cut's empty list keeps a chunk that records
+        // nothing, which a node bracket cannot count (measure_point refuses a run whose chunk's count is unknown), so its
+        // arm brackets the list's own pass instead: the same dispatches, the empty chunk's nothing outside it.
+        const bool one_list = !(fused.work.simple.groups && fused.work.complex.groups);
+        const Row only = fused.work.complex.groups ? Row::Complex : Row::Simple;
+        if (one_list) boundary = only == Row::Complex ? complex : simple;
         std::vector<std::unique_ptr<Rig>> arm_rigs;
         for (const Arm& a : arms) {
+          const bool list_pass = one_list && a.form == ResolveForm::Boundary;
           arm_rigs.push_back(rig(*d, a.registry, a.pipes, point_frame(pt), kNoResources, 1, pt.width, pt.height,
                                  pt.wide_w, {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}}, awake != nullptr,
-                                 check::RunGranularity::Node));
+                                 list_pass ? check::RunGranularity::Pass : check::RunGranularity::Node));
           ASSERT_EQ(arm_rigs.back()->error, "") << pt.shape << " (" << form_name(a.form) << ")";
         }
         std::vector<double> medians[3];
@@ -798,14 +805,19 @@ void sweep(bool timed) {
             Rig& rr = *arm_rigs[f];
             const std::string name = pt.shape + " " + form_name(arms[f].form) + " round " + std::to_string(round);
             const std::function<check::RunExecution()> once = [&]() { return run_once(rr, name); };
+            const bool list_pass = one_list && arms[f].form == ResolveForm::Boundary;
             const check::SweepPoint p = check::measure_point(
-                *d, once, want.extent, want.chunks, 0, check::PointShape{pt.shape, false, check::RunGranularity::Node, any_run});
+                *d, once, want.extent, want.chunks, 0,
+                list_pass ? check::PointShape{pt.shape, false, check::RunGranularity::Pass, row_run(rr, only)}
+                          : check::PointShape{pt.shape, false, check::RunGranularity::Node, any_run});
             EXPECT_EQ(p.refusal, "") << name;
             EXPECT_EQ(p.chunks, want.chunks) << name;
             EXPECT_EQ(p.chunk_dispatches, want.chunk_dispatches) << name << ": recorded dispatches";
             if (p.median_ps) medians[f].push_back(double(*p.median_ps));
             note("{\"calibrate\": \"form_pair\", \"shape\": \"" + pt.shape + "\", \"lists\": \"" + lists +
-                 "\", \"form\": \"" + form_name(arms[f].form) + "\", \"round\": " + std::to_string(round) +
+                 "\", \"form\": \"" + form_name(arms[f].form) + "\", \"bracket\": \"" +
+                 (list_pass ? "the list's pass (awaiting N3's zero-cut commit)" : "node") + "\", \"round\": " +
+                 std::to_string(round) +
                  ", \"chunks\": " + std::to_string(p.chunks) + ", \"dispatches\": [" + joined32(p.chunk_dispatches) +
                  "], \"median_ps\": " + opt(p.median_ps) + ", \"empty_median_ps\": " + opt(p.empty_median_ps) +
                  ", \"samples_ns\": [" + joined(p.samples_ns) + "], \"fitted\": false}");

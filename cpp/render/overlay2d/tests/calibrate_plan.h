@@ -147,7 +147,7 @@ struct CalPoint {
   std::string kind;     // grow, split, mixed, mixed-whole, dot
   std::string pattern;  // sweep_patterns.h
   std::uint32_t n = 1;
-  std::uint32_t n_complex = 0;  // mixed only: the complex part's layers where they differ from `n` (0: n)
+  std::uint32_t n2 = 0;  // a second depth (sweep_patterns.h's pattern: mixed's complex part, stripes' fills; 0: none)
   int wide_w = 64;
   std::uint32_t width = 0, height = 0;  // pixels
   std::uint64_t chunk_groups = 0;       // the cut: dispatch_ns at the fixture's 1 ns a group
@@ -165,6 +165,7 @@ struct Grow {
   std::uint32_t g, gw;
   std::vector<std::uint32_t> ks;
   bool reads_b = false;  // CalPoint::growing
+  std::uint32_t n2 = 0;  // CalPoint::n2
 };
 
 inline std::string shape_name(const std::string& kind, const std::string& pattern, std::uint32_t n, int wide_w,
@@ -187,6 +188,13 @@ inline std::vector<CalPoint> calibration_plan() {
       {"solid", 8, 64, 4, 4, k3, true},
       {"stripes", 8, 64, 2, 2, k3, true},
       {"crossing_full", 8, 64, 4, 4, k3, true},
+      // The boundary cut's rows read the per-dispatch terms from one list's points alone (the fused row read them across
+      // both): tiny chunks of each list at depths apart, and of each list's data-word depth apart from its commands
+      // (simple: stripes at n 1, two words a thread; complex: shallow crossing, deep stripes, and stripes under fills).
+      {"stripes", 1, 64, 4, 4, k3, true},
+      {"crossing_full", 2, 64, 4, 4, k3, true},
+      {"stripes", 32, 64, 2, 2, k3, true},
+      {"stripes", 8, 64, 2, 2, k3, true, 24},
       // Groups alone, and the fixed term against them (g up to 32,768).
       {"solid", 1, 64, 1024, 32, k3},
       {"solid", 1, 64, 8192, 64, big},
@@ -210,6 +218,12 @@ inline std::vector<CalPoint> calibration_plan() {
       {"crossing_full", 8, 8, 64, 8, k3},
       {"crossing_full", 32, 64, 32, 8, k3},
       {"crossing_full", 32, 8, 32, 8, k3},
+      // The complex list's groups against its words: shallow complex groups (crossing at n 2, few words a group), at
+      // both widths; and its depth commands against its depth words (stripes under translucent fills).
+      {"crossing_full", 2, 64, 1024, 32, k3},
+      {"crossing_full", 2, 8, 1024, 32, k3},
+      {"stripes", 4, 64, 256, 16, k3, false, 28},
+      {"stripes", 16, 8, 128, 16, k3, false, 32},
       // Groups nearly alone with a command in every tile: few words a group (a covered column's 2 a tile).
       {"sparse", 1, 64, 1024, 32, k3},
       {"sparse", 1, 8, 1024, 32, k3},
@@ -221,8 +235,10 @@ inline std::vector<CalPoint> calibration_plan() {
       p.kind = s.reads_b ? "grow" : "tiled";
       p.pattern = s.pattern;
       p.n = s.n;
+      p.n2 = s.n2;
       p.wide_w = s.wide_w;
-      p.shape = shape_name(p.kind, s.pattern, s.n, s.wide_w, "g" + std::to_string(s.g));
+      p.shape = shape_name(p.kind, s.pattern, s.n, s.wide_w,
+                           (s.n2 ? "f" + std::to_string(s.n2) + "." : std::string()) + "g" + std::to_string(s.g));
       p.width = 64 * s.gw;
       p.height = 4 * (k * s.g / s.gw);
       p.chunk_groups = s.g;
@@ -285,7 +301,7 @@ inline std::vector<CalPoint> calibration_plan() {
     p.kind = "mixed-whole";
     p.pattern = "mixed";
     p.n = ns;
-    p.n_complex = nc;
+    p.n2 = nc;
     p.wide_w = 64;
     p.shape = shape_name("mixed", "mixed", ns, 64, "c" + std::to_string(nc) + ".640x360");
     p.width = 640;
@@ -314,7 +330,7 @@ struct CpuPoint {
 
 /// A point's frame (the sweep's pattern at its size), as the sweep and the plan charge build it.
 inline std::shared_ptr<const scene::FrameDescription> point_frame(const CalPoint& p) {
-  return pattern(p.pattern, p.n, p.width, p.height, p.n_complex);
+  return pattern(p.pattern, p.n, p.width, p.height, p.n2);
 }
 
 /// The point's frame built as the node builds its section (its display list, then its strips), cut at chunk_groups, and

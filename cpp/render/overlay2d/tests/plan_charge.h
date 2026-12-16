@@ -61,6 +61,9 @@ inline std::string u128(unsigned __int128 v) {
   return s;
 }
 
+/// A dispatch bound no chunk reaches (1,000 s): plan_charges lowers each frame uncut.
+inline constexpr std::uint64_t kUncutNs = 1'000'000'000'000ull;
+
 struct PlanCharge {
   std::size_t input = 0;  // the point's index in the row's points (TightCharge::input)
   std::string point;
@@ -136,8 +139,11 @@ inline std::vector<PlanCharge> plan_charges(gpu::Device& dev, const graph::check
       continue;
     }
     const CalPoint& pt = plan[sit->plan];
+    // Lowered uncut (dispatch_ns past any chunk): each chunk is priced at the units it was measured at, whatever the plan
+    // cuts, and a list row's candidate beside production's other row never has the frame refused for a dispatch the
+    // bound cannot keep short (the other list's row is not the one judged).
     FrameSetup f(dev, reg, point_frame(pt), [](const ir::Hash&) { return std::span<const std::uint8_t>{}; }, true,
-                 graph::Answer::Keep, 1, pt.width, pt.height, {}, warmed, pt.wide_w);
+                 graph::Answer::Keep, 1, pt.width, pt.height, {{"dispatch_ns", kUncutNs}}, warmed, pt.wide_w);
     if (!f.error.empty()) {
       done(f.error);
       continue;

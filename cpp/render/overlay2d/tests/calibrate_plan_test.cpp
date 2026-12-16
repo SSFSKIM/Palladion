@@ -913,22 +913,30 @@ TEST(Overlay2dCalibratePlan, ThePlansEstimateIsHeldWithinTheOverchargeBound) {
 
 // The coordinator's condition (a) on the boundary cut's sitting: each list's depth counts are swept over their own
 // range independently of the other list's, so a mixed frame's two points do not always move together: over the
-// sitting's frames holding both lists, the two lists' depths (a thread's commands and its data words) are not
-// collinear, and some pair of frames moves them apart (one deeper while the other is not). Each row's swept depth
-// ranges are printed.
+// sitting's frames holding both lists, the two lists' depth commands are not collinear, and some pair of frames moves
+// them apart (one deeper while the other is not). (The simple list's thread reads no data word in any of them: its fills
+// are no masks.) Within a row, the depth commands and the depth data words are swept apart too (each row's own points:
+// rank 2), which the complex list's shapes do only with stripes under fills (every other complex command reads two
+// words a thread). Each row's swept depth ranges are printed.
 TEST(Overlay2dCalibratePlan, EachListsDepthsAreSweptApartFromTheOthers) {
-  std::vector<std::vector<std::uint64_t>> commands, words;
+  std::vector<std::vector<std::uint64_t>> commands;
   std::vector<std::pair<std::uint64_t, std::uint64_t>> pairs;
   for (const Planned& p : planned(Row::Fused)) {
     const Work& w = p.cpu.work;
     if (!w.simple.groups || !w.complex.groups) continue;
     commands.push_back({w.simple.worst_tile_commands, w.complex.worst_tile_commands});
-    words.push_back({w.simple.worst_thread_data_words, w.complex.worst_thread_data_words});
     pairs.push_back({w.simple.worst_tile_commands, w.complex.worst_tile_commands});
   }
   ASSERT_GE(pairs.size(), 5u) << "frames holding both lists";
   EXPECT_EQ(column_rank(commands), 2u) << "the two lists' depth commands move together";
-  EXPECT_EQ(column_rank(words), 2u) << "the two lists' depth data words move together";
+  for (Row row : kListRows) {
+    std::vector<std::vector<std::uint64_t>> depth;
+    for (const Planned& p : planned(row)) {
+      const ListWork& l = row_complex(row) ? p.cpu.work.complex : p.cpu.work.simple;
+      depth.push_back({l.worst_tile_commands, l.worst_thread_data_words});
+    }
+    EXPECT_EQ(column_rank(depth), 2u) << row_name(row) << ": its depth commands and depth data words move together";
+  }
   bool apart = false;
   for (std::size_t i = 0; i < pairs.size(); ++i)
     for (std::size_t j = 0; j < pairs.size(); ++j) {
