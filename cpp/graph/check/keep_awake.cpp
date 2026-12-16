@@ -34,11 +34,11 @@ std::uint64_t elapsed_ns(Clock::time_point start) {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
 }
 
-// Apple: 5.37 billion scalar FMAs at about 1.6 TFMA/s plus the submission, targeting 3–4 ms end to end.
-// A starting estimate until the diagnostic job measures it; never adjusted by a sitting.
 constexpr std::uint32_t kGroups = 2048;
+// On the mini, 640 rounds gave a 2.280 ms median end to end (20261216-182528-c12-n3-gate-preflight-34fbab6d0-34fbab6-45403).
+// At about 3.56 µs a round, 980 targets 3.5 ms. Preflight measures the fixed size; a sitting never adjusts it.
 constexpr std::uint32_t filler_rounds(gpu::DeviceClass cls) {
-  return cls == gpu::DeviceClass::AppleTile ? 640 : 0;  // no Vulkan sitting yet
+  return cls == gpu::DeviceClass::AppleTile ? 980 : 0;  // no Vulkan sitting yet
 }
 
 struct Push {
