@@ -726,7 +726,8 @@ void sweep(bool timed) {
     // and only where the artifact reads Calibrated (N3's typed verdicts, calibrate_io.h). The sweep verdict for "row" is
     // the sitting's: not measured (a trace or validated device, nothing eligible), the fit's own refusal, or the plan's
     // charge at the tight points (plan_charge.h); passed where none, the chain verdict owed (its job is N3's to export),
-    // so a measured sitting that passes reads ChainOwed (6), never Calibrated, from its own artifact.
+    // so a measured sitting that passes reads pending (4) here and ChainOwed (6) once check.sh's guard clearance follows
+    // its quiet after-read, never Calibrated.
     const bool measured = !diagnostic && !validation.on() && d->facts().timestamps;
     for (const check::NamedSpec& n : specs) {
       const check::CostCalibration c = check::calibrate_cost(points, n.spec);

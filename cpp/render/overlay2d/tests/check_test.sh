@@ -143,6 +143,19 @@ STUB
 printf 'CMAKE_BUILD_TYPE:STRING=Release\nCMAKE_PROJECT_NAME:STATIC=Palladion\n' > "$tmp/build/release/CMakeCache.txt"
 mkdir -p "$tmp/other/build/release/bin"
 printf 'CMAKE_PROJECT_NAME:STATIC=Other\n' > "$tmp/other/build/release/CMakeCache.txt"
+# graph-calibrate-refit's stand-in: --guard-clear logs the artifact it cleared (GC_LOG) and fails on a refused one;
+# --status reads 3 for a refused artifact, 6 for a cleared one, else 4.
+cat > "$tmp/build/release/bin/graph-calibrate-refit" <<'STUB'
+#!/usr/bin/env bash
+case $1 in
+  --guard-clear) grep -q '^refused when=' "$2" && { echo "guard-refused"; exit 1; }; echo "$2" >> "$GC_LOG" ;;
+  --status)
+    if grep -q '^refused when=' "$2"; then echo "status=refused"; exit 3; fi
+    if grep -qxF "$2" "$GC_LOG" 2>/dev/null; then echo "status=chain-owed"; exit 6; fi
+    echo "status=pending"; exit 4 ;;
+  *) exit 2 ;;
+esac
+STUB
 cat > "$tmp/build/release/bin/pld-overlay2d-refit" <<'STUB'
 #!/usr/bin/env bash
 if r=$(grep '^refused when=' "$1"); then echo "refit refused: the sitting was refused ($r); no fit is run"; exit 4; fi
@@ -266,8 +279,8 @@ art=$tmp/out-mac-ok/sweep/n4-2d-sweep-points.txt
 sweep_run() {  # sweep_run <exit> [VAR=value...]: the sweep job on mac with a sitting that writes its fit and artifact
   local want=$1
   shift
-  rm -f "$art"
-  part=gpu scope=scenes harness=sweep expect "$want" mac "${smode:-ok}" "${q[@]}" STUB_SITTING=1 "$@"
+  rm -f "$art" "$tmp/gc"
+  part=gpu scope=scenes harness=sweep expect "$want" mac "${smode:-ok}" "${q[@]}" STUB_SITTING=1 GC_LOG="$tmp/gc" "$@"
 }
 # BEFORE: refused with exit 75 by name (R1, then R2 by name and by a build tree's bin/, R3), nothing measured: the
 # validated run alone ran, no artifact, no refit. The gate reads 75 as the job's failure (tools/lib/gate.py: any exit
@@ -317,7 +330,8 @@ refused_after() {  # refused_after <line> <artifact's last line> [VAR=value...]
     grep -qxF "$line" "$tmp/log" && grep -q "the sitting's artifact is marked refused" "$tmp/log" &&
     grep -q "n4-2d: refit (.*): exit 4; refit refused: the sitting was refused" "$tmp/log" &&
     grep -q "the timed run is refused after it (gpu-quiet)" "$tmp/log" &&
-    ! grep -q "the refit of .* exited" "$tmp/log" || { echo "FAIL: refused after ($line)"; cat "$tmp/log"; exit 1; }
+    ! grep -q "the refit of .* exited\|guard-cleared" "$tmp/log" && [[ ! -s $tmp/gc ]] ||
+    { echo "FAIL: refused after ($line)"; cat "$tmp/log"; exit 1; }
 }
 refused_after "refused: gpu-quiet after: R1: palladiond pid 81 (/z/palladiond, runtime directory unknown)" \
   "refused when=after rule=R1 found=palladiond%20pid%2081%20(/z/palladiond%2C%20runtime%20directory%20unknown)" \
@@ -328,14 +342,15 @@ refused_after "refused: gpu-quiet after: R2: pid 82 /z/graph-calibrate-refit" \
 # A timed battery that fails after sealing its artifact still gets the AFTER read: refused, the artifact is marked and
 # the job fails; quiet, the job fails on the battery alone, the artifact unmarked and unfitted.
 sweep_run 1 STUB_SITTING=fail QPS_AFTER="81 1 /z/palladiond"
-[[ $(tail -1 "$art") == "refused when=after rule=R1 found="* ]] &&
+[[ $(tail -1 "$art") == "refused when=after rule=R1 found="* ]] && [[ ! -s $tmp/gc ]] &&
   grep -q "the sitting's artifact is marked refused" "$tmp/log" &&
   grep -q "the timed run is refused after it (gpu-quiet)" "$tmp/log" ||
   { echo "FAIL: a failed timed battery must still be read after"; cat "$tmp/log"; exit 1; }
 sweep_run 1 STUB_SITTING=fail
 [[ $(tail -1 "$art") == "end points=0" ]] && grep -q "gpu-quiet after:" "$tmp/log" &&
-  ! grep -q "marked refused\|the sitting's fit" "$tmp/log" ||
-  { echo "FAIL: a failed timed battery, quiet after"; cat "$tmp/log"; exit 1; }
+  ! grep -q "marked refused\|the sitting's fit\|guard-cleared" "$tmp/log" && [[ ! -s $tmp/gc ]] &&
+  { "$tmp/build/release/bin/graph-calibrate-refit" --status "$art" > /dev/null; [[ $? == 4 ]]; } ||
+  { echo "FAIL: a failed timed battery, quiet after: no clearance, pending (4)"; cat "$tmp/log"; exit 1; }
 # AFTER, with an artifact the refused line does not append to: it is removed, never left complete and unmarked; no
 # refit runs.
 smode=ok sweep_run 1 STUB_SITTING=readonly QPS_AFTER="81 1 /z/palladiond"
@@ -359,7 +374,10 @@ sweep_run 0 QPS_BEFORE="83 1 $tmp/build/release/bin/palladiond\n84 1 $tmp/other/
   grep -qx "gpu-quiet after: mediaanalysisd cpu 0.0 %" "$tmp/log" &&
   grep -qx "gpu-quiet after: gpu client added pid 2, Safari" "$tmp/log" &&
   grep -q "the sitting's artifact: .*n4-2d-sweep-points.txt (0 points)" "$tmp/log" &&
-  grep -q "n4-2d: refit (.*): exit 0; refit run=stub" "$tmp/log" && ! grep -q "^refused\|marked refused" "$tmp/log" ||
+  grep -q "n4-2d: refit (.*): exit 0; refit run=stub" "$tmp/log" && ! grep -q "^refused\|marked refused" "$tmp/log" &&
+  [[ $(cat "$tmp/gc") == "$art" ]] && grep -q "the sitting's artifact is guard-cleared" "$tmp/log" &&
+  grep -q "the sitting's artifact standing (graph-calibrate-refit --status): exit 6" "$tmp/log" &&
+  (($(grep -n "gpu-quiet after:" "$tmp/log" | tail -1 | cut -d: -f1) < $(grep -n "guard-cleared" "$tmp/log" | cut -d: -f1))) ||
   { echo "FAIL: a quiet sitting"; cat "$tmp/log"; exit 1; }
 # A validated run that fails: the timed run never starts (no gpu-quiet read, no artifact) and the job fails.
 smode=failcover sweep_run 1
@@ -390,6 +408,22 @@ chmod +x "$tmp/fakebin/uname" "$tmp/build/release/bin/pld-overlay2d-check" "$tmp
 expect 0 mac ok PATH="$tmp/fakebin:$PATH" TMPDIR="$tmp" PALLADION_KOSMICKRISP_ICD="$tmp/examples/SUPPORTED"
 [[ $(calls) == "metal cover mtl=11assert novalidation=|metal all mtl= novalidation=1|kosmickrisp cover mtl= novalidation=|kosmickrisp all mtl= novalidation=1" ]] ||
   { echo "FAIL: the real launcher's children: $(calls)"; exit 1; }
+# n4-2d-resit-rehearsal is n4-2d-resit with "export PLD_REHEARSAL=1; " before its run line and nothing else, so the
+# rehearsal rehearses the real job.
+python3 -I - "$here/../../../ci/jobs.d/n4-2d.toml" <<'PY' || { echo "FAIL: n4-2d-resit-rehearsal is not n4-2d-resit"; exit 1; }
+import sys, tomllib
+with open(sys.argv[1], "rb") as f:
+    jobs = {j["name"]: j for j in tomllib.load(f)["job"]}
+real, rehearsal = dict(jobs["n4-2d-resit"]), dict(jobs["n4-2d-resit-rehearsal"])
+prefix = "export PLD_REHEARSAL=1; "
+if not rehearsal["run"].startswith(prefix):
+    sys.exit("its run line does not start with " + repr(prefix))
+rehearsal["run"] = rehearsal["run"][len(prefix):]
+rehearsal["name"] = real["name"]
+differ = sorted(k for k in set(real) | set(rehearsal) if real.get(k) != rehearsal.get(k))
+if differ:
+    sys.exit("they differ in " + ", ".join(differ))
+PY
 echo "ok: check.sh runs every case once per executor, clears overrides, requires every scene on mac and l4;" \
   "makes its own runtime directory outside the gate and waits for another battery's lock;" \
   "metal's unvalidated arm starts without Metal's validation switches through the real launcher;" \
@@ -397,5 +431,6 @@ echo "ok: check.sh runs every case once per executor, clears overrides, requires
   "gpu-quiet refuses a timed run by name before it (exit 75: a foreign palladiond or Palladion binary, a busy GPU, an" \
   "executable scan that failed) or after it (a foreign palladiond or binary: its artifact marked refused after a" \
   "newline, the refit refusing it, or removed where the line does not append), and a quiet sitting" \
-  "runs validated, timed, artifact and refit under the measure lock"
+  "runs validated, timed, artifact, guard clearance (only after a battery that exited 0 and a quiet after-read), refit" \
+  "and status under the measure lock; n4-2d-resit-rehearsal is n4-2d-resit but for PLD_REHEARSAL=1"
 

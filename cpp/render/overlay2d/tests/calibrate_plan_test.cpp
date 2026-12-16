@@ -351,11 +351,12 @@ std::string temp_path(const std::string& name) {
 
 /// The sitting's artifact as the sitting writes it (the real writer: its specs, each point, the seal, pending), and
 /// where `sweep_failure` is given its sweep verdict for "row" over `row` (empty: passed), the chain owed unless
-/// `chain_failure` is given (empty: passed, as a job that judged the chain too would write it).
+/// `chain_failure` is given (empty: passed, as a job that judged the chain too would write it); `clear`: then the
+/// wrapper's guard clearance (clear_calibration_guard, as check.sh's graph-calibrate-refit --guard-clear writes it).
 std::string write_sitting(const std::string& name, const std::vector<graph::check::NamedSpec>& specs,
                           const std::vector<graph::check::SweepPoint>& points, const graph::Cost* row,
                           std::optional<std::string> sweep_failure, std::optional<std::string> chain_failure = std::nullopt,
-                          const std::optional<graph::check::ArtifactRefusal>& refusal = std::nullopt) {
+                          const std::optional<graph::check::ArtifactRefusal>& refusal = std::nullopt, bool clear = false) {
   namespace check = graph::check;
   const std::string path = temp_path(name);
   check::CalibrationArtifactWriter w;
@@ -368,6 +369,7 @@ std::string write_sitting(const std::string& name, const std::vector<graph::chec
     EXPECT_TRUE(w.verdict("row", *row, *sweep_failure, chain_failure ? std::optional<std::string_view>(*chain_failure)
                                                                      : std::nullopt, &e))
         << name << ": " << e;
+  if (clear) EXPECT_TRUE(check::clear_calibration_guard(path, false, &e)) << name << ": the clearance: " << e;
   return path;
 }
 
@@ -393,7 +395,7 @@ TEST(Overlay2dCalibratePlan, TheRefitOfTheArtifactIsTheSittingsFit) {
   const std::vector<check::SweepPoint> points = synthetic_sitting_points(run);
   const check::CostCalibration row = check::calibrate_cost(points, specs[0].spec);
   ASSERT_EQ(row.provenance, graph::Cost::Provenance::Calibrated) << row.refusal;
-  const std::string path = write_sitting("ok", specs, points, &row.envelope, "", "");
+  const std::string path = write_sitting("ok", specs, points, &row.envelope, "", "", std::nullopt, true);
   EXPECT_EQ(check::calibration_status(path).state, check::CalibrationState::Calibrated) << check::calibration_status(path).line();
   std::string e;
   const auto a = check::read_calibration_artifact(path, &e);
@@ -417,8 +419,9 @@ TEST(Overlay2dCalibratePlan, TheRefitOfTheArtifactIsTheSittingsFit) {
 
 // The standing a sitting's artifact reads (N3's v3 typed verdicts), through both readers (calibration_status and
 // graph-calibrate-refit --status) and the overlay's refit: the sitting's own path, eligible points through the real
-// writer, closed pending (4), then the sweep verdict for "row" passed with the chain owed, reads chain owed (6), the
-// refit printing "fitted, chain verdict owed" and the row never Calibrated; pending, refused (a failed sweep verdict, the
+// writer, closed pending (4), then the sweep verdict for "row" passed with the chain owed, reads pending (4) until the
+// wrapper's guard clearance and chain owed (6) after it, the refit printing "fitted, chain verdict owed" and the row
+// never Calibrated; pending, refused (a failed sweep verdict, the
 // trace sitting's "not measured") and refused after the preflight (3) are each not Calibrated either; and a v2 artifact
 // (130048's format) reads legacy (5) and still refits as a record.
 TEST(Overlay2dCalibratePlan, TheArtifactsStandingIsReadAlikeAndOnlyCalibratedOffersTheRow) {
@@ -434,17 +437,22 @@ TEST(Overlay2dCalibratePlan, TheArtifactsStandingIsReadAlikeAndOnlyCalibratedOff
     const char* name;
     std::optional<std::string> sweep;
     std::optional<check::ArtifactRefusal> refusal;
+    bool clear;
     S want;
     const char* refit_says;
   } cases[] = {
-      {"pending", std::nullopt, std::nullopt, S::Pending, "status=pending"},
-      {"owed", "", std::nullopt, S::ChainOwed, "(fitted, chain verdict owed)"},
-      {"not-measured", "not measured", std::nullopt, S::Refused, "status=refused"},
-      {"preflight", std::nullopt, check::ArtifactRefusal{"after", "preflight", "work-spread"}, S::Refused,
+      {"pending", std::nullopt, std::nullopt, false, S::Pending, "status=pending"},
+      // A passing verdict the wrapper never cleared (a failed battery, a refused after-read, an interrupted or a direct
+      // run): pending, never chain owed.
+      {"owed-uncleared", "", std::nullopt, false, S::Pending, "status=pending"},
+      {"owed", "", std::nullopt, true, S::ChainOwed, "(fitted, chain verdict owed)"},
+      {"not-measured", "not measured", std::nullopt, true, S::Refused, "status=refused"},
+      {"preflight", std::nullopt, check::ArtifactRefusal{"after", "preflight", "work-spread"}, false, S::Refused,
        "refit refused: the sitting was refused after it measured (gpu-quiet preflight: work-spread)"},
   };
   for (const auto& c : cases) {
-    const std::string path = write_sitting(c.name, specs, points, &row.envelope, c.sweep, std::nullopt, c.refusal);
+    const std::string path =
+        write_sitting(c.name, specs, points, &row.envelope, c.sweep, std::nullopt, c.refusal, c.clear);
     const check::CalibrationStatus s = check::calibration_status(path);
     EXPECT_EQ(s.state, c.want) << c.name << ": " << s.line();
     const ToolRun st = run_status(path);
@@ -764,7 +772,7 @@ TEST(Overlay2dCalibratePlan, TheLoweredPlanChargesEachTightPointExactlyTheFitsCh
   EXPECT_NE(verdicts[1].failure.find("lowered plan differs from the fit in fs"), std::string::npos) << verdicts[1].failure;
   EXPECT_NE(verdicts[2].failure.find("of the fit's"), std::string::npos) << verdicts[2].failure;
   for (const auto& v : verdicts) {
-    const std::string path = write_sitting(v.name, specs, sat, &r.fit.envelope, v.failure);
+    const std::string path = write_sitting(v.name, specs, sat, &r.fit.envelope, v.failure, std::nullopt, std::nullopt, true);
     const check::CalibrationStatus s = check::calibration_status(path);
     EXPECT_EQ(s.state, v.want) << v.name << ": " << s.line();
     EXPECT_EQ(run_status(path).exit, int(v.want)) << v.name;
