@@ -1293,6 +1293,8 @@ public:
     virtual uint64_t stagingCharge(uint64_t bytes) const = 0;
     // needOf for this device: a texture as the backend places it (its size and alignment there, which needOf, knowing
     // no device, counts as the texture's bytes), never less than its bytes: need(g) >= needOf(g, class) part by part.
+    // A multisampled texture the facts deny (msaaRefusal) is counted at its bytes without asking the driver, and that
+    // figure is no promise it can be made: a recording that binds it is refused by name.
     virtual Reservation need(const PassGraph&) = 0;
 
     // Validates the graph (NX4), checks the bindings, binds its slots in the frame's memory and returns a Recording;
