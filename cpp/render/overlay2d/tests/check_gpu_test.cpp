@@ -292,6 +292,90 @@ TEST(Overlay2dCheck, AFusedGridPastOneRowGivesEqualBytes) {
   if (ref.oracle) EXPECT_EQ(ref.oracle->errors(), 0u) << "the oracle's device reported errors";
 }
 
+// The boundary cut (node.h's ResolveForm::Boundary: a pass a list, each chunk one dispatch of today's entry for its
+// list) gives today's bytes and ids: over the corpus as production's rows lower it, forced to the finest chunk, and at
+// the straddle-sized cut (each list cut on its own axis, so no chunk crosses); on a frame of the simple list alone, of
+// the complex list alone, and of both, each compared byte for byte with the fused form's own run on this device as
+// well as with the reference, its calls on exactly the lists the frame holds; and each list alone past one grid row of
+// today's grid (8208 x 2052 at width 16: 65,793 groups), one dispatch of two rows.
+TEST(Overlay2dCheck, TheBoundaryCutGivesEqualBytes) {
+  PLD_GPU_OPEN(d, tk::options());
+  say_validation(*d);
+  const Reference ref = reference_for(*d);
+  Options b;
+  b.form = ResolveForm::Boundary;
+  for (const auto& [arm, o, tuning] :
+       {std::tuple<const char*, Options, std::vector<std::pair<std::string, std::uint64_t>>>{"boundary", b, {}},
+        {"boundary-finest-cut", finest_stand_in(b), {stand_in_bound()}},
+        {"boundary-straddle-cut", straddle_stand_in(b), {stand_in_bound()}}}) {
+    const Differences r = run_corpus(*d, harness_registry(o), ref, arm, 64, tuning);
+    EXPECT_EQ(r.ok(), 0u) << arm;
+  }
+  const Resources none = [](const ir::Hash&) { return std::span<const std::uint8_t>{}; };
+  Options fused;
+  fused.form = ResolveForm::Fused;
+  const auto fused_reg = harness_registry(fused);
+  for (const auto& [name, kind, n, simple, complex] :
+       {std::tuple<const char*, const char*, std::uint32_t, bool, bool>{"simple-only", "solid", 2, true, false},
+        {"complex-only", "crossing_full", 4, false, true},
+        {"both", "mixed", 8, true, true}}) {
+    const std::string arm = std::string("boundary-") + name;
+    constexpr std::uint32_t kW = 640, kH = 360;
+    std::vector<Options::Dispatched> seen;
+    Options o = b;
+    o.observe = [&](const Options::Dispatched& x) { seen.push_back(x); };
+    const auto desc = pattern(kind, n, kW, kH);
+    const Differences r = run_one(*d, o, ref, arm.c_str(), desc, kW, kH, 64);
+    EXPECT_EQ(r.ok(), 0u) << arm;
+    std::size_t on[2] = {0, 0};
+    for (const Options::Dispatched& x : seen) ++on[x.complex];
+    EXPECT_EQ(on[0] > 0, simple) << arm << ": the simple pass dispatches exactly where the frame holds simple tiles";
+    EXPECT_EQ(on[1] > 0, complex) << arm << ": the complex pass likewise";
+    // Against the fused form's own run on this device, byte for byte.
+    std::string why;
+    const Planes cut = run_node(*d, harness_registry(b), desc, none, 1, kW, kH, why);
+    ASSERT_TRUE(why.empty()) << arm << ": " << why;
+    const Planes one = run_node(*d, fused_reg, desc, none, 1, kW, kH, why);
+    ASSERT_TRUE(why.empty()) << arm << " (fused): " << why;
+    if (tk::runsKernels(*d)) {
+      Differences f;
+      compare(cut, one, 0, f);
+      std::printf("{\"arm\": \"%s-vs-fused\", \"pixels\": %llu, \"colour_words_differing\": %llu, "
+                  "\"bs_words_differing\": %llu, \"ids_differing\": %llu}\n",
+                  arm.c_str(), (unsigned long long)f.pixels, (unsigned long long)f.colour, (unsigned long long)f.bs,
+                  (unsigned long long)f.ids);
+      std::fflush(stdout);
+      EXPECT_EQ(f.ok(), 0u) << arm << ": against the fused form";
+      EXPECT_EQ(f.pixels, std::uint64_t(kW) * kH) << arm;
+    }
+  }
+  constexpr std::uint32_t kOneW = 8208, kOneH = 2052;
+  for (const auto& [kind, n, complex] : {std::tuple<const char*, std::uint32_t, bool>{"solid", 1, false},
+                                         {"crossing_full", 2, true}}) {
+    const std::string arm = std::string("boundary-one-list-") + (complex ? "complex" : "simple") + "-w16";
+    std::vector<Options::Dispatched> seen;
+    Options o = b;
+    o.observe = [&](const Options::Dispatched& x) { seen.push_back(x); };
+    graph::Cost uncut;  // a STAND-IN row (a test input): one chunk on every class
+    uncut.unit = graph::Cost::Fs::fs(1);
+    o.costs = {{gpu::DeviceClass::AppleTile, uncut, uncut, uncut}, {gpu::DeviceClass::VulkanCore, uncut, uncut, uncut}};
+    const Differences r = run_one(*d, o, ref, arm.c_str(), pattern(kind, n, kOneW, kOneH), kOneW, kOneH, 16);
+    EXPECT_EQ(r.ok(), 0u) << arm;
+    ASSERT_EQ(seen.size(), 1u) << arm << ": uncut, one dispatch of the one list";
+    const Options::Dispatched& x = seen.front();
+    EXPECT_EQ(x.complex, complex) << arm;
+    constexpr std::uint32_t tpw = 64 / 16;
+    const std::uint32_t list_n = complex ? x.push.u.complex_n : x.push.u.simple_n;
+    const std::uint64_t groups = (std::uint64_t(list_n) + tpw - 1) / tpw;
+    EXPECT_GT(groups, 65535u) << arm;
+    EXPECT_EQ(x.y, 2u) << arm << ": today's grid, a second row";
+    EXPECT_EQ(x.x, 65535u) << arm;
+    if (ref) EXPECT_EQ(r.pixels, std::uint64_t(kOneW) * kOneH) << arm;
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+  if (ref.oracle) EXPECT_EQ(ref.oracle->errors(), 0u) << "the oracle's device reported errors";
+}
+
 // The width sweep (D11's tuning, the plan's purity sweep): the node at each wide-tile width it can choose gives today's
 // Y5 and ids, which today's resolve makes at 64. The width changes the strips and the work, never the bytes.
 TEST(Overlay2dCheck, EveryWideTileWidthGivesEqualBytes) {
@@ -361,8 +445,13 @@ TEST(Overlay2dCheck, TwoPoisonPatternsGiveEqualProducts) {
     const char* name;
     std::shared_ptr<const gpu::ShaderModule> ids;
     bool equal;
+    std::optional<ResolveForm> form;
   };
-  for (const Arm& arm : {Arm{"production", nullptr, true}, Arm{"ids0 control", controls::overlay2d_ids0_resolve_ids(), false}})
+  // The boundary cut's arm: its two passes together write every byte of the product and every id (the complex pass's
+  // ReadWrite reads nothing a simple chunk left), so its two poisoned runs are equal too.
+  for (const Arm& arm : {Arm{"production", nullptr, true, std::nullopt},
+                         Arm{"ids0 control", controls::overlay2d_ids0_resolve_ids(), false, std::nullopt},
+                         Arm{"boundary", nullptr, true, ResolveForm::Boundary}})
     for (const Fixture& f : all) {
       if (f.name != "absent-opening-and-middle" && f.name != "one-step" && f.name != "draws-nothing-opening-and-middle")
         continue;
@@ -376,6 +465,7 @@ TEST(Overlay2dCheck, TwoPoisonPatternsGiveEqualProducts) {
         say_validation(dev);
         Options o;
         o.ids = arm.ids;
+        o.form = arm.form;
         o.prefill = controls::overlay2d_prefill_ids();
         o.prefill_pattern = call++ == 0 ? 0xA5A5A5A5u : 0x5A5A5A5Au;
         std::string error;

@@ -175,8 +175,8 @@ elif [[ $harness == frames ]]; then
   identity="$suite.TheControlEqualsTodaysFrameAndTheProductionChainIsClassified"
 else
 suite=Overlay2dCheck
-covering="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.ACutStraddlingTheListBoundaryGivesEqualBytes,$suite.AFusedGridPastOneRowGivesEqualBytes,$suite.EveryWideTileWidthGivesEqualBytes,$suite.AnOverlayThatDrawsNothingWritesZeros,$suite.TwoPoisonPatternsGiveEqualProducts,$suite.EachNegativeControlFailsItsOwnComparisonOnly"
-identity="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.ACutStraddlingTheListBoundaryGivesEqualBytes"
+covering="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.ACutStraddlingTheListBoundaryGivesEqualBytes,$suite.AFusedGridPastOneRowGivesEqualBytes,$suite.TheBoundaryCutGivesEqualBytes,$suite.EveryWideTileWidthGivesEqualBytes,$suite.AnOverlayThatDrawsNothingWritesZeros,$suite.TwoPoisonPatternsGiveEqualProducts,$suite.EachNegativeControlFailsItsOwnComparisonOnly"
+identity="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.ACutStraddlingTheListBoundaryGivesEqualBytes,$suite.TheBoundaryCutGivesEqualBytes"
 fi
 # W-math's validated covering run for the node harness goes in two: 1080p with every covering case, then 4K with node
 # identity alone. Validation is for API misuse, which 1080p's cut arms show on every pass shape the 4K ones have; at 4K

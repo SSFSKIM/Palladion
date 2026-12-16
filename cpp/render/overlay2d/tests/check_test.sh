@@ -17,7 +17,7 @@ cat > "$tmp/build/release/bin/pld-overlay2d-check" <<'STUB'
 #!/usr/bin/env bash
 [[ $1 == --gtest_list_tests ]] || exit 2
 printf 'Overlay2dCheck.\n  NodeLevelIdentityWithTodaysResolve\n  AForcedCutToTheFinestChunkGivesEqualBytes\n  ACutStraddlingTheListBoundaryGivesEqualBytes\n'
-printf '  AFusedGridPastOneRowGivesEqualBytes\n  EveryWideTileWidthGivesEqualBytes\n'
+printf '  AFusedGridPastOneRowGivesEqualBytes\n  TheBoundaryCutGivesEqualBytes\n  EveryWideTileWidthGivesEqualBytes\n'
 [[ $MODE == missingcase ]] || printf '  AnOverlayThatDrawsNothingWritesZeros\n'
 printf '  TwoPoisonPatternsGiveEqualProducts\n  EachNegativeControlFailsItsOwnComparisonOnly\n'
 STUB
@@ -429,7 +429,7 @@ cat > "$tmp/build/release/bin/pld-overlay2d-check" <<'STUB'
 #!/usr/bin/env bash
 if [[ ${1-} == --gtest_list_tests ]]; then
   printf 'Overlay2dCheck.\n  NodeLevelIdentityWithTodaysResolve\n  AForcedCutToTheFinestChunkGivesEqualBytes\n  ACutStraddlingTheListBoundaryGivesEqualBytes\n'
-  printf '  AFusedGridPastOneRowGivesEqualBytes\n  EveryWideTileWidthGivesEqualBytes\n'
+  printf '  AFusedGridPastOneRowGivesEqualBytes\n  TheBoundaryCutGivesEqualBytes\n  EveryWideTileWidthGivesEqualBytes\n'
   printf '  AnOverlayThatDrawsNothingWritesZeros\n  TwoPoisonPatternsGiveEqualProducts\n'
   printf '  EachNegativeControlFailsItsOwnComparisonOnly\n'
   exit 0

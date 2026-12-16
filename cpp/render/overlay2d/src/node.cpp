@@ -89,8 +89,15 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   }
   if (form == ResolveForm::Boundary) {
     // The boundary cut: a pass a list, the simple list's first. Together they write every pixel once (each wide tile is
-    // in exactly one list, which sizes checks); the complex pass's outputs are ReadWrite, the graph's convention for a
-    // writer after the first (it keeps the simple pass's pixels live), though its kernel reads neither.
+    // in exactly one list, which sizes checks).
+    //
+    // The outputs' access, in this one place. Today the complex pass's outputs are ReadWrite, the graph's convention for
+    // a writer after the first: it keeps the simple pass's pixels live (a Write on a texture can let a backend discard
+    // them), though its kernel reads neither. AT THE MERGE OF N3's ZERO-CUT COMMIT (a zero-extent cut emits no chunk;
+    // the fragment declares a Complement{members, slots, disjoint}) this changes here alone: both passes declare
+    // Write, and the fragment declares Complement{{simple, complex}, {main, ids where demanded}, disjoint = true}, the
+    // lowering making the set's first emitted chunk the Write and every later one a ReadWrite.
+    const auto output_access = [](bool complex) { return complex ? ReadWrite : Write; };
     const std::span<const CostRow> rows = o.costs.empty() ? cost_rows() : std::span<const CostRow>(o.costs);
     for (const bool complex : {false, true}) {
       PassTemplate p;
@@ -99,7 +106,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
       p.cut = CutAxis{complex ? kComplexGroups : kSimpleGroups, 1, std::nullopt};  // one workgroup's tiles of its list
       p.cost = declared_list_cost(rows, pc.device_class, complex);
       if (p.cost) p.cost->dispatches = form_dispatches(form);
-      const gpu::Access out = complex ? ReadWrite : Write;
+      const gpu::Access out = output_access(complex);
       p.uses.push_back({SlotRef::own(0), Read, gpu::kStageCompute});
       p.uses.push_back({SlotRef::own(1), Read, gpu::kStageCompute});
       p.uses.push_back({SlotRef::output(Port::Main), out, gpu::kStageCompute});
