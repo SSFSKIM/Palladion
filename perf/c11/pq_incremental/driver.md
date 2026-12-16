@@ -106,7 +106,8 @@ Use [novel.md](novel.md)'s private SDK and release setup for just the four
 named pairs; same input directory, edit names, gzip key streams and
 CMake include. On assigned Linux CPU only:
 
-```sh
+```bash
+set -e -o pipefail
 p=perf/c11/pq_incremental
 exe=build/release/bin/pq-driver
 # build target pq-driver under the lane's job and load limits

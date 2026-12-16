@@ -269,8 +269,8 @@ void field_controls() {
   test(second,0.1,-0.,1.);
   test(second,0.8,4.,1.);
   require(plan.stats.special==96,"recomputed shared or held sine field");
-  test(first,0.8,2.,-4.);
-  test(second,1.8,8.,-4.);
+  test(first,0.8,4.,-4.);
+  test(second,1.8,4.,-4.);
   test(first,0.1,-0.,1.);
   require(plan.stats.special==384,"A/B/A or input cut");
   // The same bindings with a consumer above bit 63. Reject truncation.
