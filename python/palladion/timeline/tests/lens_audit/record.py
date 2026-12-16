@@ -144,9 +144,21 @@ def _classes() -> list:
 
 
 def install() -> None:
+    from palladion.animation import updaters
+    from palladion import expr
+
     from palladion.mobject import handle as H
     from palladion.mobject import membership as MS
     from palladion.timeline import compile as C
+
+    # The release tracer and site capture distinguish SDK from author by
+    # filename. A recorder frame is neither a new author read nor a call
+    # site. Classify this one file only, for the lifetime of the plugin.
+    def include_recorder(internal):
+        return lambda path: path == _HERE or internal(path)
+
+    updaters._internal = include_recorder(updaters._internal)
+    expr._internal = include_recorder(expr._internal)
 
     for cls in _classes():  # every class's own member-list property (a selection's, a view's, a styled run's)
         for name in ("_submobjects", "submobjects"):
