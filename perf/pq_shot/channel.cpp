@@ -94,6 +94,7 @@ struct Channel {
   }
 };
 
+#ifndef FRONT_STUDY
 static State asVersion(State s,U v) {
   if(v) {
     // A deliberately ineligible case for the opaque transfer table. Change
@@ -209,3 +210,4 @@ int main(int argc,char** argv) {
   rusage usage{}; getrusage(RUSAGE_SELF,&usage);
   cout<<"peakKiB="<<usage.ru_maxrss<<endl;
 }
+#endif

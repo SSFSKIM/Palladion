@@ -1,7 +1,9 @@
 // Actor-space transfer strips, sampled on a moving screen grid.
 // Independent from the per-position snapped geometry of shot.cpp.
 #define FINITE_STUDY
+#ifndef FRONT_STUDY
 #include "shot.cpp"
+#endif
 #include <unordered_map>
 using I=int64_t;
 using Exact=__int128;

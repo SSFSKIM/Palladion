@@ -312,6 +312,7 @@ struct SweepTrial {
         <<" writesB="<<rawB<<" changed="<<changed<<endl;
   }
 };
+#ifndef FRONT_STUDY
 int main(int argc,char** argv) {
   assert(argc==3);
   List math(argv[1]),art(argv[2]);
@@ -321,3 +322,4 @@ int main(int argc,char** argv) {
   rusage usage{}; getrusage(RUSAGE_SELF,&usage);
   cout<<"peakKiB="<<usage.ru_maxrss<<endl;
 }
+#endif

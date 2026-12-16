@@ -166,7 +166,11 @@ struct Sweep {
           int yy=1024*y+16*k+(k%16==8?0:8);
           if(yy<a.y || yy>=b.y) continue;
           int64_t num=(a.x-8*sx[k])*dy+dx*(yy-a.y);
+#ifdef FRONT_STUDY
+          int x=num<0?0:int(min<int64_t>(w,1+num/(1024*dy)));
+#else
           int x=num<=0?0:int(min<int64_t>(w,(num+1024*dy-1)/(1024*dy)));
+#endif
           changes.push_back(x*128+2*k+dir);
         }
       }
