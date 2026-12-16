@@ -346,7 +346,11 @@ inline constexpr std::string_view kTexels = "texels";
 /// estimates each stay within `dispatch_ns`, every chunk but the last a multiple of `finest` units, and each chunk is
 /// one record call of at most Cost::dispatches dispatches, the worst of them held to the bound, handed its range (RecordContext::chunk). A later chunk's Write of a slot is recorded as a ReadWrite, so
 /// what an earlier chunk wrote is kept. Chunks never change a byte: a pass that writes partials per chunk declares its
-/// combine, a later template of the fragment that reads them (handed the chunk count). An axis whose combine would
+/// combine, a later template of the fragment that reads them (handed the chunk count). An extent of 0 is no chunk: the
+/// pass is not emitted and charged nothing, and its combine is still emitted once, handed a count of 0, with no use of
+/// what the pass alone writes (an absent element), writing its outputs' identity. A slot a pass with no chunks leaves
+/// unwritten whose first use is then no Write is refused by name when lowered (an earlier writer, a combine, or a
+/// complementary set, Fragment::complements, writes it). An axis whose combine would
 /// depend on the number of chunks (a tree of floating-point partials) writes its partials per `finest` units, taking
 /// `finest` from a shape parameter so it is in the node's key, and then no cut changes a byte. Phase 2's cut by sample
 /// count is this declaration with samples as the axis.
@@ -380,10 +384,25 @@ struct JudgedPoint {
   bool operator==(const JudgedPoint&) const = default;
 };
 
+/// Templates cut on axes of their own that together write each of `slots` whole: each member declares a Write of each
+/// slot, and the lowering takes the set as one writer. The first chunk it emits of any member is the slot's Write, and
+/// every later chunk of the set keeps what the earlier ones wrote (a ReadWrite), so whichever members have no chunks on
+/// a frame, the first that has one writes the slot. That they write it whole is the implementation's claim, made true
+/// per frame by its sizes (a partition of the slot's units among the members' extents). `disjoint`: the members write
+/// disjoint units of the slots; recorded, and used by nothing yet. Two or more members, distinct, each cut on an axis of
+/// its own on one repetition axis, none a combine, and a template in one set at most (check_cost). In the plan's print.
+struct Complement {
+  std::vector<std::uint32_t> members;
+  std::vector<SlotRef> slots;
+  bool disjoint = false;
+  bool operator==(const Complement&) const = default;
+};
+
 struct Fragment {
   std::vector<SlotTemplate> slots;
   std::vector<PassTemplate> passes;
   std::vector<JudgedPoint> judged;
+  std::vector<Complement> complements;  // sets of cut templates that write slots whole together
   /// The capacities its sizes read and its judge reports, by role. A capacity is learned per (kind, implementation,
   /// role, preset key), so what one frame needed serves the next, whose node has another hash.
   std::vector<std::string> capacities;
@@ -568,7 +587,8 @@ struct RecordContext {
   /// the instance's CPU work before any pass, and read whole by every rectangle.
   Region region{};
   /// A pass with a CutAxis: the range of its axis this dispatch computes, [begin, end), its index among the pass's
-  /// `count` chunks. A combine template: begin 0, end the axis's extent and `count` the chunks of the pass it combines.
+  /// `count` chunks. A combine template: begin 0, end the axis's extent and `count` the chunks of the pass it combines;
+  /// a count of 0 (the extent 0) hands it no use of what that pass alone writes, and it writes its outputs' identity.
   /// Any other pass: {0, 0, 0, 1}.
   Chunk chunk{};
   /// Opens the pass as declared: a Compute or Native pass; a Render pass with an attachment per target use, a Write
