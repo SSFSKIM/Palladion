@@ -1030,9 +1030,9 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 early.client.close()
         if measuring is not None:
             measuring.detach()
-        let_go = getattr(scene, "_let_script_go", None)
-        if let_go is not None:  # a run that stops before its hand-over leaves no script state answering reads
-            let_go()
+        from palladion.timeline.scene import let_script_go
+
+        let_script_go(scene)  # a run that stops before its hand-over leaves no script state answering reads
         if runner.client is not None:
             runner.client.close()
     _finish(runner, status)

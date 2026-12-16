@@ -132,6 +132,8 @@ CASES = {
     "succession_replacement": lambda s, o: [[T.Succession(o.c.animate.shift(T.UP), T.ReplacementTransform(o.a, o.c))]],
     "race_fade_then_edit": lambda s, o: [[T.FadeIn(o.a), o.a.animate.shift(T.RIGHT)]],
     "race_edit_then_fade": lambda s, o: [[o.a.animate.shift(T.RIGHT), T.FadeIn(o.a)]],
+    "siblings_in_one_owner": lambda s, o: [lambda: s.add(T.VGroup(o.a, o.b)),
+                                           [o.a.animate.shift(T.UP), o.b.animate.shift(T.DOWN)]],
 }
 
 # Where the list refuses, by case: the objects whose read is refused (the release's value
@@ -162,6 +164,8 @@ def _play(case: str):
     for step in CASES[case](s, o):
         if step == "wait":
             s.wait(0.5)
+        elif callable(step):
+            step()
         else:
             s.play(*step)
     return s, o, before

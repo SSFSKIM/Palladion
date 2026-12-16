@@ -1015,6 +1015,13 @@ def run_construct(scene) -> bool:
     return bool(scene.__dict__.get("_constructed"))
 
 
+def let_script_go(scene) -> None:
+    """Has a play-form scene's script state answer no further read: the runner's, for a run
+    that stops before the hand-over (not the author's; not exported)."""
+    if isinstance(scene, Scene):
+        scene._let_script_go()
+
+
 def _solved(plays) -> bool:
     """Whether an item of `plays` has a place or a length the solve gives it: an elastic
     run time (a `Hold()` too), `.at` or `.until`."""

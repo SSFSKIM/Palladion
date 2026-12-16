@@ -55,6 +55,8 @@ def run(name, body):
             for step in body(self):
                 if step == "wait":
                     self.wait(0.5)
+                elif callable(step):
+                    step()
                 else:
                     self.play(*step)
             record["after"] = reads(self)
@@ -151,6 +153,9 @@ CASES = {
     # a fade beside an edit of its subject: Manim finishes them in order, the later one's end standing
     "race_fade_then_edit": lambda s: [[M.FadeIn(s.a), s.a.animate.shift(M.RIGHT)]],
     "race_edit_then_fade": lambda s: [[s.a.animate.shift(M.RIGHT), M.FadeIn(s.a)]],
+    # two members of one owner, each moved by its own leaf: neither writes the other
+    "siblings_in_one_owner": lambda s: [lambda: s.add(M.VGroup(s.a, s.b)),
+                                        [s.a.animate.shift(M.UP), s.b.animate.shift(M.DOWN)]],
 }
 
 for name, body in CASES.items():

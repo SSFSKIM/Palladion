@@ -535,8 +535,17 @@ class ScriptState:
         from palladion.mobject.membership import reachable
 
         def fam(h) -> set:
+            """What `h` reads: its family and every owner above it (an owner that moves moves it)."""
             try:
                 return {id(x) for x in reachable([h])} | {id(x) for x in _owners_above(h)}
+            except ValueError:
+                return {id(h)}
+
+        def own(h) -> set:
+            """What a leaf with subject `h` writes: its family (two subjects under one owner do not
+            write each other)."""
+            try:
+                return {id(x) for x in reachable([h])}
             except ValueError:
                 return {id(h)}
 
@@ -546,14 +555,14 @@ class ScriptState:
             if d.kind == _NOOP and _writes_its_subject(leaf.item):
                 # It ends where it began, but Manim finishes it in order beside the others: an
                 # edit of the same object in the same play may finish before it, and be undone.
-                writes.append((leaf, fam(leaf.item.mobjects[0]), True))
+                writes.append((leaf, own(leaf.item.mobjects[0]), True))
             elif d.kind == _UNKNOWN:
                 ids: set = set()
                 for h in getattr(leaf.item, "mobjects", ()) or ():
-                    ids |= fam(h)
+                    ids |= own(h)
                 writes.append((leaf, ids, False))
             elif d.kind in (_EDIT, _REPLACE):
-                writes.append((leaf, fam(d.subject), False))
+                writes.append((leaf, own(d.subject), False))
         order = {id(leaf): i for i, leaf in enumerate(leaves)}  # Manim's finish order
         out = []
         for leaf in leaves:
@@ -563,7 +572,7 @@ class ScriptState:
             if d.kind == _UNKNOWN:
                 self._unknown(leaf.item, d.why)
                 continue
-            mine = fam(d.subject)
+            mine = own(d.subject)
             why = None
             for other, ids, as_was in writes:
                 # One that ends where it began and finishes before this one leaves this one's end;
