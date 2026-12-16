@@ -1,8 +1,8 @@
 #pragma once
 #include "world.h"
 constexpr double dx[]={.375,.875,.125,.625},dy[]={.125,.375,.625,.875};
-enum Arm{ Center, SpecOnly, Mean, Weighted, Selective, Ndf, Sample, Arms };
-const char* label[]={"center","spec-only","covered","weighted","select","ndf","sample"};
+enum Arm{ Center, SpecOnly, First, Mean, Weighted, Selective, MaskNdf, Ndf, Sample, Arms };
+const char* label[]={"center","spec-only","first","covered","weighted","select","mask-ndf","ndf","sample"};
 struct Group {
     int face;
     array<V,4> n{};
@@ -77,7 +77,7 @@ Pixel estimate(const Inputs& in,const Camera& cam,int x,int y,bool stress) {
         auto& f=in.faces[g.face];
         auto m=material(f,stress);
         V direct{},diff{},spec{};
-        double sx=0,sy=0,wx=0,wy=0,W=0,recip=0;
+        double sx=0,sy=0,wx=0,wy=0,W=0,recip=0,unweighted=0;
         double lo=1,hi=0,minL=1,maxL=-1,minV=1;
         int n=0,first=-1;
         for(int k=0;k<4;k++) if(double w=g.weight[k]){
@@ -90,7 +90,7 @@ Pixel estimate(const Inputs& in,const Camera& cam,int x,int y,bool stress) {
             spec=spec+light.spec*w;
             double d=denom(m,normal,view);
             lo=min(lo,d);hi=max(hi,d);
-            recip+=w/sq(d);
+            recip+=w/sq(d); unweighted+=1/sq(d);
             minL=min(minL,dot(normal,sun));maxL=max(maxL,dot(normal,sun));
             minV=min(minV,dot(normal,view));
         }
@@ -104,7 +104,8 @@ Pixel estimate(const Inputs& in,const Camera& cam,int x,int y,bool stress) {
             return shade(m,normal,view);
         };
         auto center=at(.5,.5);
-        auto covered=at(sx/n,sy/n);
+        double meanD=1;
+        auto covered=at(sx/n,sy/n,&meanD);
         double d=1;
         auto weighted=at(wx/W,wy/W,&d);
         bool split=n>1 && maxL>0 &&
@@ -113,9 +114,11 @@ Pixel estimate(const Inputs& in,const Camera& cam,int x,int y,bool stress) {
         auto put=[&](Arm a,V signal){out.f[a].add({signal,W},1);};
         put(Center,center.total()*W);
         put(SpecOnly,diff+center.spec*W);
+        put(First,shade(m,g.n[first],in.look[first]).total()*W);
         put(Mean,covered.total()*W);
         put(Weighted,weighted.total()*W);
         put(Selective,split?direct:covered.total()*W);
+        put(MaskNdf,(covered.other+covered.spec*(sq(meanD)*unweighted/n))*W);
         put(Ndf,weighted.other*W+weighted.spec*(sq(d)*recip));
         put(Sample,direct);
         double loss=peak(center.total()*W-direct);
@@ -167,13 +170,17 @@ struct Stats {
         stable.report("same-draw-stacks");edge.report("mixed-stacks");
     }
 };
-void census(const World& world,int w,int frame) {
+void census(const World& world,int w,int frame,int stride=1) {
     vector<Camera> cameras;
     for(int j=0;j<8;j++) cameras.emplace_back(world,w,frame+.5*j/8);
     Inputs in;
     Stats stats[2];
     Errors byDraw[2][14];
-    for(int y=0;y<cameras[0].height;y++) for(int x=0;x<w;x++){
+    assert(w%stride==0 && cameras[0].height%stride==0);
+    for(int v=0;v<cameras[0].height;v+=stride) for(int u=0;u<w;u+=stride){
+        uint32_t r=(v*w+u+19u)*0x9e3779b1u;
+        r^=r>>16; r*=0x85ebca6bu; r^=r>>13;
+        int x=u+int(r%stride),y=v+int(r/stride%stride);
         Pixel p[2];
         for(auto& cam:cameras){
             in.collect(cam,x,y);
@@ -188,7 +195,7 @@ void census(const World& world,int w,int frame) {
         }
     }
     for(int k=0;k<2;k++){
-        cout<<"frame="<<frame<<" width="<<w<<" stress="<<k<<" ";
+        cout<<"frame="<<frame<<" width="<<w<<" stride="<<stride<<" stress="<<k<<" ";
         stats[k].report("U8");
         for(auto& e:byDraw[k]) if(e.worst>.1) e.report("by-cause");
     }

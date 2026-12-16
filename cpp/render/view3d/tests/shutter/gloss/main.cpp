@@ -1,4 +1,4 @@
-#include "variants.h"
+#include "study.h"
 
 void checks(){
     Material gray{{.2,.2,.2},{},1,.5};
@@ -43,6 +43,7 @@ int main(int argc,char** argv){
     World world;
     cout<<setprecision(8);
     if(argc==2 && string(argv[1])=="check") rayCheck(world);
-    else if(argc==4 && string(argv[1])=="full") census(world,stoi(argv[2]),stoi(argv[3]));
+    else if(argc==5 && string(argv[1])=="full") census(world,stoi(argv[2]),stoi(argv[3]),stoi(argv[4]));
+    else if(argc==6 && string(argv[1])=="study") study(world,stoi(argv[2]),stoi(argv[3]),stoi(argv[4]),stoi(argv[5]));
     else return 2;
 }
