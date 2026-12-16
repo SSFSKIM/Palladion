@@ -629,6 +629,48 @@ fn every_symbol_takes_its_tfm_width_at_each_size() {
 }
 
 #[test]
+fn commands_with_characters_of_their_own_take_their_width_and_class() {
+    // #467: LaTeX sets these as msam10's and msbm10's own characters (CHARWD from tftopl),
+    // where the library drew another command's glyph; each is one item of that width, and
+    // a relation is spaced as one (a thick space, 5/18 em, on each side of a\cmd b) as the
+    // ordinary \varnothing and \hslash are not.
+    let cases = [
+        (r"\nleqq", 0.777781, true),
+        (r"\ngeqq", 0.777781, true),
+        (r"\nleqslant", 0.777781, true),
+        (r"\ngeqslant", 0.777781, true),
+        (r"\nsubseteqq", 0.777781, true),
+        (r"\nsupseteqq", 0.777781, true),
+        (r"\varsubsetneq", 0.777781, true),
+        (r"\varsupsetneq", 0.777781, true),
+        (r"\varsubsetneqq", 0.777781, true),
+        (r"\varsupsetneqq", 0.777781, true),
+        (r"\preccurlyeq", 0.777781, true),
+        (r"\succcurlyeq", 0.777781, true),
+        (r"\smallsmile", 0.777781, true),
+        (r"\varpropto", 0.777781, true),
+        (r"\thicksim", 0.777781, true),
+        (r"\thickapprox", 0.777781, true),
+        (r"\varnothing", 0.777781, false),
+        (r"\hslash", 0.54028, false),
+    ];
+    let mut bad = Vec::new();
+    for (cmd, wd, rel) in cases {
+        let c = math(cmd);
+        let advances: Vec<f32> = c.items.iter().map(|i| i.advance).collect();
+        if advances.len() != 1 || !close(advances[0], wd, 1e-3) {
+            bad.push(format!("{cmd}: advances {advances:?}, CHARWD {wd}"));
+        }
+        let spaced = width(&format!("a{cmd}b")) - width(&format!("a{{{cmd}}}b"));
+        let want = if rel { 2.0 * 5.0 / 18.0 } else { 0.0 };
+        if !close(spaced, want, 0.01) {
+            bad.push(format!("{cmd}: spaced {spaced}, TeX {want}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
 fn a_scripted_bar_is_an_ordinary_atom() {
     // TeX's | and \| are ordinary atoms, scripted or not; Typst would take a bar as a fence
     // and space it as one. Origins measured with latex:

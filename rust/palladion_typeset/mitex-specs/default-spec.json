@@ -312,7 +312,7 @@
    "kind": "sym"
   },
   "Diamond": {
-   "alias": "diamond.stroked",
+   "alias": "lozenge.stroked",
    "kind": "alias-sym"
   },
   "Doteq": {
@@ -681,7 +681,7 @@
    "kind": "env"
   },
   "acute": {
-   "alias": "acute",
+   "alias": null,
    "args": {
     "kind": "right",
     "pattern": {
@@ -869,7 +869,7 @@
    "kind": "alias-sym"
   },
   "bar": {
-   "alias": "macron",
+   "alias": null,
    "args": {
     "kind": "right",
     "pattern": {
@@ -1244,7 +1244,7 @@
    "kind": "cmd"
   },
   "breve": {
-   "alias": "breve",
+   "alias": null,
    "args": {
     "kind": "right",
     "pattern": {
@@ -1355,7 +1355,7 @@
    "kind": "sym"
   },
   "check": {
-   "alias": "caron",
+   "alias": null,
    "args": {
     "kind": "right",
     "pattern": {
@@ -1667,7 +1667,7 @@
    "kind": "cmd"
   },
   "ddot": {
-   "alias": "dot.double",
+   "alias": null,
    "args": {
     "kind": "right",
     "pattern": {
@@ -1763,7 +1763,7 @@
    "kind": "alias-sym"
   },
   "dot": {
-   "alias": "dot",
+   "alias": null,
    "args": {
     "kind": "right",
     "pattern": {
@@ -2138,7 +2138,7 @@
    "kind": "alias-sym"
   },
   "grave": {
-   "alias": "grave",
+   "alias": null,
    "args": {
     "kind": "right",
     "pattern": {
@@ -2185,7 +2185,7 @@
    "kind": "alias-sym"
   },
   "hat": {
-   "alias": "hat",
+   "alias": null,
    "args": {
     "kind": "right",
     "pattern": {
@@ -2249,8 +2249,7 @@
    "kind": "alias-sym"
   },
   "hslash": {
-   "alias": "planck",
-   "kind": "alias-sym"
+   "kind": "sym"
   },
   "hspace": {
    "alias": null,
@@ -3221,8 +3220,7 @@
    "kind": "sym"
   },
   "ngeqslant": {
-   "alias": "gt.eq.not",
-   "kind": "alias-sym"
+   "kind": "sym"
   },
   "ngtr": {
    "alias": "gt.not",
@@ -3694,8 +3692,7 @@
    "kind": "alias-sym"
   },
   "preccurlyeq": {
-   "alias": "prec.eq",
-   "kind": "alias-sym"
+   "kind": "sym"
   },
   "preceq": {
    "alias": "prec.eq",
@@ -4065,8 +4062,7 @@
    "kind": "alias-sym"
   },
   "smallsmile": {
-   "alias": "\u2323",
-   "kind": "alias-sym"
+   "kind": "sym"
   },
   "smash": {
    "alias": null,
@@ -4252,8 +4248,7 @@
    "kind": "alias-sym"
   },
   "succcurlyeq": {
-   "alias": "succ.eq",
-   "kind": "alias-sym"
+   "kind": "sym"
   },
   "succeq": {
    "alias": "succ.eq",
@@ -4630,7 +4625,7 @@
    "kind": "alias-sym"
   },
   "tilde": {
-   "alias": "tilde",
+   "alias": null,
    "args": {
     "kind": "right",
     "pattern": {
@@ -4931,8 +4926,7 @@
    "kind": "alias-sym"
   },
   "varnothing": {
-   "alias": "nothing",
-   "kind": "alias-sym"
+   "kind": "sym"
   },
   "varphi": {
    "alias": "phi",
@@ -4943,8 +4937,7 @@
    "kind": "alias-sym"
   },
   "varpropto": {
-   "alias": "prop",
-   "kind": "alias-sym"
+   "kind": "sym"
   },
   "varrho": {
    "alias": "rho.alt",
@@ -4955,20 +4948,16 @@
    "kind": "alias-sym"
   },
   "varsubsetneq": {
-   "alias": "subset.neq",
-   "kind": "alias-sym"
+   "kind": "sym"
   },
   "varsubsetneqq": {
-   "alias": "\u2acb",
-   "kind": "alias-sym"
+   "kind": "sym"
   },
   "varsupsetneq": {
-   "alias": "supset.neq",
-   "kind": "alias-sym"
+   "kind": "sym"
   },
   "varsupsetneqq": {
-   "alias": "\u2acc",
-   "kind": "alias-sym"
+   "kind": "sym"
   },
   "vartheta": {
    "alias": "theta.alt",
@@ -4999,7 +4988,7 @@
    "kind": "alias-sym"
   },
   "vec": {
-   "alias": "arrow",
+   "alias": null,
    "args": {
     "kind": "right",
     "pattern": {
@@ -5077,7 +5066,7 @@
    "kind": "cmd"
   },
   "widehat": {
-   "alias": "hat",
+   "alias": null,
    "args": {
     "kind": "right",
     "pattern": {
@@ -5088,7 +5077,7 @@
    "kind": "cmd"
   },
   "widetilde": {
-   "alias": "tilde",
+   "alias": null,
    "args": {
     "kind": "right",
     "pattern": {

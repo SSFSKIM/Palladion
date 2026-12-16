@@ -23,6 +23,7 @@ import subprocess
 import sys
 
 from fontTools.pens.areaPen import AreaPen
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.recordingPen import RecordingPen
 from fontTools.pens.reverseContourPen import ReverseContourPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
@@ -69,7 +70,8 @@ RING_TEMPLATE = "openbullet"
 # (1.1, 1.45, 2.1 em); each list keeps only the variants of TeX's sizes, measured as TeX
 # measures them. `|` and `\|` reach TeX's 1.2 em by two repeats of cmex10 '014 / '015
 # (0.6 em each), which New Computer Modern has as a variant. Delimiters whose TeX sizes
-# New Computer Modern does not draw (/, \backslash, the arrows) are unchanged.
+# New Computer Modern does not draw are unchanged here: the arrows, and / and \backslash,
+# which change 9 gives glyphs of those sizes.
 TEX_SIZES = (1000, 1200, 1800, 2400, 3000)
 BAR_SIZES = (1000, 1200)
 DELIMITERS = {  # base glyph: TeX's sizes, each matched to the variant within TOLERANCE
@@ -93,6 +95,8 @@ TFM_SHA256 = {
     "cmsy10": "0ca13d421ac7133271aed7c935099ecf3d1d08ac9e15f81acb34a16564ab8a46",
     "cmsy7": "4f59bbf683e947c807158641621982dc83f55fec042fea7963d8ce9f9da98256",
     "cmsy5": "6b7dc18cba9ca8996d7b146f1ed78d9227577b26248083310fec227692198ca5",
+    "msam10": "3b54bde5cb0e0bd071eea7bc702ed3a1a284f786779ef8e75b06eba4104bb9f2",
+    "msbm10": "d9f5f519ec718e9dbccb8527c1f5d3b4a008dfb946377f97f71611b385d3d010",
 }
 # The style sizes of a 10 pt equation: text, script (7 pt) and scriptscript (5 pt), each
 # with the suffix of the font's `ssty` variant set at that size and the TFM size TeX loads.
@@ -193,6 +197,61 @@ TFM_CHARS = {
 # Computer Modern wind the other way from its other 332; their contours are reversed (the
 # glyph alone fills the same region). The generator checks that no part is left.
 REWOUND = ("divides.ex", "parallel.ex", "parallel.tp", "uni2980.ex", "uni2980.tp")
+# 9. A command LaTeX sets as a character of its own, where the library drew another
+# command's glyph (\nleqq as \leqq, \varnothing as \emptyset, \biggl/ as \Biggl/), gets a
+# glyph of its own: the TeX character's metrics (CHARWD as advance; the ink box of its Type
+# 1 outline, which the layout reads as the glyph's extent), drawn with the New Computer
+# Modern glyph of the nearest design mapped onto that box. The library draws the TeX
+# character's own outline there (cm-outlines.bin), so the stand-in's outline is never
+# seen; its box is what places the character. Symbols are reached by a private-use code
+# point (the library's command mapping, mitex-specs/latex/standard.typ) and stand where
+# TeX sets the character. The sizes of / and \backslash (cmex10's \big..\Bigg, 1.2, 1.8,
+# 2.4, 3.0 em, which New Computer Modern does not draw) replace the font's own variant
+# lists as change 4 cuts the other delimiters', each centred on the axis as TeX centres
+# it. \widehat and \widetilde start at cmex10's smallest wide accent: a glyph of their
+# own whose variants are TeX's three widths; TeX takes the widest that is no wider than
+# the base, Typst the first whose measurement reaches the target, so each variant is
+# measured at its successor's width less one unit (the library asks for the base's
+# width without Typst's 0.5 em short fall). Each is placed where TeX sets it, its accent
+# attachment the centre of its width.
+OWN = {  # glyph: (New Computer Modern glyph drawn, TeX font, position, code point)
+    "nleqq": ("uni2266_slash", "msbm10", 0o024, 0xEB00),
+    "ngeqq": ("uni2267_slash", "msbm10", 0o025, 0xEB01),
+    "nleqslant": ("uni2A7D_slash", "msbm10", 0o012, 0xEB02),
+    "ngeqslant": ("uni2A7E_slash", "msbm10", 0o013, 0xEB03),
+    "nsubseteqq": ("uni2AC5_slash", "msbm10", 0o042, 0xEB04),
+    "nsupseteqq": ("uni2AC6_slash", "msbm10", 0o043, 0xEB05),
+    "varsubsetneq": ("uni228A.alt", "msbm10", 0o040, 0xEB06),
+    "varsupsetneq": ("uni228B.alt", "msbm10", 0o041, 0xEB07),
+    "varsubsetneqq": ("uni2ACB.alt", "msbm10", 0o046, 0xEB08),
+    "varsupsetneqq": ("uni2ACC.alt", "msbm10", 0o047, 0xEB09),
+    "preccurlyeq": ("uni227C", "msam10", 0o064, 0xEB0A),
+    "succcurlyeq": ("uni227D", "msam10", 0o074, 0xEB0B),
+    "smallsmile": ("uni2323", "msam10", 0o140, 0xEB0C),
+    "varpropto": ("proportional", "msam10", 0o137, 0xEB0D),
+    "thicksim": ("similar", "msbm10", 0o163, 0xEB0E),
+    "thickapprox": ("approxequal", "msbm10", 0o164, 0xEB0F),
+    "varnothing": ("emptyset.alt", "msbm10", 0o077, 0xEB10),
+    "hslash": ("uni210F", "msbm10", 0o175, 0xEB11),
+}
+OWN_DELIMITERS = {  # base glyph: [(glyph, New Computer Modern glyph drawn, cmex10 position)]
+    "slash": [("slash.big", "slash.v1", 0o016), ("slash.Big", "slash.v2", 0o056),
+              ("slash.bigg", "slash.v3", 0o036), ("slash.Bigg", "slash.v4", 0o054)],
+    "backslash": [("backslash.big", "backslash.v1", 0o017), ("backslash.Big", "backslash.v2", 0o057),
+                  ("backslash.bigg", "backslash.v3", 0o037), ("backslash.Bigg", "backslash.v4", 0o055)],
+}
+OWN_ACCENTS = {  # code point: [(glyph, New Computer Modern glyph drawn, cmex10 position)], narrowest first
+    0xEB12: [("hatwide", "circumflexcmb.h1", 0o142), ("hatwider", "circumflexcmb.h3", 0o143),
+             ("hatwidest", "circumflexcmb.h6", 0o144)],
+    0xEB13: [("tildewide", "tildecomb.h1", 0o145), ("tildewider", "tildecomb.h3", 0o146),
+             ("tildewidest", "tildecomb.h6", 0o147)],
+}
+# The Type 1 fonts change 9 reads ink boxes from, as TeX Live 2026 ships them.
+PFB_SHA256 = {
+    "cmex10": "791b31aa1db8608d0144b3a40fc0fe53383a60f6b00d0e8fd9f06ac4a11df8cb",
+    "msam10": "f2e3b470b988a46272125e917531690d3c4d03ac7238f112b07337f972a537fa",
+    "msbm10": "d2121de7e7c14490a2d352e3b62e62882d6c300235464bfa577e6055696e6e62",
+}
 
 CMEX_OPS = {0o106: 0x2A06, 0o110: 0x222E, 0o112: 0x2A00, 0o114: 0x2A01, 0o116: 0x2A02,
             0o120: 0x2211, 0o121: 0x220F, 0o122: 0x222B, 0o123: 0x22C3, 0o124: 0x22C2,
@@ -539,6 +598,104 @@ def ring(font, wd, ht, dp, rule):
     return round(wd * 1000), draw
 
 
+def type1_ink(cache, name, code):
+    """The ink box (x0, y0, x1, y1) of a Type 1 character of TeX Live, in its font units
+    (1000 to the em), checked against the font's pinned hash."""
+    if name not in cache:
+        from fontTools.t1Lib import T1Font
+
+        path = subprocess.run(["kpsewhich", name + ".pfb"], capture_output=True, text=True, check=True).stdout.strip()
+        digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+        if digest != PFB_SHA256[name]:
+            sys.exit(f"make_palladion_math.py: {path} has sha256 {digest}, expected {PFB_SHA256[name]}")
+        t1 = T1Font(path)
+        cache[name] = (t1.getGlyphSet(), t1.font["Encoding"])
+    glyphs, encoding = cache[name]
+    pen = BoundsPen(glyphs)
+    glyphs[encoding[code]].draw(pen)
+    return pen.bounds
+
+
+def onto(font, source, box):
+    """`draw(pen)` of a glyph's outline mapped onto the box (x0, y0, x1, y1)."""
+    rec = RecordingPen()
+    font.getGlyphSet()[source].draw(rec)
+    pen = BoundsPen(font.getGlyphSet())
+    rec.replay(pen)
+    x0, y0, x1, y1 = pen.bounds
+    sx, sy = (box[2] - box[0]) / (x1 - x0), (box[3] - box[1]) / (y1 - y0)
+
+    def draw(out):
+        rec.replay(TransformPen(out, (sx, 0, 0, sy, box[0] - sx * x0, box[1] - sy * y0)))
+
+    return draw
+
+
+def own_glyphs(font):
+    """Change 9: the glyphs of OWN, OWN_DELIMITERS and OWN_ACCENTS, their code points, the
+    delimiters' variant lists and the accents' constructions."""
+    math_table = font["MATH"].table
+    tables = math_table.MathVariants
+    axis = math_table.MathConstants.AxisHeight.Value
+    metrics = {name: tfm(name) for name in ("msam10", "msbm10", "cmex10")}
+    ink, cmap = {}, {}
+
+    def made(glyph, source, tex, code, dy=0):
+        wd, ht, dp, _ = metrics[tex][code]
+        x0, y0, x1, y1 = type1_ink(ink, tex, code)
+        add_glyph(font, glyph, round(wd * 1000), onto(font, source, (x0, y0 + dy, x1, y1 + dy)))
+        return wd, ht, dp
+
+    for glyph, (source, tex, code, point) in OWN.items():
+        made(glyph, source, tex, code)
+        cmap[point] = glyph
+    vertical = tables.VertGlyphCoverage.glyphs
+    for base, sizes in OWN_DELIMITERS.items():
+        construction = tables.VertGlyphConstruction[vertical.index(base)]
+        first = construction.MathGlyphVariantRecord[0]
+        assert first.VariantGlyph == base and abs(first.AdvanceMeasurement - 1000) <= TOLERANCE, base
+        first.AdvanceMeasurement = 1000
+        records = [first]
+        for glyph, source, code in sizes:
+            # TeX centres a delimiter's box (CHARHT above the baseline, CHARDP below) on the axis
+            _, ht, dp, _ = metrics["cmex10"][code]
+            made(glyph, source, "cmex10", code, round(axis - (ht - dp) * 500))
+            record = copy.deepcopy(first)
+            record.VariantGlyph, record.AdvanceMeasurement = glyph, round((ht + dp) * 1000)
+            records.append(record)
+        construction.MathGlyphVariantRecord = records
+        construction.VariantCount = len(records)
+    accents = math_table.MathGlyphInfo.MathTopAccentAttachment
+    horizontal = tables.HorizGlyphCoverage.glyphs
+    for point, sizes in OWN_ACCENTS.items():
+        widths = []
+        for glyph, source, code in sizes:
+            wd, _, _ = made(glyph, source, "cmex10", code)
+            widths.append(round(wd * 1000))
+            record = copy.deepcopy(accents.TopAccentAttachment[0])
+            record.Value = round(wd * 500)
+            accents.TopAccentCoverage.glyphs.append(glyph)
+            accents.TopAccentAttachment.append(record)
+        construction = copy.deepcopy(tables.HorizGlyphConstruction[horizontal.index(sizes[0][1].split(".")[0])])
+        construction.GlyphAssembly = None
+        template = construction.MathGlyphVariantRecord[0]
+        construction.MathGlyphVariantRecord = []
+        for i, (glyph, _, _) in enumerate(sizes):
+            record = copy.deepcopy(template)
+            # measured at the next width less one unit, the last at its own (docstring of 9)
+            record.VariantGlyph = glyph
+            record.AdvanceMeasurement = widths[i + 1] - 1 if i + 1 < len(sizes) else widths[i]
+            construction.MathGlyphVariantRecord.append(record)
+        construction.VariantCount = len(sizes)
+        horizontal.append(sizes[0][0])
+        tables.HorizGlyphConstruction.append(construction)
+        cmap[point] = sizes[0][0]
+    tables = [t for t in font["cmap"].tables if t.isUnicode() and t.format in (4, 12)]
+    assert not any(set(cmap) & set(t.cmap) for t in tables), "a private-use code point the font already maps"
+    for table in tables:
+        table.cmap.update(cmap)
+
+
 def write_slots(path):
     """Every position of cmr10, cmmi10 and cmsy10 that change 6 does not correct, with why;
     a position with neither a character nor a reason stops the generator."""
@@ -596,6 +753,7 @@ def main(src, dst, record_path, kerns_path):
             kept.append(match[0])
         construction.MathGlyphVariantRecord = kept
         construction.VariantCount = len(kept)
+    own_glyphs(font)
 
     ssty = {base: list(alts) for base, alts in ssty.items()}
     widths, rows = script_metrics(font, ssty)
