@@ -1,0 +1,2 @@
+case hS-animate-fadeout REFUSED not-implemented:palladion/timeline/compile.py {'file': 'palladion/timeline/compile.py', 'line': 1120, 'qualname': 'Compiler._f1_cowrites', 'type': 'NotImplementedError', 'code': None} AnimationBuilder at <hS-animate-fadeout>:41 and FadeOut at <hS-animate-fadeout>:41 both write Dot 'g0' in the play at <hS-animate-fadeout>:41: under Manim's frame clock (Scene(frame_clock="manim")) this build does not draw an object two animations of one play write on one frame.
+clock manim
