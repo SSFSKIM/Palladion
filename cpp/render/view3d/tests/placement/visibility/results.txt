@@ -1,0 +1,40 @@
+interior area=1 exact=1
+subpixel area=0.0288 exact=0.0288
+unseen blocker area=0.9712 exact=0.9712
+corner area=0.02 exact=0.02
+crossA area=0.8125 exact=0.8125
+crossB area=0.6875 exact=0.6875
+tie area=0 exact=0
+touch area=0 exact=0
+checks passed
+interior refs=2 pointTests=8 depthTests=8 raw/live=15/15 pointArea=1 allArea=1 sampledArea=1 pairs=1 passes=0 sides=0 cuts=0 zCuts=0 pieces=1 peak=1/0/0 spill=0
+island refs=1 pointTests=4 depthTests=0 raw/live=0/0 pointArea=0 allArea=0.0288 sampledArea=0 pairs=0 passes=3 sides=11 cuts=6 zCuts=0 pieces=1 peak=1/3/4 spill=0
+hole refs=2 pointTests=8 depthTests=4 raw/live=15/15 pointArea=1 allArea=0.9712 sampledArea=1 pairs=1 passes=3 sides=11 cuts=6 zCuts=0 pieces=3 peak=3/13/5 spill=0
+wedge refs=2 pointTests=8 depthTests=8 raw/live=15/0 pointArea=0 allArea=0.02 sampledArea=0.02 pairs=1 passes=1 sides=4 cuts=2 zCuts=2 pieces=1 peak=1/4/5 spill=0
+crossA refs=2 pointTests=8 depthTests=8 raw/live=15/11 pointArea=0.75 allArea=0.8125 sampledArea=0.8125 pairs=1 passes=1 sides=4 cuts=2 zCuts=2 pieces=1 peak=1/4/4 spill=0
+crossB refs=2 pointTests=8 depthTests=8 raw/live=15/11 pointArea=0.75 allArea=0.6875 sampledArea=0.6875 pairs=1 passes=1 sides=4 cuts=2 zCuts=2 pieces=1 peak=1/4/4 spill=0
+fence1 refs=5 pointTests=20 depthTests=4 raw/live=15/15 pointArea=1 allArea=0.7056 sampledArea=1 pairs=4 passes=18 sides=72 cuts=19 zCuts=0 pieces=4 peak=4/16/4 spill=0
+fence2 refs=9 pointTests=36 depthTests=4 raw/live=15/15 pointArea=1 allArea=0.7056 sampledArea=1 pairs=8 passes=63 sides=252 cuts=49 zCuts=0 pieces=9 peak=9/36/4 spill=1
+fence4 refs=17 pointTests=68 depthTests=12 raw/live=15/0 pointArea=0 allArea=0.7056 sampledArea=0.8463555477 pairs=16 passes=282 sides=1128 cuts=150 zCuts=0 pieces=25 peak=25/100/4 spill=1
+fence8 refs=33 pointTests=132 depthTests=4 raw/live=15/15 pointArea=1 allArea=0.7056 sampledArea=1 pairs=32 passes=1572 sides=6288 cuts=537 zCuts=0 pieces=81 peak=81/324/5 spill=1
+fence16 refs=65 pointTests=260 depthTests=4 raw/live=15/15 pointArea=1 allArea=0.7056 sampledArea=1 pairs=64 passes=10248 sides=40992 cuts=1818 zCuts=0 pieces=289 peak=289/1156/5 spill=1
+w3d f17 320x180 submitted=993444 nearCountChange=0 projected=988654
+tileRefs=1082133 peakTile=16113 packedTileB=4332216 box=1943711 pointTests=7774844 depthTests=310143 active=35040 needsClip=25007 peakPixel=958 over64=9767
+opaque refs=61540 partial=47785 zero=18516 positive=59925 area=29018.89642 rawMiss=18063/702.3546732 liveMiss=18260/712.2982786 ghost=294.7438825 pointL1=3200.387529 noPass=13214 pairs=401939 passes=741342 sides=2763943 cuts=341187 zCuts=244 split=1382 pieces=60355 verts=183054 peakPieces/vertices/polygon/passes/pairs=48/207/9/7368/171 spill=1667 spillMiss=1405 spillArea=44.75107776 spillL1=33.53385989
+transparent refs=1727745 partial=1727159 zero=1543874 positive=1655661 area=44784.73739 rawMiss=1481810/30327.32009 liveMiss=1482484/30340.40648 ghost=278.6378373 pointL1=60819.11072 noPass=586 pairs=3182669 passes=6874934 sides=26952458 cuts=9787516 zCuts=1660 split=24257 pieces=1657043 verts=5683062 peakPieces/vertices/polygon/passes/pairs=15/63/10/1624/172 spill=3851 spillMiss=1524 spillArea=34.33530049 spillL1=47.27030915
+drawPixel groups=65173 mass=73803.63381 absent=1134 missingArea=79.9918005 pointL1=570.821663
+maskFlags=21770 missedClip=3237 missedDrawL1=15.63419804 conservativeFlags=25007 replayRefs=1779252 flagDepthPairs=4743 flagBytes=7200
+block=1 keys=1082133 packedB=4332216 triangleVisits=1082133
+block=16 keys=99990 packedB=403644 triangleVisits=1599812
+block=64 keys=51076 packedB=207988 triangleVisits=3268414
+block=256 keys=37778 packedB=154796 triangleVisits=9670538
+block=1000000 keys=599 packedB=6080 triangleVisits=592203746
+rays xy=152,76 box=970 worstDraw=0.0001050003319 halfDelta=0.0004469791124
+rays xy=160,90 box=497 worstDraw=0.0002723780691 halfDelta=0.001744571634
+rays xy=134,63 box=45 worstDraw=2.157274359e-11 halfDelta=2.157296564e-11
+rays xy=176,103 box=131 worstDraw=2.157252155e-11 halfDelta=2.157296564e-11
+rays xy=212,56 box=60 worstDraw=8.740326475e-06 halfDelta=2.66258967e-05
+rays xy=94,115 box=117 worstDraw=7.135070312e-12 halfDelta=7.135070312e-12
+rays xy=143,83 box=746 worstDraw=5.09885461e-05 halfDelta=0.0001327279828
+rays xy=191,125 box=125 worstDraw=2.157252155e-11 halfDelta=2.157296564e-11
+rays xy=240,143 box=2 worstDraw=7.135070312e-12 halfDelta=7.135070312e-12
