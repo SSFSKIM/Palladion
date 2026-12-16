@@ -21,7 +21,7 @@ from .test_schedule_golden import BUILDS, golden_calls
 # A play that suspends an updater's object calls it on the play's copies under this clock, which
 # the loop meets before the hold (the hold's refusal is the default clock's).
 COPY = r"is called on a live copy of <(Dot|Square)>, which a bake does not draw yet"
-HOLD = r"suspends it within its window: a bake does not step around a hold yet\.$"
+HOLD = r"suspends it within its window: a bake does not step around a hold yet\. "
 READ = (r"BAKE_ANIMATED_READ: the updater \w+ at \S+\.py:\d+ writes translation of Dot from .*, which reads .*, a "
         r"value another clip animates before or within the bake's window")
 GROUP = r"this build does not draw an object two members of one group write"

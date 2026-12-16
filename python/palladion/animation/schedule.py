@@ -862,7 +862,8 @@ def _segments(compiler, clock: _Clock, h, timed: list) -> list:
 
 class _Lists:
     """Where `h` is on Manim's scene lists (`on_lists`, asked once, and only for a write the
-    lists can show: a stateful one, clause 5), as each of its attachment windows is cut to them: one that
+    lists can show: a stateful one, clause 5, or one stepped only on screen, `steps_on_screen`),
+    as each of its attachment windows is cut to them: one that
     meets no known span emits nothing (never on, or attached wholly while off); one that
     meets one steps over the two's intersection; one that meets two covers a return,
     refused. Where the model stops before `h` first comes on, a call on the handle is

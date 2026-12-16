@@ -138,37 +138,72 @@ def trail(point, *, during, keep: int | None = None, dissipating_time: float | N
     return out
 
 
+def _update_path(traced_point_func, m) -> None:
+    """Manim's `TracedPath.update_path` on the hidden holder: steps it to the point
+    `traced_point_func()` gives. Each write is the point alone, so the updater is stateless for
+    every rule the emitter applies (a play that suspends the path freezes it as Manim's does),
+    and it is marked to step only while the path is on the scene (`steps_on_screen`): its
+    samples begin at the path's `add`, as Manim's do. Manim's `dt` is not taken: the trail's
+    `keep` is the dissipation. A module function with the traced function bound
+    (`functools.partial`): the updater trace rebinds what a partial holds, so a bound method
+    reads the trace's view of its object, and an author's function is traced through, its
+    captured names rebound."""
+    p = traced_point_func()
+    m.set_value(ComplexValue(p[0], p[1]))
+
+
+class _TracedPoint(ComplexValueTracker):
+    """A TracedPath's hidden holder, named in a message by the path that holds it."""
+
+    def __repr__(self) -> str:
+        path = self.__dict__.get("_path")
+        return f"the point {path!r} traces" if path is not None else "a TracedPath's traced point"
+
+
 class TracedPath(Owner):
     """Manim's `TracedPath` (`animation/changing.py` of Manim CE 0.20.1): the path
     `traced_point_func()` has taken, a line to where it is at each frame, from the frame it
     is on the scene. `dissipating_time` keeps the last that many seconds of it
     (`dissipation_keep`). Drawn as the native trail (`trail`): a `StepTrail` of a hidden
     holder, a member of its own, which an updater (the emitter's) steps to the point. The
-    samples are in the scene's coordinates, so the path is added at the top of the scene,
-    as Manim's is. Its stroke is Manim's (`stroke_width=2`, white). `TracedPath.trail` is the
-    native form, `trail`."""
+    holder draws nothing and takes no paint: a style set on the path, or on a group that
+    holds it, reaches the path and the members an author added, never the holder. The samples
+    are in the scene's coordinates, so the path is added at the top of the scene, as Manim's
+    is. Its stroke is Manim's (`stroke_width=2`, white). `TracedPath.trail` is the native
+    form, `trail`."""
 
     _VECTOR = True  # Manim's TracedPath is a VMobject
     trail = staticmethod(trail)
 
     def __init__(self, traced_point_func, stroke_width: float = 2, stroke_color=WHITE,
                  dissipating_time: float | None = None, *, stroke_opacity: float = 1.0, key: str | None = None):
+        from palladion.animation.updaters import SDK_SITE, steps_on_screen
+        from palladion.expr import call_site
+
         if not callable(traced_point_func):
             raise TypeError(f"TracedPath traces a function of nothing that gives a point, not "
                             f"{type(traced_point_func).__name__}")
-        holder = ComplexValueTracker(0)
-
-        def update_path(m):
-            p = traced_point_func()
-            m.set_value(ComplexValue(p[0], p[1]))
-
+        holder = _TracedPoint(0)
+        holder.node.type_name = "TracedPoint"
+        update_path = steps_on_screen(functools.partial(_update_path, traced_point_func))
+        # what a refusal names it by: Manim's name, and the author's line that made the path
+        update_path.__name__ = "update_path of the TracedPath"
+        update_path.__dict__[SDK_SITE] = call_site()
         holder.add_updater(update_path)
         resolver = None if dissipating_time is None else functools.partial(dissipation_keep, dissipating_time)
-        node = N.StepTrail(holder.node, keep=0, resolver=resolver, key=key, type_name="TracedPath")
+        # a path no frame samples (a play holds it for all its time on the scene) draws nothing, as Manim's
+        node = N.StepTrail(holder.node, keep=0, resolver=resolver, key=key, type_name="TracedPath",
+                           unstepped_is_empty=True)
         super().__init__(node, holder)
+        holder.__dict__["_path"] = self
+        self._holder = holder
         self.traced_point_func, self.dissipating_time = traced_point_func, dissipating_time
         self.set_fill(opacity=0.0, family=False)
         self.set_stroke(stroke_color, stroke_width, stroke_opacity, family=False)
+
+    def _style_members(self) -> list:
+        holder = self.__dict__["_holder"]  # the real one: a view's copy of this handle's record holds it too
+        return [m for m in self._submobjects if m.__dict__.get("_real", m) is not holder]
 
 
 __all__ = ["TracedPath"]

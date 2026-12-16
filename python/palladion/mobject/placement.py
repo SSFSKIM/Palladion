@@ -1097,13 +1097,36 @@ def _expression_carriers(handle, what: str, by) -> None:
             shown = f"an expression ({by._shown()})" if is_expr(by) else by
             base = (f" For the number the tracker holds when this line runs (what Manim's `get_value()` gives "
                     f"here), {what} by `tracker.base`." if is_expr(by) and _reads_tracker(by) else "")
+            if _made_as_expression_path(m):
+                form = (f"a constant path, chosen when it was made. For a {what} that follows the value, make it an "
+                        f"expression path when it is made, `{type(m).__name__}(..., expression_points=True)`, whose "
+                        f"{what} takes expressions; or animate the {what} on the timeline (`mob.animate.{what}(...)`).")
+            else:
+                form = (f"a {type(m).__name__} is not made as an expression path (it takes no `expression_points`), "
+                        f"so it takes a {what} by numbers only: give the {what} numbers, or animate it on the "
+                        f"timeline with numbers (`mob.animate.{what}(...)`).")
             file, line = X.call_site()
             raise ExpressionEditRefused(
                 "MANIM_FORM_UNSUPPORTED",
-                f"{what} by {shown} makes the points of {m!r} vary, and its points are numbers: a constant path, "
-                f"chosen when it was made. For a {what} that follows the value, make it an expression path when it "
-                f"is made, `{type(m).__name__}(..., expression_points=True)`, whose {what} takes expressions; or "
-                f"animate the {what} on the timeline (`mob.animate.{what}(...)`).{base}", file, line)
+                f"{what} by {shown} makes the points of {m!r} vary, and its points are numbers: {form}{base}",
+                file, line)
+
+
+def _made_as_expression_path(m) -> bool:
+    """Whether `m`'s class makes an expression path given `expression_points=True`: a path
+    (`VMobject`) whose constructor takes the keyword, by name or through `**kwargs`. A typeset
+    or a glyph is placed by its node's transform and takes no such keyword."""
+    import inspect
+
+    from .vmobject import VMobject
+
+    if not isinstance(m, VMobject):
+        return False
+    try:
+        params = inspect.signature(type(m)).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "expression_points" or p.kind is p.VAR_KEYWORD for p in params)
 
 
 def _turn_by_expression(angle):

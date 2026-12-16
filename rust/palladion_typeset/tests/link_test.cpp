@@ -214,6 +214,33 @@ TEST(TypesetC, PaddedTextLeafBoxHoldsItsContent) {
   }
 }
 
+// A text's line gap sets its baselines that far apart; a negative or non-finite gap, and a
+// gap on a layout leaf, are invalid requests.
+TEST(TypesetC, ALineGapSetsTheBaselinesApart) {
+  PldTsRequest reqs[4] = {text("one\ntwo"), text("one\ntwo"), text("one\ntwo"), text("one\ntwo")};
+  reqs[0].line_gap = 1.35;
+  reqs[1].line_gap = -1.0;
+  reqs[2].line_gap = NAN;
+  PldTsResults* out = nullptr;
+  ASSERT_EQ(pld_typeset(reqs, 4, &out), PLD_TS_OK);
+  const PldTsContent& c = out->results[0].content;
+  ASSERT_EQ(out->results[0].status, PLD_TS_OK) << view(out->results[0].message);
+  EXPECT_NEAR(c.items[c.item_count - 1].transform[5], -1.35f, 1e-5) << "the last glyph sits on the second line";
+  EXPECT_EQ(c.height, 0.0f) << "every line's top edge is its baseline";
+  EXPECT_EQ(out->results[1].status, PLD_TS_ERR_INVALID);
+  EXPECT_EQ(out->results[2].status, PLD_TS_ERR_INVALID);
+  EXPECT_EQ(out->results[3].status, PLD_TS_OK) << "0, the face's own gap";
+  pld_typeset_free(out);
+
+  PldTsRequest leaf = text("one\ntwo");
+  leaf.line_gap = 1.35;
+  const PldTsLayoutNode nodes[2] = {node(PLD_TS_NONE, "display: flex", nullptr), node(0, "", &leaf)};
+  PldTsRequest req = layout_of(nodes, 2);
+  ASSERT_EQ(pld_typeset(&req, 1, &out), PLD_TS_OK);
+  EXPECT_EQ(out->results[0].status, PLD_TS_ERR_INVALID) << "a layout leaf takes no gap";
+  pld_typeset_free(out);
+}
+
 // A unitless 0 is a length where CSS takes a length.
 TEST(TypesetC, UnitlessZeroIsALength) {
   PldTsRequest leaf = text("x");

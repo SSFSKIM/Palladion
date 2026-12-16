@@ -132,6 +132,9 @@ extern "C" {
 #endif
 
 /* Bumped on any change to this file's types or semantics.
+ *   7: PldTsRequest gained line_gap, the distance between a text's baselines. A request
+ *      whose line_gap is 0 returns what version 6 returned, byte for byte. Every other
+ *      type is version 6's.
  *   6, since K3.h: PldTsItem gained ink, the item's exact ink box (PldTsContent.ink is
  *      the union of the items' boxes). A shape's outline is in its own frame with its
  *      position in the item's transform (version 5 drew it in the content's frame with
@@ -180,7 +183,7 @@ extern "C" {
  *      design, with its bold and italic) and text inside equations (\text and its kin)
  *      is set in it; PldTsContent.ink is exact (version 2 bounded control points, so its
  *      box could be larger than the ink). Every version-2 type is unchanged. */
-#define PLD_TS_ABI_VERSION 6u
+#define PLD_TS_ABI_VERSION 7u
 
 /* "No index": a root's parent, an unattributed item's node and source range. */
 #define PLD_TS_NONE 0xFFFFFFFFu
@@ -241,6 +244,11 @@ typedef struct PldTsRequest {
                           keeps its lines. */
   const PldTsLayoutNode* nodes; /* layout: the tree, node 0 first */
   size_t node_count;
+  double line_gap;     /* text: the distance from each line's baseline to the next, in em;
+                          0 sets the lines at the face's own gap. Negative or non-finite is
+                          PLD_TS_ERR_INVALID, and so is a gap on a layout leaf. With a gap,
+                          every line's top and bottom edges are its baseline, so the
+                          result's height above its first baseline is 0. */
 } PldTsRequest;
 
 /* A layout node. Node 0 is the root (parent PLD_TS_NONE); every other node names an

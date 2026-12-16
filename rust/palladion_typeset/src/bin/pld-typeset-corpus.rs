@@ -82,6 +82,7 @@ fn typeset_c(tex: &str) -> (i32, String, usize, usize, [f32; 3]) {
         wrap_width: 0.0,
         nodes: std::ptr::null(),
         node_count: 0,
+        line_gap: 0.0,
     };
     let mut out: *mut PldTsResults = std::ptr::null_mut();
     // SAFETY: one valid request; `out` receives the arena, freed below.
@@ -429,7 +430,7 @@ fn text_request<'a>(req: &'a Value, text: &'a str) -> Result<palladion_typeset::
         Value::Null => false,
         i => i.as_bool().ok_or("italic")?,
     };
-    Ok(palladion_typeset::TextRequest { text, family, weight, italic, wrap: None })
+    Ok(palladion_typeset::TextRequest { text, family, weight, italic, wrap: None, line_gap: None })
 }
 
 /// Ink of each equation or text read from stdin, one JSON line out per line in (see

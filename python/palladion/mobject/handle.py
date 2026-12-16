@@ -75,6 +75,23 @@ def _bare_carrier(handle, manim_kwargs: dict) -> None:
     Group.__init__(handle)
     if manim_kwargs.get("name") is not None:
         handle.name = manim_kwargs["name"]
+    if manim_kwargs.get("color") is not None:  # its own, read back as Manim's attribute is; no member takes it
+        from palladion.theme.colors import ManimColor
+
+        from .style import _ExpressionColor, _given_channels, _paint_color
+
+        color = manim_kwargs["color"]
+        # sRGB channels with an expression among them, given or read back (another carrier's colour): the paint
+        # setters', which ManimColor.parse reads as a list of colours, or as numbers
+        if isinstance(color, _ExpressionColor) or _given_channels(color) is not None:
+            parsed = _paint_color(color)
+        else:
+            parsed = ManimColor.parse(color)  # Manim's: one colour, or a list of them
+        if not isinstance(parsed, list):
+            handle.set_color(parsed, family=False)
+        handle.__dict__["_manim_color"] = parsed  # what `color` and `get_color()` give until a colour is set
+    if manim_kwargs.get("z_index") is not None:
+        handle.z_index = manim_kwargs["z_index"]
 
 
 class Mobject(Placement, StyleMixin):
@@ -96,7 +113,8 @@ class Mobject(Placement, StyleMixin):
         points of its own, is an empty `Group` here: `Mobject()` gives one, as does
         `Mobject(color=..., name=..., dim=..., target=..., z_index=...)` with Manim's
         keywords, which on a carrier with no points draw nothing in Manim either (its own
-        colour and z-index are not its members', and nothing else of it is drawn). A
+        colour and z-index read back, as Manim's attributes do, and are not its members';
+        nothing else of it is drawn). A
         subclass's `super().__init__()` with no node stays Manim's idiom (MANIM_IDIOM)."""
         if node is None and type(self) is Mobject:
             _bare_carrier(self, manim_kwargs)

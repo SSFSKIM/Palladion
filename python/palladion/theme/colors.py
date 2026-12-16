@@ -120,11 +120,14 @@ class ColorRefused(DiagnosticError, TypeError):
 
 
 def _refuse_expression_channels(value) -> None:
-    """A `ManimColor` holds numbers: one given channels that are expressions is refused, naming
-    the form a colour that follows a value takes."""
+    """A `ManimColor` holds numbers: one given channels that vary (an expression that reads
+    time, a runtime input, a domain parameter or a loop leaf) is refused, naming the form a
+    colour that follows a value takes. A constant expression is the number it is, read as the
+    numbers beside it are (floats, or bytes)."""
     from palladion.expr import Expr, call_site
 
-    if not any(isinstance(x, Expr) for x in (value.reshape(-1) if isinstance(value, np.ndarray) else value)):
+    if not any(isinstance(x, Expr) and (x.has_time or x.has_runtime_input or x.has_param or x.has_loop)
+               for x in (value.reshape(-1) if isinstance(value, np.ndarray) else value)):
         return
     file, line = call_site()
     raise ColorRefused(
@@ -133,6 +136,17 @@ def _refuse_expression_channels(value) -> None:
         "given channels that are expressions. A colour that follows a value is its three sRGB channels in [0, 1] "
         "given where the colour goes: `set_fill(color=(r, g, b))`, `set_stroke(color=(r, g, b))`, "
         "`set_color((r, g, b))`, or `color=(r, g, b)` at construction", file, line)
+
+
+def _constants_as_numbers(value):
+    """`value` with each constant expression replaced by its number (a float, as an expression
+    holds it); every other item keeps its type, so the float-or-byte reading is the numbers'."""
+    from palladion.expr import Expr, Op
+
+    items = list(value.reshape(-1)) if isinstance(value, np.ndarray) else list(value)
+    if not any(isinstance(x, Expr) for x in items):
+        return value
+    return [(x.value if x.op == Op.Const else float(x)) if isinstance(x, Expr) else x for x in items]
 
 
 class ManimColor(Color):
@@ -161,6 +175,7 @@ class ManimColor(Color):
             if n not in (3, 4):
                 raise ValueError(f"ManimColor only accepts lists/tuples/arrays of length 3 or 4, not {n}")
             _refuse_expression_channels(value)
+            value = _constants_as_numbers(value)
             if _floats(value):
                 rgba = (*(float(x) for x in value[:3]), float(value[3]) if n == 4 else alpha)
             else:

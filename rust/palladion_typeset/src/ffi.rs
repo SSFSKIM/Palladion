@@ -7,7 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{Batch, Content, ErrorKind, LayoutNode, Leaf, Output, Request, TextRequest};
 
-pub const ABI_VERSION: u32 = 6;
+pub const ABI_VERSION: u32 = 7;
 
 pub const PLD_TS_MATH: u32 = 1;
 pub const PLD_TS_TEXT: u32 = 2;
@@ -42,6 +42,7 @@ pub struct PldTsRequest {
     pub wrap_width: f32,
     pub nodes: *const PldTsLayoutNode,
     pub node_count: usize,
+    pub line_gap: f64,
 }
 
 #[repr(C)]
@@ -389,13 +390,26 @@ unsafe fn text_request<'a>(r: &PldTsRequest, standalone: bool) -> Result<TextReq
     let text = unsafe { borrow(r.source) }.ok_or("source is not UTF-8")?;
     let font = unsafe { borrow(r.font) }.ok_or("font is not UTF-8")?;
     let weight = u16::try_from(r.weight).map_err(|_| format!("weight {}", r.weight))?;
+    let line_gap = line_gap(r.line_gap)?;
+    if line_gap.is_some() && !standalone {
+        return Err("a text with a line gap is not a layout leaf: its box's top is its first baseline".into());
+    }
     Ok(TextRequest {
         text,
         family: (!font.is_empty()).then_some(font),
         weight,
         italic: r.flags & PLD_TS_TEXT_ITALIC != 0,
         wrap: if standalone { wrap_width(r.wrap_width)? } else { None },
+        line_gap,
     })
+}
+
+/// 0 is the face's own gap; a negative or non-finite gap is an invalid request.
+fn line_gap(g: f64) -> Result<Option<f64>, String> {
+    if !g.is_finite() || g < 0.0 {
+        return Err(format!("line gap {g} em"));
+    }
+    Ok((g > 0.0).then_some(g))
 }
 
 /// 0 is "no wrap"; a negative or non-finite width is an invalid request.
@@ -607,6 +621,7 @@ mod tests {
             wrap_width: 0.0,
             nodes,
             node_count,
+            line_gap: 0.0,
         };
         let leaf = req(PLD_TS_TEXT, std::ptr::null(), 0);
         let node = |parent, leaf: *const PldTsRequest| PldTsLayoutNode {

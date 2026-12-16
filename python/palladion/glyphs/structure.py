@@ -400,6 +400,8 @@ class TypesetToolProvider(MeasureProvider):
             key = request.source
         elif request.kind == "text":
             key = ("text", request.source, request.font_family, request.weight, request.italic)
+            if request.line_gap:  # in the key only when set: 0 (or -0.0) is the face's own gap, as unset
+                key += (("line_gap", request.line_gap),)
         else:
             raise NotImplementedError(f"no structure of a {request.kind} request")
         got = self._cache.get(key)

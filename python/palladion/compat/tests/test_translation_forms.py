@@ -112,6 +112,26 @@ def test_a_scale_by_a_trackers_value_at_construction_names_the_trackers_number_a
     assert "tracker.base" not in text and "`Square(..., expression_points=True)`" in text, text
 
 
+def test_a_scale_of_a_typeset_by_a_value_names_only_the_forms_a_typeset_takes() -> None:
+    from palladion.animation.tests import signed
+    from palladion.mobject import RecordedBoxes
+
+    t = palladion.ValueTracker(1.5)
+    for make, provider in ((lambda: palladion.Text("x"), RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))),
+                           (lambda: palladion.MathTex("x^2 + y"), signed.signed())):
+        with using_measure_provider(provider):
+            m = make()
+            text = _refused(lambda: m.scale(t.get_value()))
+            assert "expression_points=True" not in text, text  # a typeset takes no such keyword
+            assert "`mob.animate.scale(...)`" in text and "scale by `tracker.base`" in text, text
+            # the remedies, as worded: the tracker's number now, or the scale animated with a number
+            now, later = make().scale(t.base), make()
+            scene = Scene(fps=30)
+            scene.add(now, later)
+            scene.timeline = Sequential(later.animate.scale(2.0), Wait(1 / 30))
+            assert scene.to_wire()
+
+
 def test_a_rectangle_whose_width_and_height_are_expressions_builds_and_follows_them() -> None:
     t = palladion.ValueTracker(1.0)
     w = np.maximum(1e-3, 0.8 * t.get_value())
@@ -159,20 +179,155 @@ def test_a_manim_colour_of_expressions_is_refused_naming_the_channels_form() -> 
     _builds(palladion.Square().set_fill(color=(t.get_value(), 0.2, 0.3), opacity=1))
 
 
+def test_a_colour_that_follows_a_value_is_kept_through_a_style_copy() -> None:
+    t = palladion.ValueTracker(0.25)
+    rgb = (t.get_value(), 0.2, 0.3)
+    src = palladion.Square().set_fill(color=rgb, opacity=1).set_stroke(color=rgb)
+    copied = palladion.Circle().match_style(src)
+    restyled = palladion.Circle().set_style(**src.get_style())
+    for m in (copied, restyled):
+        assert m.get_fill_color()[0] is rgb[0] and m.get_stroke_color()[0] is rgb[0]
+    with using_measure_provider(_per_group()):
+        # a following number's slots take its paint by a style copy as they are made
+        num = palladion.DecimalNumber(t.get_value(), value_range=(0, 9), color=rgb)
+        _builds(num, copied, restyled)
+        glyphs = _glyph_nodes(num)
+        assert glyphs and all(tuple(g.base("fill_color"))[0] is rgb[0] for g in glyphs)
+
+
+def test_a_constant_expression_among_a_colours_channels_is_the_number_it_is() -> None:
+    from palladion import expr as X
+
+    # a ManimColor reads it as the float it holds, beside the numbers as they are: floats in [0, 1]
+    # (RGB and RGBA), or bytes where a number beside it is an integer, as for (255, 128, 0)
+    assert palladion.ManimColor((X.const(1.0), 0.2, 0.3)) == palladion.ManimColor((1.0, 0.2, 0.3))
+    assert palladion.ManimColor((X.const(1.0), 0.2, 0.3, X.const(0.5))) == palladion.ManimColor((1.0, 0.2, 0.3, 0.5))
+    assert palladion.ManimColor(np.array([X.const(1.0), 0.2, 0.3], dtype=object)) == palladion.ManimColor((1.0, 0.2, 0.3))
+    assert palladion.rgb_to_color((X.const(1.0), 0.2, 0.3)) == palladion.rgb_to_color((1.0, 0.2, 0.3))
+    assert palladion.ManimColor((X.const(255), 128, 0)) == palladion.ManimColor((255, 128, 0))
+    assert palladion.rgb_to_color((X.const(255), 128, 0)) == palladion.rgb_to_color((255, 128, 0))
+    # a shape's colour of channels that are constant is a colour like any other, not a gradient
+    sq = palladion.Square().set_fill(color=(X.const(0.5), 0.2, 0.3), opacity=1)
+    assert tuple(sq.get_fill_color()) == pytest.approx((0.5, 0.2, 0.3))
+    scalar = palladion.Square().set_fill(color=np.array([np.float32(0.5), X.const(0.2), 0.3], dtype=object), opacity=1)
+    assert tuple(scalar.get_fill_color()) == pytest.approx((0.5, 0.2, 0.3))
+    t = palladion.ValueTracker(0.25)
+    ramp = np.linspace(t.get_value(), 1, 4)
+    assert isinstance(ramp[-1], X.Expr) and not ramp[-1].has_time  # numpy's endpoint: a constant expression
+    made = [palladion.Square().set_fill(color=(v, 0.2, 0.3), opacity=1) for v in ramp]
+    assert tuple(made[-1].get_fill_color()) == pytest.approx((1.0, 0.2, 0.3))
+    assert made[0].get_fill_color()[0] is ramp[0]
+    _builds(sq, scalar, *made)
+
+
+
+def test_a_bare_mobjects_colour_of_channels_with_an_expression_reads_back_and_builds() -> None:
+    # `Mobject(color=(r, g, b))`, the channels' form at construction, on Manim's bare carrier: its
+    # own colour, read back as given (a constant expression as the number it is), which a shape
+    # takes as its colour and builds
+    from palladion import expr as X
+
+    t = palladion.ValueTracker(0.25)
+    follows = palladion.Mobject(color=(t.get_value(), 0.2, 0.3))
+    r, g, b = follows.color
+    assert isinstance(r, X.Expr) and (g, b) == (0.2, 0.3)
+    assert tuple(follows.get_color()) == tuple(follows.color)
+    constant = palladion.Mobject(color=(X.const(1.0), 0.2, 0.3))
+    assert constant.color == palladion.ManimColor((1.0, 0.2, 0.3))
+    dot = palladion.Dot(color=follows.color)
+    assert dot.get_color()[0] is r
+    again = palladion.Mobject(color=follows.color)  # one carrier's colour read back, given to another
+    assert again.color[0] is r and tuple(again.color)[1:] == (0.2, 0.3)
+    _builds(follows, constant, dot, again, palladion.Dot(color=constant.color), palladion.Dot(color=again.color))
+
 # -- a text's line spacing ------------------------------------------------------------------
 
-def test_text_line_spacing_other_than_manims_default_is_refused_on_several_lines_naming_the_default() -> None:
+def test_text_line_spacing_sets_the_distance_between_its_baselines() -> None:
+    from palladion.mobject import RecordedBoxes
+
+    t = palladion.ValueTracker(0.5)
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+        # Manim's (1 + s) * 0.75 em, baseline to baseline: the text's line gap
+        spaced = palladion.Text("a\nb", line_spacing=0.8)
+        assert spaced.node.style.line_gap == pytest.approx(1.35)
+        assert palladion.Text("a\nb", line_spacing=palladion.expr.const(0.8)).node.style.line_gap == pytest.approx(1.35)
+        # Manim's default, given or not, and one line whatever its spacing: no gap, the face's own
+        plain = [palladion.Text("a\nb"), palladion.Text("a\nb", line_spacing=-1), palladion.Text("a\nb", line_spacing=0.3),
+                 palladion.Text("ab", line_spacing=0.8), palladion.Text("ab", line_spacing=t.get_value())]
+        assert all(m.node.style.line_gap is None for m in plain)
+        # a spacing that varies, or one below -1, is refused by name, never read
+        text = _refused(lambda: palladion.Text("a\nb", line_spacing=t.get_value()))
+        assert "varies" in text and "a number" in text, text
+        assert "above -1" in _refused(lambda: palladion.Text("a\nb", line_spacing=-1.5))
+        # the remedy, as worded
+        _builds(spaced, *plain, palladion.Text("a\nb", line_spacing=t.base))
+
+
+def test_a_multiline_text_without_a_spacing_writes_and_asks_the_bytes_it_always_did() -> None:
+    """Unset means unchanged: a default Text of several lines writes no line gap into its package's
+    TextStyle and sends none in its measure request, so both are the bytes they were before the
+    field existed, whether Manim's default is given or not."""
+    from palladion.client import wire_fb as w
+    from palladion.client.client import encode_measure, measure_item
+    from palladion.ir import container, schema_fb as fb
     from palladion.mobject import RecordedBoxes
 
     with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
-        text = _refused(lambda: palladion.Text("a\nb", line_spacing=0.8))
-        assert "1.35 em" in text and "without `line_spacing`" in text, text
-        # one line: the spacing moves nothing, so it builds; Manim's default, given or not, builds
-        made = [palladion.Text("ab", line_spacing=0.8), palladion.Text("a\nb", line_spacing=-1),
-                palladion.Text("a\nb", line_spacing=0.3)]
-        # the remedy, as worded
-        made.append(palladion.Text("a\nb"))
-        _builds(*made)
+        made = [palladion.Text("one\ntwo"), palladion.Text("one\ntwo", line_spacing=-1),
+                palladion.Text("one\ntwo", line_spacing=0.3)]
+        scene = Scene()
+        scene.add(*made)
+        scene.timeline = Wait(0.5)
+        buf = scene.to_wire()
+    pkg = fb.ScenePackage.GetRootAs(container.read(buf).ir, 0)
+    nodes = [pkg.Composition().Nodes(i) for i in range(pkg.Composition().NodesLength())]
+    texts = [n for n in nodes if n.KindType() == fb.NodeKind.Text]
+    assert len(texts) == 3
+    for n in texts:
+        t = fb.Text()
+        t.Init(n.Kind().Bytes, n.Kind().Pos)
+        assert t.Style()._tab.Offset(12) == 0  # TextStyle's field 4, line_gap: absent
+    asked = [encode_measure([measure_item(m._request())]) for m in made]
+    assert asked[0] == asked[1] == asked[2]
+    assert w.MeasureRequest.GetRootAs(asked[0], 0).Items(0)._tab.Offset(18) == 0  # MeasureItem's line_gap: absent
+
+
+def test_an_explicit_line_gap_of_zero_is_unset_at_every_boundary() -> None:
+    """A direct SDK caller's `line_gap=0.0` (or -0.0) is the face's own gap: the package's TextStyle,
+    the measure request and the structure cache key are the unset text's."""
+    import dataclasses
+
+    from palladion.client.client import encode_measure, measure_item
+    from palladion.core import Text as CoreText
+    from palladion.core.nodes import TextStyle
+    from palladion.glyphs.structure import TypesetToolProvider
+    from palladion.ir import container, schema_fb as fb
+    from palladion.mobject import RecordedBoxes
+    from palladion.mobject.typeset import TypesetRequest
+
+    styles = [TextStyle(line_gap=g) for g in (None, 0.0, -0.0)]
+    written = []
+    for st in styles:
+        with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+            scene = Scene()
+            scene.add(palladion.Mobject(CoreText("one\ntwo", style=st)))
+            scene.timeline = Wait(0.5)
+            buf = scene.to_wire()
+        pkg = fb.ScenePackage.GetRootAs(container.read(buf).ir, 0)
+        nodes = [pkg.Composition().Nodes(i) for i in range(pkg.Composition().NodesLength())]
+        t = fb.Text()
+        node = next(n for n in nodes if n.KindType() == fb.NodeKind.Text)
+        t.Init(node.Kind().Bytes, node.Kind().Pos)
+        written.append(t.Style()._tab.Offset(12))
+    assert written == [0, 0, 0]  # TextStyle's line_gap: absent for each
+    requests = [TypesetRequest("text", "one\ntwo", line_gap=g) for g in (None, 0.0, -0.0)]
+    assert len({encode_measure([measure_item(r)]) for r in requests}) == 1
+    asked = []
+    provider = TypesetToolProvider("unused")
+    provider._ask = lambda item: asked.append(item) or dataclasses.make_dataclass("S", ["ink"])((0, 0, 1, 1))
+    for r in requests:
+        provider.structure(r)
+    assert len(asked) == 1  # one cache key for the three
 
 
 # -- a traced path ----------------------------------------------------------------------------
@@ -195,6 +350,38 @@ def test_a_traced_path_is_manims_traced_path_over_the_native_trail() -> None:
     trail = m.types.index("TracedPath")
     holder = next(i for i, p in enumerate(m.parents) if p == trail)
     assert m.clips(holder, fb.PropertyId.Value), "the holder's value is stepped to the point"
+
+
+def test_a_traced_path_takes_a_style_directly_and_through_a_group() -> None:
+    dot = palladion.Dot()
+    path = palladion.TracedPath(dot.get_center)
+    path.set_stroke(palladion.RED).set_color(palladion.BLUE).set_opacity(0.5)
+    assert tuple(path.get_stroke_color()) == tuple(palladion.BLUE) and path.get_stroke_opacity() == 0.5
+    group = palladion.VGroup(path, dot).set_color(palladion.GREEN).set_z_index(2)
+    assert tuple(path.get_stroke_color()) == tuple(palladion.GREEN) and path.z_index == 2
+    path.match_style(palladion.Square().set_stroke(palladion.YELLOW))
+    copied = palladion.Square().match_style(path)  # the path's own style, as Manim's path has no members
+    assert tuple(path.get_stroke_color()) == tuple(copied.get_stroke_color()) == tuple(palladion.YELLOW)
+    path.fade(0.5)
+    _builds(group)
+
+
+def test_a_traced_paths_style_reaches_the_members_an_author_added_and_never_its_holder() -> None:
+    dot = palladion.Dot()
+    path = palladion.TracedPath(dot.get_center)
+    before, after = palladion.Dot(), palladion.Dot()
+    path.add(after)  # after the hidden holder
+    path.add_to_back(before)  # before it
+    path.set_color(palladion.RED).set_opacity(0.5).set_z_index(2)
+    for m in (before, after):
+        assert tuple(m.get_color()) == tuple(palladion.RED) and m.get_fill_opacity() == 0.5 and m.z_index == 2
+    group = palladion.VGroup(path, dot).set_color(palladion.GREEN)
+    assert tuple(before.get_color()) == tuple(after.get_color()) == tuple(palladion.GREEN)
+    path.match_style(palladion.VGroup(palladion.Square().set_stroke(palladion.YELLOW),
+                                      palladion.Circle().set_stroke(palladion.BLUE)))  # paired member by member
+    assert tuple(before.get_stroke_color()) == tuple(palladion.YELLOW)
+    assert tuple(after.get_stroke_color()) == tuple(palladion.BLUE)
+    _builds(group)
 
 
 def test_a_traced_path_under_manims_frame_clock_is_refused_as_every_updater_is() -> None:

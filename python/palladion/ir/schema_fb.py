@@ -2341,8 +2341,18 @@ class TextStyle(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # A Text's distance from one line's baseline to the next, in em (Manim's
+    # `Text(line_spacing=s)` is (1 + s) * 0.75). Absent (0) sets the lines at the face's own
+    # gap, as a text without it always was. Finite and not negative; an Equation ignores it.
+    # TextStyle
+    def LineGap(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def TextStyleStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def TextStyleAddFontFamily(builder, fontFamily):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(fontFamily), 0)
@@ -2355,6 +2365,9 @@ def TextStyleAddWeight(builder, weight):
 
 def TextStyleAddItalic(builder, italic):
     builder.PrependBoolSlot(3, italic, 0)
+
+def TextStyleAddLineGap(builder, lineGap):
+    builder.PrependFloat64Slot(4, lineGap, 0.0)
 
 def TextStyleEnd(builder):
     return builder.EndObject()

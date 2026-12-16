@@ -423,14 +423,26 @@ def test_a_group_holding_an_old_character_is_refused_before_anything_changes(fak
     assert d.get_left()[0] == pytest.approx(left, abs=1e-12)
 
 
-def test_what_can_fail_fails_before_the_tree_changes(fake) -> None:
+def test_what_can_fail_fails_before_the_tree_changes(fake, monkeypatch) -> None:
     from palladion.expr import time
     d = Integer(12)
-    d.node.fill_color = (time(), 0, 0)  # a character's paint cannot be read
+    d.node.fill_color = (time(), 0, 0)  # a paint that follows a value, which the new characters take
     before = _state_without_reads(d)
-    with pytest.raises(Exception, match="TIME_VARYING_READ"):
+    asked = fake._get
+
+    def failing(request):
+        if request.source == "{3}{4}{5}":
+            raise RuntimeError("the provider failed")
+        return asked(request)
+
+    monkeypatch.setattr(fake, "_get", failing)
+    with pytest.raises(Exception, match="the provider failed"):
         d.set_value(345)
     assert _state_without_reads(d) == before
+    monkeypatch.undo()
+    d.set_value(345)
+    assert texts(d) == ["3", "4", "5"]
+    assert all(c.base("fill_color")[0].has_time for c in d.node.children)
     e = Integer(12)
     e.include_background_rectangle = True
     with pytest.raises(NotImplementedError, match="include_background_rectangle"):

@@ -107,8 +107,15 @@ class MeasureItem(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # MeasureItem
+    def LineGap(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def MeasureItemStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def MeasureItemAddKind(builder, kind):
     builder.PrependUint8Slot(0, kind, 1)
@@ -130,6 +137,9 @@ def MeasureItemAddWrapWidth(builder, wrapWidth):
 
 def MeasureItemAddStructure(builder, structure):
     builder.PrependBoolSlot(6, structure, 0)
+
+def MeasureItemAddLineGap(builder, lineGap):
+    builder.PrependFloat64Slot(7, lineGap, 0.0)
 
 def MeasureItemEnd(builder):
     return builder.EndObject()

@@ -36,7 +36,7 @@ fn the_items_mode_prints_the_librarys_own_ink_box_for_each_item() {
     ]);
     let requests = [
         Request::Math(tex),
-        Request::Text(TextRequest { text, family: None, weight: 0, italic: true, wrap: None }),
+        Request::Text(TextRequest { text, family: None, weight: 0, italic: true, wrap: None, line_gap: None }),
     ];
     let mut compared = 0;
     for (reply, request) in replies.iter().zip(requests) {

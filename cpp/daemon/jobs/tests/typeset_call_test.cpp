@@ -27,12 +27,13 @@ namespace S = palladion::schema;
 namespace {
 
 std::uint32_t text(et::Package& p, bool math, std::string source, double size, std::string font = "",
-                   std::uint32_t weight = 400, bool italic = false, bool tex = false) {
+                   std::uint32_t weight = 400, bool italic = false, bool tex = false, double line_gap = 0) {
   S::TextStyleT style;
   style.font_size = size;
   style.font_family = std::move(font);
   style.weight = weight;
   style.italic = italic;
+  style.line_gap = line_gap;
   S::NodeKindUnion k;
   if (math) {
     S::EquationT e;
@@ -151,6 +152,35 @@ TEST(TypesetCall, AnAskIsTheStagesRequestAndReadsOnlyTheNode) {
     EXPECT_EQ(a.request.source.ptr, a.source.data());
     EXPECT_EQ(a.request.font.ptr, a.font.data());
   }
+}
+
+TEST(TypesetCall, ATextsLineGapIsItsRequestsAndOnlyAText) {
+  et::Package p;
+  text(p, false, "one\ntwo", 0.3);                                       // none: the face's own gap
+  text(p, false, "one\ntwo", 0.3, "", 400, false, false, 1.35);          // a gap
+  text(p, true, "x", 0.3, "", 400, false, false, 1.35);                   // an equation reads none
+  p.t().root = p.seq({p.frames(2)});
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = p.wire();
+  std::optional<ir::PackageBuild> b = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(b && ir::validate_stage(*b, d)) << et::messages(d);
+  EXPECT_EQ(detail::typeset_ask(b->view(), 1)->request.line_gap, 0.0);
+  EXPECT_EQ(detail::typeset_ask(b->view(), 2)->request.line_gap, 1.35);
+  EXPECT_EQ(detail::typeset_ask(b->view(), 3)->request.line_gap, 0.0);
+  ASSERT_TRUE(jobs::typeset_stage(*b, d)) << et::messages(d);
+}
+
+TEST(TypesetCall, ANegativeLineGapIsRefusedByName) {
+  et::Package p;
+  text(p, false, "one\ntwo", 0.3, "", 400, false, false, -1.0);
+  p.t().root = p.seq({p.frames(2)});
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = p.wire();
+  std::optional<ir::PackageBuild> b = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(b && ir::validate_stage(*b, d)) << et::messages(d);
+  EXPECT_FALSE(jobs::typeset_stage(*b, d));
+  EXPECT_NE(et::messages(d).find("line_gap must be a number of em that is not negative"), std::string::npos)
+      << et::messages(d);
 }
 
 // Every text the stage set, rewritten from the stage's own contents: one at a time, or in one batch.

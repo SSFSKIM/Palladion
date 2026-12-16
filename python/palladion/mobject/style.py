@@ -112,22 +112,25 @@ class _ExpressionColor(Color):
         return f"Color(({', '.join(repr(c) for c in self)}))"
 
 
-def _expression_triple(c) -> bool:
-    """Whether `c` is a colour given as its three sRGB channels with an expression among them."""
+def _given_channels(c):
+    """`c`'s three channels where it is a colour given as its three sRGB channels with an
+    expression among them, each constant expression as its number and the rest as given (the
+    numbers' reading, float or byte, is the colour's own); else None."""
     if isinstance(c, Color) or not isinstance(c, (list, tuple, np.ndarray)) or len(c) != 3:
-        return False
-    channels = [fold(x) for x in np.asarray(c, dtype=object).reshape(-1)] if isinstance(c, np.ndarray) else \
-        [fold(x) for x in c]
-    if len(channels) != 3 or not any(is_expr(v) for v in channels):
-        return False
-    return all(is_expr(v) or (isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool))
-               for v in channels)
+        return None
+    flat = list(np.asarray(c, dtype=object).reshape(-1)) if isinstance(c, np.ndarray) else list(c)
+    if len(flat) != 3 or not any(is_expr(x) for x in flat):
+        return None
+    channels = [fold(x) if is_expr(x) else x for x in flat]
+    if not all(is_expr(v) or (isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool))
+               for v in channels):
+        return None
+    return channels
 
 
-def _expression_color(c) -> Color:
-    """The colour of three sRGB channels in [0, 1], some of them expressions (a number outside
-    [0, 1] is refused, as `Color` refuses it)."""
-    channels = [fold(x) for x in (np.asarray(c, dtype=object).reshape(-1) if isinstance(c, np.ndarray) else c)]
+def _expression_color(channels) -> Color:
+    """The colour of three sRGB channels in [0, 1], some of them expressions that vary (a number
+    outside [0, 1] is refused, as `Color` refuses it)."""
     for v in channels:
         if not is_expr(v) and not 0.0 <= float(v) <= 1.0:
             raise ValueError("a colour that follows a value is its three sRGB channels in [0, 1], each a number "
@@ -138,11 +141,14 @@ def _expression_color(c) -> Color:
 def _paint_color(c) -> Color:
     if isinstance(c, _ExpressionColor):  # already one (a setter hands its value to `apply_style`)
         return c
-    if _expression_triple(c):  # a colour that follows a value: its sRGB channels, on the node as they are
-        return _expression_color(c)
+    channels = _given_channels(c)
+    if channels is not None:
+        if any(is_expr(v) for v in channels):  # a colour that follows a value: its sRGB channels, on the node
+            return _expression_color(channels)
+        return _color(tuple(channels))  # every expression constant: the numbers they are, a colour like any other
     if isinstance(c, (list, tuple)) and c and not isinstance(c, Color) and not isinstance(c[0], (int, float)):
-        if len(c) == 1:
-            return BLACK if c[0] is None else _color(c[0])
+        if len(c) == 1:  # Manim's list of one colour (`get_style()`, what `match_style` passes)
+            return BLACK if c[0] is None else _paint_color(c[0])
         raise NotImplementedError("a gradient of colours across one shape is not drawn by the package yet: "
                                   "colour its parts, or use set_color_by_gradient on a group")
     return _color(c)
@@ -188,6 +194,12 @@ class StyleMixin:
         # other than 0 is not drawn by the package yet.
         self._background = {"color": BLACK, "width": 0.0, "opacity": 1.0}
         self.background_image = None
+
+    def _style_members(self) -> list:
+        """The members a style setter reaches with `family=True` (and `match_style` pairs):
+        the submobjects, as Manim's family walk takes them. An owner whose member is drawn
+        through and never painted (a trail's stepped holder) leaves it out."""
+        return self._submobjects
 
     def _paints(self) -> bool:
         node = self.node
@@ -264,8 +276,10 @@ class StyleMixin:
     # -- setters ---------------------------------------------------------------------------
     def set_fill(self, color=None, opacity=None, family: bool = True):
         _guard_family(self, family)
+        if color is not None:
+            self.__dict__.pop("_manim_color", None)
         if family:
-            for s in self._submobjects:
+            for s in self._style_members():
                 s.set_fill(color, opacity, family)
         if color is not None:
             self._set_paint("fill_color", color)
@@ -275,10 +289,12 @@ class StyleMixin:
 
     def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
         _guard_family(self, family)
+        if color is not None and not background:
+            self.__dict__.pop("_manim_color", None)
         if background and width is not None and (is_expr(fold(width)) or fold(width) != 0):
             _pending("a background stroke", "C2's stroke layers")
         if family:
-            for s in self._submobjects:
+            for s in self._style_members():
                 s.set_stroke(color, width, opacity, background, family)
         if background:
             record = self._background_record()
@@ -339,7 +355,7 @@ class StyleMixin:
     def match_style(self, vmobject, family: bool = True):
         self.set_style(**vmobject.get_style(), family=False)
         if family:
-            submobs1, submobs2 = self._submobjects, vmobject._submobjects
+            submobs1, submobs2 = self._style_members(), vmobject._style_members()
             if len(submobs1) == 0:
                 return self
             if len(submobs2) == 0:
@@ -368,7 +384,7 @@ class StyleMixin:
         self.set_stroke(opacity=factor * self.get_stroke_opacity(), family=False)
         self.set_background_stroke(opacity=factor * self.get_stroke_opacity(background=True), family=False)
         if family:
-            for s in self._submobjects:
+            for s in self._style_members():
                 s.fade(darkness, family)
         return self
 
@@ -378,7 +394,7 @@ class StyleMixin:
             new_color = mm.interpolate_color(self.get_color(), _color(color), alpha)
             self.set_color(_computed(new_color), family=False)
         if family:
-            for s in self._submobjects:
+            for s in self._style_members():
                 s.fade_to(color, alpha)
         return self
 
@@ -433,7 +449,7 @@ class StyleMixin:
     def set_z_index(self, z_index_value, family: bool = True):
         _guard_family(self, family)
         if family:
-            for s in self._submobjects:
+            for s in self._style_members():
                 s.set_z_index(z_index_value, family=family)
         self.z_index = z_index_value
         return self
@@ -537,6 +553,9 @@ class StyleMixin:
         return bool(self.get_stroke_width()) and any(self.get_stroke_opacities())
 
     def get_color(self) -> Color:
+        own = self.__dict__.get("_manim_color")  # a bare carrier's colour as Manim parsed it (`_bare_carrier`)
+        if own is not None:
+            return own
         if np.all(np.array([float(self.get_fill_opacity())]) == 0):
             return self.get_stroke_color()
         return self.get_fill_color()
