@@ -173,15 +173,16 @@ TEST(Overlay2dCalibratePlan, SmallChunksIdentifyTheFixedTerm) {
       per_dispatch.push_back({p.cpu.run[col("fixed")], p.cpu.run[col(kDepthThreadCommands)],
                               p.cpu.run[col(kDepthThreadDataWords)]});
   EXPECT_EQ(column_rank(per_dispatch), 3u);
-  // Each list row alike, over its own points: two or more such shapes, and its per-dispatch columns separate.
+  // Each list row alike, over its own points of chunks of a few groups (growing, or deep and tiled: a deep shape's
+  // long K = 12 run is no reading of B): two or more growing ones, and its per-dispatch columns separate.
   for (Row row : kListRows) {
     SCOPED_TRACE(row_name(row));
     const std::vector<std::string> cols = per_dispatch_columns(row), names = column_names(row);
     std::set<std::string> shapes;
     std::vector<std::vector<std::uint64_t>> pd;
     for (const Planned& p : planned(row)) {
-      if (!p.point.growing || p.point.chunk_groups > 4) continue;
-      shapes.insert(p.point.shape);
+      if (!p.point.k || p.point.chunk_groups > 4) continue;
+      if (p.point.growing) shapes.insert(p.point.shape);
       std::vector<std::uint64_t> x;
       for (const std::string& c : cols) x.push_back(p.cpu.run[std::size_t(std::find(names.begin(), names.end(), c) - names.begin())]);
       pd.push_back(x);

@@ -42,13 +42,18 @@ inline graph::Cost candidate_row(const graph::check::CostCalibration& fit, gpu::
 }
 
 /// The rows a candidate is lowered under: production's for both classes, `r`'s replaced by the candidate, under the
-/// form that row is a template of (the boundary cut for a list row).
+/// form that row is a template of (the boundary cut for a list row). A list row's other list takes a STAND-IN row of a
+/// femtosecond a group, which is not judged: production's would refuse a deep frame whose one group of the other list
+/// its provisional figure prices past the bound.
 inline Options candidate_options(const graph::Cost& candidate, Row r) {
   Options o;
   o.form = r == Row::Fused ? ResolveForm::Fused : ResolveForm::Boundary;
+  graph::Cost other;
+  other.unit = graph::Cost::Fs::fs(1);
   for (const CostRow& production : cost_rows()) {
     CostRow c = production;
-    (r == Row::Fused ? c.cost : r == Row::Simple ? c.simple : c.complex) = candidate;
+    if (r == Row::Fused) c.cost = candidate;
+    else (r == Row::Simple ? c.simple : c.complex) = candidate, (r == Row::Simple ? c.complex : c.simple) = other;
     o.costs.push_back(c);
   }
   return o;
@@ -61,8 +66,9 @@ inline std::string u128(unsigned __int128 v) {
   return s;
 }
 
-/// A dispatch bound no chunk reaches (1,000 s): plan_charges lowers each frame uncut.
-inline constexpr std::uint64_t kUncutNs = 1'000'000'000'000ull;
+/// The loosest dispatch bound apple_tile holds (25 ms): plan_charges lowers each frame at it, so the frame is cut as
+/// little as the class allows (each chunk is priced at the units it was measured at whatever the plan cuts).
+inline constexpr std::uint64_t kUncutNs = 25'000'000;
 
 struct PlanCharge {
   std::size_t input = 0;  // the point's index in the row's points (TightCharge::input)
@@ -139,9 +145,8 @@ inline std::vector<PlanCharge> plan_charges(gpu::Device& dev, const graph::check
       continue;
     }
     const CalPoint& pt = plan[sit->plan];
-    // Lowered uncut (dispatch_ns past any chunk): each chunk is priced at the units it was measured at, whatever the plan
-    // cuts, and a list row's candidate beside production's other row never has the frame refused for a dispatch the
-    // bound cannot keep short (the other list's row is not the one judged).
+    // Lowered at the loosest bound (kUncutNs): each chunk is priced at the units it was measured at, whatever the plan
+    // cuts.
     FrameSetup f(dev, reg, point_frame(pt), [](const ir::Hash&) { return std::span<const std::uint8_t>{}; }, true,
                  graph::Answer::Keep, 1, pt.width, pt.height, {{"dispatch_ns", kUncutNs}}, warmed, pt.wide_w);
     if (!f.error.empty()) {

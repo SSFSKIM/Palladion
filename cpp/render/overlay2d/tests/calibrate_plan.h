@@ -191,10 +191,12 @@ inline std::vector<CalPoint> calibration_plan() {
       // The boundary cut's rows read the per-dispatch terms from one list's points alone (the fused row read them across
       // both): tiny chunks of each list at depths apart, and of each list's data-word depth apart from its commands
       // (simple: stripes at n 1, two words a thread; complex: shallow crossing, deep stripes, and stripes under fills).
+      // The deep ones are not growing: their K = 12 runs pass a millisecond, and a long shape's intercept, noisy, would
+      // drag B low (B is the least qualifying reading), which the fixed term then absorbs.
       {"stripes", 1, 64, 4, 4, k3, true},
       {"crossing_full", 2, 64, 4, 4, k3, true},
-      {"stripes", 32, 64, 2, 2, k3, true},
-      {"stripes", 8, 64, 2, 2, k3, true, 24},
+      {"stripes", 32, 64, 2, 2, k3},
+      {"stripes", 8, 64, 2, 2, k3, false, 24},
       // Groups alone, and the fixed term against them (g up to 32,768).
       {"solid", 1, 64, 1024, 32, k3},
       {"solid", 1, 64, 8192, 64, big},
