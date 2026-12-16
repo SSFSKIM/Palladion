@@ -3,7 +3,7 @@ V5's M1 page, section 1a's stage 1): the updaters the tracer cannot follow, run 
 the author's own objects once per call Manim makes, and played back from what they wrote.
 
 **Which scenes bake.** A scene is a bake scene when an updater does not trace (the admission
-refuses it, any clause but 2, whose carrier has no node to write) or when it holds a `Do` and
+refuses it, including a group carrier with no node of its own) or when it holds a `Do` and
 an updater (the stage page's section 1, item 1: found at the compile, before any probe). A
 bake scene runs *every* updater the schedule calls in the bake, in Manim's update order, so no
 traced updater ever runs beside a baked call or a `Do`. On the default clock an updater is
@@ -91,6 +91,7 @@ class Track:
     frames: tuple
     values: tuple
     site: tuple | None = None
+    live: tuple = ()  # (item index, start frame, end frame) of each play replaced by this track
 
 
 @dataclass(frozen=True)
@@ -881,14 +882,20 @@ def _attached(handles, items) -> bool:
 
 def takes(compiler, handles, error) -> bool:
     """Whether the admission's refusal `error` makes the scene a bake scene (cause (a)): any
-    updater that does not trace, but one whose carrier has no node on a tree the compile writes
-    (clause 2), and a read of V3's that is not built (`WaitsForV3`)."""
+    updater that does not trace, except a carrier missing from the emitted trees and a read of
+    V3's that is not built (`WaitsForV3`). A nodeless group can write on its members' trees."""
     from palladion.ir.diagnostics import DiagnosticError
 
     from .updaters import Inadmissible, WaitsForV3
 
-    if isinstance(error, WaitsForV3) or isinstance(error, Inadmissible) and error.clause == 2:
+    if isinstance(error, WaitsForV3):
         return False
+    if isinstance(error, Inadmissible) and error.clause == 2:
+        from palladion.mobject.collection import Group
+
+        # A Group has no node, but its own call can write its members' nodes.
+        if not any(isinstance(h, Group) for h in handles):
+            return False
     if not isinstance(error, (UpdaterRefused, DiagnosticError)):  # the trace's and the admission's refusals
         return False  # alone: anything else is not a verdict on the updater, and stands
     return plan(compiler, handles, cause=error)
@@ -907,7 +914,6 @@ def _begin(compiler, handles, items, dos, cause) -> None:
     for d in dos:
         _placed(sched.clock, d)
     runs = list(sched.produce(handles))
-    _refuse_blocked(compiler, sched, runs, handles, items)
     cuts = None if manim else _cuts(sched, runs)
     if manim:
         _refuse_unkeyed(sched, items)
@@ -933,89 +939,11 @@ def _begin(compiler, handles, items, dos, cause) -> None:
                 raise RuntimeError(f"internal: a bake's track names node {t.node}, and this compile has "
                                    f"{len(p.by_index)}")
             _declare_stepped(compiler, p.by_index[t.node], t.prop)
+            for i, _, _ in t.live:
+                if not 0 <= i < len(compiler.items):
+                    raise UpdaterRefused("The two builds name different plays. Keep the same timeline in both runs.")
+                compiler.live(p.by_index[t.node], t.prop, compiler.items[i])
 
-
-def _refuse_blocked(compiler, sched, runs, handles, items) -> None:
-    """Manim's `Mobject.update` returns at an object whose own updating is suspended, before it
-    reaches its members: an updater under an ancestor suspended alone is never called there.
-    Before the timeline, head 1's refusal (`updaters._refuse_blocked`), on either clock; on
-    the timeline, a `SuspendUpdating(..., recursive=False)` of an ancestor of a handle whose
-    updaters run after it, refused by name: the bake would call them."""
-    from .schedule import _Pt, _segments
-    from .updaters import _refuse_blocked as blocked
-
-    seen: set = set()
-    for run in runs:
-        h = run.handle
-        if id(h) in seen:
-            continue
-        seen.add(id(h))
-        blocked(h, handles, _segments(compiler, sched.clock, h, sched.timed[id(h)])[1])
-    for it in items:
-        if it.kind != "suspend" or it.recursive:
-            continue
-        at = _Pt(it, "start")
-        for run in runs:
-            h = run.handle
-            if h is it.mobject or not any(m is h for m in it.mobject.get_family()):
-                continue
-            if sched.clock.le(run.end, at) and not sched.clock.same(run.end, at):
-                continue  # its updaters stop before the suspension
-            fn = run.entries[0][1]
-            raise UpdaterRefused(
-                f"{it._text()} at {_where(it.site)} suspends {it.mobject!r}'s own updating alone, and {h!r} under it "
-                f"has an updater ({_updater_name(fn)}) that runs after it: Manim's update of {it.mobject!r} returns "
-                f"before it reaches {h!r} while {it.mobject!r} stays suspended, so Manim does not call "
-                f"{_updater_name(fn)} there, and this build would.")
-    _refuse_under_suspended(compiler, sched, runs, handles, items)
-
-
-def _refuse_under_suspended(compiler, sched, runs, handles, items) -> None:
-    """However an ancestor's suspension began (its own call or item, recursive or not, or an
-    ancestor's of its own), a run of a member's updaters over a span where the ancestor's own
-    updating stays suspended is refused by name: Manim's update of the ancestor returns there
-    before it reaches the member, whatever the member's own state (a member resumed alone)."""
-    from .schedule import END, _timed
-
-    clock = sched.clock
-    manim = compiler.frame_clock == "manim"
-
-    def before(a, b):
-        return clock.le(a, b) and not clock.same(a, b)
-
-    tops, ids = [], set()
-    for x in [*handles, *(it.mobject for it in items if it.kind in ("suspend", "resume"))]:
-        if id(x) not in ids:
-            ids.add(id(x))
-            tops.append(x)
-    spans: dict = {}  # id(ancestor) -> [(start, end, the event that suspends it)]
-    timed = _timed(clock, tops, manim)  # one walk of the timeline for every candidate
-    for a in tops:
-        events = timed.get(id(a), [])
-        out, opened = [], None
-        for e, at in events:
-            if e.kind == "suspend" and opened is None:
-                opened = (at, e)
-            elif e.kind == "resume" and opened is not None:
-                out.append((opened[0], at, opened[1]))
-                opened = None
-        if opened is not None:
-            out.append((opened[0], END, opened[1]))
-        spans[id(a)] = [(s0, s1, e) for s0, s1, e in out if before(s0, s1)]
-    for run in runs:
-        h = run.handle
-        for a in tops:
-            if a is h or not spans[id(a)] or not any(m is h for m in a.get_family()):
-                continue
-            for s0, s1, e in spans[id(a)]:
-                if before(s0, run.end) and before(run.start, s1):
-                    _, fn, site = run.entries[0]
-                    verb = "SuspendUpdating" if e.item else "suspend_updating"
-                    raise UpdaterRefused(
-                        f"{_updater_name(fn)}, attached to {h!r} at {_where(site)}, runs while {a!r} above it is "
-                        f"suspended (the {verb} at {_where(e.site)}): Manim's update of {a!r} returns before it "
-                        f"reaches {h!r} while {a!r} stays suspended, so Manim does not call {_updater_name(fn)} "
-                        "there, and this build would.")
 
 
 def _cuts(sched, runs) -> list:
@@ -1096,7 +1024,9 @@ def emit(compiler, handles) -> bool:
         _PLAIN.compiler = compiler  # for the completed compile's facts (`_Compiled`)
         return True
     if p.recording:
-        raise _Recorded(_Loop(compiler, p).run())
+        from . import bake_lifecycle
+
+        raise _Recorded(bake_lifecycle.record(compiler, p))
     _play(compiler, p)
     return True
 
@@ -2173,6 +2103,8 @@ def _guards(who):
                           "has a fixed set of nodes.", site)
 
     def made(self, *args, **kwargs):
+        if getattr(_CALL.family, "initializing", None) is self:
+            return real[(Mobject, "__init__")](self, *args, **kwargs)
         refuse(f"makes a {class_name(self)}")
 
     def class_name(self) -> str:
@@ -2232,7 +2164,9 @@ def _guards(who):
     Item.__init__ = item
     _STEP.who = who
     try:
-        with _latching(who):
+        from .bake_scratch import constructors
+
+        with _latching(who), constructors(_CALL.family):
             yield
     finally:
         for (c, n), f in real.items():
@@ -2818,7 +2752,7 @@ class _Loop:
                                        n.clips() or any(_varies(v) for v in n._props.values()))}
 
     def run(self) -> Samples:
-        p, sched = self.p, self.p.sched
+        p = self.p
         index = self.index = {id(r): i for i, r in enumerate(p.runs)}
         self.place = {**_run_places(p), **_do_places(p)}
         self.frames = [_run_frames(p, i) for i in range(len(p.runs))]
@@ -2834,7 +2768,7 @@ class _Loop:
         self.made_at_line = {id(x): [fn for _, fn in made_at_the_line(x)] for x in fam if made_at_the_line(x)}
         for k in range(last + 1):
             self.working.frame = k
-            calls = [rc for rc in sched.frame_calls(k, windows) if self._due(rc[1])]
+            calls = self._frame_calls(k, windows)
             cut = next((j for j, (_, c) in enumerate(calls)
                         if c.side == "after" or c.phase == "first_frame"), len(calls))
             self._calls(calls[:cut], index, k, BEFORE)
@@ -2874,6 +2808,9 @@ class _Loop:
                               f"an animation changes, {follows}: the scene does not show the value read once the "
                               f"step writes. {_remedy('written')}", site)
 
+    def _frame_calls(self, k, windows):
+        return [rc for rc in self.p.sched.frame_calls(k, windows) if self._due(rc[1])]
+
     def _due(self, c) -> bool:
         """Whether the loop makes call `c`: every call but one of the script's at the line
         (CALL_UPDATER, BODY_RESUME at frame 0) that was made there (`updaters._call_now`); one
@@ -2901,6 +2838,20 @@ class _Loop:
                         return fn
         return None
 
+    def _bound(self, run, c, steps, k):
+        if c.bound is not run.handle:  # refused before the call runs: nothing is read or served on a copy
+            from .updaters import _play
+
+            play = getattr(c.bound, "play", None)
+            what = "a play" if play is None else f"{_play(play)} at {_where(getattr(play, 'site', None))}"
+            raise UpdaterRefused(f"{_updater_name(steps[0][0])} is called at frame {k} on the copy of "
+                                 f"{run.handle!r} that {what} animates (Manim runs the updaters of an object a "
+                                 "play animates on that play's copies of it), and this build does not run a "
+                                 "step on an animation's copy. Take the updater off the object for that play: "
+                                 "RemoveUpdater before it and AddUpdater after it (this also changes what Manim "
+                                 "draws: the object stops following during that play).")
+        return run.handle, steps
+
     def _calls(self, calls, index, k, side) -> None:
         def at(c):  # a call an item makes at the instant stands where that item stands among the boundary's
             if c.side is not None or c.phase not in (CALL_UPDATER, BODY_RESUME):
@@ -2921,17 +2872,7 @@ class _Loop:
             self.working.side = at(c)
             self.working.reader = _updater_name(steps[0][0])
             self.working.phase = c.phase
-            if c.bound is not run.handle:  # refused before the call runs: nothing is read or served on a copy
-                from .updaters import _play
-
-                play = getattr(c.bound, "play", None)
-                what = "a play" if play is None else f"{_play(play)} at {_where(getattr(play, 'site', None))}"
-                raise UpdaterRefused(f"{_updater_name(steps[0][0])} is called at frame {k} on the copy of "
-                                     f"{run.handle!r} that {what} animates (Manim runs the updaters of an object a "
-                                     "play animates on that play's copies of it), and this build does not run a "
-                                     "step on an animation's copy. Take the updater off the object for that play: "
-                                     "RemoveUpdater before it and AddUpdater after it (this also changes what Manim "
-                                     "draws: the object stops following during that play).")
+            handle, steps = self._bound(run, c, steps, k)
             self.current = (run, k)
             # the key's frame part: the call's frame less its run's first frame, both solved on the
             # frame grid (whole frames: no rounding of the bake's own), so a play or a wait before
@@ -2942,7 +2883,7 @@ class _Loop:
             # two such calls at one place apart
             where = at(c)
             tag = "body" if isinstance(where, tuple) and where[0] == "body" else repr(where)
-            writes = self.builder.call(run.handle, steps, k, self.place[id(run)] + (tuple(repr(g.key) for g in group),
+            writes = self.builder.call(handle, steps, k, self.place[id(run)] + (tuple(repr(g.key) for g in group),
                                                                                     tag),
                                        k - self.frames[index[id(run)]][0])
             self._refuse_held(run, k)  # also where the call wrote nothing
@@ -3190,6 +3131,10 @@ def _play(compiler, p: _Plan) -> None:
                                  f"{t.frames[1]}, and this compile solves {f0} to {f1}: the two runs of the script "
                                  "differ.")
         node = p.by_index[t.node]
+        for i, start, end in t.live:
+            it = compiler.items[i]
+            if _frames(compiler, it, "a play replaced by a bake") != (start, end) or not f0 <= start < end <= f1:
+                raise UpdaterRefused("A play moved between the two builds. Keep its timing the same in both runs.")
         fn = a.entries[0][1]
         site = t.site
         pa = a.start if p.cuts is None else p.cuts[t.start][0]

@@ -121,35 +121,22 @@ def test_a_removal_and_reattachment_at_one_point_stay_two_windows_cut_to_the_lis
 
 # -- an ancestor whose own updating is suspended -------------------------------------------------
 
-_BLOCKED = (r"is under VGroup\(<Dot key='c'>\), whose own updating the suspend_updating at test_bake_faithful\.py:\d+ leaves "
-            r"suspended: Manim's update of VGroup\(<Dot key='c'>\) returns before it reaches <Dot key='c'>")
-
-
+@pytest.mark.parametrize("how", ["line", "item"])
 @pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_an_updater_under_an_ancestor_suspended_alone_is_refused(pld_ir, clock):
-    c = dot("c")
-    a = VGroup(c)
-    c.add_updater(shift_right)
-    a.suspend_updating(recursive=False)
-    s = Scene(fps=FPS, frame_clock=clock)
-    s.add(a)
-    s.timeline = Sequential(Wait(0.3))
-    with bake.forced(s), pytest.raises(UpdaterRefused, match=_BLOCKED):
-        bake.record(s)
+def test_a_member_steps_under_a_parent_suspended_alone(pld_ir, tmp_path, clock, how):
+    from .test_bake_lifecycle import compare_child
 
-
-@pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_a_suspend_updating_item_on_an_ancestor_alone_is_refused(pld_ir, clock):
     c = dot("c")
     a = VGroup(c)
     c.add_updater(shift_right)
     s = Scene(fps=FPS, frame_clock=clock)
     s.add(a)
-    s.timeline = Sequential(Wait(0.1), SuspendUpdating(a, recursive=False), Wait(0.2))
-    with bake.forced(s), pytest.raises(UpdaterRefused, match=r"SuspendUpdating\(VGroup\(<Dot key='c'>\)\) at test_bake_faithful"
-                                                             r"\.py:\d+ suspends VGroup\(<Dot key='c'>\)'s own updating alone, "
-                                                             r"and <Dot key='c'> under it has an updater"):
-        bake.record(s)
+    if how == "line":
+        a.suspend_updating(recursive=False)
+        s.timeline = Sequential(Wait(0.3))
+    else:
+        s.timeline = Sequential(Wait(0.1), SuspendUpdating(a, recursive=False), Wait(0.2))
+    compare_child(s, how, pld_ir, tmp_path)
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"])
@@ -774,9 +761,6 @@ def test_a_step_that_pickles_its_object_is_refused(pld_ir):
 
 # -- an ancestor left suspended while a member's updating is resumed ---------------------------------
 
-_LEFT_SUSPENDED = (r"shift_right, attached to <Dot key='c'> at test_bake_faithful\.py:\d+, runs while VGroup\(<Dot key='c'>\) "
-                   r"above it is suspended \(the (SuspendUpdating|suspend_updating) at test_bake_faithful\.py:\d+\): "
-                   r"Manim's update of VGroup\(<Dot key='c'>\) returns before it reaches <Dot key='c'>")
 
 
 def _member_resumed(clock, how, resume):
@@ -795,13 +779,12 @@ def _member_resumed(clock, how, resume):
 
 @pytest.mark.parametrize("how", ["item", "line"])
 @pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_a_member_resumed_alone_under_an_ancestor_left_suspended_is_refused(pld_ir, clock, how):
-    """Manim's update of a suspended object returns before its members, however its suspension
-    began (an item on the timeline, or a call before it, which head 1's check names): a
-    member's own resume does not bring its updater back while the ancestor stays suspended."""
+def test_a_member_resumed_alone_under_an_ancestor_left_suspended_steps(pld_ir, tmp_path, clock, how):
+    """CE skips the parent's own updaters and still visits every member."""
+    from .test_bake_lifecycle import compare_child
+
     s = _member_resumed(clock, how, lambda p, c: ResumeUpdating(c))
-    with bake.forced(s), pytest.raises(UpdaterRefused, match=_LEFT_SUSPENDED if how == "item" else _BLOCKED):
-        bake.record(s)
+    compare_child(s, how + "_resume", pld_ir, tmp_path)
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"])

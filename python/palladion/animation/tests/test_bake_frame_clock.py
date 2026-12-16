@@ -12,7 +12,7 @@ import re
 import numpy as np
 import pytest
 
-from palladion.animation import bake, updaters
+from palladion.animation import bake
 from palladion.animation.updaters import UpdaterRefused
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -36,12 +36,6 @@ CYCLE = (r"BAKE_ANIMATED_READ: the updater step reads translation of Dot at fram
 GROUP = r"this build does not draw an object two members of one group write"
 BUILDERS = r"are two \.animate builders of Square in the play"
 NESTING = r"holds the Succession at .*: this build does not yet draw this nesting under Manim's frame clock"
-# The bake's refusals of a member's updaters while a holder above it stays suspended, which rest on
-# reading Manim's `Mobject.update` as returning at a suspended object before its members: the
-# release updates the members (`mobject.py:932-941`; the golden's row 12).
-UNDER = r"runs while <Square> above it is suspended \(the SuspendUpdating at test_schedule_golden\.py:\d+\)"
-ALONE = (r"SuspendUpdating\(<Square>\) at test_schedule_golden\.py:\d+ suspends <Square>'s own updating alone, and "
-         r"<Square> under it has an updater \(the updater C\) that runs after it")
 
 # What stops each case the bake does not build yet, by the stage that lifts it.
 REFUSED = {
@@ -66,16 +60,12 @@ REFUSED = {
     "forked number: n += dt under .animate.shift": HOLD,
     "member of a suspended holder: AnimationGroup(Indicate(P), Succession(Indicate(C), Wait)), 0.3, 0.1 and 0.1 s: "
     "C resumed by its Indicate's finish while P's Indicate runs": NESTING,
-    "member of a suspended holder: ResumeUpdating(C, recursive=False) with P suspended, then a play of P with "
-    "suspend_mobject_updating=False and a wait": UNDER,
-    "member of a suspended holder: SuspendUpdating(P, recursive=False), a wait, ResumeUpdating(P, recursive=False), "
-    "a wait: C never suspended": ALONE,
 }
 
 
-def test_the_table_names_29_golden_cases():
+def test_the_table_names_27_golden_cases():
     names = [n for n, _, _ in BUILDS]
-    assert len(names) == 47 and set(REFUSED) <= set(names) and len(REFUSED) == 29
+    assert len(names) == 47 and set(REFUSED) <= set(names) and len(REFUSED) == 27
 
 
 @pytest.fixture

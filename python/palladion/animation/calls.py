@@ -252,13 +252,14 @@ class Record:
 
 
 class _Trace:
-    def __init__(self, schedule):
+    def __init__(self, schedule, loop_type=None):
         from .schedule import Call
 
         self.schedule = schedule
         compiler = schedule.compiler
         self.kids, self.spans = _flattened(compiler)
-        loop = _Loop(compiler, schedule, self.kids)
+        # The bake can record value events between the very same calls.
+        loop = (loop_type or _Loop)(compiler, schedule, self.kids)
         loop.run()
         self.records: list = loop.records
         self.child_frames = loop.child_frames  # index -> first frame (positive children), and the end
