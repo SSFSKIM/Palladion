@@ -203,6 +203,7 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
   scene::DescriptionBuilder builder;
   scene::View v;
   v.frame_size = {width, height};
+  if (!under) v.background = {.13f, .42f, .89f};
   constexpr scene::Mat4 identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
   v.steps.push_back({identity, schema::Projection::Perspective, 1, 0, .1f, 100.f});
   builder.view(v);
