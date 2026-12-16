@@ -258,11 +258,13 @@ fn geometry(g: &Geometry) -> BezPath {
             path.line_to(pt(*q));
         }
         Geometry::Rect(size) => {
+            // as Manim builds a rule from dvisvgm's <rect> (a Rectangle, flipped to y up):
+            // from the lower right corner, leftwards along the bottom, then round
             let (w, h) = (size.x.to_pt(), size.y.to_pt());
-            path.move_to((0.0, 0.0));
-            path.line_to((w, 0.0));
-            path.line_to((w, h));
+            path.move_to((w, h));
             path.line_to((0.0, h));
+            path.line_to((0.0, 0.0));
+            path.line_to((w, 0.0));
             path.close_path();
         }
         Geometry::Curve(c) => {

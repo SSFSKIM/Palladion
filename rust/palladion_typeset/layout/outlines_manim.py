@@ -15,10 +15,13 @@ has points. `compare` typesets the same bodies with the library (`pld-typeset-co
 items`), raises each item's outline to Manim's points as Manim's SVG import does (a line
 a cubic with handles at a third and two thirds, a close a line back to the start when the
 pen is elsewhere), and maps the library's em onto Manim's units by Manim's own scale
-(EM) and the translation that puts the two ink boxes' centres together. Each Manim glyph pairs with the item whose ink centre is nearest, within
-0.1 em. A pair matches when the point counts are equal and every point, measured from
-the glyph's first point, is within 1e-5 em of Manim's: equal outlines, starts and
-directions. Where the first points lie apart is layout, reported separately.
+(EM) and the translation that puts the two ink boxes' centres together. Each Manim glyph
+pairs with the item whose ink centre is nearest, within 0.1 em; the Manim glyphs that lie
+together inside one item's ink (TeX's pieces of a stretched delimiter, which the library
+draws as one item) pair with it as one, in order. A pair matches when the point counts
+are equal and every point, measured from the glyph's first point, is within 1e-5 em of
+Manim's: equal outlines, starts and directions. Where the first points lie apart is
+layout, reported separately.
 """
 import json
 import subprocess
@@ -136,16 +139,32 @@ def compare(strings_path, manim_path, tool, rows):
         centre = lambda ps: (np.min(np.concatenate(ps), axis=0) + np.max(np.concatenate(ps), axis=0)) / 2
         t = centre(mg) - k * centre(items)
         ours_c = [k * (p.min(0) + p.max(0)) / 2 + t for p in items]
-        taken = set()
-        for g in mg:
-            totals["glyphs"] += 1
-            c = (g.min(0) + g.max(0)) / 2
-            dist = [np.linalg.norm(c - oc) / k if j not in taken else np.inf for j, oc in enumerate(ours_c)]
-            j = int(np.argmin(dist))
-            if dist[j] > PAIR_EM:
-                totals["unpaired"] += 1
-                failures.append(dict(body=body, why="unpaired"))
+        # a stretched delimiter TeX sets as several pieces is one item here (its pieces
+        # top first, as Manim holds them): the Manim glyphs that lie inside an item's ink
+        # (all of their points) and are not alone there are taken together, in their order
+        groups, inside = [], set()
+        for j, p in enumerate(items):
+            lo, hi = k * p.min(0) + t - 0.02 * k, k * p.max(0) + t + 0.02 * k
+            run = [n for n, g in enumerate(mg) if np.all(g >= lo) and np.all(g <= hi)]
+            if len(run) > 1 and len(set(run) & inside) == 0:
+                groups.append((run, j))
+                inside |= set(run)
+        whole = {run[0]: (np.concatenate([mg[n] for n in run]), j) for run, j in groups}
+        taken = {j for _, j in groups}
+        for n, g in enumerate(mg):
+            if n in inside and n not in whole:
                 continue
+            totals["glyphs"] += 1
+            if n in whole:
+                g, j = whole[n]
+            else:
+                c = (g.min(0) + g.max(0)) / 2
+                dist = [np.linalg.norm(c - oc) / k if j not in taken else np.inf for j, oc in enumerate(ours_c)]
+                j = int(np.argmin(dist))
+                if dist[j] > PAIR_EM:
+                    totals["unpaired"] += 1
+                    failures.append(dict(body=body, why="unpaired"))
+                    continue
             taken.add(j)
             p = k * items[j] + t
             if len(p) != len(g):
