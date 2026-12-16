@@ -1854,7 +1854,12 @@ class Always:
         views = _Views(captured=False)
 
         def update(*args, **kwargs):
-            method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
+            from palladion.animation import updaters
+
+            # Manim's `add_updater(lambda m: getattr(m, name)(*args, **kwargs), call_updater=True)`:
+            # recorded in the handle's log (`updaters.Attachment`) around the base edit below
+            updaters.attach(self._handle, name, args, kwargs, lambda: method(
+                *[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()}))
             return self
 
         return update
