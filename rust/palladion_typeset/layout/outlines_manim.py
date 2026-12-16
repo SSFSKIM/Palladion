@@ -7,17 +7,15 @@ usage: outlines_manim.py strings CM_GLYPHS_TSV OUT_JSON
        outlines_manim.py compare STRINGS_JSON MANIM_JSON --bin PLD_TYPESET_CORPUS [--rows]
 
 `strings` writes the bodies: every probe fonts/cm-glyphs.tsv pairs a glyph by (so every
-glyph the table draws), 25 to a body, each in braces so that a style switch stays in its
-probe, and the constructs whose glyphs no single probe shows (matrices in each delimiter,
+glyph the table draws), one to a body, and the constructs whose glyphs no single probe shows (matrices in each delimiter,
 Manim's Matrix brackets, \big bars, radicals, S08's labels). STRINGS_JSON is a list of
 MathTex bodies. `extract` builds each as `MathTex` (Manim's own
 latex and dvisvgm, its template and options) and records the points of every member that
 has points. `compare` typesets the same bodies with the library (`pld-typeset-corpus
 items`), raises each item's outline to Manim's points as Manim's SVG import does (a line
 a cubic with handles at a third and two thirds, a close a line back to the start when the
-pen is elsewhere), and maps the library's em onto Manim's units by the one similarity
-that fits all glyphs of a body (scale from their extents, translation from their
-centres). Each Manim glyph pairs with the item whose ink centre is nearest, within
+pen is elsewhere), and maps the library's em onto Manim's units by Manim's own scale
+(EM) and the translation that puts the two ink boxes' centres together. Each Manim glyph pairs with the item whose ink centre is nearest, within
 0.1 em. A pair matches when the point counts are equal and every point, measured from
 the glyph's first point, is within 1e-5 em of Manim's: equal outlines, starts and
 directions. Where the first points lie apart is layout, reported separately.
@@ -30,9 +28,13 @@ import numpy as np
 
 TOL_EM = 1e-5
 PAIR_EM = 0.1
+# Manim's units per em of the library (10 pt): dvisvgm's SVG unit is the big point (10 pt
+# is 9.96264 bp); svgelements reads a bp as 4/3 px, Manim's unit; MathTex then scales by
+# font_size / 960 (SCALE_FACTOR_PER_FONT_POINT, at the default font size, 48).
+EM = 10 * 72 / 72.27 * 4 / 3 * 48 / 960
 
 
-def strings(tsv, out_path, per=25):
+def strings(tsv, out_path, per=1):
     probes = []
     for line in open(tsv):
         if not line.startswith("#"):
@@ -126,9 +128,8 @@ def compare(strings_path, manim_path, tool, rows):
         mg = [np.array(g) for g in mg if g]
         if not mg or not items:
             continue
-        # the similarity: scale from the extents, translation from the centres
-        ext = lambda ps: np.ptp(np.concatenate(ps), axis=0)
-        k = float(np.max(ext(mg)) / np.max(ext(items)))
+        # the similarity: Manim's scale, the translation from the ink boxes' centres
+        k = EM
         centre = lambda ps: (np.min(np.concatenate(ps), axis=0) + np.max(np.concatenate(ps), axis=0)) / 2
         t = centre(mg) - k * centre(items)
         ours_c = [k * (p.min(0) + p.max(0)) / 2 + t for p in items]
