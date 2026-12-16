@@ -317,6 +317,19 @@ using Waited = std::function<void(const graph::Instance&, std::uint32_t unit, co
 
 /// Instantiates, prepares, records and submits every unit of `f`, and reads back each capture.
 inline Products run_frame(FrameSetup& f, const Waited& waited = {}) {
+  // On every return, failures included: wait(last) returns before a delivery's onComplete callbacks have run, and they
+  // may still hold a recording, so a test closing its device after this frame would race the delivery thread
+  // ("recordings still alive", seen once on eng1). The close contract (gpu.h, Device) asks for wait(mark()) first.
+  struct Marked {
+    gpu::Device& d;
+    ~Marked() {
+      try {
+        d.wait(d.mark());
+      } catch (const std::exception& x) {
+        ADD_FAILURE() << "the closing mark: " << x.what();
+      }
+    }
+  } marked{f.device};
   Products out;
   out.words.resize(f.capture_canonical.size());
   if (!f.error.empty()) {
