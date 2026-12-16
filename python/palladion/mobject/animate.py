@@ -48,11 +48,13 @@ from __future__ import annotations
 import copy
 import itertools
 import numbers
+from dataclasses import dataclass
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.compat import idioms
+from palladion.core.nodes import ReadTarget
 from palladion.theme import constants as C
 from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
@@ -804,6 +806,15 @@ class _Views:
                                       "keep the members in a list, tuple or dict (or a subclass the chain can "
                                       "copy)") from e
 
+
+@dataclass(frozen=True, eq=False, repr=False)
+class LiveFamilyBox(ReadTarget):
+    """Keep the family until the lens checks the read. Two lists can
+    share a drawable but only one may be edited by Scene.replace.
+    The emitted read is still just the ordinary node box."""
+    family: object = None
+
+
 class _View:
     """A handle as it is when the animation starts, whose edits are recorded."""
 
@@ -926,7 +937,7 @@ class _View:
             return CP.mapped_rows(CP.world(self), [p])[0]
         return super()._world_point(p)
 
-    def _box(self, which: str) -> tuple[list, list]:
+    def _box(self, which: str, *, family=None) -> tuple[list, list]:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
         chain has it so far: captured at the start, then the recorded edits, its own and the
         moves of the owners it is drawn inside, in the order written."""
@@ -960,8 +971,14 @@ class _View:
         c = self._vs.captured
         # Read the actual result. An endpoint can move independently
         # after the morph, and a later item may have moved the result.
-        lo = [Lin.of(node.read_box(which, d, captured=c)) for d in range(3)]
-        hi = [Lin.of(node.read_box(which, d + 3, captured=c)) for d in range(3)]
+        def box(d):
+            read = node.read_box(which, d, captured=c)
+            if family is not None:
+                read = X.read(LiveFamilyBox(**vars(read.owner), family=family))
+            return Lin.of(read)
+
+        lo = [box(d) for d in range(3)]
+        hi = [box(d + 3) for d in range(3)]
         for op in ops:
             if op[0] == "ends":
                 raise _after_ends(self._real)
@@ -1030,7 +1047,8 @@ class _View:
         return lo, hi
 
     def _boxes(self, which: str) -> list:
-        return [c._box(which) for c in self._carriers()]
+        family = self._real if not self._vs.captured and self._submobjects else None
+        return [c._box(which, family=family) for c in self._carriers()]
 
     def _scene_groups(self, anchors: bool) -> list:
         """While `put_start_and_end_on` reads a line's ends (`_captured_ends`): the path's

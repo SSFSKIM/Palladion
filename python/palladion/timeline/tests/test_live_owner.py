@@ -39,11 +39,15 @@ def test_reading_the_final_members_from_the_start_builds_and_follows_the_target(
     # Dot centres from the renderer immediately before drawing. The remedy
     # gives up the motion during the replacement, but not the later tracking.
     ev = Evaluated(pld_ir.exe, _follow("final"), pld_ir.tmp)
-    for frame, y in ((0, 3.33), (5, 3.33), (10, 3.33), (15, 3.83), (19, 4.318553420461303)):
+    release = {0: (0.5, 1.33), 5: (0.7834936490538901, 2.33), 10: (1.0669872981077806, 3.33),
+               15: (1.0669872981077806, 3.83), 19: (1.0669872981077806, 4.318553420461303)}
+    for frame, expected in release.items():
         pts = ev.points("dot", frame)
-        np.testing.assert_allclose((pts.max(0) + pts.min(0)) / 2, [1.0669872981077806, y, 0], atol=1e-6)
-    # At frames 0 and 5 the release follows the moving member instead:
-    # (0.5, 1.33), (0.7834936490538901, 2.33).
+        centre = (pts.max(0)[:2] + pts.min(0)[:2]) / 2
+        if frame < 10:
+            assert not np.allclose(centre, expected)
+            expected = release[10]
+        np.testing.assert_allclose(centre, expected, atol=1e-6)
 
 
 def test_a_different_list_holding_the_same_members_is_not_written_into():

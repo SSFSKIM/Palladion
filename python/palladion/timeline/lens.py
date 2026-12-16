@@ -298,15 +298,36 @@ class Lens:
     def check_live(self):
         """An uncaptured reference to an original node has no item-time
         operand to rebind. Do not let it silently read the hidden source."""
+        from palladion.mobject.animate import LiveFamilyBox
+        from .owners import _desc
         from .presence import _read_targets, _stated_exprs, _subtree
         from .view import _exprs
 
-        if not self._live_sources:
-            return
         compiler = self.compiler
+        edits = compiler.owners.edges
+        if not self._live_sources and not edits:
+            return
+        checked = set()
+
+        def check_family(root, item):
+            key = id(root), id(item)
+            if key in checked:
+                return
+            checked.add(key)
+            members = {id(h) for h in _family(root)}
+            for edge in edits:
+                if id(edge.owner) not in members or (item is not None and compiler.before(item, edge.item)):
+                    continue
+                raise NotImplementedError(
+                    f"LIVE_OWNER: {_site(edge.item)} changes the members of {_desc(edge.owner)}. "
+                    "In Manim a live follower tracks the moving member through the hand-over, "
+                    "then the changed list. This build keeps reading the original list. "
+                    "To follow the final members from the start instead, read a fresh Group of those members.")
 
         def check(exprs, item=None):
             for read in _read_targets(exprs):
+                if edits and isinstance(read, LiveFamilyBox):
+                    check_family(read.family, item)
                 for play in self._live_sources.get(id(read.node), ()):
                     if item is not None and (item is play or compiler.before(item, play)):
                         continue
