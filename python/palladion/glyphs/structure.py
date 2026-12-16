@@ -82,7 +82,7 @@ against the golden `tests/parity/goldens/tex_glyph_order.json`):
   reads B, i, a). `\\cancel{x}` falls in the class and agrees by its left edge.
 - Constructs whose glyph counts differ from Manim's can agree only up to their pieces:
   brace and arrow assemblies (`\\underbrace`, `\\overbrace`, `\\xrightarrow`,
-  `\\overrightarrow`), `\\boxed`, `\\neq`, `\\iint`, `\\vdots`, `vmatrix`'s bars.
+  `\\overrightarrow`), `\\boxed`, `\\neq` (and `\\ne`), `\\iint`, `\\vdots`, `vmatrix`'s bars.
 """
 
 from __future__ import annotations
@@ -140,9 +140,10 @@ class GlyphDifference:
 
 
 # The named differences of this module's docstring, one entry per construct (its source
-# as written, a control word not followed by a letter; a construct of two names shares one): the one table that the parity test
-# measures and that a lag over a typeset holding one warns of (`differences_in`). A change
-# to the glyph decomposition that removes a difference edits its entry.
+# as written, a control word not followed by a letter; a construct of two names shares
+# one): the one table that the parity test measures and that a lag over a typeset holding
+# one warns of (`differences_in`). A change to the glyph decomposition that removes a
+# difference edits its entry.
 GLYPH_DIFFERENCES = {
     r"\underbrace": GlyphDifference("count", {r"\underbrace{a+b}_{c}": None, r"\underbrace{x + y}_{n}": None},
                                     "a brace assembly"),
@@ -153,7 +154,8 @@ GLYPH_DIFFERENCES = {
     r"\iint": GlyphDifference("count", {r"\iint_D f \, dA": None}, "one glyph for Manim's two integral signs"),
     r"\begin{vmatrix}": GlyphDifference("count", {r"\begin{vmatrix} a & b \\ c & d \end{vmatrix}": None},
                                         "bars assembled from pieces in Manim"),
-    r"\neq": GlyphDifference("count", {r"a \neq b": None}, "one glyph for Manim's relation and slash"),
+    r"\neq": GlyphDifference("count", {r"a \neq b": None, r"a \ne b": None},
+                             "one glyph for Manim's relation and slash"),
     r"\boxed": GlyphDifference("count", {r"\boxed{x}": None}, "one rule for Manim's four"),
     r"\vdots": GlyphDifference("count", {r"\vdots": None}, "one glyph for Manim's three dots"),
     r"\not": GlyphDifference("order", {r"x \not\in A": [0, 2, 1, 3], r"x \not= y": [0, 2, 1, 3]},
