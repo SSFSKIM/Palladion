@@ -654,10 +654,22 @@ void sweep(bool timed) {
       ASSERT_TRUE(swarmed) << we;
       constexpr std::uint32_t kRounds = 3;
       // One pair: the fused rig against a separate rig of the same frame and cut, interleaved over kRounds rounds.
-      const auto run_pair = [&](const std::string& shape, const CalPoint& pt, const CpuPoint& want, Rig& fused) {
+      // Each measured round must be what the pair claims: its chunks and each chunk's recorded dispatches as the CPU
+      // expects them under that form (cpu_point), and a boundary frame one chunk over both lists, 1 dispatch fused and 2
+      // separate.
+      const auto run_pair = [&](const std::string& shape, const CalPoint& pt, const CpuPoint& want, Rig& fused,
+                                bool boundary = false) {
         const char* lists = want.work.simple.groups && want.work.complex.groups ? "straddling"
                             : want.work.complex.groups                           ? "complex-only"
                                                                                  : "simple-only";
+        const CpuPoint want_separate = cpu_point(pt, ResolveForm::Separate);
+        ASSERT_EQ(want_separate.error, "") << shape << " (separate)";
+        if (boundary) {
+          EXPECT_STREQ(lists, "straddling") << shape;
+          EXPECT_EQ(want.chunks, 1u) << shape;
+          EXPECT_EQ(want.chunk_dispatches, std::vector<std::uint32_t>{1}) << shape;
+          EXPECT_EQ(want_separate.chunk_dispatches, std::vector<std::uint32_t>{2}) << shape;
+        }
         const auto separate = rig(*d, sreg, swarmed, pattern(pt.pattern, pt.n, pt.width, pt.height), kNoResources, 1,
                                   pt.width, pt.height, pt.wide_w, {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}},
                                   awake != nullptr);
@@ -671,6 +683,8 @@ void sweep(bool timed) {
             const check::SweepPoint p = check::measure_point(*d, once, want.extent, want.chunks, 0,
                                                              check::PointShape{pt.shape, false, check::RunGranularity::Pass, selected});
             EXPECT_EQ(p.refusal, "") << name;
+            EXPECT_EQ(p.chunks, (f == 0 ? want : want_separate).chunks) << name;
+            EXPECT_EQ(p.chunk_dispatches, (f == 0 ? want : want_separate).chunk_dispatches) << name << ": recorded dispatches";
             if (p.median_ps) medians[f].push_back(double(*p.median_ps));
             note("{\"calibrate\": \"form_pair\", \"shape\": \"" + shape + "\", \"lists\": \"" + lists +
                  "\", \"form\": \"" + (f == 0 ? "fused" : "separate") + "\", \"round\": " + std::to_string(round) +
@@ -719,7 +733,7 @@ void sweep(bool timed) {
                                pt.height, pt.wide_w, {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}},
                                awake != nullptr);
         ASSERT_EQ(fused->error, "") << pt.shape;
-        run_pair(pt.shape, pt, want, *fused);
+        run_pair(pt.shape, pt, want, *fused, true);
       }
     }
     // The sitting's own fit is printed for the read; a row is committed only from pld-overlay2d-refit over the artifact,
@@ -729,14 +743,25 @@ void sweep(bool timed) {
     // so a measured sitting that passes reads pending (4) here and ChainOwed (6) once check.sh's guard clearance follows
     // its quiet after-read, never Calibrated.
     const bool measured = !diagnostic && !validation.on() && d->facts().timestamps;
+    // A recorded GTest failure before the verdict (::testing::Test::HasFailure) refuses it too; a failure after it fails
+    // the battery, so check.sh never clears the artifact (pending). Each fit is printed held to the standing its
+    // artifact will read (the sitting's own: chain owed at best), so no Calibrated initializer is ever printed here.
     for (const check::NamedSpec& n : specs) {
       const check::CostCalibration c = check::calibrate_cost(points, n.spec);
-      print_overlay_fit("calibrate", n.name, c);
-      if (n.name != "row") continue;
+      check::CostCalibration shown = c;
+      if (n.name != "row") {
+        hold_to_status(shown, {check::CalibrationState::Refused, "a comparison fit, not the artifact's publishable fit"});
+        print_overlay_fit("calibrate", n.name, shown);
+        continue;
+      }
       std::string sweep_failure;
       if (!measured) sweep_failure = "not measured";
+      else if (::testing::Test::HasFailure()) sweep_failure = "a test failure was recorded before the verdict";
       else if (c.provenance != graph::Cost::Provenance::Calibrated) sweep_failure = c.refusal.empty() ? "no calibrated fit" : c.refusal;
       else sweep_failure = plan_charge_failure(print_plan_charges("calibrate", *d, c, points, plan, cpu), c.charges.size());
+      if (sweep_failure.empty()) hold_to_status(shown, {check::CalibrationState::ChainOwed, ""});
+      else hold_to_status(shown, {check::CalibrationState::Refused, "sweep: " + sweep_failure});
+      print_overlay_fit("calibrate", n.name, shown);
       std::printf("{\"calibrate\": \"sweep_verdict\", \"fit\": \"row\", \"status\": \"%s\", \"reason\": \"%s\", "
                   "\"chain\": \"owed\"}\n", sweep_failure.empty() ? "passed" : "refused", sweep_failure.c_str());
       if (ended) {

@@ -458,11 +458,12 @@ TEST(Overlay2dCalibratePlan, TheArtifactsStandingIsReadAlikeAndOnlyCalibratedOff
     const ToolRun st = run_status(path);
     EXPECT_EQ(st.exit, int(c.want)) << c.name << ": " << st.out;
     const ToolRun t = run_refit(path);
+    EXPECT_EQ(t.exit, int(c.want)) << c.name << ": the refit exits with the standing: " << t.out;
     EXPECT_NE(t.out.find(c.refit_says), std::string::npos) << c.name << ": " << t.out;
     EXPECT_EQ(t.out.find("\"provenance\": \"calibrated\""), std::string::npos) << c.name << ": " << t.out;
     EXPECT_EQ(t.out.find("Provenance::Calibrated}"), std::string::npos) << c.name << ": " << t.out;
     if (c.want == S::ChainOwed) {
-      EXPECT_EQ(t.exit, 0) << t.out;
+      EXPECT_EQ(t.exit, 6) << t.out;
       EXPECT_NE(t.out.find("fitted, chain verdict owed: not Calibrated, not offered"), std::string::npos) << t.out;
       EXPECT_NE(t.out.find("Provenance::Provisional};  // fitted, chain verdict owed"), std::string::npos) << t.out;
     }
@@ -473,14 +474,14 @@ TEST(Overlay2dCalibratePlan, TheArtifactsStandingIsReadAlikeAndOnlyCalibratedOff
     std::remove(path.c_str());
   }
   {  // check.sh's AFTER refusal, appended past the verdict (the guard reads after the timed battery, even a failed
-     // one): refused (3) through both readers, and the refit never fits it (exit 4)
+     // one): refused (3) through both readers, and the refit never fits it (exit 3)
     const std::string path = write_sitting("owed-then-refused", specs, points, &row.envelope, "");
     std::ofstream(path, std::ios::app)
         << "\n" << check::calibration_refused_line({"after", "R1", "a palladiond that is not this job's is alive"});
     EXPECT_EQ(check::calibration_status(path).state, S::Refused) << check::calibration_status(path).line();
     EXPECT_EQ(run_status(path).exit, int(S::Refused));
     const ToolRun t = run_refit(path);
-    EXPECT_EQ(t.exit, 4) << t.out;
+    EXPECT_EQ(t.exit, 3) << t.out;
     std::remove(path.c_str());
   }
   {  // a v2 artifact (no seal, no verdict: 130048's): legacy (5), refitted as a record, its row not Calibrated
@@ -511,7 +512,7 @@ TEST(Overlay2dCalibratePlan, TheArtifactsStandingIsReadAlikeAndOnlyCalibratedOff
     EXPECT_EQ(s.state, S::Legacy) << s.line();
     EXPECT_EQ(run_status(path).exit, int(S::Legacy));
     const ToolRun t = run_refit(path);
-    EXPECT_EQ(t.exit, 0) << t.out;
+    EXPECT_EQ(t.exit, 5) << t.out;
     EXPECT_NE(t.out.find("status=legacy"), std::string::npos) << t.out;
     EXPECT_NE(t.out.find("\"refit\": \"fit\", \"fit\": \"row\""), std::string::npos) << t.out;
     EXPECT_EQ(t.out.find("\"provenance\": \"calibrated\""), std::string::npos) << t.out;
@@ -520,8 +521,8 @@ TEST(Overlay2dCalibratePlan, TheArtifactsStandingIsReadAlikeAndOnlyCalibratedOff
 }
 
 // The sitting is judged once over every pair of the run, and each fit takes that verdict: a sitting whose passes
-// disagree on a fifth of its points is refused by (a), printed first, and the tool exits 5; the same points with their
-// passes in agreement refit as before (exit 0, the sitting holding).
+// disagree on a fifth of its points is refused by (a), printed first, and the tool exits 7; the same points with their
+// passes in agreement refit as before (the artifact's standing, the sitting holding).
 TEST(Overlay2dCalibratePlan, TheRefitJudgesTheSittingOnceAndEachFitTakesIt) {
   namespace check = graph::check;
   const std::string run = "sitting";
@@ -539,7 +540,7 @@ TEST(Overlay2dCalibratePlan, TheRefitJudgesTheSittingOnceAndEachFitTakesIt) {
   std::string e;
   ASSERT_TRUE(check::write_calibration_artifact(path, specs, points, &e)) << e;
   const ToolRun t = run_refit(path);
-  EXPECT_EQ(t.exit, 5) << t.out;
+  EXPECT_EQ(t.exit, 7) << t.out;
   const std::size_t verdict = t.out.find("{\"refit\": \"sitting\", \"run_id\": \"sitting\", \"artifacts\": 1");
   EXPECT_NE(verdict, std::string::npos) << t.out;
   EXPECT_LT(verdict, t.out.find("\"refit\": \"fit\"")) << "the verdict is printed before any fit: " << t.out;
@@ -591,12 +592,12 @@ TEST(Overlay2dCalibratePlan, TheRefitRefusesByName) {
     const ToolRun t = run_refit(temp_path("missing"));
     EXPECT_EQ(t.exit, 2) << t.out;
   }
-  {  // a sitting check.sh's gpu-quiet refused after its timed run (calibrate_io.h's refused line): exit 4, never fitted
+  {  // a sitting check.sh's gpu-quiet refused after its timed run (calibrate_io.h's refused line): exit 3, never fitted
     const std::string path = write("refused", specs, {});
     std::ofstream(path, std::ios::app) << check::calibration_refused_line(
         {"after", "R1", "a palladiond that is not this job's is alive (pid 4242, /x/palladiond)"});
     const ToolRun t = run_refit(path);
-    EXPECT_EQ(t.exit, 4) << t.out;
+    EXPECT_EQ(t.exit, 3) << t.out;
     EXPECT_NE(t.out.find("refit refused: the sitting was refused after it measured (gpu-quiet R1: a palladiond that is "
                          "not this job's is alive (pid 4242, /x/palladiond)); no fit is run"),
               std::string::npos)
@@ -604,11 +605,11 @@ TEST(Overlay2dCalibratePlan, TheRefitRefusesByName) {
     EXPECT_EQ(t.out.find("refit run="), std::string::npos) << t.out;
     std::remove(path.c_str());
   }
-  {  // the same refusal as a sidecar (<artifact>.refused, from check.sh at format 1): exit 4, never fitted
+  {  // the same refusal as a sidecar (<artifact>.refused, from check.sh at format 1): exit 3, never fitted
     const std::string path = write("refused-sidecar", specs, {});
     std::ofstream(path + ".refused") << "refused: gpu-quiet after: R2: another Palladion test or render binary is alive\n";
     const ToolRun t = run_refit(path);
-    EXPECT_EQ(t.exit, 4) << t.out;
+    EXPECT_EQ(t.exit, 3) << t.out;
     EXPECT_NE(t.out.find(".refused: refused: gpu-quiet after: R2: another Palladion test or render binary is alive); "
                          "no fit is run"),
               std::string::npos)

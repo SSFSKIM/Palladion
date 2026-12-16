@@ -72,6 +72,8 @@ if [[ $PLD_OVERLAY2D_FRAMES == all && -n ${STUB_SITTING-} && -n ${PLD_OVERLAY2D_
   [[ $STUB_SITTING != readonly ]] || chmod 444 "$PLD_OVERLAY2D_SWEEP_ARTIFACT"
   echo '{"calibrate": "fit"}'
   echo '{"calibrate": "timed-summary"}'
+  # STUB_SITTING=refused: a sealed artifact whose sweep verdict refused (the battery passes)
+  [[ $STUB_SITTING != refused ]] || echo 'verdict failure=not%20measured' >> "$PLD_OVERLAY2D_SWEEP_ARTIFACT"
   # STUB_SITTING=fail: the timed battery fails after the artifact is sealed (a comparison arm's failure)
   [[ $STUB_SITTING != fail ]] || { echo "[  FAILED  ] Overlay2dSweep.Timed (1 ms)"; exit 1; }
 fi
@@ -91,7 +93,7 @@ STUB
 # always; QLSOF_FAIL=<exit>: a scan that gave no records and exited so), the device utilization from QUTIL_BEFORE /
 # QUTIL_AFTER (0 by default; samples read in turn, "a+b" two accelerators'), the GPU clients from QCLI_BEFORE /
 # QCLI_AFTER, and the --socket under the job's runtime directory for the daemon QOWN_PID alone. tools/measure runs its
-# command (and says so); the refit refuses an artifact with a refused line (exit 4), else exits 0.
+# command (and says so); the refit exits as the standing: 3 for a refused line or verdict, 6 cleared, else 4.
 mkdir -p "$tmp/qbin" "$tmp/tools" "$tmp/cpp/graph/check"
 cp "$here/../../graph/check/gpu_quiet.sh" "$tmp/cpp/graph/check/gpu_quiet.sh"
 cat > "$tmp/qhost" <<'STUB'
@@ -150,7 +152,7 @@ cat > "$tmp/build/release/bin/graph-calibrate-refit" <<'STUB'
 case $1 in
   --guard-clear) grep -q '^refused when=' "$2" && { echo "guard-refused"; exit 1; }; echo "$2" >> "$GC_LOG" ;;
   --status)
-    if grep -q '^refused when=' "$2"; then echo "status=refused"; exit 3; fi
+    if grep -q '^refused when=\|^verdict failure=' "$2"; then echo "status=refused"; exit 3; fi
     if grep -qxF "$2" "$GC_LOG" 2>/dev/null; then echo "status=chain-owed"; exit 6; fi
     echo "status=pending"; exit 4 ;;
   *) exit 2 ;;
@@ -158,8 +160,11 @@ esac
 STUB
 cat > "$tmp/build/release/bin/pld-overlay2d-refit" <<'STUB'
 #!/usr/bin/env bash
-if r=$(grep '^refused when=' "$1"); then echo "refit refused: the sitting was refused ($r); no fit is run"; exit 4; fi
+if r=$(grep '^refused when=' "$1"); then echo "refit refused: the sitting was refused ($r); no fit is run"; exit 3; fi
 echo "refit run=stub"
+grep -q '^verdict failure=' "$1" && exit 3
+grep -qxF "$1" "$GC_LOG" 2>/dev/null && exit 6
+exit 4
 STUB
 chmod +x "$tmp"/build/release/bin/* "$tmp/build/release/cpp/ir/pld-ir" "$tmp/cpp/gpu/testkit/run_battery.sh" "$tmp"/qbin/* \
   "$tmp"/tools/*
@@ -320,7 +325,7 @@ refused_before sweep "refused: gpu-quiet before: R1: the process table did not r
 refused_before sweep "refused: gpu-quiet before: R1: the process table did not read (lsof: exit 1, no p/n records)" \
   QLSOF_FAIL=1
 refused_before sweep "refused: gpu-quiet before: R1: the process table did not read (lsof: not found)" QLSOF_FAIL=127
-# AFTER (R1, R2): the job fails, the artifact is marked refused by its sidecar, and the refit refuses it (exit 4).
+# AFTER (R1, R2): the job fails, the artifact is marked refused by its refused line, and the refit refuses it (exit 3).
 refused_after() {  # refused_after <line> <artifact's last line> [VAR=value...]
   local line=$1 marked=$2
   shift 2
@@ -328,7 +333,7 @@ refused_after() {  # refused_after <line> <artifact's last line> [VAR=value...]
   [[ $(calls) == "metal cover skipped=|metal all skipped=" && $(tail -1 "$art") == "$marked" ]] &&
     [[ $(tail -3 "$art" | head -2) == "end points=0" ]] &&
     grep -qxF "$line" "$tmp/log" && grep -q "the sitting's artifact is marked refused" "$tmp/log" &&
-    grep -q "n4-2d: refit (.*): exit 4; refit refused: the sitting was refused" "$tmp/log" &&
+    grep -q "n4-2d: refit (.*): exit 3; refit refused: the sitting was refused" "$tmp/log" &&
     grep -q "the timed run is refused after it (gpu-quiet)" "$tmp/log" &&
     ! grep -q "the refit of .* exited\|guard-cleared" "$tmp/log" && [[ ! -s $tmp/gc ]] ||
     { echo "FAIL: refused after ($line)"; cat "$tmp/log"; exit 1; }
@@ -352,6 +357,13 @@ sweep_run 1 STUB_SITTING=fail
   grep -q "the sitting's artifact stays uncleared (pending): the timed battery exited 1" "$tmp/log" &&
   { "$tmp/build/release/bin/graph-calibrate-refit" --status "$art" > /dev/null; [[ $? == 4 ]]; } ||
   { echo "FAIL: a failed timed battery, quiet after: no clearance, pending (4)"; cat "$tmp/log"; exit 1; }
+# A battery that passed with a refused sweep verdict: cleared, but the artifact reads refused (3) and the refit exits 3,
+# so the job fails by name.
+sweep_run 1 STUB_SITTING=refused
+grep -q "the sitting's artifact is guard-cleared" "$tmp/log" && grep -q "n4-2d: refit (.*): exit 3; refit run=stub" "$tmp/log" &&
+  grep -q "standing (graph-calibrate-refit --status): exit 3" "$tmp/log" &&
+  grep -q "the sitting's artifact reads exit 3, not chain owed (6): the sitting did not pass" "$tmp/log" ||
+  { echo "FAIL: a refused sweep verdict must fail the job"; cat "$tmp/log"; exit 1; }
 # AFTER, with an artifact the refused line does not append to: it is removed, never left complete and unmarked; no
 # refit runs.
 smode=ok sweep_run 1 STUB_SITTING=readonly QPS_AFTER="81 1 /z/palladiond"
@@ -375,7 +387,7 @@ sweep_run 0 QPS_BEFORE="83 1 $tmp/build/release/bin/palladiond\n84 1 $tmp/other/
   grep -qx "gpu-quiet after: mediaanalysisd cpu 0.0 %" "$tmp/log" &&
   grep -qx "gpu-quiet after: gpu client added pid 2, Safari" "$tmp/log" &&
   grep -q "the sitting's artifact: .*n4-2d-sweep-points.txt (0 points)" "$tmp/log" &&
-  grep -q "n4-2d: refit (.*): exit 0; refit run=stub" "$tmp/log" && ! grep -q "^refused\|marked refused" "$tmp/log" &&
+  grep -q "n4-2d: refit (.*): exit 6; refit run=stub" "$tmp/log" && ! grep -q "^refused\|marked refused" "$tmp/log" &&
   [[ $(cat "$tmp/gc") == "$art" ]] && grep -q "the sitting's artifact is guard-cleared" "$tmp/log" &&
   grep -q "the sitting's artifact standing (graph-calibrate-refit --status): exit 6" "$tmp/log" &&
   (($(grep -n "gpu-quiet after:" "$tmp/log" | tail -1 | cut -d: -f1) < $(grep -n "guard-cleared" "$tmp/log" | cut -d: -f1))) ||

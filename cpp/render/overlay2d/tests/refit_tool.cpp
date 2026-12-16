@@ -10,15 +10,17 @@
 // many disagreeing, (b) skewed to one pass, (c) a long disagreeing point), before any fit; each fit takes that verdict
 // (CalibrationSpec::sitting) for the pairing, (a) and (b), and judges (c) on its own points. The verdict is printed
 // first and last. It writes no file: cost.cpp's row is committed only from this output.
-// Exit 0 when the fits ran and the sitting holds (a fit the solver refuses is a result, printed), 1 when a rebuilt spec
-// is not the recorded one, 2 when an artifact does not read or the artifacts are not one sitting's, 3 when a point is not
-// an unvalidated apple_tile hardware measurement, 4 when the sitting was refused by check.sh's gpu-quiet read after the
-// timed run (calibrate_io.h's `refused when=after rule=R<n> found=...` line): never fitted, 5 when the sitting's passes
-// disagree past its bounds: no row comes from it. Each artifact's checked standing (N3's typed verdicts,
-// calibrate_io.h's calibration_status, as graph-calibrate-refit --status reads it) is printed first: a row is Calibrated
-// only where every artifact reads Calibrated (0); pending (4), refused (3), legacy (5: a v1 or v2 artifact, no verdict)
-// and chain owed (6: "fitted, chain verdict owed") withhold it, the fit still run and printed as a record. A sitting of
-// the two-dispatch form (its specs declare 2, as 130048's) refits under the Separate form's specs.
+// Each artifact's checked standing (N3's typed verdicts, calibrate_io.h's calibration_status, as graph-calibrate-refit
+// --status reads it) is printed first: a row is Calibrated only where every artifact reads Calibrated; pending, refused,
+// legacy (a v1 or v2 artifact, no verdict) and chain owed ("fitted, chain verdict owed") withhold it, the fit still run
+// and printed as a record, and no Calibrated initializer is printed. The exit is the standing's, as --status's: 0 only
+// where every artifact reads Calibrated, the fits ran and the sitting holds (a fit the solver refuses is a result,
+// printed); 3 refused (a typed refusal, a point that is not an unvalidated apple_tile hardware measurement, or a sitting
+// check.sh's gpu-quiet refused after its timed run, calibrate_io.h's `refused when=after rule=R<n> found=...` line or a
+// .refused sidecar: never fitted), 4 pending, 5 legacy, 6 chain owed; before them, 1 when a rebuilt spec is not the
+// recorded one, 2 when an artifact does not read or the artifacts are not one sitting's, and 7 when the sitting's passes
+// disagree past its bounds (no row comes from it). A sitting of the two-dispatch form (its specs declare 2, as
+// 130048's) refits under the Separate form's specs.
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
@@ -91,7 +93,7 @@ int main(int argc, char** argv) {
       std::string line, why;
       while (std::getline(marked, line)) why += (why.empty() ? "" : "; ") + line;
       std::printf("refit refused: the sitting was refused (%s.refused: %s); no fit is run\n", path, why.c_str());
-      return 4;
+      return 3;
     }
     std::string error;
     std::optional<check::CalibrationArtifact> a = check::read_calibration_artifact(path, &error);
@@ -103,7 +105,7 @@ int main(int argc, char** argv) {
     if (a->refused) {
       std::printf("refit refused: the sitting was refused %s it measured (gpu-quiet %s: %s); no fit is run\n",
                   a->refused->when.c_str(), a->refused->rule.c_str(), a->refused->found.c_str());
-      return 4;
+      return 3;
     }
     if (!sitting) {
       sitting = std::move(*a);
@@ -180,9 +182,10 @@ int main(int argc, char** argv) {
     std::printf("refit refused: the sitting %s: its passes disagree past its bounds (%zu of %zu points): %s; no row comes "
                 "of it\n",
                 a.run_id.c_str(), v.disagreeing.size(), v.points, v.refusal().c_str());
-    return 5;
+    return 7;
   }
   std::printf("refit sitting %s: its passes hold (%zu of %zu points disagree)\n", a.run_id.c_str(), v.disagreeing.size(),
               v.points);
-  return 0;
+  std::printf("refit standing: %s (exit %d)\n", standing.line().c_str(), int(standing.state));
+  return int(standing.state);
 }

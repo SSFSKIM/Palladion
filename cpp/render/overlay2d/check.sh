@@ -300,8 +300,8 @@ guard_clear() {
 }
 
 # refit_check <exit wanted>: pld-overlay2d-refit over the sitting's artifact on the CPU, its output kept as
-# n4-2d-sweep-refit.txt (the coordinator's read); the job fails by name unless it exits as wanted (0: the fits ran;
-# 4: a refused sitting, never fitted).
+# n4-2d-sweep-refit.txt (the coordinator's read); the job fails by name unless it exits as wanted (its exit is the
+# artifact's standing: 6 a measured sitting's chain owed, the fits run as a record; 3 refused, never fitted).
 refit_check() {
   local want=$1 got=0
   "$bin/pld-overlay2d-refit" "$artifact" > "$out/n4-2d-sweep-refit.txt" 2>&1 || got=$?
@@ -352,7 +352,7 @@ for executor in ${executors//,/ }; do
       if printf '\nrefused when=after rule=%s found=%s\n' "$gpu_quiet_rule" "$(gpu_quiet_pct "$gpu_quiet_what")" \
            2>/dev/null >> "$artifact"; then
         echo "n4-2d: $executor: the sitting's artifact is marked refused and is never fitted"
-        refit_check 4
+        refit_check 3
       elif rm -f "$artifact" 2>/dev/null && [[ ! -e $artifact ]]; then
         echo "n4-2d: $executor: the sitting's artifact was removed: it could not be marked refused"
       else
@@ -379,10 +379,16 @@ for executor in ${executors//,/ }; do
     fi
     if [[ -s $artifact ]] && grep -q '^end points=' "$artifact"; then
       echo "n4-2d: the sitting's artifact: $artifact ($(grep -c '^point ' "$artifact") points); refit: $bin/pld-overlay2d-refit $artifact"
-      refit_check 0
+      refit_check 6
+      # A measured sitting passes only where its artifact reads chain owed (6) through N3's reader, apart from the
+      # refit's own exit: a refused sweep verdict (3), an uncleared or failed clearance (4) fail the run by name.
       standing=0
       status=$("$bin/graph-calibrate-refit" --status "$artifact" 2>&1) || standing=$?
       echo "n4-2d: the sitting's artifact standing (graph-calibrate-refit --status): exit $standing; $status"
+      if [[ $standing != 6 ]]; then
+        echo "n4-2d: $executor: the sitting's artifact reads exit $standing, not chain owed (6): the sitting did not pass"
+        rc=1
+      fi
     else
       echo "n4-2d: $executor: the sitting wrote no complete artifact at $artifact"
       rc=1
