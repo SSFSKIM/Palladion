@@ -14,6 +14,7 @@ from grid import encode
 
 d.lib.canonical.argtypes = [d.ptr, d.num]
 d.lib.paired.argtypes = [d.ptr, c.c_char_p, d.num, d.num]
+d.lib.check_emit.argtypes = [d.ptr, c.c_char_p, d.num, d.num, c.c_char_p, d.num]
 
 
 @dataclass(frozen=True)
@@ -89,13 +90,15 @@ def cold(path,rgb,truth):
     return result
 
 
-def revise(seed,prior,supplier,truth,rgb,dest,mask,*,lie=False):
+def revise(seed,prior,supplier,truth,rgb,dest,mask,*,lie=False,early=False):
     with d.Reader(seed,rgb) as src, d.Reader(supplier,rgb) as patches:
         d.require(src.profile==patches.profile==prior.profile,'source profile')
         written = Commit(prior.profile,len(truth))
         d.call(d.lib.writer,src.handle,os.fsencode(dest))
         for i,h in enumerate(truth):
             old = d.split(src.take(i))
+            if early:
+                d.call(d.lib.canonical,src.handle,i)
             new = d.split(patches.take(i))
             packet = b''.join(new[j] if j in mask[i//6] else old[j] for j in range(100))
             if lie and i==len(truth)-1:
@@ -103,7 +106,13 @@ def revise(seed,prior,supplier,truth,rgb,dest,mask,*,lie=False):
                 packet = packet[:-1]+bytes([packet[-1]^1])
             else:
                 written.push(i,packet,h)
-            d.call(d.lib.emit,src.handle,packet,len(packet),i)
+            if early:
+                hit = not mask[i//6]
+                if hit and (i%6 == 5 or i+1 == len(truth)):
+                    d.require(prior.cuts[i//6]==written.cuts[i//6],'false clean claim')
+                d.call(d.lib.check_emit,src.handle,packet,len(packet),i,h,hit)
+            else:
+                d.call(d.lib.emit,src.handle,packet,len(packet),i)
             del old,new,packet
         patches.finish()
         d.require(src.finish()==prior.identity,'source digest')
@@ -143,14 +152,29 @@ def run(root,rgb):
         assert baseline == [13,13,26,0] and onehash == [13,13,13,13]
         # Separate original, unnormalized decoder path.
         assert d.check(path,rgb,expected).identity == full.identity
+        # Another private candidate. Commitments from the writer can cover
+        # the decoder work only after the new closed demux matches them.
+        early_path = root/f'early-{k}.mkv'
+        prechecked = revise(seed,prior,supplier,expected,rgb,early_path,plan,early=True)
+        assert prechecked == predicted
+        proof = Seal(None,prior.profile,prechecked)
+        early,tail = certify(early_path,rgb,expected,prechecked,proof)
+        assert tail == [0,0,0,0] and early.cuts == full.cuts
+        assert d.check(early_path,rgb,expected).identity == early.identity
+        print('before close',rgb,k,'continuous',n,'reset',
+              sum(bool(plan[i//6]) for i in range(n)), 'tail',tail,'closed_read',early_path.stat().st_size,
+              flush=True)
         if k==2:
             # Even a predicted 100% hit has to reject a late discrepancy.
             bad = root/'bad.mkv'
             false_prediction = revise(seed,prior,supplier,expected,rgb,bad,plan,lie=True)
             refuses(lambda:certify(bad,rgb,expected,false_prediction,prior),'unexpected cut at 12')
+            refuses(lambda:certify(bad,rgb,expected,prechecked,proof),'unexpected cut at 12')
             wrong = list(expected)
             wrong[-1] = bytes(32)
             refuses(lambda:certify(path,rgb,wrong,predicted,prior),'unexpected cut at 12')
+            refuses(lambda:revise(seed,prior,supplier,wrong,rgb,root/'lie.mkv',plan,early=True),
+                    'false clean claim')
             refuses(lambda:certify(path,rgb,expected,predicted,fault=12),'paired rejected')
             wrong_identity = Seal(bytes(32),prior.profile,prior.cuts)
             refuses(lambda:revise(seed,wrong_identity,supplier,expected,rgb,root/'old.mkv',plan),

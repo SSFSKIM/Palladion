@@ -81,3 +81,28 @@ int paired(Session *s, const uint8_t *expected, int hit, int fault) {
     }
     return release_image(s->whole,a);
 }
+
+// Decode the same packet handed to av_write_frame. The old packet stays
+// owned by the reader. Neither the mux nor this path is a closed-file
+// certificate until the final demux has matched every commitment.
+int check_emit(Session *s, const uint8_t *data, int n, int i, const uint8_t *expected, int hit) {
+    CHECK(s->canonical && n > 0);
+    AVPacket *p = av_packet_alloc();
+    CHECK(p);
+    int rc = av_new_packet(p,n);
+    if (rc >= 0) {
+        memcpy(p->data,data,n);
+        p->flags = i%6 ? 0 : AV_PKT_FLAG_KEY;
+        p->pts = p->dts = (1000LL*i+15)/30;
+        p->duration = 33;
+        p->time_base = (AVRational){1,1000};
+        p->pos = -1;
+        AVPacket *prior = s->pkt;
+        s->pkt = p;
+        rc = paired(s,expected,hit,0);
+        s->pkt = prior;
+        if (!rc) rc = av_write_frame(s->out.fmt,p);
+    }
+    av_packet_free(&p);
+    return rc;
+}
