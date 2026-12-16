@@ -334,7 +334,8 @@ class Wiggle(ManimAnimation):
             D.own_scale(m, "Wiggle", "scales each drawn member", grows=False)
         lagged = members if self.lag_ratio and len(members) > 1 else None
         units = D.placed(h, "Wiggle", lagged, turns=True, scales=True)
-        refuse_lagged_glyphs(h, self.lag_ratio, "Wiggle")
+        self.__dict__["_staggered"] = members if self.lag_ratio else None
+        refuse_lagged_glyphs(self)
         return {"centre": centre, "units": units}
 
     def changes(self) -> list[Change]:

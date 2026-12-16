@@ -212,9 +212,9 @@ class _PointwiseWarp(ManimAnimation):
                 "(make_smooth_after_applying_functions), so Manim moves its family's handles toward the smoothed "
                 "target's, which no map of each point gives; the same frames come from ReplacementTransform(subject, "
                 "subject.copy().apply_function(f))")
-        out = warped(self, self.mobject.family_members_with_points())
-        refuse_lagged_glyphs(self.mobject, self.lag_ratio, what, per_glyph_proved=False)
-        return out
+        members = warped(self, self.mobject.family_members_with_points())
+        self.__dict__["_staggered"] = members
+        return members
 
     _affine = False  # whether every map of the class is affine (`receiver_smooths`)
     _plane_only = False  # whether the map keeps z only on z = 0 (`_warp.keeps_z`)
@@ -222,6 +222,7 @@ class _PointwiseWarp(ManimAnimation):
     def _check(self, compiler) -> None:
         check_depth(self, compiler, type(self).__name__, "its function", reads_z=reads(self._image, 3),
                     plane_only=self._plane_only)
+        refuse_lagged_glyphs(self, per_glyph_proved=False)  # after the checks the lag does not change
 
     def _write_clips(self, compiler, interval) -> None:
         members = self._ready()

@@ -76,13 +76,15 @@ class CyclicReplace(ManimAnimation):
         members = list(self.group.submobjects)
         reads = self.group.animate
         what = type(self).__name__
+        staggered = D.drawn(self.group, self.lag_ratio)
         out = {
             "members": members,
             "centres": [D.captured_point(reads, m, C.ORIGIN) for m in members],
-            "lagged": {id(n): (i, k) for n, i, k, _ in D.placed(self.group, what, D.drawn(self.group, self.lag_ratio))},
+            "lagged": {id(n): (i, k) for n, i, k, _ in D.placed(self.group, what, staggered)},
             "nodes": [[(n, f) for n, _, _, f in D.placed(m, what)] for m in members],
         }
-        refuse_lagged_glyphs(self.group, self.lag_ratio, what)
+        self.__dict__["_staggered"] = staggered
+        refuse_lagged_glyphs(self)
         return out
 
     def changes(self) -> list[Change]:

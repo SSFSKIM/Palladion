@@ -309,7 +309,7 @@ def test_a_warp_of_a_declared_typeset_of_several_glyphs_under_a_lag_is_refused(n
         scene = _scene(make(g, t, s, lag), None, before=(P.Write(g),))
         if lag:
             with pytest.raises(NotImplementedError, match=rf"^{name}\(lag_ratio=0.5\) staggers the drawn members of "
-                                                          r".*, and <Text> is walked by its 2 letters"):
+                                                          r".*, and 2 letters of <Text> are among them"):
                 scene.to_wire()
         else:
             scene.to_wire()
@@ -397,3 +397,73 @@ def test_the_warning_reaches_the_author_on_the_build_path(tmp_path, monkeypatch,
     err = capsys.readouterr().err
     assert f"{__file__}:{line}: GlyphTimingWarning: FadeIn(lag_ratio=0.5) staggers the glyphs of <MathTex>, which " \
            r"holds \vdots" in err
+
+
+# -- the members a lag walks: one list for the refusal and the warning ------------------------
+def _warned(scene: Scene, times: int = 1) -> list:
+    """The GlyphTimingWarnings of building `scene`'s wire `times` times."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        for _ in range(times):
+            scene.to_wire()
+    return [w for w in caught if issubclass(w.category, GlyphTimingWarning)]
+
+
+def _neq():
+    eq = P.MathTex(r"a \neq b")
+    eq.declare_glyphs()
+    return eq
+
+
+def test_rotating_staggers_nothing_so_it_warns_of_nothing() -> None:
+    """The release's `Rotating` turns the whole by its own alpha (rotation.py:109-119,
+    `interpolate_mobject` overridden): its `lag_ratio` staggers no member, so no glyph's
+    timing differs."""
+    eq = _neq()
+    assert not _warned(_scene(P.Rotating(eq, run_time=1.0, lag_ratio=0.5), eq))
+
+
+def test_a_text_that_spells_a_command_is_no_equation_and_is_not_warned_of() -> None:
+    """`GLYPH_DIFFERENCES` measures TeX's glyphs: a `Text` of the letters `\\neq` is
+    Pango's letters, one per character in the release (text_mobject.py:527-529), as here."""
+    t = P.Text(r"\neq", font_size=30)
+    t.declare_glyphs()
+    assert not _warned(_scene(P.FadeIn(t, lag_ratio=0.5), None))
+
+
+def test_texts_of_spaces_alone_draw_nothing_on_either_side_and_build() -> None:
+    """Two texts of spaces have no members in the release (mobject.py:2492) and draw
+    nothing here: no member that draws takes another place."""
+    _scene(P.FadeIn(P.VGroup(P.Text(" "), P.Text("  ")), lag_ratio=0.5), None).to_wire()
+
+
+def test_a_lagged_warp_of_an_equations_part_is_refused_and_unlagged_builds() -> None:
+    """`MathTex("ab")[0]`, the equation's one part: the release's members are its two glyph
+    paths (tex_mobject.py:526 `MathTexPart`; mobject.py:2492), each warped on its own by
+    `Homotopy.interpolate_submobject` (movement.py:97) at its own sub-alpha."""
+    for lag in (0.5, 0):
+        eq = P.MathTex("ab")
+        scene = _scene(P.Homotopy(_homotopy, eq[0], lag_ratio=lag), eq)
+        if lag:
+            with pytest.raises(NotImplementedError, match=r"^Homotopy\(lag_ratio=0.5\) staggers the drawn members"):
+                scene.to_wire()
+        else:
+            scene.to_wire()
+
+
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_a_lagged_chain_over_a_named_difference_warns_once(clock) -> None:
+    """`.animate(lag_ratio=...)` staggers the family its target copy has (animation.py:284
+    over `family_members_with_points`, mobject.py:2492): the glyphs of `a \\neq b`, whose
+    `\\neq` is a named difference. A chain is prepared at each hand-over (each build of the
+    wire, and again where a lens replays it): it warns once, under either frame clock."""
+    eq = _neq()
+    scene = Scene(fps=30, frame_clock=clock)
+    scene.add(eq)
+    scene.timeline = Sequential(Wait(1 / 30), eq.animate(lag_ratio=0.5, run_time=1.0).set_fill(P.RED), Wait(1 / 30))
+    said = _warned(scene, times=2)
+    assert len(said) == 1, [str(w.message) for w in said]
+    assert str(said[0].message).startswith(r".animate(lag_ratio=0.5) staggers the glyphs of <MathTex>, which "
+                                           r"holds \neq")
+    assert said[0].filename == __file__
+

@@ -105,61 +105,100 @@ def refuse_typeset_items(subject, what: str) -> None:
                                   "until then fade it in whole, or put the pieces in a group of their own")
 
 
-def refuse_lagged_glyphs(subject, lag_ratio, what: str, *, per_glyph_proved: bool = True) -> None:
-    """Refuses a lag over `subject`'s drawn members where this build's members are not
-    the release's. The release's lag runs over `family_members_with_points()`
-    (`Animation.get_all_families_zipped`, animation.py:284; `Transform`'s,
-    transform.py:239; `interpolate_mobject`, animation.py:349-351), and a `Text` or
-    `MathTex` has no points of its own there: its glyph paths are its members (an
-    equation's in its parts), a space none. Here a typeset whose glyphs are not declared
-    is one member. So, under a lag, an undeclared typeset is refused where its glyphs
-    with ink are several, or none while the family draws other members (whose places in
-    the lag it would shift); one alone that draws nothing draws nothing on both sides.
-    Only its own glyphs count: a member added to it is a member of the family here as
-    there. `per_glyph_proved=False` (a warp): a typeset of several glyphs with ink is
-    refused declared too, its glyphs warped one by one being unchecked against the
-    release. Otherwise a declared typeset is admitted on its declared glyphs: the golden
-    `v5_lagged_typeset_fades` holds their count, order and alpha at every frame to the
-    release's (the owner's S10 group 14 members, 13 without its arrow, a text and an
-    equation 6, `Text("a b  c")` 3: a space none), and the glyph-order parity corpus
-    (`tex_glyph_order`) their order for equations, a construct it names as differing
-    warned of (`warn_glyph_differences`). A construct in neither is admitted on that
-    general evidence: the proof's residual. Asked at the hand-over, after it declares what the timeline names
-    (`Item._members_needed`), and after the caller's checks that do not depend on the
-    lag, so the remedy builds."""
-    if not lag_ratio:
-        return
+def staggered_members(animation) -> list:
+    """The members `animation`'s lag walks, as its hand-over kept them: the list each lagged
+    form staggers (`_staggered`, set in its `_set_up`; an `.animate` chain's `_order`),
+    empty without a lag or where the form staggers nothing (`Rotating`, whose release
+    counterpart turns the whole, rotation.py:109-119). The one list both the refusal and the
+    warning read."""
+    if not getattr(animation, "lag_ratio", 0):
+        return []
+    got = animation.__dict__.get("_staggered")
+    if got is None:
+        got = animation.__dict__.get("_order")
+    return list(got or ())
+
+
+def _units(members) -> list:
+    """Each staggered member as `(kind, owner, member)`: "whole" for a text or an equation
+    walked as one member (its glyphs not declared; the owner itself), "glyph" for a glyph
+    (its owner the text or equation it belongs to), "other" for anything else."""
+    from palladion.glyphs.parts import TypesetGlyph
     from palladion.glyphs.typeset import GlyphTypeset
+
+    out = []
+    for m in members:
+        if isinstance(m, TypesetGlyph):
+            out.append(("glyph", m._equation, m))
+        elif isinstance(m, GlyphTypeset) and not m.glyphs_declared:
+            out.append(("whole", m, m))
+        else:
+            out.append(("other", None, m))
+    return out
+
+
+def _inked(typeset) -> int:
+    """How many of an undeclared typeset's own items have ink: its members in the release."""
+    return sum(1 for it in typeset._ask_structure().items if it.ink is not None)
+
+
+def refuse_lagged_glyphs(animation, *, per_glyph_proved: bool = True) -> None:
+    """Refuses `animation`'s lag where the members it staggers (`staggered_members`) are not
+    the release's. The release's lag runs over `family_members_with_points()`
+    (`Animation.get_all_families_zipped`, animation.py:284; `Transform`'s, transform.py:239;
+    `interpolate_mobject`, animation.py:349-351), where a `Text` or `MathTex` has no points of
+    its own: its glyph paths are its members (an equation's in its parts), a space none. Here
+    a typeset whose glyphs are not declared is one member: refused where its glyphs with ink
+    are several, or none while another staggered member draws (it would shift that one's
+    place); members that draw nothing on both sides change nothing drawn. Only its own
+    glyphs count: a member added to it is a member of the family here as there.
+    `per_glyph_proved=False` (a warp): several glyphs of one typeset among the members are
+    refused, each glyph warped on its own being unchecked against the release.
+
+    Admitted: a typeset walked by its glyphs (declared). The golden `v5_lagged_typeset_fades`
+    holds their count, order and alpha at every frame to the release's (the owner's S10 group
+    14 members, 13 without its arrow, a text and an equation 6, `Text("a b  c")` 3: a space
+    none); the glyph-order parity corpus (`tex_glyph_order`) their order for equations, a
+    construct it names as differing warned of (`warn_glyph_differences`). A construct in
+    neither is admitted on that general evidence: the proof's residual. Asked after the
+    form's checks that do not depend on the lag, so the remedy builds."""
+    members = staggered_members(animation)
+    if not members:
+        return
     from palladion.text.text import Text
 
-    others = None
-    for m in subject.get_family():
-        if not isinstance(m, GlyphTypeset):
+    what, lag = type(animation).__name__, animation.lag_ratio
+    subject = animation.mobjects[0] if getattr(animation, "mobjects", None) else None
+    units = _units(members)
+    inked = {id(m): _inked(m) for kind, _, m in units if kind == "whole"}
+    head = f"{what}(lag_ratio={lag!r}) staggers the drawn members of {subject!r} one after another"
+    remedy = "Write it with lag_ratio=0: every member then moves at once, where Manim staggers them"
+    for kind, _, m in units:
+        if kind != "whole" or inked[id(m)] == 1:
             continue
-        n = sum(1 for it in m._ask_structure().items if it.ink is not None)
-        noun = "letters" if isinstance(m, Text) else "glyphs"
-        head = f"{what}(lag_ratio={lag_ratio!r}) staggers the drawn members of {subject!r} one after another"
-        remedy = "Write it with lag_ratio=0: every member then moves at once, where Manim staggers them"
-        if m.glyphs_declared:
-            if n > 1 and not per_glyph_proved:
-                raise NotImplementedError(
-                    f"{head}, and {m!r} is walked by its {n} {noun}, as Manim's members are; this build would apply "
-                    f"{what} to each of its {noun} on its own, which is not yet checked against Manim's frames. "
-                    f"{remedy}")
-            continue
-        if n == 1:
-            continue
+        n = inked[id(m)]
         if n == 0:
-            if others is None:
-                others = [x for x in subject.family_members_with_points() if x is not m]
-            if not others:
+            if not any(k != "whole" or inked[id(x)] for k, _, x in units if x is not m):
                 continue
             there = f"{m!r}, which draws no glyph, has no points and takes no place in the lag"
         else:
+            noun = "letters" if isinstance(m, Text) else "glyphs"
             there = f"each of the {n} {noun} of {m!r} is a member, and {m!r}, with no points of its own there, is none"
         raise NotImplementedError(
             f"{head}; in Manim {there}; this build would stagger {m!r} as one member, so the members would start "
             f"at other times than Manim's. {remedy}")
+    if per_glyph_proved:
+        return
+    counts: dict = {}
+    for kind, owner, _ in units:
+        if kind == "glyph":
+            counts[id(owner)] = (owner, counts.get(id(owner), (owner, 0))[1] + 1)
+    for owner, n in counts.values():
+        if n > 1:
+            noun = "letters" if isinstance(owner, Text) else "glyphs"
+            raise NotImplementedError(
+                f"{head}, and {n} {noun} of {owner!r} are among them, as Manim's members are; this build would "
+                f"apply {what} to each of them on its own, which is not yet checked against Manim's frames. {remedy}")
 
 
 class GlyphTimingWarning(UserWarning):
@@ -169,37 +208,41 @@ class GlyphTimingWarning(UserWarning):
 
 
 def warn_glyph_differences(animation) -> None:
-    """Warns, once per construct, where `animation` has a lag and the members it staggers
-    (`family_members_with_points()` of its subjects, as the hand-over leaves them) include
-    glyphs of a construct of `GLYPH_DIFFERENCES`: a declared glyph whose source lies in the
-    construct, or an undeclared typeset (one member) whose source holds it. The release
-    staggers its own glyphs of that construct (animation.py:284, 349-351), which are not as
-    many, or not in the order, as this build's; every member keeps its end."""
-    if not getattr(animation, "lag_ratio", 0):
+    """Warns, once per construct, where the members `animation`'s lag walks
+    (`staggered_members`) include glyphs of a construct of `GLYPH_DIFFERENCES` in an
+    equation (the table measures TeX's glyphs; a text's letters are Pango's): an equation
+    walked whole, or all of whose glyphs with ink are walked, by its whole source (a
+    construct such as negative space draws no glyph of its own); some of its glyphs, by
+    the construct's span overlapping theirs. The release staggers its own glyphs of that
+    construct (animation.py:284, 349-351), not as many, or not in the order, as this
+    build's; every member keeps its end."""
+    members = staggered_members(animation)
+    if not members:
         return
     import warnings
 
-    from palladion.glyphs.parts import TypesetGlyph
     from palladion.glyphs.structure import GLYPH_DIFFERENCES, differences_in
-    from palladion.glyphs.typeset import GlyphTypeset
+    from palladion.tex.mathtex import SingleStringMathTex
 
+    walked: dict = {}
+    for kind, owner, m in _units(members):
+        if kind != "other" and isinstance(owner, SingleStringMathTex):
+            walked.setdefault(id(owner), (owner, []))[1].append(None if kind == "whole" else m)
     found: dict = {}
-    for subject in getattr(animation, "mobjects", ()):
-        if not hasattr(subject, "family_members_with_points"):
-            continue
-        for m in subject.family_members_with_points():
-            if isinstance(m, TypesetGlyph):
-                eq, r = m._equation, m.item.source
-                hit = [c for c, (a, b) in differences_in(m._typeset_from) if r is None or (r[0] < b and a < r[1])]
-            elif isinstance(m, GlyphTypeset):
-                eq, hit = m, [c for c, _ in differences_in(m._typeset_source())]
-            else:
-                continue
-            for c in hit:
-                found.setdefault(c, eq)
+    for eq, glyphs in walked.values():
+        source = eq._typeset_source()
+        whole = None in glyphs or len(glyphs) >= _inked_declared(eq)
+        for construct, (a, b) in differences_in(source):
+            if whole or any(g.item.source is None or (g.item.source[0] < b and a < g.item.source[1]) for g in glyphs):
+                found.setdefault(construct, eq)
     what = type(animation).__name__
+    what = ".animate" if what == "AnimationBuilder" else what  # as the author wrote the chain
     file, line = getattr(animation, "site", None) or ("<unknown>", 0)
+    told = animation.__dict__.setdefault("_glyphs_warned", set())  # once, however often it is prepared
     for construct, eq in found.items():
+        if construct in told:
+            continue
+        told.add(construct)
         d = GLYPH_DIFFERENCES[construct]
         warnings.warn_explicit(GlyphTimingWarning(
             f"{what}(lag_ratio={animation.lag_ratio!r}) staggers the glyphs of {eq!r}, which holds {construct}: "
@@ -208,5 +251,10 @@ def warn_glyph_differences(animation) -> None:
             GlyphTimingWarning, file, line)
 
 
+def _inked_declared(eq) -> int:
+    """How many glyphs with ink a declared typeset has."""
+    return sum(1 for g in eq._glyphs or () if g.item.ink is not None)
+
+
 __all__ = ["GlyphTimingWarning", "declared", "drawn_members", "paint_nodes", "refuse_lagged_glyphs", "refuse_typeset_items",
-           "warn_glyph_differences"]
+           "staggered_members", "warn_glyph_differences"]

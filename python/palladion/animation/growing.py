@@ -202,9 +202,11 @@ class SpinInFromNothing(GrowFromCenter):
 
     def _more(self) -> dict:
         h, what = self.mobjects[0], type(self).__name__
+        members = D.drawn(h, self.lag_ratio)
         out = {"centre": D.captured_point(self.target, h, C.ORIGIN),
-               "nodes": D.placed(h, what, D.drawn(h, self.lag_ratio), turns=bool(self._theta()), scales=True)}
-        refuse_lagged_glyphs(h, self.lag_ratio, what)
+               "nodes": D.placed(h, what, members, turns=bool(self._theta()), scales=True)}
+        self.__dict__["_staggered"] = members
+        refuse_lagged_glyphs(self)
         return out
 
     def changes(self) -> list[Change]:

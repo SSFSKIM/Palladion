@@ -66,8 +66,10 @@ class _Turn(Recorded):
         else:
             centre = D.captured_point(self.target, h, C.ORIGIN if self._edge is None else self._edge)
         lag, what = self.lag_ratio if self.staggered else 0, type(self).__name__
-        nodes = D.placed(h, what, D.drawn(h, lag), tilts=True)
-        refuse_lagged_glyphs(h, lag, what)
+        members = D.drawn(h, lag)
+        nodes = D.placed(h, what, members, tilts=True)
+        self.__dict__["_staggered"] = members
+        refuse_lagged_glyphs(self)
         return {"centre": centre, "nodes": nodes}
 
     def changes(self) -> list[Change]:

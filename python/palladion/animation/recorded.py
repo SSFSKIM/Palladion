@@ -51,6 +51,7 @@ class Recorded(ManimAnimation):
         self.target = self.mobjects[0].animate(lag_ratio=self._chain_lag())
         self.target.site = self.site
         self._record(self.target)
+        self.__dict__["_staggered"] = self.target.__dict__.get("_order")  # what the chain's lag walks
         return None
 
     def _shape(self, t):

@@ -98,15 +98,15 @@ class Homotopy(ManimAnimation):
     def _check(self, compiler) -> None:
         check_depth(self, compiler, type(self).__name__, "its homotopy", reads_z=reads(self._map, 3),
                     plane_only=self._plane_only)
+        refuse_lagged_glyphs(self, per_glyph_proved=False)  # after the checks the lag does not change
 
     def _set_up(self):
         # Manim's drawn members, in its order (the units a lag staggers), each with whether
         # its handles are smoothed after the map.
         what = type(self).__name__
-        out = [(m, self._smooth_handles or member_smooths(m, what))
-               for m in warped(self, self.mobject.family_members_with_points())]
-        refuse_lagged_glyphs(self.mobject, self.lag_ratio, what, per_glyph_proved=False)
-        return out
+        members = warped(self, self.mobject.family_members_with_points())
+        self.__dict__["_staggered"] = members
+        return [(m, self._smooth_handles or member_smooths(m, what)) for m in members]
 
     def _write_clips(self, compiler, interval) -> None:
         members = self._ready()

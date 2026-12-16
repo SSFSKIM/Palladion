@@ -221,6 +221,8 @@ class Morphing(ManimAnimation):
 
     def _set_up(self) -> list[_Pair]:
         what = type(self).__name__
+        # what Manim's lag walks: the source's family members with points (transform.py:239)
+        self.__dict__["_staggered"] = self.mobject.family_members_with_points()
         ends = self._families()
         pointed = any(e.point for pair in ends for e in pair)
         grouped = len(ends) > 1 or self._group is not None or pointed
