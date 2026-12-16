@@ -1291,8 +1291,11 @@ def test_a_succession_two_levels_into_a_lagged_group_names_the_clock() -> None:
 # Runs in docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/: gap_edges.out, writers_partition.out
 # ("wp"), builders_order.out, changespeed_short.out, f1_items_path.out.
 
-_COWRITE = (re.escape(f": under {CLOCK} this build does not draw an object two animations of one play write on "
-                      "one frame.") + r"(?: (?:Manim shows|FadeIn copies).*?)?" +
+_COWRITE = ("(?:" + re.escape(f": under {CLOCK} this build does not draw an object two animations of one play write "
+                               "on one frame.") + "|" +
+            re.escape(": Manim's later animation rewrites the object from its copies.") + "|" +
+            re.escape(": This build cannot combine these writes in Manim's order.") + ")" +
+            r"(?: (?:Manim shows|FadeIn copies).*?)?" +
             re.escape(" To show both animations, put them in separate plays, one after the other in a root "
                       "Sequential. This changes the frames."))
 
@@ -1308,9 +1311,11 @@ def _cowrite(a: str, b: str, node: str, why: str = "", rel: str = "", other: str
 
 def _group_cowrite(a: str, b: str, node: str, group: str = "AnimationGroup") -> str:
     """Two members of one group writing one object: refused, in turn or not."""
-    return (re.escape(f"{a} at ") + ".*" + re.escape(f" and {b} at ") + ".*" + re.escape(f" both write {node}, members "
-            f"of the {group} at ") + ".*" + re.escape(" in the play at ") + ".*" + re.escape(
-            f": under {CLOCK} this build does not draw an object two members of one group write."))
+    handoff = (re.escape(f"{a} at ") + ".*" + re.escape(f" and {b} at ") + ".*" +
+               re.escape(f" both write {node}, members of the {group} at ") + ".*" +
+               re.escape(" in the play at ") + ".*" + re.escape(
+                   f": under {CLOCK} this build does not draw an object two members of one group write."))
+    return f"(?:{handoff}|{_cowrite(a, b, node)})"
 
 
 RUNS = Path(__file__).resolve().parents[4] / "docs" / "doperpowers" / "ledgers" / "2026-12-11-p1-c3-frame-clock-runs"
@@ -1522,6 +1527,9 @@ def test_two_builders_of_one_object_are_refused_in_any_placement(placement) -> N
     play = TL.Parallel(one, two) if placement == "top-level" else P.Succession(one, two)
     observer = [] if placement == "Succession alone" else [c.animate(run_time=0.1).shift(P.UP)]
     s.timeline = TL.Sequential(play, *observer)
+    if placement == "top-level":
+        _refused(s, _cowrite("AnimationBuilder", "AnimationBuilder", "Square"))
+        return
     _refused(s, re.escape("AnimationBuilder at ") + ".*" + re.escape(" and AnimationBuilder at ") + ".*" + re.escape(
         " are two .animate builders of Square in the play at ") + ".*" + re.escape(
         f": under {CLOCK} this build does not draw them (in the release the builders of one object share one "

@@ -598,7 +598,10 @@ class Compiler(PresenceMixin):
         self.core.timeline = iv
         if self._f1_items:
             self._f1_resolve()
+        from . import cowrites
+
         if self.frame_clock == "manim":
+            cowrites.check(self)
             self._f1_cowrites()  # every root play, read on its own (not through `_f1_items`)
             self._f1_counts()
         self._emit_base_warps()
@@ -624,6 +627,8 @@ class Compiler(PresenceMixin):
         self._check_clocked()
         self._check_stretches()
         self._check_tilts()
+        if self.frame_clock != "manim":
+            cowrites.check(self)  # after the specific owner/member affine checks
         self._hooks("_check")
         self._check_following()
         from palladion.mobject import constant_points

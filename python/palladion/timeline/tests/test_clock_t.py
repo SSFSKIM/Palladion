@@ -184,25 +184,24 @@ def _move_scene(first, later, clock="exact"):
     return s
 
 
-@pytest.mark.parametrize("first", ["fill", "scale"])
-def test_later_move_to_keeps_the_first_writers_paint_or_scale(pld_ir, tmp_path, first):
+def test_later_move_to_keeps_the_first_writers_paint(pld_ir, tmp_path):
     # CE 0.20.1, 10 fps. MoveAlongPath moves the current object, not a
     # starting copy. At frame 5 both runs have x=1; reversing the pair
     # (MoveAlongPath then .animate.set_fill) leaves x=0 on all 15 frames.
-    ev = Evaluated(pld_ir.exe, _move_scene(first, "move"), tmp_path)
+    ev = Evaluated(pld_ir.exe, _move_scene("fill", "move"), tmp_path)
     xs = [0, .022893159077, .082571319572, .228073060179, .531613156098, 1,
           1.468386843902, 1.771926939821, 1.917428680428, 1.977106840923] + [2] * 5
     assert len(ev.frames) == len(xs) + 1
     for k, x in enumerate(xs):
-        width = .16 + (.04 * x if first == "scale" else 0)
-        np.testing.assert_allclose(_box(ev, "d", k), [x, 0, width, width], atol=1e-8)
-        assert ev.style("d", k)[3] == pytest.approx(1 - (.375 * x if first == "fill" else 0))
+        np.testing.assert_allclose(_box(ev, "d", k), [x, 0, .16, .16], atol=1e-8)
+        assert ev.style("d", k)[3] == pytest.approx(1 - .375 * x)
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_order_decides_whether_a_partial_writer_survives(clock):
+@pytest.mark.parametrize("pair", [("move", "fill"), ("scale", "move")])
+def test_a_later_transform_or_conflicting_translation_is_refused(clock, pair):
     with pytest.raises(NotImplementedError) as exc:
-        _move_scene("move", "fill", clock).to_wire()
+        _move_scene(*pair, clock).to_wire()
     assert exc.value.code == "PLAY_COWRITE"
 
 
