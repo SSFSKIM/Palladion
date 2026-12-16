@@ -27,7 +27,8 @@ for the same reuse:
 * [Eight-step exposures](exposure.md) — overlapping span streams rather
   than independent pictures. Reuse colour evaluations locally; building
   a persistent dictionary of joint tuples loses on the dense case.
-  A [bounded channel table](channel.md) helps only with opaque states.
+  A [bounded channel table](channel.md) helps only with opaque states;
+  [whole-path streaming](front.md) loses on producer memory.
 * [Actual strip observer](observe.md) — zero spills on six real positions.
   The [finite-slot experiment](finite.md) and [exact continuation](peel.md)
   characterize a risk under stress, not grounds for a production fork.
