@@ -38,6 +38,25 @@ def keyed(anim, key: str):
     return anim
 
 
+def suspended(a, *items):
+    """`items` with `a`'s updating suspended around them (`SuspendUpdating(a)` before,
+    `ResumeUpdating(a)` after): Manim then draws the plays of `a` from copies born
+    suspended, which this build's freeze is; without it, a play whose copy runs `a`'s
+    follow is refused by name (FOLLOW_ON_PLAY_COPY, `animation/copies.py`)."""
+    from palladion import ResumeUpdating, SuspendUpdating
+
+    return (SuspendUpdating(a), *items, ResumeUpdating(a))
+
+
+def refused_on_copies(scene) -> str:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError) as got:
+        scene.to_wire()
+    assert got.value.code == "FOLLOW_ON_PLAY_COPY", str(got.value)
+    return str(got.value)
+
+
 def releases(scene, a, prop) -> list[bool]:
     model = Model(scene.to_wire())
     pl_order = Played(scene).order
@@ -76,14 +95,25 @@ def near(got: dict, want: dict) -> None:
         np.testing.assert_allclose(got[f], want[f], atol=1e-4, err_msg=f"frame {f}")
 
 
-def three_steps(second):
+def three_steps(second, plays_a: bool = False):
+    """b moves, then a shifts (its target's copy carries the shift, which Manim's follow on that
+    copy puts back: suspended around it), then `second`, suspended around it where it plays a."""
     a, b = pair()
     s = TL.Scene(fps=30)
     s.add(a, b)
+    x2 = keyed(second(a, b), "x2")
     s.timeline = TL.Sequential(keyed(b.animate(rate_func=linear).shift(C.RIGHT), "b1"),
-                               keyed(a.animate(rate_func=linear).shift(C.LEFT), "a1"),
-                               keyed(second(a, b), "x2"))
+                               *suspended(a, keyed(a.animate(rate_func=linear).shift(C.LEFT), "a1")),
+                               *(suspended(a, x2) if plays_a else (x2,)))
     return s, a, b
+
+
+def test_a_shift_of_a_follower_its_copies_follow_is_refused() -> None:
+    a, b = pair()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(a.animate(rate_func=linear).shift(C.LEFT))
+    assert "itself writes" in refused_on_copies(s)
 
 
 def test_the_clip_of_a_property_that_follows_an_expression_is_released() -> None:
@@ -100,7 +130,7 @@ def test_a_released_property_follows_its_expression_again_from_the_clips_end(pld
 
 
 def test_a_second_released_clip_starts_from_the_expression_not_the_first_clips_end(pld_ir) -> None:
-    s, a, b = three_steps(lambda a, b: a.animate(rate_func=linear).shift(C.DOWN))
+    s, a, b = three_steps(lambda a, b: a.animate(rate_func=linear).shift(C.DOWN), plays_a=True)
     assert releases(s, a, P.Translation) == [True, True]
     got = centres(pld_ir, s, a, b, (75, 90), "b1", "a1", "x2")
     near(got, {75: (4.5, 1.25), 90: (4.5, 1.75)})
@@ -110,7 +140,7 @@ def test_a_chain_releases_only_the_property_that_follows_an_expression() -> None
     a, b = pair()
     s = TL.Scene(fps=30)
     s.add(a, b)
-    s.timeline = TL.Sequential(a.animate.shift(C.LEFT).set_fill(opacity=0.5))
+    s.timeline = TL.Sequential(*suspended(a, a.animate.shift(C.LEFT).set_fill(opacity=0.5)))
     assert releases(s, a, P.Translation) == [True] and releases(s, a, P.FillOpacity) == [False]
 
 
@@ -122,6 +152,12 @@ def test_a_property_the_animation_does_not_write_is_held_over_the_play(pld_ir, g
     s.add(a, b)
     s.timeline = group(keyed(a.animate(run_time=0.5).set_fill(opacity=0.5), "a0"),
                        keyed(b.animate(rate_func=linear).shift(C.RIGHT), "b0"))
+    assert "writes while the play may run" in refused_on_copies(s)  # a's copies follow b as it moves
+    a0 = keyed(a.animate(run_time=0.5).set_fill(opacity=0.5), "a0")
+    b0 = keyed(b.animate(rate_func=linear).shift(C.RIGHT), "b0")
+    # suspended around a's own play (a Parallel's member), or around the group, as Manim suspends it
+    s.timeline = TL.Parallel(TL.Sequential(*suspended(a, a0)), b0) if group is TL.Parallel else \
+        TL.Sequential(*suspended(a, group(a0, b0)))
     assert releases(s, a, P.Translation) == [True]
     got = centres(pld_ir, s, a, b, (10, 20, 30), spans={group.__name__: (0, 30)} if group is TL.AnimationGroup
                   else {"a0": (0, 15), "b0": (0, 30)})
@@ -242,6 +278,10 @@ def test_a_succession_nested_two_groups_deep_is_left_to_its_own_leaves(pld_ir) -
     s.add(a, b)
     inner = TL.AnimationGroup(TL.Succession(a.animate(run_time=0.5).set_fill(opacity=0.5)))
     s.timeline = TL.AnimationGroup(inner, b.animate(rate_func=linear).shift(C.RIGHT), key="g")
+    refused_on_copies(s)  # a's copies follow b as it moves
+    inner = TL.AnimationGroup(TL.Succession(a.animate(run_time=0.5).set_fill(opacity=0.5)))
+    s.timeline = TL.Sequential(*suspended(a, TL.AnimationGroup(inner, b.animate(rate_func=linear).shift(C.RIGHT),
+                                                               key="g")))
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
 

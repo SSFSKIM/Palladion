@@ -848,15 +848,23 @@ def _followed_pair():
     return a, b
 
 
+# A play of the follower whose copies Manim draws as this build's freeze (`animation/copies.py`):
+# FadeToColor's target carries only paint, which the place follow does not write, and b is still.
+# (Indicate's target carries its scale, which the follow on that copy writes over: refused by
+# name before G1 is asked.)
+def _recolour(a, r):
+    return P.FadeToColor(a, P.RED, run_time=r)
+
+
 def test_g1_a_short_item_on_an_object_that_follows_is_refused_and_the_remedy_builds() -> None:
     for r, ok in ((0.5, False), (1.0, True)):
         a, b = _followed_pair()
-        s = _short(P.Indicate(a, run_time=r), mobjects=(a, b))
+        s = _short(_recolour(a, r), mobjects=(a, b))
         if ok:
             s.to_wire()
             continue
-        _refused(s, _guard_text("Indicate", 0.5, "what Square follows and Indicate does not write would follow "
-                                "again from Indicate's end, while what it writes holds",
+        _refused(s, _guard_text("FadeToColor", 0.5, "what Square follows and FadeToColor does not write would "
+                                "follow again from FadeToColor's end, while what it writes holds",
                                 "Manim keeps Square, rebuilt by always_redraw or written through a captured "
                                 "name, frozen until the play ends"))
 
@@ -866,7 +874,7 @@ def test_g1_holds_under_the_default_clock() -> None:
     s = TL.Scene(fps=30)
     z = P.Triangle()
     s.add(z, a, b)
-    s.timeline = TL.Sequential(TL.Parallel(P.Indicate(a, run_time=0.5), P.Indicate(z, run_time=1)))
+    s.timeline = TL.Sequential(TL.Parallel(_recolour(a, 0.5), P.Indicate(z, run_time=1)))
     s.to_wire()
 
 
@@ -1681,7 +1689,7 @@ def test_a_short_succession_on_an_object_that_follows_builds() -> None:
     frame 12 of 30), where this build's freezes end: G1 does not refuse it. Inside an
     AnimationGroup it is a nesting, refused by the admitted shapes. resume.out's two Indicates of one object are two writers of it in one
     Succession, refused; one Indicate then a Wait builds."""
-    _resume_scene(lambda a: P.Succession(P.Indicate(a, run_time=0.2), TL.Wait(0.2))).to_wire()
+    _resume_scene(lambda a: P.Succession(_recolour(a, 0.2), TL.Wait(0.2))).to_wire()
     _refused(_resume_scene(lambda a: P.AnimationGroup(P.Succession(P.Indicate(a, run_time=0.2), TL.Wait(0.2)),
                                                       P.FadeIn(P.Dot(), run_time=0.4))),
              _nesting("AnimationGroup", "Succession"))

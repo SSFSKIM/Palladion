@@ -163,6 +163,16 @@ def test_a_followed_object_is_suspended_where_manims_updaters_are(case) -> None:
     s = TL.Scene(fps=case["fps"])
     s.add(f, lead)
     s.timeline = group
+    if isinstance(group, TL.AnimationGroup) and not isinstance(group, TL.Succession):
+        # The lead moves while f's play runs, and Manim's copies of f follow it there (the release's
+        # Scene.play runs a play's update_mobjects; this golden's row, stepped without it, is being
+        # regenerated): refused by name, on what the follow reads (`animation/copies.py`, (ii)).
+        from palladion.ir.diagnostics import DiagnosticError
+
+        with pytest.raises(DiagnosticError) as got:
+            s.to_wire()
+        assert got.value.code == "FOLLOW_ON_PLAY_COPY" and "writes while the play may run" in str(got.value)
+        return
     n = case["frames"]
     if isinstance(group, TL.Succession):
         keys = []
