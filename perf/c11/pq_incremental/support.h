@@ -31,6 +31,7 @@ class SupportBook {
   static_assert(sizeof(Slot) == 40);
   unsigned width, height, count, block_limit;
   bool adaptive;
+  unsigned floor;
   Box view;
   size_t capacity = 0, cursor = 0;
   std::unique_ptr<Slot[]> slots;
@@ -99,10 +100,11 @@ class SupportBook {
   }
 
  public:
-  SupportBook(unsigned w, unsigned h, unsigned n, size_t budget, unsigned block_size=0, bool fit=false)
-      : width(w), height(h), count(n), block_limit(block_size), adaptive(fit),
+  SupportBook(unsigned w, unsigned h, unsigned n, size_t budget, unsigned block_size=0, bool fit=false, unsigned minimum=1)
+      : width(w), height(h), count(n), block_limit(block_size), adaptive(fit), floor(minimum),
         view{0,0,int(w/64),int(h/4)} {
-    require(block_limit<=16 && (!adaptive || block_limit == 16),"block size");
+    require(block_limit<=16 && (!adaptive || block_limit == 16) &&
+            (floor == 1 || (adaptive && floor == 4)), "block size");
     require(w && h && w%64 == 0 && h%4 == 0 && w <= 3840 && h <= 2160, "support extent");
     if (!n || budget/sizeof(Slot) < n) { count = 0; return; }
     capacity = std::min<size_t>((budget-size_t(n)*sizeof(Slot))/4,missing-1);
@@ -126,7 +128,7 @@ class SupportBook {
     };
     if (adaptive) {
       size_t share = (capacity-cursor)/(count-i);
-      group = 1;
+      group = floor;
       while (group<block_limit && words(group)>share) group *= 2;
     }
     if (words(group)>capacity-cursor) return false;

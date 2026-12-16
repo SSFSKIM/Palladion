@@ -38,6 +38,10 @@ inline void support_check() {
           "did not fit two groups");
   require(variable.hold(1,key,c) && variable.add(2,old.snapshot(),key,old.frame.list,a1) &&
           a1.groups==3 && variable.used()==440, "held bytes not reclaimed");
+  SupportBook quartet(1920,1080,1,4096,16,true,4);
+  Charges q0;
+  require(quartet.add(0,old.snapshot(),key,old.frame.list,q0) && q0.groups==1 &&
+          quartet.stride(0)==4, "split a required group of four");
   auto check = [&](bool admitted) {
     Expanded now;
     now.make(scene.pack(),get,1080,nullptr);
