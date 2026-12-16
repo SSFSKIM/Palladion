@@ -5,8 +5,8 @@ no more and its updaters are called no more; an object neither on the lists nor 
 entry of them is left as it is. Here it is a leaf of length 0 that takes off at its instant
 what the lists hold of its subjects' families there (`removes`, from V3's
 `Compiler.on_lists`), puts nothing on, suspends nothing and writes no clip. It stands only
-between two children of the scene's root `Sequential`, where the instant between two plays
-is. The camera's frame is passed over: Manim's frame draws nothing. `scene.remove` on the
+as a direct child of the scene's root `Sequential`, with no `.at` or `.until`: first, last,
+sole, or next to another, its instant is one between plays. The camera's frame is passed over: Manim's frame draws nothing. `scene.remove` on the
 scene itself edits its state at the start, wherever the call is written.
 
 Named differences: `Remove()` with no subjects raises `TypeError`, where Manim's
@@ -121,8 +121,9 @@ class Remove(ManimAnimation):
         self._removes_in(compiler)
 
     def _refuse_misplaced(self, compiler) -> None:
-        """Refused (`ValueError`) anywhere but between two children of the scene's root
-        `Sequential`, unanchored: the instant between two plays."""
+        """Refused (`ValueError`) anywhere but as a direct child of the scene's root
+        `Sequential` with no `.at` or `.until` (first, last, sole, or next to another): an
+        instant between plays. A wrapper's stand-in is placed as the wrapper."""
         from .schedule import _placed_under
 
         place = compiler.places.get(id(self))  # the compiler's index of the tree: no walk of the timeline
