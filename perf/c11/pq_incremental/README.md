@@ -14,7 +14,8 @@
   is still available. Different memory assumptions.
 - [Header and row preparation](rows.md), [hollow outlines](outline.md)
   and the [initial pilot](results.md) explain what the earlier policies missed.
-
+- [Four-record coverage](leaf.md): what dropping fine witnesses would cost;
+  no assumption of access to N1 identity leaves.
 - [Raw overlay fixture](native.md): validated native Vulkan and Metal on the reviewed pin.
 - [Single CPU diagnostic](diagnostic.md): compare proof and preparation
   inclusive of cold starts, and the cost of admitting full-selection work.
