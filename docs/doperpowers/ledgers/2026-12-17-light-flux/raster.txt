@@ -1,0 +1,52 @@
+# 556cf392b single-TU CPU. sheets-build and raster exit 0 after two earlier admission refusals.
+kind faces groups ambiguous clipped polygonVertices candidates projected segments bottom range samples tests inside sorted topologyB profileB nonempty peak anchorBox anchorTri pointBox pointTri
+mate 6 bucketSteps 1570817 maxChain 2 remaining 2048 seamCmp 32426 seamSteps 1 pairs 0
+anchor 6 0 signs 0 edges 2048 touchedRows 64 visits 64 updates 32
+sheet6 524288 787456 0 0 0 0 0 0 0 0 196608 0 0 32426 6291456 12288 0 0 0 0 8502232 474196
+wide6 0 787456 0 0 0 0 0 0 0 0 0 0 0 0 0 12288 0 0 66500 3706 0 0
+bundle 6 boxes tris setup tests active peak 2453380 1988096 1969442 9028338 7170946 4006
+mate 7 bucketSteps 441601 maxChain 3 remaining 1152 seamCmp 12091 seamSteps 584 pairs 576
+anchor 7 0 signs 37200 edges 868 touchedRows 102 visits 102 updates 102
+anchor 7 1 signs 37628 edges 880 touchedRows 104 visits 104 updates 104
+anchor 7 2 signs 37986 edges 890 touchedRows 108 visits 108 updates 108
+anchor 7 3 signs 38422 edges 900 touchedRows 104 visits 104 updates 104
+sheet7 589824 884736 75618 75618 1141232 131917 19007 18959 1950 37918 786432 132832 96547 12091 1769472 200824 1661 32 0 0 50945848 7185371
+wide7 0 884736 75618 0 0 441449 19007 18959 0 0 0 0 0 0 0 200824 1661 32 398694 56514 0 0
+bundle 7 boxes tris setup tests active peak 10416776 9178752 8417838 41085080 33179020 12847
+mate 8 bucketSteps 392193 maxChain 2 remaining 1024 seamCmp 14439 seamSteps 1 pairs 0
+anchor 8 0 signs 0 edges 1024 touchedRows 64 visits 64 updates 49
+anchor 8 1 signs 0 edges 1024 touchedRows 64 visits 64 updates 50
+anchor 8 2 signs 0 edges 1024 touchedRows 64 visits 64 updates 50
+anchor 8 3 signs 0 edges 1024 touchedRows 64 visits 64 updates 50
+sheet8 524288 788480 0 0 0 23343 23343 23332 1342 46664 786432 122342 76858 14439 1572864 235808 1250 38 0 0 34060264 3691540
+wide8 0 788480 0 0 0 23343 23343 23332 0 0 0 0 0 0 0 235808 1250 38 267412 29012 0 0
+bundle 8 boxes tris setup tests active peak 12015416 10039388 9529414 35297526 26173280 4789
+mate 9 bucketSteps 194309 maxChain 2 remaining 1276 seamCmp 12456 seamSteps 893 pairs 638
+anchor 9 0 signs 15408 edges 348 touchedRows 24 visits 24 updates 24
+sheet9 65024 97536 7704 7704 116300 2873 515 514 50 1028 196608 4400 3418 12456 780288 16400 53 14 0 0 2720418 302686
+wide9 0 97536 7704 0 0 11816 515 514 0 0 0 0 0 0 0 16400 53 14 21072 2401 0 0
+bundle 9 boxes tris setup tests active peak 420408 310668 282260 1544522 1282641 11479
+mate 10 bucketSteps 147265 maxChain 2 remaining 1120 seamCmp 13360 seamSteps 51 pairs 48
+anchor 10 0 signs 7853 edges 1116 touchedRows 58 visits 58 updates 29
+anchor 10 1 signs 7674 edges 1116 touchedRows 75 visits 75 updates 29
+anchor 10 2 signs 7514 edges 1114 touchedRows 81 visits 81 updates 29
+anchor 10 3 signs 7383 edges 1114 touchedRows 59 visits 59 updates 29
+sheet10 196608 296960 15316 15108 234904 12239 12239 12230 774 24460 786432 64830 40996 13360 589824 146992 680 35 0 0 5136342 665178
+wide10 0 296960 15316 0 0 12239 12239 12230 0 0 0 0 0 0 0 146992 680 35 40296 5406 0 0
+bundle 10 boxes tris setup tests active peak 1117028 1326930 1212750 4994908 3842670 5552
+mate 11 bucketSteps 292483 maxChain 3 remaining 1022 seamCmp 11027 seamSteps 1149 pairs 383
+anchor 11 0 signs 0 edges 256 touchedRows 64 visits 64 updates 49
+sheet11 65280 98048 0 0 0 669 669 657 216 1314 196608 9244 8068 11027 783360 17544 172 6 0 0 8244886 1017337
+wide11 0 98048 0 0 0 669 669 657 0 0 0 0 0 0 0 17544 172 6 64030 8114 0 0
+bundle 11 boxes tris setup tests active peak 426476 224142 187808 2450268 2298166 3008
+mate 12 bucketSteps 81 maxChain 2 remaining 16 seamCmp 76 seamSteps 1 pairs 0
+anchor 12 0 signs 0 edges 16 touchedRows 8 visits 14 updates 0
+sheet12 32 56 0 0 0 0 0 0 0 0 196608 0 0 76 384 12288 0 0 0 0 196608 0
+wide12 0 56 0 0 0 0 0 0 0 0 0 0 0 0 0 12288 0 0 1536 0 0 0
+bundle 12 boxes tris setup tests active peak 3072 0 0 0 0 0
+mate 13 bucketSteps 81 maxChain 2 remaining 16 seamCmp 76 seamSteps 1 pairs 0
+anchor 13 0 signs 0 edges 16 touchedRows 8 visits 14 updates 0
+sheet13 32 56 0 0 0 0 0 0 0 0 196608 0 0 76 384 12288 0 0 0 0 196608 0
+wide13 0 56 0 0 0 0 0 0 0 0 0 0 0 0 0 12288 0 0 1536 0 0 0
+bundle 13 boxes tris setup tests active peak 3072 0 0 0 0 0
+PASS layer queries 3342336 nonzero 1508359 multihit 450630 packed channels 36864 positive 36864 changed 18432 meanCode 46.9639

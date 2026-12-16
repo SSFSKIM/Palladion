@@ -275,3 +275,26 @@ then visit only their overlapping x strata. It needs no adjacency, anchor
 or profile. It does need a BVH, and a dense grid of small triangles in the
 pyramid can cost more than the rays would. Compare integer layers from
 both methods to individual all-hit triangle rays on both point sets.
+
+**Yes, replace the anchor queries on this floor.** At 556cf392b
+[`sheets-build` + `raster`](raster.txt) all three methods agreed on all
+3,342,336 per-draw counts; the signed path again matched fresh linear
+bits and 36,864 packed channels. The first run at 42d3bb7bc failed a
+nonnegative-count assertion on the torus: dynamic faces used the
+receiver-side sign instead of the light-side sign for corner setup.
+The corrected pin compiled twice but was refused before execution at
+loads 18.92 and 20.02; a later authorized turn ran both jobs cleanly.
+
+- Corner projection replaces 861,076 anchor boxes plus leaf queries with
+  197,068 dynamic sign evaluations, 14,778 projected edges, 1,127 row
+  visits and 838 row updates. Add 26,112 prefix slots and one integer
+  difference grid (6,144 B) per active draw. The signed profile arm
+  does not need any BVH; this test still builds one for the controls.
+- Bundle traversal reduced 110,003,206 individual-ray box tests to
+  26,855,628 but ran 94,400,642 stratum tests, 41,085,080 on the torus
+  alone. This traversal shares no state across the two nets; holding
+  the projected triangles and bounds would trade computation for extra
+  storage. The signed profile ran 333,648 stratum tests but pays all
+  of the above discovery and initial topology costs. These are distinct
+  operations, not a measured speed ratio. No claim about hardware ray
+  queries, arbitrary sloped receivers or a general-purpose light BVH.
