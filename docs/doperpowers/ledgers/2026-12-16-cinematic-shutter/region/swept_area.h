@@ -13,8 +13,24 @@ Projection at(const Motion& face,double t) {
     }
     return result;
 }
+enum class Overflow { merge, spill, facing };
+
+// A large stack need not move quickly. Distinguish an almost static edge
+// from one whose signed projected area can vanish in the exposure.
+bool unstable(const vector<Motion>& faces,Counts& w) {
+    for(auto& face:faces) {
+        auto area=[&](int j){
+            auto& v=face.p[j].p;
+            return cross(v[1]-v[0],v[2]-v[0]).z;
+        };
+        double a=area(0),c=area(2),b=2*area(1)-.5*(a+c);
+        w.hulls++;
+        if(min({a,b,c})<=0 && max({a,b,c})>=0) return true;
+    }
+    return false;
+}
 Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,int y,
-                   int rule,Counts& w,Spatial* pilot=nullptr,bool spill=false) {
+                   int rule,Counts& w,Spatial* pilot=nullptr,Overflow spill=Overflow::merge) {
     vector<Motion> support;
     for(auto& face:tile) {
         w.edges++;
@@ -41,7 +57,8 @@ Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,
         assert(panels>=1);
         // Don't trade away temporal resolution on the wider-support arm.
         // Fall back to the original spatial rule, charging attempted work.
-        if(spill && support.size()>8 && times.size()>panels+1){
+        if(support.size()>8 && times.size()>panels+1 &&
+           (spill==Overflow::spill || (spill==Overflow::facing && unstable(support,w)))){
             w.areaPixels--;
             w.spills++;
             return pilot->cell((x-pilot->c.x)*Spatial::pitch,(y-pilot->c.y)*Spatial::pitch,
@@ -117,7 +134,7 @@ bool sweptOverlap(const Motion& face,int x,int y,Counts& w) {
     return true;
 }
 
-template<bool tight=false,int cap=8,bool spill=false>
+template<bool tight=false,int cap=8,Overflow spill=Overflow::merge>
 Film silhouette(Spatial& s,Scene scene,double duration,int x,int y) {
     int i=(x-s.c.x)*s.pitch,j=(y-s.c.y)*s.pitch;
     double low=1,high=0;

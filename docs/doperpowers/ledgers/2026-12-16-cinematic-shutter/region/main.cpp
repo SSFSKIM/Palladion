@@ -132,7 +132,10 @@ void study(Crop c,int space,int time) {
         return swept(c,i,2,w,true,1,1,Policy::tangent,silhouette<true,32>,true,true);
     }),ref,opening);
     compare("spill",run(c,[&](int i,Counts& w){
-        return swept(c,i,2,w,true,1,1,Policy::tangent,silhouette<true,32,true>,true,true);
+        return swept(c,i,2,w,true,1,1,Policy::tangent,silhouette<true,32,Overflow::spill>,true,true);
+    }),ref,opening);
+    compare("facing",run(c,[&](int i,Counts& w){
+        return swept(c,i,2,w,true,1,1,Policy::tangent,silhouette<true,32,Overflow::facing>,true,true);
     }),ref,opening);
     // Separate the discretization change in isolation from its effect on
     // event search and scheduling. Compare at equal sample positions and times.
