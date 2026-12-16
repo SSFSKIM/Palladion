@@ -1,0 +1,76 @@
+da1e1c9e406d44215af61f970102ff38aa01e585
+free_KiB=208516076 available_KiB=61550192 load=3.80
+free_KiB=208515936 available_KiB=58702328 load=3.80
+width 320 frame 17 frozen 1 faces 993444 moving 0 clipped 0
+fixedHits 314755 movingHits 0 spans 220081 faceBands 1011894 fixedSort 397027 movingSort 0 hiddenByStatic 0 retainedFixed 295163 peakMovers 0
+tickets 0 peakTickets 0 ticketsBeforeStaticDepth 0 peakRawTickets 0 active8x8 0 maskWords 14400 staticOnly 57600 gaps 57600 catchup 0 wrongLast 0 wrongSticky 0
+fresh pixels 460800 visited 2518040 visible 2361304 fixed 2361304 orderTests 3176216
+stream pixels 460800 visited 2361304 visible 2361304 fixed 2361304 orderTests 0
+defer pixels 57600 visited 295163 visible 295163 fixed 295163 orderTests 0
+rawTileSteps 0
+tileGap pixels 57600 visited 295163 visible 295163 fixed 295163 orderTests 0
+drawBounds groups 0 vertexVisits 0 corners 0 rowAdds 0 activeTiles 0 fixedInActive 0 activePixels 0
+drawBounds pixels 57600 visited 295163 visible 295163 fixed 295163 orderTests 0
+patchBounds groups 0 vertexVisits 0 corners 0 rowAdds 0 activeTiles 0 fixedInActive 0 activePixels 0
+patchBounds pixels 57600 visited 295163 visible 295163 fixed 295163 orderTests 0
+width 320 frame 7 frozen 0 faces 993446 moving 336704 clipped 2
+fixedHits 234181 movingHits 626195 spans 756654 faceBands 3420740 fixedSort 181239 movingSort 655670 hiddenByStatic 4325 retainedFixed 229501 peakMovers 77899
+tickets 69402 peakTickets 8694 ticketsBeforeStaticDepth 69683 peakRawTickets 8730 active8x8 1377 maskWords 14400 staticOnly 48823 gaps 49025 catchup 83 wrongLast 230 wrongSticky 83
+fresh pixels 460800 visited 2499643 visible 2386118 fixed 1800175 orderTests 3225583
+stream pixels 460800 visited 2386118 visible 2386118 fixed 1800175 orderTests 736554
+defer pixels 118427 visited 1399653 visible 1399653 fixed 813710 orderTests 736554
+rawTileSteps 1377
+tileGap pixels 134784 visited 1504496 visible 1504496 fixed 918553 orderTests 736554
+drawBounds groups 4 vertexVisits 170244 corners 256 rowAdds 39 activeTiles 397 fixedInActive 171970 activePixels 25408
+drawBounds pixels 235456 visited 1983401 visible 1983401 fixed 1397458 orderTests 736554
+patchBounds groups 658 vertexVisits 190162 corners 42112 rowAdds 1462 activeTiles 210 fixedInActive 118479 activePixels 13440
+patchBounds pixels 151680 visited 1608964 visible 1608964 fixed 1023021 orderTests 736554
+width 320 frame 17 frozen 0 faces 993444 moving 336704 clipped 0
+fixedHits 228221 movingHits 694093 spans 827640 faceBands 3429903 fixedSort 179680 movingSort 741818 hiddenByStatic 7177 retainedFixed 223937 peakMovers 86047
+tickets 79556 peakTickets 9980 ticketsBeforeStaticDepth 80080 peakRawTickets 10046 active8x8 1549 maskWords 14400 staticOnly 47588 gaps 47729 catchup 34 wrongLast 286 wrongSticky 34
+fresh pixels 460800 visited 2519861 visible 2362386 fixed 1734897 orderTests 3227724
+stream pixels 460800 visited 2362386 visible 2362386 fixed 1734897 orderTests 616006
+defer pixels 127285 visited 1357608 visible 1357608 fixed 730119 orderTests 616006
+rawTileSteps 1549
+tileGap pixels 144384 visited 1459176 visible 1459176 fixed 831687 orderTests 616006
+drawBounds groups 4 vertexVisits 170244 corners 256 rowAdds 42 activeTiles 437 fixedInActive 157246 activePixels 27968
+drawBounds pixels 253376 visited 1895549 visible 1895549 fixed 1268060 orderTests 616006
+patchBounds groups 658 vertexVisits 190162 corners 42112 rowAdds 1548 activeTiles 247 fixedInActive 112950 activePixels 15808
+patchBounds pixels 168256 visited 1585477 visible 1585477 fixed 957988 orderTests 616006
+width 320 frame 51 frozen 0 faces 993444 moving 336704 clipped 0
+fixedHits 248383 movingHits 597809 spans 738593 faceBands 3419256 fixedSort 211296 movingSort 837313 hiddenByStatic 3086 retainedFixed 244919 peakMovers 74392
+tickets 59263 peakTickets 7430 ticketsBeforeStaticDepth 59263 peakRawTickets 7430 active8x8 1185 maskWords 14400 staticOnly 50103 gaps 50276 catchup 68 wrongLast 86 wrongSticky 68
+fresh pixels 460800 visited 2584873 visible 2513439 fixed 1934732 orderTests 3805208
+stream pixels 460800 visited 2513439 visible 2513439 fixed 1934732 orderTests 739260
+defer pixels 109539 visited 1354353 visible 1354353 fixed 775646 orderTests 739260
+rawTileSteps 1185
+tileGap pixels 124160 visited 1475018 visible 1475018 fixed 896311 orderTests 739260
+drawBounds groups 4 vertexVisits 170244 corners 256 rowAdds 32 activeTiles 281 fixedInActive 146328 activePixels 17984
+drawBounds pixels 183488 visited 1823302 visible 1823302 fixed 1244595 orderTests 739260
+patchBounds groups 658 vertexVisits 190162 corners 42112 rowAdds 1367 activeTiles 185 fixedInActive 111298 activePixels 11840
+patchBounds pixels 140480 visited 1578092 visible 1578092 fixed 999385 orderTests 739260
+width 320 frame 83 frozen 0 faces 993444 moving 336704 clipped 0
+fixedHits 253807 movingHits 580972 spans 727674 faceBands 3412731 fixedSort 213567 movingSort 820377 hiddenByStatic 3840 retainedFixed 250734 peakMovers 72280
+tickets 54037 peakTickets 6784 ticketsBeforeStaticDepth 54053 peakRawTickets 6786 active8x8 1088 maskWords 14400 staticOnly 50805 gaps 50882 catchup 66 wrongLast 104 wrongSticky 66
+fresh pixels 460800 visited 2611428 visible 2564682 fixed 1997149 orderTests 4004275
+stream pixels 460800 visited 2564682 visible 2564682 fixed 1997149 orderTests 808380
+defer pixels 104919 visited 1386782 visible 1386782 fixed 819249 orderTests 808380
+rawTileSteps 1096
+tileGap pixels 118976 visited 1503867 visible 1503867 fixed 936334 orderTests 808380
+drawBounds groups 4 vertexVisits 170244 corners 256 rowAdds 27 activeTiles 220 fixedInActive 140272 activePixels 14080
+drawBounds pixels 156160 visited 1791448 visible 1791448 fixed 1223915 orderTests 808380
+patchBounds groups 658 vertexVisits 190162 corners 42112 rowAdds 1213 activeTiles 159 fixedInActive 112903 activePixels 10176
+patchBounds pixels 128832 visited 1599865 visible 1599865 fixed 1032332 orderTests 808380
+width 1920 frame 17 frozen 0 faces 993444 moving 336704 clipped 0
+fixedHits 8215543 movingHits 24985916 spans 19493464 faceBands 3816591 fixedSort 6475324 movingSort 26720345 hiddenByStatic 243147 retainedFixed 8060184 peakMovers 3098934
+tickets 2818081 peakTickets 353500 ticketsBeforeStaticDepth 2833862 peakRawTickets 355489 active8x8 46297 maskWords 518400 staticOnly 1718616 gaps 1724149 catchup 1506 wrongLast 10539 wrongSticky 1506
+fresh pixels 16588800 visited 90710260 visible 85051427 fixed 62446548 orderTests 116253442
+stream pixels 16588800 visited 85051427 visible 85051427 fixed 62446548 orderTests 22188208
+defer pixels 4542230 visited 48614764 visible 48614764 fixed 26009885 orderTests 22188208
+rawTileSteps 46298
+tileGap pixels 4668928 visited 49425459 visible 49425459 fixed 26820580 orderTests 22188208
+drawBounds groups 4 vertexVisits 170244 corners 256 rowAdds 235 activeTiles 14424 fixedInActive 5390427 activePixels 923136
+drawBounds pixels 8535552 visited 66363128 visible 66363128 fixed 43758249 orderTests 22188208
+patchBounds groups 658 vertexVisits 190162 corners 42112 rowAdds 6017 activeTiles 7619 fixedInActive 3651435 activePixels 487616
+patchBounds pixels 5486912 visited 54190184 visible 54190184 fixed 31585305 orderTests 22188208
+OK

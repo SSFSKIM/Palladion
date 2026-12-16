@@ -1,12 +1,64 @@
 # Stationary gaps between moving contributions
 
-**Yes, a moving raster can schedule just the extra resolves.** At f17
-1080p, against sorting stationary layers once and merging only until
-opaque, deferred gaps removed 72.6% of pixel resolves and 42.8% of
-visible layer folds. They removed **no merge comparisons**. Test tile
-scheduling next: 46,297 active 8×8 tile-steps cover 2,818,081 dirty
-pixel-steps, only 144,927 extra pixel places. A known static region
-could also retire its layers immediately after a single resolve.
+**Try raw 8×8 tile tickets with deferred gaps, not pixel tickets, for
+a fixed camera and local movers.** In the [follow-up](routes.txt) at
+da1e1c9e4 the 1080p tile queue used 46,298 tickets per shutter instead of
+2,818,081. This cost just 1.7% more visible layer folds. Only one extra
+tile-step was marked by discovering work **before** rejecting samples
+behind the stationary opaque surface. No claim about device timings.
+
+## Ticket granularity versus knowing the region in advance
+
+Movers f17, 1920×1080. All arms agreed on final ordered sums and opening
+IDs. No raw moving hit fell outside either predetermined region. Counts
+of retained stationary records are logical requirements **after opening**,
+not a reduction in peak allocation. Every arm below still pays 22,188,208
+merge comparisons, identical sort costs and every moving triangle.
+
+| schedule | pixel resolves | visible layer folds | stationary samples retained |
+|---|---:|---:|---:|
+| stream every pixel | 16,588,800 | 85,051,427 | 8,060,184 |
+| swept box per draw | 8,535,552 | 66,363,128 | 5,390,427 |
+| swept box per patch | 5,486,912 | 54,190,184 | 3,651,435 |
+| raw tile gaps | 4,668,928 | 49,425,459 | 8,060,184 |
+| depth-filtered pixel gaps | 4,542,230 | 48,614,764 | 8,060,184 |
+
+If memory binds and storage really can be partitioned or reclaimed after
+opening, try the patch plan. Four draw boxes were cheap (256 projected
+corners, 235 tile-row range adds), but left 14,424 tiles active. The 658
+patches take 190,162 vertex visits to fit, 31,584 B of double bounds,
+42,112 corner projections, 6,017 range adds and one scan of the 32,400
+tiles. They left only 7,619 active. By contrast the live tile queue needs
+all moving coverage to mark 46,298 tickets over eight steps; a naïve
+atomic per covered sample would issue 24,985,916 updates. The CPU model
+marks by grouping current hits by pixel, not by racing atomics. It does
+not establish whether compaction and contention are cheaper than a
+conservative precomputed plan. At 320×180 f17, live tiles added 7.5%
+more folds than pixel tickets; queue granularity is not free.
+
+[Tile controls](route.h). Bound each moving mesh once or fit an
+object-space AABB to every 16×16-cell patch of the original grid,
+including all 17×17 vertices. For each group and each of eight actual
+transforms, project the eight corners and take one swept screen box.
+Positive camera depth makes the box conservative by convexity; a possible
+near-plane crossing selects the whole screen. Pad outward one subpixel,
+mark row intervals on an 8×8 tile grid, prefix-scan once. No inference
+between times. Compare against every **raw** moving hit, not just accepted
+layers. Outside the resulting region resolve static just once at opening,
+append all eight terms immediately and drop the stack. Inside it stream
+every step normally. No deferred IDs or queue scans per step.
+
+A competing live tile schedule marks a tile on **any raw** moving hit
+before static opacity rejection; one progress field per tile suffices
+since all its pixels are advanced together. The checker uses per-pixel
+sum states to compare outputs. Close gaps as for pixel tickets but
+without needing a post-depth predicate. The test scans all pixels in
+the verifier; visit counts reflect just the scheduled resolves. The
+queue can instead contain every tile with an upper bound known at
+allocation, avoiding a new overflow mode. This does not remove any
+node or edge overflow required by the actual renderer.
+
+## Pixel-ticket control
 
 [Observed](observed.txt) at f3423be8f, Linux standalone CPU. All sample
 terms, front and opaque outputs, final ordered sums and opening IDs
