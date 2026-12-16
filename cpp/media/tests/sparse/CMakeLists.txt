@@ -20,3 +20,7 @@ target_sources(pld-sparse-video PRIVATE joined.cpp)
 target_include_directories(pld-sparse-video PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/overlay2d/tests/pq_y5")
 target_link_libraries(pld-sparse-video PRIVATE pld_sparse_finish pld_overlay2d pld_overlay2d_shaders
   pld_motion_shaders pld_perf_pdl)
+
+target_sources(pld-sparse-video PRIVATE flight.cpp)
+target_link_libraries(pld-sparse-video PRIVATE pld_eval pld_render_tier0_overlay pld_render_tier1)
+set_source_files_properties(flight.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")

@@ -10,14 +10,12 @@ using PlaneBytes = std::span<const std::byte>;
 
 // One tightly packed buffer for the pipe. The GPU converted the strip as
 // a single 64x4N picture, so the 2N chroma rows follow *all* 4N luma rows.
-inline std::vector<uint8_t> stage(U w, U h, PlaneBytes base, std::span<const U> ids, PlaneBytes strip) {
+inline void patch_rows(U w, U h, std::vector<uint8_t>& out, std::span<const U> ids, PlaneBytes strip) {
     const B area = B(w)*h;
     if (!w || !h || w%4 || h%2 || area > UINT32_MAX / 3 * 2 ||
-        base.size() != area*3/2 || ids.size() > area || strip.size() != ids.size()*384)
+        out.size() != area*3/2 || ids.size() > area || strip.size() != ids.size()*384)
         throw std::invalid_argument("bad NV12 layout");
 
-    std::vector<uint8_t> out(base.size());
-    std::memcpy(out.data(),base.data(),base.size());
     const U cols = (w+63)/64;
     const U tiles = cols*((h+3)/4);
     for (size_t k=0; k<ids.size(); ++k) {
@@ -30,6 +28,12 @@ inline std::vector<uint8_t> stage(U w, U h, PlaneBytes base, std::span<const U> 
         for (U j=0; j<rows/2; ++j)
             std::memcpy(out.data()+area+(y/2+j)*w+x,strip.data()+(4*ids.size()+2*k+j)*64,width);
     }
+}
+
+inline std::vector<uint8_t> stage(U w, U h, PlaneBytes base, std::span<const U> ids, PlaneBytes strip) {
+    std::vector<uint8_t> out(base.size());
+    if (!base.empty()) std::memcpy(out.data(),base.data(),base.size());
+    patch_rows(w,h,out,ids,strip);
     return out;
 }
 }

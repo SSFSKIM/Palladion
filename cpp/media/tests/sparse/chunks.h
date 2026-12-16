@@ -30,7 +30,10 @@ inline void packets(const std::string& path, U count, std::vector<std::string>& 
     ASSERT_EQ(out.size()-start,count);
 }
 
-inline void assemble(const std::filesystem::path& root, const Parts& parts, const std::string& name) {
+inline void assemble(const std::filesystem::path& root, std::span<const std::string> parts,
+                     const std::string& name, std::span<const U> edges=cuts) {
+    ASSERT_EQ(edges.size(),parts.size()+1);
+    ASSERT_EQ(edges.front(),0u);
     const auto list = root/(name+".ffconcat");
     ASSERT_FALSE(std::filesystem::exists(list));
     std::ofstream manifest(list);
@@ -38,7 +41,7 @@ inline void assemble(const std::filesystem::path& root, const Parts& parts, cons
     manifest << "ffconcat version 1.0\n";
     std::vector<std::string> source, output;
     for (U j=0;j<parts.size();++j) {
-        ASSERT_NO_FATAL_FAILURE(packets((root/parts[j]).string(),cuts[j+1]-cuts[j],source));
+        ASSERT_NO_FATAL_FAILURE(packets((root/parts[j]).string(),edges[j+1]-edges[j],source));
         manifest << "file " << parts[j] << "\n";
     }
     manifest.close();
@@ -48,7 +51,7 @@ inline void assemble(const std::filesystem::path& root, const Parts& parts, cons
         "-nostdin","-v","error","-xerror","-n","-f","concat","-safe","1","-i",list.string(),
         "-map","0:v:0","-c:v","copy",path});
     ASSERT_EQ(mux.status,0) << mux.err;
-    ASSERT_NO_FATAL_FAILURE(packets(path,cuts.back(),output));
+    ASSERT_NO_FATAL_FAILURE(packets(path,edges.back(),output));
     ASSERT_EQ(source,output);
 }
 }

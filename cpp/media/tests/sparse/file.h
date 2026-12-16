@@ -11,9 +11,9 @@ namespace palladion::sparse {
 
 // The readback sink's FFV1 settings, not a hardware encoder. Use the
 // production pipe, cap threads on shared machines, and refuse overwrite.
-inline auto encoder(const std::string& path, U w, U h, std::string& error) {
+inline auto encoder(const std::string& path, U w, U h, std::string& error,U fps=25) {
     std::vector<std::string> args{"-nostdin","-v","error","-xerror","-n","-filter_threads","1",
-        "-f","rawvideo","-pix_fmt","nv12","-s",std::to_string(w)+"x"+std::to_string(h),"-framerate","25/1"};
+        "-f","rawvideo","-pix_fmt","nv12","-s",std::to_string(w)+"x"+std::to_string(h),"-framerate",std::to_string(fps)+"/1"};
     auto tags = media::ffmpegTagArgs();
     args.insert(args.end(),tags.begin(),tags.end());
     args.insert(args.end(),{"-i","pipe:0","-c:v","ffv1","-threads","2","-level","3",
@@ -23,9 +23,8 @@ inline auto encoder(const std::string& path, U w, U h, std::string& error) {
     return media::ChildProcess::start(media::pinnedTool("ffmpeg"),args,&error);
 }
 
-// 25 fps gives exact 40ms timestamps in Matroska. Decode after the
-// writer has exited. No candidate bytes or hashes enter the oracle.
-inline void verify_file(const std::string& path,U w,U h,const std::vector<std::byte>& expected) {
+// Matroska timestamps round to the nearest millisecond at these rates.
+inline void verify_info(const std::string& path,U w,U h,U fps,U count) {
     const auto probe = media::run(media::pinnedTool("ffprobe"),{
         "-v","error","-threads","1","-select_streams","v:0","-count_frames","-show_entries",
         "stream=codec_name,width,height,r_frame_rate,nb_read_frames,pix_fmt,color_range,color_space,"
@@ -40,10 +39,11 @@ inline void verify_file(const std::string& path,U w,U h,const std::vector<std::b
         else if (auto pos=line.find('=');pos!=std::string::npos)
             f[line.substr(0,pos)]=line.substr(pos+1);
     }
-    EXPECT_EQ(pts,(std::vector<std::string>{"0","40","80","120","160"}));
+    ASSERT_EQ(pts.size(),count);
+    for (U i=0;i<count;++i) EXPECT_EQ(pts[i],std::to_string((1000*i+fps/2)/fps)) << i;
     EXPECT_EQ(f["time_base"],"1/1000");
-    EXPECT_EQ(f["r_frame_rate"],"25/1");
-    EXPECT_EQ(f["nb_read_frames"],"5");
+    EXPECT_EQ(f["r_frame_rate"],std::to_string(fps)+"/1");
+    EXPECT_EQ(f["nb_read_frames"],std::to_string(count));
     EXPECT_EQ(f["width"],std::to_string(w));
     EXPECT_EQ(f["height"],std::to_string(h));
     EXPECT_EQ(f["codec_name"],"ffv1");
@@ -54,6 +54,10 @@ inline void verify_file(const std::string& path,U w,U h,const std::vector<std::b
     EXPECT_EQ(f["color_transfer"],tags.transferName);
     EXPECT_EQ(f["color_primaries"],tags.primariesName);
     EXPECT_EQ(f["chroma_location"],tags.chromaLocationName);
+}
+
+inline void verify_file(const std::string& path,U w,U h,const std::vector<std::byte>& expected) {
+    ASSERT_NO_FATAL_FAILURE(verify_info(path,w,h,25,5));
     const auto decoded = media::run(media::pinnedTool("ffmpeg"),{
         "-nostdin","-v","error","-xerror","-filter_threads","1","-threads","1","-i",path,
         "-map","0:v:0","-fps_mode","passthrough","-threads","1","-pix_fmt","nv12","-f","rawvideo","pipe:1"});
