@@ -180,7 +180,9 @@ void bin(const Scene& m,const Indexed& topo,array<Profile,S>& out,Work& w,bool n
                 for(int h=0;h<n;h++) {
                     ++anchor->starts;
                     auto f=faces[h];
-                    at+=(f>0?-1:1)*m.signs[abs(f)-1].sign(corner);
+                    // Ground projection uses light side directly. Only
+                    // the receiver-based test below reverses that sign.
+                    at+=(f>0?1:-1)*m.signs[abs(f)-1].sign(corner);
                 }
             }
             if(at){
