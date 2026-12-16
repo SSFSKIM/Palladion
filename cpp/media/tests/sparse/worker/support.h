@@ -211,10 +211,31 @@ template<class Source> class BasicBook {
     return slab[slots[i].begin+slots[i].size] & 255u;
   }
   bool add(unsigned i, const Source& s, const ir::Hash& key, const DisplayList& list, Charges& c) {
+    if (list.width != int(width) || list.height != int(height) || !valid(s) ||
+        size(s) != list.draws.size()) return false;
+    return store(i,s,key,c,[&](unsigned j) { return measure(list.draws[j],c); });
+  }
+  // Survey oracle: even a last-position box, never subsequently consumed,
+  // must agree with complete independent expansion.
+  bool same_support(unsigned i, const ir::Hash& key, const DisplayList& list) const {
+    if (i>=count || slots[i].begin==missing || slots[i].key!=key ||
+        slots[i].size!=list.draws.size()) return false;
+    for (unsigned j=0;j<slots[i].size;++j)
+      if (slab[slots[i].begin+j]!=pack(bounds(list.draws[j],view,64))) return false;
+    return true;
+  }
+
+ private:
+  uint32_t measure(const Draw& d, Charges& c) const {
+    ++c.seed_boxes;
+    c.seed_points += d.path->points().size();
+    return pack(bounds(d,view,64));
+  }
+  template<class Locate>
+  bool store(unsigned i, const Source& s, const ir::Hash& key, Charges& c, Locate locate,
+             unsigned source_group=0, std::span<const ir::Hash> current={}) {
     ++c.lookups;
-    if (i >= count || slots[i].begin != missing || !valid(s) ||
-        list.width != int(width) || list.height != int(height) || size(s) != list.draws.size() ||
-        size(s) > kMaxPaints) return false;
+    if (i >= count || slots[i].begin != missing || !valid(s) || size(s)>kMaxPaints) return false;
     unsigned group = block_limit;
     auto words = [&](unsigned g) {
       return size(s)+(g ? size_t(adaptive)+16+8*nblocks(size(s),g) : 0);
@@ -228,16 +249,13 @@ template<class Source> class BasicBook {
     auto header = identity(s,c);
     if (header.key != key) return false;
     auto begin = SlotId(cursor);
-    for (auto& d : list.draws) {
-      ++c.seed_boxes;
-      c.seed_points += d.path->points().size();
-      slab[cursor++] = pack(bounds(d,view,64));
-    }
+    for (unsigned j=0;j<size(s);++j) slab[cursor++]=locate(j);
     if (group) {
       if (adaptive) slab[cursor++] = group;
       put(header.view);
       put(header.tier1);
-      for (unsigned j=0; j<size(s); j+=group) put(block(s,j,group,c));
+      for (unsigned j=0; j<size(s); j+=group)
+        put(group==source_group ? current[j/group] : block(s,j,group,c));
       if constexpr (ir_source) {
         if (exceptions && group==4 && words(group)<share)
           save_exceptions(s,begin,group,std::min(nblocks(size(s),4),(share-words(group))/10),c);
@@ -247,6 +265,8 @@ template<class Source> class BasicBook {
     ++c.stores;
     return true;
   }
+
+ public:
   bool hold(unsigned i, const ir::Hash& key, Charges& c) {
     ++c.lookups;
     if (!i || i >= count || slots[i].begin != missing) return false;
@@ -264,7 +284,8 @@ template<class Source> class BasicBook {
   // Does not take an original snapshot or original resource lookup.
   std::optional<Revision> witness(unsigned i, const Source& b, const PathResource& get,
       const ir::Hash* checked, const ir::Hash& expected, unsigned max_extent,
-      Charges& c, bool ids=false, bool pack_full=false, bool defer=false) const {
+      Charges& c, bool ids=false, bool pack_full=false, bool defer=false,
+      BasicBook* successor=nullptr) const {
     auto refuse = [&](const char* why) -> std::optional<Revision> { c.reason = why; return {}; };
     ++c.attempted;
     if (!checked || ids || !block_limit) return refuse("source");
@@ -321,7 +342,25 @@ template<class Source> class BasicBook {
       }
     }
     while (next<na) old.push_back(next++);
-    return gather(slot,b,get,origin,old,moved,max_extent,c,pack_full,nullptr,nullptr,defer);
+    auto result=gather(slot,b,get,origin,old,moved,max_extent,c,pack_full,nullptr,nullptr,defer);
+    if (result && successor) {
+      // Reuse only support of exactly matched draws, including inactive
+      // ones omitted from pending. Keep the previous book immutable until
+      // the cut closes. A later full fallback must discard the new book.
+      if (!defer || ir_source || successor==this || successor->width!=width ||
+          successor->height!=height) return refuse("successor");
+      size_t changed=0;
+      auto locate = [&](unsigned j) {
+        if (origin[j]!=missing) {
+          ++c.reads;
+          return slab[slot.begin+origin[j]];
+        }
+        require(moved.at(changed)==j,"changed order");
+        return measure(result->moved.steps.at(0).draws.at(changed++),c);
+      };
+      if (!successor->store(i,b,expected,c,locate,group,hashes)) return refuse("successor");
+    }
+    return result;
   }
   // 'checked' links the original picture already verified by the caller
   // to its manifest frame key. Neither a readback nor a digest of one is

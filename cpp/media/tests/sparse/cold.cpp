@@ -20,7 +20,7 @@ void scan(const char* path) {
   std::array<StripBuffer,cut> reference; // oracle only
   std::vector<unsigned> all(8100);
   std::iota(all.begin(),all.end(),0);
-  std::cout << "pos,key,digest,reason,slots,cells,normal,patch,gathered,groups,points,book,shape\n";
+  std::cout << "pos,key,digest,reason,slots,cells,normal,patch,gathered,groups,points,book,attempted_slots,shape\n";
   for (unsigned base=0;base<count;base+=cut) {
     const unsigned len=std::min(cut,count-base);
     Book next=std::make_unique<ConsumerBook>(1920,1080,len,1u<<20,16,true);
@@ -34,12 +34,16 @@ void scan(const char* path) {
       f=src.describe(base+k);
       if (reason!="proved") continue;
       auto& r=batch[k];
-      r=prior->witness(k,Consumer(*f),get,&keys[k],f->digest,16384,costs[k],false,true,true);
+      r=prior->witness(k,Consumer(*f),get,&keys[k],f->digest,16384,costs[k],false,true,true,next.get());
       if (!r) reason=costs[k].reason;
       else for (auto t:r->dirty) mask.mark(t);
     }
     auto order=mask.order();
     if (reason=="proved" && order.ids.size()>cap) reason="capacity";
+    if (base && reason!="proved") {
+      next.reset(); // discard any earlier tentative entries, never mix epochs
+      next=std::make_unique<ConsumerBook>(1920,1080,len,1u<<20,16,true);
+    }
     const bool full=reason!="proved";
     const auto& cells=full?all:order.screen;
     std::vector<unsigned> clean;
@@ -73,15 +77,14 @@ void scan(const char* path) {
           require(strip.same_content(compact(control,cells)),"selected programs changed");
           segments=strip.stats.segments;
         }
-        // No access to the comparator list for a sparse successor.
-        require(next->add(k,consumer,f->digest,r->selected,cost),
-                "cannot seed successor from sparse preparation at "+std::to_string(base+k));
+        require(next->same_support(k,f->digest,list),
+                "wrong sparse successor at "+std::to_string(base+k));
       }
       require(next->stride(k)==1,"need individual draw identities");
       std::cout << base+k << ',' << ir::frame_key(snap).hex() << ',' << f->digest.hex()
                 << ',' << reason << ',' << (full?grid:order.ids.size()) << ',' << cells.size()
                 << ',' << control.stats.segments << ',' << segments << ',' << cost.gathered
-                << ',' << cost.groups << ',' << cost.seed_points << ',' << next->used() << ',' << shape << '\n';
+                << ',' << cost.groups << ',' << cost.seed_points << ',' << next->used() << ',' << order.ids.size() << ',' << shape << '\n';
       reference[k]=std::move(control);
       keys[k]=f->digest;
     }
