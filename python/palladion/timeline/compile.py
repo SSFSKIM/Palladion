@@ -649,6 +649,10 @@ class Compiler(PresenceMixin):
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         self.never_on_screen()
         self.trackers()
+        if self.owners:
+            from .live_owners import substitute
+
+            substitute(self)
 
     # -- the frame clock (`Scene(frame_clock=...)`; C3's frame-clock plan) ---------------
     @property

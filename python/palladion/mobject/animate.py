@@ -904,7 +904,7 @@ class _View:
             return CP.mapped_rows(CP.world(self), [p])[0]
         return super()._world_point(p)
 
-    def _box(self, which: str) -> tuple[list, list]:
+    def _box(self, which: str, *, family=None) -> tuple[list, list]:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
         chain has it so far: captured at the start, then the recorded edits, its own and the
         moves of the owners it is drawn inside, in the order written."""
@@ -939,8 +939,16 @@ class _View:
         endpoint = getattr(type(self._real), "box_node", None)
         if endpoint is not None:
             node = endpoint(self._real)
-        lo = [Lin.of(node.read_box(which, d, captured=c)) for d in range(3)]
-        hi = [Lin.of(node.read_box(which, d + 3, captured=c)) for d in range(3)]
+        def box(d):
+            read = node.read_box(which, d, captured=c)
+            if family is not None:
+                from .family_box import in_family
+
+                read = in_family(read, family)
+            return Lin.of(read)
+
+        lo = [box(d) for d in range(3)]
+        hi = [box(d + 3) for d in range(3)]
         for op in ops:
             if op[0] == "ends":
                 raise _after_ends(self._real)
@@ -1009,7 +1017,9 @@ class _View:
         return lo, hi
 
     def _boxes(self, which: str) -> list:
-        return [c._box(which) for c in self._carriers()]
+        carriers = self._carriers()
+        family = self._real if not self._vs.captured and self._submobjects else None
+        return [c._box(which, family=family) for c in carriers]
 
     def _scene_groups(self, anchors: bool) -> list:
         """While `put_start_and_end_on` reads a line's ends (`_captured_ends`): the path's
