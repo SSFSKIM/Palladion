@@ -139,45 +139,55 @@ def test_a_read_of_what_an_updater_moves_is_named_and_its_remedy_builds(pld_ir):
     _built(pld_ir, s)
 
 
-def _updated(**clock):
+def _held(*, frozen=None, **clock):
+    """A square holding two dots, its updater moving the first, whose own updater reads where it
+    is: Manim calls the holder before its members at frame 0, which Manim's clock here refuses
+    (before and after its updaters are lifted onto that clock); the exact clock draws it."""
     s = Scene(fps=10, **clock)
-    sq, d = Square(), Dot()
-    d.add_updater(lambda m, dt: m.shift(RIGHT * dt))
-    s.add(sq, d)
-    s.play(sq.animate.shift(UP))
-    s.wait(0.5)
+    a, b, g = Dot(), Dot(), Square(2.0)
+    g.add(a, b)
+
+    def halve_a(m, dt):
+        m.submobjects[0].set_x(m.submobjects[0].get_x() * 0.5 + 1.0 + dt)
+
+    def fade(m, dt):
+        m.set_opacity(m.get_x() / 4)
+
+    g.add_updater(halve_a)
+    a.add_updater(fade)
+    s.add(g)
+    s.wait(0.5) if frozen is None else s.wait(0.5, frozen_frame=frozen)
     return s
 
 
-def test_a_scene_that_plays_with_an_updater_and_no_clock_builds_on_the_exact_clock_named(pld_ir):
-    s = _updated()
+def _exact_wire(s) -> bytes:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FrameClockWarning)
+        return s.to_wire()
+
+
+def test_a_scene_manims_clock_refuses_with_no_clock_given_builds_on_the_exact_clock_named(pld_ir):
+    s = _held()
     with pytest.warns(FrameClockWarning) as caught:
         _built(pld_ir, s)
     w = caught[0]
     assert s.frame_clock == "exact" and str(w.message).startswith(f"{FALLBACK}: ")
     assert "Scene(frame_clock=\"exact\")" in str(w.message) and w.filename == __file__
-    given = _updated(frame_clock="exact")  # the warning's remedy: the same frames, no warning
+    given = _held(frame_clock="exact")  # the warning's remedy: the same frames, no warning
     with warnings.catch_warnings():
         warnings.simplefilter("error", FrameClockWarning)
         _built(pld_ir, given)
+    assert _exact_wire(_held()) == _exact_wire(_held(frame_clock="exact"))  # bit-equal frames
     with pytest.raises(UpdaterRefused, match="frame_clock='manim'"):
-        _updated(frame_clock="manim").to_wire()  # a clock the author chose is never changed
+        _held(frame_clock="manim").to_wire()  # a clock the author chose is never changed
 
 
 def test_a_frozen_wait_keeps_the_manim_clock_refusal_whose_remedy_builds(pld_ir):
-    def build(frozen: bool):
-        s = Scene(fps=10)
-        sq, d = Square(), Dot()
-        d.add_updater(lambda m, dt: m.shift(RIGHT * dt))
-        s.add(sq, d)
-        s.play(sq.animate.shift(UP))
-        s.wait(0.5, frozen_frame=False) if frozen else s.wait(0.5)
-        return s
-
     with pytest.raises(UpdaterRefused, match="drop frozen_frame"):
-        build(True).to_wire()
+        _held(frozen=False).to_wire()
     with pytest.warns(FrameClockWarning):
-        _built(pld_ir, build(False))
+        _built(pld_ir, _held())
+    assert _exact_wire(_held()) == _exact_wire(_held(frame_clock="exact"))  # the remedy's frames: the exact clock's
 
 
 def test_a_scene_that_plays_with_no_updater_stays_on_manims_clock():
