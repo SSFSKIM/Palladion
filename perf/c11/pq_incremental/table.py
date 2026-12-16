@@ -59,7 +59,11 @@ def emit(root, run, shot, height, *, challenge=False):
             check(info.get(field, 0) == sum(int(r[field]) for r in data))
         check(info.get("dtiles", 0) == (len(data)-info.get("hold", 0))*grid)
         check(info.get("uncached", 0) == 0)
-        if run.startswith("C"):
+        if run.startswith("D"):
+            check(info["outline"] == sum(int(r["outline"]) for r in data))
+            check(all(int(r["outline"]) <= 32*grid for r in data))
+            check(info.get("full_prep", 0) == sum(r["reason"] == "full_prep" for r in data))
+        if run.startswith(("C", "D")):
             debt, basis = 0, 1
             for i, r in enumerate(data):
                 if arm == "edit":  # each revision starts from its own cold seed
@@ -77,6 +81,10 @@ def emit(root, run, shot, height, *, challenge=False):
 
 if __name__ == "__main__":
     root = Path(sys.argv[1])
+    variants = sys.argv[2:]
+    if any(r.startswith("D") for r in variants):
+        check(all(r.startswith("D") for r in variants))
+        fields.extend(["miss_mark", "miss_all_selected", "full_prep", "outline", "probes"])
     print("policy", "height", "shot", "arm", *fields, sep="\t")
     for run in sys.argv[2:]:
         if run == "challenge":
@@ -84,6 +92,8 @@ if __name__ == "__main__":
                 emit(root, "A", shot, 1080, challenge=True)
         else:
             names = {"A": pilot+["pairs"], "B": pilot+["pairs", "flight"],
-                     "C": wide, "C4": pilot+["pairs", "flight"]}[run]
+                     "C": wide, "C4": pilot+["pairs", "flight"],
+                     "D": ["standing_wave", "physics", "vertex_form", "linearity"],
+                     "D4": ["vertex_form", "recap"]}[run]
             for shot in names:
-                emit(root, run, shot, 2160 if run == "C4" else 1080)
+                emit(root, run, shot, 2160 if run.endswith("4") else 1080)
