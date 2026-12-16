@@ -1,6 +1,13 @@
 #pragma once
 #include "scene.h"
 
+// Old studies chose the side by the interpolated normal. The native
+// fragment shader uses the triangle's facing instead.
+inline bool primitiveSide=false;
+double normalSign(const Face& f,V geometric) {
+    return dot(geometric,f.a.n+f.b.n+f.c.n)<0?-1.:1.;
+}
+
 struct Counts {
     long long times=0, triangles=0, edges=0, tests=0, roots=0, pairs=0;
     long long cuts=0, sort=0, shades=0, layers=0, samples=0;
@@ -60,7 +67,7 @@ FilmSample resolve(Stack& s,Counts& work) {
 V shade(int id,V normal,V view,Counts& work) {
     work.shades++;
     V n=unit(normal);
-    if(dot(n,view)<0) n=n*(-1);
+    if(!primitiveSide && dot(n,view)<0) n=n*(-1);
     static const V sun=unit({-7,-9,10});
     V c=mat[id].base;
     V sky=c*.96+V{.04,.04,.04};
@@ -92,13 +99,15 @@ struct Flat {
     Face f;
     Box box;
     V edge1,edge2,origin,q;
-    double depth;
+    double depth,sign;
     Flat(Face face,Camera cam):f(face){
         box.add(cam.project(f.a.p));box.add(cam.project(f.b.p));box.add(cam.project(f.c.p));
         edge1=f.b.p-f.a.p; edge2=f.c.p-f.a.p;
         origin=cam.back*20-f.a.p;
         q=cross(origin,edge1);
         depth=dot(edge2,q);
+        V geom=cross(edge1,edge2);
+        sign=primitiveSide && dot(origin,geom)*normalSign(f,geom)<0 ? -1.:1.;
     }
     V weights(V dir) const {
         V h=cross(dir,edge2);
@@ -106,7 +115,7 @@ struct Flat {
         if(abs(det)<1e-15) return {-1,0,0};
         return {depth/det,dot(h,origin)/det,dot(q,dir)/det};
     }
-    V normal(V w) const { return f.a.n*(1-w.y-w.z)+f.b.n*w.y+f.c.n*w.z; }
+    V normal(V w) const { return (f.a.n*(1-w.y-w.z)+f.b.n*w.y+f.c.n*w.z)*sign; }
 };
 struct Frame {
     Camera cam;

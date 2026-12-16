@@ -30,7 +30,9 @@ struct Polynomial {
 struct Projection {
     V p[3],n[3];
     int id;
+    double sign;
     Projection(Face f, Camera cam):id(f.id) {
+        sign=normalSign(f,cross(f.b.p-f.a.p,f.c.p-f.a.p));
         int i=0;
         for(Vertex v:{f.a,f.b,f.c}) {
             p[i]=cam.project(v.p);
@@ -85,7 +87,11 @@ struct Track {
                        p[2].n[i]*p[2].p[i].z,t)*weight;
         }
         auto [num,den]=depth(t);
-        V colour=m->response?m->response->eval(p[0].id,n,view,w):shade(p[0].id,n,view,w);
+        // Signed projected weights already change sign at a facing flip.
+        // Negative screen area points at the camera (image y grows down).
+        if(primitiveSide) n=n*(-p[0].sign);
+        bool back=den*p[0].sign>0;
+        V colour=m->response?m->response->eval(p[0].id,n,view,w,back):shade(p[0].id,n,view,w);
         return {den/num,p[0].id,colour};
     }
 };

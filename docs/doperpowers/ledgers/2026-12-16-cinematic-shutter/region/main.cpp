@@ -125,6 +125,12 @@ void lighting(const Crop& c) {
 }
 int main(int argc,char**argv){
     if(argc<2) return 2;
+    if(string(argv[1])=="face"){
+        primitiveSide=true;
+        argc--; argv++;
+        if(argc<2) return 2;
+        cout<<"triangle facing"<<endl;
+    }
     if(string(argv[1])=="light"){
         cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
               "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells"<<endl;

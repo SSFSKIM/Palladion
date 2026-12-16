@@ -38,12 +38,17 @@ enum class Policy { direct, hold, tangent, fine };
 struct Response {
     Policy policy;
     Anchor side[2];
-    V eval(int id,V input,V v,Counts& w) {
+    V eval(int id,V input,V v,Counts& w,bool back) {
         w.lookups++;
         static const V sun=unit({-7,-9,10});
         V n=unit(input);
-        bool back=dot(n,v)<0;
-        if(back) n=n*(-1);
+        if(!primitiveSide){
+            back=dot(n,v)<0;
+            if(back) n=n*(-1);
+        } else if(dot(n,v)<.0161){
+            // The Taylor span must not straddle the clamp on N·V.
+            return shade(id,n,v,w);
+        }
         V c=mat[id].base, sky=c*.96+V{.04,.04,.04};
         double nl=dot(n,sun);
         if(nl<=0) {
