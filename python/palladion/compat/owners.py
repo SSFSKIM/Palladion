@@ -255,10 +255,12 @@ EXAMPLES = {
         "keeps `dot` at its offset from `sq` from the line it is written, for the rest of the scene (Manim's "
         "stops with the animation)"),
     ("methods", "renderer"): (
-        "keep the time in the script, under `Scene(frame_clock=\"manim\")`: add `len(np.arange(0, run_time, 1 / fps)) / "
-        "fps` for each play (its run_time raised to one frame where shorter), and `int(d / (1 / fps)) / fps` for a "
-        "`Wait(d)` while no mobject of the scene has a time-based updater (one that takes `dt`: Manim's static wait; "
-        "otherwise a wait counts as a play)"),
+        "keep the time in the script, under `Scene(frame_clock=\"manim\")`, each length raised to one frame "
+        "(`1 / fps`) where it is shorter, as Manim's `validate_run_time` raises it: add "
+        "`len(np.arange(0, run_time, 1 / fps)) / fps` for each play, and `int(d / (1 / fps)) / fps` for a static "
+        "`Wait(d)`, which is one with `frozen_frame=True`, or with no `frozen_frame` while no mobject of the scene "
+        "has a time-based updater (one that takes `dt`) and nothing stops it early; any other wait counts as a play "
+        "(`frozen_frame=False` included)"),
     ("methods", "updaters"): (
         "an updater is attached with `mob.add_updater(fn)` (at the scene's start) or `AddUpdater(mob, fn)` (during "
         "the scene); what is attached is not read back or stepped by hand"),

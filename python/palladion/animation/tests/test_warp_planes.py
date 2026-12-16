@@ -11,6 +11,8 @@ every route Manim accepts builds, or is refused by name with a form that builds.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytest
 
@@ -66,6 +68,38 @@ def test_applymatrix_of_a_plane_builds_where_smoothing_keeps_its_lines() -> None
     smoothed.make_smooth_after_applying_functions = True
     with pytest.raises(DiagnosticError, match="MANIM_FORM_UNSUPPORTED.*smoothing changes them"):
         _build(ApplyMatrix(MX, smoothed), smoothed)
+
+
+def bend(p):
+    return np.array([p[0] + 0.05 * p[1] * p[1], p[1] + 0.05 * p[0] * p[0], p[2]])
+
+
+@pytest.mark.parametrize("arc", [0.0, 1.0])
+def test_a_function_that_bends_a_plane_is_refused_naming_the_morph_to_its_smoothed_copy_which_builds(arc) -> None:
+    """Manim's target is the plane's copy, every point mapped and every line's handles then
+    smoothed from its mapped anchors (`VMobject.apply_function`, make_smooth_after_applying_
+    functions); the morph to that copy, built as the refusal words it, draws the same frames."""
+    from palladion import ReplacementTransform
+
+    plane = _plane()
+    named = f"ReplacementTransform(mob, target, run_time=3{', path_arc=1.0' if arc else ''})"
+    with pytest.raises(DiagnosticError, match=r"MANIM_FORM_UNSUPPORTED.*smooths its handles.*`target = mob\.copy\(\)`, "
+                                              r"then `VGroup\(\*target\.family_members_with_points\(\)\)\."
+                                              r"apply_function\(f\)\.make_smooth\(\)`, then `" + re.escape(named)):
+        _build(ApplyPointwiseFunction(bend, plane, path_arc=arc), plane)
+    mob = _plane()  # the remedy as worded
+    target = mob.copy()
+    VGroup(*target.family_members_with_points()).apply_function(bend).make_smooth()
+    _build(ReplacementTransform(mob, target, run_time=3, path_arc=arc), mob)
+    # Manim's target: each line's ends mapped, its handles the smooth ones of its mapped anchors
+    lines = list(zip(mob.family_members_with_points(), target.family_members_with_points(), strict=True))
+    assert lines
+    for m, t in lines:
+        a, b = np.asarray(m.points, dtype=float), np.asarray(t.points, dtype=float)
+        np.testing.assert_allclose(b[0], bend(a[0]), atol=1e-9)
+        np.testing.assert_allclose(b[-1], bend(a[-1]), atol=1e-9)
+        if len(a) == 4:  # one curve: two anchors, whose smooth handles are at the thirds
+            np.testing.assert_allclose(b[1], (2 * b[0] + b[3]) / 3, atol=1e-9)
 
 
 def test_an_affine_function_carries_a_group_and_one_that_bends_is_refused_by_name() -> None:

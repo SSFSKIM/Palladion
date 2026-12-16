@@ -211,9 +211,26 @@ class _PointwiseWarp(ManimAnimation):
                 "MANIM_FORM_UNSUPPORTED",
                 f"{what}: {self.mobject!r} smooths its handles after applying a function "
                 "(make_smooth_after_applying_functions), and smoothing changes them (a corner, a curve, a glyph), so "
-                "Manim moves its family's handles toward the smoothed target's, which no map of each point gives; the "
-                "same frames come from `ReplacementTransform(mob, mob.copy().apply_function(f))`", *self.site)
+                "Manim moves its family's handles toward the smoothed target's, which no map of each point gives. "
+                "The same frames come from a morph to a copy mapped and smoothed as Manim's target is: "
+                f"`target = mob.copy()`, then `VGroup(*target.family_members_with_points()).{self._remedy_map()}"
+                f".make_smooth()`, then `ReplacementTransform(mob, target, {self._remedy_args()})` in its place "
+                f"(mob being {self.mobject!r}; later reads read `target`)", *self.site)
         return warped(self, self.mobject.family_members_with_points())
+
+    def _remedy_map(self) -> str:
+        """The map, as the call that applies it to a copy's members (the smoothing refusal)."""
+        return "apply_function(f)"
+
+    def _remedy_args(self) -> str:
+        """This animation's arguments as `ReplacementTransform` takes them: its run time, and
+        its rate function and arc (signed about OUT) where they are not the defaults."""
+        given = [f"run_time={float(self.run_time):g}"]
+        if self.rate_func is not smooth:
+            given.append(f"rate_func={getattr(self.rate_func, '__name__', repr(self.rate_func))}")
+        if not isinstance(self.path_arc, X.Expr) and abs(self.path_arc) >= STRAIGHT_PATH_THRESHOLD:
+            given.append(f"path_arc={float(self.path_arc) * float(self._sign)!r}")
+        return ", ".join(given)
 
     _affine = False  # whether every map of the class is affine (`receiver_smooths`)
     _plane_only = False  # whether the map keeps z only on z = 0 (`_warp.keeps_z`)
@@ -267,6 +284,9 @@ class ApplyComplexFunction(_PointwiseWarp):
             raise _refused(what, e) from e
         self._affine = affine_map(self._image)  # `a * z + b`
 
+    def _remedy_map(self) -> str:
+        return "apply_complex_function(f)"
+
 
 class ApplyMatrix(ApplyPointwiseFunction):
     """Applies `matrix` (2x2 or 3x3) to `mobject` about `about_point`; a shear included."""
@@ -293,6 +313,11 @@ class ApplyMatrix(ApplyPointwiseFunction):
 
         super().__init__(func, mobject, **kwargs)
         self._affine = True
+
+    def _remedy_map(self) -> str:
+        # Manim's ApplyMatrix is ApplyPointwiseFunction of the matrix's map, so its target is
+        # `apply_function`'s, smoothed; `apply_matrix` maps the same points
+        return "apply_matrix(matrix, about_point=about_point)"
 
     @staticmethod
     def initialize_matrix(matrix) -> np.ndarray:

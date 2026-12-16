@@ -287,17 +287,31 @@ class AnimationGroup(Animation):
             return
         from palladion.expr import call_site
 
-        member, group = _written(self.animations[k]), type(self).__name__
-        others = ", ".join(_written(a) for i, a in enumerate(self.animations) if i != k)
-        site = getattr(self.animations[k], "site", None)
+        a = self.animations[k]
+        member, group = _written(a), type(self).__name__
+        others = ", ".join(_written(m) for i, m in enumerate(self.animations) if i != k)
+        site = getattr(a, "site", None)
         file, line = site[:2] if site is not None and site[1] > 0 else call_site()
+        why = (f"{type(a).__name__}, a member of {group}, writes {c.prop} from state it reads live, and the group "
+               "holds what it wrote outside its window (before it begins, what it wrote at the group's start; after, "
+               "what it wrote last), which one clip of the group cannot read back.")
+        read = _live_nodes(c)
+        if hasattr(type(a), "_families") and c.prop == "opacity" and read:
+            # A morph reads its ends' opacity live where another animation fades one while the group
+            # plays (a FadeOut beside it); beside the group it would meet the morph's own refusal of
+            # an end fading while it plays, so the fade is what moves, after the group.
+            x = " and ".join(_node_name(n) for n in read)
+            members = ", ".join(_written(m) for m in self.animations)
+            raise LiveMemberRefused(
+                "MANIM_FORM_UNSUPPORTED",
+                f"{why} It reads the opacity of {x}, which an animation beside the group changes (a fade) while the "
+                f"morph plays. Play that animation after the group instead: `Sequential({group}({members}), "
+                f"FadeOut(x))` in place of `Parallel(FadeOut(x), {group}({members}))`, x being {x} and each "
+                "animation as written", file, line)
         raise LiveMemberRefused(
             "MANIM_FORM_UNSUPPORTED",
-            f"{type(self.animations[k]).__name__}, a member of {group}, writes {c.prop} from state it reads live, and "
-            "the group holds what it wrote outside its window (before it begins, what it wrote at the group's start; "
-            "after, what it wrote last), which one clip of the group cannot read back. Put the member beside the "
-            f"group in a Parallel: `Parallel({group}({others}), {member})` in place of the {group}, the member as "
-            "written", file, line)
+            f"{why} Put the member beside the group in a Parallel: `Parallel({group}({others}), {member})` in place "
+            f"of the {group}, the member as written", file, line)
 
     def _composed(self, ws: list):
         """The value of one property under its writers `ws` ((member index, change), in
@@ -560,6 +574,29 @@ def _live(c: Change) -> bool:
     n = getattr(type(c.node), c.prop).components
     out = c.value(X.param(0), tuple(X.param(i + 1) for i in range(n)))
     return _reads_live([x for x in out if isinstance(x, X.Expr)])
+
+
+def _live_nodes(c: Change) -> list:
+    """The nodes whose properties a change's value reads live (not captured at the clip's
+    start), in the order first met."""
+    from palladion.ir.schema_fb import ExprOp
+
+    n = getattr(type(c.node), c.prop).components
+    stack = [x for x in c.value(X.param(0), tuple(X.param(i + 1) for i in range(n))) if isinstance(x, X.Expr)]
+    seen, out = set(), []
+    while stack:
+        e = stack.pop()
+        if id(e) in seen:
+            continue
+        seen.add(id(e))
+        if e.op == ExprOp.Read and not e.owner.captured and all(m is not e.owner.node for m in out):
+            out.append(e.owner.node)
+        stack.extend(e.args)
+    return out
+
+
+def _node_name(n) -> str:
+    return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
 
 
 def _reads_live(exprs) -> bool:

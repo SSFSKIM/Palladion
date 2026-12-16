@@ -63,7 +63,7 @@ from .frame import add, affine_vector
 from . import constant_points as CP
 from . import manim_math as mm
 from . import stepping as _stepping
-from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward
+from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
 
@@ -132,6 +132,8 @@ def _path_arc(path_arc, axis) -> float | None:
     if abs(a) < 0.01:  # Manim's STRAIGHT_PATH_THRESHOLD: straight, the axis not read
         return None
     ax = np.asarray(axis, dtype=float).reshape(-1)
+    if ax.shape == (3,) and not np.any(ax):  # Manim's `normalize(axis, fall_back=OUT)`
+        ax = np.asarray(C.OUT, dtype=float)
     if ax.shape != (3,) or abs(ax[0]) > 1e-12 or abs(ax[1]) > 1e-12 or ax[2] == 0:
         raise AnimateArgumentRefused(
             "MANIM_FORM_UNSUPPORTED", f".animate(path_arc_axis={tuple(axis)}): an arc about an axis out of the plane of "
@@ -335,8 +337,16 @@ class AnimationBuilder(Animation):
             if k not in ANIMATION_ARGS and k not in ("path_arc", "path_arc_axis"):
                 raise TypeError(f".animate({k}=...): `.animate(...)` takes {', '.join(ANIMATION_ARGS)}, path_arc and "
                                 f"path_arc_axis; {k} belongs to another animation: write that animation instead")
-        if "path_arc" in kwargs or "path_arc_axis" in kwargs:
-            self._path_arc = _path_arc(kwargs.get("path_arc", 0.0), kwargs.get("path_arc_axis", C.OUT))
+        # Manim's builder sets each argument on the built Transform in keyword order, and only
+        # `path_arc`'s setter makes the path, from the axis set by then (`_AnimationBuilder.build`,
+        # mobject.py; `Transform.path_arc`, transform.py, 0.20.1): an axis given after the arc
+        # bends nothing, and one given alone leaves the path straight.
+        axis = C.OUT
+        for k, v in kwargs.items():
+            if k == "path_arc_axis":
+                axis = v
+            elif k == "path_arc":
+                self._path_arc = _path_arc(v, axis)
         if "run_time" in kwargs:
             self.length = _length(kwargs["run_time"], ".animate.run_time")
         if "rate_func" in kwargs:
@@ -1566,7 +1576,8 @@ class _View:
 
         if self._ops:
             out.extend(_placement_changes(self, node, r_of))
-        return out + _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()])
+        return out + _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()],
+                                     points=("value",))
 
     def _paint_targets(self) -> list[tuple]:
         """Each recorded paint as `(node property, target components)`: a surface's fill
@@ -1651,14 +1662,21 @@ def _drop_own(real, name: str) -> bool:
     return False
 
 
-def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, targets) -> list[Change]:
+def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, targets,
+                    points: tuple = ()) -> list[Change]:
     """A change of `node` toward each `(prop, target)`: a tween from the current value
-    where the target is numbers and nothing staggers, else a clip of progress."""
+    where the target is numbers and nothing staggers, else a clip of progress. A prop in
+    `points` is Manim's points (a tracker's value), which an arc (`.animate(path_arc=...)`)
+    carries along it, as the Transform's path does; colours and widths go straight."""
     def r_of(p):
         return builder.alpha(p, index, count)
 
+    arc = getattr(builder, "_path_arc", None)  # an updater's chain has none: straight
     out = []
     for prop, target in targets:
+        if prop in points and arc is not None:
+            out.append(Change(node, prop, _toward_arc(target, r_of, arc)))
+            continue
         numbers = all(isinstance(c, float) for c in target)
         tween = None
         if numbers and (count <= 1 or builder.lag_ratio == 0):
@@ -1895,7 +1913,8 @@ def _after_ends(real) -> Exception:
 
 def _builder_args(builder) -> list[str]:
     """The arguments of an `.animate(...)` builder as another animation takes them: its run
-    time, and its rate function and lag where they are not the defaults."""
+    time, its rate function and lag where they are not the defaults, and its arc (about OUT,
+    the axis already folded into its sign) where it has one."""
     from palladion.rate import smooth
 
     given = [f"run_time={float(builder.run_time):g}"]
@@ -1903,6 +1922,8 @@ def _builder_args(builder) -> list[str]:
         given.append(f"rate_func={getattr(builder.rate_func, '__name__', repr(builder.rate_func))}")
     if builder.lag_ratio:
         given.append(f"lag_ratio={builder.lag_ratio!r}")
+    if getattr(builder, "_path_arc", None) is not None:  # the arc as Manim's builder resolved it, about OUT
+        given.append(f"path_arc={builder._path_arc!r}")
     return given
 
 

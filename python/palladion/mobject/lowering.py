@@ -36,6 +36,26 @@ def _toward(target: tuple, r_of):
     return value
 
 
+def _toward_arc(target: tuple, r_of, arc: float):
+    """A tracker's value `(x, y)` (Manim's `ValueTracker` keeps it as its one point's x and
+    y) toward `target` along Manim's arc (`ValueTracker.interpolate` runs the Transform's
+    `path_func` on its points; `path_along_arc`, utils/paths.py of 0.20.1): in complex numbers
+    `cur + (target - cur) w (1 - e^(i a arc))`, `w = (1 + i cot(arc/2)) / 2` (1/2 at a half
+    turn), at the rate's progress `a`. `arc` is signed about OUT."""
+    from palladion import expr as X
+
+    q = 0.0 if abs(arc) == math.pi else 1.0 / math.tan(arc / 2)
+
+    def value(p, cur):
+        t = r_of(p) * arc
+        u, v = add(1.0, -X.cos(t)), -X.sin(t)  # 1 - e^(i t)
+        gr, gi = 0.5 * add(u, -(q * v)), 0.5 * add(v, q * u)  # w (1 - e^(i t))
+        dr, di = add(target[0], -cur[0]), add(target[1], -cur[1])
+        return (add(cur[0], add(dr * gr, -(di * gi))), add(cur[1], add(dr * gi, di * gr)))
+
+    return value
+
+
 def _composed(v):
     """The composed map of the view's edits, `x -> A x + b`, with the total turn about
     OUT and the first turn's point (None when nothing turns); refused here, at the

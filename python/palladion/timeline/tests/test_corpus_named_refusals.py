@@ -73,26 +73,35 @@ def test_an_animation_of_an_object_never_on_screen_names_add_which_builds() -> N
     s.to_wire()
 
 
-def test_a_lagged_member_reading_live_state_names_the_parallel_which_builds() -> None:
-    """The corpus case (own0351) is refused by name; its remedy there meets the refusal of a
-    morph whose target fades while it plays, so the remedy as worded is built on a member
-    that reads a tracker, the other live state a member reads."""
+def test_a_lagged_member_reading_live_state_names_the_form_that_builds() -> None:
+    """own0351: a morph in a LaggedStart reads the opacity of its target, which a FadeOut beside
+    the group changes while it plays; the refusal names the fade played after the group, and
+    the corpus case so corrected builds. A member that reads a tracker is named the Parallel
+    beside the group, which builds."""
     from palladion import UP, ValueTracker
     from palladion.timeline.composition import LiveMemberRefused
 
-    s = Scene(fps=30)
-    x0, x2, t2, t4 = Circle(), Circle(), Star(), Dot()
-    g0, g1, t1, t3 = VGroup(x2), VGroup(x0), VGroup(t2), VGroup(t4)
-    s.add(g1, x0, x2)
-    i_a3 = Succession(Indicate(g0), ReplacementTransform(g1, t1))
-    i_a5, i_a6 = TransformFromCopy(g1, t3), TransformFromCopy(g1, x2)
-    s.timeline = Sequential(i_a3, Parallel(FadeOut(x2), LaggedStart(i_a5, i_a6)))
-    _refused(s.to_wire, LiveMemberRefused, "MANIM_FORM_UNSUPPORTED",
-             r"TransformFromCopy, a member of LaggedStart, writes opacity from state it reads live.*"
-             r"`Parallel\(LaggedStart\(TransformFromCopy\(\.\.\.\)\), TransformFromCopy\(\.\.\.\)\)` in place of the "
-             r"LaggedStart", i_a6)
+    def own0351(remedy: bool):
+        s = Scene(fps=30)
+        x0, x2, t2, t4 = Circle(), Circle(), Star(), Dot()
+        g0, g1, t1, t3 = VGroup(x2), VGroup(x0), VGroup(t2), VGroup(t4)
+        s.add(g1, x0, x2)
+        i_a3 = Succession(Indicate(g0), ReplacementTransform(g1, t1))
+        i_a5, i_a6 = TransformFromCopy(g1, t3), TransformFromCopy(g1, x2)
+        i_a7 = LaggedStart(i_a5, i_a6)
+        # the remedy as worded: the fade after the group, in a Sequential
+        s.timeline = Sequential(i_a3, i_a7, FadeOut(x2)) if remedy else Sequential(i_a3, Parallel(FadeOut(x2), i_a7))
+        return s, i_a6
 
-    def case(remedy: bool):
+    s, item = own0351(False)
+    _refused(s.to_wire, LiveMemberRefused, "MANIM_FORM_UNSUPPORTED",
+             r"TransformFromCopy, a member of LaggedStart, writes opacity from state it reads live.*It reads the "
+             r"opacity of Circle, which an animation beside the group changes.*`Sequential\(LaggedStart\("
+             r"TransformFromCopy\(\.\.\.\), TransformFromCopy\(\.\.\.\)\), FadeOut\(x\)\)` in place of "
+             r"`Parallel\(FadeOut\(x\), LaggedStart\(", item)
+    own0351(True)[0].to_wire()
+
+    def tracked(remedy: bool):
         t = ValueTracker(0)
         sq, other = Square(), Square().shift((3.0, 0.0, 0.0))
         s = Scene(fps=30)
@@ -101,11 +110,11 @@ def test_a_lagged_member_reading_live_state_names_the_parallel_which_builds() ->
         s.timeline = Parallel(AnimationGroup(long), live) if remedy else AnimationGroup(live, long)
         return s, live
 
-    s, item = case(False)
+    s, item = tracked(False)
     _refused(s.to_wire, LiveMemberRefused, "MANIM_FORM_UNSUPPORTED",
              r"`Parallel\(AnimationGroup\(mob\.animate\.\.\.\), mob\.animate\.\.\.\)` in place of "
              r"the AnimationGroup", item)
-    case(True)[0].to_wire()  # the remedy as worded
+    tracked(True)[0].to_wire()  # the remedy as worded
 
 
 def test_a_succession_whose_clock_maps_a_morph_names_the_sequential_which_builds() -> None:
@@ -144,10 +153,13 @@ def test_a_drawable_held_twice_names_its_copy_which_builds() -> None:
         t4 = VGroup(VGroup(t6, t7), t8, t9)
         s.add(x3, x1, g2)
         i_a6 = ReplacementTransform(g1, t4)
-        # the corpus case (own0113) less its FadeOut of the subject beside the morph, which a morph
-        # whose source fades while it plays meets first once the copies are in place
-        s.timeline = Sequential(Parallel(ReplacementTransform(x3, t1), LaggedStart(ReplacementTransform(x3, t2))),
-                                FadeTransform(x1, t3), i_a6)
+        head = (Parallel(ReplacementTransform(x3, t1), LaggedStart(ReplacementTransform(x3, t2))),
+                FadeTransform(x1, t3))
+        if copies < 2:
+            s.timeline = Sequential(*head, Parallel(FadeOut(g0, g1), i_a6))
+        else:  # with the copies in, the fade beside the morph meets the morph's own refusal of a
+            # source fading while it plays, whose remedy (fade before the morph) completes the case
+            s.timeline = Sequential(*head, FadeOut(g0, g1), i_a6)
         return s, i_a6
 
     s, item = case(0)

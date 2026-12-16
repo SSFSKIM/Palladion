@@ -2987,7 +2987,7 @@ ROWS = (
         'classification-vocabulary.txt:47'),
     Row('renderer', 'methods', 'renderer', 'general', 'timeline', 'raise',
         'Scene', 'get', 'V3',
-        'Manim\'s renderer, which Palladion\'s replaces; what a script reads of it is `renderer.time`, the time the plays and waits so far take on Manim\'s frame clock. For example: keep the time in the script, under `Scene(frame_clock="manim")`: add `len(np.arange(0, run_time, 1 / fps)) / fps` for each play (its run_time raised to one frame where shorter), and `int(d / (1 / fps)) / fps` for a `Wait(d)` while no mobject of the scene has a time-based updater (one that takes `dt`: Manim\'s static wait; otherwise a wait counts as a play)',
+        'Manim\'s renderer, which Palladion\'s replaces; what a script reads of it is `renderer.time`, the time the plays and waits so far take on Manim\'s frame clock. For example: keep the time in the script, under `Scene(frame_clock="manim")`, each length raised to one frame (`1 / fps`) where it is shorter, as Manim\'s `validate_run_time` raises it: add `len(np.arange(0, run_time, 1 / fps)) / fps` for each play, and `int(d / (1 / fps)) / fps` for a static `Wait(d)`, which is one with `frozen_frame=True`, or with no `frozen_frame` while no mobject of the scene has a time-based updater (one that takes `dt`) and nothing stops it early; any other wait counts as a play (`frozen_frame=False` included)',
         'classification-vocabulary.txt:50'),
     Row('move_to', 'animate', 'animate-place', 'same', 'animate', 'has',
         'animate', 'call', 'V3-M3',
