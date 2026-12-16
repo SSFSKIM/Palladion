@@ -123,6 +123,14 @@ struct EngineOptions {
   std::uint64_t shuffleSeed = 0;
   // Called on the submitting thread after each submission is made (tests only).
   std::function<void(gpu::Serial, const std::vector<SubmittedSegment>&)> onSubmitted;
+  // A test hook, unset in production: called on a pool thread with each unit an instantiation made (its position, the
+  // round it is made for, its index) before the loop reads it. It only raises the unit's reservation (a test world that
+  // needs units of given sizes); it changes nothing else of the unit.
+  std::function<void(std::uint32_t pos, std::uint32_t round, std::uint32_t unit, graph::Unit&)> onUnit;
+  // A test hook, unset in production: called on the scheduler thread with each admission's answer, after the engine has
+  // taken it. True cancels the attempt (its position is produced again): a test playing a revocation the engine does
+  // not make itself yet (M2's pool-bound fallback, which revokes on the layer's "wait").
+  std::function<bool(AttemptId, std::uint32_t round, std::uint32_t unit, const gpu::Admission&)> onAdmission;
 };
 
 class Engine {

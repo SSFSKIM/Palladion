@@ -6,6 +6,7 @@
 // concurrency tests the thread-sanitize job runs (ci/jobs.d/n4-loop.toml).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <chrono>
@@ -222,16 +223,19 @@ struct Rig {
   std::shared_ptr<JobSource> source;  // the positions' source (today's frame when unset)
 
   // `derived`: the device's derived budget (0: the default); `graph`: the positions' graph (today's 3D frame at one
-  // step when unset).
+  // step when unset); `tune`: sets the device's options and the engine's before either is made.
   explicit Rig(std::uint32_t jitterUs = 0, std::uint64_t shuffle = 0, std::uint32_t threads = 3, std::uint64_t derived = 0,
-               std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {}, bool transferQueue = false) {
-    if (derived || transferQueue) {
-      gpu::DeviceOptions o;
-      o.budgets.derived = derived;
-      o.transferQueue = transferQueue;
+               std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {}, bool transferQueue = false,
+               const std::function<void(gpu::DeviceOptions&, EngineOptions&)>& tune = {}) {
+    EngineOptions o;
+    if (derived || transferQueue || tune) {
+      gpu::DeviceOptions d;
+      d.budgets.derived = derived;
+      d.transferQueue = transferQueue;
+      if (tune) tune(d, o);
       gpu::DeviceFacts f = gpu::trace::factsFor(w.cls);
       f.transferQueue = transferQueue;
-      w.td = gpu::trace::TraceDevice::create(w.cls, f, o);  // before anything is made on the default one
+      w.td = gpu::trace::TraceDevice::create(w.cls, f, d);  // before anything is made on the default one
     }
     preset = std::make_shared<const graph::ResolvedPreset>(w.preset());
     g = std::make_shared<const graph::Graph>(graph::test::built(
@@ -241,7 +245,6 @@ struct Rig {
     canonical = std::make_shared<const graph::Canonical>(std::move(p.canonical));
     plan = p.plan;
     gpu = std::make_unique<Gpu>(*w.td, jitterUs, 7);
-    EngineOptions o;
     o.poolThreads = threads;
     o.shuffleSeed = shuffle;
     o.onSubmitted = [this](gpu::Serial s, const std::vector<SubmittedSegment>& segs) { gpu->submitted(s, segs); };
@@ -614,6 +617,99 @@ TEST(TraceLoop, ImmediateTransferQueueRefusedAtAdd) {
   EXPECT_NE(r.failureText().find("transfer queue"), std::string::npos) << r.failureText();
   EXPECT_TRUE(r.sink->committed().empty());
   EXPECT_TRUE(r.w.td->submitted().empty());
+}
+
+
+// The pool's loan cycle (`pool-loan-cycle`, after N2's FramePool.TheLoopsSmallestWorldSubmitsAfterOneUnwind), run
+// through the engine with the device's reclaim thread on (the default, and the daemon's). The frame pool holds one idle
+// 12 MiB scratch chunk under a 15 MiB frame budget, below the 16 MiB idle floor (a frame that passed and left it). One
+// position of today's 3D frame: a producer unit and the frame unit that reads its product, each raised to the same
+// sizes (4 MiB of scratch and 1 MiB of each other kind). The producer is lent the idle chunk for its scratch at the
+// pool's bound, and the reader waits at the bound: its need opens. The attempt is unwound (below). The reader's need,
+// kept by the position's unit across the unwind and presented by the retry's admission, is what the layer frees the
+// chunk the producer gives back for (which of its steps starts the free is the layer's, and the test asserts only the
+// outcome): the retry is served and the job finishes, with no reclaim call of the owner's. Without the need, the idle
+// floor keeps the chunk, the next attempt's producer is lent it again, and the attempts cycle until the test's bound,
+// which ends the job by cancelling it.
+//
+// The unwind is the test's (EngineOptions::onAdmission cancels the attempt when a unit after its first waits). M1's
+// winner rule never unwinds here: the core counts the producer's lent chunk at its charge (4 MiB of scratch, not the
+// 12 MiB it holds), so the reader's wait reads as covered, and a frame whose units together exceed the core's view of
+// the budget is refused at once as impossible, so no narrower view reaches the wait either. The unwind on the layer's
+// word ("wait", with nothing in flight to wake it) is M2's pool-bound fallback, outside this engine; the test plays it.
+TEST(TraceLoop, LoanCycleReaderNeedOutlivesTheUnwind) {
+  const char* const kName = "LoanCycleReaderNeedOutlivesTheUnwind";
+  constexpr std::uint64_t kMiB = std::uint64_t(1) << 20;
+  constexpr std::uint64_t kIdle = 12 * kMiB;   // the idle chunk a passed frame left
+  constexpr std::uint64_t kScratch = 4 * kMiB; // each unit's scratch
+  constexpr std::uint64_t kPart = 1 * kMiB;    // each unit's stream, readback and textures
+  constexpr std::uint64_t kUnit = kScratch + 3 * kPart;  // each unit's charge
+  // The producer's other parts fill the pool to its bound beside the idle chunk, so its scratch is lent that chunk and
+  // the reader's finds neither room nor an idle chunk; the two units fit once the idle chunk is freed.
+  constexpr std::uint64_t kBudget = kIdle + 3 * kPart;
+  static_assert(2 * kUnit <= kBudget && kIdle > kScratch && kBudget - kIdle < kScratch);
+  struct Seen {
+    std::mutex m;
+    std::vector<std::string> oversize;  // a unit whose own parts exceed the sizes it is raised to
+    std::uint32_t units = 0;            // the most units a first round had
+    std::uint64_t unwinds = 0;          // attempts the test unwound
+  };
+  auto seen = std::make_shared<Seen>();
+  Rig r(0, 0, 3, 0, {}, false, [seen](gpu::DeviceOptions& d, EngineOptions& o) {
+    d.budgets.frame = kBudget;  // reclaimThread stays on
+    o.onAdmission = [seen](AttemptId, std::uint32_t round, std::uint32_t unit, const gpu::Admission& a) {
+      if (a.frame || a.never || unit == 0 || round != 0) return false;
+      std::lock_guard l(seen->m);
+      ++seen->unwinds;  // a sibling waits while the producer holds: the attempt is unwound
+      return true;
+    };
+    o.onUnit = [seen](std::uint32_t pos, std::uint32_t round, std::uint32_t unit, graph::Unit& u) {
+      gpu::Reservation& res = u.reservation;
+      std::lock_guard l(seen->m);
+      if (round == 0) seen->units = std::max(seen->units, unit + 1);
+      if (res.scratch > kScratch || res.stream > kPart || res.readback > kPart || res.textures > kPart) {
+        seen->oversize.push_back("position " + std::to_string(pos) + " unit " + std::to_string(unit) + ": scratch " +
+                                 std::to_string(res.scratch) + ", stream " + std::to_string(res.stream) +
+                                 ", readback " + std::to_string(res.readback) + ", textures " +
+                                 std::to_string(res.textures));
+        return;
+      }
+      res.scratch = kScratch;
+      res.stream = res.readback = res.textures = kPart;
+    };
+  });
+  gpu::Device& dev = r.w.td->device();
+  ASSERT_TRUE(dev.options().reclaimThread);
+  {
+    gpu::Reservation passed;
+    passed.scratch = kIdle;
+    gpu::Admission a = dev.admit(dev.frameBudget(), passed);
+    ASSERT_TRUE(a.frame) << a.what;
+    a.frame->release();  // nothing recorded on it: its chunk is idle at once
+  }
+  r.start(1, 1);
+  const bool ended = r.engine->wait(kJob, 20s);
+  std::uint64_t attempts = 0, unwinds = 0;
+  r.engine->read([&](const Core& c) { attempts = c.counters().attempts; });
+  if (!ended) r.engine->cancel(kJob);  // the cycle, bounded: the job ends by its cancellation
+  {
+    std::lock_guard l(seen->m);
+    unwinds = seen->unwinds;
+  }
+  EXPECT_TRUE(ended) << "the job did not finish within 20 s: " << attempts << " attempts, " << unwinds
+                     << " unwound after their reader waited at the bound (each next producer lent the idle chunk again)";
+  {
+    std::lock_guard l(seen->m);
+    for (const std::string& o : seen->oversize) ADD_FAILURE() << "a unit larger than the world's sizes: " << o;
+    EXPECT_EQ(seen->units, 2u) << "the world is a producer unit and the frame unit that reads its product";
+  }
+  ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  summary(r, kName);
+  checkCommitted(r, 1);
+  EXPECT_GE(unwinds, 1u) << "the reader never waited at the bound: the world was not reached";
+  std::printf("[trace] %-34s attempts %llu unwound %llu\n", kName, (unsigned long long)attempts,
+              (unsigned long long)unwinds);
+  checkLetGo(r);
 }
 
 }  // namespace

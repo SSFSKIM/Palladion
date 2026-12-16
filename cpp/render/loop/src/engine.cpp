@@ -663,6 +663,12 @@ void Engine::execSched(const Effect& e) {
           in->post(r);
         });
       }
+      if (options_.onAdmission && options_.onAdmission(e.att, e.round, e.unit, adm)) {
+        Event c;  // a test's revocation (EngineOptions::onAdmission)
+        c.kind = Event::Kind::CancelAttempt;
+        c.att = e.att;
+        post(c);
+      }
       return;
     }
     case Effect::Kind::Grow: {
@@ -983,6 +989,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   std::vector<std::shared_ptr<gpu::Frame>> prevFrames;
   graph::InstanceContext ctx;
   std::uint64_t estimate = 0;
+  std::uint32_t pos = e.pos, round = 0;  // the position, and the round this instantiation makes
   bool missing = false;  // its description is gone
   {
     std::lock_guard l(eM_);
@@ -1025,6 +1032,8 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
       desc = a.described;
       ctx = a.ctx;
       estimate = jobs_.at(a.job)->job.estimateNs;
+      pos = a.pos;
+      round = retry ? std::uint32_t(a.rounds.size()) : 0;
       if (retry && !a.rounds.empty()) {
         prev = a.rounds.back();
         const std::uint32_t r = std::uint32_t(a.rounds.size() - 1);
@@ -1097,6 +1106,8 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   }
   // The cold route's interim (L6): what the retry asked for is learned into the loop's table.
   for (const auto& [id, demand] : made.instance->demands) capacities_->learn(id, demand);
+  if (options_.onUnit)
+    for (std::uint32_t u = 0; u < made.instance->units.size(); ++u) options_.onUnit(pos, round, u, made.instance->units[u]);
   auto inst = std::make_shared<const graph::Instance>(std::move(*made.instance));
   for (std::uint32_t u = 0; u < inst->units.size(); ++u) {
     const graph::Unit& unit = inst->units[u];
