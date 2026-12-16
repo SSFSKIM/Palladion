@@ -18,7 +18,8 @@ Mesh geometry(int f,int track) {
     if(track!=1)return frame(f,track==2,0,false);
     Mesh soup;
     for(auto face:mesh({false,20+f*4.},true)) {
-        V d{1.74+.055*f,.35,2.62};
+        // Cross the outer edge; the initial offset 1.74 left all sites black.
+        V d{-.63+.055*f,.35,2.62};
         soup.t.push_back({face.a.p+d,face.b.p+d,face.c.p+d});
     }
     return soup;
