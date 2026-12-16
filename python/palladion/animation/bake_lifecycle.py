@@ -224,9 +224,23 @@ class _Reads:
                                             for it in moves):
                 p = self.plain
                 p.frame, p.phase, p.side, p.reader = w.frame, w.phase, w.side, w.reader
+                # An ordinary shift is still the compiler's clip. A local
+                # interpolation does not prove what it shows between writes.
+                p.why.pop(key, None)
                 got = p.serve(node, prop)
-                if got is not None:
-                    return got
+                if got is None:
+                    why = p.why.get(key)
+                    head = f"{w.reader} reads {prop} of {bake._node_text(node)}"
+                    if getattr(why, "cause", None) == "merged-wait":
+                        message = (f"{head}, but {why}. Insert Wait(1 / fps) between the two plays. "
+                                   "This delays the second play and everything after it by one frame; "
+                                   "the scene runs one frame longer than the original in Manim.")
+                    else:
+                        if why is not None:
+                            w.why[key] = why
+                        message = bake._animated_read(head, node=node, prop=prop)
+                    raise bake._diagnostic("BAKE_ANIMATED_READ", message, bake._author_site())
+                return got
             self.observed[key, w.frame, w.phase, value] = node
         return value
 
