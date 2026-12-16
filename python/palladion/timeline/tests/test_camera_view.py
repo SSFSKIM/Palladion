@@ -16,6 +16,7 @@ import pytest
 
 from palladion import mobject as M
 from palladion import timeline as TL
+from palladion.core.tests.layout_stage import assert_built
 from palladion.rate import linear
 from palladion.theme import constants as C
 from palladion.timeline import view as V
@@ -122,8 +123,7 @@ def test_a_read_given_its_frame_stays_as_written_and_a_node_off_the_tree_is_kept
     i, o = m.node("a"), m.node("off")
     reads = {(r.Node(), r.Frame()) for r in m.reads}
     assert (i, i) in reads and (o, view) in reads, reads
-    r = pld_ir.build(s)  # the build takes the group as the kept node's frame: an ancestor of it
-    assert r.returncode == 0, r.stderr or r.stdout
+    assert_built(pld_ir.build(s))  # the build takes the group as the kept node's frame: an ancestor of it
 
 
 # -- what the group may hold ---------------------------------------------------------------

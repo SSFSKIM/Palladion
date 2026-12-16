@@ -15,6 +15,7 @@ import pytest
 from palladion import expr as E
 from palladion.core import Flex, Group, Morph, Path, Scene, StepTrail, Tracker, Updater
 from palladion.core.scene import SCENE_INVALID, SceneInvalid
+from palladion.core.tests.layout_stage import assert_built
 from palladion.ir import schema_fb as fb
 
 LINE = ([fb.PathVerb.MoveTo, fb.PathVerb.LineTo], [[0.0, 0.0], [1.0, 0.0]])
@@ -27,23 +28,18 @@ ROOT = pathlib.Path(__file__).resolve().parents[4]
 
 class _Build:
     """`pld-ir build` of a scene's wire: a remedy builds as worded only where the native build takes
-    it, past the wire's own checks. pld-ir runs no layout stage, so a scene a pose with sets or an
-    avoid places is refused at the close, past every check, naming that alone (as `test_avoid` reads
-    it): that refusal alone is the build taking the scene."""
+    it, past the wire's own checks. A test whose scene the layout stage places asks for that
+    stage's refusal by name (`layout=`, `layout_stage.assert_built`), and only then takes it."""
 
     def __init__(self, exe: str, tmp: pathlib.Path):
         self.exe, self.tmp, self.n = exe, tmp, 0
 
-    def __call__(self, s: Scene) -> pathlib.Path:
+    def __call__(self, s: Scene, layout: str | None = None) -> pathlib.Path:
         self.n += 1
         wire, out = self.tmp / f"s{self.n}.wire", self.tmp / f"s{self.n}.pldn"
         wire.write_bytes(s.to_wire())
-        r = subprocess.run([self.exe, "build", str(wire), "-o", str(out)], capture_output=True, text=True)
-        if r.returncode != 0:
-            errors = [json.loads(x) for x in r.stderr.splitlines() if x.startswith("{")]
-            assert errors and all(e["code"] == "PACKAGE_INVALID" and "is placed by the layout stage" in e["message"]
-                                  and "no stage of this build laid the scene out" in e["message"] for e in errors), \
-                r.stderr or r.stdout
+        assert_built(subprocess.run([self.exe, "build", str(wire), "-o", str(out)], capture_output=True, text=True),
+                     layout)
         return out
 
     def snapshot(self, package: pathlib.Path, frame: int) -> dict:
@@ -203,7 +199,7 @@ def test_a_layout_pose_of_a_node_not_on_the_scene_names_adding_it_which_builds(b
 
     _refused(case(False), ("author.py", 9), r"the layout pose at author\.py:9's node is Flex, which is not on this "
                                             r"scene: add it, `scene\.add\(node\)`")
-    builds(case(True))
+    builds(case(True), layout="pose")
 
 
 def test_an_obstacle_not_on_the_scene_names_adding_it_hidden_which_builds(builds) -> None:
@@ -219,7 +215,7 @@ def test_an_obstacle_not_on_the_scene_names_adding_it_hidden_which_builds(builds
 
     s, label = case(False)
     _refused(s, label.site, r"an obstacle Path avoids is Path, which is not on this scene")
-    builds(case(True)[0])
+    builds(case(True)[0], layout="avoid")
 
 
 @pytest.mark.parametrize("anchor", ["interval", "cue"])
@@ -409,7 +405,7 @@ def test_a_rechoice_of_a_node_that_states_no_avoid_names_set_avoid_which_builds(
 
     _refused(case(False), ("author.py", 9), r"Path states no avoid, and a re-choice is of a node that does: state its "
                                             r"avoidance first, `node\.set_avoid\(candidates, obstacles, clearance=")
-    builds(case(True))
+    builds(case(True), layout="avoid")
 
 
 def test_a_pose_of_a_member_no_longer_held_names_keeping_it_which_builds(builds) -> None:
@@ -434,7 +430,7 @@ def test_a_pose_of_a_member_no_longer_held_names_keeping_it_which_builds(builds)
 
     _refused(case(False), ("author.py", 9), r"Path is no longer a child of Flex: declare the pose after the "
                                             r"container's children last change")
-    builds(case(True))
+    builds(case(True), layout="pose")
 
 
 def _f32(v: str) -> float:
@@ -546,4 +542,4 @@ def test_a_runtime_input_of_another_scene_in_a_value_fixed_at_build_names_a_numb
     message = _refused(s, site, "is not a runtime input declared by this scene, and it reaches " + re.escape(what))
     assert "which the build fixes, so no runtime input may: write a number in place of the runtime input there" \
         in message and "scene.runtime_input" not in message
-    builds(_baked(sink, True)[0])
+    builds(_baked(sink, True)[0], layout="pose" if sink in ("rate", "set") else None)

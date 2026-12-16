@@ -14,6 +14,7 @@ import pytest
 from palladion import (DOWN, PI, UP, Add, AnimationGroup, Circle, FadeIn, FadeTransform,  # noqa: F401
                        LaggedStart, ReplacementTransform, Square, TransformFromCopy, TransformMatchingShapes, Triangle,
                        VGroup)
+from palladion.core.tests.layout_stage import assert_built
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline import Parallel, Scene, Sequential
 
@@ -27,9 +28,8 @@ def builds(pld_ir, tmp_path):
     def build(s) -> None:
         wire = tmp_path / f"s{next(n)}.wire"
         wire.write_bytes(s.to_wire())
-        r = subprocess.run([pld_ir, "build", str(wire), "-o", str(wire.with_suffix(".pldn"))], capture_output=True,
-                           text=True)
-        assert r.returncode == 0, r.stderr or r.stdout
+        assert_built(subprocess.run([pld_ir, "build", str(wire), "-o", str(wire.with_suffix(".pldn"))],
+                                    capture_output=True, text=True))
 
     return build
 

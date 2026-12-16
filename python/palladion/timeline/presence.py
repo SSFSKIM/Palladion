@@ -1573,18 +1573,34 @@ class PresenceMixin:
         family follows something that changes (`_follows`): Manim never updates an object it
         never added, so it keeps the values its own lines gave it, and kept here it would move.
         At `n`'s line, naming those values written as numbers, which every morph from it and
-        read of it then takes."""
-        follows = _follows(top, {id(p.container) for p in self.core._layout_poses})
+        read of it then takes: a tracker's base where it is a number, else the number meant;
+        the method without `.always` where what it reads moves by a clip or a value; the point
+        meant where a layout places what it reads (Python reads no layout that varies)."""
+        poses = self.core._layout_poses
+        follows = _follows(top, {id(p.container) for p in poses}, bool(poses) or _layout_lengths_vary(
+            [*_subtree(self.core.root), *_subtree(top)]))
         if follows is None:
             return
-        holder, leaf = follows
+        holder, leaf, by_layout = follows
         from palladion.core import Tracker
-        from palladion.expr import Op
+        from palladion.expr import Expr, Op
 
         if leaf.op == Op.Read and isinstance(leaf.owner.node, Tracker):
-            key = leaf.owner.node.key or leaf.owner.node.type_name
+            tracker = leaf.owner.node
+            key = tracker.key or tracker.type_name
             what = f"tracker {key!r}, which changes"
-            form = f"`tracker.base` in place of `tracker.get_value()` (tracker being {key!r})"
+            base = tracker.base("value")
+            if all(not isinstance(c, Expr) or c.op == Op.Const for c in (base if isinstance(base, tuple) else (base,))):
+                form = f"`tracker.base` in place of `tracker.get_value()` (tracker being {key!r})"
+            else:  # its base follows another value: `.base` would follow it too
+                form = (f"the number it should hold there in place of `tracker.get_value()` (tracker being {key!r}, "
+                        "whose base is itself an expression)")
+        elif leaf.op == Op.Read and by_layout:
+            other = _name(leaf.owner.node)
+            what = f"{other}, which a layout places and may move"
+            form = (f"`mob.move_to((x, y, 0))` in place of the call that places it by other (`mob.always.f(other, "
+                    f"...)`, or one reading `other.live`), x and y the point it should stand at (mob being "
+                    f"{_name(holder)}, other being {other})")
         elif leaf.op == Op.Read:
             other = _name(leaf.owner.node)
             what = f"{other}, which changes"
@@ -1629,20 +1645,55 @@ def _subtree(n: Node) -> list[Node]:
     return out
 
 
-def _follows(top: Node, posed=frozenset()) -> tuple | None:
-    """(the node, the leaf) of a value in `top`'s family that follows something that changes
-    (`_varies`): time, an input, or a read of what changes (a tracker a clip animates, a node
-    something moves: a clip, or a layout pose of it or an owner, `posed` by id); None where
-    nothing does. A clip of its own is not counted: only an updater of an object the scene adds
-    writes one, and Manim runs that too (manim/scene/scene.py `Scene.update_mobjects`), so the
-    object kept moves as Manim's does."""
-    memo: dict = {"posed": posed}
+# The paint channels, which no layout reads, so a clip of one moves no place and no box: the
+# flow's stage reads a node's Translation, Rotation, Angle and Scale alone (`Items::base`,
+# cpp/daemon/jobs/src/layout_items.cpp), and the SDK's layout no property. Visible and Opacity
+# are not among them: the avoid stage places by presence, which reads Visible (range.cpp
+# `Impl::visible`), and roots Opacity with it (layout_avoid.cpp, `inherit`).
+_PAINT = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity"})
+
+
+def _follows(top: Node, posed=frozenset(), layout: bool = False) -> tuple | None:
+    """(the node, the leaf, whether a layout moves what it reads) of a value in `top`'s family
+    that follows something that changes (`_varies`): time, an input, or a read of what
+    changes (a tracker a clip animates; a node a clip other than paint moves, or a layout
+    may: one in a layout container, one that avoids, or one a pose's subtree holds, `posed`
+    by id, where the scene's layout may vary, `layout`); None where nothing does. The model
+    fails closed: a layout counts as moving what it places wherever the scene has a pose, an
+    avoid or a layout length that is an expression. A clip of its own is not counted: only an
+    updater of an object the scene adds writes one, and Manim runs that too (manim/scene/
+    scene.py `Scene.update_mobjects`), so the object kept moves as Manim's does."""
+    memo: dict = {"posed": posed, "layout": layout, "by layout": False}
     for x in _subtree(top):
         for e in _stated_exprs(x):
             leaf = _varies(e, memo)
             if leaf is not None:
-                return x, leaf
+                return x, leaf, memo["by layout"]
     return None
+
+
+def _layout_lengths_vary(nodes) -> bool:
+    """Whether a node of `nodes` avoids, or holds a layout length (a container's table, an
+    item's) that is an expression and not a constant."""
+    from palladion.core import nodes as N
+    from palladion.expr import Expr, Op
+
+    def deep(v) -> list:
+        if isinstance(v, (tuple, list)):
+            return [x for y in v for x in deep(y)]
+        if isinstance(v, dict):
+            return [x for y in v.values() for x in deep(y)]
+        return [v]
+
+    for n in nodes:
+        if n.avoid is not None:
+            return True
+        values = deep(n.layout_item or {})
+        if isinstance(n, N._Container):
+            values += deep([getattr(n, m) for m in N.LAYOUT_TABLES[n.TABLE]])
+        if any(isinstance(v, Expr) and v.op != Op.Const for v in values):
+            return True
+    return False
 
 
 def _varies(e, memo: dict):
@@ -1658,19 +1709,19 @@ def _varies(e, memo: dict):
 
 def _changes(target, memo: dict) -> bool:
     """Whether what the read `target` (`ReadTarget`) answers can change: for a property, a
-    clip of it on the node, or its value varying; for a place or a box, a clip or a layout
-    pose (`memo["posed"]`) on the node, an owner or a member, or a value of theirs varying.
-    A read met again while it is being answered (a cycle) adds nothing."""
+    clip of it on the node, or its value varying; for a place or a box, on the node, an owner
+    or a member, a clip of other than paint (`_PAINT`), a place a layout may move (`_follows`),
+    or a value varying. A read met again while it is being answered (a cycle) adds nothing."""
+    from palladion.core import nodes as N
+
     key = (id(target.node), target.channel, target.property)
     if key in memo:
         return memo[key]
     memo[key] = False
     node = target.node
     if target.channel == "property":
-        from palladion.core.nodes import Prop
-
         name = next((k for cls in type(node).__mro__ for k, v in vars(cls).items()
-                     if isinstance(v, Prop) and v.pid == target.property), None)
+                     if isinstance(v, N.Prop) and v.pid == target.property), None)
         v = node.base(name) if name is not None else ()
         exprs = [x for x in (v if isinstance(v, tuple) else (v,)) if hasattr(x, "op")]
         answer = any(c.prop.pid == target.property for c in node.clips()) or \
@@ -1680,8 +1731,16 @@ def _changes(target, memo: dict) -> bool:
         while a is not None:
             scope.append(a)
             a = a.parent
-        answer = any(x.clips() or id(x) in memo["posed"] or any(_varies(e, memo) is not None for e in _stated_exprs(x))
-                     for x in scope)
+
+        def laid_out(x) -> bool:
+            placed = isinstance(x.parent, N._Container) or x.avoid is not None or id(x) in memo["posed"]
+            if memo["layout"] and placed:
+                memo["by layout"] = True
+                return True
+            return False
+
+        answer = any(any(c.prop.name not in _PAINT for c in x.clips()) or laid_out(x)
+                     or any(_varies(e, memo) is not None for e in _stated_exprs(x)) for x in scope)
     memo[key] = answer
     return answer
 

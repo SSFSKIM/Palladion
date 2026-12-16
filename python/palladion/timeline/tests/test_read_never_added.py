@@ -11,8 +11,9 @@ import subprocess
 
 import pytest
 
-from palladion import (DOWN, RIGHT, UP, AnimationGroup, Circle, ComplexValueTracker, Dot,  # noqa: F401
+from palladion import (DOWN, RED, RIGHT, UP, AnimationGroup, Circle, ComplexValueTracker, Dot,  # noqa: F401
                        LaggedStart, Square, TransformFromCopy, ValueTracker, VGroup, Wait)
+from palladion.core.tests.layout_stage import assert_built
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline import Scene, Sequential
 from palladion.timeline.presence import ReadRefused
@@ -20,8 +21,7 @@ from palladion.timeline.presence import ReadRefused
 
 def _frames(pld_ir, s, name: str, frames=(0, 15, 29)) -> list:
     """The overlay's draws at each of `frames` of `s`, as `pld-ir snapshot` gives them."""
-    r = pld_ir.build(s, name)
-    assert r.returncode == 0, r.stderr or r.stdout
+    assert_built(pld_ir.build(s, name))
     out = []
     for frame in frames:
         r = subprocess.run([pld_ir.exe, "snapshot", str(pld_ir.tmp / f"{name}.pldn"), "--frame", str(frame)],
@@ -52,8 +52,7 @@ def _scene(form: str, hand: bool):
 
 @pytest.mark.parametrize("form", ["always", "updater"])
 def test_a_read_of_an_object_never_added_builds(form, pld_ir) -> None:
-    r = pld_ir.build(_scene(form, False))
-    assert r.returncode == 0, r.stderr or r.stdout
+    assert_built(pld_ir.build(_scene(form, False)))
 
 
 @pytest.mark.parametrize("form", ["always", "updater"])
@@ -106,20 +105,25 @@ def _refused(build, match: str, site) -> str:
     return str(e)
 
 
-def _reads_following(remedy: bool, moves: bool = True):
-    """`d2` reads `d1`, never added, which follows `x`, which the timeline moves (with `moves`); `remedy`:
-    `.always` left out of the line that places `d1`, as worded."""
+def _reads_following(remedy: bool, change: str = "shift", hand: bool = False):
+    """`d2` reads `d1`, never added, which follows `x`; the timeline changes `x` (`change`: shifts it, fills
+    it, or waits). `remedy`: `.always` left out of the line that places `d1`, as worded; `hand`: that, and
+    `d1` added hidden by hand."""
     s = Scene(fps=30)
     x = Square(key="x")
     d1 = Dot(key="d1")
-    if remedy:
+    if remedy or hand:
         d1.next_to(x, RIGHT)
     else:
         d1.always.next_to(x, RIGHT)
     d2 = Dot(key="d2")
     d2.always.next_to(d1, UP)
     s.add(x, d2)
-    s.timeline = Sequential(x.animate.shift(UP) if moves else Wait(1))
+    if hand:  # after the others, where the kept node joins
+        d1.visible = False
+        s.add(d1)
+    s.timeline = Sequential({"shift": x.animate.shift(UP), "fill": x.animate.set_fill(RED, opacity=0.5),
+                             "wait": Wait(1)}[change])
     return s, d1
 
 
@@ -134,7 +138,7 @@ def test_a_read_of_an_object_never_added_that_follows_something_that_moves_names
             "it then takes: `mob.f(...)` in place of `mob.always.f(...)`, and `other` in place of `other.live` (mob "
             "being Dot 'd1', other being Square 'x')") in message
     moved = _frames(pld_ir, _reads_following(True)[0], "moved")
-    still = _frames(pld_ir, _reads_following(True, moves=False)[0], "still")
+    still = _frames(pld_ir, _reads_following(True, "wait")[0], "still")
 
     def draws(frames):
         return [{d["entity"]: d for st in f["steps"] for d in st.get("draws", [])} for f in frames]
@@ -145,10 +149,13 @@ def test_a_read_of_an_object_never_added_that_follows_something_that_moves_names
     assert len(differ) == 1  # `x`'s alone
 
 
-def test_a_read_of_an_object_never_added_that_follows_what_stands_still_builds(pld_ir) -> None:
-    """`x` never moves, so `d1` kept off answers as Manim's does: nothing is refused (AD14)."""
-    r = pld_ir.build(_reads_following(False, moves=False)[0])
-    assert r.returncode == 0, r.stderr or r.stdout
+@pytest.mark.parametrize("change", ["wait", "fill"])
+def test_a_read_of_an_object_never_added_that_follows_what_stands_still_draws_as_placed_by_hand(change,
+                                                                                               pld_ir) -> None:
+    """`x` never moves (it waits, or only its fill changes: no layout reads paint), so `d1` kept off answers
+    as Manim's does: nothing is refused (AD14), and each frame is the one with `d1` placed by hand."""
+    assert (_frames(pld_ir, _reads_following(False, change)[0], "kept")
+            == _frames(pld_ir, _reads_following(False, change, hand=True)[0], "hand"))
 
 
 def test_a_read_of_an_object_another_scene_added_names_a_copy_which_builds(pld_ir) -> None:
@@ -167,8 +174,7 @@ def test_a_read_of_an_object_another_scene_added_names_a_copy_which_builds(pld_i
     message = _refused(s.to_wire, r"this scene reads Dot 'd1', which another scene added", d1.node.site)
     assert re.search(r"make `mob_copy = mob\.copy\(\)` before the timeline and read `mob_copy` \(mob being Dot 'd1'\)",
                      message)
-    r = pld_ir.build(case(True)[0])
-    assert r.returncode == 0, r.stderr or r.stdout
+    assert_built(pld_ir.build(case(True)[0]))
 
 
 class _Made(ValueTracker):
@@ -202,8 +208,7 @@ def test_a_tracker_of_another_scene_names_its_copy_which_builds(cls, pld_ir) -> 
     key = t.node.key
     message = _refused(s.to_wire, rf"this scene reads tracker '{key}', which is on another scene", t.node.site)
     assert f"`mine = tracker.copy()` before the timeline, and read `mine` (tracker being '{key}')" in message
-    r = pld_ir.build(case(True)[0])
-    assert r.returncode == 0, r.stderr or r.stdout
+    assert_built(pld_ir.build(case(True)[0]))
 
 
 def _morph_from(form: str, value: str, *, moving: bool = True, reader: bool = False, wrap: str = "none"):
@@ -251,6 +256,28 @@ def test_a_morph_from_an_object_never_added_that_follows_a_moving_tracker_names_
             == _frames(pld_ir, _morph_from(form, "number", reader=reader, wrap=wrap)[0], "number", MORPH_FRAMES))
 
 
+def test_a_morph_from_an_object_never_added_that_follows_a_tracker_made_of_another_names_the_number_meant(
+        pld_ir) -> None:
+    """`t`'s base is `u`'s value, an expression: `t.base` would follow `u` too, so the refusal asks for the
+    number meant there, and the morph starts from it (each frame as with that number by hand)."""
+    def case(value: str):
+        s = Scene(fps=30)
+        u = ValueTracker(1.5, key="u")
+        t = ValueTracker(u.get_value(), key="t")
+        dot = Dot(point=(t.get_value() if value == "read" else 1.5, 0, 0), key="dot")
+        s.add(u)
+        s.timeline = Sequential(u.animate.set_value(3.0), TransformFromCopy(dot, Circle(key="target").shift(DOWN * 2)))
+        return s, dot
+
+    s, dot = case("read")
+    message = _refused(s.to_wire, r"this scene morphs from Dot 'dot', which nothing puts on screen, and Dot 'dot' "
+                                  r"holds a value that follows tracker 't', which changes", dot.node.site)
+    assert message.split(" Fix:")[0].endswith(
+        "then takes: the number it should hold there in place of `tracker.get_value()` (tracker being 't', whose "
+        "base is itself an expression)") and "tracker.base" not in message
+    assert_built(pld_ir.build(case("number")[0]))  # as worded: 1.5, the number meant where it is made
+
+
 @pytest.mark.parametrize("reader", [False, True], ids=["source", "read through it"])
 @pytest.mark.parametrize("form", ["constructor", "always"])
 def test_a_morph_from_an_object_never_added_that_reads_a_tracker_nothing_moves_builds(form, reader, pld_ir) -> None:
@@ -277,49 +304,70 @@ def test_a_morph_from_an_object_never_added_that_follows_time_or_an_input_names_
                                   rf"holds a value that follows {'time' if leaf == 'time' else 'a runtime input'}:",
                        dot.node.site)
     assert message.split(" Fix:")[0].endswith("then takes: a number in place of the expression")
-    r = pld_ir.build(case(True)[0])
-    assert r.returncode == 0, r.stderr or r.stdout
+    assert_built(pld_ir.build(case(True)[0]))
 
 
 
 
-def _follows_a_member(remedy: bool, check) -> None:
-    """`dot`, never added, placed by `.always` next to a member of a row that a layout pose spreads (`remedy`:
-    `.always` left out, as worded); `check(scene, dot)` runs with the row's layout recorded."""
+
+def _follows_a_member(remedy: bool, check, case: str = "pose") -> None:
+    """`dot`, never added, placed by `.always` next to a member `b` of a row whose layout varies (`case`: a pose
+    spreads the row; a pose grows a row nested beside `b`; the row's gap follows time); `remedy`: the point
+    written as numbers, as worded. `check(scene, dot)` runs with the row's layout recorded where Python reads
+    one (a gap that is an expression has none)."""
+    from contextlib import nullcontext
+
+    from palladion import expr as X
     from palladion.layout import Flex
     from palladion.layout.measure import RecordedLayout, layout_request
     from palladion.layout.tests.test_vocabulary import rect
     from palladion.mobject import using_measure_provider
 
     a, b = rect(key="a"), rect(key="b")
-    row = Flex(a, b, gap=0.3, key="row")
-    boxes = [(-1.15, -0.5, 1.15, 0.5, 0, 0, -0.5), (-1.15, -0.5, -0.15, 0.5, -0.65, 0, -0.5),
-             (0.15, -0.5, 1.15, 0.5, 0.65, 0, -0.5)]
-    with using_measure_provider(RecordedLayout({layout_request(row): boxes})):
+    if case == "nested":
+        inner = Flex(a, rect(key="a2"), gap=0.3, key="inner")
+        row = Flex(inner, b, gap=0.2, key="row")
+        grown = inner
+        boxes = [(-1.75, -0.5, 1.75, 0.5, 0, 0, -0.5), (-1.75, -0.5, 0.55, 0.5, -0.6, 0, -0.5),
+                 (-1.75, -0.5, -0.75, 0.5, -1.25, 0, -0.5), (-0.45, -0.5, 0.55, 0.5, 0.05, 0, -0.5),
+                 (0.75, -0.5, 1.75, 0.5, 1.25, 0, -0.5)]
+    else:
+        row = Flex(a, b, gap=0.3 + 0.1 * X.time() if case == "time" else 0.3, key="row")
+        grown = row
+        boxes = [(-1.15, -0.5, 1.15, 0.5, 0, 0, -0.5), (-1.15, -0.5, -0.15, 0.5, -0.65, 0, -0.5),
+                 (0.15, -0.5, 1.15, 0.5, 0.65, 0, -0.5)]
+    recorded = nullcontext() if case == "time" else using_measure_provider(RecordedLayout({layout_request(row): boxes}))
+    with recorded:
         s = Scene(fps=30)
         dot = Dot(key="dot")
         if remedy:
-            dot.next_to(b, UP)
+            dot.move_to((0.65, 1.0, 0))
         else:
             dot.always.next_to(b, UP)
         s.add(row)
-        s.timeline = Sequential(row.animate.layout(gap=0.8), TransformFromCopy(dot, Circle(key="target")))
+        first = Wait(1) if case == "time" else grown.animate.layout(gap=0.8)
+        s.timeline = Sequential(first, TransformFromCopy(dot, Circle(key="target")))
         check(s, dot)
 
 
-def test_a_morph_from_an_object_never_added_that_follows_what_a_layout_pose_moves_names_its_line_which_builds(
-        pld_ir) -> None:
-    """A pose moves the row's members without a clip: what reads one changes too. pld-ir runs no layout stage,
-    so the pose's row is refused at the close alone, past every check (as `test_avoid` reads it)."""
+@pytest.mark.parametrize("case", ["pose", "nested", "time"])
+def test_a_morph_from_an_object_never_added_that_follows_what_a_layout_may_move_names_the_point_which_builds(
+        case, pld_ir) -> None:
+    """A layout moves what it places without a clip (a pose of the row, or of a row nested beside the member;
+    a gap that follows time), and Python reads no layout that varies: the refusal names the point written as
+    numbers. pld-ir runs no layout stage, so a scene a pose lays out is refused at the close for that alone
+    (`layout_stage`)."""
     def refused(s, dot) -> None:
         message = _refused(s.to_wire, r"this scene morphs from Dot 'dot', which nothing puts on screen, and Dot "
-                                      r"'dot' holds a value that follows VMobject 'b', which changes", dot.node.site)
-        assert "`mob.f(...)` in place of `mob.always.f(...)`" in message
+                                      r"'dot' holds a value that follows VMobject 'b', which a layout places and may "
+                                      r"move", dot.node.site)
+        assert message.split(" Fix:")[0].endswith(
+            "then takes: `mob.move_to((x, y, 0))` in place of the call that places it by other (`mob.always.f(other, "
+            "...)`, or one reading `other.live`), x and y the point it should stand at (mob being Dot 'dot', other "
+            "being VMobject 'b')")
 
     def built(s, dot) -> None:
-        r = pld_ir.build(s)
-        assert r.returncode == 0 or ("is placed by the layout stage (a declared pose with sets lays it out)" in
-                                     r.stderr and len(r.stderr.strip().splitlines()) == 1), r.stderr
+        assert_built(pld_ir.build(s), None if case == "time" else "pose")
 
-    _follows_a_member(False, refused)
-    _follows_a_member(True, built)
+    _follows_a_member(False, refused, case)
+    _follows_a_member(True, built, case)
