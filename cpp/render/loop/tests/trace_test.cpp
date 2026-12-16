@@ -622,10 +622,11 @@ TEST(TraceLoop, ImmediateTransferQueueRefusedAtAdd) {
 
 // The pool's loan cycle (`pool-loan-cycle`, after N2's FramePool.TheLoopsSmallestWorldSubmitsAfterOneUnwind), run
 // through the engine with the device's reclaim thread on (the default, and the daemon's). The frame pool holds one idle
-// 12 MiB scratch chunk under a 15 MiB frame budget, below the 16 MiB idle floor (a frame that passed and left it). One
-// position of today's 3D frame: a producer unit and the frame unit that reads its product, each raised to the same
-// sizes (4 MiB of scratch and 1 MiB of each other kind). The producer is lent the idle chunk for its scratch at the
-// pool's bound, and the reader waits at the bound: its need opens. The attempt is unwound (below). The reader's need,
+// 12 MiB scratch chunk under a 15.5 MiB frame budget, below the 16 MiB idle floor (a frame that passed and left it).
+// One position of today's 3D frame: its first unit (a producer) and the next are raised to the same sizes (4 MiB of
+// scratch and 1 MiB of each other kind), and any later unit keeps its own small sizes. The producer is lent the idle
+// chunk for its scratch at the pool's bound, and the next unit (the reader, below) waits at the bound: its need opens.
+// The attempt is unwound (below). The reader's need,
 // kept by the position's unit across the unwind and presented by the retry's admission, is what the layer frees the
 // chunk the producer gives back for (which of its steps starts the free is the layer's, and the test asserts only the
 // outcome): the retry is served and the job finishes, with no reclaim call of the owner's. Without the need, the idle
@@ -636,22 +637,27 @@ TEST(TraceLoop, ImmediateTransferQueueRefusedAtAdd) {
 // winner rule never unwinds here: the core counts the producer's lent chunk at its charge (4 MiB of scratch, not the
 // 12 MiB it holds), so the reader's wait reads as covered, and a frame whose units together exceed the core's view of
 // the budget is refused at once as impossible, so no narrower view reaches the wait either. The unwind on the layer's
-// word ("wait", with nothing in flight to wake it) is M2's pool-bound fallback, outside this engine; the test plays it.
+// word ("wait", with nothing in flight to wake it) is M2's pool-bound fallback, outside this engine: the hook stands in
+// for that revocation. When M2 lands, the test keeps the hook or drives the real path instead; what it asserts (the
+// retry served, the job finished) stays the same.
 TEST(TraceLoop, LoanCycleReaderNeedOutlivesTheUnwind) {
   const char* const kName = "LoanCycleReaderNeedOutlivesTheUnwind";
   constexpr std::uint64_t kMiB = std::uint64_t(1) << 20;
   constexpr std::uint64_t kIdle = 12 * kMiB;   // the idle chunk a passed frame left
   constexpr std::uint64_t kScratch = 4 * kMiB; // each unit's scratch
   constexpr std::uint64_t kPart = 1 * kMiB;    // each unit's stream, readback and textures
-  constexpr std::uint64_t kUnit = kScratch + 3 * kPart;  // each unit's charge
-  // The producer's other parts fill the pool to its bound beside the idle chunk, so its scratch is lent that chunk and
-  // the reader's finds neither room nor an idle chunk; the two units fit once the idle chunk is freed.
-  constexpr std::uint64_t kBudget = kIdle + 3 * kPart;
-  static_assert(2 * kUnit <= kBudget && kIdle > kScratch && kBudget - kIdle < kScratch);
+  constexpr std::uint64_t kUnit = kScratch + 3 * kPart;  // the producer's and the reader's charge
+  constexpr std::uint64_t kRest = kMiB / 2;               // what the later units together may charge
+  // The producer's other parts fill the pool beside the idle chunk to within kRest of its bound, so its scratch is lent
+  // that chunk and the reader's finds neither room nor an idle chunk; the units fit once the idle chunk is freed.
+  constexpr std::uint64_t kBudget = kIdle + 3 * kPart + kRest;
+  static_assert(2 * kUnit + kRest <= kBudget && kIdle > kScratch && kBudget - kIdle < kScratch);
   struct Seen {
     std::mutex m;
     std::vector<std::string> oversize;  // a unit whose own parts exceed the sizes it is raised to
     std::uint32_t units = 0;            // the most units a first round had
+    bool producerFirst = true;          // every first round's unit 0 publishes a product
+    std::uint64_t rest = 0;             // the later units' charge in the instance being made
     std::uint64_t unwinds = 0;          // attempts the test unwound
   };
   auto seen = std::make_shared<Seen>();
@@ -667,6 +673,17 @@ TEST(TraceLoop, LoanCycleReaderNeedOutlivesTheUnwind) {
       gpu::Reservation& res = u.reservation;
       std::lock_guard l(seen->m);
       if (round == 0) seen->units = std::max(seen->units, unit + 1);
+      if (unit == 0) seen->rest = 0;
+      if (round == 0 && unit == 0 && u.kind != graph::Unit::Kind::Producer) seen->producerFirst = false;
+      if (unit >= 2) {  // a later unit keeps its sizes: together they fit the budget's last kRest
+        std::uint64_t parts[4] = {res.scratch, res.stream, res.readback, res.textures}, sum = 0;
+        for (std::uint64_t b : parts) sum += b ? (b + 255) / 256 * 256 : 0;
+        seen->rest += sum;
+        if (seen->rest > kRest)
+          seen->oversize.push_back("position " + std::to_string(pos) + " unit " + std::to_string(unit) + ": " +
+                                   std::to_string(sum) + " bytes, past the later units' " + std::to_string(kRest));
+        return;
+      }
       if (res.scratch > kScratch || res.stream > kPart || res.readback > kPart || res.textures > kPart) {
         seen->oversize.push_back("position " + std::to_string(pos) + " unit " + std::to_string(unit) + ": scratch " +
                                  std::to_string(res.scratch) + ", stream " + std::to_string(res.stream) +
@@ -701,7 +718,8 @@ TEST(TraceLoop, LoanCycleReaderNeedOutlivesTheUnwind) {
   {
     std::lock_guard l(seen->m);
     for (const std::string& o : seen->oversize) ADD_FAILURE() << "a unit larger than the world's sizes: " << o;
-    EXPECT_EQ(seen->units, 2u) << "the world is a producer unit and the frame unit that reads its product";
+    EXPECT_GE(seen->units, 2u) << "the world is a producer unit and a unit after it";
+    EXPECT_TRUE(seen->producerFirst) << "the first unit is not a producer";
   }
   ASSERT_EQ(r.end(), Failure::None) << r.failureText();
   summary(r, kName);
