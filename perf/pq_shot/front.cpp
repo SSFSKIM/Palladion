@@ -28,6 +28,9 @@ struct Charge {
     activePeak=max(activePeak,open);
   }
 };
+#ifdef CURSOR_STUDY
+#include "cursor.h"
+#endif
 struct Scan {
   int w,h;
   const List& l;
@@ -43,6 +46,11 @@ struct Scan {
   explicit Scan(int width,const List& input):w(width),h(w*9/16),l(input),
     machine(w),flatten(w,h,stats) { flatten.capture=&lines; }
 
+#ifdef CURSOR_STUDY
+  Queue queue;
+  void schedule(U first) { queue.init(l,first,h,actors,c); }
+  void activate(U,U,U,int) { assert(false); }
+#else
   void schedule(U first) {
     for(U j=0;j<8;++j) {
       auto& f=actors.emplace_back(h);
@@ -107,9 +115,13 @@ struct Scan {
     c.edges+=order.size(); c.resident+=order.size()*(sizeof(LineTest)+12);
     c.account(lines.size()*16+order.size()*8);
   }
+#endif
   void consume(U j,int y,HLine& dst) {
     auto& f=actors[j];
     events.clear();
+#ifdef CURSOR_STUDY
+    queue.advance(l,j,y,f,machine,flatten,events,emitted,c);
+#else
     L live=0,stored=0;
     for(auto it=f.shapes.begin();it!=f.shapes.end();) {
       auto d=it->first;
@@ -134,6 +146,7 @@ struct Scan {
     }
     c.peakLive=max(c.peakLive,live);
     c.oneStepPeak=max(c.oneStepPeak,stored);
+#endif
     c.eventPeak=max<L>(c.eventPeak,events.size()); c.events+=events.size();
     c.account(events.size()*16);
     // Small row-only sort; no sorting of individual crossings.
@@ -216,10 +229,18 @@ struct Scan {
       }
     }
     assert(!c.resident && !c.open && produced==L(w*h));
+#ifdef CURSOR_STUDY
+    queue.report();
+#endif
     cout<<name<<" w="<<w<<" boxes="<<c.boxes<<" off="<<c.off<<" starts="<<c.starts
         <<" empty="<<c.overhang<<" segments="<<stats.segments<<" controlSegments="<<ref.geometry.segments
         <<" edges="<<c.edges<<" sortScale="<<c.ways<<" maxPath="<<c.peakPath<<endl;
-    cout<<"edgeB="<<sizeof(LineTest)+12<<" peakResidentB="<<c.water<<" maxSingleB="<<c.oneStepPeak
+#ifdef CURSOR_STUDY
+    constexpr U extra=0;
+#else
+    constexpr U extra=12;
+#endif
+    cout<<"edgeB="<<sizeof(LineTest)+extra<<" peakResidentB="<<c.water<<" maxSingleB="<<c.oneStepPeak
         <<" peakShapes="<<c.activePeak<<" peakLiveEdgesOneStep="<<c.peakLive
         <<" paletteB="<<c.tableB<<" wakeB="<<c.wakeB<<" peakInputRowB="<<peakInput
         <<" maxEvents="<<c.eventPeak<<" peakWithWorkB="<<c.peakAll<<endl;
