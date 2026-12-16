@@ -551,6 +551,14 @@ class Compiler(PresenceMixin):
 
     # -- the compile ---------------------------------------------------------------------
     def compile(self) -> None:
+        from palladion.mobject import plain_reads
+
+        with plain_reads.Off():  # the compile's own reads, and the author's code it runs, are not the author's script
+            self._compile()
+
+    def _compile(self) -> None:
+        from palladion.mobject import plain_reads
+
         root = self.root_item
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
         self.turners: dict[int, list] = {}  # node id -> the animations that turn it
@@ -635,6 +643,7 @@ class Compiler(PresenceMixin):
         self._hooks("_check")
         if "lens" in self.__dict__:
             self.lens.restore_operands()
+        plain_reads.check(self)  # every clip written: the plain reads an animation made before them moves
         self._check_following()
         from palladion.mobject import constant_points
 
