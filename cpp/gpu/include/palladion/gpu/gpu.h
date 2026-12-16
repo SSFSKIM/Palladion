@@ -594,9 +594,10 @@ public:
 // while it waits), and a pool held over a lowered limit (Budget::setLimit). A refusal by a budget's limit marks
 // nothing (a staged copy's by the resident budget's among them): idle chunks are not in Budget::used(), so no reclaim
 // changes that answer, and its wait is on the room its ticket names. Neither a reclaim that freed nothing, nor a
-// release, nor an admission told to wait again clears the mark: the next reclaim step with idle chunks under that root
-// is a pressure step for it (Reclaimed::pressure), which frees them all and clears it, as does a chunk made fresh under
-// that root (an admission's or a placement's: the bound did not refuse it).
+// release, nor a placement, nor an admission told to wait again clears the mark: the next reclaim step with idle chunks
+// under that root is a pressure step for it (Reclaimed::pressure), which frees them all, and the mark goes when it frees
+// one, unless the root was marked anew since. A chunk made fresh under the root clears it too, when it can serve the need the mark recorded (the
+// kind and size refused): a fresh chunk of another kind or a smaller size is no room for that need.
 // The device's own refusals (a chunk, a range, a product, a surface, a staged copy's memory) mark pressure on every
 // pool, which frees every pool's idle chunks and the idle staging and kept ranges, spent by the next step. A held mark
 // with nothing idle under its root runs no step; a chunk going idle under it wakes the reclaim thread. Its cost when

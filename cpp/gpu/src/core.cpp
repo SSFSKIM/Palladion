@@ -590,10 +590,13 @@ struct FramePool {
     uint64_t textureMade = 0, textureFreed = 0;  // of made and freed, the chunks of texture memory
     uint64_t backendHeld = 0;  // its chunks on the retire list that the backend held until a serial (not teardown)
     // Pressure on this root (gpu.h, "Release"): set by a refusal at its bound, held until a reclaim step frees a chunk
-    // of the pool or a chunk is made fresh under it. `marks` counts the sets, so a step clears only the mark it acted
-    // on.
+    // of the pool, or until a chunk made fresh under the root can serve the need the latest mark recorded (its kind,
+    // and a size at least `needSize`; 0: a mark no single chunk answers, a growth's or a lowered limit's). `marks`
+    // counts the sets, so a step clears only the mark it acted on.
     bool pressure = false;
     uint64_t marks = 0;
+    MemKind needKind = MemKind::Scratch;
+    uint64_t needSize = 0;
 };
 
 class BudgetImpl final : public Budget {
@@ -1465,17 +1468,24 @@ public:
     // A refusal at `root`'s bound: its pressure, held until a step frees a chunk of its pool (gpu.h, "Release"). The
     // reclaim thread is woken only when there is something under it to free; a chunk going idle later wakes it
     // (giveChunk).
-    void notePressure(BudgetImpl* root) {
+    // `kind` and `size`: the need refused (size 0: none a single chunk answers).
+    void notePressure(BudgetImpl* root, MemKind kind = MemKind::Scratch, uint64_t size = 0) {
         FramePool& p = root->pool;
         const bool was = p.pressure;
         p.pressure = true, ++p.marks;
+        p.needKind = kind, p.needSize = size;
         if (!was && !p.idle.empty()) reclaimCv_.notify_all();
     }
     // A growth that waits: its root's pressure when its bytes do not fit under the root's pool bound (the chunk its
     // record takes would be refused there). Defined after FrameImpl.
     void pressGrowth(const FrameImpl& f);
-    // A chunk made fresh under `root`: the bound did not refuse it, so its mark goes.
-    static void relieved(BudgetImpl* root) { root->pool.pressure = false; }
+    // A chunk of `kind` and `size` made fresh under `root`: when it can serve the need the mark recorded, the bound no
+    // longer refuses that need, and the mark goes. A chunk of another kind or a smaller size leaves it (a placement's
+    // stream region made beside a lent chunk is no room for the scratch its sibling waits for).
+    static void relieved(BudgetImpl* root, MemKind kind, uint64_t size) {
+        FramePool& p = root->pool;
+        if (p.pressure && p.needSize && kind == p.needKind && size >= p.needSize) p.pressure = false;
+    }
     // Under the lock: a root's held mark with idle chunks under it (what the reclaim thread acts on at once).
     bool rootPressureWorkLocked() const {
         for (const BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
@@ -1908,6 +1918,7 @@ DeviceImpl::Answer DeviceImpl::admissionAnswer(const Need& n) {
     const MemKind kinds[4] = {MemKind::Scratch, MemKind::Stream, MemKind::Readback, MemKind::Textures};
     uint64_t held = p.held;
     bool bound = false, device = false;
+    int blocked = 0;
     for (int k = 0; k < 4 && !bound && !device; ++k) {
         if (!n.parts[k]) continue;
         if (p.idle.hasExact(kinds[k], n.parts[k])) continue;
@@ -1917,13 +1928,13 @@ DeviceImpl::Answer DeviceImpl::admissionAnswer(const Need& n) {
             continue;
         }
         if (p.idle.hasAtLeast(kinds[k], n.parts[k])) continue;
-        bound = true;
+        bound = true, blocked = k;
     }
     if (!bound && !device) return Answer::Grant;
     if (!canComeBack(n.budget, device)) return Answer::Never;
     // Idle chunks that do not serve it, at the bound (its root's, held as a mark whether or not any is idle now) or
     // under a refusing device (any root's, then): only the reclaim step's pressure frees them.
-    if (bound) notePressure(root);
+    if (bound) notePressure(root, kinds[blocked], n.parts[blocked]);
     else if (!p.idle.empty() || heldChunkLocked(root)) notePressure();
     if (device) pressForDevice();
     return Answer::Stays;
@@ -3721,7 +3732,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
         parkAt(ParkPoint::Growth);
         if (!alloc(kind, size, out)) return false;  // refused: pressure is marked
         p.held += size, ++p.chunks, ++p.made, p.textureMade += kind == MemKind::Textures;
-        relieved(root);
+        relieved(root, kind, size);
         return true;
     }
     // At the bound: an idle chunk of the kind that holds it serves in place, the smallest.
@@ -3729,7 +3740,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
     // Else the caller waits for room; the reclaim step frees idle chunks of other kinds and sizes, and the chunks of
     // this pool the backend still holds once they are due. The mark holds when nothing is idle now: what the caller
     // lets go of next (an unwound sibling's larger chunk) is freed past the floor.
-    notePressure(root);
+    notePressure(root, kind, size);
     return false;
 }
 
@@ -3754,7 +3765,7 @@ bool DeviceImpl::makeChunk(Growth& g, uint64_t* made) {
     // Made: its chunk is the grower's, whose retry takes it; no one else is answered by it (no change marked).
     a.kind = g.kind;
     ++p.chunks, ++p.made, p.textureMade += g.kind == MemKind::Textures;
-    relieved(g.root);  // before it goes idle: a held mark's step does not free the chunk its maker's retry takes
+    relieved(g.root, g.kind, g.size);
     p.idle.push(a, true);
     idleOverLimit(g.root);
     if (made) *made = a.id;
@@ -4347,7 +4358,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
             // At the bound, the chunks this one took went back idle: none of them may be under the floor the reclaim
             // step keeps at an idle point, and no frame owes a credit, so only a pressure step makes the room. Marked
             // whether or not anything is idle now (takeChunk marked it too).
-            if (bound) notePressure(b->root());
+            if (bound) notePressure(b->root(), kinds[k], parts[k]);
             if (!out.never) return wait(bound ? Why::Bound : Why::Device);
             return out;
         }

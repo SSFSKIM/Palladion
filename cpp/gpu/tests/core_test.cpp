@@ -5146,6 +5146,34 @@ TEST(FramePool, AStagedCopyRefusedByTheResidentBudgetSetsNoMark) {
     EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, 0u);
 }
 
+// A placement of another kind made fresh under a marked root does not clear the mark the lent chunk still needs: a 4.5
+// MiB root lends its idle 4 MiB scratch chunk to an attempt of 1 MiB; the sibling's 1 MiB waits and marks (scratch,
+// 1 MiB); a 256 KiB stream region then made fresh in the first frame fits, and serves nothing the sibling needs. After
+// the unwind the reclaim is a pressure step that frees both chunks, and the next attempt is admitted whole.
+TEST(FramePool, AFreshChunkThatServesAnotherNeedLeavesTheMark) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB + 512 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    ASSERT_NE(frameOf(f, 4 * MiB), 0u);
+    f.t->completeAll();
+    Reservation unit;
+    unit.scratch = 1 * MiB;
+    Admission first = f.d().admit(f.d().frameBudget(), unit);
+    ASSERT_TRUE(first.frame) << first.what;
+    ASSERT_EQ(first.frame->held(), 4 * MiB);
+    const Admission sibling = f.d().admit(f.d().frameBudget(), unit);
+    ASSERT_FALSE(sibling.frame || sibling.never) << sibling.what;
+    ASSERT_FALSE(first.frame->stream(7, 256 * KiB).empty());  // a fresh 256 KiB stream chunk: it fits under the bound
+    first.frame->release();
+    first.frame.reset();
+    const Reclaimed r = f.d().reclaim();
+    EXPECT_TRUE(r.pressure) << "the stream chunk made fresh cleared the scratch need's mark";
+    EXPECT_EQ(r.frameBytes[size_t(FrameKind::Scratch)], 4 * MiB);
+    EXPECT_EQ(r.frameBytes[size_t(FrameKind::Stream)], 256 * KiB);
+    Admission again = f.d().admit(f.d().frameBudget(), unit), beside = f.d().admit(f.d().frameBudget(), unit);
+    EXPECT_TRUE(again.frame && beside.frame) << again.what << beside.what;
+}
+
 // The reclaim thread acts on a held mark only when something is idle under its root: a mark with nothing idle makes
 // no step (it does not spin), and a chunk going idle under the marked root wakes it, which frees that chunk under the
 // floor (the idle step's delay set far off, so only the pressure step can).
