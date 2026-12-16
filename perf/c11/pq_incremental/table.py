@@ -1,0 +1,86 @@
+"""Collate completed private replays; re-check keys and structural invariants from raw rows."""
+import csv
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+pilot = "vertex_form camera_pixels illustration recap".split()
+wide = pilot + "circle_area four_shapes flask tetrahedron linearity tangent mvt area_scale row_swap projectile standing_wave physics".split()
+fields = """frames hold cold rebase same repaint local miss_all_geometry miss_extent miss_debt
+clear seg dseg grid dgrid tiles dtiles occ docc cmd dcmd wire dwire complex dcomplex
+max_age max_recipe max_retained max_host_pinned max_temp max_patch
+eval_ns expand_ns proof_ns plan_ns dense_ns""".split()
+
+
+def check(ok):
+    if not ok:
+        raise ValueError("inconsistent replay")
+
+
+def emit(root, run, shot, height, *, challenge=False):
+    name = {"pairs": "vertex_form", "flight": "illustration"}.get(shot, shot)
+    pairs = shot in ("pairs", "flight")
+    first = 810 if challenge else 0
+    if challenge:
+        folder = root/"challenge"
+        check(hashlib.sha256((folder/"spec.txt").read_bytes()).hexdigest() ==
+              "1900e2de34058aaa636bea2129772d4f3c604ea3b149ae2a57641347eb82a531")
+        orig = (folder/"original.keys").read_text().splitlines()[810:874]
+        rev = (folder/"revision.keys").read_text().splitlines()[810:874]
+        name = "physics-challenge"
+    else:
+        folder = root
+        with gzip.open(root/"streams"/(name+".jsonl.gz"), "rt") as f:
+            orig = [json.loads(s)[1] for s in f]
+        rev = None
+    arms = ["seed", "edit"] if pairs else ["sequence"]
+    stem = shot if challenge and run == "A" else run+"-"+shot
+    rows = list(csv.DictReader((folder/(stem+(".csv" if challenge else ".log"))).open()))
+    summaries = list(map(json.loads, (folder/(stem+".jsonl")).read_text().splitlines()))
+    grid = 8100 if height == 1080 else 32400
+    for j, (arm, info) in enumerate(zip(arms, summaries, strict=True)):
+        which = rev if arm == "edit" or (challenge and not pairs) else orig
+        data = rows[j::len(arms)]
+        check(info["arm"] == arm and info["frames"] == len(data) == len(orig))
+        for i, r in enumerate(data):
+            check(r["arm"] == arm and int(r["pos"]) == i+first and int(r["dtiles"]) == grid)
+            if which is not None:
+                check(r["key"] == which[i])
+            if r["route"] == "hold":
+                check(r["key"] == (rows[2*i] if pairs else data[i-1])["key"])
+                check(int(r["tiles"]) == int(r["seg"]) == 0)
+            if r["route"] in ("local", "repaint"):
+                check(0 < int(r["tiles"]) <= 4096)
+            if r["route"] in ("cold", "rebase", "uncached"):
+                check(int(r["tiles"]) == grid and r["seg"] == r["dseg"])
+        for field in ("seg","grid","tiles","occ","cmd","wire","complex","clear"):
+            check(info.get(field, 0) == sum(int(r[field]) for r in data))
+        check(info.get("dtiles", 0) == (len(data)-info.get("hold", 0))*grid)
+        check(info.get("uncached", 0) == 0)
+        if run.startswith("C"):
+            debt, basis = 0, 1
+            for r in data:
+                if r["reason"] == "debt":
+                    check(r["route"] == "rebase" and debt >= 8*basis)
+                if r["route"] in ("cold", "rebase"):
+                    debt, basis = 0, max(1, int(r["seg"]))
+                if r["route"] == "local":
+                    check(debt < 8*basis)
+                    debt += int(r["seg"])
+        print(run, height, name, arm, *(info.get(k, 0) for k in fields), sep="\t")
+
+
+if __name__ == "__main__":
+    root = Path(sys.argv[1])
+    print("policy", "height", "shot", "arm", *fields, sep="\t")
+    for run in sys.argv[2:]:
+        if run == "challenge":
+            for shot in ("pairs", "sequence"):
+                emit(root, "A", shot, 1080, challenge=True)
+        else:
+            names = {"A": pilot+["pairs"], "B": pilot+["pairs", "flight"],
+                     "C": wide, "C4": pilot+["pairs", "flight"]}[run]
+            for shot in names:
+                emit(root, run, shot, 2160 if run == "C4" else 1080)
