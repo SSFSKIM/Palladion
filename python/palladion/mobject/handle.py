@@ -75,6 +75,10 @@ def _bare_carrier(handle, manim_kwargs: dict) -> None:
     Group.__init__(handle)
     if manim_kwargs.get("name") is not None:
         handle.name = manim_kwargs["name"]
+    if manim_kwargs.get("color") is not None:  # its own, read back as Manim's attribute is; no member takes it
+        handle.set_color(manim_kwargs["color"], family=False)
+    if manim_kwargs.get("z_index") is not None:
+        handle.z_index = manim_kwargs["z_index"]
 
 
 class Mobject(Placement, StyleMixin):
@@ -96,7 +100,8 @@ class Mobject(Placement, StyleMixin):
         points of its own, is an empty `Group` here: `Mobject()` gives one, as does
         `Mobject(color=..., name=..., dim=..., target=..., z_index=...)` with Manim's
         keywords, which on a carrier with no points draw nothing in Manim either (its own
-        colour and z-index are not its members', and nothing else of it is drawn). A
+        colour and z-index read back, as Manim's attributes do, and are not its members';
+        nothing else of it is drawn). A
         subclass's `super().__init__()` with no node stays Manim's idiom (MANIM_IDIOM)."""
         if node is None and type(self) is Mobject:
             _bare_carrier(self, manim_kwargs)

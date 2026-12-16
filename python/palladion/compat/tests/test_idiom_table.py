@@ -66,6 +66,16 @@ def test_a_bare_mobject_is_a_group_and_a_wrapped_node_is_a_handle():
     _raises(lambda: type("Mine", (palladion.Mobject,), {})(), "`Group`")
 
 
+def test_a_bare_mobjects_own_colour_and_z_index_read_back_and_reach_no_member():
+    # Manim keeps them as the carrier's attributes: `Dot(color=c.color)` takes its colour
+    c = palladion.Mobject(color=palladion.RED, z_index=3)
+    assert tuple(c.color) == tuple(c.get_color()) == tuple(palladion.RED) and c.z_index == 3
+    assert tuple(palladion.Dot(color=c.color).get_color()) == tuple(palladion.RED)
+    dot = palladion.Dot()
+    c.add(dot)
+    assert tuple(dot.get_color()) == tuple(current_theme().color) and dot.z_index == 0
+
+
 def test_a_bare_mobject_carries_what_it_is_given_into_a_scene_that_builds():
     carrier = palladion.Mobject()
     dot = palladion.Dot()
