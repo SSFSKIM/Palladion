@@ -85,3 +85,26 @@ Using width 64 rows of `transport.tsv` at `2c38c9eb6` (expand inclusive position
 | 10 pan, 4K, forcing a new base every time | 331,776,000 | 456,192,000 | 705,024,000 |
 
 Do not retain for the pan. Even with a warm base, the copy arm loses on this byte measure above 5/11 changed pixels for tight rows. A third option is to select clean preconverted words or convert a patch in a single dispatch. This saves the copy arm's 3P bytes of overwritten traffic, but restores full-frame rank lookup and dispatch. At 61 tiles and 1080p that's only 46,848 bytes saved versus 259,200 extra cell decisions. Test copy first. A slot ownership or hand-off constraint may make the copy ineligible; no encoder surface was imported in these checks.
+
+### Native ranked reader and joined software trial, 2026-12-16
+
+**Two different comparisons.** The ranked RGBA reader at `f3f3ed87d` passed against the production RHI converter on NVIDIA L4, Vulkan 1.4.351 driver 615.71.10, job `n4-sparse-video`, `20261216-142607-c12-s3-sparse-f3f3ed8-51152`. Validated and untimed, both layouts, all 13 procedural frames. This is not the scatter variant.
+
+For the next question — can a real edit get all the way from changed drawing commands to a complete video buffer? — private `9274ff455` joins the planner and inputs of `308c633e4` to the NV12 copy + scatter trial. One Hybrid64 step over a fixed opaque linear background (0.032, 0.012, 0.08), no view or picks. Use the existing simple and complex resolves, the ordinary one-step `csComposite`, then a test-only code store to RGBA8Unorm and the generated word converter. A patch sizes the overlay, linear and packed textures to 64×4N, not the viewport. A base return just copies NV12. No device-to-host transfer serves as an intermediate. After the cold frame, the only persistent image on the device is the NV12 base; the CPU still pins its source strips.
+
+Reproduce with the four PDLs in `cpp/render/overlay2d/tests/pq_y5/MVT.md`, release `pld-sparse-video` and `PQ_MVT_DIR=<input dir> bash cpp/media/tests/sparse/joined.sh lavapipe <artifacts>`. The script verifies all four digests. Two traces checked recording only; validated CPU Vulkan Mesa 25.3.6 executed the shaders. Against a complete fresh rebuild at each position, **62,208,000 of 62,208,000 NV12 bytes matched**. With the update dispatch removed, all six edits failed and both returns still passed. The counts below are differences from the initial frame, not errors against fresh.
+
+| Extent and request | 64×4 tiles | NV12 bytes changed | Stream bytes | Frame reserved incl. readback |
+|---|---:|---:|---:|---:|
+| 1080p, initial 1198 | 8,100 | — | 554,152 | 79,197,952 |
+| 1139 paint | 61 | 4,165 | 20,280 | 3,728,896 |
+| Shift six draws | 76 | 3,338 | 20,584 | 3,867,648 |
+| Move last offscreen | 24 | 1,607 | 640 | 3,368,192 |
+| Return | 0 | 0 | 0 | 3,145,728 |
+| 4K, initial 1198 | 32,400 | — | 1,355,264 | 316,014,592 |
+| 1139 paint | 176 | 13,399 | 38,824 | 14,244,352 |
+| Shift six draws | 252 | 7,216 | 39,896 | 14,966,272 |
+| Move last offscreen | 92 | 5,322 | 2,272 | 13,433,856 |
+| Return | 0 | 0 | 0 | 12,582,912 |
+
+Every row also copies 3,110,400 or 12,441,600 bytes from a retained product of that size. The fresh diagnostic also allocates a separate NV12 product and copies it; it is not an optimized dense delivery baseline. Only the paint transition is authored. The shift and disappearance are deliberate edits. This checks sparse equivalence on one device, not production colour calibration, encoder interop, frame throughput or video files. Take this arm into a real sink comparison only where the sink permits a full copy and the pinned base survives; include the cost of the CPU proof and cold publication, and test a pan without forcing a cache miss on every shot.
