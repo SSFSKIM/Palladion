@@ -17,7 +17,11 @@ HERE = Path(__file__).resolve()
 VALUES = HERE.with_suffix(".json")
 FPS = 10
 CASES = ("counter", "drift", "copy", "write", "skip", "group", "scratch", "mixture", "read",
-         "fade_in", "fade_out", "group_hold", "bound")
+         "fade_in", "fade_out", "group_hold", "bound", "detach", "detach_offset")
+
+
+def _rate(t):
+    return 0.25 + 0.75 * t
 
 
 def _actors(p, c, name):
@@ -88,7 +92,11 @@ def _actors(p, c, name):
         change = p.FadeOut(a, run_time=0.5)
     else:
         change = (g if name == "group_hold" else a).animate(run_time=0.5).shift(2 * c.RIGHT)
-    return actors, {"a": a, "b": b, "d": d}, change
+    if name.startswith("detach"):
+        b.add_updater(push)
+        if name == "detach_offset":
+            change = a.animate(run_time=0.5, rate_func=_rate).shift(2 * c.RIGHT)
+    return actors, {"a": a, "b": b, "d": d}, change, push
 
 
 def _record():
@@ -100,9 +108,15 @@ def _record():
     cases = {}
     for name in CASES:
         def build(scene):
-            actors, watched, change = _actors(u.manim, u.manim, name)
+            actors, watched, change, push = _actors(u.manim, u.manim, name)
             u.watch(watched)
             scene.add(*actors)
+            if name.startswith("detach"):
+                u.item(scene, "wait", 0.4)
+                watched["b"].remove_updater(push)
+                # Build the target after, not before, the wait's final zero call.
+                kw = {"rate_func": _rate} if name == "detach_offset" else {}
+                change = watched["a"].animate(run_time=0.5, **kw).shift(2 * u.RIGHT)
             u.item(scene, "play", 0.5, change)
             u.item(scene, "wait", 0.3)
 
@@ -126,12 +140,13 @@ else:
     from .test_bake_parity import _state
 
     def _scene(name, clock):
-        actors, watched, change = _actors(p, c, name)
+        actors, watched, change, push = _actors(p, c, name)
         for k, m in watched.items():
             m.node.key = k
         sc = Scene(fps=FPS, **clock)
         sc.add(*actors)
-        sc.timeline = Sequential(change, Wait(0.3))
+        before = (Wait(0.4), p.RemoveUpdater(watched["b"], push)) if name.startswith("detach") else ()
+        sc.timeline = Sequential(*before, change, Wait(0.3))
         return sc, watched
 
     def test_scratch_stays_out_of_the_package(pld_ir):
