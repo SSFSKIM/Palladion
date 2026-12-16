@@ -391,26 +391,33 @@ def test_a_named_refusal_with_a_builtin_second_base_falls_back_where_the_bare_bu
     assert s.frame_clock == "manim"
 
 
-def test_a_cowrite_falls_back_naming_the_composition_and_a_timing_refusal_does_not(monkeypatch):
-    """AD18 (the owner's choice A): on the exact clock two animations of one play on one object
-    compose per property, a named difference beyond timing, so the warning of a fallback from
-    Manim's PLAY_COWRITE says so; one from any other refusal does not."""
-    clause = "two animations of one play on one object each keep their own change"
+def test_two_writers_of_one_object_in_a_play_fall_back_and_the_exact_clock_names_the_composition():
+    """AD18 (the owner's choice A): where the play form chose Manim's clock, its PLAY_COWRITE
+    refusal falls back like any other; the exact build composes the two per property, the
+    same bytes as `frame_clock="exact"`, and names that difference itself
+    (PLAY_COWRITE_COMPOSED) beside FRAME_CLOCK_FALLBACK, which names Manim's refusal."""
+    from palladion import Write
 
-    class CoWrite(NotImplementedError):
-        code = "PLAY_COWRITE"
+    def scene(**clock):
+        s = Scene(fps=10, **clock)
+        z = Dot([2, 2, 0], key="z")
+        s.add(z)
+        s.play(Write(z, run_time=1), FadeIn(z, run_time=1))
+        s.wait(1)
+        return s
 
-    said = {}
-    for name, make in (("cowrite", lambda: CoWrite("Manim's clock draws one of two writers")),
-                       ("other", lambda: NotImplementedError("a lowering Manim's clock lacks"))):
-        with monkeypatch.context() as m:
-            _refusing(m, make)
-            s = _played()
-            with pytest.warns(FrameClockWarning) as caught:
-                s.to_wire()
-        said[name] = str(caught[0].message)
-    assert clause in said["cowrite"] and "Manim's clock draws one of two writers" in said["cowrite"]
-    assert clause not in said["other"]
+    with warnings.catch_warnings(record=True):
+        warnings.simplefilter("always")
+        want = scene(frame_clock="exact").to_wire()
+    s = scene()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        got = s.to_wire()
+    assert got == want and s.frame_clock == "exact"
+    codes = [getattr(w.message, "code", None) for w in caught]
+    assert "PLAY_COWRITE_COMPOSED" in codes and FALLBACK in codes, codes
+    fell = next(str(w.message) for w in caught if getattr(w.message, "code", None) == FALLBACK)
+    assert "PLAY_COWRITE" in fell, fell
 
 
 def test_a_refusal_on_both_clocks_is_the_exact_ones_noting_manims(monkeypatch):

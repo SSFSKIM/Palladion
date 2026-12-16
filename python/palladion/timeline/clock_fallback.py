@@ -22,16 +22,6 @@ _REMEDIES = (" Use the exact clock", " Use the default clock", " Build the scene
              " Build the narrated")
 
 
-# What the exact clock draws otherwise than Manim beyond timing, by the code of the refusal it
-# falls back from: the warning names it with the timing differences.
-_DIFFERS = {
-    # AD18, the owner's choice A (AD5): composed per property on the exact clock, a named difference.
-    # Interim: removed once the exact clock's own co-write warning (V13) names it at every build.
-    "PLAY_COWRITE": "; and two animations of one play on one object each keep their own change, where Manim shows "
-                    "the last listed of them (a named difference)",
-}
-
-
 class FrameClockWarning(UserWarning):
     """FRAME_CLOCK_FALLBACK: `code`, and the message."""
 
@@ -88,6 +78,9 @@ def handed_over(scene, hand_over):
         _name_frozen(refused, frozen)
         raise refused
     said = str(refused)
+    code = getattr(refused, "code", None)
+    if isinstance(code, str) and code not in said:  # a refusal's code is named (a diagnostic's is in its text)
+        said = f"{code}: {said}"
     for cut in _REMEDIES:
         said = said.split(cut, 1)[0]
     scene.frame_clock = "exact"  # a failed compile changed nothing (`Scene._handed_over`)
@@ -104,9 +97,8 @@ def handed_over(scene, hand_over):
         f"this scene plays (s.play, s.wait) and gives no frame_clock, so it builds on Manim's frame clock, where "
         f"this build cannot yet place what it holds ({said.rstrip('.:; ')}); it builds on the exact clock instead, "
         "where a play's first and last frames may differ from Manim's by one, motion can lead or trail Manim by up "
-        "to a frame within a play, and updaters step by the scene's true time"
-        + _DIFFERS.get(getattr(refused, "code", None), "")
-        + ". Give Scene(frame_clock=\"exact\") to choose that clock and drop this warning"),
+        "to a frame within a play, and updaters step by the scene's true time. Give Scene(frame_clock=\"exact\") to "
+        "choose that clock and drop this warning"),
         FrameClockWarning, file, line)
     return out
 
