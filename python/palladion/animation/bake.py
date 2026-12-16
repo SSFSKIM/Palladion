@@ -128,7 +128,7 @@ _RECORDING = threading.local()  # .scene: the scene `record` compiles, whose bak
 # .compiled: the compile without the bakes, completed (`_Compiled`), whose facts every read of the loop is judged by
 _PLAIN = threading.local()  # .scene: the scene compiled with its bakes emitting nothing (`_without_bakes`);
 # .compiler: that compile's compiler, from its emit phase (`emit`)
-_PLAYED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # scene -> the samples its last compile played
+_COMPILING = threading.local()  # .open: the `_Holder` of each compile `compiled` runs, innermost last
 _FORCED = threading.local()  # .scenes: scenes a test makes bake scenes whatever traces (`forced`)
 
 
@@ -422,23 +422,63 @@ def _preorder(root) -> list:
     return out
 
 
-def played(scene):
-    """The samples the last compile of `scene` played (`provide`'s), taken: for the build
-    that checks them against its package (`accept`); None where none was played since."""
-    return _PLAYED.pop(scene, None)
+@dataclass(frozen=True)
+class Verification:
+    """What the build of one compile's wire must check before it uses the package
+    (`accept`): `samples`, the samples that compile played (`provide`'s), or None where it
+    played none (`NOTHING`). Made by that compile (`compiled`), and travelling with its wire:
+    never read from the scene, which a later compile, or a failed one, may have played
+    other samples into."""
+
+    samples: Samples | None
 
 
-def accept(scene, package) -> None:
-    """The build's acceptance of `package`, built from the last compile of `scene`: where that
-    compile played a bake's samples (`provide`), every value the bake served its steps is
-    checked against the package (`verify`), and a value that differs refuses it
-    (`BAKE_SERVED_READ_DIFFERS`); a compile that played none needs nothing. Every path that
-    builds a package from a compile calls it before it uses the package (the runner's build,
-    the release grid's, the tests' `golden.Evaluated`): verifying is part of building from
-    played samples, never a step a caller may leave out."""
-    samples = played(scene)
-    if samples is not None:
-        verify(samples, package)
+NOTHING = Verification(None)  # a compile that played no samples: its build checks nothing
+
+
+@dataclass
+class _Holder:
+    scene: object
+    samples: Samples | None = None
+
+
+def compiled(scene, *, for_build: bool = False) -> tuple[bytes, Verification]:
+    """`scene`'s wire (`scene.to_wire()`, `for_build` passed where set) and the verification
+    its build owes (`Verification`): the samples this compile played, else `NOTHING`. A
+    compile that raises leaves no record. Every path that builds a package from a compile
+    compiles through this and accepts the package with its record (`accept`)."""
+    holder = _Holder(scene)
+    stack = _COMPILING.__dict__.setdefault("open", [])
+    stack.append(holder)
+    try:
+        wire = scene.to_wire(for_build=True) if for_build else scene.to_wire()
+    finally:
+        stack.remove(holder)
+    return wire, (NOTHING if holder.samples is None else Verification(holder.samples))
+
+
+def _played(scene, samples: Samples) -> None:
+    """Notes that the running compile of `scene` plays `samples`, in the record of the
+    innermost `compiled` that runs it."""
+    for holder in reversed(getattr(_COMPILING, "open", ())):
+        if holder.scene is scene:
+            holder.samples = samples
+            return
+
+
+def accept(verification: Verification, package) -> None:
+    """The build's acceptance of `package`, built from the wire whose compile made
+    `verification` (`compiled`): where that compile played a bake's samples, every value the
+    bake served its steps is checked against the package (`verify`), and a value that differs
+    refuses it (`BAKE_SERVED_READ_DIFFERS`); `NOTHING` needs nothing. Every path that builds a
+    package from a compile calls it before it uses the package (the runner's build, the
+    release grid's, the tests' `golden.Evaluated`): verifying is part of building from played
+    samples, never a step a caller may leave out."""
+    if not isinstance(verification, Verification):
+        raise TypeError(f"accept() takes the Verification compiled() gives with the wire, not "
+                        f"{type(verification).__name__}")
+    if verification.samples is not None:
+        verify(verification.samples, package)
 
 
 def provide(scene, samples: Samples) -> None:
@@ -961,7 +1001,7 @@ def _begin(compiler, handles, items, dos, cause) -> None:
     recording = not plain and getattr(_RECORDING, "scene", None) is scene
     samples = None if recording or plain else _SAMPLES.pop(scene, None)
     if samples is not None:
-        _PLAYED[scene] = samples
+        _played(scene, samples)
     if not recording and not plain and samples is None:
         raise _diagnostic("BAKE_NEEDS_RUNNER", f"the scene {_stem(scene)} has a Python stepped bake ({_why(cause, dos)}), "
                           "which needs two builder runs, and this compile was given no samples.") from cause
@@ -3337,8 +3377,8 @@ def _shown(comps) -> str:
     return "(" + ", ".join(repr(x) for x in comps) + ")" if len(comps) != 1 else repr(comps[0])
 
 
-__all__ = ["Builder", "Samples", "Served", "Track", "forced", "played", "provide", "record", "scene_seed",
-           "seed_generators", "verify", "accept"]
+__all__ = ["Builder", "NOTHING", "Samples", "Served", "Track", "Verification", "accept", "compiled", "forced",
+           "provide", "record", "scene_seed", "seed_generators", "verify"]
 
 # a dataclass's fields are read by the runner's hand-over (stage 2)
 _FIELDS = tuple(f.name for f in dataclasses.fields(Track))

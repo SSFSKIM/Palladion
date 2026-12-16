@@ -947,42 +947,84 @@ def _built_wire(pld_ir, wire: bytes, tmp_path, name: str) -> Path:
     return pkg
 
 
+def _compiled(s, samples):
+    bake.provide(s, samples)
+    with bake.forced(s):
+        return bake.compiled(s)
+
+
 def test_a_tampered_sample_fails_the_build_of_the_compile_that_played_it(pld_ir, tmp_path):
-    """The build path itself: the samples provided, the compile that plays them, `pld-ir build` of its wire, and
-    the build's acceptance of the package (`bake.accept`): a served value off by one bit refuses the package."""
+    """The build path itself: the samples provided, the compile that plays them (`bake.compiled`, which gives its
+    wire with the verification it owes), `pld-ir build` of its wire, and the build's acceptance of the package with
+    that record (`bake.accept`): a served value off by one bit refuses the package."""
     s = _ramps(gap=True)
     with bake.forced(s):
         got = bake.record(s)
     bad, v = _tampered(got)
-    bake.provide(s, bad)
-    with bake.forced(s):
-        wire = s.to_wire()
+    wire, record = _compiled(s, bad)
+    assert record.samples is bad
     pkg = _built_wire(pld_ir, wire, tmp_path, "tampered")
     with pytest.raises(DiagnosticError, match=rf"BAKE_SERVED_READ_DIFFERS: the bake gave a step value of "
                                               rf"Tracker\['t'\] at frame {v.frame} as .*, and the package built "
                                               rf"evaluates it as .* at frame {v.at}\."):
-        bake.accept(s, pkg)
-    assert bake.played(s) is None  # taken: the next build of a compile that played nothing checks nothing
-    bake.provide(s, got)  # the samples as recorded: the same path accepts its package
+        bake.accept(record, pkg)
+    wire, record = _compiled(s, got)  # the samples as recorded: the same path accepts its package
+    bake.accept(record, _built_wire(pld_ir, wire, tmp_path, "true"))
+    with pytest.raises(TypeError, match="Verification"):
+        bake.accept(s, pkg)  # never the scene: what a later compile played is not this package's
+
+
+def test_each_wire_is_accepted_with_the_record_of_the_compile_that_made_it(pld_ir, tmp_path):
+    """Acceptance is bound to the compile, not to the scene: two wires compiled before either is accepted each
+    check their own samples; a later compile that fails (given no samples, or failing after it played them) leaves
+    no record, and the earlier ones stand; a compile that plays none (a scene with no bake) owes nothing."""
+    from palladion.core import scene as core_scene
+
+    s = _ramps(gap=True)
     with bake.forced(s):
-        wire = s.to_wire()
-    bake.accept(s, _built_wire(pld_ir, wire, tmp_path, "true"))
+        got = bake.record(s)
+    bad, _ = _tampered(got)
+    wire_bad, bad_record = _compiled(s, bad)
+    wire_good, good_record = _compiled(s, got)
+    pkg_bad = _built_wire(pld_ir, wire_bad, tmp_path, "bad")
+    pkg_good = _built_wire(pld_ir, wire_good, tmp_path, "good")
+    bake.accept(good_record, pkg_good)
+    with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS"):
+        bake.accept(bad_record, pkg_bad)
+    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_NEEDS_RUNNER"):
+        bake.compiled(s)  # a later compile of the scene given no samples: it fails, and leaves no record
+    plain = _scene(Dot(), timeline=Sequential(Wait(0.5)), clock="exact")  # no bake: nothing is played
+    wire_plain, plain_record = bake.compiled(plain)
+    assert plain_record is bake.NOTHING
+    bake.accept(plain_record, _built_wire(pld_ir, wire_plain, tmp_path, "plain"))
+
+    def fails(core, wire, node_index):
+        raise RuntimeError("the compile fails after it played the samples")
+
+    bake.provide(s, got)
+    core_scene.WRITTEN_CHECKS.append(fails)
+    try:
+        with bake.forced(s), pytest.raises(RuntimeError, match="fails after it played"):
+            bake.compiled(s)
+    finally:
+        core_scene.WRITTEN_CHECKS.remove(fails)
+    with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS"):
+        bake.accept(bad_record, pkg_bad)  # its own record still: the failed compile's samples went nowhere
+    bake.accept(good_record, pkg_good)
 
 
 def test_the_release_grid_accepts_its_package_as_a_build_does(pld_ir, tmp_path, monkeypatch):
-    """The release grid's baked path builds through `release_grid.evaluate`, which accepts the package: a played
-    sample that differs is the case's error, not a match."""
+    """The release grid's baked path builds through `release_grid.evaluate`, which accepts the package with the
+    compile's record: a played sample that differs is the case's error, not a match."""
     from . import release_grid as G
 
     s = _ramps(gap=True)
     with bake.forced(s):
         got = bake.record(s)
     bad, _ = _tampered(got)
-    bake.provide(s, bad)
-    with bake.forced(s):
-        wire = s.to_wire()
+    wire, record = _compiled(s, bad)
     with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS"):
-        G.evaluate(pld_ir, wire, tmp_path, s)
+        G.evaluate(pld_ir, wire, tmp_path, record)
 
 
 _RUNNER_SCRIPT = textwrap.dedent('''
@@ -1036,15 +1078,20 @@ def test_the_runner_accepts_a_package_built_from_provided_samples(pld_ir, tmp_pa
     monkeypatch.setattr(sys, "argv", [str(script), "tampered" if tampered else "true"])
     scene = runpy.run_path(str(script))["scene"]
     out = tmp_path / "out"
+    out.mkdir()
+    before = b"a package an earlier run published"
+    (out / "provided.pldn").write_bytes(before)
     with bake.forced(scene):
         status = runner.run(scene, ["--out", str(out)], script=script)
     report = json.loads((out / "report.json").read_text())
+    assert sorted(p.name for p in out.iterdir() if "pldn" in p.name) == ["provided.pldn"]  # no staging left
     if not tampered:
         assert status == runner.EXIT_OK, report
-        assert (out / "provided.pldn").is_file()
+        assert (out / "provided.pldn").read_bytes() != before  # built, accepted, then put in its place
         return
     assert status == runner.EXIT_ERROR
     assert report["diagnostic"]["code"] == "BAKE_SERVED_READ_DIFFERS", report
+    assert (out / "provided.pldn").read_bytes() == before  # a refused package is never published
 
 
 def test_a_package_shorter_than_the_served_frames_fails_by_name(pld_ir, tmp_path):
@@ -1207,11 +1254,11 @@ _CLOUD_TWICE = textwrap.dedent('''
         s = cloud_sdk.make(clock)
         got = bake.record(s)
         bake.provide(s, got)
-        wire = s.to_wire()
+        wire, record = bake.compiled(s)
         # the build of the wire, accepted as a build accepts one: every served value checked against it
         pkg = f"{clock}.pldn"
         subprocess.run([sys.argv[2], "build", "/dev/stdin", "-o", pkg], input=wire, check=True, capture_output=True)
-        bake.accept(s, pkg)
+        bake.accept(record, pkg)
         print(clock, len(got.served), hashlib.sha256(wire).hexdigest())
 ''')
 
