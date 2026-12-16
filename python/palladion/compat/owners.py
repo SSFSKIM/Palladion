@@ -248,7 +248,7 @@ EXAMPLES = {
     ("scenes", "Scene: body"): "scene = Scene(); scene.add(...); scene.timeline = Sequential(...); run(scene)",
     ("animations", "base and timing", "Animation"): (
         "a change of state is `mob.animate.<method>(...)`; a custom animation as a traced function of "
-        "progress comes with V5's vocabulary"),
+        "progress is not a form here yet"),
     ("config", "tex-key"): (
         "a LaTeX template belongs to one equation here: `MathTex(..., engine=\"tex\")` with its template (V6); "
         "in-process typesetting takes its fonts and macros from the theme"),

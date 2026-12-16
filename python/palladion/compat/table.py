@@ -455,7 +455,7 @@ ROWS = (
         'classification-classes.txt:187'),
     Row('Animation', 'animations', 'base and timing', 'general', 'timeline', 'raise',
         'top', 'call', 'V3',
-        "the base: an animation is a leaf of the timeline with a run time and a rate function. A subclass that overrides `interpolate_mobject` to mutate per frame becomes a traced expression of progress, or a bake. For example: a change of state is `mob.animate.<method>(...)`; a custom animation as a traced function of progress comes with V5's vocabulary",
+        'the base: an animation is a leaf of the timeline with a run time and a rate function. A subclass that overrides `interpolate_mobject` to mutate per frame becomes a traced expression of progress, or a bake. For example: a change of state is `mob.animate.<method>(...)`; a custom animation as a traced function of progress is not a form here yet',
         'classification-classes.txt:192'),
     Row('Wait', 'animations', 'base and timing', 'same', 'Wait', 'construct',
         'top', 'call', 'V5',
