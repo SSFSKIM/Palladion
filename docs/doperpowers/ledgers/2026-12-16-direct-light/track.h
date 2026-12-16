@@ -42,21 +42,21 @@ int track() {
         }
         cout<<name<<" switches="<<count(swaps.begin(),swaps.end(),true)<<endl;
         check.print("refDelta");
-        vector<MotionStats> methods(7);
+        vector<MotionStats> methods(8);
         for(unsigned rep=0;rep<128;rep++) for(int j=0;j<steps;j++){
             auto& site=sites[j];
             uint32_t seed=4*(rep+32768);
-            for(int arm=0;arm<7;arm++){
+            for(int arm=0;arm<8;arm++){
                 Work w;
                 Result r;
                 if(arm==0) r=estimate(c.mesh,site,true,16,2,seed,w.cost,false,24);
                 else if(arm==1) r=selected(c,site,64,0,seed,w);
-                else r=guided(c,site,arm==3?64:16,arm<4?0:16,seed,w,arm!=4,true,arm==6);
+                else r=guided(c,site,arm==3?64:16,arm<4?0:16,seed,w,arm!=4,true,arm==6,arm==7);
                 methods[arm].record(w,r,refs[j],j,swaps[j]);
             }
         }
         int k=0;
-        for(auto name:{"prefix24","point64","split-point16","split-point64","mis16","score16","stable16"})
+        for(auto name:{"prefix24","point64","split-point16","split-point64","mis16","score16","stable16","coherent16"})
             methods[k++].report(name);
     }
     return 0;

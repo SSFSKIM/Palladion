@@ -1,7 +1,7 @@
 // Conditional sampling in the normals of two projected families.
 struct Work {
     Cost cost;
-    int groups=0, comparisons=0, selected=0, chords=0, residual=0, recoded=0;
+    int groups=0, comparisons=0, selected=0, chords=0, residual=0, recoded=0, clipped=0;
 };
 struct Square {
     double a,b;
@@ -45,13 +45,14 @@ struct Select {
     const Case& c;
     V p;
     int primary=-1,secondary=-1;
+    bool finite=false;
     V n{},t{},other{};
     Square square{{1,0,0}};
     Skip first,second;
     double mass=1;
-    Select(const Case& scene,V receiver,int budget,Work& w,bool stable=false):c(scene),p(receiver) {
+    Select(const Case& scene,V receiver,int budget,Work& w,bool stable=false,bool coherent=false):c(scene),p(receiver) {
         if(!budget) return;
-        struct Plan { int id,l,r; double score; };
+        struct Plan { int id,l,r; double score; bool clipped; };
         vector<Plan> order;
         for(int i=0;i<int(c.families.size());i++) {
             auto& f=c.families[i];
@@ -60,7 +61,8 @@ struct Select {
             double z=f.z/H,origin=(1-z)*dot(axis,p);
             double reach=z*R*(abs(axis.x)+abs(axis.y));
             // A truncated slat cannot be treated as an infinite line.
-            if(abs((1-z)*dot(f.tangent(),p))+reach>=f.half) continue;
+            bool clipped=abs((1-z)*dot(f.tangent(),p))+reach>=f.half;
+            if(clipped && !coherent) continue;
             int l=lower_bound(f.bars.begin(),f.bars.end(),origin-reach,
                 [&](Span s,double x){ w.comparisons++; return s.second<x; })-f.bars.begin();
             int r=upper_bound(f.bars.begin(),f.bars.end(),origin+reach,
@@ -68,16 +70,20 @@ struct Select {
             if(l==r || r-l>budget) continue;
             // Crude projected coverage per query, not a point result.
             double width=f.bars[l].second-f.bars[l].first;
-            order.push_back({i,l,r,(r-l)*width/reach});
+            double score=(r-l)*width/reach;
+            // Prefer paying per chord for the sparser family. Pitch is
+            // estimated once from authored endpoints, not receiver position.
+            if(coherent) score=reach*f.bars.size()/(f.bars.back().second-f.bars.front().first);
+            order.push_back({i,l,r,score,clipped});
         }
-        if(!stable) sort(order.begin(),order.end(),[&](Plan a,Plan b){w.comparisons++;return a.score>b.score;});
-        for(auto [i,l,r,score]:order) {
-            if(r-l>budget) continue;
+        if(!stable) sort(order.begin(),order.end(),[&](Plan a,Plan b){w.comparisons++;return a.clipped!=b.clipped?!a.clipped:a.score>b.score;});
+        for(auto [i,l,r,score,clipped]:order) {
+            if(r-l>budget || (clipped && primary<0)) continue;
             auto& f=c.families[i];
             V axis=f.normal();
             if(primary<0){
                 primary=i; n=axis; t=f.tangent(); square=Square(n);
-            } else if(abs(dot(t,axis))>1e-5) {secondary=i; other=axis;}
+            } else if(abs(dot(t,axis))>1e-5) {secondary=i; other=axis; finite=clipped;}
             else continue;
             double z=f.z/H,origin=(1-z)*dot(axis,p);
             for(int j=l;j<r;j++) {
@@ -118,6 +124,25 @@ struct Select {
         }
         return c.rest.blocked(p,light-p,w.cost);
     }
+    // Along a primary chord, a finite family's endpoint restriction
+    // is a single interval in its normal coordinate, shared by all bars.
+    void clip(double x,Skip& cut,Work& w) const {
+        assert(finite);
+        auto& f=c.families[secondary];
+        auto v=f.tangent();
+        double z=f.z/H,scale=z*dot(t,v)/dot(t,other);
+        double center=(1-z)*dot(p,v)+z*x*dot(n,v)-scale*x*dot(n,other);
+        if(scale==0){
+            if(abs(center)<=f.half) cut=second;
+            return;
+        }
+        double lo=(-f.half-center)/scale,hi=(f.half-center)/scale;
+        if(lo>hi) swap(lo,hi);
+        for(auto gap:second.gaps){
+            w.clipped++;
+            cut.add(max(gap.lo,lo),min(gap.hi,hi));
+        }
+    }
     double sample(double u,double v,V& light,Work& w) const {
         if(primary<0) {light={R*(2*u-1),R*(2*v-1),H};return 1;}
         if(mass==0) return 0;
@@ -136,10 +161,13 @@ struct Select {
         if(secondary>=0){
             double a=dot(origin,other),b=dot(t,other);
             double l=a+lo*b,h=a+hi*b;
-            double start=second.map(l,w),end=second.map(h,w);
+            Skip cut;
+            if(finite) clip(x,cut,w);
+            auto& active=finite?cut:second;
+            double start=active.map(l,w),end=active.map(h,w);
             if(start==end) return 0;
             answer*=clamp((end-start)/(h-l),0.,1.);
-            y=(second.inv(start+v*(end-start),w)-a)/b;
+            y=(active.inv(start+v*(end-start),w)-a)/b;
         }
         light=origin+t*y+V{0,0,H};
         return answer;
@@ -173,16 +201,16 @@ Result selected(const Case& c,const Site& site,int budget,int cap,uint32_t seed,
 }
 struct Extra {
     Stats stats;
-    vector<double> groups,compare,selected,chords,residual,recoded;
+    vector<double> groups,compare,selected,chords,residual,recoded,clipped;
     void add(Result v,Result b,Work w){
         stats.add(v,b,w.cost);
         groups.push_back(w.groups); compare.push_back(w.comparisons);
-        selected.push_back(w.selected); chords.push_back(w.chords); residual.push_back(w.residual);recoded.push_back(w.recoded);
+        selected.push_back(w.selected); chords.push_back(w.chords); residual.push_back(w.residual);recoded.push_back(w.recoded);clipped.push_back(w.clipped);
     }
     void print(string name) const {
         stats.print(name);
         cout<<"  strips";
-        for(auto x:{&groups,&compare,&selected,&chords,&residual,&recoded})
+        for(auto x:{&groups,&compare,&selected,&chords,&residual,&recoded,&clipped})
             cout<<" "<<accumulate(x->begin(),x->end(),0.)/x->size()<<" "<<pct(*x,.99);
         cout<<endl;
     }
@@ -235,6 +263,11 @@ int selectiveCheck(){
     s.add(.2,.3); s.add(.5,.8);
     assert(abs(s.map(.75,w)-.4)<1e-12);
     assert(abs(s.inv(.43,w)-.83)<1e-12);
+    Case shortBars=makeCase("finite");
+    // At the origin the complete receiver footprint fits even the
+    // shortened family. Offset far enough to cross a finite endpoint.
+    Select conditioned(shortBars,{0,.4,0},16,w,false,true);
+    assert(conditioned.finite && conditioned.secondary>=0);
     Case grid=makeCase("grid");
     // Origin sees the full tangential extent. The two axes factor.
     double truth=1;
@@ -256,7 +289,7 @@ int selectiveCheck(){
         for(int i=0;i<60;i++) for(int cap:{0,4,8,16,64}) {
             V p=c.site(i).p;
             Work setup;
-            Select sel(c,p,cap,setup);
+            Select sel(c,p,cap,setup,false,true);
             assert(setup.selected<=cap);
             for(int j=0;j<256;j++){
                 double u=rand01(512*i+2*j),v=rand01(512*i+2*j+1);

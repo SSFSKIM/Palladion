@@ -20,6 +20,7 @@ struct Guide {
     Skip primary,secondary;
     double jac,lo,hi,available;
     bool radial;
+    const Select& selection;
     // When the secondary normal is nearly parallel to the primary,
     // a fixed conditional width in that oblique coordinate is much too wide.
     Marginal conditional(double x) const {
@@ -28,7 +29,8 @@ struct Guide {
         // an invertible (1+y^2)^-3/2 density with scale pi/4.
         return {b.m+(x-a.m)*dot(n,o),abs(jac)*(numbers::pi/4)*hypot(a.width,x-a.m)};
     }
-    Guide(const Select& sel,const Site& site,bool radial=false):radial(radial) {
+    Guide(const Select& sel,const Site& site,bool radial=false):radial(radial),selection(sel) {
+        assert(!sel.finite || radial);
         n=sel.primary<0?V{1,0,0}:sel.n;
         t={-n.y,n.x,0};
         o=sel.secondary<0?t:sel.other;
@@ -62,8 +64,9 @@ struct Guide {
         w.chords++;
         auto given=conditional(x);
         auto [l,h]=chord(x,given);
-        Skip cut;
-        if(radial) for(auto gap:secondary.gaps){
+        Skip cut,clipped;
+        if(selection.finite) selection.clip(x,clipped,w);
+        if(radial) for(auto gap:(selection.finite?clipped:secondary).gaps){
             cut.add(given.F(gap.lo),given.F(gap.hi));
             w.recoded++;
         }
@@ -81,8 +84,8 @@ struct Guide {
         return a.pdf(x)/(hi-lo)*given.pdf(dot(o,l))*abs(jac/(end-start));
     }
 };
-Result guided(const Case& c,const Site& site,int budget,int cap,uint32_t seed,Work& w,bool split,bool radial=false,bool stable=false) {
-    Select sel(c,site.p,cap,w,stable);
+Result guided(const Case& c,const Site& site,int budget,int cap,uint32_t seed,Work& w,bool split,bool radial=false,bool stable=false,bool coherent=false) {
+    Select sel(c,site.p,cap,w,stable,coherent);
     Guide guide(sel,site,radial);
     int n=budget/2;
     Result result;
@@ -149,9 +152,10 @@ int guideCheck(){
     int rays=0;
     for(string name:{"clear","cross","grid","finite","skew","slot"}) {
         auto c=makeCase(name,true);
-        Site site({0,0,0},true);
+        Site site({0,name=="finite"?.4:0,0},true);
         Work w;
-        Select sel(c,site.p,16,w);
+        Select sel(c,site.p,16,w,false,true);
+        if(name=="finite") assert(sel.finite);
         Guide g(sel,site,true);
         // In emitter coordinates, a glint's conditional center cannot depend
         // on the strip basis. Its conditional width grows away from peak.
