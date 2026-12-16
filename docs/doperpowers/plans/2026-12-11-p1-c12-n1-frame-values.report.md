@@ -1844,3 +1844,55 @@ The peer's retime of W-math at 8 steps (steady frames, median of 12 plain-lld li
 | `Varies::steps`, `still_holds_exact`, `keeps_plain`, `Leaf4Hasher::hash`, `leaf_group_hash` | | | identical to lean | |
 
 #421's column is from its links of the earlier record (they are gone from palladion-cpu since); `advance` grew by the planned hops' lookup, which runs once per step.
+
+## M4 (branch `c12/n1-m4` from #462's head `29d835f4e`; #462's `6f2cd4447` merged)
+
+The untimed part: the gate job, the timed batch's scripts, the rehearsal. Nothing here is timed; every figure below is a rehearsal figure from `palladion-eng1` (16 vCPUs, shared, one-minute load 8 to 18 from other lanes), labelled so and quoted nowhere as a result.
+
+### What M4's text no longer fits, and what replaces it (C12's writer, 2026-12-16)
+
+- **Hosts and protocol.** The L4 is dropped (no row of N1 opens a GPU device); spike C's L4 figures are spike-time figures. On `palladion-cpu` every row that compares N1 with production runs on 12 lld-shuffled links of one source (`-ffunction-sections`, `--shuffle-sections=.text*=<seed>`), interleaved by seed, the host alone, judged on medians over seeds of per-seed ratios; thread scaling on 3 seeds, its ratios per seed and their median. The mini has no section shuffle: `orderfile.sh check` decides between one link per head and seeded order-file links, and `mini_links` records the choice.
+- **"Best of three, a fresh worker per repetition"** becomes one process per seed.
+- **`pld-scene cost` had no random access, floor or thread modes, no count of a plot's reruns and no timed sheet.** Added (below); no existing output field changed.
+- **N1's figure in `cost` has no repeat-frame shortcut** (`holds_between` is the caller's, and `cost` never takes it), where spike C's main column had one. N1 in order compares with spike C's "no repeat shortcut" column; the static rows sit far above spike C's 3 µs for that reason.
+- **Spike C's split** (evaluate / generate / values / 3D / key) does not exist in N1; N1's is `n1_frame_split_ms` (advance, varies, sections, walk, list hash) and the overlay step's hash, list and walk.
+- **Entry 16 (the million-table verifier) is fixed in `cpp/ir`** (`kVerifierMaxTables`): glyph tiling at 10^5 draws at 8 steps is an ordinary complete row (rehearsal: 12 of 12 complete at both step counts).
+- **`scene-values-timed`** stays a gate job on the `mini` only. The `palladion-cpu` batch runs outside the gate, by the scripts, in booked slices, because the gate's `linux` host is shared by three slots and cannot hold the host alone.
+
+### What was built
+
+- `pld-scene` (`cpp/scene/tools/pld_scene.cpp`):
+  - `cost --order in|shuffled|random [--seed n]`. Random access never asks the same frame twice in a row: a repeat at the same instant is free to a worker and not to production. Production and N1 take the same asked frames.
+  - `cost --every-step --no-memo`: with `--order random`, the floor.
+  - `threads <package> [--steps n] [--threads 1,2,...]`, the frames dealt in contiguous blocks. Everything a thread uses is made before the clock: production, an evaluator per thread over its own parse; N1, the scene opened afresh per thread count and a worker per thread. The sides alternate which goes first. Per worker it prints the frames, scene copies, steps run and each memo's made, hits, misses and evictions.
+  - `reruns <package>`: per frame, the geometry memo's outputs made (a generator run), hits and misses, and the frames with a generator run as ranges.
+  - `sheet` now times the sheet itself (`SheetResult::sheet_ms`: the first open and the first worker's descriptions) and production's sheet of the same frames (parse, create, snapshot and `frame_key`) after it.
+- D2's tripwire (`cpp/scene/tests/mirrors_test.cpp`, `tests/data/mirrors.txt`): 12 regions with their recorded digests (BLAKE3, 128 bits) at `29d835f4e`'s `cpp/eval`:
+  - `frame_snapshot.cpp` and `static_path.cpp`, whole;
+  - `reads.cpp`'s `read_dependencies`, `progress_clip_varies`, `facts_through_reads`, `read_graph`, `point_frames` and both `subtree_box`;
+  - `scene.cpp`'s `run_geometry` and `run_step`'s geometry case;
+  - `captures.cpp`'s `warp`.
+
+  Each region is found by its signature and braces (comments, strings, character literals and digit separators masked); a case region runs from its label to the next label of its switch. The failure message names the file, the region, both digests, the mirror, what to check and the line of the table to edit. Its own tests run on a source written in the test: an edit outside a region passes, one inside fails, and a renamed function fails by name. **Placement:** in `pld_scene_test`, so `unit` runs it beside D19's readers' census (the same form), and `scene-values` runs `Mirrors.*` and `ReadersCensus.*` by name.
+- `ci/jobs.d/n1.toml` (D14):
+  - `scene-values` on `mac`, consuming `replay@mac`, and on `cross`, consuming `replay@mac` and `replay@l4`, in `premerge`. It runs `cpp/scene/tools/m4/scene_values.sh`: the tripwire; `verify --all-modes` and `sheet` with the self-check on for each SUPPORTED scene of each root; D9's workloads built in scratch and verified the same way, the long ones over their first frames.
+  - `scene-values-timed` on `mini`, `timed = true`, in no group: `mini.sh`, which runs prep, then the whole batch with the links `mini_links` names.
+- `cpp/scene/perf/`: spike C's camera scene and morph scene, written again for trunk's SDK (both build unchanged in substance), and `plot_edit.py` (spike C's edit 6: foundation_seams' plot made to read a tracker tweened at the end, and its base from the same builder).
+- `cpp/scene/tools/m4/`:
+  - `prep.sh` (build, bytecode, packages, shuffle or orderfile; done-marker `.m4/prep/done`);
+  - `shuffle.sh` (12 lld links, checked distinct by the hot functions' addresses);
+  - `batch.sh` (the blocks; per row a load gate, `SLICE_END`, `tools/measure` with its wait bounded to a minute, `PALLADION_SELF_CHECK=0`, the run's own runtime directory; stamps before and after; `M4_COMMIT` checks the checkout's and the links' commit; done-marker with the stop reason);
+  - `table.py` (rejects every row that is not complete or has a refused frame, or whose exit status was not recorded as 0, and every run without a done-marker or with moved stamps);
+  - `orderfile.sh` (`check`, `link`, `selftest`; the selftest passed on a Mac with file-local functions: their addresses swap with the order file);
+  - `mini.sh`, `scene_values.sh`.
+
+### The rehearsal (palladion-eng1, untimed)
+
+- `prep.sh build bytecode packages shuffle`: 13 packages; 12 links, 12 distinct layouts of the five hot functions.
+- `batch.sh` over every block (`RUN=rehearsal`, 18:24:47Z to 19:02:27Z): 712 rows, 0 failed, stamps unchanged.
+
+Minutes per block, summed over each block's seeds: verdict 11.0, random 13.1, floor 10.1, threads 2.0, open and sheet 1.4, reruns 0.0. Total 37.7 minutes.
+
+Threads ran at 1 to 16 threads there. On `palladion-cpu` the counts run to 64, so the thread minutes are a lower bound.
+
+The reruns rows already answer item (d), as counts (untimed): foundation_seams' base runs no generator on any frame (its constant plot is resident); the edited plot runs its generator on frame 0 and on frames 1273 to 1302 at 1 step (31 frames), and on 1272 to 1302 at 8 steps (32 frames, 241 runs), of 1,696.
