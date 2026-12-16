@@ -836,7 +836,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     }
     out.slack = targets > 0 ? double(charged / targets) : 0.0;
     out.lines.push_back("calibrate " + spec.run_id + ": slack " + fmt("%.4f", out.slack) +
-                        " (the final row's summed charged estimate over the summed targets)" + (out.slack > 1.5 ? ": loose" : ""));
+                        " (the final row's unrounded fs sum over the summed targets)" + (out.slack > 1.5 ? ": loose" : ""));
   }
   // The swept range of each term's column over the fitted points, at one dispatch (PassCut::single's columns): a
   // per-dispatch column as charged a dispatch, a volume column a chunk. The row claims nothing outside it.

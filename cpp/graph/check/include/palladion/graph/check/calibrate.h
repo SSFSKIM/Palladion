@@ -10,9 +10,10 @@
 // name and the point is not measured; a caller needing more splits the point across submissions.
 //
 // What is fitted (calibrate_cost), and why in this form:
-//  - One row per point (shape, K, granularity), at its larger pass (below). Its columns are the run's sums of the charged columns over its chunks (RunTime::
-//    columns: "fixed", the dispatches; "unit", the units; each count, a per-dispatch one times the dispatches), exactly
-//    what PassSite::estimate_ps sums, so the fit and judge_runs price a run identically. Both sweep designs give such
+//  - One row per point (shape, K, granularity), at its larger pass (below). Its columns sum the charged columns
+//    over the run's chunks (RunTime::columns: "fixed", the dispatches; "unit", the units; each count, a per-dispatch
+//    one times the dispatches). The fit prices those sums in fs, unrounded. For the same dispatch counts, judge_runs
+//    sums the site's estimates rounded up to ps per chunk (PassSite::estimate_ps). Both sweep designs give such
 //    points: K equal chunks of fixed content (the total grows with K), and a fixed total split K ways (only the fixed
 //    and per-dispatch terms grow with K). Runs that cannot be repeated K times (mixed runs) are ordinary points.
 //  - Its target is the run's median less B times its brackets (one). B is the bracket constant, the time one Timestamp
@@ -68,7 +69,7 @@
 //  - The final row: every term +headroom (10%, read to a millionth), rounded up to a whole femtosecond (a positive term
 //    under one femtosecond dropped only where every row still covers), then checked exactly, in integers, against every run
 //    point's and every single row's target: the only thing the solver's output is trusted for. A miss is refused by
-//    name. Every fit prints its slack, the final row's summed estimate over the summed targets ("loose" above 1.5: fit
+//    name. Slack is the final row's unrounded fs sum over the summed targets ("loose" above 1.5: fit
 //    quality, not safety).
 //  - Before a sweep meets a device its plan passes the synthetic recovery check below (plan_recovery).
 //  - Calibrated only where every term's column varies across the points independently of the others (the fitted
@@ -311,7 +312,7 @@ struct CostCalibration {
   /// Per pass over the sweep, the form of the single check that proved `single` there (OneDispatchRun where it holds
   /// both). A pass with None keeps the fixed and per-dispatch terms Provisional, named.
   std::map<std::uint32_t, SingleForm> single_forms;
-  /// The final row's summed charged estimate over the summed targets of the run points (evidence of fit quality, not
+  /// The final row's unrounded fs sum over the summed targets of the run points (evidence of fit quality, not
   /// of safety: above 1.5 the lines print "loose").
   double slack = 0;
   /// Per spec term, its column's least and largest value over the fitted points at one dispatch: a per-dispatch column
