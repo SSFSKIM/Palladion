@@ -16,7 +16,8 @@ import numpy as np
 HERE = Path(__file__).resolve()
 VALUES = HERE.with_suffix(".json")
 FPS = 10
-CASES = ("counter", "drift", "copy", "write", "skip", "group", "scratch", "mixture", "read")
+CASES = ("counter", "drift", "copy", "write", "skip", "group", "scratch", "mixture", "read",
+         "fade_in", "fade_out", "group_hold", "bound")
 
 
 def _actors(p, c, name):
@@ -44,14 +45,25 @@ def _actors(p, c, name):
         m.set_x(p.Dot(c.RIGHT * (a.get_x() + 0.5)).get_x())
 
     def follow(m, dt):
-        m.set_x(a.get_x())
+        m.set_x(float(a.get_x()))
+
+    class Gas:
+        def __init__(self, molecule):
+            self.molecule = molecule
+            self.ticks = 0
+
+        def step(self, m, dt):
+            self.ticks += 1
+            self.molecule.shift(c.RIGHT * self.ticks / 32)
 
     def count(m, dt):
         state["n"] += 1
         b.set_x(state["n"] / 10)
 
-    if name in ("drift", "mixture"):
+    if name in ("drift", "mixture", "fade_in", "fade_out"):
         a.add_updater(drift)
+    elif name == "bound":
+        a.add_updater(Gas(a).step)
     elif name == "counter":
         a.add_updater(count)
     elif name == "copy":
@@ -59,7 +71,7 @@ def _actors(p, c, name):
         a.add_updater(tick)
     if name in ("write", "skip", "mixture"):
         b.add_updater(push)
-    if name in ("group", "mixture"):
+    if name in ("group", "mixture", "group_hold"):
         g = p.VGroup(b, d)
         g.add_updater(advance)
         actors = [a, g]
@@ -68,7 +80,13 @@ def _actors(p, c, name):
     if name == "read":
         b.add_updater(follow)
     # .animate's target is constructed only once the updaters are attached.
-    change = a.animate(run_time=0.5).shift(2 * c.RIGHT)
+    if name == "fade_in":
+        actors = [b, d]
+        change = p.FadeIn(a, run_time=0.5)
+    elif name == "fade_out":
+        change = p.FadeOut(a, run_time=0.5)
+    else:
+        change = (g if name == "group_hold" else a).animate(run_time=0.5).shift(2 * c.RIGHT)
     return actors, {"a": a, "b": b, "d": d}, change
 
 
@@ -88,8 +106,9 @@ def _record():
             u.item(scene, "wait", 0.3)
 
         u.run(build, {})
-        cases[name] = {key: [[round(float(v), 12) for v in row] for phase, row in zip(u.R["phase"], rows, strict=True)
-                             if phase == "frame"] for key, rows in u.R["rows"].items()}
+        cases[name] = {key: [[round(float(v), 12) for v in row] if row[-1] else None
+                             for phase, row in zip(u.R["phase"], rows, strict=True) if phase == "frame"]
+                       for key, rows in u.R["rows"].items()}
     VALUES.write_text(json.dumps(cases, sort_keys=True, separators=(",", ":")) + "\n")
 
 
@@ -123,5 +142,10 @@ else:
         bake.provide(s, samples)
         ev = golden.Evaluated(pld_ir, s, tmp_path)
         for k, want in json.loads(VALUES.read_text())[name].items():
-            got = [_state(ev, [(watched[k], k)], f) for f in range(len(want))]
-            np.testing.assert_allclose(got, want, rtol=0, atol=1e-6, err_msg=f"{k} in {name}")
+            assert len(ev.frames) in (len(want), len(want) + 1)
+            for f, row in enumerate(want):
+                got = _state(ev, [(watched[k], k)], f)
+                if row is None:
+                    assert not got[-1]
+                else:
+                    np.testing.assert_allclose(got, row, rtol=0, atol=1e-6, err_msg=f"{k} in {name} at {f}")
