@@ -29,7 +29,7 @@ def record(kind, angle):
     scene.add(a)
     kwargs = dict(path_arc=angle, rate_func=M.linear)
     if kind == "move_to":
-        play = a.animate(**kwargs).move_to(b).set_color(M.YELLOW)
+        play = a.animate(**kwargs).move_to(b.get_center()).set_color(M.YELLOW)
     elif kind == "become":
         play = a.animate(**kwargs).become(b)
     elif kind == "change_shape":

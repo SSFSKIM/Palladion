@@ -116,7 +116,7 @@ def test_public_forms_follow_manims_points_and_paint(kind, pld_ir, tmp_path):
         a.node.key, b.node.key = "source", "target"
         opts = dict(path_arc=case["angle"], rate_func=P.linear)
         if kind == "move_to":
-            play = a.animate(**opts).move_to(b).set_color(P.YELLOW)
+            play = a.animate(**opts).move_to(b.get_center()).set_color(P.YELLOW)
         elif kind == "become":
             play = a.animate(**opts).become(b)
         elif kind == "change_shape":
