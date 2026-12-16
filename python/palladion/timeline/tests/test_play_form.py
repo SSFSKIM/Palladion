@@ -391,6 +391,28 @@ def test_a_named_refusal_with_a_builtin_second_base_falls_back_where_the_bare_bu
     assert s.frame_clock == "manim"
 
 
+def test_a_cowrite_falls_back_naming_the_composition_and_a_timing_refusal_does_not(monkeypatch):
+    """AD18 (the owner's choice A): on the exact clock two animations of one play on one object
+    compose per property, a named difference beyond timing, so the warning of a fallback from
+    Manim's PLAY_COWRITE says so; one from any other refusal does not."""
+    clause = "two animations of one play on one object each keep their own change"
+
+    class CoWrite(NotImplementedError):
+        code = "PLAY_COWRITE"
+
+    said = {}
+    for name, make in (("cowrite", lambda: CoWrite("Manim's clock draws one of two writers")),
+                       ("other", lambda: NotImplementedError("a lowering Manim's clock lacks"))):
+        with monkeypatch.context() as m:
+            _refusing(m, make)
+            s = _played()
+            with pytest.warns(FrameClockWarning) as caught:
+                s.to_wire()
+        said[name] = str(caught[0].message)
+    assert clause in said["cowrite"] and "Manim's clock draws one of two writers" in said["cowrite"]
+    assert clause not in said["other"]
+
+
 def test_a_refusal_on_both_clocks_is_the_exact_ones_noting_manims(monkeypatch):
     from palladion.timeline.compile import Compiler
 
