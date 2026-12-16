@@ -700,7 +700,13 @@ def _report_diagnostic(runner: Runner, e: DiagnosticError) -> None:
 
 def _finish(runner: Runner, status: int) -> None:
     runner.report["status"] = status
-    runner.write_report()
+    try:
+        runner.write_report()
+    except OSError as e:
+        if status == EXIT_OK:  # a run whose outputs all landed: its report is one of them
+            raise
+        # a failed run keeps its own failure, already on stderr; the report could not join it
+        print(f"palladion: the report could not be written to {runner.out}: {e}", file=sys.stderr)
     print(f"palladion: {'done' if status == EXIT_OK else 'failed'}: {runner.out}", file=sys.stderr)
 
 
@@ -895,6 +901,7 @@ def _built(runner: Runner, wire: bytes, verification, package: Path) -> bool:
             staging.unlink(missing_ok=True)
         except OSError as e:  # a sibling left behind is named, never raised over the run's outcome
             runner.report["staging_left"] = f"{staging}: {e}"
+            print(f"palladion: a staged package is left at {staging}: {e}", file=sys.stderr)
     for job in reversed(runner.report["jobs"]):  # the build's record names the package published
         if job["job"] == "build":
             if "package" in job:

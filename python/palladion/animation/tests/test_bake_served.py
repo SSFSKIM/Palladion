@@ -1406,6 +1406,51 @@ def test_a_run_that_cannot_publish_its_package_fails_by_name_and_leaves_no_stagi
     assert [p.name for p in out.iterdir() if "staging" in p.name] == []
 
 
+def test_a_run_whose_output_turns_read_only_after_staging_keeps_its_failure_and_names_the_staging(
+        pld_ir, tmp_path, monkeypatch, capsys):
+    """The package staged, then the output directory made read-only: publishing fails, the staging file cannot be
+    removed, and neither can the report be written. The run still ends as the failure it is (no traceback past
+    it), with the publishing error, the staging file left and the report's failure on stderr."""
+    import os
+    import runpy
+    import stat
+
+    from palladion import runner
+
+    if os.geteuid() == 0:
+        pytest.skip("a read-only directory does not stop root")
+    out = tmp_path / "out"
+
+    def build(self, wire, package):
+        ok = subprocess.run([pld_ir, "build", "/dev/stdin", "-o", str(package)], input=wire,
+                            capture_output=True).returncode == 0
+        out.chmod(stat.S_IRUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
+        return ok
+
+    monkeypatch.setattr(runner.Runner, "build", build)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "m1b"}))
+    script = tmp_path / "provided.py"
+    script.write_text(_RUNNER_SCRIPT)
+    monkeypatch.setattr(sys, "argv", [str(script), "true"])
+    scene = runpy.run_path(str(script))["scene"]
+    out.mkdir()
+    try:
+        with bake.forced(scene):
+            status = runner.run(scene, ["--out", str(out)], script=script)
+        err = capsys.readouterr().err
+        assert status == runner.EXIT_ERROR, err
+        left = [p for p in out.iterdir() if "staging" in p.name]
+        assert len(left) == 1, err
+        assert f"palladion: publishing {out / 'provided.pldn'}: " in err, err
+        assert f"palladion: a staged package is left at {left[0]}: " in err, err
+        assert f"palladion: the report could not be written to {out}: " in err, err
+        assert "Traceback" not in err, err
+        assert not (out / "report.json").exists()
+    finally:
+        out.chmod(stat.S_IRWXU)
+
+
 def _sparse():
     """t ramped over 30 s (linear), read by a dt-updater only at its first five calls and its last five: the
     served values fall on frames 0-4 and 296-300, with a long gap between."""
