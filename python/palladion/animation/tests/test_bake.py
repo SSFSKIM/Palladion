@@ -411,7 +411,8 @@ def test_a_sequential_scene_with_a_bake_asks_the_solve(pld_ir, monkeypatch):
     s = scene(d, timeline=Sequential(Wait(0.3)))
     baked(s)
     s.to_wire()
-    assert len({id(c) for c in asked}) == 2  # each compile reads the solver's frames
+    assert len({id(c) for c in asked}) == 3  # each compile reads the solver's frames: record's two (the one
+    # without the bakes, M1b's, and the loop's) and the build's
 
 
 # -- the refusals ----------------------------------------------------------------------------------

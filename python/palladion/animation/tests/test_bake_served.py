@@ -503,7 +503,7 @@ def test_the_evaluations_nodes_are_the_nodes_the_compile_emitted_by_key(pld_ir, 
     dump = json.loads(subprocess.run([pld_ir, "dump", str(pkg)], capture_output=True, text=True, check=True).stdout)
     nodes = dump["composition"]["nodes"]
     assert [n.get("key") for n in nodes] == [getattr(n, "key", None) for n in order]
-    assert {"cloud", "e0", "e11"} <= {n.get("key") for n in nodes}
+    assert {"b", "f", "e0", "e11"} <= {n.get("key") for n in nodes}
     first = next(bake._evaluated_lines(pld_ir, str(pkg), (0, 1)))
     assert list(json.loads(first)["nodes"]) == [str(n["id"]) for n in nodes]
 

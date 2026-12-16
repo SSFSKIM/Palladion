@@ -18,7 +18,6 @@ def make(frame_clock: str = "manim", extra_wait: float | None = None) -> Scene:
         d.node.key = f"e{i}"
         d.set_opacity(0.0)
     cloud = VGroup(*dots)
-    cloud.node.key = "cloud"
     state = K.new_state()
 
     def emit(m, dt):
