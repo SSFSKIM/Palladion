@@ -1,6 +1,14 @@
 # Predict locations, never visibility
 
-Private [CPU probe](scatter.cpp), c34dfd1fb, authored but unverified.
+**Prior counts worked as addresses, not as a memory optimization.**
+Test this only if the device is limited by head exchanges or dependent
+gathers. It requires serial views, more peak bytes and a plan read on
+every incoming fragment after opening. Keep native indexing first.
+
+Private [CPU probe](scatter.cpp), [Linux observations](observed.txt)
+at c34dfd1fb. Every packed run and spill chain checked against the
+current pose. The stress rejected 4,084 of 4,105 requests with just
+seven spill slots and 14 direct hits; both full restarts passed.
 From an authorized Linux checkout: `bash docs/doperpowers/ledgers/2026-12-17-rank-scatter/run.sh`.
 Same post-raster [moving orbit](../2026-12-17-shallow/README.md).
 Does a *previous count*, with no other correspondence, buy enough
@@ -9,6 +17,51 @@ prefix planning, misses and retries? A slot is not a visibility result.
 Every pose still rasterizes, shades, tests against that pose's opaque
 samples, orders and resolves exactly as fresh. A cut may strand all
 the speculative slots. It must not assign any prior colour to a pixel.
+
+## Results
+
+On the 1080p f51 shutter the opening used **no previous data**. The
+other seven poses used 94.76% of their reserved direct slots and placed
+74.06% of incoming links there. Even counting opening, 2,047,296 of
+3,221,945 nonempty shallow lists had no pointer chain. A hard limit:
+every list longer than eight still walks at least one link. Of
+16,992,255 links in those tails, 9,059,808 became directly addressable,
+but none of the 1,304,760 sorts went away.
+
+| Case | total requests | reserved | direct | vacant | 32 B splits of direct records |
+|---|---:|---:|---:|---:|---:|
+| 320 f51, 8 steps | 1,491,518 | 713,962 | 712,252 | 1,710 | 534,170 |
+| 1920 f51, 8 steps | 30,022,994 | 20,532,686 | 19,456,831 | 1,075,855 | 14,592,822 |
+| 320 f51 → f7 cut, 2 steps | 356,371 | 101,885 | 79,797 | 22,088 | 59,615 |
+
+At 1080p, 500,477 nonempty group reservations in 1,814,400 groups
+planning the next pose. 228,695,024 logical table bytes plus
+10,438,080 extra ticket bytes exceed the 155,654,648 bytes of
+predecessor traffic saved **if** charged once written and once read
+per direct hit. Repeated lane reads or cache sharing could change this
+balance in either direction. Helper lanes are not modeled. No attempt
+to infer the cost of atomics from bytes.
+
+Equal-budget pressure at 1080p, **including** a fresh replay on every
+overflow. A bump attempt is one allocation request, not a count of
+physical atomic instructions. No replay timing or hardware invocation
+claim. Peaks are provisioned bytes *before* this limit.
+
+| layout | peak B | retries | count adds | bump attempts | head exchanges |
+|---|---:|---:|---:|---:|---:|
+| fresh | 120,135,296 | 1 | 33,774,173 | 33,774,173 | 32,096,594 |
+| fixed one | 160,073,792 | 8 | 60,045,988 | 55,519,283 | 44,671,267 |
+| predicted | 122,764,564 | 1 | 33,774,173 | 14,317,342 | 12,554,549 |
+
+Cold opening sets the predicted peak, 2,629,268 bytes above fresh.
+The other seven steps need 115.98–116.06 MB versus 120.06–120.14 MB
+fresh. Each planned step fits the diagnostic limit without disabling
+its prefix, including the cut, where occupied direct slots fall from
+101,640 at f51 + 1/16 to 79,797 at f7, raising that step's demand
+above fresh. **No** guarantee the plan fits under a different cut or
+physical budget. At opening, an additional 259,200 groups contribute
+to failed-view raw counts in the predicted model. A device comparison
+must charge this as well as the new header setup and barriers.
 
 ## Placement and bounds
 

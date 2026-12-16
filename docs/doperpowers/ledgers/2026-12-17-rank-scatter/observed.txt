@@ -1,0 +1,53 @@
+c34dfd1fbd542c164bea9e6137de949a1fc3f58e
+free_KiB=199072740 available_KiB=56601892 load=13.08
+free_KiB=199072476 available_KiB=54813184 load=13.87
+stress raw 4105 rejected 4084
+f 51 links 186355 slots 0 direct 0 freshBytes 5963360 plannedBytes 6054300 budget 1843200
+f 51.0625 links 186375 slots 101885 direct 101640 freshBytes 5964000 plannedBytes 5655256 budget 6149728
+f 51.125 links 186470 slots 101927 direct 101689 freshBytes 5967040 plannedBytes 5657892 budget 6150400
+f 51.1875 links 186399 slots 101967 direct 101732 freshBytes 5964768 plannedBytes 5655372 budget 6153536
+f 51.25 links 186587 slots 101999 direct 101742 freshBytes 5970784 plannedBytes 5662020 budget 6151168
+f 51.3125 links 186429 slots 102041 direct 101798 freshBytes 5965728 plannedBytes 5656336 budget 6157376
+f 51.375 links 186427 slots 102036 direct 101797 freshBytes 5965664 plannedBytes 5656156 budget 6152160
+f 51.4375 links 186476 slots 102107 direct 101854 freshBytes 5967232 plannedBytes 5657916 budget 6152096
+orbit 320
+links 1491518 occupied 127422 pixels 460800 groups 57600 plannedGroups 50400 adds 14681
+slots 713962 direct 712252 spilled 779266 vacant 1710 noChainShallow 51645 split32direct 534170
+tail 66716 links 1209166 direct 467029 noChain 0 extraTicketRW 533728
+peakBytes fresh 5970784 oneFixed 7073664 prior 6054300 table 57600 tableReadWrite 10962016
+budget 0 retries 1 replayedLinks 186355 maxExtraBytes 4120160 bumpAttempts 1677873 exchanges 1549118 countAdds 1677873
+budget 1 retries 8 replayedLinks 1491518 maxExtraBytes 5223904 bumpAttempts 2855614 exchanges 2491745 countAdds 2983036
+budget 2 retries 1 replayedLinks 186355 maxExtraBytes 4211104 bumpAttempts 965621 exchanges 834024 countAdds 1677873
+priorBudgetDisabled 0
+plannedWithRetry failedCountGroups 7200
+f 51 links 3751179 slots 0 direct 0 freshBytes 120037728 plannedBytes 122764564 budget 66355200
+f 51.0625 links 3752959 slots 2930679 direct 2777896 freshBytes 120094688 plannedBytes 115987340 budget 123788928
+f 51.125 links 3752583 slots 2932124 direct 2778236 freshBytes 120082656 plannedBytes 116004188 budget 123847648
+f 51.1875 links 3751785 slots 2932378 direct 2778435 freshBytes 120057120 plannedBytes 115979752 budget 123835264
+f 51.25 links 3752330 slots 2933291 direct 2779523 freshBytes 120074560 plannedBytes 115987552 budget 123808928
+f 51.3125 links 3753900 slots 2933645 direct 2780161 freshBytes 120124800 plannedBytes 116027100 budget 123826912
+f 51.375 links 3754228 slots 2934843 direct 2781348 freshBytes 120135296 plannedBytes 116034120 budget 123878720
+f 51.4375 links 3754030 slots 2935726 direct 2781232 freshBytes 120128960 plannedBytes 116055768 budget 123889536
+orbit 1920
+links 30022994 occupied 4526705 pixels 16588800 groups 2073600 plannedGroups 1814400 adds 500477
+slots 20532686 direct 19456831 spilled 10566163 vacant 1075855 noChainShallow 2047296 split32direct 14592822
+tail 1304760 links 16992255 direct 9059808 noChain 0 extraTicketRW 10438080
+peakBytes fresh 120135296 oneFixed 160073792 prior 122764564 table 2073600 tableReadWrite 228695024
+budget 0 retries 1 replayedLinks 3751179 maxExtraBytes 53682528 bumpAttempts 33774173 exchanges 32096594 countAdds 33774173
+budget 1 retries 8 replayedLinks 30022994 maxExtraBytes 93658336 bumpAttempts 55519283 exchanges 44671267 countAdds 60045988
+budget 2 retries 1 replayedLinks 3751179 maxExtraBytes 56409376 bumpAttempts 14317342 exchanges 12554549 countAdds 33774173
+priorBudgetDisabled 0
+plannedWithRetry failedCountGroups 259200
+f 51 links 186355 slots 0 direct 0 freshBytes 5963360 plannedBytes 6054300 budget 1843200
+f 7 links 170016 slots 101885 direct 79797 freshBytes 5440512 plannedBytes 5827472 budget 6149728
+cut 320
+links 356371 occupied 31857 pixels 115200 groups 14400 plannedGroups 7200 adds 2095
+slots 101885 direct 79797 spilled 276574 vacant 22088 noChainShallow 4477 split32direct 59615
+tail 15851 links 282329 direct 57886 noChain 0 extraTicketRW 126808
+peakBytes fresh 5963360 oneFixed 7067104 prior 6054300 table 57600 tableReadWrite 1434760
+budget 0 retries 1 replayedLinks 186355 maxExtraBytes 4120160 bumpAttempts 542726 exchanges 413971 countAdds 542726
+budget 1 retries 2 replayedLinks 356371 maxExtraBytes 5223904 bumpAttempts 680885 exchanges 505350 countAdds 712742
+budget 2 retries 1 replayedLinks 186355 maxExtraBytes 4211104 bumpAttempts 462929 exchanges 331332 countAdds 542726
+priorBudgetDisabled 0
+plannedWithRetry failedCountGroups 7200
+OK
