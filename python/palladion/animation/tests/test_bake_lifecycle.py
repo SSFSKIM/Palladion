@@ -24,8 +24,10 @@ def _rate(t):
     return 0.25 + 0.75 * t
 
 
-def _actors(p, c, name):
+def _actors(p, c, name, offset=0):
     a, b, d = p.Dot(), p.Dot(c.UP), p.Dot(c.DOWN)
+    if offset:
+        a.shift(offset * c.RIGHT)
     state = {"n": 0}
     actors = [a, b, d]
 
@@ -179,8 +181,8 @@ else:
     from . import golden
     from .test_bake_parity import _state
 
-    def _scene(name, clock):
-        actors, watched, change, push = _actors(p, c, name)
+    def _scene(name, clock, offset=0):
+        actors, watched, change, push = _actors(p, c, name, offset)
         for k, m in watched.items():
             m.node.key = k
         sc = Scene(fps=FPS, **clock)
@@ -339,8 +341,7 @@ else:
             samples = bake.record(scene)
         found = [v for v in samples.served if v.prop == "translation" and v.key == "Dot['a']"]
         assert {v.at for v in found} >= set(range(8))
-        scene, watched = _scene("read", options)
-        watched["a"].shift(c.RIGHT)
+        scene, _ = _scene("read", options, offset=1)
         with bake.forced(scene):
             bake.provide(scene, samples)
             with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS"):

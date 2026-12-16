@@ -117,7 +117,9 @@ def record(compiler, plan):
     kids = calls.root_children(compiler)
     moves = {}
     special = any(r.handle.node is None for r in plan.runs)
-    special |= any(e.kind == "suspend" and not e.recursive for h in plan.handles for e in _events(h))
+    for h in plan.handles:
+        last = next((e.kind for e in reversed(_events(h)) if e.kind in ("suspend", "resume")), None)
+        special |= last == "suspend"
     for it in kids:
         if isinstance(it, _UpdaterItem) and it.kind in ("suspend", "resume", "remove"):
             special |= it.kind == "suspend" and not it.recursive
@@ -158,6 +160,12 @@ class _Reads:
         self.loop = loop
         self.working = loop.working
         self.observed = {}
+        # Use the evaluator's interpolation, not a second computation in
+        # Python: the two rate functions round differently even for a shift.
+        w = self.working
+        self.plain = bake._Working(w.compiler, w.compiled)
+        self.plain.evaluation, self.plain.positions = w.evaluation, w.positions
+        self.plain.written = w.written
 
     def __getattr__(self, name):
         return getattr(self.working, name)
@@ -167,6 +175,14 @@ class _Reads:
         value = w.read(node, prop)
         key = id(node), prop
         if value is not None and prop == "translation" and id(node) in self.loop.animated and key in w.values:
+            moves = self.loop.animated[id(node)]
+            if key not in w.written and all(type(it) is AnimationBuilder and it not in self.loop.copied
+                                            for it in moves):
+                p = self.plain
+                p.frame, p.phase, p.side, p.reader = w.frame, w.phase, w.side, w.reader
+                got = p.serve(node, prop)
+                if got is not None:
+                    return got
             self.observed[key, w.frame, w.phase, value] = node
         return value
 
@@ -175,6 +191,10 @@ class _Reads:
         for t in tracks:
             key = id(self.loop.p.by_index[t.node]), t.prop
             covered.setdefault(key, []).append(t.frames)
+        for sample in self.plain.log.values():
+            key = id(self.plain.evaluation.order[sample.node]), sample.prop
+            if not any(a <= sample.frame <= b for a, b in covered.get(key, ())):
+                yield sample
         for (key, frame, phase, value), node in self.observed.items():
             if any(a <= frame <= b for a, b in covered.get(key, ())):
                 continue
