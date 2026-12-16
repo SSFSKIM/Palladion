@@ -136,6 +136,48 @@ def test_a_rate_past_its_end_across_a_faded_copy_is_refused_and_one_within_build
         np.testing.assert_allclose(sorted(drawn), want, rtol=0, atol=1e-9, err_msg=f"frame {k}")
 
 
+@pytest.mark.parametrize("clock, run_time", [(None, 1.0), ("manim", 1.0), (None, 1.01)],
+                         ids=["default clock", "Manim's clock", "a length the solve places"])
+def test_a_rate_past_its_end_on_one_frame_only_is_refused_and_one_past_it_between_frames_builds(
+        clock, run_time, pld_ir) -> None:
+    """The overshoot is checked at the progress of each frame drawn: `ease_out_back` squished
+    into 0.3331..0.3335 of a 30-frame morph passes 1 only at frame 10 (its own progress
+    0.5833 there, 1.0999 out), which a grid of the play's progress steps over; refused.
+    Squished between frames 10 and 11, no frame draws it outside 0..1: it builds. A run time
+    of 1.01 s is 30 frames as the solve places it (no whole count of its own)."""
+    from palladion import Circle, ReplacementTransform, Square, VGroup
+    from palladion.rate import ease_out_back, squish_rate_func
+
+    def scene(lo, hi):
+        s = Square()
+        a = VGroup(s)
+        b = VGroup(Circle().set_stroke(opacity=0.5), Circle().set_stroke(opacity=0.5))
+        sc = Scene(fps=30) if clock is None else Scene(fps=30, frame_clock=clock)
+        sc.add(a)
+        sc.timeline = Sequential(s.animate.set_stroke(opacity=0.8),
+                                 ReplacementTransform(a, b, rate_func=squish_rate_func(ease_out_back, lo, hi),
+                                                      run_time=run_time))
+        return sc
+
+    with pytest.raises(NotImplementedError, match=r"outside 0 to 1 \(from \S+ to 1\.1\) .*: give the morph a rate "
+                                                  r"function that stays between 0 and 1$"):
+        scene(0.3331, 0.3335).to_wire()
+    assert scene(0.3340, 0.3344).to_wire()
+
+
+def test_a_rate_through_the_factors_pole_is_refused_by_name() -> None:
+    """A square at stroke 1 into two circles at 0.5: the faded copy's factor
+    `0.5a / ((1 - a) + 0.5a)` has a pole at a = 2, which `p + 6p(1 - p)` reaches at frame
+    15 of 30 exactly; refused, naming the rate, as past its end (no division by zero)."""
+    from palladion import Circle, ReplacementTransform, Square, VGroup
+
+    a = VGroup(Square())
+    b = VGroup(Circle().set_stroke(opacity=0.5), Circle().set_stroke(opacity=0.5))
+    with pytest.raises(NotImplementedError, match=r"\(from 0 to 2\.04\).*: give the morph a rate function that stays "
+                                                  r"between 0 and 1$"):
+        _wire(ReplacementTransform(a, b, rate_func=lambda p: p + 6 * p * (1 - p)), adds=[a])
+
+
 def test_two_families_without_points_are_refused_and_an_empty_one_facing_members_builds(built) -> None:
     from palladion import Circle, ReplacementTransform, Square, VGroup
 

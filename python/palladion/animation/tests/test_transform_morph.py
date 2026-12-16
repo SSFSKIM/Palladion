@@ -255,10 +255,11 @@ def test_node_and_paint_opacity_both_changing_without_one_ratio_is_refused(how) 
         scene.to_wire()
 
 
-def _opacity_scene(source_opacity: float, source_paint, target_paint, before=None):
+def _opacity_scene(source_opacity: float, source_paint, target_paint, before=None, after=None):
     """A square at node opacity `source_opacity` with `source_paint` (fill, stroke
     opacity, stroke width) morphing over 0.5 s into a circle with `target_paint`;
-    `before(a)`, the animations played on the square first (by default a frame's wait)."""
+    `before(a)`, the animations played on the square first (by default a frame's wait),
+    `after(a)` those played on it after the morph."""
     from palladion import Circle, ReplacementTransform, Square
     from palladion.timeline import Sequential, Wait
 
@@ -270,7 +271,8 @@ def _opacity_scene(source_opacity: float, source_paint, target_paint, before=Non
     a.node.opacity = source_opacity
     scene = _scene(a)
     first = [Wait(1 / 30)] if before is None else before(a)
-    scene.timeline = Sequential(*first, ReplacementTransform(a, b, run_time=0.5, key="m"), Wait(1 / 30))
+    last = [] if after is None else after(a)
+    scene.timeline = Sequential(*first, ReplacementTransform(a, b, run_time=0.5, key="m"), Wait(1 / 30), *last)
     return scene
 
 
@@ -309,11 +311,16 @@ def test_a_stroke_given_a_width_before_the_morph_is_refused_where_the_factor_lea
         pld_ir, tmp_path) -> None:
     """The factor leaves out a stroke of no width at both ends as authored; the bake reads
     the width where it samples the ends, so an animation before the morph that gives the
-    stroke a width is refused unless the timeline proves it back to 0 at the start."""
+    stroke a width is refused unless the timeline proves it back to 0 at the start. The
+    refusal's remedy, the animation after the morph, builds (one member each: no count of
+    members would)."""
     paint = ((1.0, 1.0, 0.0), (0.0, 1.0, 0.0))
     with pytest.raises(NotImplementedError, match=r"test_transform_morph.py:\d+: the stroke of .* has no width as "
-                                                  r"authored.*not prove back to 0"):
+                                                  r"authored, and the `\.animate` chain gives it a width the build "
+                                                  r"cannot prove back to 0.*: play the `\.animate` chain after the "
+                                                  r"morph$"):
         _opacity_scene(0.0, *paint, before=_widths(4.0)).to_wire()
+    assert _opacity_scene(0.0, *paint, after=_widths(4.0)).to_wire()
     ev = golden.Evaluated(pld_ir, _opacity_scene(0.0, *paint, before=_widths(4.0, 0.0)), tmp_path)
     for k in range(15):  # Manim's fill alpha (1 - a)·0·1 + a·1·0 throughout, and no stroke
         got = ev.style("m.morph", 2 + k)
@@ -529,6 +536,11 @@ def test_the_check_admits_a_paint_writer_before_a_faded_copy_where_the_timeline_
 
         def held(self, node, prop, *, at):
             return self.fill if prop == "fill_opacity" else (1.0,)
+
+        def clock(self, item):  # the morph's 30 frames, where its rate is checked
+            from palladion.timeline.compile import Clock
+
+            return Clock(None, frames=30)
 
     morph._check(Compiler(before))  # the Write ends at the authored 0.5, which the morph read
     morph._check(Compiler(after))  # the remedy of the refusals below

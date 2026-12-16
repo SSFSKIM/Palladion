@@ -163,38 +163,86 @@ def _one_into_two(**circle):
 def test_a_stroke_width_an_updater_gave_before_the_morph_is_not_taken_as_none() -> None:
     """A square authored with no stroke width, which an updater gives a width of 4 before
     the morph: the morph cannot draw Manim's alpha from the fill alone (the stroke is
-    drawn), so it is refused by name, and its one remedy (the same number of members) builds."""
+    drawn), so it is refused, naming the updater, and its one remedy (the updater added
+    after the morph) builds."""
     from palladion import AddUpdater, Circle, RemoveUpdater, ReplacementTransform, Square, VGroup
 
     def widen(m):
         m.set_stroke(width=4)
 
-    def scene(two: bool):
+    def scene(after: bool):
         s = Square(stroke_width=0)
-        targets = [Circle(fill_opacity=1.0, stroke_width=0) for _ in range(2 if two else 1)]
+        targets = [Circle(fill_opacity=1.0, stroke_width=0) for _ in range(2)]
         sc = Scene(fps=30)
         sc.add(s)
-        sc.timeline = Sequential(AddUpdater(s, widen), Wait(0.5), RemoveUpdater(s, widen),
-                                 s.animate.set_fill(opacity=0.5), ReplacementTransform(VGroup(s), VGroup(*targets)))
+        run = [AddUpdater(s, widen), Wait(0.5), RemoveUpdater(s, widen)]
+        morph = [s.animate.set_fill(opacity=0.5), ReplacementTransform(VGroup(s), VGroup(*targets))]
+        sc.timeline = Sequential(*(morph + run if after else run + morph))
         return sc
 
-    with pytest.raises(NotImplementedError, match=r"the stroke of .* has no width as authored.*: give the two "
-                                                  r"families the same number of members$"):
-        scene(True).to_wire()
-    assert scene(False).to_wire()
+    with pytest.raises(NotImplementedError, match=r"the stroke of .* has no width as authored, and an updater gives "
+                                                  r"it a width .*: add the updater after the morph$"):
+        scene(False).to_wire()
+    assert scene(True).to_wire()
 
 
-def test_an_updater_after_the_morph_does_not_unsettle_the_paint_it_read() -> None:
-    """An updater of the target's stroke opacity that starts after the morph (built before
-    this branch): its steps start after the morph samples the target, so the morph builds."""
-    from palladion import AddUpdater, ReplacementTransform
+@pytest.mark.parametrize("solve", ["early", "lazy"])
+def test_an_updater_after_the_morph_does_not_unsettle_the_paint_it_read(solve, pld_ir) -> None:
+    """An updater of the target's stroke opacity that starts after the morph: its steps start
+    after the morph samples the target, so the morph builds, whether the compile read its
+    solve before the updaters were written (a `Parallel` of two plays of different lengths
+    asks it there) or reads it when the morph is checked."""
+    from palladion import AddUpdater, Dot, FadeIn, ReplacementTransform
+    from palladion.timeline.compile import _needs_solve
 
     s, a, b = _one_into_two()
     sc = Scene(fps=30)
     sc.add(a)
-    sc.timeline = Sequential(ReplacementTransform(a, b), AddUpdater(b[1], lambda x: x.set_stroke(opacity=0.5)),
-                             Wait(1))
+    first = [Parallel(FadeIn(Dot(), run_time=0.2), FadeIn(Dot(), run_time=0.3))] if solve == "early" else []
+    sc.timeline = Sequential(*first, ReplacementTransform(a, b),
+                             AddUpdater(b[1], lambda x: x.set_stroke(opacity=0.5)), Wait(1))
+    assert _needs_solve(sc.timeline) == (solve == "early")
     assert sc.to_wire()
+
+
+def test_an_updater_and_an_animation_of_one_paint_before_the_morph_name_the_updater() -> None:
+    """An updater of the square's stroke opacity run over a wait, then removed, and a
+    `.animate` chain setting it to 0.8, both before the morph: the chain's value is known
+    and the updater's steps are what the morph cannot read, so the refusal names the
+    updater, and its remedy (the updater after the morph, the chain kept before it) builds."""
+    from palladion import AddUpdater, RemoveUpdater, ReplacementTransform
+
+    def fade(m):
+        m.set_stroke(opacity=0.3)
+
+    def scene(after: bool):
+        s, a, b = _one_into_two()
+        run = [AddUpdater(s, fade), Wait(0.5), RemoveUpdater(s, fade)]
+        morph = [s.animate.set_stroke(opacity=0.8), ReplacementTransform(a, b)]
+        sc = Scene(fps=30)
+        sc.add(a)
+        sc.timeline = Sequential(*(morph + run if after else run + morph))
+        return sc
+
+    with pytest.raises(NotImplementedError) as refused:
+        scene(False).to_wire()
+    text = str(refused.value)
+    assert "an updater changes the stroke opacity of" in text and "`.animate`" not in text, text
+    assert text.endswith("add the updater after the morph"), text
+    assert scene(True).to_wire()
+
+
+def test_compare_paint_takes_a_drawn_stroke_where_the_release_draws_none_for_a_difference() -> None:
+    """A stroke of width 4 at alpha 1 where the release's has no width (alpha 1) is drawn
+    where Manim draws none: a difference; one of no width on both sides is not compared."""
+    import numpy as np
+
+    want = np.array([1, 1, 1, 0.5, 1, 1, 1, 1.0, 0.0])
+    with pytest.raises(AssertionError):
+        morph_golden.compare_paint(np.array([1, 1, 1, 0.5, 1, 1, 1, 1.0, 4.0]), want, "drawn")
+    with pytest.raises(AssertionError):
+        morph_golden.compare_paint(np.array([1, 1, 1, 0.5, 1, 1, 1, 1.0, 4.0]), np.r_[want[:7], 0.0, 0.0], "drawn")
+    morph_golden.compare_paint(np.array([1, 1, 1, 0.5, 1, 1, 1, 0.3, 0.0]), want, "none")
 
 
 LAST = ["Write by its default lag over three, then the square written last repeated: half fill and stroke",
