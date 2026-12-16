@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import re
 import subprocess
 import sys
@@ -601,6 +602,18 @@ RELEASE_PRESENCE = [False] * 12 + [True] * 12  # the dot on the scene's list: Wa
 # the dot on the scene's list: FadeOut(dot) (its first frame, nine frames: on; its after-loop call, after the
 # clean-up that removes it: off), then Wait(1) (off)
 RELEASE_REMOVAL = [True] * 10 + [False] * 13
+# the same fade, a one-frame wait (its entry, its first frame, its after-loop call), then add(dot) and Wait(1)
+RELEASE_READDED_APART = [True] * 10 + [False] + [False] * 3 + [True] * 12
+# the fade of a dot whose visibility also reads time + k > 0.5, a frozen one-frame wait (no call), k set to 0 at
+# once, then Wait(1): on the scene's list and that predicate
+RELEASE_REMOVAL_TIMED_FROZEN = [True] * 10 + [False] + [False] * 12
+# time + t: t ramped to 1 (linear, one second), a frozen one-frame wait (no call), t ramped to 2, Wait(0.5)
+RELEASE_BETWEEN_FROZEN = [0.0, 0.2, 0.4, 0.6000000000000001, 0.8, 1.0, 1.2000000000000002, 1.4, 1.6,
+                          1.7999999999999998, 2.0,
+                          2.0999999999999996, 2.3, 2.5, 2.7, 2.9000000000000004, 3.1000000000000005, 3.3000000000000007,
+                          3.500000000000001, 3.7000000000000006, 3.9000000000000004, 4.1000000000000005,
+                          4.1000000000000005, 4.1000000000000005, 4.200000000000001, 4.300000000000001, 4.4,
+                          4.500000000000001, 4.600000000000001]
 RELEASE_TIME_LEFT_DO = 0.9999999999999999  # time + t in the code between the one-second wait and the play
 # time + t at each call Manim makes to the updater over the first wait (its entry, its first frame, nine frames,
 # its after-loop call), then over the play that ramps t (linear: its first frame, nine frames, its after-loop call)
@@ -608,6 +621,10 @@ RELEASE_TIME_LEFT_U = [0.0, 0.0, 0.1, 0.2, 0.30000000000000004, 0.4, 0.5, 0.6, 0
                        0.8999999999999999, 0.9999999999999999,
                        0.9999999999999999, 1.2, 1.4, 1.6, 1.8000000000000003, 2.0, 2.2, 2.4000000000000004,
                        2.6000000000000005, 2.8000000000000007, 3.0000000000000004]
+# the same calls reading time * t
+RELEASE_TIME_LEFT_MUL = [0.0] * 13 + [0.10999999999999999, 0.24, 0.39000000000000007, 0.56, 0.7500000000000001,
+                                      0.9600000000000003, 1.1900000000000004, 1.4400000000000004, 1.7100000000000006,
+                                      2.0000000000000004]
 RELEASE_FADE = [  # (fill, stroke) of the square: set_fill(opacity=0.5), FadeOut, Wait(0.5); all linear, 1 s
     (1.0, 1.0), (0.9500000000000001, 1.0), (0.9, 1.0), (0.85, 1.0), (0.8, 1.0), (0.75, 1.0), (0.7, 1.0),
     (0.6499999999999999, 1.0), (0.6, 1.0), (0.55, 1.0), (0.5, 1.0),
@@ -650,17 +667,20 @@ def test_a_read_of_presence_follows_what_the_compile_generates_and_matches_the_r
     assert (after.side, after.at, after.value[0]) == ("left", 9, 0.0)
 
 
-def _removal_scene(then: str | None = None):
+def _removal_scene(then: str | None = None, timed: bool = False):
     """The dot of `_presence_scene`, on the scene's list from the start, faded out (linear, one second) and so
     removed at the fade's end, then a one-second wait. With `then` "set", the tracker its `visible` reads is set
-    at once to 0 right after the fade; "apart", a frame later."""
+    at once to 0 right after the fade; "apart", a frame later; "frozen", after a frozen one-frame wait. With
+    `timed`, its visibility reads time() + k > 0.5."""
+    from palladion.expr import time
+
     from palladion import FadeOut
     from palladion.rate import linear
 
     k = ValueTracker(1.0, key="k")
     dot, m = Dot(), Dot()
     dot.node.key, m.node.key = "dot", "m"
-    dot.visible = k.get_value() > 0.5
+    dot.visible = (time() + k.get_value() > 0.5) if timed else (k.get_value() > 0.5)
     seen = []
 
     def look(mob, dt):
@@ -671,7 +691,8 @@ def _removal_scene(then: str | None = None):
     m.add_updater(look)
     tl = [FadeOut(dot, run_time=1.0, rate_func=linear)]
     if then is not None:
-        tl += ([Wait(0.1)] if then == "apart" else []) + [k.animate(run_time=0).set_value(0.0)]
+        gap = {"apart": [Wait(0.1)], "frozen": [Wait(0.1, frozen_frame=True)]}.get(then, [])
+        tl += gap + [k.animate(run_time=0).set_value(0.0)]
     return _scene(dot, m, k, timeline=Sequential(*tl, Wait(1.0))), seen
 
 
@@ -697,14 +718,119 @@ def test_a_read_between_a_clean_up_and_a_set_at_its_frame_is_refused_and_its_rem
                         r"the end of a play at frame 10, before this call, and the change at once of value of "
                         r"Tracker\['k'\] at test_bake_served\.py:\d+ changes it after this call at that frame, so the "
                         r"value this call reads is the value at neither frame; the bake records numbers each frame\. "
-                        r"Put a Wait of one frame between the end of that play and that change \(it delays that "
-                        r"change, and everything after it, by one frame\)\." + _FIX, str(e.value)), str(e.value)
+                        r"Put a Wait of one frame between this call and that change \(it delays that change, and "
+                        r"everything after it, by one frame\)\." + _FIX, str(e.value)), str(e.value)
     s, seen = _removal_scene(then="apart")
     _built(pld_ir, s, tmp_path)
     assert seen[:11] == RELEASE_REMOVAL[:11]  # the fade's calls, its after-loop call's after the clean-up
 
 
-def _time_left(clock: str, remedy: bool = False):
+_FROZEN = (r"Put a frozen wait of one frame, Wait\(1 / fps, frozen_frame=True\), between {where} \(it delays {what}, "
+           r"and everything after it, by one frame, and no updater runs in that frame: a dt-updater is called once "
+           r"less, which leaves a lasting offset where it adds up its dt\)\.")
+
+
+def test_a_clean_up_and_a_set_where_the_value_reads_the_time_has_the_frozen_wait_remedy(pld_ir, tmp_path):
+    """Where the value read also follows the time, a plain wait's remedy leaves the set right after that wait's
+    after-loop call, which reads the value between two frames again: the one remedy is a frozen wait, where Manim
+    calls no updater. It builds with the same updater, and reads what CE 0.20.1 reads with that remedy."""
+    s, _ = _removal_scene(then="set", timed=True)
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at .* is a clean-up at the end of a play at frame 10, "
+                        r"before this call, .* so the value this call reads is the value at neither frame; the bake "
+                        r"records numbers each frame\. "
+                        + _FROZEN.format(where="this call and that change", what="that change") + _FIX,
+                        str(e.value)), str(e.value)
+    s, seen = _removal_scene(then="frozen", timed=True)
+    _built(pld_ir, s, tmp_path)
+    assert seen == RELEASE_REMOVAL_TIMED_FROZEN
+
+
+def _readded(apart: bool, reads: bool = True):
+    """A dot faded out (linear, one second), so removed in the fade's clean-up, and added back at once after it
+    (`apart`: a frame later), then a one-second wait; another object's updater reads whether the dot shows (with
+    `reads`; else it reads nothing of the dot)."""
+    from palladion import Add, FadeOut
+    from palladion.rate import linear
+
+    dot, m = Dot(), Dot()
+    dot.node.key, m.node.key = "dot", "m"
+    seen = []
+
+    def look(mob, dt):
+        on = bool(dot.visible) if reads else True
+        seen.append(on)
+        mob.set_x(1.0 if on else 0.0)
+
+    m.add_updater(look)
+    tl = [FadeOut(dot, run_time=1.0, rate_func=linear), *([Wait(0.1)] if apart else []), Add(dot), Wait(1.0)]
+    return _scene(dot, m, timeline=Sequential(*tl)), seen
+
+
+def test_a_clean_up_a_same_frame_add_hides_is_refused_where_a_call_reads_between_them(pld_ir, tmp_path):
+    """The compile merges the fade's removal and the add at one instant and keeps the add: the package never shows
+    the dot gone, which the fade's after-loop call sees (CE 0.20.1). That call is refused, the facts first; a scene
+    that reads nothing there builds; the remedy, a frame between, builds and reads what CE reads."""
+    s, _ = _readded(apart=False)
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ .*, which reads visible "
+                        r"of Dot\['dot'\], the change at once of visible of Dot\['dot'\] at test_bake_served\.py:\d+ "
+                        r"is a clean-up at the end of a play at frame 10, before this call, and the change at once of "
+                        r"visible of Dot\['dot'\] at test_bake_served\.py:\d+ changes it after this call at that "
+                        r"frame, so the value this call reads is the value at neither frame; the bake records numbers "
+                        r"each frame\. Put a Wait of one frame between this call and that change \(it delays that "
+                        r"change, and everything after it, by one frame\)\." + _FIX, str(e.value)), str(e.value)
+    s, seen = _readded(apart=False, reads=False)
+    _built(pld_ir, s, tmp_path, "unread")
+    assert seen
+    s, seen = _readded(apart=True)
+    _built(pld_ir, s, tmp_path, "apart")
+    assert seen == RELEASE_READDED_APART
+
+
+def _back_to_back_timed(frozen: bool):
+    """u = time() + t, t ramped to 1 and then to 2 (linear, one second each; `frozen`: a frozen one-frame wait
+    between), then a half-second wait; a dt-updater reads u."""
+    from palladion.expr import time
+    from palladion.rate import linear
+
+    t = ValueTracker(0.0, key="t")
+    u = ValueTracker(time() + t.get_value(), key="u")
+    d = Dot()
+    d.node.key = "d"
+    seen = []
+
+    def look(m, dt):
+        seen.append(float(u.get_value()))
+        m.set_x(0.0)
+
+    d.add_updater(look)
+    gap = [Wait(0.1, frozen_frame=True)] if frozen else []
+    tl = [t.animate(run_time=1.0, rate_func=linear).set_value(1.0), *gap,
+          t.animate(run_time=1.0, rate_func=linear).set_value(2.0), Wait(0.5)]
+    return _scene(d, u, t, timeline=Sequential(*tl)), seen
+
+
+def test_back_to_back_animations_of_a_value_that_reads_the_time_have_the_frozen_wait_remedy(pld_ir, tmp_path):
+    """A plain wait between the two animations leaves the second starting right after that wait's after-loop call,
+    which reads time + t between two frames: the one remedy is a frozen wait. It builds with the same updater, and
+    reads what CE 0.20.1 reads with that remedy."""
+    s, _ = _back_to_back_timed(frozen=False)
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(r".*BAKE_ANIMATED_READ: .*reads value of Tracker\['u'\], at frame 10 the animation of value of "
+                        r"Tracker\['t'\] at .* ends and the animation of value of Tracker\['t'\] at .* changes it, and "
+                        r"this call stands between the two; the bake records numbers each frame\. "
+                        + _FROZEN.format(where="the two animations", what="the second") + _FIX,
+                        str(e.value)), str(e.value)
+    s, seen = _back_to_back_timed(frozen=True)
+    _built(pld_ir, s, tmp_path)
+    assert seen == pytest.approx(RELEASE_BETWEEN_FROZEN, abs=1e-12)
+
+
+def _time_left(clock: str, remedy: bool = False, mul: bool = False):
     """u = time() + t, t a tracker at 0 that a play (linear) starts to move right after a one-second wait; read by
     the code between the wait and the play (a `Do`, on the default clock), or by a dt-updater (Manim's clock). The
     remedy: the time read from a tracker of its own and t from its own, and the two added."""
@@ -712,14 +838,17 @@ def _time_left(clock: str, remedy: bool = False):
     from palladion.rate import linear
 
     t = ValueTracker(0.0, key="t")
-    u = ValueTracker(time() + t.get_value(), key="u")
+    u = ValueTracker(time() * t.get_value() if mul else time() + t.get_value(), key="u")
     now = ValueTracker(time(), key="now")
     d = Dot()
     d.node.key = "d"
     seen = []
 
     def read():
-        return float(now.get_value()) + float(t.get_value()) if remedy else float(u.get_value())
+        if not remedy:
+            return float(u.get_value())
+        a, b = float(now.get_value()), float(t.get_value())
+        return a * b if mul else a + b
 
     between = []
     if clock == "exact":
@@ -741,8 +870,7 @@ def test_a_read_of_time_where_a_change_starts_is_refused_not_taken_from_the_fram
     but time 1.0 with t before the change (the release: 0.9999999999999999). That value is no frame's, and the
     read is refused by name, with its one remedy."""
     s, seen = _time_left(clock)
-    remedy = (r"Read the time from a ValueTracker of its own, ValueTracker\(time\(\)\) added to the scene, with "
-              r"get_value\(\), and the rest of the value from a ValueTracker without the time, and add the two\.")
+    remedy = _TIME_CHANGE
     with bake.forced(s), pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .*reads value of "
                                                               r"Tracker\['u'\], it follows the scene's time, "
                                                               r"which runs on from frame 9 to frame 10, and the "
@@ -753,6 +881,28 @@ def test_a_read_of_time_where_a_change_starts_is_refused_not_taken_from_the_fram
         bake.record(s)
     if clock == "exact":
         assert seen == []  # the Do read nothing
+
+
+_TIME_CHANGE = (r"Read the time from a ValueTracker of its own, ValueTracker\(time\(\)\) added to the scene, and the "
+                r"rest of the value from ValueTrackers without the time, each with get_value\(\), and compute the "
+                r"value from those reads as its expression does\.")
+
+
+@pytest.mark.parametrize("clock", ["exact", "manim"], ids=["a Do", "an after-loop call"])
+def test_a_product_of_time_is_recomputed_from_the_two_reads_and_reads_the_releases_values(pld_ir, tmp_path, clock):
+    """u = time() * t: refused where t starts to change, with the one remedy, which computes the value from the two
+    reads as the expression does (a product here, not a sum); it builds and reads CE 0.20.1's time * t."""
+    s, _ = _time_left(clock, mul=True)
+    with bake.forced(s), pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .*it follows the scene's time, "
+                                                              r".*; the bake records numbers each frame\. "
+                                                              + _TIME_CHANGE):
+        bake.record(s)
+    s, seen = _time_left(clock, remedy=True, mul=True)
+    _built(pld_ir, s, tmp_path)
+    if clock == "exact":
+        assert seen == [0.0]
+    else:
+        assert seen[:len(RELEASE_TIME_LEFT_MUL)] == pytest.approx(RELEASE_TIME_LEFT_MUL, abs=1e-12)
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"], ids=["a Do", "an after-loop call"])
@@ -1092,6 +1242,97 @@ def test_the_runner_accepts_a_package_built_from_provided_samples(pld_ir, tmp_pa
     assert status == runner.EXIT_ERROR
     assert report["diagnostic"]["code"] == "BAKE_SERVED_READ_DIFFERS", report
     assert (out / "provided.pldn").read_bytes() == before  # a refused package is never published
+
+
+def test_a_run_that_cannot_publish_its_package_fails_by_name_and_leaves_no_staging(pld_ir, tmp_path, monkeypatch):
+    """The package accepted at its sibling path, and a directory where it is to be published: `os.replace` fails,
+    and the run ends as a failure with a report naming the error (no traceback past the run), the directory as it
+    was, and no staging file left."""
+    import runpy
+
+    from palladion import runner
+
+    def build(self, wire, package):
+        return subprocess.run([pld_ir, "build", "/dev/stdin", "-o", str(package)], input=wire,
+                              capture_output=True).returncode == 0
+
+    monkeypatch.setattr(runner.Runner, "build", build)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "m1b"}))
+    script = tmp_path / "provided.py"
+    script.write_text(_RUNNER_SCRIPT)
+    monkeypatch.setattr(sys, "argv", [str(script), "true"])
+    scene = runpy.run_path(str(script))["scene"]
+    out = tmp_path / "out"
+    (out / "provided.pldn").mkdir(parents=True)
+    (out / "provided.pldn" / "kept").write_text("a directory in the package's place")
+    with bake.forced(scene):
+        status = runner.run(scene, ["--out", str(out)], script=script)
+    report = json.loads((out / "report.json").read_text())
+    assert status == runner.EXIT_ERROR, report
+    assert report["status"] == runner.EXIT_ERROR
+    assert report["publish_error"].startswith(f"publishing {out / 'provided.pldn'}: "), report
+    assert (out / "provided.pldn" / "kept").read_text() == "a directory in the package's place"
+    assert [p.name for p in out.iterdir() if "staging" in p.name] == []
+
+
+def _sparse():
+    """t ramped over 30 s (linear), read by a dt-updater only at its first five calls and its last five: the
+    served values fall on frames 0-4 and 296-300, with a long gap between."""
+    from palladion.rate import linear
+
+    t = ValueTracker(0.0, key="t")
+    d = Dot()
+    d.node.key = "d"
+    calls = []
+
+    def look(m, dt):
+        calls.append(None)
+        n = len(calls)
+        m.set_x(t.get_value() if n <= 5 or n > 297 else 0.0)
+
+    d.add_updater(look)
+    return _scene(d, timeline=Sequential(t.animate(run_time=30.0, rate_func=linear).set_value(1.0)))
+
+
+def test_verify_evaluates_only_frames_that_hold_checks_with_the_same_verdicts(pld_ir, tmp_path, monkeypatch):
+    """The frames between two that hold checks are not evaluated where the gap is longer than a process start
+    costs: no gap frame is asked of `pld-ir evaluate`. Split or evaluated whole, the checks are the same: the
+    package verifies, and a value off by its last bit fails with the same message."""
+    got, ev = _built(pld_ir, _sparse(), tmp_path)
+    ats = sorted({v.at for v in got.served})
+    assert ats[0] <= 4 and ats[-1] >= 296 and not any(10 <= a <= 290 for a in ats), ats
+    asked = []
+    real = bake._evaluated_lines
+
+    def recorded(exe, package, frames=None):
+        asked.append(frames)
+        return real(exe, package, frames)
+
+    monkeypatch.setattr(bake, "_evaluated_lines", recorded)
+    bake.verify(got, ev.package)
+    assert len(asked) == 2 and not any(a <= f < b for a, b in asked for f in range(ats[0] + 1, ats[-1])
+                                       if f not in ats), asked
+    late = max(got.served, key=lambda v: v.at)
+    bad = dataclasses.replace(got, served=tuple(
+        dataclasses.replace(v, value=(math.nextafter(v.value[0], math.inf), *v.value[1:])) if v is late else v
+        for v in got.served))
+    messages = []
+    for gap in (bake._GAP_FRAMES, 10 ** 9):  # split, then one range over the whole span
+        monkeypatch.setattr(bake, "_GAP_FRAMES", gap)
+        bake.verify(got, ev.package)
+        with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS") as e:
+            bake.verify(bad, ev.package)
+        messages.append(str(e.value))
+    assert messages[0] == messages[1]
+    assert asked[-1] == (ats[0], ats[-1] + 1)  # unsplit: the whole span, in one process
+
+
+def test_the_runs_of_frames_verify_evaluates():
+    g = bake._GAP_FRAMES
+    far = 4 + 2 * g + 3  # g + 1 frames past the first run's end: a run of its own
+    assert bake._runs([3, 3, 4, 4 + g + 1, 4 + g + 1, far]) == [(3, 4 + g + 2), (far, far + 1)]
+    assert bake._runs([0, 5]) == [(0, 6)] and bake._runs([7]) == [(7, 8)]
 
 
 def test_a_package_shorter_than_the_served_frames_fails_by_name(pld_ir, tmp_path):
