@@ -58,9 +58,50 @@ struct MotionLimit {
 struct Index {
     const World& world;
     vector<vector<Bounds>> normals;
-    explicit Index(const World& v):world(v) {
+    // Heap order above a uniform cut. These are just normal bounds:
+    // the geometry BVH, primitive keys and vertices remain resident.
+    struct Short {
+        array<int16_t,6> data;
+        void set(Bounds b) {
+            auto down=[](double x){return int16_t(floor(x*32766));};
+            auto up=[](double x){return int16_t(ceil(x*32766));};
+            assert(max(peak(b.lo),peak(b.hi))<=1.000001);
+            data={down(b.lo.x),down(b.lo.y),down(b.lo.z),up(b.hi.x),up(b.hi.y),up(b.hi.z)};
+        }
+        Bounds get() const {
+            auto p=[&](int j){return V{double(data[j]),double(data[j+1]),double(data[j+2])}/32766;};
+            return {p(0),p(3)};
+        }
+    };
+    vector<vector<Short>> shortTree;
+    I storage=0;
+    explicit Index(const World& v,int cutoff=6):world(v) {
         I faces=0,nodes=0;
         for(auto& d:v.draws) {
+            if(cutoff>6) {
+                size_t leaves=1;
+                while(leaves*cutoff<d.faces.size()) leaves*=2;
+                auto& packed=shortTree.emplace_back(2*leaves-1);
+                auto build=[&](auto&& self,int i,size_t slot)->Bounds {
+                    Bounds n;
+                    auto& b=d.boxes[i];
+                    if(slot<leaves-1) {
+                        assert(b.right);
+                        auto l=self(self,i+1,slot*2+1),r=self(self,b.right,slot*2+2);
+                        n.add(l.lo); n.add(l.hi); n.add(r.lo); n.add(r.hi);
+                    } else {
+                        for(int j=b.begin;j<b.end;j++) {
+                            ++faces;
+                            for(int h:d.faces[j]) n.add(d.verts[h].n);
+                        }
+                    }
+                    packed.at(slot).set(n);
+                    return n;
+                };
+                build(build,0,0);
+                nodes+=packed.size();
+                continue;
+            }
             auto& bounds=normals.emplace_back(d.boxes.size());
             for(int i=int(d.boxes.size())-1;i>=0;--i) {
                 auto& b=d.boxes[i];
@@ -76,10 +117,11 @@ struct Index {
             }
             nodes+=bounds.size();
         }
-        cout<<"setup faces="<<faces<<" nodes="<<nodes<<" normalBoxBytes="<<nodes*sizeof(Bounds)<<endl;
+        storage=nodes*(shortTree.empty()?sizeof(Bounds):sizeof(Short));
+        cout<<"setup faces="<<faces<<" nodes="<<nodes<<" normalBoxBytes="<<storage<<endl;
     }
 
-    Plan collect(int width,int frame,double rough,int leaf=6) const {
+    Plan collect(int width,int frame,double rough) const {
         Plan p(width);
         Camera mid(world,width,frame+.25),start(world,width,frame),end(world,width,frame+.5);
         for(auto& pose:mid.poses) {
@@ -138,11 +180,17 @@ struct Index {
                     ++p.work.writes;
                 }
             };
-            auto visit=[&](auto&& self,int i)->void {
+            auto visit=[&](auto&& self,int i,size_t key)->void {
                 auto& b=d.boxes[i];
                 ++p.work.visits;
-                if(!possible({b.lo,b.hi},normals[d.id-1][i])) return;
-                if(b.right && b.end-b.begin>leaf) {self(self,i+1);self(self,b.right);return;}
+                bool packed=!shortTree.empty();
+                auto n=packed?shortTree[d.id-1].at(key).get():normals[d.id-1][i];
+                if(!possible({b.lo,b.hi},n)) return;
+                if(packed ? key*2+1<shortTree[d.id-1].size() : b.right!=0) {
+                    self(self,i+1,key*2+1);
+                    self(self,b.right,key*2+2);
+                    return;
+                }
                 ++p.work.leaves;
                 for(int j=b.begin;j<b.end;j++) {
                     Bounds xyz,n;
@@ -151,7 +199,7 @@ struct Index {
                     if(possible(xyz,n)) emit(d.faces[j]);
                 }
             };
-            visit(visit,0);
+            visit(visit,0,0);
         }
         return p;
     }

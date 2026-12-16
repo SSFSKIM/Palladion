@@ -1,5 +1,6 @@
 #include "cones.h"
 #include "trace.h"
+#include "confirm.h"
 
 void check(const Index& index) {
     I checked=0;
@@ -36,6 +37,24 @@ void check(const Index& index) {
     }
     cout<<"verified core witnesses="<<checked<<endl;
     assert(checked>10);
+    Budget cost;
+    auto peakPixel=directed(index.world,134,61,17,.1,1u<<7,16,.5,false,cost);
+    cout<<"f17 pilot "<<peak(peakPixel.shine)<<" vs dense 0.76982473"<<endl;
+    if(abs(peak(peakPixel.shine)-.76982473)>.1) throw runtime_error("missed torus glint");
+}
+void compare(const Index& index) {
+    Index compact(index.world,64);
+    if(compact.storage>=index.storage/10) throw runtime_error("no compact directory");
+    for(int f:{17,51}) for(double r:{.10,.065}) {
+        Plan a=index.collect(320,f,r), b=compact.collect(320,f,r);
+        I more=0;
+        for(size_t i=0;i<a.map.size();i++) {
+            if(a.map[i]&~b.map[i]) throw runtime_error("discarded full-tree candidate");
+            more+=a.map[i]!=b.map[i];
+        }
+        cout<<"compact f="<<f<<" r="<<r<<" extra="<<more<<" ";
+        b.report("tree");
+    }
 }
 int main(int argc,char** argv) {
     if(argc!=2) return 2;
@@ -45,6 +64,8 @@ int main(int argc,char** argv) {
     string cmd=argv[1];
     try {
         if(cmd=="check") check(index);
+        else if(cmd=="compact") compare(index);
+        else if(cmd=="confirm") confirm(index);
         else if(cmd=="score") {
             score(index,17,.10);
             score(index,51,.065);

@@ -60,6 +60,8 @@ struct Trace {
         };
         if(n==4) {
             sample(.375,.125,.25);sample(.875,.375,.25);sample(.125,.625,.25);sample(.625,.875,.25);
+        } else if(n==16) {
+            for(int i=0;i<4;i++) for(int j=0;j<4;j++) sample((i+.5)/4,(j+.5)/4,1./16);
         } else if(n==1) {
             sample(fmod(.5+phase*.7548776662466927,1.),fmod(.5+phase*.5698402909980532,1.),1);
         } else {
@@ -77,7 +79,7 @@ struct Trace {
     Image expose(const World& w,int x,int y,int frame,double rough,int n,int times,bool direct,unsigned mask) {
         Image state;
         for(int i=0;i<times;i++)
-            state.add(at(w,x,y,frame+.5*(i+(n==4?0:.5))/times,rough,n,2*i+1,direct,mask),1./times);
+            state.add(at(w,x,y,frame+.5*(i+(n==4||n==16?0:.5))/times,rough,n,2*i+1,direct,mask),1./times);
         return state;
     }
 };
