@@ -43,10 +43,10 @@ def test_an_idiom_class_raises_when_called_or_subclassed_and_answers_isinstance(
 
 
 def test_manims_animation_is_an_idiom_that_answers_for_the_sdks_base():
-    """`palladion.Animation` raises, naming `.animate` and V5's progress form; it answers
-    isinstance and issubclass for the timeline's base, so a check written against
-    Manim's name holds for every leaf."""
-    _raises(lambda: palladion.Animation(VMobject()), "mob.animate", "V5")
+    """`palladion.Animation` raises, naming `.animate` and that a traced custom animation is
+    not a form here yet; it answers isinstance and issubclass for the timeline's base, so a
+    check written against Manim's name holds for every leaf."""
+    _raises(lambda: palladion.Animation(VMobject()), "mob.animate", "not a form here yet")
     _raises(lambda: type("Mine", (palladion.Animation,), {}), "mob.animate")
     assert isinstance(Wait(), palladion.Animation) and issubclass(Wait, palladion.Animation)
     assert isinstance(palladion.FadeIn(VMobject()), palladion.Animation)

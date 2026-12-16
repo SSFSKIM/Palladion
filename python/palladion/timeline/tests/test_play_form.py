@@ -348,7 +348,7 @@ def test_any_refusal_on_manims_clock_falls_back_to_what_the_exact_clock_builds_b
     given, the play form builds what `frame_clock="exact"` builds, the same bytes, named."""
     want = _played(frame_clock="exact").to_wire()
     for make in (lambda: NotImplementedError("a lowering Manim's clock lacks"),
-                 lambda: DiagnosticError("MANIM_FORM_UNSUPPORTED", "a shape Manim's clock refuses")):
+                 lambda: DiagnosticError("MANIM_IDIOM", "a shape Manim's clock refuses")):
         with monkeypatch.context() as m:
             _refusing(m, make)
             s = _played()
@@ -378,7 +378,7 @@ def test_a_named_refusal_with_a_builtin_second_base_falls_back_where_the_bare_bu
     Named = type("Named", (DiagnosticError, builtin), {})
     want = _played(frame_clock="exact").to_wire()
     with monkeypatch.context() as m:
-        _refusing(m, lambda: Named("MANIM_FORM_UNSUPPORTED", "a shape Manim's clock refuses"))
+        _refusing(m, lambda: Named("MANIM_IDIOM", "a shape Manim's clock refuses"))
         s = _played()
         with pytest.warns(FrameClockWarning):
             got = s.to_wire()

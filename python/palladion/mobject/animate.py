@@ -289,9 +289,11 @@ class AnimationBuilder(Animation):
                 if k in _MORPH_ARGS:  # Manim's `.animate` is a Transform to the changed copy, which takes these
                     h = self.mobjects[0]
                     raise TypeError(f".animate({k}=...): `.animate(...)` takes {', '.join(ANIMATION_ARGS)}; {k} is "
-                                    f"Transform's: write Transform({h!r}, {h!r}.copy().<method>(...), {k}=...) "
+                                    f"Transform's: write ReplacementTransform({h!r}, {h!r}.copy().<method>(...), "
+                                    f"{k}=...) "
                                     "instead, the chain's methods on the copy in the order written, which morphs to "
-                                    "the changed copy as Manim's `.animate` does")
+                                    "the changed copy as Manim's `.animate` does; the copy is what is on screen after "
+                                    "it")
                 raise TypeError(f".animate({k}=...): `.animate(...)` takes {', '.join(ANIMATION_ARGS)}; {k} belongs to "
                                 "another animation: write that animation instead")
         if "run_time" in kwargs:
@@ -349,6 +351,7 @@ class AnimationBuilder(Animation):
             return self
 
         self._sealed = True
+        update.__code__ = update.__code__.replace(co_name=name)  # read as the author's method (`_caller_name`)
         return update
 
     def _pose_members(self, name: str, args, kwargs) -> None:
@@ -1214,9 +1217,11 @@ class _View:
             h = self._real
             raise NotImplementedError(f"`.animate.{_caller_name()}` of {h!r} about an axis other than OUT turns "
                                       "it out of the plane, which Manim interpolates along chords: write "
-                                      f"Transform({h!r}, {h!r}.copy().{_caller_name()}(angle, axis)) instead, the "
-                                      "chain's other methods on the copy in the order written, which moves each point "
-                                      "along its chord as Manim's `.animate` does")
+                                      f"ReplacementTransform({h!r}, {h!r}.copy().{_caller_name()}(angle, axis)) "
+                                      "instead, "
+                                      "the chain's other methods on the copy in the order written, which moves each "
+                                      "point along its chord as Manim's `.animate` does; the copy is what is on screen "
+                                      "after it")
         self._vs.turning.append(a if axis_[2] > 0 else -a)
         try:
             return super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
@@ -1871,6 +1876,7 @@ class Always:
             method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
             return self
 
+        update.__code__ = update.__code__.replace(co_name=name)  # read as the author's method (`_caller_name`)
         return update
 
 
