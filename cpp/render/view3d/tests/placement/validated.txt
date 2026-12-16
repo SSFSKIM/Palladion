@@ -1,0 +1,125 @@
+[ RUN      ] Placement.Flat
+[gpu-battery] lavapipe: device llvmpipe (LLVM 20.1.8, 256 bits), driver llvmpipe Mesa 25.3.6 (LLVM 20.1.8), api Vulkan 1.4.328 (as the device reports them)
+composite: 0 active tiles, 3686400 run bytes, unit reservation 81549056
+attempt=1 recycle=0 views=8 draws=104 triangles=7947552 stream=29172 charge=87503104 overflow=0
+mode=2 shared=0 attempts=1 nodes=1386681 retained=0 tails=65986 triangles=7947552 draws=104 counters 347653 962755 194645 0 0 0 0 0 1386681 1433401 1379641 68 0 8 0 86325
+composite: 0 active tiles, 3686400 run bytes, unit reservation 81549056
+attempt=1 recycle=0 views=8 draws=104 triangles=7947552 stream=29172 charge=87503104 overflow=0
+mode=0 shared=0 attempts=1 nodes=1386681 retained=0 tails=65986 triangles=7947552 draws=104 counters 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+composite: 0 active tiles, 3686400 run bytes, unit reservation 81549056
+attempt=1 recycle=0 views=8 draws=104 triangles=8214144 stream=29172 charge=87503104 overflow=0
+mode=1 shared=0 attempts=1 nodes=2773362 retained=0 tails=65986 triangles=8214144 draws=104 counters 962755 0 0 0 0 0 0 0 1386681 1433401 0 0 0 8 0 0
+[       OK ] Placement.Flat (48413 ms)
+[  PASSED  ] 1 test.
+[ RUN      ] Placement.Source
+[gpu-battery] lavapipe: device llvmpipe (LLVM 20.1.8, 256 bits), driver llvmpipe Mesa 25.3.6 (LLVM 20.1.8), api Vulkan 1.4.328 (as the device reports them)
+composite: 0 active tiles, 3686400 run bytes, unit reservation 81549056
+attempt=1 recycle=0 views=8 draws=104 triangles=7947552 stream=29172 charge=87503104 overflow=0
+mode=2 shared=0 attempts=1 nodes=1387136 retained=0 tails=66056 triangles=7947552 draws=104 counters 347721 962883 194985 0 0 0 0 0 1387136 1432649 1380632 57 6 24 0 85984
+composite: 0 active tiles, 3686400 run bytes, unit reservation 81549056
+attempt=1 recycle=0 views=8 draws=104 triangles=7947552 stream=29172 charge=87503104 overflow=0
+mode=0 shared=0 attempts=1 nodes=1387136 retained=0 tails=66056 triangles=7947552 draws=104 counters 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+composite: 0 active tiles, 3686400 run bytes, unit reservation 81549056
+attempt=1 recycle=0 views=8 draws=104 triangles=8214144 stream=29172 charge=87503104 overflow=0
+mode=1 shared=0 attempts=1 nodes=2774272 retained=0 tails=66056 triangles=8214144 draws=104 counters 962883 0 0 0 0 0 0 0 1387136 1432649 0 0 6 24 0 0
+centre rms=0.189877 peak=13 xy=212,56 changed=2157 over1=240 linear=0.000500351
+raw rms=0.0221788 peak=1 xy=153,61 changed=85 over1=0 linear=6.37015e-06
+wins=2085 losses=13 worst regression=1 xy=216,75 centre/raw/lane 130 140 130 129 140 130 130 140 130
+composite: 0 active tiles, 3686400 run bytes, unit reservation 81549056
+attempt=1 recycle=0 views=8 draws=104 triangles=8214144 stream=29172 charge=87503104 overflow=0
+mode=4 shared=0 attempts=1 nodes=2774272 retained=0 tails=66056 triangles=8214144 draws=104 counters 962883 0 0 0 0 0 0 0 1387136 1432649 0 0 6 24 0 0
+lane Jacobian sensitivity words=2393 codes=0 peak=0
+centre rms=0.189877 peak=13 xy=212,56 changed=2157 over1=240 linear=0.000500355
+raw rms=0.0221788 peak=1 xy=153,61 changed=85 over1=0 linear=6.35802e-06
+wins=2085 losses=13 worst regression=1 xy=216,75 centre/raw/lane 130 140 130 129 140 130 130 140 130
+[       OK ] Placement.Source (54188 ms)
+[  PASSED  ] 1 test.
+[ RUN      ] Placement.Stress
+[gpu-battery] lavapipe: device llvmpipe (LLVM 20.1.8, 256 bits), driver llvmpipe Mesa 25.3.6 (LLVM 20.1.8), api Vulkan 1.4.328 (as the device reports them)
+composite: 0 active tiles, 3686400 run bytes, unit reservation 81549056
+attempt=1 recycle=0 views=8 draws=104 triangles=7947552 stream=29172 charge=87503104 overflow=0
+mode=2 shared=0 attempts=1 nodes=1386681 retained=0 tails=65986 triangles=7947552 draws=104 counters 347653 962755 194645 0 0 0 0 0 1386681 1433401 1379641 68 0 8 0 86325
+composite: 0 active tiles, 3686400 run bytes, unit reservation 81549056
+attempt=1 recycle=0 views=8 draws=104 triangles=7947552 stream=29172 charge=87503104 overflow=0
+mode=0 shared=0 attempts=1 nodes=1386681 retained=0 tails=65986 triangles=7947552 draws=104 counters 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+composite: 0 active tiles, 3686400 run bytes, unit reservation 81549056
+attempt=1 recycle=0 views=8 draws=104 triangles=8214144 stream=29172 charge=87503104 overflow=0
+mode=1 shared=0 attempts=1 nodes=2773362 retained=0 tails=65986 triangles=8214144 draws=104 counters 962755 0 0 0 0 0 0 0 1386681 1433401 0 0 0 8 0 0
+centre rms=1.11162 peak=92 xy=134,63 changed=1683 over1=368 linear=0.00557079
+raw rms=0.043368 peak=6 xy=176,103 changed=49 over1=12 linear=0.00030334
+wins=1666 losses=5 worst regression=1 xy=161,79 centre/raw/lane 159 133 163 159 133 162 159 133 163
+composite: 0 active tiles, 3686400 run bytes, unit reservation 81549056
+attempt=1 recycle=0 views=8 draws=104 triangles=8214144 stream=29172 charge=87503104 overflow=0
+mode=4 shared=0 attempts=1 nodes=2773362 retained=0 tails=65986 triangles=8214144 draws=104 counters 962755 0 0 0 0 0 0 0 1386681 1433401 0 0 0 8 0 0
+lane Jacobian sensitivity words=1821 codes=2 peak=1
+centre rms=1.11171 peak=92 xy=134,63 changed=1683 over1=368 linear=0.00557042
+raw rms=0.043368 peak=6 xy=176,103 changed=49 over1=12 linear=0.000302918
+wins=1666 losses=5 worst regression=1 xy=161,79 centre/raw/lane 159 133 163 159 133 162 159 133 163
+[       OK ] Placement.Stress (46947 ms)
+[  PASSED  ] 1 test.
+[ RUN      ] Placement.Retry
+[gpu-battery] lavapipe: device llvmpipe (LLVM 20.1.8, 256 bits), driver llvmpipe Mesa 25.3.6 (LLVM 20.1.8), api Vulkan 1.4.328 (as the device reports them)
+composite: 0 active tiles, 3686400 run bytes, unit reservation 82032384
+attempt=1 recycle=0 views=8 draws=112 triangles=7948224 stream=516476 charge=87986432 overflow=0
+mode=2 shared=0 attempts=1 nodes=1393721 retained=0 tails=67754 triangles=7948224 draws=112 counters 347653 962755 194645 0 0 0 0 0 1386681 1433401 1379641 68 0 8 0 86325
+composite: 0 active tiles, 3686400 run bytes, unit reservation 76201984
+attempt=1 recycle=1 views=9 draws=70 triangles=3365044 stream=211888 charge=84539392 overflow=0
+mode=2 shared=1 attempts=1 nodes=600383 retained=104183 tails=69997 triangles=3365044 draws=70 counters 347653 962755 194645 0 0 0 0 0 703678 715680 702798 14 0 1 0 46263
+composite: 0 active tiles, 3686400 run bytes, unit reservation 46711040
+overflow segment=0 pool=nodes demand=104183 records
+attempt=1 recycle=1 views=9 draws=70 triangles=3365044 stream=211888 charge=50984960 overflow=1
+attempt=2 recycle=1 views=9 draws=70 triangles=3365044 stream=64532 charge=53288960 overflow=0
+mode=2 shared=1 attempts=2 nodes=1200766 retained=104184 tails=92447 triangles=6730088 draws=140 counters 695306 1925510 389290 0 0 0 0 0 1407356 1431360 1405596 28 0 2 0 92526
+composite: 0 active tiles, 3686400 run bytes, unit reservation 82032640
+overflow segment=3 pool=nodes demand=174221 records
+attempt=1 recycle=0 views=8 draws=112 triangles=7948224 stream=516476 charge=87986432 overflow=1
+attempt=2 recycle=0 views=5 draws=70 triangles=4967640 stream=64532 charge=123928832 overflow=0
+mode=2 shared=0 attempts=2 nodes=2090850 retained=0 tails=101651 triangles=12915864 draws=182 counters 564975 1564475 316337 0 0 0 0 0 2253630 2329557 2242190 111 0 13 0 140465
+composite: 0 active tiles, 3686400 run bytes, unit reservation 82032384
+attempt=1 recycle=0 views=8 draws=112 triangles=7948224 stream=516476 charge=87986432 overflow=0
+mode=3 shared=0 attempts=1 nodes=1393721 retained=0 tails=67754 triangles=7948224 draws=112 counters 347653 962755 194645 0 0 0 0 0 1386681 1433401 1379641 0 0 8 0 86325
+post changed words=41 codes=1
+composite: 0 active tiles, 3686400 run bytes, unit reservation 46044928
+attempt=1 recycle=1 views=8 draws=16 triangles=65568 stream=8008 charge=46586112 overflow=0
+composite: 0 active tiles, 3686400 run bytes, unit reservation 76003584
+overflow segment=1 pool=nodes demand=18446744073709551615 records
+overflow segment=2 pool=nodes demand=18446744073709551615 records
+overflow segment=3 pool=nodes demand=18446744073709551615 records
+overflow segment=4 pool=nodes demand=18446744073709551615 records
+overflow segment=5 pool=nodes demand=18446744073709551615 records
+overflow segment=6 pool=nodes demand=18446744073709551615 records
+overflow segment=7 pool=nodes demand=18446744073709551615 records
+overflow segment=8 pool=nodes demand=18446744073709551615 records
+attempt=1 recycle=1 views=9 draws=9 triangles=8210 stream=11824 charge=84340992 overflow=1
+composite: 0 active tiles, 3686400 run bytes, unit reservation 46044928
+attempt=1 recycle=1 views=8 draws=16 triangles=65568 stream=8008 charge=46586112 overflow=0
+4097 hidden layers: rejected paired attempt, exact fresh fallback
+[       OK ] Placement.Retry (127238 ms)
+[  PASSED  ] 1 test.
+[ RUN      ] Placement.Foil
+[gpu-battery] lavapipe: device llvmpipe (LLVM 20.1.8, 256 bits), driver llvmpipe Mesa 25.3.6 (LLVM 20.1.8), api Vulkan 1.4.328 (as the device reports them)
+composite: 0 active tiles, 3686400 run bytes, unit reservation 46044928
+attempt=1 recycle=1 views=8 draws=16 triangles=32 stream=8008 charge=46586112 overflow=0
+composite: 0 active tiles, 3686400 run bytes, unit reservation 46044928
+attempt=1 recycle=1 views=8 draws=16 triangles=32 stream=8008 charge=46586112 overflow=0
+composite: 0 active tiles, 3686400 run bytes, unit reservation 46044928
+attempt=1 recycle=1 views=8 draws=16 triangles=32 stream=8008 charge=46586112 overflow=0
+composite: 0 active tiles, 3686400 run bytes, unit reservation 46044928
+attempt=1 recycle=1 views=8 draws=16 triangles=80 stream=8008 charge=46586112 overflow=0
+composite: 0 active tiles, 3686400 run bytes, unit reservation 76003584
+attempt=1 recycle=1 views=9 draws=9 triangles=18 stream=11824 charge=84340992 overflow=0
+composite: 0 active tiles, 3686400 run bytes, unit reservation 76005888
+overflow segment=1 pool=nodes demand=18446744073709551615 records
+overflow segment=2 pool=nodes demand=18446744073709551615 records
+overflow segment=3 pool=nodes demand=18446744073709551615 records
+overflow segment=4 pool=nodes demand=18446744073709551615 records
+overflow segment=5 pool=nodes demand=18446744073709551615 records
+overflow segment=6 pool=nodes demand=18446744073709551615 records
+overflow segment=7 pool=nodes demand=18446744073709551615 records
+overflow segment=8 pool=nodes demand=18446744073709551615 records
+attempt=1 recycle=1 views=9 draws=10 triangles=8212 stream=13988 charge=84343296 overflow=1
+composite: 0 active tiles, 3686400 run bytes, unit reservation 46046976
+attempt=1 recycle=1 views=8 draws=24 triangles=65584 stream=9932 charge=46588160 overflow=0
+foil red centre/raw/post/lane at 160,122 0 108 98 0 losses=40 clipped=160
+[       OK ] Placement.Foil (12748 ms)
+[  PASSED  ] 1 test.
