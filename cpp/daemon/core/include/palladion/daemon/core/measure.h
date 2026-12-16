@@ -26,6 +26,7 @@ struct MeasureInput {
   std::string_view font;
   std::string_view source;
   bool structure = false;  // also return the result's structure (wire::MeasureItem.structure)
+  double line_gap = 0.0;   // text: baseline to baseline in em; 0 is the face's own gap, keyed as before it
 };
 
 // A result's structure, as wire::MeasureStructure holds it (its comments are the

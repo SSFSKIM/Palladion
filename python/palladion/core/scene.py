@@ -1073,6 +1073,8 @@ class _Emitter:
         fb.TextStyleAddFontSize(b, float(st.font_size))
         fb.TextStyleAddWeight(b, int(st.weight))
         fb.TextStyleAddItalic(b, bool(st.italic))
+        if st.line_gap:  # unset, or 0 (the face's own gap): no field, the bytes a text without it always had
+            fb.TextStyleAddLineGap(b, float(st.line_gap))
         return fb.TextStyleEnd(b)
 
     def node(self, n: N.Node, parent: int) -> int:

@@ -410,6 +410,10 @@ table TextStyle {
   font_size:double (id: 1);    // frame units
   weight:ushort = 400 (id: 2);
   italic:bool (id: 3);
+  /// A Text's distance from one line's baseline to the next, in em (Manim's
+  /// `Text(line_spacing=s)` is (1 + s) * 0.75). Absent (0) sets the lines at the face's own
+  /// gap, as a text without it always was. Finite and not negative; an Equation ignores it.
+  line_gap:double (id: 4);
 }
 
 /// Text, typeset at build (K3); its outlines arrive in Baked.typeset.

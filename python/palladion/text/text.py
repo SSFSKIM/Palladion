@@ -65,41 +65,42 @@ _REMEDY = ("remove or change what gives the width (named above), or read the let
 # Manim's `Text(line_spacing=s)` (`mobject/text/text_mobject.py` of Manim CE 0.20.1): Pango sets line k at
 # `START_Y + k * (font_size + font_size * s) / 4.8`, the font at `font_size / 4.8` points (96 dpi), so its
 # baselines are (1 + s) · 0.75 em apart; `-1`, the default, is s = 0.3 (`DEFAULT_LINE_SPACING_SCALE`), 0.975 em.
-# The typesetter takes no other spacing, and sets a text's lines near that default, not at it: Typst's paragraph
-# leading of 0.3 em (`rust/palladion_typeset/src/math.rs`, `page_setup`) runs from one line's baseline to the
-# next line's cap height, so the baselines are 0.3 em plus the face's cap height apart: about 0.983 em in the
-# bundled regular face (cap height 683/1000) and 0.986 em in the bold (686/1000).
+# A spacing other than the default is the text's line gap (`TextStyle.line_gap`, that distance exactly); the
+# default sets none, so the lines take the face's own gap, as a text without it always did: Typst's leading of
+# 0.3 em (`rust/palladion_typeset/src/math.rs`, `page_setup`) from one line's baseline to the next line's cap
+# height, about 0.983 em in the bundled regular face (cap height 683/1000) and 0.986 em in the bold (686/1000).
 _MANIM_DEFAULT_LINE_SPACING = 0.3
 
 
-def _refuse_line_spacing(text: str, line_spacing) -> None:
-    """`line_spacing` other than Manim's default, on a text of more than one line, is refused by
-    name: the typesetter sets lines near the default gap only. On one line it moves nothing,
-    whatever it is, a value that varies included."""
+def _line_gap(text: str, line_spacing) -> float | None:
+    """The line gap `Text(text, line_spacing=...)` sets, in em: None on one line, where the
+    spacing moves nothing whatever it is, and for Manim's default; (1 + s) * 0.75 otherwise.
+    A spacing that varies, or one below -1 (each line set above the one before), is refused
+    by name."""
     if "\n" not in text:
-        return
+        return None
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.mobject.values import fold, is_expr
 
     lines = text.count("\n") + 1
     s = fold(line_spacing)  # a constant expression is the number it is
-    file, line = call_site()
     if is_expr(s):
+        file, line = call_site()
         raise DiagnosticError(
             "MANIM_FORM_UNSUPPORTED",
             f"Text(..., line_spacing=<an expression: {s._shown()}>) of a text of {lines} lines: a spacing that varies "
-            "would move its lines at each frame, and the typesetter sets a text's lines once, near Manim's default "
-            "gap, line_spacing 0.3, and at no other. Write the text without `line_spacing`, which sets its lines "
-            "about that default gap apart", file, line)
+            "would move its lines at each frame, and the typesetter sets a text's lines once, where it is made. Give "
+            "`line_spacing` a number (`tracker.base` for a tracker's value now)", file, line)
     if s in (-1, _MANIM_DEFAULT_LINE_SPACING):
-        return
+        return None
     s = float(s)
-    raise DiagnosticError(
-        "MANIM_FORM_UNSUPPORTED",
-        f"Text(..., line_spacing={line_spacing!r}) of a text of {lines} lines: Manim sets its lines "
-        f"(1 + line_spacing) x 0.75 em apart, baseline to baseline ({(1 + s) * 0.75:.4g} em here), and the typesetter "
-        "sets a text's lines only near Manim's default gap, line_spacing 0.3 (0.975 em in Manim; about 0.98 em "
-        "here). Write the text without `line_spacing`, which sets its lines about that default gap apart", file, line)
+    if not s > -1:
+        file, line = call_site()
+        raise DiagnosticError(
+            "MANIM_FORM_UNSUPPORTED",
+            f"Text(..., line_spacing={line_spacing!r}) of a text of {lines} lines: a spacing below -1 sets each line "
+            "above the one before, which the typesetter does not do. Give a spacing above -1", file, line)
+    return (1 + s) * 0.75
 
 def _where(site) -> str:
     return f"{site[0]}:{site[1]}"
@@ -115,7 +116,7 @@ class Text(GlyphTypeset):
 
     def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font: str = "", weight=NORMAL,
                  slant=NORMAL, line_spacing: float = -1, key: str | None = None):
-        _refuse_line_spacing(text, line_spacing)
+        line_gap = _line_gap(text, line_spacing)
         if weight not in WEIGHTS:
             raise ValueError(f"weight is one of {', '.join(WEIGHTS)}, not {weight!r}")
         if slant not in SLANTS:
@@ -123,7 +124,7 @@ class Text(GlyphTypeset):
         if not font_size > 0:
             raise ValueError("font_size must be greater than 0")
         style = TextStyle(font_family=font, font_size=font_size * EM_PER_FONT_SIZE, weight=WEIGHTS[weight],
-                          italic=slant in (ITALIC, OBLIQUE))
+                          italic=slant in (ITALIC, OBLIQUE), line_gap=line_gap)
         node = CoreText(text, style=style, key=key, type_name="Text")
         self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0))
         self.text, self._font_size = text, font_size

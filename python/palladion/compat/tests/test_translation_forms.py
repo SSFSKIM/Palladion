@@ -242,24 +242,92 @@ def test_a_bare_mobjects_colour_of_channels_with_an_expression_reads_back_and_bu
 
 # -- a text's line spacing ------------------------------------------------------------------
 
-def test_text_line_spacing_other_than_manims_default_is_refused_on_several_lines_naming_the_default() -> None:
+def test_text_line_spacing_sets_the_distance_between_its_baselines() -> None:
+    from palladion.mobject import RecordedBoxes
+
+    t = palladion.ValueTracker(0.5)
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+        # Manim's (1 + s) * 0.75 em, baseline to baseline: the text's line gap
+        spaced = palladion.Text("a\nb", line_spacing=0.8)
+        assert spaced.node.style.line_gap == pytest.approx(1.35)
+        assert palladion.Text("a\nb", line_spacing=palladion.expr.const(0.8)).node.style.line_gap == pytest.approx(1.35)
+        # Manim's default, given or not, and one line whatever its spacing: no gap, the face's own
+        plain = [palladion.Text("a\nb"), palladion.Text("a\nb", line_spacing=-1), palladion.Text("a\nb", line_spacing=0.3),
+                 palladion.Text("ab", line_spacing=0.8), palladion.Text("ab", line_spacing=t.get_value())]
+        assert all(m.node.style.line_gap is None for m in plain)
+        # a spacing that varies, or one below -1, is refused by name, never read
+        text = _refused(lambda: palladion.Text("a\nb", line_spacing=t.get_value()))
+        assert "varies" in text and "a number" in text, text
+        assert "above -1" in _refused(lambda: palladion.Text("a\nb", line_spacing=-1.5))
+        # the remedy, as worded
+        _builds(spaced, *plain, palladion.Text("a\nb", line_spacing=t.base))
+
+
+def test_a_multiline_text_without_a_spacing_writes_and_asks_the_bytes_it_always_did() -> None:
+    """Unset means unchanged: a default Text of several lines writes no line gap into its package's
+    TextStyle and sends none in its measure request, so both are the bytes they were before the
+    field existed, whether Manim's default is given or not."""
+    from palladion.client import wire_fb as w
+    from palladion.client.client import encode_measure, measure_item
+    from palladion.ir import container, schema_fb as fb
     from palladion.mobject import RecordedBoxes
 
     with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
-        text = _refused(lambda: palladion.Text("a\nb", line_spacing=0.8))
-        assert "1.35 em" in text and "without `line_spacing`" in text, text
-        assert "about 0.98 em" in text, text  # the typesetter's own gap, near Manim's default
-        t = palladion.ValueTracker(0.5)
-        text = _refused(lambda: palladion.Text("a\nb", line_spacing=t.get_value()))
-        assert "varies" in text and "without `line_spacing`" in text, text  # refused by name, never read
-        assert "1.35 em" in _refused(lambda: palladion.Text("a\nb", line_spacing=palladion.expr.const(0.8)))
-        # one line: the spacing moves nothing, whatever it is, so it builds; Manim's default, given or not, builds
-        made = [palladion.Text("ab", line_spacing=0.8), palladion.Text("ab", line_spacing=t.get_value()),
-                palladion.Text("a\nb", line_spacing=-1), palladion.Text("a\nb", line_spacing=0.3),
-                palladion.Text("a\nb", line_spacing=palladion.expr.const(0.3))]
-        # the remedy, as worded
-        made.append(palladion.Text("a\nb"))
-        _builds(*made)
+        made = [palladion.Text("one\ntwo"), palladion.Text("one\ntwo", line_spacing=-1),
+                palladion.Text("one\ntwo", line_spacing=0.3)]
+        scene = Scene()
+        scene.add(*made)
+        scene.timeline = Wait(0.5)
+        buf = scene.to_wire()
+    pkg = fb.ScenePackage.GetRootAs(container.read(buf).ir, 0)
+    nodes = [pkg.Composition().Nodes(i) for i in range(pkg.Composition().NodesLength())]
+    texts = [n for n in nodes if n.KindType() == fb.NodeKind.Text]
+    assert len(texts) == 3
+    for n in texts:
+        t = fb.Text()
+        t.Init(n.Kind().Bytes, n.Kind().Pos)
+        assert t.Style()._tab.Offset(12) == 0  # TextStyle's field 4, line_gap: absent
+    asked = [encode_measure([measure_item(m._request())]) for m in made]
+    assert asked[0] == asked[1] == asked[2]
+    assert w.MeasureRequest.GetRootAs(asked[0], 0).Items(0)._tab.Offset(18) == 0  # MeasureItem's line_gap: absent
+
+
+def test_an_explicit_line_gap_of_zero_is_unset_at_every_boundary() -> None:
+    """A direct SDK caller's `line_gap=0.0` (or -0.0) is the face's own gap: the package's TextStyle,
+    the measure request and the structure cache key are the unset text's."""
+    import dataclasses
+
+    from palladion.client.client import encode_measure, measure_item
+    from palladion.core import Text as CoreText
+    from palladion.core.nodes import TextStyle
+    from palladion.glyphs.structure import TypesetToolProvider
+    from palladion.ir import container, schema_fb as fb
+    from palladion.mobject import RecordedBoxes
+    from palladion.mobject.typeset import TypesetRequest
+
+    styles = [TextStyle(line_gap=g) for g in (None, 0.0, -0.0)]
+    written = []
+    for st in styles:
+        with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+            scene = Scene()
+            scene.add(palladion.Mobject(CoreText("one\ntwo", style=st)))
+            scene.timeline = Wait(0.5)
+            buf = scene.to_wire()
+        pkg = fb.ScenePackage.GetRootAs(container.read(buf).ir, 0)
+        nodes = [pkg.Composition().Nodes(i) for i in range(pkg.Composition().NodesLength())]
+        t = fb.Text()
+        node = next(n for n in nodes if n.KindType() == fb.NodeKind.Text)
+        t.Init(node.Kind().Bytes, node.Kind().Pos)
+        written.append(t.Style()._tab.Offset(12))
+    assert written == [0, 0, 0]  # TextStyle's line_gap: absent for each
+    requests = [TypesetRequest("text", "one\ntwo", line_gap=g) for g in (None, 0.0, -0.0)]
+    assert len({encode_measure([measure_item(r)]) for r in requests}) == 1
+    asked = []
+    provider = TypesetToolProvider("unused")
+    provider._ask = lambda item: asked.append(item) or dataclasses.make_dataclass("S", ["ink"])((0, 0, 1, 1))
+    for r in requests:
+        provider.structure(r)
+    assert len(asked) == 1  # one cache key for the three
 
 
 # -- a traced path ----------------------------------------------------------------------------

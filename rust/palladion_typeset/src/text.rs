@@ -158,7 +158,12 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
         Some(w) => format!("#block(width: {}pt)[{body}]", ((w + f64::from(wrap_slack(w as f32))) * EM_PT).max(0.01)),
         None => format!("#box[{body}]"),
     };
-    let head = format!("{}#set smartquote(enabled: false)\n#set text(font: \"{family}\", weight: {weight}, style: \"{style}\")\n", page_setup());
+    let mut head = format!("{}#set smartquote(enabled: false)\n#set text(font: \"{family}\", weight: {weight}, style: \"{style}\")\n", page_setup());
+    if let Some(g) = t.line_gap {
+        // Every line's top and bottom edges are its baseline, so the leading between them is
+        // the gap from baseline to baseline, whatever the face; without a gap nothing changes.
+        head.push_str(&format!("#set text(top-edge: \"baseline\", bottom-edge: \"baseline\")\n#set par(leading: {g}em)\n"));
+    }
     let at = head.len() + placed.find(&body).expect("the body is placed");
     for p in pieces.iter_mut().flatten() {
         p.doc = p.doc.start + at..p.doc.end + at;
@@ -257,3 +262,22 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
     Ok(ts)
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A text without a gap is set from the document it always was; a gap adds the two set
+    /// rules after the text's own, and nothing else.
+    #[test]
+    fn a_line_gap_adds_two_rules_and_none_leaves_the_document_as_it_was() {
+        let plain = TextRequest { text: "one\ntwo", ..Default::default() };
+        let (doc, _) = document(&plain, None).unwrap();
+        let rule = format!("#set text(font: \"{TEXT_FAMILY}\", weight: 400, style: \"normal\")\n");
+        let head = format!("{}#set smartquote(enabled: false)\n{rule}", page_setup());
+        assert!(doc.starts_with(&format!("{head}#box[")), "{doc}");
+        let (gap, _) = document(&TextRequest { line_gap: Some(1.35), ..plain }, None).unwrap();
+        let rules = "#set text(top-edge: \"baseline\", bottom-edge: \"baseline\")\n#set par(leading: 1.35em)\n";
+        assert_eq!(gap, doc.replacen(&head, &format!("{head}{rules}"), 1));
+    }
+}

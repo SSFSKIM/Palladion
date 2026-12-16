@@ -434,7 +434,7 @@ def _node_request(n: Node) -> TypesetRequest:
     kind = "math" if isinstance(n, Equation) else "text"
     engine = "tex" if getattr(n, "engine", fb.TexEngine.Typst) == fb.TexEngine.Tex else "typst"
     st = n.style
-    return TypesetRequest(kind, n.source, engine, st.font_family, st.weight, st.italic)
+    return TypesetRequest(kind, n.source, engine, st.font_family, st.weight, st.italic, st.line_gap)
 
 
 def _describe(root) -> tuple[LayoutRequest, list[Node]]:

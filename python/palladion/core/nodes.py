@@ -896,6 +896,9 @@ class TextStyle:
     font_size: float = 1.0
     weight: int = 400
     italic: bool = False
+    # A Text's distance from one line's baseline to the next, in em; None sets the lines at
+    # the face's own gap and writes nothing, so the package is the bytes it was without it.
+    line_gap: float | None = None
 
 
 class Text(_Shape):
