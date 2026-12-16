@@ -48,3 +48,37 @@ Keep the producer work trace besides C11's per-file fields:
   In the software proof both native FFV1 decode hashes differed from
   their staging-layout counterparts; never substitute one for the
   other. Container hashes identify files, not picture parity.
+
+## Grouped histories are not full-picture pipe positions
+
+Use a separate experimental receipt for the direct [revision](GRIDS.md)
+and [first render](COLD.md); don't loosen the earlier C11 checks.
+At `57958c608`, `lossless.py:61–71` prices a pipe of dense frames and
+counts a position as either reused or encoded. A mixed packet is both.
+For each successful output position with grid size G record:
+
+- Active ordinals A and source interval for each retained history,
+  including source **version** (previous file or current file) and
+  first position. Reassignment requires a key-aligned source enclosing
+  the full required prefix. Do not infer the ordinal set from its size.
+- Dense: A=G, one encoder packet. Clean: A=0, zero. Grouped: 0<A<G,
+  submissions equal the number of actual groups, **not** A. Every mode
+  produces one mux packet with A replaced and G−A retained slices.
+  Count the two payload byte totals after header relocation and CRC,
+  apart from container traffic. Charge starts, retries and failed calls
+  separately. No pipe bytes in the in-process encoder.
+- Raw codec input = A × tight frame bytes / G on these divisible grids.
+  This equals new readback only for a fresh, unpadded attempt without
+  staging, extra copies or failed work. For holds name the actual staged
+  source and its mapping. Price dense recovery after a clean interval.
+  Charge the original support generation and compression, ring or
+  previous-file reads, seals, assembly buffer, codec and raw lease
+  lifetimes alongside the frame pins.
+
+Measure against full redraw on the same grid/CRC/cut/threads and against
+the optimized ordinary full-file endpoint, not just the slower control.
+Price the cold-only, revision-only and combined changes separately:
+the cold rolling book for the preceding interval is **not** a retained
+random-access edit book. Charge creation of the latter if used. A
+standalone parity audit after takes isn't a mandatory production verifier.
+Never move a check an arm depends on for publication outside its clock.
