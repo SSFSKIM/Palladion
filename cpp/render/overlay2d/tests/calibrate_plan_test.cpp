@@ -7,10 +7,12 @@
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "calibrate_fit.h"
 #include "calibrate_plan.h"
 #include "palladion/graph/check/calibrate.h"
 #include "palladion/gpu/trace.h"
@@ -347,20 +349,60 @@ std::string temp_path(const std::string& name) {
   return std::string(t && *t ? t : "/tmp") + "/pld-overlay2d-refit-" + std::to_string(::getpid()) + "-" + name + ".txt";
 }
 
+/// The sitting's artifact as the sitting writes it (the real writer: its specs, each point, the seal, pending), and
+/// where `sweep_failure` is given its sweep verdict for "row" over `row` (empty: passed), the chain owed unless
+/// `chain_failure` is given (empty: passed, as a job that judged the chain too would write it).
+std::string write_sitting(const std::string& name, const std::vector<graph::check::NamedSpec>& specs,
+                          const std::vector<graph::check::SweepPoint>& points, const graph::Cost* row,
+                          std::optional<std::string> sweep_failure, std::optional<std::string> chain_failure = std::nullopt,
+                          const std::optional<graph::check::ArtifactRefusal>& refusal = std::nullopt) {
+  namespace check = graph::check;
+  const std::string path = temp_path(name);
+  check::CalibrationArtifactWriter w;
+  std::string e;
+  EXPECT_TRUE(w.open(path, specs, &e)) << name << ": " << e;
+  for (const check::SweepPoint& p : points) EXPECT_TRUE(w.add(p, &e)) << name << ": " << e;
+  EXPECT_TRUE(w.note("{\"calibrate\": \"warm_up\", \"round\": 0}", &e)) << name << ": " << e;
+  EXPECT_TRUE(w.close(&e, refusal)) << name << ": " << e;
+  if (row && sweep_failure)
+    EXPECT_TRUE(w.verdict("row", *row, *sweep_failure, chain_failure ? std::optional<std::string_view>(*chain_failure)
+                                                                     : std::nullopt, &e))
+        << name << ": " << e;
+  return path;
+}
+
+/// graph-calibrate-refit --status <path>: its exit (the state) and its line.
+ToolRun run_status(const std::string& path) {
+  ToolRun r;
+  const std::string cmd = std::string(PLD_GRAPH_CALIBRATE_REFIT) + " --status '" + path + "' 2>&1";
+  FILE* f = popen(cmd.c_str(), "r");
+  if (!f) return r;
+  char buf[4096];
+  while (std::fgets(buf, sizeof buf, f)) r.out += buf;
+  const int st = pclose(f);
+  r.exit = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+  return r;
+}
+
+// The refit of a checked artifact (both verdicts passed, as a job that judged the chain too writes them: it reads
+// Calibrated, 0) is the sitting's own fit, term for term, and the tool prints the row.
 TEST(Overlay2dCalibratePlan, TheRefitOfTheArtifactIsTheSittingsFit) {
   namespace check = graph::check;
   const std::string run = "roundtrip";
   const auto specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile);
   const std::vector<check::SweepPoint> points = synthetic_sitting_points(run);
-  const std::string path = temp_path("ok");
+  const check::CostCalibration row = check::calibrate_cost(points, specs[0].spec);
+  ASSERT_EQ(row.provenance, graph::Cost::Provenance::Calibrated) << row.refusal;
+  const std::string path = write_sitting("ok", specs, points, &row.envelope, "", "");
+  EXPECT_EQ(check::calibration_status(path).state, check::CalibrationState::Calibrated) << check::calibration_status(path).line();
   std::string e;
-  ASSERT_TRUE(check::write_calibration_artifact(path, specs, points, &e)) << e;
   const auto a = check::read_calibration_artifact(path, &e);
   ASSERT_TRUE(a) << e;
   for (const check::NamedSpec& n : specs) {
     const check::CostCalibration sat = check::calibrate_cost(points, n.spec);
     const check::CostCalibration ref = check::refit_calibration(*a, n.name, n.spec);
-    EXPECT_EQ(ref.provenance, sat.provenance) << n.name;
+    // The artifact's checked row is "row" (its first spec, the publishable fit): the comparison fit is never Calibrated.
+    EXPECT_EQ(ref.provenance, n.name == "row" ? sat.provenance : graph::Cost::Provenance::Provisional) << n.name;
     EXPECT_EQ(ref.bracket_ns, sat.bracket_ns) << n.name;
     ASSERT_EQ(ref.fit.size(), sat.fit.size()) << n.name;
     for (std::size_t j = 0; j < sat.fit.size(); ++j) EXPECT_EQ(ref.fit[j].envelope_fs, sat.fit[j].envelope_fs) << n.name;
@@ -371,6 +413,87 @@ TEST(Overlay2dCalibratePlan, TheRefitOfTheArtifactIsTheSittingsFit) {
   EXPECT_NE(t.out.find("\"provenance\": \"calibrated\""), std::string::npos) << t.out;
   EXPECT_NE(t.out.find("static const graph::Cost apple{"), std::string::npos) << t.out;
   std::remove(path.c_str());
+}
+
+// The standing a sitting's artifact reads (N3's v3 typed verdicts), through both readers (calibration_status and
+// graph-calibrate-refit --status) and the overlay's refit: the sitting's own path, eligible points through the real
+// writer, closed pending (4), then the sweep verdict for "row" passed with the chain owed, reads chain owed (6), the
+// refit printing "fitted, chain verdict owed" and the row never Calibrated; pending, refused (a failed sweep verdict, the
+// trace sitting's "not measured") and refused after the preflight (3) are each not Calibrated either; and a v2 artifact
+// (130048's format) reads legacy (5) and still refits as a record.
+TEST(Overlay2dCalibratePlan, TheArtifactsStandingIsReadAlikeAndOnlyCalibratedOffersTheRow) {
+  namespace check = graph::check;
+  using S = check::CalibrationState;
+  const std::string run = "standing";
+  const auto specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile);
+  ASSERT_EQ(specs.front().name, "row") << "the publishable fit is the artifact's first spec";
+  const std::vector<check::SweepPoint> points = synthetic_sitting_points(run);
+  const check::CostCalibration row = check::calibrate_cost(points, specs[0].spec);
+  ASSERT_EQ(row.provenance, graph::Cost::Provenance::Calibrated) << row.refusal;
+  const struct {
+    const char* name;
+    std::optional<std::string> sweep;
+    std::optional<check::ArtifactRefusal> refusal;
+    S want;
+    const char* refit_says;
+  } cases[] = {
+      {"pending", std::nullopt, std::nullopt, S::Pending, "status=pending"},
+      {"owed", "", std::nullopt, S::ChainOwed, "(fitted, chain verdict owed)"},
+      {"not-measured", "not measured", std::nullopt, S::Refused, "status=refused"},
+      {"preflight", std::nullopt, check::ArtifactRefusal{"after", "preflight", "work-spread"}, S::Refused,
+       "refit refused: the sitting was refused after it measured (gpu-quiet preflight: work-spread)"},
+  };
+  for (const auto& c : cases) {
+    const std::string path = write_sitting(c.name, specs, points, &row.envelope, c.sweep, std::nullopt, c.refusal);
+    const check::CalibrationStatus s = check::calibration_status(path);
+    EXPECT_EQ(s.state, c.want) << c.name << ": " << s.line();
+    const ToolRun st = run_status(path);
+    EXPECT_EQ(st.exit, int(c.want)) << c.name << ": " << st.out;
+    const ToolRun t = run_refit(path);
+    EXPECT_NE(t.out.find(c.refit_says), std::string::npos) << c.name << ": " << t.out;
+    EXPECT_EQ(t.out.find("\"provenance\": \"calibrated\""), std::string::npos) << c.name << ": " << t.out;
+    EXPECT_EQ(t.out.find("Provenance::Calibrated}"), std::string::npos) << c.name << ": " << t.out;
+    if (c.want == S::ChainOwed) {
+      EXPECT_EQ(t.exit, 0) << t.out;
+      EXPECT_NE(t.out.find("fitted, chain verdict owed: not Calibrated, not offered"), std::string::npos) << t.out;
+      EXPECT_NE(t.out.find("Provenance::Provisional};  // fitted, chain verdict owed"), std::string::npos) << t.out;
+    }
+    // The overlay's own hold: a fit of these points is never Calibrated from this standing.
+    check::CostCalibration held = row;
+    hold_to_status(held, s);
+    EXPECT_NE(held.provenance, graph::Cost::Provenance::Calibrated) << c.name;
+    std::remove(path.c_str());
+  }
+  {  // a v2 artifact (no seal, no verdict: 130048's): legacy (5), refitted as a record, its row not Calibrated
+    const std::string path = temp_path("v2");
+    std::string e;
+    ASSERT_TRUE(check::write_calibration_artifact(path, specs, points, &e)) << e;
+    std::string text;
+    {
+      std::ifstream in(path);
+      text.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    const std::string v3 = "palladion-calibration-artifact 3\n";
+    ASSERT_EQ(text.rfind(v3, 0), 0u) << text.substr(0, 200);
+    text.replace(0, v3.size(), "palladion-calibration-artifact 2\n");
+    std::string kept;
+    for (std::size_t from = 0; from < text.size();) {  // a v2 artifact carries no pending record and no verdict
+      const std::size_t to = text.find('\n', from);
+      const std::string line = text.substr(from, to == std::string::npos ? std::string::npos : to + 1 - from);
+      if (line.rfind("pending ", 0) != 0 && line.rfind("verdict ", 0) != 0) kept += line;
+      from = to == std::string::npos ? text.size() : to + 1;
+    }
+    std::ofstream(path, std::ios::trunc) << kept;
+    const check::CalibrationStatus s = check::calibration_status(path);
+    EXPECT_EQ(s.state, S::Legacy) << s.line();
+    EXPECT_EQ(run_status(path).exit, int(S::Legacy));
+    const ToolRun t = run_refit(path);
+    EXPECT_EQ(t.exit, 0) << t.out;
+    EXPECT_NE(t.out.find("status=legacy"), std::string::npos) << t.out;
+    EXPECT_NE(t.out.find("\"refit\": \"fit\", \"fit\": \"row\""), std::string::npos) << t.out;
+    EXPECT_EQ(t.out.find("\"provenance\": \"calibrated\""), std::string::npos) << t.out;
+    std::remove(path.c_str());
+  }
 }
 
 // The sitting is judged once over every pair of the run, and each fit takes that verdict: a sitting whose passes

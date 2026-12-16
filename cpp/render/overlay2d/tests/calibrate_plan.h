@@ -40,13 +40,14 @@ inline const std::vector<std::string>& calibration_terms() {
   return t;
 }
 /// The overlay's one calibration spec, shared by the sitting (pld-overlay2d-sweep), the plan's synthetic recovery and
-/// any refit of a sitting's points: apple_tile's terms (or `terms`), the resolve's declared dispatch (the fused form's
-/// one), the run id.
+/// any refit of a sitting's points: apple_tile's terms (or `terms`), the resolve's declared dispatches under `form` (the
+/// fused form's one; a sitting of the two-dispatch form, as 130048 was, refits under Separate's two), the run id.
 inline graph::check::CalibrationSpec overlay_calibration_spec(const std::string& run_id, gpu::DeviceClass device_class,
-                                                              std::vector<std::string> terms = calibration_terms()) {
+                                                              std::vector<std::string> terms = calibration_terms(),
+                                                              ResolveForm form = ResolveForm::Fused) {
   graph::check::CalibrationSpec spec;
   spec.terms = std::move(terms);
-  spec.dispatches = form_dispatches(ResolveForm::Fused);  // the resolve's Cost::dispatches: one a chunk, whatever lists it reaches
+  spec.dispatches = form_dispatches(form);  // the resolve's Cost::dispatches under the form the sitting measured
   spec.run_id = run_id;
   spec.device_class = device_class;
   return spec;
@@ -56,9 +57,10 @@ inline graph::check::CalibrationSpec overlay_calibration_spec(const std::string&
 /// (the same without the depth terms, printed beside it). The sitting writes them into its artifact and the refit
 /// (pld-overlay2d-refit) rebuilds them through this one function, so a refit refuses a spec the sitting did not use.
 inline std::vector<graph::check::NamedSpec> overlay_calibration_specs(const std::string& run_id,
-                                                                      gpu::DeviceClass device_class) {
-  return {{"row", overlay_calibration_spec(run_id, device_class)},
-          {"no-depth", overlay_calibration_spec(run_id, device_class, {"fixed", "unit", kCommands, kDataWords})}};
+                                                                      gpu::DeviceClass device_class,
+                                                                      ResolveForm form = ResolveForm::Fused) {
+  return {{"row", overlay_calibration_spec(run_id, device_class, calibration_terms(), form)},
+          {"no-depth", overlay_calibration_spec(run_id, device_class, {"fixed", "unit", kCommands, kDataWords}, form)}};
 }
 
 /// The counts the fixture Cost names at 0 ps (the terms past "fixed" and "unit"), so a run's columns carry them.

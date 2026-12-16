@@ -680,11 +680,29 @@ void sweep(bool timed) {
         note(line);
       }
     }
-    // The sitting's own fit is printed for the read; a row is committed only from pld-overlay2d-refit over the artifact.
+    // The sitting's own fit is printed for the read; a row is committed only from pld-overlay2d-refit over the artifact,
+    // and only where the artifact reads Calibrated (N3's typed verdicts, calibrate_io.h). The sweep verdict for "row" is
+    // the sitting's: not measured (a trace or validated device, nothing eligible), the fit's own refusal, or the plan's
+    // charge at the tight points (plan_charge.h); passed where none, the chain verdict owed (its job is N3's to export),
+    // so a measured sitting that passes reads ChainOwed (6), never Calibrated, from its own artifact.
+    const bool measured = !diagnostic && !validation.on() && d->facts().timestamps;
     for (const check::NamedSpec& n : specs) {
       const check::CostCalibration c = check::calibrate_cost(points, n.spec);
       print_overlay_fit("calibrate", n.name, c);
-      if (n.name == "row") print_plan_charges("calibrate", *d, c, points, plan, cpu);
+      if (n.name != "row") continue;
+      std::string sweep_failure;
+      if (!measured) sweep_failure = "not measured";
+      else if (c.provenance != graph::Cost::Provenance::Calibrated) sweep_failure = c.refusal.empty() ? "no calibrated fit" : c.refusal;
+      else sweep_failure = plan_charge_failure(print_plan_charges("calibrate", *d, c, points, plan, cpu));
+      std::printf("{\"calibrate\": \"sweep_verdict\", \"fit\": \"row\", \"status\": \"%s\", \"reason\": \"%s\", "
+                  "\"chain\": \"owed\"}\n", sweep_failure.empty() ? "passed" : "refused", sweep_failure.c_str());
+      if (ended) {
+        std::string e;
+        EXPECT_TRUE(artifact.verdict(n.name, c.envelope, sweep_failure, std::nullopt, &e)) << "the artifact's verdict: " << e;
+        const check::CalibrationStatus s = check::calibration_status(artifact_path);
+        std::printf("{\"calibrate\": \"artifact_status\", \"line\": \"%s\"}\n", s.line().c_str());
+        EXPECT_NE(s.state, check::CalibrationState::Calibrated) << "a sitting's own artifact never reads Calibrated: the chain is owed";
+      }
     }
   }
   pairs();

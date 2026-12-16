@@ -9,9 +9,26 @@
 #include <string>
 
 #include "palladion/graph/check/calibrate.h"
+#include "palladion/graph/check/calibrate_io.h"
 #include "palladion/render/overlay2d/cost.h"
 
 namespace palladion::render::overlay2d::test {
+
+/// What a fit holds from its artifact's checked standing (N3's typed verdicts, calibrate_io.h's calibration_status): a
+/// row is Calibrated only where its artifact reads CalibrationState::Calibrated (graph-calibrate-refit --status 0).
+/// ChainOwed (6) reads "fitted, chain verdict owed": the over-charge verdict passed, the chain's is still to come.
+inline constexpr char kChainOwed[] = "fitted, chain verdict owed";
+inline std::string overlay_status_reason(const graph::check::CalibrationStatus& s) {
+  return s.state == graph::check::CalibrationState::ChainOwed ? kChainOwed : s.reason;
+}
+/// Withholds `fit`'s Calibrated claim (N3's withhold_calibration) unless its artifact reads Calibrated; the reason is
+/// added once (refit_calibration has already withheld a v3 artifact's fit with the artifact's own reason).
+inline void hold_to_status(graph::check::CostCalibration& fit, const graph::check::CalibrationStatus& s) {
+  if (s.state == graph::check::CalibrationState::Calibrated) return;
+  const std::string why = overlay_status_reason(s);
+  if (fit.provenance == graph::Cost::Provenance::Calibrated || fit.refusal.find(why) == std::string::npos)
+    graph::check::withhold_calibration(fit, why);
+}
 
 inline const char* single_form_name(graph::check::SingleForm f) {
   using F = graph::check::SingleForm;
@@ -59,17 +76,21 @@ inline void print_overlay_fit(const std::string& prefix, const std::string& fit,
               c.empty_median_ns ? std::to_string(*c.empty_median_ns).c_str() : "null",
               (unsigned long long)c.pooled_empty_median_ns, intercepts.c_str(), terms.c_str(), swept.c_str(), tight.c_str(),
               forms.c_str(), c.slack, c.refused ? "true" : "false", c.refusal.c_str());
-  if (fit == "row" && c.provenance == graph::Cost::Provenance::Calibrated) {
+  // A Calibrated row, or one fitted whose chain verdict is owed (not Calibrated, not offered: written as such).
+  const bool owed = !c.refused && c.refusal.find(kChainOwed) != std::string::npos;
+  if (fit == "row" && (c.provenance == graph::Cost::Provenance::Calibrated || owed)) {
     const graph::Cost& e = c.envelope;
-    std::printf("%s row (for the coordinator's read; committed only from a refit): run %s, B %llu ns\n", prefix.c_str(),
-                c.run_id.c_str(), (unsigned long long)c.bracket_ns);
+    std::printf("%s row (for the coordinator's read; committed only from a refit%s): run %s, B %llu ns\n", prefix.c_str(),
+                owed ? "; fitted, chain verdict owed: not Calibrated, not offered" : "", c.run_id.c_str(),
+                (unsigned long long)c.bracket_ns);
     // The factory form, in femtoseconds as fitted (graph::Cost::Fs): no term rounded to a whole picosecond.
     std::printf("  static const graph::Cost apple{graph::Cost::Fs::fs(%lluull), graph::Cost::Fs::fs(%lluull), {",
                 (unsigned long long)e.fixed.value(), (unsigned long long)e.unit.value());
     for (std::size_t i = 0; i < e.counts.size(); ++i)
       std::printf("%s{\"%s\", graph::Cost::Fs::fs(%lluull)}", i ? ", " : "", e.counts[i].name.c_str(),
                   (unsigned long long)e.counts[i].price.value());
-    std::printf("}, %u, graph::Cost::Provenance::Calibrated};\n", e.dispatches);
+    std::printf("}, %u, graph::Cost::Provenance::%s};%s\n", e.dispatches, owed ? "Provisional" : "Calibrated",
+                owed ? "  // fitted, chain verdict owed" : "");
     std::printf("  inline constexpr std::optional<std::uint64_t> kOverlay2dBracketNs = %lluull;\n",
                 (unsigned long long)c.bracket_ns);
   }

@@ -23,6 +23,8 @@ target_include_directories(pld_overlay2d_test PRIVATE "${CMAKE_CURRENT_SOURCE_DI
 # The refit's round trip and refusals run the tool itself (calibrate_plan_test.cpp).
 target_compile_definitions(pld_overlay2d_test PRIVATE PLD_OVERLAY2D_REFIT="$<TARGET_FILE:pld-overlay2d-refit>")
 add_dependencies(pld_overlay2d_test pld-overlay2d-refit)
+target_compile_definitions(pld_overlay2d_test PRIVATE PLD_GRAPH_CALIBRATE_REFIT="$<TARGET_FILE:graph-calibrate-refit>")
+add_dependencies(pld_overlay2d_test graph-calibrate-refit)
 # The check's own negative control: a toy configure whose root reaches pld_rhi fails, naming the path.
 add_test(NAME pld_overlay2d_link_closure_test
   COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/link_closure_test.sh" "${CMAKE_COMMAND}"

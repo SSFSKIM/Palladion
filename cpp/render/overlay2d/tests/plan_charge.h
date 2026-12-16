@@ -138,11 +138,27 @@ inline std::vector<PlanCharge> plan_charges(gpu::Device& dev, const graph::check
   return out;
 }
 
-/// Each charge's line (`prefix` "calibrate" at the sitting): the figures alone, its judgement N3's to export.
-inline void print_plan_charges(const std::string& prefix, gpu::Device& dev, const graph::check::CostCalibration& fit,
-                               std::span<const graph::check::SweepPoint> points, const std::vector<CalPoint>& plan,
-                               const std::vector<CpuPoint>& cpu) {
-  for (const PlanCharge& c : plan_charges(dev, fit, points, plan, cpu)) {
+/// The sweep failure the charges make (empty: none): the first tight point whose lowered charge at its recorded
+/// dispatches is not exactly the fit's own, or did not lower. At a tight point the fitted row is within kTightWithin of
+/// its target, so with the plan's charge equal to the row's the over-charge is the headroom and the rounding alone;
+/// a plan that charges otherwise is the finding (N3's "lowered plan differs from the fit in fs").
+inline std::string plan_charge_failure(const std::vector<PlanCharge>& charges) {
+  for (const PlanCharge& c : charges) {
+    if (!c.error.empty()) return "tight " + c.point + ": " + c.error;
+    if (c.at_recorded_fs != c.row_fs)
+      return "tight " + c.point + ": the lowered plan charges " + u128(c.at_recorded_fs) + " fs, the fit " +
+             u128(c.row_fs) + " fs (lowered plan differs from the fit in fs)";
+  }
+  return "";
+}
+
+/// Each charge's line (`prefix` "calibrate" at the sitting): the figures, and the charges for plan_charge_failure.
+inline std::vector<PlanCharge> print_plan_charges(const std::string& prefix, gpu::Device& dev,
+                                                  const graph::check::CostCalibration& fit,
+                                                  std::span<const graph::check::SweepPoint> points,
+                                                  const std::vector<CalPoint>& plan, const std::vector<CpuPoint>& cpu) {
+  const std::vector<PlanCharge> charges = plan_charges(dev, fit, points, plan, cpu);
+  for (const PlanCharge& c : charges) {
     const double ratio = c.target_ps ? double(c.at_recorded_fs) / (1000.0 * double(c.target_ps)) : 0;
     std::printf("{\"%s\": \"plan_charge\", \"point\": \"%s\", \"input\": %zu, \"chunks\": %u, \"target_ps\": %llu, "
                 "\"fitted_ps\": %.6Lg, \"headroom\": %.6Lg, \"row_fs\": %s, \"plan_at_recorded_fs\": %s, "
@@ -152,6 +168,7 @@ inline void print_plan_charges(const std::string& prefix, gpu::Device& dev, cons
                 c.error.empty() && c.at_recorded_fs == c.row_fs ? "true" : "false", ratio, c.error.c_str());
   }
   std::fflush(stdout);
+  return charges;
 }
 
 }  // namespace palladion::render::overlay2d::test

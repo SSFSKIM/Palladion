@@ -14,7 +14,11 @@
 // is not the recorded one, 2 when an artifact does not read or the artifacts are not one sitting's, 3 when a point is not
 // an unvalidated apple_tile hardware measurement, 4 when the sitting was refused by check.sh's gpu-quiet read after the
 // timed run (calibrate_io.h's `refused when=after rule=R<n> found=...` line): never fitted, 5 when the sitting's passes
-// disagree past its bounds: no row comes from it.
+// disagree past its bounds: no row comes from it. Each artifact's checked standing (N3's typed verdicts,
+// calibrate_io.h's calibration_status, as graph-calibrate-refit --status reads it) is printed first: a row is Calibrated
+// only where every artifact reads Calibrated (0); pending (4), refused (3), legacy (5: a v1 or v2 artifact, no verdict)
+// and chain owed (6: "fitted, chain verdict owed") withhold it, the fit still run and printed as a record. A sitting of
+// the two-dispatch form (its specs declare 2, as 130048's) refits under the Separate form's specs.
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
@@ -65,13 +69,22 @@ std::string json_or_null(const std::optional<std::string>& s) { return s ? "\"" 
 
 int main(int argc, char** argv) {
   using namespace palladion::render::overlay2d::test;
+  using palladion::render::overlay2d::form_dispatches;
+  using palladion::render::overlay2d::ResolveForm;
   if (argc < 2) {
     std::fprintf(stderr, "usage: pld-overlay2d-refit <n4-2d-sweep-points.txt>... (one run id's artifacts)\n");
     return 2;
   }
   std::optional<check::CalibrationArtifact> sitting;  // the first artifact, with every artifact's points
+  check::CalibrationStatus standing{check::CalibrationState::Calibrated, ""};  // the first artifact's not Calibrated
   for (int i = 1; i < argc; ++i) {
     const char* path = argv[i];
+    const check::CalibrationStatus status = check::calibration_status(path);
+    const std::string name = std::string(path).substr(std::string(path).rfind('/') + 1);
+    std::printf("refit status: %s %s%s\n", name.c_str(), status.line().c_str(),
+                status.state == check::CalibrationState::ChainOwed ? " (fitted, chain verdict owed)" : "");
+    if (standing.state == check::CalibrationState::Calibrated && status.state != check::CalibrationState::Calibrated)
+      standing = status;
     // An artifact a 48fd61a32-era check.sh refused after its timed run carries its refusal beside it, as
     // <artifact>.refused (format 1 has no refused line): refused alike.
     if (std::ifstream marked(std::string(path) + ".refused"); marked) {
@@ -111,8 +124,12 @@ int main(int argc, char** argv) {
     sitting->points.insert(sitting->points.end(), a->points.begin(), a->points.end());
   }
   const check::CalibrationArtifact& a = *sitting;
-  std::printf("refit run=%s class=%s artifacts=%d points=%zu specs=%zu\n", a.run_id.c_str(),
-              a.device_class ? gpu::className(*a.device_class) : "na", argc - 1, a.points.size(), a.specs.size());
+  const ResolveForm form = !a.specs.empty() && a.specs.front().spec.dispatches == form_dispatches(ResolveForm::Separate)
+                               ? ResolveForm::Separate
+                               : ResolveForm::Fused;
+  std::printf("refit run=%s class=%s artifacts=%d points=%zu specs=%zu form=%s standing=%s\n", a.run_id.c_str(),
+              a.device_class ? gpu::className(*a.device_class) : "na", argc - 1, a.points.size(), a.specs.size(),
+              form == ResolveForm::Fused ? "fused" : "separate", standing.line().c_str());
   std::size_t ineligible = 0;
   for (std::size_t i = 0; i < a.points.size(); ++i) {
     const check::SweepPoint& p = a.points[i];
@@ -150,10 +167,11 @@ int main(int argc, char** argv) {
               a.run_id.c_str(), argc - 1, v.points, v.disagreeing.size(), json_or_null(v.pairing).c_str(),
               json_or_null(v.a).c_str(), json_or_null(v.b).c_str(), json_or_null(v.c).c_str(), v.refused() ? "true" : "false");
   int rc = 0;
-  for (const check::NamedSpec& n : overlay_calibration_specs(a.run_id, *a.device_class)) {
+  for (const check::NamedSpec& n : overlay_calibration_specs(a.run_id, *a.device_class, form)) {
     check::CalibrationSpec spec = n.spec;
     spec.sitting = v;
-    const check::CostCalibration c = check::refit_calibration(a, n.name, spec);
+    check::CostCalibration c = check::refit_calibration(a, n.name, spec);
+    hold_to_status(c, standing);  // Calibrated only from an artifact that reads Calibrated
     print_overlay_fit("refit", n.name, c);
     if (c.refusal.rfind("refit refused: ", 0) == 0) rc = 1;
   }
