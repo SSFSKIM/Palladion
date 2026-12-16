@@ -88,13 +88,18 @@ class Transform:
             if any((id(n), "translation") in self.source.values for n in self.nodes):
                 raise refused(item, "the centre of a scaled fade has already moved")
             center = np.asarray(item.mobject.get_center(), dtype=float)
+        roots = set(item.mobject.family_nodes())
         for node in self.nodes:
             key = id(node), "translation"
             current = self.source.values.get(key)
             if current is None:
                 current = node.base("translation")
             value = self.original[node] = tuple(float(x) for x in current)
-            self.start[node], self.end[node] = endpoints.pair(value, center)
+            # An owner's children inherit its motion. Only the copy's own
+            # updater edits their local coordinates; applying the parent's
+            # shift again here would double it in world space.
+            motion = endpoints.pair(value, center) if node in roots else (value, value)
+            self.start[node], self.end[node] = motion
 
     def make(self, role):
         if role in self.roles:
