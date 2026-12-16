@@ -8,6 +8,8 @@
   of original paths or strips. This is metadata, not the old image.
 - [Ordered matching](order.md): two separated edits need not invalidate
   the slots in between. Includes the full-vs-compact preparation distinction.
+- [Optional row support](row_support.md): use spare book bytes on conservative
+  polygon footprints; price the extra proof against the C11 locality join.
 - [Direct Worker assembly](worker_rows.md): private producer interface and
   sparse CPU headers. Use `description_totals.py --direct` for this driver.
 - [FrameDescription consumer](description.md): build the witness from the
