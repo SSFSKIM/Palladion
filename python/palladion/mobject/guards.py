@@ -44,6 +44,12 @@ from palladion import expr as X
 from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError, registry
 
+from . import stepping as _stepping
+from .stepping import CALL
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
 
 @dataclass(frozen=True)
 class Case:
@@ -104,9 +110,7 @@ def _tracker_read(e) -> bool:
     Walks the leaves and the trackers' bases only: it neither raises nor reads a number."""
     from palladion.core import Tracker
 
-    from . import stepping
-
-    if stepping.ANY and stepping.CALL.get() is not None:
+    if _IN_CALL and CALL.get() is not None:
         return False
     found = False
     for leaf in X.leaves(e):
