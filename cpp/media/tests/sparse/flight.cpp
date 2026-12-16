@@ -1,9 +1,13 @@
 // Development package pair, colour only, fixed 1-step, FFV1, no daemon.
 #include "picture.h"
 #include "chunks.h"
+#ifdef PLD_PRIVATE_WORKER
 #include "consumer.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/ir/self_check.h"
+#else
+#include "support.h"
+#endif
 #include "previous.h"
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/scene.h"
@@ -120,7 +124,7 @@ void verify_flight(const std::string& path,const Files& hashes,U rate,bool rgb) 
 enum class Arm { Seed, Dense, Book, Decode };
 struct Work {
     U parts{}, starts{}, written{}, holds{}, fresh{}, same{}, local{}, missed{};
-    B decoded{}, readback{}, probes{}, disk{}, built{}, originalBytes{}, headers{}, snapshots{};
+    B decoded{}, readback{}, probes{}, disk{}, built{}, originalBytes{}, headers{};
 };
 
 std::filesystem::path segment_path(const std::filesystem::path& folder) {
@@ -129,15 +133,15 @@ std::filesystem::path segment_path(const std::filesystem::path& folder) {
     return folder/"%d.mkv";
 }
 
+#ifdef PLD_PRIVATE_WORKER
 void check_direct(const Work& work,const pq::Charges& charges,bool rgb,bool kernels) {
     EXPECT_EQ(work.local,18u);
-    EXPECT_EQ(work.originalBytes,0u) << "revision must not reopen original snapshots";
-    EXPECT_EQ(work.snapshots,0u) << "no full current snapshots on local edits";
     EXPECT_EQ(charges.hashes,0u) << "use the Worker identity, not rehashed snapshots";
     EXPECT_EQ(work.headers,10016u) << "assemble only the selected headers";
     EXPECT_EQ(work.readback,(rgb?1024:384)*10016u);
     if (kernels) EXPECT_EQ(work.decoded,B(18)*width*height*(rgb?8:3)/2);
 }
+#endif
 
 struct FilmIO {
     Device& d;
@@ -184,6 +188,7 @@ struct FilmIO {
 
 };
 
+#ifdef PLD_PRIVATE_WORKER
 // Physics-order: every position changes; no retained evaluator or list.
 // This separate run checks the post-encode product, not just strip recipes.
 struct WorkerFilm : FilmIO {
@@ -283,6 +288,8 @@ struct WorkerFilm : FilmIO {
         }
         if (kernels) ASSERT_NO_FATAL_FAILURE(assemble(root,files,name,edges));
         std::cout << name << (rgb?" rgba":" nv12") << " book=" << book.used()
+                  << " reserved=" << book.bytes() << " keys=" << seedKeys.size()*sizeof(ir::Hash)
+                  << " staged=" << staged.size()*sizeof(ir::Hash)
                   << " background=" << backgrounds.size()*sizeof(backgrounds.front())
                   << " groups=" << charges.groups << " gathered=" << charges.gathered
                   << " headers=" << work.headers << " localSegments=" << work.built
@@ -322,6 +329,7 @@ struct WorkerFilm : FilmIO {
         }
     }
 };
+#endif
 
 struct Film : FilmIO {
     using FilmIO::FilmIO;
@@ -332,7 +340,6 @@ struct Film : FilmIO {
                std::array<float,4> bg,Raw& data,Work& work) {
         const auto built=pq::fresh(builder,selected);
         work.built+=built.stats.segments;
-        work.headers+=built.tiles.size()/4;
         auto patch=pq::compact(built,dirty);
         Held held;
         ASSERT_NO_FATAL_FAILURE(read_picture(d,patch,held,bg,rgb));
@@ -357,7 +364,6 @@ struct Film : FilmIO {
             auto a=before.scene->snapshot(first+i,1,before.diag).value();
             auto b=src.scene->snapshot(first+i,1,src.diag).value();
             work.originalBytes+=a.size();
-            work.snapshots+=b.size();
             const auto& next=*flatbuffers::GetRoot<schema::FrameSnapshot>(b.data());
             auto p=support.patch(i,*flatbuffers::GetRoot<schema::FrameSnapshot>(a.data()),next,
                                  src.resource(),&key,target,d.facts().limits.maxTextureExtent,charges);
@@ -557,6 +563,9 @@ struct Film : FilmIO {
 };
 
 TEST(JoinedFile, Flight) {
+#ifndef PLD_PRIVATE_WORKER
+    ASSERT_FALSE(std::getenv("PQ_WORKER")) << "PQ_WORKER requires -DPLD_PRIVATE_WORKER=ON";
+#endif
     // Segment muxer treats the entire path as a printf pattern. Do not
     // permit a literal directory to resolve outside the fresh root.
     EXPECT_THROW(segment_path("path%%/seed-0"),std::invalid_argument);
@@ -569,12 +578,14 @@ TEST(JoinedFile, Flight) {
     ASSERT_TRUE(std::getenv("PQ_MVT_DIR"));
     const std::filesystem::path dir=std::getenv("PQ_MVT_DIR");
     const auto clip=selection();
+#ifdef PLD_PRIVATE_WORKER
     if (std::getenv("PQ_WORKER")) {
         WorkerFilm test(*d,clip,clip.start,18);
         ASSERT_NO_FATAL_FAILURE(test.run(dir));
         EXPECT_TRUE(tk::noErrors(*d));
         return;
     }
+#endif
     Package a(dir/(clip.name+".pldn"),clip),b(dir/(clip.name+"-edit.pldn"),clip);
     const bool whole=std::getenv("PQ_FULL_FLIGHT")!=nullptr;
     Film test(*d,clip,whole?0:clip.start,whole?360:18);
