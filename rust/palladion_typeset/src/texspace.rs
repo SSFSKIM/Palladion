@@ -738,12 +738,16 @@ fn apply(atoms: &mut [Atom], style: Style, d: &mut Decisions) {
     }
     // The second column of a pair: the space after its `{}` is written after the
     // alignment point (none when an explicit space comes first: it carries the space).
+    // Where texspace finds no space there, nothing is written and Typst spaces the atom
+    // itself, so a command whose class is not known here (`\overset{!}{=}`) keeps it.
     if atoms.first().is_some_and(|a| a.virt) {
         let glue = match idx.get(1) {
             Some(&j) if j == 1 => tex_space(Ord, atoms[j].tc, script) * style.mu(),
             _ => 0.0,
         };
-        d.glue.insert(atoms[0].key, glue);
+        if glue != 0.0 {
+            d.glue.insert(atoms[0].key, glue);
+        }
     }
     // Inner atoms: Typst sees them as ordinary, so where TeX spaces an Inner atom from
     // a neighbour that it would not space from an ordinary one, the space is explicit.

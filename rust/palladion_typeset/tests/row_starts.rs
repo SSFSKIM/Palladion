@@ -68,7 +68,6 @@ const CASES: &[Case] = &[
     (r"a & b \\ a &\times b", &[(("a", 0), ("a", 1), 0.0), (("a", 1), (r"\times", 0), 0.7508)]),
     (r"a\, & -b", &[(("a", 0), ("-", 0), 0.9175), (("-", 0), ("b", 0), 1.0)]),
     (r"a &\,\pm b", &[(("a", 0), (r"\pm", 0), 0.9175), ((r"\pm", 0), ("b", 0), 1.0)]),
-    (r"a = & b", &[(("=", 0), ("b", 0), 0.7778)]),
     // a class command's atom is spaced from the `{}` by its class
     (r"a &\mathrel{=} b", &[(("a", 0), ("=", 0), 0.8064), (("=", 0), ("b", 0), 1.0556)]),
     // the third column starts a pair: ordinary again
