@@ -542,3 +542,22 @@ patched or piped. The largest raw buffer **payload** doubles to
 encoder queues and decoder memory are additional. A streaming
 reader is preferable to retaining entire parts just to amortize
 decoder startup. No cut chosen by this correctness check.
+
+### One sequential decoder through the actual patch and encoder
+
+At `f0dae9e45`, open the seed parts from the previous 12 + 6
+comparison via one ffconcat list. All positions change here. Read
+one entire tight picture directly into the encoder input vector,
+checking its BLAKE3 against the corresponding staged original **before**
+applying any changes. Do not remux the revision until the decoder
+has reached exact EOF and both children exit cleanly. Earlier
+`97ee94074` only checked reordered and noncontiguous part lists
+in a separate Python process, not through this C++ consumer.
+
+The previous implementation failed the new bound (two starts and
+99,532,800 bytes held by the RGBA reader). Validated software Vulkan
+now records one decoder start per edit, reader payload 8,294,400 bytes
+RGBA or 3,110,400 NV12, and the same four tight-stream hashes as both
+previous cut policies. Peak here excludes all queued encoder inputs,
+kernel pipes and codec internals. No reduction in raw bytes processed
+or evidence that FFV1 is the right choice for an accelerated master.
