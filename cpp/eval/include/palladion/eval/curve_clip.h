@@ -269,7 +269,8 @@
 // and a filled region is clipped where it is built (python/palladion/plot/graphing.py).
 // A warp writes its result as cubics (path_ops.h apply_warp), so a warped curve is not
 // clipped (one of lone points only, MoveTos alone, is): it reaches the renderer whole,
-// as it did before the clip. Nothing refuses
+// as it did before the clip. An identity warp (scene_impl.h ClipEval::warp_identity) is its
+// start path in its own verbs, so it is cut, or not, as that path is. Nothing refuses
 // it: through the CPU mirror a warped 1/x on default axes, its cubics reaching 2.3e8
 // units, draws (V7 M2's report). Clipping cubic outlines (warped and filled plots,
 // expression paths) is on the Phase 1 backlog (issue #2).
