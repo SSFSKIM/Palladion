@@ -142,8 +142,36 @@ to establish a cold start. Either file can see its own writes on a revisit;
 those hits do not prove the original cache helped the edit. The two routes must
 agree on the full ordered render-key sequences, not only the decoded film.
 A fresh daemon and cache per take, not cold OS, driver
-or compiler caches. An ExprIR edit and 4K specifications are also available
-offline. They have no timing job yet.
+or compiler caches.
+
+For a different [library shot](library/README.md), pin the same selectors
+on both gate commands in a clean experiment commit, e.g. append
+`--workload physics --preset master-1080p --height 720` to both invocations
+of `pilot.py`. The two locked examples also need the K9 blobs on the host.
+Only the default 1080p vertex_form job is registered. Select one shot per
+booking, not an automatic sweep. An available plan is not a tested render.
+
+`--height` requests a native 16:9 encode at 180, 360, 720, 1080 or 2160
+without changing preset. Omit it for the preset's own size. Preserve the
+source frame rate. Use the same size override on `revision-spec` offline.
+Library plans fingerprint the edit and staged inputs including config and
+locks, and group the examples as one project. This starts a new series:
+old plans remain reportable but do not mix with these in a merge screen.
+
+**Separating cache reads from writes.** The default trial changes both.
+For a shot with shared keys and new work (start with vertex_form), use
+`--isolate-cache` on both gate commands and on `revision-spec` instead
+of `--verified-original`. Each take writes its own original to an empty
+cache. On the edit, `seed-redraw` ignores that cache, `seed-read` reads
+without writing, and `write-cache` reads and writes. Validation runs
+all three. Timing rotates and mirrors all three orders (18 two-file
+takes, no uncached original probe). Require both reading arms to hit
+every shared key on first use. An eviction or a zero-overlap case cannot
+answer this question. Compare **edit** times, not the original times:
+the first contrast measures choosing reads over redraw after the same
+seeding work; the extra read-only vs read/write contrast includes any
+within-edit reuse enabled by writes. These are policy effects through
+delivery, not component timings or device bandwidth.
 
 ```sh
 # Offline only. Use a new path for each experiment.

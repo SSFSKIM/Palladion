@@ -1,7 +1,7 @@
 """Single-binary experiment: does writing a frame cache pay for the next edit?
 
 Paired takes defer decoding. A separate single-file probe after all pairs
-includes verification. Only trusted in-tree example scripts can be run here.
+includes verification. Only trusted in-tree library scripts can be run here.
 """
 import hashlib
 import json
@@ -15,32 +15,41 @@ import tempfile
 import time
 
 if __package__:
-    from . import delivery, evidence, executor
+    from . import delivery, evidence, executor, suite
 else:
     import delivery
     import evidence
     import executor
+    import suite
 
-ROOT = Path(__file__).resolve().parents[2]
-BIN = ROOT / "build/release/bin"
+ROOT = suite.ROOT
+BIN = suite.BIN
 PRESETS = {"preview": [1920, 1080], "master-1080p": [1920, 1080], "master-4k": [3840, 2160]}
-# Preserve frame count and timing. Local late edit vs a change to the expression itself.
-EDITS = {"vertex_form": (522, "set_value(-1.9)", "set_value(-1.5)"),
-         "expr_surface": (540, "3.0 * rounded", "3.1 * rounded")}
+EDITS = tuple(suite.SHOTS)
 
 
-def _scripts(name):
-    _, old, new = EDITS[name]
-    source = (ROOT / "examples" / name / "scene.py").read_text()
-    evidence.require(source.count(old) == 1, "stale revision fixture")
-    return source, source.replace(old, new)
+def _shot(scene):
+    catalog = suite.catalog([scene])
+    evidence.require(not catalog["gaps"], f"missing or stale shot: {scene}")
+    return catalog["shots"][0]
 
 
-def spec(host, scene, preset, *, verified=False):
-    case = dict(name=f"{scene}-{preset}", workload=scene, project=scene, split="development",
-                suite="revision", extent=PRESETS[preset], preset=preset, steps=1, endpoint="file",
+def spec(host, scene, preset, *, verified=False, height=None, isolate_cache=False):
+    shot = _shot(scene)
+    if height is None:
+        height = PRESETS[preset][1]
+    evidence.require(preset in PRESETS and type(height) is int and height in suite.HEIGHTS, "bad shot settings")
+    case = dict(name=f"{scene}-{preset}-{height}h", workload=scene, project=shot["project"], split="development",
+                family=shot["family"], asset_family=shot["asset_family"], edit=shot["edit"],
+                suite="revision", extent=[height*16//9, height], preset=preset, steps=1, endpoint="file",
                 method="wall", sink="hardware", cache="cold-then-revise", budget="engine-default",
-                frames=EDITS[scene][0], rate=[60, 1], input_sha256=evidence.digest(_scripts(scene)))
+                frames=shot["frames"], rate=[shot["fps"], 1], input_sha256=shot["edit_sha256"])
+    if isolate_cache:
+        evidence.require(not verified, "seeded comparison has no direct original")
+        case["isolate_cache"] = True
+        return dict(host=host, mode="same-executable", cases=[case],
+                    arms=["seed-redraw", "seed-read", "write-cache"],
+                    extra_pairs=[["seed-read", "write-cache"]])
     if verified:
         case["verified_original"] = True
     return dict(host=host, mode="same-executable", arms=["redraw", "write-cache"], cases=[case])
@@ -49,7 +58,8 @@ def spec(host, scene, preset, *, verified=False):
 def _check_plan(plan):
     case, = plan["spec"]["cases"]
     original = spec(plan["spec"]["host"], case["workload"], case["preset"],
-                    verified=case.get("verified_original", False))
+                    verified=case.get("verified_original", False), height=case["extent"][1],
+                    isolate_cache=case.get("isolate_cache", False))
     evidence.require(evidence.digest(plan) == evidence.digest(evidence.make_plan(original)),
                      "pilot plan or source changed")
     return case
@@ -75,12 +85,36 @@ def revision_work(first, edit):
     return dict(changed_positions=changed, prior_keys=len(seen & prior), prior_cache_hits=hits)
 
 
+def _jobs(plan, validate):
+    # The first unmirrored block exercises every policy once.
+    return plan["jobs"][:len(plan["spec"]["arms"])] if validate else plan["jobs"]
+
+
+def _policy(video):
+    # The report's cache bit is read permission, not evidence of writes.
+    evidence.require(type(video["cache"]) is bool, "missing cache permission")
+    rendered = video["sources"].get("rendered", 0)
+    if not video["cache"]:
+        evidence.require(not video["sources"].get("cached", 0) and not video["readbacks"],
+                         "cache activity on redraw")
+        return "off"
+    if not video["readbacks"]:
+        return "read"
+    evidence.require(video["readbacks"] == rendered, "partial readback")
+    return "write"
+
+
+POLICIES = {"redraw": ("off", "off"), "write-cache": ("write", "write"),
+            "seed-redraw": ("write", "off"), "seed-read": ("write", "read")}
+FLAGS = {"off": ["--no-cache"], "write": ["--cache-write"], "read": []}
+
+
 def collect(plan, directory, *, validate=False):
     case = _check_plan(plan)
     rows = []
     reference = None
     decodes = {}
-    for job in (plan["jobs"][:2] if validate else plan["jobs"]):
+    for job in _jobs(plan, validate):
         folder = directory / str(job["index"])
         take = json.loads((folder / "take.json").read_text())
         identity = delivery.device((folder / "daemon.log").read_text(), first_log=(folder / "first.log").read_text())
@@ -94,16 +128,11 @@ def collect(plan, directory, *, validate=False):
                 dict(index=job["index"], arm=job["arm"], phase=phase)))
             files.append(delivery.verify(folder / phase, decodes=decodes))
         first, edit = files
-        # report.cache only says reads were enabled. Each written frame must also
-        # have been read back from the GPU, including new frames after the edit.
-        writing = first["readbacks"] > 0
-        route = "write-cache" if writing else "redraw"
-        evidence.require(route == job["arm"], "unexpected cache route")
+        route = job["arm"]
+        observed = _policy(first), _policy(edit)
+        evidence.require(observed == POLICIES[route], "unexpected cache route")
         for video in files:
             evidence.require(video["device"] == identity["device"] and
-                             video["cache"] is writing and
-                             video["readbacks"] == (video["sources"].get("rendered", 0) if writing else 0) and
-                             (writing or not video["sources"].get("cached", 0)) and
                              video["committed"] == case["frames"] and
                              all(video[k] == case[k] for k in ("preset", "extent", "rate", "sink")),
                              "unexpected output or route")
@@ -111,7 +140,10 @@ def collect(plan, directory, *, validate=False):
         work = revision_work(*timelines)
         for video, timeline in zip(files, timelines, strict=True):
             video["keys_sha256"] = evidence.digest([k for k, _ in timeline])
-        if writing and case["workload"] == "vertex_form":
+        if case.get("isolate_cache") and edit["cache"]:
+            evidence.require(work["prior_keys"] > 0 and work["prior_cache_hits"] == work["prior_keys"],
+                             "seeded comparison needs every shared key to hit")
+        if edit["cache"] and case["workload"] == "vertex_form":
             evidence.require(0 < work["prior_cache_hits"] <= edit["sources"].get("cached", 0),
                              "late edit reused no original frames")
         evidence.require(first["package_hash"] != edit["package_hash"] and
@@ -144,17 +176,17 @@ def _take(folder, job, base_env, validate, *, ready=False):
         env = dict(base_env, PALLADION_RUNTIME_DIR=str(rt), PALLADION_CACHE_DIR=str(Path(tmp) / "cache"),
                    PALLADION_DAEMON=str(BIN / "palladiond"), PALLADION_DAEMON_IDLE_EXIT="0")
         case = job["case"]
-        scripts = _scripts(case["workload"])
-        dest = Path(tmp) / "examples" / case["workload"] / "scene.py"
-        dest.parent.mkdir(parents=True)
-        shutil.copyfile(ROOT / "examples/palladion.json", Path(tmp) / "palladion.json")
-        flag = {"redraw": "--no-cache", "write-cache": "--cache-write"}[job["arm"]]
+        shot = _shot(case["workload"])
+        evidence.require(shot["edit_sha256"] == case["input_sha256"], "shot changed during sitting")
+        dest = suite.stage(shot, Path(tmp))
+        width, height = case["extent"]
         times = {}
         try:
-            for phase, script in zip(("first", "edit"), scripts, strict=True):
-                dest.write_text(script)
+            for phase, policy in zip(("first", "edit"), POLICIES[job["arm"]], strict=True):
+                if phase == "edit":
+                    suite.edit(shot, dest)
                 cmd = [sys.executable, str(dest), "--encode", "--preset", case["preset"], "--sink", "hardware",
-                       flag, "--out", str(folder / phase)]
+                       "--size", f"{width}x{height}", *FLAGS[policy], "--out", str(folder / phase)]
                 with (folder / f"{phase}.log").open("x") as log:
                     if not validate:
                         start = time.monotonic_ns()
@@ -236,7 +268,7 @@ def run(plan, directory, hold, max_load, *, validate=False):
     directory.mkdir()
     old = signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     try:
-        for job in (plan["jobs"][:2] if validate else plan["jobs"]):
+        for job in _jobs(plan, validate):
             folder = directory / str(job["index"])
             folder.mkdir()
             load = _load_below(max_load, settle=job["index"] == 0)

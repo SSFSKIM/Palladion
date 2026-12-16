@@ -11,29 +11,28 @@ import subprocess
 import sys
 import tempfile
 
-from palladion.ir import container, schema_fb as fb
-
 if __package__:
-    from . import evidence, revision
+    from . import evidence
 else:
     import evidence
-    import revision
 
-ROOT = revision.ROOT
+ROOT = Path(__file__).resolve().parents[2]
+BIN = ROOT / "build/release/bin"
 IR = ROOT / "build/release/cpp/ir/pld-ir"
-TOOLS = [IR, revision.BIN/"palladion", revision.BIN/"palladiond"]
+TOOLS = [IR, BIN/"palladion", BIN/"palladiond"]
+HEIGHTS = (180, 360, 720, 1080, 2160)
 FAMILIES = ("math", "illustration", "3d", "cinematic", "character", "mixed", "production")
 # One entry per independent timeline, never per variant. These origin groups
 # intentionally count the in-tree examples together; they are not five productions.
 SHOTS = {
     "vertex_form": ("math", "examples", "typeset-plots", 522, 60, "expressions plot tangent",
-                    "rider", *revision.EDITS["vertex_form"][1:]),
+                    "rider", "set_value(-1.9)", "set_value(-1.5)"),
     "camera_pixels": ("math", "examples", "typeset-shapes", 180, 30, "morph zoom pan follow",
                       "camera", "ZOOM_IN, ZOOM_OUT = 2.0, 4.0", "ZOOM_IN, ZOOM_OUT = 2.0, 3.5"),
     "circle_area": ("math", "examples", "typeset-shapes", 331, 30, "locked-narration equation fades",
                     "label", "The area of a circle", "Area of a circle"),
     "expr_surface": ("3d", "examples", "analytic-surfaces", 540, 60, "deformation lighting expressions",
-                     "shader", *revision.EDITS["expr_surface"][1:]),
+                     "shader", "3.0 * rounded", "3.1 * rounded"),
     "foundation_seams": ("mixed", "examples", "analytic-surfaces", 1696, 30,
                          "locked-narration cues world-card overlay spring lighting",
                          "key-light", "sun.illuminance = 6.0", "sun.illuminance = 4.0"),
@@ -99,6 +98,8 @@ def edit(shot, dest):
 
 
 def _build(shot, dest, out, env):
+    from palladion.ir import container, schema_fb as fb
+
     proc = subprocess.run([sys.executable, str(dest), "--build", "--no-cache", "--out", str(out)],
                           env=env, cwd=ROOT, capture_output=True, timeout=180)
     evidence.require(proc.returncode != 4, "missing locked asset")
@@ -132,14 +133,14 @@ def private_build(shot):
         rt = root/"rt"
         rt.mkdir(mode=0o700)
         env = dict(os.environ, PALLADION_RUNTIME_DIR=str(rt), PALLADION_CACHE_DIR=str(root/"cache"),
-                   PALLADION_DAEMON=str(revision.BIN/"palladiond"), PALLADION_DAEMON_IDLE_EXIT="60",
+                   PALLADION_DAEMON=str(BIN/"palladiond"), PALLADION_DAEMON_IDLE_EXIT="60",
                    PALLADION_SELF_CHECK="1")
         dest = stage(shot, root)
         try:
             yield root, dest, env
         finally:
             if any(rt.glob("palladiond-*.sock")):
-                subprocess.run([revision.BIN/"palladion", "daemon", "stop", "--wait", "30"], env=env,
+                subprocess.run([BIN/"palladion", "daemon", "stop", "--wait", "30"], env=env,
                                cwd=ROOT, capture_output=True, timeout=60, check=True)
 
 

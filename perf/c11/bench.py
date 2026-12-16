@@ -145,6 +145,8 @@ def main():
     pilot.add_argument("host", choices=executor.pilot_hosts())
     pilot.add_argument("workload", choices=revision.EDITS)
     pilot.add_argument("preset", choices=revision.PRESETS)
+    pilot.add_argument("--height", type=int, choices=revision.suite.HEIGHTS, help="16:9 size override at fixed preset")
+    pilot.add_argument("--isolate-cache", action="store_true", help="compare edits with identical cache seeding")
     pilot.add_argument("--verified-original", action="store_true", help="include a final direct file through verification")
     collect = commands.add_parser("revision-collect", help="pair verified gate artifacts after a quiet sitting")
     collect.add_argument("directory", type=Path)
@@ -172,7 +174,9 @@ def main():
             result = delivery.verify(args.directory)
             result.pop("timeline")
         elif args.command == "revision-spec":
-            result = revision.spec(args.host, args.workload, args.preset, verified=args.verified_original)
+            result = revision.spec(args.host, args.workload, args.preset,
+                                   verified=args.verified_original, height=args.height,
+                                   isolate_cache=args.isolate_cache)
         elif args.command == "revision-collect":
             plan = parse((args.directory / "plan.json").read_text())
             rows = parse((args.directory / "pending.json").read_text())
