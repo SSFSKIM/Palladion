@@ -452,16 +452,42 @@ def test_time_read_in_a_step_stays_refused_and_its_remedy_builds(pld_ir, tmp_pat
     _built(pld_ir, _scene(e, timeline=Sequential(Wait(1.0)), clock="exact"), tmp_path)
 
 
-def test_a_read_on_a_live_copy_is_never_served(pld_ir):
-    """Under Manim's clock, a play of the updater's own object calls it on the play's copies: refused before the
-    call runs, so nothing is read there."""
-    t = ValueTracker(0.0, key="t")
+def _on_copies(remedy: bool):
+    """A dot whose updater sets its opacity from a tracker, and a play of the dot under Manim's clock."""
+    from palladion import AddUpdater, RemoveUpdater
+
+    t = ValueTracker(0.5, key="t")
     d = Dot()
+    d.node.key = "d"
     reads = []
-    d.add_updater(_follower(t, reads))
-    s = _scene(d, timeline=Sequential(Wait(0.3), d.animate(run_time=0.5).shift((0.0, 1.0, 0.0)), Wait(0.3)))
-    with bake.forced(s), pytest.raises(UpdaterRefused, match="is called on a live copy of"):
+
+    def fade(m, dt):
+        reads.append(t.get_value())
+        m.set_opacity(t.get_value())
+
+    d.add_updater(fade)
+    shift = d.animate(run_time=0.5).shift((0.0, 1.0, 0.0))
+    tl = [Wait(0.3), RemoveUpdater(d, fade), shift, AddUpdater(d, fade), Wait(0.3)] if remedy else [shift, Wait(0.3)]
+    return _scene(d, timeline=Sequential(*tl)), reads
+
+
+def test_a_call_on_a_plays_copy_is_refused_before_it_reads(pld_ir):
+    """Under Manim's clock, a play of the updater's own object calls it on the play's copies: refused before the
+    call runs, so nothing is read or served there."""
+    s, reads = _on_copies(remedy=False)
+    copy = (r"^the updater fade is called at frame 0 on the copy of <Dot key='d'> that "
+            r"<Dot key='d'>\.animate\.shift\(\.\.\.\) at test_bake_served\.py:\d+ animates .* RemoveUpdater before it "
+            r"and AddUpdater after it\.$")
+    with bake.forced(s), pytest.raises(UpdaterRefused, match=copy):
         bake.record(s)
+    assert reads == []
+
+
+def test_the_remedy_for_a_call_on_a_plays_copy_builds(pld_ir, tmp_path):
+    """The refusal's remedy: the updater taken off the object for that play."""
+    s, reads = _on_copies(remedy=True)
+    got, _ = _built(pld_ir, s, tmp_path)
+    assert reads and all(r == 0.5 for r in reads)
 
 
 # -- verify: the finished package against what was served ---------------------------------------------------------

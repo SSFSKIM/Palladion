@@ -288,8 +288,8 @@ class _Evaluation:
 
     def value(self, pos: int, prop: str, frame: int):
         """`prop` of the package's node at `pos` at the start of `frame`, as numbers; None
-        where the scene has no such frame, or the evaluation no property of that name. Frames are asked ascending, none before the last
-        asked less one."""
+        where the scene has no such frame, or the evaluation no property of that name. Frames are
+        asked ascending, none before the last asked less one."""
         if frame < 0:
             return None
         if self.lines is None:
@@ -2527,10 +2527,16 @@ class _Loop:
             self.working.side = at(c)
             self.working.reader = _updater_name(steps[0][0])
             self.working.phase = c.phase
-            if c.bound is not run.handle:
-                raise UpdaterRefused(f"{_updater_name(steps[0][0])} is called on a live copy of {run.handle!r}, "
-                                     "which a bake does not draw yet: the copies' writes reach the picture through "
-                                     "the live rule, not built yet.")
+            if c.bound is not run.handle:  # refused before the call runs: nothing is read or served on a copy
+                from .updaters import _play
+
+                play = getattr(c.bound, "play", None)
+                what = "a play" if play is None else f"{_play(play)} at {_where(getattr(play, 'site', None))}"
+                raise UpdaterRefused(f"{_updater_name(steps[0][0])} is called at frame {k} on the copy of "
+                                     f"{run.handle!r} that {what} animates (Manim runs the updaters of an object a "
+                                     "play animates on that play's copies of it), and this build does not run a "
+                                     "step on an animation's copy. Take the updater off the object for that play: "
+                                     "RemoveUpdater before it and AddUpdater after it.")
             self.current = (run, k)
             # the key's frame part: the call's frame less its run's first frame, both solved on the
             # frame grid (whole frames: no rounding of the bake's own), so a play or a wait before
