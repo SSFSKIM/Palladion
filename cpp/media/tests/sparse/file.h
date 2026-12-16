@@ -11,13 +11,29 @@ namespace palladion::sparse {
 
 // The readback sink's FFV1 settings, not a hardware encoder. Use the
 // production pipe, cap threads on shared machines, and refuse overwrite.
-inline auto encoder(const std::string& path, U w, U h, std::string& error,U fps=25) {
+inline auto encoder(const std::string& path, U w, U h, std::string& error,U fps=25,
+                    U framesPerPart=0,U parts=1) {
     std::vector<std::string> args{"-nostdin","-v","error","-xerror","-n","-filter_threads","1",
         "-f","rawvideo","-pix_fmt","nv12","-s",std::to_string(w)+"x"+std::to_string(h),"-framerate",std::to_string(fps)+"/1"};
     auto tags = media::ffmpegTagArgs();
     args.insert(args.end(),tags.begin(),tags.end());
     args.insert(args.end(),{"-i","pipe:0","-c:v","ffv1","-threads","2","-level","3",
-                            "-pix_fmt","yuv420p","-f","matroska"});
+                            "-pix_fmt","yuv420p"});
+    if (parts>1) {
+        // Only inside a newly created private directory: -n alone does not
+        // guard the segment muxer's individual outputs. Reset the codec at
+        // every cut so each part can be the start of a new file.
+        std::string boundaries;
+        for (U i=1;i<parts;++i) {
+            if (i!=1) boundaries+=',';
+            boundaries+=std::to_string(i*framesPerPart);
+        }
+        args.insert(args.end(),{"-g",std::to_string(framesPerPart),"-f","segment",
+                                "-segment_format","matroska","-segment_frames",boundaries,
+                                "-reset_timestamps","1"});
+    } else {
+        args.insert(args.end(),{"-f","matroska"});
+    }
     args.insert(args.end(),tags.begin(),tags.end());
     args.push_back(path);
     return media::ChildProcess::start(media::pinnedTool("ffmpeg"),args,&error);

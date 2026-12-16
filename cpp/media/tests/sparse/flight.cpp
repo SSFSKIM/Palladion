@@ -85,7 +85,7 @@ void verify_flight(const std::string& path,const Files& hashes) {
 
 enum class Arm { Seed, Dense, Book, Decode };
 struct Work {
-    U parts{}, written{}, holds{}, fresh{}, same{}, local{}, fromBook{}, missed{};
+    U parts{}, starts{}, written{}, holds{}, fresh{}, same{}, local{}, fromBook{}, missed{};
     B decoded{}, readback{}, probes{}, disk{}, built{}, attempted{};
 };
 
@@ -188,19 +188,31 @@ struct Film {
         if (seed) files.resize(n/cut);
         Raw data;
         U last=n;
+        auto writePart=[&](U j) {
+            return seed || !std::equal(a.begin()+edges[j],a.begin()+edges[j+1],keys.begin()+edges[j]);
+        };
+        std::unique_ptr<media::ChildProcess> pipe;
+        U spanEnd=0;
         for (U j=0;j<n/cut;++j) {
-            if (!seed && std::equal(a.begin()+edges[j],a.begin()+edges[j+1],keys.begin()+edges[j]))
-                continue;
+            if (!writePart(j)) continue;
             ++work.parts;
+            if (j>=spanEnd) {
+                ++work.starts;
+                spanEnd=j+1;
+                while (spanEnd<n/cut && writePart(spanEnd)) ++spanEnd;
+                const auto folder=name+"-"+std::to_string(j);
+                for (U k=j;k<spanEnd;++k) files[k]=folder+"/"+std::to_string(k-j)+".mkv";
+                if (kernels) {
+                    ASSERT_FALSE(pipe);
+                    ASSERT_TRUE(std::filesystem::create_directory(root/folder));
+                    std::string error;
+                    const auto pattern=root/folder/(spanEnd==j+1?"0.mkv":"%d.mkv");
+                    pipe=encoder(pattern.string(),width,height,error,rate,cut,spanEnd-j);
+                    ASSERT_TRUE(pipe) << error;
+                }
+            }
             std::string old;
             if (kernels && arm==Arm::Decode) ASSERT_NO_FATAL_FAILURE(decode(j,old,work));
-            files[j]=name+"-"+std::to_string(j)+".mkv";
-            std::string error;
-            std::unique_ptr<media::ChildProcess> pipe;
-            if (kernels) {
-                pipe=encoder((root/files[j]).string(),width,height,error,rate);
-                ASSERT_TRUE(pipe) << error;
-            }
             for (U i=edges[j];i<edges[j+1];++i) {
                 SCOPED_TRACE(first+i);
                 if (last+1==i && keys[i]==keys[last]) {
@@ -226,15 +238,20 @@ struct Film {
                     ASSERT_TRUE(pipe->write(std::move(data))) << pipe->diagnostics();
                 }
             }
-            if (kernels) ASSERT_TRUE(pipe->close()) << pipe->diagnostics();
+            if (kernels && j+1==spanEnd) {
+                ASSERT_TRUE(pipe->close()) << pipe->diagnostics();
+                pipe.reset();
+            }
         }
         if (seed) original=files;
         if (kernels) ASSERT_NO_FATAL_FAILURE(assemble(root,files,name,edges));
+        // The changed parts in Flight are contiguous, as are all originals.
+        ASSERT_EQ(work.starts,1u) << "one writer per contiguous span";
         ASSERT_EQ(work.written,work.parts*cut);
         ASSERT_EQ(work.written,work.holds+work.fresh+work.local+work.same);
         ASSERT_EQ(work.parts,seed ? n/cut : n==360 ? 15u : 2u);
         if (arm==Arm::Decode) EXPECT_GT(work.local,0u);
-        std::cout << "Flight " << name << " parts=" << work.parts << " pipe=" << work.written*frameBytes
+        std::cout << "Flight " << name << " starts=" << work.starts << " parts=" << work.parts << " pipe=" << work.written*frameBytes
                   << " held=" << work.holds << " dense=" << work.fresh << " local=" << work.local
                   << " same=" << work.same << " readback=" << work.readback << " probes=" << work.probes
                   << " localSegments=" << work.built << " book=" << work.fromBook << " miss=" << work.missed
