@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import re
 import subprocess
 import sys
@@ -1273,6 +1274,65 @@ def test_a_run_that_cannot_publish_its_package_fails_by_name_and_leaves_no_stagi
     assert report["publish_error"].startswith(f"publishing {out / 'provided.pldn'}: "), report
     assert (out / "provided.pldn" / "kept").read_text() == "a directory in the package's place"
     assert [p.name for p in out.iterdir() if "staging" in p.name] == []
+
+
+def _sparse():
+    """t ramped over 30 s (linear), read by a dt-updater only at its first five calls and its last five: the
+    served values fall on frames 0-4 and 296-300, with a long gap between."""
+    from palladion.rate import linear
+
+    t = ValueTracker(0.0, key="t")
+    d = Dot()
+    d.node.key = "d"
+    calls = []
+
+    def look(m, dt):
+        calls.append(None)
+        n = len(calls)
+        m.set_x(t.get_value() if n <= 5 or n > 297 else 0.0)
+
+    d.add_updater(look)
+    return _scene(d, timeline=Sequential(t.animate(run_time=30.0, rate_func=linear).set_value(1.0)))
+
+
+def test_verify_evaluates_only_frames_that_hold_checks_with_the_same_verdicts(pld_ir, tmp_path, monkeypatch):
+    """The frames between two that hold checks are not evaluated where the gap is longer than a process start
+    costs: no gap frame is asked of `pld-ir evaluate`. Split or evaluated whole, the checks are the same: the
+    package verifies, and a value off by its last bit fails with the same message."""
+    got, ev = _built(pld_ir, _sparse(), tmp_path)
+    ats = sorted({v.at for v in got.served})
+    assert ats[0] <= 4 and ats[-1] >= 296 and not any(10 <= a <= 290 for a in ats), ats
+    asked = []
+    real = bake._evaluated_lines
+
+    def recorded(exe, package, frames=None):
+        asked.append(frames)
+        return real(exe, package, frames)
+
+    monkeypatch.setattr(bake, "_evaluated_lines", recorded)
+    bake.verify(got, ev.package)
+    assert len(asked) == 2 and not any(a <= f < b for a, b in asked for f in range(ats[0] + 1, ats[-1])
+                                       if f not in ats), asked
+    late = max(got.served, key=lambda v: v.at)
+    bad = dataclasses.replace(got, served=tuple(
+        dataclasses.replace(v, value=(math.nextafter(v.value[0], math.inf), *v.value[1:])) if v is late else v
+        for v in got.served))
+    messages = []
+    for gap in (bake._GAP_FRAMES, 10 ** 9):  # split, then one range over the whole span
+        monkeypatch.setattr(bake, "_GAP_FRAMES", gap)
+        bake.verify(got, ev.package)
+        with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS") as e:
+            bake.verify(bad, ev.package)
+        messages.append(str(e.value))
+    assert messages[0] == messages[1]
+    assert asked[-1] == (ats[0], ats[-1] + 1)  # unsplit: the whole span, in one process
+
+
+def test_the_runs_of_frames_verify_evaluates():
+    g = bake._GAP_FRAMES
+    far = 4 + 2 * g + 3  # g + 1 frames past the first run's end: a run of its own
+    assert bake._runs([3, 3, 4, 4 + g + 1, 4 + g + 1, far]) == [(3, 4 + g + 2), (far, far + 1)]
+    assert bake._runs([0, 5]) == [(0, 6)] and bake._runs([7]) == [(7, 8)]
 
 
 def test_a_package_shorter_than_the_served_frames_fails_by_name(pld_ir, tmp_path):

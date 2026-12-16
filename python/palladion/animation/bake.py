@@ -700,9 +700,41 @@ def verify(samples: Samples, package) -> None:
     past = next((v for v in served if v.at > last), None)
     if past is not None:  # `pld-ir evaluate` gives a frame past the scene's end as its held values: refused first
         raise _missing_frame(past)
-    a, b = served[0].at, served[-1].at + 1
     wanted = {v.node for v in served}
-    j = count = 0
+    j = 0
+    for a, b in _runs([v.at for v in served]):
+        j = _verify_run(exe, package, served, j, a, b, wanted)
+    if j < len(served):
+        raise _missing_frame(served[j])
+
+
+# A gap of at most this many frames between two frames that hold checks is evaluated rather than
+# split into a second `pld-ir evaluate` process, whose start (reading and checking the package,
+# making its evaluator) costs about as much as evaluating that many frames. Measured on S02 (a
+# 4 MB package, 1521 frames; eng2): a process start 0.19 s, a frame evaluated and passed over
+# 0.007 s, so 0.19 / 0.007 = 27. A frame list evaluated in one process would remove the start's
+# cost altogether (a change to `pld-ir evaluate`).
+_GAP_FRAMES = 27
+
+
+def _runs(frames) -> list:
+    """The ranges `(a, b)` (b exclusive) `verify` evaluates for the frames that hold checks,
+    `frames` ascending: each a run of them, cut where the frames between two of them are more than
+    `_GAP_FRAMES` (each frame is a pure function of the package and its time, so a range starts
+    anywhere)."""
+    out: list = []
+    for f in frames:
+        if out and f - out[-1][1] <= _GAP_FRAMES:
+            out[-1][1] = f + 1
+        else:
+            out.append([f, f + 1])
+    return [tuple(r) for r in out]
+
+
+def _verify_run(exe, package, served, j: int, a: int, b: int, wanted) -> int:
+    """Checks the served values at frames a..b-1 (from `served[j]` on, sorted by frame) against
+    the package's evaluation of that range; returns the index of the first value after it."""
+    count = 0
     lines = _evaluated_lines(exe, str(package), (a, b))
     try:
         for frame, line in enumerate(lines, a):  # to the stream's end, where the tool's exit is checked
@@ -719,8 +751,9 @@ def verify(samples: Samples, package) -> None:
         raise _missing_frame(v) from e
     finally:
         lines.close()  # early only where a value differs: the process is ended
-    if count != b - a or j < len(served):
+    if count != b - a:
         raise _missing_frame(served[j] if j < len(served) else served[-1])
+    return j
 
 
 def _last_frame(exe: str, package) -> int:
