@@ -2573,11 +2573,57 @@ class Compiler(PresenceMixin):
                         continue
                     if prop == "geometry" and not self._moves_during(n, item):
                         continue  # what its points read stands still while the item plays: following is holding
+                    if prop == "geometry" and self._scale_unproved(n, item):
+                        continue  # no hold where it could hold nothing (`_scale_unproved` names the difference)
                     writers = self.leaf_writers.get((id(n), prop), ())
                     if any(w is item for w in writers) or any(not self._ordered(w, item) for w in writers):
                         continue
                     plan.setdefault((id(n), prop), (n, []))[1].append((item, iv))
         return plan
+
+    def _scale_unproved(self, node: Node, item: Item) -> bool:
+        """Whether the build cannot prove that `node` and every node above it have a scale
+        that is not zero in x and y as `item` starts. The identity warp's capture carries
+        the points back through the transform at its start (`_held_point`; package.fbs
+        WarpClip), and where that cannot be inverted it holds nothing. So such a path is
+        not held: it follows what it reads during the play, as before the hold, and a
+        warning names that difference at the item's line, once.
+
+        Proved: a scale whose base is numbers, and each clip on it either released (back to
+        the base from its end) or ending at numbers the build can evaluate. The clips are
+        read with the leaves' records of them, which are written in the same order; a clip
+        no leaf recorded counts as unknown."""
+        def nonzero(v) -> bool:
+            vs = tuple(v) if isinstance(v, tuple) else (v,)
+            return all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in vs) and all(c != 0 for c in vs[:2])
+
+        m, proved = node, True
+        while m is not None and proved:
+            base = m.base("scale")
+            clips, records = m.clips("scale"), self.written.get((id(m), "scale"), [])
+            proved = nonzero(base) and len(records) == len(clips)
+            for clip, (_leaf, _by, end, _begin) in zip(clips, records):
+                if not proved or clip.release:
+                    continue
+                try:
+                    proved = end is not None and nonzero(end(tuple(base)))
+                except Exception:  # noqa: BLE001 - an end the build cannot evaluate is not proved
+                    proved = False
+            m = m.parent
+        if proved:
+            return False
+        warned = self.__dict__.setdefault("_scale_warned", set())
+        if (id(node), id(item)) not in warned:
+            warned.add((id(node), id(item)))
+            import warnings
+
+            warnings.warn(PointsNotHeldWarning(
+                f"{type(item).__name__} at {_line(item)}: {_name(node)} follows what it reads while "
+                f"{type(item).__name__} plays, where Manim keeps it frozen until the play ends: its scale, or a "
+                "scale above it, is zero as the play starts or is not a number the build can prove is not zero, "
+                "so its points cannot be held. Give it a scale that is a number other than zero before the "
+                "play to have it held."), stacklevel=2)
+        return True
 
     def _gap(self, cluster: list) -> list:
         """The spans one group of unordered suspending leaves freezes over (`_clustered`), each
@@ -3768,6 +3814,11 @@ def _followed(node: Node) -> list[str]:
 
     names = [k for cls in type(node).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)]
     return [k for k in dict.fromkeys(names) if _follows(node, k)]
+
+
+class PointsNotHeldWarning(UserWarning):
+    """A path whose points follow an expression, left following under a play that animates
+    it, where Manim keeps it frozen (`Compiler._scale_unproved` names why)."""
 
 
 # What a read is computed from (cpp/eval/src/reads.cpp): a world transform its nodes' transform

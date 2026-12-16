@@ -594,8 +594,8 @@ def test_stepped_after_the_freeze_has_planned_is_an_internal_error(monkeypatch) 
 
 # -- a path's points held where what they read may move (`Compiler._moves_during`) --------------
 def _held(scene, handle) -> bool:
-    """Whether `scene` builds with `handle`'s points held: a released clip of its geometry (the
-    handle keyed "held": a node the play introduces is found by its key)."""
+    """Whether `scene` builds with the points of the handle keyed "held" held: a released clip
+    of its geometry (a node the play introduces is found by its key; `handle` names it)."""
     model = Model(scene.to_wire())
     got = [c.release for c in model.clips(model.node("held"), P.Geometry)]
     assert all(got), got
@@ -710,3 +710,66 @@ def test_a_path_reading_a_flex_items_place_is_held_as_its_flow_may_move_it() -> 
     line = PL.Line(np.zeros(3), np.array([b.node.read_world(12), 1.0, 0.0], dtype=object), key="held")
     s = _faded_beside(line, TL.Wait(1.0), run_time=1.0, mobjects=(box,))
     assert _held(s, line)
+
+
+class ZeroScale(Animation):
+    """Writes its subject's `scale` to zero through the compiler on its own interval: what
+    `ShrinkToCenter` leaves in force, written without reading the points."""
+
+    def _write_clips(self, compiler, interval) -> None:
+        compiler.tween(self.mobject.node, "scale", to=(0.0, 0.0, 1.0), during=interval)
+
+
+def _scaled_arrow(scale, play: str = "fade"):
+    """An Arrow whose end follows a tracker, keyed "held", its node's scale set to `scale`
+    (None: unset) before it is played (`play`: "fade", "indicate", "grow" or "zeroed", a
+    `ZeroScale` first, then an Indicate) beside the tracker's move."""
+    import palladion as PL
+
+    t = PL.ValueTracker(-0.25)
+    arrow = PL.Arrow(np.zeros(3), np.array([0.0, t.get_value(), 0.0], dtype=object), buff=0, key="held")
+    if scale is not None:
+        arrow.node.scale = scale
+    move = t.animate(run_time=0.8).set_value(-0.5)
+    s = TL.Scene(fps=30, frame_clock="manim")
+    if play == "fade":
+        s.timeline = TL.Sequential(TL.Parallel(PL.FadeIn(arrow, run_time=0.8), move), TL.Wait(0.2))
+    elif play == "grow":
+        s.timeline = TL.Sequential(TL.Parallel(PL.GrowArrow(arrow, run_time=0.8), move), TL.Wait(0.2))
+    else:  # Indicate of a group holding it (of the Arrow itself it is refused: the tip follows an expression)
+        g = PL.VGroup(arrow)
+        s.add(g)
+        first = (ZeroScale(arrow, run_time=0.5),) if play == "zeroed" else ()
+        s.timeline = TL.Sequential(*first, TL.Parallel(PL.Indicate(g, run_time=0.8), move), TL.Wait(0.2))
+    return s
+
+
+@pytest.mark.parametrize("play", ["fade", "indicate", "grow"])
+def test_a_path_whose_scale_is_a_number_other_than_zero_is_held(play) -> None:
+    import warnings
+
+    from palladion.timeline.compile import PointsNotHeldWarning
+
+    for scale in (None, (2.0, 2.0, 1.0)):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", PointsNotHeldWarning)
+            assert _held(_scaled_arrow(scale, play), None)
+
+
+@pytest.mark.parametrize("case", ["zero base", "zeroed before", "expression"])
+def test_a_path_whose_scale_may_be_zero_as_the_play_starts_follows_and_is_named(case) -> None:
+    """The identity warp would carry the points back through a transform that cannot be
+    inverted, and hold nothing: the path is left following, as before the hold, and named."""
+    import palladion as PL
+    from palladion.timeline.compile import PointsNotHeldWarning
+
+    if case == "zero base":
+        s = _scaled_arrow((0.0, 0.0, 1.0))
+    elif case == "zeroed before":
+        s = _scaled_arrow(None, "zeroed")
+    else:
+        k = PL.ValueTracker(1.0)
+        s = _scaled_arrow((k.get_value(), k.get_value(), 1.0))
+    with pytest.warns(PointsNotHeldWarning, match=r"follows what it reads while \w+ plays, where Manim keeps it "
+                                                  r"frozen until the play ends: its scale"):
+        assert not _held(s, None)
