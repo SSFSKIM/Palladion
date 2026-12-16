@@ -1,0 +1,60 @@
+"""Closed part replay accounts for every position, including holds and short last parts."""
+import pytest
+
+from perf.c11 import parts
+
+
+def test_partial_last_part_and_changed_spans_are_not_encoder_starts():
+    # Part 1 is entirely skipped; never carry a dense picture across that gap.
+    p = parts.replay("abcdeeffg", "axcdeefhg", cut=3, slots=1)
+    assert p["dirty_parts"] == 2 and p["parts"] == 3
+    assert p["changed"] == 2 and p["changed_spans"] == 2
+    assert p["piped"] == 6 and p["unchanged_piped"] == 4
+    assert p["pipe_spans"] == 2 and p["holds"] == 0
+    assert p["position"]["same"] == 1
+    assert p["position"]["decode"] == 6  # one retained picture cannot skip the whole old part
+    p = parts.replay("abcd", "axcy", cut=3, slots=3)
+    assert p["piped"] == 4 and p["pipe_spans"] == 1
+    assert p["position"]["decode"] == 1
+
+
+def test_holds_cross_adjacent_dirty_parts_but_not_a_clean_part():
+    p = parts.replay("aaabbbaa", "axxxbbxx", cut=2, slots=2)
+    assert p["piped"] == 6 and p["holds"] == 3
+    assert p["position"]["changed"] == 1
+    assert p["distinct"]["changed"] == 2
+    assert p["distinct"]["decode"] == 0
+    assert p["position"]["decode"] == 2
+    assert parts.replay("abc", "abc", cut=6, slots=0)["piped"] == 0
+
+
+def test_bridge_only_the_gaps_that_are_worth_a_decoder_start():
+    # Four isolated dirty regions, gaps of 4, 2, 8 positions.
+    old = "abcdefghijklmnopqrstuv"
+    new = "".join("!" if i in (0, 6, 10, 20) else s for i, s in enumerate(old))
+    a = parts.replay(old, new, cut=2, slots=0)["distinct"]
+    assert (a["decode"], a["spans"]) == (8, 4)
+    assert parts.bridge(a, max_gap=4) == dict(frames=14, spans=2)
+    assert parts.bridge(a, max_gap=8) == dict(frames=22, spans=1)
+    assert parts.bridge(a, max_gap=0) == dict(frames=8, spans=4)
+    # No source requests means no synthetic decoder start.
+    full = parts.replay(old, new, cut=2, slots=22)["position"]
+    assert parts.bridge(full, max_gap=100) == dict(frames=0, spans=0)
+
+
+def test_full_flight_matches_actual_lossless_part_counts():
+    a, b = parts.inputs()["illustration"]
+    p = parts.replay(a, b, cut=6, slots=86)
+    assert p["changed"] == 89 and p["changed_spans"] == 1
+    assert p["dirty_parts"] == 15 and p["parts"] == 60
+    assert p["piped"] == 90 and p["holds"] == 0
+    assert p["position"]["decode"] == p["distinct"]["decode"] == 90
+    assert p["piped"] * 1920 * 1080 * 3 // 2 == 279936000
+    assert parts.replay(a, b, cut=1, slots=0)["piped"] == 89
+
+
+@pytest.mark.parametrize("a,b,cut,slots", [("ab", "a", 1, 1), ("", "", 1, 1), ("a", "b", 0, 1),
+                                         ("a", "b", 1, -1)])
+def test_bad_cadence_is_not_a_shorter_successful_revision(a, b, cut, slots):
+    with pytest.raises(ValueError):
+        parts.replay(a, b, cut=cut, slots=slots)
