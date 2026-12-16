@@ -166,24 +166,27 @@ def _following(cls):
     return scene, a, play
 
 
-def test_the_source_of_a_transform_from_copy_keeps_following_and_a_replacements_target_is_suspended(
-        pld_ir, tmp_path) -> None:
+def test_the_source_of_a_transform_from_copy_keeps_following_and_a_replacements_target_is_suspended() -> None:
     """Manim's `TransformFromCopy` is `Transform(target, source)`: its subject, whose
-    updaters it suspends, is the target; the source is only copied and keeps following
-    the tracker while the play runs. The control: `ReplacementTransform`'s subject is its
-    source, which it suspends (it is off screen, still: Manim's updater does not run)."""
+    updaters it suspends, is the target; the source is only copied. The control:
+    `ReplacementTransform`'s subject is its source, which it suspends. Either way Manim's
+    copy of the source runs its follow while the tracker moves, and draws the morph from
+    it (the release's `c_transform_from_copy_tracked`, `c_replacement_tracked`): refused by
+    name, on what the follow reads (`animation/copies.py`)."""
     from palladion import ReplacementTransform, TransformFromCopy
+    from palladion.ir.diagnostics import DiagnosticError
     from palladion.mobject.handle import family_nodes
-    from palladion.rate import smooth
 
-    scene, a, play = _following(TransformFromCopy)
-    assert play._suspends_nodes() == family_nodes([play.target_mobject], "t") and a.node not in play._suspends_nodes()
-    ev = golden.Evaluated(pld_ir, scene, tmp_path)
-    for k in (10, 20):
-        assert abs(ev.prop("a", "translation", k)[0] - 3.0 * float(smooth(k / 30))) <= golden.TOL, k
-    scene, a, play = _following(ReplacementTransform)
-    scene.to_wire()
-    assert a.node in play._suspends_nodes()
+    for cls in (TransformFromCopy, ReplacementTransform):
+        scene, a, play = _following(cls)
+        if cls is TransformFromCopy:
+            assert play._suspends_nodes() == family_nodes([play.target_mobject], "t")
+            assert a.node not in play._suspends_nodes()
+        else:
+            assert a.node in play._suspends_nodes()
+        with pytest.raises(DiagnosticError) as got:
+            scene.to_wire()
+        assert got.value.code == "FOLLOW_ON_PLAY_COPY" and "writes while the play may run" in str(got.value)
 
 
 def test_a_group_suspends_a_transform_from_copys_target_not_its_source() -> None:
