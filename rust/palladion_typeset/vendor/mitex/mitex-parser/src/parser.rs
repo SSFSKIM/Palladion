@@ -887,8 +887,11 @@ impl<'a, S: TokenStream<'a>> Parser<'a, S> {
 
     #[inline]
     fn match_arguments<const GREEDY: bool>(&mut self, searcher: ArgMatcher) {
-        self.list_state.may_store_last(None);
+        // Palladion: the list's last item is read before it is cleared for the arguments,
+        // so that it is restored after them (upstream restored None: `D_\mathbf{AB}^2` set
+        // the superscript on an empty nucleus after the subscript)
         let last = self.list_last();
+        self.list_state.may_store_last(None);
         let start = self.list_start();
         self.list_state
             .may_store_start(GREEDY.then(|| self.builder.checkpoint()));

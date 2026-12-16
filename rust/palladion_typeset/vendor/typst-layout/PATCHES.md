@@ -84,4 +84,11 @@ marked `Palladion:` in the source.
   10 suffice). The loop now also stops when `ratio < 1.0`. The assembly's extent is the
   same; it has fewer, less overlapped parts.
 
+- **`src/math/run.rs`, `src/math/table.rs`: a skip below a row.** A row that holds
+  `metadata(("pldn-rowskip", len))` stacks `len` lower than the rows after it: in a
+  multiline equation its stacking depth grows by it (`row_skip`, `layout_multiline`), in a
+  matrix or `cases` table its row's depth does. The library's emitter writes one for
+  amsmath's `\\[len]` where amsmath adds `\noalign{\vskip len}`; Typst has no per-row
+  gap. Without such an item layout is unchanged.
+
 These apply whatever math font is set; Palladion Math is the only one the library links.

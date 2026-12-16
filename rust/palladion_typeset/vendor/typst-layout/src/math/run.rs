@@ -1,5 +1,6 @@
 use typst_library::diag::SourceResult;
-use typst_library::foundations::{Resolve, StyleChain};
+use typst_library::foundations::{Resolve, StyleChain, Value};
+use typst_library::introspection::{MetadataElem, Tag};
 use typst_library::layout::{
     Abs, AlignElem, Em, FixedAlignment, Frame, InlineItem, Point, Size,
 };
@@ -55,7 +56,10 @@ pub fn layout_multiline(
     let align = styles.resolve(AlignElem::alignment).x;
     let rows = rows.into_iter().map(|cells| {
         let height = measure_row(&cells);
-        RowLayout { cells, frame_height: height, row_height: None }
+        // Palladion: a `\\[len]` skip below the row
+        let skip = row_skip(&cells, styles);
+        let row_height = (skip != Abs::zero()).then_some((height.0, height.1 + skip));
+        RowLayout { cells, frame_height: height, row_height }
     });
 
     Ok(stack_rows(
@@ -144,6 +148,23 @@ pub fn stack_rows(
     }
 
     MathRunFrameBuilder { size, frames }
+}
+
+/// Palladion: the extra space below a row that the row's `metadata(("pldn-rowskip", len))`
+/// items ask for (the library's emitter writes one for amsmath's `\\[len]`), summed.
+pub fn row_skip(cells: &[MathRun], styles: StyleChain) -> Abs {
+    let mut skip = Abs::zero();
+    for f in cells.iter().flatten() {
+        if let MathFragment::Tag(Tag::Start(elem, _)) = f
+            && let Some(m) = elem.to_packed::<MetadataElem>()
+            && let Value::Array(a) = &m.value
+            && let [Value::Str(k), Value::Length(len)] = a.as_slice()
+            && k.as_str() == "pldn-rowskip"
+        {
+            skip += len.resolve(styles);
+        }
+    }
+    skip
 }
 
 /// Measure the ascent and descent of a row.
