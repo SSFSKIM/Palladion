@@ -121,7 +121,7 @@ class ShowPartial(_Prepared):
             return [(_member(i, n), _revealed(m, start, end, what, self.site)) for i, m in enumerate(members)]
         # Manim's drawn members: a dashed path stands for its dashes (none with no dash),
         # each with its own slot in the lag; the shape itself has no points there.
-        plans = [dashed_reveal.plan(m, what) if dashed_reveal.is_dashed(m) else None for m in members]
+        plans = [dashed_reveal.plan(m, what, self.site) if dashed_reveal.is_dashed(m) else None for m in members]
         total = sum(1 if p is None else len(p[0]) for p in plans)
         out, k = [], 0
         for m, p in zip(members, plans, strict=True):
