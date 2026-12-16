@@ -22,12 +22,15 @@ bound to. Here those records become step clips, per written property:
   over the frame before (an ending play), a clip of no length at the instant (form 3), which
   the engine applies after the clips ending there and before the frame is shown, as Manim does.
 
-Refused here by name: a call on a copy of the handle (an updater Manim runs on a play's copies),
-a call of some of a handle's updaters only (`call_updater=True` beside others), calls that differ
-from frame to frame within a child, a write that reads another property its updaters
-write where Manim calls them more than once at a frame, and a read between two objects'
-updaters called at one frame that the engine's order does not give as Manim's
-(`_refuse_reads_between`)."""
+Each record is consumed once, keyed to its own attachment (`calls.Record.occ`), and the ledger
+(`_check_ledger`, binding) holds the planned clips to the producer's calls, frame for frame,
+before any clip is written. Refused here by name, each `clock_only` with `updaters.exact_remedy`:
+a call on a copy of the handle (an updater Manim runs on a play's copies), a call no run holds
+(`_refuse_uncovered`), a frame whose calls the clips would not make as recorded (calls that
+change partway through a child), a write that reads another property its updaters write where
+Manim calls them more than once at a frame, and a read between two runs' calls of one frame
+that the engine's order does not give as Manim's (`_refuse_reads_between`). Not clock-only: a
+call of some of a handle's updaters only (`call_updater=True` beside others)."""
 
 from __future__ import annotations
 
