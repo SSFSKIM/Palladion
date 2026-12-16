@@ -706,6 +706,14 @@ class Compiler(PresenceMixin):
         if self.frame_clock != "manim":
             for it in self.items:
                 if isinstance(it, Wait) and it.frozen_frame is not None:
+                    if not getattr(self.s, "_clock_given", True) and getattr(self.s, "_plays", None):
+                        # The play form chose the exact clock for what only it places, which
+                        # Manim's refuses: no clock takes both, so no clock is offered.
+                        raise ValueError(
+                            f"Wait(frozen_frame={it.frozen_frame!r}) at {_line(it)}: `Wait(frozen_frame=...)` takes "
+                            "effect only under Manim's frame clock, and this scene plays on the exact clock because "
+                            "it holds what only that clock places (a narration, an elastic run time, .at or .until), "
+                            "which Manim's frame clock refuses. A scene holds a frozen wait or those, not both.")
                     raise ValueError(f"Wait(frozen_frame={it.frozen_frame!r}) at {_line(it)}: `Wait(frozen_frame=...)` "
                                      "takes effect only under Manim's frame clock; this scene uses the default clock. "
                                      "Set `Scene(frame_clock=\"manim\")`.")

@@ -815,9 +815,19 @@ def _read(name: str) -> str:
 
 
 def _remedy(h, name: str) -> str:
-    return (f"To place another object where {h!r} stands at this line, write that placement as an animation here, "
-            f"whose reads are the engine's state when it starts (`s.play(other.animate(run_time=0).next_to({h!r}, "
-            f"UP))`); `{h!r}.live.{_read(name)}` reads where it is at each instant, as the timeline plays")
+    from palladion.mobject.constant_points import READS as POINT_READS
+    from palladion.mobject.plain_reads import PROPERTIES, READS
+
+    place = (f"To place another object where {h!r} stands at this line, write that placement as an animation here, "
+             f"whose reads are the engine's state when it starts (`s.play(other.animate(run_time=0).next_to({h!r}, "
+             f"UP))`)")
+    if (name in READS or name in PROPERTIES) and name not in POINT_READS:  # a box or a position: `.live` serves it
+        return f"{place}; `{h!r}.live.{_read(name)}` reads where it is at each instant, as the timeline plays"
+    # `.live` serves a read of points only on a path no clip warps, trims or morphs
+    # (`mobject/constant_points.py`), and a colour or a copy not at all: no live form is offered.
+    return (f"{place}. A read of {_read(name)} has no live form here: `.live` reads a path's points only where no "
+            "clip warps, trims or morphs it for the whole scene, which a play whose end is not known here need not "
+            "keep")
 
 
 def _refuse_unknown(h, name: str, x, mark: _Unknown) -> None:

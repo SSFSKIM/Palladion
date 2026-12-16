@@ -517,7 +517,7 @@ class Scene:
 
     # The zero-length play that does at the line what each list edit does from the first frame.
     _LIST_FORMS = {"add": "s.play(Add({x}))", "remove": "s.play(FadeOut({x}, run_time=0))",
-                   "clear": "s.play(FadeOut({x}, run_time=0))"}
+                   "clear": None}
 
     def _refuse_after_play(self, method: str, mobjects) -> None:
         """In the play form, an edit of the scene's lists after a play (SCENE_EDIT_AFTER_PLAY):
@@ -528,9 +528,15 @@ class Scene:
         if not self._plays or plain_reads._OFF:
             return
         first = self._plays[0]._play_site
-        x = ", ".join(repr(m) for m in (mobjects if method != "clear" else self._handles)) or "x"
         form = self._LIST_FORMS.get(method)
-        if form is not None:
+        if method == "clear":
+            # What is on screen at this line is what the plays left there, which this build
+            # does not list before the timeline (the scene's own list is where the plays start).
+            how = ("clear() takes off everything on screen at this line, what the plays before it put on included: "
+                   "to make it at this line, as Manim does, write one zero-length play here that takes each object "
+                   "on screen off (`s.play(FadeOut(<each object on screen here>, run_time=0))`)")
+        elif form is not None:
+            x = ", ".join(repr(m) for m in mobjects) or "x"
             how = f"to make it at this line, as Manim does, write `{form.format(x=x)}` here"
         else:
             how = (f"{method} has no zero-length play yet: write it before the first play, where it holds from the "

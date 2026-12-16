@@ -248,6 +248,19 @@ def test_a_varying_rate_is_never_forced_and_the_scene_builds_when_nothing_reads_
     assert e.value.code == "PLAY_READ_UNKNOWN" and "never forced" in str(e.value)
 
 
+def test_a_refused_read_offers_live_only_where_live_serves_it():
+    """A box or position read refused offers `.live`; a read of points does not (`.live`
+    serves points only on a path no clip warps, trims or morphs), and states why."""
+    s, o, _ = _play("create_reversed")
+    with pytest.raises(DiagnosticError) as box:
+        o.line.get_center()
+    assert ".live.get_center(...)` reads where it is at each instant" in str(box.value)
+    with pytest.raises(DiagnosticError) as points:
+        o.line.get_start()
+    said = str(points.value)
+    assert ".live" not in said.split("has no live form here")[0] and "has no live form here" in said, said
+
+
 @pytest.mark.parametrize("case", sorted(UNDONE))
 def test_an_edit_the_release_undoes_is_refused_where_its_replay_would_answer_the_edit(case):
     """`play(a.animate.shift(RIGHT), FadeIn(a))`: Manim finishes the fade last, at its own

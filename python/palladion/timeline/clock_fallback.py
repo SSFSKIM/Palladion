@@ -100,9 +100,10 @@ def handed_over(scene, hand_over):
     warnings.warn_explicit(FrameClockWarning(
         f"this scene plays (s.play, s.wait) and gives no frame_clock, so it builds on Manim's frame clock, where "
         f"this build cannot yet place what it holds ({said.rstrip('.:; ')}); it builds on the exact clock instead, "
-        "where a play's first and last frames may differ from Manim's by one, motion can lead or trail Manim by up "
-        "to a frame within a play, and updaters step by the scene's true time. Give Scene(frame_clock=\"exact\") to "
-        "choose that clock and drop this warning"),
+        "which does not round each play to Manim's whole frames: a play can take a frame more or fewer than Manim's, "
+        "and those frames add up across plays, so a later play can start several frames from where Manim's starts; "
+        "within a play motion can lead or trail Manim by up to a frame, and updaters step by the scene's true time. "
+        "Give Scene(frame_clock=\"exact\") to choose that clock and drop this warning"),
         FrameClockWarning, file, line)
     return out
 
@@ -122,14 +123,14 @@ def _frozen_waits(scene) -> list:
 
 
 def _name_frozen(e: BaseException, frozen: list) -> None:
-    """Where a clock_only refusal cannot fall back for a `Wait(frozen_frame=...)`: the
-    refusal says to drop it, after which the scene builds on the exact clock."""
+    """Where a refusal on Manim's clock cannot fall back for a `Wait(frozen_frame=...)`: the
+    refusal says that the exact clock does not take it. Nothing more is promised: whether the
+    scene builds on the exact clock without it depends on what Manim's clock refused."""
     if "frozen_frame" in str(e):
         return  # its remedy names them already (the updaters' refusal)
     sites = ", ".join(f"{w.site[0].rsplit('/', 1)[-1]}:{w.site[1]}" if w.site else "an unknown line" for w in frozen)
-    extra = (f" This scene gives no frame_clock, so it would build on the exact clock, but the Wait at {sites} gives "
-             "frozen_frame=..., which only Manim's clock reads: drop it there, and the scene builds on the exact "
-             "clock.")
+    extra = (f" This scene gives no frame_clock, so where Manim's frame clock refuses it, it is tried on the exact "
+             f"clock, which does not take the Wait at {sites}: frozen_frame=... is read by Manim's clock alone.")
     if len(e.args) == 1 and isinstance(e.args[0], str):
         e.args = (e.args[0] + extra,)
     else:

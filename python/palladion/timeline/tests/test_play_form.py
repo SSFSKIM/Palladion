@@ -227,6 +227,8 @@ def test_a_play_manims_clock_cannot_place_builds_on_the_exact_clock_where_none_w
     with pytest.warns(FrameClockWarning) as caught:
         _built(pld_ir, s)
     assert s.frame_clock == "exact" and "holds the AnimationGroup at" in str(caught[0].message)
+    assert "those frames add up across plays, so a later play can start several frames from where Manim's starts" \
+        in str(caught[0].message)
     with pytest.raises(NotImplementedError, match='drop frame_clock="manim"') as e:
         _nested(frame_clock="manim").to_wire()
     assert e.value.clock_only
@@ -237,8 +239,11 @@ def test_a_play_manims_clock_cannot_place_builds_on_the_exact_clock_where_none_w
 def test_a_frozen_wait_beside_a_play_manims_clock_cannot_place_is_named_and_dropping_it_builds(pld_ir):
     s = _nested()
     s.wait(0.5, frozen_frame=True)
-    with pytest.raises(NotImplementedError, match="gives frozen_frame=..., which only Manim's clock reads: drop it"):
+    with pytest.raises(NotImplementedError) as e:
         s.to_wire()
+    said = str(e.value)
+    assert "the exact clock, which does not take the Wait at test_play_form.py:" in said, said
+    assert "frozen_frame=... is read by Manim's clock alone." in said and "and the scene builds" not in said
     assert s.frame_clock == "manim"
     with pytest.warns(FrameClockWarning):
         _built(pld_ir, _nested())
@@ -526,3 +531,35 @@ def test_a_play_of_another_made_scene_names_the_dropped_script_at_that_play():
     assert "a play of the Scene made at test_play_form.py:" in str(w.message), str(w.message)
     assert plain_reads.HOOK[0] is second._script
     assert np.allclose(a.get_center(), (0.0, 0.0, 0.0))  # the first scene's state answers nothing now
+
+
+def test_a_frozen_wait_in_a_scene_the_play_form_puts_on_the_exact_clock_names_the_rule_not_a_clock():
+    """A scene that plays an elastic wait is on the exact clock (no clock given), which does
+    not take a frozen wait; Manim's clock, which would, refuses the elastic one: the refusal
+    states the rule and offers no clock."""
+    s = Scene(fps=10)
+    s.play(FadeIn(Square()))
+    s.wait((1, None))
+    s.wait(0.5, frozen_frame=True)
+    with pytest.raises(ValueError) as e:
+        s.to_wire()
+    said = str(e.value)
+    assert "plays on the exact clock because it holds what only that clock places" in said, said
+    assert "A scene holds a frozen wait or those, not both." in said and "Set `Scene(" not in said
+
+
+def test_a_clear_after_a_play_states_the_rule_over_what_is_on_screen_there_and_following_it_builds(pld_ir):
+    """After `add(a)` and a play that puts `b` on, `clear()` would take both off: the refusal
+    states the rule (every object on screen at that line), never the scene's first list (a
+    alone), and the play it describes, naming both, builds."""
+    s = Scene(fps=10)
+    a, b = Square(), Circle()
+    s.add(a)
+    s.play(FadeIn(b))
+    e = _refused(lambda: s.clear(), "SCENE_EDIT_AFTER_PLAY",
+                 "takes off everything on screen at this line, what the plays before it put on included",
+                 "s.play(FadeOut(<each object on screen here>, run_time=0))")
+    assert f"FadeOut({a!r}" not in str(e)
+    s.play(FadeOut(a, b, run_time=0))
+    s.wait(0.5)
+    _built(pld_ir, s)
