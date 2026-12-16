@@ -9,12 +9,14 @@ local decision but cannot estimate variation between productions.
 
 ## Count the inputs, not the outputs
 
-On a second NVIDIA L4, [vertex_form](delivery.md) contributed 8 two-arm
-takes and 18 three-arm takes. [Cross-pollination](resolution.md) (shot
-`illustration`, size record at `d886adbb1`) contributed 8 two-arm takes
-at each of 720p, 1080p and 2160p. Each take delivered an original and
-an edit. Four separate verification probes each delivered another
-original. That is 50 takes across five sittings, **not** 50 independent
+On a second NVIDIA L4, [vertex_form](delivery.md) contributed 8
+two-arm takes (four per arm) and 18 three-arm takes (six per arm).
+[Cross-pollination](https://github.com/SSFSKIM/Palladion/blob/d886adbb1003a0470535b9a31aeae1394fef8872/perf/c11/resolution.md#L75)
+(shot `illustration`, size record at `d886adbb1`) contributed 8 two-arm
+takes at each of 720p, 1080p and 2160p (four per arm). A take runs one
+policy: a fresh daemon and empty cache delivering an original, then its
+edit. Four separate verification probes each delivered another original.
+That is 50 takes across five sittings, **not** 50 independent
 experiments. Only one timeline was timed at 4K.
 
 Compare those two inputs to the [library](library/README.md) at
@@ -48,11 +50,17 @@ the 14 groups nor the 23 scripts are independent finished films.
 ## Decisions the evidence can support
 
 - **Within a sitting:** compare the same device, file endpoint and
-  delivered picture. At 1080p, writing the disk cache cost time on
-  vertex_form but saved time on Cross-pollination for original plus edit.
-  On the latter it cost time at 4K despite the same 197 prior-key hits.
-  The observed sign changes rule out extrapolating from hit rate alone.
-  They do not identify a hardware bottleneck or prove the pictures correct.
+  delivered picture. Cache off versus read/write disk caching on both
+  files, by total time through file close for the original followed by
+  one edit: on vertex_form at 1080p caching cost 3.377 s (84.7%); on
+  Cross-pollination it saved 11.1% at 720p and 3.3% at 1080p but cost
+  21.1% at 4K, with the same 197 prior-key hits at every size. Hit rate
+  alone did not predict the sign. Only seeded vertex_form isolated
+  the edit's read and write effects (read only +57.3% over ignoring the
+  cache, writes another +29.3%); Cross-pollination did not. Its three
+  sizes were separate bookings in ascending order, so the reversal
+  cannot separate size from time drift. Nothing here identifies a
+  hardware bottleneck or proves the pictures correct.
 - **Across clocks:** [the warm replay audit](README.md#how-much-can-a-repeatable-measurement-mislead)
   found six of nine GPU-time choices lost on elapsed pass time. That
   is before including startup, file delivery and verification. One
