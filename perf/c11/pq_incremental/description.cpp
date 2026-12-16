@@ -1,10 +1,14 @@
 // Private FrameDescription consumer. Never link into the renderer.
 #include "consumer.h"
+#include <cstdlib>
 #include <iostream>
 #include "palladion/scene/frame_program.h"
 #include "oracle.h"
 
 namespace palladion::pq {
+// Optional slice survey: the key for a held revision need not match its
+// own original. Re-prove it before using a spatial subset at that position.
+const bool survey = std::getenv("PQ_SLICE_CELLS") != nullptr;
 using FramePtr = std::shared_ptr<const scene::FrameDescription>;
 FramePtr fixture(double tx, double scale, bool fixed, double blocker=0, unsigned id=20) {
   scene::DescriptionBuilder b;
@@ -85,7 +89,7 @@ struct Result {
     segments=strip.stats.segments;
     grid=tiles=strip.tiles.size()/4;
   }
-  void print(const char* variant) const {
+  void print(const char* variant, const Revision* patch) const {
     std::cout << ',' << variant << ',' << c.reason << ',' << used << ',' << inspected << ','
               << encoded << ',' << bytes << ',' << scratch << ',' << full << ',' << prior
               << ',' << draws << ',' << segments << ',' << grid << ',' << tiles << ',' << clears
@@ -95,7 +99,12 @@ struct Result {
               << ',' << c.gathered << ',' << c.full_prep
               << ',' << rows.strips << ',' << rows.sweeps << ',' << rows.total_sweeps
               << ',' << rows.emitted << ',' << packed_commands << ',' << workspace
-              << ',' << rows.temp << ',' << rank_bytes << '\n';
+              << ',' << rows.temp << ',' << rank_bytes;
+    if (survey) {
+      std::cout << ',';
+      if (patch) for (auto t : patch->dirty) std::cout << t << ' ';
+    }
+    std::cout << '\n';
   }
 };
 struct Manifest {
@@ -135,6 +144,7 @@ struct Trial {
     bool hold=!unchanged && i && previous==f.digest;
     previous=f.digest;
     const char* tag=unchanged ? "unchanged" : hold ? "hold" : edit ? "edit" : "seed";
+    if (survey && report && edit) hold=false; // preserve the original tag for the conservative arm
     std::optional<Revision> patches[3];
     if (!hold && !unchanged && edit) {
       Consumer input(f);
@@ -227,7 +237,7 @@ struct Trial {
       for (unsigned j=0;j<4;++j) {
         std::cout << (edit?"revision":"cold") << ',' << pos << ',' << f.digest.hex()
                   << ',' << ir_key.hex() << ',' << tag;
-        results[j].print(names[j]);
+        results[j].print(names[j], j == Direct && patches[Direct] ? &*patches[Direct] : nullptr);
       }
     }
     return results;
@@ -238,7 +248,8 @@ void heading() {
   std::cout << "pass,pos,description,ir,kind,variant,route,used,inspected,encoded,bytes,pointers,full,prior,"
                "draws,segments,grid,tiles,clears,boxes,seed_points,rehash,fingerprints,groups,comparisons,"
                "reads,probes,changed,overlaps,points,gathered,full_prep,"
-               "rows,sweeps,all_sweeps,emitted,packed,max_workspace,max_temp,max_rank\n";
+               "rows,sweeps,all_sweeps,emitted,packed,max_workspace,max_temp,max_rank"
+            << (survey ? ",cells\n" : "\n");
 }
 void controls(bool report) {
   auto a=fixture(0,1,false), pan=fixture(.001,1,false), stroke=fixture(0,2,false);
