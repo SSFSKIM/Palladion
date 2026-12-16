@@ -83,6 +83,19 @@ Coefficients sweep_admission_rows(bool fit, gpu::DeviceClass cls, Evaluator ev) 
   return fit ? design_rows(cls, ev) : coefficients(cls, ev);
 }
 
+namespace {
+/// The design's options: the fixture row of one microsecond a unit on every pass, in `form`.
+Options calibration_options(Form form) {
+  Coefficients unit_fixture;
+  unit_fixture.name = "calibrate: one microsecond a unit";
+  for (int p = 0; p < 3; ++p) unit_fixture.group_ps[p] = 1'000'000;
+  Options o;
+  o.coefficients = unit_fixture;
+  o.form = form;
+  return o;
+}
+}  // namespace
+
 CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& evaluators, TableOf table_of) {
   CalDesign d;
   struct Pick {
@@ -104,11 +117,7 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
     d.error += std::string("the steps design's surface ") + kStepsSurface + " holds no leaf: its steps are one; ";
   if (!d.error.empty()) return d;
 
-  Coefficients unit_fixture;
-  unit_fixture.name = "calibrate: one microsecond a unit";
-  for (int p = 0; p < 3; ++p) unit_fixture.group_ps[p] = 1'000'000;
-  Options o;
-  o.coefficients = unit_fixture;
+  const Options o = calibration_options(Form::Fused);
 
   for (Evaluator ev : evaluators) {
     CalSet set;
@@ -293,14 +302,95 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
 }
 
 check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r) {
+  return execute_run(dev, d, r, Form::Fused);
+}
+
+check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r, Form form) {
   const CalSet& s = d.sets[r.set];
-  FrameSetup f(dev, s.reg, r.frame, s.pkg, *s.res, r.steps, graph::Answer::Keep, s.warmed, {{"dispatch_ns", r.dispatch_ns}});
+  const bool fused = form == Form::Fused;
+  if (!fused && !s.reg_separate) {
+    check::RunExecution x;
+    x.error = "the separate form's registry is not made (add_separate_form)";
+    return x;
+  }
+  FrameSetup f(dev, fused ? s.reg : s.reg_separate, r.frame, s.pkg, *s.res, r.steps, graph::Answer::Keep,
+               fused ? s.warmed : s.warmed_separate, {{"dispatch_ns", r.dispatch_ns}});
   if (!f.error.empty()) {
     check::RunExecution x;
     x.error = f.error;
     return x;
   }
-  return execute_runs(f, "calibrate-expr." + r.name);
+  return execute_runs(f, "calibrate-expr." + r.name + (fused ? "" : ".separate"));
+}
+
+std::string add_separate_form(gpu::Device& dev, CalDesign& d) {
+  const Options o = calibration_options(Form::Separate);
+  for (CalSet& s : d.sets) {
+    s.reg_separate = s.ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(s.pkg, o);
+    std::string error;
+    s.warmed_separate = graph::Pipelines::warm(*s.reg_separate, dev, nullptr, &error);
+    if (!s.warmed_separate) return std::string(evaluator_name(s.ev)) + ": separate pipelines: " + error;
+  }
+  return "";
+}
+
+std::vector<OccupancyArm> occupancy_pair(const CalDesign& d, const ExecuteForm& execute) {
+  std::vector<OccupancyArm> out;
+  const Form forms[] = {Form::Fused, Form::Separate};
+  const auto form_name = [](Form f) { return f == Form::Fused ? "fused" : "separate"; };
+  for (const char* name : kOccupancyRuns) {
+    const CalRun* r = nullptr;
+    for (const CalRun& x : d.runs)
+      if (x.name == name) r = &x;
+    std::vector<OccupancyArm> arms;
+    for (Form f : forms)
+      for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+        OccupancyArm a;
+        a.run = name, a.form = f, a.pass = p;
+        if (!r) a.refusal = "the run is not in the design";
+        arms.push_back(std::move(a));
+      }
+    if (r)
+      for (std::size_t e = 0; e < kOccupancyWarmups + kOccupancyJudged; ++e)
+        for (std::size_t fi = 0; fi < 2; ++fi) {
+          const check::RunExecution x = execute(*r, forms[fi]);
+          if (e < kOccupancyWarmups) continue;
+          for (std::size_t pi = 0; pi < 3; ++pi) {
+            OccupancyArm& a = arms[fi * 3 + pi];
+            if (!a.refusal.empty()) continue;
+            if (!x.error.empty()) {
+              a.refusal = "execution " + std::to_string(e) + ": " + x.error;
+              continue;
+            }
+            std::optional<std::uint64_t> ns;
+            std::size_t found = 0;
+            for (const check::RunTimes& u : x.units)
+              for (const check::RunTime& t : u.runs)
+                if (!t.empty && t.pass == std::uint32_t(a.pass) && ours(t.implementation)) ++found, ns = t.measured_ns;
+            if (found != 1 || !ns)
+              a.refusal = "execution " + std::to_string(e) + ": " + std::to_string(found) +
+                          " brackets of the template" + (found == 1 ? ", unanswered" : "");
+            else
+              a.samples_ns.push_back(*ns);
+          }
+        }
+    for (OccupancyArm& a : arms) {
+      if (a.refusal.empty()) a.median_ps = check::median_of_ns(a.samples_ns);
+      std::printf("calibrate-expr occupancy run=%s form=%s template=%s median_ps=%s samples_ns=%s refusal=%s\n",
+                  a.run.c_str(), form_name(a.form), pass_name(a.pass),
+                  a.median_ps ? std::to_string(*a.median_ps).c_str() : "na", joined(a.samples_ns).c_str(),
+                  a.refusal.empty() ? "none" : a.refusal.c_str());
+    }
+    for (std::size_t pi = 0; pi < 3; ++pi) {
+      const OccupancyArm &fu = arms[pi], &se = arms[3 + pi];
+      if (fu.median_ps && se.median_ps && *fu.median_ps)
+        std::printf("calibrate-expr occupancy run=%s template=%s separate_over_fused=%.4f\n", name,
+                    pass_name(Pass(pi)), double(*se.median_ps) / double(*fu.median_ps));
+    }
+    for (OccupancyArm& a : arms) out.push_back(std::move(a));
+  }
+  std::fflush(stdout);
+  return out;
 }
 
 bool CalArtifacts::open(const std::string& dir, const std::string& run_id, std::optional<gpu::DeviceClass> cls,

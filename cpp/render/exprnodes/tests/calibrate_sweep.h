@@ -71,6 +71,10 @@ struct CalSet {
   std::shared_ptr<const Package> pkg;
   std::shared_ptr<const graph::RegistrySnapshot> reg;
   std::shared_ptr<const graph::Pipelines> warmed;
+  /// The separate form's registry and pipelines (Options::form = Separate, the same fixture row): set by
+  /// add_separate_form for the occupancy pair alone.
+  std::shared_ptr<const graph::RegistrySnapshot> reg_separate;
+  std::shared_ptr<const graph::Pipelines> warmed_separate;
 };
 
 /// One run of the design: a frame, its chunking, and the templates it is a point of.
@@ -129,6 +133,39 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
 using ExecuteRun = std::function<graph::check::RunExecution(const CalRun&)>;
 /// FrameSetup of a run and execute_runs over it.
 graph::check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r);
+
+/// The same run recorded in `form` (Form::Separate needs add_separate_form first; refused by name otherwise).
+graph::check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r, Form form);
+/// Adds the separate form's registry and warmed pipelines to every set of `d`. Returns "" or what refused.
+std::string add_separate_form(gpu::Device& dev, CalDesign& d);
+
+/// The occupancy pair (the coordinator's ruling, 2026-12-16): fix-up's and flags' separate kernels (today's main and
+/// seam pipelines, one dispatch a rectangle) against the fused form (one dispatch a chunk), interleaved execution by
+/// execution in the sitting, after the sweep, at the design's largest swept chunk and at a tight point. Each run and
+/// form: kOccupancyWarmups executions discarded, then kOccupancyJudged judged, the median per pass template (the
+/// evaluate pass is the same fused dispatch in both forms, reported alike). Read and reported, never fitted.
+///  - tape.steps.sqrt edge.2x32768.K4: the flags pass's chunk of 50,462,784 scanned seam words, the design's largest
+///    (5.07 ms by the design rows);
+///  - tape.steps.sqrt edge.2x1024.K1: sitting 125436's accepting tight point of tape.fixup (fixed share 92.7%).
+inline constexpr const char* kOccupancyRuns[] = {"tape.steps.sqrt edge.2x32768.K4", "tape.steps.sqrt edge.2x1024.K1"};
+inline constexpr std::size_t kOccupancyWarmups = 1;
+inline constexpr std::size_t kOccupancyJudged = 15;
+
+struct OccupancyArm {
+  std::string run;
+  Form form = Form::Fused;
+  Pass pass = Pass::Evaluate;
+  std::vector<std::uint64_t> samples_ns;  // the judged executions' brackets of the template, in execution order
+  std::optional<std::uint64_t> median_ps;
+  std::string refusal;  // the run is not in the design, an execution failed, or a bracket was not answered
+};
+
+/// One execution of a run in a form (the caller's: execute_run on the GPU, or the trace device's).
+using ExecuteForm = std::function<graph::check::RunExecution(const CalRun&, Form)>;
+/// The pair over kOccupancyRuns: per run, executions alternate fused and separate (fused first), every execution of
+/// both forms counted; one arm per run, form and pass template. Prints a line per arm and per run and pass the
+/// separate median over the fused one.
+std::vector<OccupancyArm> occupancy_pair(const CalDesign& d, const ExecuteForm& execute);
 
 struct CalPoint {
   Evaluator ev = Evaluator::Tape;

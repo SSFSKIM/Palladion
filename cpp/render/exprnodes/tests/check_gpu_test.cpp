@@ -1349,8 +1349,11 @@ TEST_F(Check, CalibrateStampFree) {
   const std::string run_id = id && *id ? id : "unnamed";
   std::printf("calibrate-expr device class=%s executor=%s eligible=%d run=%s\n", gpu::className(cls), executor.c_str(),
               eligible ? 1 : 0, run_id.c_str());
-  const CalDesign d = calibration_design(*dev_, evaluators());
+  CalDesign d = calibration_design(*dev_, evaluators());
   ASSERT_EQ(d.error, "");
+  // The separate form's pipelines for the occupancy pair, made before the warm-up so that no compile sits between the
+  // sweep and the pair.
+  ASSERT_EQ(add_separate_form(*dev_, d), "");
   for (const std::string& l : d.manifest) std::printf("%s\n", l.c_str());
   std::printf("calibrate-expr runs=%zu\n", d.runs.size());
   std::fflush(stdout);
@@ -1385,6 +1388,12 @@ TEST_F(Check, CalibrateStampFree) {
   std::size_t refused = 0;
   for (const CalPoint& p : points) refused += !p.point.refusal.empty();
   EXPECT_EQ(refused, 0u) << "points not measured (their lines name why)";
+  // The occupancy pair (calibrate_sweep.h), in the same sitting after the sweep: read and reported, never fitted.
+  const std::vector<OccupancyArm> occupancy =
+      occupancy_pair(d, [&](const CalRun& r, Form f) { return execute_run(*dev_, d, r, f); });
+  std::size_t occupancy_refused = 0;
+  for (const OccupancyArm& a : occupancy) occupancy_refused += !a.refusal.empty();
+  EXPECT_EQ(occupancy_refused, 0u) << "occupancy arms not measured (their lines name why)";
   const std::vector<CalFit> fits = fit_design(points, cls, run_id);
   EXPECT_EQ(fits.size(), 3 * evaluators().size());
   for (const CalFit& f : fits) {

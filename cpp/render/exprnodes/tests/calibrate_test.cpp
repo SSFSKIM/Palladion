@@ -11,7 +11,9 @@
 // declaration), rank for every term, and the form of the single check that proves each pass.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <filesystem>
 #include <fstream>
 #include <cstdio>
@@ -290,6 +292,44 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
         EXPECT_LE(ratio, stated) << t.name << ": recovered past its stated factor";
       }
     }
+  }
+}
+
+// The occupancy pair (calibrate_sweep.h) on a trace device: both runs are in the design; per run, executions alternate
+// fused and separate, 1 + 15 of each; every arm (run, form, pass template) has its 15 judged brackets; and the separate
+// form records each fix-up and flags chunk as its rectangles (more than one dispatch where a chunk holds main and seam
+// units), the fused one dispatch a chunk.
+TEST(ExprCalibrate, TheOccupancyPairInterleavesTheFormsAtItsTwoRuns) {
+  auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
+  CalDesign d = calibration_design(*dev, {Evaluator::Tape, Evaluator::Kernel});
+  ASSERT_EQ(d.error, "");
+  ASSERT_EQ(add_separate_form(*dev, d), "");
+  std::vector<std::pair<std::string, Form>> order;
+  std::map<std::pair<std::string, Form>, std::uint32_t> most;  // the most dispatches a fix-up or flags chunk recorded
+  const std::vector<OccupancyArm> arms = occupancy_pair(d, [&](const CalRun& r, Form f) {
+    order.emplace_back(r.name, f);
+    check::RunExecution x = execute_run(*dev, d, r, f);
+    for (const check::RunTimes& u : x.units)
+      for (const check::RunTime& t : u.runs)
+        if (!t.empty && t.pass != std::uint32_t(Pass::Evaluate))
+          for (std::uint32_t n : t.chunk_dispatches) most[{r.name, f}] = std::max(most[{r.name, f}], n);
+    return x;
+  });
+  ASSERT_EQ(arms.size(), std::size(kOccupancyRuns) * 2 * 3);
+  for (const OccupancyArm& a : arms) {
+    EXPECT_EQ(a.refusal, "") << a.run;
+    EXPECT_EQ(a.samples_ns.size(), kOccupancyJudged) << a.run;
+    EXPECT_TRUE(a.median_ps) << a.run;
+  }
+  const std::size_t each = kOccupancyWarmups + kOccupancyJudged;
+  ASSERT_EQ(order.size(), std::size(kOccupancyRuns) * 2 * each);
+  for (std::size_t i = 0; i < order.size(); ++i) {
+    EXPECT_EQ(order[i].first, kOccupancyRuns[i / (2 * each)]) << i;
+    EXPECT_EQ(order[i].second, i % 2 ? Form::Separate : Form::Fused) << i;
+  }
+  for (const char* run : kOccupancyRuns) {
+    EXPECT_EQ(most[std::make_pair(std::string(run), Form::Fused)], 1u) << run;
+    EXPECT_GT(most[std::make_pair(std::string(run), Form::Separate)], 1u) << run << ": the separate form's rectangles";
   }
 }
 
