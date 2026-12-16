@@ -15,7 +15,7 @@ struct Counts {
     long long lit=0, builds=0, proxies=0, slots=0;
     long long visits[side*side]={};
     long long byPixel[side*side]={}, lamp[side*side]={}, mark=0,markLit=0,peakShade=0,peakLit=0;
-    long long maxCells=0,areaPixels=0,panels=0,masses=0;
+    long long maxCells=0,areaPixels=0,panels=0,masses=0,spills=0;
     void frame() {
         fill(begin(visits),end(visits),0);
         fill(begin(byPixel),end(byPixel),0);

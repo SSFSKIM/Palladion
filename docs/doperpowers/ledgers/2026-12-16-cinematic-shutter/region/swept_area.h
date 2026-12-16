@@ -14,7 +14,7 @@ Projection at(const Motion& face,double t) {
     return result;
 }
 Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,int y,
-                   int rule,Counts& w,Spatial* pilot=nullptr) {
+                   int rule,Counts& w,Spatial* pilot=nullptr,bool spill=false) {
     vector<Motion> support;
     for(auto& face:tile) {
         w.edges++;
@@ -39,6 +39,14 @@ Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,
         // a bound on cell count, search, pilot work or pixel lighting.
         size_t panels=min<size_t>(4,32/max<size_t>(1,support.size()));
         assert(panels>=1);
+        // Don't trade away temporal resolution on the wider-support arm.
+        // Fall back to the original spatial rule, charging attempted work.
+        if(spill && support.size()>8 && times.size()>panels+1){
+            w.areaPixels--;
+            w.spills++;
+            return pilot->cell((x-pilot->c.x)*Spatial::pitch,(y-pilot->c.y)*Spatial::pitch,
+                               Spatial::pitch,1);
+        }
         while(times.size()>panels+1){
             size_t remove=1;
             double best=2;
@@ -109,7 +117,7 @@ bool sweptOverlap(const Motion& face,int x,int y,Counts& w) {
     return true;
 }
 
-template<bool tight=false,int cap=8>
+template<bool tight=false,int cap=8,bool spill=false>
 Film silhouette(Spatial& s,Scene scene,double duration,int x,int y) {
     int i=(x-s.c.x)*s.pitch,j=(y-s.c.y)*s.pitch;
     double low=1,high=0;
@@ -146,7 +154,7 @@ Film silhouette(Spatial& s,Scene scene,double duration,int x,int y) {
         }
         if(count<=cap){
             s.w.areaPixels++;
-            return integrateCell(tight?local:s.faces,scene,duration,x,y,2,s.w,&s);
+            return integrateCell(tight?local:s.faces,scene,duration,x,y,2,s.w,&s,spill);
         }
     }
     return s.cell(i,j,s.pitch,1);
