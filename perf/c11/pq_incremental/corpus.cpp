@@ -7,7 +7,7 @@
 #include "palladion/ir/keys.h"
 #include "palladion/render/tier0/overlay.h"
 #include "controls.h"
-#include "precheck.h"
+#include "support_check.h"
 
 namespace palladion::pq {
 constexpr size_t max_recipe = 64 << 20;  // host variable payload per pinned base
@@ -231,11 +231,14 @@ struct Study {
 };
 }  // namespace palladion::pq
 
+#include "support_run.h"
+
 int main(int argc, char** argv) try {
   using namespace palladion::pq;
   if (argc == 2 && !std::strcmp(argv[1], "--controls")) {
     controls();
     precheck();
+    support_check();
     return 0;
   }
   require(argc == 6 || argc == 7, "pq-corpus 1080|2160 commands|pixels START COUNT PACKAGE [REVISION]");
@@ -249,6 +252,11 @@ int main(int argc, char** argv) try {
   if (!n) n = original.scene->duration()-first;
   require(first >= 0 && n > 0 && first+int64_t(n) <= original.scene->duration() &&
           (!edit || first+int64_t(n) <= edit->scene->duration()), "range");
+  if (const char* budget = std::getenv("PQ_SUPPORT_BYTES")) {
+    require(bool(edit), "support needs a revision");
+    support_run(original,*edit,h,first,n,std::stoull(budget),mode == "pixels");
+    return 0;
+  }
   Study trial(h, mode == "pixels");
   std::cout << "arm,pos,key,route,age,draws,eval_ns,expand_ns,proof_ns,plan_ns,dense_ns,input,recipe,retained,temp,clear"
                ",dseg,dgrid,dtiles,docc,dcmd,dwire,dcomplex,seg,grid,tiles,occ,cmd,wire,complex,reason,old_dirty,new_dirty,geom,probes,outline,strips,sweeps,total_sweeps,emitted,workspace,reused,strokes,strokes_reused,copied,gathered,checks,snapshot,dense_expand_ns\n";
