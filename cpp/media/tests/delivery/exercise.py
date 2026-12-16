@@ -214,6 +214,10 @@ def replay(dest, seed, edit, rgb, identity, plan, expected, reader):
 
 
 if __name__ == '__main__':
+    if '--tiles' in sys.argv:
+        import tiles
+        for layout in (False, True):
+            tiles.compare(layout)
     for rgb in (False, True):
         with TemporaryDirectory(dir=os.environ['PALLADION_RUNTIME_DIR']) as root:
             (real if '--real' in sys.argv else exercise)(Path(root), rgb)

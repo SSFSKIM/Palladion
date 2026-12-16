@@ -15,5 +15,6 @@ p=cpp/media/tests/delivery
 prefix="$(dirname "$(dirname "$(readlink -f "$PALLADION_INSTALL/bin/ffmpeg")")")"
 test -f "$prefix/include/libavformat/avformat.h"
 cc -std=c11 -O1 -Wall -Wextra -Werror -shared -fPIC -I"$prefix/include" "$p/bridge.c" \
+   cpp/media/tests/sparse/live.c \
    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lavformat -lavcodec -lavutil -o "$PALLADION_RUNTIME_DIR/bridge.so"
 python3 -IB "$p/exercise.py" "$@"
