@@ -3222,6 +3222,10 @@ class CountingEncoder final : public gpu::PassEncoder {
                     std::uint64_t offset) override {
     inner->drawIndirect(pl, push, bytes, use, offset);
   }
+  void drawIndexed(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, const gpu::IndexSource& src,
+                   std::uint32_t indices, std::uint32_t instances) override {
+    inner->drawIndexed(pl, push, bytes, src, indices, instances);
+  }
   void bump(const gpu::BumpPool& pool) override { inner->bump(pool); }
   void* native() override { return inner->native(); }
   void end() override { inner->end(); }
@@ -3290,6 +3294,10 @@ class CheckedEncoder final : public gpu::PassEncoder {
   void drawIndirect(gpu::Pipeline* p, const void* push, std::uint32_t bytes, std::uint32_t use,
                     std::uint64_t offset) override {
     in_->drawIndirect(p, push, bytes, use, offset);
+  }
+  void drawIndexed(gpu::Pipeline* p, const void* push, std::uint32_t bytes, const gpu::IndexSource& src,
+                   std::uint32_t indices, std::uint32_t instances) override {
+    in_->drawIndexed(p, push, bytes, src, indices, instances);
   }
   void bump(const gpu::BumpPool& pool) override {
     const gpu::PassGraph& g = u_->graph;

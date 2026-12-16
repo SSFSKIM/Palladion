@@ -26,11 +26,16 @@ std::vector<uint32_t> seeds() {
     return s;
 }
 
-// The generator's options on this device, as the battery runs it: vertex stores where the device has them, and one list
-// a graph under the manifest's exclusion leadingBarrier.
+// The generator's options on this device, as the battery runs it: vertex stores where the device has them, one list a
+// graph under the manifest's exclusion leadingBarrier, and the share of direct draws made natively indexed from
+// PALLADION_DIFFERENTIAL_INDEXED (percent; unset or 0: none, every graph as before; gpu-fuzz's indexed arm sets it).
 GenOptions batteryOptions(Device& d) {
     GenOptions go;
     go.vertexWrites = vertexStores(d);
+    go.indexedPercent = std::min(100u, envOr("PALLADION_DIFFERENTIAL_INDEXED", 0));
+    if (go.indexedPercent)
+        std::printf("[gpu-battery] %s: %u%% of direct draws natively indexed\n", testkit::executor().c_str(),
+                    go.indexedPercent);
     if (const std::string excluded = testkit::exclusion(d, "leadingBarrier"); !excluded.empty()) {
         go.oneList = true;
         std::printf("[gpu-battery] %s: each graph runs as one list (the manifest's exclusion leadingBarrier: %s)\n",
@@ -349,6 +354,41 @@ Captures flatten(const std::vector<Captures>& all) {
     Captures flat;
     for (const auto& g : all) flat.insert(flat.end(), g.begin(), g.end());
     return flat;
+}
+
+// The same seeds with a third of the direct draws natively indexed (PALLADION_DIFFERENTIAL_INDEXED moves the share),
+// each pack's index range uploaded at the head of its first submission: Derived equals Oracle, and an indexed draw
+// draws what its plain twin draws (the same seed's graphs without the flag), so a fetch the upload did not precede shows.
+TEST(Differential, IndexedDerivedEqualsOracleAndItsPlainTwin) {
+    PLD_GPU_OPEN(probe, testkit::options());
+    GenOptions go = batteryOptions(*probe);
+    const bool values = testkit::runsKernels(*probe);
+    probe.reset();
+    GenOptions plain = go;
+    plain.indexedPercent = 0;
+    if (!go.indexedPercent) go.indexedPercent = 33;
+    Dropped dropped;
+    uint32_t indexed = 0, twinDiffers = 0;
+    std::string twinSeeds;
+    for (uint32_t seed : seeds()) {
+        const std::vector<GenGraph> graphs = dropped.of(seed, go);
+        uint32_t droppedPlain = 0;
+        const std::vector<GenGraph> twins = seedGraphs(seed, plain, droppedPlain);
+        for (const GenGraph& G : graphs)
+            indexed += uint32_t(std::count_if(G.ops.begin(), G.ops.end(), [](const Op& op) { return op.indexed; }));
+        PackOptions po;
+        po.packSeed = seed;
+        const testkit::Case c = [&](Device& d) { return flatten(runPacks(d, graphs, po)); };
+        ASSERT_TRUE(testkit::derivedEqualsOracle(c)) << "seed " << seed << ", indexed";
+        if (!values) continue;
+        PLD_GPU_OPEN(d, testkit::options());
+        const Captures a = flatten(runPacks(*d, graphs, po)), b = flatten(runPacks(*d, twins, po));
+        if (!testkit::difference(a, b).empty()) ++twinDiffers, twinSeeds += " " + std::to_string(seed);
+    }
+    dropped.report("indexed");
+    std::printf("[gpu-battery] %s, indexed: %u indexed draws over the window\n", testkit::executor().c_str(), indexed);
+    EXPECT_GT(indexed, 0u) << "no draw of the window was indexed";
+    EXPECT_EQ(twinDiffers, 0u) << "seeds whose indexed graphs differ from their plain twins:" << twinSeeds;
 }
 
 // The plan's M3, "A frame over many submissions (B12)": the generator's graphs, each cut at random into two to four

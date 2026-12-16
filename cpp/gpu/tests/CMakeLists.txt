@@ -33,7 +33,7 @@ add_custom_command(OUTPUT "${_classic_h}"
 # asserted with no device (so the flow ctests check them on the CPU) before their bytes are compared on a GPU.
 set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp battery/budget_test.cpp battery/recording_test.cpp battery/steady_test.cpp battery/rate_test.cpp
   battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp battery/executor_test.cpp
-  battery/copy_order_343_test.cpp battery/kernel_probe_test.cpp battery/delivery_test.cpp)
+  battery/copy_order_343_test.cpp battery/kernel_probe_test.cpp battery/delivery_test.cpp battery/indexed_test.cpp)
 add_executable(pld_gpu_battery
   battery/basics_test.cpp battery/differential.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp
   battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp battery/hang_test.cpp battery/sched_test.cpp
@@ -107,6 +107,13 @@ add_test(NAME pld_gpu_battery_executor_says_no_kernels COMMAND pld_gpu_battery_f
 set_tests_properties(pld_gpu_battery_executor_says_no_kernels PROPERTIES
   ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-apple;PALLADION_GPU_EXECUTOR_RUNS_KERNELS=1"
   PASS_REGULAR_EXPRESSION "its device says it runs none.*\\[  FAILED  \\] Executor\\.SaysItRunsKernels")
+
+# pld-gpu-digest: digests of the generator window's shapes, derivations and lowerings and of the trace device's upload
+# dependencies, compared between two heads (evidence that a change left the existing forms untouched); not a test.
+add_executable(pld-gpu-digest "${_t}/../tools/pld_gpu_digest.cpp" battery/differential.cpp)
+target_compile_options(pld-gpu-digest PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
+target_link_libraries(pld-gpu-digest PRIVATE pld_gpu_testkit pld_gpu_battery_shaders GTest::gtest)
+set_target_properties(pld-gpu-digest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 # The recording's life cycle, checked exhaustively to a stated bound on the trace device (the plan's M3 item): every
 # sequence of each small world's operations up to its depth, each operation's outcome predicted by a model written from

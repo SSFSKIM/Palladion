@@ -57,6 +57,7 @@ enum AccessBits : uint32_t {
     kAccCopyWrite = 1u << 7,
     kAccIndirectRead = 1u << 8,
     kAccHostRead = 1u << 9,
+    kAccIndexRead = 1u << 10,  // an index fetch, at kStageIndex (not among kAccDevice: see lowerUploadBatch)
 };
 constexpr uint32_t kAccWrites = kAccShaderWrite | kAccColorWrite | kAccDepthWrite | kAccCopyWrite;
 constexpr uint32_t kAccDevice = (kAccIndirectRead << 1) - 1;  // every device access
@@ -217,6 +218,11 @@ void lowerList(std::vector<Command>& out, const PassGraph&, const Derivation&, u
 void lowerSegmentEnd(std::vector<Command>& out, const Derivation&, uint32_t segment, SyncMode);
 // What follows a main-queue upload batch: one dependency from its copies to every later reader (Vulkan: a pipeline
 // barrier; Metal: a producer barrier, which orders every later encoder of the queue). None under Mutation::Upload.
-void lowerUploadBatch(std::vector<Command>& out, Api, SyncMode, Mutation);
+// `index`: the batch copies into a range allocated ResidentUsage::Index, and the dependency reaches the index fetch too
+// (kStageIndex, kAccIndexRead); without it the dependency is exactly what it was before that usage existed.
+void lowerUploadBatch(std::vector<Command>& out, Api, SyncMode, Mutation, bool index = false);
+// The stages a main-queue submission's wait on the transfer queue names (SubmissionRec::Wait): every stage, and the
+// index fetch when a copy it waits for went into an Index range.
+constexpr uint32_t transferWaitStages(bool index) { return kStagesAll | (index ? uint32_t(kStageIndex) : 0u); }
 
 }  // namespace palladion::gpu::detail
