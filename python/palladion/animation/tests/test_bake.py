@@ -740,7 +740,6 @@ def test_the_holds_refusal_names_the_clear_that_builds(pld_ir, tmp_path):
             body = [Wait(0.2), *clear, child]
         return scene(y, timeline=Sequential(*body)), play, child
 
-    calls = {}
     for form, held_from in (("root", 2), ("nested", 3), ("parallel", 2)):
         s, play, child = made(form, False)
         with pytest.raises(UpdaterRefused) as err:
@@ -759,17 +758,48 @@ def test_the_holds_refusal_names_the_clear_that_builds(pld_ir, tmp_path):
             f"FadeOut at test_bake.py:{play.site[1]} suspends it within its window: a bake does not step around a "
             f"hold yet. Where its updaters have no more to do after that play, {fix}"), str(err.value)
 
-        # applied as worded, it builds, and every update due before the play runs: the calls and the values are
-        # those of the same timeline with nothing held, up to the play and through it
-        got = []
-        for held in (True, False):
-            s, play, child = made(form, True, held)
-            baked(s)
-            ev = golden.Evaluated(pld_ir, s, tmp_path, name=f"{form}{int(held)}")
-            got.append((st.k, [x(ev, "y", f) for f in range(held_from + 5)]))
-        assert got[0] == got[1], (form, got)
-        calls[form] = got[0][0]
-    assert calls["nested"] == calls["root"] + 1 == calls["parallel"] + 1  # the nested play's update at frame 2 kept
+        # applied as worded, it builds; every update due up to the play's first frame runs (one a frame from
+        # frame 0, as in the same timeline with no clear and no hold), and none after it: the value holds
+        s, play, child = made(form, True)
+        baked(s)
+        cleared = golden.Evaluated(pld_ir, s, tmp_path, name=f"{form}_cleared")
+        assert st.k == held_from + 1, (form, st.k)  # frames 0 to held_from: 3, 4 and 3
+        s, _, _ = made(form, False, held=False)
+        baked(s)
+        free = golden.Evaluated(pld_ir, s, tmp_path, name=f"{form}_free")
+        before = [x(cleared, "y", f) for f in range(held_from + 1)]
+        assert before == [x(free, "y", f) for f in range(held_from + 1)] == pytest.approx(
+            [0.1 * f for f in range(held_from + 1)]), (form, before)
+        after = [x(cleared, "y", f) for f in range(held_from, held_from + 6)]
+        assert after == pytest.approx([0.1 * held_from] * 6), (form, after)  # frozen through the fade
+        assert x(free, "y", held_from + 5) == pytest.approx(0.1 * (held_from + 5)), form  # where it would have gone
+
+
+def test_an_edit_by_an_expression_in_a_baked_call_names_a_number_which_builds(pld_ir, tmp_path):
+    """A turn by an expression of time in an updater the bake runs: the bake records numbers
+    each frame, so the refusal names a number, and the edit by a number builds."""
+    from palladion.expr import time as X_time
+
+    def spin(m):
+        m.rotate(X_time())
+
+    y = dot("y")
+    y.add_updater(spin)
+    s = scene(y, timeline=Sequential(Wait(0.3)))
+    with bake.forced(s), pytest.raises(Exception) as err:
+        bake.record(s)
+    assert "rotate by an expression (" in str(err.value) and "in an updater the bake runs" in str(err.value) \
+        and "Give the rotate a number" in str(err.value), str(err.value)
+
+    def spin_by_a_number(m):  # the remedy, as worded
+        m.rotate(0.1)
+
+    y = dot("y")
+    y.add_updater(spin_by_a_number)
+    s = scene(y, timeline=Sequential(Wait(0.3)))
+    with bake.forced(s):
+        baked(s)
+        golden.Evaluated(pld_ir, s, tmp_path, name="spun")
 
 # -- calls at the line: made there, or left for the bake ---------------------------------------
 

@@ -40,7 +40,7 @@ from palladion.ir import schema_fb as fb
 from .frame import add, authored, frame_of
 from .membership import scene_linear
 from .handle import Mobject
-from .values import is_expr
+from .values import fold, is_expr
 from .vector import VectorFamily
 
 
@@ -55,6 +55,19 @@ class TypesetRequest:
     weight: int = 400
     italic: bool = False
     line_gap: float | None = None  # text: baseline to baseline in em; None is the face's own gap
+
+
+def request_line_gap(gap):
+    """A text's line gap as its request carries it: a number (a constant expression folded to
+    one), or None for the face's own gap, which an explicit zero of any kind is too (0, 0.0,
+    -0.0, a NumPy zero, a constant expression of zero), so a provider keyed on the request
+    answers it as the text without a gap. One that varies is passed as it is."""
+    if gap is None:
+        return None
+    v = fold(gap)
+    if isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, (bool, np.bool_)):
+        return float(v) if v != 0 else None
+    return gap
 
 
 class MeasureProvider:
@@ -248,7 +261,8 @@ class Typeset(VectorFamily, Mobject):
         node = self.node
         engine = "tex" if getattr(node, "engine", fb.TexEngine.Typst) == fb.TexEngine.Tex else "typst"
         st = node.style
-        return TypesetRequest(self._KIND, node.source, engine, st.font_family, st.weight, st.italic, st.line_gap)
+        return TypesetRequest(self._KIND, node.source, engine, st.font_family, st.weight, st.italic,
+                              request_line_gap(st.line_gap))
 
     def ink_box(self) -> tuple[float, float, float, float]:
         """The ink box in the node's own coordinates, in units (the provider's em box times the em);

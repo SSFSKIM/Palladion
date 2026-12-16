@@ -1070,6 +1070,17 @@ def _linear_number(v, what: str) -> float:
     if is_expr(v):
         if _IN_CALL:
             _refuse_animated(v)
+        # An expression path takes a value of the scene (`_turn_by_expression`, `_linear_factor`); what
+        # reaches here is one it takes nowhere: a traced function's parameter or a loop's state, or a
+        # value in a stepped bake's call, which records numbers.
+        if v.has_param or v.has_loop:
+            raise TypeError(f"{what} by an expression of a traced function's parameter or a loop's state "
+                            f"({v._shown()}): an edit of a mobject takes a number there, on any path. Give the "
+                            f"{what} a number")
+        if _IN_CALL and CALL.get() is not None:
+            raise TypeError(f"{what} by an expression ({v._shown()}) in an updater the bake runs: the bake records "
+                            f"numbers each frame, and the call's reads give the frame's numbers. Give the {what} a "
+                            "number")
         raise TypeError(f"{what} by an expression ({v._shown()}) makes the points vary: {_EXPRESSION_PATH}")
     raise TypeError(f"{what}: a number, not {type(v).__name__}")
 
@@ -1080,11 +1091,14 @@ class ExpressionEditRefused(DiagnosticError, TypeError):
 
 
 def _reads_tracker(v) -> bool:
-    """Whether expression `v` reads a value tracker's value (a Read leaf of a core `Tracker`)."""
+    """Whether expression `v` reads a value tracker's value (a Read leaf of a core `Tracker`)
+    and every tracker it reads starts from a number (its base): where one's base varies,
+    `tracker.base` is no number either, and an edit by it is refused again."""
     from palladion.core import Tracker
 
-    return any(leaf.op == X.Op.Read and isinstance(getattr(leaf.owner, "node", None), Tracker)
-               for leaf in X.leaves(v))
+    trackers = [leaf.owner.node for leaf in X.leaves(v)
+                if leaf.op == X.Op.Read and isinstance(getattr(leaf.owner, "node", None), Tracker)]
+    return bool(trackers) and all(not is_expr(fold(c)) for t in trackers for c in t.base("value"))
 
 
 def _expression_carriers(handle, what: str, by) -> None:
@@ -1095,16 +1109,19 @@ def _expression_carriers(handle, what: str, by) -> None:
     for m in handle._carriers():
         if not getattr(m, "_expression_path", False):
             shown = f"an expression ({by._shown()})" if is_expr(by) else by
-            base = (f" For the number the tracker holds when this line runs (what Manim's `get_value()` gives "
-                    f"here), {what} by `tracker.base`." if is_expr(by) and _reads_tracker(by) else "")
+            base = (f" For the number each tracker holds when this line runs (what Manim's `get_value()` gives "
+                    f"here), write `tracker.base` in place of each `tracker.get_value()` in the {what}."
+                    if is_expr(by) and _reads_tracker(by) else "")
+            # the timeline's form: a shear has no `.animate` form (its recorder takes no off-diagonal matrix)
+            timeline = "`ApplyMatrix(matrix, mob)`" if what == "apply_matrix" else f"`mob.animate.{what}(...)`"
             if _made_as_expression_path(m):
                 form = (f"a constant path, chosen when it was made. For a {what} that follows the value, make it an "
                         f"expression path when it is made, `{type(m).__name__}(..., expression_points=True)`, whose "
-                        f"{what} takes expressions; or animate the {what} on the timeline (`mob.animate.{what}(...)`).")
+                        f"{what} takes expressions; or apply the {what} on the timeline ({timeline}).")
             else:
                 form = (f"a {type(m).__name__} is not made as an expression path (it takes no `expression_points`), "
-                        f"so it takes a {what} by numbers only: give the {what} numbers, or animate it on the "
-                        f"timeline with numbers (`mob.animate.{what}(...)`).")
+                        f"so it takes a {what} by numbers only: give the {what} numbers, or apply it on the "
+                        f"timeline with numbers ({timeline}).")
             file, line = X.call_site()
             raise ExpressionEditRefused(
                 "MANIM_FORM_UNSUPPORTED",

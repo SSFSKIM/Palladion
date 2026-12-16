@@ -97,7 +97,7 @@ def test_a_turn_by_an_expression_of_a_constant_path_is_refused_naming_the_expres
 def test_a_scale_by_a_trackers_value_at_construction_names_the_trackers_number_and_the_expression_path() -> None:
     t = palladion.ValueTracker(1.5)
     text = _refused(lambda: palladion.Square().scale(t.get_value()))
-    assert "`Square(..., expression_points=True)`" in text and "scale by `tracker.base`" in text, text
+    assert "`Square(..., expression_points=True)`" in text and "write `tracker.base` in place of each `tracker.get_value()` in the scale" in text, text
     group = palladion.VGroup(palladion.Square(), palladion.Circle())
     text = _refused(lambda: group.scale(t.get_value()))
     assert "`Square(..., expression_points=True)`" in text, text
@@ -110,7 +110,108 @@ def test_a_scale_by_a_trackers_value_at_construction_names_the_trackers_number_a
     # a scale by an expression of time alone names no tracker
     text = _refused(lambda: palladion.Square().scale(1 + palladion.expr.time()))
     assert "tracker.base" not in text and "`Square(..., expression_points=True)`" in text, text
+    # nor does one whose tracker starts from a value that varies: its base is no number either
+    varying = palladion.ValueTracker(1 + palladion.expr.time())
+    text = _refused(lambda: palladion.Square().scale(2 * varying.get_value()))
+    assert "tracker.base" not in text and "`Square(..., expression_points=True)`" in text, text
+    # where its base is a number, the sentence stands, and replacing the read as worded builds
+    text = _refused(lambda: palladion.Square().scale(2 * t.get_value()))
+    assert "write `tracker.base` in place of each `tracker.get_value()` in the scale" in text, text
+    replaced = palladion.Square().scale(2 * t.base)
+    assert np.allclose(replaced.points, palladion.Square().scale(3.0).points)
+    _builds(replaced)
 
+
+def test_a_shear_by_a_value_of_a_constant_path_names_the_timelines_apply_matrix_which_builds() -> None:
+    # a shear has no `.animate` form (its recorder takes no off-diagonal matrix): the refusal names ApplyMatrix
+    t = palladion.ValueTracker(0.5)
+    text = _refused(lambda: palladion.Square().apply_matrix([[1, t.get_value()], [0, 1]]))
+    assert "`ApplyMatrix(matrix, mob)`" in text and "mob.animate.apply_matrix" not in text, text
+    # the remedy, as worded, with a number in place of the value
+    sq = palladion.Square()
+    scene = Scene(fps=30)
+    scene.add(sq)
+    scene.timeline = Sequential(palladion.ApplyMatrix([[1, 0.5], [0, 1]], sq), Wait(1 / 30))
+    assert scene.to_wire()
+
+
+
+# Each edit an expression path takes by a value: how it is written with the value, with a number,
+# and on the timeline with a number (the form the refusal names).
+_EDITS = {
+    "rotate": (lambda m, v: m.rotate(v), lambda m: m.animate.rotate(0.4)),
+    "scale": (lambda m, v: m.scale(v), lambda m: m.animate.scale(0.4)),
+    "stretch": (lambda m, v: m.stretch(v, 0), lambda m: m.animate.stretch(0.4, 0)),
+    "apply_matrix": (lambda m, v: m.apply_matrix([[1, v], [0, 1]]),
+                     lambda m: palladion.ApplyMatrix([[1, 0.4], [0, 1]], m)),
+}
+
+
+def _refused_edit(op) -> str:
+    """The refusal of an edit `_EDITS` writes: MANIM_FORM_UNSUPPORTED at the edit's own line there."""
+    with pytest.raises(DiagnosticError) as info:
+        op()
+    e = info.value
+    assert e.code == "MANIM_FORM_UNSUPPORTED" and e.file == __file__, str(e)
+    return str(e)
+
+
+@pytest.mark.parametrize("what", sorted(_EDITS))
+def test_each_remedy_of_an_expression_edit_of_a_constant_path_builds_as_worded(what) -> None:
+    edit, timeline = _EDITS[what]
+    t = palladion.ValueTracker(0.4)
+    text = _refused_edit(lambda: edit(palladion.Square(), t.get_value()))
+    form = "`ApplyMatrix(matrix, mob)`" if what == "apply_matrix" else f"`mob.animate.{what}(...)`"
+    assert "`Square(..., expression_points=True)`" in text and form in text, text
+    # the expression path, made so when it is made: the edit follows the value
+    follows = edit(palladion.Square(expression_points=True), t.get_value())
+    assert np.allclose(_At(0.4)(follows.points), edit(palladion.Square(), 0.4).points, atol=1e-12)
+    # the timeline's form, with a number
+    sq = palladion.Square()
+    scene = Scene(fps=30)
+    scene.add(sq)
+    scene.timeline = Sequential(timeline(sq), Wait(1 / 30))
+    assert scene.to_wire()
+    # the tracker's number now, in place of each `get_value()`: Manim's value there
+    if what != "apply_matrix":  # a matrix is refused in words, before any tracker is read out of it
+        assert "write `tracker.base` in place of each `tracker.get_value()`" in text, text
+        now = edit(palladion.Square(), t.base)
+        assert np.allclose(now.points, edit(palladion.Square(), 0.4).points)
+        _builds(now)
+    _builds(follows)
+
+
+@pytest.mark.parametrize("what", sorted(_EDITS))
+def test_each_remedy_of_an_expression_edit_of_a_typeset_builds_as_worded(what) -> None:
+    from palladion.mobject import RecordedBoxes
+
+    edit, timeline = _EDITS[what]
+    t = palladion.ValueTracker(0.4)
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+        text = _refused_edit(lambda: edit(palladion.Text("x"), t.get_value()))
+        form = "`ApplyMatrix(matrix, mob)`" if what == "apply_matrix" else f"`mob.animate.{what}(...)`"
+        assert "expression_points=True" not in text and form in text, text  # a typeset takes no such keyword
+        # the timeline's form, with a number; the tracker's number now
+        m = palladion.Text("x")
+        scene = Scene(fps=30)
+        scene.add(m)
+        scene.timeline = Sequential(timeline(m), Wait(1 / 30))
+        assert scene.to_wire()
+        if what != "apply_matrix":
+            _builds(edit(palladion.Text("x"), t.base))
+
+
+def test_an_edit_by_a_traced_functions_parameter_names_a_number_which_builds() -> None:
+    # no path takes it, an expression path included: the refusal names a number
+    from palladion import expr as X
+
+    for make in (palladion.Square, lambda: palladion.Square(expression_points=True)):
+        for what in ("rotate", "scale"):
+            edit = _EDITS[what][0]
+            with pytest.raises(TypeError) as info:
+                edit(make(), X.param(0) + 1)
+            assert str(info.value).endswith(f"Give the {what} a number"), str(info.value)
+            _builds(edit(make(), 1.5))  # as worded
 
 def test_a_scale_of_a_typeset_by_a_value_names_only_the_forms_a_typeset_takes() -> None:
     from palladion.animation.tests import signed
@@ -123,7 +224,7 @@ def test_a_scale_of_a_typeset_by_a_value_names_only_the_forms_a_typeset_takes() 
             m = make()
             text = _refused(lambda: m.scale(t.get_value()))
             assert "expression_points=True" not in text, text  # a typeset takes no such keyword
-            assert "`mob.animate.scale(...)`" in text and "scale by `tracker.base`" in text, text
+            assert "`mob.animate.scale(...)`" in text and "write `tracker.base` in place of each `tracker.get_value()` in the scale" in text, text
             # the remedies, as worded: the tracker's number now, or the scale animated with a number
             now, later = make().scale(t.base), make()
             scene = Scene(fps=30)
@@ -328,6 +429,21 @@ def test_an_explicit_line_gap_of_zero_is_unset_at_every_boundary() -> None:
     for r in requests:
         provider.structure(r)
     assert len(asked) == 1  # one cache key for the three
+    # a provider keyed on the request (no default: a miss raises) answers every zero as the text without a gap,
+    # from a typeset handle's request and from a wrapped core node's alike
+    from palladion import expr as X
+    from palladion.layout.measure import _node_request
+
+    plain = TypesetRequest("text", "one\ntwo")
+    keyed = RecordedBoxes({plain: (0.0, -0.25, 2.0, 0.75)})
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+        handle = palladion.Text("one\ntwo")
+    for g in (0.0, -0.0, 0, np.float32(0.0), X.const(0.0)):
+        handle.node.style = TextStyle(line_gap=g)
+        assert handle._request() == plain and keyed.ink_box(handle._request()) == (0.0, -0.25, 2.0, 0.75), g
+        assert _node_request(CoreText("one\ntwo", style=TextStyle(line_gap=g))) == plain, g
+    handle.node.style = TextStyle(line_gap=X.const(1.35))
+    assert handle._request().line_gap == 1.35  # a constant gap is its number
 
 
 # -- a traced path ----------------------------------------------------------------------------

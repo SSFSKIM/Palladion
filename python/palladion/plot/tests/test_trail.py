@@ -380,3 +380,142 @@ def test_a_traced_path_no_frame_samples_builds_and_draws_nothing(pld_ir_build, t
     kinds: list = []
     held, drawn = _traced(pld_ir_build, tmp_path, s, kinds=kinds)
     assert len(held) == 11 and set(kinds) == {"PathResource"}, kinds  # the empty path, not a trail
+
+
+@pytest.mark.parametrize("after", [False, True], ids=["during", "after"])
+def test_a_traced_path_of_a_replaced_source_is_refused_and_each_remedy_builds_as_worded(
+        pld_ir_build, tmp_path, after) -> None:
+    # ReplacementTransform draws its source through the morph, and Manim's source keeps the
+    # target's place after it. A trail of the source is refused: read after the play, with the
+    # remedy of tracing the target (which then follows the target throughout, as it says); read
+    # only during it, with the remedy of adding the path after the play, tracing the target.
+    import palladion
+    from palladion.animation import Add
+    from palladion.theme import LEFT, RIGHT
+    from palladion.timeline import Scene as ManimScene, Sequential, Wait
+
+    def pair():
+        return palladion.Square().shift(2 * LEFT), palladion.Square().shift(2 * RIGHT)
+
+    src, tgt = pair()
+    path = palladion.TracedPath(src.get_center)
+    line = sys._getframe().f_lineno - 1
+    replace = palladion.ReplacementTransform(src, tgt)
+    s = ManimScene(fps=10)
+    s.add(src, path)
+    s.timeline = Sequential(replace, Wait(0.3)) if after else Sequential(replace)
+    with pytest.raises(UpdaterRefused) as info:
+        s.to_wire()
+    play = f"ReplacementTransform({src!r}, {tgt!r}) at test_trail.py:{replace.site[1]}"
+    head = f"The TracedPath made at test_trail.py:{line} reads {src!r}"
+    if after:
+        assert str(info.value) == (
+            f"{head} after {play}: Manim's {src!r} keeps {tgt!r}'s place and style from then on, and here it keeps "
+            f"its own. Read {tgt!r} in the function it traces instead. The trace then follows {tgt!r} before and "
+            f"during the play as well, where Manim's follows {src!r} up to the play's end.")
+        src, tgt = pair()
+        path = palladion.TracedPath(tgt.get_center)  # the remedy, as worded
+        s = ManimScene(fps=10)
+        s.add(src, path)
+        s.timeline = Sequential(palladion.ReplacementTransform(src, tgt), Wait(0.3))
+        held, drawn = _traced(pld_ir_build, tmp_path, s)
+        assert len(held) == 14 and all(h == (2.0, 0.0) for h in held[1:]), held  # the target's place throughout
+        return
+    assert str(info.value).endswith(
+        f"Put the TracedPath on the scene after the ReplacementTransform at test_trail.py:{replace.site[1]}, tracing "
+        f"{tgt!r}: `Add(path)` there in the timeline, and not before it. Its trace then starts after that play, and "
+        "leaves out what Manim's traces up to the play's end."), str(info.value)
+    src, tgt = pair()
+    path = palladion.TracedPath(tgt.get_center)  # the remedy, as worded
+    s = ManimScene(fps=10)
+    s.add(src)
+    s.timeline = Sequential(palladion.ReplacementTransform(src, tgt), Add(path), Wait(0.3))
+    held, drawn = _traced(pld_ir_build, tmp_path, s)
+    assert all(d == (0, 0) for d in drawn[:11]) and all(h == (2.0, 0.0) for h in held[11:]), (held, drawn)
+
+
+@pytest.mark.parametrize("after", [False, True], ids=["during", "after"])
+def test_a_traced_path_of_a_morphs_empty_member_is_refused_and_each_remedy_builds_as_worded(
+        pld_ir_build, tmp_path, after) -> None:
+    # The source's empty member, which Manim's morph fills with parts that move (and leaves holding
+    # them at their places in the target): here it stays empty. Each remedy as worded, with what it draws.
+    import palladion
+    from palladion.animation import Add
+    from palladion.theme import RIGHT
+    from palladion.timeline import Scene as ManimScene, Sequential, Wait
+
+    def pair():
+        return (palladion.VGroup(palladion.Square(), palladion.VGroup()),
+                palladion.VGroup(palladion.Square(), palladion.VGroup(palladion.Square().shift(4 * RIGHT))))
+
+    src, tgt = pair()
+    path = palladion.TracedPath(src[1].get_center)
+    line = sys._getframe().f_lineno - 1
+    replace = palladion.ReplacementTransform(src, tgt)
+    s = ManimScene(fps=10)
+    s.add(src, path)
+    s.timeline = Sequential(replace, Wait(0.3)) if after else Sequential(replace)
+    with pytest.raises(UpdaterRefused) as info:
+        s.to_wire()
+    text = str(info.value)
+    play = f"ReplacementTransform({src!r}, {tgt!r}) at test_trail.py:{replace.site[1]}"
+    assert text.startswith(f"The TracedPath made at test_trail.py:{line} reads {src[1]!r} "
+                           f"{'after' if after else 'while'} {play}"), text
+    src, tgt = pair()
+    s = ManimScene(fps=10)
+    if after:
+        assert text.endswith(f"Read {tgt!r} in the function it traces instead. The trace then follows {tgt!r} before "
+                             f"and during the play as well, where Manim's follows {src!r} up to the play's end."), text
+        s.add(src, palladion.TracedPath(tgt.get_center))  # the remedy, as worded
+        s.timeline = Sequential(palladion.ReplacementTransform(src, tgt), Wait(0.3))
+        held, drawn = _traced(pld_ir_build, tmp_path, s)
+        assert all(h == (2.0, 0.0) for h in held[1:]), held  # the target's centre throughout
+        return
+    assert "its trail keeps every point it takes" in text and text.endswith(
+        f"Put the TracedPath on the scene after the ReplacementTransform at test_trail.py:{replace.site[1]}, tracing "
+        f"{tgt!r}: `Add(path)` there in the timeline, and not before it. Its trace then starts after that play, and "
+        "leaves out what Manim's traces up to the play's end."), text
+    s.add(src)
+    s.timeline = Sequential(palladion.ReplacementTransform(src, tgt), Add(palladion.TracedPath(tgt.get_center)),
+                            Wait(0.3))
+    held, drawn = _traced(pld_ir_build, tmp_path, s)
+    assert all(d == (0, 0) for d in drawn[:11]) and all(h == (2.0, 0.0) for h in held[11:]), (held, drawn)
+
+
+def test_a_traced_path_of_a_paint_opacity_under_a_fade_is_refused_and_the_remedy_builds_as_worded(
+        pld_ir_build, tmp_path) -> None:
+    # A fade writes its node's opacity, not the paint opacity a read gives, where Manim's fade changes
+    # the paint itself: a trail of the square's fill opacity through a fade of its owner is refused.
+    import palladion
+    from palladion.animation import Add
+    from palladion.animation.updaters import _node_name
+    from palladion.core import Group
+    from palladion.mobject.owner import Owner
+    from palladion.timeline import Scene as ManimScene, Sequential, Wait
+
+    def faded():
+        sq = palladion.Square().set_fill(opacity=1.0)
+        return sq, Owner(Group(), sq)
+
+    sq, g = faded()
+    path = palladion.TracedPath(lambda: (sq.get_fill_opacity(), 0.0, 0.0))
+    line = sys._getframe().f_lineno - 1
+    fade = palladion.FadeIn(g)
+    s = ManimScene(fps=10)
+    s.add(path)
+    s.timeline = Sequential(fade, Wait(0.3))
+    with pytest.raises(UpdaterRefused) as info:
+        s.to_wire()
+    assert str(info.value) == (
+        f"The TracedPath made at test_trail.py:{line} reads {_node_name(sq.node)}'s fill_opacity while FadeIn at "
+        f"test_trail.py:{fade.site[1]} fades {_node_name(g.node)}, and its trail keeps every point it takes: the fade "
+        "writes the node's opacity, which a read of fill_opacity does not include, where Manim's fade changes "
+        f"fill_opacity itself. Put the TracedPath on the scene after the FadeIn at test_trail.py:{fade.site[1]}: "
+        "`Add(path)` there in the timeline, and not before it. Its trace then starts after that play, and leaves out "
+        "what Manim's traces up to the play's end.")
+    sq, g = faded()
+    s = ManimScene(fps=10)
+    s.timeline = Sequential(palladion.FadeIn(g), Add(palladion.TracedPath(lambda: (sq.get_fill_opacity(), 0.0, 0.0))),
+                            Wait(0.3))  # the remedy, as worded
+    held, drawn = _traced(pld_ir_build, tmp_path, s)
+    assert all(d == (0, 0) for d in drawn[:11]) and all(h == (1.0, 0.0) for h in held[11:]), (held, drawn)
