@@ -60,6 +60,8 @@ def check(root, label, name, height, budget, start, count, positions):
                     require(v["lookups"] == (1 if i not in stored else 2), i)
                     require(v["dtiles"] == grid, i)
                     partial = r in ("same","local")
+                    if v.get("full_prep"):
+                        require(r == "local" and v["tiles"] <= grid//4, i)
                     if partial:
                         require(v["tiles"] <= 4096 and 0 <= v["clear"] <= v["tiles"], i)
                     else:
@@ -91,7 +93,10 @@ if __name__ == "__main__":
     p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=0)
     p.add_argument("--routes", type=Path, help="new private gzip CSV for independent C11 replay")
+    p.add_argument("--full-prep", action="store_true", help="also report the small-output full-selection arm")
     args = p.parse_args()
+    if args.full_prep:
+        metrics.append("full_prep")
     positions = []
     print(*"label height name frames budget used stored unchanged hold local same absent all_changed all_selected old_budget new_budget overlap_budget keys".split(),
           *metrics,"revision_sha256",sep="\t")

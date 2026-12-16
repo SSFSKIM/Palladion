@@ -7,6 +7,7 @@ namespace palladion::pq {
 struct Charges {
   uint64_t lookups{}, hashes{}, seed_boxes{}, seed_points{}, comparisons{}, reads{}, stores{},
            probes{}, changed{}, overlaps{}, points{}, gathered{}, attempted{};
+  uint64_t full_prep{};
   const char* reason = "none";
 };
 
@@ -117,7 +118,7 @@ class SupportBook {
   // an input to the dirty decision. Requests for IDs always take fresh.
   std::optional<Revision> patch(unsigned i, const Snapshot& a, const Snapshot& b,
       const PathResource& get, const ir::Hash* checked, const ir::Hash& expected,
-      unsigned max_extent, Charges& c, bool ids = false) const {
+      unsigned max_extent, Charges& c, bool ids = false, bool pack_full = false) const {
     auto refuse = [&](const char* why) -> std::optional<Revision> { c.reason = why; return {}; };
     ++c.attempted;
     if (!checked || ids) return refuse("source");
@@ -212,7 +213,12 @@ class SupportBook {
     }
     // Demand at least one proven active on-screen support not selected,
     // except when the current list is completely empty (pure clears).
-    if (nb && !spared) return refuse("all_selected");
+    if (nb && !spared) {
+      if (!pack_full || cells > grid/4) return refuse("all_selected");
+      // Explicit alternative, not a preparation saving. Bound output
+      // first, then gather the remaining active overlaps only once.
+      ++c.full_prep;
+    }
     c.overlaps += still.size();
     expand(b,get,still,out.still,c);
     size_t u=0,v=0;

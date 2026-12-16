@@ -7,6 +7,8 @@ namespace palladion::pq {
 inline void support_run(Scene& original, Scene& edit, int h, int first, int n,
                         size_t budget, bool pixels) {
   int w = h*16/9;
+  const char* opt = std::getenv("PQ_PACK_FULL");
+  bool pack_full = opt && !std::strcmp(opt,"1");
   SupportBook book(w,h,n,budget);
   ThreadPool pool(1);
   StripBuilder builder(pool), oracle(pool);
@@ -31,7 +33,7 @@ inline void support_run(Scene& original, Scene& edit, int h, int first, int n,
   std::vector<ir::Hash> keys(n);
   std::cout << "arm,pos,key,route,stored,used,capacity,snapbytes,oldsnap,draws,actual,seg,dseg,tiles,dtiles,"
                "clear,lookups,hashes,seed_boxes,seed_points,comparisons,reads,stores,probes,changed,overlaps,"
-               "points,gathered,attempted\n";
+               "points,gathered,attempted,full_prep\n";
   for (int pass=0; pass<2; ++pass) {
     auto& src = pass ? edit : original;
     std::optional<ir::Hash> previous;
@@ -64,7 +66,7 @@ inline void support_run(Scene& original, Scene& edit, int h, int first, int n,
         if (book.has(i,keys[i],c)) {
           old = original.scene->snapshot(first+i,1,original.diag).value();
           oldbytes = old.size();
-          p = book.patch(i,snap(old),s,get(src),&keys[i],key,max_strip,c);
+          p = book.patch(i,snap(old),s,get(src),&keys[i],key,max_strip,c,false,pack_full);
         } else c.reason = "absent";
         route = c.reason;
         actual = c.changed + c.overlaps;
@@ -105,7 +107,7 @@ inline void support_run(Scene& original, Scene& edit, int h, int first, int n,
                 << ',' << cells << ',' << dense << ',' << clear << ',' << c.lookups << ',' << c.hashes
                 << ',' << c.seed_boxes << ',' << c.seed_points << ',' << c.comparisons << ',' << c.reads
                 << ',' << c.stores << ',' << c.probes << ',' << c.changed << ',' << c.overlaps
-                << ',' << c.points << ',' << c.gathered << ',' << c.attempted << '\n';
+                << ',' << c.points << ',' << c.gathered << ',' << c.attempted << ',' << c.full_prep << '\n';
     } catch (...) {
       std::cerr << "support pass " << pass << " position " << first+i << ": ";
       throw;

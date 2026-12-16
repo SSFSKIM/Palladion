@@ -60,6 +60,15 @@ inline void support_check() {
   check(false);  // all slots changed
   step.draws[0] = item(-6,1);
   check(false);  // retained active slot touched by damage: all selected
+  Expanded packed;
+  packed.make(scene.pack(),get,1080,nullptr);
+  Charges extra;
+  auto all = book.patch(0,old.snapshot(),packed.snapshot(),get,&key,
+                        ir::frame_key(packed.snapshot()),16384,extra,false,true);
+  require(all && extra.full_prep == 1, "full selection small output not separated");
+  auto tile = compact(fresh(builder,all->selected),all->dirty);
+  Rank directory(8100,all->dirty);
+  verify(fresh(builder,packed.frame.list),base,tile,&directory,true,pool,true);
   step.draws[2] = item(5,3);
   scene.f.view->background = std::make_unique<schema::Vec3f>(1,0,0);
   check(false);
