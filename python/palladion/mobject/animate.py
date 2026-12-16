@@ -1842,7 +1842,12 @@ class Always:
     once, now, on `a` as a base edit, with each handle among its arguments read live
     (`b.live`), so `a` follows `b` at every instant. `a`'s own reads are its base: it
     keeps the offset from `b` that the method gives its base shape (Manim's updater
-    re-reads `a` each frame, which differs only if something else also changes `a`)."""
+    re-reads `a` each frame, which differs only if something else also changes `a`).
+
+    It is Manim's updater form (`always` is `add_updater(lambda m: method(m, ...))`), so
+    what it makes follow is marked as such (`updater_form`): under a play Manim draws from
+    copies, the copies run it and the object keeps following, where a property set to an
+    expression (always_redraw's form) is held."""
 
     def __init__(self, handle):
         self._handle = handle
@@ -1854,10 +1859,111 @@ class Always:
         views = _Views(captured=False)
 
         def update(*args, **kwargs):
+            before = _bases(self._handle)
             method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
+            _mark_updater_form(self._handle, before, name, X.call_site())
             return self
 
         return update
+
+
+# The updater form's mark, on the expressions an `.always` call wrote: id(expr) -> (the expr,
+# the method's name, the author's line), the expr held so its id stays its own. A property is in
+# the updater form where its base holds such an expression, so the mark follows the base
+# wherever it is shared: a node's `copy()` shares its Exprs, as Manim's `copy()` carries the
+# updaters (C3's ruling: a copy of an `.always` object follows too). Read by the animations'
+# copies rule (`palladion.animation.follow_copies`); a property set to an expression any other
+# way is not marked (the redraw form, which the compile's freeze holds).
+_UPDATER_FORM: dict = {}
+
+
+def updater_form(node) -> dict:
+    """`{property: (method, site)}` of `node`'s properties that follow in Manim's updater
+    form (`Always`): those whose base holds an expression an `.always` call wrote."""
+    out = {}
+    for _, k in _family_props_of(node):
+        for c in _exprs_in(_base_of(node, k)):
+            got = _UPDATER_FORM.get(id(c))
+            if got is not None and got[0] is c:
+                out[k] = got[1:]
+                break
+    return out
+
+
+def _exprs_in(v):
+    """The expressions in a base value, through tuples, lists and object arrays (a `Vector`),
+    each read by identity: nothing is read as a number."""
+    if isinstance(v, X.Expr):
+        yield v
+    elif isinstance(v, (tuple, list)) or isinstance(v, np.ndarray) and v.dtype == object:
+        for c in v:
+            yield from _exprs_in(c)
+
+
+def _family_props_of(n) -> list:
+    """`(node, property)` of each property of `n`, "geometry" standing for its points."""
+    from palladion.core.nodes import Prop
+
+    names = dict.fromkeys(k for cls in type(n).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop))
+    return [(n, k) for k in names if k != "geometry"] + [(n, "geometry")]
+
+
+def _base_of(n, k):
+    """A property's base; for "geometry", the node's points (what `_follows` reads there)."""
+    if k == "geometry":
+        v = getattr(n, "points", None)
+        return v if isinstance(v, tuple) else ()
+    return n.base(k)
+
+
+def _family_props(handle) -> list:
+    out = []
+    for x in handle.get_family():
+        n = getattr(x, "node", None)
+        if n is not None:
+            out += _family_props_of(n)
+    return out
+
+
+def _bases(handle) -> dict:
+    return {(id(n), k): _base_of(n, k) for n, k in _family_props(handle)}
+
+
+def _same_base(a, b) -> bool:
+    """Whether a base value is unchanged: plain numbers by value, anything else (an
+    expression, a `Vector` or tuple that may hold one) by identity, so no expression is read
+    as a number (`==` on one builds an expression, `float()` is a concrete read)."""
+    a = a if isinstance(a, (tuple, list)) else (a,)
+    b = b if isinstance(b, (tuple, list)) else (b,)
+    if len(a) != len(b):
+        return False
+    for x, y in zip(a, b):
+        if _plain(x) and _plain(y):
+            if not np.array_equal(np.asarray(x, dtype=float), np.asarray(y, dtype=float)):
+                return False
+        elif x is not y:  # an expression, or anything that may hold one: never read as a number
+            return False
+    return True
+
+
+def _plain(v) -> bool:
+    """A plain number, or an array of numbers: what `_same_base` compares by value."""
+    return isinstance(v, numbers.Number) and not isinstance(v, X.Expr) or \
+        isinstance(v, np.ndarray) and v.dtype != object
+
+
+def _mark_updater_form(handle, before: dict, method: str, site) -> None:
+    """Marks the expressions the call wrote into each property of `handle`'s family it set to
+    an expression of live state."""
+    from palladion.timeline.compile import _follows
+
+    for n, k in _family_props(handle):
+        now = _base_of(n, k)
+        if (id(n), k) in before and _same_base(before[(id(n), k)], now):
+            continue
+        if _follows(n, k):
+            for c in _exprs_in(now):
+                _UPDATER_FORM[id(c)] = (c, method, site)
 
 
 # Manim's `.animate` names whose meaning is hidden state (`become`, `restore`, ...): each
