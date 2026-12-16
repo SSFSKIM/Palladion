@@ -47,15 +47,30 @@ def test_writes_at_other_instants_stay_two(morph, removal) -> None:
     assert [c.end for c in steps] == [(1.0,), (0.0,)], steps
 
 
-def test_a_later_until_keeps_the_removal_where_the_fades_end(windows_route) -> None:
-    """`FadeIn(a).until(3)` holds the Parallel of one-second fades to 2 s: `a`'s removal at the
-    fades' end (1 s) and its introduction at 2 s are two writes, so `a` is off between them."""
+@pytest.mark.parametrize("held", [False, True])
+def test_without_a_solve_only_a_tree_with_no_pin_or_until_ends_a_parallel_with_its_leaf(monkeypatch, windows_route,
+                                                                                          held) -> None:
+    """With no solve read, a later `until` (`FadeIn(a).until(3)`, which holds the Parallel of
+    one-second fades to 2 s) leaves the leaf's end its own; with none, the longest fixed leaf
+    ends where the Parallel does. (Here, with no solver, the scene-list model already puts the
+    fades' clean-up on the Parallel itself; with a solve the leaf's end decides: `test_solve`.)"""
+    from palladion.timeline import compile as C
+
     a, b = Square(), Circle()
-    a.node.key = "a"
     s = Scene(fps=30)
     s.add(a, b)
-    back = FadeIn(a)
-    back.until(3)
-    s.timeline = Sequential(Parallel(FadeOut(a), FadeOut(b)), back, Wait(1))
-    m = Model(s.to_wire())
-    assert [c.end for c in m.clips(m.node("a"), P.Visible)] == [(0.0,), (1.0,)]
+    out, back = FadeOut(a), FadeIn(a)
+    if held:
+        back.until(3)
+    play = Parallel(out, FadeOut(b))
+    s.timeline = Sequential(play, back, Wait(1))
+    seen: dict = {}
+    real = C.Compiler.presence
+
+    def presence(self):
+        seen["ends"] = self._ends_parallel(out, play)
+        return real(self)
+
+    monkeypatch.setattr(C.Compiler, "presence", presence)
+    s.to_wire()
+    assert seen["ends"] is (not held)
