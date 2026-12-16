@@ -39,6 +39,9 @@ elif [[ ${1-} == --lag ]]; then
 elif [[ ${1-} == --verify ]]; then
     source=("$p/verify.c")
     driver=verify
+elif [[ ${1-} == --front ]]; then
+    source=("$p/front.c")
+    driver=front
 fi
 cc -std=c11 -O2 -Wall -Wextra -Werror -shared -fPIC -I"$prefix/include" "${source[@]}" \
    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lavformat -lavcodec -lavutil -o "$PALLADION_RUNTIME_DIR/bridge.so"
