@@ -14,11 +14,11 @@ tools/env python3 -B perf/c11/suite.py --edits
 tools/env python3 -B perf/c11/suite.py --edits illustration physics
 ```
 
-The 8 original timelines here cover **4,919 positions**, and the edits
+The 10 original timelines here cover **7,942 positions**, and the edits
 repeat those durations. An edit, repeated take, resolution or sample
 count is not another workload. Count the five in-tree examples together
 as one origin, and keep shared art families (including Fluent Emoji, also
-used by W-illus) visible. The four origin groups and six asset labels
+used by W-illus) visible. The six origin groups and seven asset labels
 are organizational, **not** a count of independent productions. The
 [reference panels](../panel/README.md) are separate: selecting an existing
 movie is not a port. A null visual match means this report does not
@@ -26,7 +26,8 @@ certify fidelity.
 
 ## What the edits exercise
 
-One shutter step. Verified by `pld-ir` on the SDK of `9cab1df93`.
+One shutter step. Verified by `pld-ir` on the SDK of `9cab1df93`
+(the two calculus shots on `353c4da2c`).
 “Shared” and “new” count distinct frame keys of the edit present and
 absent in the original. “Changed” counts positions whose key differs from
 the original *at the same position*. A new key can cover many positions.
@@ -41,6 +42,8 @@ the original *at the same position*. A new key can cover many positions.
 | illustration | 360 | butterfly approach | 89 | 197 | 89 |
 | physics | 1,110 | listener speed | 931 | 116 | 925 |
 | cube_shell | 180 | light intensity | 149 | 1 | 120 |
+| recap | 1,439 | fourth gloss | 762 | 450 | 306 |
+| four_shapes | 1,584 | highlight opacity | 569 | 456 | 358 |
 
 - [The five example scenes](../../../examples/SUPPORTED) are integrated
   workloads. Two require the locked audio blobs of `ci/blobs/k9.json` in
@@ -65,6 +68,22 @@ the original *at the same position*. A new key can cover many positions.
   opening snapshot changes with unchanged color keys. Lighting is sampled
   at shutter opening here. This is not evidence of per-step lighting,
   native reuse, or coverage of opaque geometry.
+
+Two development shots from the frozen math panel now have executable
+ports. Both match the source frame counts and keep the narration gaps,
+but deliver silent visuals. See each script's docstring for the SDK
+refusals and the clock adaptations. Neither is a new holdout.
+
+- [Five-move recap](recap/source.json) exercises writing text, equations,
+  staggered placement and a group pulse. The substitute face is lighter.
+  The CPU display-list exporter cannot represent 40 pulse frames with
+  fractional colour codes. These have direct CPU raster checks at 1080p,
+  not exact-area comparisons. The pixel overlap with the movie is poor
+  even where the content, timing and overall layout agree.
+- [Four Shapes](four_shapes/source.json) draws a plot, sign cards,
+  highlights and interval cuts. Glyph outlines differ during writes.
+  The late opacity edit changes a key before the first highlight has
+  visible length; a changed frame key need not imply changed pixels.
 
 The missing families matter. A butterfly with animated wings is not
 character acting, a lit math surface is not a cinematic environment, and

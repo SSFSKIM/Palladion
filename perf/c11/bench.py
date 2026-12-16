@@ -112,6 +112,14 @@ def main():
     compare = commands.add_parser("screen", help="flag separated direct-file ranges across two collected pilots")
     compare.add_argument("base", type=Path)
     compare.add_argument("head", type=Path)
+    for name, help_text in (("size-forecast", "predict 4K file time from 720p and 1080p"),
+                            ("size-score", "score frozen same-shot predictions against 4K")):
+        size = commands.add_parser(name, help=help_text)
+        size.add_argument("low", type=Path)
+        size.add_argument("mid", type=Path)
+        if name == "size-score":
+            size.add_argument("prediction", type=Path)
+            size.add_argument("high", type=Path)
     work = commands.add_parser("reuse", help="untimed matched traces: incremental work vs optimized redraw")
     work.add_argument("control", type=Path)
     work.add_argument("candidate", type=Path)
@@ -204,6 +212,11 @@ def main():
             result = validity.score(*_records(args.training), *_records(args.directory))
         elif args.command == "screen":
             result = screen.compare(_records(args.base), _records(args.head))
+        elif args.command == "size-forecast":
+            result = screen.size_forecast(_records(args.low), _records(args.mid))
+        elif args.command == "size-score":
+            result = screen.size_score(_records(args.low), _records(args.mid),
+                                       parse(args.prediction.read_text()), _records(args.high))
         elif args.command == "reuse":
             result = reuse.compare(parse(args.control.read_text()), parse(args.candidate.read_text()))
         elif args.command == "replay-audit":

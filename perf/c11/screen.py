@@ -1,5 +1,6 @@
 """A historical file-rate alert, not a paired comparison or regression attribution."""
 import re
+from statistics import mean
 
 if __package__:
     from . import evidence
@@ -52,3 +53,65 @@ def compare(base, head):
     signal = "slower: remeasure" if lo > 0 else "faster: remeasure" if hi < 0 else "overlap"
     return dict(provenance="unpaired direct-file screen only", signal=signal, change_range_ns=[lo, hi],
                 case=before["case"], base=a, head=b, **identity)
+
+
+def _size_point(records, height):
+    plan, rows = records
+    data, _ = _series(plan, rows)
+    case, = plan["spec"]["cases"]
+    first = rows[0]
+    require(case["extent"] == [height*16//9, height] and case["sink"] == "hardware"
+            and case["endpoint"] == "file", "expected a native file at the specified size")
+    common = {k: v for k, v in case.items() if k not in ("name", "extent")}
+    identity = {k: first[k] for k in ("host", "boot", "device", "driver", "binary")}
+    videos = first["files"]
+    identity.update(case=common, packages=[v["package_hash"] for v in videos],
+                    epoch=videos[0]["render_epoch"])
+    times = {}
+    for row in rows:
+        require(len(row["files"]) == 2, "expected original and edit")
+        for i, video in enumerate(row["files"]):
+            require(all(video[k] == case[k] for k in ("extent", "preset", "rate", "sink"))
+                    and video["committed"] == case["frames"] and video["drained"] is True
+                    and video["codec"] == "hevc" and video["render_epoch"] == identity["epoch"]
+                    and video["package_hash"] == identity["packages"][i]
+                    and video["preset_key"] == videos[0]["preset_key"]
+                    and video["decoded_sha256"] == videos[i]["decoded_sha256"], "file mismatch")
+        for phase, key in (("first", "first_ns"), ("edit", "wall_ns")):
+            times.setdefault(row["arm"]+"."+phase, []).append(row[key])
+    return dict(identity=identity, extent=case["extent"], times_ns=times,
+                **{k: data[k] for k in ("validated_run", "quiet_run", "commit", "observations_sha256")})
+
+
+def _matched(*points):
+    require(all(p["identity"] == points[0]["identity"] for p in points), "different experiment or host")
+    require(len({p[k] for p in points for k in ("quiet_run", "validated_run")}) == 2*len(points),
+            "need separate validation and timing for each extent")
+
+
+def size_forecast(low, mid):
+    a, b = _size_point(low, 720), _size_point(mid, 1080)
+    _matched(a, b)
+    predictions, suspect = {}, []
+    for key in a["times_ns"]:
+        x, y = mean(a["times_ns"][key]), mean(b["times_ns"][key])
+        # In 720p pixel units the areas are 1, 9/4 and 9. Extrapolate
+        # without clipping: a bad fit is evidence against this proxy.
+        slope = (y-x)*4/5
+        if slope < 0 or x < slope:
+            suspect.append(key)
+        predictions[key] = dict(area=4*y, affine=x+8*slope)
+    return dict(model="same-shot-size/1", target=[3840, 2160], inputs=[a, b],
+                predicted_ns=predictions, negative_slope_or_intercept=sorted(suspect))
+
+
+def size_score(low, mid, forecast, high):
+    require(evidence.digest(size_forecast(low, mid)) == evidence.digest(forecast), "changed forecast or inputs")
+    observed = _size_point(high, 2160)
+    _matched(*forecast["inputs"], observed)
+    error = {}
+    for key, methods in forecast["predicted_ns"].items():
+        actual = mean(observed["times_ns"][key])
+        error[key] = {name: (prediction-actual)/actual for name, prediction in methods.items()}
+    return dict(provenance="same-shot resolution transfer; signed relative error, not independent projects",
+                forecast_sha256=evidence.digest(forecast), observed=observed, error=error)
