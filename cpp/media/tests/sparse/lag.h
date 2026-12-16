@@ -26,6 +26,12 @@ typedef struct {
 // creation. Remove only your own staging file inside a private root.
 int pq_lag_new(PQLag **out, const char *path, int grid, int rgb, int capacity, int positions);
 
+// Explicit history variant. depth is a maximum number of prior six-frame
+// parts (1..4), not frames. It does not require warming all parts before
+// using one that exists. pq_lag_new is the depth=1 wrapper.
+int pq_lag_new_depth(PQLag **out, const char *path, int grid, int rgb, int capacity,
+                     int positions, int depth);
+
 // Caller owns all input through return. One mode through each interval.
 // FULL first or fallback: tight full RGBA or NV12, zero active/cells.
 // SPARSE: packet_bank.h strip and mapping; nonempty, through the whole
@@ -33,6 +39,15 @@ int pq_lag_new(PQLag **out, const char *path, int grid, int rgb, int capacity, i
 int pq_lag_packet(PQLag *job, int position, int mode, int active,
                   const uint32_t *ids, const uint32_t *source, int cells,
                   const uint8_t *input, int bytes, PQLagRow *row);
+
+// back=0 iff FULL. Otherwise back=1..depth is a declared, proved source:
+// the complete interval starting at 6*(position/6-back). It must already
+// exist and remain fixed through the current cut. The old wrapper selects
+// one part back for non-FULL. ring_bytes counts logical payloads;
+// ring_buffer_bytes counts each shared backing AVBuffer just once.
+int pq_lag_packet_from(PQLag *job, int position, int mode, int back, int active,
+                       const uint32_t *ids, const uint32_t *source, int cells,
+                       const uint8_t *input, int bytes, PQLagRow *row);
 
 // Drains both encoder paths and closes. Drop before independently checking
 // the closed file to free codec memory. Verify before linking as usual.
