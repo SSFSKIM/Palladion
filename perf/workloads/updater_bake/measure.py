@@ -194,6 +194,10 @@ class Ident:
         for i, n in enumerate(nodes):
             seg = ("key", n["key"]) if "key" in n else ("index", i)
             paths.append((paths[n["parent"]] if n["parent"] >= 0 else ()) + (seg,))
+            # Binding (C3): an identity mismatch must fail parity as a missing or extra node, never
+            # pass silently. The id folds in every ancestor, an unkeyed one by its type and ordinal
+            # among unkeyed siblings, so a structural change above a keyed node changes its id and
+            # surfaces in `compare` as "node missing" on both sides; it is never matched by key.
             lab = ("id", str(n["id"])) if "key" in n else ("index", i)
             if lab in self.rec:
                 raise BuildFailed(f"ambiguous node identity: {shown(paths[i])} names two nodes (siblings "

@@ -120,6 +120,15 @@ class Parity(unittest.TestCase):
         self.assertEqual([(f["what"], f["node"]) for f in r["failures"]],
                          [("node missing", ["extra"]), ("differs", [{"index": 0}, "k"])])
 
+    def test_structural_change_above_a_keyed_node_fails_loudly(self):
+        # an extra unkeyed group ahead of g shifts g's ordinal, so k's id changes: a missing and an
+        # extra node, never a silent pass or a match by key
+        t = tree(("g", None, None), ("k", "g", "k"))
+        b = tree(("x", None, None), ("g", None, None), ("k", "g", "k"))
+        r = run(t, frames(t[1]), b, frames(b[1]))
+        self.assertEqual(sorted((f["what"], f["in"]) for f in r["failures"]),
+                         [("node missing", "baked"), ("node missing", "traced")])
+
     def test_unkeyed_nodes_compared_by_index_when_shape_equal(self):
         t = tree(("g", None, None), ("h", None, None))
         r = run(t, frames(t[1], h=rec(world="a")), bf=frames(t[1], h=rec(world="b")))
