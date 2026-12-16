@@ -77,12 +77,19 @@ _BRANCH = ("for the larger or smaller of two values use `maximum(a, b)` / `minim
            "every frame: `item.set_z_index(band + depth(item))` for each item, `band` a number that places the set "
            "among the rest. `==` of an expression builds a condition (pass it to `where`); to ask whether two are the "
            "same expression use `is`, and for membership in a list or tuple `any(x is item for item in seq)`")
-# What `int()` and an integer use (an index) were reached for: a table of numbers read at a
-# value that varies (`values[int(np.floor(x))]`), which a sampled function holds.
-_INDEX = ("to read a table of numbers at a value that varies (`values[int(np.floor(x))]`), make it a table the "
-          "engine reads: `sampled(SampledTable(0, len(values) - 1, values), floor(x))` (from `palladion.expr`), "
-          "linear between samples, `sampled(table, x, c)` for component `c` of a table of rows; otherwise keep it an "
-          "expression (attach it to a property, or use where() for a choice)")
+# What `int()` and an integer use (an index) were reached for: a list of numbers read at an
+# index that varies (`values[int(np.floor(x))]`), which a sampled function holds. Python's
+# index wraps a negative one and is valid on [-len, len); a SampledTable has two samples or
+# more and holds its nearer end outside its domain, reading linearly between samples, so
+# the form reads it at the whole index Python's would, rows included.
+_INDEX = ("to read a list of numbers at an index that varies (`values[int(np.floor(x))]`), make it a table the "
+          "engine reads (from `palladion.expr`): `sampled(SampledTable(0, len(values) - 1, values), i)` with "
+          "`i = where(floor(x) < 0, floor(x) + len(values), floor(x))` (just `floor(x)` where it is never "
+          "negative) is `values[int(np.floor(x))]` wherever Python's index is valid, `-len(values) <= floor(x) < "
+          "len(values)` (outside it, where Python raises IndexError, the table holds its nearer end); a table has "
+          "at least two entries, and a list of one is its number, `values[0]`; for a list of rows, "
+          "`sampled(table, i, c)` is component `c` of row `i`; otherwise keep it an expression (attach it to a "
+          "property, or use where() for a choice)")
 _KEEP = "keep it an expression (attach it to a property, or use where() for a choice)"
 # A conversion's sentence, by conversion (the core's `set_reactive_form`).
 _FORMS = {"float()": _KEEP, "complex()": _KEEP, "int()": _INDEX, "an integer use": _INDEX, "bool()": _BRANCH,
@@ -90,17 +97,29 @@ _FORMS = {"float()": _KEEP, "complex()": _KEEP, "int()": _INDEX, "an integer use
 
 
 def _tracker_read(e) -> bool:
-    """Whether every leaf of `e` that varies is a read of a tracker's value (no time, no
-    runtime input, no other read): Manim's `get_value()` before anything plays is then
-    the trackers' numbers. Walks the leaves only: it neither raises nor reads a number."""
+    """Whether every leaf of `e` that varies is a read of a tracker's value whose base is a
+    number (no time, no runtime input, no other read, no tracker that starts from an
+    expression): Manim's `get_value()` before anything plays is then the trackers' numbers,
+    and `tracker.base` gives one. Inside a baked call, where `tracker.base` is refused, never.
+    Walks the leaves and the trackers' bases only: it neither raises nor reads a number."""
     from palladion.core import Tracker
 
+    from . import stepping
+
+    if stepping.ANY and stepping.CALL.get() is not None:
+        return False
     found = False
     for leaf in X.leaves(e):
         if leaf.op == X.Op.Read:
             target = leaf.owner
-            if not (isinstance(getattr(target, "node", None), Tracker) and target.channel == "property"
-                    and not target.captured):
+            node = getattr(target, "node", None)
+            if not (isinstance(node, Tracker) and target.channel == "property" and not target.captured):
+                return False
+            base = node.base("value")
+            c = base[target.component] if isinstance(base, tuple) else base
+            if isinstance(c, X.Expr) and (c.has_time or c.has_runtime_input or c.has_param or c.has_loop):
+                return False  # it starts from a value that varies: its base is no number
+            if not isinstance(c, (X.Expr, int, float)):
                 return False
             found = True
         elif leaf.op in (X.Op.Time, X.Op.RuntimeInput):

@@ -490,7 +490,7 @@ class Placement:
 
     @plain_scale
     def scale(self, scale_factor, *, about_point=None, about_edge=None) -> Placement:
-        k = _linear_factor(self, scale_factor, "scale")
+        k = _linear_factor(self, scale_factor, "scale", centred=_about_centre(about_point, about_edge))
         L = k * np.identity(3) if not is_expr(k) else np.diag(np.array([k, k, k], dtype=object))
         return self.apply_points_function_about_point(lambda points: k * points, about_point, about_edge, linear=L)
 
@@ -1074,9 +1074,22 @@ class ExpressionEditRefused(DiagnosticError, TypeError):
     a named diagnostic, and a TypeError as the refusal always was."""
 
 
+def _about_centre(about_point, about_edge) -> bool:
+    """Whether a scale is about the object's own centre: no point given, and no edge or the
+    edge `ORIGIN` (Manim's `apply_points_function_about_point` default)."""
+    if about_point is not None:
+        return False
+    if about_edge is None:
+        return True
+    edge = np.asarray(about_edge, dtype=object).reshape(-1)
+    return all(isinstance(c := fold(v), (int, float)) and c == 0 for v in edge)
+
+
 def _sized_where_made(m, what: str) -> str:
-    """For a circle or a dot scaled by an expression (Manim's `set(width=w)`, `scale(k)`), the
-    form that builds: its radius given as the expression where it is made."""
+    """For a lone circle or dot scaled by an expression about its own centre (Manim's
+    `set(width=w)`, `scale(k)`), the form that builds: its radius given as the expression
+    where it is made. The caller asks only for such a scale (`_expression_carriers`): a
+    group's or one about another point moves centres too, which a radius does not."""
     if what != "scale":
         return ""
     from palladion.geometry.arc import Circle, Dot
@@ -1091,28 +1104,31 @@ def _sized_where_made(m, what: str) -> str:
             f"{made} for `set(width=w)`, and `radius=k * r` for `scale(k)` of radius `r`")
 
 
-def _expression_carriers(handle, what: str, by) -> None:
+def _expression_carriers(handle, what: str, by, *, centred: bool = False) -> None:
     """Refuses, before anything changes, an edit by an expression of a family whose points
     are not all an expression path's (AD6: the node class is chosen at construction).
-    `by` is what the edit is by: words, or the expression (shown bounded, on refusal only)."""
-    for m in handle._carriers():
+    `by` is what the edit is by: words, or the expression (shown bounded, on refusal only).
+    `centred`: the edit is about the handle's own centre (a scale's `_about_centre`)."""
+    carriers = handle._carriers()
+    for m in carriers:
         if not getattr(m, "_expression_path", False):
             by = f"an expression ({by._shown()})" if is_expr(by) else by
             file, line = X.call_site()
+            sized = _sized_where_made(m, what) if centred and m is handle and len(carriers) == 1 else ""
             raise ExpressionEditRefused(
                 "MANIM_FORM_UNSUPPORTED", f"{what} by {by} makes the points of {m!r} vary, and its points are numbers "
-                f"(a constant path, chosen when it was made): {_EXPRESSION_PATH}{_sized_where_made(m, what)}.",
+                f"(a constant path, chosen when it was made): {_EXPRESSION_PATH}{sized}.",
                 file, line)
 
 
-def _linear_factor(handle, v, what: str):
+def _linear_factor(handle, v, what: str, *, centred: bool = False):
     """A scale or stretch factor: a number, or an expression when every path it reaches
     is an expression path (whose points are then polynomial in its leaves)."""
     v = fold(v)
     if is_expr(v) and not v.has_param and not v.has_loop:
         if _IN_CALL:
             _refuse_animated(v)
-        _expression_carriers(handle, what, v)
+        _expression_carriers(handle, what, v, centred=centred)
         return v
     return _linear_number(v, what)
 

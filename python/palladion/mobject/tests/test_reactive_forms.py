@@ -4,11 +4,14 @@ each applied as its message words it, and built.
 - a painter's sort (`items.sort(key=depth)`) names each item's `z_index` as the depth;
 - a choice between two kinds of shape (`Dot(p) if length < 0.12 else Arrow(a, b)`) names
   both shapes, each `visible` where its branch holds;
-- a table indexed by a value that varies (`values[int(np.floor(x))]`) names a sampled table;
+- a list indexed by a value that varies (`values[int(np.floor(x))]`) names a sampled table
+  read at the whole index Python's would read, a negative one wrapped, rows included;
 - a read of a tracker's value as a number names `tracker.base`, the number Manim's
-  `get_value()` gives before anything plays, and says it does not follow;
-- a Dot's or a Circle's size given by an expression (`dot.set(width=w)`) names its radius
-  given where it is made (`Dot(point, radius=w / 2)`), as MANIM_FORM_UNSUPPORTED.
+  `get_value()` gives before anything plays, and says it does not follow; where a tracker
+  starts from a value that varies its base is no number, and it is not named;
+- a lone Dot's or Circle's size given by an expression about its centre (`dot.set(width=w)`)
+  names its radius given where it is made (`Dot(point, radius=w / 2)`), as
+  MANIM_FORM_UNSUPPORTED; a group's, or one about another point, names the expression path.
 """
 
 from __future__ import annotations
@@ -18,11 +21,11 @@ import math
 import numpy as np
 import pytest
 
-from palladion import Arrow, Dot, Sequential, ValueTracker, floor
+from palladion import Arrow, Dot, Sequential, ValueTracker, VGroup, floor
 from palladion import expr as X
-from palladion.expr import SampledTable, sampled
+from palladion.expr import SampledTable, sampled, where
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.theme.constants import ORIGIN, RIGHT
+from palladion.theme.constants import LEFT, ORIGIN, RIGHT
 from palladion.timeline import Scene
 
 
@@ -77,19 +80,38 @@ def test_a_choice_between_shapes_names_visible_and_that_form_builds() -> None:
             assert math.isfinite(float(v)), m
 
 
-def test_a_table_indexed_by_a_value_that_varies_names_a_sampled_table() -> None:
-    values = np.array([0.0, 2.0, 3.0, 7.0, 11.0])
-    x = 0.5 + ValueTracker(0.0).get_value()
+def _at(e, read, x: float) -> float:
+    """`e` with the tracker's read `read` at `x`."""
+    v, = X.replace_leaves([e], lambda leaf: x if leaf is read else None)
+    return float(v)
+
+
+def test_a_list_indexed_by_a_value_that_varies_names_a_sampled_table_read_at_pythons_index() -> None:
+    values = np.array([1.0, 2.0, 3.0, 7.0, 11.0])  # the first and the last apart
+    t = ValueTracker(0.0)
+    x = t.get_value()
     for op in (lambda: values[int(np.floor(x))], lambda: int(np.floor(x))):
         text = _refused(op)
-        assert "sampled(SampledTable(0, len(values) - 1, values), floor(x))" in text, text
-    read = sampled(SampledTable(0, len(values) - 1, values), floor(x))  # the remedy, as worded
-    dot = Dot([read, 0.0, 0.0])
+        for form in ("`sampled(SampledTable(0, len(values) - 1, values), i)`",
+                     "`i = where(floor(x) < 0, floor(x) + len(values), floor(x))`", "`sampled(table, i, c)`",
+                     "`-len(values) <= floor(x) < len(values)`", "`values[0]`"):
+            assert form in text, (form, text)
+    i = where(floor(x) < 0, floor(x) + len(values), floor(x))  # the remedy, as worded
+    read = sampled(SampledTable(0, len(values) - 1, values), i)
+    leaf = next(v for v in X.leaves(x) if v.op == X.Op.Read)
+    for xv in (-5.0, -4.5, -1.0, -0.25, 0.0, 0.25, 1.0, 2.75, 3.5, 4.0, 4.99):  # every valid index, both signs
+        assert _at(read, leaf, xv) == pytest.approx(values[int(np.floor(xv))]), xv
+    assert _at(read, leaf, -0.25) == values[-1] and _at(read, leaf, 0.25) == values[0]
+    rows = np.array([[0.0, 10.0], [1.0, 20.0], [5.0, 40.0]])  # a list of rows, read at a fraction
+    table = SampledTable(0, len(rows) - 1, rows)  # the remedy's table of rows
+    j = where(floor(x) < 0, floor(x) + len(rows), floor(x))
+    for xv in (1.5, 0.75, -0.5, -2.25):
+        for c in range(2):
+            assert _at(sampled(table, j, c), leaf, xv) == pytest.approx(rows[int(np.floor(xv))][c]), (xv, c)
     s = Scene(fps=30)
-    s.add(dot)
+    s.add(Dot([read, sampled(table, j, 1) / 40.0, 0.0]))
+    s.timeline = Sequential(t.animate.set_value(-5.0))
     s.to_wire()
-    for k, v in enumerate(values):  # the table's sample at an index, as values[k]
-        assert float(sampled(SampledTable(0, len(values) - 1, values), floor(X.const(k + 0.5)))) == pytest.approx(v)
 
 
 def test_a_trackers_value_read_as_a_number_names_its_base() -> None:
@@ -101,6 +123,20 @@ def test_a_trackers_value_read_as_a_number_names_its_base() -> None:
     assert float(t.base) == 2.5  # the remedy, as worded: a number
     for op in (lambda: float(X.time()), lambda: float(t.get_value() + X.time())):  # time is not a tracker's
         assert "tracker.base" not in _refused(op)
+
+
+def test_a_tracker_that_starts_from_a_value_that_varies_names_no_base() -> None:
+    other = ValueTracker(2.0)
+    following = ValueTracker(other.get_value() + 1)  # a tracker following another tracker
+    timed = ValueTracker(X.time())  # and one following time
+    later = ValueTracker(0.0)
+    later.set_value(other.get_value())  # set from another before the scene
+    for t in (following, timed, later):
+        for op in (lambda: float(t.get_value()), lambda: bool(2 * t.get_value() > 1)):
+            assert "tracker.base" not in _refused(op)
+        with pytest.raises(DiagnosticError):
+            float(t.base)  # why: its base is no number
+    assert "`tracker.base`" in _refused(lambda: float(other.get_value() + 1))
 
 
 @pytest.mark.parametrize("cls, form", [("Dot", "`Dot(point, radius=w / 2)`"), ("Circle", "`Circle(radius=w / 2)`")])
@@ -121,5 +157,31 @@ def test_a_circles_size_by_an_expression_names_its_radius_and_that_form_builds(c
     assert float(width) == pytest.approx(0.4)  # the width `set(width=w)` asked for
     s = Scene(fps=30)
     s.add(made)
+    s.timeline = Sequential(t.animate.set_value(1.0))
+    s.to_wire()
+
+
+@pytest.mark.parametrize("case", ["a group of dots", "a dot about another point", "a circle about an edge"])
+def test_a_scale_that_moves_a_centre_names_the_expression_path_and_that_form_builds(case) -> None:
+    import palladion
+
+    t = ValueTracker(0.0)
+    k = 1.0 + t.get_value()
+
+    def made(**kw):
+        if case == "a group of dots":
+            return VGroup(Dot(LEFT, **kw), Dot(RIGHT, **kw)).scale(k)
+        if case == "a dot about another point":
+            return Dot(RIGHT, **kw).scale(k, about_point=ORIGIN)
+        return palladion.Circle(**kw).scale(k, about_edge=LEFT)
+
+    with pytest.raises(DiagnosticError) as info:
+        made()
+    text = str(info.value)
+    assert info.value.code == "MANIM_FORM_UNSUPPORTED" and "radius" not in text, text
+    assert "constructed with `expression_points=True`" in text, text
+    m = made(expression_points=True)  # the remedy, as worded
+    s = Scene(fps=30)
+    s.add(m)
     s.timeline = Sequential(t.animate.set_value(1.0))
     s.to_wire()
