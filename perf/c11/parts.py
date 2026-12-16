@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 import gzip
+import hashlib
 import json
 from pathlib import Path
 
@@ -11,7 +12,7 @@ require = evidence.require
 ARCHIVE = Path(__file__).with_name("part-keys.json.gz")
 
 
-def replay(before, after, *, cut, slots):
+def replay(before, after, *, cut, slots, admissions=None):
     require(len(before) == len(after) > 0 and evidence._positive(cut)
             and type(slots) is int and slots >= 0, "invalid replay")
     # Two append-only controls. No prior knowledge of which positions will change.
@@ -24,6 +25,13 @@ def replay(before, after, *, cut, slots):
     previous = {}
     n = len(before)
     changed = [a != b for a, b in zip(before, after, strict=True)]
+    if admissions is not None:
+        require(set(admissions) == {i for i, v in enumerate(changed) if v}, "incomplete producer decisions")
+        for i, (route, cells) in admissions.items():
+            require(route in ("hold", "same", "local", "all_selected", "all_changed", "new_budget")
+                    and type(cells) is int and (0 < cells <= 8100 if route == "local" else cells == 0)
+                    and (route != "hold" or (i > 0 and after[i] == after[i-1])), "invalid producer decision")
+    fresh = broken = local = zero = dirty_cells = 0
     dirty = piped = pipe_spans = holds = 0
     last = -2
     for start in range(0, n, cut):
@@ -40,6 +48,18 @@ def replay(before, after, *, cut, slots):
             if held:
                 holds += 1
                 continue
+            if changed[i] and admissions is not None:
+                route, cells = admissions[i]
+                if route == "local":
+                    local += 1
+                    dirty_cells += cells
+                elif route == "same":
+                    zero += 1
+                else:
+                    # A hold immediately following a skipped part has no staged predecessor.
+                    broken += route == "hold"
+                    fresh += 1
+                    continue
             for mode, present in (("position", i < slots), ("distinct", before[i] in kept)):
                 if present:
                     histories[mode]["changed" if changed[i] else "same"] += 1
@@ -55,7 +75,9 @@ def replay(before, after, *, cut, slots):
                 if mode in previous:
                     h["gaps"].append(start-previous[mode])
             previous[mode] = stop
-    return dict(positions=n, changed=sum(changed), changed_spans=_spans(changed),
+    work = {} if admissions is None else dict(fresh=fresh, broken_holds=broken, local=local, zero_patch=zero,
+                                             readback_bytes=384*(8100*fresh+dirty_cells))
+    return dict(positions=n, changed=sum(changed), changed_spans=_spans(changed), **work,
                 parts=(n+cut-1)//cut, dirty_parts=dirty, pipe_spans=pipe_spans,
                 piped=piped, unchanged_piped=piped-sum(changed), holds=holds, **histories)
 
@@ -112,11 +134,25 @@ def build(destination):
         f.write(gzip.compress(json.dumps(archive, sort_keys=True, separators=(",", ":")).encode(), mtime=0))
 
 
-def study(*, height, cut, budget):
+def _decisions():
+    archive = json.loads(gzip.decompress(ARCHIVE.with_name("part-routes.json.gz").read_bytes()))
+    require(archive["key_archive_sha256"] == hashlib.sha256(gzip.decompress(ARCHIVE.read_bytes())).hexdigest()
+            and archive["shots"].keys() == _shots().keys(), "producer used another panel")
+    result = {}
+    for name, rows in archive["shots"].items():
+        result[name] = {i: (route, cells) for i, route, cells in rows}
+        require(len(result[name]) == len(rows), "duplicate decision")
+    return result
+
+
+def study(*, height, cut, budget, conditioned=False):
+    require(not conditioned or height == 1080, "producer decisions are 1080p only")
+    decisions = _decisions() if conditioned else {}
     w = height*16//9
     frame_bytes = w*height*3//2
     slots = budget//frame_bytes
-    shots = {s: replay(a, b, cut=cut, slots=slots) for s, (a, b) in inputs().items()}
+    shots = {s: replay(a, b, cut=cut, slots=slots, admissions=decisions.get(s))
+             for s, (a, b) in inputs().items()}
     totals = Counter()
     for row in shots.values():
         for key, value in row.items():
@@ -127,6 +163,7 @@ def study(*, height, cut, budget):
             else:
                 totals[key] += value
     return dict(height=height, frame_bytes=frame_bytes, cut=cut, budget_per_shot=budget,
+                producer="c33f1adb8" if conditioned else None,
                 slots=slots, shots=shots, totals=totals)
 
 
@@ -136,8 +173,10 @@ if __name__ == "__main__":
     parser.add_argument("--height", type=int, choices=(1080, 2160), default=1080)
     parser.add_argument("--mib", type=int, default=256)
     parser.add_argument("--cut", type=int, default=6)
+    parser.add_argument("--conditioned", action="store_true", help="use the frozen 1080p producer decisions")
     args = parser.parse_args()
     if args.build:
         build(args.build)
     else:
-        print(json.dumps(study(height=args.height, cut=args.cut, budget=args.mib << 20), indent=2))
+        print(json.dumps(study(height=args.height, cut=args.cut, budget=args.mib << 20,
+                               conditioned=args.conditioned), indent=2))

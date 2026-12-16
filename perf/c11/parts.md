@@ -73,3 +73,45 @@ gaps up to N pictures within that shot. Without retention, bridging
 gaps of at most 30 positions costs 162 extra pictures to remove ten
 decoder starts; bridging all gaps needs 10,970 positions in 16 spans.
 This is a trade-off in work, not a recommendation about elapsed time.
+
+## Condition on the actual producer decisions
+
+`tools/env python3 -B -m perf.c11.parts --conditioned --mib 0` uses
+[the observed decisions](part-routes.json.gz) of `c33f1adb8`, 4 MiB
+of support metadata per shot, at 1920×1080 only. Source CSV gzip SHA-256
+`0744f0a613db8c02254efbfd09f0c0fa53f30047a9e4b0dfc8f24a29da31b6e5`.
+Matched each changed position's two raw keys and the complete set of
+positions against the original and revision streams before reducing to
+[position, route, dirty cells]. A cell replaces 64×4 pixels including
+clears: 384 bytes in NV12, 8,100 cells per full frame. Do not scale the
+admission mask to another resolution.
+
+For six-frame cuts **without retained pictures**, 11,390 positions go
+to the encoder. Of these, 3,011 repeat an adjacent staged picture; 1,229
+need a fresh render; 7,092 request a local patch; three changed keys need
+an old picture but no patch. The remaining 55 are unchanged neighbors
+that need the old picture too. No reported hold here lost its predecessor
+to a skipped part; the control charges a full fresh frame if that happens.
+This models a producer decision with checked old pictures available on
+demand; it does not validate the patched pixels on all 16 timelines.
+
+| Revision-only payload | Bytes |
+|---|---:|
+| Fresh readback control (8,379 nonholds) | 26,062,041,600 |
+| Readback with accepted patches and fresh fallbacks | 4,946,066,304 |
+| Old lossless pictures decoded (7,544 positions) | 23,464,857,600 |
+| Sent to the encoder on either path | 35,427,456,000 |
+
+Do not add the columns as if bytes on different paths had the same cost.
+Physics and standing_wave account for 81.7% of the remaining readback.
+The 256 MiB distinct-key prefix reduces old-source decode to 7,148
+positions; a raw position prefix yields 7,280. The cold original is
+required on every path; these totals do not price storage, digest checks,
+re-expansion or original encoding.
+
+**Fewer pictures but more decoder starts.** Skipping old parts containing
+only holds and fresh work leaves 95 decoder spans, versus 52 before
+accounting for refusals. A one-part bridge drops that to 57 for 228
+additional pictures. Physics alone explains 36 of those 38 eliminated
+starts (708 decoded frames in 38 spans → 924 in two). Recap needs 360 in
+four, Flight 90 in one. Keep the encoder and decoder schedules separate.

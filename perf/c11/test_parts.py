@@ -42,6 +42,32 @@ def test_bridge_only_the_gaps_that_are_worth_a_decoder_start():
     assert parts.bridge(full, max_gap=100) == dict(frames=0, spans=0)
 
 
+def test_fresh_only_part_needs_no_decode_and_skipped_predecessor_is_not_available():
+    # The first two positions are in a copied part. Position 2 repeats 1,
+    # but we never staged it. Position 3 is a full fallback.
+    labels = {2: ("hold", 0), 3: ("new_budget", 0), 4: ("local", 3), 5: ("same", 0)}
+    p = parts.replay("abcdef", "abbxyz", cut=2, slots=0, admissions=labels)
+    assert p["piped"] == 4 and p["holds"] == 0 and p["broken_holds"] == 1
+    assert p["fresh"] == 2 and p["local"] == 1 and p["zero_patch"] == 1
+    assert p["readback_bytes"] == 2*3110400 + 3*384
+    assert p["position"]["decode"] == 2 and p["position"]["spans"] == 1
+    assert parts.replay("abcdef", "abbxyz", cut=6, slots=0, admissions=labels)["holds"] == 1
+    for mistake in ({2: ("local", 0)}, {3: ("hold", 0)}, {4: ("typo", 0)}, {4: ("same", 3)}):
+        with pytest.raises(ValueError):
+            parts.replay("abcdef", "abbxyz", cut=2, slots=0, admissions=labels | mistake)
+    with pytest.raises(ValueError):
+        parts.replay("abcdef", "abbxyz", cut=2, slots=0, admissions={})
+
+
+def test_conditioned_replay_rejects_extrapolation_to_another_grid():
+    with pytest.raises(ValueError):
+        parts.study(height=2160, cut=6, budget=0, conditioned=True)
+    r = parts.study(height=1080, cut=6, budget=0, conditioned=True)
+    assert r["shots"]["illustration"]["readback_bytes"] == 13871232
+    assert r["totals"]["changed"] == 11326
+    assert r["totals"]["piped"] == 11390
+
+
 def test_full_flight_matches_actual_lossless_part_counts():
     a, b = parts.inputs()["illustration"]
     p = parts.replay(a, b, cut=6, slots=86)
