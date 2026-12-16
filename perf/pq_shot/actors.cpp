@@ -89,13 +89,13 @@ struct Transform {
 struct Change {
   U draw; int x,dir; L lanes;
 };
-struct Cost {
+struct CrossingCost {
   L probes=0, found=0, packets=0, edges=0, laneTests=0, crossings=0;
   L records=0, residual=0, skipped=0, active=0, stable=0, same=0;
 };
 struct Bundle {
   vector<Change> list;
-  Cost c;
+  CrossingCost c;
   int w;
   vector<L> buckets;
   vector<int> touched;
