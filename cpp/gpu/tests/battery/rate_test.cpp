@@ -42,6 +42,7 @@ uint32_t framesPerPoint() {
 
 TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath) {
     DeviceOptions o = testkit::options();
+    o.reclaimIdleMs = 2000;  // no idle point between the points of the row
     PLD_GPU_OPEN(d, o);
     Kernels k(*d);
     auto mix = k.compute(shaders::differential(), "csMix");
@@ -49,8 +50,6 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
     Loop L(*d, *mix);
     const Shape A;
     const uint32_t frames = framesPerPoint();
-    const std::shared_ptr<Frame> open = holdOpen(*d);  // no idle point between the points of the row (flow.h)
-    ASSERT_TRUE(open);
     L.burst(A, 8);
     std::printf("[gpu-battery] %s: pipelined rate, %u frames a point (fps; submit us/frame cpu, of it the queue "
                 "submission; lock waits on recording threads, us/frame; end-to-delivery us mean/max, held behind an "
