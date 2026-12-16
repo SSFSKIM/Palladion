@@ -39,7 +39,11 @@ machine (`exec --detach`, which keeps its deadline there) and the run follows it
 output (`follow`), so a dropped link costs nothing while the machine answers again
 within RECONNECT_BUDGET_S; past it the node is `lost`. A failing job fails the run.
 On a host with an `announce_file`, a run keeps a line there from its first node
-on that machine to its last (tools/lib/gate_announce.py).
+on that machine to its last (tools/lib/gate_announce.py). A machine held
+host-alone (tools/lib/host_hold.py) is waited for as a busy slot is: a run's sync
+there and its nodes there wait until the hold ends, the pick passes over a held
+machine, and a run whose environment carries the hold's token ($PALLADION_HOST_HOLD)
+goes on.
 
 `--post` (with `premerge`) needs a clean, pushed HEAD, syncs every machine to
 that exact commit, and sets a commit status on GitHub per host `status` context
@@ -74,6 +78,7 @@ from pathlib import Path
 
 import gate_blobs
 import gate_announce
+import host_hold
 import on
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1195,6 +1200,64 @@ def line_up_since(run_id: str, path: str, now=gate_announce.utcnow) -> datetime:
     return datetime.fromisoformat(mark.read_text().strip())
 
 
+HOLD_POLL_S = 60  # how often a wait for a host hold looks again (it also wakes at the hold's end)
+
+
+def hold_poll_s() -> float:
+    return float(os.environ.get("PALLADION_GATE_HOLD_POLL_S") or HOLD_POLL_S)
+
+
+def hold_dir() -> str | None:
+    """Where a node reads its machine's host hold: beside the slots it takes. With
+    $PALLADION_GATE_SLOTS_DIR (the gate's own tests, inside a gate job that already waited for any
+    hold) that directory, so a test never waits on the machine's real hold; else the machine's."""
+    return os.environ.get("PALLADION_GATE_SLOTS_DIR") or None
+
+
+def foreign_hold() -> dict | None:
+    """The machine's live host hold when it is not this process's ($PALLADION_HOST_HOLD), else None.
+    host_hold.Unreadable when it cannot be read."""
+    h = host_hold.read(hold_dir())
+    return None if h is None or host_hold.mine(h) else h
+
+
+def wait_out_hold(say) -> str:
+    """Wait while this machine is held host-alone by another, as for a busy slot: "" once it is
+    not, else why the node cannot run (a hold that cannot be read, which never counts as free)."""
+    said = ""
+    while True:
+        try:
+            h = foreign_hold()
+        except host_hold.Unreadable as e:
+            return (f"this machine's host hold cannot be read ({e}), so nothing ran; once nobody holds it, clear it "
+                    "with `tools/on <machine> --hold-release --force` (logged)")
+        if h is None:
+            if said:
+                say("the host hold has ended; going on")
+            return ""
+        if said != f"{h['token']} {h['until']}":
+            said = f"{h['token']} {h['until']}"
+            say(f"this machine is {host_hold.describe(h)}; waiting for it to end, as for a busy slot")
+        time.sleep(max(1.0, min(hold_poll_s(), h["until"] - time.time() + 1)))
+
+
+def take_slot_unheld(slots: int, say) -> tuple:
+    """A gate slot on a machine no other session holds host-alone: (the slot, ""), or (None, why)
+    when the hold cannot be read. The hold is waited out before the slot is taken, so a waiting
+    node keeps no slot from the holder's own run, and looked at again once it is."""
+    while True:
+        why = wait_out_hold(say)
+        if why:
+            return None, why
+        slot = take_slot(slots)
+        try:
+            if foreign_hold() is None:
+                return slot, ""
+        except host_hold.Unreadable:
+            pass  # said by the wait, next time round
+        slot.close()  # taken while the slot was awaited: wait for it again, holding nothing
+
+
 @contextlib.contextmanager
 def holding_slot(spec: dict, entries: list[Entry], run_id: str, say, last: bool = False,
                  now=None, sleep=time.sleep, foreign=foreign_jobs):
@@ -1210,14 +1273,18 @@ def holding_slot(spec: dict, entries: list[Entry], run_id: str, say, last: bool 
     the line has been up LINE_SETTLE_S, and while a process matching the host's
     `foreign_job` runs (another project's CI job, which our line does not stop), up to
     `foreign_wait_min`. Past that ceiling it yields `held["refused"]`, and the caller
-    runs nothing. The line stays true throughout: it is refreshed while the node waits."""
+    runs nothing. The line stays true throughout: it is refreshed while the node waits.
+
+    Before all of it, a node waits while another session holds the machine host-alone
+    (take_slot_unheld); a hold that cannot be read refuses it (`held["refused"]`), and so does
+    one taken after the slot, while the node settled or waited out a foreign job."""
     now = now or gate_announce.utcnow
-    slot = take_slot(int(spec.get("slots", 1)))
+    slot, unheld = take_slot_unheld(int(spec.get("slots", 1)), say)
     ann = None
-    held: dict = {}
+    held: dict = {"refused": unheld} if unheld else {}
     try:
         timeouts = timedelta(minutes=sum(e.timeout for e in entries) + 5)
-        if spec.get("announce_file"):
+        if spec.get("announce_file") and not unheld:
             timed = any(e.timed for e in entries)
             pattern = spec.get("foreign_job") if timed else None
             ceiling = timedelta(minutes=spec.get("foreign_wait_min", FOREIGN_WAIT_MIN))
@@ -1249,6 +1316,15 @@ def holding_slot(spec: dict, entries: list[Entry], run_id: str, say, last: bool 
             if timed and not held.get("refused") and not ann.published:  # a refresh failed while it waited
                 held["refused"] = f"the run's line could not be kept in {spec['announce_file']}; nothing was measured"
             ann.deadline = now() + timeouts  # the node's own bound, from when it starts
+        if not held.get("refused"):  # a hold taken while it settled or waited out a foreign job: not alone
+            try:
+                late = foreign_hold()
+            except host_hold.Unreadable as e:
+                held["refused"] = f"this machine's host hold cannot be read ({e}), so nothing ran"
+            else:
+                if late is not None:
+                    held["refused"] = (f"this machine became {host_hold.describe(late)} while the node waited to "
+                                       "start, so nothing ran; run it again once the hold ends")
         yield held
         if ann is not None:
             ann.remove() if last else ann.halt()
@@ -1257,7 +1333,8 @@ def holding_slot(spec: dict, entries: list[Entry], run_id: str, say, last: bool 
             ann.remove()
         raise
     finally:
-        slot.close()
+        if slot is not None:
+            slot.close()
 
 
 def release_here(spec: dict, run_id: str) -> str:
@@ -1654,21 +1731,31 @@ def cmd_hold(a) -> int:
             raise GateError(f"{' '.join(holder[:2]) or 'a gate run'} is using this worktree's checkouts; "
                             "wait for it to end")
         t0 = time.time()
-        proc = subprocess.Popen([str(ROOT / "tools/on"), "=" + spec["ssh"], line], start_new_session=True,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                env={**os.environ, on.LIVE_ENV: run_id})
+        say = lambda s: print(f"gate: {a.host}: {s}", flush=True)  # noqa: E731
         try:
-            with open(d / "log.txt", "ab") as f:
-                for chunk in iter(proc.stdout.readline, b""):
-                    f.write(chunk)
-                    f.flush()
-                    sys.stdout.buffer.write(chunk)
-                    sys.stdout.flush()
-            rc = proc.wait()
-        except BaseException:  # stopped: take its ssh down with it, as a remote node's
-            killpg_quiet(proc.pid)
-            proc.wait()
-            raise
+            unseen = 0
+            while True:  # a machine held host-alone by another is waited for, as for its busy slot
+                why, waited = await_host_hold(spec["ssh"], machine or spec["ssh"], say)
+                if why:
+                    raise GateError(f"hold: {why}")
+                unseen = 0 if waited else unseen + 1
+                proc = subprocess.Popen([str(ROOT / "tools/on"), "=" + spec["ssh"], line], start_new_session=True,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        env={**os.environ, on.LIVE_ENV: run_id})
+                try:
+                    with open(d / "log.txt", "ab") as f:
+                        for chunk in iter(proc.stdout.readline, b""):
+                            f.write(chunk)
+                            f.flush()
+                            sys.stdout.buffer.write(chunk)
+                            sys.stdout.flush()
+                    rc = proc.wait()
+                except BaseException:  # stopped: take its ssh down with it, as a remote node's
+                    killpg_quiet(proc.pid)
+                    proc.wait()
+                    raise
+                if rc != on.HELD or unseen > 2:  # refused for a hold taken since the wait looked: wait again
+                    break
         finally:
             os.close(live)
         (RUNS_ROOT / run_id / "summary.json").write_text(json.dumps({
@@ -1808,6 +1895,65 @@ def last_line(text: str, default: str) -> str:
     return (text.strip().splitlines() or [default])[-1]
 
 
+def parse_hold(lines: list[str]) -> dict | None:
+    """The `host-hold <json>` line of host_hold.py's `status --json` among a machine's answer, or None."""
+    for x in lines:
+        if x.startswith("host-hold "):
+            with contextlib.suppress(ValueError):
+                h = json.loads(x[len("host-hold "):])
+                if isinstance(h, dict):
+                    return h
+    return None
+
+
+def hold_busy(h: dict | None) -> str:
+    """Why a machine whose host hold reads as `h` (parse_hold) is not free for this run, or "": held
+    by another session (not this run's token), or a hold that cannot be read."""
+    if not h:
+        return ""
+    if h.get("state") == "unreadable":
+        return f"its host hold cannot be read ({h.get('why')})"
+    if h.get("state") == "held" and not h.get("mine"):
+        return host_hold.describe(h) if {"holder", "until", "reason"} <= set(h) else "held host-alone"
+    return ""
+
+
+def await_host_hold(ssh: str, machine: str, say) -> tuple[str, bool]:
+    """Wait, from the driver, while `machine` (reached as `ssh`) is held host-alone by another
+    session, as for a busy slot, looking again every hold_poll_s() and at the hold's end. Returns
+    ("", whether it waited) once the machine is free (or the hold is this run's: its token in
+    $PALLADION_HOST_HOLD), else (why it cannot be waited out, ...): a hold that cannot be read, or
+    the run stopping. A machine that refuses the login, or does not answer for the reconnect budget
+    (or past the hold it last showed), is left to the caller's own contact, which says what became
+    of it; one that answers is waited for however long its holds are renewed."""
+    said, end, heard = "", None, time.time()
+    while True:
+        r = bounded([*SSH, ssh, on.hold_line("status", machine, "--json")], 120)
+        h = parse_hold(r.stdout.splitlines())
+        if h is None and refusal(r.stderr):
+            return "", bool(said)
+        if h is not None:
+            heard = time.time()
+        elif time.time() - heard >= reconnect_budget():
+            return "", bool(said)
+        if h is not None and h.get("state") == "unreadable":  # never taken as free
+            return (f"{hold_busy(h)}; once nobody holds {machine}, clear it with `tools/on {machine} --hold-release "
+                    "--force` (logged)"), bool(said)
+        if h is not None and not hold_busy(h):
+            if said:
+                say(f"{machine}: the host hold has ended; going on")
+            return "", bool(said)
+        if h is None and (end is None or time.time() > end + hold_poll_s()):
+            return "", bool(said)
+        if h is not None:
+            end = float(h.get("until") or time.time())
+            if said != f"{h.get('holder')} {end}":
+                said = f"{h.get('holder')} {end}"
+                say(f"{machine} is {hold_busy(h)}; waiting for it to end, as for a busy slot")
+        if STOPPING.wait(max(1.0, min(hold_poll_s(), (end or time.time()) - time.time() + 1))):
+            return "the run is stopping", bool(said)
+
+
 class Machine:
     """Where nodes run: this machine, or a [machine.*] reached over ssh."""
 
@@ -1840,6 +1986,7 @@ class Machine:
         self.ended: list[str] = []  # `<pid> <name>` per process its reaping ended
         self.kept: list[str] = []  # `<pid> <name> (why)` per daemon of the checkout it left running
         self.before: dict[int, str] | None = None  # this machine's: daemons_before, as the run began
+        self.host_hold: dict | None = None  # its host hold as the run's first contact saw it (host_hold.py)
 
     def mark_lost(self, why: str) -> None:
         """Nothing of this run contacts the machine again: its holds stop renewing and are
@@ -1954,7 +2101,7 @@ class Machine:
             # the run's first contact with the machine also publishes its holds, before any sync
             cmd = preflight_command(lock_hash, on.remote_dir(), int(self.spec.get("slots", 1)) if probe else 0,
                                     budget="budget_gb" in self.spec,
-                                    retire=(self.run_id, self.epoch) if self.epoch > 1 else None)
+                                    retire=(self.run_id, self.epoch) if self.epoch > 1 else None, hold=self.ssh)
             # A machine that is always up (no wake_s, no hold) and the run's choice, not a probe, is
             # tried again while it does not answer, up to the reconnect budget.
             persist = reconnect_budget() if not probe and "wake_s" not in self.spec and not self.holds else 0.0
@@ -1988,6 +2135,7 @@ class Machine:
             installed = "install-ok" in lines
             self.boot = self.boot or next((x.split()[1] for x in lines if x.startswith("boot ") and len(x.split()) == 2),
                                           None)
+            self.host_hold = parse_hold(lines)
             used = next((int(x.split()[1]) * 1024 for x in lines if x.startswith("used ") and x.split()[1].isdigit()),
                         None)
         self.free_gb = free / 1e9
@@ -2012,6 +2160,8 @@ class Machine:
             return "fail", orphans_refusal(f"~/{on.remote_dir()} on {self.name}", procs)
         if probe and "slot-free" not in lines:
             return "busy", f"{self.name}: no slot free"
+        if probe and (why := hold_busy(self.host_hold)):  # as a busy slot: a pick passes it over
+            return "busy", f"{self.name}: {why}"
         return "", ""
 
     def run_node(self, root: Path, run_dir: Path, run_id: str, node: Node, d: Path, log,
@@ -2051,8 +2201,23 @@ class Machine:
         on_ = [str(root / "tools/on"), self.reach]
         if not self.synced:
             sync = ["--commit", self.commit] if self.commit else []
-            r = self.contact([*on_, *sync, "true"], attempt_s(TRANSFER_TIMEOUT), f"the sync to {self.name}",
-                             timeouts=True)
+            unseen, refusal = 0, "refused for a host hold"
+            while True:  # a machine held host-alone by another is waited for, as a busy slot, before the sync
+                if hold_busy(self.host_hold):
+                    why, waited = await_host_hold(self.ssh, self.name, lambda s: (
+                        print(f"gate: {node.host}: {s}", flush=True), log(f"{NOTICE}{s}\n")))
+                    if why:
+                        return "fail", f"could not sync to {self.name}: {why}"
+                    self.host_hold = None
+                    unseen = 0 if waited else unseen + 1
+                    if unseen > 2:  # tools/on refuses a hold the wait does not see: never loop on it
+                        return "fail", f"could not sync to {self.name}: {refusal}"
+                r = self.contact([*on_, *sync, "true"], attempt_s(TRANSFER_TIMEOUT), f"the sync to {self.name}",
+                                 timeouts=True)
+                if r.returncode != on.HELD or STOPPING.is_set():
+                    break
+                self.host_hold = {"state": "held"}  # taken since the first contact: wait for it, then sync
+                refusal = last_line(r.stderr, refusal)
             log(r.stdout + r.stderr)
             if r.returncode:
                 return "fail", f"could not sync to {self.name}: {last_line(r.stderr, f'exit {r.returncode}')}"
@@ -2478,7 +2643,7 @@ OUR_DIRS = ["c1", ".local/share/palladion-deps", ".local/share/palladion-gate", 
 
 
 def preflight_command(lock_hash: str, rdir: str | None = None, slots: int = 0, budget: bool = False,
-                      retire: tuple[str, int] | None = None) -> str:
+                      retire: tuple[str, int] | None = None, hold: str | None = None) -> str:
     """The remote half of Machine.preflight: the home disk's `df` line, then
     `install-ok` when an install for the lock is published there (tools/env); with
     `rdir` (the run's checkout there), a `proc` line per process working in it
@@ -2490,7 +2655,9 @@ def preflight_command(lock_hash: str, rdir: str | None = None, slots: int = 0, b
     `gate-reap-done` once it is complete (else `retire-failed`, as for a checkout whose tools/gate
     cannot run), or `retire-none` with no checkout there at all (no node can start without one, and
     the sync that makes it retires the earlier attempts itself: tools/lib/on.py publish), so a dead
-    driver's node is neither refused as a stranger nor synced over."""
+    driver's node is neither refused as a stranger nor synced over. With `hold` (the machine's name), a
+    `host-hold <json>` line: its host hold as host_hold.py's `status --json` says it, against this
+    process's token."""
     if not re.fullmatch(r"[0-9a-f]+", lock_hash):
         raise GateError(f"bad lock hash {lock_hash!r}")
     cmd = ('mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1 && '
@@ -2508,6 +2675,8 @@ def preflight_command(lock_hash: str, rdir: str | None = None, slots: int = 0, b
         cmd += f"; bash -c {shlex.quote(script)}"
     if slots:
         cmd += f"; python3 -c {shlex.quote(f'exec({SLOT_PROBE!r})')} {int(slots)}"  # one line
+    if hold:
+        cmd += f"; {on.hold_line('status', hold, '--json')} || true"
     if budget:
         dirs = " ".join(f'"$HOME"/{shlex.quote(x)}' for x in OUR_DIRS)
         cmd += (f"; printf 'used %s\\n' \"$(for d in {dirs}; do [ -e \"$d\" ] && du -sk \"$d\" 2>/dev/null; done "
