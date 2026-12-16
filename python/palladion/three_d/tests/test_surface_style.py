@@ -12,6 +12,7 @@ import pytest
 
 import palladion
 from palladion import BLUE, BLUE_D, GREEN, RED, WHITE, Group, ParametricSurface, Square, Surface, ValueTracker
+from palladion.compat.tests.remedy import refusal, run, span
 from palladion.core import Camera
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -37,18 +38,14 @@ def _built(*mobjects) -> bytes:
     return _scene(*mobjects).to_wire()
 
 
-def _refused(make) -> DiagnosticError:
-    with pytest.raises(DiagnosticError) as info:
-        make()
-    e = info.value
-    assert e.code == "MANIM_FORM_UNSUPPORTED" and (e.file, e.line) == (__file__, make.__code__.co_firstlineno), str(e)
-    return e
+def _refused(make) -> str:
+    """The refusal `make()` raises (MANIM_FORM_UNSUPPORTED, sited at its line), as the author reads it."""
+    return refusal(make)
 
 
-def _printed(e: DiagnosticError, name: str = "Surface") -> str:
+def _printed(e: str, name: str = "Surface") -> str:
     """The whole call the refusal prints."""
-    (call,) = re.findall(rf"`({name}\(f, [^`]*\))`", str(e))
-    return call
+    return span(e, f"{name}(f, ")
 
 
 def _colour(s):
@@ -60,7 +57,7 @@ def test_manims_default_surface_is_refused_printing_the_whole_call_that_draws_on
     call = _printed(e)
     assert call == 'Surface(f, checkerboard_colors=False, fill_color="#29ABCA", stroke_width=0)', str(e)
     assert "Manim's default [BLUE_D, BLUE_E]" in str(e) and "Manim's default 0.5" in str(e)
-    s = eval(call)  # the printed call, as printed
+    s = run(call, f=f)  # the printed call, as printed
     assert _built(s) and _colour(s) == srgb_to_linear(BLUE_D) and s.node.base("opacity") == 1.0
 
 
@@ -70,7 +67,7 @@ def test_the_printed_call_keeps_the_authors_other_arguments():
     e = _refused(lambda: Surface(f, u_range=(0, 2), resolution=(3, 2), fill_color=RED, fill_opacity=0.5))
     call = _printed(e)
     assert "its arguments other than these three as they are" in str(e)
-    s = eval(call[:-1] + ", u_range=(0, 2), resolution=(3, 2), fill_opacity=0.5)")
+    s = run(call[:-1] + ", u_range=(0, 2), resolution=(3, 2), fill_opacity=0.5)", f=f)
     assert _built(s) and _colour(s) == srgb_to_linear(BLUE_D) and s.node.base("opacity") == 0.5
     assert s.node.samples == (4, 3) and s.u_range == (0, 2)
 
@@ -79,7 +76,7 @@ def test_a_checkerboard_of_two_colours_prints_the_first_as_the_fill():
     e = _refused(lambda: Surface(f, checkerboard_colors=[RED, GREEN], stroke_width=0))
     call = _printed(e)
     assert call == f'Surface(f, checkerboard_colors=False, fill_color="{RED.to_hex()}", stroke_width=0)', str(e)
-    s = eval(call)
+    s = run(call, f=f)
     assert _built(s) and _colour(s) == srgb_to_linear(RED)
 
 
@@ -87,7 +84,7 @@ def test_a_stroke_alone_prints_a_call_with_both_defaults_off():
     e = _refused(lambda: Surface(f, checkerboard_colors=False, stroke_width=1))
     call = _printed(e)
     assert call == 'Surface(f, checkerboard_colors=False, fill_color="#29ABCA", stroke_width=0)', str(e)
-    assert "outlines each of its faces" in str(e) and _built(eval(call))
+    assert "outlines each of its faces" in str(e) and _built(run(call, f=f))
 
 
 def test_the_checkerboard_reads_each_colour_as_manim_does():
@@ -95,7 +92,7 @@ def test_the_checkerboard_reads_each_colour_as_manim_does():
     e = _refused(lambda: Surface(f, checkerboard_colors=[(1, 0, 0), (1.0, 0.0, 0.0)], stroke_width=0))
     call = _printed(e)
     assert 'fill_color="#010000"' in call, str(e)
-    s = eval(call)
+    s = run(call, f=f)
     assert _built(s) and _colour(s) == srgb_to_linear(ManimColor((1, 0, 0)))
     s = Surface(f, checkerboard_colors=[(255, 0, 0), (255, 0, 0)], stroke_width=0)  # one colour, Manim's bytes
     assert _colour(s) == srgb_to_linear(ManimColor((255, 0, 0)))
@@ -116,7 +113,7 @@ def test_only_the_checkerboard_entries_its_faces_reach_are_drawn():
     s = Surface(f, resolution=(1, 2), checkerboard_colors=[RED, RED, BLUE], stroke_width=0)  # reaches two
     assert _colour(s) == srgb_to_linear(RED)
     e = _refused(lambda: Surface(f, resolution=(1, 2), stroke_width=0))  # both entries drawn
-    assert _built(eval(_printed(e)))
+    assert _built(run(_printed(e), f=f))
 
 
 def test_the_fill_is_fill_color_else_the_colour_manim_leaves():
@@ -145,7 +142,7 @@ def test_a_stroke_that_draws_nothing_builds():
     assert scene.to_wire()
     t = ValueTracker(1.0)
     e = _refused(lambda: Surface(f, checkerboard_colors=False, stroke_width=t.get_value()))
-    assert _built(eval(_printed(e)))
+    assert _built(run(_printed(e), f=f))
 
 
 def test_resolution_counts_faces_and_func_is_manims():
@@ -180,7 +177,7 @@ def test_parametric_surface_keeps_its_own_defaults_and_refuses_what_surface_does
     e = _refused(lambda: ParametricSurface(f, checkerboard_colors=[RED, GREEN]))
     call = _printed(e, "ParametricSurface")
     assert call == f'ParametricSurface(f, checkerboard_colors=False, fill_color="{RED.to_hex()}", stroke_width=0)'
-    assert _built(eval(call))
+    assert _built(run(call, f=f))
     assert _colour(ParametricSurface(f, fill_color=RED, fill_opacity=0.5)) == srgb_to_linear(RED)
 
 
@@ -200,7 +197,7 @@ def test_a_stroke_set_on_a_surface_is_refused_naming_the_setters_calls(refused):
     calls = _calls(e, "s.")
     assert calls == ["s.set_stroke(width=0)", "s.set_style(stroke_width=0)"], str(e)
     for call in calls:  # the calls, as worded
-        exec(call, {"s": s})
+        run(call, s=s)
     assert _built(s)
 
 
@@ -211,7 +208,7 @@ def test_a_stroke_on_the_timeline_is_refused_naming_the_animated_calls():
     calls = _calls(info.value, "s.animate.")
     assert calls == ["s.animate.set_stroke(width=0)", "s.animate.set_style(stroke_width=0)"], str(info.value)
     scene = _scene(s)
-    scene.timeline = palladion.Sequential(*(eval(call, {"s": s}) for call in calls))  # as worded
+    scene.timeline = palladion.Sequential(*(run(call, s=s) for call in calls))  # as worded
     assert scene.to_wire()
 
 
@@ -227,14 +224,12 @@ def test_a_gradient_that_gives_a_surfaces_faces_different_colours_is_refused_nam
     _refused(lambda: Group(_two(), Square()).set_color_by_gradient(RED, BLUE))
     _refused(lambda: _two().animate.set_color_by_gradient(RED, BLUE))
     _refused(lambda: s.set_submobject_colors_by_gradient(RED, BLUE))
-    (direct,) = re.findall(r"`(s\.set_color\('#[0-9A-Fa-f]{6}'\))`", str(e))
-    exec(direct, {"s": s})  # the remedy, as printed
+    run(span(e, "s.set_color("), s=s)  # the remedy, as printed
     assert _built(s) and _colour(s) == srgb_to_linear(RED)
     s = Surface(f, resolution=4, checkerboard_colors=False, stroke_width=0)
     e = _refused(lambda: s.animate.set_color_by_gradient(RED, BLUE))  # on the timeline: its own refusal
-    (animated,) = re.findall(r"`(s\.animate\.set_color\('#[0-9A-Fa-f]{6}'\))`", str(e))
     scene = _scene(s)
-    scene.timeline = anim = eval(animated)  # the timeline's remedy, as its refusal prints it
+    scene.timeline = anim = run(span(e, "s.animate.set_color("), s=s)  # the timeline's remedy, as its refusal prints it
     assert scene.to_wire()
     # it animates the surface to its first face's colour: red, as a linear reflectance
     (change,) = [c for c in anim.changes() if c.node is s.node and c.prop == "base_color"]
@@ -247,8 +242,7 @@ def test_a_gradient_over_a_group_with_a_surface_is_remedied_as_worded():
     s, a, b = _two(), Square(), Square()
     e = _refused(lambda: Group(s, a, b).set_color_by_gradient(RED, BLUE))
     assert "give the gradient to the other members apart" in str(e)
-    (direct,) = re.findall(r"`(s\.set_color\('#[0-9A-Fa-f]{6}'\))`", str(e))
-    exec(direct, {"s": s})
+    run(span(e, "s.set_color("), s=s)
     Group(a, b).set_color_by_gradient(RED, BLUE)
     assert _built(Group(s, a, b)) and _colour(s) == srgb_to_linear(RED)
 

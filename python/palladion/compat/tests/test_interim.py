@@ -28,6 +28,7 @@ from palladion import BLUE_D, PI, RIGHT, UP, WHITE, InWorld, ParametricSurface, 
 from palladion.compat import owners as O
 from palladion.compat import regen
 from palladion.compat.idioms import InterimError
+from palladion.compat.tests.remedy import refusal, run, span
 from palladion.compat.table import ROWS
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -90,7 +91,8 @@ def test_an_interim_name_the_classification_does_not_place_is_refused(monkeypatc
 
 
 # -- the forms, as worded ---------------------------------------------------------------------
-# Each form is read from the refusal an author's call raises, not from `owners.INTERIM`.
+# Each form is read from the refusal an author's call raises, not from `owners.INTERIM`, and run
+# as an author's script runs it (`compat/tests/remedy.py`).
 
 _CALLS = {
     ("top", "ThreeDScene"): lambda: palladion.ThreeDScene(),
@@ -105,11 +107,8 @@ _CALLS = {
 
 
 def _message(receiver: str, name: str) -> str:
-    """The refusal the author's call raises, as the author reads it."""
-    with pytest.raises(DiagnosticError) as info:
-        _CALLS[(receiver, name)]()
-    assert info.value.code == "MANIM_FORM_UNSUPPORTED", str(info.value)
-    return str(info.value)
+    """The refusal the author's call raises, as the author reads it, sited at that call."""
+    return refusal(_CALLS[(receiver, name)])
 
 
 def _spans(form: str) -> list[str]:
@@ -117,18 +116,10 @@ def _spans(form: str) -> list[str]:
     return re.findall(r"`([^`]+)`", form)
 
 
-def _span(form: str, start: str) -> str:
-    """The one span of `form` that begins with `start`, whole."""
-    (span,) = [x for x in _spans(form) if x.startswith(start)]
-    return span
-
-
-def _author(**names) -> dict:
-    """An author's namespace: the package's vocabulary, and the names the message leaves to them."""
-    ns: dict = {}
-    exec("from palladion import *", ns)
-    ns.update(names)
-    return ns
+def _then(code: str, ns: dict):
+    """`code` run as the next lines of the author's script, after what made `ns`: the names a
+    statement leaves, or an expression's value."""
+    return run(code, **{k: v for k, v in ns.items() if k != "__builtins__"})
 
 
 _CAMERA_STEPS = ("from palladion.core import ", "p, t = ", "a, b = ", "cam = Camera()", "s = normalize(")
@@ -145,10 +136,9 @@ def _three_d_scene(phi, theta, name: str = "ThreeDScene") -> dict:
     """ThreeDScene's refusal run as worded (its scene), with the camera and light of `name`'s (one
     of the three that carry them), `phi` and `theta` the trackers it names: the namespace holds
     `scene`, `cam`, `sun` and `sky`."""
-    ns = _author(phi=phi, theta=theta)
-    exec(_span(_message("top", "ThreeDScene"), "scene = "), ns)
+    ns = run(span(_message("top", "ThreeDScene"), "scene = "), phi=phi, theta=theta)
     for code in _camera_spans(_message("top" if name == "ThreeDScene" else "Scene", name)):
-        exec(code, ns)
+        ns = _then(code, ns)
     return ns
 
 
@@ -203,7 +193,7 @@ def test_the_three_d_scene_form_as_worded_builds_and_carries_manims_light():
 def test_the_move_camera_form_as_worded_builds():
     ns = _three_d_scene(ValueTracker(68 * PI / 180), ValueTracker(-56 * PI / 180), "move_camera")
     ns.update(phi1=90 * PI / 180, theta1=0.0, r=2.5)
-    ns["scene"].timeline = eval(_span(_message("Scene", "move_camera"), "Parallel("), ns)
+    ns["scene"].timeline = _then(span(_message("Scene", "move_camera"), "Parallel("), ns)
     assert ns["scene"].to_wire()
 
 
@@ -279,7 +269,7 @@ def test_the_move_camera_form_moves_the_camera_as_manim_does(pld_ir, tmp_path):
     ns = _three_d_scene(ValueTracker(phi0), ValueTracker(theta0), "move_camera")
     ns.update(phi1=phi1, theta1=theta1, r=r)
     scene = ns["scene"]
-    scene.timeline = eval(_span(_message("Scene", "move_camera"), "Parallel("), ns)
+    scene.timeline = _then(span(_message("Scene", "move_camera"), "Parallel("), ns)
     fps = scene.frame_rate
     wire, pkg = tmp_path / "s.wire", tmp_path / "s.pldn"
     wire.write_bytes(scene.to_wire())
@@ -338,13 +328,13 @@ def _ring(points, centre, axis, radius) -> None:
 
 
 def _tube(form: str, ns: dict):
-    """The tube's code in `form`, run as worded in `ns` (which holds `start`, `end`, `r` and `c`):
-    the surface and its function."""
-    exec(_span(form, "a = normalize("), ns)
-    exec(_span(form, "b = normalize("), ns)
-    code = _span(form, "ParametricSurface(lambda u, v: ")
-    fn = eval(re.match(r"ParametricSurface\((lambda u, v: .*), u_range=", code).group(1), ns)
-    return eval(code, ns), fn
+    """The tube's code in `form`, run as worded after `ns` (which holds `start`, `end`, `r` and
+    `c`): the surface and its function."""
+    ns = _then(span(form, "a = normalize("), ns)
+    ns = _then(span(form, "b = normalize("), ns)
+    code = span(form, "ParametricSurface(lambda u, v: ")
+    fn = _then(re.match(r"ParametricSurface\((lambda u, v: .*), u_range=", code).group(1), ns)
+    return _then(code, ns), fn
 
 
 def _check_manims_tube(surface, fn, start, end, r) -> None:
@@ -370,11 +360,11 @@ def test_the_line3d_form_as_worded_builds_as_manims_tube():
     form = _message("top", "Line3D")
     assert "leaves out Manim's end discs" in form
     start, end = np.array([-1.0, 0.5, 0.0]), np.array([2.0, 1.0, 1.0])
-    ns = _author(start=start, end=end, r=0.02, c=BLUE_D)  # Manim's thickness; its colour when none is given
+    ns = dict(start=start, end=end, r=0.02, c=BLUE_D)  # Manim's thickness; its colour when none is given
     tube, fn = _tube(form, ns)
     _check_manims_tube(tube, fn, start, end, 0.02)
     assert _built(tube) and _colour(tube) == srgb_to_linear(BLUE_D)
-    ns = _author(start=np.array([0.0, 0.0, -1.0]), end=np.array([0.0, 0.0, 2.0]), r=0.02, c=BLUE_D)  # along OUT
+    ns = dict(start=np.array([0.0, 0.0, -1.0]), end=np.array([0.0, 0.0, 2.0]), r=0.02, c=BLUE_D)  # along OUT
     assert np.allclose(np.cross(ns["end"] - ns["start"], [0, 0, 1]), 0)  # the remedy's own choice of RIGHT
     tube, fn = _tube(form, ns)
     _check_manims_tube(tube, fn, ns["start"], ns["end"], 0.02)
@@ -418,21 +408,21 @@ def _manim_three_d_axes(x_range, y_range, z_range):
 def test_the_three_d_axes_form_as_worded_builds_at_manims_points_and_axes(x_range, y_range, z_range):
     form = _message("top", "ThreeDAxes")
     assert "narrow with distance" in form and "draw no ticks or tips" in form
-    ns = _author(x_range=x_range, y_range=y_range, z_range=z_range)
-    exec(_span(form, "(x_min, x_max), (y_min, y_max), (z_min, z_max) = "), ns)
+    ns = run(span(form, "(x_min, x_max), (y_min, y_max), (z_min, z_max) = "), x_range=x_range, y_range=y_range,
+             z_range=z_range)
     c2p, ends = _manim_three_d_axes(x_range, y_range, z_range)
     for x, y, z in [(0, 0, 0), (x_range[0], y_range[1], z_range[1]), (3, 2, z_range[0]), (4.5, -0.5, 2.5)]:
         np.testing.assert_allclose(ns["c2p"](x, y, z), c2p(x, y, z), atol=1e-12)
     for (start, end), (want_start, want_end) in zip(ns["ends"], ends, strict=True):  # each axis where Manim's runs
         np.testing.assert_allclose(start, want_start, atol=1e-12)
         np.testing.assert_allclose(end, want_end, atol=1e-12)
-    exec(_span(form, "r = "), ns)
-    exec(_span(form, "c = "), ns)
+    ns = _then(span(form, "r = "), ns)
+    ns = _then(span(form, "c = "), ns)
     assert (ns["r"], ns["c"]) == (0.01, WHITE)
     tubes = []
     for i in range(3):
         ns["i"] = i
-        exec(_span(form, "start, end = ends[i]"), ns)
+        ns = _then(span(form, "start, end = ends[i]"), ns)
         tube, fn = _tube(form, ns)  # the third along OUT: the remedy crosses it with RIGHT
         _check_manims_tube(tube, fn, np.asarray(ns["start"], float), np.asarray(ns["end"], float), 0.01)
         tubes.append(tube)
@@ -442,10 +432,9 @@ def test_the_three_d_axes_form_as_worded_builds_at_manims_points_and_axes(x_rang
 def test_the_cylinder_form_as_worded_builds_as_manims_cylinder():
     form = _message("top", "Cylinder")
     r, h = 0.8, 2.0
-    code = _span(form, "Group(ParametricSurface(")
-    ns = _author(r=r, h=h, c=BLUE_D)
-    cylinder = eval(code, ns)
-    wall, top, bottom = (eval(m, ns) for m in re.findall(r"(lambda \w, v: \(.*?\)), [uv]_range=", code))
+    code = span(form, "Group(ParametricSurface(")
+    cylinder = run(code, r=r, h=h, c=BLUE_D)
+    wall, top, bottom = (run(m, r=r, h=h) for m in re.findall(r"(lambda \w, v: \(.*?\)), [uv]_range=", code))
     surfaces = cylinder.submobjects
     assert len(surfaces) == 3
     # Manim's Cylinder(radius=r, height=h): its wall r from OUT between -h/2 and h/2, its ends discs
@@ -479,9 +468,11 @@ def test_the_fixed_orientation_form_as_worded_puts_the_mobject_at_manims_project
     phi, theta = 68 * PI / 180, -56 * PI / 180
     mob = Square(0.3).move_to((2.0, -1.0, 1.5))
     centre = mob.get_center()
-    ns = _author(phi=phi, theta=theta, mob=mob, scene=Scene())
-    for start in ("R = ", "q = ", "mob.move_to(", "scene.add("):
-        exec(_span(form, start), ns)
+    ns = dict(phi=phi, theta=theta, mob=mob, scene=Scene())
+    for start in ("R = ", "q = "):
+        ns = _then(span(form, start), ns)
+    for start in ("mob.move_to(", "scene.add("):  # calls, run for what they do
+        _then(span(form, start), ns)
     rq = _manim_rotation(phi, theta) @ centre  # Manim's projection of its centre
     np.testing.assert_allclose(mob.get_center()[:2], rq[:2] * 20 / (20 - rq[2]), atol=1e-12)
     assert _embedding(ns["scene"], b"Square") == fb.Embedding.Screen  # drawn on the screen, as the form says
@@ -499,10 +490,10 @@ def _embedding(scene, type_name: bytes) -> int:
 
 
 def test_the_fixed_in_frame_form_as_worded_draws_on_the_screen_in_a_3d_scene():
-    code = _span(_message("Scene", "add_fixed_in_frame_mobjects"), "scene.add(")
+    code = span(_message("Scene", "add_fixed_in_frame_mobjects"), "scene.add(")
     ns = _three_d_scene(ValueTracker(1.2), ValueTracker(-1.0))
     ns["mobjects"] = [Square(key="fixed")]
-    exec(code, ns)
+    _then(code, ns)  # a call, run for what it does
     assert _embedding(ns["scene"], b"Square") == fb.Embedding.Screen  # on the screen, whatever the camera does
     held = _three_d_scene(ValueTracker(1.2), ValueTracker(-1.0))
     held["scene"].add(InWorld(Square()))  # what it is not: content placed in the world
