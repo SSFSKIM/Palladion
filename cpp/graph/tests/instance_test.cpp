@@ -1057,6 +1057,80 @@ TEST(Demands, AGivenDemandIsUsedBeforeTheLearnedTable) {
   EXPECT_EQ(fresh.instance->units[0].graph.slots[std::size_t(pool)].bytes, 4u * 1524);
 }
 
+// A retry's run grows the frame it continues by the graph's shortfall (Frame::grow(graph)) before it records; a growth
+// the frame budget could never hold fails the run, naming the graph's shortfall as the layer's own refusals do.
+TEST(Retry, AGrowthTheFrameBudgetCannotHoldFailsTheRunNamingTheGraphsShortfall) {
+  struct Ran {
+    std::uint64_t reserved = 0;  // the first run's frame, as admitted
+    std::uint64_t needed = 0;    // the retry's graph's shortfall on that frame before the retry's run
+    std::uint64_t after = 0;     // and after it
+    bool ran = false;
+    std::string error;
+  };
+  const auto attempt = [](std::uint64_t frame_budget) {
+    Ran r;
+    World w;
+    gpu::DeviceOptions o;
+    o.budgets.frame = frame_budget;
+    w.td = gpu::trace::TraceDevice::create(w.cls, o);  // before the first snapshot warms pipelines on it
+    const ResolvedPreset pr = w.preset();
+    const Graph g = three_segments(*w.snapshot());
+    const Planned p = plan_of(g, pr, w.r);
+    if (!p.plan) {
+      ADD_FAILURE() << p.error;
+      return r;
+    }
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    const Instantiated first = instantiate(ctx);
+    if (!first.instance) {
+      ADD_FAILURE() << first.error;
+      return r;
+    }
+    const Unit& u = first.instance->units[0];
+    const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+    Runner run(*w.td);
+    run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+      if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 1u << 22));  // a pool of some MiB on the retry
+    };
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(*first.instance, ctx, &e);
+    if (out.size() != 1) {
+      ADD_FAILURE() << e;
+      return r;
+    }
+    const Instantiated rt = retry(*first.instance, out, ctx);
+    if (!rt.instance) {
+      ADD_FAILURE() << rt.error;
+      return r;
+    }
+    const std::shared_ptr<gpu::Frame> frame = run.frames[0];
+    const gpu::PassGraph& again = rt.instance->units[0].graph;
+    r.reserved = frame->reserved();
+    r.needed = frame->shortfall(again);
+    run.before = nullptr;
+    r.ran = run.run(*rt.instance, ctx, &r.error).size() == 1;
+    r.after = frame->shortfall(again);
+    if (!r.ran) frame->release();  // a run that failed before taking the frame holds none of it
+    run.release();
+    return r;
+  };
+  // The default frame budget: the retry's graph does not place on the frame as it is, and its run grows it and runs.
+  const Ran roomy = attempt(0);
+  ASSERT_TRUE(roomy.ran) << roomy.error;
+  EXPECT_GT(roomy.needed, 0u);
+  // A frame budget that holds the first frame as admitted and nothing more: the growth is refused, and the run fails
+  // naming what the graph is short of on the frame, which the refusal left as it was.
+  const Ran tight = attempt(roomy.reserved);
+  ASSERT_EQ(tight.reserved, roomy.reserved) << tight.error;
+  ASSERT_FALSE(tight.ran);
+  EXPECT_EQ(tight.after, tight.needed);
+  ASSERT_GT(tight.needed, 0u);
+  EXPECT_EQ(tight.error.rfind("unit 0: the frame did not grow", 0), 0u) << tight.error;
+  const std::string tail = "; the graph's shortfall is " + std::to_string(tight.needed) + " bytes (Frame::grow(graph))";
+  EXPECT_TRUE(tight.error.ends_with(tail)) << tight.error;
+}
+
 TEST(Demands, AnIdTheInstanceDoesNotHaveIsIgnored) {
   Grown f({});
   ASSERT_TRUE(f.first.instance) << f.first.error;
@@ -2759,21 +2833,31 @@ TEST(Reservation, EachUnitReservesItsDevicesNeedAndThePlanIsTheSameOnEveryDevice
       ++textured;
       EXPECT_GT(ub.reservation.textures, ua.reservation.textures);
     }
-    // growth asks for what the device's need is beyond the frame's free room: a frame admitted at needOf grows by the
-    // padding.
+    // growth is the frame's shortfall for the unit's graph (Frame::shortfall): what placing the graph on the frame
+    // takes, not the unit's reservation total. A frame of the trace device admitted at needOf (and the unit's stream
+    // reservation) places the graph as the trace device places it, so it needs nothing, though the padded device's
+    // reservation is larger by the padding.
     gpu::Reservation lower_bound = gpu::needOf(ub.graph, w.cls);
     lower_bound.stream = ub.reservation.stream;
     gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), lower_bound);
     ASSERT_TRUE(adm.frame) << adm.what;
-    // A frame may be charged more than it asked (the layer charges in chunks, rounded up), so what it has free is read
-    // from it, never taken to be what was asked: the growth is the padding less whatever slack the charge left.
-    const std::uint64_t free = adm.frame->reserved() - adm.frame->used();
-    ASSERT_GE(free, lower_bound.total());
-    const std::uint64_t padding = ub.reservation.total() - lower_bound.total();
-    const std::uint64_t slack = free - lower_bound.total();
-    EXPECT_EQ(growth(ub, *adm.frame), padding > slack ? padding - slack : 0);
-    if (na.textures && slack < padding) EXPECT_GT(growth(ub, *adm.frame), 0u);
+    EXPECT_EQ(growth(ub, *adm.frame), adm.frame->shortfall(ub.graph));
+    EXPECT_EQ(growth(ub, *adm.frame), 0u) << "the padding: " << ub.reservation.total() - lower_bound.total();
     adm.frame->release();
+    // A frame admitted with no room for the graph's textures is short of them, and one growth by the graph
+    // (Frame::grow(graph)) answers it.
+    if (na.textures) {
+      gpu::Reservation bare = lower_bound;
+      bare.textures = 0;
+      gpu::Admission small = w.td->device().admit(w.td->device().frameBudget(), bare);
+      ASSERT_TRUE(small.frame) << small.what;
+      const std::uint64_t short_by = growth(ub, *small.frame);
+      EXPECT_EQ(short_by, small.frame->shortfall(ub.graph));
+      EXPECT_GT(short_by, 0u) << "reserved " << small.frame->reserved() << ", textures " << na.textures;
+      EXPECT_EQ(small.frame->grow(ub.graph, nullptr), gpu::Grow::Granted);
+      EXPECT_EQ(growth(ub, *small.frame), 0u);
+      small.frame->release();
+    }
   }
   EXPECT_GT(textured, 0u);
   // The plan, and its key, are what they were: the device reached the instances only.

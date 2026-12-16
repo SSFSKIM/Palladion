@@ -2326,11 +2326,7 @@ std::optional<std::uint32_t> cutoff(const UnitOutcome& outcome) {
   return std::nullopt;
 }
 
-std::uint64_t growth(const Unit& u, const gpu::Frame& f) {
-  const std::uint64_t need = u.reservation.total();
-  const std::uint64_t free = f.reserved() > f.used() ? f.reserved() - f.used() : 0;
-  return need > free ? need - free : 0;
-}
+std::uint64_t growth(const Unit& u, const gpu::Frame& f) { return f.shortfall(u.graph); }
 
 Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, const InstanceContext& ctx) {
   if (outcomes.size() != prev.units.size())

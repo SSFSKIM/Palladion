@@ -6,6 +6,8 @@
 #include <cstring>
 #include <exception>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <random>
 #include <set>
 #include <thread>
@@ -959,11 +961,32 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
     std::shared_ptr<gpu::Frame> frame;
     if (u.continues && *u.continues < prev.size()) frame = prev[*u.continues];
     if (frame) {
-      // A retry's graph binds while the frame still holds what the previous recording kept: grow first (Frame::grow,
-      // the layer's Admitting role). Part 2: N2's M3 replaces key 0 here with kWholeFrame (all ones), since under key 0
-      // a refused growth also refuses stream slots of the default key (the constant does not exist at 4f1287478).
-      if (const std::uint64_t more = growth(u, *frame); more && frame->grow(0, more, nullptr) != gpu::Grow::Granted)
-        return failed("unit " + std::to_string(ui) + ": the frame did not grow by " + std::to_string(more) + " bytes");
+      // A retry's graph binds while the frame still holds what the previous recording kept: grow the frame by the
+      // graph's shortfall first (Frame::grow(graph), the layer's Admitting role), Granted at once with nothing charged
+      // when the graph places as the frame is. Anything but Granted fails the run, with the device's words when it
+      // gives some (a waiting growth it refused, done() having run before grow returned). The reason is shared: a
+      // growth left waiting is answered later, by another thread or when the frame is released, after this returns.
+      struct Refusal {
+        std::mutex m;
+        bool answered = false;
+        std::string why;
+      };
+      const auto refusal = std::make_shared<Refusal>();
+      const gpu::Grow grown = frame->grow(u.graph, [refusal](bool granted, const std::string& why) {
+        const std::lock_guard<std::mutex> l(refusal->m);
+        refusal->answered = true;
+        if (!granted) refusal->why = why;
+      });
+      if (grown != gpu::Grow::Granted) {
+        std::string m = "unit " + std::to_string(ui) + ": the frame did not grow";
+        {
+          const std::lock_guard<std::mutex> l(refusal->m);
+          if (!refusal->why.empty()) m += ": " + refusal->why;
+          else if (grown == gpu::Grow::Waiting && !refusal->answered) m += " (its growth waits)";
+        }
+        return failed(m + "; the graph's shortfall is " + std::to_string(growth(u, *frame)) +
+                      " bytes (Frame::grow(graph))");
+      }
     } else {
       gpu::Admission adm = dev.admit(dev.frameBudget(), u.reservation);
       if (!adm.frame) return failed("unit " + std::to_string(ui) + " was not admitted: " + adm.what);
