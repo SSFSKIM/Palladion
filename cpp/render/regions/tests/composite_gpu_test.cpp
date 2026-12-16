@@ -85,7 +85,8 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
     if (!e) return;
     const U width = c.width, height = c.height;
     auto emit = [&](auto p) { e->dispatch(c.pipelines[0], &p, sizeof p, (width + 7) / 8, (height + 7) / 8); };
-    const auto& d = static_cast<const Inputs&>(*static_cast<const CompositeFrame*>(c.frame)).desc;
+    const auto& data = static_cast<const Inputs&>(*static_cast<const CompositeFrame*>(c.frame));
+    const auto& d = data.desc;
     const bool ids = c.uses.size() == 2;
     auto& u = c.uses[0];
     if (what == Capture) {
@@ -95,13 +96,13 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
     } else if (what == View) {
       const auto& draw = d.scene3->draws[0];
       const U x = U(draw.model[c.nodes[0]->params[2].u][12]);
-      emit(ViewPush{e->address(u[4]), width, height, x, ids ? draw.entity : 0, e->handle(u[0]), e->handle(u[1]),
+      emit(ViewPush{e->address(u[4]), width, height, data.dense ? UINT32_MAX : x, ids ? draw.entity : 0, e->handle(u[0]), e->handle(u[1]),
                     e->handle(u[2]), e->handle(u[3]), ids ? e->handle(c.uses[1][0]) : 0});
     } else {
       for (auto& step : d.overlay) {
         if (step->hash != c.nodes[0]->params[0].hash) continue;
         auto& draw = *step->draws[0];
-        emit(OverlayPush{e->address(u[0]), width, height, ids ? draw.entity : 0, U(draw.opacity == 1),
+        emit(OverlayPush{e->address(u[0]), width, height, ids ? draw.entity : 0, data.dense ? 2u : U(draw.opacity == 1),
                          ids ? e->handle(c.uses[1][0]) : 0});
         break;
       }
