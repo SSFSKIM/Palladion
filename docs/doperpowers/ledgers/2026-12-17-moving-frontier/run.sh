@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# CPU-only geometry model, not the engine. Run from the repository root.
+set -euo pipefail
+d=$(dirname "$0")
+export PALLADION_RUNTIME_DIR="$PWD/build/pq-gpu-driven-rendering"
+r="$PALLADION_RUNTIME_DIR"
+guard() {
+    local load free rest
+    read -r load rest < /proc/loadavg
+    free=$(df -Pk . | awk 'END{print $4}')
+    echo "free_KiB=$free load=$load"
+    test "$free" -gt 52428800
+    test "${load%%.*}" -lt "$1" || exit 48
+}
+guard 12
+mkdir -p "$r"
+export TMPDIR="$r"
+w=perf/tools/w3d/src/w3d.cpp
+test "$(git hash-object "$w")" = 55da1ea0c2c92259df459bdbf7563c612a9e3ca3
+sed -n '22,76p;92,180p;374s/\[&\]/[]/;374,386p' "$w" > "$r/geometry.inc"
+sed -n '239,294p' "$w" > "$r/draws.inc"
+nice -n 18 c++ -std=c++20 -O2 -ffp-contract=off -fno-fast-math -Wall -Wextra -I"$r" "$d/frontier.cpp" -o "$r/frontier"
+guard 48
+exec nice -n 18 "$r/frontier"
