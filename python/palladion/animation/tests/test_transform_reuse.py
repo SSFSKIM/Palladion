@@ -283,7 +283,7 @@ def _drawn(ev, frame: int) -> list:
     for n in ev.nodes:
         f = at[str(n["id"])]
         p, on = n["parent"], bool(f["visible"])
-        while on and p:
+        while on and p in by_id:
             on = bool(at[str(p)]["visible"])
             p = by_id[p]["parent"]
         if not on or not f.get("geometry") or f["geometry"]["kind"] not in ("PathResource", "Path"):
@@ -295,12 +295,16 @@ def _drawn(ev, frame: int) -> list:
 
 
 def _same_frames(ev, case: dict) -> None:
-    """Every read of every play of `case` against the build's frame of it: read k of a play
-    of n frames is the play's frame k, its read after the play the next play's first frame."""
+    """Every frame Manim writes of `case` against the build's: read k < n of a play of n
+    frames is the play's frame k; the read after the last play, the frame after it (the
+    scene's closing wait). A read after an earlier play is no frame of Manim's: the next
+    play's first frame is drawn after its own begin (what it adds is on screen there)."""
     first = 0
     checked = 0
+    last = len(case["runs"]) - 1
     for p, run in enumerate(case["runs"]):
-        for k, members in enumerate(READS.reads(run)):
+        rows = READS.reads(run)
+        for k, members in enumerate(rows if p == last else rows[:-1]):
             frame = first + k
             want, got = READS.picture(members), READS.picture(_drawn(ev, frame))
             assert len(got) == len(want), f"play {p}, read {k} (frame {frame}): {len(got)} drawn, Manim {len(want)}"
@@ -313,4 +317,4 @@ def _same_frames(ev, case: dict) -> None:
                     np.testing.assert_allclose(gs[:3], ws[:3], rtol=0, atol=1e-6, err_msg=f"{where}: fill colour")
             checked += 1
         first += run["frames"]
-    assert checked == sum(r["frames"] + 1 for r in case["runs"])
+    assert checked == sum(r["frames"] for r in case["runs"]) + 1 <= len(ev.frames)
