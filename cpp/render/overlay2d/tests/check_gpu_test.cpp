@@ -234,6 +234,11 @@ TEST(Overlay2dCheck, AFusedGridPastOneRowGivesEqualBytes) {
     std::vector<Options::Dispatched> seen;
     Options o;
     o.observe = [&](const Options::Dispatched& x) { seen.push_back(x); };
+    // A STAND-IN row (a test input) that keeps the frame uncut on every class: a femtosecond a group and no count, so
+    // N3's lowering holds it in one chunk under the default bound (apple_tile's production row would cut it).
+    graph::Cost uncut;
+    uncut.unit = graph::Cost::Fs::fs(1);
+    o.costs = {{gpu::DeviceClass::AppleTile, uncut}, {gpu::DeviceClass::VulkanCore, uncut}};
     const Differences r = run_one(*d, o, ref, arm.c_str(), pattern("mixed", 8, kW, kH), kW, kH, wide);
     EXPECT_EQ(r.ok(), 0u) << arm;
     ASSERT_EQ(seen.size(), 1u) << arm << ": uncut, one dispatch";
