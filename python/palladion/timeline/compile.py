@@ -61,6 +61,12 @@ class SuccessionClockRefused(DiagnosticError, TypeError):
     members' time (MANIM_FORM_UNSUPPORTED), at the group's line."""
 
 
+class FollowingFunctionRefused(DiagnosticError, NotImplementedError):
+    """A plot or a surface drawn from a function that reads what changes while an animation
+    of it plays (MANIM_FORM_UNSUPPORTED), at the animation's line: Manim keeps it as it
+    stands when the play starts (`Compiler._refuse_following_functions`)."""
+
+
 class _Rollback(BaseException):
     """Raised inside `compiling()` once the wire is written, so the transaction puts the
     scene back as it was."""
@@ -2503,6 +2509,7 @@ class Compiler(PresenceMixin):
         starts the tree does not prove equal has no gap (the property follows its
         expression meanwhile, a named difference)."""
         self.__dict__["_freeze_planned"] = True
+        self._refuse_following_functions()
         stepped = self.__dict__.get("_stepped", set())  # the emitter's split is their freeze (`stepped`)
         for (nid, prop), (n, holds) in self._freeze_plan().items():
             if (nid, prop) in stepped:
@@ -2520,6 +2527,46 @@ class Compiler(PresenceMixin):
                     self._exprs(target.progress(tprop, lambda p, *cur: cur, during=during, release=True,
                                                 site=items[0].site))
         self.current = None
+
+    def _refuse_following_functions(self) -> None:
+        """Refuses a function curve (a traced plot) or a surface drawn from a function that
+        would follow what it reads while an animation that suspends it plays: Manim keeps it
+        as it stands when the play starts (AD7), and the freeze holds a path's points
+        (`_held_point`) but not a function. Refused where the freeze would hold it were it a
+        path: a suspending leaf of a frame or more holds the node (`_suspends`), the emitter
+        neither steps its geometry nor declared it live for that leaf, no warp of it starts
+        before the leaf ends or beside it (a warp holds what it captured), and what its
+        function reads changes while the leaf plays (`_moves_during`; a runtime input is
+        fixed for the render, so it does not). Where nothing it reads changes, following is
+        holding, and nothing is refused."""
+        from palladion.core.nodes import ParametricCurve, Surface
+
+        stepped = self.__dict__.get("_stepped", set())
+        live = self.__dict__.get("_live", set())
+        for item, iv in self.suspending:
+            for n in self.suspended(item):
+                if not isinstance(n, (ParametricCurve, Surface)) or getattr(n, "components", None) is None:
+                    continue
+                if not self._suspends(item, iv, n):
+                    continue
+                if (id(n), "geometry") in stepped or (live and self._is_live(n, "geometry", item)):
+                    continue
+                if any(not self._before(item, w) for w in self.leaf_writers.get((id(n), "geometry"), ())):
+                    continue
+                if not self._moves_during(n, item, inputs_move=False):
+                    continue
+                what, kind = type(item).__name__, "plot" if isinstance(n, ParametricCurve) else "surface"
+                example = (", `ax.plot(lambda x: 1.0 * x**2)` for `ax.plot(lambda x: a.get_value() * x**2)` where `a` "
+                           "holds 1.0 then" if kind == "plot" else "")
+                raise FollowingFunctionRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{what} at {_line(item)} animates {_name(n)}, a {kind} whose function reads {_function_reads(n)}, "
+                    f"which changes while {what} plays. Manim keeps an object it animates as it stands when the play "
+                    f"starts until the play ends (its redraw is suspended), and here a {kind} follows what it reads in "
+                    f"every frame. Play {what} on a {kind} of numbers in its place: the same {kind} with each value its "
+                    f"function reads written as the number it holds as the play starts{example}; or change what it "
+                    f"reads in a play of its own, before or after {what}, in a Sequential",
+                    *_item_site(item))
 
     def suspension_spans(self, node: Node, prop: str | None = None) -> list[tuple[tuple[Item, ...], T.Interval]]:
         """Where Manim's suspension holds `node`'s updaters still (AD7), clustered: each
@@ -2835,8 +2882,9 @@ class Compiler(PresenceMixin):
         self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
 
-    def _moves_during(self, node: Node, item: Item) -> bool:
-        """Whether what `node`'s following points read may change while `item` plays. Each
+    def _moves_during(self, node: Node, item: Item, *, inputs_move: bool = True) -> bool:
+        """Whether what `node`'s following points (a curve's components) read may change while
+        `item` plays. Each
         read is taken to what the evaluator computes it from (`each_source`,
         cpp/eval/src/reads.cpp): a property's value; a world transform's nodes below its
         frame, each where the layout may move it; a box's nodes, each with its path operations,
@@ -2846,7 +2894,8 @@ class Compiler(PresenceMixin):
         `item` itself) writes it, or what its own expressions read moves, read by read; the
         scene's time and a runtime input always move, and so do a trail's drawn window and an
         item of a flex or grid (its flow's lengths and poses), an avoiding node where a pose
-        re-chooses it.
+        re-chooses it. A runtime input is fixed for the render: with `inputs_move` False it
+        does not move (what a refusal needs); the freeze counts it as moving.
         Where nothing moves, following is holding (`_freeze_plan` writes no warp, G1 counts
         nothing)."""
         from palladion.core import nodes as N
@@ -2922,7 +2971,8 @@ class Compiler(PresenceMixin):
             return next((k for cls in type(n).__mro__ for k, v in vars(cls).items()
                          if isinstance(v, N.Prop) and v.pid == pid), None)
 
-        push(node.points)
+        for k in ("points", "components"):
+            push(getattr(node, k, ()))
         seen: set = set()
         while stack:
             x = stack.pop()
@@ -2931,7 +2981,7 @@ class Compiler(PresenceMixin):
             seen.add(id(x))
             if x.args:
                 stack.extend(x.args)
-            elif x.op in (Op.Time, Op.RuntimeInput):
+            elif x.op == Op.Time or (x.op == Op.RuntimeInput and inputs_move):
                 return True
             elif x.op == Op.Read:
                 t = x.owner
@@ -3946,6 +3996,37 @@ def _followed(node: Node) -> list[str]:
 
     names = [k for cls in type(node).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)]
     return [k for k in dict.fromkeys(names) if _follows(node, k)]
+
+
+def _function_reads(node: Node) -> str:
+    """What a function curve's or surface's components read, as a refusal names it: each object's
+    property, place or box it reads directly, and the scene's time, in the order first met."""
+    from palladion.core.nodes import Prop
+    from palladion.expr import Op
+
+    out: list[str] = []
+    stack, seen = list(reversed([c for c in node.components if hasattr(c, "op")])), set()
+    while stack:
+        x = stack.pop()
+        if id(x) in seen:
+            continue
+        seen.add(id(x))
+        if x.op == Op.Time:
+            got = "the scene's time"
+        elif x.op == Op.Read:
+            t = x.owner
+            if t.channel == "property":
+                prop = next((k for cls in type(t.node).__mro__ for k, v in vars(cls).items()
+                             if isinstance(v, Prop) and v.pid == t.property), "a property")
+                got = f"the {prop} of {_name(t.node)}"
+            else:
+                got = f"the {'place' if t.channel == 'world' else 'box'} of {_name(t.node)}"
+        else:
+            stack.extend(reversed(x.args))
+            continue
+        if got not in out:
+            out.append(got)
+    return ", ".join(out) if out else "what it reads"
 
 
 class PointsNotHeldWarning(UserWarning):
