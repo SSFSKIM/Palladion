@@ -24,7 +24,7 @@ Mesh geometry(int f,int track) {
     }
     return soup;
 }
-int discovery(bool broken) {
+int discovery(bool broken,bool crossOnly) {
     // Separate faces that used to meet. Merely checking counts cannot
     // authorize cancelling an edge in this stream.
     Mesh split;
@@ -36,6 +36,7 @@ int discovery(bool broken) {
     assert(!transient.accepts(split.t,dummy));
     cout<<"PASS topology split invalidates weld\n";
     for(int track:{0,1,2}) {
+        if(crossOnly&&track!=1)continue;
         Topology topo;
         Work build,setup;
         Discovery accepted,failed;
