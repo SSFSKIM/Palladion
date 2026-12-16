@@ -171,11 +171,10 @@ class Call:
         from . import bake
 
         site = bake._author_site()
-        why = bake._unserved_why(node=node, prop=prop) if node is not None else ""
+        # a property read by name, judged by its cause; a box, a position or points, read through transforms
         return bake._diagnostic("BAKE_ANIMATED_READ",
-                                f"{self._at(site)} reads {what}, a value "
-                                f"another clip animates before or within the bake's window{why}; the bake records "
-                                "numbers each frame.", site)
+                                bake._animated_read(f"{self._at(site)} reads {what}", node=node, prop=prop,
+                                                    cause=None if node is not None else "box"), site)
 
     def current(self, node, prop: str):
         """`Node.current` inside the call: `prop` of `node` as the source serves it (`read`),

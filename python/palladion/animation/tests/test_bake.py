@@ -184,7 +184,8 @@ def test_a_read_the_source_cannot_give_stays_traced_and_raises_where_used():
     msg = str(e.value)
     # the updater and its line, the value as it is read, and what it reads
     assert "the updater step at test_bake.py:" in msg and "as a number (bool()) while it steps, which reads " in msg
-    assert "of Dot['d'], a value another clip animates before or within the bake's window" in msg
+    assert "of Dot['d'], a box or position of an object an animation moves; the bake records numbers each frame. " \
+        "Read a ValueTracker that the same animation moves" in msg
 
 
 def test_a_concrete_read_inside_an_sdk_method_the_step_calls_is_the_bakes_refusal():
@@ -203,7 +204,8 @@ def test_a_concrete_read_inside_an_sdk_method_the_step_calls_is_the_bakes_refusa
         bake.Builder(_Fixed({})).call(d, [(tint, None)], 0)
     msg = str(e.value)
     assert "the updater tint at test_bake.py:" in msg and ", in code it calls, while it steps, which reads " in msg
-    assert "of Dot['d'], a value another clip animates before or within the bake's window" in msg
+    assert "of Dot['d'], a box or position of an object an animation moves; the bake records numbers each frame. " \
+        "Read a ValueTracker that the same animation moves" in msg
     assert isinstance(e.value.__cause__, DiagnosticError) and e.value.__cause__.code == "TIME_VARYING_READ"
 
 

@@ -1126,7 +1126,8 @@ def _node_index(compiler, handles) -> tuple[dict, list]:
 
 # -- the builder: one call of a handle's updaters on running views ---------------------------
 
-_CALL = threading.local()  # .family: the call context running (`callform.Call`); .base: the frame of its step
+_CALL = threading.local()  # .family: the call context running (`callform.Call`); .base: the frame of its step;
+# .do: whether that context is a Do's (for a remedy: a Do has no dt)
 
 
 _MISSING = object()
@@ -1377,7 +1378,7 @@ def _context(source, who, handle, watch, carried=None, whole: bool = True, key=(
     frozen = _freeze_points(own)
     _active(1)  # before the context is set: a node access never meets a call the count misses
     token, node_token = CALL.set(call), STEPPING.set(call)
-    _CALL.family = call
+    _CALL.family, _CALL.do = call, handle is None  # a Do's context has no handle
     try:
         try:
             with running.concrete(call.reads), _guards(who), _animated_reads(who), entropy.serving(key):
@@ -1400,7 +1401,7 @@ def _context(source, who, handle, watch, carried=None, whole: bool = True, key=(
         STEPPING.reset(node_token)
         CALL.reset(token)
         _active(-1)  # after the reset
-        _CALL.family = None
+        _CALL.family, _CALL.do = None, False
         _STEP.fn = None
         try:
             written = watch.end(call, own + [r._real for r in call.views.values()], whole)  # on an exception too
@@ -1857,11 +1858,9 @@ def _value(c, s, fn_of, node, frame: int) -> tuple:
         fn = fn_of(k)
         if running.varies(x) and x.has_time:
             site = _site(fn)
-            raise _diagnostic("BAKE_ANIMATED_READ",
-                              f"{_who_at(lambda: _updater_name(fn), site)} writes {c.prop} of "
-                              f"{_node_text(node)} from {x._shown()}, which reads {_reads_text(x)}, a value another "
-                              f"clip animates before or within the bake's window{_unserved_why(x)}; the bake records "
-                              "numbers each frame.", site)
+            raise _diagnostic("BAKE_ANIMATED_READ", _animated_read(
+                f"{_who_at(lambda: _updater_name(fn), site)} writes {c.prop} of {_node_text(node)} from "
+                f"{x._shown()}, which reads {_reads_text(x)}", x), site)
         if running.varies(x):  # a runtime input, which no build gives as a number
             site = _site(fn)
             raise _diagnostic("RUNTIME_INPUT_READ",
@@ -1874,11 +1873,93 @@ def _value(c, s, fn_of, node, frame: int) -> tuple:
 _WHY = threading.local()  # .why: the running call's source's reasons for what it did not serve (`_Working.why`)
 
 
+class _Why(str):
+    """Why the loop did not give a read (`_Working.why`), with its cause (`_REMEDIES`' key)."""
+
+    def __new__(cls, text: str, cause: str):
+        out = super().__new__(cls, text)
+        out.cause = cause
+        return out
+
+
+# What a read refused as BAKE_ANIMATED_READ depends on, by its cause: the facts that follow
+# "reads <what>, " (None: the reasons the loop gives say it), and the one remedy that builds.
+_REMEDIES = {
+    "animated": ("a value another clip animates before or within the bake's window",
+                 "Read the value with a ValueTracker's get_value() that no updater writes."),
+    "box": ("a box or position of an object an animation moves",
+            "Read a ValueTracker that the same animation moves, with get_value(), not the object's box or "
+            "position."),
+    "time": ("a value a step is not given as a number", None),  # its remedy is the reader's (`_remedy`)
+    "time-change": (None, "Put a frame between this Do and that change (a Wait of one frame between them)."),
+    "written": (None, "Read a value no updater writes (a ValueTracker the timeline animates), or compute the value "
+                      "in the updater that writes what it follows."),
+    "runtime": (None, "Give the value when the scene is built: a number, or a ValueTracker the timeline animates, "
+                      "in place of the runtime input."),
+    "at-once": (None, "Move that change by a frame from this call (a Wait of one frame between them)."),
+    "between": (None, "Put a wait between the two animations."),
+    "frame0": (None, "Start that change a frame later (a Wait of one frame before it)."),
+    "entry": (None, "Start that animation a frame after the wait begins."),
+    "unplaced": (None, "Animate the value with a play on the timeline's own frames (a ValueTracker's animate)."),
+    "undrawn": (None, "Add the object to the scene, so that the build draws it."),
+    "fade-write": (None, "Fade the object only where no updater writes its paint."),
+}
+
+
+def _cause(x=None, node=None, prop=None) -> str:
+    """What a refused read depends on (`_REMEDIES`' key): the first reason the loop gave for
+    what it reads (`_Working.why`), else the scene's time where `x` reads it and no property,
+    else a value another clip animates."""
+    from palladion.expr import leaves
+    from palladion.ir.schema_fb import ExprOp as Op
+
+    why = getattr(_WHY, "why", None) or {}
+    keys, timed = [], False
+    if node is not None:
+        keys = [(id(node), prop)]
+    elif x is not None:
+        for leaf in leaves(x):
+            t = getattr(leaf, "owner", None) if leaf.op == Op.Read else None
+            if t is not None and getattr(t, "channel", None) == "property" and t.node is not None:
+                keys.append((id(t.node), _prop_name(t.node, t.property)))
+            elif leaf.op == Op.Read:
+                return "box"
+            timed = timed or leaf.op == Op.Time
+    for k in keys:
+        cause = getattr(why.get(k), "cause", None)
+        if cause is not None:
+            return cause
+    return "time" if timed and not keys else "animated"
+
+
+def _animated_read(head: str, x=None, node=None, prop=None, cause=None) -> str:
+    """BAKE_ANIMATED_READ's message for a read `head` names ("<who> reads <what>"): what the value
+    depends on, for its cause, the reasons the loop gave, and the one remedy for that cause."""
+    cause = cause or _cause(x, node, prop)
+    facts, _ = _REMEDIES[cause]
+    why = _unserved_why(x, node, prop)
+    if facts is None:
+        facts, why = (why[len(", and "):], "") if why else (_REMEDIES["animated"][0], "")
+    return f"{head}, {facts}{why}; the bake records numbers each frame. {_remedy(cause)}"
+
+
+def _remedy(cause: str) -> str:
+    do = getattr(_CALL, "do", False)
+    if cause == "time":
+        if do:
+            return "A Do runs at one instant: write the time there as a number, not time()."
+        return "Add up the dt the updater is given, not time()."
+    if cause == "time-change" and not do:  # an updater is called at every such frame: no frame between helps
+        return ("Add up the dt the updater is given in place of the time the value reads, and read the rest of the "
+                "value without it.")
+    return _REMEDIES[cause][1]
+
+
 def _unserved_why(x=None, node=None, prop=None) -> str:
     """Why the running call's source did not serve what `x` reads (or `prop` of `node`), as
     clauses to follow "a value another clip animates": empty where it gave no reason."""
     why = getattr(_WHY, "why", None)
-    if not why:
+    if not why or x is None and node is None:
         return ""
     if node is not None:
         keys = [(id(node), prop)]
@@ -1950,11 +2031,9 @@ def _animated_reads(who):
                 f = f.f_back
             if f is not None and _author_frame(f):
                 site = (f.f_code.co_filename, f.f_lineno)
-                raise _diagnostic("BAKE_ANIMATED_READ",
-                                  f"{_who_at(who, site)} uses {self._shown()} as a number ({what}) while it "
-                                  f"steps, which reads {_reads_text(self)}, a value another clip animates before or "
-                                  f"within the bake's window{_unserved_why(self)}; the bake records numbers each "
-                                  "frame.", site)
+                raise _diagnostic("BAKE_ANIMATED_READ", _animated_read(
+                    f"{_who_at(who, site)} uses {self._shown()} as a number ({what}) while it steps, which reads "
+                    f"{_reads_text(self)}", self), site)
         try:
             return real(self, what, hint)
         except _diagnostic_error() as e:  # SDK code's own use: root I1's refusal, which may escape the step
@@ -1992,10 +2071,8 @@ def _escaped(e, who):
         what = f"uses {x._shown()} as a number, in code it calls, while it steps, which reads {_reads_text(x)}"
     else:
         what = f"meets root I1's refusal while it steps ({_facts(e)})"
-    why = _unserved_why(x) if x is not None else ""
-    return _diagnostic("BAKE_ANIMATED_READ",
-                       f"{_who_at(who, site)} {what}, a value another clip animates before or within the bake's "
-                       f"window{why}; the bake records numbers each frame.", site)
+    return _diagnostic("BAKE_ANIMATED_READ", _animated_read(f"{_who_at(who, site)} {what}", x,
+                                                            cause=None if x is not None else "animated"), site)
 
 
 def _escaped_site(e):
@@ -2377,9 +2454,10 @@ class _Working:
             if o is None:
                 key = (id(node), prop)
                 if key in self.values:
-                    self.why[key] = (f"a fade changes the opacity of {_node_text(n)}, which multiplies the {prop} "
-                                     "an updater's step writes there, and Manim's fade rewrites that paint itself in "
-                                     "the frame, so the step's own value is not the one Manim reads")
+                    self.why[key] = _Why(f"a fade changes the opacity of {_node_text(n)}, which multiplies the {prop} "
+                                         "an updater's step writes there, and Manim's fade rewrites that paint itself "
+                                         "in the frame, so the step's own value is not the one Manim reads",
+                                         "fade-write")
                 return None
             got = (got[0] * o[0], *got[1:])
         return got
@@ -2466,7 +2544,8 @@ class _Working:
             o = self._read(n, "opacity") or self._serve(n, "opacity")
             if o is None:
                 why = self.why.get((id(n), "opacity"))
-                self.why[key] = f"it is drawn times the opacity of {_node_text(n)}" + (f", and {why}" if why else "")
+                text = f"it is drawn times the opacity of {_node_text(n)}" + (f", and {why}" if why else "")
+                self.why[key] = _Why(text, getattr(why, "cause", "animated"))
                 return None
             got = (got[0] * o[0], *got[1:])
         return got
@@ -2480,20 +2559,22 @@ class _Working:
         held = self.positions.get(id(node))
         pos = held[1] if held is not None and held[0] is node else None
         if pos is None:
-            self.why[key] = f"the bake does not find {_node_text(node)} among the nodes the scene draws"
+            self.why[key] = _Why(f"the bake does not find {_node_text(node)} among the nodes the scene draws",
+                                 "undrawn")
             return None
         try:
             reach = self._reach(node, prop)
         except UpdaterRefused as e:  # a clip of the reach the bake cannot place on the frames: not served
-            self.why[key] = str(e).rstrip(".")
+            self.why[key] = _Why(str(e).rstrip("."), "unplaced")
             return None
         if reach.blocker is not None:
-            self.why[key] = f"its value follows {reach.blocker}, which a step is not given as a number"
+            self.why[key] = _Why(f"its value follows {reach.blocker}, which a step is not given as a number",
+                                 "runtime" if reach.blocker == "a runtime input" else "box")
             return None
         hit = next((k for k in reach.keys if k in self.written), None)
         if hit is not None:
             n, p = reach.keys[hit]
-            self.why[key] = f"its value follows {p} of {_node_text(n)}, which an updater's step writes"
+            self.why[key] = _Why(f"its value follows {p} of {_node_text(n)}, which an updater's step writes", "written")
             return None
         self._asked = key
         at = self._at(reach)
@@ -2507,7 +2588,8 @@ class _Working:
             self._sized = True
         got = self.evaluation.value(pos, prop, at)
         if got is None:
-            self.why[key] = f"the scene's evaluation gives no {prop} of {_node_text(node)} at frame {at}"
+            self.why[key] = _Why(f"the scene's evaluation gives no {prop} of {_node_text(node)} at frame {at}",
+                                 "animated")
             return None
         side = "right" if at == self.frame and self.phase in (FRAME, FIRST_FRAME, WAIT_ENTRY) else "left"
         self.log.setdefault((pos, prop, self.frame, self.phase, side),
@@ -2531,30 +2613,30 @@ class _Working:
             # is the value there (the read table's row 7 at E).
             if starts:
                 return self._unserved(f"{_change_text(*starts[0])} starts at frame {k}, after the wait's entry call "
-                                      "there")
+                                      "there", "entry")
             return k
         if phase in _BODY and instants:
             return self._unserved(f"{_change_text(*instants[0], True)} at frame {k}, and the bake does not know "
-                                  "whether this call comes before that change or after it")
+                                  "whether this call comes before that change or after it", "at-once")
         if not starts and not instants:
             return k
         first = (starts or instants)[0]
         if k == 0:
             return self._unserved(f"{_change_text(*first, not starts)} changes it at frame 0, and the scene has no "
-                                  "frame before that")
+                                  "frame before that", "frame0")
         moving = [(c, n) for (a, b), c, n in clips if a < k <= b]
         if moving:
             return self._unserved(f"at frame {k} {_change_text(*moving[0])} ends and "
                                   f"{_change_text(*first, not starts)} changes it, and this call stands between "
-                                  "the two")
+                                  "the two", "between")
         if reach.timed:  # the time runs on from frame k - 1 to the instant: the value just before it is neither's
             return self._unserved(f"it follows the scene's time, which runs on from frame {k - 1} to frame {k}, and "
                                   f"{_change_text(*first, not starts)} changes it at frame {k}, so the value just "
-                                  "before that change is the value at neither frame")
+                                  "before that change is the value at neither frame", "time-change")
         return k - 1
 
-    def _unserved(self, why: str):
-        self.why[self._asked] = why
+    def _unserved(self, why: str, cause: str):
+        self.why[self._asked] = _Why(why, cause)
         return None
 
     def _reach(self, node, prop: str):
@@ -2790,7 +2872,7 @@ class _Loop:
             raise _diagnostic("BAKE_ANIMATED_READ",
                               f"{reader or 'a baked call'} reads {prop} of {_node_text(node)} at frame {k}, a value "
                               f"an animation changes, {follows}: the scene does not show the value read once the "
-                              "step writes.", site)
+                              f"step writes. {_remedy('written')}", site)
 
     def _due(self, c) -> bool:
         """Whether the loop makes call `c`: every call but one of the script's at the line
