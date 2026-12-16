@@ -8,3 +8,9 @@ add_executable(pld-cache-cost tools/cache/pld_cache_cost.cpp)
 target_compile_options(pld-cache-cost PRIVATE -Wall -Wextra)
 target_link_libraries(pld-cache-cost PRIVATE pld_render_delegate pld_daemon_core)  # its own build id
 set_target_properties(pld-cache-cost PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# Optional offline C11 audit; no renderer or reference library depends on it.
+add_executable(pld-picture-pairs EXCLUDE_FROM_ALL c11/picture_pairs.cpp)
+target_compile_options(pld-picture-pairs PRIVATE -Wall -Wextra)
+target_link_libraries(pld-picture-pairs PRIVATE pld_eval pld_daemon_overlay_pdl pld_reference pld_render_tier0_overlay)
+set_target_properties(pld-picture-pairs PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

@@ -103,3 +103,10 @@ pld_test(pld_loop_trace_test SOURCES tests/trace_test.cpp
 target_include_directories(pld_loop_trace_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
 target_compile_options(pld_loop_trace_test PRIVATE ${_pld_loop_prefix_map})
 set_tests_properties(pld_loop_trace_test PROPERTIES TIMEOUT 300)
+
+# The resident store's client interface (the plan's "Residency and opened packages"): a header only, so that a producer
+# (view3d's mesh residency) includes it without linking the loop. It links only the layer, the graph and the IR.
+add_library(pld_loop_residency INTERFACE)
+target_include_directories(pld_loop_residency INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(pld_loop_residency INTERFACE pld_gpu pld_graph pld_ir)
+pld_test(pld_loop_residency_test SOURCES tests/residency_test.cpp DEPS pld_loop_residency)

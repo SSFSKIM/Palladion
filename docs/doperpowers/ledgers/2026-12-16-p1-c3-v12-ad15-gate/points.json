@@ -1,0 +1,217 @@
+{
+  "release": "0.20.1",
+  "dvisvgm": "dvisvgm 3.6",
+  "sha256": {
+    "glyphs.json": "8d8b29cbcfdd298dce99672406a515dc90a94ed98db96c1fc76f963751db9c61",
+    "elastic.pldn": "914c5dad865e6073695dcc8baa9eeb9d79753eabd78d0629cf4725c99c3d6aa2"
+  },
+  "glyph_counts": [
+    17,
+    17,
+    17,
+    17
+  ],
+  "points": [
+    {
+      "play": 1,
+      "frame": null,
+      "alpha": 0.25,
+      "count": 904,
+      "shape_mismatches": [],
+      "max_abs": 8.881784197001252e-16
+    },
+    {
+      "play": 1,
+      "frame": null,
+      "alpha": 0.5,
+      "count": 904,
+      "shape_mismatches": [],
+      "max_abs": 4.440892098500626e-16
+    },
+    {
+      "play": 1,
+      "frame": null,
+      "alpha": 0.75,
+      "count": 904,
+      "shape_mismatches": [],
+      "max_abs": 8.881784197001252e-16
+    },
+    {
+      "play": 2,
+      "frame": null,
+      "alpha": 0.25,
+      "count": 948,
+      "shape_mismatches": [],
+      "max_abs": 8.881784197001252e-16
+    },
+    {
+      "play": 2,
+      "frame": null,
+      "alpha": 0.5,
+      "count": 948,
+      "shape_mismatches": [],
+      "max_abs": 8.881784197001252e-16
+    },
+    {
+      "play": 2,
+      "frame": null,
+      "alpha": 0.75,
+      "count": 948,
+      "shape_mismatches": [],
+      "max_abs": 4.440892098500626e-16
+    },
+    {
+      "play": 3,
+      "frame": null,
+      "alpha": 0.25,
+      "count": 964,
+      "shape_mismatches": [],
+      "max_abs": 4.440892098500626e-16
+    },
+    {
+      "play": 3,
+      "frame": null,
+      "alpha": 0.5,
+      "count": 964,
+      "shape_mismatches": [],
+      "max_abs": 4.440892098500626e-16
+    },
+    {
+      "play": 3,
+      "frame": null,
+      "alpha": 0.75,
+      "count": 964,
+      "shape_mismatches": [],
+      "max_abs": 4.440892098500626e-16
+    },
+    {
+      "play": 1,
+      "frame": 524,
+      "alpha": 0.28081808249314755,
+      "count": 904,
+      "shape_mismatches": [],
+      "max_abs": 4.440892098500626e-16
+    },
+    {
+      "play": 2,
+      "frame": 680,
+      "alpha": 0.5421344828416622,
+      "count": 948,
+      "shape_mismatches": [],
+      "max_abs": 8.881784197001252e-16
+    },
+    {
+      "play": 3,
+      "frame": 1000,
+      "alpha": 0.5,
+      "count": 964,
+      "shape_mismatches": [],
+      "max_abs": 4.440892098500626e-16
+    },
+    {
+      "play": 3,
+      "frame": 1001,
+      "alpha": 0.5383194214233334,
+      "count": 964,
+      "shape_mismatches": [],
+      "max_abs": 4.440892098500626e-16
+    },
+    {
+      "play": 3,
+      "frame": 1002,
+      "alpha": 0.5762031647808259,
+      "count": 964,
+      "shape_mismatches": [],
+      "max_abs": 8.881784197001252e-16
+    },
+    {
+      "play": 3,
+      "frame": 1003,
+      "alpha": 0.6132351432738045,
+      "count": 964,
+      "shape_mismatches": [],
+      "max_abs": 4.440892098500626e-16
+    },
+    {
+      "play": 3,
+      "frame": 1004,
+      "alpha": 0.6490366098295034,
+      "count": 964,
+      "shape_mismatches": [],
+      "max_abs": 8.881784197001252e-16
+    },
+    {
+      "play": 3,
+      "frame": 1005,
+      "alpha": 0.6832805115609377,
+      "count": 964,
+      "shape_mismatches": [],
+      "max_abs": 4.440892098500626e-16
+    },
+    {
+      "play": 3,
+      "frame": 1006,
+      "alpha": 0.7157014134259321,
+      "count": 964,
+      "shape_mismatches": [],
+      "max_abs": 4.440892098500626e-16
+    },
+    {
+      "play": 3,
+      "frame": 1007,
+      "alpha": 0.7461005761730312,
+      "count": 964,
+      "shape_mismatches": [],
+      "max_abs": 4.440892098500626e-16
+    },
+    {
+      "play": 3,
+      "frame": 1008,
+      "alpha": 0.7743463766790327,
+      "count": 964,
+      "shape_mismatches": [],
+      "max_abs": 8.881784197001252e-16
+    }
+  ],
+  "aligned_start": [
+    {
+      "glyph": 4,
+      "actual": [
+        -0.6742689085079707,
+        -2.974916939885847
+      ],
+      "reference": [
+        -0.7610319437499998,
+        -3.001111301041667
+      ],
+      "bounds_error_px": 0.01613310959097447
+    },
+    {
+      "glyph": 7,
+      "actual": [
+        -0.3272784604768678,
+        -2.975726406034368
+      ],
+      "reference": [
+        -0.3722778583333333,
+        -2.9269103885416667
+      ],
+      "bounds_error_px": 0.008207445627243515
+    },
+    {
+      "glyph": 13,
+      "actual": [
+        0.6032969504935011,
+        -2.9330946026253177
+      ],
+      "reference": [
+        0.5790070541666662,
+        -2.9360842989583333
+      ],
+      "bounds_error_px": 0.002926198735759833
+    }
+  ],
+  "fill_rule_counts": {
+    "0": 51
+  }
+}

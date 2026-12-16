@@ -1,0 +1,18 @@
+{
+  "project": "apchem-u3c03-ideal-gas-kmt-real-gases",
+  "scene": "S02_InsideTheFlask",
+  "translation_sdk": "b60c79f4b",
+  "translation_sha256": "e6de870f7fe20847b64e944efd86587b424162e6acfca7d9aad9b21e8012b3f4",
+  "frames": 1520,
+  "fps": 30,
+  "size": [
+    1920,
+    1080
+  ],
+  "max_reference_pts_offset_frames": 0.068359,
+  "reference_sha256": {
+    "scenes.py": "bd5a06fdb1260910177034b3a24bfd7692bb0483e842efe3bfaed526a299434d",
+    "style.py": "ac1e629b5f07f5a9da5d8d8659b3446116c7ee9c5796c0d673b84e5a0384f5c3",
+    "media/videos/scenes/1080p30/S02_InsideTheFlask.mp4": "e02750899da42d950d1463f4dee3ab14914cd5ae32545d6ff4afbf80979e1b6e"
+  }
+}

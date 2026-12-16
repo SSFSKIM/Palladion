@@ -1,0 +1,20 @@
+# harness/rawpair.py at origin/main's tree (run rawpair, 2026-12-16T14:22Z): the release's box (centre x, centre y,
+# width, height) and the evaluated package's at the same frame index, no segment alignment. hT-shift: a.animate.shift(RIGHT)
+# over 0.35 s at 30 fps (10.5 frames); hT-write: Write(c) over 0.35 s at 10 fps (3.5 frames).
+hT-shift release frames 41 evaluated 41
+0  rel [-3.0, 1.0, 2.0, 2.0]    sdk [-3.0, 1.0, 2.0, 2.0]    0.00px
+1  rel [-2.9894, 1.0, 2.0, 2.0] sdk [-2.9886, 1.0, 2.0, 2.0] 0.11px
+2  rel [-2.9629, 1.0, 2.0, 2.0] sdk [-2.9587, 1.0, 2.0, 2.0] 0.56px
+3  rel [-2.9004, 1.0, 2.0, 2.0] sdk [-2.886, 1.0, 2.0, 2.0]  1.94px
+4  rel [-2.7704, 1.0, 2.0, 2.0] sdk [-2.7342, 1.0, 2.0, 2.0] 4.89px
+5  rel [-2.56, 1.0, 2.0, 2.0]   sdk [-2.5, 1.0, 2.0, 2.0]    8.11px
+6  rel [-2.3263, 1.0, 2.0, 2.0] sdk [-2.2658, 1.0, 2.0, 2.0] 8.17px
+7  rel [-2.1542, 1.0, 2.0, 2.0] sdk [-2.114, 1.0, 2.0, 2.0]  5.43px
+8  rel [-2.0621, 1.0, 2.0, 2.0] sdk [-2.0413, 1.0, 2.0, 2.0] 2.80px
+9  rel [-2.0209, 1.0, 2.0, 2.0] sdk [-2.0114, 1.0, 2.0, 2.0] 1.28px
+10 rel [-2.0041, 1.0, 2.0, 2.0] sdk [-2.0, 1.0, 2.0, 2.0]    0.55px
+11 rel [-2.0, 1.0, 2.0, 2.0]    sdk [-2.0, 1.0, 2.0, 2.0]    0.00px
+hT-write release frames 14 evaluated 14
+0 rel [0.0, 2.75, 0.0, 0.0]       sdk [0.0, 2.75, 0.0, 0.0]       0.00px
+1 rel [-0.2474, 2.0, 1.2372, 1.5] sdk [0.0, 2.0, 1.7321, 1.5]     66.81px
+2 rel [0.0, 2.0, 1.7321, 1.5]     sdk [0.0, 2.0, 1.7321, 1.5]     0.00px
