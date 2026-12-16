@@ -108,3 +108,27 @@ Reproduce with the four PDLs in `cpp/render/overlay2d/tests/pq_y5/MVT.md`, relea
 | Return | 0 | 0 | 0 | 12,582,912 |
 
 Every row also copies 3,110,400 or 12,441,600 bytes from a retained product of that size. The fresh diagnostic also allocates a separate NV12 product and copies it; it is not an optimized dense delivery baseline. Only the paint transition is authored. The shift and disappearance are deliberate edits. This checks sparse equivalence on one device, not production colour calibration, encoder interop, frame throughput or video files. Take this arm into a real sink comparison only where the sink permits a full copy and the pinned base survives; include the cost of the CPU proof and cold publication, and test a pan without forcing a cache miss on every shot.
+
+## Lossless readback: change the unit crossing the device boundary
+
+**Advance the compact readback path to a comparison with the real loop.** For a CPU-fed encoder we can send only a 64 × 4N strip of NV12 from the device, including both planes, rather than copying a whole NV12 base on device. This does **not** apply to a hardware encoder. The probes below are software Vulkan (Mesa 25.3.6 llvmpipe), validation enabled, pinned ffmpeg 9.1, untimed, and private. They write real files. They don't run the daemon, canonical key discovery or the production loop.
+
+* `8f9fea882` (readback), on `9274ff455` plus the landed N2 readback holds (`11f4cfee5`). Use the same two MVT inputs per extent, fixed display transform and single-step workload as above. Make a tight NV12 product directly in a readback slot. In the segment hook take its hold, reject if unavailable, and wait for a successful final outcome before reading. A held base lives through both files, charged at 3,145,728 bytes for 1080p or 12,582,912 for 4K. The CPU also keeps the base strips. On each changed position the GPU applies the same resolve, composition, pack and conversion to the compact strip. Copy the base into the staging vector the encoder pipe needs anyway. Replace four luma and two interleaved chroma rows per tile there, clipping partial edges. The chroma starts after **all** 4N luma rows. Drop the patch hold before handing that vector to the pipe. Return to base: no GPU pass. The test checks that the frame budget returns to its starting use after release.
+* `365320c9d` (chunked variant). Original = base, repaint, six-draw shift, last draw offscreen, base. Revision replaces the shift with the repaint, at position 2 only. This is a constructed edit, not a five-frame excerpt. Split 2+2+1 at both extents; start each chunk with its own FFV1 process. Reuse the first and last parts as files; rebuild the middle part (including its unchanged neighbour). This narrow control knows the inputs are the same immutable objects and settings, not a persistent cache key. Concatenate by stream copy. Check starting keyframes and the ordered SHA-256 hashes of all compressed video packets against the selected parts. Include the full remux, codec startup and part I/O in any future timing.
+
+| Extent and file | Readback B | Staged to pipe B | Matroska B |
+|---|---:|---:|---:|
+| 1080p original, whole | 3,172,224 | 15,552,000 | 311,191 |
+| 1080p revision, whole | 56,064 | 15,552,000 | 307,242 |
+| 1080p original, chunks | 3,172,224 | 15,552,000 | 321,146 |
+| 1080p revision, chunks | 32,640 | 6,220,800 | 317,173 |
+| 4K original, whole | 12,641,280 | 62,208,000 | 672,107 |
+| 4K revision, whole | 170,496 | 62,208,000 | 663,912 |
+| 4K original, chunks | 12,641,280 | 62,208,000 | 693,561 |
+| 4K revision, chunks | 102,912 | 24,883,200 | 685,247 |
+
+Readback means logical bytes of newly completed slots on the candidate path, not physical transfers (this Vulkan implementation runs on the CPU) or repeated CPU reads of the held base. The first file includes the initial frame. At 4K the compact-only arm still writes 124,416,000 bytes into the pipe across the pair. Reuse cuts that to 87,091,200 but the two assembled files are about 3.2% larger, and the separately stored parts total another 964,622 bytes. These small chunks are diagnostic, not a proposed production duration. No wall time inference.
+
+After closing each file, independently rebuild and render **every** position through the full dense path. Check the decoded NV12 bytes, rate (25 fps), timestamps (0,40,80,120,160 ms), dimensions, colour tags and frame count. All 155,520,000 decoded bytes per arm matched. A separate decoded per-frame SHA-256 pass found the same pictures across arms and exactly one changed position per revision. With only the base staged, frame 1 failed at NV12 byte 1,214,781 (1080p); reusing even the changed chunk failed on revision frame 2 at the same offset. Trace runs check graph flow only. The warm revision is not a claim about cache admission, eviction, back-pressure or concurrent jobs.
+
+Reproduce separately at each pin: build release targets `pld_sparse_plan_test` and `pld-sparse-video`, run the plan test, then use the same `PQ_MVT_DIR` and `joined.sh lavapipe` command as above with a **new** output directory. Keep the software run separate from native validation. The fair speed test needs a dense direct readback control, an equal chunk policy on both arms, the same job boundaries and a workload whose edits defeat this shortcut.
