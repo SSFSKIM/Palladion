@@ -28,9 +28,23 @@ import math
 from fractions import Fraction
 
 from palladion import expr as X
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
 from .animation import Animation, Change, played
+
+
+class LiveMemberRefused(DiagnosticError, NotImplementedError):
+    """A member of an animation group that reads live state outside the group's whole
+    window (MANIM_FORM_UNSUPPORTED), at the member's line."""
+
+
+def _written(a) -> str:
+    """How a refusal spells an animation as the author wrote it: `mob.animate...` for an
+    `.animate` chain, else its class with its arguments elided."""
+    name = type(a).__name__
+    return "mob.animate..." if name == "AnimationBuilder" else f"{name}(...)"
+
 
 DEFAULT_LAGGED_START_LAG_RATIO = 0.05
 
@@ -271,11 +285,19 @@ class AnimationGroup(Animation):
         s, e = (_exact(x) for x in self.timings[k])
         if (s == 0 and e == self.max_end_time and (self._linear() or _inside(self.rate_func))) or not _live(c):
             return
-        raise NotImplementedError(
-            f"{type(self.animations[k]).__name__}, a member of {type(self).__name__}, writes {c.prop} from state it "
-            "reads live, and the group holds what it wrote outside its window (before it begins, what it wrote at "
-            "the group's start; after, what it wrote last), which one clip of the group cannot read back: put the "
-            "member beside the group in a Parallel, or give it the group's whole window")
+        from palladion.expr import call_site
+
+        member, group = _written(self.animations[k]), type(self).__name__
+        others = ", ".join(_written(a) for i, a in enumerate(self.animations) if i != k)
+        site = getattr(self.animations[k], "site", None)
+        file, line = site[:2] if site is not None and site[1] > 0 else call_site()
+        raise LiveMemberRefused(
+            "MANIM_FORM_UNSUPPORTED",
+            f"{type(self.animations[k]).__name__}, a member of {group}, writes {c.prop} from state it reads live, and "
+            "the group holds what it wrote outside its window (before it begins, what it wrote at the group's start; "
+            "after, what it wrote last), which one clip of the group cannot read back. Put the member beside the "
+            f"group in a Parallel: `Parallel({group}({others}), {member})` in place of the {group}, the member as "
+            "written", file, line)
 
     def _composed(self, ws: list):
         """The value of one property under its writers `ws` ((member index, change), in
