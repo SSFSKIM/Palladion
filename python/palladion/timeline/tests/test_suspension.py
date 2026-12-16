@@ -654,7 +654,7 @@ def test_a_short_item_reading_an_objects_place_builds_while_only_its_member_move
         a.add(b)
         at = (a if read == "owner" else b).node.read_world(12)
         line = PL.Line(np.zeros(3), np.array([at, 1.0, 0.0], dtype=object), key="held")
-        s = _faded_beside(line, b.animate(run_time=1).shift(C.UP), run_time=0.5, mobjects=(a,))
+        s = _faded_beside(line, b.animate(run_time=1).shift(C.RIGHT), run_time=0.5, mobjects=(a,))
         if ok:
             assert not _held(s, line)
         else:
@@ -684,10 +684,27 @@ def test_a_value_followed_through_another_object_moves_only_where_its_source_mov
 
 
 def test_a_path_reading_whether_another_object_shows_is_held_over_its_removal() -> None:
-    """Presence steps the other object's visibility at the shorter FadeOut's end, inside the fade."""
+    """Presence steps the other object's visibility at the shorter FadeOut's end, inside the fade;
+    a removal in a later play leaves a short fade beside a wait nothing that moves, and it builds."""
     import palladion as PL
 
-    other = PL.Square()
-    line = PL.Line(np.zeros(3), np.array([other.node.read("visible", 0), 1.0, 0.0], dtype=object), key="held")
-    s = _faded_beside(line, PL.FadeOut(other, run_time=0.5), run_time=1.0, mobjects=(other,))
-    assert _held(s, line)
+    for later in (False, True):
+        other = PL.Square()
+        line = PL.Line(np.zeros(3), np.array([other.node.read("visible", 0), 1.0, 0.0], dtype=object), key="held")
+        if later:
+            s = _faded_beside(line, TL.Wait(1.0), run_time=0.5, mobjects=(other,),
+                              after=(PL.FadeOut(other, run_time=0.5),))
+            assert not _held(s, line)
+        else:
+            s = _faded_beside(line, PL.FadeOut(other, run_time=0.5), run_time=1.0, mobjects=(other,))
+            assert _held(s, line)
+
+
+def test_a_short_item_reading_a_flex_items_place_builds_where_no_pose_moves_it() -> None:
+    import palladion as PL
+
+    a, b = PL.Square(), PL.Circle()
+    box = PL.Flex(a, b)
+    line = PL.Line(np.zeros(3), np.array([b.node.read_world(12), 1.0, 0.0], dtype=object), key="held")
+    s = _faded_beside(line, TL.Wait(1.0), run_time=0.5, mobjects=(box,))
+    assert not _held(s, line)

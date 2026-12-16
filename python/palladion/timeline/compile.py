@@ -2682,9 +2682,11 @@ class Compiler(PresenceMixin):
         frame, each where the layout may move it; a box's nodes, each with its path operations,
         its own geometry's expressions and its transform below the frame (a warp's up to the
         world, a curve's linear part above the frame too). A value moves where an updater
-        steps it, presence steps it, an animation the tree does not order against `item` (or
+        steps it, an animation or a presence step the tree does not order against `item` (or
         `item` itself) writes it, or what its own expressions read moves, read by read; the
-        scene's time and a runtime input always move, and so does a trail's drawn window.
+        scene's time and a runtime input always move, and so does a trail's drawn window; the
+        layout moves a node only where a pose of the scene re-chooses it or sets a container
+        above it.
         Where nothing moves, following is holding (`_freeze_plan` writes no warp, G1 counts
         nothing)."""
         from palladion.core import nodes as N
@@ -2693,7 +2695,7 @@ class Compiler(PresenceMixin):
         from .presence import _subtree
 
         stepped = self.__dict__.get("_stepped", set())
-        presence = {id(t) for t in getattr(self, "presence_trackers", ())}
+        presence = self.__dict__.get("_presence_writers", {})
         poses = getattr(self.core, "_layout_poses", ())
         stack: list = []
         values: set = set()
@@ -2708,9 +2710,10 @@ class Compiler(PresenceMixin):
             if prop is None or not has(n, prop) or (id(n), prop) in values:
                 return False
             values.add((id(n), prop))
-            if (id(n), prop) in stepped or id(n) in presence or (prop == "visible" and n.clips("visible")):
+            if (id(n), prop) in stepped:
                 return True
-            if any(w is item or not self._ordered(w, item) for w in self.leaf_writers.get((id(n), prop), ())):
+            writers = (*self.leaf_writers.get((id(n), prop), ()), *presence.get((id(n), prop), ()))
+            if any(w is item or id(w) not in self.places or not self._ordered(w, item) for w in writers):
                 return True
             if prop != "geometry":
                 push(n.base(prop))
@@ -2725,7 +2728,11 @@ class Compiler(PresenceMixin):
         def placed(n) -> bool:
             if n.avoid is not None:
                 return any(q.container is n and not q.sets for q in poses)
-            return isinstance(n.parent, N._Container)
+            above, m = set(), n.parent
+            while m is not None:
+                above.add(id(m))
+                m = m.parent
+            return isinstance(n.parent, N._Container) and any(id(q.container) in above for q in poses if q.sets)
 
         def world(n, frame) -> bool:
             while n is not None and n is not frame:
