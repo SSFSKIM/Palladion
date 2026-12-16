@@ -95,6 +95,10 @@ static_assert(offsetof(TailArgs, first_page) == ArgsBlock::offset::firstPage && 
 static_assert(offsetof(Report, samples) == 16 && offsetof(Report, layers) == 32 && offsetof(Report, truncated) == 36);
 
 // The shared report and per-dispatch origin must fit alongside all eight handles on both targets.
+using PairedBlock = shaders::push::view_paired_shallow::gScene;
+static_assert(sizeof(abi::Resolve) == PairedBlock::size);
+static_assert(offsetof(abi::Resolve, draws) == PairedBlock::offset::retained);
+static_assert(offsetof(abi::Resolve, depth) == PairedBlock::offset::outDepth);
 using ResolveBlock = shaders::push::view_shallow::gScene;
 static_assert(sizeof(abi::Resolve) == ResolveBlock::size && sizeof(abi::Resolve) <= gpu::kPushBytes);
 static_assert(offsetof(abi::Resolve, report) == ResolveBlock::offset::report);
@@ -306,7 +310,7 @@ void prepare_step(const CpuContext& c) {
   const auto& v = frame(c.frame).view3d;
   const U k = c.nodes.front()->params[2].u;
   const auto capacity = capture ? c.sizes.output_bytes[0][1] : c.sizes.slots[Nodes];
-  Report report{{0, U(capacity / 4)}, {0, capture ? 16u : U(c.sizes.output_bytes[0][4] / 4)}, 0, 0, {}};
+  Report report{{0, U(capacity / 4)}, {0, capture ? 0u : U(c.sizes.output_bytes[0][4] / 4)}, 0, 0, {}};
   if (!capture) {
     const auto q = pages(c.sizes);
     for (U i = 0; i < 4; ++i) report.queues[i].capacity = 2 * q.tickets[i];
@@ -482,6 +486,88 @@ void record(RecordContext& c, bool requested) {
   e->end();
 }
 
+// Private two-node trial. Only initialized heads and counts are copied.
+// Dynamic build prepends its own links, and both resolvers follow the
+// tagged terminator into the same immutable fragment pool.
+void setup_pair(Executable& x, bool capture) {
+  x.plan = [normal = x.plan, capture](auto nodes, const auto& pc) {
+    auto f = normal(nodes, pc);
+    auto& init = f.passes[ClearHeads];
+    if (capture) {
+      f.recyclable = false;
+      f.capacities = {"nodes"};
+      auto target = f.slots[RasterExtent];
+      f.slots.resize(Slot::Readback + 1);
+      f.slots.push_back(target);
+      init.uses[0].slot = SlotRef::output(Port::Main, 0);
+      auto& uses = f.passes[Build].uses;
+      uses.erase(uses.begin() + 5, uses.begin() + 7);  // no opaque reads
+      uses[5].slot = SlotRef::output(Port::Main, 0);
+      uses[7].slot = SlotRef::output(Port::Main, 1);
+      uses[8].slot = SlotRef::own(U(f.slots.size() - 1));
+      f.passes = {init, f.passes[InitCounters], f.passes[Build], f.passes[ReportPools]};
+    } else {
+      init.name = "seed heads and counts";
+      init.kind = Copy;
+      init.uses.insert(init.uses.begin(), UseTemplate{SlotRef::input(0, 0, 0), Read, gpu::kStageCopy});
+      for (auto pass : {Resolve, Tail})
+        f.passes[pass].uses[0].slot = SlotRef::input(0, 0, 1);
+    }
+    return f;
+  };
+  if (capture) {
+    x.outputs = [](const SizeContext& c) {
+      const Bytes pixels = Bytes(c.width) * c.height;
+      auto count = c.learned.front().value_or(pixels);
+      if (count > UINT32_MAX / 8 - gpu::kBumpInFlight) count = 1;  // refused by sizes
+      return std::vector<std::vector<Bytes>>{{pixels * 8, count * 32}};
+    };
+    x.judge = [](U, std::span<const std::span<const std::byte>> words) {
+      Report r{};
+      if (words.size() && words[0].size() == sizeof r) std::memcpy(&r, words[0].data(), sizeof r);
+      Judgement j;
+      if (!r.nodes.capacity) j.overflowed(0, UINT64_MAX);
+      else if (r.nodes.overflowed(gpu::BumpForm::Guarded))
+        j.overflowed(0, r.nodes.demand(gpu::BumpForm::Guarded) / 8);
+      return j;
+    };
+  }
+  x.sizes = [normal = x.sizes, capture](const SizeContext& c) {
+    Sizes s;
+    if (!capture) s = normal(c);
+    if (!s.error.empty()) return s;
+    const auto& f = frame(c.frame);
+    const auto& v = f.view3d;
+    const Bytes pixels = Bytes(c.width) * c.height;
+    if (capture) {
+      const auto& p = c.nodes.front()->params;
+      const Bytes n = c.learned.front().value_or(pixels);
+      if (p[0].hash != f.source->view->hash || p[1].hash != f.source->scene3->hash ||
+          p[2].u != 0 || c.width != f.width || c.height != f.height || !pixels || pixels > UINT32_MAX / 2 ||
+          !n || n > UINT32_MAX / 8 - gpu::kBumpInFlight ||
+          (c.slot_bytes_limit && std::max(n * 32, pixels * 8) > c.slot_bytes_limit)) {
+        s.error = "static list requires matching frame and contiguous guarded pools";
+        return s;
+      }
+      s.slots = {sizeof(StepUniforms), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
+                 v.curves.size() * sizeof(float), v.words.size() * sizeof(U), 0,
+                 sizeof(Report), sizeof(Report), sizeof(Report), 0};
+      s.counts = {{"pixels", pixels, c.width}, {"transparent", 0, std::nullopt}};
+    } else {
+      s.slots[Draws] += sizeof(StepUniforms);
+    }
+    if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit)
+      s.error = "static pair needs contiguous streams";
+    const bool glyphs = capture == trial::cards(v);
+    if (!glyphs) s.slots[Glyphs] = s.slots[Curves] = s.slots[Words] = 0;
+    Bytes tris = glyphs ? v.glyphs.size() * 2 : 0;
+    for (U i : v.translucent)
+      if (capture == trial::fixed(v, i)) tris += f.mesh(i).index_count / 3;
+    s.counts.back().total = tris;
+    return s;
+  };
+}
+
 }  // namespace
 
 static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts,
@@ -562,6 +648,33 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   std::string error;
   if (!r.add_implementation(i, &error)) throw std::logic_error(error);
   if (!r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
+}
+
+void trial::register_pair(graph::Registry& r, ViewStorage storage) {
+  std::string error;
+  auto view = *r.kind("engine.view3d");
+  NodeKind base;
+  base.id = source;
+  base.params = view.params;
+  base.stage = Stage::Data;
+  base.output = graph::fixed(ProductType{});
+  view.id = paired;
+  view.reuse = Reuse::Frame;
+  PortDecl data;
+  data.name = "retained";
+  view.inputs = {data};
+  Component heads, nodes;
+  heads.name = "index";
+  nodes.name = "links";
+  heads.kind = nodes.kind = gpu::SlotKind::Bytes;
+  heads.record_bytes = 8;
+  nodes.record_bytes = 32;
+  if (!r.add_kind(base, &error) || !r.add_kind(view, &error) ||
+      !r.add_form({form, {heads, nodes}, ""}, &error)) throw std::logic_error(error);
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    register_variant(r, cls, ViewStorage::Stored, CountLinks::Requested, source);
+    register_variant(r, cls, storage, CountLinks::Requested, paired);
+  }
 }
 
 void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts) {

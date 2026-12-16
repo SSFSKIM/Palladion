@@ -42,7 +42,7 @@ inline void register_undeclared(graph::Registry& r) {
 
 // Inspect the physical bindings the resolve actually sees, not the number of
 // logical declarations. Retrying can change the size of only some views.
-inline void check_scratch(const graph::Instance& instance, bool control, unsigned expected_sizes = 1) {
+inline void check_scratch(const graph::Instance& instance, bool control, unsigned expected_sizes = 1, unsigned extra = 0) {
   const auto& u = instance.units.front();
   std::set<std::uint32_t> heads, nodes, counters;
   std::set<std::uint64_t> head_sizes, node_sizes;
@@ -72,7 +72,7 @@ inline void check_scratch(const graph::Instance& instance, bool control, unsigne
     check(3, "nodes", nodes, node_sizes);
     counters.insert(physical(4));
   }
-  ASSERT_EQ(views, u.judged.size());
+  ASSERT_EQ(views + extra, u.judged.size());
   ASSERT_GT(views, 0u);
   std::cout << (control ? "undeclared" : "declared") << " scratch: views=" << views << " planes=" << heads.size()
             << " plane sizes=" << head_sizes.size() << " node pools=" << nodes.size()

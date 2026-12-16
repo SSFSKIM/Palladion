@@ -21,6 +21,7 @@
 #include "forecast.h"
 #include "cold.h"
 #include "../src/pool_bounds.h"
+#include "../src/static.h"
 #include "scratch.h"
 #include "store.h"
 #include "palladion/graph/forms.h"
@@ -720,6 +721,26 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
   inst = std::move(retrying);
 }
 
+// A frame-local data edge, never a history hit. Same step keys, ordered
+// composite, output and opening ID walk as build_today without overlays.
+BuildResult shared_graph(const scene::FrameDescription& desc, const RegistrySnapshot& registry) {
+  GraphBuilder b(registry);
+  const auto& v = *desc.view;
+  const auto& s = *desc.scene3;
+  const auto params = [&](U k) { return Params{Value::of(v.hash), Value::of(s.hash), Value::u32(k)}; };
+  auto fixed = b.add(trial::source, params(0));
+  std::vector<Input> views, overlays;
+  for (U k = 0; k < scene::scene3_steps(desc); ++k) {
+    views.push_back(Input::of(b.add(trial::paired, params(k), {{Input::of(fixed)}})));
+    overlays.push_back(Input::absent());
+  }
+  auto picture = b.add("engine.composite", {Value::f32s(v.background), Value::f32s(v.frame_size)}, {views, overlays});
+  b.picture(picture);
+  b.root(RootKind::Output, b.add(output_kind_id(OutputKind::Rgba8), {}, {{Input::of(picture)}}));
+  b.root(RootKind::Ids, picture);
+  return b.build();
+}
+
 void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
                const std::shared_ptr<const scene::FrameDescription>& source,
                const ResourceFn& resources, TestStore& meshes, ShapeCache& shapes, const Overlay& y,
@@ -733,7 +754,11 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.previous) ASSERT_NE(cycle.history, nullptr);
   const auto storage = cycle.enabled ? ViewStorage::Recyclable : ViewStorage::Stored;
   const auto counts = cycle.requested ? CountLinks::Requested : CountLinks::Granted;
-  if (cycle.fail != UINT32_MAX) {
+  if (cycle.share) {
+    ASSERT_TRUE(cycle.requested && !cycle.history && !cycle.capacity_only);
+    ASSERT_TRUE(std::ranges::all_of(desc.overlay, [](const auto& o) { return o->draws.empty(); }));
+    trial::register_pair(r, storage);
+  } else if (cycle.fail != UINT32_MAX) {
     ASSERT_TRUE(!cycle.history && cycle.fail < steps);
     ASSERT_NO_FATAL_FAILURE(register_short_view(r, cycle.fail, storage));
   } else if (cycle.previous && !cycle.history->size()) {
@@ -785,7 +810,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ASSERT_TRUE(resolved) << why;
   TodayRoots roots{{OutputKind::Rgba8}, false, true};
   if (cycle.capacity_only) roots.outputs.clear();
-  const auto built = build_today(desc, *registry, roots);
+  const auto built = cycle.share ? shared_graph(desc, *registry) : build_today(desc, *registry, roots);
   ASSERT_TRUE(built.graph) << built.errors.front().to_string();
   const auto canon = canonical(*built.graph);
   const auto plan = lower(canon.shape, *resolved, *registry);
@@ -795,15 +820,17 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   LocalCapacityTable capacities;
   // A wiring test, not the overflow test. A non-fitting report fails this control.
   const auto impl = view_implementation(d.deviceClass(), counts);
-  capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
-  capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
+  const char* view_kind = cycle.share ? trial::paired : "engine.view3d";
+  if (cycle.share) capacities.learn({trial::source, impl, "nodes", resolved->key}, count * 16);
+  capacities.learn({view_kind, impl, "nodes", resolved->key}, count * 16);
+  capacities.learn({view_kind, impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
   // are separate tests. No more than one ticket per pixel.
   // Roughly twice the 8,427–8,468 tickets measured on this 320px W-3d
   // camera on Metal. Classification uses raw links before masks and
   // deduplication, not the visible layer count.
-  capacities.learn({"engine.view3d", impl, "tail32", resolved->key}, 16'384);
-  capacities.learn({"engine.view3d", impl, "tail128", resolved->key}, 512);
+  capacities.learn({view_kind, impl, "tail32", resolved->key}, 16'384);
+  capacities.learn({view_kind, impl, "tail128", resolved->key}, 512);
   regions::Producers data;
   {
     regions::WorkerScope scope(nullptr, &shapes);
@@ -837,9 +864,9 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ASSERT_TRUE(a.frame) << a.what;
   result = {};
   result.initial_bytes = inst.instance->units.front().reservation.total();
-  result.node_pool = {"engine.view3d", impl, "nodes", resolved->key};
+  result.node_pool = {view_kind, impl, "nodes", resolved->key};
   const auto& u = inst.instance->units.front();
-  ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc));
+  ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc) + cycle.share);
   {
     U split = 0;
     for (const auto& site : u.passes) {
@@ -856,7 +883,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
       if (pass.name == "resolve" && site.chunk.index == 0 && site.chunk.count > 1) ++split;
     }
     const bool expect_split = cut || (large && d.deviceClass() == gpu::DeviceClass::AppleTile);
-    ASSERT_EQ(split, expect_split ? u.judged.size() : 0u);
+    ASSERT_EQ(split, expect_split ? scene::scene3_steps(desc) : 0u);
   }
   if (fold == Fold::Swept) {
     ASSERT_TRUE(view.local());
@@ -881,7 +908,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     const auto& unit = inst.instance->units.front();
     if (trace) {
       const U sizes = cycle.fail != UINT32_MAX && unit.judged.size() > 1 ? 2 : 1;
-      ASSERT_NO_FATAL_FAILURE(testing::check_scratch(*inst.instance, control, sizes));
+      ASSERT_NO_FATAL_FAILURE(testing::check_scratch(*inst.instance, control, sizes, cycle.share));
     }
     UnitOutcome out;
     U id_segment = UINT32_MAX;
@@ -1463,7 +1490,64 @@ void validated(Control check, bool intervals = false) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+// Disocclusion and both sides of the draw-ID tiebreak in the same pixel.
+// Only an interior sample moves. A static list clipped at the opening,
+// an endpoint-only classifier, and a final-pose pick must all fail here.
+void check_ties(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const auto shot = testing::pressure(width, height, 1, 1);
+  const ResourceFn res = [&](const ir::Hash&) { return std::span<const std::uint8_t>(shot.mesh); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  for (U behind : {1u, 48u}) {
+    scene::DescriptionBuilder b;
+    b.view(*shot.frame->view);
+    auto draw = shot.frame->scene3->draws.front();
+    draw.model.front()[0] = draw.model.front()[5] = .125f;
+    draw.material.base_color = {1,0,0,.5f};
+    for (U i = 0; i < behind; ++i) {
+      draw.entity = i + 1;
+      b.draw3(draw);
+    }
+    auto opaque = draw;
+    opaque.entity = 70;
+    opaque.translucent = false;
+    opaque.material.base_color = {0,1,0,1};
+    opaque.model.resize(steps, draw.model.front());
+    opaque.model[3][12] = 24;
+    b.draw3(opaque);
+    draw.material.base_color = {0,0,1,.5f};
+    draw.entity = 71;
+    b.draw3(draw);
+    draw.model.resize(steps, draw.model.front());
+    for (U k = 1; k < steps; ++k) draw.model[k][12] = 48;
+    draw.material.base_color = {1,1,1,.5f};
+    draw.entity = 72;
+    b.draw3(draw);
+    b.overlay_step({});
+    const auto source = b.finish();
+    ASSERT_FALSE(scene::validate_description(*source, steps).has_errors());
+    Result fresh, shared;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, source, res, cache, shapes, {}, fresh, Fold::Whole,
+                                      Arithmetic::Pinned, false, false, {.requested = true}));
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, source, res, cache, shapes, {}, shared, Fold::Whole,
+                                      Arithmetic::Pinned, false, false,
+                                      {.enabled = true, .requested = true, .group_limit = 16, .share = true}));
+    EXPECT_EQ(fresh.work.view_draws - shared.work.view_draws, (steps - 1) * (behind + 1));
+    if (trace) continue;
+    compare_pixels(fresh, shared);
+    ASSERT_EQ(fresh.linear, shared.linear);
+    const U i = (height / 2) * width + width / 2;
+    EXPECT_EQ(shared.entity[i], 72u);
+    // Opening: (.5,.75,.75), six steps (0,.5,.5), one reveal (r,0,.5).
+    // r=.25 for one red; .5 after the half round for 48.
+    EXPECT_EQ(shared.linear[i*4], std::bit_cast<U>(behind == 1 ? .09375f : .125f));
+    EXPECT_EQ(shared.linear[i*4+1], std::bit_cast<U>(.46875f));
+    EXPECT_EQ(shared.linear[i*4+2], std::bit_cast<U>(.53125f));
+  }
+}
+
 void check_shared(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  ASSERT_NO_FATAL_FAILURE(check_ties(d, trace));
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   TestStore cache(d);
