@@ -144,6 +144,28 @@ void lighting(const Crop& c) {
     compare("tangent",q(Policy::tangent),base,opening);
     compare("fine",q(Policy::fine),base,opening);
 }
+// Frozen selection from projected geometry only. At five evenly spaced
+// sweep phases choose the top and bottom of the union at two x fractions.
+Crop band(int k,bool bottom){
+    Scene s{true,k+.5};
+    auto geometry=mesh(s,s.k<drop);
+    auto cam=s.camera();
+    Box bounds;
+    for(auto &f:geometry) for(auto &p:{f.a.p,f.b.p,f.c.p}) bounds.add(cam.project(p));
+    double x=bounds.x0+(bounds.x1-bounds.x0)*(bottom?.707:.293);
+    double y=bottom?-1e9:1e9;
+    for(auto &f:geometry){
+        Projection triangle(f,cam);
+        for(int i=0;i<3;i++){
+            auto a=triangle.p[i],b=triangle.p[(i+1)%3];
+            if((a.x>x)==(b.x>x)) continue;
+            double at=a.y+(b.y-a.y)*(x-a.x)/(b.x-a.x);
+            y=bottom?max(y,at):min(y,at);
+        }
+    }
+    assert(x>=2 && x<1918 && y>=2 && y<1078);
+    return {string(bottom?"bottom":"top")+to_string(k),true,int(x)-2,int(y)-2,k-2,4};
+}
 int main(int argc,char**argv){
     if(argc<2) return 2;
     if(string(argv[1])=="face"){
@@ -160,7 +182,10 @@ int main(int argc,char**argv){
     }
     int space=argc>=3?stoi(argv[2]):16, time=argc>=4?stoi(argv[3]):128;
     assert(space>=8 && time>=8);
-    if(string(argv[1])=="custom"){
+    if(string(argv[1])=="bands"){
+        for(int k:{36,108,180,252,324})
+            for(bool bottom:{false,true}) study(band(k,bottom),space,time);
+    } else if(string(argv[1])=="custom"){
         // custom space time disc|washer x y local-first length
         if(argc!=9) return 2;
         Crop c{"custom",string(argv[4])=="washer",stoi(argv[5]),stoi(argv[6]),stoi(argv[7]),stoi(argv[8])};
