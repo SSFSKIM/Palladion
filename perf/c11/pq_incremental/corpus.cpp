@@ -81,6 +81,7 @@ struct Work {
 struct Study {
   ThreadPool pool{1};
   StripBuilder builder{pool}, reference{pool};
+  LocalRows direct{pool};
   StripBuffer base, patch, oracle, prior;
   std::optional<Rank> rank;
   std::unique_ptr<Input> pinned;
@@ -118,6 +119,7 @@ struct Study {
     auto input = memory(*current);
     Work candidate, dense;
     Change change;
+    Rows rows;
     std::string route;
     long long proof = 0, build = 0;
     size_t cleared = 0, local_temp = 0;
@@ -151,26 +153,24 @@ struct Study {
         build = now()-decision;
         candidate.count(base, &base);
       } else {
-        StripBuffer local;
         if (plan->route == Route::Same) {
           route = "same";
         } else {
           rank.emplace(base.tiles.size()/4, plan->dirty);
           if (plan->route == Route::Local) {
             route = "local";
-            builder.build(plan->selected, {}, local);
-            debt += local.stats.segments;
-            patch = compact(local, plan->dirty);
+            patch = direct.assemble(*plan, rows);
+            debt += patch.stats.segments;
           } else {
             route = "repaint";
             patch = override_tiles(builder, *plan, base, list);
           }
         }
         retained = memory(patch) + (rank ? cap(rank->blocks) : 0);
-        local_temp = memory(local)+cap(plan->selected.draws)+cap(plan->dirty);
+        local_temp = rows.temp+cap(plan->columns)+cap(plan->selected.draws)+cap(plan->dirty);
         build = now()-decision;
         if (rank) {
-          candidate.count(patch, route == "local" ? &local : nullptr);
+          candidate.count(patch, &patch);
           candidate.wire += 8*rank->blocks.size();
           for (size_t k = 0; k < plan->dirty.size(); ++k)
             cleared += !patch.tiles[4*k+1] && base.tiles[4*plan->dirty[k]+1] != 0;
@@ -199,7 +199,9 @@ struct Study {
     dense.print();
     candidate.print();
     std::cout << ',' << change.reason << ',' << change.old_dirty << ',' << change.new_dirty
-              << ',' << change.geom << ',' << change.probes << ',' << change.outline;
+              << ',' << change.geom << ',' << change.probes << ',' << change.outline
+              << ',' << rows.strips << ',' << rows.sweeps << ',' << rows.total_sweeps
+              << ',' << rows.emitted << ',' << direct.workspace();
     std::cout << '\n';
     if (!valid) {
       pinned.reset();
@@ -231,7 +233,7 @@ int main(int argc, char** argv) try {
           (!edit || first+int64_t(n) <= edit->scene->duration()), "range");
   Study trial(h, mode == "pixels");
   std::cout << "arm,pos,key,route,age,draws,eval_ns,expand_ns,proof_ns,plan_ns,dense_ns,input,recipe,retained,temp,clear"
-               ",dseg,dgrid,dtiles,docc,dcmd,dwire,dcomplex,seg,grid,tiles,occ,cmd,wire,complex,reason,old_dirty,new_dirty,geom,probes,outline\n";
+               ",dseg,dgrid,dtiles,docc,dcmd,dwire,dcomplex,seg,grid,tiles,occ,cmd,wire,complex,reason,old_dirty,new_dirty,geom,probes,outline,strips,sweeps,total_sweeps,emitted,workspace\n";
   for (int i = first; i < first+n; ++i) try {
     if (edit) trial.reset();
     trial.step(original, i, edit ? "seed" : "sequence");

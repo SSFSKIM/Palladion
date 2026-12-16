@@ -1,4 +1,23 @@
-add_executable(pq-corpus EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/corpus.cpp")
+# Test-only access to the stock preparation and per-row methods. No patching
+# the library, compiler visibility tricks, or second raster implementation.
+set(t0 "${CMAKE_SOURCE_DIR}/cpp/render/tier0/src")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${t0}/strips.cpp")
+file(SHA256 "${t0}/strips.cpp" digest)
+if(NOT digest STREQUAL "96f91d62aaef09d822225f6aaa4cc7501b826b44427d6023db89ad5df8cdf878")
+  message(FATAL_ERROR "Private row survey requires the pinned Tier 0 source")
+endif()
+file(READ "${t0}/strips.cpp" src)
+string(FIND "${src}" "namespace {" start)
+string(FIND "${src}" "  void build(const DisplayList&" end)
+math(EXPR len "${end} - ${start}")
+string(SUBSTRING "${src}" ${start} ${len} slice)
+string(REPLACE "struct StripBuilder::Impl" "struct LocalRows::Impl" slice "${slice}")
+string(REPLACE "double now_ms()" "[[maybe_unused]] double now_ms()" slice "${slice}")
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/pq-rows.inc" CONTENT "${slice}\n};\n" @ONLY)
+
+add_executable(pq-corpus EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/corpus.cpp"
+                                         "${CMAKE_CURRENT_LIST_DIR}/rows.cpp")
+target_include_directories(pq-corpus PRIVATE "${CMAKE_BINARY_DIR}" "${t0}")
 target_compile_options(pq-corpus PRIVATE -Wall -Wextra -ffp-contract=off)
 target_link_libraries(pq-corpus PRIVATE pld_eval pld_render_tier0_overlay)
 set_target_properties(pq-corpus PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

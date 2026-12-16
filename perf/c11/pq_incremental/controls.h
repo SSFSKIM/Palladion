@@ -1,5 +1,6 @@
 #pragma once
 #include "oracle.h"
+#include "rows.h"
 
 namespace palladion::pq {
 // Catch stale pixels after insertion/removal, lost edge-only neighbors,
@@ -7,6 +8,7 @@ namespace palladion::pq {
 inline void controls() {
   ThreadPool pool(1);
   StripBuilder builder(pool);
+  LocalRows direct(pool);
   curve::Path box;
   box.move_to({0,0}).line_to({17,0}).line_to({17,10}).line_to({0,10}).close();
   auto at = [&](float x, float y, unsigned id) {
@@ -22,7 +24,12 @@ inline void controls() {
     StripBuffer patch;
     std::optional<Rank> rank;
     if (!p->dirty.empty()) {
-      patch = override_tiles(builder, *p, base, next.list);
+      auto full = override_tiles(builder, *p, base, next.list);
+      Rows stats;
+      patch = direct.assemble(*p, stats);
+      require(patch.same_content(full), "direct packing changed strip bytes");
+      require(stats.grid == p->dirty.size(), "built CPU headers outside patch");
+      require(stats.strips < size_t(base.tiles_y), "swept rows outside patch");
       rank.emplace(base.tiles.size()/4, p->dirty);
     }
     verify(fresh(builder, next.list), base, patch, rank ? &*rank : nullptr, true, pool, true);

@@ -58,19 +58,17 @@ struct Rank {
   static_assert(sizeof(Block) == 8);
   std::vector<Block> blocks;
   explicit Rank(size_t cells, const std::vector<unsigned>& ids) : blocks((cells + 31) / 32) {
-    for (unsigned i : ids) blocks.at(i / 32).mask |= 1u << (i % 32);
+    for (size_t k = 0; k < ids.size(); ++k) {
+      unsigned i = ids[k];
+      if (i >= cells || (k && ids[k-1] >= i)) throw std::runtime_error("unsorted rank");
+      blocks[i/32].mask |= 1u << (i%32);
+    }
     unsigned n = 0;
     for (auto& b : blocks) {
       b.before = n;
       n += std::popcount(b.mask);
     }
     require(n == ids.size(), "duplicate tile");
-    size_t k = 0;
-    for (unsigned i = 0; i < cells; ++i) {
-      bool set = k < ids.size() && ids[k] == i;
-      require(find(i) == (set ? int(k) : -1), "bad rank");
-      k += set;
-    }
   }
   int find(unsigned i) const {
     auto b = blocks[i / 32];
@@ -79,6 +77,31 @@ struct Rank {
     return int(b.before + std::popcount(b.mask & (bit - 1)));
   }
 };
+
+inline void append_tile(StripBuffer& b, std::vector<unsigned>& slots, const uint32_t* h,
+                        const std::vector<uint32_t>& commands, const std::vector<uint32_t>& data,
+                        const std::vector<Paint>& paints) {
+  unsigned i = unsigned(b.tiles.size()/4);
+  b.tiles.insert(b.tiles.end(), {unsigned(b.commands.size() / 2), h[1], 0, h[3]});
+  (h[3] ? b.complex : b.simple).push_back(i);
+  for (unsigned j = h[0]; j < h[0] + h[1]; ++j) {
+    unsigned c = commands[2*j], p = c >> 16, op = c & 15u;
+    auto& local = slots.at(p);
+    if (local == ~0u) {
+      local = unsigned(b.paints.size());
+      b.paints.push_back(paints.at(p));
+    }
+    b.commands.push_back((local << 16) | (c & 65535u));
+    b.commands.push_back(op == kOpFill ? 0 : unsigned(b.data.size()));
+    if (op != kOpFill) {
+      require(op == kOpAlpha || op == kOpMask, "unknown op");
+      unsigned n = (1 + ((c >> 10) & 63u) - ((c >> 4) & 63u)) * (op == kOpMask ? 8 : 2);
+      size_t off = h[2] + commands[2*j+1];
+      require(off + n <= data.size(), "command data");
+      b.data.insert(b.data.end(), data.begin() + off, data.begin() + off + n);
+    }
+  }
+}
 
 // Build a stand-alone, ordinary one-tile-wide strip. Preserve local x,
 // masks, paint order, complex bits and samples. The shader need not know
@@ -96,25 +119,7 @@ inline StripBuffer compact(const StripBuffer& s, const std::vector<unsigned>& id
   std::vector<unsigned> slots(s.paints.size(), ~0u);
   for (unsigned i = 0; i < ids.size(); ++i) {
     auto h = s.tiles.data() + kTileWords * ids[i];
-    b.tiles.insert(b.tiles.end(), {unsigned(b.commands.size() / 2), h[1], 0, h[3]});
-    (h[3] ? b.complex : b.simple).push_back(i);
-    for (unsigned j = h[0]; j < h[0] + h[1]; ++j) {
-      unsigned c = s.commands[2*j], p = c >> 16, op = c & 15u;
-      auto& local = slots.at(p);
-      if (local == ~0u) {
-        local = unsigned(b.paints.size());
-        b.paints.push_back(rebound ? rebound->at(p) : s.paints[p]);
-      }
-      b.commands.push_back((local << 16) | (c & 65535u));
-      b.commands.push_back(op == kOpFill ? 0 : unsigned(b.data.size()));
-      if (op != kOpFill) {
-        require(op == kOpAlpha || op == kOpMask, "unknown op");
-        unsigned n = (1 + ((c >> 10) & 63u) - ((c >> 4) & 63u)) * (op == kOpMask ? 8 : 2);
-        size_t off = h[2] + s.commands[2*j+1];
-        require(off + n <= s.data.size(), "command data");
-        b.data.insert(b.data.end(), s.data.begin() + off, s.data.begin() + off + n);
-      }
-    }
+    append_tile(b, slots, h, s.commands, s.data, rebound ? *rebound : s.paints);
   }
   return b;
 }
@@ -125,6 +130,7 @@ struct Plan {
   Route route = Route::Same;
   DisplayList selected;
   std::vector<unsigned> dirty;
+  std::vector<uint64_t> columns;  // selected draw's conservative wide columns
 };
 
 inline bool same_path(const curve::Path* x, const curve::Path* y) {
@@ -319,6 +325,7 @@ inline std::optional<Plan> decide(const Frame& base, const StripBuffer& pinned, 
       if (++log.probes > probes) return decline("intersect");
       if (rows[r] & bits) {
         result.selected.draws.push_back(d);
+        result.columns.push_back(bits);
         break;
       }
     }

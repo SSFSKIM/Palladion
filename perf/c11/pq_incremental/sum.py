@@ -40,7 +40,13 @@ with open(args.log) as f:
         t["eval_ns"] += v["eval_ns"]
         t["all_tiles"] += v["dtiles"]
         t["outline"] += v.get("outline", 0)
-        t["probes"] += v["probes"]
+        t["probes"] += v.get("probes", 0)
+        for k in ("strips", "sweeps", "total_sweeps", "emitted"):
+            t[k] += v.get(k, 0)
+        t["max_workspace"] = max(t["max_workspace"], v.get("workspace", 0))
+        if r == "local":
+            t["full_rows"] += v["dtiles"]//(30 if v["dtiles"] == 8100 else 60)
+            t["kept_cmd"] += v["cmd"]
         if r == "hold":
             continue
         t["nonhold"] += 1
