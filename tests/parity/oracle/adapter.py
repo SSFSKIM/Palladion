@@ -5,9 +5,10 @@ Run on the host, never in a test (it imports the SDK of the head under test, not
     <tools/env python3> adapter.py --head <tree>/python --adapter list|spans --cases c.jsonl --out s.jsonl \
         [--pld-ir <exe>] [--workers 16] [--clock auto|manim|exact]
 
-The scene is spelled on the clock a translated owner scene builds on: Manim's frame clock, and the exact clock only
-where the case pins an item (`--clock auto`, the default, `resolve_clock`). Every record names the clock its scene was
-spelled on (`clock`); a reading taken on the exact clock does not stand for a translation's.
+Each case's scene names its frame clock explicitly (`Scene(frame_clock=...)`), relying on no SDK default: on
+`--clock auto`, the default (`resolve_clock`), Manim's frame clock, which a play-form translation of the case's Manim
+script builds on, and the exact clock only where the case pins an item, which only the exact clock places. Every record
+names the clock its scene was spelled on (`clock`).
 
 Every case passes through three phases, each case in its own process:
 - `spell`: the script runs and builds the scene. A constructor that refuses an argument the release spelling
@@ -69,9 +70,10 @@ def setup(head: str, pld_ir: str | None) -> None:
     ST.update(head=head, pld_ir=pld_ir)
 
 
-# The clock a case is spelled on where no caller names one: the translation default, Manim's frame clock (a translated
-# owner scene builds on it), and the exact clock only where the case pins an item, which only the exact clock places
-# (`grammar.has_pin`). Every record states the clock its scene was built on (`clock`), whatever was asked.
+# The clock a case is spelled on where no caller names one ("auto"): Manim's frame clock, which a play-form translation
+# of the case's Manim script builds on, and the exact clock only where the case pins an item, which only the exact
+# clock places (`grammar.has_pin`). The scene names it explicitly, so neither the SDK's default (exact) nor the play
+# form's (manim where nothing pins) decides it. Every record states the clock its scene was built on (`clock`).
 CLOCKS = ("exact", "manim", "auto")
 DEFAULT_CLOCK = "auto"
 
