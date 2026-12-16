@@ -354,3 +354,46 @@ and out into the tail at fixed c. At α=.024, c=.85/.55/.23, all corrected
 maxima were one code. At α=.15 they were 3/2/**6**, even though plain
 peaks reached 9/10/17. At c=.55, α=.15 the adjacent error got slightly
 worse (.522→.544). The approximation is not universal.
+
+## Experiment F — how much precision has to survive an edit?
+
+**Keep an fp32 aperture control. Reject fixed 16-bit coordinates as a
+general representation.** The B and D shots alone would have missed the
+failure. [CPU results](precision.txt), da3a4aa94 jobs `precision-slit`,
+`precision-relay`, `precision-screen`. An earlier preflight refused load
+16.21 before compile. The coordinated serial-guest limit is now <18.
+
+[Single precision](single.h) starts at two separate boundaries. The shader
+model computes the angular integrals and accumulates their flux in floats.
+At the peak, use 3Fc³/(πα²g) in u coordinates instead of normalizing the
+half vector at a known mirror direction. The optional packet stores each
+of six trapezoid coordinates as a little-endian float or unsigned fixed
+point over [−R,R] before subsequent screen/relay clipping. Each arm writes
+and decodes the same format on **fresh and retained** paths. This study
+uses fp64 for discovery, clipping after decode and the final shared display
+transform. It does not establish the robustness of fp32 arrangements or
+the performance of unpacking 18-byte records.
+
+| Initial logical payload (no directory) | Screen | Relay |
+|---|---:|---:|
+| fp32 | 22,752 B | 90,168 B |
+| fixed 24 | 17,064 B | 67,626 B |
+| fixed 16 | 11,376 B | 45,084 B |
+
+726 packet comparisons (three arms × 242 hits) matched fresh bytes and
+linear bits. Even fp32 collapsed 46 initial relay pieces after rounding;
+the maximum unrounded display RMS difference to E for any fp32 packet
+was .000105 codes. All four tracks' packed RMS figures matched E to the
+reported precision for fp32 and fixed 24. Fixed 16 looked similarly good
+there, its largest continuous difference only .0114.
+
+The extra test exposes a glint through a translating vertical slit in
+the emitter. α=.002, scalar exposure ×64, no diffuse, 120 positions
+at each of two view cosines and two widths. Independent 2×4 Gauss
+over the slit with 1,024→2,048 subdivisions on its long axis. At
+20 µm width fixed 16 lost **75/120** apertures in each track. Worst
+packed error 31 codes at c=.96 and 23 at c=.35. Even at 280 µm, with
+no collapsed aperture, it cost five codes at peak. Both fp32 and fixed
+24 stayed within one here. Fixed 24 is still an experiment: the failure
+scale depends on exposure, minimum roughness, emitter extent and how
+much light gets through. A packet cannot silently change a render key.
