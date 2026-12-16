@@ -10,7 +10,7 @@
 // name and the point is not measured; a caller needing more splits the point across submissions.
 //
 // What is fitted (calibrate_cost), and why in this form:
-//  - One point per measured run. Its columns are the run's sums of the charged columns over its chunks (RunTime::
+//  - One row per point (shape, K, granularity), at its larger pass (below). Its columns are the run's sums of the charged columns over its chunks (RunTime::
 //    columns: "fixed", the dispatches; "unit", the units; each count, a per-dispatch one times the dispatches), exactly
 //    what PassSite::estimate_ps sums, so the fit and judge_runs price a run identically. Both sweep designs give such
 //    points: K equal chunks of fixed content (the total grows with K), and a fixed total split K ways (only the fixed
@@ -28,9 +28,20 @@
 //    K: a tightening, not a gate), and long shapes stay ordinary points. With none qualifying B is (i), said so. The
 //    row records (i), the pooled median, every (ii) with its standard error and whether it qualified, and the
 //    over-charge a bracket ((i) - B). With no growing shape at all there is no (i): refused by name.
-//  - Between passes: a point (shape, K, granularity) whose passes' medians differ by more than kMaxBetweenPassSpread
-//    (max over min) is refused by name, every such point listed: a device still warming prices a pass as if it were
-//    the work.
+//  - Between passes: each point enters the fit once, at the larger of its passes' corrected medians (its target,
+//    below), in the run rows and the single check alike: a pass that ran slower for a reason the sitting did not see
+//    is still work the row must cover, and the faster pass adds no row the larger does not bound. A point whose passes'
+//    medians differ by more than kMaxBetweenPassSpread (max over min) disagrees: every such point is listed by name
+//    (`disagreeing`: both passes' medians and corrected figures, and the figure it entered at), and does not by itself
+//    refuse the fit. The whole sitting is refused, each rule named, where (a) more than kMaxDisagreeingPercent of the
+//    points disagree, (b) the disagreeing points are slower in one pass more often than chance allows
+//    (same_pass_skew_refuses), or (c) a disagreeing point's larger median is kDisagreeingMedianCeilingPs or more: a
+//    device still warming, or a sitting disturbed, is not measurement. (a) and (b) judge the sitting (one run id, every
+//    artifact it wrote): CalibrationSpec::sitting where the fit is part of one, else the fit's own points. Only the
+//    same work is one point: a point whose chunks recorded other dispatch counts in another pass is another run there,
+//    and enters as its own row; a pair matched so whose run columns, chunk columns, charging, declared D or brackets
+//    differ measured different work, refused by name. A K = 1 point is a single row where either of its passes makes
+//    it one (below), held at its larger target.
 //  - Stage 1, the envelope: a linear program over the run points alone: minimise the summed charged estimate subject
 //    to estimate >= target at each point and every coefficient >= 0, solved exactly in integers (envelope_lp, exact_lp.h:
 //    no tolerance anywhere; its optimum certified), each term an exact ratio: an outlier raises only the terms that bind
@@ -65,7 +76,8 @@
 //    column constant over the sweep (indistinguishable from B) or collinear with earlier ones is left unfitted, a term
 //    the envelope prices at 0 is zero-priced, and either keeps the Cost Provisional, named. At least two passes over
 //    the sweep (the same points in each) are required, whatever CalibrationSpec::min_passes asks below that; a single
-//    pass is never Calibrated, by name. The Cost's comment
+//    pass is never Calibrated, by name; more than two are refused by name (the between-pass rule compares two, so a
+//    min_passes above 2 cannot be met). The Cost's comment
 //    names the run id and the passes (`lines` print it).
 //
 // Refused outright (no envelope, `refusal` names the first): a point not measured (its own refusal), an ineligible one
@@ -92,8 +104,12 @@
 
 namespace palladion::graph::check {
 
-/// A point whose passes over the sweep give medians further apart than this (max / min - 1) refuses the fit.
+/// A point whose passes over the sweep give medians further apart than this (max / min - 1) disagrees.
 inline constexpr double kMaxBetweenPassSpread = 0.10;
+/// (a): more disagreeing points than this percent of the points (count x 100 > this x points, in integers) refuses.
+inline constexpr std::uint64_t kMaxDisagreeingPercent = 5;
+/// (c): a disagreeing point whose larger median is this or more (1 ms) refuses.
+inline constexpr std::uint64_t kDisagreeingMedianCeilingPs = 1'000'000'000;
 /// A point is printed as tight where the fitted row (before the headroom) is within this of its target.
 inline constexpr double kTightWithin = 0.005;
 
@@ -163,6 +179,49 @@ struct PointShape {
 SweepPoint measure_point(const gpu::Device& device, const std::function<RunExecution()>& execute_once,
                          std::uint64_t extent, std::uint32_t chunks, std::uint32_t pass, const PointShape& shape);
 
+/// A point whose passes' medians differ by more than kMaxBetweenPassSpread (CostCalibration::disagreeing).
+struct PassDisagreement {
+  std::string shape;
+  std::uint32_t chunks = 0;  // K
+  RunGranularity granularity = RunGranularity::Node;
+  struct Reading {
+    std::uint32_t pass = 0;
+    std::uint64_t median_ps = 0;    // as measured: what the spread is measured on
+    std::int64_t corrected_ps = 0;  // less what the judge subtracts (min(its empty median, B) a bracket), unclamped
+  };
+  std::vector<Reading> readings;   // per pass over the sweep, in pass order
+  double spread = 0;               // the largest median over the least, less 1
+  std::uint32_t slower_pass = 0;   // the pass of the largest median (the first where several are)
+  std::uint32_t entered_pass = 0;  // the pass of the largest corrected median, which the fit took
+  std::uint64_t entered_ps = 0;    // that corrected median, clamped at 0: the row's target
+};
+
+/// One point of a sitting as its passes measured it, for judge_sitting: its identity and each pass's figures.
+struct PassPoint {
+  std::string shape;
+  std::uint32_t chunks = 0;  // K
+  RunGranularity granularity = RunGranularity::Node;
+  /// Per pass over the sweep: its median as measured (the spread is measured on it) and its corrected median (less
+  /// what the judge subtracts; the point enters a fit at its largest).
+  std::vector<PassDisagreement::Reading> readings;
+};
+
+/// The between-pass judgment of a whole sitting: its disagreeing points, and each bound's verdict.
+struct SittingVerdict {
+  std::size_t points = 0;                     // the points judged
+  std::vector<PassDisagreement> disagreeing;  // in the order given
+  /// Each bound's refusal, naming the rule; absent where it holds. (a) more than kMaxDisagreeingPercent of the points
+  /// disagree; (b) same_pass_skew_refuses over the disagreeing points, split by which of the two passes was slower;
+  /// (c) a disagreeing point's larger median is kDisagreeingMedianCeilingPs or more.
+  std::optional<std::string> a, b, c;
+  /// The pairing the bounds stand on, refused by name where it fails: the sitting compares exactly two passes over
+  /// the sweep, and each point's readings are one each of those two (a point with one reading is not a pair, and never
+  /// disagrees). Where it fails, (b) is not computed: a sign test has no even null over other than two passes.
+  std::optional<std::string> pairing;
+  bool refused() const { return pairing || a || b || c; }
+  std::string refusal() const;  // every refusing bound's text (pairing, (a), (b), (c)), "; " between; "" where none
+};
+
 /// What calibrate_cost fits, and how the result is named.
 struct CalibrationSpec {
   /// The terms fitted, by column name ("fixed", "unit", a count's name), in the order the envelope declares them. A
@@ -175,6 +234,12 @@ struct CalibrationSpec {
   std::string run_id;  // the sweep job's run, which the Cost's comment and the constant beside it name
   std::optional<gpu::DeviceClass> device_class;  // where set, a point of another class is refused
   std::size_t min_passes = 2;  // passes over the sweep a Calibrated Cost needs; below 2 it is taken as 2
+  /// The sitting's pooled between-pass verdict (judge_sitting over every point pair of the run id, across every
+  /// artifact it wrote), where the fit's points are only part of the sitting. Set, the fit takes the pairing, (a) and
+  /// (b) from it; unset, the fit judges its own points as the whole sitting (judge_sitting over them), and either way
+  /// follows the one path below. (c) is per point: always judged on the fit's own points. A runtime input, never
+  /// recorded in an artifact (calibration_spec_text omits it).
+  std::optional<SittingVerdict> sitting;
 };
 
 /// One term of the fit.
@@ -248,7 +313,26 @@ struct CostCalibration {
   std::vector<SweptRange> swept;
   /// The points the fitted row (before the headroom) meets within kTightWithin of their targets, by name.
   std::vector<std::string> tight;
+  /// The points whose passes disagree, each with both passes' figures and the one it entered at; recorded also where
+  /// the sitting is refused on them.
+  std::vector<PassDisagreement> disagreeing;
 };
+
+/// Judges a sitting's points between passes: lists every point whose passes' medians differ by more than
+/// kMaxBetweenPassSpread (max over min), with both passes' figures and the figure it enters a fit at (its largest
+/// corrected median), and gives (a), (b) and (c). (a) and (b) are judged per sitting: a sitting is one run id, so
+/// callers pass every point measured in the sitting, across every artifact that sitting wrote (every point pair of the
+/// run id), each point once with all its passes; never one fit's or one artifact's alone. (c) is judged per point. A
+/// point with fewer than two readings never disagrees. A caller fitting part of a sitting hands the verdict to each fit
+/// (CalibrationSpec::sitting); without one, calibrate_cost judges its own points as the sitting (the filter: one
+/// artifact is one sitting).
+SittingVerdict judge_sitting(std::span<const PassPoint> points);
+
+/// (b), same-pass skew over the disagreeing points, `slower_first` of them slower in one pass and `slower_second` in
+/// the other: true (refuse) where a two-sided exact sign test (binomial, p = 1/2) gives p < 0.01. Exact, in integers:
+/// with n points and k the larger count, refuse where 200 x sum_{i >= k} C(n, i) < 2^n (any n: the sums are as wide as
+/// they need). Under 8 points it never refuses.
+bool same_pass_skew_refuses(std::uint32_t slower_first, std::uint32_t slower_second);
 
 /// Pure: fits the points as the header says. CPU-testable.
 CostCalibration calibrate_cost(std::span<const SweepPoint> points, const CalibrationSpec& spec);

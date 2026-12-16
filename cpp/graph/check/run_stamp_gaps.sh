@@ -8,8 +8,9 @@
 # they never match this script's own command line. Then the GPU-quiet guard (gpu_quiet.sh: R1 a foreign palladiond,
 # R2 another Palladion binary, R3 the GPU busy; L1 its clients, logged) reads the host right before the binary starts,
 # refusing with 75, and right after it exits, still under the lock: R1 or R2 found then voids the measurement (exit 1,
-# never 75, so the gate's busy-retry covers only runs that measured nothing) and ends stamp-gaps.log with its refused line. It fails unless the case ran and passed (a skip fails), and when
-# the device said its figures are not a measurement.
+# never 75, so the gate's busy-retry covers only runs that measured nothing) and ends stamp-gaps.log with its refused
+# line (renamed stamp-gaps.refused.log where it cannot). It fails unless the case ran and passed (a skip fails), and
+# when the device said its figures are not a measurement.
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/gpu_quiet.sh"
 [ "$#" = 2 ] || { echo "usage: run_stamp_gaps.sh <graph-check binary> <out>" >&2; exit 2; }
@@ -55,9 +56,17 @@ env PALLADION_GPU_EXECUTOR="$executor" PALLADION_REQUIRE_GPU=1 PALLADION_GPU_NO_
   PALLADION_GPU_ARTIFACTS="$out" "$bin" --gtest_filter="$filter" 2>&1 | tee "$out/stamp-gaps.log" || rc=$?
 if ! gpu_quiet_read after; then
   echo "run_stamp_gaps.sh: refused: gpu-quiet after: $gpu_quiet_rule: $gpu_quiet_found" >&2
-  # The log is the measurement: its last line says it is void.
-  echo "refused: gpu-quiet after: $gpu_quiet_rule: $gpu_quiet_found" 2>/dev/null >> "$out/stamp-gaps.log" ||
-    echo "run_stamp_gaps.sh: stamp-gaps.log could not be marked refused: it is no measurement" >&2
+  # The log is the measurement: its last line says it is void, after a newline (a last line cut short never swallows
+  # it). One that cannot be marked leaves its normal path: stamp-gaps.refused.log is evidence, never fitted.
+  log="$out/stamp-gaps.log"
+  if printf '\nrefused: gpu-quiet after: %s: %s\n' "$gpu_quiet_rule" "$gpu_quiet_found" 2>/dev/null >> "$log"; then :
+  elif mv -f "$log" "$out/stamp-gaps.refused.log" 2>/dev/null; then
+    echo "run_stamp_gaps.sh: stamp-gaps.log could not be marked refused; renamed stamp-gaps.refused.log" >&2
+  elif rm -f "$log" 2>/dev/null && [ ! -e "$log" ]; then
+    echo "run_stamp_gaps.sh: stamp-gaps.log could not be marked refused or renamed; removed" >&2
+  else
+    echo "run_stamp_gaps.sh: stamp-gaps.log could not be marked refused, renamed or removed: it is no measurement" >&2
+  fi
   exit 1
 fi
 [ "$rc" = 0 ] || { echo "run_stamp_gaps.sh: the binary exited $rc" >&2; exit 1; }

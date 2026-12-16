@@ -10,7 +10,8 @@
 # R2 another Palladion binary, R3 the GPU busy; L1 its clients, logged) reads the host right before the binary starts,
 # refusing with 75, and right after it exits, still under the lock: R1 or R2 found then voids the measurement (exit 1,
 # never 75, so the gate's busy-retry covers only runs that measured nothing), and marks the artifact refused
-# (its `refused` line, calibrate_io.h). It fails unless the case ran and passed (a skip fails), when the
+# (its `refused` line, calibrate_io.h), removing it where the line does not append.
+# It fails unless the case ran and passed (a skip fails), when the
 # device said its figures are not a measurement, and when it left no complete artifact (<out>/calibrate-filter-points.txt,
 # calibrate_io.h), from which build/<preset>/bin/graph-calibrate-refit <artifact> fits the points again on any CPU.
 set -euo pipefail
@@ -62,17 +63,15 @@ art="$out/calibrate-filter-points.txt"
 if ! gpu_quiet_read after; then
   echo "run_calibrate_filter.sh: refused: gpu-quiet after: $gpu_quiet_rule: $gpu_quiet_found" >&2
   # The measurement is void: any artifact the run wrote is marked so (version 2's refused line), so no refit fits it.
-  # An append that fails (a full disk) must not leave it complete and unmarked: renamed, else removed.
+  # An append that fails (a full disk) must leave no artifact that can be fitted: it is removed.
   if [ -f "$art" ]; then
     # A leading newline: a last line left without its own (a short write of a `# note`) never swallows the record.
     if printf '\nrefused when=after rule=%s found=%s\n' "$gpu_quiet_rule" "$(gpu_quiet_pct "$gpu_quiet_found")" 2>/dev/null >> "$art"; then
       echo "run_calibrate_filter.sh: the artifact calibrate-filter-points.txt is marked refused" >&2
-    elif mv -f "$art" "$out/calibrate-filter-points.refused.txt" 2>/dev/null; then
-      echo "run_calibrate_filter.sh: the refused line did not append; the artifact is renamed calibrate-filter-points.refused.txt" >&2
-    elif rm -f "$art" 2>/dev/null; then
-      echo "run_calibrate_filter.sh: the refused line did not append and the artifact did not rename; it is removed" >&2
+    elif rm -f "$art" 2>/dev/null && [ ! -e "$art" ]; then
+      echo "run_calibrate_filter.sh: the artifact was removed: it could not be marked refused" >&2
     else
-      echo "run_calibrate_filter.sh: the artifact calibrate-filter-points.txt could not be marked, renamed or removed: it is no measurement" >&2
+      echo "run_calibrate_filter.sh: the artifact calibrate-filter-points.txt could not be marked refused or removed: it is no measurement" >&2
     fi
   fi
   exit 1
