@@ -153,6 +153,14 @@ class Morphing(ManimAnimation):
     def _local_pairs(self):
         """Keep the drawing shell, not a previous export's pairs. Wrappers
         are shallow copies; no buffer below the shell may be shared."""
+        if self._group is not None:
+            # An earlier ordinary hand-over may have populated this shell.
+            # The compile transaction restores its children on exit.
+            shell = self._group.node
+            for node in self._nodes:
+                if node.parent is shell:
+                    shell.children.remove(node)
+                    node.parent = None
         self._nodes, self._marked, self._ghosts = [], [], {}
         self._single = None
 

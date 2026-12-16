@@ -3895,7 +3895,8 @@ def test_a_no_dt_recurrence_over_a_lone_wait_steps_every_frame(emitting, pld_ir,
 
 
 @pytest.mark.parametrize("when", ["during", "later_move", "reverse"])
-def test_persistent_transform_updater_does_not_direct_the_read_to_its_target(when, suspending):
+@pytest.mark.usefixtures("suspending")
+def test_persistent_transform_updater_does_not_direct_the_read_to_its_target(when):
     from palladion.morph import Transform
 
     src, tgt = _ends()
