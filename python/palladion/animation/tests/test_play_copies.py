@@ -483,19 +483,24 @@ def _number_drawn(ev, key, k) -> tuple:
 
 
 @pytest.fixture
-def built(monkeypatch, tmp_path):
-    """`(pld-ir, typesetting tool)`, with a runtime directory for the run's daemon: a following
-    number's glyphs are bound by the daemon's typeset stage, which `pld-ir build` alone lacks."""
+def built(monkeypatch):
+    """`(pld-ir, typesetting tool)`, with a runtime directory for the run's daemon (short: a
+    socket's path has a limit): a following number's glyphs are bound by the daemon's typeset
+    stage, which `pld-ir build` alone lacks."""
+    import os
+    import shutil
+
     from palladion.glyphs.tests.test_reveal_built import _needed
 
     tools = _needed()
-    rt = tmp_path / "rt"
-    rt.mkdir(mode=0o700)
+    rt = Path("/tmp") / f"pldrt-copies-{os.getpid()}"
+    rt.mkdir(mode=0o700, exist_ok=True)
     monkeypatch.setenv("PALLADION_RUNTIME_DIR", str(rt))
     yield tools
     from palladion.client import Client
 
     Client().stop(wait=10)
+    shutil.rmtree(rt, ignore_errors=True)
 
 
 @pytest.mark.parametrize("fade", ["n_num_fadein", "n_num_fadeout"])
