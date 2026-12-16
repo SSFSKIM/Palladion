@@ -1,0 +1,26 @@
+5f6681ad686d8ba86ed5141a9f55bce53a356801
+free_KiB=208167944 available_KiB=64224512 load=0.51
+free_KiB=208167844 available_KiB=64044276 load=0.51
+orbit stored 500930 position 498994 positionBits 499021 fullBits 499106 corners 2980332 referenced 500925 LRU8 997127 LRU32 997109 LRU128 996086 batch16 1118544 batch32 1056480 batch128 1009520
+picks 57600 covered 33923 ties 698 degenerate 288 nearCuts 0
+poses 8 pulls 23842656 indexedBatch32 8451840 slabVS 4007440 indexB 95370624 pullVertexB 572223744 indexedVertexB 202844160 slabVertexB 96178560 slabWriteB 160297600 slabReadB 953706240 biggestDrawSlabB 10526760
+draw 1 vertices 1089 positions 1089 positionBits 1089 tuples 1089
+draw 2 vertices 24 positions 8 positionBits 8 tuples 24
+draw 3 vertices 24 positions 8 positionBits 8 tuples 24
+draw 4 vertices 24 positions 8 positionBits 8 tuples 24
+draw 5 vertices 4753 positions 4514 positionBits 4514 tuples 4520
+draw 6 vertices 263169 positions 263169 positionBits 263169 tuples 263169
+draw 7 vertices 74305 positions 73728 positionBits 73728 tuples 73728
+draw 8 vertices 66049 positions 66049 positionBits 66049 tuples 66049
+draw 9 vertices 33153 positions 32514 positionBits 32514 tuples 32520
+draw 10 vertices 25137 positions 25088 positionBits 25112 tuples 25137
+draw 11 vertices 33153 positions 32769 positionBits 32772 tuples 32772
+draw 12 vertices 25 positions 25 positionBits 25 tuples 25
+draw 13 vertices 25 positions 25 positionBits 25 tuples 25
+hard-seam stored 18 position 9 positionBits 9 fullBits 18 corners 27 referenced 18 LRU8 18 LRU32 18 LRU128 18 batch16 18 batch32 18 batch128 18
+picks 57600 covered 8476 ties 4412 degenerate 3 nearCuts 0
+poses 1 pulls 27 indexedBatch32 18 slabVS 18 indexB 108 pullVertexB 648 indexedVertexB 432 slabVertexB 432 slabWriteB 720 slabReadB 1080 biggestDrawSlabB 240
+flat stored 9 position 3 positionBits 3 fullBits 5 corners 9 referenced 9 LRU8 9 LRU32 9 LRU128 9 batch16 9 batch32 9 batch128 9
+picks 57600 covered 102 ties 0 degenerate 1 nearCuts 0
+poses 1 pulls 9 indexedBatch32 9 slabVS 9 indexB 36 pullVertexB 216 indexedVertexB 216 slabVertexB 216 slabWriteB 360 slabReadB 360 biggestDrawSlabB 360
+OK
