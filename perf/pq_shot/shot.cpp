@@ -244,6 +244,8 @@ struct Grammar {
   }
 };
 
+#include "volume.h"
+
 static L dirty(const Pixels& a,const Pixels& b,int w,int h) {
   L n=0;
   for(int y=0;y<h;y+=4) for(int x=0;x<w;x+=4) {
@@ -280,6 +282,7 @@ static void check(List& l,int w,int h,vector<U> frames,const char* name) {
   g.releaseConstruction();
   vector<Sums> baseSums,editSums;
   auto base=g.evaluate(l,false,&baseSums),edit=g.evaluate(l,true,&editSums);
+  volume(l,w,h,frames,g,baseSums,editSums);
   // Shuffle all queries; a revision has no access to any old picture or draw masks.
   vector<U> order(frames.size()); iota(order.begin(),order.end(),0);
   shuffle(order.begin(),order.end(),mt19937(42));
