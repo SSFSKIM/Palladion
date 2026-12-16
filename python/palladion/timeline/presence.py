@@ -1667,7 +1667,10 @@ def _changes(target, memo: dict) -> bool:
     memo[key] = False
     node = target.node
     if target.channel == "property":
-        name = type(node)._prop_names().get(target.property)
+        from palladion.core.nodes import Prop
+
+        name = next((k for cls in type(node).__mro__ for k, v in vars(cls).items()
+                     if isinstance(v, Prop) and v.pid == target.property), None)
         v = node.base(name) if name is not None else ()
         exprs = [x for x in (v if isinstance(v, tuple) else (v,)) if hasattr(x, "op")]
         answer = any(c.prop.pid == target.property for c in node.clips()) or \
