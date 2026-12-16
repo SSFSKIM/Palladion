@@ -92,9 +92,10 @@ struct Mesh {
         if(!t.empty()) build(0,int(t.size()));
     }
     // Conventional any-hit shadow ray. Shared BVH, not the line intersections.
-    bool blocked(V p,V d,Cost& c,int j=0) const {
+    bool blocked(V p,V d,Cost& c,int j=0,int first=0) const {
         if(b.empty()) return false;
         const Node& n=b[j];
+        if(n.end<=first) return false;
         c.boxes++;
         double a=n.lo.z/H,h=n.hi.z/H;
         for(int k:{0,1}) {
@@ -107,8 +108,8 @@ struct Mesh {
                 if(a>h) return false;
             }
         }
-        if(n.right) return blocked(p,d,c,j+1)||blocked(p,d,c,n.right);
-        for(int i=n.first;i<n.end;i++) {
+        if(n.right) return blocked(p,d,c,j+1,first)||blocked(p,d,c,n.right,first);
+        for(int i=max(first,n.first);i<n.end;i++) {
             c.tris++;
             auto [v,w,z]=t[i];
             V e=w-v,f=z-v,g=cross(d,f),q=p-v,r=cross(q,e);
@@ -121,9 +122,14 @@ struct Mesh {
     }
     // All intersections with the pencil of rays from p to a light-plane
     // line at coordinate x on axis k. Orthogonal coordinate y remains free.
-    void slice(V p,int k,double x,vector<Span>& cuts,Cost& c,int j=0) const {
+    // Depth-first leaves are contiguous. On exhaustion the first unexamined
+    // triangle starts an ordinary any-hit suffix for each warped sample.
+    // Pruned subtrees of the prefix missed the *entire* pencil.
+    void slice(V p,int k,double x,vector<Span>& cuts,Cost& c,int& first,
+               int endBox,int endTri,int j=0) const {
         if(b.empty()) return;
         const Node& n=b[j];
+        if(c.boxes==endBox || c.tris==endTri) { first=n.first; return; }
         c.boxes++;
         double q=axis(p,k),r=axis(p,1-k);
         auto proj=[&](double y,double z){return q+(y-q)*H/z;};
@@ -133,10 +139,12 @@ struct Mesh {
         q=r;
         if(R<low(axis(n.lo,1-k))||-R>high(axis(n.hi,1-k))) return;
         if(n.right) {
-            slice(p,k,x,cuts,c,j+1); slice(p,k,x,cuts,c,n.right);
+            slice(p,k,x,cuts,c,first,endBox,endTri,j+1);
+            if(first==int(t.size())) slice(p,k,x,cuts,c,first,endBox,endTri,n.right);
             return;
         }
         for(int i=n.first;i<n.end;i++) {
+            if(c.tris==endTri) { first=i; return; }
             c.tris++;
             auto f=t[i];
             double l=R,u=-R;
@@ -173,9 +181,11 @@ struct Warp {
 struct Visible {
     vector<Span> cut,open;
     double mass=0;
-    void form(const Mesh& mesh,V p,int k,double x,const Warp* warp,Cost& c) {
+    int first=0;
+    void form(const Mesh& mesh,V p,int k,double x,const Warp* warp,Cost& c,int limit=0) {
         cut.clear(); open.clear(); mass=0;
-        mesh.slice(p,k,x,cut,c);
+        first=int(mesh.t.size());
+        mesh.slice(p,k,x,cut,c,first,limit ? c.boxes+2*limit : -1,limit ? c.tris+limit : -1);
         c.spans+=int(cut.size());
         c.maxSpan=max(c.maxSpan,int(cut.size()));
         sort(cut.begin(),cut.end(),[&](Span a,Span b){c.compare++;return a<b;});
@@ -245,7 +255,7 @@ double scramble(unsigned i,int n,uint32_t s) {
     return (prefix-n+rand01(s+prefix))/n;
 }
 Result estimate(const Mesh& mesh,const Site& site,bool sharp,int budget,int rows,
-                uint32_t seed,Cost& c,bool omitMass=false) {
+                uint32_t seed,Cost& c,bool omitMass=false,int limit=0) {
     // rows=0: point baseline. rows=1: one conditional sample per line.
     // rows=2,4: share a line, using matched x strata and distinct y strata.
     Result out;
@@ -261,20 +271,17 @@ Result estimate(const Mesh& mesh,const Site& site,bool sharp,int budget,int rows
             double mass=1;
             if(rows) {
                 if(i%repeat==0)
-                    visible.form(mesh,site.p,k,x,pass?&site.warp[1-k]:nullptr,c);
+                    visible.form(mesh,site.p,k,x,pass?&site.warp[1-k]:nullptr,c,limit);
                 mass=visible.mass;
                 if(mass==0) continue;
                 v=visible.remap(v);
                 if(omitMass) mass=1; // deliberate negative control
-                if(!pass) out.vis+=mass/n;
             }
             double y=pass?site.warp[1-k].inv(v):R*(2*v-1);
             V light=k?V{y,x,H}:V{x,y,H};
             V d=light-site.p;
-            if(!rows) {
-                if(mesh.blocked(site.p,d,c)) continue;
-                if(!pass) out.vis+=1./n;
-            }
+            if(visible.first<int(mesh.t.size()) && mesh.blocked(site.p,d,c,0,visible.first)) continue;
+            if(!pass) out.vis+=mass/n;
             double pdf=1/sq(2*R);
             if(sharp) pdf=.5*(pdf+site.warp[0].pdf(light.x)*site.warp[1].pdf(light.y));
             ++c.brdf;
@@ -385,6 +392,66 @@ int controls(bool red) {
     return 0;
 }
 
+int boundedControls() {
+    // Every extra layer covers the entire emitter. The first two
+    // triangles remove only its bottom half. Dropping residuals leaks light.
+    Mesh m;
+    m.quad({-2,-2,1},{4,0,0},{0,2,0});
+    m.quad({-2,-2,2},{4,0,0},{0,4,0});
+    m.finish();
+    m.sweep=0;
+    for(bool sharp:{false,true}) {
+        Cost c;
+        Result s=estimate(m,Site({},sharp),sharp,16,2,7,c,false,1);
+        if(c.maxSpan>1) {cerr<<"unbounded shadow interval storage: "<<c.maxSpan<<"\n";return 1;}
+        if(s.vis!=0 || length2(s.rgb)!=0 || c.brdf) {cerr<<"missed residual blocker\n";return 1;}
+    }
+    // Over a half visible light, a conditional sample that also survives
+    // the residual geometry must still carry the original remaining mass.
+    Mesh h;
+    for(int i=0;i<20;++i) h.quad({-2,-2,1.0+.01*i},{4,0,0},{0,2,0});
+    h.finish();
+    h.sweep=0;
+    for(int cap:{1,4,12}) {
+        double total=0;
+        for(int j=0;j<4096;++j) {
+            Cost c;
+            auto s=estimate(h,Site({},false),false,16,2,4*j,c,false,cap);
+            if(c.maxSpan>cap) {cerr<<"interval cap exceeded\n";return 1;}
+            total+=s.vis;
+        }
+        cout<<"cap "<<cap<<" mean half-plane visibility "<<total/4096<<"\n";
+        if(abs(total/4096-.5)>.004) return 1;
+    }
+    int checked=0, residuals=0;
+    for(auto name:{"cross","washer","wires"}) {
+        auto scene=makeCase(name);
+        const auto& mesh=scene.mesh;
+        for(int i=0;i<60;i++) for(int k:{0,1}) for(int cap:{1,8,24}) {
+            V p=scene.site(i).p;
+            for(int j=0;j<8;j++) {
+                double x=R*(2*rand01(j+8*i)-1);
+                Visible v;
+                Cost c;
+                v.form(mesh,p,k,x,nullptr,c,cap);
+                assert(c.tris<=cap && c.boxes<=2*cap && c.maxSpan<=cap);
+                for(int l=0;l<32;l++) {
+                    double u=rand01(256*i+32*j+l+32768),y=R*(2*u-1);
+                    V d=(k?V{y,x,H}:V{x,y,H})-p;
+                    bool open=any_of(v.open.begin(),v.open.end(),[&](Span a){return a.first<u && u<a.second;});
+                    bool tail=v.first<int(mesh.t.size()) && mesh.blocked(p,d,c,0,v.first);
+                    residuals+=open && tail;
+                    if ((open && !tail)==mesh.blocked(p,d,c)) return 1;
+                    ++checked;
+                }
+            }
+        }
+    }
+    cout<<"prefix and suffix agreements "<<checked<<" residual-only hits "<<residuals<<"\n";
+    if(!residuals) return 1;
+    return 0;
+}
+
 double pct(vector<double> v,double f) {
     sort(v.begin(),v.end());
     return v[ceil(f*v.size())-1];
@@ -417,8 +484,8 @@ struct Stats {
 };
 
 void test(const Case& scene) {
-    struct Plan {string name; int budget,rows;};
-    vector<Plan> plans={{"point16",16,0},{"quad16",16,4},{"pair16",16,2},{"line16",16,1},{"point64",64,0}};
+    struct Plan {string name; int budget,rows,limit=0;};
+    vector<Plan> plans={{"point16",16,0},{"quad16",16,4},{"pair16",16,2},{"line16",16,1},{"point64",64,0},{"cap8",16,2,8},{"cap24",16,2,24}};
     vector<Stats> stats(plans.size());
     Stats check;
     int sites=scene.cols*scene.rows,edge=0;
@@ -436,7 +503,7 @@ void test(const Case& scene) {
             for(size_t j=0;j<plans.size();++j) {
                 auto plan=plans[j];
                 Cost c;
-                auto r=estimate(scene.mesh,site,scene.sharp,plan.budget,plan.rows,seed,c);
+                auto r=estimate(scene.mesh,site,scene.sharp,plan.budget,plan.rows,seed,c,false,plan.limit);
                 assert(c.brdf<=plan.budget&&r.vis>=0&&r.vis<=1+1e-12);
                 stats[j].add(r,b,c);
             }
@@ -455,6 +522,7 @@ int main(int argc,char** argv) {
     if(argc!=2) return 2;
     string cmd=argv[1];
     if(cmd=="check"||cmd=="red") return controls(cmd=="red");
+    if(cmd=="bounded-check") return boundedControls();
     if(cmd=="compact") {
         auto reduced=makeCase("washer",false,true);
         auto original=makeCase("washer");
