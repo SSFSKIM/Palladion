@@ -2,6 +2,7 @@
 // No dense Y5, linear or RGBA allocation on an edit. Test-only, no daemon.
 #include "output.h"
 #include "chunks.h"
+#include "previous.h"
 #include "source.h"
 #include "palladion/perf/pdl.h"
 #include "palladion/shaders/pld_overlay2d_shaders.h"
@@ -164,10 +165,11 @@ void file_pair(Device& d,U height) {
     off.list.draws.back().transform = curve::Affine::translate(float(w),0)*a.list.draws.back().transform;
 
     // Revision changes only the middle position. It repaints instead of
-    // translating; every override remains relative to A, never a neighbour.
+    // translating. On revision each override uses the old picture at
+    // its own position, without any old base texture or strip recipe.
     const std::array<const pq::Frame*,5> original{&a,&b,&moved,&off,&a};
     const std::array<const pq::Frame*,5> revision{&a,&b,&b,&off,&a};
-    Bytes previousMiddle;
+    std::array<ir::Hash,5> hashes{};
     const auto root = std::filesystem::path(tk::artifacts());
     if (kernels) ASSERT_FALSE(root.empty());
     Parts parts;
@@ -177,6 +179,7 @@ void file_pair(Device& d,U height) {
         auto name = "mvt-"+std::to_string(height)+(revised ? "-revision" : "-original");
         auto path = (root/(name+".mkv")).string();
         B readback = revised ? 0 : bytes;
+        B decoded = 0;
         U written = 0;
         for (U j=0;j<parts.size();++j) {
             // Same live immutable inputs at every position of this cut,
@@ -184,6 +187,18 @@ void file_pair(Device& d,U height) {
             // keys: this is a controlled edit, not cross-job key discovery.
             if (revised && std::equal(original.begin()+cuts[j],original.begin()+cuts[j+1],
                                       revision.begin()+cuts[j])) continue;
+            std::string old;
+            if (revised && kernels) {
+                ASSERT_LE(cuts[j+1]-cuts[j],2u);
+                auto prior = media::run(media::pinnedTool("ffmpeg"),{
+                    "-nostdin","-v","error","-xerror","-filter_threads","1","-threads","1",
+                    "-i",(root/parts[j]).string(),"-map","0:v:0","-fps_mode","passthrough",
+                    "-threads","1","-pix_fmt","nv12","-f","rawvideo","pipe:1"});
+                ASSERT_EQ(prior.status,0) << prior.err;
+                old = std::move(prior.out);
+                ASSERT_TRUE(matches(old,bytes,std::span(hashes).subspan(cuts[j],cuts[j+1]-cuts[j])));
+                decoded += old.size();
+            }
             parts[j] = name+"-part-"+std::to_string(j)+".mkv";
             std::unique_ptr<media::ChildProcess> pipe;
             if (kernels) {
@@ -193,9 +208,14 @@ void file_pair(Device& d,U height) {
             }
             for (U i=cuts[j]; i<cuts[j+1]; ++i) {
                 const auto& frame = *sequence[i];
-                auto p = pq::decide(a,pinned,frame,d.facts().limits.maxTextureExtent);
+                auto p = pq::decide(revised ? *original[i] : a,pinned,frame,d.facts().limits.maxTextureExtent);
                 ASSERT_TRUE(p);
-                ASSERT_EQ(p->dirty.empty(),i==0 || i==4);
+                if (revised) {
+                    ASSERT_TRUE(pinned.tiles.empty());
+                    ASSERT_EQ(p->route,i==2 ? pq::Route::Local : pq::Route::Same);
+                    std::cout << "source " << height << " position=" << i << " tiles=" << p->dirty.size() << '\n';
+                }
+                ASSERT_EQ(p->dirty.empty(),revised ? i!=2 : (i==0 || i==4));
                 Held patch;
                 if (!p->dirty.empty()) {
                     auto strip = pq::override_tiles(builder,*p,pinned,frame.list);
@@ -204,7 +224,10 @@ void file_pair(Device& d,U height) {
                     readback += patch->bytes().size();
                 }
                 if (kernels) {
-                    auto data = stage(w,height,base->bytes(),p->dirty,patch ? patch->bytes() : PlaneBytes{});
+                    auto source = revised
+                        ? std::as_bytes(std::span(old)).subspan((i-cuts[j])*bytes,bytes) : base->bytes();
+                    auto data = stage(w,height,source,p->dirty,patch ? patch->bytes() : PlaneBytes{});
+                    if (!revised) hashes[i] = ir::blake3(data);
                     patch.reset(); // only the pipe's own contiguous vector goes into the queue
                     ASSERT_TRUE(pipe->write(std::move(data))) << pipe->diagnostics();
                 }
@@ -213,7 +236,14 @@ void file_pair(Device& d,U height) {
             if (kernels) ASSERT_TRUE(pipe->close()) << pipe->diagnostics();
         }
         ASSERT_EQ(written,revised ? 2u : 5u);
+        if (!revised) {
+            base.reset();
+            pinned = {};
+            d.wait(d.mark());
+            ASSERT_EQ(d.frameBudget().used(),budget);
+        }
         if (!kernels) continue;
+        ASSERT_EQ(decoded,revised ? 2*bytes : 0);
         ASSERT_NO_FATAL_FAILURE(assemble(root,parts,name));
 
         // No verification raster or decoder inside the candidate's delivery.
@@ -227,18 +257,15 @@ void file_pair(Device& d,U height) {
             if (i!=0)
                 ASSERT_EQ(std::equal(src.begin(),src.end(),expected.begin()),i==4)
                     << "expected a visible edit except on the final return, position " << i;
-            if (i==2) {
-                if (revised) EXPECT_FALSE(std::equal(src.begin(),src.end(),previousMiddle.begin()));
-                else previousMiddle.assign(src.begin(),src.end());
-            }
+            auto digest = ir::blake3({reinterpret_cast<const uint8_t*>(src.data()),src.size()});
+            ASSERT_EQ(digest != hashes[i],revised && i==2);
             expected.insert(expected.end(),src.begin(),src.end());
         }
         ASSERT_NO_FATAL_FAILURE(verify_file(path,w,height,expected));
-        std::cout << "FFV1 " << height << " revised=" << revised << " held=" << baseCharge
+        std::cout << "FFV1 " << height << " revised=" << revised << " held=" << (revised ? 0 : baseCharge) << " decoded=" << decoded
                   << " readback=" << readback << " pipe=" << written*bytes
                   << " file=" << std::filesystem::file_size(path) << '\n';
     }
-    base.reset();
     d.wait(d.mark());
     EXPECT_EQ(d.frameBudget().used(),budget);
 }

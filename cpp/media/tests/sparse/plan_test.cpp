@@ -80,3 +80,18 @@ TEST(Staging, CropLastLumaAndChromaAndNeverCopyOldPatches) {
     EXPECT_THROW(stage(w,h,PlaneBytes(base).first(bytes-1),ids,compact),std::invalid_argument);
 }
 }
+
+#include "previous.h"
+
+namespace palladion::sparse {
+TEST(RevisionSource, RefuseWrongPositionEvenWithTheRightDimensions) {
+    std::vector<uint8_t> a{0,1,2,3}, b{4,5,6,7};
+    const ir::Hash hashes[]{ir::blake3(a),ir::blake3(b)};
+    std::string raw("\0\1\2\3\4\5\6\7",8);
+    ASSERT_TRUE(matches(raw,4,hashes));
+    EXPECT_FALSE(matches(raw.substr(4)+raw.substr(0,4),4,hashes));
+    EXPECT_FALSE(matches(raw.substr(0,7),4,hashes));
+    raw[6]^=1;
+    EXPECT_FALSE(matches(raw,4,hashes));
+}
+}

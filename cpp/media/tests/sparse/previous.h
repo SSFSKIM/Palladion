@@ -1,0 +1,15 @@
+#pragma once
+#include "palladion/ir/hash.h"
+
+namespace palladion::sparse {
+// Only these private FFV1 parts, written by this process. Check the bytes
+// delivered to the first encoder, not a digest made by the decoder itself.
+inline bool matches(std::string_view data, size_t frame, std::span<const ir::Hash> expected) {
+    if (!frame || expected.empty() || data.size()%frame || data.size()/frame != expected.size()) return false;
+    for (const auto& h : expected) {
+        if (ir::blake3({reinterpret_cast<const uint8_t*>(data.data()),frame}) != h) return false;
+        data.remove_prefix(frame);
+    }
+    return true;
+}
+}
