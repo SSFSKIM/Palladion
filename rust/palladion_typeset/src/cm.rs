@@ -258,6 +258,7 @@ mod tests {
             (r"\diamondsuit", "cmsy10", 0o175),
             (r"\Diamond", "msam10", 0o006),
             (r"\lozenge", "msam10", 0o006),
+            (r"\Box", "msam10", 0o003),
             (r"\smile", "cmmi10", 0o136),
             (r"\smallsmile", "msam10", 0o140),
             (r"\emptyset", "cmsy10", 0o073),

@@ -632,7 +632,7 @@ fn every_symbol_takes_its_tfm_width_at_each_size() {
 fn commands_with_characters_of_their_own_take_their_width_and_class() {
     // #467: LaTeX sets these as msam10's and msbm10's own characters (CHARWD from tftopl),
     // where the library drew another command's glyph; each is one item of that width, and
-    // a relation is spaced as one (a\cmd b is a thick space, 5/18 em, wider on each side
+    // attributed to the command; a relation is spaced as one (a\cmd b is a thick space, 5/18 em, wider on each side
     // than a\mathord{\cmd}b) as the ordinary \varnothing and \hslash are not.
     let cases = [
         (r"\nleqq", 0.777781, true),
@@ -661,13 +661,37 @@ fn commands_with_characters_of_their_own_take_their_width_and_class() {
         if advances.len() != 1 || !close(advances[0], wd, 1e-3) {
             bad.push(format!("{cmd}: advances {advances:?}, CHARWD {wd}"));
         }
-        let spaced = width(&format!("a{cmd}b")) - width(&format!("a\\mathord{{{cmd}}}b"));
+        if c.items.iter().any(|i| i.source != (0, cmd.len() as u32)) {
+            bad.push(format!("{cmd}: not attributed to the command"));
+        }
+        let spaced = width(&format!("a{cmd} b")) - width(&format!("a\\mathord{{{cmd}}} b"));
         let want = if rel { 2.0 * 5.0 / 18.0 } else { 0.0 };
         if !close(spaced, want, 0.01) {
             bad.push(format!("{cmd}: spaced {spaced}, TeX {want}"));
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn math_accents_keep_texs_size_and_their_provenance() {
+    // LaTeX's \hat, \vec, ... are cmr's and cmmi's characters, which no larger size follows:
+    // over a wide base the accent is the one over a letter. Every glyph is attributed.
+    for (accent, wide) in [(r"\hat{x}", r"\hat{xyz}"), (r"\tilde{x}", r"\tilde{xyz}"), (r"\vec{x}", r"\vec{AB}"),
+                           (r"\check{x}", r"\check{xyz}"), (r"\breve{x}", r"\breve{xyz}")] {
+        let mark = |tex: &str| {
+            let b = typeset_batch(&[Request::Math(tex)]);
+            let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}") };
+            assert!(c.items.iter().all(|i| i.node != NONE), "{tex}: an item is unattributed");
+            let i = c.items.iter().find(|i| i.source.0 == 0).unwrap_or_else(|| panic!("{tex}: no accent"));
+            b.outlines[i.outline as usize].clone()
+        };
+        let (narrow, broad) = (mark(accent), mark(wide));
+        assert_eq!((narrow.font, narrow.glyph), (broad.font, broad.glyph), "{wide}");
+    }
+    for tex in [r"\widehat{ab}", r"\widetilde{abcde}", r"\biggl/ x", r"\Diamond", r"\varnothing"] {
+        assert!(math(tex).items.iter().all(|i| i.node != NONE), "{tex}: an item is unattributed");
+    }
 }
 
 #[test]

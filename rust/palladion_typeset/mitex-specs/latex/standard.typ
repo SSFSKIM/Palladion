@@ -69,30 +69,6 @@
 
 // 1. functions created to make it easier to define a spec
 #let operatornamewithlimits(it) = math.op(limits: true, math.upright(it))
-// Palladion Math's glyphs for commands LaTeX sets as characters of their own, where the face
-// had only another command's glyph (change 9 of fonts/README-PalladionMath.txt; the code
-// points are fonts/make_palladion_math.py's OWN and OWN_ACCENTS). Symbols, not strings: a
-// string is a text run, which an enclosing class (\mathord) does not reach. A relation
-// keeps its class: a private-use character is ordinary to Typst.
-#let own-glyph = (
-  nleqq: symbol("\u{EB00}"), ngeqq: symbol("\u{EB01}"), nleqslant: symbol("\u{EB02}"),
-  ngeqslant: symbol("\u{EB03}"), nsubseteqq: symbol("\u{EB04}"),
-  nsupseteqq: symbol("\u{EB05}"), varsubsetneq: symbol("\u{EB06}"),
-  varsupsetneq: symbol("\u{EB07}"), varsubsetneqq: symbol("\u{EB08}"),
-  varsupsetneqq: symbol("\u{EB09}"), preccurlyeq: symbol("\u{EB0A}"),
-  succcurlyeq: symbol("\u{EB0B}"), smallsmile: symbol("\u{EB0C}"),
-  varpropto: symbol("\u{EB0D}"), thicksim: symbol("\u{EB0E}"), thickapprox: symbol("\u{EB0F}"),
-  varnothing: symbol("\u{EB10}"), hslash: symbol("\u{EB11}"), widehat: symbol("\u{EB12}"),
-  widetilde: symbol("\u{EB13}"),
-)
-#let own-rel(name) = of-sym(math.class("relation", own-glyph.at(name)))
-// LaTeX's math accents (fontmath.ltx: characters of cmr and cmmi, which no larger size
-// follows) keep their size over a base of any width, where Typst stretches an accent to its
-// base; \widehat and \widetilde are cmex10's, which grow by TeX's rule (change 9 again).
-// Each under a name of its own: the command's would hide Typst's symbol of that name in
-// the scope (bar.v is \mid, tilde.op \sim).
-#let tex-accent(name, accent) = define-cmd(
-  1, alias: "mitex" + name, handle: it => math.accent(it, accent, size: 0%))
 #let arrow-handle(arrow-sym) = define-cmd(1, handle: it => $limits(stretch(#arrow-sym)^#it)$)
 #let _greedy-handle(fn) = (..args) => $fn(#args.pos().sum())$
 #let greedy-handle(alias, fn) = define-greedy-cmd(alias, handle: _greedy-handle(fn))
@@ -312,29 +288,27 @@
   xcancel: define-cmd(1, handle: math.cancel),
   bcancel: define-cmd(1, handle: math.cancel.with(inverted: true)),
   sout: define-cmd(1, handle: math.cancel.with(angle: 90deg)),
-  grave: tex-accent("grave", "\u{300}"),
-  acute: tex-accent("acute", "\u{301}"),
-  hat: tex-accent("hat", "\u{302}"),
-  // the base's width, without Typst's 0.5 em short fall: the face's measurements make
-  // Typst's choice TeX's (fonts/README-PalladionMath.txt, change 9)
-  widehat: define-cmd(
-    1, alias: "mitexwidehat", handle: it => math.accent(it, own-glyph.widehat, size: 100% + 0.5em)),
-  tilde: tex-accent("tilde", "\u{303}"),
-  widetilde: define-cmd(
-    1, alias: "mitexwidetilde", handle: it => math.accent(it, own-glyph.widetilde, size: 100% + 0.5em)),
-  bar: tex-accent("bar", "\u{304}"),
-  breve: tex-accent("breve", "\u{306}"),
-  dot: tex-accent("dot", "\u{307}"),
-  ddot: tex-accent("ddot", "\u{308}"),
+  // LaTeX's math accents and \widehat, \widetilde: the emitter writes each as Typst's
+  // accent at the call site, at TeX's size (emitter.rs, TEX_ACCENTS)
+  grave: define-cmd(1, alias: "grave"),
+  acute: define-cmd(1, alias: "acute"),
+  hat: define-cmd(1, alias: "hat"),
+  widehat: define-cmd(1, alias: "hat"),
+  tilde: define-cmd(1, alias: "tilde"),
+  widetilde: define-cmd(1, alias: "tilde"),
+  bar: define-cmd(1, alias: "macron"),
+  breve: define-cmd(1, alias: "breve"),
+  dot: define-cmd(1, alias: "dot"),
+  ddot: define-cmd(1, alias: "dot.double"),
   dddot: define-cmd(1, alias: "dot.triple"),
   ddddot: define-cmd(1, alias: "dot.quad"),
   H: define-cmd(1, alias: "acute.double"),
-  check: tex-accent("check", "\u{30C}"),
+  check: define-cmd(1, alias: "caron"),
   widecheck: define-cmd(1, alias: "caron"),
   u: define-cmd(1, alias: "breve"),
   v: define-cmd(1, alias: "caron"),
   r: define-cmd(1, alias: "circle"),
-  vec: tex-accent("vec", "\u{20D7}"),
+  vec: define-cmd(1, alias: "arrow"),
   overrightarrow: define-cmd(1, alias: "arrow"),
   overleftarrow: define-cmd(1, alias: "arrow.l"),
   overline: cmd1,
@@ -574,7 +548,9 @@
   gtrapprox: define-sym("gt.approx"),
   ngeq: define-sym("gt.eq.not"),
   geqq: define-sym("gt.equiv"),
-  ngeqq: own-rel("ngeqq"),
+  // U+EB00-U+EB11: Palladion Math's glyphs for commands LaTeX sets as characters of their
+  // own (fonts/README-PalladionMath.txt, change 9); the emitter takes their class from TeX's
+  ngeqq: define-sym("\u{EB01}"),
   gtrless: define-sym("gt.lt"),
   gneqq: define-sym("gt.nequiv"),
   ngtr: define-sym("gt.not"),
@@ -589,9 +565,9 @@
   ll: define-sym("lt.double"),
   lesseqgtr: define-sym("lt.eq.gt"),
   nleq: define-sym("lt.eq.not"),
-  nleqslant: own-rel("nleqslant"),
+  nleqslant: define-sym("\u{EB02}"),
   leqq: define-sym("lt.equiv"),
-  nleqq: own-rel("nleqq"),
+  nleqq: define-sym("\u{EB00}"),
   lessgtr: define-sym("lt.gt"),
   lneqq: define-sym("lt.nequiv"),
   nless: define-sym("lt.not"),
@@ -606,7 +582,7 @@
   prec: define-sym("prec"),
   precapprox: define-sym("prec.approx"),
   preceq: define-sym("prec.eq"),
-  preccurlyeq: own-rel("preccurlyeq"),
+  preccurlyeq: define-sym("\u{EB0A}"),
   npreceq: define-sym("prec.eq.not"),
   precnapprox: define-sym("prec.napprox"),
   nprec: define-sym("prec.not"),
@@ -615,7 +591,7 @@
   succ: define-sym("succ"),
   succapprox: define-sym("succ.approx"),
   succeq: define-sym("succ.eq"),
-  succcurlyeq: own-rel("succcurlyeq"),
+  succcurlyeq: define-sym("\u{EB0B}"),
   nsucceq: define-sym("succ.eq.not"),
   succnapprox: define-sym("succ.napprox"),
   nsucc: define-sym("succ.not"),
@@ -625,7 +601,7 @@
   propto: define-sym("prop"),
   empty: define-sym("nothing"),
   emptyset: define-sym("nothing"),
-  varnothing: of-sym(own-glyph.varnothing),
+  varnothing: define-sym("\u{EB10}"),
   o: define-sym("nothing"),
   O: define-sym("nothing"),
   osplash: define-sym("⊘"),
@@ -638,14 +614,14 @@
   notni: define-sym("in.rev.not"),
   Subset: define-sym("subset.double"),
   nsubseteq: define-sym("subset.eq.not"),
-  nsubseteqq: own-rel("nsubseteqq"),
+  nsubseteqq: define-sym("\u{EB04}"),
   sqsubseteq: define-sym("subset.eq.sq"),
   subsetneq: define-sym("subset.neq"),
   supset: define-sym("supset"),
   Supset: define-sym("supset.double"),
   supseteq: define-sym("supset.eq"),
   nsupseteq: define-sym("supset.eq.not"),
-  nsupseteqq: own-rel("nsupseteqq"),
+  nsupseteqq: define-sym("\u{EB05}"),
   sqsupseteq: define-sym("supset.eq.sq"),
   supsetneq: define-sym("supset.neq"),
   bigcup: define-sym("union.big"),
@@ -772,12 +748,13 @@
   nvDash: define-sym("tack.r.double.not"),
   dashv: define-sym("tack.l"),
   hbar: define-sym("planck"),
-  hslash: of-sym(own-glyph.hslash),
+  hslash: define-sym("\u{EB11}"),
   Re: define-sym("Re"),
   Im: define-sym("Im"),
   AA: define-sym("circle(A)"),
   aa: define-sym("circle(A)"),
-  Box: define-sym("ballot"),
+  // amsfonts: \let\Box\square (U+2610, which the face lacks, was an error)
+  Box: define-sym("square.stroked"),
   N: define-sym("NN"),
   natnums: define-sym("NN"),
   natural: define-sym("♮"),
@@ -812,7 +789,7 @@
   j: define-sym("dotless.j"),
   imath: define-sym("dotless.i"),
   jmath: define-sym("dotless.j"),
-  smallsmile: own-rel("smallsmile"),
+  smallsmile: define-sym("\u{EB0C}"),
   smile: define-sym("⌣"),
   ss: define-sym("ß"),
   surd: define-sym("\√"),
@@ -827,7 +804,7 @@
   Doteq: define-sym("≑"),
   Vvdash: define-sym("⊪"),
   gnapprox: define-sym("⪊"),
-  ngeqslant: own-rel("ngeqslant"),
+  ngeqslant: define-sym("\u{EB03}"),
   precneqq: define-sym("prec.nequiv"),
   gneq: define-sym("⪈"),
   approxcolon: define-sym("approx:"),
@@ -989,11 +966,11 @@
   unlhd: define-sym("lt.closed.eq"),
   unrhd: define-sym("gt.closed.eq"),
   urcorner: define-sym("⌝"),
-  varpropto: own-rel("varpropto"),
-  varsubsetneq: own-rel("varsubsetneq"),
-  varsubsetneqq: own-rel("varsubsetneqq"),
-  varsupsetneq: own-rel("varsupsetneq"),
-  varsupsetneqq: own-rel("varsupsetneqq"),
+  varpropto: define-sym("\u{EB0D}"),
+  varsubsetneq: define-sym("\u{EB06}"),
+  varsubsetneqq: define-sym("\u{EB08}"),
+  varsupsetneq: define-sym("\u{EB07}"),
+  varsupsetneqq: define-sym("\u{EB09}"),
   vcentcolon: define-sym(":"),
   veebar: define-sym("⊻"),
   yen: define-sym("yen"),
@@ -1018,8 +995,8 @@
   raisebox: define-cmd(2, handle: (sp, it) => text(baseline: -eval(get-tex-str(sp)), it)),
   sh: of-sym(math.op("sh")),
   smallint: of-sym($inline(integral)$),
-  thickapprox: own-rel("thickapprox"),
-  thicksim: own-rel("thicksim"),
+  thickapprox: define-sym("\u{EB0F}"),
+  thicksim: define-sym("\u{EB0E}"),
   varDelta: define-sym("𝛥"),
   varGamma: define-sym("𝛤"),
   varLambda: define-sym("𝛬"),

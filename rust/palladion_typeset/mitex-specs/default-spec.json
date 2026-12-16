@@ -204,7 +204,7 @@
    "kind": "env"
   },
   "Box": {
-   "alias": "ballot",
+   "alias": "square.stroked",
    "kind": "alias-sym"
   },
   "Bra": {
@@ -681,7 +681,7 @@
    "kind": "env"
   },
   "acute": {
-   "alias": "mitexacute",
+   "alias": "acute",
    "args": {
     "kind": "right",
     "pattern": {
@@ -869,7 +869,7 @@
    "kind": "alias-sym"
   },
   "bar": {
-   "alias": "mitexbar",
+   "alias": "macron",
    "args": {
     "kind": "right",
     "pattern": {
@@ -1244,7 +1244,7 @@
    "kind": "cmd"
   },
   "breve": {
-   "alias": "mitexbreve",
+   "alias": "breve",
    "args": {
     "kind": "right",
     "pattern": {
@@ -1355,7 +1355,7 @@
    "kind": "sym"
   },
   "check": {
-   "alias": "mitexcheck",
+   "alias": "caron",
    "args": {
     "kind": "right",
     "pattern": {
@@ -1667,7 +1667,7 @@
    "kind": "cmd"
   },
   "ddot": {
-   "alias": "mitexddot",
+   "alias": "dot.double",
    "args": {
     "kind": "right",
     "pattern": {
@@ -1763,7 +1763,7 @@
    "kind": "alias-sym"
   },
   "dot": {
-   "alias": "mitexdot",
+   "alias": "dot",
    "args": {
     "kind": "right",
     "pattern": {
@@ -2138,7 +2138,7 @@
    "kind": "alias-sym"
   },
   "grave": {
-   "alias": "mitexgrave",
+   "alias": "grave",
    "args": {
     "kind": "right",
     "pattern": {
@@ -2185,7 +2185,7 @@
    "kind": "alias-sym"
   },
   "hat": {
-   "alias": "mitexhat",
+   "alias": "hat",
    "args": {
     "kind": "right",
     "pattern": {
@@ -2249,7 +2249,8 @@
    "kind": "alias-sym"
   },
   "hslash": {
-   "kind": "sym"
+   "alias": "\ueb11",
+   "kind": "alias-sym"
   },
   "hspace": {
    "alias": null,
@@ -3217,10 +3218,12 @@
    "kind": "alias-sym"
   },
   "ngeqq": {
-   "kind": "sym"
+   "alias": "\ueb01",
+   "kind": "alias-sym"
   },
   "ngeqslant": {
-   "kind": "sym"
+   "alias": "\ueb03",
+   "kind": "alias-sym"
   },
   "ngtr": {
    "alias": "gt.not",
@@ -3243,10 +3246,12 @@
    "kind": "alias-sym"
   },
   "nleqq": {
-   "kind": "sym"
+   "alias": "\ueb00",
+   "kind": "alias-sym"
   },
   "nleqslant": {
-   "kind": "sym"
+   "alias": "\ueb02",
+   "kind": "alias-sym"
   },
   "nless": {
    "alias": "lt.not",
@@ -3331,7 +3336,8 @@
    "kind": "alias-sym"
   },
   "nsubseteqq": {
-   "kind": "sym"
+   "alias": "\ueb04",
+   "kind": "alias-sym"
   },
   "nsucc": {
    "alias": "succ.not",
@@ -3346,7 +3352,8 @@
    "kind": "alias-sym"
   },
   "nsupseteqq": {
-   "kind": "sym"
+   "alias": "\ueb05",
+   "kind": "alias-sym"
   },
   "ntriangleleft": {
    "alias": "lt.closed.not",
@@ -3692,7 +3699,8 @@
    "kind": "alias-sym"
   },
   "preccurlyeq": {
-   "kind": "sym"
+   "alias": "\ueb0a",
+   "kind": "alias-sym"
   },
   "preceq": {
    "alias": "prec.eq",
@@ -4062,7 +4070,8 @@
    "kind": "alias-sym"
   },
   "smallsmile": {
-   "kind": "sym"
+   "alias": "\ueb0c",
+   "kind": "alias-sym"
   },
   "smash": {
    "alias": null,
@@ -4248,7 +4257,8 @@
    "kind": "alias-sym"
   },
   "succcurlyeq": {
-   "kind": "sym"
+   "alias": "\ueb0b",
+   "kind": "alias-sym"
   },
   "succeq": {
    "alias": "succ.eq",
@@ -4611,10 +4621,12 @@
    "kind": "alias-sym"
   },
   "thickapprox": {
-   "kind": "sym"
+   "alias": "\ueb0f",
+   "kind": "alias-sym"
   },
   "thicksim": {
-   "kind": "sym"
+   "alias": "\ueb0e",
+   "kind": "alias-sym"
   },
   "thickspace": {
    "alias": "thick",
@@ -4625,7 +4637,7 @@
    "kind": "alias-sym"
   },
   "tilde": {
-   "alias": "mitextilde",
+   "alias": "tilde",
    "args": {
     "kind": "right",
     "pattern": {
@@ -4926,7 +4938,8 @@
    "kind": "alias-sym"
   },
   "varnothing": {
-   "kind": "sym"
+   "alias": "\ueb10",
+   "kind": "alias-sym"
   },
   "varphi": {
    "alias": "phi",
@@ -4937,7 +4950,8 @@
    "kind": "alias-sym"
   },
   "varpropto": {
-   "kind": "sym"
+   "alias": "\ueb0d",
+   "kind": "alias-sym"
   },
   "varrho": {
    "alias": "rho.alt",
@@ -4948,16 +4962,20 @@
    "kind": "alias-sym"
   },
   "varsubsetneq": {
-   "kind": "sym"
+   "alias": "\ueb06",
+   "kind": "alias-sym"
   },
   "varsubsetneqq": {
-   "kind": "sym"
+   "alias": "\ueb08",
+   "kind": "alias-sym"
   },
   "varsupsetneq": {
-   "kind": "sym"
+   "alias": "\ueb07",
+   "kind": "alias-sym"
   },
   "varsupsetneqq": {
-   "kind": "sym"
+   "alias": "\ueb09",
+   "kind": "alias-sym"
   },
   "vartheta": {
    "alias": "theta.alt",
@@ -4988,7 +5006,7 @@
    "kind": "alias-sym"
   },
   "vec": {
-   "alias": "mitexvec",
+   "alias": "arrow",
    "args": {
     "kind": "right",
     "pattern": {
@@ -5066,7 +5084,7 @@
    "kind": "cmd"
   },
   "widehat": {
-   "alias": "mitexwidehat",
+   "alias": "hat",
    "args": {
     "kind": "right",
     "pattern": {
@@ -5077,7 +5095,7 @@
    "kind": "cmd"
   },
   "widetilde": {
-   "alias": "mitexwidetilde",
+   "alias": "tilde",
    "args": {
     "kind": "right",
     "pattern": {
