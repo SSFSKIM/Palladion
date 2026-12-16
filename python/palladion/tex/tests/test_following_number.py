@@ -223,15 +223,15 @@ def test_a_plain_box_read_answers_the_value_as_it_stands(fake) -> None:
 def test_its_own_box_follows_the_value_under_always(fake) -> None:
     """Under `always`, the number's own box is read at each instant, as Manim's updater
     re-reads it each frame: what it is moved by follows the value."""
-    from palladion.mobject.animate import ALWAYS_OWN_READS
+    from palladion.mobject.placement import OWN_READS_LIVE
 
     tracker = ValueTracker(1.0)
     d = DecimalNumber(tracker.get_value())
-    token = ALWAYS_OWN_READS.set(True)
+    token = OWN_READS_LIVE.set(True)
     try:
         left = d.get_left()
     finally:
-        ALWAYS_OWN_READS.reset(token)
+        OWN_READS_LIVE.reset(token)
     assert any(isinstance(c, Expr) for c in left)
     for v in (1.0, -123.5, 45678.9):
         tracker.set_value(v)
@@ -242,6 +242,68 @@ def test_its_own_box_follows_the_value_under_always(fake) -> None:
     d.always.move_to(ORIGIN)
     x = d.node.base("translation")[0]
     assert isinstance(x, Expr)  # moved by its box at each instant
+
+
+def _trackers_read(e) -> set:
+    """The tracker nodes the expression `e` reads, by identity."""
+    seen: dict = {}
+
+    def leaf(x):
+        if x.op == Op.Read and isinstance(x.owner.node, Tracker):
+            seen[id(x.owner.node)] = x.owner.node
+        return None
+
+    replace_leaves([e], leaf)
+    return set(seen)
+
+
+def test_a_placement_against_a_point_that_varies_follows_its_own_box(fake) -> None:
+    """Placed against a point that follows a value, the number's own box is read at each
+    instant, as Manim's updater re-reads it each frame (`add_updater(lambda m:
+    m.next_to(p(), LEFT))`): at every value, across a change in its count of digits, it
+    draws where a number made at that value and placed there draws."""
+    from palladion.theme.constants import LEFT
+
+    tracker, where = ValueTracker(1.0), ValueTracker(0.0)
+    d = DecimalNumber(tracker.get_value())
+    d.next_to(np.array([where.get_value(), 0.0, 0.0], dtype=object), LEFT)
+    for v, x in ((1.0, 0.0), (-123.5, 2.0), (45678.9, -1.5)):
+        tracker.set_value(v)
+        where.set_value(x)
+        c = DecimalNumber(1.0)
+        c.set_value(v)
+        c.next_to(np.array([x, 0.0, 0.0]), LEFT)
+        same(drawn(d, placed=True), drawn(c, placed=True))
+
+
+def test_a_placement_against_a_live_view_reads_its_own_box_as_always_does(fake) -> None:
+    """`d.next_to(sq.live, LEFT)` is `d.always.next_to(sq, LEFT)`: in both the number's own box
+    is read at each instant, so what moves it reads its value; against a plain handle it is
+    read as it stands, a number."""
+    from palladion.geometry import Square
+    from palladion.theme.constants import LEFT
+
+    sq = Square()
+    tracker = ValueTracker(1.0)
+    by_always, by_live, plain = (DecimalNumber(tracker.get_value()) for _ in range(3))
+    by_always.always.next_to(sq, LEFT)
+    by_live.next_to(sq.live, LEFT)
+    plain.next_to(sq, LEFT)
+    for d in (by_always, by_live):
+        x = d.node.base("translation")[0]
+        assert isinstance(x, Expr) and _trackers_read(x), d
+    assert not any(isinstance(c, Expr) for c in plain.node.base("translation"))
+
+
+def test_an_expression_deeper_than_python_evaluates_still_follows(fake) -> None:
+    """An expression whose depth exceeds Python's recursion keeps the following form, and a
+    plain read of its box answers at each instant."""
+    deep = time()
+    for k in range(1, 1500):
+        deep = deep + time() * k
+    d = DecimalNumber(deep)
+    assert d._follow is not None
+    assert len(d.get_left()) == 3
 
 
 @pytest.mark.parametrize("what,call,match", [
@@ -332,17 +394,17 @@ def test_a_plain_read_does_not_hold_back_a_widening(fake) -> None:
     """A plain read is of the value as it stood, a number, as Manim's is: a later value
     that needs more slots still builds. A read of the box at each instant (under `always`)
     holds the registers a widening would replace, and refuses it."""
-    from palladion.mobject.animate import ALWAYS_OWN_READS
+    from palladion.mobject.placement import OWN_READS_LIVE
 
     d = DecimalNumber(time(), value_range=(0, 9))
     assert not any(isinstance(c, Expr) for c in d.get_left())
     d.set_value(-12345.678)
     assert d._follow.fmt.int_slots == 5
     e = DecimalNumber(time(), value_range=(0, 9))
-    token = ALWAYS_OWN_READS.set(True)
+    token = OWN_READS_LIVE.set(True)
     try:
         e.get_left()
     finally:
-        ALWAYS_OWN_READS.reset(token)
+        OWN_READS_LIVE.reset(token)
     with pytest.raises(NotImplementedError, match="box was read already"):
         e.set_value(-12345.678)

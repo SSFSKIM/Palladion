@@ -1304,7 +1304,7 @@ class Surface(Node):
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
                                 "old name")
             samples = resolution
-            _warn_resolution_keyword(resolution)
+            _warn_resolution_keyword(f"Surface(resolution={resolution!r})")
         super().__init__(*children, **kw)
         self.double_sided = bool(double_sided)
         if fn is not None:
@@ -1319,6 +1319,17 @@ class Surface(Node):
             self.mesh = (_array(positions, np.float64, "positions").reshape(-1),
                          _array(indices, np.uint32, "indices").reshape(-1))
 
+    @property
+    def resolution(self) -> tuple[int, int]:
+        """The old name of `samples`, read and written as it, with the warning on a write."""
+        return self.samples
+
+    @resolution.setter
+    def resolution(self, value) -> None:
+        written = f"surface.resolution = {value!r}"
+        _warn_resolution_keyword(written)
+        self.samples = surface_counts(value, 2, "samples", written=written)
+
 
 class SurfaceKeywordWarning(UserWarning):
     """SURFACE_RESOLUTION_KEYWORD (a registered warning code, cpp/ir/diagnostics/), at the
@@ -1329,7 +1340,7 @@ class SurfaceKeywordWarning(UserWarning):
         super().__init__(f"{self.code}: {message}")
 
 
-def _warn_resolution_keyword(resolution) -> None:
+def _warn_resolution_keyword(written: str) -> None:
     import warnings
 
     from palladion.ir.diagnostics import registry
@@ -1337,7 +1348,7 @@ def _warn_resolution_keyword(resolution) -> None:
     file, line = call_site()
     fix = registry()["SURFACE_RESOLUTION_KEYWORD"].fix
     warnings.warn_explicit(SurfaceKeywordWarning(
-        f"Surface(resolution={resolution!r}) on the core node counts samples (grid vertices), not Manim's faces. "
+        f"{written} on the core node counts samples (grid vertices), not Manim's faces. "
         f"Fix: {fix}"), SurfaceKeywordWarning, file, line)
 
 
@@ -1354,23 +1365,22 @@ def surface_counts(value, least: int, keyword: str, *, written: str | None = Non
         nu, nv = pair
     except (TypeError, ValueError):
         nu = nv = None
-    out = []
-    for name, n in (("u", nu), ("v", nv)):
+    for n in (nu, nv):
         if isinstance(n, bool) or not isinstance(n, (int, np.integer)):
             file, line = call_site()
             raise DiagnosticError("SURFACE_RESOLUTION_INVALID", f"{written}: {keyword} is a whole number of {unit}, "
                                   f"or a pair of them along u and v, not {value!r}.", file, line)
-        if n < least:
-            file, line = call_site()
-            fixed = (least, nv) if name == "u" else (nu, least)
-            manim = (" Manim's Surface draws nothing with no face along a direction, and here a surface has at "
-                     "least one each way: give it one, or leave the surface out of the scene."
-                     if least == 1 and n == 0 else "")
-            raise DiagnosticError("SURFACE_RESOLUTION_INVALID", f"{written}: {n} {unit} along {name}, and a surface "
-                                  f"has at least {least} each way: write {keyword}=({fixed[0]}, {fixed[1]}).{manim}",
-                                  file, line)
-        out.append(int(n))
-    return out[0], out[1]
+    short = [(name, int(n)) for name, n in (("u", nu), ("v", nv)) if n < least]
+    if short:  # the count it names raises every short one, so it builds as written
+        file, line = call_site()
+        fixed = tuple(max(int(n), least) for n in (nu, nv))
+        where = " and ".join(f"{n} {unit} along {name}" for name, n in short)
+        manim = (" Manim's Surface draws nothing with no face along a direction, and here a surface has at "
+                 "least one each way: give it one, or leave the surface out of the scene."
+                 if least == 1 and any(n == 0 for _, n in short) else "")
+        raise DiagnosticError("SURFACE_RESOLUTION_INVALID", f"{written}: {where}, and a surface has at least "
+                              f"{least} each way: write {keyword}=({fixed[0]}, {fixed[1]}).{manim}", file, line)
+    return int(nu), int(nv)
 
 
 class Camera(Node):

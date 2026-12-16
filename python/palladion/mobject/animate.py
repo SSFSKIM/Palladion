@@ -48,7 +48,6 @@ from __future__ import annotations
 import copy
 import itertools
 import numbers
-from contextvars import ContextVar
 
 import numpy as np
 
@@ -64,6 +63,7 @@ from . import constant_points as CP
 from . import manim_math as mm
 from . import stepping as _stepping
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward
+from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
 
@@ -1838,19 +1838,13 @@ def at_start(handle):
     return _Views(captured=True).view(handle)
 
 
-# Set while `Always` runs its method: a handle whose own box follows a value (a number that
-# follows one, `tex/numbers.py`) answers its own reads at each instant there, as Manim's
-# updater re-reads it each frame, where a plain read answers the box as it stands now.
-ALWAYS_OWN_READS: ContextVar = ContextVar("palladion_always_own_reads", default=False)
-
-
 class Always:
     """`a.always.next_to(b, UP)`, Manim's name for continuous anchoring: the method runs
     once, now, on `a` as a base edit, with each handle among its arguments read live
     (`b.live`), so `a` follows `b` at every instant. `a`'s own reads are its base: it
     keeps the offset from `b` that the method gives its base shape (Manim's updater
     re-reads `a` each frame, which differs only if something else also changes `a`),
-    except a box that follows a value, which is read at each instant (`ALWAYS_OWN_READS`)."""
+    except a box that follows a value, which is read at each instant (`OWN_READS_LIVE`)."""
 
     def __init__(self, handle):
         self._handle = handle
@@ -1862,11 +1856,11 @@ class Always:
         views = _Views(captured=False)
 
         def update(*args, **kwargs):
-            token = ALWAYS_OWN_READS.set(True)  # a box that follows a value is read at each instant here
+            token = OWN_READS_LIVE.set(True)  # a box that follows a value is read at each instant here
             try:
                 method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
             finally:
-                ALWAYS_OWN_READS.reset(token)
+                OWN_READS_LIVE.reset(token)
             return self
 
         return update
@@ -1884,4 +1878,4 @@ def _fmt(components) -> str:
     return "(" + ", ".join(f"{c:g}" for c in components) + ")"
 
 
-__all__ = ["AnimationBuilder", "Always", "ALWAYS_OWN_READS", "FAMILY_METHODS", "at_start", "live"]
+__all__ = ["AnimationBuilder", "Always", "OWN_READS_LIVE", "FAMILY_METHODS", "at_start", "live"]

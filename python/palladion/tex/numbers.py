@@ -30,7 +30,8 @@ Manim's `set_value` does and as `set_value(expr)` on a constant does. Its member
 slots, in reading order (not Manim's characters of the current string). A plain read of its
 box answers the value as it stands now, as a placement Manim makes when the scene is written
 reads the number it made (`VGroup(label, number).move_to(p)` does not follow the value); its
-`.live` box, and its own box under `always`, follow the value. Where Python cannot evaluate
+`.live` box, and its own box in a placement that follows something (under `always`, or
+against a `.live` view or a point that varies), follow the value. Where Python cannot evaluate
 the start (a run-time input, another node's geometry), the value is laid out about the
 origin at every frame and its box reads follow the value. A read of one slot, a turn or
 scale of one, a selection by TeX or term, `font_size`, a copy, a layout container's
@@ -81,7 +82,7 @@ import numpy as np
 from palladion.core import Glyph
 from palladion.expr import Expr, Type, call_site
 from palladion.glyphs.typeset import _restore, _snapshot
-from palladion.mobject.animate import ALWAYS_OWN_READS
+from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import is_taken, is_view, settling, take_with
@@ -320,8 +321,8 @@ class DecimalNumber(SingleStringMathTex):
 
         try:
             v = float(at_base(number, f"{type(self).__name__} following {number!r}"))
-        except (NotImplementedError, ValueError, TypeError, ArithmeticError):
-            return None
+        except (NotImplementedError, ValueError, TypeError, ArithmeticError, RecursionError):
+            return None  # an expression deeper than Python's evaluation reaches: the following form keeps it
         if not math.isfinite(v) or digits_needed(v, self.num_decimal_places) + self.num_decimal_places > MAX_DIGITS:
             return None
         return v
@@ -476,22 +477,24 @@ class DecimalNumber(SingleStringMathTex):
         """A following number's extent: its box at its value as it stands now (every read at
         its base value), as a placement made when the scene is written reads Manim's number
         (`VGroup(label, number).move_to(p)` places by the box of the value it was made at).
-        Read at each instant (the registers') where its own reads are live: under `always`,
-        as Manim's updater re-reads it each frame, and where Python cannot evaluate the value
-        at its start; in a stepped bake's call, at the frame's values. `.live` reads its box at each instant.
+        Read at each instant (the registers') where its own reads are live, in a placement
+        that follows something (`OWN_READS_LIVE`: under `always`, or against a `.live` view or
+        a point that varies), as Manim's updater re-reads it each frame, and where Python
+        cannot evaluate the value at its start; in a stepped bake's call, at the frame's values.
+        `.live` reads its box at each instant.
         What was added to it is read as on any equation."""
         if self.__dict__.get("_follow") is None:
             return super()._point_groups(anchors)
         l, r, b, t = self._following_box()
         now = None
-        if not ALWAYS_OWN_READS.get():  # in a stepped bake's call, `at_base` reads the frame's values
+        if not OWN_READS_LIVE.get():  # in a stepped bake's call, `at_base` reads the frame's values
             from palladion.plot.regions import at_base
 
             try:
                 now = tuple(float(c) for c in at_base((l, r, b, t), f"{type(self).__name__} following "
                                                                     f"{self._describe()}"))
-            except (NotImplementedError, ValueError, TypeError, ArithmeticError):
-                now = None  # a value Python cannot evaluate at its start: the box at each instant
+            except (NotImplementedError, ValueError, TypeError, ArithmeticError, RecursionError):
+                now = None  # a value Python cannot evaluate at its start (or too deep for it): the box at each instant
         if now is None:
             # Its box at each instant was read, as expressions of its registers: a later widening,
             # which replaces them, would leave that read behind.

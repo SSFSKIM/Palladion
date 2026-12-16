@@ -72,3 +72,32 @@ def test_the_core_nodes_old_keyword_warns_by_name_and_still_counts_samples():
     assert w.filename == __file__ and "SURFACE_RESOLUTION_KEYWORD" in str(w.message)
     with pytest.raises(TypeError):
         Surface(_plane, resolution=(4, 4), samples=(4, 4))
+
+
+@pytest.mark.parametrize("make, fix", [
+    (lambda: ParametricSurface(_plane, resolution=0), "write resolution=(1, 1)"),
+    (lambda: ParametricSurface(_plane, resolution=(0, 0)), "write resolution=(1, 1)"),
+    (lambda: Surface(_plane, samples=1), "write samples=(2, 2)"),
+])
+def test_every_short_count_is_raised_in_the_remedy(make, fix):
+    with pytest.raises(DiagnosticError) as info:
+        make()
+    assert fix in str(info.value)
+    keyword, pair = fix.removeprefix("write ").split("=")
+    counts = tuple(int(n) for n in pair.strip("()").split(","))
+    built = (ParametricSurface(_plane, resolution=counts) if keyword == "resolution"
+             else Mobject(Surface(_plane, samples=counts)))
+    assert _built(built)  # the remedy, as worded
+
+
+def test_the_core_nodes_old_attribute_is_samples():
+    node = Surface(_plane)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        node.resolution = (64, 96)
+    assert node.samples == (64, 96) and node.resolution == (64, 96)
+    (w,) = [w for w in seen if issubclass(w.category, SurfaceKeywordWarning)]
+    assert w.filename == __file__ and "surface.resolution = (64, 96)" in str(w.message)
+    with pytest.raises(DiagnosticError) as info:
+        node.resolution = (1, 4)
+    assert info.value.code == "SURFACE_RESOLUTION_INVALID" and "write samples=(2, 4)" in str(info.value)
