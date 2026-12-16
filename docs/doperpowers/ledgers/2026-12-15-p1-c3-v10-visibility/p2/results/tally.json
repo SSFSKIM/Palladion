@@ -1,0 +1,697 @@
+{
+ "populations": {
+  "authoring": {
+   "builds": 531,
+   "cases": 1188,
+   "rejected": 204,
+   "fails": 108,
+   "refused": 345
+  },
+  "composed": {
+   "builds": 45,
+   "cases": 45
+  },
+  "grid": {
+   "refused": 2864,
+   "cases": 2864
+  },
+  "oracle": {
+   "builds": 23328,
+   "cases": 50046,
+   "rejected": 3603,
+   "refused": 20973,
+   "fails": 2142
+  },
+  "owners_manim": {
+   "builds": 246,
+   "cases": 528,
+   "refused": 245,
+   "rejected": 37
+  },
+  "s14": {
+   "refused": 1,
+   "cases": 2,
+   "rejected": 1
+  },
+  "scenelist": {
+   "refused": 93,
+   "cases": 524,
+   "not-written": 279,
+   "builds": 132,
+   "rejected": 20
+  },
+  "updater_calls": {
+   "refused": 41,
+   "cases": 44,
+   "builds": 3
+  }
+ },
+ "families": {
+  "engine:SCHEMA_MEMBER_UNIMPLEMENTED": {
+   "total": 163,
+   "by_pop": {
+    "authoring": 162,
+    "s14": 1
+   },
+   "classes": {
+    "engine::pld-ir build::SCHEMA_MEMBER_UNIMPLEMENTED": 163
+   }
+  },
+  "fails:NotExported@None": {
+   "total": 108,
+   "by_pop": {
+    "authoring": 108
+   },
+   "classes": {
+    "None::_animation::NotExported": 108
+   }
+  },
+  "not-implemented:palladion/animation/_warp.py": {
+   "total": 18,
+   "by_pop": {
+    "authoring": 18
+   },
+   "classes": {
+    "palladion/animation/_warp.py::receiver_smooths::NotImplementedError": 18
+   }
+  },
+  "idiom": {
+   "total": 1551,
+   "by_pop": {
+    "authoring": 177,
+    "oracle": 1374
+   },
+   "classes": {
+    "palladion/compat/idioms.py::raise_idiom::DiagnosticError[MANIM_IDIOM]": 1500,
+    "palladion/compat/idioms.py::install.<locals>.__getattr__::AttributeError": 15,
+    "palladion/compat/idioms.py::raise_idiom::IdiomError[MANIM_IDIOM]": 36
+   }
+  },
+  "diagnostic:SUBJECT_GEOMETRY_UNAVAILABLE": {
+   "total": 38,
+   "by_pop": {
+    "authoring": 38
+   },
+   "classes": {
+    "palladion/animation/_warp.py::warped::DiagnosticError[SUBJECT_GEOMETRY_UNAVAILABLE]": 20,
+    "palladion/morph/morphing.py::Morphing._set_up::DiagnosticError[SUBJECT_GEOMETRY_UNAVAILABLE]": 12,
+    "palladion/morph/fade.py::FadeTransform._fit::DiagnosticError[SUBJECT_GEOMETRY_UNAVAILABLE]": 6
+   }
+  },
+  "not-implemented:palladion/animation/_direct.py": {
+   "total": 14,
+   "by_pop": {
+    "authoring": 14
+   },
+   "classes": {
+    "palladion/animation/_direct.py::own_scale::NotImplementedError": 13,
+    "palladion/animation/_direct.py::_framed::NotImplementedError": 1
+   }
+  },
+  "not-implemented:palladion/animation/specialized.py": {
+   "total": 2,
+   "by_pop": {
+    "authoring": 2
+   },
+   "classes": {
+    "palladion/animation/specialized.py::_stands_alone::NotImplementedError": 2
+   }
+  },
+  "other:AttributeError@palladion/tex/changing.py::ChangeDecimalToValue.__init__": {
+   "total": 17,
+   "by_pop": {
+    "authoring": 17
+   },
+   "classes": {
+    "palladion/tex/changing.py::ChangeDecimalToValue.__init__::AttributeError": 17
+   }
+  },
+  "other:TypeError@palladion/tex/changing.py::ChangingDecimal.__init__": {
+   "total": 17,
+   "by_pop": {
+    "authoring": 17
+   },
+   "classes": {
+    "palladion/tex/changing.py::ChangingDecimal.__init__::TypeError": 17
+   }
+  },
+  "engine:PACKAGE_INVALID": {
+   "total": 40,
+   "by_pop": {
+    "authoring": 40
+   },
+   "classes": {
+    "engine::pld-ir build::PACKAGE_INVALID": 40
+   }
+  },
+  "not-implemented:palladion/mobject/handle.py": {
+   "total": 28,
+   "by_pop": {
+    "authoring": 28
+   },
+   "classes": {
+    "palladion/mobject/handle.py::Mobject._reveal::NotImplementedError": 28
+   }
+  },
+  "not-implemented:palladion/animation/reveal.py": {
+   "total": 12,
+   "by_pop": {
+    "authoring": 12
+   },
+   "classes": {
+    "palladion/animation/reveal.py::refuse_typeset_items::NotImplementedError": 12
+   }
+  },
+  "engine:PROPERTY_CONFLICT": {
+   "total": 3277,
+   "by_pop": {
+    "authoring": 2,
+    "oracle": 3220,
+    "owners_manim": 35,
+    "scenelist": 20
+   },
+   "classes": {
+    "engine::pld-ir build::PROPERTY_CONFLICT": 3277
+   }
+  },
+  "other:AttributeError@palladion/core/nodes.py::Node._prop": {
+   "total": 1,
+   "by_pop": {
+    "authoring": 1
+   },
+   "classes": {
+    "palladion/core/nodes.py::Node._prop::AttributeError": 1
+   }
+  },
+  "not-implemented:palladion/animation/creation.py": {
+   "total": 1138,
+   "by_pop": {
+    "authoring": 11,
+    "oracle": 1127
+   },
+   "classes": {
+    "palladion/animation/creation.py::_center_of_mass::NotImplementedError": 6,
+    "palladion/animation/creation.py::_revealed::NotImplementedError": 5,
+    "palladion/animation/creation.py::_check_whole::NotImplementedError": 1127
+   }
+  },
+  "not-implemented:palladion/morph/matching.py": {
+   "total": 4,
+   "by_pop": {
+    "authoring": 4
+   },
+   "classes": {
+    "palladion/morph/matching.py::TransformMatchingShapes._set_up::NotImplementedError": 4
+   }
+  },
+  "not-implemented:palladion/morph/morphing.py": {
+   "total": 1041,
+   "by_pop": {
+    "authoring": 4,
+    "oracle": 889,
+    "owners_manim": 106,
+    "scenelist": 42
+   },
+   "classes": {
+    "palladion/morph/morphing.py::Morphing._end_node::NotImplementedError": 4,
+    "palladion/morph/morphing.py::Morphing._check_as::NotImplementedError": 1030,
+    "palladion/morph/morphing.py::Morphing._check_adjacent::NotImplementedError": 7
+   }
+  },
+  "not-implemented:palladion/mobject/lowering.py": {
+   "total": 1,
+   "by_pop": {
+    "authoring": 1
+   },
+   "classes": {
+    "palladion/mobject/lowering.py::_on_plane.<locals>.refuse::NotImplementedError": 1
+   }
+  },
+  "not-implemented:palladion/animation/dashed_reveal.py": {
+   "total": 1,
+   "by_pop": {
+    "authoring": 1
+   },
+   "classes": {
+    "palladion/animation/dashed_reveal.py::_ByDash.check::NotImplementedError": 1
+   }
+  },
+  "updater-refused:_Loop._refuse_held": {
+   "total": 2604,
+   "by_pop": {
+    "grid": 2601,
+    "updater_calls": 3
+   },
+   "classes": {
+    "palladion/animation/bake.py::_Loop._refuse_held::UpdaterRefused": 2604
+   }
+  },
+  "diagnostic:BAKE_ANIMATED_READ": {
+   "total": 114,
+   "by_pop": {
+    "grid": 108,
+    "updater_calls": 6
+   },
+   "classes": {
+    "palladion/animation/bake.py::_value::DiagnosticError[BAKE_ANIMATED_READ]": 114
+   }
+  },
+  "other:ValueError@palladion/timeline/compile.py::Compiler._check_frame_clock": {
+   "total": 152,
+   "by_pop": {
+    "grid": 152
+   },
+   "classes": {
+    "palladion/timeline/compile.py::Compiler._check_frame_clock::ValueError": 152
+   }
+  },
+  "updater-refused:_refuse_return": {
+   "total": 3,
+   "by_pop": {
+    "grid": 3
+   },
+   "classes": {
+    "palladion/animation/schedule.py::_refuse_return::UpdaterRefused": 3
+   }
+  },
+  "engine:AMBIGUOUS_PREDECESSOR": {
+   "total": 61,
+   "by_pop": {
+    "oracle": 59,
+    "owners_manim": 2
+   },
+   "classes": {
+    "engine::pld-ir build::AMBIGUOUS_PREDECESSOR": 61
+   }
+  },
+  "diagnostic:TIME_VARYING_READ": {
+   "total": 1283,
+   "by_pop": {
+    "oracle": 1283
+   },
+   "classes": {
+    "palladion/expr/__init__.py::Expr._concrete::DiagnosticError[TIME_VARYING_READ]": 1283
+   }
+  },
+  "other:ValueError@palladion/timeline/presence.py::PresenceMixin.never_on_screen": {
+   "total": 8643,
+   "by_pop": {
+    "oracle": 8641,
+    "owners_manim": 1,
+    "scenelist": 1
+   },
+   "classes": {
+    "palladion/timeline/presence.py::PresenceMixin.never_on_screen::ValueError": 8643
+   }
+  },
+  "not-implemented:palladion/timeline/compile.py": {
+   "total": 4673,
+   "by_pop": {
+    "oracle": 4669,
+    "owners_manim": 1,
+    "scenelist": 1,
+    "updater_calls": 2
+   },
+   "classes": {
+    "palladion/timeline/compile.py::Compiler.lagged_with_branches::NotImplementedError": 2728,
+    "palladion/timeline/compile.py::Compiler.succession::NotImplementedError": 1819,
+    "palladion/timeline/compile.py::Compiler._refuse_read_in_fold::NotImplementedError": 85,
+    "palladion/timeline/compile.py::Compiler._check_stretches::NotImplementedError": 39,
+    "palladion/timeline/compile.py::Compiler._f1_cowrites::NotImplementedError": 2
+   }
+  },
+  "fails:TypeError@palladion/animation/fading.py": {
+   "total": 754,
+   "by_pop": {
+    "oracle": 754
+   },
+   "classes": {
+    "palladion/animation/fading.py::FadeOut.__init__::TypeError": 307,
+    "palladion/animation/fading.py::FadeIn.__init__::TypeError": 447
+   }
+  },
+  "other:TypeError@palladion/morph/fade.py::FadeTransform.__init__": {
+   "total": 95,
+   "by_pop": {
+    "oracle": 95
+   },
+   "classes": {
+    "palladion/morph/fade.py::FadeTransform.__init__::TypeError": 95
+   }
+  },
+  "not-implemented:palladion/timeline/composition.py": {
+   "total": 735,
+   "by_pop": {
+    "oracle": 729,
+    "owners_manim": 6
+   },
+   "classes": {
+    "palladion/timeline/composition.py::AnimationGroup._branches::NotImplementedError": 684,
+    "palladion/timeline/composition.py::AnimationGroup._holds::NotImplementedError": 51
+   }
+  },
+  "fails:TypeError@None": {
+   "total": 816,
+   "by_pop": {
+    "oracle": 816
+   },
+   "classes": {
+    "None::<module>::TypeError": 542,
+    "None::__init__::TypeError": 274
+   }
+  },
+  "other:TypeError@palladion/timeline/compile.py::Compiler.succession": {
+   "total": 851,
+   "by_pop": {
+    "oracle": 847,
+    "owners_manim": 3,
+    "scenelist": 1
+   },
+   "classes": {
+    "palladion/timeline/compile.py::Compiler.succession::TypeError": 851
+   }
+  },
+  "not-implemented:palladion/morph/fade.py": {
+   "total": 1059,
+   "by_pop": {
+    "oracle": 1033,
+    "owners_manim": 17,
+    "scenelist": 9
+   },
+   "classes": {
+    "palladion/morph/fade.py::FadeTransform._check_as::NotImplementedError": 457,
+    "palladion/morph/fade.py::check_copied::NotImplementedError": 602
+   }
+  },
+  "other:ValueError@palladion/morph/transform.py::ReplacementTransform.__init__": {
+   "total": 78,
+   "by_pop": {
+    "oracle": 78
+   },
+   "classes": {
+    "palladion/morph/transform.py::ReplacementTransform.__init__::ValueError": 78
+   }
+  },
+  "fails:TypeError@palladion/timeline/composition.py": {
+   "total": 571,
+   "by_pop": {
+    "oracle": 571
+   },
+   "classes": {
+    "palladion/timeline/composition.py::LaggedStart.__init__::TypeError": 336,
+    "palladion/timeline/composition.py::Succession.__init__::TypeError": 235
+   }
+  },
+  "scene-list:ModelStopped": {
+   "total": 232,
+   "by_pop": {
+    "oracle": 135,
+    "owners_manim": 70,
+    "scenelist": 27
+   },
+   "classes": {
+    "palladion/timeline/owners.py::refuse::ModelStopped": 232
+   }
+  },
+  "engine:EXPR_READ_CYCLE": {
+   "total": 324,
+   "by_pop": {
+    "oracle": 324
+   },
+   "classes": {
+    "engine::pld-ir build::EXPR_READ_CYCLE": 324
+   }
+  },
+  "other:TypeError@palladion/morph/matching.py::TransformMatchingShapes.__init__": {
+   "total": 72,
+   "by_pop": {
+    "oracle": 72
+   },
+   "classes": {
+    "palladion/morph/matching.py::TransformMatchingShapes.__init__::TypeError": 72
+   }
+  },
+  "fails:NameError@None": {
+   "total": 1,
+   "by_pop": {
+    "oracle": 1
+   },
+   "classes": {
+    "None::<module>::NameError": 1
+   }
+  },
+  "scene-list:OrderRefused": {
+   "total": 1,
+   "by_pop": {
+    "oracle": 1
+   },
+   "classes": {
+    "palladion/timeline/scenelist.py::_check_order::OrderRefused": 1
+   }
+  },
+  "scene-list:OwnerRefused": {
+   "total": 35,
+   "by_pop": {
+    "owners_manim": 26,
+    "scenelist": 9
+   },
+   "classes": {
+    "palladion/timeline/owners.py::refuse::OwnerRefused": 35
+   }
+  },
+  "other:ValueError@palladion/morph/family.py::tree.<locals>.walk": {
+   "total": 2,
+   "by_pop": {
+    "owners_manim": 2
+   },
+   "classes": {
+    "palladion/morph/family.py::tree.<locals>.walk::ValueError": 2
+   }
+  },
+  "other:ValueError@palladion/core/scene.py::_Emitter.kind": {
+   "total": 13,
+   "by_pop": {
+    "owners_manim": 11,
+    "scenelist": 2
+   },
+   "classes": {
+    "palladion/core/scene.py::_Emitter.kind::ValueError": 13
+   }
+  },
+  "not-implemented:palladion/timeline/presence.py": {
+   "total": 3,
+   "by_pop": {
+    "owners_manim": 2,
+    "scenelist": 1
+   },
+   "classes": {
+    "palladion/timeline/presence.py::PresenceMixin.presence::NotImplementedError": 3
+   }
+  },
+  "other:TypesetMeasureError@palladion/mobject/typeset.py::Typeset._ink_box": {
+   "total": 1,
+   "by_pop": {
+    "s14": 1
+   },
+   "classes": {
+    "palladion/mobject/typeset.py::Typeset._ink_box::TypesetMeasureError": 1
+   }
+  },
+  "updater-refused:_refuse_frame_clock": {
+   "total": 16,
+   "by_pop": {
+    "updater_calls": 16
+   },
+   "classes": {
+    "palladion/animation/updaters.py::_refuse_frame_clock::UpdaterRefused": 16
+   }
+  },
+  "updater-refused:_Loop._calls": {
+   "total": 14,
+   "by_pop": {
+    "updater_calls": 14
+   },
+   "classes": {
+    "palladion/animation/bake.py::_Loop._calls::UpdaterRefused": 14
+   }
+  }
+ },
+ "classes": {},
+ "plan": {
+  "other:ValueError@palladion/timeline/presence.py::PresenceMixin.never_on_screen": {
+   "reached": 8643,
+   "sampled": 10
+  },
+  "not-implemented:palladion/timeline/compile.py": {
+   "reached": 4673,
+   "sampled": 10
+  },
+  "updater-refused:_Loop._refuse_held": {
+   "reached": 2604,
+   "sampled": 10
+  },
+  "idiom": {
+   "verdict": "no admit path",
+   "reached": 1551,
+   "why": "MANIM_IDIOM: the call has no SDK meaning to draw"
+  },
+  "diagnostic:TIME_VARYING_READ": {
+   "reached": 1283,
+   "sampled": 10
+  },
+  "not-implemented:palladion/animation/creation.py": {
+   "reached": 1138,
+   "sampled": 10
+  },
+  "not-implemented:palladion/morph/fade.py": {
+   "reached": 1059,
+   "sampled": 10
+  },
+  "not-implemented:palladion/morph/morphing.py": {
+   "reached": 1041,
+   "sampled": 10
+  },
+  "other:TypeError@palladion/timeline/compile.py::Compiler.succession": {
+   "reached": 851,
+   "sampled": 10
+  },
+  "not-implemented:palladion/timeline/composition.py": {
+   "reached": 735,
+   "sampled": 10
+  },
+  "scene-list:ModelStopped": {
+   "reached": 232,
+   "sampled": 10
+  },
+  "other:ValueError@palladion/timeline/compile.py::Compiler._check_frame_clock": {
+   "reached": 152,
+   "sampled": 10
+  },
+  "diagnostic:BAKE_ANIMATED_READ": {
+   "reached": 114,
+   "sampled": 10
+  },
+  "other:TypeError@palladion/morph/fade.py::FadeTransform.__init__": {
+   "reached": 95,
+   "sampled": 5
+  },
+  "other:ValueError@palladion/morph/transform.py::ReplacementTransform.__init__": {
+   "reached": 78,
+   "sampled": 5
+  },
+  "other:TypeError@palladion/morph/matching.py::TransformMatchingShapes.__init__": {
+   "reached": 72,
+   "sampled": 5
+  },
+  "diagnostic:SUBJECT_GEOMETRY_UNAVAILABLE": {
+   "reached": 38,
+   "sampled": 0,
+   "verdict": "not sampled",
+   "why": "reached only in populations whose release record holds no values (authoring)"
+  },
+  "scene-list:OwnerRefused": {
+   "reached": 35,
+   "sampled": 5
+  },
+  "not-implemented:palladion/mobject/handle.py": {
+   "reached": 28,
+   "sampled": 0,
+   "verdict": "not sampled",
+   "why": "reached only in populations whose release record holds no values (authoring)"
+  },
+  "not-implemented:palladion/animation/_warp.py": {
+   "reached": 18,
+   "sampled": 0,
+   "verdict": "not sampled",
+   "why": "reached only in populations whose release record holds no values (authoring)"
+  },
+  "other:AttributeError@palladion/tex/changing.py::ChangeDecimalToValue.__init__": {
+   "reached": 17,
+   "sampled": 0,
+   "verdict": "not sampled",
+   "why": "reached only in populations whose release record holds no values (authoring)"
+  },
+  "other:TypeError@palladion/tex/changing.py::ChangingDecimal.__init__": {
+   "reached": 17,
+   "sampled": 0,
+   "verdict": "not sampled",
+   "why": "reached only in populations whose release record holds no values (authoring)"
+  },
+  "updater-refused:_refuse_frame_clock": {
+   "reached": 16,
+   "sampled": 5
+  },
+  "not-implemented:palladion/animation/_direct.py": {
+   "reached": 14,
+   "sampled": 0,
+   "verdict": "not sampled",
+   "why": "reached only in populations whose release record holds no values (authoring)"
+  },
+  "updater-refused:_Loop._calls": {
+   "verdict": "no admit path",
+   "reached": 14,
+   "why": "live play copies: a bake does not draw them yet"
+  },
+  "other:ValueError@palladion/core/scene.py::_Emitter.kind": {
+   "reached": 13,
+   "sampled": 5
+  },
+  "not-implemented:palladion/animation/reveal.py": {
+   "reached": 12,
+   "sampled": 0,
+   "verdict": "not sampled",
+   "why": "reached only in populations whose release record holds no values (authoring)"
+  },
+  "not-implemented:palladion/morph/matching.py": {
+   "reached": 4,
+   "sampled": 0,
+   "verdict": "not sampled",
+   "why": "reached only in populations whose release record holds no values (authoring)"
+  },
+  "updater-refused:_refuse_return": {
+   "reached": 3,
+   "sampled": 3
+  },
+  "not-implemented:palladion/timeline/presence.py": {
+   "reached": 3,
+   "sampled": 3
+  },
+  "not-implemented:palladion/animation/specialized.py": {
+   "reached": 2,
+   "sampled": 0,
+   "verdict": "not sampled",
+   "why": "reached only in populations whose release record holds no values (authoring)"
+  },
+  "other:ValueError@palladion/morph/family.py::tree.<locals>.walk": {
+   "reached": 2,
+   "sampled": 2
+  },
+  "other:AttributeError@palladion/core/nodes.py::Node._prop": {
+   "reached": 1,
+   "sampled": 0,
+   "verdict": "not sampled",
+   "why": "reached only in populations whose release record holds no values (authoring)"
+  },
+  "not-implemented:palladion/mobject/lowering.py": {
+   "reached": 1,
+   "sampled": 0,
+   "verdict": "not sampled",
+   "why": "reached only in populations whose release record holds no values (authoring)"
+  },
+  "not-implemented:palladion/animation/dashed_reveal.py": {
+   "reached": 1,
+   "sampled": 0,
+   "verdict": "not sampled",
+   "why": "reached only in populations whose release record holds no values (authoring)"
+  },
+  "scene-list:OrderRefused": {
+   "reached": 1,
+   "sampled": 1
+  },
+  "other:TypesetMeasureError@palladion/mobject/typeset.py::Typeset._ink_box": {
+   "verdict": "no admit path",
+   "reached": 1,
+   "why": "the typesetter cannot measure the text: no glyphs to draw"
+  }
+ }
+}
