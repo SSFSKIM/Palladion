@@ -42,12 +42,28 @@ class Edit:
         self.seq, self.site, self.method, self.members, self.prop = seq, site, method, members, prop
 
 
+def _family(handles) -> list:
+    """The real handles `handles` reach (`membership.reachable`), each view as its real
+    handle, without resolving what is lazy: a lazy selection's members (a view resolves
+    them when walked, declaring its typeset's glyphs) are not walked."""
+    from .handle import Mobject
+
+    out, seen, stack = [], set(), [h for h in handles if isinstance(h, Mobject)][::-1]
+    while stack:
+        h = stack.pop()
+        h = h.__dict__.get("_real", h)
+        if id(h) in seen:
+            continue
+        seen.add(id(h))
+        out.append(h)
+        if not h.__dict__.get("_lazy"):
+            stack.extend(m for m in h._placed_members()[::-1] if isinstance(m, Mobject))
+    return out
+
+
 def name(handles) -> None:
     """An item names `handles`: each with its family records its base edits from now on."""
-    from .handle import Mobject
-    from .membership import reachable
-
-    for h in reachable([h for h in handles if isinstance(h, Mobject)]):
+    for h in _family(handles):
         h.__dict__["_named"] = True
 
 
@@ -69,34 +85,56 @@ PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke
 def snapshot(item) -> None:
     """As `item`'s construction ends: the paint of its subjects' nodes, to tell a node write
     made after it (`check`). Not for an item the SDK makes at the hand-over."""
-    from .handle import Mobject, _QUIET
-    from .membership import reachable
+    from .handle import _QUIET
 
     if _QUIET[0]:
         return
     try:
-        handles = [h for h in item._handles() if isinstance(h, Mobject)]
+        handles = list(item._handles())
     except Exception:  # noqa: BLE001 - an item that cannot name its handles yet: nothing to keep
         return
+    item.__dict__["_paint_at_made"] = _kept(handles)
+
+
+def _kept(handles) -> list:
+    """(handle, node, its paint, whether its glyphs are declared) for each node `handles` reach."""
     kept = []
-    for h in reachable(handles):
+    for h in _family(handles):
         node = h.__dict__.get("node")
         if node is not None:
-            kept.append((h, node, _paint(node)))
-    item.__dict__["_paint_at_made"] = kept
+            kept.append((h, node, _paint(node), _declared(h)))
+    return kept
+
+
+def _declared(h) -> bool:
+    """Whether `h` is a typeset whose glyphs are declared: declaring them moves its own paint
+    onto its node (`glyphs.typeset._settle_own_paint`), a write of the SDK's."""
+    return h.__dict__.get("_glyphs") is not None
+
+
+def handed_over(scene) -> None:
+    """After a hand-over that built: what the SDK wrote in it (an item's `_prepare`, a
+    settlement) is the base a later hand-over of the scene starts from, and the edits it has
+    checked are checked."""
+    for item in scene._timeline_items():
+        if "_paint_at_made" in item.__dict__:
+            try:
+                item.__dict__["_paint_at_made"] = _kept(list(item._handles()))
+            except Exception:  # noqa: BLE001 - kept as it was
+                pass
+        try:
+            for h in _family(list(item._handles())):
+                h.__dict__.pop("_edits", None)
+        except Exception:  # noqa: BLE001 - an item that cannot name its handles: nothing recorded on them
+            pass
 
 
 def _paint(node) -> dict:
-    props = getattr(node, "_props", None)
-    if props is None:
+    stated = getattr(node, "stated_properties", None)
+    if stated is None:
         return {}
-    out = {}
-    for name in PAINT:
-        prop = getattr(type(node), name, None)
-        pid = getattr(prop, "pid", None)
-        if pid is not None and pid in props:
-            out[name] = props[pid]
-    return out
+    props = stated()
+    return {name: props[name] for name in PAINT if name in props}
 
 
 def _same(a, b) -> bool:
@@ -111,22 +149,22 @@ def check(scene) -> None:
     """Refuses, at its line, the earliest base edit made after an item of `scene`'s timeline
     that names the edited handle, else a node's paint written after such an item (the
     module's docstring)."""
-    from .membership import reachable
-
     first = None
     items = scene._timeline_items()
     for item in items:
         made = item.__dict__.get("_made")
         if made is None:
             continue
-        for h in reachable(list(item._handles())):
+        for h in _family(list(item._handles())):
             for e in h.__dict__.get("_edits", ()):
                 if e.seq > made and (first is None or e.seq < first[0].seq):
                     first = (e, h, item)
     if first is not None:
         _refuse(*first)
     for item in sorted((it for it in items if "_paint_at_made" in it.__dict__), key=lambda it: it._made):
-        for h, node, before in item.__dict__["_paint_at_made"]:
+        for h, node, before, declared in item.__dict__["_paint_at_made"]:
+            if _declared(h) != declared:  # its glyphs declared since: the SDK moved its paint onto its node
+                continue
             now = _paint(node)
             for name in PAINT:
                 if name in before or name in now:

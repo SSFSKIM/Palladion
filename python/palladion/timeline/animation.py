@@ -102,7 +102,7 @@ def _stamping(init):
     constructor of that item returns (`Item`)."""
 
     @functools.wraps(init)
-    def __init__(self, *args, **kwargs):
+    def __init__(self, /, *args, **kwargs):  # `self` positional-only: a keyword may be named "self" (`**extra`)
         d = self.__dict__
         outer = not d.get("_making")
         if outer:

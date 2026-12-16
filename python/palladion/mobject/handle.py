@@ -844,6 +844,15 @@ def refuse_read_only(handle, what: str, site=None) -> None:
         f"{what} writes {handle!r}, which {name}{at} owns and others only read: {why}.", file, line)
 
 
+def _record_named(handle, membership: bool) -> None:
+    """An edit `_guard_edit` lets through, of a handle an item names: kept for the hand-over,
+    which refuses it where an item made before it plays (`edits`)."""
+    if handle.__dict__.get("_named") and "_real" not in handle.__dict__:
+        from .edits import record
+
+        record(handle, membership)
+
+
 def _guard_edit(handle, *, membership: bool = False) -> None:
     """Raises BASE_EDIT_AFTER_TIMELINE when an author edits the base of a handle the
     timeline has taken: the edit would change the object from the first frame. A change
@@ -861,18 +870,16 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         call.refuse_edit(handle, "the members" if membership else f"the base ({_authored_method()})")
     if _QUIET[0]:
         return
-    if handle.__dict__.get("_named") and "_real" not in handle.__dict__:  # an item names it: kept for the
-        from .edits import record  # hand-over, which refuses it where an item made before it plays (`edits`)
-
-        record(handle, membership)
     ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
     if ro is None and taken is None:
+        _record_named(handle, membership)
         return
     from .animate import FAMILY_METHODS
 
     if membership and not handle._owns_members():  # a change of its own members: only its own marks refuse
         ro, taken = (ro if ro is handle else None), (taken if taken is handle else None)
         if ro is None and taken is None:
+            _record_named(handle, membership)
             return
     method = _authored_method()  # words the message; what is written is the caller's to say (`membership`)
     members = membership or method in FAMILY_METHODS or method in ("set_members", "members_changed")

@@ -110,7 +110,7 @@ def test_a_node_write_after_an_animation_of_it_is_refused_at_the_animation() -> 
     sq.node.fill_color = (1.0, 0.0, 0.0)
     s.timeline = TL.Sequential(write)
     e = refused(s)
-    assert (e.file, e.line) == (__file__, here) and "has its fill_color written (`node.fill_color = ...`)" in str(e)
+    assert (e.file, e.line) == (__file__, here) and "has its fill_color written (`node.fill_color = ...`, now" in str(e)
     sq = P.Square()  # before the animation: the base, as meant
     sq.node.fill_color = (1.0, 0.0, 0.0)
     s = TL.Scene(fps=10, frame_clock="manim")

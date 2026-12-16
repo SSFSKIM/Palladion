@@ -617,6 +617,7 @@ class Scene:
         for item in adopted:  # kept: an adoption's undo is for a compile that fails
             item.__dict__.pop("_layout_undo", None)
             item.__dict__.pop("_members_before", None)
+        edits.handed_over(self)
         return out
 
     def _let_go(self, adopted: list) -> list:
