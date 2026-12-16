@@ -26,6 +26,8 @@ from collections.abc import Iterator
 
 import numpy as np
 
+from palladion.ir.diagnostics import DiagnosticError
+
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
 _MANIM_HEX = re.compile("((?<=#)|(?<=0x))[A-F0-9]{3,8}", re.IGNORECASE)  # Manim's `re_hex`
 
@@ -112,6 +114,27 @@ def _floats(value) -> bool:
     return all(isinstance(x, float) for x in value)
 
 
+class ColorRefused(DiagnosticError, TypeError):
+    """A colour value the SDK does not hold as given (MANIM_FORM_UNSUPPORTED), refused as a value
+    of the wrong kind too."""
+
+
+def _refuse_expression_channels(value) -> None:
+    """A `ManimColor` holds numbers: one given channels that are expressions is refused, naming
+    the form a colour that follows a value takes."""
+    from palladion.expr import Expr, call_site
+
+    if not any(isinstance(x, Expr) for x in (value.reshape(-1) if isinstance(value, np.ndarray) else value)):
+        return
+    file, line = call_site()
+    raise ColorRefused(
+        "MANIM_FORM_UNSUPPORTED",
+        "a ManimColor (and what builds one: rgb_to_color, interpolate_color, ...) holds numbers, and this one was "
+        "given channels that are expressions. A colour that follows a value is its three sRGB channels in [0, 1] "
+        "given where the colour goes: `set_fill(color=(r, g, b))`, `set_stroke(color=(r, g, b))`, "
+        "`set_color((r, g, b))`, or `color=(r, g, b)` at construction", file, line)
+
+
 class ManimColor(Color):
     """Manim's colour: `ManimColor("#FC6255")`, `ManimColor(RED)`, `ManimColor((r, g, b))`
     (floats in [0, 1], or integers in [0, 255] when any item is not a float, as Manim
@@ -137,6 +160,7 @@ class ManimColor(Color):
             n = len(value)
             if n not in (3, 4):
                 raise ValueError(f"ManimColor only accepts lists/tuples/arrays of length 3 or 4, not {n}")
+            _refuse_expression_channels(value)
             if _floats(value):
                 rgba = (*(float(x) for x in value[:3]), float(value[3]) if n == 4 else alpha)
             else:

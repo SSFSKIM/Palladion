@@ -123,3 +123,37 @@ def test_a_rectangle_whose_width_and_height_are_expressions_builds_and_follows_t
     left = palladion.Rectangle(width=w, height=0.3).move_to(np.array((1.0, -0.5, 0.0)), aligned_edge=LEFT)
     assert np.allclose(_At(2.0)(left.get_left()), (1.0, -0.5, 0.0))
     _builds(bar, left)
+
+
+# -- a colour that follows a value ----------------------------------------------------------
+
+def test_a_colour_that_follows_a_value_is_its_srgb_channels_where_the_colour_goes() -> None:
+    t = palladion.ValueTracker(0.25)
+    r = np.clip(t.get_value(), 0, 1)
+    rgb = (r, 0.2, 1 - r)
+    made = [palladion.Square().set_fill(color=rgb, opacity=1),
+            palladion.Square(fill_color=rgb, fill_opacity=1),
+            palladion.Circle(color=rgb),
+            palladion.Square().set_stroke(color=rgb),
+            palladion.VGroup(palladion.Square(), palladion.Circle()).set_color(rgb)]
+    for m in made:
+        for leaf in m.family_members_with_points():
+            node_colours = [tuple(leaf.node.base(k)) for k in ("fill_color", "stroke_color")]
+            assert any(c[0] is r for c in node_colours), node_colours
+    fill = made[0].get_fill_color()
+    assert isinstance(fill, palladion.Color) and fill[0] is r and fill[1] == 0.2 and repr(fill)
+    assert made[3].get_stroke_color()[0] is r
+    _builds(*made)
+    with pytest.raises(ValueError, match=r"in \[0, 1\]"):
+        palladion.Square().set_fill(color=(r, 2.0, 0.0))
+
+
+def test_a_manim_colour_of_expressions_is_refused_naming_the_channels_form() -> None:
+    t = palladion.ValueTracker(0.25)
+    text = _refused(lambda: palladion.ManimColor((t.get_value(), 0.2, 0.3)))
+    assert "`set_fill(color=(r, g, b))`" in text, text
+    _refused(lambda: palladion.rgb_to_color((t.get_value(), 0.2, 0.3)))
+    with pytest.raises(TypeError):
+        palladion.ManimColor(np.array([t.get_value(), 0.2, 0.3], dtype=object))
+    # the remedy, as worded
+    _builds(palladion.Square().set_fill(color=(t.get_value(), 0.2, 0.3), opacity=1))
