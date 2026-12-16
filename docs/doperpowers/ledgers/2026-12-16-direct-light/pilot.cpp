@@ -312,7 +312,6 @@ struct Case {
     }
 };
 Case makeCase(string name,bool sharp=false,bool reduced=false) {
-    (void)reduced;
     Case c{name,{},sharp,{0,0,0},{1.7,1.25,0}};
     auto bar=[&](double a,double u,double w,double z) {
         V x={cos(a),sin(a),0},y={-x.y,x.x,0};
@@ -325,7 +324,7 @@ Case makeCase(string name,bool sharp=false,bool reduced=false) {
         for(int i=-10;i<=10;i++) bar(name=="grid"?0:.21,.117*i,.009,.53);
         if(name!="wires") for(int i=-12;i<=12;i++) bar(name=="grid"?numbers::pi/2:1.49,.109*i,.014,1.23);
     } else if(name=="washer" || name=="rim") {
-        for(auto f:mesh({true,208},true)) {
+        for(auto f:mesh({true,208},true,reduced)) {
             V h{0,0,2.62};
             c.mesh.t.push_back({f.a.p+h,f.b.p+h,f.c.p+h});
         }
