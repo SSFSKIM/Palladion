@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <stdexcept>
 
 #include "palladion/render/overlay2d/adapter.h"
@@ -97,46 +98,71 @@ Counters FrameData::counters() const {
   return c;
 }
 
-const Section* FrameData::build(const ir::Hash& h, const scene::Vec2& frame_size, const regions::FrameContext& ctx) const {
-  Slot* slot = nullptr;
+FrameData::Slot* FrameData::slot(const ir::Hash& h) const {
   for (const auto& s : slots_)
-    if (s->hash == h) slot = s.get();
-  if (!slot) return nullptr;
-  std::call_once(slot->once, [&] {
-    ++slot->builds;
-    Section& sec = slot->section;
-    sec.step = slot->step;
+    if (s->hash == h) return s.get();
+  return nullptr;
+}
+
+void FrameData::fill(Slot& slot, const std::function<void(Section&, PathCache&)>& strips) {
+  std::call_once(slot.once, [&] {
+    ++slot.builds;
+    Section& sec = slot.section;
+    sec.step = slot.step;
     PathCache& cache = thread_path_cache();
     const std::uint64_t parsed = cache.parses();
     try {
-      const scene::FrameDescription& d = *ctx.description;
-      StepList list;
-      display_list(*d.overlay[slot->step], slot->step, frame_size, int(ctx.settings.output_width),
-                   int(ctx.settings.output_height), ctx.resources, cache, tier0::kFlattenTolerance, list);
-      tier0::Config cfg;
-      cfg.mode = mode_of(ctx.settings.tier0_mode);
-      cfg.wide_w = wide_w_;
-      regions::WorkerLease lease;
-      if (tier0::StripBuilder* b = lease.strips()) {
-        b->build(list.list, cfg, sec.strips);
-      } else {
-        sec.fresh_builder = true;
-        tier0::ThreadPool pool(1);
-        tier0::StripBuilder fresh(pool);
-        fresh.build(list.list, cfg, sec.strips);
-      }
+      strips(sec, cache);
+      // Every wide tile in exactly one list (strips.cpp), checked before anything indexes the strips by a listed tile
+      // (finish's counts): the lists together write every pixel once, which the boundary cut's two passes rely on
+      // (neither clears what the other leaves). A failure is the section's, by name, as any build failure is.
+      if (std::string why = partition_error(sec.strips); !why.empty()) throw std::runtime_error(why);
       finish(sec);
     } catch (const std::exception& e) {
       const bool fresh = sec.fresh_builder;
       sec = Section{};
-      sec.step = slot->step;
+      sec.step = slot.step;
       sec.error = e.what();
       sec.fresh_builder = fresh;
     }
     sec.path_parses = cache.parses() - parsed;
-    slot->ready.store(true, std::memory_order_release);
+    slot.ready.store(true, std::memory_order_release);
   });
-  return &slot->section;
+}
+
+const Section* FrameData::build(const ir::Hash& h, const scene::Vec2& frame_size, const regions::FrameContext& ctx) const {
+  Slot* s = slot(h);
+  if (!s) return nullptr;
+  fill(*s, [&](Section& sec, PathCache& cache) {
+    const scene::FrameDescription& d = *ctx.description;
+    StepList list;
+    display_list(*d.overlay[s->step], s->step, frame_size, int(ctx.settings.output_width),
+                 int(ctx.settings.output_height), ctx.resources, cache, tier0::kFlattenTolerance, list);
+    tier0::Config cfg;
+    cfg.mode = mode_of(ctx.settings.tier0_mode);
+    cfg.wide_w = wide_w_;
+    regions::WorkerLease lease;
+    if (tier0::StripBuilder* b = lease.strips()) {
+      b->build(list.list, cfg, sec.strips);
+    } else {
+      sec.fresh_builder = true;
+      tier0::ThreadPool pool(1);
+      tier0::StripBuilder fresh(pool);
+      fresh.build(list.list, cfg, sec.strips);
+    }
+  });
+  return &s->section;
+}
+
+bool FrameData::build_from(const ir::Hash& h, tier0::StripBuffer strips) const {
+  Slot* s = slot(h);
+  if (!s || s->ready.load(std::memory_order_acquire)) return false;
+  bool used = false;
+  fill(*s, [&](Section& sec, PathCache&) {
+    sec.strips = std::move(strips);
+    used = true;
+  });
+  return used;
 }
 
 }  // namespace palladion::render::overlay2d

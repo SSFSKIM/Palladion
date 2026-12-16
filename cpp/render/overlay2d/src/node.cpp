@@ -163,9 +163,7 @@ Sizes sizes(const SizeContext& c) {
       s.error = "the overlay's strips are not at the node's raster";
       return s;
     }
-    // Every wide tile in exactly one list (strips.cpp): the lists together write every pixel once, which the boundary
-    // cut's two passes rely on (neither clears what the other leaves).
-    if (s.error = partition_error(sec->strips); !s.error.empty()) return s;
+    // The section's lists partition the raster's wide tiles (FrameData::build checks it before deriving the counts).
     if (sec->words > UINT32_MAX) {
       s.error = "tier0: a frame's strips exceed 2^32 words";
       return s;

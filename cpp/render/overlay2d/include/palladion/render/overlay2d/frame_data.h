@@ -12,6 +12,7 @@
 // for that call builds it, which is correct, slower and counted (`fresh_builders`).
 #pragma once
 #include <atomic>
+#include <functional>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -29,6 +30,8 @@ class FrameContext;
 }
 
 namespace palladion::render::overlay2d {
+
+class PathCache;
 
 /// Tier 0's step uniforms (tier0_resolve_common.slang's Uniforms, gpu_resolve.cpp's StepUniforms): 64 bytes, inline in
 /// the node's pushed block.
@@ -78,6 +81,10 @@ struct FrameData {
   const Section* build(const ir::Hash& step, const scene::Vec2& frame_size, const regions::FrameContext& ctx) const;
   /// The section, if it is built; null otherwise. Never builds (a record or CPU work reads, and fills nothing).
   const Section* find(const ir::Hash& step) const;
+  /// A test's seam: the section whose hash is `step` built from `strips` as given, in place of the builder's, through
+  /// build()'s own checks and finishing (a malformed partition is the section's failure by name). False when the frame
+  /// has no such section or it is already built; a later build() returns this entry.
+  bool build_from(const ir::Hash& step, tier0::StripBuffer strips) const;
 
   std::size_t sections() const { return slots_.size(); }
   Counters counters() const;
@@ -95,6 +102,9 @@ struct FrameData {
     mutable Section section;
   };
   std::vector<std::unique_ptr<Slot>> slots_;
+  Slot* slot(const ir::Hash& step) const;
+  // The entry's one build: `strips` fills the section's strips, then the partition is checked and the rest derived.
+  static void fill(Slot& slot, const std::function<void(Section&, PathCache&)>& strips);
 };
 
 }  // namespace palladion::render::overlay2d

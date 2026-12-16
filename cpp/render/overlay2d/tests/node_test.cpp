@@ -8,6 +8,7 @@
 #include <latch>
 #include <set>
 #include <thread>
+#include <tuple>
 
 #include "capture.h"
 #include "finest.h"
@@ -743,6 +744,50 @@ TEST(Overlay2dNode, AProductPastTheSlotLimitFailsByName) {
       // The product (230400 bytes here) is the record size times the raster, which the instance lays out itself.
       EXPECT_FALSE(impl.exec.outputs);
     }
+  }
+}
+
+// A section whose lists do not partition the raster's wide tiles fails by name in the node's sizes, before anything
+// indexes the strips by a listed tile: a 3 x 2 raster listing tile 6 in place of tile 4 (the counts would read past
+// the tiles' words), one missing, one listed twice. The failure is the section's, kept with no partial result.
+TEST(Overlay2dNode, AMalformedPartitionFailsTheSectionInSizes) {
+  PathStore res;
+  const auto d = one_step(res);
+  for (auto [simple, complex, want] :
+       {std::tuple<std::vector<std::uint32_t>, std::vector<std::uint32_t>, std::string>{{0, 2, 3, 5}, {1, 6},
+                                                                                         "tile 6 is outside the raster"},
+        {{0, 2, 3, 5}, {1}, "their sizes differ"},
+        {{0, 2, 3, 5}, {1, 3}, "tile 3 is listed twice"}}) {
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+    FrameSetup f(*dev, registry(), d, std::cref(res));
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    tier0::StripBuffer strips;
+    strips.width = 3 * 64;
+    strips.height = 2 * int(tier0::kTileRows);
+    strips.wide_w = 64;
+    strips.tiles_x = 3;
+    strips.tiles_y = 2;
+    strips.tiles.assign(4 * tier0::kTileWords, 0);  // words for the four tiles a well-formed 3 x 2 list would not reach
+    strips.simple = simple;
+    strips.complex = complex;
+    ASSERT_TRUE(f.data->build_from(d->overlay[0]->hash, std::move(strips)));
+    const Node* node = nullptr;
+    for (const Node& n : f.graph->nodes())
+      if (n.kind->id == kKind) node = &n;
+    ASSERT_NE(node, nullptr);
+    const Implementation& impl = *f.reg->implementation(kKind, kImplementation);
+    NodeShape shape;
+    shape.kind = kKind;
+    shape.ids = true;
+    const Fragment frag = impl.exec.plan(std::span<const NodeShape>(&shape, 1), PlanContext{});
+    const Node* const nodes[] = {node};
+    SizeContext sc{nodes, frag, 160, 90, 0, 0, {}, f.ctx->context()};
+    const Sizes s = impl.exec.sizes(sc);
+    EXPECT_NE(s.error.find("do not partition the raster's 3 x 2 = 6: " + want), std::string::npos) << s.error;
+    const Section* sec = f.data->find(d->overlay[0]->hash);
+    ASSERT_NE(sec, nullptr);
+    EXPECT_EQ(sec->error, s.error);
+    EXPECT_TRUE(sec->strips.simple.empty() && sec->strips.complex.empty() && sec->work.simple.groups == 0);
   }
 }
 
