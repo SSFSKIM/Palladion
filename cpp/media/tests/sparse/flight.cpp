@@ -858,6 +858,7 @@ TEST(JoinedFile, Flight) {
         return;
     }
 #endif
+    ASSERT_FALSE(std::getenv("PQ_BOUND")) << "direct delivery requires PQ_WORKER";
     ASSERT_FALSE(std::getenv("PQ_WORKER_CUT")) << "a 12-frame cut requires PQ_WORKER";
     Package a(dir/(clip.name+".pldn"),clip),b(dir/(clip.name+"-edit.pldn"),clip);
     const bool whole=std::getenv("PQ_FULL_FLIGHT")!=nullptr;

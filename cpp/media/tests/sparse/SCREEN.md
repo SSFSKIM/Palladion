@@ -250,3 +250,57 @@ all 18 positions. This is an untimed private comparison. It still
 requires a trusted profile, the exact fixed fixture, verified seed,
 independent truth, per-position metadata and a footprint plan: it is
 not a general admission policy or a constant-space claim for the job.
+
+### Tile-major handoff without a raw atlas file
+
+This variant is deliberately limited to the same 18-position physics
+excerpt, the two pinned Rice profiles and three complete six-frame parts.
+It uses the delivery lead's tile reader (`9d8ae0f49`) and direct mux
+(`c940cd9fb`). The two codec sources are part of this branch.
+
+**The producer needs a bounded look-ahead, the codec does not.**
+Prove damage against the checked seed one frame at a time. Hold six
+immutable descriptions and the changed geometry used to find support.
+For matched draws keep their position and conservative old bounds,
+not their paths. Close the union of dirty slices at the part boundary.
+Only then gather the other current draws touching that union, merging
+in the original paint order. The producer must include draws outside
+the initial dirty cells because the replacement covers the *whole*
+slice. A missing witness, missing identity or unsupported mask fails
+the fixture, not a speculative reuse.
+
+The GPU strip is still ordered by screen cell. Map each slot's 3×27
+cells back to their strip indices and validate the permutation. Read
+straight from the live strip into the corresponding AVFrame, including
+the BGRA swap or UV split. This is one CPU copy, **not zero copy**.
+Keep the readback alive until all those calls return. Each compressed
+packet goes directly to a private Matroska writer. The seed was verified
+on its own pass; require its full file digest at the end of revision
+and continuous + independent fresh decoded equality before linking the
+edit. The full oracle and extra checks are not a product cost estimate.
+
+CPU-only transport check at `47a47bf38`: reverse all tile addresses
+of the old file-backed controls to stand in for the GPU, then exercise
+the actual C reader/slots/writer. Both layouts matched the prior 18
+packets and independent decodes, refusing a bad seed identity, a changed
+slot ordering and a duplicated source cell. This control necessarily
+reads the raw atlas; it does not exercise the new C++ producer.
+
+```sh
+p=cpp/media/tests/sparse
+cc -std=c11 -O2 -Wall -Wextra -Werror -shared -fPIC "$p/bound.c" \
+  -o "$scratch/direct.so" $(pkg-config --cflags --libs libavformat libavcodec libavutil)
+python3 -IB "$p/inline_control.py" "$scratch/direct.so" "$pair"
+```
+
+For the producer use a fresh `$bound` directory. Build release
+`pld-sparse-video` with both `PLD_PRIVATE_WORKER` and `PLD_PRIVATE_BOUND`
+ON, use the same inputs and validation as the previous experiment.
+Set `PQ_WORKER=1 PQ_SCREEN=physics-order PQ_BOUND=1`; leave `PQ_ATLAS`
+and `PQ_WORKER_CUT` unset. The trace also compares packed strip content
+against independently expanded full lists. With both actual layouts
+under `$bound/{nv12,rgba}/lavapipe`, compare against the earlier
+verified pair using `python3 -IB "$p/check_bound.py" "$pair" "$bound"`.
+
+The C++ producer build and testkit runs are pending. The CPU control
+does not establish their correctness.

@@ -37,6 +37,8 @@ if(PLD_PRIVATE_BOUND)
   if(NOT PLD_PRIVATE_WORKER)
     message(FATAL_ERROR "PLD_PRIVATE_BOUND requires PLD_PRIVATE_WORKER")
   endif()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/../delivery/bridge.c")
   file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/../delivery/bridge.c" bridge)
   if(NOT bridge STREQUAL "a79f8fd458d9484e031da2056260478a3e47f22016c2d776eaccde783886bbfc")
     message(FATAL_ERROR "Use the pinned c940cd9fb bridge from SCREEN.md")
