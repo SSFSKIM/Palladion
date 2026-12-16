@@ -108,12 +108,11 @@ std::vector<uint32_t> drawAndLoad(Device& d, Format f, uint32_t n) {
     return out.size() == 1 ? words(out[0]) : std::vector<uint32_t>{};
 }
 
-// The depth-only target (as the view's extent: memoryless on apple_tile), with an RGBA16Float target beside it at the
-// same count: a draw at depth 0.5 passes the cleared 1.0 and writes kValue, a second at 0.75 fails against the first's
-// depth and writes nothing, so the colour sample loaded back holds kValue only if the depth target kept the first
-// draw's depth. The loaded words, or empty.
-std::vector<uint32_t> depthDecides(Device& d, uint32_t n, bool seen) {
-    const bool memoryless = d.deviceClass() == DeviceClass::AppleTile;
+// The depth-only target (as the view's extent; memoryless when asked, apple_tile's transient placement), with an
+// RGBA16Float target beside it at the same count: a draw at depth 0.5 passes the cleared 1.0 and writes kValue, a
+// second at 0.75 fails against the first's depth and writes nothing, so the colour sample loaded back holds kValue only
+// if the depth target kept the first draw's depth. The loaded words, or empty.
+std::vector<uint32_t> depthDecides(Device& d, uint32_t n, bool seen, bool memoryless) {
     Builder b;
     auto slot = [&](uint32_t key, TextureDesc t) {
         SlotDecl s;
@@ -220,18 +219,25 @@ TEST(Msaa, EveryStatedCreationIsMadeDrawnAndReadAtEveryStatedCount) {
         if (values) EXPECT_EQ(v[0], bits(0.5f)) << "sampledTargetDepth32Float at " << n << "x";
         ++made;
     }
-    for (uint32_t n : countsOf(m.targetDepth32Float)) {
-        // Seen through an RGBA16Float target at the same count; where the facts state none at that count, the target
-        // is made and drawn into alone, and validation is what sees it.
-        const auto v = depthDecides(*d, n, (m.sampledTargetRGBA16Float & n) != 0);
-        if (!(m.sampledTargetRGBA16Float & n)) {
-            ASSERT_FALSE(v.empty()) << "targetDepth32Float at " << n << "x, drawn alone";
-        } else {
-            ASSERT_EQ(v.size(), 4u) << "targetDepth32Float at " << n << "x";
-            if (values) EXPECT_EQ(v, want) << "targetDepth32Float at " << n << "x: the second draw passed the depth test";
+    // The depth-only fact states both placements on apple_tile, private memory and memoryless (kTexTransient); on
+    // vulkan_core a transient texture is ordinary memory, the same image.
+    const bool apple = d->deviceClass() == DeviceClass::AppleTile;
+    for (uint32_t n : countsOf(m.targetDepth32Float))
+        for (bool memoryless : apple ? std::vector<bool>{true, false} : std::vector<bool>{false}) {
+            const char* placed = memoryless ? ", memoryless" : "";
+            // Seen through an RGBA16Float target at the same count; where the facts state none at that count, the
+            // target is made and drawn into alone, and validation is what sees it.
+            const auto v = depthDecides(*d, n, (m.sampledTargetRGBA16Float & n) != 0, memoryless);
+            if (!(m.sampledTargetRGBA16Float & n)) {
+                ASSERT_FALSE(v.empty()) << "targetDepth32Float at " << n << "x" << placed << ", drawn alone";
+            } else {
+                ASSERT_EQ(v.size(), 4u) << "targetDepth32Float at " << n << "x" << placed;
+                if (values)
+                    EXPECT_EQ(v, want) << "targetDepth32Float at " << n << "x" << placed
+                                       << ": the second draw passed the depth test";
+            }
+            ++made;
         }
-        ++made;
-    }
     // Facts that state no 4x are facts, not failures here: the view refuses such a device by name when its preset is
     // resolved. Printed, so a run's line says which.
     std::printf("[gpu-battery] %s: msaa: %u creations made, drawn and read; 4x for the view: %s\n",

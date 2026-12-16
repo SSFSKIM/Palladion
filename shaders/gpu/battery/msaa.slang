@@ -1,6 +1,8 @@
 //! mutation-safe
 // The battery's multisampling case (cpp/gpu/tests/battery/msaa_test.cpp): every creation DeviceFacts::msaa states, at
-// every count it states, drawn into and one sample loaded back. Every bound and index from the pushed block.
+// every count it states, drawn into and one sample loaded back. Every bound and index from the pushed block. Samples
+// are read through loadMS: Slang's Metal target emits Texture2DMS.Load as read(int2, uint), which Metal rejects.
+#include "palladion/msaa.slang"
 
 struct MsaaPush {
     uint* dst;  // csLoad*: the loaded sample's words
@@ -40,7 +42,7 @@ uint fsDraw(VsPos i) : SV_Target0 {
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void csLoadColor(uint3 t : SV_DispatchThreadID) {
-    const float4 v = gMsaa.color.Load(int2(1, 1), int(gMsaa.sample));
+    const float4 v = loadMS(gMsaa.color, int2(1, 1), int(gMsaa.sample));
     gMsaa.dst[0] = asuint(v.x);
     gMsaa.dst[1] = asuint(v.y);
     gMsaa.dst[2] = asuint(v.z);
@@ -50,11 +52,11 @@ void csLoadColor(uint3 t : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void csLoadDraw(uint3 t : SV_DispatchThreadID) {
-    gMsaa.dst[0] = gMsaa.draw.Load(int2(1, 1), int(gMsaa.sample));
+    gMsaa.dst[0] = loadMS(gMsaa.draw, int2(1, 1), int(gMsaa.sample));
 }
 
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void csLoadDepth(uint3 t : SV_DispatchThreadID) {
-    gMsaa.dst[0] = asuint(gMsaa.depth.Load(int2(1, 1), int(gMsaa.sample)));
+    gMsaa.dst[0] = asuint(loadMS(gMsaa.depth, int2(1, 1), int(gMsaa.sample)));
 }
