@@ -1,0 +1,2 @@
+case v1-12 row unknown:frame-count frames rel 92 sdk 91 segs [((0, 62), (0, 61)), ((62, 92), (61, 91))]
+steps [['add', 0, 0], ['play', 0, 62], ['wait', 62, 92]]

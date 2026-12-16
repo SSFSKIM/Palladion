@@ -1,0 +1,5 @@
+case hT-shift row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]
+steps [['add', 0, 0], ['play', 0, 11], ['wait', 11, 41]]
+rel 3-9 sdk 3-9 (7 fr):
+   first BOX a 1.9px rel=[-2.900,+1.000,+2.000,+2.000] sdk=[-2.886,+1.000,+2.000,+2.000]
+   last  BOX a 1.3px rel=[-2.021,+1.000,+2.000,+2.000] sdk=[-2.011,+1.000,+2.000,+2.000]
