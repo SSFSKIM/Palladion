@@ -1,16 +1,15 @@
-"""A FadeIn of what a FadeOut left faded (C3 V5).
+"""A FadeIn of what a FadeOut left wholly faded (C3 V5).
 
 Manim CE 0.20.1's `FadeOut` ends with `interpolate(0)` (fading.py:190-192): under a reversed
-rate function its members stay faded, and an ordinary FadeOut after it starts from that
-faded state and leaves it so. Its `FadeIn` fades in to the subject as it stands when it
-starts (`create_target` returns the mobject, fading.py:139-140; `Transform.begin` copies it,
-transform.py:203-204), so what is faded stays faded. The golden `v5_fade_after_faded` (a
-square, and `Text("ab")`, on screen; a reversed linear FadeOut at lag 0 or 0.5; then a
+rate function its members stay at nothing. Its `FadeIn` fades in to the subject as it stands
+when it starts (`create_target` returns the mobject, fading.py:139-140; `Transform.begin`
+copies it, transform.py:203-204), so they stay at nothing. The golden `v5_fade_after_faded`
+(a square, and `Text("ab")`, on screen; a reversed linear FadeOut at lag 0 or 0.5; then a
 FadeIn at the same lag) leaves every member at alpha 0 after the FadeIn, where this build
-would fade it in to its own opacity: refused, unless the fill and the stroke are set again
-in between by a writer that ends at a constant, with `Add(x)` then a `Wait` of its run time
-where everything faded is faded whole, which draws it faded throughout, as the release does
-(another authored form of the same frames, not a difference from them).
+would fade it in to its own opacity. Refused only where the FadeOut is the last writer of
+the node's opacity and left it wholly faded, with nothing written since, with `Add(x)` then
+a `Wait` of its run time, which draws it at nothing throughout as the release does. Every
+other history builds as before this rule (the residue).
 """
 
 from __future__ import annotations
@@ -24,9 +23,6 @@ from palladion.timeline import Parallel, Scene, Sequential, Wait
 
 from .test_lag_glyphs import PID, _effective
 
-HEAD = r"^FadeIn of <Square key='sq'> fades in what a FadeOut with a reversed rate function left faded at its end"
-
-
 def _scene(*items, keys=("sq",)) -> tuple[Scene, list]:
     squares = [P.Square(fill_opacity=1.0, key=k).shift(P.RIGHT * 2 * i) for i, k in enumerate(keys)]
     s = Scene(fps=30)
@@ -36,24 +32,17 @@ def _scene(*items, keys=("sq",)) -> tuple[Scene, list]:
     return s, squares
 
 
-def _reversed_out(lag=0, rate=R.linear):
-    return lambda sq: P.FadeOut(sq, lag_ratio=lag, rate_func=rate, reverse_rate_function=True, key="o")
+def _reversed_out(lag=0, rate=R.linear, key="o"):
+    return lambda sq: P.FadeOut(sq, lag_ratio=lag, rate_func=rate, reverse_rate_function=True, key=key)
 
 
 @pytest.mark.parametrize("lag", [0, 0.5])
 def test_a_fade_in_after_a_reversed_fade_out_is_refused(lag) -> None:
     s, _ = _scene(_reversed_out(lag), lambda sq: P.FadeIn(sq, lag_ratio=lag, key="f"))
-    with pytest.raises(NotImplementedError, match=HEAD + r" .*: <Square key='sq'> \(its fill and stroke, keeping "
-                                                         r"none\)\. .*Write Add\(x\) then Wait\(1\.0\) in its place "
-                                                         r"for what stays faded: it draws that faded throughout"):
-        s.to_wire()
-
-
-def test_an_ordinary_fade_out_between_leaves_it_faded_and_is_refused() -> None:
-    """A reversed FadeOut, Add, an ordinary FadeOut, then a FadeIn: the ordinary one starts
-    from the faded state and its clean-up at 0 leaves that (fading.py:190-192)."""
-    s, _ = _scene(_reversed_out(), lambda sq: Add(sq), lambda sq: P.FadeOut(sq), lambda sq: P.FadeIn(sq, key="f"))
-    with pytest.raises(NotImplementedError, match=HEAD):
+    with pytest.raises(NotImplementedError, match=r"^FadeIn of <Square key='sq'> fades in what a FadeOut left wholly "
+                                                  r"faded at its end .*: <Square key='sq'>\. .*Write Add\(x\) then "
+                                                  r"Wait\(1\.0\) in its place for what stays faded: it draws that "
+                                                  r"faded throughout"):
         s.to_wire()
 
 
@@ -64,33 +53,28 @@ def test_a_fade_in_after_a_fade_out_that_leaves_it_whole_builds() -> None:
     s.to_wire()
 
 
-def test_fill_and_stroke_set_again_to_a_constant_are_what_it_fades_in_to() -> None:
-    """`set_opacity(1)` after the reversed FadeOut sets the fill's and the stroke's, ending
-    at 1 (its rate `smooth` is 1 at its end), and the release's FadeIn fades in to the
-    subject as it then stands (fading.py:139-140), whole: no refusal. Under `there_and_back`
-    it ends where it began, faded; with the fill set alone the stroke stays faded: both
-    refused, and no form builds them (the release fades in to a state part faded)."""
-    s, _ = _scene(_reversed_out(), lambda sq: Add(sq), lambda sq: sq.animate(run_time=0.5).set_opacity(1.0),
-                  lambda sq: P.FadeIn(sq, key="f"))
+# Histories the rule does not prove, built as before it (the residue): the release keeps
+# each faded part (fading.py:190-192, 139-140), which this build may fade in whole.
+HISTORIES = [
+    ("a Write after it", [_reversed_out(), lambda sq: P.Write(sq)]),
+    ("its opacity set again", [_reversed_out(), lambda sq: Add(sq), lambda sq: sq.animate(run_time=0.5).set_opacity(1.0)]),
+    ("its opacity set again, then there and back",
+     [_reversed_out(), lambda sq: Add(sq), lambda sq: sq.animate(run_time=0.5).set_opacity(1.0),
+      lambda sq: sq.animate(run_time=0.5, rate_func=R.there_and_back).set_opacity(0.2)]),
+    ("a fill set alone", [_reversed_out(), lambda sq: Add(sq), lambda sq: sq.animate(run_time=0.5).set_fill(opacity=1.0)]),
+    ("a reversed FadeOut keeping half", [_reversed_out(rate=lambda t: 0.5 * t), lambda sq: Add(sq)]),
+    ("two reversed FadeOuts keeping half", [_reversed_out(rate=lambda t: 0.5 * t), lambda sq: Add(sq),
+                                            _reversed_out(rate=lambda t: 0.5 * t, key="o2"), lambda sq: Add(sq)]),
+    ("an ordinary FadeOut after it", [_reversed_out(), lambda sq: Add(sq), lambda sq: P.FadeOut(sq)]),
+    ("a reversed FadeIn", [lambda sq: P.FadeOut(sq), lambda sq: P.FadeIn(sq, rate_func=R.linear,
+                                                                            reverse_rate_function=True)]),
+]
+
+
+@pytest.mark.parametrize("name, before", HISTORIES, ids=[h[0] for h in HISTORIES])
+def test_a_history_the_rule_does_not_prove_builds_as_before(name, before) -> None:
+    s, _ = _scene(*before, lambda sq: P.FadeIn(sq, key="f"))
     s.to_wire()
-    s, _ = _scene(_reversed_out(), lambda sq: Add(sq),
-                  lambda sq: sq.animate(run_time=0.5, rate_func=R.there_and_back).set_opacity(1.0),
-                  lambda sq: P.FadeIn(sq, key="f"))
-    with pytest.raises(NotImplementedError, match=HEAD + r".*\(its fill and stroke, keeping none\)"):
-        s.to_wire()
-    s, _ = _scene(_reversed_out(), lambda sq: Add(sq), lambda sq: sq.animate(run_time=0.5).set_fill(opacity=1.0),
-                  lambda sq: P.FadeIn(sq, key="f"))
-    with pytest.raises(NotImplementedError, match=HEAD + r".*\(its stroke, keeping none\)\. .*No form here builds"):
-        s.to_wire()
-
-
-def test_a_fade_out_that_keeps_part_of_it_is_refused_with_no_form() -> None:
-    """A reversed rate ending at 0.5 keeps half the opacity (`interpolate(0)`: alpha 0.5,
-    fading.py:190-192); the release's FadeIn fades it in from nothing to that half, which no
-    form here draws."""
-    s, _ = _scene(_reversed_out(rate=lambda t: 0.5 * t), lambda sq: Add(sq), lambda sq: P.FadeIn(sq, key="f"))
-    with pytest.raises(NotImplementedError, match=HEAD + r".*keeping 0\.5 of it\)\. .*No form here builds"):
-        s.to_wire()
 
 
 def test_the_remedy_draws_what_stays_faded_faded_throughout() -> None:
@@ -125,8 +109,8 @@ def test_a_fade_in_of_two_one_faded_is_refused_and_its_remedy_builds() -> None:
     from .test_typeset_reveals import _in_succession, _spans
 
     s, _ = _scene(lambda q: _reversed_out()(q[0]), lambda q: P.FadeIn(*q, key="f"), keys=("sq", "b"))
-    with pytest.raises(NotImplementedError, match=r"^FadeIn of .* fades in what a FadeOut .*: <Square key='sq'> \(its "
-                                                  r"fill and stroke, keeping none\).*beside FadeIn of the others"):
+    with pytest.raises(NotImplementedError, match=r"^FadeIn of .* fades in what a FadeOut left wholly faded .*: "
+                                                  r"<Square key='sq'>\. .*beside FadeIn of the others"):
         s.to_wire()
     s, _ = _scene(lambda q: _reversed_out()(q[0]),
                   lambda q: Parallel(Sequential(Add(q[0]), Wait(1.0)), P.FadeIn(q[1], run_time=1.0, key="w")),
