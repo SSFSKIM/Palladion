@@ -207,6 +207,62 @@ def carries(name: str, kind: str):
     return got.get(kind, frozenset())
 
 
+# an author's own play, a subclass of the timeline's `Animation` and of no Manim class (its
+# `changes()` is what it draws), plays as Manim's base `Animation`: the begin's starting copy
+# (animation.py:205), whose updaters `update_mobjects` runs (animation.py:300-311), read by
+# nothing (`interpolate_submobject` does nothing, animation.py:354-362)
+ROWS["Animation"], CONSUMES["Animation"], CARRIES["Animation"] = _ANIMATION, {}, {}
+
+# Manim 0.20.1's animation classes (manim/animation/*.py), by name: an SDK class plays as the
+# first of these its MRO reaches (`manim_class`), so an author's subclass of one plays as it.
+MANIM_CLASSES = frozenset({
+    "Wait", "Add", "AnimationGroup", "Succession", "LaggedStart", "LaggedStartMap", "ShowPartial", "Create",
+    "Uncreate", "DrawBorderThenFill", "Write", "Unwrite", "SpiralIn", "ShowIncreasingSubsets", "AddTextLetterByLetter",
+    "RemoveTextLetterByLetter", "ShowSubmobjectsOneByOne", "AddTextWordByWord", "TypeWithCursor", "UntypeWithCursor",
+    "_Fade", "FadeIn", "FadeOut", "GrowFromPoint", "GrowFromCenter", "GrowFromEdge", "GrowArrow", "SpinInFromNothing",
+    "FocusOn", "Indicate", "Flash", "ShowPassingFlash", "ShowPassingFlashWithThinningStrokeWidth", "ApplyWave",
+    "Wiggle", "Circumscribe", "Blink", "Homotopy", "SmoothedVectorizedHomotopy", "ComplexHomotopy", "PhaseFlow",
+    "MoveAlongPath", "ChangingDecimal", "ChangeDecimalToValue", "Rotating", "Rotate", "Broadcast", "ChangeSpeed",
+    "TransformMatchingAbstractBase", "TransformMatchingShapes", "TransformMatchingTex", "Transform",
+    "ReplacementTransform", "TransformFromCopy", "ClockwiseTransform", "CounterclockwiseTransform", "MoveToTarget",
+    "_MethodAnimation", "ApplyMethod", "ApplyPointwiseFunction", "ApplyPointwiseFunctionToCenter", "FadeToColor",
+    "ScaleInPlace", "ShrinkToCenter", "Restore", "ApplyFunction", "ApplyMatrix", "ApplyComplexFunction",
+    "CyclicReplace", "Swap", "TransformAnimations", "FadeTransform", "FadeTransformPieces", "UpdateFromFunc",
+    "UpdateFromAlphaFunc", "MaintainPositionRelativeTo"})
+# the SDK's classes Manim names otherwise: `.animate`, `MatrixTransform` (an alias of
+# ApplyMatrix), Broadcast's members (`Restore`, specialized.py) and Blink's (`UpdateFromFunc`,
+# indication.py:709)
+ALIASES = {"AnimationBuilder": "_MethodAnimation", "MatrixTransform": "ApplyMatrix", "_Restore": "Restore",
+           "_SetOpacity": "UpdateFromFunc"}
+# the SDK's own plays, which no Manim scene writes: drawn as this build defines them, from no copy
+SDK_OWN = frozenset({"Do", "SpringTo", "Hold"})
+
+
+def manim_class(item) -> str:
+    """The Manim class `item` plays as: the first of its MRO that is one of the release's
+    (`MANIM_CLASSES`, through `ALIASES`) or the SDK's own (`SDK_OWN`); Manim's base
+    `Animation` for an author's own subclass of the timeline's `Animation` that reaches none
+    (its `changes()` is the play); else its own class's name, a class of the vocabulary
+    (`HandOver`) no row places, refused where it carries (`refuse`)."""
+    from palladion.timeline.animation import Animation
+
+    from ._base import HandOver
+
+    mro = type(item).__mro__
+    for c in mro:
+        n = ALIASES.get(c.__name__, c.__name__)
+        if n in SDK_OWN or n in MANIM_CLASSES:
+            return n
+    if Animation in mro and HandOver not in mro:
+        return "Animation"
+    return type(item).__name__
+
+
+def placed(name: str) -> bool:
+    """Whether a row places the copies of class `name` (else refused where they carry)."""
+    return name in SDK_OWN or (name in ROWS and name not in UNMODELLED)
+
+
 # -- the births --------------------------------------------------------------------------------
 
 def _given(model):
@@ -215,7 +271,7 @@ def _given(model):
     copies, is the source, where the SDK's item holds it as `mobject`."""
     from palladion.timeline.animation import played
 
-    if model.item is not None and LC.manim_name(model.item) == "TransformFromCopy":
+    if model.item is not None and manim_class(model.item) == "TransformFromCopy":
         return played(model.item).mobject
     return calls._Loop._target(model)
 
@@ -319,6 +375,7 @@ class Stopped:
     attachment: object
     how: str  # "cleared" | "suspended"
     site: tuple
+    survivors: tuple = ()  # the attachments the carrier runs still, attached after the clear
 
 
 @dataclass
@@ -382,6 +439,9 @@ class _Replay(calls._Loop):
     def static(self, child) -> bool:
         return True
 
+    def name_of(self, item) -> str:
+        return manim_class(item)
+
     def update(self, obj, dt: float) -> None:
         return None
 
@@ -422,7 +482,7 @@ class _Replay(calls._Loop):
 
     # the births
     def born(self, a, made: str) -> None:
-        name = LC.manim_name(a.item)
+        name = manim_class(a.item)
         if made == "begin" and name == "_MethodAnimation" and a.subject is not None and self.susp.get(id(a.subject)):
             self.held_at_begin.add(id(a.item))
         reads, recorded = consumes(name)
@@ -505,21 +565,22 @@ class _Replay(calls._Loop):
             if not ever:
                 continue
             now = [f for f in self.ups.get(cid, ()) if _expr_form(f)]
-            how = "cleared" if not now else "suspended" if self.susp.get(cid) and cid not in self._item_held else None
+            gone = [f for f in ever if not any(f is g for g in now)]  # cleared, whatever was attached after
+            how = "cleared" if gone else "suspended" if self.susp.get(cid) and cid not in self._item_held else None
             if how is None:
                 continue
             if held is None:  # a play on the carrier: its freeze is Manim's frame there
                 held = {id(h) for h in calls.finish_resumed(child)}
             if cid in held:
                 continue
-            self.stopped.append(Stopped(self.at, child, weakref.ref(x), (now or ever)[0], how,
-                                        self._stop_site.get(cid, ("<unknown>", 0))))
+            self.stopped.append(Stopped(self.at, child, weakref.ref(x), (gone or now)[0], how,
+                                        self._stop_site.get(cid, ("<unknown>", 0)), tuple(now) if gone else ()))
 
     # a play stepping its object's points, its updating left running
     def _check_flowed(self, a) -> None:
         from .updaters import _expr_form
 
-        if LC.manim_name(a.item) not in FLOWS or a.suspends or a.subject is None:
+        if manim_class(a.item) not in FLOWS or a.suspends or a.subject is None:
             return
         stack = [a.subject]
         while stack:
@@ -538,10 +599,14 @@ class _Replay(calls._Loop):
 
         from .updaters import _expr_form
 
-        if LC.manim_name(a.item) not in UNMODELLED:
-            return
+        from palladion.timeline.animation import Parallel, Sequential
+
         it = played(a.item)
-        stack = [x for x in (getattr(it, "mobject", None), getattr(it, "target_mobject", None)) if x is not None]
+        nested = isinstance(it, (Parallel, Sequential))  # a container inside a play: its leaves are not placed
+        if not nested and placed(manim_class(a.item)):
+            return
+        stack = [x for leaf in (_items(it) if nested else [it])
+                 for x in (getattr(leaf, "mobject", None), getattr(leaf, "target_mobject", None)) if x is not None]
         while stack:
             x = stack.pop(0)
             stack.extend(self.members(x))
@@ -589,7 +654,7 @@ class _Replay(calls._Loop):
 
 def reads_any(a) -> bool:
     """Whether leaf `a`'s class draws its object (a play the object's family is drawn by)."""
-    reads, _ = consumes(LC.manim_name(a.item))
+    reads, _ = consumes(manim_class(a.item))
     return bool(reads) and a.suspends
 
 
@@ -693,7 +758,7 @@ def refuse(compiler, handles) -> None:
             if not _expr_form(f):
                 continue
             hit = [(q, prop, k) for q, prop, k in f.writes if channel(prop) in b.reads]
-            why = _differs(compiler, f, b.play, carries(LC.manim_name(b.play), b.role)) if hit else None
+            why = _differs(compiler, f, b.play, carries(manim_class(b.play), b.role)) if hit else None
             if why is not None:
                 parent = next((p for p in life.births if p.play is b.play and p.child == b.child
                                and p.role == b.parent and p.path == b.path), None) if b.parent else None
@@ -843,17 +908,26 @@ def _whole(play) -> bool:
     """Whether `play` changes the copy a number's follow runs on only as a whole (`WHOLE`):
     one of the release's classes that do, or `.animate` whose every method does (a scale by
     one factor, and no method told to leave the family out)."""
-    if LC.manim_name(play) in WHOLE:
-        return True
+    if manim_class(play) in WHOLE:
+        # Indicate's and a fade's scale (`scale_factor`) by a factor proven positive: a negative
+        # one flips the copy, which the number's rebuilt digits do not wear (`x_number_scale_negative`)
+        return _positive(getattr(play, "scale_factor", 1))
     calls = getattr(play, "_calls", None)
-    if LC.manim_name(play) != "_MethodAnimation" or not calls:
+    if manim_class(play) != "_MethodAnimation" or not calls:
         return False
     for name, args, kwargs in calls:
         if name not in WHOLE_METHODS or kwargs.get("family", True) is False:
             return False
-        if name == "scale" and not (len(args) == 1 and isinstance(args[0], (int, float))):
+        if name == "scale" and not (len(args) == 1 and _positive(args[0])):
             return False
     return True
+
+
+def _positive(v) -> bool:
+    """Whether `v` is a number this compile reads as positive (an expression is not)."""
+    import numbers
+
+    return isinstance(v, numbers.Real) and not isinstance(v, bool) and v > 0
 
 
 def _via(via, compiler=None) -> str:
@@ -937,13 +1011,17 @@ def _exprs_of(node, prop) -> list:
 
 def _stepped_nodes(compiler) -> set:
     """The ids of the nodes of handles that carry an updater this build steps (not an
-    `Attachment`): their values change frame by frame wherever it runs."""
-    from .updaters import _events, _expr_form
+    `Attachment`), on the handle or added by the timeline (`AddUpdater`): their values change
+    frame by frame wherever it runs."""
+    from .updaters import _AddUpdater, _events, _expr_form, _family
 
     out = set()
-    for h in _handles(compiler, compiler.__dict__.get("_copies_handles", ())).values():
-        if any(e.kind == "add" and not _expr_form(e.fn) for e in _events(h)):
-            out |= {id(x) for n, _ in _paths(h).values() for x in _subtree(n)}
+    stepped = [h for h in _handles(compiler, compiler.__dict__.get("_copies_handles", ())).values()
+               if any(e.kind == "add" and not _expr_form(e.fn) for e in _events(h))]
+    stepped += [h for it in compiler.items if isinstance(it, _AddUpdater) and not _expr_form(it.update_function)
+                for h in _family(it.mobject, True)]
+    for h in stepped:
+        out |= {id(x) for n, _ in _paths(h).values() for x in _subtree(n)}
     return out
 
 
@@ -1043,10 +1121,13 @@ def _unmodelled_text(w: Unmodelled) -> str:
 
     item, member, f = w.play, w.member(), w.attachment
     play = _play(item)
+    from palladion.timeline.animation import Parallel, Sequential, played
+
+    what = (f"the copies the plays inside {type(played(item)).__name__} make" if isinstance(
+        played(item), (Parallel, Sequential)) else f"which copies {type(item).__name__} makes and draws from")
     return (f"{play} at {_where(item.site)} draws {member!r} from copies Manim makes of it, which are not suspended "
             f"then and carry {f.shown()}, attached at {_where(f.site)}: Manim runs it on those copies every frame of "
-            f"the play. This build has no record of which copies {LC.manim_name(item)} makes and draws from, and "
-            "does not run a follow on a play's copies.")
+            f"the play. This build has no record of {what}, and does not run a follow on a play's copies.")
 
 
 def _stopped_text(w: Stopped) -> str:
@@ -1057,7 +1138,19 @@ def _stopped_text(w: Stopped) -> str:
     return (f"{x!r} carries {f.shown()}, attached at {_where(f.site)}, and the line at {_where(w.site)} {verb}: "
             f"Manim stops that follow there, so {x!r} stays as it was while {_play(child)} at {_where(child.site)} "
             f"draws it, and this build lowers the follow to an expression of what it follows, which goes on "
-            "following.")
+            "following." + _survivors_text(w))
+
+
+def _survivors_text(w: Stopped) -> str:
+    """Where a follow attached after the clear runs still: what the suspension remedy would
+    stop with it, and the form that keeps it."""
+    if not w.survivors:
+        return ""
+    x, f, later = w.carrier(), w.attachment, w.survivors[0]
+    return (f" {later.shown()}, attached after the clear, goes on in Manim, and a suspension in the clear's place "
+            "would stop it too: where the clear stands before the timeline, the form that builds is the cleared "
+            f"call made once, as a plain call ({x!r}.{f.name}(...) in place of {f.shown()} and the clear), which "
+            "leaves the object as Manim's clear does, with the later follow kept as it is.")
 
 
 def _uncopied_text(u: Uncopied) -> str:

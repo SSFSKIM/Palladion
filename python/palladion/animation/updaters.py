@@ -3868,12 +3868,33 @@ def emit(compiler, handles) -> None:
     around the spans over which Manim's suspension holds its object (`suspension_spans`),
     each piece checked against the animations that write the same property
     (`compiler.writers`), and the step clips written, one `Updater` per handle in update
-    order."""
+    order. A refusal of the copies' (`copies.refuse`) comes before every refusal of the
+    emitter's, and is held to the compile's end (`Compiler.defer`)."""
+    from . import copies
+
+    held = None
+    try:  # a play Manim draws from copies that run an `.always` (`Attachment`)
+        copies.refuse(compiler, handles)
+    except (copies.CopyRefused, copies.StoppedRefused) as e:
+        held = e
+    try:
+        _emit(compiler, handles)
+    except Exception:
+        if held is not None:  # the emitter's own refusals come after it, as they always have
+            raise held from None
+        raise
+    if held is not None:
+        defer = getattr(compiler, "defer", None)
+        if defer is None:
+            raise held
+        defer(held)  # raised after the compile's later checks: a refusal its suspension remedy would meet comes first
+
+
+def _emit(compiler, handles) -> None:
     from palladion.core import Updater
 
     from . import bake, copies
 
-    copies.refuse(compiler, handles)  # a play Manim draws from copies that run an `.always` (`Attachment`)
     copies.hold(compiler, handles)  # what `SuspendUpdating` holds of an `.always` (`Attachment`) it reaches
     if bake.emit(compiler, handles):  # a bake scene: its loop, or its samples played back
         return

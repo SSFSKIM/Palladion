@@ -417,6 +417,10 @@ class _Loop:
     def members(self, obj) -> tuple:
         return tuple(self.sl.submobjects(obj))
 
+    def name_of(self, item) -> str:
+        """The Manim class whose row `item` plays by (`copies` resolves it through the MRO)."""
+        return LC.manim_name(item)
+
     def call(self, handle, fn, bound, dt: float, role: str) -> None:
         from .updaters import _expr_form, _takes_dt
 
@@ -531,7 +535,7 @@ class _Loop:
         if isinstance(model, SL.AnimationGroup) and not isinstance(model, SL.TransformMatchingShapes):
             members = [self.build(m) for m in model.animations]
             return _Group(model, item, members, isinstance(model, SL.Succession), _suspends(item, None))
-        name = LC.manim_name(item) if item is not None else "Wait"
+        name = self.name_of(item) if item is not None else "Wait"
         row = self.row(name)
         subject = model.mobject
         if row is None:

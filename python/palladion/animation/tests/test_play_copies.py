@@ -930,8 +930,11 @@ def test_a_group_member_s_refusal_says_what_the_remedy_changes_for_either_manim_
     suspends the object first, and the text does not."""
     def text(group) -> str:
         sq, dot = mover()
+        # under Manim's clock a member shorter than its play is refused first, by G1
+        # (`test_a_refusal_the_suspension_remedy_would_meet_comes_before_the_copies_refusal`)
         return refused(scene(dot, sq, clock=clock, timeline=Sequential(group(
-            sq.animate(run_time=0.5).set_fill(opacity=0.5), dot.animate(run_time=1).shift(C.RIGHT * 2)))))
+            sq.animate(run_time=0.5 if clock is None else 1).set_fill(opacity=0.5),
+            dot.animate(run_time=1).shift(C.RIGHT * 2)))))
 
     assert GROUP_FORMS in text(AnimationGroup)
     assert "ApplyMethod" not in text(Parallel)
@@ -985,3 +988,130 @@ def test_a_copy_of_a_follower_carries_the_follow_and_is_refused_under_its_fade()
     text = refused(_copied_follower())
     assert "<Square key='b'>.always.set_opacity(...)" in text, text
     _copied_follower(remedy=True).to_wire()
+
+
+class _MyFade(FadeOut):
+    """An author's subclass of FadeOut that changes nothing."""
+
+
+def test_an_authors_subclass_plays_as_its_manim_class_and_is_refused_as_it():
+    """Resolved through the MRO: Manim's subclass of FadeOut draws from FadeOut's copies,
+    which restore a constant opacity each frame (`x_subclass_fadeout`, 0.80)."""
+    assert apart(release()["x_subclass_fadeout"]) > 0.5
+    sq, _ = opacity_follower(0.8)
+    assert "_MyFade at" in refused(scene(sq, timeline=Sequential(_MyFade(sq, run_time=1))))
+
+
+def test_the_sdks_alias_of_apply_matrix_is_refused_as_apply_matrix():
+    """`MatrixTransform` is the SDK's name for Manim's ApplyMatrix, whose made target's copy
+    the place follow moves back each frame (`x_apply_matrix_place`, 2.0)."""
+    from palladion import MatrixTransform
+
+    assert apart(release()["x_apply_matrix_place"]) > 1.0
+    sq, dot = mover()
+    assert "MatrixTransform at" in refused(scene(dot, sq, timeline=Sequential(
+        MatrixTransform([[0, -1], [1, 0]], sq, run_time=1))))
+
+
+def test_a_class_no_row_places_is_refused_where_its_object_carries_a_follow():
+    """Unknown is not empty: a play of a class of the vocabulary (`ManimAnimation`) no row
+    places is refused by name where its object's family carries a follow, the copies it makes
+    being unknown (no release row decides it: none exists). An author's own play on the
+    timeline's `Animation`, which draws its `changes()` alone, plays as Manim's base
+    `Animation`, whose starting copy nothing reads (animation.py:205, 354-362): built."""
+    from palladion.animation._base import ManimAnimation
+    from palladion.timeline.animation import Animation, Change
+
+    def glow(base):
+        return type("Glow", (base,), {"changes": lambda self: [Change(n, "opacity", lambda p, cur: (p,))
+                                                                 for n in self.subjects()]})
+
+    sq, _ = opacity_follower(0.8)
+    text = refused(scene(sq, timeline=Sequential(glow(ManimAnimation)(sq, run_time=1))))
+    assert "Glow at" in text
+    sq, _ = opacity_follower(0.8)
+    assert copies.manim_class(glow(Animation)(sq)) == "Animation"
+    scene(sq, timeline=Sequential(glow(Animation)(sq, run_time=1))).to_wire()
+
+
+def test_a_play_nested_in_a_play_is_refused_where_what_it_holds_carries_a_follow():
+    """A Parallel inside a Parallel: the leaves inside it are not placed, so a fade of an
+    opacity follower there (which the release draws from copies restoring the opacity each
+    frame, `x_subclass_fadeout`'s FadeOut, 0.80) is refused by name."""
+    sq, _ = opacity_follower(0.8)
+    dot = keyed(Dot(C.LEFT * 2), "dot")
+    assert apart(release()["x_subclass_fadeout"]) > 0.5
+    text = refused(scene(sq, dot, timeline=Parallel(Parallel(FadeOut(sq, run_time=1),
+                                                             dot.animate(run_time=1).shift(C.RIGHT)), Wait(1))))
+    assert "the copies the plays inside Parallel make" in text
+
+
+def test_a_followed_object_the_timeline_steps_varies_over_every_later_play():
+    """`AddUpdater(dot, ...)` steps the dot each frame from its instant: the square's copies
+    under its own recolour follow the moving dot (`x_added_updater_moves_input`, 0.93),
+    refused by name (ii)."""
+    from palladion import AddUpdater
+
+    assert apart(release()["x_added_updater_moves_input"]) > 0.5
+    sq, dot = mover()
+    text = refused(scene(dot, sq, timeline=Sequential(Wait(0.5), AddUpdater(dot, lambda m, dt: m.shift(C.RIGHT * dt)),
+                                                     sq.animate(run_time=1).set_color(RED))))
+    assert "an updater steps each frame" in text
+
+
+def _cleared_then_new(remedy: bool):
+    sq, dot = keyed(Square(0.5), "sq"), keyed(Dot(C.LEFT * 2), "dot")
+    if remedy:  # the cleared call made once, as the refusal words it
+        sq.move_to(dot)
+    else:
+        sq.always.move_to(dot)
+        sq.clear_updaters()
+    sq.always.set_opacity(0.8)
+    return scene(dot, sq, timeline=Sequential(dot.animate(run_time=1).shift(C.RIGHT * 2), Wait(1 / FPS)))
+
+
+def test_a_follow_cleared_before_a_later_one_is_stopped_and_its_plain_call_draws_the_release(pld_ir, tmp_path):
+    """Manim's clear stops the place follow, so the square stays while the dot moves, the
+    later opacity follow going on (`x_cleared_then_new_follow`): this build's expression of
+    the cleared follow would go on following, refused by name; the plain call the text names
+    builds and draws the release's square every frame."""
+    want = release()["x_cleared_then_new_follow"]
+    with pytest.raises(DiagnosticError) as got:
+        _cleared_then_new(False).to_wire()
+    assert got.value.code == "FOLLOW_STOPPED"
+    assert "attached after the clear, goes on in Manim" in str(got.value)
+    ev = golden.Evaluated(pld_ir, _cleared_then_new(True), tmp_path)
+    for k, (rec,) in enumerate(want["frames"]):
+        box, style, _ = drawn(ev, "sq", k)
+        assert box == pytest.approx(rec[0], abs=1e-6), k
+        assert style[3] == pytest.approx(rec[1][3], abs=1e-6), k
+
+
+def test_a_still_following_number_flipped_is_refused():
+    """A negative scale flips the copy, and the copies' rebuilt digits are upright
+    (`x_number_scale_negative`, 0.41): not a change made as a whole."""
+    assert apart(release()["x_number_scale_negative"]) > 0.1
+    with _numbers():
+        d, top, t = _following("DecimalNumber")
+        refused(scene(top, t, timeline=Sequential(d.animate(run_time=1).scale(-1))))
+
+
+def test_a_refusal_the_suspension_remedy_would_meet_comes_before_the_copies_refusal():
+    """The copies' refusal names a suspension, which leaves the play as it is; a check that
+    refuses the play itself comes first, so the refusal raised last names a remedy that builds.
+    Under Manim's clock a play shorter than its group on a follower is refused by G1 whether
+    suspended or not (compile.py `_guard`), and so is the plain form."""
+    sq, dot = mover()
+    other = keyed(Square(0.5), "other")
+    with pytest.raises(NotImplementedError) as got:
+        scene(dot, sq, other, clock="manim", timeline=Sequential(Parallel(
+            Indicate(sq, run_time=0.5), Indicate(other, run_time=1)))).to_wire()
+    assert not isinstance(got.value, DiagnosticError) and "Give `Indicate` its play's run time" in str(got.value)
+    sq, dot = mover()
+    other = keyed(Square(0.5), "other")  # with G1's remedy taken, the copies' refusal, and its remedy builds
+    refused(scene(dot, sq, other, clock="manim", timeline=Sequential(Parallel(
+        Indicate(sq, run_time=1), Indicate(other, run_time=1)))))
+    sq, dot = mover()
+    other = keyed(Square(0.5), "other")
+    scene(dot, sq, other, clock="manim", timeline=Sequential(SuspendUpdating(sq), Parallel(
+        Indicate(sq, run_time=1), Indicate(other, run_time=1)), ResumeUpdating(sq))).to_wire()
