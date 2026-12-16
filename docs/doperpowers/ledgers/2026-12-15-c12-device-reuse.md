@@ -345,3 +345,66 @@ The CPU eligibility test separately rejects changes to lighting, glyph
 maps, card depth planes and meshes at a middle step. Trace controls inject
 pool demands, not pixels. The view uploader skips unneeded card payload:
 N3's four-byte placeholder for a zero-size slot cannot hold that batch.
+
+### Preserve the producer's costs across N3's units change
+
+The pressure witness `9c94d3747` is a test-only commit on `911273d4a`.
+The three producer changes replayed cleanly on N3's `da77c874d`; without
+conversion that build refused the old integer terms. With the same
+witness and `bfc0572e3` the ordered outputs below matched exactly across
+the old and new builds. Use only the latter cost patch on the producer
+if N3's typed prices are present. It retains provisional costs; it is
+not a calibration. In particular the page-work count stays in ps and
+its price becomes 1,000 fs per ps, never a second factor on the count.
+
+* 2,538 sites from View3dRecord.PriceWitness (36 configurations: 320,
+  1920 and 3840 wide, default/1/8 ms bound, granted/requested, both
+  trace classes), SHA-256 of lines beginning with `price:` including
+  newlines: `18e9d095ce1362f83bbccf7bc4081f3b5fcc07dac103817ddaa9258476c100c4`.
+* 3,892 sites from ViewControlTrace.EveryCapturedStepReachesItsOwnUpload
+  (both classes, eight steps, views, overlay upload, composition and
+  capture): `627326b3b4c5f8db311690abb26fd7d25376f8204803b62fbd45d21ecf14db05`.
+
+Both include implementation, pass, repetition, chunk bounds and the
+site's estimate. Six release view3d suites passed at the new pin. No
+real duration, native device or final integration head inferred.
+
+A separate private trial at `ab7bd6103` applies the three producer
+commits, cost conversion and four export commits directly over
+`da77c874d`, without the price witness. Eleven release CPU and trace
+suites passed, plus the three motion cases on validated software Vulkan.
+This checks the combined patches, not a landing or a new native test.
+
+### Standalone one-step composite: can the trace separate fixed and pixel price?
+
+Yes for the synthetic recovery protocol, not a timing. Private `15fb192fa`
+on N3's `da77c874d`. Build `pld-motion-check` and select
+`CompositeRecovery.OneStepOfEachClass`. Supply actual fixture producers
+and the ordinary composite, no capture pass and no fused sink. Record
+dispatch counts and the isolated node bracket beside the empty pair on
+both trace classes. Discard every trace timestamp. The test constructs
+synthetic recovery points with only the recorded columns; it neither
+writes a device artifact nor changes a price.
+
+* Tiny growing cases alone (32×8 per chunk with K=1/2/4/8) could not
+  separate the two terms: a 250 ps/pixel synthetic truth fitted to zero.
+  Add 320×180 split whole and in two, all input-presence masks, with and
+  without IDs and three transforms; 1080p and 4K one-step shapes; dense
+  every-pixel edges with four correlated samples and a partial overlay at
+  all three sizes, AgX and ACES 2.1. Each shape follows the graph's own
+  dispatch bound, not a hand-cut copy of the kernel.
+* Two passes, 136 runs and 222 composite dispatches per class, exactly
+  one dispatch per chunk. Relative objective, fixed 4 μs with 250 and
+  2,250 ps/texel: exact recovery including 10% margin. With ±2% pass scale,
+  ±1% point noise and ±1 ns empty-bracket offset over 16 seeds, both
+  final terms stayed between 1.123 and 1.168 times truth (required 1–1.25).
+* A separate validated software Vulkan check uses the dense scene at
+  65×33; full and seven-row bands agree for all three transforms. Under
+  Reinhard the analytical check sees no green from the covered sample,
+  and a varying red signal behind the overlay. The unchanged fixture
+  initially failed at pixel zero, returning ID 0 rather than 43.
+
+An actual calibration needs measured hardware distributions, separate
+validation, N3's shared awake/preflight protocol on Apple and the complete
+refittable record. No proof that one set of coefficients will fit all
+content, and no extrapolation to multi-step, compact, or fused passes.
