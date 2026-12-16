@@ -5,8 +5,17 @@
 // interpolation. The pixel-rate shader is shared across a face's MSAA lanes,
 // never across views. Material 2 alone is opaque.
 using H=uint16_t;
-H pack(float x){ return bit_cast<H>(_Float16(x)); }
-float unpack(H x){ return float(bit_cast<_Float16>(x)); }
+// Positive finite components only. Round binary32 to nearest even.
+H pack(float x){
+    assert(x>=0 && x<=65504);
+    if(x<0x1p-14f) return H(nearbyintf(x*0x1p24f));
+    U b=bit_cast<U>(x);
+    return H(((b+4095+((b>>13)&1))>>13)-(112<<10));
+}
+float unpack(H x){
+    if(x<1024) return x*0x1p-24f;
+    return bit_cast<float>((U(x)<<13)+(112u<<23));
+}
 using Word=array<H,4>; // premultiplied RGB, W (black display background)
 Word lit(const Tri& f,V v,int x,int y) {
     int u=x*S+128,r=y*S+128;
