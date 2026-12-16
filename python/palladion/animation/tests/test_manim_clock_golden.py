@@ -1,4 +1,4 @@
-"""The updater-calls golden traced under `Scene(frame_clock="manim")`: each of the 44 cases of
+"""The updater-calls golden traced under `Scene(frame_clock="manim")`: each case of
 `tests/parity/goldens/updater_calls.json` (the pinned release's loop) built with its updaters
 traced (`animation.manimsteps`), evaluated at every frame and compared with the release's state
 of every watched object at every frame it wrote, as `test_bake_parity.py` compares the bake's;
@@ -25,10 +25,13 @@ CLAUSE4 = r"clause 4 \(it reads only constants, its own family, and nodes that n
 CLAUSE5 = r"clause 5 .* fails: it is stateful .* suspends"
 COWRITE = r"under Manim's frame clock \(Scene\(frame_clock=\"manim\"\)\) this build does not draw"
 BESIDE = r"which of the two a frame shows is not decided here"
+NESTING = r"holds the Succession at .*: this build does not yet draw this nesting under Manim's frame clock"
+TWO = r"both write Square's translation in one frame, and the emitter composes two updaters of one property"
 # What stops each case the traced forms do not build, by the refusal's text: a stateful updater
 # whose object a play suspends inside its window (clause 5, narrowed to the window under the
 # option), a follower of a node another updater writes (clause 4, both clocks), two builders of
-# one object in one play (the scene list's), and an updater beside a play that does not suspend it.
+# one object in one play or a group holding a Succession (the scene list's), an updater beside a play that
+# does not suspend it, and a holder's and its member's updaters writing the member in one frame over different spans.
 REFUSED: dict = {
     **{f"body op: d.{op}, {k} the keeper, then a {nxt}": CLAUSE5
        for op in ("remove_updater", "clear_updaters") for k in ("with", "without") for nxt in ("wait", "FadeIn")},
@@ -45,6 +48,9 @@ REFUSED: dict = {
     "resume_counts: Succession(P.animate.shift(RIGHT), P.animate.shift(UP))": COWRITE,
     "resume_counts: a single .animate on P with suspend_mobject_updating=Fa": BESIDE,
     "suspend and resume a two-level holder between plays: the holder animat": CLAUSE5,
+    "member of a suspended holder: AnimationGroup(Indicate(P), Succession(Indicate(C), Wait))": NESTING,
+    "member of a suspended holder: ResumeUpdating(C, recursive=False) with P suspended": BESIDE,
+    "member of a suspended holder: SuspendUpdating(P, recursive=False), a wait": TWO,
 }
 # The named difference (form 3, `animation.manimsteps`): the first call, at a play's end where
 # that play writes the property, shows on the frame after; that frame shows the value before it.
