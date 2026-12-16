@@ -1,0 +1,5 @@
+case v55r3~1 row differs:presence frames rel 19 sdk 18 segs [((0, 4), (0, 3)), ((4, 9), (3, 8)), ((9, 19), (8, 18))]
+steps [['add', 0, 0], ['play', 0, 4], ['play', 4, 9], ['wait', 9, 19]]
+rel 0-2 sdk 0-2 (3 fr):
+   first PRES rel-only=x sdk-only=
+   last  PRES rel-only=x sdk-only=

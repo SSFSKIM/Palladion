@@ -1,0 +1,35 @@
+case v1-55~11 row differs:presence frames rel 88 sdk 85 segs [((0, 21), (0, 20)), ((21, 26), (20, 25)), ((26, 47), (25, 45)), ((47, 78), (45, 75)), ((78, 88), (75, 85))]
+steps [['add', 0, 0], ['play', 0, 21], ['wait', 21, 26], ['play', 26, 47], ['play', 47, 78], ['wait', 78, 88]]
+rel 0-1 sdk 0-1 (2 fr):
+   first PRES rel-only=x sdk-only=
+   last  PRES rel-only=x sdk-only=
+rel 2-2 sdk 2-2 (1 fr):
+   first PRES rel-only=x sdk-only=
+   first BOX c 3.6px rel=[+0.000,+2.000,+2.315,+2.005] sdk=[+0.000,+2.000,+2.342,+2.029]
+rel 3-3 sdk 3-3 (1 fr):
+   first PRES rel-only=x sdk-only=
+rel 4-4 sdk 4-4 (1 fr):
+   first PRES rel-only=x sdk-only=
+   first BOX b 4.8px rel=[+3.000,+1.000,+2.250,+2.250] sdk=[+3.000,+1.000,+2.214,+2.214]
+rel 5-5 sdk 5-5 (1 fr):
+   first PRES rel-only=x sdk-only=
+rel 6-16 sdk 6-16 (11 fr):
+   first PRES rel-only=x sdk-only=
+   first BOX z 1.0px rel=[+2.106,+2.000,+0.160,+0.160] sdk=[+2.114,+2.000,+0.160,+0.160]
+   last  PRES rel-only=x sdk-only=
+   last  BOX z 1.3px rel=[+2.949,+2.000,+0.160,+0.160] sdk=[+2.959,+2.000,+0.160,+0.160]
+rel 17-45 sdk 17-44 (28 fr):
+   first PRES rel-only=x sdk-only=
+   last  PRES rel-only=x sdk-only=
+rel 47-47 sdk 45-45 (1 fr):
+   first ORDER rel=g0,g1,w,x,a,c,b sdk=g0,g1,a,b,c,w,x
+rel 48-49 sdk 46-47 (2 fr):
+   first ORDER rel=g0,g1,w,x,a,c,b sdk=g0,g1,a,b,c,w,x
+   first BOX c 1.2px rel=[+0.000,+2.000,+2.728,+2.362] sdk=[+0.000,+2.000,+2.737,+2.370]
+   last  ORDER rel=g0,g1,w,x,a,c,b sdk=g0,g1,a,b,c,w,x
+   last  BOX c 5.5px rel=[+0.000,+2.000,+3.473,+3.008] sdk=[+0.000,+2.000,+3.514,+3.043]
+rel 50-50 sdk 48-48 (1 fr):
+   first ORDER rel=g0,g1,w,x,a,c,b sdk=g0,g1,a,b,c,w,x
+rel 51-87 sdk 49-84 (36 fr):
+   first ORDER rel=g0,g1,w,x,a,c sdk=g0,g1,a,c,w,x
+   last  ORDER rel=g0,g1,w,x,a,c sdk=g0,g1,a,c,w,x
