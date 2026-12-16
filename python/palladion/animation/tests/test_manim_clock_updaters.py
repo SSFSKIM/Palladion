@@ -13,11 +13,15 @@ import pytest
 
 import palladion as P
 from palladion import rate as R
-from palladion.animation import bake, calls
+from palladion.animation import bake, calls, manimsteps
 from palladion.animation.updaters import UpdaterRefused
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline import Scene, Sequential, Wait
 from palladion.timeline import compile as CM
+
+from . import golden
+from .test_bake_parity import _built
+from .test_schedule_golden import BUILDS
 
 FPS = 30
 
@@ -427,8 +431,11 @@ ROWS = {"halve_x": _halve_x, "rate_inc": _rate_inc, "count": _count, "shift_righ
         "zero edit": _zero_edit, "group rate": _group_rate, "negative zero": _negative_zero, "proxy": _proxy}
 
 
+NOOP = ("no-op removal", "no-op baseline")
+
+
 def test_every_reads_golden_case_has_a_scene_here():
-    assert sorted(ROWS) == sorted(c["name"].split(":")[0] for c in _cases())
+    assert sorted([*ROWS, *NOOP]) == sorted(c["name"].split(":")[0] for c in _cases())
 
 
 @pytest.mark.parametrize("name", list(ROWS))
@@ -454,3 +461,73 @@ def test_a_reads_golden_case_is_refused_on_manims_clock_and_the_producer_makes_t
     want = [(f, None if np.isnan(dt) else dt) for f, dt in zip(  # no dt: the updater takes none
         _decode(case["calls"]["frame"]).astype(int).tolist(), _decode(case["calls"]["dt"]).tolist(), strict=True)]
     assert got == want
+
+
+# -- every call the producer finds is accounted for -------------------------------------------------
+
+SCENES = [(f"golden: {n}", (lambda b=b: _built(b)[0])) for n, b, _ in BUILDS] + [
+    (f"reads: {k}", (lambda f=f: f(frame_clock="manim"))) for k, f in ROWS.items()]
+
+
+@pytest.mark.parametrize("name,make", SCENES, ids=[n[:70] for n, _ in SCENES])
+def test_every_call_the_producer_finds_lands_in_a_refused_run_or_is_refused_by_itself(monkeypatch, name, make):
+    """The ledger's surviving invariant (C3's ruling: with no clips there is nothing to reconcile):
+    over every updater-calls golden case and every reads-golden scene, traced on Manim's clock,
+    each call the producer records is held by a run, and the scene is then refused with the runs,
+    or held by none (`calls._Trace.uncovered`), and refused by itself unless the script's line
+    made it. None is left unaccounted. A scene refused before the producer runs (the admission,
+    or the compile's own refusal of a play it does not draw on that clock) is refused whole."""
+    seen = []
+    real = manimsteps.refuse
+
+    def refuse(compiler, schedule):
+        t = calls._trace(schedule)
+        held = [c for at in t.frames.values() for c in at]
+        seen.append((len(t.records), len(held), list(t.uncovered), len(schedule.runs())))
+        return real(compiler, schedule)
+
+    monkeypatch.setattr(manimsteps, "refuse", refuse)
+    with bake._withheld(), pytest.raises((UpdaterRefused, NotImplementedError)) as err:
+        make().to_wire()
+    if not seen:
+        assert isinstance(err.value, NotImplementedError) or "is not admitted" in str(err.value), str(err.value)
+        return
+    records, held, uncovered, runs = seen[-1]
+    assert records == held + len(uncovered)
+    assert err.value.clock_only is True
+    refused_alone = [r for r in uncovered if not (r.phase in ("call_updater", "body_resume") and r.maker is None
+                                                  and r.side == "before")]
+    if refused_alone:
+        assert str(err.value).startswith("this build cannot reproduce Manim's updater calls"), str(err.value)
+    else:
+        assert runs and " runs on Manim's frame clock (frame_clock='manim'), where " in str(err.value), str(err.value)
+
+
+# -- a removal with nothing attached ----------------------------------------------------------------
+
+def _noop(removing, **clock):
+    def noop(m):
+        pass
+
+    d = P.Dot()
+    s = Scene(fps=FPS, **clock)
+    s.add(d)
+    d.node.key = "d"
+    items = [P.RemoveUpdater(d, noop), P.ClearUpdaters(d)] if removing else []
+    s.timeline = Sequential(d.animate(run_time=0.2).shift(P.RIGHT), *items, d.animate(run_time=0.2).shift(P.UP))
+    return s
+
+
+def test_a_removal_with_nothing_attached_is_a_no_op_on_manims_clock(pld_ir, tmp_path):
+    """`RemoveUpdater` and `ClearUpdaters` with nothing attached: Manim's `remove_updater` loops
+    over an empty list and `clear_updaters` assigns one (mobject.py:1107-1108, 1131-1134 in CE
+    0.20.1), so the release's state is the same at every frame with them and without them (the
+    reads golden's "no-op removal" and "no-op baseline"). No run, no call: the scene builds on
+    Manim's clock, where main refused it, and draws the same frames as without the items."""
+    by = {c["name"].split(":")[0]: c for c in _cases()}
+    assert by["no-op removal"]["state"] == by["no-op baseline"]["state"]
+    ev = golden.Evaluated(pld_ir, _noop(True, frame_clock="manim"), tmp_path, "removing")
+    base = golden.Evaluated(pld_ir, _noop(False, frame_clock="manim"), tmp_path, "baseline")
+    assert len(ev.frames) == len(base.frames) > 1
+    for f in range(len(base.frames)):
+        assert ev.prop("d", "translation", f) == base.prop("d", "translation", f), f

@@ -233,6 +233,26 @@ def build_proxy(sc):
     U.item(sc, "wait", 0.2)
 
 
+def noop(f):
+    return None
+
+
+def build_noop(removing):
+    def build(sc):
+        """A removal with nothing attached between two plays of the dot (`remove_updater`'s loop and
+        `clear_updaters`' assignment on an empty list, mobject.py:1107-1108 and 1131-1134), and the same
+        scene without it: the state is the same at every frame."""
+        d = U.original("d", Dot())
+        sc.add(d)
+        U.watch({"d": d})
+        U.item(sc, "play", 0.2, d.animate.shift(RIGHT))
+        if removing:
+            d.remove_updater(noop)
+            d.clear_updaters()
+        U.item(sc, "play", 0.2, d.animate.shift(UP))
+    return build
+
+
 CASES = [("halve_x: set_x(get_x() * 0.5 + 1 + dt) on a listed dot over a wait, a play of a tracker and a wait",
           build),
          ("rate_inc: increment_value(rate.get_value()) under a linear play of rate from 1 to 2, then a wait",
@@ -250,7 +270,10 @@ CASES = [("halve_x: set_x(get_x() * 0.5 + 1 + dt) on a listed dot over a wait, a
           build_group_rate),
          ("negative zero: a counter by the sign of t, t played from -0.0 to 1 after a wait", build_negative_zero),
          ("proxy: a counter by a tracker made from t's value, t played with rate 1 - p between two waits",
-          build_proxy)]
+          build_proxy),
+         ("no-op removal: remove_updater and clear_updaters with nothing attached between two plays",
+          build_noop(True)),
+         ("no-op baseline: the same two plays without them", build_noop(False))]
 
 
 def main():
