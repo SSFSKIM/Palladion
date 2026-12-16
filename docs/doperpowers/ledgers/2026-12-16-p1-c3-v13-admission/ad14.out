@@ -1,0 +1,23 @@
+ad14.py, unforced public admission, CE 0.20.1, 135 px/unit.
+Main 6badb7d17a8577627d35c36e1598ddd9d00036d4 (native a259b34f)
+A    eded9bb4fe764515ffeab09c60d516798b9b69fb (native 5266d8fc)
+Both native bundles SHA-verified. The same script on each revision,
+the clocks as authored. Indices in release_parity_exemption, zero-based.
+
+Main             A                 n    indices
+hold             match            23    13 14 16 17 22 23 25 26 28 29 31 32 34 35 43 44 46 47 49 51 55 57 59
+hold             hold             20    0–11 18 19 20 36 37 38 52 53
+hold             channel refusal  14    12 15 21 24 27 30 33 42 45 48 50 54 56 58
+return           return            3    39 40 41
+
+Of the 37 remaining named refusals, main builds 0, hence 0 right
+builds lost. A's 23 builds match the written value and y.x against CE
+at their original frame indices. Neither side admits the unequal tail
+at indices 36–38. In #37 the fade ends at 1.5 s, but the updater runs
+through frame 19 (x=1.9), the last frame of its 2 s sibling. The
+subject is off the list at frame 20. Main stops before drawing.
+
+Additional non-suspending tracer control, updater_calls.json:
+resume_counts: a single .animate on P with suspend_mobject_updating=False (two levels)
+Main and A both refuse at _refuse_frame_clock (0 built, 0 right builds lost).
+This is distinct from the forced-bake parity test, which does build.
