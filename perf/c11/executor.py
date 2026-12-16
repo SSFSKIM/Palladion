@@ -91,11 +91,13 @@ def warm_python(root, env):
 
 
 def marker(host):
+    """A take's edge refuses competition (mark.sh --edge, exit 76), never utilization: load left
+    between takes is the sitting's own, and pausing or a threshold here would bias the next take."""
     if host == "mini":
         processes = subprocess.check_output(["ps", "-axo", "comm="], text=True)
         require(not re.search(r"Runner\.Worker|Virtualization\.VirtualMachine|(?:^|/)(tart|lume|anka|qemu-system[^/]*)$",
                               processes, flags=re.MULTILINE), "busy: CI worker or VM")
-    line = subprocess.check_output([str(Path(__file__).resolve().parents[1] / "tools/mark.sh")], text=True).strip()
+    line = subprocess.check_output([str(Path(__file__).resolve().parents[1] / "tools/mark.sh"), "--edge"], text=True).strip()
     if host != "mini":
         require(line.endswith(" apps none") and "gpu ?" not in line, "GPU busy or cannot read users")
     return line
