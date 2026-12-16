@@ -10,7 +10,7 @@ set -u
 cd "$(dirname "$0")/../../../.." || exit 1
 FLAGS="-ffunction-sections"; mkdir -p .m4
 s=$(cat .pld-sync-commit 2>/dev/null || git rev-parse HEAD); B=$PWD/build/shuffle
-J=$(( $(nproc) / 2 )); L=${PALLADION_BUILD_LOAD:-$(nproc)}
+J=${M4_JOBS:-$(( $(nproc) / 2 ))}; L=${PALLADION_BUILD_LOAD:-$(nproc)}  # M4_JOBS: a host's job cap
 NM=$(command -v llvm-nm-20 || command -v llvm-nm) || { echo "CHECK FAILED: no llvm-nm"; exit 3; }
 echo "shuffle start $(date -u +%T) at $s, compile flags $FLAGS; seeds $*"
 { [ -f "$B/build.ninja" ] || cmake --preset release -B "$B" -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS"; } > .m4/shuffle-configure.log 2>&1 ||
