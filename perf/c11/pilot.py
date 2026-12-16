@@ -30,6 +30,8 @@ def failure(folder, jobs, cause=None):
         phase = "verified-original"
     if isinstance(cause, revision.HostLoad):
         return dict(index=job["index"], arm=job["arm"], phase=phase, error="host-load")
+    if isinstance(cause, revision.CpuSampleError):
+        return dict(index=job["index"], arm=job["arm"], phase=phase, error="cpu-sample")
     logs = "\n".join(p.read_text(errors="replace") for p in root.glob("*.log"))
     error = "verification" if (root/"verification-failed").exists() else "process"
     if re.search(r"MTL4CommandQueueErrorDomain[^\n]*?(?:Code=|error )1\b", logs):

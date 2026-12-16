@@ -3,6 +3,7 @@
 Paired takes defer decoding. A separate single-file probe after all pairs
 includes verification. Only trusted in-tree library scripts can be run here.
 """
+from functools import cache
 import hashlib
 import json
 import os
@@ -223,6 +224,10 @@ def _take(folder, job, base_env, validate, *, ready=False):
         return {} if validate else dict(first_ns=times["first"], wall_ns=times["edit"])
 
 
+class CpuSampleError(ValueError):
+    """No valid interval to judge; no render was attempted."""
+
+
 class HostLoad(ValueError):
     """The host did not meet the load limit before launching a take."""
 
@@ -255,19 +260,46 @@ def _cpu_ticks():
     return cpus, list(map(int, fields[1:9]))
 
 
+@cache
+def _mach_host():
+    # Retain a single port right for the life of this pilot process.
+    import ctypes as c
+
+    lib = c.CDLL(None)
+    lib.mach_host_self.restype = c.c_uint
+    lib.host_statistics.argtypes = (c.c_uint, c.c_int, c.POINTER(c.c_uint), c.POINTER(c.c_uint))
+    return lib.host_statistics, lib.mach_host_self()
+
+
+def _mach_ticks():
+    import ctypes as c
+
+    statistics, port = _mach_host()
+    # mach/host_info.h HOST_CPU_LOAD_INFO = 3. mach/machine.h:
+    # user, system, idle, nice. Fail closed on a wrap or stale sample.
+    ticks = (c.c_uint * 4)()
+    count = c.c_uint(len(ticks))
+    cpus = os.cpu_count()
+    status = statistics(port, 3, ticks, c.byref(count))
+    evidence.require(status == 0 and count.value == len(ticks) and cpus, "missing Mach CPU counters")
+    return range(cpus), list(ticks)
+
+
 def _quiet_sample(host, limit, *, first):
-    if host == "mini":
-        return dict(load=_load_below(limit, settle=first))
+    read, idle = (_mach_ticks, 2) if host == "mini" else (_cpu_ticks, 3)
     # The minute average between takes includes our own renders. Measure
     # current capacity with the same fixed gap on both arms, never a retry.
     load = _load_below(limit, settle=True) if first else os.getloadavg()[0]
-    cpus, start = _cpu_ticks()
-    time.sleep(1)
-    after, end = _cpu_ticks()
-    delta = [b-a for a, b in zip(start, end, strict=True)]
-    total = sum(delta)
-    evidence.require(cpus == after and min(delta) >= 0 and total > 0, "invalid CPU counter delta")
-    busy = len(cpus)*(total-delta[3])/total
+    try:
+        cpus, start = read()
+        time.sleep(1)
+        after, end = read()
+        delta = [b-a for a, b in zip(start, end, strict=True)]
+        total = sum(delta)
+        evidence.require(cpus == after and min(delta) >= 0 and total > 0, "invalid CPU counter delta")
+    except (ValueError, OSError, IndexError, AttributeError) as exc:
+        raise CpuSampleError("could not measure current CPU use") from exc
+    busy = len(cpus)*(total-delta[idle])/total
     if busy >= limit:
         raise HostLoad(f"pilot host busy: {busy:.2f} CPUs, need < {limit}")
     return dict(load=load, busy_cpus=busy, cpu_count=len(cpus), cpu_ticks=delta)
