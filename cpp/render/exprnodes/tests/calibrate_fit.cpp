@@ -310,18 +310,13 @@ SittingStatus sitting_status(const std::vector<std::string>& paths) {
     return std::size_t(0);
   };
   std::size_t least = std::size(order) - 1;
-  bool gating = false;
   for (const std::string& path : paths) {
     const check::CalibrationStatus st = check::calibration_status(path);
-    const std::string file = std::filesystem::path(path).filename().string();
-    const bool evaluate = file.find(".evaluate.") != std::string::npos;
-    out.lines.push_back("calibrate-expr status " + file + " " + st.line() + " state=\"" +
-                        calibration_state_phrase(st.state) + "\"" + (evaluate ? " (evaluate: reported, never gating)" : ""));
-    if (evaluate) continue;
-    gating = true;
+    out.lines.push_back("calibrate-expr status " + std::filesystem::path(path).filename().string() + " " + st.line() +
+                        " state=\"" + calibration_state_phrase(st.state) + "\"");
     least = std::min(least, rank(st.state));
   }
-  out.state = gating ? order[least] : check::CalibrationState::Unreadable;
+  out.state = paths.empty() ? check::CalibrationState::Unreadable : order[least];
   out.lines.push_back(std::string("calibrate-expr status sitting state=\"") + calibration_state_phrase(out.state) +
                       "\" exit=" + std::to_string(out.exit()) +
                       (out.state == check::CalibrationState::Calibrated ? "" : ": no row of it is Calibrated"));

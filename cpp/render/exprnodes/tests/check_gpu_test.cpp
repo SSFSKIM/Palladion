@@ -1426,11 +1426,17 @@ TEST_F(Check, CalibrateStampFree) {
     }
   }
   handovers.clear();  // the sweep's alone below
+  std::optional<double> handover_median_ns;
   std::size_t unwritten = 0;
   const std::vector<CalPoint> points = measure_design(*dev_, d, 2, fused, [&](const CalPoint& p) {
     if (writing && !artifacts.add(p, &artifact_error)) ++unwritten;
   });
   if (aw) say(handover_line(handovers));
+  if (!handovers.empty()) {
+    std::vector<std::uint64_t> h = handovers;
+    std::sort(h.begin(), h.end());
+    handover_median_ns = (double(h[(h.size() - 1) / 2]) + double(h[h.size() / 2])) / 2;
+  }
   {
     std::vector<check::SweepPoint> all;
     for (const CalPoint& p : points) all.push_back(p.point);
@@ -1465,7 +1471,7 @@ TEST_F(Check, CalibrateStampFree) {
   // The verdicts (calibrate_sweep.h, record_verdicts): per fit covers=overcharge, the chain owed; a trace sitting's are
   // refused as not measured. Each artifact's state follows.
   if (sealed) {
-    const SittingVerdicts v = record_verdicts(artifacts, dir, cls, eligible);
+    const SittingVerdicts v = record_verdicts(artifacts, dir, cls, eligible, handover_median_ns);
     for (const std::string& l : v.lines) std::printf("%s\n", l.c_str());
     std::printf("calibrate-expr verdicts passed=%zu refused=%zu\n", v.passed, v.refused);
     std::fflush(stdout);
@@ -1478,10 +1484,9 @@ TEST_F(Check, CalibrateStampFree) {
     for (const auto& t : f.c.fit)
       EXPECT_TRUE(t.fitted) << evaluator_name(f.ev) << " " << pass_name(f.pass) << ": term " << t.name << " " << t.note;
     // A fixed term is accepted where a determining point is 80% fixed or more (fixed_determination's lines name each);
-    // the evaluate rows stay off any Calibrated list, reported alike.
-    if (f.pass != Pass::Evaluate)
-      EXPECT_TRUE(f.fixed.accepted) << evaluator_name(f.ev) << " " << pass_name(f.pass)
-                                    << ": no determining point accepts its fixed term";
+    // every fit alike, the evaluate fits judged on their merits.
+    EXPECT_TRUE(f.fixed.accepted) << evaluator_name(f.ev) << " " << pass_name(f.pass)
+                                  << ": no determining point accepts its fixed term";
   }
   std::printf("calibrate-expr done points=%zu refused=%zu eligible=%d\n", points.size(), refused, eligible ? 1 : 0);
 }

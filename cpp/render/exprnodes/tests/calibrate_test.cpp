@@ -243,6 +243,38 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
         EXPECT_EQ(status.exit(), 6);
         EXPECT_NE(status.lines.back().find("fitted, chain verdict owed"), std::string::npos) << status.lines.back();
       }
+      // The over-charge decides the verdict: the same sitting, one fit's tight charge made to differ from its lowered
+      // plan's by a femtosecond and another's charges dropped, reads refused (3) at those two and ChainOwed elsewhere.
+      if (truth.noise_free) {
+        const std::filesystem::path bent = dir.string() + "-bent";
+        std::filesystem::remove_all(bent);
+        std::filesystem::create_directories(bent);
+        CalArtifacts again;
+        ASSERT_TRUE(again.open(bent.string(), run_id, gpu::DeviceClass::AppleTile, &e)) << e;
+        for (const CalPoint& p : points) ASSERT_TRUE(again.add(p, &e)) << e;
+        ASSERT_TRUE(again.close(&e)) << e;
+        const SittingVerdicts v = record_verdicts(
+            again, bent.string(), gpu::DeviceClass::AppleTile, true, std::nullopt,
+            [](const std::string& fit, check::CostCalibration& c) {
+              if (fit == "tape.fixup" && !c.charges.empty()) c.charges.front().envelope_fs += 1;
+              if (fit == "kernel.flags") c.charges.clear(), c.tight.clear();
+            });
+        for (const std::string& l : v.lines) std::printf("%s\n", l.c_str());
+        ASSERT_EQ(v.error, "");
+        EXPECT_EQ(v.passed, 4u);
+        EXPECT_EQ(v.refused, 2u);
+        for (const std::string& path : calibration_artifact_paths(bent.string())) {
+          const check::CalibrationStatus st = check::calibration_status(path);
+          const bool bent_fit = path.find("tape.fixup") != std::string::npos || path.find("kernel.flags") != std::string::npos;
+          EXPECT_EQ(st.state, bent_fit ? check::CalibrationState::Refused : check::CalibrationState::ChainOwed) << st.line();
+          if (path.find("tape.fixup") != std::string::npos)
+            EXPECT_NE(st.reason.find("not the fit"), std::string::npos) << st.reason;
+          if (path.find("kernel.flags") != std::string::npos)
+            EXPECT_NE(st.reason.find("no tight point to charge"), std::string::npos) << st.reason;
+        }
+        EXPECT_EQ(sitting_status(calibration_artifact_paths(bent.string())).exit(), 3);
+        std::filesystem::remove_all(bent);
+      }
       for (const CalFit& f : fits) {
         const std::string name = calibration_fit_name(f.ev, f.pass);
         const auto art = check::read_calibration_artifact((dir / calibration_artifact_file(name)).string(), &e);
@@ -289,7 +321,7 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       // What fixes the fixed term is named (fixed_determination). Without noise a determining point accepts it on
       // fix-up and flags; under noise which points the LP's row meets moves, and the verdict is printed, not asserted.
       EXPECT_GT(f.fixed.determining, 0u);
-      if (!truth.noise && f.pass != Pass::Evaluate) EXPECT_TRUE(f.fixed.accepted) << "best share " << f.fixed.best_share;
+      if (!truth.noise) EXPECT_TRUE(f.fixed.accepted) << "best share " << f.fixed.best_share;
       // Fused, every pass's K = 1 runs record one dispatch: N3's single check's first form.
       const check::SingleForm form = check::SingleForm::OneDispatchRun;
       for (std::uint32_t sweep : {0u, 1u}) {
@@ -373,10 +405,9 @@ TEST(ExprCalibrate, APendingRefusedOrLegacySittingIsNotCalibrated) {
   }
   EXPECT_STREQ(calibration_state_phrase(check::CalibrationState::ChainOwed), "fitted, chain verdict owed");
   EXPECT_EQ(int(check::CalibrationState::ChainOwed), 6);
-  // An evaluate artifact never gates: beside a refused fix-up, a pending evaluate leaves the sitting refused.
-  fs::copy_file(path_of("pending"), dir / calibration_artifact_file("tape.evaluate"));
-  EXPECT_EQ(sitting_status({(dir / calibration_artifact_file("tape.evaluate")).string(), path_of("refused")}).state,
-            check::CalibrationState::Refused);
+  // The sitting is its least artifact: a pending one beside a refused one leaves it refused, beside a legacy one pending.
+  EXPECT_EQ(sitting_status({path_of("pending"), path_of("refused")}).state, check::CalibrationState::Refused);
+  EXPECT_EQ(sitting_status({path_of("legacy"), path_of("pending")}).state, check::CalibrationState::Pending);
   fs::remove_all(dir);
 }
 

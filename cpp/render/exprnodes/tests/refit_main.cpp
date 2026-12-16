@@ -7,15 +7,14 @@
 // timestamps, and calibrate_cost refuses an ineligible point or one of another class by name, so a validated, trace or
 // non-apple_tile sitting never refits Calibrated.
 // The rows' state (artifact version 3): each artifact's N3 calibration_status printed, and the sitting's
-// (sitting_status, calibrate_fit.h: the least of its fix-up and flags artifacts'; evaluate's reported, never gating) is
-// the exit: 0 calibrated, 2 unreadable, 3 refused, 4 sweep verdict pending, 5 legacy (version 1 or 2: no verdict, never
+// (sitting_status, calibrate_fit.h: the least of its six artifacts') is the exit: 0 calibrated, 2 unreadable, 3 refused, 4 sweep verdict pending, 5 legacy (version 1 or 2: no verdict, never
 // Calibrated; still refitted below as a record), 6 fitted, chain verdict owed (the sitting's over-charge verdict
 // passed; the chain verdict, a later guarded job's, is owed). A row counts as Calibrated only at 0. 1 when a rebuilt
 // spec is not the recorded one (the numerical refit's). 2 also when an artifact does not read for the refit (or a
 // directory lacks one of the six), or artifacts of more than one run id are given (one sitting a refit); 3 also where
 // the sitting was refused after its measurement (a REFUSED beside the artifacts, or a `refused` line): nothing of it is
-// fitted. The between-pass verdict (N3's judge_sitting, pooled over the artifacts given) and each fix-up and flags fit's
-// fixed determination are printed; in version 3 the sitting's own verdict already carries them.
+// fitted. The between-pass verdict (N3's judge_sitting, pooled over the artifacts given) and each fit's fixed
+// determination are printed; in version 3 the sitting's own verdict already carries them.
 #include <cstdio>
 #include <filesystem>
 #include <map>
@@ -134,9 +133,7 @@ int main(int argc, char** argv) {
     if (c.refusal.rfind("refit refused: ", 0) == 0) rc = 1;
     const FixedDetermination d = fixed_determination(f.name, f.art.points, c);
     for (const std::string& l : d.lines) std::printf("%s\n", l.c_str());
-    // The evaluate rows stay off any Calibrated list (their terms carry the wake, cost.cpp): reported, not gated.
-    const bool evaluate = f.name.substr(f.name.rfind('.') + 1) == "evaluate";
-    if (!d.accepted && !evaluate)
+    if (!d.accepted)
       std::printf("calibrate-expr refit %s fixed term accepted by no determining point\n", f.name.c_str());
   }
   if (v.refused()) std::printf("calibrate-expr refit the sitting's between-pass verdict refuses it\n");

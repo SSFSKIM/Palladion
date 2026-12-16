@@ -271,19 +271,31 @@ struct Overcharge {
 Overcharge overcharge_at_tight_points(gpu::DeviceClass cls, Evaluator ev, Pass p, const graph::check::CostCalibration& c,
                                       std::span<const graph::check::SweepPoint> points);
 
+/// The coordinator's evaluate condition (2026-12-16, with the evaluate fits judged on their merits): an evaluate fit's
+/// fitted fixed term (before the headroom) within this of the sitting's hand-over median is a finding for the
+/// coordinator, printed beside the two figures and never a refusal: a fixed term that close to the hand-over may be the
+/// wake the filler exists to remove. 5 us: about the empty bracket B (4.4 to 4.5 us in sitting 125436), the bracket's
+/// own floor.
+inline constexpr std::uint64_t kHandoverFindingNs = 5'000;
+
 /// The sitting's verdicts, once its six artifacts are closed (sealed, pending): the fits as the refit makes them
-/// (refit_sitting before its verdict: the pooled between-pass verdict in each), and per fit a sweep verdict of
-/// covers=overcharge, the chain owed: refused with its reason where the sitting is not a measurement (`measured`
-/// false: "not measured", as N3's filter writes it), the fit is refused or not Calibrated, a fix-up or flags fixed term
-/// is accepted by no determining point, or the over-charge fails; passed otherwise, so the artifact reads ChainOwed.
-/// Then each artifact's state (calibration_status). Returns the lines; `error` where an artifact does not refit or a
-/// verdict does not append.
+/// (refit_sitting before its verdict: the pooled between-pass verdict in each), and per fit (all six, each judged on its
+/// merits) a sweep verdict of covers=overcharge, the chain owed: refused with its reason where the sitting is not a
+/// measurement (`measured` false: "not measured", as N3's filter writes it), the fit is refused or not Calibrated, its
+/// fixed term is accepted by no determining point, or the over-charge fails (a tight point not rebuilt, not charged,
+/// or charged otherwise than the fit charges it included); passed otherwise, so the artifact reads ChainOwed. Each
+/// evaluate fit's fixed term is printed beside `handover_median_ns` (kHandoverFindingNs). Then each artifact's state
+/// (calibration_status). Returns the lines; `error` where an artifact does not refit or a verdict does not append.
+/// `before_check`, a test's, changes a fit before it is judged (a charge made to differ from the lowered plan's).
 struct SittingVerdicts {
   std::vector<std::string> lines;
   std::size_t passed = 0, refused = 0;
   std::string error;
 };
-SittingVerdicts record_verdicts(CalArtifacts& artifacts, const std::string& dir, gpu::DeviceClass cls, bool measured);
+SittingVerdicts record_verdicts(CalArtifacts& artifacts, const std::string& dir, gpu::DeviceClass cls, bool measured,
+                                std::optional<double> handover_median_ns = std::nullopt,
+                                const std::function<void(const std::string& fit, graph::check::CostCalibration&)>&
+                                    before_check = {});
 
 struct CalFit {
   Evaluator ev = Evaluator::Tape;

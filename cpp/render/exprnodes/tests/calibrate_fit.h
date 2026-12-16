@@ -108,10 +108,9 @@ std::vector<std::string> calibration_artifact_paths(const std::string& dir);
 const char* calibration_state_phrase(graph::check::CalibrationState s);
 
 /// The state a sitting's rows are consumed by (pld-exprnodes-refit's exit): N3's calibration_status per artifact, a line
-/// each; the sitting's state is the least of its fix-up and flags artifacts' (unreadable, refused, pending, legacy,
-/// chain owed, calibrated, in that order), its evaluate artifacts printed alike and never gating (their rows stay off
-/// any Calibrated list). Exit: the state's code (0 calibrated, 2 unreadable, 3 refused, 4 pending, 5 legacy, 6 chain
-/// owed). A row counts as Calibrated only at 0.
+/// each; the sitting's state is the least of its artifacts' (unreadable, refused, pending, legacy, chain owed,
+/// calibrated, in that order). Exit: the state's code (0 calibrated, 2 unreadable, 3 refused, 4 pending, 5 legacy, 6
+/// chain owed). A row counts as Calibrated only at 0.
 struct SittingStatus {
   graph::check::CalibrationState state = graph::check::CalibrationState::Unreadable;
   std::vector<std::string> lines;

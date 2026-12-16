@@ -633,11 +633,15 @@ Overcharge overcharge_at_tight_points(gpu::DeviceClass cls, Evaluator ev, Pass p
   return out;
 }
 
-SittingVerdicts record_verdicts(CalArtifacts& artifacts, const std::string& dir, gpu::DeviceClass cls, bool measured) {
+SittingVerdicts record_verdicts(CalArtifacts& artifacts, const std::string& dir, gpu::DeviceClass cls, bool measured,
+                                std::optional<double> handover_median_ns,
+                                const std::function<void(const std::string&, check::CostCalibration&)>& before_check) {
   SittingVerdicts out;
   const std::vector<std::string> paths = calibration_artifact_paths(dir);
   std::string e;
-  const std::vector<SittingFit> fits = refit_sitting(paths, &e, /*before_verdict=*/true);
+  std::vector<SittingFit> fits = refit_sitting(paths, &e, /*before_verdict=*/true);
+  if (before_check)
+    for (SittingFit& f : fits) before_check(f.name, f.c);
   if (!e.empty()) {
     out.error = e;
     return out;
@@ -652,8 +656,7 @@ SittingVerdicts record_verdicts(CalArtifacts& artifacts, const std::string& dir,
       failure = "the fit is not Calibrated" + (f.c.refusal.empty() ? std::string() : ": " + f.c.refusal);
     } else {
       const FixedDetermination fixed = fixed_determination(f.name, f.art.points, f.c);
-      if (f.pass != Pass::Evaluate && !fixed.accepted)
-        failure = "its fixed term is accepted by no determining point";
+      if (!fixed.accepted) failure = "its fixed term is accepted by no determining point";
       const Overcharge oc = overcharge_at_tight_points(cls, f.ev, f.pass, f.c, f.art.points);
       out.lines.insert(out.lines.end(), oc.lines.begin(), oc.lines.end());
       if (!oc.failure.empty()) failure += std::string(failure.empty() ? "" : "; ") + "over-charge: " + oc.failure;
@@ -664,6 +667,23 @@ SittingVerdicts record_verdicts(CalArtifacts& artifacts, const std::string& dir,
       continue;
     }
     ++(failure.empty() ? out.passed : out.refused);
+    if (f.pass == Pass::Evaluate) {
+      std::optional<double> fixed_ns;
+      for (const check::TermFit& t : f.c.fit)
+        if (t.name == "fixed" && t.fitted) fixed_ns = t.fitted_ps / 1000;
+      char line[384];
+      std::snprintf(line, sizeof line,
+                    "calibrate-expr evaluate-handover %s fixed_fitted_ns=%s handover_median_ns=%s threshold_ns=%llu "
+                    "finding=%s",
+                    f.name.c_str(), fixed_ns ? std::to_string(*fixed_ns).c_str() : "na",
+                    handover_median_ns ? std::to_string(*handover_median_ns).c_str() : "na",
+                    (unsigned long long)kHandoverFindingNs,
+                    !fixed_ns || !handover_median_ns ? "unread"
+                    : std::abs(*fixed_ns - *handover_median_ns) <= double(kHandoverFindingNs)
+                        ? "yes (the fixed term is within the threshold of the hand-over: for the coordinator)"
+                        : "no");
+      out.lines.push_back(line);
+    }
     out.lines.push_back("calibrate-expr verdict " + f.name + " covers=overcharge chain=owed status=" +
                         (failure.empty() ? "passed" : "refused reason=\"" + failure + "\""));
   }
