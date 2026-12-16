@@ -207,11 +207,27 @@ class Flowed:
 FLOWS = frozenset({"PhaseFlow"})
 
 
+@dataclass(frozen=True, eq=False)
+class Stopped:
+    """An attachment Manim stops outside a `SuspendUpdating` item's span, its carrier then
+    drawn: cleared (`clear_updaters()`, `ClearUpdaters`) or suspended on the handle
+    (`suspend_updating()`) at `site`, before the root child `play` at index `child`, which
+    neither resumes nor suspends the carrier itself."""
+
+    child: int
+    play: object
+    carrier: object  # weakref.ref
+    attachment: object
+    how: str  # "cleared" | "suspended"
+    site: tuple
+
+
 @dataclass
 class Lifecycle:
     births: list
     uncopied: list
     flowed: list = None
+    stopped: list = None
 
 
 class _Replay(calls._Loop):
@@ -224,6 +240,9 @@ class _Replay(calls._Loop):
         self.births: list = []
         self.uncopied: list = []
         self.flowed: list = []
+        self.stopped: list = []
+        self._item_held: set = set()  # ids a `SuspendUpdating` item suspends, until resumed
+        self._stop_site: dict = {}  # id(carrier) -> the site of the clear or suspension that stops it
         self._order = itertools.count()
         self._made: dict = {}  # (id(leaf), kind) -> the births of that copy, for its copy's (`recopy`)
         self._playing: list = []  # the leaves begun in the current root child
@@ -247,6 +266,7 @@ class _Replay(calls._Loop):
     def count(self, child):
         from palladion.timeline.animation import Wait
 
+        self._check_stopped(child)
         if isinstance(child, Wait):
             return 0
         try:
@@ -332,6 +352,59 @@ class _Replay(calls._Loop):
     def _birth(self, x, a, made, kind, attribute, path, parent, suspended, attached, reads, recorded) -> CopyBirth:
         return CopyBirth(next(self._order), self.at, a.item, made, kind, attribute, _ref(x), tuple(path), parent,
                          suspended, tuple(attached), frozenset(reads.get(kind, ())), recorded)
+
+    # the lifecycle's edits that stop an attachment, read for `Stopped`
+    def start(self) -> None:
+        from .updaters import _events
+
+        for h in self.handles.values():
+            for e in _events(h):
+                if e.kind in ("clear", "suspend") and not e.item:
+                    self._stop_site[id(h)] = e.site
+        super().start()
+
+    def body(self, item) -> None:
+        from .updaters import _family, _UpdaterItem
+
+        super().body(item)
+        if isinstance(item, _UpdaterItem) and item.kind in ("clear", "suspend", "resume"):
+            for m in _family(item.mobject, item.recursive):
+                if item.kind == "suspend":
+                    self._item_held.add(id(m))
+                elif item.kind == "resume":
+                    self._item_held.discard(id(m))
+                else:
+                    self._stop_site[id(m)] = item.site
+
+    def resume(self, obj) -> None:
+        self._item_held.discard(id(obj))
+        super().resume(obj)
+
+    def _check_stopped(self, child) -> None:
+        """Before a root child of positive length: an attachment that Manim no longer runs
+        (cleared, or its carrier suspended other than by a `SuspendUpdating` item, whose span
+        the suspension's hold covers), its carrier on the lists, while the child does not
+        suspend the carrier itself (a play on it, whose freeze is Manim's frame)."""
+        from .updaters import _events, _expr_form
+
+        on = self.sl.get_mobject_family_members()
+        held = None
+        for cid, x in self.handles.items():
+            if cid not in on:
+                continue
+            ever = [e.fn for e in _events(x) if e.kind == "add" and _expr_form(e.fn)]
+            if not ever:
+                continue
+            now = [f for f in self.ups.get(cid, ()) if _expr_form(f)]
+            how = "cleared" if not now else "suspended" if self.susp.get(cid) and cid not in self._item_held else None
+            if how is None:
+                continue
+            if held is None:  # a play on the carrier: its freeze is Manim's frame there
+                held = {id(h) for h in calls.finish_resumed(child)}
+            if cid in held:
+                continue
+            self.stopped.append(Stopped(self.at, child, weakref.ref(x), (now or ever)[0], how,
+                                        self._stop_site.get(cid, ("<unknown>", 0))))
 
     # a play stepping its object's points, its updating left running
     def _check_flowed(self, a) -> None:
@@ -422,7 +495,7 @@ def replay(compiler, handles=None) -> Lifecycle:
         handles = compiler.__dict__.get("_copies_handles", ())
     loop = _Replay(compiler, calls.root_children(compiler), _handles(compiler, handles))
     loop.run()
-    got = compiler.__dict__["_copies_lifecycle"] = Lifecycle(loop.births, loop.uncopied, loop.flowed)
+    got = compiler.__dict__["_copies_lifecycle"] = Lifecycle(loop.births, loop.uncopied, loop.flowed, loop.stopped)
     return got
 
 
@@ -479,6 +552,7 @@ def refuse(compiler, handles) -> None:
                 break
     found += [(u.child, 1, CopyRefused(_uncopied_text(u), u.attached[0].site)) for u in life.uncopied]
     found += [(w.child, 2, CopyRefused(_flowed_text(w), w.attachment.site)) for w in life.flowed or ()]
+    found += [(w.child, 3, StoppedRefused(_stopped_text(w), w.site)) for w in life.stopped or ()]
     if found:
         raise min(found, key=lambda x: x[:2])[2]
 
@@ -492,6 +566,15 @@ class CopyRefused(UpdaterRefused, DiagnosticError):
     def __init__(self, message: str, site):
         file, line = site if site is not None else (None, None)
         DiagnosticError.__init__(self, "FOLLOW_ON_PLAY_COPY", message, file, line)
+
+
+class StoppedRefused(UpdaterRefused, DiagnosticError):
+    """`FOLLOW_STOPPED` (cpp/ir/diagnostics/c3.toml): a follow Manim stops, which this build's
+    expression would go on following."""
+
+    def __init__(self, message: str, site):
+        file, line = site if site is not None else (None, None)
+        DiagnosticError.__init__(self, "FOLLOW_STOPPED", message, file, line)
 
 
 _ROLE = {"start": "starting copy", "target": "target", "target_copy": "copy of its target", "outline": "outline",
@@ -562,6 +645,17 @@ def _flowed_text(w: Flowed) -> str:
             f"updating running, and {member!r} carries {f.shown()}, attached at {_where(f.site)}, which writes its "
             f"{_written(hit)}: Manim runs that follow on {member!r} after each step of {play}, on what the step "
             "left. This build does not run a follow after a play's step.")
+
+
+def _stopped_text(w: Stopped) -> str:
+    from .updaters import _play, _where
+
+    x, f, child = w.carrier(), w.attachment, w.play
+    verb = {"cleared": "clears its updaters", "suspended": "suspends its updating"}[w.how]
+    return (f"{x!r} carries {f.shown()}, attached at {_where(f.site)}, and the line at {_where(w.site)} {verb}: "
+            f"Manim stops that follow there, so {x!r} stays as it was while {_play(child)} at {_where(child.site)} "
+            f"draws it, and this build lowers the follow to an expression of what it follows, which goes on "
+            "following.")
 
 
 def _uncopied_text(u: Uncopied) -> str:
@@ -689,4 +783,4 @@ def _write_hold(compiler, node, prop, s0, s1, site) -> None:
 
 
 __all__ = ["ALL", "CONSUMES", "CopyBirth", "CopyRefused", "FLOWS", "Flowed", "Lifecycle", "POINTS", "ROWS",
-           "Uncopied", "channel", "consumes", "hold", "refuse", "replay", "resolve"]
+           "Stopped", "StoppedRefused", "Uncopied", "channel", "consumes", "hold", "refuse", "replay", "resolve"]

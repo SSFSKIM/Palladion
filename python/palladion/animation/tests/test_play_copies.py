@@ -29,12 +29,13 @@ from palladion.animation import copies
 from palladion.animation.updaters import Attachment, ClearUpdaters, _events
 from palladion.ir.diagnostics import DiagnosticError, registry
 from palladion.theme import constants as C
-from palladion.timeline import Parallel, Scene, Sequential
+from palladion.timeline import Parallel, Scene, Sequential, Wait
 
 from . import golden
 
 CODE = "FOLLOW_ON_PLAY_COPY"
 FPS, MID = 30, 15
+CLOCKS = [None, "manim"]
 GOLDEN = Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens" / "play_copies.json"
 
 
@@ -357,6 +358,51 @@ def test_a_place_follow_under_phaseflow_is_refused_and_the_remedy_builds():
     scene_of(True).to_wire()
 
 
+# -- a follow Manim stops outside a SuspendUpdating item ---------------------------------------
+
+def stopped_scene(how: str, remedy: bool, clock=None):
+    """`sq.always.move_to(dot)`, then stopped (`how`), while the dot moves; with `remedy`, the
+    stop written as `SuspendUpdating(sq)` where it stood."""
+    sq, dot = mover()
+    kids = [dot.animate(run_time=1).shift(C.RIGHT * 2)]
+    if how == "clear_updaters" and not remedy:
+        sq.clear_updaters()
+    elif how == "suspend_updating" and not remedy:
+        sq.suspend_updating()
+    elif how == "ClearUpdaters":
+        kids = [Wait(0.5), ClearUpdaters(sq) if not remedy else SuspendUpdating(sq), *kids]
+    if remedy and how != "ClearUpdaters":
+        kids = [SuspendUpdating(sq), *kids]
+    return scene(dot, sq, clock=clock, timeline=Sequential(*kids))
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
+@pytest.mark.parametrize("how", ["clear_updaters", "suspend_updating", "ClearUpdaters"])
+def test_a_follow_stopped_outside_a_suspension_item_is_refused(how, clock):
+    with pytest.raises(DiagnosticError) as got:
+        stopped_scene(how, False, clock).to_wire()
+    e = got.value
+    assert e.code == "FOLLOW_STOPPED", str(e)
+    text = str(e)
+    verb = "suspends its updating" if how == "suspend_updating" else "clears its updaters"
+    assert re.search(rf"<Square key='sq'> carries <Square key='sq'>\.always\.move_to\(\.\.\.\), attached at "
+                     rf"test_play_copies\.py:\d+, and the line at test_play_copies\.py:\d+ {verb}: Manim stops that "
+                     rf"follow there, so <Square key='sq'> stays as it was while <Dot key='dot'>\.animate\.shift",
+                     text), text
+    assert text.endswith(f"Fix: {registry()['FOLLOW_STOPPED'].fix}")
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
+@pytest.mark.parametrize("how", ["clear_updaters", "suspend_updating", "ClearUpdaters"])
+def test_the_remedy_of_a_stopped_follow_holds_it(pld_ir, tmp_path, how, clock):
+    """As the remedy words it: `SuspendUpdating(sq)` where the follow stopped. Manim's square
+    then stays where the follow left it, at the dot's place before it moves."""
+    ev = golden.Evaluated(pld_ir, stopped_scene(how, True, clock), tmp_path)
+    last = len(ev.frames) - 1
+    for k in (MID, last):
+        assert probe(ev, "sq", k)[:2] == pytest.approx([-2.0, 0.0], abs=1e-6), k
+
+
 # -- a number that follows a value (Manim's `add_updater(lambda m: m.set_value(...))`) ------------
 
 def _numbers():
@@ -421,9 +467,6 @@ def test_finding_13a_updaters_held_or_cleared_before_a_fade(pld_ir, tmp_path, ho
 
 
 # -- the remedy, as the refusal words it, on both clocks ---------------------------------------
-
-CLOCKS = [None, "manim"]
-
 
 @pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
 def test_finding_16_the_remedy_of_a_fade_builds_on_both_clocks(pld_ir, tmp_path, clock):
