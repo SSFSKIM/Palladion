@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Run from an SDK checkout with the AD15 cut; see README.
+set -eu
+d=$1
+py=$2
+: "${PALLADION_PLD_IR:?set PALLADION_PLD_IR to the release pld-ir}"
+python3 - "$d" <<'PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import numpy as np
+import palladion as P
+from palladion import rate as R
+from palladion.animation.tests.golden import Evaluated
+from palladion.ir import container
+from palladion.morph import Transform
+
+d = Path(sys.argv[1])
+exe = os.environ['PALLADION_PLD_IR']
+inputs = [d/'glyphs.json', d/'elastic'/'elastic.pldn']
+data = json.loads(inputs[0].read_text())
+report = dict(release=data['release'], dvisvgm=data['dvisvgm'],
+              sha256={f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in inputs},
+              glyph_counts=list(map(len, data['tex'])), points=[], aligned_start=[])
+
+
+def build(linear):
+    # The only change to the moving label is how we obtain its cubics.
+    tex = [P.VGroup(*(P.VMobject(fill_opacity=1, stroke_width=0)._set_points(np.array(g))
+                      for g in glyphs)) for glyphs in data['tex']]
+    scene = P.Scene(fps=4 if linear else 30)
+    scene.add(tex[0])
+    scene.timeline = P.Sequential(*(Transform(tex[0], t, key=f'k{k}', run_time=1 if linear else n/30,
+                                             rate_func=R.linear if linear else R.smooth)
+                                    for k, (t, n) in enumerate(zip(tex[1:], [54, 60, 66], strict=True), 1)))
+    return Evaluated(exe, scene, d, name='glyph-linear' if linear else 'glyph-scene')
+
+
+def evaluated(path):
+    # The S08 package was built through the daemon. Read it, do not rebuild
+    # it with the test harness (pld-ir alone does not typeset).
+    ev = Evaluated.__new__(Evaluated)
+    ev.nodes = json.loads(subprocess.check_output([exe, 'dump', path]))['composition']['nodes']
+    ev.ids = {n['key']: str(n['id']) for n in ev.nodes if 'key' in n}
+    ev.resources = {h.hex(): blob for h, blob in container.read(path.read_bytes()).resources}
+    ev.frames = {}
+    for start, end in [(502, 503), (524, 525), (680, 681), (1000, 1009)]:
+        rows = subprocess.check_output([exe, 'evaluate', path, '--frames', f'{start}:{end}']).splitlines()
+        for i, row in enumerate(rows, start):
+            ev.frames[i] = json.loads(row)['nodes']
+    return ev
+
+
+actual = evaluated(inputs[1])
+fills = [n['kind']['value']['fill_rule'] for n in actual.nodes
+         if n.get('key', '').startswith(('k1.morph.', 'k2.morph.', 'k3.morph.'))]
+report['fill_rule_counts'] = {str(r): fills.count(r) for r in set(fills)}
+for j in (4, 7, 13):
+    a = actual.points(f'k1.morph.{j}', 502)
+    b = np.array(data['plays'][0]['0']['points'][j])
+    report['aligned_start'].append(dict(glyph=j, actual=a[0, :2].tolist(), reference=b[0, :2].tolist(),
+                                        bounds_error_px=135*max(abs(a.min(0)-b.min(0)).max(),
+                                                                abs(a.max(0)-b.max(0)).max())))
+
+out = {}
+for linear in (True, False):
+    ev = build(linear)
+    for i, play in enumerate(data['plays']):
+        for tag, sample in play.items():
+            if linear and tag not in ('0.25', '0.5', '0.75'):
+                continue
+            if not linear and not tag.startswith('f'):
+                continue
+            sf = None if linear else int(tag[1:])
+            # Remove the waits and the other plays from the scene clock.
+            f = i*4 + round(4*sample['alpha']) if linear else sf - [502, 649-54, 967-114][i]
+            want = list(map(np.array, sample['points']))
+            keys = [f'k{i+1}.morph.{j}' for j in range(len(want))]
+            got = [ev.points(key, f) for key in keys]
+            diff = [(j, len(a), len(b)) for j, (a, b) in enumerate(zip(want, got)) if a.shape != b.shape]
+            err = max(np.max(np.abs(a-b)) for a, b in zip(want, got) if a.shape == b.shape)
+            report['points'].append(dict(play=i+1, frame=sf, alpha=sample['alpha'], count=sum(map(len, want)),
+                                         shape_mismatches=diff, max_abs=err))
+            if not linear:
+                out[tag] = [sample['points'], [x.tolist() for x in got],
+                            [actual.points(key, sf).tolist() for key in keys]]
+(d/'glyphdiff.json').write_text(json.dumps(out))
+(d/'points.json').write_text(json.dumps(report, indent=2) + '\n')
+PY
+"$py" -I - "$d" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+import cairo
+import numpy as np
+
+d = Path(sys.argv[1])
+data = json.loads((d/'glyphdiff.json').read_text())
+
+
+def mask(points, rule=cairo.FILL_RULE_WINDING):
+    # Recenter the label on a 400 x 144 canvas, using the same scale
+    # as a 1920 x 1080 camera, 8 units high. All arms use the same phase.
+    w, h = 400, 144
+    s = cairo.ImageSurface(cairo.FORMAT_A8, w, h)
+    ctx = cairo.Context(s)
+    ctx.set_fill_rule(rule)
+    ctx.set_source_rgba(1, 1, 1, 1)
+    ctx.translate(200, 72-2.95*135)
+    ctx.scale(135, -135)
+    prev = None
+    for a, b, c, end in np.array(points).reshape(-1, 4, 3):
+        if prev is None or not np.allclose(a, prev, atol=1e-6, rtol=1e-5):
+            ctx.move_to(*a[:2])
+        ctx.curve_to(*b[:2], *c[:2], *end[:2])
+        prev = end
+    ctx.fill()
+    s.flush()
+    return np.frombuffer(s.get_data(), np.uint8).reshape(h, w).astype(int)
+
+
+def metrics(reference, measured):
+    err = abs(reference-measured)
+    return dict(pixels_gt_48=int((err > 48).sum()), sum_abs=int(err.sum()))
+
+
+rows = []
+for tag, (want, got, actual) in data.items():
+    for i in ([13] if tag == 'f524' else [4, 7, 13]):
+        a, b, c = map(mask, (want[i], got[i], actual[i]))
+        alt = mask(want[i], cairo.FILL_RULE_EVEN_ODD)
+        rows.append(dict(frame=int(tag[1:]), glyph=i, reference_alpha_sum=int(a.sum()),
+                         package=metrics(a, c), matched_outline=metrics(a, b), even_odd=metrics(a, alt)))
+(d/'masks.json').write_text(json.dumps(rows, indent=2) + '\n')
+PY

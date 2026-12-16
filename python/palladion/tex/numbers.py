@@ -22,12 +22,20 @@ draws the item its `Choice` selects where its `Translation` puts it, both expres
 value: `set_value` before the timeline writes the tracker's base, every animation of the
 value writes the tracker (`ChangeDecimalToValue`, `ChangingDecimal`, the tracker's own
 `.animate.set_value`; the number's `.animate.set_value` is refused; a constant subject becomes a following number at the author's line), and `get_value()`
-reads it. Given to the constructor, the expression is laid out as Manim's constructor lays
-out the value, at every frame; `set_value(expr)` on a constant keeps the critical point of
-`edge_to_fix`. Its members are its slots, in reading order (not Manim's characters of the
-current string); its box reads follow the value. A read of one slot, a turn or scale of
-one, a selection by TeX or term, `font_size`, a copy, a layout container's placement and a
-background rectangle are refused by name.
+reads it. Given to the constructor, the expression stands for Manim's number made at the
+value it starts from (every read at its base value, time at the scene's start) and set to the
+value at every frame by an updater (`add_updater(lambda m: m.set_value(f()))`): the number is
+made at that value and keeps the critical point of `edge_to_fix` where it was made, as
+Manim's `set_value` does and as `set_value(expr)` on a constant does. Its members are its
+slots, in reading order (not Manim's characters of the current string). A plain read of its
+box answers the value as it stands now, as a placement Manim makes when the scene is written
+reads the number it made (`VGroup(label, number).move_to(p)` does not follow the value); its
+`.live` box, and its own box in a placement that follows something (under `always`, or
+against a `.live` view or a point that varies), follow the value. Where Python cannot evaluate
+the start (a run-time input, another node's geometry), the value is laid out about the
+origin at every frame and its box reads follow the value. A read of one slot, a turn or
+scale of one, a selection by TeX or term, `font_size`, a copy, a layout container's
+placement and a background rectangle are refused by name.
 
 Named differences from Manim 0.20.1:
 - a number keeps its turn and stretch across value changes: the new value is laid out
@@ -74,6 +82,7 @@ import numpy as np
 from palladion.core import Glyph
 from palladion.expr import Expr, Type, call_site
 from palladion.glyphs.typeset import _restore, _snapshot
+from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import is_taken, is_view, settling, take_with
@@ -257,6 +266,24 @@ class DecimalNumber(SingleStringMathTex):
                 raise NotImplementedError(
                     f"{type(self).__name__} of an expression with {sized}=: its {sized} changes with the value; give "
                     f"font_size=, or scale it after it is made")
+            start = self._start_value(number)
+            if start is not None:
+                # Manim's form this stands for: the number made at the value it starts from, then
+                # `set_value` of the value at every frame, which keeps the critical point of
+                # `edge_to_fix` where the constructor put it (`DecimalNumber.set_value`,
+                # manim/mobject/text/numbers.py): the constant, placed, becomes the following
+                # number with that edge kept, as `set_value(expr)` makes it.
+                shown = self._shown(start)
+                self.number = start
+                self._setup([group(t) for _, t in shown], "", None, font_size=font_size, stroke_width=stroke_width,
+                            fill_opacity=fill_opacity, **kwargs)
+                self._waive_centring()
+                self._place(start, shown, None)
+                self._become_following(ValueTracker(number), ())
+                self.number = number
+                return
+            # A start Python cannot evaluate (a run-time input, another node's geometry): laid out
+            # about the origin at every frame, Manim's constructor at each value.
             follow = _Follow(self._following_format(), ValueTracker(number), None, (-1.0, 0.0, 0.0))
             self._PARTS = False  # its members are its glyph nodes, one per slot
             self._setup([follow.composition.source], "", None, font_size=font_size, stroke_width=stroke_width,
@@ -284,6 +311,21 @@ class DecimalNumber(SingleStringMathTex):
         return NumberFormat(places=self.num_decimal_places, int_slots=int_slots, negatives=negatives,
                             include_sign=self.include_sign, group_with_commas=self.group_with_commas,
                             show_ellipsis=self.show_ellipsis, unit=self.unit if unit else None)
+
+    def _start_value(self, number) -> float | None:
+        """The value an expression starts from (every read at its base value, time at the
+        scene's start), the value Manim's number is made at; None where Python cannot evaluate
+        it (a run-time input, another node's geometry) or it is not one this number shows as a
+        constant (not finite, or more digits than a number holds)."""
+        from palladion.plot.regions import at_base
+
+        try:
+            v = float(at_base(number, f"{type(self).__name__} following {number!r}"))
+        except (NotImplementedError, ValueError, TypeError, ArithmeticError, RecursionError):
+            return None  # an expression deeper than Python's evaluation reaches: the following form keeps it
+        if not math.isfinite(v) or digits_needed(v, self.num_decimal_places) + self.num_decimal_places > MAX_DIGITS:
+            return None
+        return v
 
     def _value_of(self, number) -> tuple:
         """`(number, value)`: what the number holds (as given; a constant expression
@@ -432,12 +474,33 @@ class DecimalNumber(SingleStringMathTex):
         return super()._ink_box()
 
     def _point_groups(self, anchors: bool) -> list:
-        """A following number's extent is its box at each instant (the registers'); what
-        was added to it is read as on any equation."""
+        """A following number's extent: its box at its value as it stands now (every read at
+        its base value), as a placement made when the scene is written reads Manim's number
+        (`VGroup(label, number).move_to(p)` places by the box of the value it was made at).
+        Read at each instant (the registers') where its own reads are live, in a placement
+        that follows something (`OWN_READS_LIVE`: under `always`, or against a `.live` view or
+        a point that varies), as Manim's updater re-reads it each frame, and where Python
+        cannot evaluate the value at its start; in a stepped bake's call, at the frame's values.
+        `.live` reads its box at each instant.
+        What was added to it is read as on any equation."""
         if self.__dict__.get("_follow") is None:
             return super()._point_groups(anchors)
         l, r, b, t = self._following_box()
-        self._follow.read = True  # its box was read: a later widening would leave that read behind
+        now = None
+        if not OWN_READS_LIVE.get():  # in a stepped bake's call, `at_base` reads the frame's values
+            from palladion.plot.regions import at_base
+
+            try:
+                now = tuple(float(c) for c in at_base((l, r, b, t), f"{type(self).__name__} following "
+                                                                    f"{self._describe()}"))
+            except (NotImplementedError, ValueError, TypeError, ArithmeticError, RecursionError):
+                now = None  # a value Python cannot evaluate at its start (or too deep for it): the box at each instant
+        if now is None:
+            # Its box at each instant was read, as expressions of its registers: a later widening,
+            # which replaces them, would leave that read behind.
+            self._follow.read = True
+        else:
+            l, r, b, t = now
         corners = []
         for x, y in ((l, b), (r, b), (r, t), (l, t)):
             a = np.zeros((1, 3))

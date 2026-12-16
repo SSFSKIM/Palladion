@@ -9,8 +9,10 @@
 #include <stdexcept>
 
 #include "../tests/test_kinds.h"
+#include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
 #include "palladion/shaders/pld_graph_hw_shaders.h"
+#include "palladion/shaders/pld_graph_recycle_shaders.h"
 #include "palladion/shaders/pld_graph_shaders.h"
 
 namespace palladion::graph::check {
@@ -150,6 +152,17 @@ UseTemplate use(SlotRef s, Access a, std::uint32_t stages, std::uint16_t parts =
   return u;
 }
 
+/// PLACEHOLDER estimate, not measured (the plan's Cost row): 10 us a dispatch and 0.5 ns a texel of the work's raster
+/// (the lowering's count `texels`), on every g.* pass that dispatches or draws, so that apple_tile, which refuses a
+/// compute dispatch with no estimate, lowers them. Real coefficients per kind and class come from graph-cost's sweep over
+/// extents and counts (a GPU run, not yet made); graph-check's timestamp case compares each pass with this figure. At 4K
+/// a whole pass is estimated at about 4.2 ms, under apple_tile's default bound of 8 ms, so no existing arm is cut.
+}  // namespace
+
+Cost placeholder_cost() { return Cost{10'000'000, 0, {{std::string(kTexels), 500}}}; }
+
+namespace {
+
 PassTemplate pass(std::string name, gpu::PassKind k, std::vector<UseTemplate> uses, Axis repeat = Axis::None,
                   std::uint32_t flags = 0) {
   PassTemplate p;
@@ -158,6 +171,7 @@ PassTemplate pass(std::string name, gpu::PassKind k, std::vector<UseTemplate> us
   p.uses = std::move(uses);
   p.repeat = repeat;
   p.flags = flags;
+  if (k != gpu::PassKind::Copy && k != gpu::PassKind::Fill) p.cost = placeholder_cost();
   return p;
 }
 
@@ -954,8 +968,24 @@ void register_check(Registry& r, const ModuleOf& module_of) {
   }
 }
 
-void register_runs(Registry& r) {
+std::uint64_t filter_taps(std::uint32_t radius) {
+  // pkgtypes.slang's MaxFilter: its centre, then every texel of the (2r + 1) x (2r + 1) window around it.
+  const std::uint64_t side = 2 * std::uint64_t(radius) + 1;
+  return side * side + 1;
+}
+
+void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, RunCosts costs) {
   Reg g{r, {}};
+  // Every regional pass registered here carries the placeholder's form with `texel_ps` a texel (PLACEHOLDER, not
+  // measured: graph-check's time-cut arms raise it so that the time rule cuts these stages and nothing else). None is
+  // the declared table (kinds.h), where g.run.filter on apple_tile takes its Calibrated row instead.
+  const bool declared = !declared_texel_ps;
+  const std::uint64_t texel_ps = declared_texel_ps.value_or(kPlaceholderTexelPs);
+  const auto costed = [texel_ps](Fragment f) {
+    for (PassTemplate& p : f.passes)
+      if (p.cost) p.cost->counts = {{std::string(kTexels), texel_ps}};
+    return f;
+  };
   // The same kernels as regional kinds (Executable::regional), each recording the rectangle it is handed
   // (RecordContext::region; the whole raster outside a run). Never fused: no fused form names them.
   const auto at_region = [](const RecordContext& c, auto& push) {
@@ -975,7 +1005,7 @@ void register_runs(Registry& r) {
         i.kind = i.id = id;
         i.forms = {std::string("g.") + fm.form, "", {}};
         i.exec.regional = true;
-        i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "op"); };
+        i.exec.plan = [costed](std::span<const NodeShape> s, const PlanContext&) { return costed(texture_pass(s[0], "op")); };
         i.exec.record = [at_region, t = threads(sh::ops(), std::string(op.entry) + "_" + fm.form)](RecordContext& c) {
           gpu::Pipeline* pl = pipe(c, 0);
           with_pass(c, pl, [&](Pass& p) {
@@ -990,7 +1020,13 @@ void register_runs(Registry& r) {
       }
     }
   {
-    NodeKind k = stage6("g.run.filter", {port("in", display())}, {u32("radius")});
+    // Its radius is an enumeration of 0 to kFilterMaxRadius, refused by name otherwise (T12): its domain, which the
+    // calibration sweeps whole, and at 4K radius 4 already takes 18.6 ms of the 25 ms single-dispatch ceiling.
+    ParamDecl radius;
+    radius.name = "radius";
+    radius.type = ParamType::Enum;
+    for (std::uint32_t r = 0; r <= kFilterMaxRadius; ++r) radius.values.push_back(r);
+    NodeKind k = stage6("g.run.filter", {port("in", display())}, {radius});
     k.reach = [](std::span<const Value> p) { return p[0].u; };
     k.entity = EntityRule::Keep;
     g.kind(std::move(k));
@@ -998,8 +1034,83 @@ void register_runs(Registry& r) {
     i.kind = i.id = "g.run.filter";
     i.forms = {"g.f32", "", {}};
     i.exec.regional = true;
-    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
-      return texture_pass(s[0], "filter", gpu::kPassNoAddress);
+    // Short of the row (below): its estimate scales with its reach (PLACEHOLDER, Provisional): the pointwise stages'
+    // texel_ps a tap, scaled from their one tap a pixel to the filter's filter_taps(radius) taps a pixel, over its
+    // pixels (the count "taps", worst row its width's), beside the same fixed term. Fixed from the kernel's loop before
+    // any timing; an overestimate where the texture cache serves the window, which case (f) prints and never fails a
+    // Provisional figure on.
+    //
+    // The reference fixture (RunCosts::Reference) declares instead the pointwise stages' one tap a pixel: NOT an
+    // estimate. It is deliberately below the kernel's time (the taps figure is the honest one), so that the time rule
+    // never cuts the whole-extent oracle, graph-check's standing oracle (below-package design, section 4.6), and the
+    // oracle runs the same kernels whole. A long single dispatch is accepted for the oracle alone: the 4K radius-4
+    // filter measured up to 18.7 ms validated on the mini (2026-12-14), under dispatch_ns's 25 ms ceiling, and
+    // reference_run (arms.h; graph-check's Runs, graph-cost's BandedAgainstWhole) asserts the oracle lowered no run and
+    // no time cut, and times each of its dispatches against that ceiling. No production implementation may copy the
+    // pattern; the fixture exists only in check's test world, so Plan::provisional_costs never meets it in a production
+    // plan. Provisional, the only tag short of Calibrated.
+    //
+    // CALIBRATION HOOK. graph-cost-calibrate-filter (cost_runs.cpp, GraphCost.CalibrateFilter) fits the row on the
+    // stamp-free form (calibrate.h): fixed+taps+texels+depth (calibrate_filter_fit.h), depth the per-dispatch count of
+    // taps a texel (2, 10, 26, 50 and 82 at radius 0 to 4). RunCosts::Sweep is the sweep's own form: the Taps
+    // placeholder with the texel count at 0 ps beside it, so a run's columns carry texels too. The placeholder forms
+    // carry depth at 0 ps, Provisional. The kind's domain is radius 0 to 4 (kFilterMaxRadius, refused above), and the
+    // sweep takes every radius in it.
+    //
+    // THE ROW (apple_tile only, the declared table under RunCosts::Taps): fixed 8,655,797 ps, taps 22 ps, texels 129
+    // ps, depth 107,229 ps a dispatch, Calibrated; B (kinds.h, filter_bracket_ns) 3,083 ns. Run
+    // 20261216-124225-c12-n3-gate-cal-2b2cd1a-30891 on the mini (Apple M2 Pro), refit at d0b7275d7; slack 1.1865.
+    // Swept: taps 320 to 170,035,200 a chunk, texels 160 to 2,073,600 a chunk, depth 2 to 82 a dispatch, 1 to 36
+    // dispatches a run; Calibrated only inside the swept ranges, which the Cost carries (Cost::swept, swept_run): a
+    // chunk past one is priced at the larger of the row and today's Taps placeholder (Cost::provisional), Provisional
+    // and named, and a run past 36 dispatches gets no (a) verdict. Calibrated on the sweep's envelope only; the
+    // production-chain (a) check did not exist at its sitting and is owed at the quiet re-sit. Taken under post-boot
+    // load (mediaanalysisd running, launch load 3.86; the after-read logged 68% device utilization). It prices the
+    // awake device: the cold arm (2.495x after 5 s idle) and any wake cost are reported and never fitted. A quiet
+    // re-sit is owed and replaces this row if it passes. Planned over measured at the six tight points (the lowered
+    // plan's estimate over the corrected target at the larger pass) is 1.100 to 1.135, past the 10% headroom from two
+    // sources: the coefficients ceiled to whole picoseconds (taps 21.374 to 22 ps, +2.93%; texels 128.09 to 129 ps,
+    // +0.71%), and at split.2560x1440.r4 K=4 and split.3840x2160.r4 K=12 the fit standing 0.3% to 0.4% above target,
+    // inside its tight band. Every other class (vulkan_core, on hardware or the trace device) keeps the Taps
+    // placeholder, Provisional, and has no B; on every class the raised arms and the chunk runs (an explicit texel_ps),
+    // the Sweep form and the Reference fixture are never the row.
+    const bool row = declared && costs == RunCosts::Taps;
+    i.exec.plan = [texel_ps, costs, row](std::span<const NodeShape> s, const PlanContext& ctx) {
+      Fragment f = texture_pass(s[0], "filter", gpu::kPassNoAddress);
+      for (PassTemplate& p : f.passes)
+        if (p.cost) {
+          if (row && ctx.device_class == gpu::DeviceClass::AppleTile) {
+            // Outside the swept ranges: this row's own choice, today's Taps placeholder for the same pass (the
+            // texels term, which that form does not price, at 0).
+            p.cost->provisional =
+                Cost::Terms{p.cost->fixed_ps,
+                            p.cost->unit_ps,
+                            {{std::string("taps"), texel_ps}, {std::string(kTexels), 0}, {std::string("depth"), 0}}};
+            p.cost->fixed_ps = 8'655'797;
+            p.cost->unit_ps = 0;
+            p.cost->counts = {{std::string("taps"), 22}, {std::string(kTexels), 129}, {std::string("depth"), 107'229}};
+            p.cost->swept = {{"fixed", 1, 1},
+                             {"taps", 320, 170'035'200},
+                             {std::string(kTexels), 160, 2'073'600},
+                             {"depth", 2, 82}};
+            p.cost->swept_run = Cost::RunRange{1, 36};
+            p.cost->provenance = Cost::Provenance::Calibrated;
+            continue;
+          }
+          p.cost->counts = {{costs == RunCosts::Reference ? std::string(kTexels) : std::string("taps"), texel_ps}};
+          if (costs == RunCosts::Sweep) p.cost->counts.push_back({std::string(kTexels), 0});
+          if (costs != RunCosts::Reference) p.cost->counts.push_back({std::string("depth"), 0});
+          p.cost->provenance = Cost::Provenance::Provisional;
+        }
+      return f;
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      const std::uint64_t taps = filter_taps(c.nodes[0]->params[0].u);
+      // depth: a thread's serial loop, its taps a texel, which each dispatch pays again (a chunk too small to fill the
+      // GPU is timed by it, not by its pixels).
+      z.counts = {{"taps", taps * c.width * c.height, taps * c.width}, {"depth", taps, taps, true}};
+      return z;
     };
     i.exec.record = [at_region, t = threads(sh::pkg_filter(), "csFrameFilter")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
@@ -1020,7 +1131,7 @@ void register_runs(Registry& r) {
     i.kind = i.id = "g.run.cpu";
     i.forms = {"g.f32", "", {}};
     i.exec.regional = true;
-    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    i.exec.plan = [costed](std::span<const NodeShape>, const PlanContext&) {
       Fragment f;
       SlotTemplate values;
       values.role = "operands";
@@ -1030,7 +1141,7 @@ void register_runs(Registry& r) {
       f.passes = {pass("op", gpu::PassKind::Compute,
                        {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
       f.cpu = true;
-      return f;
+      return costed(f);
     };
     i.exec.sizes = [](const SizeContext&) {
       Sizes s;
@@ -1051,6 +1162,363 @@ void register_runs(Registry& r) {
     };
     g.impl(std::move(i), {{sh::run_ops(), "csMadStream_f32"}});
     g.line("g.run.cpu", "g.run.cpu");
+  }
+  // A Records table and its regional reader (the Records case of the runs' oracle arm). g.rec.table (stage 1, {p: 8
+  // floats}): its CPU work puts p in a stream slot, copied into its product, a table of two 16-byte records (form
+  // g.rec16). g.run.rec ({in, table}): g.run.cpu's kernel with its operands read from the table, by address: inside a
+  // run it reads its table whole in every band.
+  {
+    Component rows;
+    rows.name = "rows";
+    rows.kind = gpu::SlotKind::Bytes;
+    rows.record_bytes = 16;
+    g.form({"g.rec16", {rows}, "", false});
+    const ProductType table{Domain::Data, Structure::Records, Coverage::None, {}};
+    NodeKind k;
+    k.id = "g.rec.table";
+    k.stage = Stage::Data;
+    k.params = {f32("p", 8)};
+    k.output = fixed(table);
+    g.kind(std::move(k));
+    Implementation i;
+    i.kind = i.id = "g.rec.table";
+    i.forms = {"g.rec16", "", {}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      SlotTemplate values;
+      values.role = "values";
+      values.kind = gpu::SlotKind::Bytes;
+      values.memory = gpu::Memory::Stream;
+      f.slots = {values};
+      f.passes = {pass("upload", gpu::PassKind::Copy, {use(SlotRef::own(0), R, kCopy), use(SlotRef::output(), W, kCopy)})};
+      f.cpu = true;
+      return f;
+    };
+    i.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<std::uint64_t>>{{32}}; };
+    i.exec.sizes = [](const SizeContext&) {
+      Sizes s;
+      s.slots = {32};
+      return s;
+    };
+    i.exec.cpu = [](const CpuContext& c) {
+      if (c.stream.empty() || c.stream[0].size() < 32) return;
+      std::memcpy(c.stream[0].data(), c.nodes[0]->params[0].f.data(), 32);
+    };
+    i.exec.record = [](RecordContext& c) { c.list.copy(c.pass, 0, 0, 32); };
+    g.impl(std::move(i), {});
+    g.line("g.rec.table", "g.rec.table");
+
+    g.kind(stage6("g.run.rec", {port("in", display()), port("table", table)}, {}));
+    Implementation u;
+    u.kind = u.id = "g.run.rec";
+    u.forms = {"g.f32", "", {{}, {"g.rec16"}}};
+    u.exec.regional = true;
+    u.exec.plan = [costed](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("op", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), R, kC), use(SlotRef::input(1), R, kC), use(SlotRef::output(), W, kC)})};
+      return costed(f);
+    };
+    u.exec.record = [at_region, t = threads(sh::run_ops(), "csMadStream_f32")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        StreamOpPush push{p.address(1), {}, {}, p.handle(0), p.handle(2)};
+        at_region(c, push);
+        dispatch(p, pl, push, groups(c.region.width, t[0]), groups(c.region.height, t[1]));
+      });
+    };
+    g.impl(std::move(u), {{sh::run_ops(), "csMadStream_f32"}});
+    g.line("g.run.rec", "g.run.rec");
+  }
+}
+
+void register_lifetime(Registry& r) {
+  Reg g{r, {}};
+  const auto kinds = sh::kinds();
+  // g.lifetime and g.lifetime.false: a picture through own scratch declared lifetime-local (SlotTemplate::
+  // lifetime_local): "stage" writes the picture's records into it whole, "touch" writes them again under a ReadWrite
+  // use, "unstage" reads them back into the output. Two in one unit share the scratch under reuse. g.lifetime.false is
+  // the per-lifetime fill's negative control: its declaration is false, since "stage" and "touch" skip the last record,
+  // which "unstage" reads, so its output's last texel is whatever the slot held before its lifetime.
+  for (const bool lie : {false, true}) {
+    const std::string id = lie ? "g.lifetime.false" : "g.lifetime";
+    g.kind(stage6(id, {port("in", display())}, {}));
+    Implementation i;
+    i.kind = i.id = id;
+    i.forms = {"g.f32", "", {}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      SlotTemplate staging;
+      staging.role = "staging";
+      staging.lifetime_local = true;
+      f.slots = {staging};
+      f.passes = {pass("stage", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                  pass("touch", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), Access::ReadWrite, kC)}),
+                  pass("unstage", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      return f;
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.slots = {std::uint64_t(c.width) * c.height * 16};
+      return s;
+    };
+    i.exec.record = [lie, to = threads_1d(kinds, "csToBytes"), from = threads_1d(kinds, "csFromBytes")](RecordContext& c) {
+      const bool back = c.template_index == 2;
+      gpu::Pipeline* pl = pipe(c, back ? 1 : 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const std::uint32_t n = c.width * c.height, t = back ? from[0] : to[0];
+        const std::uint32_t written = back || !lie ? n : n - 1;
+        RecordsPush push = back ? RecordsPush{p.address(0), c.width, 0, n, 0, 0, p.handle(1)}
+                                : RecordsPush{p.address(1), c.width, 0, written, 0, p.handle(0), 0};
+        dispatch(p, pl, push, groups(written, pl->groupThreads() == t ? t : 0));
+      });
+    };
+    g.impl(std::move(i), {{kinds, "csToBytes"}, {kinds, "csFromBytes"}});
+    g.line(id, id);
+  }
+  // g.cutstage: a picture through own scratch written by one whole Write that the time rule cuts (CutAxis over
+  // "records", the picture's texels, finest 64; 1 us and 10 ns a record), each chunk writing its records' range, then
+  // read back whole. Not declared: two in one unit share the scratch under the cut-Write rule.
+  {
+    g.kind(stage6("g.cutstage", {port("in", display())}, {}));
+    Implementation i;
+    i.kind = i.id = "g.cutstage";
+    i.forms = {"g.f32", "", {}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      SlotTemplate staging;
+      staging.role = "staging";
+      f.slots = {staging};
+      f.passes = {pass("stage", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                  pass("unstage", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{1'000'000, 10'000, {}};
+      f.passes[0].cut = CutAxis{"records", 64, std::nullopt};
+      return f;
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      const std::uint64_t n = std::uint64_t(c.width) * c.height;
+      s.counts = {{"records", n, std::nullopt}};
+      s.slots = {n * 16};
+      return s;
+    };
+    i.exec.record = [to = threads_1d(kinds, "csToBytes"), from = threads_1d(kinds, "csFromBytes")](RecordContext& c) {
+      const bool back = c.template_index == 1;
+      gpu::Pipeline* pl = pipe(c, back ? 1 : 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const std::uint32_t n = c.width * c.height, t = back ? from[0] : to[0];
+        // A chunk writes records [begin, end): its words from begin's, each record 16 bytes.
+        const std::uint32_t first = back ? 0 : std::uint32_t(c.chunk.begin);
+        const std::uint32_t count = back ? n : std::uint32_t((c.chunk.count > 1 ? c.chunk.end : n) - first);
+        RecordsPush push = back ? RecordsPush{p.address(0), c.width, 0, n, 0, 0, p.handle(1)}
+                                : RecordsPush{p.address(1) + std::uint64_t(first) * 16, c.width, first, count, 0,
+                                              p.handle(0), 0};
+        dispatch(p, pl, push, groups(count, pl->groupThreads() == t ? t : 0));
+      });
+    };
+    g.impl(std::move(i), {{kinds, "csToBytes"}, {kinds, "csFromBytes"}});
+    g.line("g.cutstage", "g.cutstage");
+  }
+}
+
+// ---- The recycle arm's kinds (register_recycle) -------------------------------------------------------------------
+
+namespace {
+
+namespace rsh = palladion::graph::rshaders;
+namespace rpush = palladion::graph::rshaders::push::recycle;
+
+struct ViewPush {
+  std::uint32_t extent[2], first, count, seed, pad;
+  std::uint64_t ow, s, edge, depth;
+};
+static_assert(sizeof(ViewPush) == rpush::gView::size && offsetof(ViewPush, ow) == rpush::gView::offset::ow &&
+              offsetof(ViewPush, depth) == rpush::gView::offset::depth);
+struct ResolvePush {
+  std::uint64_t store, report;
+  std::uint32_t words, seed, demand, pad;
+};
+static_assert(sizeof(ResolvePush) == rpush::gResolve::size && offsetof(ResolvePush, demand) == rpush::gResolve::offset::demand);
+struct FoldPush {
+  std::uint64_t store;
+  std::uint32_t origin[2], extent[2], width, store_words, flags, pad;
+  std::uint64_t ow, s, edge, depth, acc, output;
+};
+static_assert(sizeof(FoldPush) == rpush::gFold::size && offsetof(FoldPush, flags) == rpush::gFold::offset::flags &&
+              offsetof(FoldPush, ow) == rpush::gFold::offset::ow && offsetof(FoldPush, output) == rpush::gFold::offset::output);
+struct PointPush {
+  std::uint32_t origin[2], extent[2];
+  float gain, bias;
+  std::uint32_t pad0, pad1;
+  std::uint64_t input, output;
+};
+static_assert(sizeof(PointPush) == rpush::gPoint::size && offsetof(PointPush, input) == rpush::gPoint::offset::input);
+
+/// The rectangle a pass covers: its region (a regional pass's band, or rows the time rule cut), else the whole frame.
+std::pair<std::array<std::uint32_t, 2>, std::array<std::uint32_t, 2>> covered(const RecordContext& c) {
+  if (c.region.width && c.region.height) return {{c.region.x, c.region.y}, {c.region.width, c.region.height}};
+  return {{0, 0}, {c.width, c.height}};
+}
+
+}  // namespace
+
+std::uint32_t recycle_view_seed(std::uint32_t step) { return mix(step, 0x7EC7u, 0, 0); }
+
+void register_recycle(Registry& r, bool declare) {
+  Reg g{r, {}};
+  const auto module = rsh::recycle();
+  register_engine_forms(r);
+  // g.rview and g.rview.cut {step, demand}: y10.v1 written whole by "render" (its four textures; the cut kind's render is
+  // heavy, 50 ns a pixel, and cut on its own axis "pixels", whose chunks cover the frame exactly) and "resolve" (the
+  // store, whose records are the capacity "store", and the judged report: `demand` where it exceeds the store's records).
+  for (const bool cut : {false, true}) {
+    const std::string id = cut ? "g.rview.cut" : "g.rview";
+    g.kind(stage6(id, {}, {u32("step"), u32("demand")}));
+    Implementation i;
+    i.kind = i.id = id;
+    i.forms = {kY10, "", {}};
+    i.exec.plan = [declare, cut](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      SlotTemplate report;
+      report.role = "report";
+      report.memory = gpu::Memory::Readback;
+      f.slots = {report};
+      std::vector<UseTemplate> render;
+      for (std::uint32_t k = 0; k < 4; ++k) render.push_back(use(SlotRef::output(Port::Main, k), W, kC));
+      PassTemplate p0 = pass("render", gpu::PassKind::Compute, std::move(render));
+      const std::uint64_t ps = cut ? 50'000 : 2'000;
+      p0.cost = Cost{1'000'000, cut ? ps : 0, {{"pixels", cut ? 0 : ps}}};
+      if (cut) p0.cut = CutAxis{"pixels", 1, std::nullopt};
+      PassTemplate p1 = pass("resolve", gpu::PassKind::Compute,
+                             {use(SlotRef::output(Port::Main, 4), W, kC), use(SlotRef::own(0), W, kC)});
+      p1.cost = Cost{1'000'000, 0, {}};
+      f.passes = {std::move(p0), std::move(p1)};
+      f.judged = {{"store", {0}}};
+      f.capacities = {"store"};
+      f.recyclable = declare;
+      return f;
+    };
+    i.exec.outputs = [](const SizeContext& c) {
+      const std::uint64_t px = std::uint64_t(c.width) * c.height;
+      return std::vector<std::vector<std::uint64_t>>{{0, 0, 0, 0, c.learned[0].value_or(std::max<std::uint64_t>(px / 16, 1)) * 64}};
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.slots = {16};
+      s.counts = {{"pixels", std::uint64_t(c.width) * c.height, std::nullopt}};
+      return s;
+    };
+    i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>> words) {
+      Judgement j;
+      std::uint32_t demand = 0;
+      if (!words.empty() && words[0].size() >= 4) std::memcpy(&demand, words[0].data(), 4);
+      if (demand) j.overflowed(0, demand);
+      return j;
+    };
+    i.exec.record = [view = threads_1d(module, "csView"), resolve = threads_1d(module, "csResolve")](RecordContext& c) {
+      const std::uint32_t step = c.nodes[0]->params[0].u, seed = recycle_view_seed(step);
+      if (c.template_index == 0) {
+        gpu::Pipeline* pl = pipe(c, 0);
+        with_pass(c, pl, [&](Pass& p) {
+          const std::uint32_t n = c.width * c.height;
+          const std::uint32_t first = c.chunk.count > 1 ? std::uint32_t(c.chunk.begin) : 0;
+          const std::uint32_t count = c.chunk.count > 1 ? std::uint32_t(c.chunk.end - c.chunk.begin) : n;
+          ViewPush push{{c.width, c.height}, first, count, seed, 0, p.handle(0), p.handle(1), p.handle(2), p.handle(3)};
+          dispatch(p, pl, push, groups(count, pl->groupThreads() == view[0] ? view[0] : 0));
+        });
+        return;
+      }
+      gpu::Pipeline* pl = pipe(c, 1);
+      with_pass(c, pl, [&](Pass& p) {
+        const std::uint32_t words = std::uint32_t(p.bytes(0) / 4), records = std::uint32_t(p.bytes(0) / 64);
+        const std::uint32_t demand = c.nodes[0]->params[1].u;
+        ResolvePush push{p.address(0), p.address(1), words, seed, demand > records ? demand : 0, 0};
+        dispatch(p, pl, push, groups(std::max(words, 4u), pl->groupThreads() == resolve[0] ? resolve[0] : 0));
+      });
+    };
+    g.impl(std::move(i), {{module, "csView"}, {module, "csResolve"}});
+    g.line(id, id);
+  }
+  // g.rfold (regional): per step k a pass "fold.k" reading view k's five components and the accumulator (written at
+  // step 0), the picture written at the last step. g.rfold.acc: one pass on the Step axis accumulating into the picture.
+  // Both sum in step order 0..k.
+  PortDecl views = port("views", display());
+  views.list = true;
+  for (const bool acc : {false, true}) {
+    const std::string id = acc ? "g.rfold.acc" : "g.rfold";
+    g.kind(stage6(id, {views}, {}));
+    Implementation i;
+    i.kind = i.id = id;
+    i.forms = {"g.f32", "", {{kY10}}};
+    i.exec.regional = !acc;
+    i.exec.plan = [acc](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      if (acc) {
+        std::vector<UseTemplate> u;
+        for (std::uint32_t k = 0; k < 5; ++k) u.push_back(use(SlotRef::input(0, SlotRef::kStep, k), R, kC));
+        UseTemplate sum = use(SlotRef::output(), W, kC);
+        sum.accumulate = true;
+        u.push_back(sum);
+        PassTemplate p = pass("fold", gpu::PassKind::Compute, std::move(u), Axis::Step);
+        p.cost = Cost{1'000'000, 0, {}};
+        f.passes = {std::move(p)};
+        return f;
+      }
+      f.slots = {{"acc", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RGBA32Float, kTexUsage}};
+      const std::uint32_t steps = std::max<std::uint32_t>(std::uint32_t(s[0].inputs[0].size()), 1);
+      for (std::uint32_t k = 0; k < steps; ++k) {
+        std::vector<UseTemplate> u;
+        for (std::uint32_t c = 0; c < 5; ++c) u.push_back(use(SlotRef::input(0, std::int32_t(k), c), R, kC));
+        u.push_back(use(SlotRef::own(0), k ? Access::ReadWrite : W, kC));
+        if (k + 1 == steps) u.push_back(use(SlotRef::output(), W, kC));
+        PassTemplate p = pass("fold." + std::to_string(k), gpu::PassKind::Compute, std::move(u));
+        p.cost = Cost{1'000'000, 0, {{std::string(kTexels), 100'000}}};
+        f.passes.push_back(std::move(p));
+      }
+      return f;
+    };
+    i.exec.record = [acc, t = threads(module, "csFold")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const auto [origin, extent] = covered(c);
+        const bool first = acc ? c.repetition == 0 : c.template_index == 0;
+        const bool last = !acc && p.has(6);
+        const std::uint32_t store_words = std::uint32_t(p.bytes(4) / 4);
+        const std::uint64_t sum = p.handle(5);
+        FoldPush push{p.address(4), {origin[0], origin[1]}, {extent[0], extent[1]}, c.width, store_words,
+                      (first ? 1u : 0u) | (last ? 2u : 0u) | 4u, 0,
+                      p.handle(0), p.handle(1), p.handle(2), p.handle(3), sum, last ? p.handle(6) : sum};
+        dispatch(p, pl, push, groups(extent[0], t[0]), groups(extent[1], t[1]));
+      });
+    };
+    g.impl(std::move(i), {{module, "csFold"}});
+    g.line(id, id);
+  }
+  // g.rsep (not regional) and g.rpost (regional) {gain}: input * gain + 1/8.
+  for (const bool regional : {false, true}) {
+    const std::string id = regional ? "g.rpost" : "g.rsep";
+    g.kind(stage6(id, {port("in", display())}, {f32("gain")}));
+    Implementation i;
+    i.kind = i.id = id;
+    i.forms = {"g.f32", "", {}};
+    i.exec.regional = regional;
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      PassTemplate p = pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)});
+      p.cost = Cost{1'000'000, 0, {{std::string(kTexels), 1'000}}};
+      return one(std::move(p));
+    };
+    i.exec.record = [t = threads(module, "csPoint")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const auto [origin, extent] = covered(c);
+        PointPush push{{origin[0], origin[1]}, {extent[0], extent[1]}, c.nodes[0]->params[0].f[0], 0.125f, 0, 0,
+                       p.handle(0), p.handle(1)};
+        dispatch(p, pl, push, groups(extent[0], t[0]), groups(extent[1], t[1]));
+      });
+    };
+    g.impl(std::move(i), {{module, "csPoint"}});
+    g.line(id, id);
   }
 }
 

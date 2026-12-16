@@ -1,7 +1,9 @@
 // Runs of regional nodes (C12 N3, L8): which chains the plan holds as runs and which it refuses, the lagged row bands an
 // instance lowers a run into (every row of every product written once, no read before its rows, the last band, one-row
 // bands, reaches summing past a band, a product published in mid-run), the rectangle a record callback is handed, a
-// regional stage with CPU work, L5's row bookkeeping refusing, and that neither the plan's memo nor any key moves.
+// regional stage with CPU work, L5's row bookkeeping refusing, and that neither the plan's memo nor any key moves. And the
+// bound on one dispatch (Cost, Cut axis, dispatch_ns): a pass cut into the fewest chunks within the bound, the band
+// height the smaller of the bytes rule and the time rule, a run of one node cut too, and the refusals on apple_tile.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -12,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "neutral.h"
 #include "palladion/graph/key.h"
 #include "support.h"
 
@@ -30,12 +33,18 @@ std::map<std::string, Region>& handed() {
   static std::map<std::string, Region> m;
   return m;
 }
+/// The chunk each recorded pass was handed, by template name and chunk index (the last recording's).
+std::map<std::string, Chunk>& chunked() {
+  static std::map<std::string, Chunk> m;
+  return m;
+}
 int cpu_runs = 0;
 
 /// Records as the test implementations do (exec_kinds.cpp's recorder), keeping the rectangle each pass is handed.
 std::function<void(RecordContext&)> capture() {
   return [](RecordContext& c) {
     handed()[std::to_string(c.pass)] = c.region;
+    chunked()[c.tmpl.name + "#" + std::to_string(c.chunk.index)] = c.chunk;
     gpu::PassEncoder* e = c.open();
     if (!e) return;
     if (!c.pipelines.empty()) e->dispatch(c.pipelines[0], nullptr, 0, 1);
@@ -125,6 +134,198 @@ void register_run_kinds(Registry& r) {
                 pass("again", gpu::PassKind::Compute, {use(SlotRef::output(), gpu::Access::ReadWrite, kC)})};
     return f;
   });
+  // ---- The bound on one dispatch: kinds whose estimates the tests below choose -------------------------------------
+  // t.rcost: regional, `reach`, `items` and `worst` (0: no worst row counted); one pass estimated at 1 us, 1 us a row
+  // and 0.1 us an item.
+  {
+    NodeKind k = reaching("t.rcost");
+    k.params = {u32("reach"), u32("items"), u32("worst")};
+    r.add_kind(k);
+    Implementation i = impl("t.rcost", "t.rcost", "", rgba, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{1'000'000, 1'000'000, {{"items", 100'000}}};
+      return f;
+    });
+    i.exec.regional = true;
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      const std::uint32_t worst = c.nodes[0]->params[2].u;
+      z.counts = {{"items", c.nodes[0]->params[1].u, worst ? std::optional<std::uint64_t>(worst) : std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.rcost", {"t.rcost"});
+  }
+  // t.list: `in`, `items`; "items" is cut along its own axis (the count `items`, finest 8) and writes per-chunk partials
+  // into own scratch, which "combine" reads into the output. Estimated at 1 us and 10 us an item; the combine at 1 us.
+  {
+    NodeKind k = reaching("t.list");
+    k.params = {u32("items")};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl("t.list", "t.list", "", rgba, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("partials")};
+      f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                  pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{1'000'000, 10'000'000, {}};
+      f.passes[0].cut = CutAxis{"items", 8, 1};
+      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"items", c.nodes[0]->params[0].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.list", {"t.list"});
+  }
+  // t.many: `in`, `items`, `declared`, `calls`; as t.list's "items" pass (cut along `items`, finest 8; 1 us and 10 us
+  // an item, the output written whole by a combine), whose record call makes `calls` dispatches of a chunk and whose
+  // Cost declares `declared` (Cost::dispatches). A shape parameter, so the plan holds the declaration.
+  {
+    NodeKind k = reaching("t.many");
+    ParamDecl declared = u32("declared");
+    declared.shape = true;
+    k.params = {u32("items"), declared, u32("calls")};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl("t.many", "t.many", "", rgba, [](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("partials")};
+      f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                  pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{1'000'000, 10'000'000, {}};
+      f.passes[0].cost->dispatches = s[0].param("declared")->u;
+      f.passes[0].cut = CutAxis{"items", 8, 1};
+      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      return f;
+    });
+    i.exec.record = [](RecordContext& c) {
+      chunked()[c.tmpl.name + "#" + std::to_string(c.chunk.index)] = c.chunk;
+      gpu::PassEncoder* e = c.open();
+      if (!e) return;
+      const std::uint32_t calls = c.template_index == 0 ? c.nodes[0]->params[2].u : 1;
+      for (std::uint32_t k = 0; k < calls; ++k) e->dispatch(c.pipelines[0], nullptr, 0, 1);
+      e->end();
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"items", c.nodes[0]->params[0].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.many", {"t.many"});
+  }
+  // t.depth: `in`, `fixed_us`, `declared`, `depth`, `flagged`; one compute pass with no cut axis whose Cost is
+  // `fixed_us` a dispatch and 1 ns a unit of the count "depth" (total = worst = `depth`, Count::per_dispatch when
+  // `flagged`), declaring `declared` dispatches (Cost::dispatches); its record call makes that many.
+  {
+    NodeKind k = reaching("t.depth");
+    ParamDecl fixed = u32("fixed_us"), declared = u32("declared");
+    fixed.shape = declared.shape = true;
+    k.params = {fixed, declared, u32("depth"), u32("flagged")};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl("t.depth", "t.depth", "", rgba, [](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{std::uint64_t(s[0].param("fixed_us")->u) * 1'000'000, 0, {{"depth", 1'000}}};
+      f.passes[0].cost->dispatches = s[0].param("declared")->u;
+      return f;
+    });
+    i.exec.record = [](RecordContext& c) {
+      gpu::PassEncoder* e = c.open();
+      if (!e) return;
+      for (std::uint32_t k = 0; k < c.nodes[0]->params[1].u; ++k) e->dispatch(c.pipelines[0], nullptr, 0, 1);
+      e->end();
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      const std::uint64_t depth = c.nodes[0]->params[2].u;
+      z.counts = {{"depth", depth, depth, c.nodes[0]->params[3].u != 0}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.depth", {"t.depth"});
+  }
+  // t.draw: `in`, `items`; a render pass into own scratch, cut along `items` (finest 1) and estimated at 1 us and 100
+  // us an item, then a compute resolve into the output. t.draw.bare: the same with no estimate on either pass but the
+  // resolve's.
+  for (const bool bare : {false, true}) {
+    const std::string id = bare ? "t.draw.bare" : "t.draw";
+    NodeKind k = reaching(id);
+    k.params = {u32("items")};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl(id, id, "", rgba, [bare](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {texture("canvas", gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled)};
+      f.passes = {pass("draw", gpu::PassKind::Render, {use(SlotRef::own(0), W, gpu::kStageColorTarget)}),
+                  pass("resolve", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = bare ? std::nullopt : std::optional<Cost>(Cost{1'000'000, 100'000'000, {}});
+      if (!bare) f.passes[0].cut = CutAxis{"items", 1, std::nullopt};
+      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"items", c.nodes[0]->params[0].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, id, {id});
+  }
+  // t.rbytes: as t.rcost (reach 0, 1 us and 1 us a row), writing a byte form (t.readback8), which a small
+  // slot_bytes_limit cuts into parts.
+  {
+    r.add_kind(reaching("t.rbytes"));
+    Implementation i = impl("t.rbytes", "t.rbytes", "", {"t.readback8", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{1'000'000, 1'000'000, {}};
+      return f;
+    });
+    i.exec.regional = true;
+    add(r, std::move(i));
+    line(r, "t.rbytes", {"t.rbytes"});
+  }
+  // t.nocost: `in`; one compute pass with no estimate. t.badcut.*: fragments whose cut axis is malformed.
+  const auto plain = [&](const std::string& id, bool regional, std::function<void(Fragment&)> edit) {
+    r.add_kind(reaching(id));
+    Implementation i = impl(id, id, "", rgba, [edit](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("partials")};
+      f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                  pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      edit(f);
+      return f;
+    });
+    i.exec.regional = regional;
+    add(r, std::move(i));
+    line(r, id, {id});
+  };
+  plain("t.nocost", false, [](Fragment& f) { f.passes[0].cost.reset(); });
+  plain("t.badcut.regional", true, [](Fragment& f) { f.passes[0].cut = CutAxis{"items", 1, std::nullopt}; });
+  plain("t.badcut.extent", false, [](Fragment& f) { f.passes[0].cut = CutAxis{"", 1, std::nullopt}; });
+  plain("t.badcut.finest", false, [](Fragment& f) { f.passes[0].cut = CutAxis{"items", 0, std::nullopt}; });
+  plain("t.badcut.combine", false, [](Fragment& f) { f.passes[1].cut = CutAxis{"items", 1, 0}; });
+  // Two passes cut on axes of their own, "main" and "more", each naming "combine" as theirs.
+  plain("t.badcut.twocombines", false, [](Fragment& f) {
+    f.slots.push_back(bytes("more"));
+    f.passes.insert(f.passes.begin() + 1,
+                    pass("more", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(1), W, kC)}));
+    f.passes[2].uses.push_back(use(SlotRef::own(1), R, kC));
+    f.passes[0].cut = CutAxis{"items", 1, 2};
+    f.passes[1].cut = CutAxis{"items", 1, 2};
+  });
+
   bad("t.rbad.render", [] {
     Fragment f;
     f.passes = {pass("main", gpu::PassKind::Render,
@@ -428,6 +629,42 @@ TEST(Runs, TheLastBandCarriesEachStageToTheFramesEnd) {
   EXPECT_EQ(rows_hold(u), "");
 }
 
+// A regional node's own slot inside a run is written by rows, so its first Write is a part: declared lifetime-local
+// (SlotTemplate::lifetime_local), it is refused at instantiation by name, typed Defect.
+TEST(Runs, ALifetimeLocalSlotFirstWrittenByRowsIsRefused) {
+  Runs w;
+  w.r.add_kind(reaching("t.rscratch.local"));
+  Implementation s = impl("t.rscratch.local", "t.rscratch.local", "", {"t.rgba16", "", {}},
+                          [](std::span<const NodeShape>, const PlanContext&) {
+                            Fragment f;
+                            f.slots = {texture("tmp", gpu::Format::RGBA16Float, gpu::kTexStorage)};
+                            f.slots[0].lifetime_local = true;
+                            f.passes = {pass("prepare", gpu::PassKind::Compute,
+                                             {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                                        pass("apply", gpu::PassKind::Compute,
+                                             {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+                            return f;
+                          });
+  s.exec.regional = true;
+  s.exec.record = capture();
+  add(w.r, std::move(s));
+  line(w.r, "t.rscratch.local", {"t.rscratch.local"});
+  const Graph g = chain(*w.snapshot(), {{"t.rscratch.local", reach(0)}, {"t.rscratch", reach(2)}});
+  const ResolvedPreset pr = w.preset({{"band_bytes", 1}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_FALSE(in.instance);
+  ASSERT_TRUE(in.refusal) << in.error;
+  EXPECT_EQ(in.refusal->kind, Refusal::Kind::Defect);
+  EXPECT_NE(in.error.find("lifetime-local"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find(".tmp'"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find(".prepare{0+1}'"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find("is a Write of rows [0, 1), not a whole Write"), std::string::npos) << in.error;
+}
+
 TEST(Runs, OneRowBands) {
   Runs w;
   const auto m = make(w, chain(*w.snapshot(), {{"t.rscratch", reach(0)}, {"t.rscratch", reach(2)}}), {{"band_bytes", 1}});
@@ -667,6 +904,1431 @@ TEST(Runs, OwnScratchWrittenAndReadByTwoPassesIsStillARun) {
   EXPECT_EQ(rows_hold(u), "");
 }
 
+// ---- Records and runs --------------------------------------------------------------------------------------------
+
+ProductType records() { return {Domain::Data, Structure::Records, Coverage::None, {}}; }
+
+/// Beside the run kinds: the byte form t.rrows (16-byte records); t.rrec.make (stage 1, `rows` records, regional by
+/// declaration) and t.rrec.use (stage 6: `in` and a Records `table`, regional, writing t.rgba16).
+void register_records_kinds(Registry& r) {
+  Component rows;
+  rows.name = "rows";
+  rows.kind = gpu::SlotKind::Bytes;
+  rows.record_bytes = 16;
+  r.add_form({"t.rrows", {rows}, "", false});
+  NodeKind make;
+  make.id = "t.rrec.make";
+  make.stage = Stage::Data;
+  make.params = {u32("rows")};
+  make.output = fixed(records());
+  r.add_kind(std::move(make));
+  NodeKind use;
+  use.id = "t.rrec.use";
+  use.stage = Stage::Frame;
+  use.inputs = {port("in", display()), port("table", records())};
+  use.output = as_port(0);
+  r.add_kind(std::move(use));
+  Implementation m = impl("t.rrec.make", "t.rrec.make", "", {"t.rrows", "", {}}, generic);
+  m.exec.regional = true;
+  m.exec.outputs = [](const SizeContext& c) {
+    return std::vector<std::vector<std::uint64_t>>{{std::uint64_t(c.nodes[0]->params[0].u) * 16}};
+  };
+  add(r, std::move(m));
+  line(r, "t.rrec.make", {"t.rrec.make"});
+  Implementation u = impl("t.rrec.use", "t.rrec.use", "", {"t.rgba16", "", {{}, {"t.rrows"}}}, generic);
+  u.exec.regional = true;
+  add(r, std::move(u));
+  line(r, "t.rrec.use", {"t.rrec.use"});
+}
+
+struct RecordRuns : Runs {
+  RecordRuns() { register_records_kinds(r); }
+  /// fill -> use(in), make(rows) -> use(table) -> blur -> encode; the blur is the picture.
+  Graph graph(std::uint32_t rows = 37) const {
+    GraphBuilder b(*snapshot());
+    const NodeRef use = b.add("t.rrec.use", {}, {{Input::of(b.add("t.fill", den1()))}, {Input::of(b.add("t.rrec.make", {Value::u32(rows)}))}});
+    const NodeRef blur = b.add("t.blur", radius(1), {{Input::of(use)}});
+    b.picture(blur);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(blur)}}));
+    return built(b.build());
+  }
+};
+
+// (a) A node that writes Records is in no run, even declared regional, and the plan's print names why beside it.
+TEST(RecordsRuns, ANodeThatWritesRecordsIsInNoRunAndThePrintSaysWhy) {
+  RecordRuns w;
+  const auto m = make(w, w.graph(), {{"band_bytes", 4096}});
+  ASSERT_TRUE(m->in.instance);
+  const Plan& p = *m->p.plan;
+  for (const PlanRun& run : p.runs)
+    for (std::uint32_t v : run.nodes) EXPECT_NE(p.nodes[v].shape.kind, "t.rrec.make") << p.print();
+  const std::string print = p.print();
+  const std::size_t at = print.find(" t.rrec.make ");
+  ASSERT_NE(at, std::string::npos);
+  const std::string line = print.substr(at, print.find('\n', at) - at);
+  EXPECT_NE(line.find("writes Records"), std::string::npos) << line;
+  EXPECT_EQ(print.find("writes Records", print.find('\n', at)), std::string::npos) << "only beside that node";
+  // Nor does the time rule cut it by rows: a table has no rows.
+  for (const Unit& u : m->instance().units)
+    for (const RunSite& x : u.runs)
+      for (std::uint32_t wk : x.works) EXPECT_NE(m->p.plan->nodes[m->instance().works[wk].node].shape.kind, "t.rrec.make");
+}
+
+// (b) A regional consumer in a run reads its Records table whole in every band: no part, no rows, the same slot.
+TEST(RecordsRuns, ARegionalConsumerReadsItsRecordsTableWholeInEveryBand) {
+  RecordRuns w;
+  const auto m = make(w, w.graph(), {{"band_bytes", 4096}});
+  ASSERT_TRUE(m->in.instance);
+  const Unit& u = frame_unit(*m);
+  ASSERT_EQ(u.runs.size(), 1u) << m->instance().print();
+  ASSERT_EQ(u.runs[0].works.size(), 2u) << "t.rrec.use -> t.blur";
+  ASSERT_GT(u.runs[0].bands, 1u);
+  std::set<std::uint32_t> slots;
+  std::set<std::uint32_t> bands;
+  for (std::uint32_t p = 0; p < u.graph.passes.size(); ++p) {
+    if (u.passes[p].run < 0 || u.passes[p].work != u.runs[0].works[0]) continue;
+    bands.insert(u.passes[p].band);
+    bool table = false;
+    for (std::uint32_t k = 0; k < u.graph.passes[p].useCount; ++k) {
+      const std::uint32_t ui = u.graph.passes[p].firstUse + k;
+      if (u.labels.slots[u.graph.uses[ui].slot].find("t.rrows") == std::string::npos) continue;
+      table = true;
+      slots.insert(u.graph.uses[ui].slot);
+      EXPECT_EQ(u.graph.uses[ui].access, gpu::Access::Read);
+      EXPECT_EQ(u.parts[ui].parts, 0u) << "no part";
+      EXPECT_EQ(u.parts[ui].rows, 0u) << "not by rows: the whole table";
+    }
+    EXPECT_TRUE(table) << u.labels.passes[p];
+  }
+  EXPECT_EQ(bands.size(), u.runs[0].bands) << "a pass in every band";
+  EXPECT_EQ(slots.size(), 1u) << "the same slot in every band";
+  EXPECT_EQ(rows_hold(u), "");
+  EXPECT_EQ(check_unit(u, w.cls), "");
+}
+
+// (c) A node that writes Records whose group mixes a regional member and one that is not: with the regional one chosen
+// it still has no rows, so the time rule makes no run of it, under any bound, and the plan's print names why.
+TEST(RecordsRuns, AMixedGroupsRegionalMemberThatWritesRecordsIsNeverCutByRows) {
+  RecordRuns w;
+  NodeKind k;
+  k.id = "t.rrec.mixed";
+  k.stage = Stage::Data;
+  k.params = {u32("rows")};
+  k.output = fixed(records());
+  w.r.add_kind(std::move(k));
+  for (const bool regional : {false, true}) {
+    Implementation i = impl("t.rrec.mixed", regional ? "rmix.rows" : "rmix.plain", "rmix", {"t.rrows", "", {}},
+                            [](std::span<const NodeShape> s, const PlanContext& c) {
+                              Fragment f = generic(s, c);
+                              f.passes[0].cost = Cost{1'000'000, 1'000'000, {}};  // 1 us and 1 us a row
+                              return f;
+                            });
+    i.exec.regional = regional;
+    i.exec.outputs = [](const SizeContext& c) {
+      return std::vector<std::vector<std::uint64_t>>{{std::uint64_t(c.nodes[0]->params[0].u) * 16}};
+    };
+    add(w.r, std::move(i));
+  }
+  line(w.r, "t.rrec.mixed", {"rmix"});
+  GraphBuilder b(*w.snapshot());
+  const NodeRef use = b.add("t.rrec.use", {}, {{Input::of(b.add("t.fill", den1()))}, {Input::of(b.add("t.rrec.mixed", {Value::u32(64)}))}});
+  b.picture(use);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(use)}}));
+  const Graph g = built(b.build());
+  for (const std::uint64_t band_bytes : {std::uint64_t(0), std::uint64_t(4096)}) {
+    const ResolvedPreset pr = w.preset({{"band_bytes", band_bytes}, {"dispatch_ns", 17'000}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    const std::string print = p.plan->print();
+    const std::size_t at = print.find(" t.rrec.mixed ");
+    ASSERT_NE(at, std::string::npos) << print;
+    EXPECT_NE(print.substr(at, print.find('\n', at) - at).find("writes Records"), std::string::npos) << print;
+    PickChooser ch(1);
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res, &ch));
+    ASSERT_TRUE(in.instance) << in.error;
+    const Instance& I = *in.instance;
+    const Unit& u = I.units.back();
+    std::optional<std::uint32_t> mixed;
+    for (std::uint32_t wk : u.works)
+      if (p.plan->nodes[I.works[wk].node].shape.kind == "t.rrec.mixed") mixed = wk;
+    ASSERT_TRUE(mixed);
+    ASSERT_EQ(I.works[*mixed].implementation, "rmix.rows") << "the regional member is chosen";
+    for (const PassCut& c : I.works[*mixed].cuts) EXPECT_NE(c.axis, PassCut::Axis::Rows) << "a table has no rows";
+    for (const RunSite& x : u.runs)
+      EXPECT_EQ(std::count(x.works.begin(), x.works.end(), *mixed), 0) << "band_bytes " << band_bytes << "\n" << I.print();
+    std::size_t passes = 0;
+    for (const PassSite& s : u.passes)
+      if (s.kind == PassSite::Kind::Work && s.work == *mixed) {
+        ++passes;
+        EXPECT_LT(s.run, 0);
+      }
+    EXPECT_EQ(passes, 1u) << "the table is written once, whole\n" << I.print();
+  }
+}
+
+// ---- The bound on one dispatch (Cost, Cut axis, dispatch_ns) -------------------------------------------------------
+
+Params costed(std::uint32_t reach, std::uint32_t items = 0, std::uint32_t worst = 0) {
+  return {Value::u32(reach), Value::u32(items), Value::u32(worst)};
+}
+Params items(std::uint32_t n) { return {Value::u32(n)}; }
+
+/// The passes of a unit made from template `tmpl` of the work of `kind`, in pass order.
+std::vector<const PassSite*> sites_of(const Unit& u, const std::string& kind, std::uint32_t tmpl = 0) {
+  std::vector<const PassSite*> out;
+  for (std::size_t p = 0; p < u.passes.size(); ++p)
+    if (u.passes[p].kind == PassSite::Kind::Work && u.passes[p].tmpl == tmpl && u.labels.passes[p].rfind(kind + "#", 0) == 0)
+      out.push_back(&u.passes[p]);
+  return out;
+}
+
+/// What the lowering may make of a whole pass of t.rcost at 64 rows: 1 us + 1 us a row, items at 0.1 us.
+constexpr std::uint64_t us(std::uint64_t n) { return n * 1'000'000; }  // picoseconds
+
+TEST(DispatchBound, ARegionalNodeAloneIsCutIntoTheFewestRowChunksWithinTheBoundEvenAtBandBytes0) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    Runs w(cls);
+    // 1 us + r us <= 17 us: 16 rows, so four chunks of 64 rows.
+    const auto m = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0)}}), {{"band_bytes", 0}, {"dispatch_ns", 17'000}});
+    ASSERT_TRUE(m->in.instance);
+    const Unit& u = frame_unit(*m);
+    ASSERT_EQ(u.runs.size(), 1u) << m->instance().print();
+    EXPECT_EQ(u.runs[0].run, RunSite::kAlone) << "a run of one node";
+    EXPECT_EQ(u.runs[0].band_rows, 16u);
+    EXPECT_EQ(u.runs[0].bands, 4u);
+    EXPECT_EQ(bands_of(u, "t.rcost"),
+              (std::vector<std::array<std::uint32_t, 3>>{{0, 0, 16}, {1, 16, 16}, {2, 32, 16}, {3, 48, 16}}));
+    for (const PassSite* s : sites_of(u, "t.rcost")) {
+      EXPECT_TRUE(s->estimated);
+      EXPECT_EQ(s->estimate_ps, us(17));
+    }
+    EXPECT_EQ(rows_hold(u), "");
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    // Output-neutral against the whole lowering, and the check sees a chunk that is missing.
+    const auto whole = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0)}}), {{"band_bytes", 0}, {"dispatch_ns", 25'000'000}});
+    ASSERT_TRUE(whole->in.instance);
+    EXPECT_TRUE(frame_unit(*whole).runs.empty());
+    EXPECT_EQ(neutral(u, frame_unit(*whole)), "");
+    Unit gap = u;
+    for (PassSite& s : gap.passes)
+      if (s.run >= 0 && s.band == 2) s.region.y += 1;
+    EXPECT_NE(neutral(gap, frame_unit(*whole)), "");
+    // Nor does it miss the last band, or every pass of one work's template and repetition.
+    Unit no_last = u;
+    std::erase_if(no_last.passes, [&](const PassSite& s) { return s.run >= 0 && s.band + 1 == u.runs[0].bands; });
+    EXPECT_NE(neutral(no_last, frame_unit(*whole)), "") << "the last band removed";
+    Unit no_work = u;
+    std::erase_if(no_work.passes, [&](const PassSite& s) { return s.run >= 0 && s.work == u.runs[0].works[0]; });
+    EXPECT_NE(neutral(no_work, frame_unit(*whole)), "") << "every pass of t.rcost's template removed";
+    Runner run(*w.td);
+    std::string e;
+    handed().clear();
+    const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+    ASSERT_FALSE(out.empty()) << e;
+    EXPECT_EQ(all_completed(out), "");
+    run.release();
+  }
+}
+
+TEST(DispatchBound, AWholePassWithinTheBoundIsNotCutAndCarriesItsEstimate) {
+  Runs w;
+  const auto m = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0, 30)}}), {{"band_bytes", 0}, {"dispatch_ns", 70'000}});
+  ASSERT_TRUE(m->in.instance);
+  const Unit& u = frame_unit(*m);
+  EXPECT_TRUE(u.runs.empty()) << m->instance().print();
+  const auto sites = sites_of(u, "t.rcost");
+  ASSERT_EQ(sites.size(), 1u);
+  EXPECT_EQ(sites[0]->estimate_ps, us(1) + us(64) + 30 * 100'000) << "1 us + 64 rows + 30 items";
+  // No bound (vulkan_core's default): nothing is cut, and the estimate is still there for graph-check to compare.
+  const auto none = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0, 30)}}), {{"band_bytes", 0}});
+  ASSERT_TRUE(none->in.instance);
+  EXPECT_TRUE(frame_unit(*none).runs.empty());
+  ASSERT_EQ(sites_of(frame_unit(*none), "t.rcost").size(), 1u);
+  EXPECT_EQ(sites_of(frame_unit(*none), "t.rcost")[0]->estimate_ps, us(1) + us(64) + 30 * 100'000);
+  // A placeholder declaration of the stand-ins: 10 us and 0.5 ns a texel, the lowering's own count.
+  const auto blur = make(w, chain(*w.snapshot(), {{"t.blur", radius(1)}}), {{"band_bytes", 0}});
+  ASSERT_TRUE(blur->in.instance);
+  ASSERT_EQ(sites_of(frame_unit(*blur), "t.blur").size(), 1u);
+  EXPECT_EQ(sites_of(frame_unit(*blur), "t.blur")[0]->estimate_ps, us(10) + 64 * 64 * 500);
+}
+
+TEST(DispatchBound, ARunsBandHeightIsTheSmallerOfTheBytesRuleAndTheTimeRule) {
+  Runs w;
+  // Two stages of t.rgba16 at 64 wide: 1,024 bytes a row. band_bytes 8,192: 8 rows by bytes.
+  const auto g = [&] { return chain(*w.snapshot(), {{"t.rcost", costed(0)}, {"t.rcost", costed(0)}}); };
+  struct Case {
+    std::uint64_t band_bytes, dispatch_ns;
+    std::uint32_t rows;
+  };
+  for (const Case c : {Case{8192, 17'000, 8}, Case{8192, 5'000, 4}, Case{std::uint64_t(1) << 30, 17'000, 16},
+                       Case{8192, 0, 8}}) {
+    const auto m = make(w, g(), {{"band_bytes", c.band_bytes}, {"dispatch_ns", c.dispatch_ns}});
+    ASSERT_TRUE(m->in.instance);
+    const Unit& u = frame_unit(*m);
+    ASSERT_EQ(u.runs.size(), 1u) << m->instance().print();
+    EXPECT_NE(u.runs[0].run, RunSite::kAlone);
+    EXPECT_EQ(u.runs[0].band_rows, c.rows) << "band_bytes " << c.band_bytes << " dispatch_ns " << c.dispatch_ns;
+    EXPECT_EQ(rows_hold(u), "");
+    if (c.dispatch_ns)
+      for (const PassSite& s : u.passes)
+        if (s.kind == PassSite::Kind::Work && s.run >= 0) EXPECT_LE(s.estimate_ps, c.dispatch_ns * 1000);
+  }
+}
+
+TEST(DispatchBound, TheLastBandsFlushIsCutTooSoNoDispatchPassesTheBound) {
+  Runs w;
+  // Reaches 0 and 6: the second stage lags 6 rows, and the last band carries it 22 rows to the raster's end.
+  const auto m = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0)}, {"t.rcost", costed(6)}}),
+                      {{"band_bytes", std::uint64_t(1) << 30}, {"dispatch_ns", 17'000}});
+  ASSERT_TRUE(m->in.instance);
+  const Unit& u = frame_unit(*m);
+  ASSERT_EQ(u.runs.size(), 1u);
+  EXPECT_EQ(u.runs[0].lags, (std::vector<std::uint32_t>{0, 6}));
+  EXPECT_EQ(u.runs[0].band_rows, 16u);
+  std::uint32_t covered = 0;
+  for (const PassSite& s : u.passes) {
+    if (s.kind != PassSite::Kind::Work || s.run < 0) continue;  // t.fill and t.encode: whole, within the bound
+    EXPECT_LE(s.region.height, 16u) << m->instance().print();
+    EXPECT_LE(s.estimate_ps, us(17));
+    if (s.work == u.runs[0].works[1]) covered += s.region.height;
+  }
+  EXPECT_EQ(covered, 64u);
+  EXPECT_EQ(rows_hold(u), "");
+  EXPECT_EQ(check_unit(u, w.cls), "");
+}
+
+TEST(DispatchBound, ThePerRowFigureIsTheWorstRowWhereItIsCountedAndAMarginOtherwise) {
+  Runs w;
+  // 640 items over 64 rows. Counted, the worst row holds 12: 1 + r * (1 + 1.2) us <= 21 us takes 9 rows. Not counted, a
+  // row is taken at 4 times the average of 10: 1 + r + 0.1 * min(640, 40 r) us <= 21 us takes 4 rows.
+  const auto counted = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0, 640, 12)}}),
+                            {{"band_bytes", 0}, {"dispatch_ns", 21'000}});
+  const auto margin = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0, 640, 0)}}),
+                           {{"band_bytes", 0}, {"dispatch_ns", 21'000}});
+  ASSERT_TRUE(counted->in.instance && margin->in.instance);
+  ASSERT_EQ(frame_unit(*counted).runs.size(), 1u);
+  ASSERT_EQ(frame_unit(*margin).runs.size(), 1u);
+  EXPECT_EQ(frame_unit(*counted).runs[0].band_rows, 9u);
+  EXPECT_EQ(frame_unit(*margin).runs[0].band_rows, 4u);
+  // The whole pass is estimated with every item once, whichever figure cuts it.
+  const auto whole = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0, 640, 0)}}), {{"band_bytes", 0}});
+  ASSERT_TRUE(whole->in.instance);
+  EXPECT_EQ(sites_of(frame_unit(*whole), "t.rcost")[0]->estimate_ps, us(1) + us(64) + 640 * 100'000);
+}
+
+// ---- A cut whole Write is Write-first (C12's writer's ruling) ------------------------------------------------------
+
+/// Beside t.list, for the cut-Write tests: t.list.bump, t.list whose record callback bumps a pool on its partials in
+/// every later chunk of "items"; t.list.fixup, t.list with a "fixup" pass after the cut one that updates the partials
+/// (a ReadWrite no cut made).
+void register_cut_write_kinds(Registry& r) {
+  const PortForms rgba{"t.rgba16", "", {}};
+  const auto list_kind = [&](const std::string& id, bool fixup, std::function<void(RecordContext&)> record) {
+    NodeKind k = reaching(id);
+    k.params = {u32("items")};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl(id, id, "", rgba, [fixup](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("partials")};
+      f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                  pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{1'000'000, 10'000'000, {}};
+      f.passes[0].cut = CutAxis{"items", 8, 1};
+      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      if (fixup) {
+        f.passes.insert(f.passes.begin() + 1,
+                        pass("fixup", gpu::PassKind::Compute, {use(SlotRef::own(0), gpu::Access::ReadWrite, kC)}));
+        f.passes[1].cost = Cost{1'000'000, 0, {}};
+        f.passes[0].cut = CutAxis{"items", 8, 2};
+      }
+      return f;
+    });
+    if (record) i.exec.record = std::move(record);
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"items", c.nodes[0]->params[0].u, std::nullopt}};
+      z.slots = {4096};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, id, {id});
+  };
+  list_kind("t.list.bump", false, [](RecordContext& c) {
+    if (auto* enc = c.open()) {
+      if (c.tmpl.name == "items" && c.chunk.index > 0) enc->bump({.use = c.uses[1][0], .capacity = 16, .maxRequest = 1});
+      enc->dispatch(c.pipelines[0], nullptr, 0, 1);
+      enc->end();
+    }
+  });
+  list_kind("t.list.fixup", true, nullptr);
+}
+
+/// The frame unit's slots whose label names `role`.
+std::size_t slots_named(const Unit& u, const std::string& role) {
+  std::size_t n = 0;
+  for (const std::string& l : u.labels.slots) n += l.find(role) != std::string::npos;
+  return n;
+}
+
+// A Write the time rule cuts into chunks (CutAxis) is recorded as a Write and then ReadWrites, so its slot looked like
+// a possible bump header and was kept to itself. When every ReadWrite use of a slot is a later chunk of one cut Write
+// whose chunks exactly cover its axis, the slot is Write-first and reuse shares it: two t.list nodes cut into four
+// chunks each share one partials slot, on apple_tile and vulkan_core. A slot with any other ReadWrite (t.list.fixup's
+// update after the cut) stays its own.
+TEST(CutWrite, TheChunksOfOneCutWholeWriteAreWriteFirstAndTheirSlotIsReused) {
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    SCOPED_TRACE(gpu::className(cls));
+    Runs w(cls);
+    register_cut_write_kinds(w.r);
+    for (const char* kind : {"t.list.bump", "t.list.fixup"}) {
+      const bool fixup = std::string(kind) == "t.list.fixup";
+      std::uint64_t scratch[2] = {};
+      for (const bool reuse : {false, true}) {
+        auto m = make(w, chain(*w.snapshot(), {{kind, items(100)}, {kind, items(100)}}), {{"dispatch_ns", 330'000}});
+        ASSERT_TRUE(m->in.instance);
+        m->ctx.reuse_scratch = reuse;
+        m->in = instantiate(m->ctx);
+        ASSERT_TRUE(m->in.instance) << m->in.error;
+        const Unit& u = frame_unit(*m);
+        ASSERT_EQ(sites_of(u, kind, 0).size(), 8u) << "two nodes cut into four chunks each";
+        scratch[reuse] = u.reservation.scratch;
+        EXPECT_EQ(slots_named(u, ".partials"), reuse && !fixup ? 1u : 2u) << kind << " reuse " << reuse;
+        // The shared slot is one a bump may not name (Unit::no_header); none is where nothing is shared.
+        EXPECT_EQ(!u.no_header.empty(), reuse && !fixup) << kind << " reuse " << reuse;
+      }
+      std::printf("cut whole Write on %s, two %s cut into four chunks each: frame unit scratch %llu bytes with reuse off, "
+                  "%llu with reuse on\n",
+                  gpu::className(cls), kind, (unsigned long long)scratch[0], (unsigned long long)scratch[1]);
+      if (fixup) EXPECT_EQ(scratch[1], scratch[0]);
+      else EXPECT_EQ(scratch[0] - scratch[1], 4096u);
+    }
+  }
+}
+
+// The cut widened what a callback may do: the layer refuses a bump on a Write use, and a later chunk's use is a
+// ReadWrite. So a unit holding a cut-Write slot that reuse shares records through the checking list, and a later
+// chunk's bump on it is refused, typed Defect, naming the slot and the pass. Under the per-lifetime fill, each of the
+// shared slot's two lifetimes begins with a fill before its first chunk's Write, and the instance records and
+// completes with reuse on and off (the trace device runs no kernel; graph-check compares the bytes on a GPU).
+TEST(CutWrite, ABumpOnASharedCutWriteSlotIsRefusedAndEachLifetimeIsFilled) {
+  Runs w(DeviceClass::AppleTile);
+  register_cut_write_kinds(w.r);
+  auto m = make(w, chain(*w.snapshot(), {{"t.list.bump", items(100)}, {"t.list.bump", items(100)}}),
+                {{"dispatch_ns", 330'000}});
+  ASSERT_TRUE(m->in.instance);
+  const std::uint32_t ui = std::uint32_t(m->instance().units.size() - 1);
+  const Unit& u = frame_unit(*m);
+  gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), u.reservation);
+  ASSERT_TRUE(adm.frame) << adm.what;
+  std::string e;
+  ASSERT_TRUE(prepare(m->instance(), ui, *adm.frame, m->ctx, &e)) << e;
+  auto rec = w.td->device().record(adm.frame, u.graph, u.bindings, u.labels);
+  std::optional<Refusal> refusal;
+  EXPECT_FALSE(record(m->instance(), ui, *rec, w.td->device(), m->ctx, &e, &refusal));
+  ASSERT_TRUE(refusal) << e;
+  EXPECT_EQ(refusal->kind, Refusal::Kind::Defect);
+  EXPECT_NE(e.find(".items<1>'"), std::string::npos) << e;
+  EXPECT_NE(e.find(".partials"), std::string::npos) << e;
+  EXPECT_NE(e.find("cut whole Write"), std::string::npos) << e;
+  rec->drop();
+  adm.frame->release();
+
+  // t.list, which bumps nothing, under the fill.
+  for (const bool reuse : {false, true}) {
+    auto f = make(w, chain(*w.snapshot(), {{"t.list", items(100)}, {"t.list", items(100)}}), {{"dispatch_ns", 330'000}});
+    ASSERT_TRUE(f->in.instance);
+    f->ctx.reuse_scratch = reuse;
+    f->ctx.lifetime_fill = 1;
+    f->in = instantiate(f->ctx);
+    ASSERT_TRUE(f->in.instance) << f->in.error;
+    const Unit& v = frame_unit(*f);
+    std::vector<std::uint32_t> filled;
+    for (std::uint32_t q = 0; q < v.passes.size(); ++q)
+      if (v.passes[q].kind == PassSite::Kind::LifetimeFill) {
+        filled.push_back(q);
+        ASSERT_LT(q + 1, v.passes.size());
+        EXPECT_NE(v.labels.passes[q + 1].find(".items<0>"), std::string::npos) << v.labels.passes[q + 1];
+        EXPECT_NE(v.labels.passes[q].find(".partials"), std::string::npos) << v.labels.passes[q];
+      }
+    EXPECT_EQ(filled.size(), reuse ? 2u : 0u) << "reuse " << reuse;
+    EXPECT_EQ(check_unit(v, w.cls), "");
+    Runner run(*w.td);
+    const std::vector<UnitOutcome> out = run.run(f->instance(), f->ctx, &e);
+    ASSERT_FALSE(out.empty()) << e;
+    for (const UnitOutcome& o : out)
+      for (const SegmentOutcome& so : o) EXPECT_TRUE(so.submitted && so.outcome == gpu::Outcome::Completed);
+    run.release();
+  }
+}
+
+/// Per list of `u`, its Timestamp passes.
+std::vector<std::uint32_t> stamps_per_list(const Unit& u) {
+  std::vector<std::uint32_t> out;
+  for (const gpu::ListDecl& l : u.graph.lists) {
+    std::uint32_t n = 0;
+    for (std::uint32_t q = l.firstPass; q < l.firstPass + l.passCount; ++q) n += u.passes[q].kind == PassSite::Kind::Timestamp;
+    out.push_back(n);
+  }
+  return out;
+}
+
+// Under time_each_dispatch and the per-lifetime fill together, a dispatch that begins a reused lifetime keeps a
+// timestamp pair of its own: its fill goes right before its opening stamp, in whichever list that stamp sits, so the
+// interval holds the dispatch alone (dispatch_times' rule: a stamp right before and right after each dispatch, in any
+// list), and no stamp changes lists: every list holds the stamps it holds with no fill, so a list at Vulkan's 64
+// queries a list (device_vk.cpp's kQueriesPerList) is never pushed past it.
+//   - two t.list, at 1 and 4 lists a frame;
+//   - t.list of 100 then 132 items at 2 lists: the second list starts at t.list#2's first chunk, whose opening stamp
+//     ends the first list;
+//   - fourteen t.list after five t.tint at 3 lists on vulkan_core: the second list holds 64 stamps and starts at
+//     t.list#10.items<0>, which begins a reused lifetime.
+TEST(CutWrite, UnderTimeEachDispatchALifetimesFillGoesBeforeItsDispatchsOpeningStamp) {
+  struct Case {
+    const char* name;
+    DeviceClass cls;
+    std::uint64_t lists;
+    std::vector<std::pair<std::string, Params>> mids;
+    const char* starts = nullptr;  // the dispatch the second list starts at, whose opening stamp ends the first
+    std::uint32_t second_stamps = 0;
+  };
+  std::vector<Case> cases = {
+      {"two t.list, 1 list", DeviceClass::AppleTile, 1, {{"t.list", items(100)}, {"t.list", items(100)}}},
+      {"two t.list, 4 lists", DeviceClass::AppleTile, 4, {{"t.list", items(100)}, {"t.list", items(100)}}},
+      {"100 then 132 items, 2 lists", DeviceClass::AppleTile, 2, {{"t.list", items(100)}, {"t.list", items(132)}},
+       "t.list#2.items<0>"},
+  };
+  {
+    Case cap{"a list of 64 stamps, 3 lists", DeviceClass::VulkanCore, 3, {}, "t.list#10.items<0>", 64};
+    for (std::uint32_t k = 0; k < 5; ++k) cap.mids.push_back({"t.tint", tint(0.1f * float(k + 1))});
+    for (std::uint32_t k = 0; k < 14; ++k) cap.mids.push_back({"t.list", items(k % 3 == 2 ? 97 : 161)});
+    cases.push_back(std::move(cap));
+  }
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.name);
+    Runs w(c.cls);
+    std::vector<std::uint32_t> without;
+    for (const std::uint32_t fill : {0u, 1u}) {
+      auto m = make(w, chain(*w.snapshot(), c.mids), {{"dispatch_ns", 330'000}, {"lists_per_frame", c.lists}});
+      ASSERT_TRUE(m->in.instance);
+      m->ctx.time_each_dispatch = true;
+      m->ctx.lifetime_fill = fill;
+      m->in = instantiate(m->ctx);
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      const Unit& u = frame_unit(*m);
+      if (!fill) {
+        without = stamps_per_list(u);
+        if (c.starts) {
+          ASSERT_EQ(u.graph.lists.size(), c.lists);
+          const std::uint32_t f = u.graph.lists[1].firstPass;
+          EXPECT_EQ(u.labels.passes[f].rfind(c.starts), u.labels.passes[f].size() - std::strlen(c.starts)) << u.labels.passes[f];
+          EXPECT_EQ(u.passes[f - 1].kind, PassSite::Kind::Timestamp);
+        }
+        if (c.second_stamps) EXPECT_EQ(without[1], c.second_stamps);
+        continue;
+      }
+      EXPECT_EQ(stamps_per_list(u), without) << "a stamp changed lists";
+      const auto stamp = [&](std::size_t q) { return q < u.passes.size() && u.passes[q].kind == PassSite::Kind::Timestamp; };
+      std::size_t fills = 0, dispatches = 0;
+      for (std::size_t q = 0; q < u.passes.size(); ++q) {
+        if (u.passes[q].kind == PassSite::Kind::LifetimeFill) {
+          ++fills;
+          EXPECT_FALSE(q > 0 && stamp(q - 1) && !stamp(q + 1)) << u.labels.passes[q] << " inside a pair";
+          ASSERT_TRUE(stamp(q + 1)) << u.labels.passes[q] << " is followed by " << u.labels.passes[q + 1];
+          EXPECT_NE(u.labels.passes[q + 2].find(".items<0>"), std::string::npos) << u.labels.passes[q + 2];
+        }
+        if (u.passes[q].kind == PassSite::Kind::Work && u.graph.passes[q].kind != gpu::PassKind::Copy &&
+            u.graph.passes[q].kind != gpu::PassKind::Fill) {
+          ++dispatches;
+          EXPECT_TRUE(q > 0 && stamp(q - 1) && stamp(q + 1)) << u.labels.passes[q] << ": no timestamp pair of its own";
+        }
+      }
+      EXPECT_GE(fills, 2u);
+      EXPECT_GT(dispatches, 8u);
+      if (c.starts) {
+        // The fill before the dispatch the second list starts at sits at the end of the first list, before its stamp.
+        const gpu::ListDecl& first = u.graph.lists[0];
+        const std::uint32_t end = first.firstPass + first.passCount;
+        EXPECT_EQ(u.passes[end - 2].kind, PassSite::Kind::LifetimeFill) << u.labels.passes[end - 2];
+        EXPECT_EQ(u.passes[end - 1].kind, PassSite::Kind::Timestamp);
+        EXPECT_NE(u.labels.passes[end].find(c.starts), std::string::npos) << u.labels.passes[end];
+      }
+      EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+      EXPECT_EQ(check_unit(u, w.cls), "");
+      Runner run(*w.td);
+      std::string e;
+      const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+      ASSERT_FALSE(out.empty()) << e;
+      for (const UnitOutcome& o : out)
+        for (const SegmentOutcome& so : o) EXPECT_TRUE(so.submitted && so.outcome == gpu::Outcome::Completed);
+      run.release();
+    }
+  }
+}
+
+TEST(DispatchBound, APassOnAnAxisOfItsOwnIsCutAtMultiplesOfItsFinestChunkAndItsCombineIsHandedTheCount) {
+  Runs w;
+  // 100 items at 1 us + 10 us an item <= 330 us: 32 items a chunk (a multiple of 8), so four chunks.
+  const auto m = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 330'000}});
+  ASSERT_TRUE(m->in.instance);
+  const Unit& u = frame_unit(*m);
+  const auto chunks = sites_of(u, "t.list", 0);
+  ASSERT_EQ(chunks.size(), 4u) << m->instance().print();
+  const std::vector<std::array<std::uint64_t, 2>> want{{0, 32}, {32, 64}, {64, 96}, {96, 100}};
+  for (std::size_t k = 0; k < chunks.size(); ++k) {
+    EXPECT_EQ(chunks[k]->chunk.begin, want[k][0]);
+    EXPECT_EQ(chunks[k]->chunk.end, want[k][1]);
+    EXPECT_EQ(chunks[k]->chunk.index, k);
+    EXPECT_EQ(chunks[k]->chunk.count, 4u);
+    EXPECT_LE(chunks[k]->estimate_ps, us(330));
+    // The first chunk writes its partials slot; every later one keeps what the earlier ones wrote.
+    const std::size_t p = std::size_t(chunks[k] - u.passes.data());
+    for (std::uint32_t x = 0; x < u.graph.passes[p].useCount; ++x) {
+      const gpu::UseDecl& use = u.graph.uses[u.graph.passes[p].firstUse + x];
+      if (u.labels.slots[use.slot].find("partials") != std::string::npos)
+        EXPECT_EQ(use.access, k ? gpu::Access::ReadWrite : gpu::Access::Write) << k;
+    }
+  }
+  const auto combine = sites_of(u, "t.list", 1);
+  ASSERT_EQ(combine.size(), 1u);
+  EXPECT_EQ(combine[0]->chunk, (Chunk{0, 100, 0, 4}));
+  EXPECT_EQ(check_unit(u, w.cls), "");
+  // What a record callback is handed.
+  chunked().clear();
+  Runner run(*w.td);
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+  ASSERT_FALSE(out.empty()) << e;
+  EXPECT_EQ(all_completed(out), "");
+  run.release();
+  EXPECT_EQ(chunked()["items#2"], (Chunk{64, 96, 2, 4}));
+  EXPECT_EQ(chunked()["combine#0"], (Chunk{0, 100, 0, 4}));
+  // With no bound the pass is one chunk over its whole extent.
+  const auto whole = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 0}});
+  ASSERT_TRUE(whole->in.instance);
+  ASSERT_EQ(sites_of(frame_unit(*whole), "t.list", 0).size(), 1u);
+  EXPECT_EQ(sites_of(frame_unit(*whole), "t.list", 0)[0]->chunk, (Chunk{0, 100, 0, 1}));
+  // Output-neutral against it; and the check sees the last chunk missing, or the combine's every pass.
+  EXPECT_EQ(neutral(u, frame_unit(*whole)), "");
+  const std::uint32_t list_work = chunks[0]->work;
+  Unit no_last = u;
+  std::erase_if(no_last.passes,
+                [&](const PassSite& s) { return s.work == list_work && s.tmpl == 0 && s.chunk.index == 3; });
+  EXPECT_NE(neutral(no_last, frame_unit(*whole)), "") << "the last chunk removed";
+  Unit no_combine = u;
+  std::erase_if(no_combine.passes, [&](const PassSite& s) { return s.work == list_work && s.tmpl == 1; });
+  EXPECT_NE(neutral(no_combine, frame_unit(*whole)), "") << "the combine removed";
+}
+
+Params many(std::uint32_t items, std::uint32_t declared, std::uint32_t calls) {
+  return {Value::u32(items), Value::u32(declared), Value::u32(calls)};
+}
+
+// A record call of several dispatches (Cost::dispatches) is one chunk whose worst single dispatch, fixed + unit x e, is
+// held within dispatch_ns; its estimate, the total, is dispatches x fixed + unit x e. 100 items at 10 us an item under
+// 322 us: 1 + 10 e <= 322 gives 32 items a chunk (four chunks) whether one dispatch or three is declared; declaring
+// three, the first chunk totals 3 + 320 us.
+TEST(DispatchBound, APassDeclaringSeveralDispatchesIsCutAgainstOneOfThem) {
+  Runs w;
+  const auto one = make(w, chain(*w.snapshot(), {{"t.many", many(100, 1, 1)}}), {{"dispatch_ns", 322'000}});
+  const auto three = make(w, chain(*w.snapshot(), {{"t.many", many(100, 3, 3)}}), {{"dispatch_ns", 322'000}});
+  ASSERT_TRUE(one->in.instance && three->in.instance);
+  const auto ones = sites_of(frame_unit(*one), "t.many", 0), threes = sites_of(frame_unit(*three), "t.many", 0);
+  ASSERT_EQ(ones.size(), 4u);
+  EXPECT_EQ(ones[0]->estimate_ps, us(1) + 32 * us(10));
+  ASSERT_EQ(threes.size(), 4u) << three->instance().print();
+  EXPECT_EQ(threes[0]->chunk, (Chunk{0, 32, 0, 4}));
+  EXPECT_EQ(threes[0]->estimate_ps, 3 * us(1) + 32 * us(10));
+  EXPECT_EQ(threes[3]->estimate_ps, 3 * us(1) + 4 * us(10));
+  // The combine declares one dispatch: estimated at its fixed term once.
+  EXPECT_EQ(sites_of(frame_unit(*three), "t.many", 1)[0]->estimate_ps, us(1));
+  // On apple_tile, finest chunk above the bound: the refusal names one dispatch of it (1 us + 8 x 10 us = 81 us), and
+  // 81 us is within a bound of 81 us.
+  Runs apple(DeviceClass::AppleTile);
+  const Graph g = chain(*apple.snapshot(), {{"t.many", many(100, 3, 3)}});
+  FixedResolver res(apple.td->device(), Answer::Keep);
+  const ResolvedPreset at = apple.preset({{"dispatch_ns", 81'000}});
+  const Planned p = plan_of(g, at, apple.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  const Instantiated fits = instantiate(apple.context(g, p.canonical, *p.plan, at, res));
+  ASSERT_TRUE(fits.instance) << fits.error;
+  const ResolvedPreset tight = apple.preset({{"dispatch_ns", 80'000}});
+  const Planned q = plan_of(g, tight, apple.r);
+  ASSERT_TRUE(q.plan) << q.error;
+  const Instantiated over = instantiate(apple.context(g, q.canonical, *q.plan, tight, res));
+  ASSERT_FALSE(over.instance);
+  ASSERT_TRUE(over.refusal);
+  EXPECT_EQ(over.refusal->kind, Refusal::Kind::DispatchBound);
+  EXPECT_EQ(over.refusal->estimate_ps, us(1) + 8 * us(10));
+}
+
+Params depth(std::uint32_t fixed_us, std::uint32_t declared, std::uint32_t units, bool flagged) {
+  return {Value::u32(fixed_us), Value::u32(declared), Value::u32(units), Value::u32(flagged ? 1 : 0)};
+}
+
+/// t.depth instantiated on apple_tile under `bound_ns`: the instance, or the refusal.
+Instantiated depth_at(Runs& apple, const Params& p, std::uint64_t bound_ns) {
+  const Graph g = chain(*apple.snapshot(), {{"t.depth", p}});
+  const ResolvedPreset pr = apple.preset({{"dispatch_ns", bound_ns}});
+  const Planned pl = plan_of(g, pr, apple.r);
+  EXPECT_TRUE(pl.plan) << pl.error;
+  if (!pl.plan) return {};
+  FixedResolver res(apple.td->device(), Answer::Keep);
+  return instantiate(apple.context(g, pl.canonical, *pl.plan, pr, res));
+}
+
+// The dispatch bound holds the worst single dispatch of a chunk's record call to dispatch_ns: one fixed term with the
+// chunk's unit and count terms. Totals (the site's estimate, which the list rule and a submission's size read) keep the
+// fixed term once a declared dispatch. Three dispatches of 3 ms are accepted at 8 ms on apple_tile and total 9 ms.
+TEST(DispatchBound, TheBoundHoldsOneDispatchAndTotalsCountEveryOne) {
+  Runs apple(DeviceClass::AppleTile);
+  const Instantiated three = depth_at(apple, depth(3'000, 3, 0, false), 8'000'000);
+  ASSERT_TRUE(three.instance) << three.error;
+  const auto sites = sites_of(three.instance->units.back(), "t.depth", 0);
+  ASSERT_EQ(sites.size(), 1u);
+  EXPECT_EQ(sites[0]->estimate_ps, 3 * us(3'000)) << "the total counts each declared dispatch's fixed term";
+}
+
+// One dispatch of 9 ms is refused at 8 ms on apple_tile as DispatchBound, naming 9 ms, however many are declared.
+TEST(DispatchBound, ASingleDispatchOverTheBoundIsRefusedNamingItsOwnFigure) {
+  Runs apple(DeviceClass::AppleTile);
+  const Instantiated over = depth_at(apple, depth(9'000, 3, 0, false), 8'000'000);
+  ASSERT_FALSE(over.instance);
+  ASSERT_TRUE(over.refusal);
+  EXPECT_EQ(over.refusal->kind, Refusal::Kind::DispatchBound);
+  EXPECT_EQ(over.refusal->estimate_ps, us(9'000)) << "the single-dispatch figure";
+  EXPECT_NE(over.error.find("estimated at 9000000 ns"), std::string::npos) << over.error;
+}
+
+// Count::per_dispatch: with three declared dispatches, a flagged count is charged three times in the total and once
+// in the bound test; an unflagged count once in both. Fixed 1 ms a dispatch, 2 ms of depth (2,000,000 units at 1 ns).
+TEST(DispatchBound, APerDispatchCountIsChargedOnceInTheBoundAndPerDispatchInTotals) {
+  Runs apple(DeviceClass::AppleTile);
+  for (const bool flagged : {false, true}) {
+    SCOPED_TRACE(flagged ? "flagged" : "unflagged");
+    const Instantiated in = depth_at(apple, depth(1'000, 3, 2'000'000, flagged), 8'000'000);
+    ASSERT_TRUE(in.instance) << in.error;
+    const auto sites = sites_of(in.instance->units.back(), "t.depth", 0);
+    ASSERT_EQ(sites.size(), 1u);
+    EXPECT_EQ(sites[0]->estimate_ps, 3 * us(1'000) + (flagged ? 3 : 1) * us(2'000));
+    const Instantiated over = depth_at(apple, depth(1'000, 3, 2'000'000, flagged), 2'500'000);
+    ASSERT_FALSE(over.instance);
+    ASSERT_TRUE(over.refusal);
+    EXPECT_EQ(over.refusal->estimate_ps, us(1'000) + us(2'000)) << "one fixed term and one depth";
+  }
+}
+
+// The declaration is in the plan's print only where it is not 1, so a plan of default declarations prints as before.
+TEST(DispatchBound, ThePlanPrintsADispatchCountOnlyWhereItIsNotOne) {
+  Runs w;
+  const Planned one = plan_of(chain(*w.snapshot(), {{"t.many", many(100, 1, 1)}}), w.preset(), w.r);
+  const Planned three = plan_of(chain(*w.snapshot(), {{"t.many", many(100, 3, 3)}}), w.preset(), w.r);
+  ASSERT_TRUE(one.plan && three.plan);
+  EXPECT_EQ(one.plan->print().find("dispatches"), std::string::npos) << one.plan->print();
+  EXPECT_NE(three.plan->print().find("cost 1000000+10000000/unit x3 dispatches"), std::string::npos) << three.plan->print();
+  // A declaration of no dispatch is refused by name.
+  const Planned none = plan_of(chain(*w.snapshot(), {{"t.many", many(100, 0, 0)}}), w.preset(), w.r);
+  EXPECT_FALSE(none.plan);
+  EXPECT_NE(none.error.find("declares 0 dispatches"), std::string::npos) << none.error;
+}
+
+// The over-count check (InstanceContext::count_dispatches, test-only): a record call that makes more dispatches than
+// its Cost declares fails the recording by name; as many as declared, or fewer, records. Without the check (production)
+// nothing is counted.
+TEST(DispatchBound, ARecordCallMakingMoreDispatchesThanDeclaredIsRefusedWhenCounted) {
+  Runs w;
+  for (const auto& [calls, counted, refused] :
+       {std::tuple{3u, true, false}, std::tuple{2u, true, false}, std::tuple{4u, true, true}, std::tuple{4u, false, false}}) {
+    auto m = make(w, chain(*w.snapshot(), {{"t.many", many(100, 3, calls)}}), {{"dispatch_ns", 322'000}});
+    ASSERT_TRUE(m->in.instance);
+    m->ctx.count_dispatches = counted;
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+    const std::string where = "calls " + std::to_string(calls) + (counted ? ", counted" : ", not counted");
+    if (refused) {
+      EXPECT_TRUE(out.empty()) << where;
+      EXPECT_NE(e.find("t.many#"), std::string::npos) << where << ": " << e;
+      EXPECT_NE(e.find("made 4 dispatches, and its Cost declares at most 3"), std::string::npos) << where << ": " << e;
+    } else {
+      EXPECT_FALSE(out.empty()) << where << ": " << e;
+      if (!out.empty()) EXPECT_EQ(all_completed(out), "") << where;
+    }
+    run.release();
+  }
+}
+
+TEST(DispatchBound, OnAppleTileAComputePassAboveTheBoundAtItsFinestCutIsRefusedByName) {
+  Runs apple(DeviceClass::AppleTile), vulkan;
+  // One row of t.rcost whose worst row holds 1,000 items is 1 + 1 + 100 us; the finest chunk of t.list is 1 + 80 us. The
+  // bound, 50 us, is above the placeholder estimates of t.fill and t.encode at 64 by 64 (12 us).
+  for (const auto& [kind, params, bound] : std::vector<std::tuple<std::string, Params, std::uint64_t>>{
+           {"t.rcost", costed(0, 64'000, 1'000), 50'000}, {"t.list", items(100), 50'000}}) {
+    const Graph g = chain(*apple.snapshot(), {{kind, params}});
+    const ResolvedPreset pr = apple.preset({{"dispatch_ns", bound}});
+    const Planned p = plan_of(g, pr, apple.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(apple.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(apple.context(g, p.canonical, *p.plan, pr, res));
+    EXPECT_FALSE(in.instance) << kind;
+    EXPECT_NE(in.error.find("dispatch_ns"), std::string::npos) << in.error;
+    EXPECT_NE(in.error.find(kind), std::string::npos) << in.error;
+    EXPECT_NE(in.error.find("'" + std::string(kind == "t.list" ? "items" : "main") + "'"), std::string::npos) << in.error;
+    // vulkan_core is not refused on that ground: the pass is cut as finely as it can be, and reported.
+    const auto m = make(vulkan, chain(*vulkan.snapshot(), {{kind, params}}), {{"dispatch_ns", bound}});
+    ASSERT_TRUE(m->in.instance);
+    ASSERT_FALSE(m->instance().reports.empty());
+    EXPECT_NE(m->instance().reports[0].find(kind), std::string::npos) << m->instance().reports[0];
+  }
+}
+
+// A regional work whose product is in parts cannot be cut by rows: refused on apple_tile only where the time rule would
+// cut it, never for being regional and in parts.
+TEST(DispatchBound, ARegionalWorkInPartsIsRefusedOnlyWhereTheTimeRuleWouldCutIt) {
+  Runs apple(DeviceClass::AppleTile), vulkan;
+  // 64 x 64 records of 4 bytes under a 4 KiB slot: four parts.
+  const auto graph = [](const World& w) {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef x = b.add("t.rbytes", reach(0), {{Input::of(b.add("t.fill", den1()))}});
+    b.picture(x);
+    return built(b.build());
+  };
+  const auto at = [&](const World& w, std::uint64_t bound) {
+    const Graph g = graph(w);
+    const ResolvedPreset pr = w.preset({{"slot_bytes_limit", 4096}, {"dispatch_ns", bound}});
+    const Planned p = plan_of(g, pr, w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    return p.plan ? instantiate(w.context(g, p.canonical, *p.plan, pr, res)) : Instantiated{};
+  };
+  // Within the bound whole (1 + 64 us): lowered whole, in parts, on both classes.
+  for (const World* w : {static_cast<const World*>(&apple), static_cast<const World*>(&vulkan)}) {
+    const Instantiated in = at(*w, 8'000'000);
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_TRUE(in.instance->reports.empty());
+    std::size_t parts = 0;
+    for (const SlotSite& x : in.instance->units.back().slots) parts = std::max<std::size_t>(parts, x.parts);
+    EXPECT_EQ(parts, 4u) << in.instance->print();
+  }
+  // Above it (17 us wants rows of 16): refused on apple_tile, by name; reported elsewhere.
+  const Instantiated refused = at(apple, 17'000);
+  EXPECT_FALSE(refused.instance);
+  EXPECT_NE(refused.error.find("t.rbytes"), std::string::npos) << refused.error;
+  EXPECT_NE(refused.error.find("in parts"), std::string::npos) << refused.error;
+  const Instantiated reported = at(vulkan, 17'000);
+  ASSERT_TRUE(reported.instance) << reported.error;
+  ASSERT_EQ(reported.instance->reports.size(), 1u);
+  EXPECT_NE(reported.instance->reports[0].find("in parts"), std::string::npos) << reported.instance->reports[0];
+  // With no slot limit the same work is whole, so the time rule cuts it into a run of one node; what the instance laid
+  // out for its product (Sizes::output_bytes, written before the cut) is still the whole product's bytes.
+  {
+    const Graph g = graph(apple);
+    const ResolvedPreset pr = apple.preset({{"dispatch_ns", 17'000}});
+    const Planned p = plan_of(g, pr, apple.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(apple.td->device(), Answer::Keep);
+    const Instantiated cut = instantiate(apple.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_TRUE(cut.instance) << cut.error;
+    const Unit& u = cut.instance->units.back();
+    ASSERT_EQ(u.runs.size(), 1u) << cut.instance->print();
+    EXPECT_EQ(u.runs[0].run, RunSite::kAlone);
+    EXPECT_EQ(u.runs[0].bands, 4u);
+    const Work& work = cut.instance->works[u.runs[0].works[0]];
+    EXPECT_EQ(work.sizes.output_bytes, (std::vector<std::vector<std::uint64_t>>{{64u * 64 * 4}, {}}));
+    ASSERT_EQ(work.sizes.link_output_bytes.size(), 1u);
+    EXPECT_EQ(work.sizes.link_output_bytes.back(), work.sizes.output_bytes);
+  }
+}
+
+// An ids-only production (a shadow: the main product is read, its ids are still demanded) writes the main product at
+// this frame's own split, not the stored product's: whether the time rule may cut it by rows is judged on that split.
+// Stored whole (its capacity at 16, 4 KiB), read by a frame that counts 64 (16 KiB under a 4 KiB slot limit): the
+// shadow's own main product is in four parts, so it is not cut into a run of one node, and the bound it cannot hold is
+// reported.
+TEST(DispatchBound, AShadowProductionIsJudgedInPartsAtItsOwnSplitNotTheStoredOne) {
+  Runs w;
+  NodeKind k = reaching("t.rshadow");
+  k.params = {};
+  k.reach = nullptr;
+  k.reuse = Reuse::Shared;
+  k.ids = true;
+  w.r.add_kind(std::move(k));
+  Implementation i = impl("t.rshadow", "t.rshadow", "", {"t.readback8", "t.ids", {}},
+                          [](std::span<const NodeShape> s, const PlanContext& c) {
+                            Fragment f = generic(s, c);
+                            f.passes[0].cost = Cost{1'000'000, 1'000'000, {}};  // 1 us and 1 us a row
+                            f.capacities = {"n"};
+                            return f;
+                          });
+  i.exec.regional = true;
+  i.exec.outputs = [](const SizeContext& c) {
+    return std::vector<std::vector<std::uint64_t>>{{c.learned[0].value_or(16) * 256}, {0}};
+  };
+  add(w.r, std::move(i));
+  line(w.r, "t.rshadow", {"t.rshadow"});
+  const auto graph = [&](bool ids) {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef x = b.add("t.rshadow", {}, {{Input::of(b.add("t.fill", den1()))}});
+    b.picture(x);
+    if (ids) b.root(RootKind::Ids, x);
+    return built(b.build());
+  };
+  LocalResolver res(w.td->device(), w.td->device().derivedBudget());
+  // Produced and stored whole, with no bound.
+  const Graph g0 = graph(false);
+  const ResolvedPreset p0 = w.preset({{"slot_bytes_limit", 4096}});
+  const Planned pl0 = plan_of(g0, p0, w.r);
+  ASSERT_TRUE(pl0.plan) << pl0.error;
+  const InstanceContext c0 = w.context(g0, pl0.canonical, *pl0.plan, p0, res);
+  const Instantiated made = instantiate(c0);
+  ASSERT_TRUE(made.instance) << made.error;
+  LocalCapacityTable big;
+  for (const CapacityId& id : made.instance->capacities)
+    if (id.kind == "t.rshadow" && id.role == "n") big.learn(id, 64);
+  ASSERT_EQ(big.size(), 1u);
+  Runner run(*w.td);
+  std::string e;
+  ASSERT_FALSE(run.run(*made.instance, c0, &e).empty()) << e;
+  // Read, with its ids demanded, under the same slot limit and a bound that wants rows of 16.
+  const Graph g1 = graph(true);
+  const ResolvedPreset p1 = w.preset({{"slot_bytes_limit", 4096}, {"dispatch_ns", 17'000}});
+  const Planned pl1 = plan_of(g1, p1, w.r);
+  ASSERT_TRUE(pl1.plan) << pl1.error;
+  const Instantiated read = instantiate(w.context(g1, pl1.canonical, *pl1.plan, p1, res, nullptr, &big));
+  ASSERT_TRUE(read.instance) << read.error;
+  const Instance& I = *read.instance;
+  std::optional<std::uint32_t> node;
+  for (std::uint32_t v = 0; v < pl1.plan->nodes.size(); ++v)
+    if (pl1.plan->nodes[v].shape.kind == "t.rshadow") node = v;
+  ASSERT_TRUE(node);
+  ASSERT_EQ(I.answers[*pl1.plan->nodes[*node].main].answer, Answer::Read) << I.print();
+  const Unit& u = I.units.back();
+  std::optional<std::uint32_t> shadow;
+  for (std::uint32_t wk : u.works)
+    if (I.works[wk].node == *node && I.works[wk].shadow) shadow = wk;
+  ASSERT_TRUE(shadow) << I.print();
+  std::size_t own_parts = 0;
+  for (std::size_t sl = 0; sl < u.labels.slots.size(); ++sl)
+    if (u.labels.slots[sl].find("t.rshadow#" + std::to_string(*node) + ".shadow.t.readback8") != std::string::npos) ++own_parts;
+  EXPECT_EQ(own_parts, 4u) << "the shadow's main product, at this frame's split\n" << I.print();
+  for (const RunSite& x : u.runs)
+    EXPECT_EQ(std::count(x.works.begin(), x.works.end(), *shadow), 0) << "no rows over parts\n" << I.print();
+  bool reported = false;
+  for (const std::string& r : I.reports) reported |= r.find("t.rshadow") != std::string::npos && r.find("in parts") != std::string::npos;
+  EXPECT_TRUE(reported) << I.print();
+  run.release();
+}
+
+TEST(DispatchBound, OnAppleTileAComputePassWithNoEstimateIsRefusedWhenLowered) {
+  Runs apple(DeviceClass::AppleTile), vulkan;
+  const Graph g = chain(*apple.snapshot(), {{"t.nocost", reach(0)}});
+  const Planned p = plan_of(g, apple.preset(), apple.r);
+  ASSERT_FALSE(p.plan);
+  EXPECT_NE(p.error.find("t.nocost"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("'main'"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("no estimate"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("dispatch_ns"), std::string::npos) << p.error;
+  // vulkan_core holds no bound by default, and with one it does not refuse: the pass is lowered uncut and reported.
+  EXPECT_TRUE(plan_of(chain(*vulkan.snapshot(), {{"t.nocost", reach(0)}}), vulkan.preset(), vulkan.r).plan);
+  const auto m = make(vulkan, chain(*vulkan.snapshot(), {{"t.nocost", reach(0)}}), {{"dispatch_ns", 8'000'000}});
+  ASSERT_TRUE(m->in.instance);
+  ASSERT_EQ(m->instance().reports.size(), 1u);
+  EXPECT_NE(m->instance().reports[0].find("no estimate"), std::string::npos) << m->instance().reports[0];
+}
+
+TEST(DispatchBound, ARenderPassIsReportedAgainstTheBoundAndNotRefused) {
+  Runs apple(DeviceClass::AppleTile);
+  // No estimate: lowered, and reported.
+  const auto bare = make(apple, chain(*apple.snapshot(), {{"t.draw.bare", items(4)}}));
+  ASSERT_TRUE(bare->in.instance);
+  ASSERT_EQ(bare->instance().reports.size(), 1u);
+  EXPECT_NE(bare->instance().reports[0].find("'draw'"), std::string::npos) << bare->instance().reports[0];
+  EXPECT_NE(bare->instance().reports[0].find("no estimate"), std::string::npos) << bare->instance().reports[0];
+  // Above the bound at its finest chunk (1 + 100 us an item against 50 us): cut item by item, and reported.
+  const auto over = make(apple, chain(*apple.snapshot(), {{"t.draw", items(4)}}), {{"dispatch_ns", 50'000}});
+  ASSERT_TRUE(over->in.instance);
+  EXPECT_EQ(sites_of(frame_unit(*over), "t.draw", 0).size(), 4u);
+  ASSERT_EQ(over->instance().reports.size(), 1u);
+  EXPECT_NE(over->instance().reports[0].find("'draw'"), std::string::npos) << over->instance().reports[0];
+  // Within it: cut into the fewest chunks, a later chunk loading what an earlier one drew.
+  const auto within = make(apple, chain(*apple.snapshot(), {{"t.draw", items(4)}}), {{"dispatch_ns", 250'000}});
+  ASSERT_TRUE(within->in.instance);
+  EXPECT_TRUE(within->instance().reports.empty());
+  EXPECT_EQ(sites_of(frame_unit(*within), "t.draw", 0).size(), 2u);
+  EXPECT_EQ(check_unit(frame_unit(*within), apple.cls), "");
+}
+
+TEST(DispatchBound, AMalformedCutAxisIsRefusedByNameWhenLowered) {
+  Runs w;
+  for (const auto& [kind, what] : std::vector<std::pair<std::string, std::string>>{
+           {"t.badcut.regional", "regional"},
+           {"t.badcut.extent", "names no work count"},
+           {"t.badcut.finest", "finest chunk of 0"},
+           {"t.badcut.combine", "combine"}}) {
+    const Planned p = plan_of(chain(*w.snapshot(), {{kind, reach(0)}}), w.preset(), w.r);
+    EXPECT_FALSE(p.plan) << kind;
+    EXPECT_NE(p.error.find(kind), std::string::npos) << p.error;
+    EXPECT_NE(p.error.find(what), std::string::npos) << kind << ": " << p.error;
+  }
+}
+
+// A registry that never registered the graph tuning still holds apple_tile's bound: an absent dispatch_ns there is the
+// class's default (kAppleTileDispatchNs), the value resolution would give, not "no bound".
+TEST(DispatchBound, OnAppleTileAnAbsentDispatchNsIsTheClassDefault) {
+  ExecOptions o = Runs::options(true, true);
+  o.tuning = false;
+  World w(false, DeviceClass::AppleTile, o);
+  register_run_kinds(w.r);
+  // The worst row holds 2,000 items: 1 us + r * (1 + 200) us <= 8 ms takes 39 rows, so two chunks of 64 rows.
+  const auto m = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0, 100'000, 2'000)}}));
+  ASSERT_TRUE(m->in.instance);
+  EXPECT_TRUE(m->p.plan->context.tuning.empty()) << "no tuning field is registered";
+  const Unit& u = frame_unit(*m);
+  ASSERT_EQ(u.runs.size(), 1u) << m->instance().print();
+  EXPECT_EQ(u.runs[0].run, RunSite::kAlone);
+  EXPECT_EQ(u.runs[0].band_rows, 39u);
+  for (const PassSite* s : sites_of(u, "t.rcost")) EXPECT_LE(s->estimate_ps, kAppleTileDispatchNs * 1000);
+  // Above the default at its finest cut (one row of 1 + 1 + 10,000 us): refused by name.
+  const auto over = chain(*w.snapshot(), {{"t.rcost", costed(0, 6'400'000, 100'000)}});
+  const ResolvedPreset pr = w.preset();
+  const Planned p = plan_of(over, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(w.context(over, p.canonical, *p.plan, pr, res));
+  EXPECT_FALSE(in.instance);
+  EXPECT_NE(in.error.find("dispatch_ns 8000000"), std::string::npos) << in.error;
+}
+
+// A node sizes its own work quanta from the bound the cut holds it to (SizeContext::dispatch_bound_ps), never from a
+// tuning value of its own: apple_tile with dispatch_ns given (the default's value, and another), apple_tile with no
+// tuning registered (the class default), and vulkan_core, which holds none by default.
+TEST(DispatchBound, SizesSeesTheBoundTheCutUses) {
+  struct Case {
+    DeviceClass cls;
+    bool tuning;
+    std::vector<std::pair<std::string, std::uint64_t>> given;
+    std::uint64_t bound_ps;
+  };
+  for (const Case& c : std::vector<Case>{{DeviceClass::AppleTile, true, {{"dispatch_ns", 8'000'000}}, us(8'000)},
+                                         {DeviceClass::AppleTile, true, {{"dispatch_ns", 3'000'000}}, us(3'000)},
+                                         {DeviceClass::AppleTile, false, {}, us(8'000)},
+                                         {DeviceClass::VulkanCore, true, {}, 0}}) {
+    auto seen = std::make_shared<std::vector<std::uint64_t>>();
+    ExecOptions o;
+    o.tuning = c.tuning;
+    o.wrap = [seen](const std::string& id, Executable& e) {
+      if (id != "t.blur") return;
+      e.sizes = [seen, sizes = e.sizes](const SizeContext& x) {
+        seen->push_back(x.dispatch_bound_ps);
+        return sizes ? sizes(x) : Sizes{};
+      };
+    };
+    World w(false, c.cls, o);
+    const auto m = make(w, chain(*w.snapshot(), {{"t.blur", radius(1)}}), c.given);
+    ASSERT_TRUE(m->in.instance);
+    const std::string where = std::string(c.cls == DeviceClass::AppleTile ? "apple_tile" : "vulkan_core") +
+                              (c.tuning ? "" : ", no tuning registered") +
+                              (c.given.empty() ? "" : ", dispatch_ns " + std::to_string(c.given[0].second));
+    ASSERT_EQ(*seen, std::vector<std::uint64_t>{c.bound_ps}) << where << ": sized once, handed the cut's bound";
+    // The cut holds the same bound: one row of t.rcost at 1 + 1 + 10,000 us is above it on apple_tile, and its
+    // refusal names the bound.
+    register_run_kinds(w.r);
+    const Graph over = chain(*w.snapshot(), {{"t.rcost", costed(0, 6'400'000, 100'000)}});
+    const ResolvedPreset pr = w.preset(c.given);
+    const Planned p = plan_of(over, pr, w.r);
+    ASSERT_TRUE(p.plan) << where << ": " << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(w.context(over, p.canonical, *p.plan, pr, res));
+    if (!c.bound_ps) {
+      EXPECT_TRUE(in.instance) << where << ": " << in.error;
+      continue;
+    }
+    ASSERT_TRUE(in.refusal) << where << ": " << in.error;
+    EXPECT_EQ(in.refusal->bound_ps, c.bound_ps) << where;
+  }
+}
+
+// A node that cuts its own work along Axis::Band, each band an indirect dispatch whose groups an earlier pass of the
+// unit writes (engine.view3d's resolve tail, as the advisor sizes it): its `sizes` counts the work one band may hold at
+// most (the largest page, which the argument writer clamps to), and the lowering estimates each band's dispatch from
+// that declared count: once per repetition, never summed over the bands, never at 0, with no margin (the pass has no
+// axis of its own, so the count's total is the one dispatch's work). It is neither cut by rows nor cut again; above the
+// bound on apple_tile it is refused, typed DispatchBound.
+TEST(DispatchBound, AnIndirectDispatchPerBandIsEstimatedOncePerBandAtItsDeclaredMaximum) {
+  const auto add_paged = [](Registry& r) {
+    NodeKind k = reaching("t.paged");
+    k.params = {u32("bands"), u32("page")};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl("t.paged", "t.paged", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("args")};
+      f.passes = {pass("args", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                  pass("resolve", gpu::PassKind::Compute,
+                       {use(SlotRef::own(0), R, gpu::kStageIndirect), use(SlotRef::input(0), R, kC),
+                        use(SlotRef::output(), W, kC, 0, true)},
+                       Axis::Band)};
+      f.passes[0].cost = Cost{1'000'000, 0, {}};
+      f.passes[1].cost = Cost{2'000'000, 0, {{"page", 10'000}}};  // 2 us, and 10 ns a texel of its band's page
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.bands = c.nodes[0]->params[0].u;
+      // The largest page any band may hold (the argument writer's clamp), not the pages' sum.
+      z.counts = {{"page", c.nodes[0]->params[1].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.paged", {"t.paged"});
+  };
+  const auto paged = [](std::uint32_t bands, std::uint32_t page) { return Params{Value::u32(bands), Value::u32(page)}; };
+  for (const DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    Runs w(cls);
+    add_paged(w.r);
+    // Five bands of at most 100,000 texels: 2 us + 1,000 us a band, within a bound of 2 ms.
+    const auto m = make(w, chain(*w.snapshot(), {{"t.paged", paged(5, 100'000)}}), {{"dispatch_ns", 2'000'000}});
+    ASSERT_TRUE(m->in.instance);
+    const Unit& u = frame_unit(*m);
+    EXPECT_TRUE(u.runs.empty()) << "no rows cut";
+    EXPECT_TRUE(m->instance().reports.empty()) << m->instance().reports[0];
+    const auto bands = sites_of(u, "t.paged", 1);
+    ASSERT_EQ(bands.size(), 5u) << "one dispatch per band, none cut again\n" << m->instance().print();
+    for (std::size_t k = 0; k < bands.size(); ++k) {
+      EXPECT_EQ(bands[k]->repetition, k);
+      EXPECT_EQ(bands[k]->count, 5u);
+      EXPECT_EQ(bands[k]->chunk.count, 1u);
+      EXPECT_TRUE(bands[k]->estimated);
+      EXPECT_EQ(bands[k]->estimate_ps, us(2) + us(1'000)) << "band " << k;
+    }
+    for (const PassCut& c : m->instance().works[bands[0]->work].cuts) EXPECT_EQ(c.axis, PassCut::Axis::None);
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    // A band above the bound: refused on apple_tile, typed, with the band's estimate; reported elsewhere.
+    const Graph over = chain(*w.snapshot(), {{"t.paged", paged(5, 300'000)}});
+    const ResolvedPreset pr = w.preset({{"dispatch_ns", 2'000'000}});
+    const Planned p = plan_of(over, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(w.context(over, p.canonical, *p.plan, pr, res));
+    if (cls == DeviceClass::VulkanCore) {
+      ASSERT_TRUE(in.instance) << in.error;
+      EXPECT_EQ(in.instance->reports.size(), 1u);
+      continue;
+    }
+    ASSERT_FALSE(in.instance);
+    ASSERT_TRUE(in.refusal) << in.error;
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound);
+    EXPECT_EQ(in.refusal->pass, 1u);
+    EXPECT_EQ(in.refusal->estimate_ps, us(2) + us(3'000));
+    EXPECT_EQ(in.refusal->bound_ps, us(2'000));
+  }
+}
+
+// Every refusal of the lowering is typed Defect and names its node, whatever the text: a compute pass with no estimate
+// on apple_tile, each malformed cut axis, two passes naming one combine, each regional misdeclaration, and a fused
+// form's fragment (its node: its last link).
+TEST(LoweringRefusals, CostAndCutAxisRefusalsAreDefectsNamingTheirNode) {
+  {
+    Runs apple(DeviceClass::AppleTile);
+    const Planned p = plan_of(chain(*apple.snapshot(), {{"t.nocost", reach(0)}}), apple.preset(), apple.r);
+    defect_at(p, node_of(p, "t.nocost"), "t.nocost on apple_tile");
+  }
+  Runs w;
+  for (const char* kind : {"t.badcut.regional", "t.badcut.extent", "t.badcut.finest", "t.badcut.combine",
+                           "t.badcut.twocombines"}) {
+    const Planned p = plan_of(chain(*w.snapshot(), {{kind, reach(0)}}), w.preset(), w.r);
+    defect_at(p, node_of(p, kind), kind);
+  }
+}
+
+TEST(LoweringRefusals, RegionalMisdeclarationsAreDefectsNamingTheirNode) {
+  for (const char* kind : {"t.rbad.axis", "t.rbad.judged", "t.rbad.render", "t.rbad.twice"}) {
+    Runs w;
+    const Planned p = plan_of(chain(*w.snapshot(), {{"t.blur", radius(1)}, {kind, reach(0)}}), w.preset(), w.r);
+    defect_at(p, node_of(p, kind), kind);
+  }
+}
+
+TEST(LoweringRefusals, AFusedFormsFragmentRefusalIsADefectNamingItsLastLink) {
+  World w;
+  // A fused form whose fragment declares a cut axis with no extent.
+  fused(w.r, "t.fuse.badcut", {{"t.tint", "t.tint", 0}, {"t.offset", "t.offset", 0}}, true, nullptr, false, false,
+        [](const std::string&, Executable& e) {
+          e.plan = [plan = e.plan](std::span<const NodeShape> s, const PlanContext& c) {
+            Fragment f = plan(s, c);
+            f.passes[0].cut = CutAxis{"", 1, std::nullopt};
+            return f;
+          };
+        });
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}}), w.preset(), w.r);
+  defect_at(p, node_of(p, "t.offset"), "t.fuse.badcut");
+}
+
+// The frame loop routes a refusal by its type, never by its text: a dispatch above the bound at its finest chunk on
+// apple_tile is DispatchBound, naming its node and pass template with its estimate at that chunk and the bound; so is a
+// regional work in parts that the time rule would cut (its finest chunk is the whole raster).
+TEST(Refusals, AboveTheBoundIsTypedDispatchBoundWithItsNodePassAndBothFigures) {
+  Runs apple(DeviceClass::AppleTile);
+  const auto node_of = [](const Plan& p, const std::string& kind) {
+    for (std::uint32_t v = 0; v < p.nodes.size(); ++v)
+      if (p.nodes[v].shape.kind == kind) return v;
+    return Refusal::kUnknown;
+  };
+  // t.rcost: one row whose worst holds 1,000 items, 1 + 1 + 100 us; t.list: its finest chunk of 8 items, 1 + 80 us.
+  for (const auto& [kind, params, estimate] : std::vector<std::tuple<std::string, Params, std::uint64_t>>{
+           {"t.rcost", costed(0, 64'000, 1'000), us(102)}, {"t.list", items(100), us(81)}}) {
+    const Graph g = chain(*apple.snapshot(), {{kind, params}});
+    const ResolvedPreset pr = apple.preset({{"dispatch_ns", 50'000}});
+    const Planned p = plan_of(g, pr, apple.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(apple.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(apple.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_FALSE(in.instance) << kind;
+    ASSERT_TRUE(in.refusal) << kind;
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound) << kind;
+    EXPECT_EQ(in.refusal->node, node_of(*p.plan, kind)) << kind;
+    EXPECT_EQ(in.refusal->pass, 0u) << kind;
+    EXPECT_EQ(in.refusal->estimate_ps, estimate) << kind;
+    EXPECT_EQ(in.refusal->bound_ps, us(50)) << kind;
+  }
+  // t.rbytes in four parts under a 4 KiB slot, which 17 us would cut into rows of 16: its whole pass, 1 + 64 us.
+  GraphBuilder b(*apple.snapshot());
+  b.picture(b.add("t.rbytes", reach(0), {{Input::of(b.add("t.fill", den1()))}}));
+  const Graph g = built(b.build());
+  const ResolvedPreset pr = apple.preset({{"slot_bytes_limit", 4096}, {"dispatch_ns", 17'000}});
+  const Planned p = plan_of(g, pr, apple.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(apple.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(apple.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_FALSE(in.instance);
+  ASSERT_TRUE(in.refusal);
+  EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound);
+  EXPECT_EQ(in.refusal->node, node_of(*p.plan, "t.rbytes"));
+  EXPECT_EQ(in.refusal->pass, 0u);
+  EXPECT_EQ(in.refusal->estimate_ps, us(65));
+  EXPECT_EQ(in.refusal->bound_ps, us(17));
+}
+
+// A combine is handed the extent and count of the one pass it combines: two passes naming the same combine are refused
+// by name, both named, rather than the later silently taking it.
+TEST(DispatchBound, TwoPassesNamingOneCombineAreRefusedByName) {
+  Runs w;
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.badcut.twocombines", reach(0)}}), w.preset(), w.r);
+  ASSERT_FALSE(p.plan);
+  EXPECT_NE(p.error.find("t.badcut.twocombines"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("'main'"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("'more'"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("'combine'"), std::string::npos) << p.error;
+}
+
+TEST(DispatchBound, DispatchNsMovesThePlansMemoKeyAndNoOtherKey) {
+  const auto g = [](const RegistrySnapshot& r) {
+    return chain(r, {{"t.blur", radius(1)}, {"t.tint_shared", tint(0.2f)}, {"t.blur", radius(2)}});
+  };
+  Runs w(DeviceClass::AppleTile);
+  const ResolvedPreset a = w.preset(), b = w.preset({{"dispatch_ns", 1'000'000}});
+  EXPECT_EQ(a.key, b.key) << "tuning, outside the preset key";
+  EXPECT_NE(tuning_hash(a), tuning_hash(b));
+  const Graph x = g(*w.snapshot());
+  EXPECT_NE(plan_key(canonical(x).shape, a, *w.snapshot()), plan_key(canonical(x).shape, b, *w.snapshot()));
+  const auto ma = make(w, g(*w.snapshot()), {}, Answer::Publish);
+  const auto mb = make(w, g(*w.snapshot()), {{"dispatch_ns", 1'000'000}}, Answer::Publish);
+  ASSERT_TRUE(ma->in.instance && mb->in.instance);
+  EXPECT_EQ(frame_key(ma->g), frame_key(mb->g));
+  for (std::size_t q = 0; q < ma->instance().answers.size(); ++q)
+    if (ma->instance().answers[q].asked) EXPECT_EQ(ma->instance().answers[q].key, mb->instance().answers[q].key) << q;
+}
+
+// The brackets of a unit's Timestamp passes, as consecutive pairs: per pair, the Work passes between its two stamps.
+std::vector<std::vector<std::uint32_t>> brackets(const Unit& u) {
+  std::vector<std::vector<std::uint32_t>> out;
+  bool open = false;
+  for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+    if (u.passes[p].kind == PassSite::Kind::Timestamp) {
+      if (!open) out.emplace_back();
+      open = !open;
+    } else if (open && u.passes[p].kind == PassSite::Kind::Work) {
+      out.back().push_back(p);
+    }
+  }
+  EXPECT_FALSE(open) << "a bracket left open";
+  return out;
+}
+
+// graph-check's case (f) compares one dispatch's estimate with its measured time, so it needs a timestamp pair around
+// each dispatch: with InstanceContext::time_each_dispatch, t.list cut into four chunks gives four intervals of one
+// chunk each (and its combine one of its own); without it, `timed` brackets the node's five passes as one interval,
+// as it always has, and an instance with neither holds no timestamp.
+TEST(DispatchBound, TimeEachDispatchBracketsEveryChunkOnItsOwnAndTimedStillBracketsTheNode) {
+  Runs w;
+  const auto list_passes = [](const Made& m, const std::vector<std::uint32_t>& b) {
+    std::size_t n = 0;
+    for (std::uint32_t p : b) n += frame_unit(m).labels.passes[p].rfind("t.list#", 0) == 0;
+    return n;
+  };
+  // Off, under `timed`: today's one interval around the node.
+  const auto node = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 330'000}, {"timed", 1}});
+  ASSERT_TRUE(node->in.instance);
+  ASSERT_EQ(sites_of(frame_unit(*node), "t.list", 0).size(), 4u) << node->instance().print();
+  std::vector<std::vector<std::uint32_t>> b = brackets(frame_unit(*node));
+  std::size_t holding = 0;
+  for (const auto& x : b)
+    if (list_passes(*node, x)) {
+      ++holding;
+      EXPECT_EQ(x.size(), 5u) << "four chunks and the combine, together";
+    }
+  EXPECT_EQ(holding, 1u) << node->instance().print();
+  // Neither: no timestamp at all.
+  const auto plain = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 330'000}});
+  ASSERT_TRUE(plain->in.instance);
+  EXPECT_TRUE(brackets(frame_unit(*plain)).empty());
+  // On, with or without `timed`: one interval per dispatch, each holding that dispatch alone.
+  for (const std::uint64_t timed : {0u, 1u}) {
+    auto m = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 330'000}, {"timed", timed}});
+    m->ctx.time_each_dispatch = true;
+    m->in = instantiate(m->ctx);
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    const Unit& u = frame_unit(*m);
+    b = brackets(u);
+    std::size_t chunks = 0, combines = 0, work = 0;
+    for (const auto& x : b) {
+      ASSERT_EQ(x.size(), 1u) << "timed " << timed << ": a bracket of one dispatch\n" << m->instance().print();
+      if (list_passes(*m, x)) (u.passes[x[0]].tmpl == 0 ? chunks : combines) += 1;
+    }
+    for (std::size_t p = 0; p < u.passes.size(); ++p)
+      work += u.passes[p].kind == PassSite::Kind::Work && u.graph.passes[p].kind != gpu::PassKind::Copy &&
+              u.graph.passes[p].kind != gpu::PassKind::Fill;
+    EXPECT_EQ(chunks, 4u) << "timed " << timed;
+    EXPECT_EQ(combines, 1u) << "timed " << timed;
+    EXPECT_EQ(b.size(), work) << "timed " << timed << ": every dispatch of the unit, t.fill's and t.encode's too";
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    // Recorded and completed on the trace device, each pair gives an interval.
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+    ASSERT_FALSE(out.empty()) << e;
+    EXPECT_EQ(all_completed(out), "");
+    const gpu::Recording& rec = *run.recordings.back();
+    std::size_t intervals = 0;
+    for (std::uint32_t p = 0; p + 2 < u.passes.size(); ++p)
+      if (u.passes[p].kind == PassSite::Kind::Timestamp && u.passes[p + 2].kind == PassSite::Kind::Timestamp) {
+        const std::optional<std::uint64_t> a = rec.timestamp(p), z = rec.timestamp(p + 2);
+        intervals += a && z && *z > *a;
+      }
+    EXPECT_EQ(intervals, work) << "timed " << timed;
+    run.release();
+  }
+}
+
+// The stamp-free calibration's brackets (dispatch_timing.h, run_times): with InstanceContext::time_each_pass, one pair
+// around each pass template's consecutive dispatches within a node, nothing inside (t.list's four chunks together, its
+// combine on its own); with ::empty_bracket, a pair with nothing between opens the unit (Unit::empty_bracket); with
+// ::bracket_only, only the works it accepts are bracketed. The unit still passes L5, and every chunk's estimate is
+// its columns priced (PassCut::charged).
+TEST(DispatchBound, TimeEachPassBracketsEachTemplatesDispatchesOnceAndTheEmptyPairOpensTheUnit) {
+  Runs w;
+  for (const bool only : {false, true}) {
+    auto m = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 330'000}});
+    m->ctx.time_each_pass = true;
+    m->ctx.empty_bracket = true;
+    if (only) m->ctx.bracket_only = [](const Work& x) { return x.implementation == "t.list"; };
+    m->in = instantiate(m->ctx);
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    const Unit& u = frame_unit(*m);
+    EXPECT_EQ(u.empty_bracket, 0);
+    ASSERT_GE(u.passes.size(), 2u);
+    EXPECT_EQ(u.passes[0].kind, PassSite::Kind::Timestamp);
+    EXPECT_EQ(u.passes[1].kind, PassSite::Kind::Timestamp);
+    const std::vector<std::vector<std::uint32_t>> b = brackets(u);
+    ASSERT_FALSE(b.empty());
+    EXPECT_TRUE(b[0].empty()) << "the empty pair first";
+    std::vector<std::size_t> list;  // the brackets holding t.list's passes: their sizes
+    std::size_t others = 0;
+    for (std::size_t k = 1; k < b.size(); ++k) {
+      if (u.labels.passes[b[k][0]].rfind("t.list#", 0) == 0) {
+        list.push_back(b[k].size());
+        for (std::uint32_t p : b[k]) EXPECT_EQ(u.passes[p].tmpl, u.passes[b[k][0]].tmpl) << "one template a bracket";
+      } else {
+        ++others;
+      }
+    }
+    EXPECT_EQ(list, (std::vector<std::size_t>{4, 1})) << "only " << only << ": the four chunks, then the combine\n"
+                                                       << m->instance().print();
+    EXPECT_EQ(others == 0, only) << "bracket_only leaves t.fill and t.encode unbracketed";
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    for (const PassSite& s : u.passes) {
+      if (s.kind != PassSite::Kind::Work || !s.estimated) continue;
+      const Work& work = m->instance().works[s.work];
+      const PassCut& c = work.cuts[s.tmpl];
+      const std::vector<std::uint64_t> cols = c.charged(s.units);
+      std::uint64_t priced = c.fixed_ps * cols[0] + c.unit_ps * cols[1];
+      for (std::size_t k = 0; k < c.terms.size(); ++k) priced += c.terms[k].coefficient * cols[2 + k];
+      EXPECT_EQ(priced, s.estimate_ps) << work.implementation << " " << s.tmpl;
+      EXPECT_EQ(c.charged(s.units, 1)[0], 1u);
+    }
+  }
+  // Off, nothing moves: no empty pair, and today's brackets.
+  const auto plain = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 330'000}});
+  EXPECT_EQ(frame_unit(*plain).empty_bracket, -1);
+  EXPECT_TRUE(brackets(frame_unit(*plain)).empty());
+}
+
+// A per-dispatch count is charged once a dispatch: t.depth's "depth" column is its depth times the dispatches charged,
+// whatever the chunk's units, as the fixed term's is the dispatches.
+TEST(DispatchBound, APerDispatchCountsColumnIsItsDepthTimesTheDispatches) {
+  PassCut c;
+  c.axis = PassCut::Axis::Own;
+  c.extent = 100;
+  c.fixed_ps = 1'000;
+  c.dispatches = 3;
+  c.terms = {{1'000, 5'010, 5'010, true}, {7, 100, 1, false}};
+  for (const std::uint64_t units : {1u, 35u}) {
+    EXPECT_EQ(c.charged(units), (std::vector<std::uint64_t>{3, units, 3 * 5'010, units})) << units;
+    EXPECT_EQ(c.charged(units, 1), (std::vector<std::uint64_t>{1, units, 5'010, units})) << units;
+    EXPECT_EQ(c.at(units), 3 * 1'000 + 3 * 5'010 * 1'000 + 7 * units);
+  }
+}
+
+// ---- Acceptance: today's graphs on apple_tile at the default bound ------------------------------------------------
+
+// Today's graphs over the stand-ins, at 1080p, 1440p and 4K, at 1 and 8 steps, on apple_tile at its default bound (8
+// ms): nothing is refused, and every cut is output-neutral against the whole lowering. (The motion composite's half is
+// cpp/render/regions' composite_test.)
+TEST(DispatchBound, TodaysGraphsOnAppleTileAtTheDefaultBoundAreNeverRefusedAndEveryCutIsNeutral) {
+  for (const auto [width, height] : {std::pair{1920u, 1080u}, std::pair{2560u, 1440u}, std::pair{3840u, 2160u}})
+    for (const std::uint32_t steps : {1u, 8u})
+      for (const bool three : {false, true}) {
+        World w(true, DeviceClass::AppleTile);
+        w.width = width, w.height = height;
+        const Graph g = built(three ? today_3d(*w.snapshot(), steps) : today_2d(*w.snapshot()));
+        const std::string where = std::string(three ? "3d" : "2d") + " " + std::to_string(width) + "x" +
+                                  std::to_string(height) + " steps " + std::to_string(steps);
+        const auto inst = [&](const std::vector<std::pair<std::string, std::uint64_t>>& tuning, Instantiated& out) {
+          const ResolvedPreset pr = w.preset(tuning, steps);
+          ASSERT_EQ(pr.tuning("dispatch_ns"), tuning.empty() ? 8'000'000u : 25'000'000u);
+          const Planned p = plan_of(g, pr, w.r);
+          ASSERT_TRUE(p.plan) << where << ": " << p.error;
+          FixedResolver res(w.td->device(), Answer::Keep);
+          InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+          ctx.reuse_scratch = false;
+          out = instantiate(ctx);
+          ASSERT_TRUE(out.instance) << where << ": " << out.error;
+        };
+        Instantiated cut, whole;
+        ASSERT_NO_FATAL_FAILURE(inst({}, cut));
+        ASSERT_NO_FATAL_FAILURE(inst({{"band_bytes", 0}, {"dispatch_ns", 25'000'000}}, whole));
+        EXPECT_TRUE(cut.instance->reports.empty()) << where << ": " << cut.instance->reports[0];
+        ASSERT_EQ(cut.instance->units.size(), whole.instance->units.size()) << where;
+        for (std::size_t k = 0; k < cut.instance->units.size(); ++k) {
+          EXPECT_EQ(neutral(cut.instance->units[k], whole.instance->units[k]), "") << where;
+          for (const PassSite& s : cut.instance->units[k].passes)
+            if (s.kind == PassSite::Kind::Work && s.estimated) EXPECT_LE(s.estimate_ps, 8'000'000'000u) << where;
+        }
+      }
+}
+
 // ---- The memo and the keys ---------------------------------------------------------------------------------------
 
 TEST(Runs, ThePlanIsTheSameColdAndWarm) {
@@ -721,3 +2383,20 @@ TEST(Runs, NoKeyMoves) {
 
 }  // namespace
 }  // namespace palladion::graph
+
+// A flagged count's charge times the declared dispatches saturates at the largest estimate before it can wrap: four
+// dispatches of a 2^63 x 2^63 term is 2^128 ps, which an unsaturated 128-bit product wraps to 0.
+TEST(PassCutEstimate, AFlaggedCountTimesItsDispatchesSaturates) {
+  palladion::graph::PassCut c;
+  c.dispatches = 4;
+  c.terms.push_back({std::uint64_t(1) << 63, std::uint64_t(1) << 63, std::uint64_t(1) << 63, true});
+  EXPECT_EQ(c.at(1), std::numeric_limits<std::uint64_t>::max());
+  EXPECT_EQ(c.single(1), std::numeric_limits<std::uint64_t>::max());
+  c.terms.back().per_dispatch = false;
+  EXPECT_EQ(c.at(1), std::numeric_limits<std::uint64_t>::max());
+  // Several saturated terms summed stay saturated.
+  c.terms.push_back(c.terms.back());
+  c.terms.back().per_dispatch = true;
+  c.fixed_ps = std::numeric_limits<std::uint64_t>::max();
+  EXPECT_EQ(c.at(1), std::numeric_limits<std::uint64_t>::max());
+}

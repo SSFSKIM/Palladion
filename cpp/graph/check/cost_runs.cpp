@@ -1,7 +1,7 @@
 // L8's timed arms (GraphCostRuns.*, PALLADION_GRAPH_COST=1, without validation, like GraphCost.*): each of the oracle
-// arm's chains (arms.h, runs) lowered whole (band_bytes 0) and under each of band_bytes' registered sweep values and
-// its default, through the harness as N4 will run a frame, the lowerings alternating kRounds times; per lowering, the
-// medians and the schedule's figures, one line each:
+// arm's chains (arms.h, runs) lowered whole (band_bytes 0, over the reference fixture: reference_run) and under each
+// of band_bytes' registered sweep values and its default, through the harness as N4 will run a frame, the lowerings
+// alternating kRounds times; per lowering, the medians and the schedule's figures, one line each:
 //   GPU          GPU time: each submitted segment's measured interval, summed over every unit (DeviceOptions::
 //                submissionTiming; a segment without one fails the case by name); for the published chain also the
 //                elapsed span, first segment's start to last one's end, which takes in the runner's work between units
@@ -26,6 +26,8 @@
 #include <vector>
 
 #include "arms.h"
+#include "calibrate_filter.h"
+#include "stamp_gaps.h"
 #include "palladion/gpu/testkit.h"
 
 namespace palladion::graph::check {
@@ -75,19 +77,29 @@ TEST_P(GraphCostRuns, BandedAgainstWhole) {
     ASSERT_TRUE(base) << e;
     const Exec ex = runs_exec(*base, &e);
     ASSERT_TRUE(ex.pipelines) << e;
+    // The whole lowering over the reference fixture: the same kernels, never cut (kinds.cpp, RunCosts), so no lowering
+    // is compared with a baseline that was itself cut.
+    const Exec reference = runs_exec(*base, &e, 500, RunCosts::Reference);
+    ASSERT_TRUE(reference.pipelines) << e;
     std::vector<std::uint64_t> sweep;
     for (const TuningField* f : world()->tuning_fields())
       if (f->name == "band_bytes") sweep = f->sweep;
     ASSERT_FALSE(sweep.empty()) << "band_bytes has no sweep";
     for (const RunChain& ch : run_chains()) {
+      // The oracle once with each dispatch bracketed: whole, and (unvalidated) no dispatch above the 25 ms ceiling.
+      const Outcome checked = reference_run(reference, ch, w, h, "cost.runs." + ch.name + ".whole.checked");
+      ASSERT_EQ(checked.error, "") << ch.name;
       std::vector<Lowering> ls{{"whole", {{"band_bytes", 0}}, {}, {}, {}}, {"default", {}, {}, {}, {}}};
       for (std::uint64_t v : sweep)
         if (v) ls.push_back({"band_bytes=" + std::to_string(v), {{"band_bytes", v}}, {}, {}, {}});
       for (std::uint32_t round = 0; round < kRounds; ++round)
         for (Lowering& l : ls) {
           const check::Run r = run_of(ch, "cost.runs." + ch.name + "." + l.name, w, h, l.tuning);
-          Outcome out = execute(ex, r);
+          Outcome out = execute(&l == &ls[0] ? reference : ex, r);
           ASSERT_EQ(out.error, "") << r.name;
+          if (&l == &ls[0]) {
+            EXPECT_TRUE(out.runs.empty() && !out.time_cuts) << r.name << ": the whole lowering was cut";
+          }
           ASSERT_GT(out.segments_run, 0u) << r.name;
           ASSERT_EQ(out.segments_timed, out.segments_run)
               << r.name << ": " << out.segments_run - out.segments_timed << " submitted segment(s) without a GPU interval";
@@ -132,6 +144,65 @@ TEST_P(GraphCostRuns, BandedAgainstWhole) {
                     testkit::validationTag(*d).c_str(), kRounds);
       }
     }
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Case (f)'s judged form (dispatch_timing.h, judge_dispatches): the timestamps arm on an unvalidated device, where a
+// dispatch fails on its median above the bound in force ((b)); (a), each run against its summed calibrated estimates,
+// is print-only here and says so by name (TimingPlacement::GraphCost: this job is unguarded). graph-check's
+// TimestampsAgainstEstimates runs the same arm under validation, where it only records.
+TEST(GraphCost, TimestampsAgainstEstimates) {
+  if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  PLD_GPU_OPEN(d, testkit::options());
+  ASSERT_TRUE(testkit::unvalidated(*d));
+  {
+    std::string e;
+    const std::optional<Exec> base = make_exec(*d, true, {}, &e);
+    ASSERT_TRUE(base) << e;
+    timestamps_arm(*base, {{2560, 1440}, {3840, 2160}}, TimingPlacement::GraphCost);
+  }
+}
+
+// Where a per-dispatch bracket's time goes on Metal (stamp_gaps.h), single samples: selected only by its exact filter
+// (cpp/graph/check/run_stamp_gaps.sh, the on-demand job graph-cost-stamp-gaps on the mini), never by graph-cost's or
+// graph-check's launches. Unvalidated it is the measurement; validated it runs the same integrity checks and says it
+// is not one. No new GPU code path: register_runs' g.run.filter kernel, the instance's Timestamp passes
+// (time_each_dispatch, `timed`), dispatch_times, and Metal's per-commit feedback times through testkit::commitTimes.
+TEST(GraphCost, StampGaps) {
+  if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  PLD_GPU_OPEN(d, testkit::options());
+  {
+    std::string e;
+    const std::optional<Exec> base = make_exec(*d, true, {}, &e);
+    ASSERT_TRUE(base) << e;
+    StampGapsConfig cfg;
+    cfg.require_commit_times = testkit::executor() == "metal";
+    std::printf("stampgaps device executor=%s %s\n", testkit::executor().c_str(), testkit::validationTag(*d).c_str());
+    gpu::Device* dev = d.get();
+    stamp_gaps_arm(*base, cfg, [dev](gpu::Serial s) { return testkit::commitTimes(*dev, s); });
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// The test filter's calibration sweep (calibrate_filter.h), stamp-free: selected only by its exact filter
+// (cpp/graph/check/run_calibrate_filter.sh, the on-demand job graph-cost-calibrate-filter on the mini), never by
+// graph-cost's or graph-check's launches. Unvalidated it is the measurement and prints both fits; validated it runs the
+// same integrity checks and says it is not one. It writes no Cost: the coordinator names the run kinds.cpp takes.
+TEST(GraphCost, CalibrateFilter) {
+  if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  PLD_GPU_OPEN(d, testkit::options());
+  {
+    std::string e;
+    const std::optional<Exec> base = make_exec(*d, true, {}, &e);
+    ASSERT_TRUE(base) << e;
+    CalibrateFilterConfig cfg;
+    if (const char* id = std::getenv("PALLADION_GATE_RUN_ID"); id && *id) cfg.run_id = id;
+    if (const char* dir = std::getenv("PALLADION_GPU_ARTIFACTS"); dir && *dir)
+      cfg.points_file = std::string(dir) + "/calibrate-filter-points.txt";
+    std::printf("calibrate-filter device executor=%s %s\n", testkit::executor().c_str(), testkit::validationTag(*d).c_str());
+    const CalibrateFilterResult r = calibrate_filter_arm(*base, cfg);
+    EXPECT_EQ(r.points.size(), planned_points(cfg));
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }

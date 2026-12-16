@@ -1,0 +1,18 @@
+{
+  "project": "apchem-u2c04-vsepr-hybridization",
+  "scene": "S04_Tetrahedron",
+  "translation_sdk": "b60c79f4b",
+  "translation_sha256": "8373a4caed8826f647068d69c17e535f80b03ed16b00747dcec21ea1feaa5c68",
+  "frames": 872,
+  "fps": 30,
+  "size": [
+    1920,
+    1080
+  ],
+  "max_reference_pts_offset_frames": 0.0,
+  "reference_sha256": {
+    "scenes.py": "997fd1b0ff59627326bcad886e4d533d32118c87c5dcd3b681beb59873d568e3",
+    "style.py": "4d3dff524fedf81a18b1b342d5647a571ea4dbd94a806d30aac975af6c0466b0",
+    "media/videos/scenes/1080p30/S04_Tetrahedron.mp4": "ade1c6a3f9b0581a54de8366a85aebf948ecb30d98825971fc5a7f0fdb272ed3"
+  }
+}

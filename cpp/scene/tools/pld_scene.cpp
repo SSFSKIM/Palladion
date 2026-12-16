@@ -11,7 +11,7 @@
 //   pld-scene edit <base> <edited> [--steps n] [--frames a:b]
 //       The frames whose key is new (absent from the base's key set) under sections_digest and
 //       under ir::frame_key; exits 0 when the two sets are the same frames.
-//   pld-scene open <package> [--frames a:b] [--steps 1,8]
+//   pld-scene open <package> [--frames a:b] [--steps 1,8] [--no-stretch]
 //       The opening, stage by stage, beside production's (read and verify, SceneEvaluator::create;
 //       N1's analysis, resident evaluation, records), and one worker's state after describing the
 //       frames in order at each step count. Untimed figures from a steady clock.
@@ -32,7 +32,7 @@
 //       built Leaf4Hasher) over the package's last list and its frames' change pattern, and with
 //       --fill and --stroke over lists mixing record sizes and the three-block-count order. Each
 //       form is checked against the public hash before anything is timed.
-//   pld-scene cost <package> [--steps n] [--frames a:b]
+//   pld-scene cost <package> [--steps n] [--frames a:b] [--no-stretch | --production-only]
 //       Production (snapshot, and snapshot with ir::frame_key) beside N1's describe over the same
 //       frames in one run, with N1's steps run and records made per frame; the overlay step's cost
 //       split (hash, list, walk) and its L2 groups hashed again; and the list hash's forms over the
@@ -41,7 +41,12 @@
 //       the description, a leaf against BLAKE3 alone over its preimage, and a group hashed over its
 //       records' encodings with no leaf (every record remade, and one changed). Untimed. A frame
 //       refused on either side is counted there and is not a timing sample; with one, the run
-//       prints "complete": false and exits 1.
+//       prints "complete": false and exits 1. Both commands print D19's state at open (whether a
+//       camera frame leaves the nodes under the view group resident, and if not why); cost adds which
+//       test decided K5.d's switch per frame, and --no-stretch tests every kept record on its own
+//       bound (WorkerOptions::stretch_bound off). cost also times a second worker's first frame,
+//       taken after the first worker's run. --production-only times production alone in a process that
+//       opens nothing of N1 (property 5's floor), and prints only that.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -87,7 +92,7 @@ Args parse(int argc, char** argv) {
     std::string s = argv[i];
     if (s.rfind("--", 0) == 0) {
       const bool flag = s == "--all-modes" || s == "--every-step" || s == "--no-shortcut" || s == "--no-memo" ||
-                        s == "--empty-memos";
+                        s == "--empty-memos" || s == "--no-stretch" || s == "--production-only";
       a.opt[s] = flag || i + 1 >= argc ? "" : argv[++i];
     } else {
       a.pos.push_back(s);
@@ -110,6 +115,41 @@ std::string hex(const ir::Hash& h) {
     out += digits[b & 15];
   }
   return out;
+}
+
+/// D19's state at open, as JSON: whether a camera frame leaves the nodes under the view group
+/// resident, and if not why; what is under the group, of it what is read, not exact, and owned; and
+/// whether the group's Opacity or Visible, or an ancestor's, varies (the owned nodes then include
+/// every node under it).
+std::string d19_json(const scene::OpenCounts& c) {
+  std::string why;
+  for (char ch : c.carry_why) {
+    if (ch == '"' || ch == '\\') why += '\\';
+    why += ch;
+  }
+  char buf[1024];
+  std::snprintf(buf, sizeof buf,
+                "\"d19\": {\"carry\": \"%s\", \"why\": \"%s\", \"camera_moves\": %s, \"under_group\": %u, "
+                "\"read_nodes\": %u, \"inexact_nodes\": %u, \"owned_under_group\": %u, \"group_opacity_varies\": %s}",
+                scene::carry_name(c.carry), why.c_str(), c.camera_moves ? "true" : "false", c.under_group,
+                c.read_nodes, c.inexact_nodes, c.owned_under_group, c.group_opacity_varies ? "true" : "false");
+  return buf;
+}
+
+/// D19's switch on the worker's frames: kept stretches certified by their bound and not, nodes tested
+/// on their own bound and certified, exact worlds made with production's test, and draws written from
+/// them; `c` holds their sums over `frames` frames.
+std::string d19_worker_json(const scene::WorkerCounts& c, double frames) {
+  const auto per = [&](std::uint64_t a) { return frames > 0 ? double(a) / frames : 0.0; };
+  char buf[512];
+  std::snprintf(buf, sizeof buf,
+                "\"n1_switch_per_frame\": {\"stretches_certified\": %.1f, \"stretches_not_certified\": %.1f, "
+                "\"node_bound_tests\": %.1f, \"node_bound_certified\": %.1f, \"exact_tests\": %.1f, \"exact_written\": %.1f, "
+                "\"plain_forms_made\": %.1f, \"run_nodes_appended\": %.1f}",
+                per(c.stretches_certified), per(c.stretches_tested), per(c.node_bound_tests),
+                per(c.node_bound_certified), per(c.exact_tests), per(c.exact_written), per(c.plain_forms_made),
+                per(c.run_nodes_appended));
+  return buf;
 }
 
 std::pair<std::int64_t, std::int64_t> frames_of(const Args& a) {
@@ -285,6 +325,9 @@ int open_table(const Args& a) {
       c.paint_order_static ? "true" : "false", c.overlay_resident ? "true" : "false", c.resident_scene_bytes,
       static_cast<long long>(opened->duration()), p_read, p_verify, p_create, s.read_ms,
       s.verify_ms, s.create_ms, s.analysis_ms, s.resident_ms, s.records_ms);
+  std::printf(",\n %s", d19_json(c).c_str());
+  scene::WorkerOptions worker_options;
+  worker_options.stretch_bound = !a.has("--no-stretch");
   const auto [first, last0] = frames_of(a);
   const std::int64_t last = last0 < 0 ? std::max(opened->duration(), first + 1) : last0;
   std::string list = a.get("--steps", "1,8");
@@ -292,7 +335,7 @@ int open_table(const Args& a) {
     const std::size_t comma = std::min(list.find(',', at), list.size());
     const std::uint32_t steps = std::uint32_t(std::stoul(list.substr(at, comma - at)));
     at = comma + 1;
-    scene::Worker w(opened);
+    scene::Worker w(opened, worker_options);
     std::size_t max_bytes = 0;
     std::uint64_t refused = 0;
     const auto t = Clock::now();
@@ -323,15 +366,14 @@ int cost(const Args& a) {
   auto ms = [](Clock::time_point t0) { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
   if (a.pos.empty()) return 2;
   ir::Diagnostics d;
-  const auto opened = scene::OpenedScene::open_file(a.pos[0], d);
-  if (!opened) {
+  // --production-only: production alone, in a process that opens nothing of N1 (property 5's floor:
+  // the same binary, nothing of N1's run beside it to disturb its caches); the same frames and loops.
+  const bool production_only = a.has("--production-only");
+  const auto opened = production_only ? nullptr : scene::OpenedScene::open_file(a.pos[0], d);
+  if (!production_only && !opened) {
     std::fprintf(stderr, "pld-scene: %s", messages(d).c_str());
     return 1;
   }
-  const auto [first, last0] = frames_of(a);
-  const std::int64_t last = last0 < 0 ? std::max(opened->duration(), first + 1) : last0;
-  const double frames = double(last - first);
-  const std::uint32_t steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
   // Production on a second evaluator of its own, so neither side warms the other's caches.
   const auto bytes = read(a.pos[0]);
   if (!bytes) return 1;
@@ -339,6 +381,11 @@ int cost(const Args& a) {
   if (!c) return 1;
   auto prod = eval::SceneEvaluator::create(*c, d);
   if (!prod) return 1;
+  const auto [first, last0] = frames_of(a);
+  const std::int64_t duration = production_only ? prod->duration() : opened->duration();
+  const std::int64_t last = last0 < 0 ? std::max(duration, first + 1) : last0;
+  const double frames = double(last - first);
+  const std::uint32_t steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
   std::uint64_t sink = 0, key_refused = 0, snapshot_refused = 0, written = 0, keyed = 0;
   double snapshot_ms = 0, keyed_ms = 0;  // over the frames production writes (and keys)
   for (std::int64_t f = first; f < last; ++f) {
@@ -369,10 +416,28 @@ int cost(const Args& a) {
     ++keyed;
     sink += k->bytes[0];
   }
-  scene::Worker w(opened);
+  if (production_only) {
+    std::printf("{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"production_alone\": true, "
+                "\"ms_per_frame\": {\"snapshot\": %.4f, \"snapshot_and_frame_key\": %.4f}, "
+                "\"production_refused\": {\"snapshot\": %llu, \"frame_key\": %llu}, \"sink\": %llu}\n",
+                a.pos[0].c_str(), steps, frames, written ? snapshot_ms / double(written) : 0.0,
+                keyed ? keyed_ms / double(keyed) : 0.0, static_cast<unsigned long long>(snapshot_refused),
+                static_cast<unsigned long long>(key_refused), static_cast<unsigned long long>(sink % 7));
+    return snapshot_refused || key_refused ? 1 : 0;
+  }
+  scene::WorkerOptions describing_options;
+  describing_options.stretch_bound = !a.has("--no-stretch");
+  scene::Worker w(opened, describing_options);
+  scene::WorkerCounts switch_after;  // D19's switch counters, summed over the frames described after the first
   std::uint64_t described = 0, n1_refused = 0, steps_run = 0, records_made = 0, maps_kept = 0;
   double n1_ms = 0;     // over the frames N1 describes
   double first_ms = 0;  // the worker's first frame described: its scene copies and every varying record
+  // M3d: the first frame's counters (what its steps ran, wrote and took from the step before), and the same over
+  // the frames after it, each a delta over a described frame of the measured range.
+  std::uint64_t first_steps = 0, first_made = 0, first_adopted = 0, first_again = 0, first_copies = 0;
+  std::uint64_t adopted_after = 0, again_after = 0;
+  std::size_t first_state = 0;
+  std::int64_t first_described = -1;  // that frame's index
   std::uint64_t overlay_ns = 0, hash_ns = 0, overlay_steps = 0, draws = 0;  // after the first frame
   std::uint64_t groups_hashed = 0, groups_all = 0;
   std::uint64_t advance_ns = 0, by_class[3] = {};  // after the first frame: the steps, as a whole and by class
@@ -402,6 +467,7 @@ int cost(const Args& a) {
   std::uint64_t tw_frames_ns = 0, tw_advance_ns = 0;      // the timed worker's frames after its first, whole
   scene::WorkerOptions timed_options;
   timed_options.time_steps = true;
+  timed_options.stretch_bound = describing_options.stretch_bound;
   scene::Worker tw(opened, timed_options);
   bool tw_first = true;
   const auto timed_frame = [&](std::int64_t f) {
@@ -449,8 +515,25 @@ int cost(const Args& a) {
     maps_kept += after.scene_maps_kept - before.scene_maps_kept;
     if (described++ == 0) {
       first_ms = dt;
+      first_described = f;
+      first_steps = after.steps_run - before.steps_run;
+      first_made = after.records_made - before.records_made;
+      first_adopted = after.records_adopted - before.records_adopted;
+      first_again = after.frames_written_again - before.frames_written_again;
+      first_copies = after.scene_copies - before.scene_copies;
+      first_state = w.state_bytes();
       return;
     }
+    adopted_after += after.records_adopted - before.records_adopted;
+    again_after += after.frames_written_again - before.frames_written_again;
+    switch_after.stretches_certified += after.stretches_certified - before.stretches_certified;
+    switch_after.stretches_tested += after.stretches_tested - before.stretches_tested;
+    switch_after.node_bound_tests += after.node_bound_tests - before.node_bound_tests;
+    switch_after.node_bound_certified += after.node_bound_certified - before.node_bound_certified;
+    switch_after.exact_tests += after.exact_tests - before.exact_tests;
+    switch_after.exact_written += after.exact_written - before.exact_written;
+    switch_after.plain_forms_made += after.plain_forms_made - before.plain_forms_made;
+    switch_after.run_nodes_appended += after.run_nodes_appended - before.run_nodes_appended;
     made_after += double(after.records_made - before.records_made);
     steps_after += after.steps_run - before.steps_run;
     varies_ns += after.varies_ns - before.varies_ns;
@@ -693,19 +776,21 @@ int cost(const Args& a) {
   }
   {
     // The worker's state by what holds it, after the last frame (Worker::state_parts), with each
-    // part per owned node (per shutter-step scene), per kept record, or per draw a step's list holds.
+    // part per owned node (of the one scene), per draw slot per kept step, per kept record, or per
+    // draw a step's list holds.
     const scene::Worker::StateParts p = w.state_parts();
     const double per_node = p.owned_nodes && p.step_scenes ? 1.0 / double(p.owned_nodes * p.step_scenes) : 0.0;
+    const double per_slot = p.draw_slots && p.kept_steps ? 1.0 / double(p.draw_slots * p.kept_steps) : 0.0;
     const double per_record = p.kept_records ? 1.0 / double(p.kept_records) : 0.0;
-    const double listed = overlay_steps ? double(draws) / double(overlay_steps) * double(p.step_scenes) : 0.0;
+    const double listed = overlay_steps ? double(draws) / double(overlay_steps) * double(p.kept_steps) : 0.0;
     std::printf("{\"n1_worker_state_parts\": {\"bytes\": {\"fixed\": %zu, \"nodes\": %zu, \"node_paths\": %zu, "
                 "\"slots\": %zu, \"records\": %zu, \"record_paths\": %zu, \"lists\": %zu}, \"step_scenes\": %zu, "
-                "\"owned_nodes\": %zu, \"draw_slots\": %zu, \"kept_records\": %zu, "
-                "\"per_owned_node_per_step\": {\"nodes\": %.1f, \"node_paths\": %.1f, \"slots\": %.1f}, "
+                "\"kept_steps\": %zu, \"owned_nodes\": %zu, \"draw_slots\": %zu, \"kept_records\": %zu, "
+                "\"per_owned_node\": {\"nodes\": %.1f, \"node_paths\": %.1f}, \"slots_per_draw_slot_per_step\": %.1f, "
                 "\"per_kept_record\": {\"records\": %.1f, \"record_paths\": %.1f}, \"lists_per_listed_draw\": %.1f}}\n",
-                p.fixed, p.nodes, p.node_paths, p.slots, p.records, p.record_paths, p.lists, p.step_scenes, p.owned_nodes,
-                p.draw_slots, p.kept_records, double(p.nodes) * per_node, double(p.node_paths) * per_node,
-                double(p.slots) * per_node, double(p.records) * per_record, double(p.record_paths) * per_record,
+                p.fixed, p.nodes, p.node_paths, p.slots, p.records, p.record_paths, p.lists, p.step_scenes, p.kept_steps,
+                p.owned_nodes, p.draw_slots, p.kept_records, double(p.nodes) * per_node, double(p.node_paths) * per_node,
+                double(p.slots) * per_slot, double(p.records) * per_record, double(p.record_paths) * per_record,
                 listed ? double(p.lists) / listed : 0.0);
   }
   {
@@ -722,6 +807,42 @@ int cost(const Args& a) {
     one("slowest", slowest);
     std::printf("}}\n");
   }
+  // A second worker's first frame, after the first worker made the resident records (D19: what a
+  // worker holds and makes at its start once the shared records exist): the frame the describing
+  // worker first described, so the two first frames are the same frame. No timing where there is
+  // no such frame, or where the second worker refuses it.
+  {
+    std::printf("{\"n1_first_frame_counts\": {\"steps_run\": %llu, \"records_made\": %llu, \"records_adopted\": %llu, "
+                "\"frames_written_again\": %llu, \"scene_copies\": %llu, \"state_bytes\": %zu}, "
+                "\"n1_after_first_counts\": {\"records_adopted\": %llu, \"frames_written_again\": %llu}}\n",
+                static_cast<unsigned long long>(first_steps), static_cast<unsigned long long>(first_made),
+                static_cast<unsigned long long>(first_adopted), static_cast<unsigned long long>(first_again),
+                static_cast<unsigned long long>(first_copies), first_state,
+                static_cast<unsigned long long>(adopted_after), static_cast<unsigned long long>(again_after));
+  }
+  if (described == 0) {
+    std::printf("{\"n1_second_worker_first_frame\": null}\n");
+  } else {
+    scene::Worker w2(opened, describing_options);
+    ir::Diagnostics x;
+    const auto t0 = Clock::now();
+    const auto desc = w2.describe(first_described, steps, x);
+    const double dt = ms(t0);
+    if (desc) {
+      sink += desc->digest.bytes[0];
+      std::printf("{\"n1_second_worker_first_frame\": {\"frame\": %lld, \"ms\": %.4f, \"state_bytes\": %zu, "
+                  "\"first_worker_first_ms\": %.4f}}\n",
+                  static_cast<long long>(first_described), dt, w2.state_bytes(), first_ms);
+    } else {
+      std::printf("{\"n1_second_worker_first_frame\": {\"frame\": %lld, \"refused\": true}}\n",
+                  static_cast<long long>(first_described));
+    }
+  }
+  // D19 (property 1 reads these after the first frame: steps run under the group, owned nodes under
+  // it, records made), and which test decided K5.d's switch for the nodes not exact.
+  std::printf("{%s, \"stretch_bound\": %s, %s}\n", d19_json(opened->counts()).c_str(),
+              describing_options.stretch_bound ? "true" : "false",
+              d19_worker_json(switch_after, described > 1 ? double(described - 1) : 0.0).c_str());
   const bool complete = n1_refused == 0 && snapshot_refused == 0 && key_refused == 0;
   std::printf(
       "{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"ms_per_frame\": {\"snapshot\": %.4f, "

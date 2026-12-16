@@ -593,9 +593,12 @@ class Scene:
             from palladion.generation.generation import RejectedAssetBlob
 
             raise RejectedAssetBlob(rejected)
+        from palladion.mobject import edits
         from palladion.mobject.handle import emitting
 
         from .compile import wire
+
+        edits.check(self)  # names a base edit made after an animation of its family that the timeline plays
 
         from palladion.morph.matching import COMPILE
 
@@ -614,6 +617,7 @@ class Scene:
         for item in adopted:  # kept: an adoption's undo is for a compile that fails
             item.__dict__.pop("_layout_undo", None)
             item.__dict__.pop("_members_before", None)
+        edits.handed_over(self)
         return out
 
     def _let_go(self, adopted: list) -> list:
@@ -670,8 +674,9 @@ class Scene:
             handles = _emitted(list(self._handles) + self._timeline_handles())
             for m in handles:
                 m._hand_over()
-            for item in self._timeline_items():
-                item._prepare()
+            from .lens import prepare_items
+
+            prepare_items(self._timeline_items())
             handles = _emitted(list(self._handles) + self._timeline_handles())  # with what a prepare declared
         for m in handles:
             refuse_off_plane(m)

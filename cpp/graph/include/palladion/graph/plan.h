@@ -31,7 +31,8 @@
 // carries). With no product of `shared` storage in any match, that is a function of the shape.
 //
 // Runs (L8). The plan also holds every run of regional nodes: a maximal chain of consecutive nodes, each of whose
-// group's members on the class declares itself regional (Executable::regional), each after the first reading the
+// group's members on the class declares itself regional (Executable::regional) and none of which writes Records (a
+// table has no rows: such a node is in no run, and PlanNode::outside_runs says so), each after the first reading the
 // previous one's main product through a single port of its own frame that is not resampled, at the same raster. A run
 // is cut before a node that reads, through a node outside the run, anything an earlier node of the run wrote (its
 // rows could not be complete when its band runs), and a run of one node is none. Tuning `band_bytes` 0 holds none (the
@@ -60,6 +61,8 @@
 #include "palladion/ir/hash.h"
 
 namespace palladion::graph {
+
+struct Instance;  // instance.h
 
 // ---- The graph's shape ----------------------------------------------------------------------------------------
 
@@ -119,6 +122,9 @@ struct PlanProduct {
   bool root = false;          // a cache write, an output, or an ids root
   bool offset_read = false;   // a port with an offset reaches it (never elided)
   bool place_read = false;    // its place is read at an offset (other frames' graphs likely read it)
+  /// A main product a member of its node's group declares recyclable (Fragment::recyclable): printed, so it moves the
+  /// plan's hash only where it is declared. Whether it is recycled is the instance's (Unit::recycling).
+  bool recyclable = false;
   bool operator==(const PlanProduct&) const = default;
 };
 
@@ -131,6 +137,10 @@ struct PlanNode {
   std::vector<Fragment> fragments;   // per member, without its ids
   std::vector<Fragment> ids_fragments;  // per member, writing its ids too, when they are demanded
   std::optional<std::uint32_t> main, ids;  // its products
+  /// Why a node any of whose members declares itself regional is in no run and is not cut by rows ("" otherwise):
+  /// "writes Records" (a table has no rows). Printed beside the node, so a declaration that cannot take effect is seen;
+  /// what excludes the node is its output's structure, not this note.
+  std::string outside_runs;
   bool operator==(const PlanNode&) const = default;
 };
 
@@ -155,6 +165,21 @@ struct PlanRun {
   bool operator==(const PlanRun&) const = default;
 };
 
+/// A pass whose lowered Cost is provisional (Cost::Provenance), or a compute pass with none, as Plan::provisional_costs
+/// lists it.
+struct ProvisionalCost {
+  std::uint32_t node = 0;      // the plan's node (a fused form's: its last link)
+  std::string implementation;  // the member's id, or the fused form's
+  bool ids = false;            // in the fragment that writes ids too (PlanNode::ids_fragments, PlanChain::ids_fragment)
+  std::uint32_t pass = 0;      // the pass template, in that fragment
+  std::string name;            // its name
+  bool no_cost = false;        // a compute pass with no Cost at all (lowered where the class does not refuse it)
+  /// Listed from an instance: a Calibrated Cost an instance priced outside its swept ranges (PassSite::cost_note, its
+  /// first such site's); empty otherwise.
+  std::string outside;
+  bool operator==(const ProvisionalCost&) const = default;
+};
+
 struct Plan {
   PlanContext context;  // the class, samples, steps and tuning it was lowered for
   std::vector<PlanNode> nodes;
@@ -169,8 +194,32 @@ struct Plan {
   std::string print() const;
   /// BLAKE3 of print().
   ir::Hash hash() const;
+  /// The guard on provisional figures: each (node, implementation, pass) of this plan, every member's fragment and every
+  /// fused form's, whose Cost is provisional (Cost::Provenance), or that is a compute pass with no Cost (`no_cost`;
+  /// apple_tile refuses one when lowered, a bounded vulkan_core lowers it uncut and reports it), on a device class that
+  /// holds the bound (apple_tile, or any class with dispatch_ns set); empty on one that holds none. Copy and Fill
+  /// templates are skipped: instantiation never reads their Cost. A render pass is listed by its Cost alone. It covers the graphs that are planned, and only
+  /// those: the frame loop runs it over the plans of its composed registry's supported scenes, against an explicit
+  /// list that may only shrink, and a node is accepted into production only when it is off that list in those plans.
+  std::vector<ProvisionalCost> provisional_costs() const;
+  /// The same, and after them each (node, implementation, pass) whose Calibrated Cost `instance` (instantiated from this
+  /// plan) priced some chunk of outside its swept ranges (Cost::swept), once, with its reason (`outside`), on every
+  /// class, one that holds no bound included. The plan alone cannot list those: a chunk's extent is the instance's.
+  std::vector<ProvisionalCost> provisional_costs(const Instance& instance) const;
   std::optional<std::uint32_t> product(std::uint32_t node, Port port) const;
 };
+
+/// The lowering's check of every declaration in `registry` on `cls`, without a graph: each implementation and fused
+/// form that runs on `cls`, its fragment made for a shape synthesized from its kinds' declarations (every input port
+/// present with one element of the port's declared type in the first form it reads, each parameter at its first
+/// value: an enumeration's first listed value, else zero) and checked as lowering checks a fragment's Costs and cut
+/// axes (a Calibrated Cost lacking its swept ranges or provisional figure, say). One line per refusal, naming the
+/// implementation; a fragment callback that throws is one too. It is the check a suite that owns a registry runs over
+/// that registry on both trace classes, so a declaration lowering would refuse fails a test before any production
+/// lowering meets it. The known cases are the graph plan suite (plan_test: the test kinds) and graph-check (the check
+/// world, runs and shutter); a registry neither runs is uncovered until the suite that composes it runs the check. A
+/// fragment that varies its Costs with parameter values other than the first is checked at the first alone.
+std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, gpu::DeviceClass cls);
 
 /// H over the resolved tuning's names and values (outside the preset key, and an input of the plan).
 ir::Hash tuning_hash(const ResolvedPreset& preset);
@@ -181,10 +230,42 @@ struct PlanKey {
 };
 PlanKey plan_key(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry);
 
+/// Why a lowering (Lowered) or an instance (Instantiated) was refused, typed by how the frame loop routes it. None of
+/// the kinds is an incident, a timeout or a growth request, and no retry of the same frame cures one. The text beside
+/// it (Lowered::error, Instantiated::error) is for people and is not a contract: the loop never parses it, nor the ids
+/// in it.
+struct Refusal {
+  enum class Kind : std::uint8_t {
+    /// A unit's finest chunk still exceeds dispatch_ns (on apple_tile, a compute dispatch above the bound at the finest
+    /// cut its axis allows, or a regional work in parts the time rule would cut): cured only by a cut axis or another
+    /// preset, never by a retry; the loop fails the position by name and stops the job.
+    DispatchBound,
+    /// An implementation's `sizes` gave an error on a work the instance records: this frame's data cannot be sized.
+    Unsizable,
+    /// A programming or registration error: every refusal of the lowering, and at instantiation a check of L5, a stored
+    /// product whose form differs from this frame's, an unregistered implementation, a Records output that is no whole
+    /// number of records, ...: a defect to report.
+    Defect,
+  };
+  static constexpr std::uint32_t kUnknown = ~0u;
+  Kind kind = Kind::Defect;
+  std::uint32_t node = kUnknown;  // the plan's node, where one is known (a fused form's: its last link)
+  /// DispatchBound, and L5's refusal of a read of what was not written: the pass template, in the fragment of the
+  /// node's work.
+  std::uint32_t pass = kUnknown;
+  std::uint64_t estimate_ps = 0;  // DispatchBound: the estimate at its finest chunk
+  std::uint64_t bound_ps = 0;     // DispatchBound: dispatch_ns, in picoseconds
+  bool operator==(const Refusal&) const = default;
+};
+
 struct Lowered {
   std::shared_ptr<const Plan> plan;
   std::string error;  // a kind with no implementation on the class, forms that do not meet, a fragment that names what
                       // it has not
+  /// Every refusal's type: always Refusal::Kind::Defect (a registration, preset or fragment that cannot be lowered;
+  /// no retry or other frame cures it), with the node where one is known (a fused form's: its last link). None on
+  /// success. The text is not a contract.
+  std::optional<Refusal> refusal;
 };
 
 /// Lowers a shape afresh (no memo).
@@ -195,6 +276,7 @@ struct ShapedPlan {
   std::shared_ptr<const Canonical> canonical;
   std::shared_ptr<const Plan> plan;
   std::string error;
+  std::optional<Refusal> refusal;  // Lowered::refusal
 };
 
 /// The plan's memo, by PlanKey, with a key in front of it: the graph's order key (Graph::order_key) with the preset key,
