@@ -362,3 +362,28 @@ TEST(Overlay2dBoundary, AnEmptyListsPassHasNoChunk) {
 
 }  // namespace
 }  // namespace palladion::render::overlay2d::test
+
+namespace palladion::render::overlay2d::test {
+namespace {
+TEST(Overlay2dBoundary, ProbeARasterOfNoTile) {
+  for (const auto& [w, h] : {std::pair<std::uint32_t, std::uint32_t>{0, 0}, {0, 90}, {160, 0}}) {
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+    FrameSetup f(*dev, registry(boundary()), pattern("solid", 1, 160, 90), kNone, true, Answer::Keep, 1, w, h);
+    std::string where = "setup";
+    std::string err = f.error;
+    if (err.empty()) {
+      const Instantiated in = instantiate(f.ic);
+      where = "instantiate";
+      err = in.instance ? "" : in.error;
+      if (in.instance) {
+        Recorded r = record_unit(f, *in.instance, 0);
+        where = "record";
+        err = r.error;
+        if (r.frame) dev->wait(dev->mark()), r.frame->release();
+      }
+    }
+    std::printf("{\"probe\": \"no-tile\", \"w\": %u, \"h\": %u, \"at\": \"%s\", \"error\": \"%s\"}\n", w, h, where.c_str(), err.c_str());
+  }
+}
+}  // namespace
+}  // namespace palladion::render::overlay2d::test
