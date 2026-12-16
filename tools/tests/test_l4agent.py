@@ -2,6 +2,7 @@
 
 import json
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -38,6 +39,14 @@ class Box:
         (tmp / "home/locks/measure").write_text("")
         (tmp / "etc").mkdir()
         self.pause_rc(0)
+        self.signals, self.on_signal = [], None
+
+    def signal(self, p, sig):
+        """Stands in for l4agent.signal_conn: records (pid, signal), runs on_signal, reports it sent."""
+        self.signals.append((p.pid, sig))
+        if self.on_signal:
+            self.on_signal(p, sig)
+        return True
 
     def proc(self, pid, comm, cmdline, *, ppid=1, uid=1000, cpu=0, start=100, nvidia=False, cwd=None, reaped=0):
         d = self.tmp / "proc" / str(pid)
@@ -89,8 +98,11 @@ class FakeFence:
 
 
 @pytest.fixture
-def box(tmp_path):
-    return Box(tmp_path)
+def box(tmp_path, monkeypatch):
+    b = Box(tmp_path)
+    # Before a pause the agent signals the ssh connections it sees; staged pids are not processes to signal.
+    monkeypatch.setattr(l4agent, "signal_conn", b.signal)
+    return b
 
 
 def no_gpu():
@@ -138,6 +150,7 @@ def test_a_childless_session_does_not_keep_the_machine_up(box):
     assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == []
     now = idle_box(box)
     assert tick(box, now)[0] == "paused"
+    assert box.signals == [(21, signal.SIGSTOP), (21, signal.SIGKILL)]  # ended before the call
     box.proc(22, "bash", "bash -c 'tools/gate run'", ppid=21)  # a command over that connection
     assert l4agent.busy(box.paths, now + 60, {}, gpu=no_gpu) == ["1 ssh session(s)"]
 
@@ -151,6 +164,77 @@ def test_a_session_whose_only_child_is_sshd_does_not_count(box):
     assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == []
     box.proc(24, "bash", "bash -c make", ppid=23)  # a command below the connection's sshd child
     assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == ["1 ssh session(s)"]
+    box.gone(24)
+    box.proc(23, "sshd", "sshd: dev@internal-sftp", ppid=21)  # sshd serving sftp in its own fork: a transfer
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == ["1 ssh session(s)"]
+
+
+def test_open_connections_are_ended_before_the_call_and_a_command_racing_that_cancels_it(box):
+    """Under the fence a connection already open is still a way in: a command sent over a ControlMaster is
+    no login. `tools/l4 pause` skips the idle wait, so its own master is still usable when the tick pauses."""
+    box.proc(20, "sshd", "sshd: dev [priv]", uid=0)
+    box.proc(21, "sshd", "sshd: dev@notty", ppid=20)  # the master the request went through, idle now
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    l4agent.write_json(box.paths.request, {"at": T0, "by": "k0"})
+
+    def racing(p, sig):
+        if sig == signal.SIGSTOP:  # a gate's preflight sent over the master just before it froze
+            box.proc(22, "bash", "bash -c 'tools/gate preflight'", ppid=21)
+
+    box.on_signal = racing
+    what, fw = tick(box, T0 + 60)
+    assert what == "pause cancelled: 1 ssh session(s)" and box.pause_calls() == 0 and not fw.closed
+    assert box.signals == [(21, signal.SIGSTOP), (21, signal.SIGCONT)]  # let go, not ended
+
+    box.gone(22)
+    box.signals.clear()
+
+    def before_the_call(p, sig):
+        assert box.pause_calls() == 0
+
+    box.on_signal = before_the_call
+    assert tick(box, T0 + 120)[0] == "paused"
+    assert box.signals == [(21, signal.SIGSTOP), (21, signal.SIGKILL)]
+
+
+def test_a_failure_while_connections_are_frozen_lets_them_go(box, monkeypatch):
+    box.proc(20, "sshd", "sshd: dev [priv]", uid=0)
+    box.proc(21, "sshd", "sshd: dev@notty", ppid=20)
+
+    def broken_disk(*_a):
+        raise OSError("I/O error")
+
+    def frozen(p, sig):
+        if sig == signal.SIGSTOP:
+            monkeypatch.setattr(l4agent, "holds", broken_disk)
+
+    box.on_signal = frozen
+    what, fw = tick(box, idle_box(box))
+    assert what == "pause failed" and box.pause_calls() == 0 and not fw.closed
+    assert box.signals == [(21, signal.SIGSTOP), (21, signal.SIGCONT)]
+
+
+def test_a_connection_that_cannot_be_frozen_holds_the_pause(box, monkeypatch):
+    box.proc(20, "sshd", "sshd: dev [priv]", uid=0)
+    box.proc(21, "sshd", "sshd: dev@notty", ppid=20)
+    monkeypatch.setattr(l4agent, "signal_conn", lambda p, sig: False)
+    what, fw = tick(box, idle_box(box))
+    assert what == "pause cancelled: 1 ssh connection(s) could not be frozen" and box.pause_calls() == 0
+
+
+def test_a_session_forked_but_not_yet_running_its_command_when_frozen_holds_the_pause(box):
+    box.proc(20, "sshd", "sshd: dev [priv]", uid=0)
+    box.proc(21, "sshd", "sshd: dev@notty", ppid=20)
+
+    def forked(p, sig):
+        if sig == signal.SIGSTOP:  # the session's child, still sshd until it execs the command
+            box.proc(23, "sshd", "sshd: dev@notty", ppid=21)
+
+    box.on_signal = forked
+    what, fw = tick(box, idle_box(box))
+    assert what == "pause cancelled: 1 ssh session(s) starting" and box.pause_calls() == 0
+    assert box.signals == [(21, signal.SIGSTOP), (21, signal.SIGCONT)]
 
 
 def test_preauth_and_privsep_sshd_are_unaffected(box):

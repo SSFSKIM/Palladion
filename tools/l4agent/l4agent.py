@@ -44,10 +44,11 @@ already in are untouched), waits for logins already under way to land, and check
 removes the file and gives up this attempt. Only then is the provider asked to pause. A refused caller
 reruns its command, which finds the machine pausing or paused and resumes it. The file never outlives a
 broken agent: the timer's unit removes it before the agent runs unless a pause call is in flight and
-younger than FENCE_MAX_S, and a boot clears /run. A command sent over a connection already open (a
-ControlMaster's) is no login, so the fence does not stop it: that is safe while a master outlives its last
-command by less than IDLE_S (the clients' ControlPersist is 10 minutes), since every command restarts
-the idle clock.
+younger than FENCE_MAX_S, and a boot clears /run. A connection already open is the one way in the
+fence does not close (a command sent over one, a ControlMaster's, is no login), and an idle one does not
+count as in use: so once the last check passes, every connection is frozen (SIGSTOP: it can start nothing
+more), the check is made again, and they are ended before the call, as the pause would end them anyway.
+Anything found then lets them go (SIGCONT) and gives up this attempt.
 """
 
 from __future__ import annotations
@@ -58,6 +59,7 @@ import os
 import re
 import secrets
 import shlex
+import signal
 import stat
 import subprocess
 import sys
@@ -249,7 +251,8 @@ def live_sessions(procs: dict[int, Proc], now: float, boot: float, reaped_before
             for c in kids.get(stack.pop(), ()):
                 if c.pid in seen:
                     continue
-                if not is_sshd(c):
+                m = SSHD_SESSION.match(c.cmdline)
+                if not is_sshd(c) or (m and m.group(2) == "internal-sftp"):  # sftp served in sshd's own fork
                     return True
                 seen.add(c.pid)
                 stack.append(c.pid)
@@ -262,6 +265,25 @@ def live_sessions(procs: dict[int, Proc], now: float, boot: float, reaped_before
         return p.reaped != reaped_before.get(f"{p.pid}:{p.start}", 0)
 
     return [p for p in ssh_sessions(procs) if running(p.pid) or ran(p) or young(p)]
+
+
+def signal_conn(p: Proc, sig: int) -> bool:
+    """Sends sig to p if it is still the process seen (its pid and start time in the live /proc), through a
+    pidfd, so a pid reused meanwhile is never signalled. False when it is gone or could not be signalled."""
+    try:
+        fd = os.pidfd_open(p.pid)
+    except OSError:
+        return False
+    try:
+        st = read(Path("/proc") / str(p.pid) / "stat")
+        if not st or int(st[st.rfind(")") + 2:].split()[19]) != p.start:
+            return False
+        signal.pidfd_send_signal(fd, sig)
+        return True
+    except (OSError, ValueError, IndexError):
+        return False
+    finally:
+        os.close(fd)
 
 
 def preauth(procs: dict[int, Proc]) -> list[Proc]:
@@ -780,8 +802,9 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
 def _prepare_pause(paths: Paths, clock: dict, bid: str, procs_fn, early: set, sleep, clock_fn, gpu,
                    seen: list) -> tuple[float, str, bool]:
     """With the fence up: drain the logins that were under way before it, recheck use, take the fingerprint,
-    then make one last cheap check (processes, the measurement lock, holds; no GPU query) so nothing slow
-    sits between it and the call, and write the in-flight marker. Returns (time, why not, only handshakes)."""
+    freeze the open ssh connections, then make one last cheap check (processes, the measurement lock, holds;
+    no GPU query) so nothing slow sits between it and the call, end the connections, and write the in-flight
+    marker. Returns (time, why not, only handshakes)."""
     sleep(GRACE_S)
     waited = 0
     procs = procs_fn()
@@ -802,10 +825,27 @@ def _prepare_pause(paths: Paths, clock: dict, bid: str, procs_fn, early: set, sl
             not again
     fingerprint(paths, later)
     final = clock_fn()  # the fingerprint may have taken a while: a restart of the idle clock is from now
-    last = busy(paths, final, clock, procs=procs_fn(), gpu=lambda: "")
-    seen.extend(last)
-    if last:
-        return final, "; ".join(last), False
+    # Connections already open get past the fence: frozen, none can start anything while the check is made.
+    held = {(c.pid, c.start): c for c in ssh_sessions(procs_fn()) if signal_conn(c, signal.SIGSTOP)}
+    ended = False
+    try:
+        procs = procs_fn()
+        last = busy(paths, final, clock, procs=procs, gpu=lambda: "")
+        if not last:  # one not frozen is still a way in; one with any child (a fork not yet exec'd) is starting
+            loose = [c for c in ssh_sessions(procs) if (c.pid, c.start) not in held]
+            forking = [c for c in held.values() if any(q.ppid == c.pid for q in procs.values())]
+            last = ([f"{len(loose)} ssh connection(s) could not be frozen"] if loose else []) \
+                + ([f"{len(forking)} ssh session(s) starting"] if forking else [])
+        seen.extend(last)
+        if last:
+            return final, "; ".join(last), False
+        for c in held.values():
+            signal_conn(c, signal.SIGKILL)
+        ended = True
+    finally:
+        if not ended:
+            for c in held.values():
+                signal_conn(c, signal.SIGCONT)
     paths.pausing.write_text(bid + "\n")
     return later, "", False
 
