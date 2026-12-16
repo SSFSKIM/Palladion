@@ -71,6 +71,44 @@ fn spaces_take_latexs_text_widths() {
 }
 
 #[test]
+fn a_space_after_a_sentence_end_or_a_colon_is_wider() {
+    // TeX's space factor under \nonfrenchspacing: after `.`, `?`, `!` (3000) and `:`
+    // (2000) a space takes the font's extra space too (cmr10's 1.11111pt); not after an
+    // uppercase letter's period, which LaTeX reads as an abbreviation, nor a control space
+    let space = gap(r"\text{a b}");
+    let extra = 1.0 / 9.0;
+    for (tex, from, want) in [
+        (r"\text{a. b}", ".", space + extra),
+        (r"\text{a? b}", "?", space + extra),
+        (r"\text{a: b}", ":", space + extra),
+        (r"\text{a; b}", ";", space),
+        (r"\text{a.) b}", ")", space + extra),
+        (r"\text{A. b}", ".", space),
+        (r"\text{a.\ b}", ".", space),
+    ] {
+        let c = math(tex);
+        let p = c.items.iter().find(|i| &tex[i.source.0 as usize..i.source.1 as usize] == from).unwrap();
+        let b = c.items.last().unwrap();
+        let g = b.transform[4] - (p.transform[4] + p.advance);
+        assert!(close(g, want), "{tex}: {g}, want {want}");
+    }
+    // a line's end is a space, the wider one after a sentence's end
+    let c = math("\\text{a.\nb}");
+    let (p, b) = (&c.items[1], c.items.last().unwrap());
+    assert!(close(b.transform[4] - (p.transform[4] + p.advance), space + extra));
+    // a space then a line's end are one space
+    let c = math("\\text{a. \nb}");
+    let (p, b) = (&c.items[1], c.items.last().unwrap());
+    assert!(close(b.transform[4] - (p.transform[4] + p.advance), space + extra));
+    // a box of text starts at the normal space factor: `\text{a.}` ends one run, and the
+    // space opening the next is the interword one
+    let c = math(r"\text{a.}x\text{ b}");
+    let x = c.items.iter().find(|i| i.source.0 == 9).unwrap();
+    let b = c.items.last().unwrap();
+    assert!(close(b.transform[4] - (x.transform[4] + x.advance), space), "{:?}", xs(r"\text{a.}x\text{ b}", &c));
+}
+
+#[test]
 fn escapes_and_text_symbols_are_their_characters() {
     // the same glyphs as the characters typed into a text request, at the same places
     for (tex, chars) in [
