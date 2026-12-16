@@ -142,9 +142,9 @@ its METAFONT sources.
          base wider than 2 em, the narrowest at U+EB12 and U+EB13 with the
          others as its size variants. TeX takes the widest of a chain that
          is no wider than the base and Typst the first variant whose
-         measurement reaches its target, so each is measured at the next
-         one's width less 1/1000 em, cmex10's widest at 2 em, and the last
-         at its own.
+         measurement reaches its target, so each is measured at the last
+         1/1000 em below the next one's TFM width, cmex10's widest at 2 em,
+         and the last at its own.
      The accents' attachments are the centre of their width.
  10. The font is renamed, as the GUST Font License requests: family
      "Palladion Math", PostScript name "PalladionMath-Regular", file name

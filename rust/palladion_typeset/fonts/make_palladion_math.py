@@ -212,9 +212,10 @@ REWOUND = ("divides.ex", "parallel.ex", "parallel.tp", "uni2980.ex", "uni2980.tp
 # own whose variants are TeX's widths, cmex10's three and, over a base wider than 2 em,
 # msbm10's two (amsfonts.sty's \widehat and \widetilde). TeX takes the widest of a chain
 # that is no wider than the base, Typst the first variant whose measurement reaches the
-# target, so a variant is measured at its successor's width less one unit, and cmex10's
-# widest at the 2 em that hands over to msbm10 (the library asks for the base's width
-# without Typst's 0.5 em short fall). Each is placed where TeX sets it, its accent
+# target, so a variant is measured at the last whole unit below its successor's TFM width
+# (TeX compares unrounded widths: a base within that unit may still go either way), and
+# cmex10's widest at the 2 em that hands over to msbm10 (the library asks for the base's
+# width without Typst's 0.5 em short fall). Each is placed where TeX sets it, its accent
 # attachment the centre of its width.
 OWN = {  # glyph: (New Computer Modern glyph drawn, TeX font, position, code point)
     "nleqq": ("uni2266_slash", "msbm10", 0o024, 0xEB00),
@@ -688,13 +689,15 @@ def own_glyphs(font):
             widths = []
             for glyph, source, code in chain:
                 wd, _, _ = made(glyph, source, tex, code)
-                widths.append(round(wd * 1000))
+                # the last unit below the TFM width: a base wider than this reaches it, to
+                # within the font's 1/1000 em (whose rounding of the base's advances stays)
+                widths.append(math.ceil(wd * 1000) - 1)
                 record = copy.deepcopy(accents.TopAccentAttachment[0])
                 record.Value = round(wd * 500)
                 accents.TopAccentCoverage.glyphs.append(glyph)
                 accents.TopAccentAttachment.append(record)
             last = AMS_WIDE if k + 1 < len(chains) else widths[-1]
-            sizes += [(g, widths[i + 1] - 1 if i + 1 < len(chain) else last) for i, (g, _, _) in enumerate(chain)]
+            sizes += [(g, widths[i + 1] if i + 1 < len(chain) else last) for i, (g, _, _) in enumerate(chain)]
         first = chains["cmex10"][0]
         construction = copy.deepcopy(tables.HorizGlyphConstruction[horizontal.index(first[1].split(".")[0])])
         construction.GlyphAssembly = None

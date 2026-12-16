@@ -240,6 +240,8 @@ mod tests {
             (r"\widehat{}", "cmex10", 0o142),
             (r"\widehat{a}", "cmex10", 0o142),
             (r"\widehat{ab}", "cmex10", 0o142),
+            // r and v are 0.99954 em with their italic corrections: just under '143's width
+            (r"\widehat{rv}", "cmex10", 0o142),
             (r"\widehat{abc}", "cmex10", 0o143),
             (r"\widehat{abcd}", "cmex10", 0o144),
             (r"\widehat{x+y}", "msbm10", 0o133),
@@ -247,6 +249,7 @@ mod tests {
             (r"\tilde{a}", "cmr10", 0o176),
             (r"\widetilde{a}", "cmex10", 0o145),
             (r"\widetilde{ab}", "cmex10", 0o145),
+            (r"\widetilde{rv}", "cmex10", 0o145),
             (r"\widetilde{abc}", "cmex10", 0o146),
             (r"\widetilde{abcd}", "cmex10", 0o147),
             (r"\widetilde{x+y}", "msbm10", 0o135),
