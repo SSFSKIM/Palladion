@@ -12,7 +12,7 @@ non-simultaneous handoffs in Compiler._f1_cowrites.
 from functools import cache
 
 from .animation import Parallel, Sequential, played
-from .composition import AnimationGroup
+from .composition import AnimationGroup, _exact
 from .presence import _name
 
 
@@ -122,11 +122,11 @@ def _leaves(x, start=0, scale=1):
     kind = _writers().get(type(x))
     if kind == "children" or (isinstance(x, AnimationGroup) and type(x).__name__ not in WRITES):
         if x.max_end_time:
-            unit = scale * x.run_time / x.max_end_time
+            unit = scale * _exact(x.run_time) / x.max_end_time
             for child, (s, _) in zip(x.animations, x.timings, strict=True):
                 yield from _leaves(child, start + unit * s, unit)
     elif kind and x.length[0] == "fixed" and x.run_time > 0:
-        yield x, start, start + scale * x.run_time, kind
+        yield x, start, start + scale * _exact(x.run_time), kind
 
 
 def _composes(first, kind):

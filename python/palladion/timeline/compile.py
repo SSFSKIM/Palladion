@@ -598,10 +598,7 @@ class Compiler(PresenceMixin):
         self.core.timeline = iv
         if self._f1_items:
             self._f1_resolve()
-        from . import cowrites
-
         if self.frame_clock == "manim":
-            cowrites.check(self)
             self._f1_cowrites()  # every root play, read on its own (not through `_f1_items`)
             self._f1_counts()
         self._emit_base_warps()
@@ -628,6 +625,8 @@ class Compiler(PresenceMixin):
         self._check_stretches()
         self._check_tilts()
         if self.frame_clock != "manim":
+            from . import cowrites
+
             cowrites.check(self)  # after the specific owner/member affine checks
         self._hooks("_check")
         self._check_following()
@@ -1048,7 +1047,9 @@ class Compiler(PresenceMixin):
           succession_turns.out's five pairs, which a table once admitted, are refused here."""
         from palladion.animation.speedmodifier import ChangeSpeed
         from palladion.mobject.animate import AnimationBuilder
+        from . import cowrites
 
+        cowrites.check(self)
         clock_text = "under Manim's frame clock (Scene(frame_clock=\"manim\"))"
 
         def tree(x, seen):

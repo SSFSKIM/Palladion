@@ -179,26 +179,36 @@ def _move_scene(first, later, clock="exact"):
     s = Scene(fps=10, frame_clock=clock)
     s.add(d)
     make = {"fill": lambda: d.animate.set_fill(opacity=.25), "scale": lambda: d.animate.scale(1.5),
-            "move": lambda: P.MoveAlongPath(d, P.Line(P.ORIGIN, 2 * P.RIGHT))}
+            "move": lambda: P.MoveAlongPath(d, P.Line(P.ORIGIN, 2 * P.RIGHT)), "fade": lambda: P.FadeOut(d),
+            "wiggle": lambda: P.Wiggle(d, run_time=1), "flow": lambda: P.PhaseFlow(lambda p: P.UP, d)}
     s.timeline = Sequential(Parallel(make[first](), make[later]()), Wait(.5))
     return s
 
 
-def test_later_move_to_keeps_the_first_writers_paint(pld_ir, tmp_path):
+@pytest.mark.parametrize("first", ["fill", "fade"])
+@pytest.mark.parametrize("later", ["move", "wiggle"])
+def test_later_motion_keeps_the_first_writers_paint(pld_ir, tmp_path, first, later):
     # CE 0.20.1, 10 fps. MoveAlongPath moves the current object, not a
     # starting copy. At frame 5 both runs have x=1; reversing the pair
     # (MoveAlongPath then .animate.set_fill) leaves x=0 on all 15 frames.
-    ev = Evaluated(pld_ir.exe, _move_scene("fill", "move"), tmp_path)
+    ev = Evaluated(pld_ir.exe, _move_scene(first, later), tmp_path)
     xs = [0, .022893159077, .082571319572, .228073060179, .531613156098, 1,
           1.468386843902, 1.771926939821, 1.917428680428, 1.977106840923] + [2] * 5
+    widths = [.16, .16002868, .16015325, .1610192, .17073074, .176, .17073074,
+              .1610192, .16015325, .16002868] + [.16] * 5
     assert len(ev.frames) == len(xs) + 1
     for k, x in enumerate(xs):
-        np.testing.assert_allclose(_box(ev, "d", k), [x, 0, .16, .16], atol=1e-8)
-        assert ev.style("d", k)[3] == pytest.approx(1 - .375 * x)
+        if first == "fade" and k >= 10:
+            assert not ev.visible("d", k)
+            continue
+        assert ev.visible("d", k)
+        want = [x, 0, .16, .16] if later == "move" else [0, 0, widths[k], widths[k]]
+        np.testing.assert_allclose(_box(ev, "d", k), want, atol=1e-8)
+        assert ev.style("d", k)[3] == pytest.approx(1 - (.375 if first == "fill" else .5) * x)
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"])
-@pytest.mark.parametrize("pair", [("move", "fill"), ("scale", "move")])
+@pytest.mark.parametrize("pair", [("move", "fill"), ("scale", "move"), ("fill", "flow")])
 def test_a_later_transform_or_conflicting_translation_is_refused(clock, pair):
     with pytest.raises(NotImplementedError) as exc:
         _move_scene(*pair, clock).to_wire()
