@@ -601,6 +601,23 @@ struct SceneEvaluator::Impl {
   /// `steps` released (FrameSteps::release) and kept for the next take_steps.
   void give_steps(std::unique_ptr<FrameSteps> steps) const noexcept;
 
+  /// The builders a snapshot packs its frame in, kept between snapshots as the steps are
+  /// (step_scratch) and for the same reason: a frame's FlatBufferBuilder grows to the frame's
+  /// size, which a fresh builder maps and the kernel zeroes every frame. A snapshot takes one
+  /// of its own (take_builder) and gives it back cleared (give_builder), which keeps its buffer;
+  /// the bytes a builder writes do not depend on what it held or on its buffer's size. Held at
+  /// rest: one per realize() that ran at once, each its largest frame's size.
+  struct BuilderScratch {
+    std::mutex mutex;
+    std::vector<std::unique_ptr<flatbuffers::FlatBufferBuilder>> free;
+  };
+  mutable BuilderScratch builder_scratch;
+  /// A cleared builder no other caller holds: a free one, else a new one of `size` bytes
+  /// (writing defaults, as every snapshot does).
+  std::unique_ptr<flatbuffers::FlatBufferBuilder> take_builder(std::size_t size) const;
+  /// `fbb` cleared and kept for the next take_builder.
+  void give_builder(std::unique_ptr<flatbuffers::FlatBufferBuilder> fbb) const noexcept;
+
   /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
   EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
   /// The same into `scene`, whose storage it reuses (whatever it held is overwritten).

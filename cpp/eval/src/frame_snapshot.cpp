@@ -1003,6 +1003,20 @@ class StepsLease {
   std::unique_ptr<FrameSteps> steps_;
 };
 
+/// Impl::take_builder's builder, given back cleared (Impl::give_builder) on any path out.
+class BuilderLease {
+ public:
+  BuilderLease(const SceneEvaluator::Impl& e, std::size_t size) : e_(e), fbb_(e.take_builder(size)) {}
+  BuilderLease(const BuilderLease&) = delete;
+  BuilderLease& operator=(const BuilderLease&) = delete;
+  ~BuilderLease() { e_.give_builder(std::move(fbb_)); }
+  flatbuffers::FlatBufferBuilder& operator*() const { return *fbb_; }
+
+ private:
+  const SceneEvaluator::Impl& e_;
+  std::unique_ptr<flatbuffers::FlatBufferBuilder> fbb_;
+};
+
 Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference) {
   // Declared before the Realizer, which reads it, so that it outlives it. The reference path
   // takes none: its steps are evaluated whole, as they always were, into the Realizer's own.
@@ -1018,12 +1032,13 @@ Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> ti
   out.rebase = realizer.rebase_counts();
   out.switched = realizer.switched_count();
   if (!out.unresolved.empty()) return out;
-  // Sized for the overlay's draws, which are most of a large frame, so that the builder seldom
-  // grows (each growth copies what it holds); its size does not change a byte it writes.
+  // A new builder is sized for the overlay's draws, which are most of a large frame, so that it
+  // seldom grows (each growth copies what it holds); a kept one has its largest frame's size
+  // (Impl::builder_scratch). Neither size, nor what the builder held, changes a byte it writes.
   std::size_t size = 4096;
   for (const auto& step : snapshot->overlay->steps) size += kPackedDrawBytes * step->draws.size();
-  flatbuffers::FlatBufferBuilder fbb(size);
-  fbb.ForceDefaults(true);
+  const BuilderLease builder(e, size);
+  flatbuffers::FlatBufferBuilder& fbb = *builder;
   fbb.Finish(S::FrameSnapshot::Pack(fbb, snapshot));
   out.bytes.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
   return out;

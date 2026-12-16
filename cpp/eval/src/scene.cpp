@@ -1745,6 +1745,26 @@ void SceneEvaluator::Impl::give_steps(std::unique_ptr<FrameSteps> steps) const n
   step_scratch.free.push_back(std::move(steps));  // an allocation that fails ends the process
 }
 
+std::unique_ptr<flatbuffers::FlatBufferBuilder> SceneEvaluator::Impl::take_builder(std::size_t size) const {
+  {
+    const std::lock_guard lock(builder_scratch.mutex);
+    if (!builder_scratch.free.empty()) {
+      std::unique_ptr<flatbuffers::FlatBufferBuilder> out = std::move(builder_scratch.free.back());
+      builder_scratch.free.pop_back();
+      return out;
+    }
+  }
+  auto out = std::make_unique<flatbuffers::FlatBufferBuilder>(size);
+  out->ForceDefaults(true);  // kept by Clear
+  return out;
+}
+
+void SceneEvaluator::Impl::give_builder(std::unique_ptr<flatbuffers::FlatBufferBuilder> fbb) const noexcept {
+  fbb->Clear();  // keeps the buffer
+  const std::lock_guard lock(builder_scratch.mutex);
+  builder_scratch.free.push_back(std::move(fbb));  // an allocation that fails ends the process
+}
+
 namespace {
 
 /// Impl::base_value of a node whose evaluated values are `n`, with the scene's `reads`: what
