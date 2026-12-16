@@ -211,10 +211,13 @@ def test_a_plain_box_read_answers_the_value_as_it_stands(fake) -> None:
     VGroup(label, d).arrange(RIGHT).move_to(2 * UP)
     VGroup(label_c, DecimalNumber(5.0)).arrange(RIGHT).move_to(2 * UP)
     assert np.allclose(np.asarray(label.get_center(), dtype=float), label_c.get_center(), atol=1e-12)
-    tracker.set_value(-123.5)  # the base moves: a plain read is of the value as it now stands
+    left, right = np.asarray(d.get_left(), dtype=float), np.asarray(d.get_right(), dtype=float)
+    tracker.set_value(-123.5)  # the base moves: a plain read is of the value as it now stands, its left edge kept
+    assert np.allclose(np.asarray(d.get_left(), dtype=float), left, atol=1e-12)
     c = DecimalNumber(5.0)
     c.set_value(-123.5)
-    assert np.allclose(np.asarray(d.get_left(), dtype=float), c.get_left(), atol=1e-12)
+    assert np.isclose(float(d.get_right()[0]) - right[0], float(c.get_right()[0]) - float(DecimalNumber(5.0).get_right()[0]),
+                      atol=1e-12)
 
 
 def test_its_own_box_follows_the_value_under_always(fake) -> None:
