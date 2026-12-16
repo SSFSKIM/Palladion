@@ -101,6 +101,7 @@ int grid(const char *path, int scale, int rgb, int slices, int gop, int version,
     if (gop) c->gop_size = gop;
     c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     if (avcodec_open2(c, enc, NULL) < 0) { rc = -1; goto end; }
+    ROW(c->gop_size > 0);
     info[0] = c->gop_size;
     ROW(av_frame_get_buffer(in, 32) == 0);
     ROW(avformat_alloc_output_context2(&file, NULL, "matroska", path) == 0);
