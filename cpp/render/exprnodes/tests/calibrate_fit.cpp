@@ -88,4 +88,25 @@ void print_calibration_fit(const std::string& name, std::size_t points, const ch
   std::fflush(stdout);
 }
 
+void print_sitting_verdict(const std::string& run_ids, std::size_t artifacts, const check::SittingVerdict& v) {
+  const auto bound = [](const std::optional<std::string>& r) { return r ? *r : std::string("holds"); };
+  std::printf("calibrate-expr sitting run=%s artifacts=%zu points=%zu disagreeing=%zu verdict=%s\n", run_ids.c_str(),
+              artifacts, v.points, v.disagreeing.size(), v.refused() ? "refused" : "passes");
+  std::printf("calibrate-expr sitting (a) %s\n", bound(v.a).c_str());
+  std::printf("calibrate-expr sitting (b) %s\n", bound(v.b).c_str());
+  std::printf("calibrate-expr sitting (c) %s\n", bound(v.c).c_str());
+  for (const check::PassDisagreement& d : v.disagreeing) {
+    std::string rs;
+    for (const check::PassDisagreement::Reading& r : d.readings)
+      rs += (rs.empty() ? "" : " ") + std::string("pass") + std::to_string(r.pass) + "_median_ns=" +
+            std::to_string(r.median_ps / 1000) + " pass" + std::to_string(r.pass) +
+            "_corrected_ns=" + std::to_string(r.corrected_ps / 1000);
+    std::printf("calibrate-expr sitting disagree shape=\"%s\" K=%u %s spread=%.1f%% slower_pass=%u entered_pass=%u "
+                "entered_ns=%llu\n",
+                d.shape.c_str(), d.chunks, rs.c_str(), d.spread * 100, d.slower_pass, d.entered_pass,
+                (unsigned long long)(d.entered_ps / 1000));
+  }
+  std::fflush(stdout);
+}
+
 }  // namespace palladion::render::exprnodes
