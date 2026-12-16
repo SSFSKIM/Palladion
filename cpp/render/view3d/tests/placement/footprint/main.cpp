@@ -21,6 +21,9 @@ constexpr Scene cases[] = {
   {"hidden",.10,-.2,.2,0,0,0,.55},
   {"ill",.12,-.2,.2,17,.00001,.02,.25},
   {"curved",.065,-.2,.2,0,0,0,.25,0,.80},
+  {"farOrigin",.12,-.2,.2,17,.00006,.02,.25},
+  {"spotBright",.055,-.021,.019,36,.039,0,.23,.19},
+  {"smoothBright",.15,-.00045,.00045,-33,.00038,0,.31,-.21},
 };
 
 void check() {
@@ -47,6 +50,15 @@ void check() {
     require(smooth.arctans==0 && smooth.shade==1,"smooth took expensive path");
   }
   require(estimate<float>(Shot(cases[15]),true).result.area==0,"light through closed wall");
+  for (int k : {2,3,5,6,7,10,16,19,20}) {
+    Shot shot(cases[k]);
+    for (bool wall : {false,true}) {
+      auto target=dense(shot,wall,512);
+      auto x=estimate<float>(shot,wall);
+      if (std::abs(x.result.code()-target.code())>.1)
+        throw std::runtime_error(std::string("visible light error: ")+shot.s.name);
+    }
+  }
   std::cout<<"checks passed\n";
 }
 
@@ -54,7 +66,7 @@ void study() {
   std::cout <<std::setprecision(7);
   for (auto test:cases) {
     Shot shot(test);
-    Film coarse[2], ref[2], point[2];
+    Film coarse[2], ref[2], point[2], maskMass[2];
     Estimate x[2], d[2];
     unsigned bits[2];
     for (int j=0;j<2;++j) {
@@ -62,6 +74,7 @@ void study() {
       ref[j]=dense(shot,j,3072);
       bits[j]=mask(shot,j,point[j].energy);
       point[j].area=std::popcount(bits[j])*.25;
+      maskMass[j]={point[j].area,ref[j].area==0 ? 0 : point[j].area*ref[j].energy/ref[j].area};
       d[j]=estimate<double>(shot,j);
       x[j]=estimate<float>(shot,j);
       require(x[j].edges<=7 && x[j].arctans<=x[j].edges && x[j].shade<=2,"work bound");
@@ -76,6 +89,7 @@ void study() {
       <<" energy="<<q.energy*opacity<<" code="<<q.code()
       <<" coarseDelta="<<mix(coarse[0],coarse[1]).code()-q.code()
       <<" lanes="<<mix(point[0],point[1]).code()
+      <<" maskMass="<<mix(maskMass[0],maskMass[1]).code()
       <<" mean="<<mix(x[0].centre,x[1].centre).code()
       <<" smear="<<smear.code()<<" fp64="<<mix(d[0].result,d[1].result).code()
       <<" fp32="<<est.code()<<" err="<<est.code()-q.code()<<" energy32="<<est.energy*opacity

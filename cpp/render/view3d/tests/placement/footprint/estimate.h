@@ -90,22 +90,45 @@ Estimate estimate(const Shot& shot, bool wall) {
   e.centre=e.result={area,diffuse+area*numerator(nc)/(qc*qc)};
   e.shade=1;
   e.method="mean";
-  T excursion=0;
-  for (auto p:poly) excursion=std::max(excursion,(g(p)+gc*T(-1)).norm2());
+  T excursion=0, minZ=gc.z;
+  for (auto p:poly) {
+    Vec gp=g(p);
+    excursion=std::max(excursion,(gp+gc*T(-1)).norm2());
+    minZ=std::min(minZ,gp.z);
+  }
   if (excursion<=T(.0025)*qc) return e;
 
   // Q(p)=|g(p)|^2=c+(p-o)' H (p-o). Rank one is sufficient:
   // require only that c>0, not that H be invertible.
   Vec gx=stretch(nx), gy=stretch(ny);
+  // Near rank-one, a remote 2-D minimizer can magnify roundoff.
+  // Keep the stronger variation, matching at the polygon centroid.
+  // The discarded affine component is bounded at the vertices.
+  Vec axis=gx.norm2()>gy.norm2()?gx:gy;
+  if (!(axis.norm2()>0)) return e;
+  auto project=[&](Vec v){return axis*(axis.dot(v)/axis.norm2());};
+  Vec rx=gx+project(gx)*T(-1), ry=gy+project(gy)*T(-1);
+  T residual=0;
+  for (auto p:poly) {
+    auto offset=p-centre;
+    residual=std::max(residual,(rx*offset.x+ry*offset.y).norm2());
+  }
+  bool line=minZ>0 && residual<=T(1e-6)*minZ*minZ;
+  if (line) {
+    gx=project(gx);
+    gy=project(gy);
+    nx={gx.x,gx.y,gx.z/alpha};
+    ny={gy.x,gy.y,gy.z/alpha};
+    origin=nc+nx*(-centre.x)+ny*(-centre.y);
+  }
   T xx=gx.norm2(), xy=gx.dot(gy), yy=gy.norm2(), tr=xx+yy;
   T det=gx.cross(gy).norm2();
-  bool line=det<=T(1e-12)*tr*tr;
   auto solve=[&](Point v) {
     if (line) return Point{xx*v.x+xy*v.y,xy*v.x+yy*v.y}*(1/(tr*tr));
     return Point{yy*v.x-xy*v.y,xx*v.y-xy*v.x}*(1/det);
   };
   e.method="decline";
-  if (!(tr>0)) return e;
+  if (!(tr>0) || (!line && !(det>0))) return e;
   Point o=centre-solve({gx.dot(gc),gy.dot(gc)});
   T c=g(o).norm2();
   if (!(c>T(1e-12)) || o.dot(o)>T(256*256)) return e;

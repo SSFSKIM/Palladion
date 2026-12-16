@@ -86,26 +86,35 @@ struct Shot {
 // Choose the longer projected normal axis for inner integration. Each
 // line clips directly to the two strip edges and the optional wall.
 Film dense(const Shot& shot, bool wall, int n) {
-  auto limits = shot.bounds();
   bool swap = std::abs(shot.d) > std::abs(shot.c);
-  if (swap) for (auto& p : limits) std::swap(p.a, p.b);
+  // Interpolate signed distances between scanline endpoints, not
+  // the half-plane coefficients used by the polygon estimator.
+  auto gaps=[&](double x, double y) {
+    if (swap) std::swap(x,y);
+    const double u=(x-.25)*shot.c+(y-.5)*shot.d+.25;
+    const double v=(y-.5)*shot.c-(x-.25)*shot.d;
+    return std::array<double,3>{u,.5-u,u+shot.s.wallTilt*v-shot.s.wall};
+  };
   Film f;
   for (int j = 0; j < n; ++j) {
     const double y = (j+.5)/n;
     double lo=0, hi=1;
+    auto start=gaps(0,y), end=gaps(1,y);
     for (int k=0; k<2+wall; ++k) {
-      auto [a,b,edge] = limits[k];
-      double t = edge-b*y;
-      if (std::abs(a) < 1e-14) { if (t>0) hi=-1; }
-      else if (a>0) lo=std::max(lo,t/a);
-      else hi=std::min(hi,t/a);
+      if (start[k]<0 && end[k]<0) {hi=-1; break;}
+      if (start[k]<0) lo=std::max(lo,start[k]/(start[k]-end[k]));
+      if (end[k]<0) hi=std::min(hi,start[k]/(start[k]-end[k]));
     }
     if (hi <= lo) continue;
     int m=std::max(1,int(std::ceil((hi-lo)*n)));
     double sum=0;
     for (int i=0; i<m; ++i) {
-      double x=lo+(hi-lo)*((i+.5)/m);
-      sum += swap ? shot.radiance(y,x) : shot.radiance(x,y);
+      // Two-point Gauss avoids a large bias when the glossy peak
+      // falls just outside a clipped endpoint.
+      for (double delta : {-.28867513459481287,.28867513459481287}) {
+        double x=lo+(hi-lo)*((i+.5+delta)/m);
+        sum += .5*(swap ? shot.radiance(y,x) : shot.radiance(x,y));
+      }
     }
     f.area += (hi-lo)/n;
     f.energy += sum/m*((hi-lo)/n);
