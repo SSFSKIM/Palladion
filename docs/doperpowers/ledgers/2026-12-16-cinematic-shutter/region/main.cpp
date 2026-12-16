@@ -1,0 +1,105 @@
+// CPU-only. No SDK, device or third-party dependency. Run at the repository root.
+#include "events.h"
+#include <iomanip>
+#include <numeric>
+
+struct Result {
+    Counts w;
+    vector<V> rgb;
+    vector<int> ids;
+    vector<double> weight;
+};
+
+template<class Fn> Result run(const Crop& c,Fn fn) {
+    Result r;
+    for(int f=c.first;f<c.first+c.length;f++){
+        fill(begin(r.w.visits),end(r.w.visits),0);
+        Image frame=fn(f,r.w);
+        for(auto& p:frame){
+            V v=p.film.code();
+            assert(isfinite(dot(v,v)) && p.film.weight>=0 && p.film.weight<1.000001);
+            r.rgb.push_back(v);
+            r.ids.push_back(p.id);
+            r.weight.push_back(p.film.weight);
+        }
+    }
+    return r;
+}
+
+struct Error {
+    double ss=0,worst=0,n=0;
+    void record(V v) {
+        ss+=dot(v,v);
+        n+=3;
+        worst=max({worst,abs(v.x),abs(v.y),abs(v.z)});
+    }
+    double rms() const {return sqrt(ss/n);}
+};
+
+void compare(string label,const Result& row,const Result& ref,const Result& opening,bool ids=true) {
+    Error code,dt,ds;
+    int mismatch=0;
+    double coverage=0;
+    int count=int(ref.rgb.size());
+    for(int i=0;i<count;i++){
+        auto err=[&](int j){return row.rgb[j]-ref.rgb[j];};
+        code.record(err(i));
+        if(i>=side*side) dt.record(err(i)-err(i-side*side));
+        if(i%side) ds.record(err(i)-err(i-1));
+        if((i/side)%side) ds.record(err(i)-err(i-side));
+        if(ids && row.ids[i]!=opening.ids[i]) mismatch++;
+        coverage+=abs(row.weight[i]-ref.weight[i]);
+    }
+    auto &w=row.w;
+    cout<<label<<" "<<fixed<<setprecision(5)<<code.rms()<<" "<<code.worst<<" "
+        <<ds.rms()<<" "<<dt.rms()<<" "<<coverage/count<<" "<<(ids?mismatch:-1)
+        <<" "<<setprecision(2)<<w.times*16./count<<" "<<double(w.triangles)/count
+        <<" "<<double(w.edges)/count<<" "<<double(w.tests)/count<<" "<<double(w.roots)/count
+        <<" "<<double(w.pairs)/count<<" "<<double(w.cuts)/count<<" "<<double(w.sort)/count
+        <<" "<<double(w.shades)/count<<" "<<double(w.layers)/count<<" "<<double(w.samples)/count
+        <<" "<<double(w.total())/count<<" "<<w.maxPixel<<endl;
+    if(ids && mismatch) throw runtime_error("opening picks disagree");
+}
+
+void study(Crop c,int space,int time) {
+    cout<<"crop "<<c.name<<" xy "<<c.x<<" "<<c.y<<" local frames "<<c.first<<"+"<<c.length
+        <<" reference "<<space<<"x"<<space<<" x "<<time<<endl;
+    auto uniform=[&](int n,int g,bool centred=false,bool pixel=true){
+        return run(c,[&](int f,Counts& w){return uniformSteps(c,f,n,g,centred,pixel,w);});
+    };
+    auto event=[&](int g,bool order=true,int parts=1){
+        return run(c,[&](int f,Counts& w){return swept(c,f,g,w,order,parts);});
+    };
+    auto opening=uniform(1,2);
+    auto ref=uniform(time,space,true,false);
+    cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
+          "sort shades layers resolves total pixelPeak"<<endl;
+    compare("halfS",uniform(time,space/2,true,false),ref,opening,false);
+    compare("halfT",uniform(time/2,space,true,false),ref,opening,false);
+    compare("open",opening,ref,opening);
+    for(int n:{4,8,16,64}) compare("U"+to_string(n),uniform(n,2),ref,opening);
+    compare("U8x16",uniform(8,4,false,false),ref,opening,false);
+    compare("noOrder4",event(2,false),ref,opening);
+    for(int g:{2,4,8}) compare("E"+to_string(g*g),event(g),ref,opening);
+    compare("E16x2",event(4,true,2),ref,opening);
+    // Distinguish fixed-pattern error from temporal error at the same four points.
+    auto fixedRef=uniform(time,2,true,false);
+    compare("E4_fixed",event(2),fixedRef,opening);
+    compare("U8_fixed",uniform(8,2),fixedRef,opening);
+    if(!c.washer) {
+        int i=(c.length/2)*side*side+2*side+2;
+        auto show=[i](string s,const Result& r){
+            V v=r.rgb[i];cout<<"centre "<<s<<" "<<v.x<<" "<<v.y<<" "<<v.z<<endl;
+        };
+        show("opening",opening);
+        show("ref",ref);
+    }
+}
+int main(int argc,char**argv){
+    if(argc<2) return 2;
+    int space=argc>=3?stoi(argv[2]):16, time=argc>=4?stoi(argv[3]):128;
+    assert(space>=8 && time>=8);
+    if(string(argv[1])=="all"){
+        for(string s:{"flash","depth","grazing","blade","closing"}) study(crop(s),space,time);
+    } else study(crop(argv[1]),space,time);
+}
