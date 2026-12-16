@@ -1,5 +1,8 @@
 # C11 benchmark record
 
+[What the delivery benchmark represents](confidence.md): count original
+shots and screen time separately from files, edits and repeated takes.
+
 Use the terminal event to interpret a row. *Frame replay* is a warm renderer
 completion, *synthetic sink* starts with supplied frames, *file* in the first
 revision experiment starts before Python and ends on successful process exit

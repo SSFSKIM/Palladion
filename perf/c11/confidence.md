@@ -1,0 +1,85 @@
+# What does the delivery benchmark represent?
+
+**The 2026-12-15 revision campaign is strong evidence against a universal
+cache policy, weak evidence for choosing one on a new shot, and no
+estimate of studio throughput.** It delivered 104 files from just two
+short original timelines. Both are 60 Hz and both edits change about
+a quarter of their positions. Repetition on those inputs can resolve a
+local decision but cannot estimate variation between productions.
+
+## Count the inputs, not the outputs
+
+On a second NVIDIA L4, [vertex_form](delivery.md) contributed 8 two-arm
+takes and 18 three-arm takes. [Cross-pollination](resolution.md) (shot
+`illustration`, size record at `d886adbb1`) contributed 8 two-arm takes
+at each of 720p, 1080p and 2160p. Each take delivered an original and
+an edit. Four separate verification probes each delivered another
+original. That is 50 takes across five sittings, **not** 50 independent
+experiments. Only one timeline was timed at 4K.
+
+Compare those two inputs to the [library](library/README.md) at
+`1e74db8d2`, excluding the four A1 excerpts. Count an original once,
+without its edit, other sizes or repeated takes.
+
+| Descriptor | Timed inputs | Development library, including timed inputs |
+|---|---:|---:|
+| Shots / origin groups / asset labels | 2 / 2 / 2 | 19 / 14 / 8 |
+| Authored positions / screen seconds | 882 / 14.7 | 23,823 / 770.4 |
+| 30 Hz shots / 60 Hz shots | 0 / 2 | 16 / 3 |
+| Math / illustration / 3D / mixed | 1 / 1 / 0 / 0 | 10 / 6 / 2 / 1 |
+| Adjacent CPU key changes / transitions | 771 / 880 | 15,473 / 23,804 |
+
+Use the original frame counts, rates and group labels in `suite.SHOTS`
+and the split and change counts in [the Linux census](picture-pairs-linux.jsonl).
+Screen seconds sum frames divided by each shot's own rate. The denominator
+for transitions excludes the first position of each shot. Key changes
+include those for which [picture equality](picture_pairs.md) was unavailable.
+They are not measured draw counts. In particular the two timed inputs change
+key at 87.6% of transitions, versus 65.0% in the development library.
+Both revisions preserve many frames (391 and 197 distinct shared keys).
+Three development edits share none: circle_area, expr_surface and row_swap.
+
+The 14.7 seconds are **1.9% of the development screen time**, not a
+sampling fraction of the studio. The library itself overrepresents
+technical teaching, includes imperfect translations and does not cover
+acting, cinematic production or a continuous narrated master. Neither
+the 14 groups nor the 23 scripts are independent finished films.
+
+## Decisions the evidence can support
+
+- **Within a sitting:** compare the same device, file endpoint and
+  delivered picture. At 1080p, writing the disk cache cost time on
+  vertex_form but saved time on Cross-pollination for original plus edit.
+  On the latter it cost time at 4K despite the same 197 prior-key hits.
+  The observed sign changes rule out extrapolating from hit rate alone.
+  They do not identify a hardware bottleneck or prove the pictures correct.
+- **Across clocks:** [the warm replay audit](README.md#how-much-can-a-repeatable-measurement-mislead)
+  found six of nine GPU-time choices lost on elapsed pass time. That
+  is before including startup, file delivery and verification. One
+  Cross-pollination 4K probe took 13.116 s through file close and
+  48.627 s through verification. A single probe cannot give a tail bound.
+- **Across productions:** there are no accepted independent project
+  predictions in these five sittings. Do not bootstrap frames or
+  repetitions to make a production confidence interval. Report errors
+  and extra seconds from bad decisions on [frozen project splits](prediction.md).
+
+## Next measurements by information gained
+
+Add four **30 Hz** cases at a common native 1080p, one shutter step,
+same original/edit policy comparison and decode diagnostic. This is
+a targeted screen, not a probability sample or a booked run.
+
+| Shot | Question not answered by the two existing inputs |
+|---|---|
+| recap | Do long equation holds and a later text revision amortize first-file cost? |
+| physics | What happens with continuing motion and a speed edit changing 931 of 1,110 positions? |
+| cube_shell | Does a native transparent relight with only one shared key pay to write anything? |
+| foundation_seams | Can reuse of the unchanged 2D portion pay for changes confined to the 3D passage? |
+
+This adds 147.5 seconds across four asset labels and three new origin
+groups. The last case includes locked speech in the solve, not evidence
+of an audio track in the encoded file. Keep refusals in the record.
+Repeat at 4K rather than fitting a universal area multiplier. Keep
+hardware classes separate, and reserve actual long-form and concurrent
+revision measurements for claims about complete production or editing
+while a master runs.
