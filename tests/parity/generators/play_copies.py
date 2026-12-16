@@ -340,6 +340,16 @@ def _number(scene, shown: bool):
     return {"d": d, "t": t}
 
 
+def _target_follower(scene):
+    """A square, and a circle that follows a still dot, the square's target (not on the scene)."""
+    dot = manim.Dot(RIGHT * 2)
+    sq = manim.Square(0.5).move_to(LEFT * 2)
+    circ = manim.Circle(0.4)
+    circ.always.next_to(dot, UP)
+    scene.add(dot, sq)
+    return {"sq": sq, "dot": dot, "circ": circ}
+
+
 NARROWING = {
     # (i): the play writes paint, the follow place: admitted; the play writes place too: refused
     "n_i_admit_set_color": (_next_to, lambda o: [(None, lambda: [o["sq"].animate.set_color(RED)], None)], ["sq"]),
@@ -357,6 +367,8 @@ NARROWING = {
     # a transform to the author's own target: its copies are the object's and that target's as they are
     "n_i_replace_given_still": (_next_to, lambda o: [(None, lambda: [manim.ReplacementTransform(
         o["sq"], manim.Circle(0.4).move_to(RIGHT * 2))], None)], ["sq"]),
+    "n_i_replace_target_follows_still": (_target_follower, lambda o: [(None, lambda: [manim.ReplacementTransform(
+        o["sq"], o["circ"])], None)], ["sq"]),
     # a number that follows a still value, under its own reveal or fade
     "n_num_fadein": (lambda s: _number(s, False), lambda o: [(None, lambda: [manim.FadeIn(o["d"])], None)], ["d"]),
     "n_num_write": (lambda s: _number(s, False), lambda o: [(None, lambda: [manim.Write(o["d"])], None)], ["d"]),
