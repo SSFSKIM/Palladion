@@ -32,13 +32,21 @@ enum Flag : U {
 };
 constexpr U kViewShift = 8;
 constexpr U run_stride(bool single) { return single ? 32 : 64; }
+struct Inputs {
+  Address tables, samples, overlay;
+  U width, height, count, flags;
+  Address ow, s, edge;
+};
+static_assert(sizeof(Inputs) == kCompositeInputBytes && alignof(Inputs) == kCompositeInputAlignment);
 struct Push {
   Address runs, tables, tiles, samples, overlay, ids;
   U width, height, count, flags;
   Rect rect;
   Address ow, s, edge, view_ids, overlay_ids, picture;
 };
-static_assert(sizeof(Push) == gpu::kPushBytes);
+using Layout = shaders::push::motion::g;
+static_assert(sizeof(Push) == gpu::kPushBytes && sizeof(Push) == Layout::size);
+static_assert(offsetof(Push, ow) == Layout::offset::ow && offsetof(Push, flags) == Layout::offset::flags);
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   using enum gpu::Access;
@@ -91,7 +99,7 @@ Sizes sizes(const SizeContext& c) {
     s.error = "motion data missing or inconsistent with the preset";
     return s;
   }
-  s.slots = {16 + (frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0),
+  s.slots = {composite_table_bytes(*frame),
              std::max<Address>(4, frame->tiles().size_bytes())};
   if (frame->steps() > 1) s.slots.push_back(frame->run_bytes());
   if (c.slot_bytes_limit) {
@@ -112,23 +120,75 @@ Sizes sizes(const SizeContext& c) {
   return s;
 }
 
-void upload(const CpuContext& c) {
-  const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+}  // namespace
+
+std::size_t composite_table_bytes(const CompositeFrame& f) {
+  return 16 + (f.view() >= 2 ? kOcio.table_floats * sizeof(float) : 0);
+}
+
+void write_composite_tables(const CompositeFrame& f, const graph::Node& node, std::span<std::byte> dst) {
+  if (dst.size() < composite_table_bytes(f)) throw std::invalid_argument("short composite table span");
   float background[4]{};
   for (U i = 0; i < 3; ++i) {
-    const double v = c.nodes[0]->params[0].f[i], a = std::abs(v);
+    const double v = node.params[0].f[i], a = std::abs(v);
     const double linear = a <= .04045 ? a / 12.92 : std::pow((a + .055) / 1.055, 2.4);
     background[i] = float(_Float16(float(std::copysign(std::min(linear, 65504.0), v))));
   }
-  auto* stream = c.stream[0].data();
+  auto* stream = dst.data();
   std::memcpy(stream, background, sizeof background);
-  const auto lut_bytes = f.view() >= 2 ? kOcio.table_floats * sizeof(float) : 0;
+  const auto lut_bytes = composite_table_bytes(f) - sizeof background;
   if (lut_bytes) std::memcpy(stream + sizeof background, kOcio.table, lut_bytes);
+  if (auto* counts = CounterScope::current()) counts->composite_stream_bytes += sizeof background + lut_bytes;
+}
+
+void write_composite_inputs(const graph::RecordContext& c, gpu::PassEncoder& e, U first, std::span<std::byte> dst) {
+  const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+  if (f.steps() != 1 || f.width() != c.width || f.height() != c.height)
+    throw std::invalid_argument("pointwise composite needs one full-size step");
+  constexpr U n = 6;
+  if (dst.size() < sizeof(Inputs) || first > c.uses.size() || c.uses.size() - first < n)
+    throw std::invalid_argument("short composite input span");
+  const auto uses = c.uses.subspan(first, n);
+  for (const auto& binding : uses)
+    if (binding.size() > 1) throw std::invalid_argument("split composite input");
+  const auto& table = uses[0];
+  const auto& ow = uses[1];
+  const auto& s = uses[2];
+  const auto& edge = uses[3];
+  const auto& store = uses[4];
+  const auto& overlay = uses[5];
+  if (table.empty() || ow.empty() != s.empty() || ow.empty() != edge.empty() || ow.empty() != store.empty())
+    throw std::invalid_argument("missing table or incomplete Y10");
+  Inputs p{};
+  p.tables = e.address(table[0]);
+  p.width = c.width;
+  p.height = c.height;
+  p.count = f.steps();
+  p.flags = f.view() << kViewShift;
+  if (!ow.empty()) {
+    p.flags |= HasView;
+    p.ow = e.handle(ow[0]);
+    p.s = e.handle(s[0]);
+    p.edge = e.handle(edge[0]);
+    p.samples = e.address(store[0]);
+  }
+  if (!overlay.empty()) {
+    p.flags |= HasOverlay;
+    p.overlay = e.address(overlay[0]);
+  }
+  std::memcpy(dst.data(), &p, sizeof p);
+}
+
+namespace {
+
+void upload(const CpuContext& c) {
+  const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+  write_composite_tables(f, *c.nodes[0], c.stream[0]);
   const auto tile_bytes = f.local() ? f.tiles().size_bytes() : sizeof(U);
   if (f.local()) std::memcpy(c.stream[1].data(), f.tiles().data(), tile_bytes);
   else std::memset(c.stream[1].data(), 0, tile_bytes);
   if (auto* counts = CounterScope::current())
-    counts->composite_stream_bytes += sizeof background + lut_bytes + tile_bytes;
+    counts->composite_stream_bytes += tile_bytes;
 }
 
 void record(RecordContext& c) {
@@ -295,6 +355,7 @@ void register_composite(graph::Registry& r) {
   i.exec.cpu = upload;
   i.exec.record = record;
   i.exec.regional = true;
+  i.exec.pointwise = Pointwise{"compositePixel", "exact"};
   require(r.add_implementation(i, &error));
   for (auto cls : i.classes) require(r.prefer(i.kind, cls, {i.id}, &error));
 }

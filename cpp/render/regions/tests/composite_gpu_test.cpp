@@ -227,11 +227,17 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
   return builder.finish();
 }
 
-void configure(Registry& r) {
+void pair_caller(Registry&, const Registry&);
+
+void configure(Registry& r, const Registry* from = nullptr) {
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  register_composite(r);
+  if (from) {
+    ASSERT_NO_FATAL_FAILURE(pair_caller(r, *from));
+  } else {
+    register_composite(r);
+  }
   Component sink;
   sink.name = "pixels";
   sink.kind = gpu::SlotKind::Bytes;
@@ -245,8 +251,9 @@ void configure(Registry& r) {
 
 // Test-only caller, separate module and binding order. No registration in
 // the engine, no picker, no implicit multi-step implementation.
-void pair_caller(Registry& r) {
-  auto impl = *r.implementation("engine.composite", "motion.composite");
+void pair_caller(Registry& r, const Registry& source) {
+  for (auto id : {kOverlay, kPicture, kPicking}) ASSERT_TRUE(r.add_form(*source.form(id)));
+  auto impl = *source.implementation("engine.composite", "motion.composite");
   impl.id = "check.pair";
   impl.group.clear();
   const auto mod = check::pixel_check();
@@ -289,8 +296,7 @@ TEST(RegionsGpu, OutputCallerMatchesStandaloneAtEveryPixel) {
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
   Registry source, other;
   ASSERT_NO_FATAL_FAILURE(configure(source));
-  ASSERT_NO_FATAL_FAILURE(configure(other));
-  ASSERT_NO_FATAL_FAILURE(pair_caller(other));
+  ASSERT_NO_FATAL_FAILURE(configure(other, &source));
   Runner standalone{*d, source.freeze(), {}}, pairs{*d, other.freeze(), {}};
   for (auto* runner : {&standalone, &pairs}) {
     std::string why;
