@@ -20,7 +20,8 @@ from palladion.expr import Expr, Op, replace_leaves, time
 from palladion.mobject import ValueTracker, VGroup
 from palladion.tex import DecimalNumber, Integer, Variable
 from palladion.tex.digits import NUMBERS, rounded
-from palladion.theme.constants import RIGHT, UP
+from palladion.tex import MathTex
+from palladion.theme.constants import ORIGIN, RIGHT, UP
 
 
 def resolve(e, memo=None):
@@ -91,9 +92,11 @@ VALUES = [0.0, 3.14159, -2.5, 12.345, -0.004, -0.005, 0.005, 999999.994, 1234.5,
     lambda v: Integer(v),
 ], ids=["default", "signed3", "unit", "dots-raised", "integer"])
 def test_each_value_draws_what_a_constant_draws(fake, make) -> None:
-    """Constructed with an expression, the number lays its value out as Manim's
-    constructor does at every frame: at each value, what its nodes draw and where equals
-    a constant number of that value."""
+    """Constructed with an expression, the number is Manim's made at the value it starts
+    from and set to the value at every frame (`add_updater(lambda m: m.set_value(f()))`):
+    at each value, what its nodes draw and where equals a constant number made at the
+    start and set to that value, the critical point of edge_to_fix kept (Manim's
+    `DecimalNumber.set_value`; the pinned release keeps the left edge on every frame)."""
     tracker = ValueTracker(0.0)
     d = make(tracker.get_value())
     assert d.value_tracker is not None and d._follow is not None
@@ -103,7 +106,24 @@ def test_each_value_draws_what_a_constant_draws(fake, make) -> None:
         if rounded(NUMBERS, v, fmt.places)[0] >= 10.0 ** (fmt.int_slots + fmt.places):
             continue  # outside the slots: a mark (test_out_of_range_shows_a_mark)
         tracker.set_value(v)
-        same(drawn(d), drawn(make(v)))
+        c = make(0.0)
+        c.set_value(v)
+        same(drawn(d), drawn(c))
+
+
+def test_an_expression_given_to_the_constructor_is_the_constant_then_set_value(fake) -> None:
+    """The constructor's form and the form a translation writes by hand (a constant made at
+    the start, placed, then `set_value(expr)`) are one number: the same anchor, edge and
+    slots, and the same place once both are moved alike."""
+    tracker = ValueTracker(5.0)
+    d = DecimalNumber(tracker.get_value(), num_decimal_places=2).move_to(2 * RIGHT + UP)
+    c = DecimalNumber(5.0, num_decimal_places=2).move_to(2 * RIGHT + UP)
+    c.set_value(tracker.get_value())
+    assert d._follow.anchor == c._follow.anchor and d._follow.edge == c._follow.edge
+    assert d._follow.fmt == c._follow.fmt
+    for v in (5.0, 1.0, -1.0, 12.25):
+        tracker.set_value(v)
+        same(drawn(d, placed=True), drawn(c, placed=True))
 
 
 def test_set_value_of_an_expression_keeps_the_edge(fake) -> None:
@@ -130,7 +150,7 @@ def test_the_value_tracker_is_the_one_key(fake) -> None:
     assert got.op == Op.Read and got.owner.node is v.node and got.owner.component == 0
     d.set_value(4.25)
     assert v.node.base("value")[0] == 4.25 and d.get_value().owner.node is v.node
-    same(drawn(d), drawn(DecimalNumber(4.25)))
+    same(drawn(d), drawn(DecimalNumber(0.0).set_value(4.25)))  # made at time's start, 0, its edge kept
     i = Integer(time())
     assert isinstance(i.get_value(), Expr)
 
@@ -162,7 +182,7 @@ def test_set_value_out_of_range_widens(fake) -> None:
     d = DecimalNumber(time(), value_range=(0, 9))
     d.set_value(-12345.678)
     assert d._follow.fmt.int_slots == 5 and d._follow.fmt.negatives
-    same(drawn(d), drawn(DecimalNumber(-12345.678)))
+    same(drawn(d), drawn(DecimalNumber(0.0).set_value(-12345.678)))  # its edge kept where it was made
 
 
 def test_variable_follows_its_tracker(fake) -> None:
@@ -176,16 +196,49 @@ def test_variable_follows_its_tracker(fake) -> None:
     assert v.value.get_left() is not None and edge is not None
 
 
-def test_box_reads_follow_the_value(fake) -> None:
+def test_a_plain_box_read_answers_the_value_as_it_stands(fake) -> None:
+    """A placement written with the scene reads the number as Manim made it: its box at the
+    value as it stands now, so `VGroup(label, number).move_to(p)` does not make the label
+    follow the number's width (the pinned release reads the box once, when it is placed)."""
+    tracker = ValueTracker(5.0)
+    d = DecimalNumber(tracker.get_value())
+    c = DecimalNumber(5.0)
+    for read in ("get_left", "get_right", "get_top", "get_bottom", "get_center"):
+        got = getattr(d, read)()
+        assert not any(isinstance(x, Expr) for x in got), read
+        assert np.allclose(np.asarray(got, dtype=float), getattr(c, read)(), atol=1e-12), read
+    label, label_c = MathTex("x"), MathTex("x")
+    VGroup(label, d).arrange(RIGHT).move_to(2 * UP)
+    VGroup(label_c, DecimalNumber(5.0)).arrange(RIGHT).move_to(2 * UP)
+    assert np.allclose(np.asarray(label.get_center(), dtype=float), label_c.get_center(), atol=1e-12)
+    tracker.set_value(-123.5)  # the base moves: a plain read is of the value as it now stands
+    c = DecimalNumber(5.0)
+    c.set_value(-123.5)
+    assert np.allclose(np.asarray(d.get_left(), dtype=float), c.get_left(), atol=1e-12)
+
+
+def test_its_own_box_follows_the_value_under_always(fake) -> None:
+    """Under `always`, the number's own box is read at each instant, as Manim's updater
+    re-reads it each frame: what it is moved by follows the value."""
+    from palladion.mobject.animate import ALWAYS_OWN_READS
+
     tracker = ValueTracker(1.0)
     d = DecimalNumber(tracker.get_value())
-    left = d.get_left()
+    token = ALWAYS_OWN_READS.set(True)
+    try:
+        left = d.get_left()
+    finally:
+        ALWAYS_OWN_READS.reset(token)
     assert any(isinstance(c, Expr) for c in left)
     for v in (1.0, -123.5, 45678.9):
         tracker.set_value(v)
-        c = DecimalNumber(v)
+        c = DecimalNumber(1.0)
+        c.set_value(v)
         lx = resolve(left[0]) if isinstance(left[0], Expr) else left[0]
         assert abs(lx - float(c.get_left()[0])) < 1e-9
+    d.always.move_to(ORIGIN)
+    x = d.node.base("translation")[0]
+    assert isinstance(x, Expr)  # moved by its box at each instant
 
 
 @pytest.mark.parametrize("what,call,match", [
