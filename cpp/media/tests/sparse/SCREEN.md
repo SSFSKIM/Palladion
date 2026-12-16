@@ -223,7 +223,7 @@ both layouts (312 slices each). A separate supply-only replay over
 405 positions reorders whole parts, inserts blank parts and ends with
 three positions; all 5,355 replacements matched per layout without
 requesting the next input early. Rejected short inputs, mid-part
-mask change, missing position and capacity overflow. Encoder test
+mask change, an empty payload for a nonempty layout and capacity overflow. Encoder test
 process high water including a fixed 18-frame oracle, short → long:
 45,804 → 45,796 KiB NV12 and 68,088 → 68,088 KiB RGBA. Not isolated
 codec memory. The largest single input was 559,872 / 1,492,992 bytes,
@@ -234,6 +234,9 @@ seed digest, profile and two sets of slice prefixes (682 / 684 bytes)
 at original publication. Include that read if they were not retained.
 With these inputs, successful revision traffic, NV12 / RGBA:
 
+* 10,077,696 / 26,873,856 bytes read from the raw atlas, in addition
+  to the same number written by the Worker. These transfers dominate
+  the container traffic below and are outside the bridge's counters;
 * one seed pass 2,224,068 / 2,601,535 bytes, no decoded seed material;
 * 1,744,101 / 1,972,334 copied and 467,558 / 598,523 new payload bytes;
 * 2,213,001 / 2,572,183 bytes written including header updates;
