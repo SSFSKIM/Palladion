@@ -24,6 +24,13 @@ also keeps, as its construction ends (`snapshot`), the paint its subjects' nodes
 refused at the item's line, which is the nearest one known (the write has none). Paint only:
 the SDK settles places and points lazily (a typeset's centring), never paint.
 
+A typeset whose glyphs are declared draws each glyph with that glyph's own paint, and its own
+node draws nothing (`glyphs.typeset._settle_own_paint`; the engine inherits no colour). A
+paint that varies, written on that node (`num.node.fill_color = (r, g, b)`), never shows, so
+it is refused at the hand-over (`_check_typeset_paint`), naming the glyph nodes, where it
+draws. Only a varying one: a constant there is also what a valid `set_color_by_tex` that
+painted every part leaves, and an item made before it catches its write (`snapshot`).
+
 What it refuses that builds right: an animation made, its subject edited, then played, where
 the edit is meant before it; the same over-refusal a group's take makes today.
 """
@@ -125,6 +132,7 @@ def check(scene) -> None:
                     first = (e, h, item)
     if first is not None:
         _refuse(*first)
+    _check_typeset_paint(scene)
     for item in sorted((it for it in items if "_paint_at_made" in it.__dict__), key=lambda it: it._made):
         for h, node, before in item.__dict__["_paint_at_made"]:
             now = _paint(node)
@@ -132,6 +140,57 @@ def check(scene) -> None:
                 if name in before or name in now:
                     if name not in before or name not in now or not _same(before[name], now[name]):
                         _refuse_node(h, node, name, item)
+
+
+# A typeset's own paint that its node holds and no glyph draws (`_check_typeset_paint`).
+_TYPESET_PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
+
+
+def _varies(v) -> bool:
+    from .values import fold, is_expr
+
+    for c in v if isinstance(v, tuple) else (v,):
+        try:
+            if is_expr(fold(c)):
+                return True
+        except Exception:  # noqa: BLE001 - what cannot be folded to a number varies
+            return True
+    return False
+
+
+def _check_typeset_paint(scene) -> None:
+    """A varying paint on the node of a typeset whose glyphs are declared, which no glyph
+    holds: it draws nothing (the module's docstring)."""
+    from .membership import reachable
+
+    for h in reachable(list(scene._handles) + scene._timeline_handles()):
+        glyphs = h.__dict__.get("_glyphs")
+        node = h.__dict__.get("node")
+        if not glyphs or node is None:
+            continue
+        own = _paint(node)
+        for prop in _TYPESET_PAINT:
+            v = own.get(prop)
+            if v is None or not _varies(v):
+                continue
+            if any(repr(_paint(g.node).get(prop)) == repr(v) for g in glyphs if getattr(g, "node", None) is not None):
+                continue
+            _refuse_typeset_paint(h, node, prop, v)
+
+
+def _refuse_typeset_paint(h, node, prop: str, v) -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    file, line = call_site()
+    # When the SDK has a public form for a colour that varies, given to a family (C3's #8, which
+    # must paint a typeset's glyphs: `num.set_fill(<varying colour>)`), name it here in place of
+    # the loop over the glyph nodes.
+    raise DiagnosticError(
+        "TYPESET_NODE_PAINT_UNDRAWN",
+        f"{h!r}'s node ({type(node).__name__} node{_key(node)}) holds a {prop} that varies ({repr(v)[:120]}), and "
+        f"a typeset whose glyphs are declared draws each glyph with that glyph's own paint: its own node draws "
+        f"nothing, so this {prop} never shows. Write it on each glyph's node, where it draws: "
+        f"`for g in mob.submobjects: g.node.{prop} = ...`.", file, line)
 
 
 def _key(node) -> str:

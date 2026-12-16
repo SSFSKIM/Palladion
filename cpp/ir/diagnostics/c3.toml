@@ -193,3 +193,8 @@ fix = "Warp and reveal a path made of the plot's points instead, whose curves ar
 severity = "warning"
 summary = "A plain geometry read (get_left(), width, next_to(mob), ...) of a handle answered where it is before the timeline, and an animation the script made before the read moves it: Manim reads it where it stands after that play when the read comes after it, so the number may not be the one meant. The read builds; the warning names it."
 fix = "Write mob.live.<read>() for where it is as the timeline plays, or mob.base.<read>() for where it is before the timeline; the message names the read, the animation and where it moves the handle."
+
+[TYPESET_NODE_PAINT_UNDRAWN]
+severity = "error"
+summary = "A paint that varies is written on the node of a typeset whose glyphs are declared (`num.node.fill_color = ...`): each glyph draws with its own paint and the typeset's own node draws nothing, so the paint never shows."
+fix = "Write it on each glyph's node, where it draws: `for g in mob.submobjects: g.node.fill_color = ...`; the message names the node, the property and the value."

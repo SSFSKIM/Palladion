@@ -12,6 +12,7 @@ import pytest
 import palladion as P
 from palladion import timeline as TL
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.tex.tests.conftest import fake  # noqa: F401 (fixture)
 
 
 def refused(scene) -> DiagnosticError:
@@ -125,3 +126,54 @@ def test_a_handle_no_item_names_records_nothing() -> None:
     P.FadeIn(x)
     x.shift(P.UP)
     assert len(x.__dict__["_edits"]) >= 1
+
+
+def _following(colour=None):
+    from palladion.mobject import ValueTracker
+    from palladion.tex import DecimalNumber
+
+    s = TL.Scene()
+    t = ValueTracker(1.0)
+    num = DecimalNumber(1.0, num_decimal_places=2)
+    num.set_value(t.get_value())  # a following number: its glyphs are declared
+    s.add(num)
+    s.timeline = TL.Sequential(t.animate(run_time=1.0).set_value(-1.0))
+    return s, num
+
+
+def test_a_varying_paint_on_a_declared_typesets_node_is_refused_and_its_glyph_nodes_draw_it(fake):
+    """det/s02's `num.node.fill_color = (r, g, b)` on a following number: the number's own
+    node draws nothing once its glyphs are declared, so the colour would never show. Refused
+    at the hand-over, naming the glyph nodes; written there, as worded, it builds, on every
+    glyph's node."""
+    from palladion.expr import time
+
+    colour = (0.5 + 0.1 * time(), 0.0, 0.0)
+    s, num = _following()
+    num.node.fill_color = colour
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    assert e.value.code == "TYPESET_NODE_PAINT_UNDRAWN" and e.value.file == __file__
+    assert "draws nothing" in str(e.value) and "`for g in mob.submobjects: g.node.fill_color = ...`" in str(e.value)
+    s, num = _following()
+    for g in num.submobjects:
+        g.node.fill_color = colour
+    s.to_wire()
+    assert num.submobjects and all(repr(g.node.base("fill_color")) == repr(num.submobjects[0].node.base("fill_color"))
+                                   for g in num.submobjects)
+    assert "time" in repr(num.submobjects[0].node.base("fill_color")).lower()
+
+
+def test_a_constant_paint_or_an_undeclared_typesets_node_is_not_refused(fake):
+    from palladion.expr import time
+    from palladion.tex import DecimalNumber
+
+    s, num = _following()
+    num.node.fill_color = (1.0, 0.0, 0.0)  # a constant: what a set_color_by_tex of every part leaves too
+    s.to_wire()
+    still = TL.Scene()
+    d = DecimalNumber(1.0)  # glyphs not declared: its node draws its glyphs' paint
+    d.node.fill_color = (0.5 + 0.1 * time(), 0.0, 0.0)
+    still.add(d)
+    still.timeline = TL.Sequential(TL.Wait(1.0))
+    still.to_wire()
