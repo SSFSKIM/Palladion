@@ -2440,6 +2440,19 @@ class Compiler(PresenceMixin):
                                "emit_leaves")
         self.__dict__.setdefault("_live", set()).add((id(node), prop, id(item)))
 
+    def hold_over(self, node: Node, prop: str, item: Item) -> None:
+        """Declares that the caller holds `node.prop` absolutely over the whole of `item`'s
+        interval, with a clip of its own, so the freeze holds nothing on it for `item`
+        (`_freeze_plan` skips exactly that node, property and item; nothing else reads
+        this). The updater emitter's: a `SuspendUpdating` span that holds a play suspending
+        `node` and other time too is held as one clip, which a freeze over the play alone
+        would overlap. Called before the freeze plans its holds (a later call is an
+        internal error)."""
+        if self.__dict__.get("_freeze_plan_read"):
+            raise RuntimeError(f"internal: {_name(node)}'s {prop} was declared held over {type(item).__name__} after "
+                               "freeze_unwritten planned its holds; declare it before the freeze")
+        self.__dict__.setdefault("_held_over", set()).add((id(node), prop, id(item)))
+
     def _is_live(self, node: Node, prop: str | None, item: Item) -> bool:
         """Whether `item`, or an item that holds it, declared `node.prop` live (`live`); with
         `prop` None, any property of `node`."""
@@ -2558,7 +2571,9 @@ class Compiler(PresenceMixin):
         """`(id(node), prop) -> (node, [(item, interval)])`: the suspending leaves that
         freeze each followed property, in the order of `suspending` (`freeze_unwritten`).
         Asked once the leaves' writers are all written, as the freeze is."""
+        self.__dict__["_freeze_plan_read"] = True
         live = self.__dict__.get("_live", set())
+        held_over = self.__dict__.get("_held_over", set())  # the emitter's own holds (`hold_over`)
         plan: dict[tuple, tuple] = {}
         for item, iv in self.suspending:
             for n in self.suspended(item):
@@ -2566,6 +2581,8 @@ class Compiler(PresenceMixin):
                     continue
                 for prop in _followed(n):
                     if prop == "z_index" or (live and self._is_live(n, prop, item)):
+                        continue
+                    if (id(n), prop, id(item)) in held_over:
                         continue
                     writers = self.leaf_writers.get((id(n), prop), ())
                     if any(w is item for w in writers) or any(not self._ordered(w, item) for w in writers):
