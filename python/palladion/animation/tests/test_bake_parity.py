@@ -1,4 +1,4 @@
-"""The bake-on parity of scenes that hold nothing: each case of the updater-calls golden
+"""The bake-on parity of the updater-call scenes: each case of the updater-calls golden
 (`tests/parity/goldens/updater_calls.json`, Manim's release run) that the stepped bake builds
 end to end (`test_bake_frame_clock.py`'s cases outside its `REFUSED`), built with the bake,
 evaluated at every frame, and compared with the release's state of every watched object at
@@ -21,7 +21,7 @@ from palladion.timeline import Sequential, Wait
 
 from . import golden
 from .test_bake_frame_clock import REFUSED
-from .test_schedule_golden import BUILDS, CASES, _decode, scene
+from .test_schedule_golden import BUILDS, CASES, _decode, row11, scene
 
 COLUMNS = ["cx", "cy", "cz", "width", "height", "fill_r", "fill_g", "fill_b", "fill_a", "stroke_r", "stroke_g",
            "stroke_b", "stroke_a", "stroke_width", "in_family"]
@@ -53,9 +53,7 @@ def row9(variant):
     """Row 9 as the release's generator writes it (`tests/parity/generators/updater_calls.py`):
     each follower adds the x it reads to its own sum and sets its x to the sum. The calls
     golden's builders (`test_schedule_golden.py`) copy the release's calls, not its writes:
-    theirs sets the x it reads. Every other baked case's updaters write as the generator's
-    (`shift_x`, `set_x`); row 11's `n` (the generator writes `m.n`, the builder shifts x) is
-    refused by the bake today."""
+    theirs sets the x it reads. Every other baked case writes as the generator does."""
     a, b, c = P.Dot(2 * C.LEFT), P.Dot(C.DOWN), P.Dot(3 * C.RIGHT)
     acc = {"b": 0.0, "b2": 0.0}
 
@@ -119,6 +117,19 @@ def _state(ev, keys, f: int) -> np.ndarray:
     return np.array([*box, *ev.style(painted, f), float(ev.visible(keys[0][1], f))])
 
 
+@pytest.mark.parametrize("variant", ["FadeOut", ".animate.shift"])
+def test_the_originals_number_is_not_the_copies_number(pld_ir, tmp_path, variant):
+    state = CASES[f"forked number: n += dt under {variant}"]["state"]
+    sc = row11(variant, observe=True)
+    with bake.forced(sc):
+        bake.provide(sc, bake.record(sc))
+        ev = golden.Evaluated(pld_ir, sc, tmp_path)
+    rows = _decode(state["objects"]["d"])
+    for phase, frame, row in zip(state["phase"], _decode(state["frame"]), rows, strict=True):
+        if phase == "frame":
+            assert ev.prop("probe", "translation", int(frame))[0] == pytest.approx(row[15], abs=1e-9)
+
+
 BAKED = [(n, (lambda v=n.partition(": ")[2]: row9(v)) if n.startswith("follower: ") else b)
          for n, b, _ in BUILDS if n not in REFUSED]
 
@@ -143,7 +154,7 @@ def test_a_golden_case_the_bake_builds_draws_the_releases_frames(pld_ir, tmp_pat
         for i, (phase, f) in enumerate(zip(phases, frames, strict=True)):
             if phase != "frame":
                 continue
-            want, got = want_rows[i], _state(ev, keys[n], int(f))
+            want, got = want_rows[i, :len(COLUMNS)], _state(ev, keys[n], int(f))
             drawn = want[14] == 1.0
             close = np.isclose(got, want, atol=TOL, equal_nan=True) if drawn else np.array([got[14] == 0.0])
             if not close.all():

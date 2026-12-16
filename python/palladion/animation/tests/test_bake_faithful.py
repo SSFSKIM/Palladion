@@ -192,14 +192,16 @@ def test_a_second_window_an_animation_of_its_property_overlaps_is_refused(pld_ir
         bake.record(s)
 
 
-def test_an_animation_beginning_at_the_frame_of_an_updaters_last_step_is_two_writers(pld_ir):
-    """The updater's last call of its window is that frame's step, not the end of the item
-    before (after-loop or finish), so the .animate beginning there writes the same frame."""
+def test_the_ending_updater_leaves_the_start_of_the_next_shift(pld_ir, tmp_path):
     d = dot("d")
     d.add_updater(shift_right)
     s = scene(d, timeline=Sequential(Wait(0.2), RemoveUpdater(d, shift_right), d.animate(run_time=0.2).shift(C.UP)))
-    with bake.forced(s), pytest.raises(UpdaterRefused, match="two writers of one property in one frame"):
-        bake.record(s)
+    with bake.forced(s):
+        baked(s)
+        ev = golden.Evaluated(pld_ir, s, tmp_path)
+    # CE 0.20.1: release_boundaries.py, "detach" (test_bake_lifecycle._FRAMES).
+    # Last wait step, then dt=0, detach, begin: no extra step at frame 2.
+    assert [ev.prop("d", "translation", k)[0] for k in range(4)] == pytest.approx([0., .1, .1, .1])
 
 
 # -- the author's objects: state, saved methods, identity ---------------------------------------
@@ -1072,7 +1074,7 @@ def _follow_and_shade(follow):
 
     d.add_updater(follow(e))
     d.add_updater(shade)
-    return scene(d, e, timeline=Sequential(e.animate(run_time=0.3).shift(C.UP)))
+    return scene(d, e, timeline=Sequential(e.animate(run_time=0.3).move_to(C.UP)))
 
 
 def _follows(e):
@@ -1106,7 +1108,7 @@ def test_an_animated_component_is_named_by_its_updater_beside_another_of_the_sam
 
     d.add_updater(follow)
     d.add_updater(nudge)
-    s = scene(d, e, timeline=Sequential(e.animate(run_time=0.3).shift(C.UP)))
+    s = scene(d, e, timeline=Sequential(e.animate(run_time=0.3).move_to(C.UP)))
     with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ) as err:
         bake.record(s)
     assert "the updater follow at test_bake_faithful.py:" in str(err.value) and "nudge" not in str(err.value)

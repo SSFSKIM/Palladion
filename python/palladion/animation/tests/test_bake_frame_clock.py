@@ -24,7 +24,6 @@ COPY = (r"is called at frame \d+ on the copy of <(Dot|Square)> that .* animates 
         r"object a play animates on that play's copies of it\), and this build does not run a step on an animation's "
         r"copy\. Take the updater off the object for that play: RemoveUpdater before it and AddUpdater after it \(this "
         r"also changes what Manim draws: the object stops following during that play\)\.$")
-HOLD = r"suspends it within its window: a bake does not step around a hold yet\.$"
 READ = (r"BAKE_ANIMATED_READ: the updater \w+ at \S+\.py:\d+ writes translation of Dot from .*, which reads .*, a "
         r"box or position of an object an animation moves; the bake records numbers each frame\. Read a ValueTracker "
         r"that the same animation moves, with get_value\(\), not the object's box or position\.")
@@ -39,33 +38,27 @@ NESTING = r"holds the Succession at .*: this build does not yet draw this nestin
 
 # What stops each case the bake does not build yet, by the stage that lifts it.
 REFUSED = {
-    "dt-faded-out: the dt holder faded out and removed; a 0.52 s wait": COPY,
-    "boundary counts: static after a play that leaves no time-based updater": COPY,
-    **{f"body op: d.{op}, {k} the keeper, then a {n}": COPY
-       for op in ("remove_updater", "clear_updaters") for k in ("without", "with") for n in ("wait", "FadeIn")},
+    # updater_calls.json rows 1 (dt-faded-out) and 3 (static after FadeOut)
+    # and row 4's remove_updater variants now compare all drawn values in test_bake_parity.
+    **{f"body op: d.clear_updaters, {k} the keeper, then a {n}": COPY
+       for k in ("without", "with") for n in ("wait", "FadeIn")},
     **{f"body op: d.add_updater, {k} the keeper, then a {n}": CYCLE
        for k in ("without", "with") for n in ("wait", "FadeIn")},
     "attach set_x where the ending play shifts x: dt": READ.replace(r"\w+", "set_x"),
     "attach set_x where the ending play shifts x: no dt": READ.replace(r"\w+", "set_x"),
-    "suspend and resume a two-level holder between plays: the holder animated while suspended": HOLD,
-    "resume_counts: a single .animate on P; P and its child C each have a dt updater (two levels)": COPY,
-    "resume_counts: the same with three levels (P > C > G)": COPY,
+    # Rows 7 (animated while suspended) and 10 (single .animate, two or three levels).
     "resume_counts: AnimationGroup(P.animate.shift, C.animate.shift), P the parent of C": GROUP,
     "resume_counts: Succession(P.animate.shift(RIGHT), P.animate.shift(UP)), each 0.1 s": BUILDERS,
-    "resume_counts: a single .animate on P with suspend_mobject_updating=False (two levels)": COPY,
-    "resume_counts: a non-dt updater listed before a dt updater on one mobject P (no child)": COPY,
-    "resume_counts: a non-dt updater listed before a dt updater on a holder P, whose child C has a dt updater; "
-    "a single .animate on P": COPY,
-    "forked number: n += dt under FadeOut": HOLD,
-    "forked number: n += dt under .animate.shift": HOLD,
+    # Row 10 also covers non-suspending and plain-before-dt shifts.
+    # Row 11 compares the original's forked number through a drawn observer.
     "member of a suspended holder: AnimationGroup(Indicate(P), Succession(Indicate(C), Wait)), 0.3, 0.1 and 0.1 s: "
     "C resumed by its Indicate's finish while P's Indicate runs": NESTING,
 }
 
 
-def test_the_table_names_27_golden_cases():
+def test_the_table_names_13_golden_cases():
     names = [n for n, _, _ in BUILDS]
-    assert len(names) == 47 and set(REFUSED) <= set(names) and len(REFUSED) == 27
+    assert len(names) == 47 and set(REFUSED) <= set(names) and len(REFUSED) == 13
 
 
 @pytest.fixture

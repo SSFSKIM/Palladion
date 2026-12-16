@@ -357,7 +357,8 @@ else:
                 golden.Evaluated(pld_ir, scene, tmp_path)
 
 
-    # CE 0.20.1, 10 fps, updater_calls.py's draw stub. Centers and fill
+    # CE 0.20.1, 10 fps, release_boundaries.py with updater_calls.py's
+    # draw stub (2026-12-16-p1-c3-v13-admission ledger). Centers and fill
     # opacity of the updated dot on every drawn frame, including dt=0.
     # The release's 0.3 s smooth vertical shift is sampled at 0, 1/3, 2/3.
     _UP = (0., .1542408763401822, .8457591236598181)

@@ -63,11 +63,12 @@ def test_a_sampled_case_refuses_as_pinned(name):
 # ("match"), or the one refusal by name expected of it, from the phase that raises it. Every
 # other outcome fails, an admission refusal among them (the bake takes every case the
 # admission refuses), and the bake's own `BAKE_NEEDS_RUNNER` (its samples dropped).
-# each sampled case the bake reaches holds its updater's object (a play or a suspender over it),
-# which the bake refuses by name until it steps around a hold; the parity of scenes that hold
-# nothing is test_bake_parity.py's
+# A copied position can now be stepped. Paint on a copy still refuses by channel.
 BAKED = {name: ("refused", "UpdaterRefused at _refuse_held") for name in REFUSED}
 BAKED.update({
+    "FadeIn top-level 1.5 s | step": ("match", None),
+    "FadeOut top-level 1.5 s | stroke": ("refused", "UpdaterRefused at _targets"),
+    "2 .animate on x d=1 | stroke": ("refused", "UpdaterRefused at _targets"),
     "6 H, its Wait frozen_frame=True d=1 | step": ("refused", "ValueError at _check_frame_clock"),  # before the bake
     "FadeOut top-level 1.5 s ; FadeOut top-level 1.5 s | step": ("refused", "UpdaterRefused at _refuse_return"),
 })
@@ -78,7 +79,9 @@ BAKED.update({
 def test_a_sampled_case_the_bake_takes_draws_the_releases_frames_or_is_refused_as_pinned(name, pld_ir, bake_on):
     """The same scenes with the bake on: each builds from its two compiles and draws the pinned
     release's frames, or is refused by name as pinned (`BAKED`)."""
-    kind, why = G.run(RP, _case(name), pld_ir=pld_ir, baked=True)
+    # This FadeIn runs the release loop, including the zero update at the wait boundary.
+    kind, why = G.run(RP, _case(name), pld_ir=pld_ir, baked=True,
+                      same_index=name == "FadeIn top-level 1.5 s | step")
     want, reason = BAKED[name]
     assert kind == want and (reason is None or why == reason), (kind, why)
 
@@ -95,3 +98,11 @@ def test_the_alignment_holds_y_at_every_frame_it_compares():
     moved = [*y_x[:2], y_x[2] + 0.25, y_x[3]]
     bad, _ = G.compare(rel, value, moved, [True] * 4)
     assert bad is not None and bad.startswith("frame 2: y.x"), bad
+
+
+def test_same_index_catches_a_step_carried_across_a_zero_boundary():
+    row = collections.namedtuple("row", "value y_x")
+    rel = [row(x, 0.) for x in [0., .1, .1, .2]]
+    assert G._same_index(rel, [0., .1, .1, .2, .2], [0.] * 5) == ("match", 0.)
+    kind, why = G._same_index(rel, [0., .1, .2, .3, .3], [0.] * 5)
+    assert kind == "differs" and why.startswith("frame 2:")

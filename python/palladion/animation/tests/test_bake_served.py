@@ -572,17 +572,14 @@ def _on_copies(remedy: bool):
     return _scene(d, timeline=Sequential(*tl)), reads
 
 
-def test_a_call_on_a_plays_copy_is_refused_before_it_reads(pld_ir):
-    """Under Manim's clock, a play of the updater's own object calls it on the play's copies: refused before the
-    call runs, so nothing is read or served there."""
+def test_a_copy_can_read_but_cannot_publish_unsupported_paint(pld_ir):
     s, reads = _on_copies(remedy=False)
-    copy = (r"^the updater fade is called at frame 0 on the copy of <Dot key='d'> that "
-            r"<Dot key='d'>\.animate\.shift\(\.\.\.\) at test_bake_served\.py:\d+ animates .* RemoveUpdater before it "
-            r"and AddUpdater after it \(this also changes what Manim draws: the object stops following during that "
-            r"play\)\.$")
+    copy = (r"<Dot key='d'>\.animate\.shift\(\.\.\.\) at test_bake_served\.py:\d+ runs beside an updater: "
+            r"the play's copies do not yet carry fill_opacity\. .*RemoveUpdater before and AddUpdater after it\. "
+            r"This changes the picture when the updater would move or repaint the object during the play\.$")
     with bake.forced(s), pytest.raises(UpdaterRefused, match=copy):
         bake.record(s)
-    assert reads == []
+    assert reads == [0.5]
 
 
 def test_the_remedy_for_a_call_on_a_plays_copy_builds(pld_ir, tmp_path):

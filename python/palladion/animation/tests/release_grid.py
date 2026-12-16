@@ -146,11 +146,12 @@ def _num(v):
     return float(v) if isinstance(v, (int, float)) else float.fromhex(v)
 
 
-def run(rp, case, pld_ir, baked: bool = False):
+def run(rp, case, pld_ir, baked: bool = False, *, same_index=False):
     """('match', the largest gap within TOL) | ('admission', "clause N") | ('refused',
     reason) | ('differs', text) | ('error', text). With `baked`, a scene the Python stepped
     bake takes is built as a bake scene is, from two compiles (`bake.record`, then
-    `bake.provide`), and a refusal of the bake's by its code is a refusal by name."""
+    `bake.provide`), and a refusal of the bake's by its code is a refusal by name. Use same_index only when the
+    adapter makes the release's zero steps and places every drawn sample at the release's own frame."""
     from palladion.animation import bake
     from palladion.animation.updaters import Inadmissible, UpdaterRefused
     from palladion.ir.diagnostics import DiagnosticError
@@ -194,6 +195,9 @@ def run(rp, case, pld_ir, baked: bool = False):
     def y_x(j):
         return _num(frames[j][ids["y"]]["properties"]["translation"][0]) + off["y"]
 
+    if same_index:
+        return _same_index(rp.rows(case), [value(j) for j in range(len(frames))],
+                           [y_x(j) for j in range(len(frames))])
     bstep = [any(a < j <= b for a, b in held) for j in range(len(frames))]
     bad, gap = compare(rp.rows(case), [value(j) for j in range(len(frames))], [y_x(j) for j in range(len(frames))],
                        bstep)
@@ -203,6 +207,26 @@ def run(rp, case, pld_ir, baked: bool = False):
 TOL = 1e-9  # golden.TOL: the two sides sum the same steps in a different order (the release's centre from its points'
 # bounding box, the build's a translation plus a fixed offset; the stroke's width in the engine's units), so they
 # round apart by ulps, 8.9e-16 at most over the grid (the c3-sdk test prints it); a step is 0.1 at the grid's 10 fps
+
+
+def _same_index(rel, value, y_x):
+    """For an explicitly pinned scene whose bake runs the release loop.
+
+    With a 1.5 s FadeIn at 10 fps, frame 15 has resume, after-loop,
+    wait-entry and first-frame calls, all dt=0. The baked samples already
+    include them. Shifting the build back at that wait, as for a tracer
+    that instead advances there, compares frame 16 to frame 15. Only
+    the package endpoint is extra; compare both properties at k itself.
+    """
+    if len(value) != len(rel) + 1 or len(y_x) != len(value):
+        return "differs", f"{len(rel)} drawn frames, {len(value)} build frames including endpoint"
+    gap = 0.
+    for k, row in enumerate(rel):
+        for prop, want, got in (("written value", row.value, value[k]), ("y.x", row.y_x, y_x[k])):
+            if not abs(got - want) <= TOL:
+                return "differs", f"frame {k}: {prop} {got!r}, the release's {want!r}"
+            gap = max(gap, abs(got - want))
+    return "match", gap
 
 
 def compare(rel, value, y_x, bstep):

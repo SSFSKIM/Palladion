@@ -359,10 +359,21 @@ def row10(variant):
     return sc
 
 
-def row11(variant):
+def row11(variant, observe=False):
+    """Use the release generator's numeric attribute; a shift would move the dot itself."""
     d, s = P.Dot(), P.Square().shift(C.DOWN)
-    d.add_updater(counting("n"))
+    d.n = 0.
+
+    def n(m, dt):
+        m.n += dt
+
+    d.add_updater(n)
     sc = scene(d, s)
+    if observe:
+        probe = P.Dot()
+        probe.node.key = "probe"
+        probe.add_updater(lambda m: m.set_x(d.n))
+        sc.add(probe)
     if variant == "FadeOut":
         sc.timeline = Sequential(Wait(0.1), P.FadeOut(d, run_time=0.2), shift(s, 0.1, C.UP))
     else:
@@ -534,7 +545,8 @@ def test_a_real_compile_of_a_golden_case_runs_the_admission(monkeypatch):
     from palladion.animation import bake
 
     ran = _spied(monkeypatch)
-    build = next(b for n, b, _ in BUILDS if n == "forked number: n += dt under FadeOut")
+    # A counted step under FadeOut tests clause 5; row 11's Python attribute now trips clause 3 first.
+    build = next(b for n, b, _ in BUILDS if n.startswith("dt-faded-out:"))
     with bake._withheld(), pytest.raises(updaters.Inadmissible, match="clause 5"):  # the admission's verdict alone
         build().to_wire()
     assert ran["admission"] == 1

@@ -387,7 +387,7 @@ def test_a_step_reading_an_animated_property_raises_at_its_line(pld_ir):
             m.shift(C.RIGHT * dt)
 
     d.add_updater(follow)
-    s = scene(d, e, timeline=Sequential(e.animate.shift(C.RIGHT), Wait(0.3)))
+    s = scene(d, e, timeline=Sequential(e.animate.move_to(C.RIGHT), Wait(0.3)))
     with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
         bake.record(s)
     msg = str(err.value)
@@ -675,14 +675,12 @@ def test_a_captured_write_of_the_object_under_an_indicate_is_the_holds_refusal(p
         bake.record(s)
 
 
-def test_another_objects_updater_writing_the_object_under_a_fade_in_is_refused(pld_ir):
-    """`FadeIn` is a `Transform` in Manim, whose interpolate rewrites the object's points: a
-    write of its translation by another object's updater is dropped there, though this
-    build's `FadeIn` animates only the opacity and no clip overlaps the write."""
+def test_another_objects_updater_writing_the_object_under_an_indicate_is_refused(pld_ir):
+    """An unsupported play still refuses; the matching FadeIn is in test_bake_lifecycle."""
     x, y = dot("x"), dot("y")
     y.add_updater(lambda m: x.set_x(1.0))
-    s = scene(x, y, timeline=Sequential(Wait(0.2), FadeIn(x), Wait(0.2)))
-    _refused_live(s, "another object's updater (it is called on <Dot key='y'>)", "FadeIn")
+    s = scene(x, y, timeline=Sequential(Wait(0.2), Indicate(x), Wait(0.2)))
+    _refused_live(s, "another object's updater (it is called on <Dot key='y'>)", "Indicate")
 
 
 def test_the_same_writes_outside_the_play_build(pld_ir, tmp_path):
