@@ -1,0 +1,2 @@
+case hG~2 row unknown:frame-count frames rel 41 sdk 40 segs [((0, 11), (0, 10)), ((11, 41), (10, 40))]
+steps [['add', 0, 0], ['play', 0, 11], ['wait', 11, 41]]
