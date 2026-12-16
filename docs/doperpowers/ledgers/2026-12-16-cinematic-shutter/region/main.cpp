@@ -38,12 +38,14 @@ struct Error {
 
 void compare(string label,const Result& row,const Result& ref,const Result& opening,bool ids=true) {
     Error code,dt,ds;
-    int mismatch=0;
+    int mismatch=0,worst=0;
     double coverage=0;
     int count=int(ref.rgb.size());
     for(int i=0;i<count;i++){
         auto err=[&](int j){return row.rgb[j]-ref.rgb[j];};
+        double before=code.worst;
         code.record(err(i));
+        if(code.worst>before) worst=i;
         if(i>=side*side) dt.record(err(i)-err(i-side*side));
         if(i%side) ds.record(err(i)-err(i-1));
         if((i/side)%side) ds.record(err(i)-err(i-side));
@@ -61,7 +63,7 @@ void compare(string label,const Result& row,const Result& ref,const Result& open
         <<" "<<double(w.total())/count<<" "<<w.maxPixel<<" "<<w.refined
         <<" "<<double(w.lit)/count<<" "<<double(w.builds)/count<<" "<<double(w.proxies)/count
         <<" "<<w.slots*sizeof(Response)<<" "<<w.peakShade<<" "<<w.peakLit<<" "<<w.maxCells
-        <<" "<<w.areaPixels<<" "<<w.panels<<endl;
+        <<" "<<w.areaPixels<<" "<<w.panels<<" "<<worst<<endl;
     if(ids && mismatch) throw runtime_error("opening picks disagree");
 }
 
@@ -77,7 +79,7 @@ void study(Crop c,int space,int time) {
     auto opening=uniform(1,2);
     auto ref=uniform(time,space,true,false);
     cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
-          "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells areaPixels panels"<<endl;
+          "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells areaPixels panels worstIndex"<<endl;
     compare("halfS",uniform(time,space/2,true,false),ref,opening,false);
     compare("halfT",uniform(time/2,space,true,false),ref,opening,false);
     if(primitiveSide){
@@ -149,7 +151,7 @@ int main(int argc,char**argv){
     }
     if(string(argv[1])=="light"){
         cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
-              "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells areaPixels panels"<<endl;
+              "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells areaPixels panels worstIndex"<<endl;
         for(string s:{"flash","depth","grazing","blade","closing"}) lighting(crop(s));
         return 0;
     }

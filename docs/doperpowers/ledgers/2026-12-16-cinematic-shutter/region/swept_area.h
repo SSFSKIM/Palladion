@@ -33,7 +33,18 @@ Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,
     sort(times.begin(),times.end());
     if(pilot){
         times.erase(unique(times.begin(),times.end(),[](double a,double b){return abs(a-b)<1e-10;}),times.end());
-        if(times.size()>5) times={0,.25,.5,.75,1.};
+        // Preserve the isolated early/late cuts instead of reverting to
+        // uniform steps. Merge the boundary next to the narrowest interval.
+        while(times.size()>5){
+            size_t remove=1;
+            double best=2;
+            for(size_t i=1;i+1<times.size();++i){
+                w.tests++;
+                double cost=(times[i]-times[i-1])*(times[i+1]-times[i]);
+                if(cost<best){best=cost;remove=i;}
+            }
+            times.erase(times.begin()+remove);
+        }
     }
     vector<Projection> triangles;
     Film sum;
@@ -76,7 +87,9 @@ Film silhouette(Spatial& s,Scene scene,double duration,int x,int y) {
         low=min(low,weight);
         high=max(high,weight);
     }
-    if(high-low>.25){
+    // Tiny coverage still carries visible encoded contrast against black.
+    // Relative variation detects a thin silhouette missed by a fixed delta.
+    if(high-low>.25*high){
         int count=0;
         for(auto& face:s.faces){
             s.w.edges++;
