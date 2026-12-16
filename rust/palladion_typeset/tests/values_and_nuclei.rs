@@ -113,8 +113,11 @@ fn a_kern_is_a_space_of_its_length() {
         t[1].x - t[0].x
     };
     assert!(near(gap(r"\text{a\kern1em b}"), 1.5, 0.003));
-    assert!(near(gap(r"\text{\Large a\kern1em b}"), 2.115, 0.003));
-    assert!(near(gap(r"\text{\Large a\kern10pt b}"), 1.705, 0.003));
+    // (against the same text without the kern: the library scales one design size of
+    // Latin Modern where LaTeX loads cmr12 and cmr17, so the advance of a differs)
+    let large = gap(r"\text{\Large ab}");
+    assert!(near(gap(r"\text{\Large a\kern1em b}") - large, 1.44, 0.003));
+    assert!(near(gap(r"\text{\Large a\kern10pt b}") - large, 1.0, 0.003));
     assert!(near(gap(r"\text{\parbox{3cm}{a\kern1em b}}"), 1.5, 0.003));
     // a kern with no length the library reads is refused, not drawn as text
     let b = typeset_batch(&[Request::Math(r"a\kern x b")]);
@@ -219,6 +222,13 @@ fn a_script_on_a_relation_is_set_to_its_right() {
     assert_glyphs(r"x=^*_y", &[("x", 0.0, 0.0), ("=", 0.8493, 0.0), ("*", 1.6271, 0.4129), ("y", 1.6271, -0.2472)], 0.004);
     // a relation made with a command that takes an argument
     assert_glyphs(r"\mathrel{x}^2", &[("x", 0.0, 0.0), ("2", 0.5715, 0.4129)], 0.003);
+    // a braced relation command is an ordinary box: its script beside it, no limits
+    // (latex: the bar at 0.5286, no relation space; the 2 at 0.8619 beside it, b at 1.3105)
+    let g = glyphs(r"a{\bigm|}^2b");
+    let at = |src: &str| g.iter().find(|(s, _, _)| s == src).map(|(_, x, y)| (*x, *y)).expect(src);
+    let (two, b) = (at("2"), at("b"));
+    assert!(near(two.0, 0.8619, 0.01) && near(b.0, 1.3105, 0.01), "{g:?}");
+    assert_glyphs(r"a\mathrel{x}^2b", &[("a", 0.0, 0.0), ("x", 0.8064, 0.0), ("2", 1.3779, 0.4129), ("b", 2.1043, 0.0)], 0.003);
     // guard: a large operator keeps its limits in display style
     let g = glyphs(r"\sum^n");
     assert_eq!(g.len(), 2);

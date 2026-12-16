@@ -221,8 +221,7 @@ fn row_skip(el: &El) -> Option<((u32, u32), f64)> {
 
 /// Whether a script's base argument is a braced group that TeX sets as one box: a group
 /// (through groups that hold only a group) that is not empty and not a lone ordinary atom
-/// (TeX unpacks only that, §1186). A lone command with arguments is one item for Typst
-/// already and is left as it is.
+/// (TeX unpacks only that, §1186).
 fn boxed_nucleus(base: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
     let solid = |n: &SyntaxNode| -> Vec<El> {
         n.children_with_tokens()
@@ -250,7 +249,7 @@ fn boxed_nucleus(base: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> 
                     let Some(n) = one.as_node() else { return false };
                     let has_args = n.children().any(|x| x.kind() == K::ClauseArgument);
                     let name = cmd_name(n).unwrap_or_default();
-                    !has_args && cmd_class(&name, sym_char(&name)) != TC::Ord
+                    cmd_class(&name, if has_args { None } else { sym_char(&name) }) != TC::Ord
                 }
                 K::ItemAttachComponent => true,
                 K::TokenCommandSym => {
@@ -552,6 +551,8 @@ fn cmd_class(name: &str, emitted: Option<char>) -> TC {
         "bigl" | "Bigl" | "biggl" | "Biggl" => return TC::Open,
         "bigr" | "Bigr" | "biggr" | "Biggr" => return TC::Close,
         "bigm" | "Bigm" | "biggm" | "Biggm" => return TC::Rel,
+        // mitex sets \mathrel's argument in Typst's relation class
+        "mathrel" => return TC::Rel,
         // braket.sty: \bra, \ket, \braket are \mathinner; \Bra, \Ket, \Braket are
         // \left…\right groups, so Inner as well.
         "bra" | "ket" | "braket" | "Bra" | "Ket" | "Braket" => return TC::Inner,
