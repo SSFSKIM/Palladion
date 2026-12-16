@@ -5959,15 +5959,15 @@ TEST(FramePool, TheDeviceWalkKeepsReservationsAndTicketsAndDrains) {
 
 // ---- The whole family's stamp ---------------------------------------------------------------------------------------
 // The exhaustive model below closes its whole family (every class of generated owner pairs and each class's worlds,
-// the kind reduction's guard, and the capped worlds) only on an engineering host, sharded into units with a marker each
-// (PALLADION_ROOM_MODEL=family, then =stamp; the driver's comment); the gate runs a named sub-world. So that a head
-// changing the decision or the model cannot pass the gate without the family having closed, the stamp step writes a
-// stamp (a digest of their sources, the class count, the worlds, states and transitions, and a digest of the per-class
-// counts, then the guard's and the capped worlds' results and the per-class lines), committed as
-// cpp/gpu/tests/need_model.stamp, and TheNeedModelsWholeWorldStampMatchesItsSources fails by name when the sources'
-// digest no longer matches it. The whole-family stamp is required for a head that changes the model, `needplan`'s
-// decision, or any site of `rollBackRefused`, `ticket()` or the epoch; a change elsewhere in the digested sources may
-// ask the coordinator for a seeded 1-in-20 class sample instead. The digest
+// and the named worlds under the fourth form and their red forms) only on an engineering host, sharded into units with
+// a marker each (PALLADION_ROOM_MODEL=family, then =stamp; the driver's comment); the gate runs the named worlds and a
+// sub-family. So that a head changing the decision, the pressure functions or the model cannot pass the gate without
+// the family having closed, the stamp step writes a stamp (a digest of their sources, the class count, the worlds,
+// states and transitions, and a digest of the per-class counts, then the named worlds' and the checks' lines and the
+// per-class lines), committed as cpp/gpu/tests/need_model.stamp, and TheNeedModelsWholeWorldStampMatchesItsSources
+// fails by name when the sources' digest no longer matches it. The whole-family stamp is required for a head that
+// changes the model, `needplan`'s decision or its pressure functions, or any site that calls them; a change elsewhere
+// in the digested sources may ask the coordinator for a seeded 1-in-20 class sample instead. The digest
 // (FNV-1a, 64 bits) covers, in this order, each file's path and then its text between two marker lines, both included:
 //  - cpp/gpu/src/core.h, from "namespace needplan {" to "}  // namespace needplan";
 //  - cpp/gpu/src/core.cpp, from "namespace needplan {" to "}  // namespace needplan";
@@ -6005,167 +6005,228 @@ std::string digest(std::string* err) {
 }  // namespace needstamp
 
 // ---- need-model sources: begin
-// The exhaustive model of the frame pool's room (gpu.h, "Release", "Room"; the coordinator's form, binding). It runs
-// production's pure functions, the ones the device runs: needplan::decide decides each admission whole (commit, batch
-// or wait), and needplan::victims a batch's chunks. Around them it states the protocol the device keeps
-// (DeviceImpl::admitOnce, makeCommitted, rollBackCommit, decide, answer): the atomic commit (exact chunks and loans
-// taken, fresh bytes reserved, the charge made, all at once), the makes one at a time outside the lock, a limit cut
-// honoured before an unstarted make, the device's refusal at any make and its rollback, tickets called by scope (every
-// marked change calls every ticket under the root; a device ticket only when the device holds less, a credit comes
-// back or nothing can come back), the device's mark, a lowered limit's trim, growth priority and the circle rule.
+// The exhaustive model of the device's room and pressure (gpu.h, "Room"; the fourth form, binding as ruled). It runs
+// production's pure functions: needplan::decide decides a pool request whole (commit, batch or wait) and
+// needplan::victims a batch's chunks; needplan's Pressure functions (gateAvailable, enter, leave, acknowledged,
+// credited, recover, deviceNever) decide who may make and what the device's state becomes, and its token constructors
+// and `wakes` decide what a refusal's token samples and when it is called. Around them it states the protocol the device
+// keeps: a call's ask under the lock (its obstacles in order, the first met wins), its reservation, its makes one at a
+// time outside the lock (each split into the driver's answer, the count and the sample, then the hold that publishes or
+// rolls back), a limit cut honoured before an unstarted make, the rollback that retires what a refused call made as
+// speculative, frees retired, released by the backend and acknowledged (grouped or one at a time), the pressure step,
+// late registration, and the decision pass after every hold (growths, the lowered limit's trim, the recovery, the
+// calls).
 //
-// Owners are generated. Two independent owners A and B, each a request of 1 to 4 parts over the four kinds, sizes 1 and
-// 2 (a unit stands for a size class): every unordered pair, disjoint, overlapping and identical, up to a permutation of
-// the kinds (the decision and the commit path have no kind-specific branch apart from the per-kind idle lookups and the
-// kind order a frame's parts are processed in; the guard below runs sampled classes in all 24 kind orders and compares).
-// Each class runs as closed worlds over: the limit (the larger request alone, both less one unit, both); the first idle
-// set (none, A's chunks or B's: redundant copies, mismatched kinds and loans); a third frame (none, a holder of one
-// chunk of each kind and size, or a grower of one such chunk that asks one unit more); credit (the root alone, or A and
-// B under a child budget of the larger request's charge); loans (each owner with or without Reservation::noLoan). In
-// every world: each owner arrives once, may re-ask once before its ticket is called (its old registration stays out:
-// a stale one), registers late (its answer and its registration are separate steps); the device may refuse one make;
-// the limit may be cut by a unit once and restored once; frees complete one at a time in any order (deferred
-// acknowledgements); every interleaving is explored (fair orders).
+// Owners: two contenders of three kinds, beside an optional persistent holder of device memory: an admission (parts of
+// two kinds on the frame root's pool, the pool's bound and its credit), a creation (a range, a product's components or a
+// surface's planes: makes under the resident or derived root's credit, no pool) and a placement (a recording or stream
+// region in a frame it holds already: a local deficit a grow answers, extra credit for a new chunk or a readback
+// top-up, the pool's decision for one chunk, the make, the claim and the retry's recheck, the unclaim). The device has a
+// constant physical capacity, which lets prefixes succeed again and again. A limit may be cut for good or cut and
+// restored; an owner may leave a refusal unregistered (an optional ticket).
 //
-// Checked on every transition (livelock as such, not at quiescence): a lexicographic measure (mu, calls, regs, makes),
-// with mu = 2 x idle bytes + bytes whose free has started, calls = the calls owed (a ticket called and not yet retried,
-// a late answer the epoch has moved past), regs = answers not yet registered, makes = reserved parts not yet made,
-// strictly decreases on every transition but a closed list of excluded ones (external changes and commits): an
-// arrival, an owner's spontaneous re-ask, a release (an owner's frame, the holder's, the grower's), the grower's ask, a
-// device refusal and its rollback, the limit's cut (with its rollback of a call before a make) and its restoration, and
-// any ask whose answer is a commit. A retry's effect must be its decision's: a wait retires nothing. A make happens only
-// within the bound. At quiescence (no transition left) every owner is served and released, or answered never. Five
-// counts per world: states, transitions, quiescent states, commits, batches.
+// Checks, every world:
+//  - never is sound: an owner answered never could not be served even with everything but the persistent holder gone;
+//  - the gate-entry bound: fresh gate entries within one stable Gated interval (no arrival, owner release, publication,
+//    limit change, grow, non-speculative return or credit) are at most k, the number of contenders: its own counter,
+//    since acyclicity alone does not prove it;
+//  - quiescent feasibility and terminality: where only events that may never come are left (the persistent holder's
+//    release, a cut's restoration), no registered token sleeps whose retry alone would now be served (feasibility) or
+//    answered never (terminality); at quiescence every owner is served and released, or answered never;
+//  - the cycle check: with only arrivals, owner releases (the holder's included), successful publications, grows and
+//    limit changes frozen, the rest of the state graph (failed makes and their frees inside it) has no cycle.
+// The named worlds (namedWorlds) are each red under today's protocol (6e3ba93f5) or the fourth form's first wording
+// (Form), with the kind of failure named; every world is green under the fourth form.
 namespace {
 namespace roommodel {
 namespace np = detail::needplan;
 using detail::MemKind;
 
-// The mutations (PALLADION_ROOM_MODEL_MUT): 1 the reservation undone (fresh bytes are counted only as made), 2 only the
-// first fresh part reserved, 3 the reservation returned between parts, 4 a call that waits unreservable retires
-// anyway, 5 a completed free unmarked, 6 the credit charged after the makes, 7 a witnessed rollback moves no epoch,
-// 8 a device refusal answers never only if no marked change came since its commit, 9 a rollback's uncharge counted as
-// a credit move for the device judgement (8 and 9: red in the capped worlds, a spin), 10 a device ticket's bound with
-// the call's own bytes taken out of the commit's sample too, 11 a limit cut's undo waiting on the marks after the cut
-// (10 and 11: red at the sleeper check).
+// The protocol: the fourth form (production's functions), today's (6e3ba93f5: live-byte samples, tickets by scope, no
+// never for creations, M2's undo on the marks after the cut, M5's old bound), or the fourth form's first wording
+// (drain at any device refusal, the drain end calling every contended attempt, the gate free taken as ready, never
+// with speculative frees left out, frame tokens for every placement).
+enum class Form : uint8_t { Fourth, Today, First };
+Form gForm = Form::Fourth;
+const char* formName(Form f) { return f == Form::Fourth ? "fourth" : f == Form::Today ? "today" : "first"; }
+
+// The fourth form's mutations (PALLADION_ROOM_MODEL_MUT), each red: 1 a speculative acknowledgement moves the return
+// generation; 2 a gated call's device refusal starts a recovery too (the drain end calls it again); 3 the gate opens
+// with speculative frees pending; 4 a speculative acknowledgement marks no root; 5 a limit cut's undo waits on the marks
+// after the cut; 6 a placement's extra credit or top-up refused with a frame token; 7 a frame token called on the
+// recording's own unwind; 8 a Normal-cohort loser judged never as a gated one is; 9 a Device token samples at its
+// refusal, not at its commit; 10 the never-judgement counts the call's own rollback as able to come back; 11 a Gate
+// token is not called when the gate becomes available.
 int gMut = 0;
 
-struct Shape {
-    uint8_t p[4] = {};
-    uint8_t total() const { return uint8_t(p[0] + p[1] + p[2] + p[3]); }
+constexpr int kF = 0, kR = 1, kD = 2;  // the frame root (its pool), the resident root, the derived root
+enum Kind : uint8_t { KNone, KAdm, KCre, KPlc };
+struct Spec {
+    uint8_t kind = KNone, root = kF;
+    // KAdm: the part of kind 0 and of kind 1 (0: none). KCre: each make (a product's components, a surface's planes).
+    // KPlc: sz[0] its new chunk, of kind `pk` (0: a readback top-up, no chunk).
+    uint8_t sz[2] = {};
+    uint8_t pk = 1;
+    uint8_t frame = 0;    // KPlc: the bytes its frame holds already (one chunk of kind 0, charged)
+    uint8_t extra = 0;    // KPlc: the credit its new chunk or its top-up needs beyond the frame's reservation
+    uint8_t deficit = 0;  // KPlc: the region is a real local deficit: a grow of sz[0] answers it
+    uint8_t unwind = 0;   // KPlc: the record placed an earlier slot, which it unwinds when refused
+    uint8_t total() const { return uint8_t(sz[0] + sz[1]); }
 };
-enum Phase : uint8_t { Fresh, InCall, Holding, Waiting, Done, Never };
-enum Tk : uint8_t { TNone, Answered, Registered, Called };
+struct World {
+    std::string name;
+    Spec o[2];
+    uint8_t cap = 0;                       // the device's physical bytes
+    uint8_t holder = 0, holderRoot = kR;   // a persistent holder's bytes (a range under that root)
+    uint8_t L[3] = {};                     // the roots' limits (the frame root's is its pool's bound too)
+    uint8_t cut = 0;                       // 0 none; 1 the frame root's limit cut by one for good; 2 cut and restorable
+    uint8_t idle0 = 0;                     // an idle chunk in the pool at the start: kind << 4 | size (0: none)
+    uint8_t abandon = 0;                   // an owner may leave a refusal unregistered
+    int contenders() const { return (o[0].kind != KNone) + (o[1].kind != KNone); }
+};
+
+enum Ph : uint8_t { Fresh, InCall, Holding, Waiting, Done, Never };
+enum St : uint8_t { SNone, Answered, Registered, Called };
+constexpr uint8_t ob(np::Obstacle o) { return uint8_t(o); }
+// A token, as flags: each counter it samples has moved since (0 or 1); cohort: 0 none, 1 its recovery pending, 2 done.
+// First: e5 a drain end since, gate a gate release since. Today: the device bound.
+struct Tok {
+    uint8_t ob = 0, st = SNone;
+    uint8_t marks = 0, ret = 0, cred = 0, cohort = 0, frame = 0, gate = 0, e5 = 0, bound = 0;
+};
 struct Own {
-    uint8_t phase = Fresh;
-    uint8_t step[4] = {};   // InCall: each part's step (np::Step)
-    uint8_t chunk[4] = {};  // InCall, Holding: each part's chunk bytes (taken, or made); 0: not yet
-    uint8_t unmade = 0;     // InCall: fresh bytes not yet made
-    uint8_t reserved = 0;   // InCall: of those, counted in the pool's held bytes
-    uint8_t between = 0;    // InCall, mutation 3: its reservation returned after a make
-    uint8_t moved = 0;      // InCall: a marked change since the commit; Answered: since the answer
-    uint8_t liveAtCommit = 0;
-    uint8_t charged = 0;    // its charge on its chain
-    uint8_t tk = TNone, device = 0, liveAt = 0, creditMoved = 0;
-    uint8_t stale = TNone;  // an older registration still out: Registered or Called
-    uint8_t reasks = 1;
-    uint8_t witnessed = 0;  // InCall: a refusal under the root while it held its reservation
+    uint8_t ph = Fresh;
+    uint8_t mk = 0;        // InCall: the make (Adm: the part; Cre: the make)
+    uint8_t sub = 0;       // InCall: 0 before the driver, 1 answered, 2 counted (today), 3 sampled (today); 4 a
+                           // placement's chunk claimed, its retry's recheck next
+    uint8_t ok = 0;        // the driver's answer
+    uint8_t fresh = 0;     // Adm: the parts made fresh (bit per part)
+    uint8_t made = 0;      // InCall: the makes done (bit per make)
+    uint8_t took[2] = {};  // Adm: the idle chunk each part took (its bytes); Plc: [0] the chunk it took
+    uint8_t gated = 0, cohort = 0, e2 = 0, e3 = 0;  // its entry; E2 and E3 since its commit
+    uint8_t atLive = 0, later = 0;                  // today: its samples
+    uint8_t grown = 0, growth = 0, charged = 0;     // Plc: its frame grown; a growth waiting; extra and growth charged
+    Tok t;
 };
-// A bare roomEpoch() waiter (a creation of one unit of credit on the root that waits on the epoch, not on a ticket).
-struct Bare {
-    uint8_t phase = 0;  // 0: none, 1: fresh, 2: holding, 3: waiting, 4: done
-    uint8_t tk = TNone, moved = 0;
-};
-struct Third {
-    uint8_t phase = 0;  // 0: none, 1: holding, 2: done
-    uint8_t chunk = 0;  // kind << 2 | size
-    uint8_t grower = 0, growth = 0;  // growth: 0 not asked, 1 waiting, 2 granted, 3 refused
-};
-constexpr int kMaxChunks = 20;
+constexpr int kMaxIdle = 6, kMaxFree = 8;
 struct State {
     Own o[2];
-    Third t;
-    Bare w;
-    uint8_t L = 0, cut = 0, dev = 1;  // cut: 0 available, 1 cut, 2 restored
-    uint8_t nIdle = 0, idle[kMaxChunks] = {};  // the oldest first; kind << 2 | size
-    uint8_t nRet = 0, ret[kMaxChunks] = {};    // sorted
+    uint8_t phys = 0, live = 0;          // the device's bytes; today: what the core counts (made less published)
+    uint8_t used[3] = {}, L[3] = {};
+    uint8_t held = 0, retiring = 0;      // the pool's
+    uint8_t nIdle = 0, idle[kMaxIdle] = {};  // the oldest first: kind << 4 | spec << 3 | size
+    uint8_t nFree = 0, fr[kMaxFree] = {};    // sorted: size << 3 | spec << 2 | pool << 1 | released
+    uint8_t holder = 0;                  // 1 holds, 2 released
+    uint8_t cut = 0;                     // 0 available, 1 cut, 2 restored
+    uint8_t phase = 0;                   // 0 Normal, 1 Gated, 2 Draining (first wording)
+    uint8_t recovering = 0;
+    uint8_t entries = 0;                 // gate entries in this stable interval
 };
 static_assert(std::is_trivially_copyable_v<State>);
 std::string key(const State& s) { return std::string(reinterpret_cast<const char*>(&s), sizeof s); }
-uint8_t ch(int kind, int size) { return uint8_t(kind << 2 | size); }
-int kindOf(uint8_t c) { return c >> 2; }
-int sizeOf(uint8_t c) { return c & 3; }
-
-constexpr uint8_t kBare = 33;
-struct World {
-    Shape s[2];
-    uint8_t L = 0;
-    uint8_t child = 0;  // A and B under a child budget of this limit (0: none)
-    uint8_t noLoan[2] = {};
-    uint8_t idle0 = 0;   // the first idle set: 0 none, 1 A's chunks, 2 B's
-    uint8_t capped = 0;  // a capped device: every make is refused, for ever (a named world's; its graph must be acyclic)
-    uint8_t third = 0;   // 0 none; 1 + c: a holder of chunk c; 17 + c: a grower of chunk c (c: kind << 2 | size);
-                         // kBare: a bare roomEpoch() waiter of one unit of the root's credit
-};
 
 // ---- What the state holds.
-uint64_t idleBytes(const State& s) {
+uint8_t chunk(int kind, int spec, int size) { return uint8_t(kind << 4 | spec << 3 | size); }
+int kindOf(uint8_t c) { return c >> 4; }
+int specOf(uint8_t c) { return (c >> 3) & 1; }
+int sizeOf(uint8_t c) { return c & 7; }
+uint8_t freeRec(int size, int spec, int pool) { return uint8_t(size << 3 | spec << 2 | pool << 1); }
+int frSize(uint8_t f) { return f >> 3; }
+int frSpec(uint8_t f) { return (f >> 2) & 1; }
+int frPool(uint8_t f) { return (f >> 1) & 1; }
+int frReleased(uint8_t f) { return f & 1; }
+int rootOf(const World& w, int i) { return w.o[i].kind == KCre ? w.o[i].root : kF; }
+int makers(const State& s) { return (s.o[0].ph == InCall) + (s.o[1].ph == InCall); }
+bool gateHeld(const State& s) { return (s.o[0].ph == InCall && s.o[0].gated) || (s.o[1].ph == InCall && s.o[1].gated); }
+uint64_t pendSpec(const State& s) {
     uint64_t b = 0;
-    for (int i = 0; i < s.nIdle; ++i) b += sizeOf(s.idle[i]);
+    for (int j = 0; j < s.nFree; ++j) b += frSpec(s.fr[j]) ? frSize(s.fr[j]) : 0;
     return b;
 }
-uint64_t retBytes(const State& s) {
-    uint64_t b = 0;
-    for (int i = 0; i < s.nRet; ++i) b += sizeOf(s.ret[i]);
-    return b;
-}
-uint64_t ownBytes(const Own& o) { return uint64_t(o.chunk[0]) + o.chunk[1] + o.chunk[2] + o.chunk[3]; }
-// Physical held bytes, reservations included: what the pool counts against its bound.
-uint64_t held(const State& s) {
-    uint64_t h = idleBytes(s) + retBytes(s) + (s.t.phase == 1 ? sizeOf(s.t.chunk) : 0);
+bool gateWaiters(const State& s) {
     for (const Own& o : s.o)
-        if (o.phase == InCall || o.phase == Holding) h += ownBytes(o) + o.reserved;
-    return h;
+        if (o.ph == Waiting && o.t.ob == ob(np::Obstacle::Gate) && o.t.st == Registered) return true;
+    return false;
 }
-uint64_t live(const State& s) {  // the device's bytes: every chunk made, not reservations
-    uint64_t h = held(s);
+np::Pressure pressureOf(const State& s) {
+    np::Pressure p;
+    p.gated = s.phase == 1, p.recovering = s.recovering, p.makers = uint64_t(makers(s)), p.pendingSpec = pendSpec(s);
+    p.gate = gateHeld(s);
+    return p;
+}
+bool available(const State& s) {
+    if (gForm == Form::Today) return true;
+    if (gForm == Form::First) return s.phase == 0 || (s.phase == 1 && !gateHeld(s));
+    np::Pressure p = pressureOf(s);
+    if (gMut == 3) p.pendingSpec = 0;
+    return np::gateAvailable(p);
+}
+bool growthWaits(const State& s) {
     for (const Own& o : s.o)
-        if (o.phase == InCall) h -= o.reserved;
-    return h;
+        if (o.growth) return true;
+    return false;
 }
-uint64_t rootUsed(const State& s) {
-    uint64_t u = s.o[0].charged + s.o[1].charged + (s.w.phase == 2 ? 1 : 0);
-    if (s.t.phase == 1) u += sizeOf(s.t.chunk) + (s.t.growth == 2 ? 1 : 0);
-    return u;
+// Whether the owner's request could ever be held by its chain (the limits now).
+bool everFits(const State& s, const World& w, int i) {
+    const Spec& sp = w.o[i];
+    if (sp.kind == KAdm) return sp.total() <= s.L[kF];
+    if (sp.kind == KCre) return sp.total() <= s.L[sp.root];
+    return sp.frame + sp.extra + (sp.deficit ? sp.sz[0] : 0) <= s.L[kF] && sp.frame + sp.sz[0] <= s.L[kF];
 }
-uint64_t childUsed(const State& s) { return s.o[0].charged + s.o[1].charged; }
-bool growthWaits(const State& s) { return s.t.phase == 1 && s.t.growth == 1; }
-bool fits(const State& s, const World& w, uint64_t bytes) {
-    return rootUsed(s) + bytes <= s.L && (!w.child || childUsed(s) + bytes <= w.child);
+// Whether the owner's request could be served with everything but the persistent holder gone: a never must not be
+// answered to it.
+bool idealFits(const State& s, const World& w, int i) {
+    const Spec& sp = w.o[i];
+    const int room = int(w.cap) - (s.holder == 1 ? int(w.holder) : 0);
+    const int dev = sp.kind == KPlc ? sp.frame + sp.sz[0] : sp.total();
+    return dev <= room && everFits(s, w, i);
 }
+// E6: nothing held, idle, being made or pending on the device (speculative pending included); `ownBytes` and `ownFrees`
+// of the retired frees counted out (a refused call's own rollback).
+bool nothingBack(const State& s, int ownBytes = 0, int ownFrees = 0) {
+    return int(s.phys) - ownBytes == 0 && int(s.nFree) - ownFrees == 0 && makers(s) == 0;
+}
+// The first wording's E6: speculative frees left out.
+bool nothingBackNonSpec(const State& s) {
+    int b = s.phys, n = 0;
+    for (int j = 0; j < s.nFree; ++j) {
+        if (!frSpec(s.fr[j])) ++n;
+        else if (!frReleased(s.fr[j])) b -= frSize(s.fr[j]);
+    }
+    return b == 0 && n == 0 && makers(s) == 0;
+}
+// Today's canComeBack(device, own): a charge on any root, a make in progress, a free pending beyond its own, idle.
+bool canComeBackToday(const State& s, int ownFrees) {
+    return s.used[0] || s.used[1] || s.used[2] || makers(s) || int(s.nFree) > ownFrees || s.nIdle;
+}
+
 void pushIdle(State& s, uint8_t c) {
-    EXPECT_LT(s.nIdle, kMaxChunks);
-    s.idle[s.nIdle++] = c;
+    EXPECT_LT(s.nIdle, kMaxIdle);
+    if (s.nIdle < kMaxIdle) s.idle[s.nIdle++] = c;
 }
 void removeIdle(State& s, int i) {
     for (int j = i; j + 1 < s.nIdle; ++j) s.idle[j] = s.idle[j + 1];
     s.idle[--s.nIdle] = 0;
 }
-void pushRet(State& s, uint8_t c) {
-    EXPECT_LT(s.nRet, kMaxChunks);
-    int i = s.nRet++;
-    for (; i > 0 && s.ret[i - 1] > c; --i) s.ret[i] = s.ret[i - 1];
-    s.ret[i] = c;
+void pushFree(State& s, uint8_t f) {
+    EXPECT_LT(s.nFree, kMaxFree);
+    if (s.nFree >= kMaxFree) return;
+    int i = s.nFree++;
+    for (; i > 0 && s.fr[i - 1] > f; --i) s.fr[i] = s.fr[i - 1];
+    s.fr[i] = f;
+}
+void removeFree(State& s, int i) {
+    for (int j = i; j + 1 < s.nFree; ++j) s.fr[j] = s.fr[j + 1];
+    s.fr[--s.nFree] = 0;
 }
 std::vector<np::Idle> idleList(const State& s) {
     std::vector<np::Idle> v;
     for (int i = 0; i < s.nIdle; ++i) v.push_back({MemKind(kindOf(s.idle[i])), uint64_t(sizeOf(s.idle[i])), uint64_t(i + 1)});
     return v;
 }
-// The most recent idle chunk of this shape (takeExact), or of the smallest larger size of the kind (takeAtLeast).
 int findExact(const State& s, int kind, int size) {
     for (int i = s.nIdle; i-- > 0;)
-        if (s.idle[i] == ch(kind, size)) return i;
+        if (kindOf(s.idle[i]) == kind && sizeOf(s.idle[i]) == size) return i;
     return -1;
 }
 int findLoan(const State& s, int kind, int size) {
@@ -6176,515 +6237,740 @@ int findLoan(const State& s, int kind, int size) {
             best = i;
     return best;
 }
+// A pool chunk or another allocation to its free (the retire list). A pool chunk counts in `retiring`.
+void retire(State& s, int size, bool spec, bool pool) {
+    if (!size) return;
+    pushFree(s, freeRec(size, spec, pool));
+    if (pool) s.retiring = uint8_t(s.retiring + size);
+}
 
-// ---- Marked changes and the decision pass (DeviceImpl::decide).
-void mark(State& s) {
+// ---- Events.
+bool sampleMarks(uint8_t o) {
+    return o == ob(np::Obstacle::Bound) || o == ob(np::Obstacle::Budget) || o == ob(np::Obstacle::Surface) ||
+           o == ob(np::Obstacle::Growth);
+}
+bool hasTok(const Own& o) { return o.ph == Waiting && o.t.st != SNone && o.t.st != Called; }
+// A marked change under root r: every token there that samples the root's marks.
+void mark(State& s, const World& w, int r) {
+    for (int i = 0; i < 2; ++i)
+        if (hasTok(s.o[i]) && rootOf(w, i) == r && sampleMarks(s.o[i].t.ob)) s.o[i].t.marks = 1;
+}
+void markAll(State& s, const World& w) {
+    for (int r = 0; r < 3; ++r) mark(s, w, r);
+}
+// E2: a non-speculative return acknowledged.
+void returned(State& s) {
     for (Own& o : s.o) {
-        if (o.phase == InCall) o.moved = 1;
-        if (o.phase == Waiting && !o.device) {
-            if (o.tk == Registered) o.tk = Called;
-            if (o.tk == Answered) o.moved = 1;
-        }
-        if (o.stale == Registered) o.stale = Called;
+        if (hasTok(o)) o.t.ret = 1;
+        if (o.ph == InCall) o.e2 = 1;
     }
+    if (gForm == Form::Fourth || gForm == Form::First) s.phase = 0;
+    s.entries = 0;
 }
-// A real return (the epoch): the bare waiter's call. Mutation 7: a witnessed rollback moves no epoch.
-void epochMove(State& s) {
-    if (s.w.phase != 3) return;
-    if (s.w.tk == Registered) s.w.tk = Called;
-    if (s.w.tk == Answered) s.w.moved = 1;
-}
-// A refusal under the root (a ticket left): every reservation held now is witnessed.
-void witnessAll(State& s) {
-    for (Own& o : s.o)
-        if (o.phase == InCall) o.witnessed = 1;
-}
-void credit(State& s) {  // memory back to the root (roomCameBack): a marked change, and the credits move
-    mark(s);
-    epochMove(s);
-    for (Own& o : s.o)
-        if ((o.phase == Waiting && o.device) || o.phase == InCall) o.creditMoved = 1;  // a call's: since its commit
-}
-bool canComeBack(const State& s, int ownEntries) {
-    if (rootUsed(s) || s.nIdle || s.nRet > ownEntries) return true;
-    for (const Own& o : s.o)
-        if (o.phase == InCall && o.unmade) return true;
-    return false;
-}
-bool deviceCalls(const State& s, const Own& o) {
-    return live(s) < o.liveAt || o.creditMoved || !canComeBack(s, 0);
-}
-void retireIdle(State& s, int i) {
-    pushRet(s, s.idle[i]);
-    removeIdle(s, i);
-}
-void decidePass(State& s) {
-    for (bool again = true; again;) {
-        again = false;
-        if (growthWaits(s)) {
-            if (rootUsed(s) + 1 <= s.L) {
-                s.t.growth = 2;  // granted: charged
-                mark(s), again = true;
-            } else {
-                bool other = false;
-                for (const Own& o : s.o) other |= o.charged != 0;
-                if (!other) s.t.growth = 3, mark(s), again = true;  // the circle: the only holder waits
-            }
-        }
+// A credit under root r (memory back to it; a raised limit): a marked change, and E3.
+void creditRoot(State& s, const World& w, int r) {
+    mark(s, w, r);
+    for (int i = 0; i < 2; ++i) {
+        Own& o = s.o[i];
+        if (rootOf(w, i) != r) continue;
+        if (hasTok(o)) o.t.cred = 1;
+        if (o.ph == InCall) o.e3 = 1;
     }
-    while (held(s) - retBytes(s) > s.L && s.nIdle) retireIdle(s, 0);  // the lowered limit's trim
-    for (Own& o : s.o)
-        if (o.phase == Waiting && o.device && o.tk == Registered && deviceCalls(s, o)) o.tk = Called;
+    if (gForm == Form::Fourth) {
+        np::Pressure p = pressureOf(s);
+        np::credited(p);
+        s.phase = p.gated ? 1 : 0;
+    }
+    s.entries = 0;
+}
+void uncharge(State& s, const World& w, int r, int bytes) {
+    s.used[r] = uint8_t(s.used[r] - bytes);
+    mark(s, w, r);
+}
+// The acknowledgement of every free the backend released (noteReleases): grouped.
+void ackAll(State& s, const World& w) {
+    int bytes = 0, spec = 0;
+    for (int j = s.nFree; j-- > 0;) {
+        const uint8_t f = s.fr[j];
+        if (!frReleased(f)) continue;
+        bytes += frSize(f), spec += frSpec(f) ? frSize(f) : 0;
+        if (frPool(f)) s.held = uint8_t(s.held - frSize(f)), s.retiring = uint8_t(s.retiring - frSize(f));
+        removeFree(s, j);
+    }
+    if (!bytes) return;
+    if (gForm == Form::Today) {
+        s.live = uint8_t(s.live - bytes);
+        markAll(s, w);
+        return;
+    }
+    if (gForm == Form::First) {
+        if (bytes > spec) markAll(s, w), returned(s);
+        return;
+    }
+    if (gMut != 4 || bytes > spec) markAll(s, w);  // every pool acknowledgement is physical room
+    np::Pressure p = pressureOf(s);
+    if (np::acknowledged(p, uint64_t(bytes), uint64_t(spec)) || (gMut == 1 && bytes)) returned(s);
 }
 
-// ---- The admission's call (DeviceImpl::admitOnce): its outcome.
-enum Res : uint8_t { RCommit, RBatch, RWait, RNever };
-struct IdleLook {
-    const State* s;
-    bool hasExact(MemKind k, uint64_t b) const { return findExact(*s, int(k), int(b)) >= 0; }
-    uint64_t loanBytes(MemKind k, uint64_t b) const {
-        const int i = findLoan(*s, int(k), int(b));
-        return i < 0 ? 0 : uint64_t(sizeOf(s->idle[i]));
-    }
-    uint64_t idleBytes() const { return roommodel::idleBytes(*s); }
-};
-np::Plan planFor(const State& s, const World& w, int i) {
-    uint64_t parts[4];
-    for (int k = 0; k < 4; ++k) parts[k] = w.s[i].p[k];
-    return np::decide(parts, IdleLook{&s}, held(s), retBytes(s), s.L, !w.noLoan[i]);
-}
-Res ask(State& s, const World& w, int i) {
-    Own& o = s.o[i];
-    const Shape& sh = w.s[i];
-    const uint8_t total = sh.total();
-    const uint8_t reasks = o.reasks, stale = o.stale;
+// ---- Tokens and answers.
+void answerWait(Own& o, np::Obstacle x) {
+    const uint8_t keepGrown = o.grown, keepCharged = o.charged, keepGrowth = o.growth;
     o = Own{};
-    o.reasks = reasks, o.stale = stale;
-    if (total > s.L || (w.child && total > w.child)) return o.phase = Never, RNever;
-    auto wait = [&](Res r) {
-        o.phase = Waiting, o.tk = Answered;
-        witnessAll(s);
-        return r;
-    };
-    if (growthWaits(s) || !fits(s, w, total)) return wait(RWait);
-    const np::Plan pl = planFor(s, w, i);
-    if (pl.outcome == np::Outcome::Batch) {
-        for (size_t v : np::victims(pl, idleList(s))) pushRet(s, s.idle[v]), s.idle[v] = 0xff;
-        for (int j = s.nIdle; j-- > 0;)
-            if (s.idle[j] == 0xff) removeIdle(s, j);
-        return wait(RBatch);
-    }
-    if (pl.outcome == np::Outcome::Wait) {
-        if (gMut == 4) {  // the mutation: a call that waits retires anyway, up to what it lacks
-            uint64_t need = 0;
-            for (int k = 0; k < 4; ++k)
-                if (sh.p[k] && findExact(s, k, sh.p[k]) < 0) need += sh.p[k];
-            uint64_t got = 0;
-            while (s.nIdle && held(s) - retBytes(s) + need > s.L + got) got += sizeOf(s.idle[0]), retireIdle(s, 0);
+    o.grown = keepGrown, o.charged = keepCharged, o.growth = keepGrowth;
+    o.ph = Waiting;
+    o.t.ob = ob(x), o.t.st = Answered;
+}
+// A placement's frame given up (an owner answered never, or leaving its refusal): its chunks go idle, its charge back.
+void dropFrame(State& s, const World& w, int i) {
+    const Spec& sp = w.o[i];
+    Own& o = s.o[i];
+    if (sp.frame) pushIdle(s, chunk(0, 0, sp.frame));
+    mark(s, w, kF);
+    s.used[kF] = uint8_t(s.used[kF] - sp.frame - o.charged);
+    o.charged = 0, o.grown = 0, o.growth = 0;
+    creditRoot(s, w, kF);
+}
+// The owner answered never. Returns a violation when it was not sound.
+std::string answerNever(State& s, const World& w, int i) {
+    std::string bad;
+    if (idealFits(s, w, i)) bad = std::string(i ? "B" : "A") + " answered never though it fits";
+    if (w.o[i].kind == KPlc) dropFrame(s, w, i);
+    s.o[i] = Own{};
+    s.o[i].ph = Never;
+    return bad;
+}
+
+// The wake predicate of a registered token, as each form has it.
+bool wakesNow(const State& s, const World& w, int i) {
+    const Own& o = s.o[i];
+    const Tok& t = o.t;
+    const Spec& sp = w.o[i];
+    const np::Obstacle x = np::Obstacle(t.ob);
+    if (gForm == Form::Today) {
+        if (sp.kind == KCre) {
+            const bool fits = s.used[sp.root] + sp.total() <= s.L[sp.root];
+            if (x == np::Obstacle::Device) return fits && (s.live < t.bound || t.cred);
+            return fits;
         }
-        return wait(RWait);
+        if (x == np::Obstacle::Device) return s.live < t.bound || t.cred || !canComeBackToday(s, 0);
+        return t.marks;
     }
-    // The commit: exact chunks and loans taken, fresh bytes reserved, the charge made, at once.
-    o.phase = InCall;
-    for (int k = 0; k < 4; ++k) {
-        o.step[k] = uint8_t(pl.step[k]);
-        if (!sh.p[k]) continue;
-        if (pl.step[k] == np::Step::Exact || pl.step[k] == np::Step::Loan) {
-            const int at = pl.step[k] == np::Step::Exact ? findExact(s, k, sh.p[k]) : findLoan(s, k, sh.p[k]);
+    if (gForm == Form::First) {
+        switch (x) {
+            case np::Obstacle::Device: return t.ret || t.cred || t.e5 || nothingBackNonSpec(s) || !everFits(s, w, i);
+            case np::Obstacle::Gate: return t.gate || t.e5 || t.ret;
+            case np::Obstacle::Frame: return t.frame;
+            default: return t.marks || !everFits(s, w, i);
+        }
+    }
+    np::Token k;
+    k.obstacle = x, k.cohort = t.cohort ? 0 : np::kNoCohort;
+    np::Now n;
+    n.marks = t.marks, n.credits = t.cred, n.returnGen = t.ret, n.cohort = t.cohort == 2 ? 1 : 0, n.frameGen = t.frame;
+    n.available = available(s);
+    if (gMut == 11 && x == np::Obstacle::Gate) n.available = false;
+    n.nothingBack = nothingBack(s);
+    n.fits = everFits(s, w, i);
+    return np::wakes(k, n);
+}
+
+// ---- The decision pass (DeviceImpl::decide), after every hold.
+void decidePass(State& s, const World& w) {
+    // Growths first: a placement's growth served when its chain has room; the frame's token is called by the grant.
+    for (int i = 0; i < 2; ++i) {
+        Own& o = s.o[i];
+        if (!o.growth || s.used[kF] + w.o[i].sz[0] > s.L[kF]) continue;
+        s.used[kF] = uint8_t(s.used[kF] + w.o[i].sz[0]);
+        o.charged = uint8_t(o.charged + w.o[i].sz[0]), o.grown = 1, o.growth = 0;
+        if (hasTok(o) && o.t.ob == ob(np::Obstacle::Frame)) o.t.frame = 1;
+        mark(s, w, kF);  // a growth that stops waiting
+    }
+    // The lowered limit's trim: idle chunks to their free, the oldest first.
+    while (s.held - s.retiring > s.L[kF] && s.nIdle) {
+        retire(s, sizeOf(s.idle[0]), specOf(s.idle[0]), true);
+        removeIdle(s, 0);
+    }
+    if (gForm == Form::Fourth) {
+        np::Pressure p = pressureOf(s);
+        if (np::recover(p)) {
+            s.recovering = 0;
+            for (Own& o : s.o)
+                if (o.ph == Waiting && o.t.cohort == 1) o.t.cohort = 2;
+        }
+    }
+    if (gForm == Form::First && s.phase == 2 && !makers(s) && !pendSpec(s)) {
+        s.phase = 1;  // the drain's end: every contended attempt called once
+        for (Own& o : s.o)
+            if (hasTok(o) && (o.t.ob == ob(np::Obstacle::Device) || o.t.ob == ob(np::Obstacle::Gate))) o.t.e5 = 1;
+    }
+    for (int i = 0; i < 2; ++i)
+        if (s.o[i].ph == Waiting && s.o[i].t.st == Registered && wakesNow(s, w, i)) s.o[i].t.st = Called;
+}
+
+// ---- The ask (admitOnce, a creation's reservation, a placement's takeChunk), under the lock.
+enum Res : uint8_t { RCommit, RPub, RWait, RNever };
+struct Asked {
+    Res r = RWait;
+    bool entered = false;  // a gated reservation (a gate entry)
+    std::string bad;
+};
+// The gate, at a fresh-making call's reservation: false when it must wait (a Gate token).
+bool mayEnter(const State& s) {
+    if (gForm == Form::Today) return true;
+    if (gForm == Form::First) return s.phase == 0 || (s.phase == 1 && !gateHeld(s));
+    return available(s);
+}
+void enterCall(State& s, Own& o, Asked& a) {
+    if (gForm == Form::Today) {
+        o.atLive = s.live;
+        return;
+    }
+    if (gForm == Form::First) {
+        o.gated = s.phase == 1;
+        a.entered = o.gated;
+        return;
+    }
+    np::Pressure p = pressureOf(s);
+    const np::Entry e = np::enter(p);
+    o.gated = e.gated, o.cohort = e.cohort != np::kNoCohort, a.entered = e.gated;
+}
+Asked ask(State& s, const World& w, int i) {
+    const Spec& sp = w.o[i];
+    Own& o = s.o[i];
+    Asked a;
+    {
+        const uint8_t g = o.grown, c = o.charged, gw = o.growth;
+        o = Own{};
+        o.grown = g, o.charged = c, o.growth = gw;
+    }
+    auto wait = [&](np::Obstacle x) {
+        answerWait(o, x);
+        a.r = RWait;
+        return a;
+    };
+    auto never = [&] {
+        a.bad = answerNever(s, w, i);
+        a.r = RNever;
+        return a;
+    };
+    const np::Obstacle frameOr = gForm == Form::First ? np::Obstacle::Frame : np::Obstacle::Budget;
+    const np::Obstacle frameOrBound = gForm == Form::First ? np::Obstacle::Frame : np::Obstacle::Bound;
+    if (sp.kind == KCre) {
+        const int r = sp.root;
+        if (sp.total() > s.L[r] && gForm != Form::Today) return never();  // creations gain never
+        if (s.used[r] + sp.total() > s.L[r]) return wait(np::Obstacle::Budget);
+        if (!mayEnter(s)) return wait(np::Obstacle::Gate);
+        s.used[r] = uint8_t(s.used[r] + sp.total());
+        o.ph = InCall, o.mk = sp.sz[0] ? 0 : 1;
+        enterCall(s, o, a);
+        a.r = RCommit;
+        return a;
+    }
+    if (sp.kind == KAdm) {
+        if (sp.total() > s.L[kF]) return never();
+        if (growthWaits(s)) return wait(np::Obstacle::Growth);
+        if (s.used[kF] + sp.total() > s.L[kF]) return wait(np::Obstacle::Budget);
+        uint64_t parts[4] = {sp.sz[0], sp.sz[1], 0, 0};
+        const std::vector<np::Idle> il = idleList(s);
+        const np::Plan pl = np::decide(parts, np::IdleView{il}, s.held, s.retiring, s.L[kF], true);
+        if (pl.outcome == np::Outcome::Batch) {
+            for (size_t v : np::victims(pl, il)) retire(s, sizeOf(s.idle[v]), specOf(s.idle[v]), true), s.idle[v] = 0xff;
+            for (int j = s.nIdle; j-- > 0;)
+                if (s.idle[j] == 0xff) removeIdle(s, j);
+            return wait(np::Obstacle::Bound);
+        }
+        if (pl.outcome == np::Outcome::Wait) return wait(np::Obstacle::Bound);
+        uint8_t fresh = 0, freshBytes = 0;
+        for (int k = 0; k < 2; ++k)
+            if (sp.sz[k] && pl.step[k] == np::Step::Fresh) fresh |= uint8_t(1 << k), freshBytes = uint8_t(freshBytes + sp.sz[k]);
+        if (fresh && !mayEnter(s)) return wait(np::Obstacle::Gate);
+        for (int k = 0; k < 2; ++k) {
+            if (!sp.sz[k] || pl.step[k] == np::Step::Fresh) continue;
+            const int at = pl.step[k] == np::Step::Exact ? findExact(s, k, sp.sz[k]) : findLoan(s, k, sp.sz[k]);
             EXPECT_GE(at, 0) << "a chunk the decision chose is not idle";
             if (at < 0) continue;
-            o.chunk[k] = uint8_t(sizeOf(s.idle[at]));
+            o.took[k] = uint8_t(sizeOf(s.idle[at]));
             removeIdle(s, at);
-        } else {
-            o.unmade = uint8_t(o.unmade + sh.p[k]);
         }
+        s.held = uint8_t(s.held + freshBytes);
+        s.used[kF] = uint8_t(s.used[kF] + sp.total());
+        o.fresh = fresh;
+        if (!fresh) {
+            o.ph = Holding;
+            a.r = RPub;
+            return a;
+        }
+        o.ph = InCall, o.mk = (fresh & 1) ? 0 : 1;
+        enterCall(s, o, a);
+        a.r = RCommit;
+        return a;
     }
-    o.reserved = o.unmade;
-    if (gMut == 1) o.reserved = 0;
-    if (gMut == 2)
-        for (int k = 0; k < 4; ++k)
-            if (o.step[k] == uint8_t(np::Step::Fresh)) {
-                o.reserved = sh.p[k];
-                break;
-            }
-    o.charged = gMut == 6 ? 0 : total;
-    o.liveAtCommit = uint8_t(live(s)), o.creditMoved = 0;
-    if (!o.unmade) {
-        o.phase = Holding;
-        if (gMut == 6) o.charged = total;
+    // A placement.
+    if (!everFits(s, w, i)) return never();
+    if (sp.deficit && !o.grown) {
+        answerWait(o, np::Obstacle::Frame);
+        // Its own unwind returns its earlier slot to the frame after the token sampled the frame's generation.
+        if (sp.unwind && (gForm == Form::First || gMut == 7)) o.t.frame = 1;
+        a.r = RWait;
+        return a;
     }
-    return RCommit;
+    if (sp.extra && s.used[kF] + sp.extra > s.L[kF]) return wait(gMut == 6 ? np::Obstacle::Frame : frameOr);
+    if (!sp.sz[0]) {  // a top-up: its credit alone
+        s.used[kF] = uint8_t(s.used[kF] + sp.extra), o.charged = uint8_t(o.charged + sp.extra);
+        o.ph = Holding;
+        a.r = RPub;
+        return a;
+    }
+    uint64_t parts[4] = {};
+    parts[sp.pk] = sp.sz[0];
+    const std::vector<np::Idle> il = idleList(s);
+    const np::Plan pl = np::decide(parts, np::IdleView{il}, s.held, s.retiring, s.L[kF], true);
+    if (pl.outcome == np::Outcome::Batch) {
+        for (size_t v : np::victims(pl, il)) retire(s, sizeOf(s.idle[v]), specOf(s.idle[v]), true), s.idle[v] = 0xff;
+        for (int j = s.nIdle; j-- > 0;)
+            if (s.idle[j] == 0xff) removeIdle(s, j);
+        return wait(frameOrBound);
+    }
+    if (pl.outcome == np::Outcome::Wait) return wait(frameOrBound);
+    if (pl.step[sp.pk] != np::Step::Fresh) {
+        const int at = pl.step[sp.pk] == np::Step::Exact ? findExact(s, sp.pk, sp.sz[0]) : findLoan(s, sp.pk, sp.sz[0]);
+        EXPECT_GE(at, 0) << "a chunk the decision chose is not idle";
+        if (at >= 0) o.took[0] = uint8_t(sizeOf(s.idle[at])), removeIdle(s, at);
+        s.used[kF] = uint8_t(s.used[kF] + sp.extra), o.charged = uint8_t(o.charged + sp.extra);
+        o.ph = Holding;
+        a.r = RPub;
+        return a;
+    }
+    if (!mayEnter(s)) return wait(np::Obstacle::Gate);
+    s.held = uint8_t(s.held + sp.sz[0]);
+    o.ph = InCall, o.fresh = 1, o.mk = 0;
+    enterCall(s, o, a);
+    a.r = RCommit;
+    return a;
 }
-// A call undone: what it took goes back idle, what it made to its free (or idle, the mutations' late refusal), its
-// unmade bytes and its charge back (quietly: no credits), a marked change.
-void rollBack(State& s, const World& w, int i, bool madeToIdle, int* ownEntries) {
+
+// ---- A maker's exit (the one hold): the pressure's transition.
+void leaveCall(State& s, const World& w, int i, np::Exit x, int spec) {
     Own& o = s.o[i];
-    for (int k = 0; k < 4; ++k) {
-        if (!o.chunk[k]) continue;
-        const uint8_t c = ch(k, o.chunk[k]);
-        if (o.step[k] == uint8_t(np::Step::Fresh) && !madeToIdle) pushRet(s, c), ++*ownEntries;
-        else pushIdle(s, c);
-        o.chunk[k] = 0;
-    }
-    o.unmade = 0, o.reserved = 0, o.charged = 0;
     (void)w;
-    mark(s);
-    if (gMut == 9)  // the mutation: the uncharge counted as a credit move for the device judgement
-        for (Own& x : s.o)
-            if (x.phase == InCall || (x.phase == Waiting && x.device)) x.creditMoved = 1;
-    if (o.witnessed && gMut != 7) epochMove(s);  // a witnessed reservation's rollback: a real return
+    if (gForm == Form::Today) return;
+    if (gForm == Form::First) {
+        if (o.gated)
+            for (Own& y : s.o)
+                if (hasTok(y) && y.t.ob == ob(np::Obstacle::Gate)) y.t.gate = 1;  // E4: every queued Gate token
+        if (x == np::Exit::Refused) s.phase = 2;
+        else if (x == np::Exit::Published && o.gated && !gateWaiters(s)) s.phase = 0;
+        return;
+    }
+    np::Pressure p = pressureOf(s);
+    p.pendingSpec = 0;  // the model counts pending speculative bytes from its frees: `spec` is retired by the caller
+    const np::Entry e{bool(o.gated), o.cohort ? 0 : np::kNoCohort};
+    np::leave(p, e, x, uint64_t(spec), gateWaiters(s));
+    s.phase = p.gated ? 1 : 0;
+    s.recovering = p.recovering;
+    if (gMut == 2 && x == np::Exit::Refused && o.gated) s.recovering = 1, o.cohort = 1;
 }
-void toWait(State& s, Own& o, bool device) {
-    const uint8_t reasks = o.reasks, stale = o.stale;
-    o = Own{};
-    o.reasks = reasks, o.stale = stale;
-    o.phase = Waiting, o.tk = Answered, o.device = device;
-    witnessAll(s);  // its ticket is a refusal under the root
-}
-int nextFresh(const Own& o, const World& w, int i) {
-    for (int k = 0; k < 4; ++k)
-        if (o.step[k] == uint8_t(np::Step::Fresh) && w.s[i].p[k] && !o.chunk[k]) return k;
+int makeSize(const Spec& sp, int mk) { return sp.kind == KPlc ? sp.sz[0] : sp.sz[mk]; }
+int nextMake(const Spec& sp, const Own& o) {
+    if (sp.kind == KAdm) return (o.mk == 0 && (o.fresh & 2)) ? 1 : -1;
+    if (sp.kind == KCre) return (o.mk == 0 && sp.sz[1]) ? 1 : -1;
     return -1;
 }
-
-// ---- The measure.
-struct Measure {
-    uint64_t mu = 0, calls = 0, regs = 0, makes = 0;
-    bool operator<(const Measure& m) const {
-        return std::tie(mu, calls, regs, makes) < std::tie(m.mu, m.calls, m.regs, m.makes);
-    }
-};
-Measure measure(const State& s) {
-    Measure m;
-    m.mu = 2 * idleBytes(s) + retBytes(s);
-    for (const Own& o : s.o) {
-        if (o.phase == Waiting) {
-            m.calls += o.tk == Called;
-            if (o.tk == Answered) {
-                ++m.regs;
-                m.calls += o.device ? deviceCalls(s, o) : o.moved;
+// A committed call undone: what it made to its free (speculative), what it took back idle, its reservation and charge
+// back. The bytes and the number of its own frees.
+std::pair<int, int> rollBack(State& s, const World& w, int i) {
+    const Spec& sp = w.o[i];
+    Own& o = s.o[i];
+    int own = 0, n = 0;
+    if (sp.kind == KAdm) {
+        for (int k = 0; k < 2; ++k) {
+            if (!sp.sz[k]) continue;
+            if (o.took[k]) {
+                pushIdle(s, chunk(k, 0, o.took[k]));
+                continue;
             }
+            if (o.made & (1 << k)) retire(s, sp.sz[k], true, true), own += sp.sz[k], ++n;
+            else s.held = uint8_t(s.held - sp.sz[k]);  // its unmade reservation
         }
-        m.calls += o.stale == Called;
-        if (o.phase == InCall) m.makes += o.unmade + o.between;
+        mark(s, w, kF);  // taken chunks idle again, a released reservation
+        uncharge(s, w, kF, sp.total());
+    } else if (sp.kind == KCre) {
+        for (int k = 0; k < 2; ++k)
+            if (o.made & (1 << k)) retire(s, sp.sz[k], true, false), own += sp.sz[k], ++n;
+        uncharge(s, w, sp.root, sp.total());
+    } else {
+        s.held = uint8_t(s.held - sp.sz[0]);  // its reservation, unmade
+        mark(s, w, kF);
     }
-    if (s.w.phase == 3) {
-        m.calls += s.w.tk == Called || (s.w.tk == Answered && s.w.moved);
-        m.regs += s.w.tk == Answered;
+    return {own, n};
+}
+// A device refusal's answer, in the refusing hold, after the rollback.
+std::string deviceAnswer(State& s, const World& w, int i, int own, int ownFrees) {
+    const Spec& sp = w.o[i];
+    Own& o = s.o[i];
+    const Own was = o;
+    o.ph = Waiting, o.t = Tok{};  // it has left: no longer a maker
+    if (gForm == Form::Today) {
+        if (sp.kind == KAdm) {
+            const bool ret = (s.live > own ? s.live - own : 0) < was.atLive || was.e3;
+            if (!ret && !canComeBackToday(s, ownFrees)) return answerNever(s, w, i);
+            const int both = std::max<int>({was.atLive, was.later, s.live});
+            answerWait(o, np::Obstacle::Device);
+            o.t.bound = uint8_t(std::max(0, both - own)), o.t.cred = was.e3;
+            return {};
+        }
+        const int at = std::max<int>(was.atLive, was.later);
+        answerWait(o, np::Obstacle::Device);
+        o.t.bound = uint8_t(std::max(0, std::max<int>(at, s.live) - own)), o.t.cred = was.e3;
+        return {};
     }
-    return m;
+    if (gForm == Form::First) {
+        if (!was.e2 && !was.e3 && nothingBackNonSpec(s)) return answerNever(s, w, i);
+        answerWait(o, np::Obstacle::Device);
+        o.t.ret = was.e2, o.t.cred = was.e3;
+        return {};
+    }
+    np::Entry e{bool(was.gated), was.cohort ? 0 : np::kNoCohort};
+    if (gMut == 8) e.gated = true;
+    const bool others = gMut == 10 ? !nothingBack(s) : !nothingBack(s, own, ownFrees);
+    if (np::deviceNever(e, was.e2 || was.e3, others)) return answerNever(s, w, i);
+    answerWait(o, np::Obstacle::Device);
+    o.t.ret = gMut == 9 ? 0 : was.e2, o.t.cred = gMut == 9 ? 0 : was.e3, o.t.cohort = was.cohort ? 1 : 0;
+    return {};
 }
 
+// ---- Transitions.
 enum class T : uint8_t {
-    Arrive, Retry, StaleFire, Register, Make, Rereserve, Refuse, Cancel, Release, Reask, Free, Pressure, Cut, Restore,
-    ThirdRelease, Grow, BareAsk, BareRegister, BareRetry, BareRelease
+    Arrive, Retry, Register, Abandon, Cancel, Drive, Count, Sample, Lock, Recheck, Release, HolderRelease, Reclaim,
+    Ack, Pressure, Cut, Restore, Grow
 };
 const char* tName(T t) {
-    static const char* n[] = {"arrive", "retry", "stale-call", "register", "make", "re-reserve", "device-refuses",
-                              "limit-cancels", "release", "re-ask", "free", "pressure", "cut", "restore",
-                              "third-releases", "grow", "bare-asks", "bare-registers", "bare-retries",
-                              "bare-releases"};
+    static const char* n[] = {"arrive", "retry", "register", "abandon", "limit-cancels", "driver", "count", "sample",
+                              "lock", "recheck", "release", "holder-releases", "reclaim", "ack", "pressure", "cut",
+                              "restore", "grow"};
     return n[int(t)];
 }
 struct Next {
     State s;
     T t;
     int who;
-    bool excluded;  // an external change or a commit
-    std::string bad;  // a transition-level violation
+    bool frozen;      // the cycle check's frozen events: arrivals, owner releases, publications, grows, limit changes
+    std::string bad;  // a violation on the transition
 };
+bool frozenKind(T t) {
+    return t == T::Arrive || t == T::Release || t == T::HolderRelease || t == T::Cut || t == T::Restore || t == T::Grow;
+}
+std::string gateCount(State& s, const World& w, const Asked& a) {
+    if (!a.entered || gForm != Form::Fourth) return {};  // the bound is the fourth form's
+    s.entries = uint8_t(s.entries + 1);
+    if (s.entries > w.contenders())
+        return std::to_string(s.entries) + " gate entries in one stable interval, with " +
+               std::to_string(w.contenders()) + " contenders";
+    return {};
+}
 
 std::vector<Next> successors(const State& s0, const World& w) {
     std::vector<Next> out;
-    auto emit = [&](State s, T t, int who, bool excluded, std::string bad = {}) {
-        decidePass(s);
-        out.push_back({s, t, who, excluded, std::move(bad)});
+    auto emit = [&](State s, T t, int who, bool pub, std::string bad = {}) {
+        if (pub || t == T::Release || t == T::HolderRelease || t == T::Cut || t == T::Restore || t == T::Grow)
+            s.entries = 0;
+        decidePass(s, w);
+        out.push_back({s, t, who, frozenKind(t) || pub, std::move(bad)});
     };
     for (int i = 0; i < 2; ++i) {
+        const Spec& sp = w.o[i];
+        if (sp.kind == KNone) continue;
         const Own& o = s0.o[i];
-        // An ask (an arrival, a retry, a stale call's retry, a re-ask): excluded when it commits.
-        auto doAsk = [&](State s, T t, bool external) {
-            const np::Plan expect = planFor(s, w, i);
-            const uint64_t ret0 = retBytes(s), idle0 = idleBytes(s);
-            const bool creditOk = !growthWaits(s) && fits(s, w, w.s[i].total());
-            const Res r = ask(s, w, i);
-            std::string bad;
-            if (r == RWait && (retBytes(s) != ret0 || idleBytes(s) != idle0))
-                bad = "a call that waits retired a chunk";
-            if (r == RBatch && (!creditOk || expect.outcome != np::Outcome::Batch)) bad = "a batch without its decision";
-            if (r == RBatch && retBytes(s) - ret0 < expect.shortfall) bad = "a batch short of its shortfall";
-            emit(s, t, i, external || r == RCommit, bad);
+        auto doAsk = [&](State s, T t) {
+            if (t == T::Arrive) s.entries = 0;
+            Asked a = ask(s, w, i);
+            std::string bad = a.bad;
+            if (bad.empty()) bad = gateCount(s, w, a);
+            emit(s, t, i, a.r == RPub, bad);
         };
-        switch (o.phase) {
-            case Fresh: doAsk(s0, T::Arrive, true); break;
+        switch (o.ph) {
+            case Fresh: doAsk(s0, T::Arrive); break;
             case Waiting:
-                if (o.tk == Answered) {
+                if (o.t.st == Answered) {
+                    State s = s0;
+                    s.o[i].t.st = wakesNow(s, w, i) ? Called : Registered;
+                    emit(s, T::Register, i, false);
+                    if (w.abandon) {
+                        State x = s0;
+                        if (sp.kind == KPlc) dropFrame(x, w, i);
+                        x.o[i] = Own{};
+                        x.o[i].ph = Done;
+                        emit(x, T::Abandon, i, false);
+                    }
+                }
+                if (o.t.st == Called) doAsk(s0, T::Retry);
+                if (sp.kind == KPlc && o.t.ob == ob(np::Obstacle::Frame) && sp.deficit && !o.grown && !o.growth &&
+                    o.t.st != SNone) {
                     State s = s0;
                     Own& x = s.o[i];
-                    x.tk = (x.device ? deviceCalls(s, x) : x.moved) ? Called : Registered;
-                    emit(s, T::Register, i, false);
-                }
-                if (o.tk == Called) {
-                    State s = s0;
-                    doAsk(s, T::Retry, false);
-                }
-                if (o.tk == Registered && !o.device && o.reasks && o.stale == TNone) {
-                    State s = s0;
-                    s.o[i].reasks = 0, s.o[i].stale = Registered;
-                    doAsk(s, T::Reask, true);
+                    if (s.used[kF] + sp.sz[0] <= s.L[kF]) {
+                        s.used[kF] = uint8_t(s.used[kF] + sp.sz[0]);
+                        x.charged = uint8_t(x.charged + sp.sz[0]), x.grown = 1, x.t.frame = 1;
+                    } else {
+                        x.growth = 1;
+                    }
+                    emit(s, T::Grow, i, false);
                 }
                 break;
             case InCall: {
-                const int k = nextFresh(o, w, i);
-                if (gMut == 3 && o.between) {
+                if (o.sub == 4) {  // a placement's retry: its recheck under the lock
                     State s = s0;
                     Own& x = s.o[i];
-                    if (held(s) + x.unmade <= s.L) {
-                        x.reserved = x.unmade, x.between = 0;
-                        emit(s, T::Rereserve, i, false);
+                    if (sp.extra && s.used[kF] + sp.extra > s.L[kF]) {
+                        // Unclaimed: the chunk goes idle, still carrying the bit (made by a call that did not use it).
+                        pushIdle(s, chunk(sp.pk, 1, sp.sz[0]));
+                        mark(s, w, kF);
+                        leaveCall(s, w, i, np::Exit::Undone, 0);
+                        answerWait(x, gMut == 6 || gForm == Form::First ? np::Obstacle::Frame : np::Obstacle::Budget);
+                        emit(s, T::Recheck, i, false);
                     } else {
-                        int e = 0;
-                        rollBack(s, w, i, true, &e);
-                        toWait(s, s.o[i], false);
-                        emit(s, T::Rereserve, i, false);
+                        s.used[kF] = uint8_t(s.used[kF] + sp.extra), x.charged = uint8_t(x.charged + sp.extra);
+                        leaveCall(s, w, i, np::Exit::Published, 0);
+                        const uint8_t g = x.grown, c = x.charged;
+                        x = Own{};
+                        x.ph = Holding, x.grown = g, x.charged = c;
+                        emit(s, T::Recheck, i, true);
                     }
                     break;
                 }
-                if (k < 0) break;
-                const uint8_t p = w.s[i].p[k];
-                // Before an unstarted make: a limit cut since the commit undoes the call (an external change).
-                if (held(s0) > s0.L) {
-                    State s = s0;
-                    int e = 0;
-                    rollBack(s, w, i, false, &e);
-                    toWait(s, s.o[i], false);
-                    // Answered against the new limit (production's undo): never when it no longer fits; else its
-                    // ticket is on the marks at the commit, which the cut moved (called at once). Mutation 11: on the
-                    // marks after the cut and the rollback.
-                    if (gMut != 11) {
-                        if (w.s[i].total() > s.L) s.o[i].phase = Never, s.o[i].tk = TNone;
-                        else s.o[i].moved = 1;
-                    }
-                    emit(s, T::Cancel, i, true);
-                    break;
-                }
-                if (!w.capped) [&] {
-                    State s = s0;
-                    Own& x = s.o[i];
-                    auto lateRefusal = [&] {  // the mutations' shape: made chunks back idle, no commit
-                        int e = 0;
-                        rollBack(s, w, i, true, &e);
-                        toWait(s, s.o[i], false);
-                        emit(s, T::Make, i, false);
-                    };
-                    if (x.reserved < p) {  // the mutations' late reservation
-                        if (held(s) + p > s.L) return lateRefusal();
-                        if (gMut != 1) x.reserved = uint8_t(x.reserved + p);
-                    }
-                    x.chunk[k] = p;
-                    x.unmade = uint8_t(x.unmade - p);
-                    x.reserved = uint8_t(x.reserved >= p ? x.reserved - p : 0);
-                    const std::string bad = s.cut != 1 && held(s) > s.L ? "a chunk made past the bound" : "";
-                    if (gMut == 3 && x.unmade) x.reserved = 0, x.between = 1;
-                    if (!x.unmade) {
-                        if (gMut == 6) {
-                            if (!fits(s, w, w.s[i].total())) return lateRefusal();
-                            x.charged = w.s[i].total();
+                const int size = makeSize(sp, o.mk);
+                if (o.sub == 0) {
+                    // A limit cut since the commit: no new chunk until the pool is within it; the call is undone.
+                    if (sp.kind != KCre && s0.held > s0.L[kF]) {
+                        State s = s0;
+                        const Own was = s.o[i];
+                        const auto [own, n] = rollBack(s, w, i);
+                        (void)n;
+                        leaveCall(s, w, i, np::Exit::Undone, own);
+                        std::string bad;
+                        if (!everFits(s, w, i) && gForm != Form::Today && gMut != 5) {
+                            bad = answerNever(s, w, i);
+                        } else {
+                            answerWait(s.o[i], np::Obstacle::Bound);
+                            // On the marks before the cut, which the cut moved: called at once.
+                            s.o[i].t.marks = gForm == Form::Today || gMut == 5 ? 0 : 1;
                         }
-                        x.phase = Holding;
+                        (void)was;
+                        emit(s, T::Cancel, i, false, bad);
+                        break;
                     }
-                    emit(s, T::Make, i, false, bad);
-                }();
-                if (s0.dev) {  // the device refuses this make: the rollback, a device wait (or never)
                     State s = s0;
-                    if (!w.capped) s.dev = 0;
-                    const uint64_t liveNow = live(s);
-                    const uint8_t liveAtCommit = s.o[i].liveAtCommit, creditSince = s.o[i].creditMoved;
-                    int own = 0;
-                    uint64_t ownBytes = 0;
-                    for (int j = 0; j < 4; ++j)
-                        if (s.o[i].step[j] == uint8_t(np::Step::Fresh)) ownBytes += s.o[i].chunk[j];
-                    // Never on the device wait's own triggers since the commit (production's undo); mutation 8: on
-                    // any marked change since, which a capped device's two callers turn into a spin.
-                    const bool returned = gMut == 8 ? s.o[i].moved
-                                                    : liveNow - std::min(liveNow, ownBytes) < liveAtCommit || creditSince;
-                    rollBack(s, w, i, false, &own);
-                    toWait(s, s.o[i], true);
-                    if (!returned && !canComeBack(s, own)) {
-                        s.o[i].phase = Never, s.o[i].tk = TNone, s.o[i].device = 0;
-                    } else {
-                        // The commit's sample holds none of the call's own bytes; the refusal's does (production's
-                        // admissionNeed). Mutation 10: the own bytes taken out of the larger of the two.
-                        const uint64_t later = liveNow - std::min<uint64_t>(liveNow, ownBytes);
-                        const uint64_t both = std::max<uint64_t>(liveAtCommit, liveNow);
-                        s.o[i].liveAt = uint8_t(gMut == 10 ? (both > ownBytes ? both - ownBytes : 0)
-                                                           : std::max<uint64_t>(liveAtCommit, later));
-                        s.o[i].liveAtCommit = liveAtCommit;  // kept: the sleeper check's
-                        s.o[i].creditMoved = creditSince;  // its ticket samples the credits at the commit
-                    }
-                    emit(s, T::Refuse, i, true);
+                    Own& x = s.o[i];
+                    x.ok = s.phys + size <= w.cap;
+                    if (x.ok) s.phys = uint8_t(s.phys + size);
+                    x.sub = 1;
+                    emit(s, T::Drive, i, false);
+                    break;
                 }
+                if (gForm == Form::Today && o.sub == 1) {
+                    State s = s0;
+                    if (s.o[i].ok) s.live = uint8_t(s.live + size);
+                    s.o[i].sub = 2;
+                    emit(s, T::Count, i, false);
+                    break;
+                }
+                if (gForm == Form::Today && o.sub == 2) {
+                    State s = s0;
+                    s.o[i].later = std::max(s.o[i].later, s.live);
+                    s.o[i].sub = 3;
+                    emit(s, T::Sample, i, false);
+                    break;
+                }
+                // The hold after the make.
+                State s = s0;
+                Own& x = s.o[i];
+                if (x.ok) {
+                    x.made |= uint8_t(1 << (sp.kind == KPlc ? 0 : o.mk));
+                    x.ok = 0, x.sub = 0;
+                    if (sp.kind == KPlc) {
+                        x.sub = 4;
+                        emit(s, T::Lock, i, false);
+                        break;
+                    }
+                    const int nx = nextMake(sp, x);
+                    if (nx >= 0) {
+                        x.mk = uint8_t(nx);
+                        emit(s, T::Lock, i, false);
+                        break;
+                    }
+                    leaveCall(s, w, i, np::Exit::Published, 0);
+                    const uint8_t t0 = x.took[0], t1 = x.took[1], m = x.made;
+                    x = Own{};
+                    x.ph = Holding, x.took[0] = t0, x.took[1] = t1, x.made = m;
+                    emit(s, T::Lock, i, true);
+                    break;
+                }
+                const auto [own, n] = rollBack(s, w, i);
+                leaveCall(s, w, i, np::Exit::Refused, own);
+                const std::string bad = deviceAnswer(s, w, i, own, n);
+                emit(s, T::Lock, i, false, bad);
                 break;
             }
             case Holding: {
                 State s = s0;
                 Own& x = s.o[i];
-                for (int k = 0; k < 4; ++k)
-                    if (x.chunk[k]) pushIdle(s, ch(k, x.chunk[k]));
-                const uint8_t reasks = x.reasks, stale = x.stale;
+                if (sp.kind == KAdm) {
+                    for (int k = 0; k < 2; ++k)
+                        if (sp.sz[k]) pushIdle(s, chunk(k, 0, x.took[k] ? x.took[k] : sp.sz[k]));
+                    mark(s, w, kF);
+                    s.used[kF] = uint8_t(s.used[kF] - sp.total());
+                    creditRoot(s, w, kF);
+                } else if (sp.kind == KCre) {
+                    for (int k = 0; k < 2; ++k) retire(s, sp.sz[k], false, false);
+                    s.used[sp.root] = uint8_t(s.used[sp.root] - sp.total());
+                    creditRoot(s, w, sp.root);
+                } else {
+                    if (sp.sz[0]) pushIdle(s, chunk(sp.pk, 0, x.took[0] ? x.took[0] : sp.sz[0]));
+                    dropFrame(s, w, i);
+                }
                 x = Own{};
-                x.phase = Done, x.reasks = reasks, x.stale = stale;
-                credit(s);
-                emit(s, T::Release, i, true);
+                x.ph = Done;
+                emit(s, T::Release, i, false);
                 break;
             }
             default: break;
         }
-        if (o.stale == Called) {  // an older registration's call: its owner re-asks if it waits, else it is spent
-            State s = s0;
-            Own& x = s.o[i];
-            x.stale = TNone;
-            if (x.phase == Waiting && x.tk == Registered && !x.device) {
-                x.stale = Registered;
-                doAsk(s, T::StaleFire, false);
-            } else if (!(x.phase == Waiting && x.tk == Answered)) {
-                emit(s, T::StaleFire, i, false);
-            }
-        }
     }
-    // The third frame.
-    if (s0.t.phase == 1) {
+    // The persistent holder's release (an event that may never come).
+    if (s0.holder == 1) {
         State s = s0;
-        if (s.t.growth == 1) s.t.growth = 3, mark(s);  // released while its growth waits: refused
-        pushIdle(s, s.t.chunk);
-        s.t.phase = 2;
-        credit(s);
-        emit(s, T::ThirdRelease, -1, true);
-        if (s0.t.grower && s0.t.growth == 0) {
-            State g = s0;
-            g.t.growth = rootUsed(g) + 1 <= g.L ? 2 : 1;
-            emit(g, T::Grow, -1, true);
-        }
+        s.holder = 2;
+        retire(s, w.holder, false, false);
+        s.used[w.holderRoot] = uint8_t(s.used[w.holderRoot] - w.holder);
+        creditRoot(s, w, w.holderRoot);
+        emit(s, T::HolderRelease, -1, false);
     }
-    // The bare waiter: its ask (an arrival, or its retry on a real return; it holds its unit, else it waits on the epoch
-    // and its refusal witnesses every reservation held), its late registration, its release.
-    auto bareAsk = [&](State s, T t, bool external) {
-        const bool got = !growthWaits(s) && rootUsed(s) + 1 <= s.L;
-        s.w = Bare{};
-        if (got) {
-            s.w.phase = 2;
-        } else {
-            s.w.phase = 3, s.w.tk = Answered;
-            witnessAll(s);
-        }
-        emit(s, t, -1, external || got);
-    };
-    if (s0.w.phase == 1) bareAsk(s0, T::BareAsk, true);
-    if (s0.w.phase == 3 && s0.w.tk == Answered) {
+    // The reclaim step frees one retired entry (fair reclaim, any order); an acknowledgement takes every release.
+    for (int j = 0; j < s0.nFree; ++j) {
+        if (frReleased(s0.fr[j]) || (j && s0.fr[j] == s0.fr[j - 1])) continue;
         State s = s0;
-        s.w.tk = s.w.moved ? Called : Registered;
-        emit(s, T::BareRegister, -1, false);
+        const uint8_t f = s.fr[j];
+        removeFree(s, j);
+        pushFree(s, uint8_t(f | 1));
+        s.phys = uint8_t(s.phys - frSize(f));
+        emit(s, T::Reclaim, -1, false);
     }
-    if (s0.w.phase == 3 && s0.w.tk == Called) bareAsk(s0, T::BareRetry, false);
-    if (s0.w.phase == 2) {
+    bool anyReleased = false;
+    for (int j = 0; j < s0.nFree; ++j) anyReleased |= frReleased(s0.fr[j]) != 0;
+    if (anyReleased) {
         State s = s0;
-        s.w = Bare{};
-        s.w.phase = 4;
-        credit(s);
-        emit(s, T::BareRelease, -1, true);
+        ackAll(s, w);
+        emit(s, T::Ack, -1, false);
     }
-    // Frees complete one at a time, any order; the device's mark; the limit.
-    for (int i = 0; i < s0.nRet; ++i) {
-        if (i && s0.ret[i] == s0.ret[i - 1]) continue;
+    // The pressure step: while a device wait stays, every idle chunk to its free.
+    bool deviceWaits = false;
+    for (const Own& o : s0.o) deviceWaits |= o.ph == Waiting && o.t.ob == ob(np::Obstacle::Device);
+    if (deviceWaits && s0.nIdle) {
         State s = s0;
-        for (int j = i; j + 1 < s.nRet; ++j) s.ret[j] = s.ret[j + 1];
-        s.ret[--s.nRet] = 0;
-        if (gMut != 5) mark(s);
-        epochMove(s);  // the device released it: a real return
-        emit(s, T::Free, -1, false);
-    }
-    bool deviceStays = false;
-    for (const Own& o : s0.o)
-        deviceStays |= o.phase == Waiting && o.device && o.tk == Registered && !deviceCalls(s0, o);
-    if (deviceStays && s0.nIdle) {
-        State s = s0;
-        while (s.nIdle) retireIdle(s, 0);
+        while (s.nIdle) retire(s, sizeOf(s.idle[0]), specOf(s.idle[0]), true), removeIdle(s, 0);
         emit(s, T::Pressure, -1, false);
     }
-    if (s0.cut == 0 && s0.L > 1) {
+    // The limit.
+    if (w.cut && s0.cut == 0) {
         State s = s0;
-        s.L = uint8_t(s.L - 1), s.cut = 1;
-        mark(s);
-        emit(s, T::Cut, -1, true);
+        s.L[kF] = uint8_t(s.L[kF] - 1), s.cut = 1;
+        mark(s, w, kF);
+        emit(s, T::Cut, -1, false);
     }
-    if (s0.cut == 1) {
+    if (w.cut == 2 && s0.cut == 1) {
         State s = s0;
-        s.L = uint8_t(s.L + 1), s.cut = 2;
-        credit(s);
-        emit(s, T::Restore, -1, true);
+        s.L[kF] = uint8_t(s.L[kF] + 1), s.cut = 2;
+        creditRoot(s, w, kF);  // raised: a real return
+        emit(s, T::Restore, -1, false);
     }
     return out;
 }
 
 State initial(const World& w) {
     State s;
-    s.L = w.L;
-    if (w.idle0)
-        for (int k = 0; k < 4; ++k)
-            if (w.s[w.idle0 - 1].p[k]) pushIdle(s, ch(k, w.s[w.idle0 - 1].p[k]));
-    if (w.third == kBare) {
-        s.w.phase = 1;
-    } else if (w.third) {
-        s.t.phase = 1;
-        s.t.grower = w.third > 16;
-        s.t.chunk = uint8_t((w.third - 1) & 15);
+    for (int r = 0; r < 3; ++r) s.L[r] = w.L[r];
+    if (w.holder) s.holder = 1, s.phys = w.holder, s.live = w.holder, s.used[w.holderRoot] = w.holder;
+    if (w.idle0) {
+        pushIdle(s, chunk(w.idle0 >> 4, 0, w.idle0 & 7));
+        s.phys = uint8_t(s.phys + (w.idle0 & 7)), s.live = uint8_t(s.live + (w.idle0 & 7));
+        s.held = uint8_t(s.held + (w.idle0 & 7));
     }
+    for (int i = 0; i < 2; ++i)
+        if (w.o[i].kind == KPlc) {
+            const uint8_t f = w.o[i].frame;
+            s.phys = uint8_t(s.phys + f), s.live = uint8_t(s.live + f), s.held = uint8_t(s.held + f);
+            s.used[kF] = uint8_t(s.used[kF] + f);
+        }
     return s;
 }
 
+// What the owner's retry would get now, alone (no other step between): served, never, or a wait.
+Res retryAlone(const State& s0, const World& w, int i) {
+    State s = s0;
+    s.o[i].t.st = Called;
+    const Asked a = ask(s, w, i);
+    if (a.r != RCommit) return a.r == RPub ? RPub : a.r;
+    for (int guard = 0; guard < 16; ++guard) {
+        std::vector<Next> next = successors(s, w);
+        bool moved = false;
+        for (const Next& n : next)
+            if (n.who == i && (n.t == T::Drive || n.t == T::Count || n.t == T::Sample || n.t == T::Lock ||
+                               n.t == T::Recheck || n.t == T::Cancel)) {
+                s = n.s, moved = true;
+                break;
+            }
+        if (!moved) break;
+        if (s.o[i].ph == Holding) return RPub;
+        if (s.o[i].ph == Never) return RNever;
+        if (s.o[i].ph == Waiting) return RWait;
+    }
+    return RWait;
+}
+
+// ---- Exploring a world.
+enum Kind2 : uint8_t { KNever, KGate, KStrand, KTerminal, KCycle, KKinds };
+const char* kindName(int k) {
+    static const char* n[] = {"never", "gate", "strand", "terminal", "cycle"};
+    return n[k];
+}
 struct Counts {
-    uint64_t states = 0, transitions = 0, quiescent = 0, commits = 0, batches = 0;
-    std::string failure;
+    uint64_t states = 0, transitions = 0, quiescent = 0, sleepers = 0, publications = 0, maxEntries = 0;
+    std::string failure[KKinds];  // the first of each kind
+    bool red() const {
+        for (const auto& f : failure)
+            if (!f.empty()) return true;
+        return false;
+    }
+    std::string first() const {
+        for (int k = 0; k < KKinds; ++k)
+            if (!failure[k].empty()) return std::string(kindName(k)) + ": " + failure[k];
+        return {};
+    }
 };
 std::string describe(const World& w) {
-    char b[160];
-    auto sh = [](const Shape& x) {
-        return std::to_string(x.p[0]) + std::to_string(x.p[1]) + std::to_string(x.p[2]) + std::to_string(x.p[3]);
+    auto sp = [](const Spec& x) {
+        char b[64];
+        if (x.kind == KNone) return std::string("-");
+        if (x.kind == KAdm) std::snprintf(b, sizeof b, "adm %d+%d", x.sz[0], x.sz[1]);
+        else if (x.kind == KCre) std::snprintf(b, sizeof b, "cre %c %d+%d", "FRD"[x.root], x.sz[0], x.sz[1]);
+        else
+            std::snprintf(b, sizeof b, "plc f%d c%d k%d x%d%s%s", x.frame, x.sz[0], x.pk, x.extra, x.deficit ? " def" : "",
+                          x.unwind ? " unw" : "");
+        return std::string(b);
     };
-    std::snprintf(b, sizeof b, "A %s B %s L %d child %d noLoan %d%d idle %d third %d", sh(w.s[0]).c_str(),
-                  sh(w.s[1]).c_str(), w.L, w.child, w.noLoan[0], w.noLoan[1], w.idle0, w.third);
+    char b[256];
+    std::snprintf(b, sizeof b, "%s%sA %s; B %s; cap %d holder %d%c L %d/%d/%d cut %d idle %d abandon %d",
+                  w.name.c_str(), w.name.empty() ? "" : ": ", sp(w.o[0]).c_str(), sp(w.o[1]).c_str(), w.cap, w.holder,
+                  "FRD"[w.holderRoot], w.L[0], w.L[1], w.L[2], w.cut, w.idle0, w.abandon);
     return b;
-}
-// The sleeper check, at a state where only the limit's restoration, the third frame's release or its growth is left:
-// each of those may never come (a cut that stays, a holder that never releases). A sleeper (a registered ticket not
-// called) whose retry would get further now is stranded there: a room ticket whose ask would commit, batch or be
-// answered never; a device ticket while the device holds less than at the call's commit (the device gives here: its
-// one refusal is spent); the bare waiter while its ask would hold.
-std::string sleeper(const State& s, const World& w) {
-    for (int i = 0; i < 2; ++i) {
-        const Own& o = s.o[i];
-        if (o.phase != Waiting || o.tk != Registered) continue;
-        const std::string who = i ? "B" : "A";
-        if (o.device) {
-            if (!w.capped && live(s) < o.liveAtCommit)
-                return who + " asleep on the device while it holds less than at its commit";
-            continue;
-        }
-        State c = s;
-        const Res r = ask(c, w, i);
-        if (r != RWait)
-            return who + " asleep while its retry would " +
-                   (r == RCommit ? "commit" : r == RBatch ? "batch" : "be answered never");
-    }
-    if (s.w.phase == 3 && s.w.tk == Registered && !growthWaits(s) && rootUsed(s) + 1 <= s.L)
-        return "the bare waiter asleep while its ask would hold";
-    return {};
 }
 Counts explore(const World& w) {
     Counts c;
     std::unordered_map<std::string, uint32_t> seen;
     std::vector<State> states;
     std::vector<std::pair<uint32_t, uint8_t>> parent;  // (state, transition << 2 | who + 1)
+    std::vector<uint32_t> edgeAt, edges;               // the non-frozen edges, by state (the cycle check)
+    std::vector<uint8_t> edgeT;
     auto trail = [&](uint32_t at) {
         std::string t;
         for (uint32_t x = at; x != 0;) {
@@ -6694,347 +6980,340 @@ Counts explore(const World& w) {
         }
         return t;
     };
+    auto fail = [&](int kind, const std::string& what, uint32_t at) {
+        if (c.failure[kind].empty()) c.failure[kind] = what + " [" + describe(w) + "]:" + trail(at);
+    };
     const State s0 = initial(w);
     seen.emplace(key(s0), 0);
     states.push_back(s0);
     parent.push_back({0, 0});
     for (uint32_t at = 0; at < states.size(); ++at) {
         const State s = states[at];
-        const Measure m0 = measure(s);
         const std::vector<Next> next = successors(s, w);
         c.transitions += next.size();
-        auto fail = [&](const std::string& what, uint32_t x) {
-            c.failure = what + " [" + describe(w) + "]:" + trail(x);
-        };
+        edgeAt.push_back(uint32_t(edges.size()));
         if (next.empty()) {
             ++c.quiescent;
-            if (s.w.phase != 0 && s.w.phase != 4)
-                return fail("the bare waiter left unserved at quiescence (phase " + std::to_string(s.w.phase) + ")", at), c;
             for (int i = 0; i < 2; ++i)
-                if (s.o[i].phase != Done && s.o[i].phase != Never)
-                    return fail(std::string(i ? "B" : "A") + " left unserved at quiescence (phase " +
-                                    std::to_string(s.o[i].phase) + ")",
-                                at),
-                           c;
+                if (w.o[i].kind != KNone && s.o[i].ph != Done && s.o[i].ph != Never)
+                    fail(KTerminal, std::string(i ? "B" : "A") + " left unserved at quiescence", at);
         }
-        bool frozen = !next.empty();
-        for (const Next& n : next) frozen &= n.t == T::Restore || n.t == T::ThirdRelease || n.t == T::Grow;
-        if (frozen)
-            if (const std::string z = sleeper(s, w); !z.empty())
-                return fail(z + ", with only a restore or the third frame's release left", at), c;
+        bool onlyMayNever = true;
+        for (const Next& n : next) onlyMayNever &= n.t == T::HolderRelease || n.t == T::Restore;
+        if (onlyMayNever) {
+            ++c.sleepers;
+            for (int i = 0; i < 2; ++i) {
+                if (w.o[i].kind == KNone || s.o[i].ph != Waiting || s.o[i].t.st != Registered) continue;
+                const Res r = retryAlone(s, w, i);
+                const std::string who = i ? "B" : "A";
+                if (r == RPub)
+                    fail(KStrand, who + " asleep while its retry alone would be served (with only events that may never come left)", at);
+                if (r == RNever)
+                    fail(KTerminal, who + " asleep while its retry would be answered never (with only events that may never come left)", at);
+            }
+        }
         for (const Next& n : next) {
+            uint32_t to;
+            auto it = seen.find(key(n.s));
+            if (it == seen.end()) {
+                to = uint32_t(states.size());
+                seen.emplace(key(n.s), to);
+                states.push_back(n.s);
+                parent.push_back({at, uint8_t(int(n.t) << 2 | (n.who + 1))});
+            } else {
+                to = it->second;
+            }
             if (!n.bad.empty()) {
-                parent.push_back({at, uint8_t(int(n.t) << 2 | (n.who + 1))});
-                states.push_back(n.s);
-                return fail(n.bad, uint32_t(states.size() - 1)), c;
+                const int k = n.bad.find("gate entries") != std::string::npos ? KGate : KNever;
+                if (c.failure[k].empty())
+                    c.failure[k] = n.bad + " [" + describe(w) + "]:" + trail(at) + " " + tName(n.t) +
+                                   (n.who >= 0 ? n.who ? "(B)" : "(A)" : "");
             }
-            if (!n.excluded && !(measure(n.s) < m0)) {
-                parent.push_back({at, uint8_t(int(n.t) << 2 | (n.who + 1))});
-                states.push_back(n.s);
-                return fail(std::string("the measure did not decrease on ") + tName(n.t), uint32_t(states.size() - 1)),
-                       c;
-            }
-            if (n.t == T::Arrive || n.t == T::Retry || n.t == T::Reask || n.t == T::StaleFire) {
-                if (n.s.o[n.who].phase == InCall || n.s.o[n.who].phase == Holding) ++c.commits;
-                if (retBytes(n.s) > retBytes(s) && n.s.o[n.who].phase == Waiting) ++c.batches;
-            }
-            if (seen.emplace(key(n.s), uint32_t(states.size())).second) {
-                states.push_back(n.s);
-                parent.push_back({at, uint8_t(int(n.t) << 2 | (n.who + 1))});
-            }
+            c.maxEntries = std::max<uint64_t>(c.maxEntries, n.s.entries);
+            if (n.frozen && n.t != T::Arrive && n.t != T::Release && n.t != T::HolderRelease && n.t != T::Cut &&
+                n.t != T::Restore && n.t != T::Grow)
+                ++c.publications;
+            if (!n.frozen) edges.push_back(to), edgeT.push_back(uint8_t(int(n.t) << 2 | (n.who + 1)));
         }
     }
+    edgeAt.push_back(uint32_t(edges.size()));
     c.states = states.size();
+    // The cycle check: Kahn's algorithm over the non-frozen edges; what is left lies on or behind a cycle.
+    std::vector<uint32_t> indeg(states.size(), 0);
+    for (uint32_t e : edges) ++indeg[e];
+    std::vector<uint32_t> q;
+    for (uint32_t x = 0; x < states.size(); ++x)
+        if (!indeg[x]) q.push_back(x);
+    for (size_t h = 0; h < q.size(); ++h)
+        for (uint32_t e = edgeAt[q[h]]; e < edgeAt[q[h] + 1]; ++e)
+            if (--indeg[edges[e]] == 0) q.push_back(edges[e]);
+    if (q.size() != states.size()) {
+        // Every state left has a predecessor left: walk backwards until one repeats, then read the cycle forwards.
+        std::vector<std::vector<std::pair<uint32_t, uint8_t>>> pred(states.size());
+        for (uint32_t x = 0; x < states.size(); ++x)
+            if (indeg[x])
+                for (uint32_t e = edgeAt[x]; e < edgeAt[x + 1]; ++e)
+                    if (indeg[edges[e]]) pred[edges[e]].push_back({x, edgeT[e]});
+        uint32_t x = 0;
+        while (!indeg[x]) ++x;
+        std::vector<int> pos(states.size(), -1);
+        std::vector<std::pair<uint32_t, uint8_t>> back;  // (predecessor, the edge's transition into the state before)
+        while (pos[x] < 0) {
+            pos[x] = int(back.size());
+            back.push_back(pred[x].front());
+            x = pred[x].front().first;
+        }
+        std::string cyc;
+        for (size_t k = back.size(); k-- > size_t(pos[x]);) {
+            const uint8_t tr = back[k].second;
+            cyc += std::string(cyc.empty() ? "" : " ") + tName(T(tr >> 2)) + ((tr & 3) ? (tr & 3) == 1 ? "(A)" : "(B)" : "");
+        }
+        if (c.failure[KCycle].empty())
+            c.failure[KCycle] = "a cycle with arrivals, releases, publications, grows and limit changes frozen [" +
+                                describe(w) + "]: reached by" + trail(x) + "; then " + cyc;
+    }
     return c;
 }
 
-// Whether the world's state graph has a cycle (a capped world's check: nothing can be released for ever, so a cycle
-// is a spin of refusals, rollbacks, calls and re-asks). Iterative depth-first search, white/grey/black.
-bool cyclic(const World& w, uint64_t* states, std::string* cycle = nullptr) {
-    std::unordered_map<std::string, uint8_t> color;  // 1: on the stack, 2: done
-    struct Frame {
-        State s;
-        std::vector<Next> next;
-        size_t at = 0;
-    };
-    std::vector<Frame> stack;
-    const State s0 = initial(w);
-    color[key(s0)] = 1;
-    stack.push_back({s0, successors(s0, w), 0});
-    while (!stack.empty()) {
-        Frame& f = stack.back();
-        if (f.at == f.next.size()) {
-            color[key(f.s)] = 2;
-            stack.pop_back();
-            continue;
-        }
-        const State n = f.next[f.at++].s;
-        const std::string k = key(n);
-        auto it = color.find(k);
-        if (it != color.end()) {
-            if (it->second != 1) continue;
-            if (cycle) {  // the transitions from the state closed on back to it
-                size_t from = 0;
-                while (key(stack[from].s) != k) ++from;
-                for (size_t i = from; i < stack.size(); ++i) {
-                    const Next& x = stack[i].next[stack[i].at - 1];
-                    *cycle += std::string(i == from ? "" : " ") + tName(x.t) +
-                              (x.who >= 0 && x.who < 2 ? (x.who ? "(B)" : "(A)") : "");
-                }
-            }
-            return *states = color.size(), true;
-        }
-        color.emplace(k, 1);
-        stack.push_back({n, successors(n, w), 0});
+// ---- The worlds.
+Spec adm(int a, int b) {
+    Spec x;
+    x.kind = KAdm, x.root = kF, x.sz[0] = uint8_t(a), x.sz[1] = uint8_t(b);
+    return x;
+}
+Spec cre(int root, int a, int b = 0) {
+    Spec x;
+    x.kind = KCre, x.root = uint8_t(root), x.sz[0] = uint8_t(a), x.sz[1] = uint8_t(b);
+    return x;
+}
+Spec plc(int frame, int chunk, int extra = 0, int deficit = 0, int unwind = 0, int kind = 1) {
+    Spec x;
+    x.kind = KPlc, x.root = kF, x.frame = uint8_t(frame), x.sz[0] = uint8_t(chunk), x.extra = uint8_t(extra);
+    x.deficit = uint8_t(deficit), x.unwind = uint8_t(unwind), x.pk = uint8_t(kind);
+    return x;
+}
+World world(std::string name, Spec a, Spec b, int cap, int lf, int lr = 8, int ld = 8) {
+    World w;
+    w.name = std::move(name), w.o[0] = a, w.o[1] = b, w.cap = uint8_t(cap);
+    w.L[kF] = uint8_t(lf), w.L[kR] = uint8_t(lr), w.L[kD] = uint8_t(ld);
+    return w;
+}
+// The named worlds: each red under the form it names, with the kind of failure it names, and green under the fourth.
+struct Named {
+    World w;
+    Form red;
+    int kind;
+};
+std::vector<Named> namedWorlds() {
+    std::vector<Named> v;
+    // B1: a fair livelock though each fits alone (the empty pool's limit 4, the device's 2; two admissions of 1 + 1).
+    v.push_back({world("B1", adm(1, 1), adm(1, 1), 2, 4), Form::Today, KCycle});
+    // B2: a cross-root strand (a persistent unit; B's derived range fills the device before it is counted; A's resident
+    // range is refused and registers before B publishes, then B drops it).
+    {
+        World w = world("B2", cre(kD, 1), cre(kR, 1), 2, 4, 4, 4);
+        w.holder = 1, w.holderRoot = kR;
+        v.push_back({w, Form::Today, KStrand});
     }
-    *states = color.size();
-    return false;
+    // One contender beside a persistent holder that fills the device: the drain end calls it again and again.
+    {
+        World w = world("one contender, persistent holder", adm(1, 0), Spec{}, 1, 2);
+        w.holder = 1, w.holderRoot = kR;
+        v.push_back({w, Form::First, KCycle});
+    }
+    // The device holds 1: A's two parts take it with its first, refused its second; B (1) refused beside A's pending
+    // speculative free is answered never though it fits.
+    v.push_back({world("cap-1 speculative never", adm(1, 1), adm(1, 0), 1, 4), Form::First, KNever});
+    // M1: two creations overlapping on a device that refuses every make, registered late.
+    v.push_back({world("M1 overlapping creators", cre(kR, 1), cre(kR, 1), 0, 2, 2, 2), Form::Today, KTerminal});
+    // M2: a limit cut for good below an admission's unstarted make; the terminal check.
+    {
+        World w = world("M2 permanent cut", adm(2, 0), Spec{}, 4, 2);
+        w.cut = 1;
+        v.push_back({w, Form::Today, KTerminal});
+    }
+    // Placements. A competitor admission holds the frame root's last credit or pool room, and is undone by a limit cut
+    // for good (its rollback) before the placement registers.
+    {
+        World w = world("placement: extra credit refused before its claim", plc(1, 1, 1), adm(1, 1), 6, 3);
+        w.cut = 1;
+        v.push_back({w, Form::First, KStrand});
+    }
+    {
+        World w = world("placement: the readback top-up", plc(1, 0, 1), adm(1, 1), 6, 3);
+        w.cut = 1;
+        v.push_back({w, Form::First, KStrand});
+    }
+    v.push_back({world("placement: a local deficit and the recording's own unwind", plc(1, 1, 0, 1, 1), Spec{}, 4, 3),
+                 Form::First, KCycle});
+    {
+        World w = world("placement: a competitor's rollback before late registration", plc(1, 1), adm(1, 1), 6, 3);
+        w.cut = 1;
+        v.push_back({w, Form::First, KStrand});
+    }
+    return v;
 }
 
-// ---- The family.
-std::vector<Shape> shapes() {
-    std::vector<Shape> v;
-    for (int x = 1; x < 81; ++x) {
-        Shape s;
-        for (int k = 0, y = x; k < 4; ++k, y /= 3) s.p[k] = uint8_t(y % 3);
-        v.push_back(s);
+// The family: every unordered pair of the programs (and each alone), each class's worlds over the device's capacity,
+// a persistent holder, the frame root's limit, the other roots' limits, a limit cut, an idle chunk and optional tickets.
+std::vector<Spec> programs() {
+    return {adm(1, 0), adm(2, 0), adm(1, 1), adm(2, 1), cre(kR, 1), cre(kD, 1), cre(kR, 1, 1), cre(kD, 2),
+            plc(1, 1), plc(1, 1, 1), plc(1, 0, 1), plc(1, 1, 0, 1, 1)};
+}
+std::string specName(const Spec& x) {
+    char b[48];
+    if (x.kind == KNone) return "none";
+    if (x.kind == KAdm) std::snprintf(b, sizeof b, "adm%d%d", x.sz[0], x.sz[1]);
+    else if (x.kind == KCre) std::snprintf(b, sizeof b, "cre%c%d%d", "FRD"[x.root], x.sz[0], x.sz[1]);
+    else std::snprintf(b, sizeof b, "plc%d%d%d%d%d", x.frame, x.sz[0], x.extra, x.deficit, x.unwind);
+    return b;
+}
+struct Class {
+    Spec a, b;
+    std::string name() const { return specName(a) + "+" + specName(b); }
+};
+std::vector<Class> classes() {
+    const auto ps = programs();
+    std::vector<Class> out;
+    for (size_t i = 0; i < ps.size(); ++i) {
+        out.push_back({ps[i], Spec{}});
+        for (size_t j = i; j < ps.size(); ++j) out.push_back({ps[i], ps[j]});
     }
-    return v;
-}
-Shape permute(const Shape& s, const int perm[4]) {
-    Shape r;
-    for (int k = 0; k < 4; ++k) r.p[perm[k]] = s.p[k];
-    return r;
-}
-uint32_t code(const Shape& s) { return uint32_t(s.p[0] + 3 * s.p[1] + 9 * s.p[2] + 27 * s.p[3]); }
-std::vector<std::array<int, 4>> perms() {
-    std::vector<std::array<int, 4>> v;
-    std::array<int, 4> p = {0, 1, 2, 3};
-    do v.push_back(p);
-    while (std::next_permutation(p.begin(), p.end()));
-    return v;
-}
-// The classes: unordered pairs (A, B), one per orbit of the kind permutations (the least code pair).
-std::vector<std::pair<Shape, Shape>> classes() {
-    std::vector<std::pair<Shape, Shape>> out;
-    const auto ss = shapes();
-    const auto ps = perms();
-    for (const Shape& a : ss)
-        for (const Shape& b : ss) {
-            if (code(a) > code(b)) continue;
-            bool least = true;
-            for (const auto& p : ps) {
-                Shape x = permute(a, p.data()), y = permute(b, p.data());
-                if (code(x) > code(y)) std::swap(x, y);
-                if (std::pair(code(x), code(y)) < std::pair(code(a), code(b))) least = false;
-            }
-            if (least) out.push_back({a, b});
-        }
     return out;
 }
-// A class's worlds.
-std::vector<World> worlds(const Shape& a, const Shape& b) {
+int devNeed(const Spec& x) { return x.kind == KPlc ? x.frame + x.sz[0] : x.total(); }
+int creditOn(const Spec& x, int r) {
+    if (x.kind == KNone) return 0;
+    if (x.kind == KCre) return x.root == r ? x.total() : 0;
+    if (r != kF) return 0;
+    return x.kind == KAdm ? x.total() : x.frame + x.extra + (x.deficit ? x.sz[0] : 0);
+}
+int poolOn(const Spec& x) { return x.kind == KAdm ? x.total() : x.kind == KPlc ? x.frame + x.sz[0] : 0; }
+std::vector<World> worlds(const Class& c) {
     std::vector<World> out;
-    const uint8_t ta = a.total(), tb = b.total(), big = std::max(ta, tb);
-    std::vector<uint8_t> limits = {big};
-    if (ta + tb - 1 > big) limits.push_back(uint8_t(ta + tb - 1));
-    if (ta + tb > big) limits.push_back(uint8_t(ta + tb));
-    const bool same = code(a) == code(b);
-    for (uint8_t L : limits)
-        for (uint8_t child : {uint8_t(0), big})
-            for (int loans = 0; loans < 4; ++loans) {
-                if (same && loans == 2) continue;  // B alone without loans is A alone's mirror
-                for (uint8_t idle0 = 0; idle0 < 3; ++idle0) {
-                    if (same && idle0 == 2) continue;
-                    for (uint8_t third = 0; third <= kBare; ++third) {
-                        const int size = (third - 1) & 3;  // a holder's or a grower's chunk: sizes 1 and 2
-                        if (third && third != kBare && (size == 0 || size == 3)) continue;
-                        World w;
-                        w.s[0] = a, w.s[1] = b, w.L = L, w.child = child == L ? 0 : child;
-                        if (child && child >= L) continue;
-                        w.noLoan[0] = loans & 1, w.noLoan[1] = (loans >> 1) & 1;
-                        w.idle0 = idle0, w.third = third;
-                        out.push_back(w);
-                    }
-                }
-            }
+    const Spec& a = c.a;
+    const Spec& b = c.b;
+    const int big = std::max(devNeed(a), devNeed(b)), sum = devNeed(a) + devNeed(b);
+    for (int holder = 0; holder < 3; ++holder) {
+        const int h = holder ? 1 : 0;
+        std::set<int> caps;
+        for (int cap : {big - 1, big, sum - 1, sum})
+            if (cap >= 0) caps.insert(cap + h);
+        // The frame root: both its credit and its pool's bound.
+        const int fBig = std::max({creditOn(a, kF), creditOn(b, kF), poolOn(a), poolOn(b)});
+        const int fSum = std::max(creditOn(a, kF) + creditOn(b, kF), poolOn(a) + poolOn(b));
+        std::set<int> lfs;
+        for (int l : {fBig, fSum - 1, fSum})
+            if (l >= std::max(1, fBig)) lfs.insert(l);
+        for (int cap : caps)
+            for (int lf : lfs)
+                for (int tight = 0; tight < 2; ++tight)
+                    for (int cut = 0; cut < 3; ++cut)
+                        for (int idle = 0; idle < 2; ++idle)
+                            for (int abandon = 0; abandon < 2; ++abandon) {
+                                if (cut && lf < 2) continue;
+                                const bool pool = a.kind == KAdm || a.kind == KPlc || b.kind == KAdm || b.kind == KPlc;
+                                if (idle && !pool) continue;
+                                if (tight && creditOn(a, kR) + creditOn(b, kR) + creditOn(a, kD) + creditOn(b, kD) == 0)
+                                    continue;
+                                World w;
+                                w.o[0] = a, w.o[1] = b, w.cap = uint8_t(cap), w.holder = uint8_t(h);
+                                w.holderRoot = uint8_t(holder == 2 ? kD : kR);
+                                w.L[kF] = uint8_t(lf);
+                                for (int r : {kR, kD}) {
+                                    const int need = creditOn(a, r) + creditOn(b, r) + (h && w.holderRoot == r ? h : 0);
+                                    const int one = std::max(creditOn(a, r), creditOn(b, r)) + (h && w.holderRoot == r ? h : 0);
+                                    w.L[r] = uint8_t(std::max(1, tight ? one : need));
+                                }
+                                w.cut = uint8_t(cut), w.idle0 = uint8_t(idle ? (0 << 4 | 1) : 0), w.abandon = uint8_t(abandon);
+                                out.push_back(w);
+                            }
+    }
     return out;
 }
 
 // ---- Running it.
 struct ClassResult {
-    Shape a, b;
-    uint64_t worlds = 0, states = 0, transitions = 0, quiescent = 0, commits = 0, batches = 0, maxStates = 0;
+    std::string name;
+    uint64_t worlds = 0, states = 0, transitions = 0, quiescent = 0, sleepers = 0, publications = 0, maxStates = 0;
+    uint64_t maxEntries = 0;
     double seconds = 0;
     std::string failure;
 };
-ClassResult runClass(const Shape& a, const Shape& b, const std::function<bool(const World&)>& only = {}) {
+void add(ClassResult& r, const Counts& c) {
+    ++r.worlds;
+    r.states += c.states, r.transitions += c.transitions, r.quiescent += c.quiescent, r.sleepers += c.sleepers;
+    r.publications += c.publications, r.maxStates = std::max(r.maxStates, c.states);
+    r.maxEntries = std::max(r.maxEntries, c.maxEntries);
+}
+ClassResult runClass(const Class& cl) {
     ClassResult r;
-    r.a = a, r.b = b;
+    r.name = cl.name();
     const auto t0 = std::chrono::steady_clock::now();
-    for (const World& w : worlds(a, b)) {
-        if (only && !only(w)) continue;
+    for (const World& w : worlds(cl)) {
         const Counts c = explore(w);
-        ++r.worlds;
-        r.states += c.states, r.transitions += c.transitions, r.quiescent += c.quiescent;
-        r.commits += c.commits, r.batches += c.batches, r.maxStates = std::max(r.maxStates, c.states);
-        if (!c.failure.empty()) {
-            r.failure = c.failure;
+        add(r, c);
+        if (c.red()) {
+            r.failure = c.first();
             break;
         }
     }
     r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return r;
 }
-std::string shapeName(const Shape& s) {
-    return std::to_string(s.p[0]) + std::to_string(s.p[1]) + std::to_string(s.p[2]) + std::to_string(s.p[3]);
-}
-// The gate's named sub-world: L1's pair (two two-part requests, disjoint kinds, the limit two units: their worlds
-// with no third frame and the empty first idle set); a one-part overlapping pair (stale and late registrations as
-// every world has them); an identical two-part pair with loans (a holder of a two-unit chunk of their first kind);
-// and one grower beside a one-part disjoint pair.
-struct Named {
-    const char* name;
-    Shape a, b;
-    std::function<bool(const World&)> only;
-};
-std::vector<Named> gateWorlds() {
-    auto sh = [](int s, int t, int r, int x) {
-        Shape v;
-        v.p[0] = uint8_t(s), v.p[1] = uint8_t(t), v.p[2] = uint8_t(r), v.p[3] = uint8_t(x);
-        return v;
-    };
-    return {
-        {"L1: 1100+0011 at limit 2", sh(1, 1, 0, 0), sh(0, 0, 1, 1),
-         [](const World& w) { return w.L == 2 && !w.third && !w.idle0 && !w.child; }},
-        {"overlapping 1000+2000", sh(1, 0, 0, 0), sh(2, 0, 0, 0), [](const World& w) { return w.third == 0; }},
-        {"identical 1100+1100 with loans", sh(1, 1, 0, 0), sh(1, 1, 0, 0),
-         [](const World& w) { return w.third == 1 + ch(0, 2) && !w.noLoan[0] && !w.noLoan[1]; }},
-        {"a grower beside 1000+0100", sh(1, 0, 0, 0), sh(0, 1, 0, 0),
-         [](const World& w) { return w.third == 17 + ch(2, 1) || w.third == 17 + ch(0, 2); }},
-        {"a bare waiter beside 1100+0011", sh(1, 1, 0, 0), sh(0, 0, 1, 1), [](const World& w) { return w.third == kBare; }},
-    };
-}
-// The guard on the kind reduction: sampled classes, every world, in all 24 kind orders (the grower's or holder's
-// chunk's kind permuted with them); each world's counts must be its image's.
-std::vector<std::pair<Shape, Shape>> guardClasses() {
-    auto sh = [](int s, int t, int r, int x) {
-        Shape v;
-        v.p[0] = uint8_t(s), v.p[1] = uint8_t(t), v.p[2] = uint8_t(r), v.p[3] = uint8_t(x);
-        return v;
-    };
-    return {{sh(1, 1, 0, 0), sh(0, 0, 1, 1)}, {sh(1, 0, 0, 0), sh(2, 0, 0, 0)}, {sh(1, 1, 0, 0), sh(1, 1, 0, 0)},
-            {sh(1, 0, 0, 0), sh(0, 1, 0, 0)}, {sh(2, 1, 0, 0), sh(1, 2, 0, 0)}, {sh(1, 2, 0, 0), sh(0, 1, 2, 0)},
-            {sh(2, 2, 0, 0), sh(1, 1, 1, 0)}, {sh(1, 1, 1, 1), sh(2, 0, 0, 0)}, {sh(2, 0, 1, 0), sh(0, 2, 0, 1)},
-            {sh(1, 2, 1, 0), sh(1, 0, 2, 1)}};
-}
-// One unit of the guard: a guard class's worlds in four of the 24 kind orders (the grower's or holder's chunk's kind
-// permuted with them), each world's counts against its own in the class's order.
-constexpr size_t kGuardOrders = 4;
-ClassResult guardUnit(size_t j, size_t block) {
-    const auto ps = perms();
-    const auto [a, b] = guardClasses()[j];
+// The named worlds: each green under the fourth form, and red under its named form with its named kind.
+ClassResult runNamed() {
     ClassResult r;
-    r.a = a, r.b = b;
+    r.name = "named";
     const auto t0 = std::chrono::steady_clock::now();
-    const std::vector<World> base = worlds(a, b);
-    std::vector<Counts> want;
-    for (const World& w : base) want.push_back(explore(w)), ++r.worlds, r.states += want.back().states;
-    for (size_t q = block * kGuardOrders; q < std::min(ps.size(), (block + 1) * kGuardOrders) && r.failure.empty(); ++q) {
-        const auto& p = ps[q];
-        for (size_t x = 0; x < base.size() && r.failure.empty(); ++x) {
-            World w = base[x];
-            w.s[0] = permute(a, p.data()), w.s[1] = permute(b, p.data());
-            if (w.third && w.third != kBare) {
-                const int c = (w.third - 1) & 15, base3 = w.third > 16 ? 17 : 1;
-                w.third = uint8_t(base3 + ch(p[size_t(c >> 2)], c & 3));
-            }
-            const Counts got = explore(w);
-            ++r.worlds, r.states += got.states, r.transitions += got.transitions;
-            const Counts& e = want[x];
-            if (got.states != e.states || got.transitions != e.transitions || got.quiescent != e.quiescent ||
-                got.failure.empty() != e.failure.empty())
-                r.failure = "the kind reduction's guard differs: " + describe(base[x]) + " under the kind order " +
-                            std::to_string(p[0]) + std::to_string(p[1]) + std::to_string(p[2]) +
-                            std::to_string(p[3]) + ": states " + std::to_string(e.states) + " against " +
-                            std::to_string(got.states);
-        }
+    const Form keep = gForm;
+    for (const Named& n : namedWorlds()) {
+        gForm = Form::Fourth;
+        const Counts g = explore(n.w);
+        add(r, g);
+        std::printf("[room-model] named %s: fourth %s, %llu states, %llu transitions, at most %llu gate entries\n",
+                    n.w.name.c_str(), g.red() ? "RED" : "green", (unsigned long long)g.states,
+                    (unsigned long long)g.transitions, (unsigned long long)g.maxEntries);
+        if (g.red() && r.failure.empty()) r.failure = n.w.name + " is red under the fourth form: " + g.first();
+        if (gMut) continue;
+        gForm = n.red;
+        const Counts x = explore(n.w);
+        add(r, x);
+        const bool named = !x.failure[n.kind].empty();
+        std::printf("[room-model] named %s: %s %s (%s): %s\n", n.w.name.c_str(), formName(n.red),
+                    named ? "red as named" : "NOT RED as named", kindName(n.kind),
+                    named ? x.failure[n.kind].c_str() : x.first().c_str());
+        if (!named && r.failure.empty())
+            r.failure = n.w.name + " is not red under " + formName(n.red) + " with " + kindName(n.kind);
     }
+    gForm = keep;
+    std::fflush(stdout);
     r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return r;
 }
-// The capped worlds: every world of the gate's classes (gateWorlds, without their filters) under a device that refuses
-// every make. No make ever succeeds, so nothing the device refuses for can come back; the state graph must have no
-// cycle (no spin of refusals, rollbacks, calls and re-asks: every other transition happens at most once), and each
-// world must still reach quiescence with every owner answered.
-ClassResult cappedUnit(int threads) {
-    ClassResult r;
-    std::vector<World> ws;
-    std::set<std::pair<uint32_t, uint32_t>> seen;
-    for (const Named& n : gateWorlds()) {
-        if (!seen.insert({code(n.a), code(n.b)}).second) continue;
-        const auto v = worlds(n.a, n.b);
-        ws.insert(ws.end(), v.begin(), v.end());
-    }
-    size_t failed = ws.size();
-    const auto t0 = std::chrono::steady_clock::now();
-    std::atomic<size_t> next{0};
-    std::mutex m;
-    std::vector<std::thread> ts;
-    for (int t = 0; t < std::max(1, threads); ++t)
-        ts.emplace_back([&] {
-            for (size_t j; (j = next.fetch_add(1)) < ws.size();) {
-                World w = ws[j];
-                w.capped = 1;
-                uint64_t n = 0;
-                std::string cycle, failure;
-                if (cyclic(w, &n, &cycle)) failure = "a spin under a capped device [" + describe(w) + "]: " + cycle;
-                const Counts c = explore(w);
-                if (failure.empty()) failure = c.failure;
-                std::lock_guard<std::mutex> l(m);
-                ++r.worlds, r.states += n, r.transitions += c.transitions;
-                r.maxStates = std::max(r.maxStates, n);
-                if (!failure.empty() && j < failed) failed = j, r.failure = failure;  // the first world's: one report
-            }
-        });
-    for (auto& t : ts) t.join();
-    r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    return r;
+// The gate's classes: a sub-family of every kind pair, run whole.
+std::vector<Class> gateClasses() {
+    return {{adm(1, 1), adm(1, 1)}, {adm(1, 1), cre(kR, 1)}, {cre(kD, 1), cre(kR, 1, 1)}, {plc(1, 1, 1), adm(1, 1)},
+            {plc(1, 0, 1), cre(kR, 1)}, {plc(1, 1, 0, 1, 1), adm(1, 0)}};
 }
 
-// ---- The family, sharded (PALLADION_ROOM_MODEL=family, then =stamp, with PALLADION_ROOM_MODEL_DIR).
-// Its units: each of the 252 classes, the guard's classes in blocks of kind orders, and the capped worlds. Each unit is
-// independent and deterministic, so a unit's marker (<dir>/<unit>.done, written whole: a temporary renamed over it)
+// ---- The family, sharded (PALLADION_ROOM_MODEL=family, then =stamp, with PALLADION_ROOM_MODEL_DIR). Each unit (a
+// class, or the named worlds) is independent and deterministic, so its marker (<dir>/<unit>.done, written whole)
 // carries its verdict, counts and CPU-s at the sources' digest, and a relaunch runs only the units not marked at the
-// digest it was built from. The stamp is written only by the stamp step, which refuses a missing unit, a red one, or
-// one marked at another digest than its own sources'.
+// digest it was built from. The stamp is written only by the stamp step, which refuses a missing unit, a red one, or one
+// marked at another digest than its own sources'.
 struct Unit {
-    char kind;  // 'c' a class, 'g' a guard block, 'x' the capped worlds
-    Shape a, b;
     std::string file, name;
-    uint64_t weight;  // a rough cost, larger first: the long units start early and leave no tail
+    uint64_t weight;
     std::function<ClassResult()> run;
 };
 std::vector<Unit> familyUnits() {
     std::vector<Unit> us;
-    auto weight = [](const Shape& a, const Shape& b) {
-        uint64_t parts = 0, sum = 0;
-        for (int k = 0; k < 4; ++k) parts += (a.p[k] != 0) + (b.p[k] != 0), sum += a.p[k] + b.p[k];
-        return parts * 16 + sum;
-    };
-    for (const auto& [a, b] : classes()) {
-        const std::string n = shapeName(a) + "+" + shapeName(b);
-        us.push_back({'c', a, b, "class-" + n + ".done", "class " + n, weight(a, b), [a, b] { return runClass(a, b); }});
+    for (const Class& c : classes()) {
+        const uint64_t weight = uint64_t(devNeed(c.a) + devNeed(c.b)) * 4 + (c.a.kind == KPlc) + (c.b.kind == KPlc);
+        us.push_back({"class-" + c.name() + ".done", "class " + c.name(), weight, [c] { return runClass(c); }});
     }
-    const auto gc = guardClasses();
-    const size_t blocks = (perms().size() + kGuardOrders - 1) / kGuardOrders;
-    for (size_t j = 0; j < gc.size(); ++j)
-        for (size_t q = 0; q < blocks; ++q) {
-            const std::string n = shapeName(gc[j].first) + "+" + shapeName(gc[j].second) + "-" + std::to_string(q);
-            us.push_back({'g', gc[j].first, gc[j].second, "guard-" + n + ".done", "guard " + n,
-                          weight(gc[j].first, gc[j].second) + 32, [j, q] { return guardUnit(j, q); }});
-        }
-    us.push_back({'x', {}, {}, "capped.done", "capped", 0, [] { return cappedUnit(1); }});
+    us.push_back({"named.done", "named", 0, [] { return runNamed(); }});
     return us;
 }
 std::string readWhole(const std::string& path, bool* ok) {
@@ -7076,15 +7355,14 @@ bool writeMarker(const std::string& path, const std::string& digest, const std::
     char b[512];
     std::snprintf(b, sizeof b,
                   "digest %s\nunit %s\nverdict %s\nworlds %llu\nstates %llu\ntransitions %llu\nquiescent %llu\n"
-                  "commits %llu\nbatches %llu\nlargest %llu\ncpu %.1f\n",
+                  "sleepers %llu\npublications %llu\nlargest %llu\nentries %llu\ncpu %.1f\n",
                   digest.c_str(), unit.c_str(), r.failure.empty() ? "green" : "red", (unsigned long long)r.worlds,
                   (unsigned long long)r.states, (unsigned long long)r.transitions, (unsigned long long)r.quiescent,
-                  (unsigned long long)r.commits, (unsigned long long)r.batches, (unsigned long long)r.maxStates,
-                  r.seconds);
+                  (unsigned long long)r.sleepers, (unsigned long long)r.publications, (unsigned long long)r.maxStates,
+                  (unsigned long long)r.maxEntries, r.seconds);
     return writeWhole(path, std::string(b) + "failure " + failure + "\n");
 }
-// The threads the family may use now: the count in <dir>/threads, re-read before each unit (so it can be lowered or
-// raised while the family runs; a thread past it finishes its unit and then idles), else the default.
+// The threads the family may use now: the count in <dir>/threads, re-read before each unit, else the default.
 int allowedThreads(const std::string& dir, int fallback) {
     std::FILE* fp = std::fopen((dir + "/threads").c_str(), "rb");
     if (!fp) return fallback;
@@ -7093,7 +7371,6 @@ int allowedThreads(const std::string& dir, int fallback) {
     std::fclose(fp);
     return ok && n >= 0 ? n : fallback;
 }
-// Runs the units not yet marked at `digest`; the first red unit's failure, or empty.
 std::string runFamily(const std::string& dir, const std::string& digest, int threads) {
     const auto us = familyUnits();
     std::vector<size_t> todo;
@@ -7137,13 +7414,10 @@ std::string runFamily(const std::string& dir, const std::string& digest, int thr
     for (auto& t : ts) t.join();
     return failure;
 }
-// The stamp from every unit's marker, written to <dir>/need_model.stamp; empty, with `refused` set, unless every unit
-// is marked green at `digest`.
 std::string stampFamily(const std::string& dir, const std::string& digest, std::string* refused) {
     const auto us = familyUnits();
-    std::vector<ClassResult> cls;
-    ClassResult guard, capped;
-    size_t guardBlocks = 0;
+    std::vector<std::pair<std::string, ClassResult>> cls;
+    ClassResult named;
     for (const Unit& u : us) {
         auto mk = readMarker(dir + "/" + u.file);
         if (mk.empty()) return *refused = "no marker for " + u.name + " (" + u.file + ")", std::string();
@@ -7155,45 +7429,40 @@ std::string stampFamily(const std::string& dir, const std::string& digest, std::
         if (mk["verdict"] != "green") return *refused = u.name + " is red: " + mk["failure"], std::string();
         auto n = [&](const char* k) { return uint64_t(std::strtoull(mk[k].c_str(), nullptr, 10)); };
         ClassResult r;
-        r.a = u.a, r.b = u.b, r.worlds = n("worlds"), r.states = n("states"), r.transitions = n("transitions");
-        r.quiescent = n("quiescent"), r.commits = n("commits"), r.batches = n("batches"), r.maxStates = n("largest");
-        r.seconds = std::strtod(mk["cpu"].c_str(), nullptr);
-        if (u.kind == 'c') cls.push_back(r);
-        ClassResult& sum = u.kind == 'g' ? guard : capped;
-        if (u.kind != 'c') {
-            sum.worlds += r.worlds, sum.states += r.states, sum.transitions += r.transitions, sum.seconds += r.seconds;
-            guardBlocks += u.kind == 'g';
-        }
+        r.name = u.name, r.worlds = n("worlds"), r.states = n("states"), r.transitions = n("transitions");
+        r.quiescent = n("quiescent"), r.sleepers = n("sleepers"), r.publications = n("publications");
+        r.maxStates = n("largest"), r.maxEntries = n("entries"), r.seconds = std::strtod(mk["cpu"].c_str(), nullptr);
+        if (u.name == "named") named = r;
+        else cls.push_back({u.name, r});
     }
-    std::sort(cls.begin(), cls.end(), [](const ClassResult& x, const ClassResult& y) {
-        return std::pair(code(x.a), code(x.b)) < std::pair(code(y.a), code(y.b));
-    });
-    uint64_t worlds = 0, states = 0, transitions = 0, maxStates = 0, perClass = 1469598103934665603ull;
+    std::sort(cls.begin(), cls.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+    uint64_t worlds = 0, states = 0, transitions = 0, maxStates = 0, maxEntries = 0, perClass = 1469598103934665603ull;
     double cpu = 0;
     std::string lines;
-    for (const ClassResult& r : cls) {
+    for (const auto& [name, r] : cls) {
         worlds += r.worlds, states += r.states, transitions += r.transitions, cpu += r.seconds;
-        maxStates = std::max(maxStates, r.maxStates);
-        const std::string line = "class " + shapeName(r.a) + "+" + shapeName(r.b) + " worlds " + std::to_string(r.worlds) +
-                                 " states " + std::to_string(r.states) + " transitions " + std::to_string(r.transitions);
-        for (unsigned char c : line) perClass = (perClass ^ c) * 1099511628211ull;
-        char tail[128];
-        std::snprintf(tail, sizeof tail, " quiescent %llu commits %llu batches %llu largest %llu cpu %.1f\n",
-                      (unsigned long long)r.quiescent, (unsigned long long)r.commits, (unsigned long long)r.batches,
-                      (unsigned long long)r.maxStates, r.seconds);
+        maxStates = std::max(maxStates, r.maxStates), maxEntries = std::max(maxEntries, r.maxEntries);
+        const std::string line = name + " worlds " + std::to_string(r.worlds) + " states " + std::to_string(r.states) +
+                                 " transitions " + std::to_string(r.transitions);
+        for (unsigned char ch : line) perClass = (perClass ^ ch) * 1099511628211ull;
+        char tail[160];
+        std::snprintf(tail, sizeof tail, " quiescent %llu sleepers %llu publications %llu largest %llu entries %llu cpu %.1f\n",
+                      (unsigned long long)r.quiescent, (unsigned long long)r.sleepers,
+                      (unsigned long long)r.publications, (unsigned long long)r.maxStates,
+                      (unsigned long long)r.maxEntries, r.seconds);
         lines += line + tail;
     }
     char head[1024];
     std::snprintf(head, sizeof head,
                   "fnv1a64 %s classes %zu worlds %llu states %llu transitions %llu perclass %016llx\n"
-                  "guard: identical: %zu classes in %zu kind orders (%zu blocks), %llu worlds, %llu states\n"
-                  "capped: acyclic and every owner answered: %llu worlds, %llu states\n"
-                  "cpu-s: classes %.0f, guard %.0f, capped %.0f; largest world %llu states\n",
+                  "named: %llu worlds (fourth and their red forms), %llu states\n"
+                  "checks: sound never, gate entries at most k (most seen %llu), quiescent feasibility and terminality, "
+                  "acyclic with arrivals, releases, publications, grows and limit changes frozen\n"
+                  "cpu-s: classes %.0f, named %.0f; largest world %llu states\n",
                   digest.c_str(), cls.size(), (unsigned long long)worlds, (unsigned long long)states,
-                  (unsigned long long)transitions, (unsigned long long)perClass, guardClasses().size(), perms().size(),
-                  guardBlocks, (unsigned long long)guard.worlds, (unsigned long long)guard.states,
-                  (unsigned long long)capped.worlds, (unsigned long long)capped.states, cpu, guard.seconds,
-                  capped.seconds, (unsigned long long)maxStates);
+                  (unsigned long long)transitions, (unsigned long long)perClass, (unsigned long long)named.worlds,
+                  (unsigned long long)named.states, (unsigned long long)maxEntries, cpu, named.seconds,
+                  (unsigned long long)maxStates);
     const std::string text = head + lines;
     if (!writeWhole(dir + "/need_model.stamp", text))
         return *refused = "cannot write " + dir + "/need_model.stamp", std::string();
@@ -7201,17 +7470,18 @@ std::string stampFamily(const std::string& dir, const std::string& digest, std::
 }
 }  // namespace roommodel
 }  // namespace
-// PALLADION_ROOM_MODEL: "gate" (the default: the named sub-world and the capped worlds), "smoke" (L1's worlds alone),
-// "family" (every unit not yet marked in PALLADION_ROOM_MODEL_DIR at these sources' digest), "stamp" (the stamp from
-// that directory's markers), "guard" (the kind reduction's guard alone, in-process), "sample:<n>" (every n-th class,
-// with its time and size: the family's cost); PALLADION_ROOM_MODEL_MUT: a mutation (1-7), which must be red;
-// PALLADION_ROOM_MODEL_THREADS: the threads (8; the family re-reads <dir>/threads before each unit).
-TEST(FramePool, TheRoomModelHoldsItsMeasureAndLivenessOverItsWorlds) {
+// PALLADION_ROOM_MODEL: "gate" (the default: the named worlds, green under the fourth form and red under their named
+// forms, and the gate's classes), "smoke" (B1 alone), "named" (the named worlds alone), "family" (every unit not yet
+// marked in PALLADION_ROOM_MODEL_DIR at these sources' digest), "stamp" (the stamp from that directory's markers),
+// "sample:<n>" (every n-th class, with its time and size: the family's cost); PALLADION_ROOM_MODEL_MUT: a mutation
+// (1-11) of the fourth form, which must be red on the gate's set; PALLADION_ROOM_MODEL_THREADS: the threads (8).
+TEST(FramePool, TheRoomModelHoldsLivenessOverItsWorlds) {
     using namespace roommodel;
     const char* modeEnv = std::getenv("PALLADION_ROOM_MODEL");
     const std::string mode = modeEnv ? modeEnv : "gate";
     const char* mutEnv = std::getenv("PALLADION_ROOM_MODEL_MUT");
     gMut = mutEnv ? std::atoi(mutEnv) : 0;
+    gForm = Form::Fourth;
     const char* thrEnv = std::getenv("PALLADION_ROOM_MODEL_THREADS");
     const int threads = thrEnv ? std::max(1, std::atoi(thrEnv)) : 8;
     if (mode == "family" || mode == "stamp") {
@@ -7245,10 +7515,10 @@ TEST(FramePool, TheRoomModelHoldsItsMeasureAndLivenessOverItsWorlds) {
                 for (size_t j; (j = next.fetch_add(1)) < n;) {
                     ClassResult r = f(j);
                     std::lock_guard<std::mutex> l(m);
-                    std::printf("[room-model-done] %s+%s worlds %llu states %llu largest %llu %.1f s%s%s\n",
-                                shapeName(r.a).c_str(), shapeName(r.b).c_str(), (unsigned long long)r.worlds,
-                                (unsigned long long)r.states, (unsigned long long)r.maxStates, r.seconds,
-                                r.failure.empty() ? "" : " FAILED: ", r.failure.c_str());
+                    std::printf("[room-model-done] %s worlds %llu states %llu largest %llu %.1f s%s%s\n",
+                                r.name.c_str(), (unsigned long long)r.worlds, (unsigned long long)r.states,
+                                (unsigned long long)r.maxStates, r.seconds, r.failure.empty() ? "" : " FAILED: ",
+                                r.failure.c_str());
                     std::fflush(stdout);
                     results.push_back(std::move(r));
                 }
@@ -7256,59 +7526,45 @@ TEST(FramePool, TheRoomModelHoldsItsMeasureAndLivenessOverItsWorlds) {
         for (auto& t : ts) t.join();
     };
     const auto t0 = std::chrono::steady_clock::now();
-    if (mode == "gate" || mode == "smoke") {
-        auto named = gateWorlds();
-        if (mode == "smoke") named.resize(1);
-        parallel(named.size(), [&](size_t j) { return runClass(named[j].a, named[j].b, named[j].only); });
-    } else if (mode == "guard") {
-        const size_t blocks = (perms().size() + kGuardOrders - 1) / kGuardOrders;
-        parallel(guardClasses().size() * blocks, [&](size_t j) { return guardUnit(j / blocks, j % blocks); });
-        std::string differs;
-        for (const ClassResult& r : results)
-            if (differs.empty()) differs = r.failure;
-        std::printf("[room-model] guard: %s\n", differs.empty() ? "identical" : differs.c_str());
-        EXPECT_TRUE(differs.empty()) << differs;
-        return;
-    } else {
+    if (mode == "smoke") {
+        gForm = Form::Fourth;
+        const Counts c = explore(namedWorlds()[0].w);
+        ClassResult r;
+        r.name = "B1";
+        add(r, c);
+        r.failure = c.first();
+        results.push_back(r);
+    } else if (mode == "named") {
+        results.push_back(runNamed());
+    } else if (mode == "gate") {
+        results.push_back(runNamed());
+        const auto gc = gateClasses();
+        parallel(gc.size(), [&](size_t j) { return runClass(gc[j]); });
+    } else if (mode.rfind("sample:", 0) == 0) {
         const auto cs = classes();
-        size_t every = 1;
-        if (mode.rfind("sample:", 0) == 0) every = std::max<size_t>(1, std::strtoul(mode.c_str() + 7, nullptr, 10));
-        else FAIL() << "unknown PALLADION_ROOM_MODEL " << mode;
+        const size_t every = std::max<size_t>(1, std::strtoul(mode.c_str() + 7, nullptr, 10));
         std::vector<size_t> pick;
         for (size_t j = 0; j < cs.size(); j += every) pick.push_back(j);
         std::printf("[room-model] %zu classes, running %zu\n", cs.size(), pick.size());
-        parallel(pick.size(), [&](size_t j) { return runClass(cs[pick[j]].first, cs[pick[j]].second); });
+        parallel(pick.size(), [&](size_t j) { return runClass(cs[pick[j]]); });
+    } else {
+        FAIL() << "unknown PALLADION_ROOM_MODEL " << mode;
     }
-    std::sort(results.begin(), results.end(), [](const ClassResult& x, const ClassResult& y) {
-        return std::pair(code(x.a), code(x.b)) < std::pair(code(y.a), code(y.b));
-    });
-    uint64_t worlds = 0, states = 0, transitions = 0, quiescent = 0, commits = 0, batches = 0, maxStates = 0;
+    uint64_t worlds = 0, states = 0, transitions = 0, quiescent = 0, sleepers = 0, maxStates = 0, maxEntries = 0;
     double cpu = 0;
     std::string failure;
     for (const ClassResult& r : results) {
         worlds += r.worlds, states += r.states, transitions += r.transitions, quiescent += r.quiescent;
-        commits += r.commits, batches += r.batches, maxStates = std::max(maxStates, r.maxStates), cpu += r.seconds;
-        if (failure.empty() && !r.failure.empty()) failure = r.failure;
-        std::printf("[room-model] class %s+%s worlds %llu states %llu transitions %llu (%.1f s, largest world %llu)\n",
-                    shapeName(r.a).c_str(), shapeName(r.b).c_str(), (unsigned long long)r.worlds,
-                    (unsigned long long)r.states, (unsigned long long)r.transitions, r.seconds,
-                    (unsigned long long)r.maxStates);
+        sleepers += r.sleepers, maxStates = std::max(maxStates, r.maxStates), cpu += r.seconds;
+        maxEntries = std::max(maxEntries, r.maxEntries);
+        if (failure.empty() && !r.failure.empty()) failure = r.name + ": " + r.failure;
     }
     const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    std::printf("[room-model] %s, mutation %d: %zu classes, %llu worlds, %llu states, %llu transitions, %llu quiescent, "
-                "%llu commits, %llu batches, largest world %llu states; %.0f CPU-s, %.0f s wall\n",
+    std::printf("[room-model] %s, mutation %d: %zu units, %llu worlds, %llu states, %llu transitions, %llu quiescent, "
+                "%llu sleeper checks, at most %llu gate entries, largest world %llu states; %.0f CPU-s, %.0f s wall\n",
                 mode.c_str(), gMut, results.size(), (unsigned long long)worlds, (unsigned long long)states,
-                (unsigned long long)transitions, (unsigned long long)quiescent, (unsigned long long)commits,
-                (unsigned long long)batches, (unsigned long long)maxStates, cpu, wall);
-    if (mode == "gate") {
-        const ClassResult c = cappedUnit(threads);
-        if (failure.empty()) failure = c.failure;
-        std::printf("[room-model] capped: every world of the gate's classes under a device that refuses every make: %llu "
-                    "worlds, %llu states, acyclic: %s (%.1f s)%s%s\n",
-                    (unsigned long long)c.worlds, (unsigned long long)c.states,
-                    c.failure.find("a spin") == std::string::npos ? "yes" : "NO", c.seconds,
-                    c.failure.empty() ? "" : ": ", c.failure.c_str());
-    }
+                (unsigned long long)transitions, (unsigned long long)quiescent, (unsigned long long)sleepers,
+                (unsigned long long)maxEntries, (unsigned long long)maxStates, cpu, wall);
     if (gMut) {
         std::printf("[room-model] mutation %d: %s\n", gMut, failure.empty() ? "GREEN (not caught)" : failure.c_str());
         EXPECT_FALSE(failure.empty()) << "mutation " << gMut << " was not caught";
@@ -7337,8 +7593,9 @@ TEST(FramePool, TheNeedModelsWholeWorldStampMatchesItsSources) {
            "PALLADION_ROOM_MODEL=family, then =stamp, with PALLADION_ROOM_MODEL_DIR set, pld_gpu_core_test "
            "--gtest_filter=FramePool.TheRoomModel* on an engineering host and commit the stamp it writes "
            "(cpp/gpu/tests/need_model.stamp). The whole-family stamp is required for a head that changes the model, "
-           "`needplan`'s decision, or any site of `rollBackRefused`, `ticket()` or the epoch; a change elsewhere in "
-           "the digested sources may ask the coordinator for a seeded 1-in-20 class sample instead.";
+           "`needplan`'s decision or its pressure functions (the gate, the token, the wake predicate), or any site "
+           "that calls them; a change elsewhere in the digested sources may ask the coordinator for a seeded 1-in-20 "
+           "class sample instead.";
 }
 
 // A placement refused at the bound with nothing idle schedules nothing, and a refused recording leaves nothing behind:

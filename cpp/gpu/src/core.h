@@ -328,6 +328,117 @@ struct IdleView {
         return t;
     }
 };
+
+// ---- The fourth form: device pressure, the room token and its wake predicate (gpu.h, "Room"). The device keeps a
+// Pressure under its lock and runs these on it; the exhaustive model (tests/core_test.cpp) runs the same functions on
+// its own states, with each counter given as "moved since the sample" (0 or 1). Nothing else decides who may make, what
+// a refusal's token samples, or when a token is called.
+//  - Normal: fresh-making calls run concurrently; each joins the current cohort as it reserves.
+//  - A device refusal in Normal makes the device Gated and starts the cohort's recovery. The recovery completes when no
+//    maker is in flight and no speculative free is pending; its cohort's Device tokens are then called, once.
+//  - Gated: a fresh-making call reserves only when the gate is available (gate free, no maker, nothing speculative
+//    pending), takes the gate in that hold and leaves it on its exit; otherwise it gets a Gate token.
+//  - Back to Normal: a non-speculative return (E2), a credit (E3), or a gated call publishing with no Gate token waiting.
+enum class Obstacle : uint8_t { None, Bound, Budget, Device, Gate, Surface, Growth, Frame };
+constexpr uint64_t kNoCohort = ~uint64_t(0);
+struct Pressure {
+    bool gated = false;
+    bool recovering = false;   // the current cohort's recovery started and has not completed
+    uint64_t cohort = 0;       // the recovery generation: what a Normal reservation joins
+    uint64_t makers = 0;       // fresh-making calls between their reservation and their exit
+    uint64_t pendingSpec = 0;  // speculative bytes retired and not yet acknowledged
+    bool gate = false;         // a gated call holds the gate
+    uint64_t returnGen = 0;    // E2: acknowledgements that returned non-speculative bytes
+};
+// Whether a fresh-making call may reserve now (judged in its asking hold).
+inline bool gateAvailable(const Pressure& p) { return !p.gated || (!p.gate && p.pendingSpec == 0 && p.makers == 0); }
+// A reservation that makes: its cohort (Normal) or the gate (Gated). Only when gateAvailable.
+struct Entry {
+    bool gated = false;
+    uint64_t cohort = kNoCohort;
+};
+inline Entry enter(Pressure& p) {
+    ++p.makers;
+    if (!p.gated) return {false, p.cohort};
+    p.gate = true;
+    return {true, kNoCohort};
+}
+enum class Exit : uint8_t {
+    Published,  // every make succeeded and the call published what it made
+    Refused,    // the device refused a make
+    Undone,     // anything else: a limit cut before a make, a later obstacle, an exception
+};
+// The maker's exit, in the one hold that also rolls back, retires its speculative bytes (`spec`), builds its token and
+// detaches the callbacks. `gateWaiters`: whether a Gate token is registered.
+inline void leave(Pressure& p, const Entry& e, Exit x, uint64_t spec, bool gateWaiters) {
+    --p.makers;
+    if (e.gated) p.gate = false;
+    p.pendingSpec += spec;
+    if (x == Exit::Refused && !p.gated) p.gated = true, p.recovering = true;
+    if (x == Exit::Published && e.gated && !gateWaiters) p.gated = false;
+}
+// Speculative bytes retired outside a maker's exit (an idle chunk that still carries the bit, trimmed).
+inline void retiredSpeculative(Pressure& p, uint64_t bytes) { p.pendingSpec += bytes; }
+// An acknowledgement (noteReleases): `bytes` released, `spec` of them speculative. True when it is E2.
+inline bool acknowledged(Pressure& p, uint64_t bytes, uint64_t spec) {
+    p.pendingSpec -= std::min(p.pendingSpec, spec);
+    if (bytes <= spec) return false;
+    ++p.returnGen;
+    p.gated = false;
+    return true;
+}
+// A credit under any root (E3).
+inline void credited(Pressure& p) { p.gated = false; }
+// The recovery's completion (each decision pass): true when it completes now, its cohort's Device tokens then called.
+inline bool recover(Pressure& p) {
+    if (!p.recovering || p.makers || p.pendingSpec) return false;
+    p.recovering = false;
+    ++p.cohort;
+    return true;
+}
+// A device refusal's answer for the refused call: never only for a gated call that met no E2 or E3 since its commit,
+// with nothing but its own rollback able to come back (nothing else held, idle, being made or pending in its scope).
+inline bool deviceNever(const Entry& e, bool returnedSince, bool othersCanComeBack) {
+    return e.gated && !returnedSince && !othersCanComeBack;
+}
+// The token: a value. Bound, Budget, Surface, Growth sample the root's marks; Device the return generation, the root's
+// credits (both at the call's commit) and its cohort; Gate the return generation; Frame the frame's generation.
+struct Token {
+    Obstacle obstacle = Obstacle::None;
+    uint64_t marks = 0, returnGen = 0, credits = 0, cohort = kNoCohort, frameGen = 0;
+};
+inline Token roomToken(Obstacle o, uint64_t marks) { return {o, marks, 0, 0, kNoCohort, 0}; }
+inline Token deviceToken(const Entry& e, uint64_t returnGenAtCommit, uint64_t creditsAtCommit) {
+    return {Obstacle::Device, 0, returnGenAtCommit, creditsAtCommit, e.cohort, 0};
+}
+inline Token gateToken(const Pressure& p) { return {Obstacle::Gate, 0, p.returnGen, 0, kNoCohort, 0}; }
+inline Token frameToken(uint64_t frameGen) { return {Obstacle::Frame, 0, 0, 0, kNoCohort, frameGen}; }
+// What a token is judged against, now.
+struct Now {
+    uint64_t marks = 0, credits = 0;  // the token's root's
+    uint64_t returnGen = 0, cohort = 0;
+    uint64_t frameGen = 0;
+    bool available = false;    // gateAvailable
+    bool nothingBack = false;  // E6: nothing held, idle, being made or pending (speculative included) on the device
+    bool fits = true;          // the request can still be held by its chain (a cut can make it impossible)
+    bool frameGone = false;    // a Frame token's frame closed
+};
+// The one wake predicate: at registration (a late one sees what it missed) and at each decision pass.
+inline bool wakes(const Token& t, const Now& n) {
+    switch (t.obstacle) {
+        case Obstacle::None: return true;
+        case Obstacle::Bound:
+        case Obstacle::Budget:
+        case Obstacle::Surface:
+        case Obstacle::Growth: return n.marks != t.marks || !n.fits;
+        case Obstacle::Device:
+            return n.returnGen != t.returnGen || n.credits != t.credits ||
+                   (t.cohort != kNoCohort && n.cohort != t.cohort) || n.nothingBack || !n.fits;
+        case Obstacle::Gate: return n.available || n.returnGen != t.returnGen || !n.fits;
+        case Obstacle::Frame: return n.frameGen != t.frameGen || n.frameGone;
+    }
+    return true;
+}
 }  // namespace needplan
 
 // One backend allocation. address == gpuAddress(buffer) (location().offset is relative to it).
