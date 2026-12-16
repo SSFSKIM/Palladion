@@ -700,11 +700,13 @@ def test_a_path_reading_whether_another_object_shows_is_held_over_its_removal() 
             assert _held(s, line)
 
 
-def test_a_short_item_reading_a_flex_items_place_builds_where_no_pose_moves_it() -> None:
+def test_a_path_reading_a_flex_items_place_is_held_as_its_flow_may_move_it() -> None:
+    """A flow's lengths (a gap that varies) and its poses move its items, poses on another branch
+    of the flow included: a path reading an item's place is held, as the evaluator counts it."""
     import palladion as PL
 
     a, b = PL.Square(), PL.Circle()
     box = PL.Flex(a, b)
     line = PL.Line(np.zeros(3), np.array([b.node.read_world(12), 1.0, 0.0], dtype=object), key="held")
-    s = _faded_beside(line, TL.Wait(1.0), run_time=0.5, mobjects=(box,))
-    assert not _held(s, line)
+    s = _faded_beside(line, TL.Wait(1.0), run_time=1.0, mobjects=(box,))
+    assert _held(s, line)
