@@ -216,6 +216,8 @@ struct CoreCounters {
   // A lost position's readmission granted and then revoked by the winner's cover before it recorded (S4's cover rule
   // judged on room an ask in flight had taken).
   std::uint64_t coverGrantsRevoked = 0;
+  // The most lost positions' asks in flight at once (S4's cover rule: each counts the others' as held until answered).
+  std::uint64_t coverLostAsksTogether = 0;
   std::uint64_t displacedUnwinds = 0;  // a grower the winner's place passed from, unwound cold (S4)
   std::uint64_t lossesAtBind = 0;  // a refused bind taken for a loss to the winner (S4's cover rule)
   std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
@@ -239,7 +241,8 @@ class Tally {
   // rule passed without deferring (how a deferral ended, counted once); an ask made while its position was lost.
   void coverDeferred(AttemptId a, JobId j, AttemptId winner, std::uint64_t needSeen);
   void coverPassed(AttemptId a, bool isWinner, AttemptId winner, std::uint64_t needSeen);
-  void coverAsked(AttemptId a, std::uint64_t needSeen);
+  void coverAsked(AttemptId a, std::uint64_t needSeen, Req r);
+  void coverAnswered(Req r);  // an admission's first answer: a lost position's ask is no longer in flight
   void coverRevoked(AttemptId a);  // revoked by the winner's cover: counted when its readmission was asked while lost
 
  private:
@@ -252,6 +255,7 @@ class Tally {
   CoreCounters c_;
   std::map<JobId, JobCounts> jobs_;
   std::map<AttemptId, Cover> cover_;
+  std::set<Req> lostAsks_;  // lost positions' asks in flight (CoreCounters::coverLostAsksTogether)
   std::set<AttemptId> parked_;
 };
 

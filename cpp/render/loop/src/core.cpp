@@ -1161,6 +1161,7 @@ void Core::onAdmitted(const Event& e) {
   if (pit == pending_.end()) return;
   const Pending pd = pit->second;
   pending_.erase(pit);
+  tally_.coverAnswered(e.req);
   const bool early = earlyRoom_.erase(e.req) > 0;
   Attempt* a = attempt(pd.att);
   if (e.answer == Answer::Granted) {
@@ -1642,7 +1643,11 @@ void Tally::coverRevoked(AttemptId a) {
   if (const auto it = cover_.find(a); it != cover_.end() && it->second.asked) ++c_.coverGrantsRevoked;
 }
 
-void Tally::coverAsked(AttemptId a, std::uint64_t needSeen) {
+void Tally::coverAnswered(Req r) { lostAsks_.erase(r); }
+
+void Tally::coverAsked(AttemptId a, std::uint64_t needSeen, Req r) {
+  lostAsks_.insert(r);
+  c_.coverLostAsksTogether = std::max<std::uint64_t>(c_.coverLostAsksTogether, lostAsks_.size());
   Cover& c = cover_[a];
   c.asked = true;
   c.askNeed = needSeen;
@@ -3179,7 +3184,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       u.wait = Unit::Wait::Admit;
       if (lp.lostToWinner) {
         const std::optional<std::uint64_t> wn = winnerNextNeed();
-        tally_.coverAsked(a.id, wn ? *wn + 1 : 0);
+        tally_.coverAsked(a.id, wn ? *wn + 1 : 0, u.req);
       }
       if (underEdit) tally_.add(&CoreCounters::masterAdmitsUnderEdit);
       tally_.add(effClass(a) == Class::Edit ? &CoreCounters::editAdmits : &CoreCounters::masterAdmits);
