@@ -68,6 +68,8 @@ echo "$e $PLD_OVERLAY2D_FRAMES skipped=${PLD_OVERLAY2D_SKIPPED-}${PLD_OVERLAY2D_
 echo "== $e"
 if [[ $PLD_OVERLAY2D_FRAMES == all && -n ${STUB_SITTING-} && -n ${PLD_OVERLAY2D_SWEEP_ARTIFACT-} ]]; then
   printf 'palladion-calibration-artifact 1\nend points=0\n' > "$PLD_OVERLAY2D_SWEEP_ARTIFACT"
+  # STUB_SITTING=readonly: an artifact the guard's refused line cannot append to (a full disk's stand-in)
+  [[ $STUB_SITTING != readonly ]] || chmod 444 "$PLD_OVERLAY2D_SWEEP_ARTIFACT"
   echo '{"calibrate": "fit"}'
   echo '{"calibrate": "timed-summary"}'
 fi
@@ -129,8 +131,10 @@ printf '#!/bin/sh\nexit 0\n' > "$tmp/qbin/sleep"  # the before-read's sampling i
 printf '#!/bin/sh\necho Darwin\n' > "$tmp/qbin/uname"
 cat > "$tmp/qbin/lsof" <<'STUB'
 #!/usr/bin/env bash
-if [[ $* == "-d txt -Fpn" ]]; then  # executables from QLSOF_BEFORE / QLSOF_AFTER ("pid executable" lines)
-  if [[ -f $PHASE ]]; then v=${QLSOF_AFTER-}; else v=${QLSOF_BEFORE-}; fi
+if [[ $* == "-d txt -Fpn" ]]; then  # executables from QLSOF_BEFORE / QLSOF_AFTER ("pid executable" lines; launchd's
+  # by default); QLSOF_FAIL=<exit>: a scan that gave no records and exited so
+  [[ -z ${QLSOF_FAIL-} ]] || exit "$QLSOF_FAIL"
+  if [[ -f $PHASE ]]; then v=${QLSOF_AFTER-1 /sbin/launchd}; else v=${QLSOF_BEFORE-1 /sbin/launchd}; fi
   [[ -z $v ]] || printf '%b\n' "$v" | while read -r pid exe; do printf 'p%s\nn%s\nn/usr/lib/dyld\n' "$pid" "$exe"; done
   exit 0
 fi
@@ -289,20 +293,25 @@ refused_before sweep "refused: gpu-quiet before: R3: the GPU's utilization did n
 # Each sample is the largest over every accelerator: 0 on one, 9 on the other, five times.
 refused_before sweep "refused: gpu-quiet before: R3: the device utilization's median of five samples is 9%, above 5%" \
   QUTIL_BEFORE="0+9"
-# By executable, never argv: a daemon ps names only "(palladiond)", and a binary launched as ./probe whose executable
-# lsof names under a Palladion build tree.
+# By executable, never argv: a daemon ps names only "(palladiond)" (a process a working scan omits keeps its ps name),
+# and a binary launched as ./probe whose executable lsof names under a Palladion build tree.
 refused_before sweep "refused: gpu-quiet before: R1: a palladiond that is not this job's is alive (pid 85, (palladiond))" \
   QPS_BEFORE="85 1 (palladiond)"
 refused_before sweep "refused: gpu-quiet before: R2: another Palladion test or render binary is alive (pid 86, $tmp/build/release/cpp/render/probe)" \
   QPS_BEFORE="86 1 ./probe" QLSOF_BEFORE="86 $tmp/build/release/cpp/render/probe"
 # A process table without the script's own pid refuses (R1).
 refused_before sweep "refused: gpu-quiet before: R1: the process table did not read" QPS_NOSELF=1
+# An executable scan that failed (no p/n records at all; no lsof, read as its 127) refuses as R1: nothing is known.
+refused_before sweep "refused: gpu-quiet before: R1: the process table did not read (lsof: exit 1, no p/n records)" \
+  QLSOF_FAIL=1
+refused_before sweep "refused: gpu-quiet before: R1: the process table did not read (lsof: not found)" QLSOF_FAIL=127
 # AFTER (R1, R2): the job fails, the artifact is marked refused by its sidecar, and the refit refuses it (exit 4).
 refused_after() {  # refused_after <line> <artifact's last line> [VAR=value...]
   local line=$1 marked=$2
   shift 2
   sweep_run 1 "$@"
   [[ $(calls) == "metal cover skipped=|metal all skipped=" && $(tail -1 "$art") == "$marked" ]] &&
+    [[ $(tail -3 "$art" | head -2) == "end points=0" ]] &&
     grep -qxF "$line" "$tmp/log" && grep -q "the sitting's artifact is marked refused" "$tmp/log" &&
     grep -q "n4-2d: refit (.*): exit 4; refit refused: the sitting was refused" "$tmp/log" &&
     grep -q "the timed run is refused after it (gpu-quiet)" "$tmp/log" &&
@@ -314,6 +323,12 @@ refused_after "refused: gpu-quiet after: R1: a palladiond that is not this job's
 refused_after "refused: gpu-quiet after: R2: another Palladion test or render binary is alive (pid 82, /z/graph-calibrate-refit)" \
   "refused when=after rule=R2 found=another%20Palladion%20test%20or%20render%20binary%20is%20alive%20(pid%2082%2C%20/z/graph-calibrate-refit)" \
   QPS_AFTER="82 1 /z/graph-calibrate-refit"
+# AFTER, with an artifact the refused line does not append to: it is removed, never left complete and unmarked; no
+# refit runs.
+smode=ok sweep_run 1 STUB_SITTING=readonly QPS_AFTER="81 1 /z/palladiond"
+[[ ! -e $art ]] && grep -q "the sitting's artifact was removed: it could not be marked refused" "$tmp/log" &&
+  ! grep -q "refit" "$tmp/log" && grep -q "the timed run is refused after it (gpu-quiet)" "$tmp/log" ||
+  { echo "FAIL: an unmarkable refused artifact"; ls -l "$art" 2>&1; cat "$tmp/log"; exit 1; }
 # Quiet: under the measure lock, the validated run, then the timed run, then the fit and the artifact, then the refit
 # (exit 0), and the job passes; the job's own daemon (a file open under its runtime directory) is excluded, a high
 # utilization AFTER and a changed client set are logged and never refuse.
@@ -364,7 +379,8 @@ echo "ok: check.sh runs every case once per executor, clears overrides, requires
   "makes its own runtime directory outside the gate and waits for another battery's lock;" \
   "metal's unvalidated arm starts without Metal's validation switches through the real launcher;" \
   "the sweep and the judge run Metal alone on mac, validated before timed, and the sweep's fit is read from its timed log;" \
-  "gpu-quiet refuses a timed run by name before it (exit 75: a foreign palladiond or Palladion binary, a busy GPU) or" \
-  "after it (a foreign palladiond or binary: its artifact marked refused, the refit refusing it), and a quiet sitting" \
+  "gpu-quiet refuses a timed run by name before it (exit 75: a foreign palladiond or Palladion binary, a busy GPU, an" \
+  "executable scan that failed) or after it (a foreign palladiond or binary: its artifact marked refused after a" \
+  "newline, the refit refusing it, or removed where the line does not append), and a quiet sitting" \
   "runs validated, timed, artifact and refit under the measure lock"
 

@@ -246,7 +246,9 @@ artifact=$out/n4-2d-sweep-points.txt
 # right after it exits, each logged in full, one item a line, prefixed "gpu-quiet before:" or "gpu-quiet after:".
 #   R1 (both reads, before R2): a palladiond that is not this job's own (its own: one with a file open under this job's
 #      PALLADION_RUNTIME_DIR; the sweep and the judge start none). A process table without this script's own pid
-#      refuses ("the process table did not read").
+#      refuses ("the process table did not read"), as does, on macOS, an executable scan that failed (no lsof, or one
+#      with no p/n records at all): nothing about R1 or R2 is known. A scan that worked but omits a process (one lsof
+#      cannot read) leaves that process its ps name.
 #   R2 (both reads): another Palladion test or render binary alive, judged by its executable, never its argv (macOS:
 #      lsof's first txt entry, else ps's comm, a parenthesized name read as a basename; Linux: /proc/<pid>/exe): one under <root>/build/<preset>/(bin|cpp|rust)/ whose
 #      CMakeCache.txt holds CMAKE_PROJECT_NAME:STATIC=Palladion, or whose basename begins pld_, pld-, graph- or
@@ -271,7 +273,11 @@ gpu_quiet_utilization() {  # the largest "Device Utilization %" over every accel
   ioreg -r -c IOAccelerator -d 1 -w 0 2>/dev/null | grep -o '"Device Utilization %"=[0-9]*' | cut -d= -f2 | sort -n |
     tail -1 || true
 }
-gpu_quiet_processes() {  # "pid ppid executable" a line
+gpu_quiet_exes() {  # macOS: lsof's txt records ("p<pid>", "n<path>" lines); 127 where there is no lsof
+  command -v lsof > /dev/null || return 127
+  lsof -d txt -Fpn 2>/dev/null
+}
+gpu_quiet_processes() {  # "pid ppid executable" a line; on macOS, $1 is gpu_quiet_exes's records
   if [[ $(uname -s) == Darwin ]]; then
     # The tree from ps; each executable from lsof's first txt entry for its pid (ps's comm is argv[0], which a launch
     # can make relative or change, and which falls back to "(name)" where the arguments do not read), else comm.
@@ -280,7 +286,7 @@ gpu_quiet_processes() {  # "pid ppid executable" a line
     awk 'FILENAME == ARGV[1] { if ($0 ~ /^p/) { p = substr($0, 2); seen = 0 } else if ($0 ~ /^n/ && !seen) { exe[p] = substr($0, 2); seen = 1 }; next }
          FILENAME == ARGV[2] { line = $0; sub(/^ *[0-9]+ /, "", line); comm[$1] = line; next }
          { print $1, $2, ($1 in exe) ? exe[$1] : comm[$1] }' \
-      <(lsof -d txt -Fpn 2>/dev/null || true) <(ps -axo pid=,comm= 2>/dev/null || true) <(echo "$tree")
+      <(printf '%s\n' "$1") <(ps -axo pid=,comm= 2>/dev/null || true) <(echo "$tree")
   else
     local pid ppid comm
     ps -eo pid=,ppid=,comm= 2>/dev/null | while read -r pid ppid comm; do
@@ -290,6 +296,7 @@ gpu_quiet_processes() {  # "pid ppid executable" a line
 }
 gpu_quiet() {
   local when=$1 os pid ppid exe base own ours="" x util="" clients apps r1=() r2=() r3=() listing samples="" i
+  local exes="" lsof_rc=0 why
   os=$(uname -s)
   if [[ $os == Darwin ]]; then
     if [[ $when == before ]]; then
@@ -311,7 +318,17 @@ gpu_quiet() {
       echo "gpu-quiet after: device utilization ${util:-unread}%"
     fi
   fi
-  listing=$(gpu_quiet_processes) || listing=""
+  if [[ $os == Darwin ]]; then
+    exes=$(gpu_quiet_exes) || lsof_rc=$?
+    if ! { grep -q '^p[0-9]' <<<"$exes" && grep -q '^n' <<<"$exes"; }; then
+      # lsof exits 1 on a scan with omissions; only one that gave no records at all failed.
+      why="exit $lsof_rc, no p/n records"
+      [[ $lsof_rc != 127 ]] || why="not found"
+      echo "gpu-quiet $when: the executable scan failed (lsof: $why)"
+      r1+=("the process table did not read (lsof: $why)")
+    fi
+  fi
+  listing=$(gpu_quiet_processes "$exes") || listing=""
   # This job's own: its ancestors, and its descendants (from its own pid only, never an ancestor's other children).
   own=" $(awk -v root=$$ '{ pp[$1] = $2 } END { own[root] = 1; do { grew = 0; for (p in pp) if (!(p in own) && (pp[p] in own)) { own[p] = 1; grew = 1 } } while (grew); for (p in own) printf "%s ", p }' <<<"$listing")"
   x=$(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ')
@@ -423,12 +440,19 @@ for executor in ${executors//,/ }; do
     PALLADION_GPU_NO_VALIDATION=1 ${reference[@]+"${reference[@]}"} ${sweep_env[@]+"${sweep_env[@]}"} || { rc=1; continue; }
   # An AFTER refusal (R1 or R2) fails the job; the sweep's artifact is marked refused by calibrate_io.h's line after its
   # end (`refused when=after rule=R<n> found=<what>`, the first finding), which every reader and pld-overlay2d-refit
-  # refuse by name: never fitted.
+  # refuse by name: never fitted. The line follows a newline (a last line cut short never swallows it; readers skip
+  # the blank line). An artifact the line does not append to (a full disk) is removed: none is left that can be fitted.
   if [[ $timed == timed ]] && ! gpu_quiet after; then
     if [[ $harness == sweep && -f $artifact ]]; then
-      printf 'refused when=after rule=%s found=%s\n' "$gpu_quiet_rule" "$(gpu_quiet_pct "$gpu_quiet_what")" >> "$artifact"
-      echo "n4-2d: $executor: the sitting's artifact is marked refused and is never fitted"
-      refit_check 4
+      if printf '\nrefused when=after rule=%s found=%s\n' "$gpu_quiet_rule" "$(gpu_quiet_pct "$gpu_quiet_what")" \
+           2>/dev/null >> "$artifact"; then
+        echo "n4-2d: $executor: the sitting's artifact is marked refused and is never fitted"
+        refit_check 4
+      elif rm -f "$artifact" 2>/dev/null && [[ ! -e $artifact ]]; then
+        echo "n4-2d: $executor: the sitting's artifact was removed: it could not be marked refused"
+      else
+        echo "n4-2d: $executor: the sitting's artifact $artifact could not be marked refused or removed: it is no measurement"
+      fi
     fi
     echo "n4-2d: $executor: the timed run is refused after it (gpu-quiet)"
     rc=1
