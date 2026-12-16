@@ -17,6 +17,7 @@ esac
 export RUN=mini-$(date -u +%Y%m%dT%H%M%SZ) M4_LOAD_MAX=${M4_LOAD_MAX:-4}
 bash cpp/scene/tools/m4/batch.sh; rc=$?
 R=.m4/runs/$RUN
-cp "$R"/*.json "$R"/*.tsv "$R"/log "$R"/done "$R"/stamps-*.txt "$OUT/" 2>/dev/null
-python3 cpp/scene/tools/m4/table.py "$R" > "$OUT/table.md" 2> "$OUT/rejected.txt"
+# The record of a booked run: a copy or a table that fails fails the job, whatever the batch did.
+cp "$R"/*.json "$R"/*.tsv "$R"/log "$R"/done "$R"/stamps-*.txt "$OUT/" || { echo "mini: copying $R failed"; [ $rc != 0 ] || rc=1; }
+python3 cpp/scene/tools/m4/table.py "$R" > "$OUT/table.md" 2> "$OUT/rejected.txt" || { echo "mini: table.py failed"; cat "$OUT/rejected.txt"; [ $rc != 0 ] || rc=1; }
 exit $rc

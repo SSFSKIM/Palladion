@@ -23,7 +23,8 @@
 # minutes, else the run stops, exit 3), none started at or after SLICE_END (exit 4, marker `stopped`). The run has its
 # own runtime directory. Binaries and packages stamped (sha256) before and after; a stamp that moved fails the run.
 # Output .m4/runs/$RUN/: <row>.json, rows.tsv (row, block, start, end, rc, loads), minutes.tsv per block, log,
-# done ("rows N failed F stamps same|MOVED"). Read back with table.py .m4/runs/<run>...
+# done ("rows N failed F stamps same|MOVED stopped 0|2|3|4|5": 0 the blocks ran out; 3 the load gate, 4 SLICE_END,
+# 5 the measurement lock). A stopped run's rows before the stop stand; table.py reads only runs whose stamps held. Read back with table.py .m4/runs/<run>...
 set -u
 cd "$(dirname "$0")/../../../.." || exit 1
 ROOT=$PWD
@@ -38,6 +39,9 @@ LOAD_MAX=${M4_LOAD_MAX:-16}
 PALLADION_RUNTIME_DIR=$(mktemp -d "$ROOT/.m4/runtime-$RUN.XXXXXX") || exit 2
 chmod 700 "$PALLADION_RUNTIME_DIR"; export PALLADION_RUNTIME_DIR
 export PALLADION_SELF_CHECK=0
+# The measurement lock: on a booked slice nobody else holds it, so a row waits for it a minute at most, and a row
+# that could not take it stops the run (exit 5) rather than start late at a load it did not record.
+export PALLADION_MEASURE_WAIT=${M4_MEASURE_WAIT:-60}
 SHA=sha256sum; command -v sha256sum > /dev/null || SHA="shasum -a 256"
 exec > >(tee -a "$OUT/log") 2>&1
 if [ "$(uname -s)" = Darwin ]; then
@@ -106,7 +110,11 @@ row() {  # row <block> <name> <seed> <pld-scene args...>
   fi
   l0=$(load); t0=$(date -u +%s)
   tools/measure "$(bin_of "$seed")" "$@" > "$OUT/$name.json" 2> "$OUT/$name.err"
-  rc=$?; t1=$(date -u +%s); ROWS=$((ROWS + 1))
+  rc=$?; t1=$(date -u +%s)
+  if [ $rc = 75 ] && grep -q "not locked within" "$OUT/$name.err"; then
+    echo "[$(now)] $name: the measurement lock was held by another run: stopping"; rm -f "$OUT/$name.json"; finish 5
+  fi
+  ROWS=$((ROWS + 1))
   printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$name" "$blk" "$t0" "$t1" "$rc" "$l0" "$(load)" >> "$OUT/rows.tsv"
   echo "[$(now)] $name rc $rc $((t1 - t0)) s load $l0"
   [ $rc = 0 ] || FAILED=$((FAILED + 1))
@@ -117,7 +125,7 @@ finish() {
   awk -F'\t' 'NR > 1 {s[$2] += $4 - $3; n[$2]++} END {for (b in s) printf "%s\t%d rows\t%.1f min\n", b, n[b], s[b] / 60}' \
     "$OUT/rows.tsv" | sort > "$OUT/minutes.tsv"
   cat "$OUT/minutes.tsv"
-  echo "rows $ROWS failed $FAILED stamps $same" > "$OUT/done"
+  echo "rows $ROWS failed $FAILED stamps $same stopped ${1:-0}" > "$OUT/done"
   echo "[$(now)] batch $RUN done: $(cat "$OUT/done")$([ "${1:-0}" = 0 ] || echo ", stopped with $1")"
   if [ "${1:-0}" != 0 ]; then exit "$1"; fi
   [ $FAILED = 0 ]; exit $?

@@ -54,6 +54,13 @@ rejected = []
 rows = defaultdict(dict)  # (block, package, steps) -> {seed: objects}
 NAME = re.compile(r"(verdict|random|floor|threads|open|sheet|reruns)-(.+?)(?:-s(\d+))?-seed(\d+)\.json$")
 for d in sys.argv[1:]:
+    # A run counts only when batch.sh finished it (its done-marker) with its stamps unmoved; a slice stopped at its end,
+    # the load gate or the lock keeps the rows it finished.
+    done = Path(d) / "done"
+    status = done.read_text().split() if done.exists() else []
+    if "stamps" not in status or status[status.index("stamps") + 1] != "same":
+        rejected.append(f"{d}: the whole run ({'no done-marker' if not status else ' '.join(status)})")
+        continue
     rcs = {}
     tsv = Path(d) / "rows.tsv"
     if tsv.exists():
@@ -70,8 +77,10 @@ for d in sys.argv[1:]:
         why = []
         if not obj:
             why.append("no output")
-        if rcs.get(name, 0) != 0 and block not in ("sheet",):
-            why.append(f"rc {rcs.get(name)}")
+        if name not in rcs:
+            why.append("no exit status recorded")
+        elif rcs[name] != 0:
+            why.append(f"rc {rcs[name]}")
         main = next((o for o in obj if "ms_per_frame" in o), None)
         if block in ("verdict", "random", "floor"):
             if not main:
@@ -104,6 +113,9 @@ for d in sys.argv[1:]:
             rejected.append(f"{d}/{f.name}: {', '.join(why)}")
             continue
         rows[(block, pkg, steps)][seed] = obj
+    for name in rcs:
+        if not (Path(d) / f"{name}.json").exists():
+            rejected.append(f"{d}/{name}: recorded, with no output")
 
 
 def cost_table(block):

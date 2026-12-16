@@ -25,7 +25,7 @@ check() {  # check <name> <command...>: its output to logs/<name>.txt, a line in
   [ $rc = 0 ] || { FAILED=1; tail -5 "$OUT/logs/$name.txt"; }
 }
 cmake --preset release > "$OUT/logs/configure.txt" 2>&1 &&
-  cmake --build --preset release --target pld-scene pld-ir pld_eval_paths_test pld_scene_test "${L[@]}" > "$OUT/logs/build.txt" 2>&1 ||
+  cmake --build --preset release --target pld-scene pld-ir pld_eval_paths_test pld_scene_test ${L[@]+"${L[@]}"} > "$OUT/logs/build.txt" 2>&1 ||
   { note "FAIL build"; tail -20 "$OUT/logs/build.txt"; exit 1; }
 export PALLADION_SELF_CHECK=1
 

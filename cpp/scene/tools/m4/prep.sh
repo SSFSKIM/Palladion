@@ -38,7 +38,7 @@ step() {
     build)
       { [ -f $B/build.ninja ] || cmake --preset release > "$O/configure.log" 2>&1; } &&
         cmake --build --preset release --target pld-scene pld-ir palladiond palladion pld_eval_paths_test \
-          pld_scene_test pld_scene_tool_test "${L[@]}" > "$O/build.log" 2>&1
+          pld_scene_test pld_scene_tool_test ${L[@]+"${L[@]}"} > "$O/build.log" 2>&1
       local rc=$?; tail -1 "$O/build.log"; [ $rc = 0 ] || { grep -E "error:|FAILED" "$O/build.log" | head -20; return 2; }
       for b in $B/bin/pld-scene $B/cpp/ir/pld-ir $B/bin/palladiond $B/bin/palladion $B/cpp/eval/pld_eval_paths_test; do
         stamp $b; done ;;

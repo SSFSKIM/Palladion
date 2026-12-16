@@ -178,7 +178,7 @@ std::optional<std::vector<std::uint8_t>> read(const std::string& path) {
 
 /// The frames a measurement asks, by --order: each of [first, last) once in order ("in", the
 /// default), each once shuffled ("shuffled"), or as many drawn at random ("random": random access,
-/// so a worker meets no previous instant to keep from). Seeded by --seed (1), so a row and its
+/// so a worker meets no previous instant to keep from; never the same frame twice in a row). Seeded by --seed (1), so a row and its
 /// repetitions ask the same frames. Nothing for an order it does not know.
 std::optional<std::vector<std::int64_t>> frame_order(const Args& a, std::int64_t first, std::int64_t last) {
   std::vector<std::int64_t> frames;
@@ -194,7 +194,12 @@ std::optional<std::vector<std::int64_t>> frame_order(const Args& a, std::int64_t
   if (order == "shuffled") {
     for (std::size_t k = frames.size(); k > 1; --k) std::swap(frames[k - 1], frames[next() % k]);
   } else if (order == "random") {
-    for (std::int64_t& f : frames) f = first + std::int64_t(next() % std::uint64_t(last - first));
+    // No frame asked twice in a row (a range of one frame aside): a repeat at the same instant is free to a worker,
+    // and production evaluates it again, so neither random access nor the floor may hold one.
+    for (std::size_t k = 0; k < frames.size(); ++k) {
+      do frames[k] = first + std::int64_t(next() % std::uint64_t(last - first));
+      while (k > 0 && last - first > 1 && frames[k] == frames[k - 1]);
+    }
   } else if (order != "in") {
     std::fprintf(stderr, "pld-scene: --order is in, shuffled or random, not %s\n", order.c_str());
     return std::nullopt;
@@ -1396,10 +1401,9 @@ int sheet(const Args& a) {
   using Clock = std::chrono::steady_clock;
   const auto msf = [](Clock::time_point t0) { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
   const std::uint32_t steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
-  // N1's sheet first, from cold in this process: its whole call (the open, the frames, the second open).
-  const auto t_n1 = Clock::now();
+  // N1's sheet first, from cold in this process: the open and the frames' descriptions (SheetResult::sheet_ms; the
+  // two counts' audit and the second open are outside it).
   const auto r = scene::contact_sheet(*bytes, std::uint32_t(std::stoul(a.get("--count", "12"))), steps, d);
-  const double n1_sheet_ms = msf(t_n1);
   if (!r) {
     std::fprintf(stderr, "pld-scene: %s: %s", a.pos[0].c_str(), messages(d).c_str());
     return 1;
@@ -1439,7 +1443,7 @@ int sheet(const Args& a) {
       static_cast<unsigned long long>(r->realized_paths), static_cast<unsigned long long>(r->referenced_paths),
       r->same_scene ? "true" : "false", static_cast<unsigned long long>(r->opened_again),
       static_cast<unsigned long long>(r->realized_again), r->second_verify_ms, s.verify_ms, s.create_ms, s.analysis_ms,
-      s.resident_ms, s.records_ms, n1_sheet_ms, prod_sheet_ms, static_cast<unsigned long long>(prod_refused),
+      s.resident_ms, s.records_ms, r->sheet_ms, prod_sheet_ms, static_cast<unsigned long long>(prod_refused),
       static_cast<unsigned long long>(sink % 7), r->ok() ? "true" : "false");
   return r->ok() && prod_refused == 0 ? 0 : 1;
 }
