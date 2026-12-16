@@ -2980,7 +2980,7 @@ std::string replay(const WorldConfig& config, const std::vector<Action>& trace) 
       case Action::Kind::CoreStep:
         if (!world.events.empty()) {
           const Event& e = world.events.front();
-          o << " [" << name(e.kind) << " att " << e.att << " req " << e.req << " serial " << e.serial << "]";
+          o << " [" << name(e.kind) << " att " << e.att << " req " << rawOf(e.req) << " serial " << e.serial << "]";
         }
         break;
       case Action::Kind::Sched:
