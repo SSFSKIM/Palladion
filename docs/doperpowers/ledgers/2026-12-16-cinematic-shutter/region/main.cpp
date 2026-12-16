@@ -125,6 +125,14 @@ void study(Crop c,int space,int time) {
     compare("hull",run(c,[&](int i,Counts& w){
         return swept(c,i,2,w,true,1,1,Policy::tangent,silhouette<true>,true);
     }),ref,opening);
+    compare("compact",run(c,[&](int i,Counts& w){
+        return swept(c,i,2,w,true,1,1,Policy::tangent,silhouette<true>,true,true);
+    }),ref,opening);
+    // Separate the discretization change in isolation from its effect on
+    // event search and scheduling. Compare at equal sample positions and times.
+    compare("meshDelta",run(c,[&](int i,Counts& w){
+        return uniformSteps(c,i,8,2,false,false,w,true);
+    }),uniform(8,2,false,false),opening);
     for(int panels:{1,2,4,8}) compare("P"+to_string(2*panels),run(c,[&](int i,Counts& w){
         return integrateArea(c,i,panels,w);
     }),ref,opening);

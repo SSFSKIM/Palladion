@@ -125,9 +125,9 @@ struct Flat {
 struct Frame {
     Camera cam;
     vector<Flat> faces;
-    Frame(const Crop& c,double t,Counts& work):cam(Scene{c.washer,t}.camera()) {
+    Frame(const Crop& c,double t,Counts& work,bool reduce=false):cam(Scene{c.washer,t}.camera()) {
         work.times++;
-        for(auto f:mesh({c.washer,t},t<drop)){
+        for(auto f:mesh({c.washer,t},t<drop,reduce)){
             work.triangles++;
             Flat a(f,cam);
             if(a.box.overlaps(c.x,c.y,side)) faces.push_back(a);
@@ -179,7 +179,7 @@ void direct(const Crop& c,const Frame& frame,const vector<V>& points,double weig
         w.charge(i,begin);
     }
 }
-Image uniformSteps(const Crop& c,int f,int steps,int grid,bool middle,bool pixelRate,Counts& w) {
+Image uniformSteps(const Crop& c,int f,int steps,int grid,bool middle,bool pixelRate,Counts& w,bool reduce=false) {
     auto points=pattern(grid);
     Image out{};
     if(middle && pixelRate){
@@ -191,7 +191,7 @@ Image uniformSteps(const Crop& c,int f,int steps,int grid,bool middle,bool pixel
     }
     for(int i=0;i<steps;i++){
         double k=f+(i+(middle?.5:0.))/steps;
-        Frame frame(c,k,w);
+        Frame frame(c,k,w,reduce);
         direct(c,frame,points,1./steps,pixelRate,out,w);
     }
     return out;

@@ -222,7 +222,7 @@ struct Spatial {
 
 using Footprint=Film(*)(Spatial&,Scene,double,int,int);
 Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1,int levels=-1,
-            Policy policy=Policy::direct,Footprint refineCell=nullptr,bool layered=false) {
+            Policy policy=Policy::direct,Footprint refineCell=nullptr,bool layered=false,bool reduce=false) {
     // Negative grid selects adaptive quadrature: pilot at standard 4x,
     // then replace just high-contrast pixels by a full grid.
     auto points=pattern(grid<0?2:grid);
@@ -236,7 +236,7 @@ Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1,i
         double lo=times[j-1],hi=times[j],mid=(lo+hi)/2;
         Scene a{c.washer,lo},m{c.washer,mid},b{c.washer,hi};
         bool blades=mid<drop;
-        auto A=mesh(a,blades),M=mesh(m,blades),B=mesh(b,blades);
+        auto A=mesh(a,blades,reduce),M=mesh(m,blades,reduce),B=mesh(b,blades,reduce);
         auto ca=a.camera(),cm=m.camera(),cb=b.camera();
         vector<Motion> faces;
         w.times+=3;

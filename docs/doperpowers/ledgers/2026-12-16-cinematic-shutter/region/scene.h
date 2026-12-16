@@ -136,14 +136,14 @@ template<class F> void grid(vector<Face>& faces,int id,int nu,int nv,F vertex) {
 }
 V around(double a) { return {0,cos(a),sin(a)}; }
 double radius(double x) { return 2.5-.22*x*x; }
-vector<Face> mesh(Scene sc,bool blades) {
+vector<Face> mesh(Scene sc,bool blades,bool reduce=false) {
     vector<Face> out;
     if(!sc.washer) {
         grid(out,1,18,26,[](double t,double v) {
             double u=2*t, s=sin(v*pi2), c=cos(v*pi2);
             return Vertex{{u*u-2.25,u*s,u*c},unit({-1,2*u*s,2*u*c})};
         });
-        grid(out,2,2,20,[](double t,double v){
+        grid(out,2,reduce?1:2,20,[](double t,double v){
             V n={0,sin(v*pi2),-cos(v*pi2)};
             return Vertex{V{-.46+t*.42,0,0}+n*sqrt(2.),n};
         });
@@ -152,22 +152,22 @@ vector<Face> mesh(Scene sc,bool blades) {
             return Vertex{V{-.25+.21*s,0,0}+n*(sqrt(2.)*t),{s,0,0}};
         });
         double c=cos(ease(sc.k)), s=sin(ease(sc.k));
-        grid(out,3,6,6,[=](double u,double v){
+        grid(out,3,reduce?1:6,reduce?1:6,[=](double u,double v){
             u=4*u-2; v=4*v-2;
             return Vertex{{-.25+.5*u*c-v*s,.5*u*s+v*c,1.15*u},unit({1.15*c,1.15*s,-.5})};
         });
     } else {
         double a=sweep(sc.k), v0=pi2/4;
-        for(int id:{4,5}) grid(out,id,6,20,[=](double u,double v){
+        for(int id:{4,5}) grid(out,id,reduce && id==5?1:6,20,[=](double u,double v){
             double x=4.4*u-2.2;
             V r=around(v0+a*v);
             return Vertex{V{x,0,0}+r*(id==4?radius(x):1.),unit(r+V{id==4?.44*x:0.,0,0})};
         });
-        for(double s:{-1.,1.}) grid(out,6,3,20,[=](double u,double v){
+        for(double s:{-1.,1.}) grid(out,6,reduce?1:3,20,[=](double u,double v){
             double x=2.2*s;
             return Vertex{V{x,0,0}+around(v0+a*v)*(1+u*(radius(x)-1)),{s,0,0}};
         });
-        if(blades) for(int id:{7,8}) grid(out,id,8,3,[=](double u,double v){
+        if(blades) for(int id:{7,8}) grid(out,id,8,reduce?1:3,[=](double u,double v){
             double x=4.4*u-2.2, t=id==7?v0:v0+a;
             return Vertex{V{x,0,0}+around(t)*(1+v*(radius(x)-1)),{0,-sin(t),cos(t)}};
         });
