@@ -901,7 +901,11 @@ echo "ran $* novalidation=${PALLADION_GPU_NO_VALIDATION-unset} cost=${PALLADION_
 echo "stampgaps chain=short repeat=1 warmup=0 index=0 serial=1 commit=1 rec_stamp=0 bracket_ns=9000"
 if [ "${STUB_SG-}" = skip ]; then echo "[  SKIPPED ] GraphCost.StampGaps (0 ms)"; else echo "[       OK ] GraphCost.StampGaps (5 ms)"; fi
 [ "${STUB_SG-}" = nonl ] && printf 'stampgaps a line cut short'
-[ "${STUB_SG-}" = readonly ] && chmod 444 "$PALLADION_GPU_ARTIFACTS/stamp-gaps.log"  # tee's open descriptor still writes
+# tee creates the log when it opens it, so once the file exists tee holds a descriptor that still writes after the chmod
+if [ "${STUB_SG-}" = readonly ]; then
+  for _ in $(seq 200); do [ -e "$PALLADION_GPU_ARTIFACTS/stamp-gaps.log" ] && break; sleep 0.05; done
+  chmod 444 "$PALLADION_GPU_ARTIFACTS/stamp-gaps.log" || { echo "stand-in: stamp-gaps.log never appeared" >&2; exit 3; }
+fi
 exit 0
 R
 # The GPU-quiet guard's host (gpu_quiet.sh, PLD_GPU_QUIET_HOST), in the shapes the real reads print: a process table as
