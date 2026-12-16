@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include "profile.h"
 
 double norm(V a){return sqrt(length2(a)/3);}

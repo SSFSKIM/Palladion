@@ -10,8 +10,8 @@ Mean average(const Scene& m,const Indexed& topo,const Profile& profile,V p,
     Mean out{double(profile.root),0,profile.root};
     for(auto mark:profile.edges) {
         auto e=topo.edge(mark.id);
-        V a=(project(p,m.v[e.a])-corner)/(2*sizeL);
-        V b=(project(p,m.v[e.b])-corner)/(2*sizeL);
+        V a=(onLight(p,m.v[e.a])-corner)/(2*sizeL);
+        V b=(onLight(p,m.v[e.b])-corner)/(2*sizeL);
         double w=mark.jump;
         out.step=gcd(out.step,abs(mark.jump));
         if(!omit&&(a.y<=0)!=(b.y<=0)) {

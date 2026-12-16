@@ -143,7 +143,7 @@ struct Profile {
     vector<Mark> edges;
     int root=0;
 };
-V project(V p,V a){return p+(a-p)*(H/a.z);}
+V onLight(V p,V a){return p+(a-p)*(H/a.z);}
 bool covers(V a,V b) {
     double l=0,h=1;
     for(int k:{0,1}) {
@@ -213,7 +213,7 @@ void bin(const Scene& m,const Indexed& topo,array<Profile,S>& out,Work& w,bool n
             }
             if(!jump)continue;
             ++w.projected;
-            if(covers(project(p,a),project(p,b)))out[id].edges.push_back({int(j),jump});
+            if(covers(onLight(p,a),onLight(p,b)))out[id].edges.push_back({int(j),jump});
         }
     }
     for(int i=0;i<S;i++) {
@@ -234,7 +234,7 @@ array<int,n> lookup(const Scene& m,const Indexed& topo,const Profile& profile,V 
     array<int,n> result{},advance{};
     for(auto mark:profile.edges) {
         auto e=topo.edge(mark.id);
-        V a=project(p,m.v[e.a]),b=project(p,m.v[e.b]);
+        V a=onLight(p,m.v[e.a]),b=onLight(p,m.v[e.b]);
         if((a.y<=corner.y)!=(b.y<=corner.y)) {
             double x=a.x+(b.x-a.x)*((corner.y-a.y)/(b.y-a.y));
             if(x>=corner.x&&x<corner.x+2*sizeL) {

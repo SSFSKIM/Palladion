@@ -8,8 +8,8 @@ struct Domain {
         root[d]=profile.root;
         for(auto mark:profile.edges){
             auto e=topo.edge(mark.id);
-            V a=(project(p,m.v[e.a])-corner)/(2*sizeL);
-            V b=(project(p,m.v[e.b])-corner)/(2*sizeL);
+            V a=(onLight(p,m.v[e.a])-corner)/(2*sizeL);
+            V b=(onLight(p,m.v[e.b])-corner)/(2*sizeL);
             edges.push_back({a,b,d,mark.jump});
         }
     }
