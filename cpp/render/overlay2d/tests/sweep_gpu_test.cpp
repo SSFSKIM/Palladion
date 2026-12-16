@@ -882,12 +882,22 @@ void sweep(bool timed) {
     // A recorded GTest failure before the verdict (::testing::Test::HasFailure) refuses it too; a failure after it fails
     // the battery, so check.sh never clears the artifacts (pending). Each fit is printed held to the standing its
     // artifact will read (the sitting's own: chain owed at best), so no Calibrated initializer is ever printed here.
+    // The between-pass rules (a) and (b), and the pairing, are the sitting's: judged once over both rows' points by the
+    // one function the refit calls (pooled_sitting_verdict), and that verdict given to every fit of both rows; (c) stays
+    // each fit's own, on its own points.
+    std::vector<check::SweepPoint> both_rows;
+    for (Row row : kListRows) both_rows.insert(both_rows.end(), points[row_index(row)].begin(), points[row_index(row)].end());
+    std::string not_one_sitting;
+    const std::optional<check::SittingVerdict> pooled = pooled_sitting_verdict(both_rows, &not_one_sitting);
+    if (pooled) print_sitting_verdict("calibrate", specs[0].front().spec.run_id, 2, *pooled);
     check::CostCalibration row_fit[2];
     for (Row row : kListRows) {
       const std::size_t ri = row_index(row);
       const std::string rn = row_name(row);
       for (const check::NamedSpec& n : specs[ri]) {
-        const check::CostCalibration c = check::calibrate_cost(points[ri], n.spec);
+        check::CalibrationSpec spec = n.spec;
+        spec.sitting = pooled;
+        const check::CostCalibration c = check::calibrate_cost(points[ri], spec);
         if (n.name == "row") row_fit[ri] = c;
         check::CostCalibration shown = c;
         if (n.name != "row") {
@@ -897,6 +907,7 @@ void sweep(bool timed) {
         }
         std::string sweep_failure;
         if (!measured) sweep_failure = "not measured";
+        else if (!pooled) sweep_failure = "the rows' points are not one sitting's: " + not_one_sitting;
         else if (::testing::Test::HasFailure()) sweep_failure = "a test failure was recorded before the verdict";
         else if (c.provenance != graph::Cost::Provenance::Calibrated) sweep_failure = c.refusal.empty() ? "no calibrated fit" : c.refusal;
         else
@@ -926,6 +937,7 @@ void sweep(bool timed) {
       // beside it: a comparison, in no artifact's specs, never Calibrated.
       check::CalibrationSpec wspec =
           overlay_calibration_spec(run, d->deviceClass(), with_commands_terms(row), ResolveForm::Boundary);
+      wspec.sitting = pooled;
       check::CostCalibration wc = check::calibrate_cost(points[ri], wspec);
       hold_to_status(wc, {check::CalibrationState::Refused, "the with-commands comparison, in no artifact's specs"});
       print_commands_line("calibrate", rn, commands_count(row), wc);

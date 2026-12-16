@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <optional>
+#include <tuple>
+#include <map>
 #include <set>
 #include <span>
 #include <string>
@@ -34,6 +36,73 @@ inline void hold_to_status(graph::check::CostCalibration& fit, const graph::chec
   const std::string why = overlay_status_reason(s);
   if (fit.provenance == graph::Cost::Provenance::Calibrated || fit.refusal.find(why) == std::string::npos)
     graph::check::withhold_calibration(fit, why);
+}
+
+/// The sitting's between-pass verdict, pooled: judge_sitting over every point of the run across both list rows (the
+/// live sweep's two point sets; the refit's artifacts), each (shape, K, granularity, recorded dispatches) once with
+/// each pass's reading, its corrected median less its own empty median a bracket (the pairing, (a), (b) and (c) read
+/// the medians as measured). The live sweep and the refit both call this one function, so the two never pool
+/// differently; each row's fit takes the verdict (CalibrationSpec::sitting) for the pairing, (a) and (b), and judges
+/// (c) on its own points. A point not measured (refused, or no medians) enters no pair: its fit refuses on it. Empty,
+/// with `why` set, where a pass of a point is recorded twice with other figures (no one sitting's).
+inline std::optional<graph::check::SittingVerdict> pooled_sitting_verdict(std::span<const graph::check::SweepPoint> points,
+                                                                          std::string* why) {
+  namespace check = graph::check;
+  using Key = std::tuple<std::string, std::uint32_t, check::RunGranularity, std::vector<std::uint32_t>>;
+  std::map<Key, std::size_t> index;
+  std::vector<check::PassPoint> pairs;
+  for (const check::SweepPoint& p : points) {
+    if (!p.refusal.empty() || !p.median_ps || !p.empty_median_ps) continue;
+    const auto [it, fresh] = index.try_emplace(Key{p.shape, p.chunks, p.granularity, p.chunk_dispatches}, pairs.size());
+    if (fresh) pairs.push_back({p.shape, p.chunks, p.granularity, {}});
+    const __int128 subtracted = __int128(*p.empty_median_ps) * __int128(p.brackets);
+    const __int128 corrected = std::clamp<__int128>(__int128(*p.median_ps) - subtracted, INT64_MIN, INT64_MAX);
+    std::vector<check::PassDisagreement::Reading>& rs = pairs[it->second].readings;
+    const auto same = std::find_if(rs.begin(), rs.end(), [&](const auto& r) { return r.pass == p.pass; });
+    if (same == rs.end()) {
+      rs.push_back({p.pass, *p.median_ps, std::int64_t(corrected)});
+    } else if (same->median_ps != *p.median_ps) {
+      *why = p.shape + " K=" + std::to_string(p.chunks) + " pass " + std::to_string(p.pass) + " is recorded twice, at " +
+             std::to_string(same->median_ps) + " ps and " + std::to_string(*p.median_ps) + " ps";
+      return std::nullopt;
+    }
+  }
+  return check::judge_sitting(pairs);
+}
+
+inline std::string verdict_json_or_null(const std::optional<std::string>& s) {
+  return s ? "\"" + *s + "\"" : std::string("null");
+}
+/// The pooled verdict's line (the refit's, as check.sh's logs have read it), printed by the refit and by the sitting
+/// before its rows' verdicts.
+inline void print_sitting_verdict(const std::string& prefix, const std::string& run_id, std::size_t artifacts,
+                                  const graph::check::SittingVerdict& v) {
+  std::printf("{\"%s\": \"sitting\", \"run_id\": \"%s\", \"artifacts\": %zu, \"points\": %zu, \"disagreeing\": %zu, "
+              "\"pairing\": %s, \"a\": %s, \"b\": %s, \"c\": %s, \"refused\": %s}\n",
+              prefix.c_str(), run_id.c_str(), artifacts, v.points, v.disagreeing.size(),
+              verdict_json_or_null(v.pairing).c_str(), verdict_json_or_null(v.a).c_str(), verdict_json_or_null(v.b).c_str(),
+              verdict_json_or_null(v.c).c_str(), v.refused() ? "true" : "false");
+}
+
+/// A row's publishable fit at the refit, judged before anything is printed (a boundary sitting is one standing: a row
+/// that does not stand rejects the pair). `refit` is refit_calibration's result, `numerical` calibrate_cost's own over
+/// the same points and spec (the fit before any standing withholds it).
+enum class RowFitOutcome {
+  Fitted,          // the numerical fit is Calibrated: it stands, Calibrated or withheld only by its standing (awaiting
+                   // its chain verdict, pending)
+  Failed,          // the refit refused it by name, or the solver refused it or gave no Calibrated fit
+  DigestMismatch,  // a Calibrated numerical fit whose recomputed row digest is not the checked one
+};
+inline constexpr char kDigestDiffers[] = "refitted row digest differs from the checked row";  // refit_calibration's
+inline RowFitOutcome row_fit_outcome(const graph::check::CostCalibration& refit,
+                                     const graph::check::CostCalibration& numerical) {
+  if (refit.refused || numerical.refused || numerical.provenance != graph::Cost::Provenance::Calibrated)
+    return RowFitOutcome::Failed;
+  if (refit.refusal.find(kDigestDiffers) != std::string::npos) return RowFitOutcome::DigestMismatch;
+  return RowFitOutcome::Fitted;
+}
+inline const char* row_fit_outcome_name(RowFitOutcome o) {
+  return o == RowFitOutcome::Fitted ? "fitted" : o == RowFitOutcome::Failed ? "failed" : "digest_mismatch";
 }
 
 inline const char* single_form_name(graph::check::SingleForm f) {

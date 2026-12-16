@@ -1030,10 +1030,58 @@ TEST(Overlay2dCalibratePlan, TheBoundaryCutLowersEachListsRowOnItsTemplate) {
 // its name with its initializer where both read Calibrated, each with its commands line (and on request its
 // with-commands fit); the standing the first artifact's that does not read Calibrated; two artifacts of other runs, an
 // artifact of no row's specs and the fused row beside a list row are not one sitting's (exit 2).
+// The between-pass rules (a) and (b) are the sitting's, over both rows' points, by the one function the live sweep and
+// the refit call: four short disagreeing points split 2-2 between the passes in a 60-point simple row, none in a
+// 60-point complex row, are 6.7% of the simple row alone (past (a)'s 5%) and 3.3% of the sitting, which holds.
+TEST(Overlay2dCalibratePlan, TheBetweenPassRulesArePooledOverBothRows) {
+  namespace check = graph::check;
+  const auto row_points = [](const std::string& row, std::size_t disagreeing) {
+    std::vector<check::SweepPoint> out;
+    for (std::size_t i = 0; i < 60; ++i)
+      for (std::uint32_t pass : {0u, 1u}) {
+        check::SweepPoint p;
+        p.shape = "point" + std::to_string(i) + "/" + row;
+        p.chunks = 1;
+        p.chunk_dispatches = {1};
+        p.pass = pass;
+        p.brackets = 3;
+        p.empty_median_ps = 2'000'000;
+        // A disagreeing point is 20% slower in one pass: the first half of them in pass 0, the rest in pass 1.
+        const bool slow = i < disagreeing && pass == (i < disagreeing / 2 ? 0u : 1u);
+        p.median_ps = slow ? 12'000'000 : 10'000'000;
+        out.push_back(p);
+      }
+    return out;
+  };
+  const std::vector<check::SweepPoint> simple = row_points("simple", 4), complex = row_points("complex", 0);
+  std::string why;
+  const auto alone = pooled_sitting_verdict(simple, &why);
+  ASSERT_TRUE(alone) << why;
+  EXPECT_EQ(alone->disagreeing.size(), 4u);
+  EXPECT_TRUE(alone->a) << "the simple row judged alone: 4 of 60";
+  std::vector<check::SweepPoint> both = simple;
+  both.insert(both.end(), complex.begin(), complex.end());
+  const auto pooled = pooled_sitting_verdict(both, &why);
+  ASSERT_TRUE(pooled) << why;
+  EXPECT_EQ(pooled->points, 120u);
+  EXPECT_EQ(pooled->disagreeing.size(), 4u);
+  EXPECT_FALSE(pooled->pairing) << *pooled->pairing;
+  EXPECT_FALSE(pooled->a) << *pooled->a;
+  EXPECT_FALSE(pooled->b) << *pooled->b;
+  EXPECT_FALSE(pooled->c) << *pooled->c;
+  // A pass of a point recorded twice with other figures is no one sitting's.
+  std::vector<check::SweepPoint> twice = both;
+  twice.push_back(both.front());
+  twice.back().median_ps = 11'000'000;
+  EXPECT_FALSE(pooled_sitting_verdict(twice, &why));
+  EXPECT_NE(why.find("point0/simple K=1 pass 0 is recorded twice"), std::string::npos) << why;
+}
+
 TEST(Overlay2dCalibratePlan, TheBoundarySittingRefitsARowFromEachArtifact) {
   namespace check = graph::check;
   const std::string run = "boundary";
   std::map<Row, std::string> clean, pending;
+  std::string digest_differs;  // the complex row, checked over a row that is not its fit's (its digest differs)
   for (Row row : kListRows) {
     const auto specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile, ResolveForm::Boundary, row);
     const std::vector<check::SweepPoint> points = synthetic_sitting_points(run, row);
@@ -1042,6 +1090,11 @@ TEST(Overlay2dCalibratePlan, TheBoundarySittingRefitsARowFromEachArtifact) {
     clean[row] = write_sitting(std::string("boundary-") + row_name(row), specs, points, &fit.envelope, "", "",
                                std::nullopt, true);
     pending[row] = write_sitting(std::string("boundary-pending-") + row_name(row), specs, points, nullptr, std::nullopt);
+    if (row == Row::Complex) {
+      graph::Cost other = fit.envelope;
+      other.fixed = graph::Cost::Fs::fs(other.fixed.value() + 1000);
+      digest_differs = write_sitting("boundary-digest-complex", specs, points, &other, "", "", std::nullopt, true);
+    }
   }
   {
     const ToolRun t = run_refit({clean[Row::Simple], clean[Row::Complex]});
@@ -1096,8 +1149,34 @@ TEST(Overlay2dCalibratePlan, TheBoundarySittingRefitsARowFromEachArtifact) {
     std::remove(other.c_str());
     std::remove(fused.c_str());
   }
+  {  // a boundary sitting is both rows: one row alone, or one row twice, is refused by name and fits nothing
+    ToolRun t = run_refit({clean[Row::Simple]});
+    EXPECT_EQ(t.exit, 2) << t.out;
+    EXPECT_NE(t.out.find("has no artifact of row complex"), std::string::npos) << t.out;
+    EXPECT_EQ(t.out.find("static const graph::Cost apple_simple{"), std::string::npos) << t.out;
+    t = run_refit({clean[Row::Simple], clean[Row::Simple]});
+    EXPECT_EQ(t.exit, 2) << t.out;
+    EXPECT_NE(t.out.find("a second artifact of row simple"), std::string::npos) << t.out;
+    EXPECT_EQ(t.out.find("static const graph::Cost apple_simple{"), std::string::npos) << t.out;
+  }
+  {  // the complex row's recomputed digest is not its checked one: the pair is rejected, the row named, and the simple
+     // row (Calibrated on its own) offers no initializer beside it
+    const ToolRun t = run_refit({clean[Row::Simple], digest_differs});
+    EXPECT_EQ(t.exit, 8) << t.out;
+    EXPECT_NE(t.out.find("{\"refit\": \"row_outcome\", \"row\": \"simple\", \"outcome\": \"fitted\"}"),
+              std::string::npos)
+        << t.out;
+    EXPECT_NE(t.out.find("{\"refit\": \"row_outcome\", \"row\": \"complex\", \"outcome\": \"digest_mismatch\"}"),
+              std::string::npos)
+        << t.out;
+    EXPECT_NE(t.out.find("refit refused: the boundary pair of boundary is rejected: row complex digest_mismatch"),
+              std::string::npos)
+        << t.out;
+    EXPECT_EQ(t.out.find("Provenance::Calibrated};"), std::string::npos) << t.out;
+  }
   for (const auto& m : {clean, pending})
     for (const auto& [_, path] : m) std::remove(path.c_str());
+  std::remove(digest_differs.c_str());
 }
 
 }  // namespace

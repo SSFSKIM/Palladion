@@ -2,13 +2,15 @@
 // (pld-overlay2d-sweep's Overlay2dSweep.Timed) from its artifacts (graph/check/calibrate_io.h). No device. A sitting is
 // one run id. The boundary cut's sitting writes an artifact a row (simple and complex: n4-2d-sweep-points-simple.txt,
 // -complex.txt), an earlier sitting the fused row's; which row an artifact holds is read from its specs (row_of_specs).
-// Every artifact named must record the same run and class; artifacts of one row must record the same specs, and their
-// points are pooled. It refuses by name any point that is not an unvalidated hardware measurement on apple_tile (on top
+// Every artifact named must record the same run and class. A boundary sitting is exactly one simple and one complex
+// artifact (a missing row, or a row named twice, is refused by name: exit 2); a fused sitting's artifacts must record
+// the same specs, and their points are pooled. It refuses by name any point that is not an unvalidated hardware measurement on apple_tile (on top
 // of the reader's and calibrate_cost's own refusals, so a Calibrated row can never come from another device), rebuilds
 // each row's specs through overlay_calibration_specs for the run, class and row, refits each over its row's points
 // through refit_calibration (refused by name where the rebuilt spec is not the recorded one), and prints each fit as the
 // sitting does (calibrate_fit.h), with a Calibrated row's initializer for the coordinator's read. The sitting is judged
-// between passes once, over every point pair of the run across every artifact (judge_sitting: its pairing, (a) too many
+// between passes once, over every point pair of the run across every artifact (pooled_sitting_verdict, the one function
+// the live sweep calls too; judge_sitting: its pairing, (a) too many
 // disagreeing, (b) skewed to one pass, (c) a long disagreeing point), before any fit; each fit takes that verdict
 // (CalibrationSpec::sitting) for the pairing, (a) and (b), and judges (c) on its own points. The verdict is printed
 // first and last. It writes no file: cost.cpp's rows are committed only from this output.
@@ -28,8 +30,10 @@
 // calibrate_io.h's `refused when=after rule=R<n> found=...` line or a .refused sidecar: never fitted), 4 pending, 5
 // legacy, 6 chain owed; before them, 1 when a rebuilt spec is not the recorded one, 2 when an artifact does not read or
 // the artifacts are not one sitting's (another run or class, an artifact of no row's specs, one row's artifacts with
-// other specs, the fused row beside a list row), and 7 when the sitting's passes disagree past its bounds (no row comes
-// from it). A fused sitting of the two-dispatch form (its specs declare 2, as 130048's) refits under the Separate form's
+// other specs, the fused row beside a list row, a boundary row missing or twice), 7 when the sitting's passes disagree
+// past its bounds (no row comes from it), and 8 when a boundary row's publishable fit fails (the solver's refusal or no
+// Calibrated fit, or a recomputed digest that is not the checked one): both rows' fits are judged before anything
+// publishable is printed, and a failing row rejects the pair, named, with no initializer of either row. A fused sitting of the two-dispatch form (its specs declare 2, as 130048's) refits under the Separate form's
 // specs.
 #include <algorithm>
 #include <cstdlib>
@@ -48,35 +52,6 @@ namespace {
 
 using namespace palladion;
 namespace check = graph::check;
-
-// The sitting's points as judge_sitting reads them: one a (shape, K, granularity, recorded dispatches), each pass's
-// reading once across the artifacts, its corrected median less its own empty median a bracket (B is each fit's, chosen
-// after; the verdict's pairing, (a), (b) and (c) read the medians as measured, and each fit prints the figure a
-// disagreeing point entered it at under its own B). A pass of a point recorded twice with other figures is no one
-// sitting's: `why` says so.
-std::vector<check::PassPoint> sitting_pairs(const std::vector<check::SweepPoint>& points, std::string* why) {
-  using Key = std::tuple<std::string, std::uint32_t, check::RunGranularity, std::vector<std::uint32_t>>;
-  std::map<Key, std::size_t> index;
-  std::vector<check::PassPoint> out;
-  for (const check::SweepPoint& p : points) {
-    const auto [it, fresh] = index.try_emplace(Key{p.shape, p.chunks, p.granularity, p.chunk_dispatches}, out.size());
-    if (fresh) out.push_back({p.shape, p.chunks, p.granularity, {}});
-    const __int128 subtracted = __int128(*p.empty_median_ps) * __int128(p.brackets);
-    const __int128 corrected = std::clamp<__int128>(__int128(*p.median_ps) - subtracted, INT64_MIN, INT64_MAX);
-    std::vector<check::PassDisagreement::Reading>& rs = out[it->second].readings;
-    const auto same = std::find_if(rs.begin(), rs.end(), [&](const auto& r) { return r.pass == p.pass; });
-    if (same == rs.end()) {
-      rs.push_back({p.pass, *p.median_ps, std::int64_t(corrected)});
-    } else if (same->median_ps != *p.median_ps) {
-      *why = p.shape + " K=" + std::to_string(p.chunks) + " pass " + std::to_string(p.pass) + " is recorded twice, at " +
-             std::to_string(same->median_ps) + " ps and " + std::to_string(*p.median_ps) + " ps";
-      return {};
-    }
-  }
-  return out;
-}
-
-std::string json_or_null(const std::optional<std::string>& s) { return s ? "\"" + *s + "\"" : std::string("null"); }
 
 }  // namespace
 
@@ -132,6 +107,9 @@ int main(int argc, char** argv) {
     else if (run && a->device_class != run->device_class) why = "another device class";
     else if (!rows.empty() && (*row == Row::Fused) != rows.count(Row::Fused) > 0)
       why = "the fused row beside a list row (one sitting is of one form)";
+    else if (*row != Row::Fused && rows.count(*row))
+      why = "a second artifact of row " + std::string(row_name(*row)) +
+            " (a boundary sitting is exactly one simple and one complex artifact)";
     else if (rows.count(*row)) {
       const check::CalibrationArtifact& same = rows.at(*row);
       if (a->specs.size() != same.specs.size()) why = "another set of specs for row " + std::string(row_name(*row));
@@ -151,6 +129,13 @@ int main(int argc, char** argv) {
   }
   const check::CalibrationArtifact& a = *run;
   const bool boundary = !rows.count(Row::Fused);
+  // A boundary sitting's rows are offered together or not at all: both artifacts, one run, or no fit.
+  for (const Row r : {Row::Simple, Row::Complex})
+    if (boundary && !rows.count(r)) {
+      std::fprintf(stderr, "pld-overlay2d-refit: the boundary sitting %s has no artifact of row %s (it is exactly one "
+                   "simple and one complex artifact of one run)\n", a.run_id.c_str(), row_name(r));
+      return 2;
+    }
   const ResolveForm form = boundary ? ResolveForm::Boundary
                            : !rows.at(Row::Fused).specs.empty() &&
                                    rows.at(Row::Fused).specs.front().spec.dispatches == form_dispatches(ResolveForm::Separate)
@@ -187,29 +172,42 @@ int main(int argc, char** argv) {
   // The sitting's verdict, once over every pair of the run across every artifact: it, not any one fit's points, says
   // whether a row may come of it; each fit takes it.
   std::string why;
-  const std::vector<check::PassPoint> pairs = sitting_pairs(all_points, &why);
-  if (!why.empty()) {
+  const std::optional<check::SittingVerdict> pooled = pooled_sitting_verdict(all_points, &why);
+  if (!pooled) {
     std::printf("refit refused: the artifacts are not one sitting's: %s\n", why.c_str());
     return 2;
   }
-  const check::SittingVerdict v = check::judge_sitting(pairs);
-  std::printf("{\"refit\": \"sitting\", \"run_id\": \"%s\", \"artifacts\": %d, \"points\": %zu, \"disagreeing\": %zu, "
-              "\"pairing\": %s, \"a\": %s, \"b\": %s, \"c\": %s, \"refused\": %s}\n",
-              a.run_id.c_str(), argc - first, v.points, v.disagreeing.size(), json_or_null(v.pairing).c_str(),
-              json_or_null(v.a).c_str(), json_or_null(v.b).c_str(), json_or_null(v.c).c_str(), v.refused() ? "true" : "false");
+  const check::SittingVerdict& v = *pooled;
+  print_sitting_verdict("refit", a.run_id, std::size_t(argc - first), v);
+  // Every fit first, printed only once each row's publishable fit is judged: a boundary sitting is one standing, so a
+  // row whose fit fails (the solver's refusal, a refit refused by name, or a recomputed digest that is not the checked
+  // one) rejects the pair, and no initializer of the other row is printed beside it.
   int rc = 0;
+  struct Fit {
+    Row row;
+    std::string name;
+    check::CostCalibration c;
+  };
+  std::vector<Fit> fits;
   std::map<Row, check::CostCalibration> row_fits;  // each row's "row" fit, for the bracket line
+  std::map<Row, check::CostCalibration> with_commands_fits;
+  std::string rejected;  // the pair's rejection, naming each failing row ("" where both rows' fits stand)
   for (const auto& [row, art] : rows) {
-    // A list row's fits print under its name ("simple.row"); the fused row's as before ("row").
-    const std::string prefix = row == Row::Fused ? "" : std::string(row_name(row)) + ".";
     for (const check::NamedSpec& n : overlay_calibration_specs(a.run_id, *a.device_class, form, row)) {
       check::CalibrationSpec spec = n.spec;
       spec.sitting = v;
       check::CostCalibration c = check::refit_calibration(art, n.name, spec);
-      if (n.name == "row") row_fits[row] = c;
-      hold_to_status(c, standing);  // Calibrated only where every artifact of the sitting reads Calibrated
-      print_overlay_fit("refit", prefix + n.name, c);
       if (c.refusal.rfind("refit refused: ", 0) == 0) rc = 1;
+      if (n.name == "row") {
+        row_fits[row] = c;
+        const RowFitOutcome o = row_fit_outcome(c, check::calibrate_cost(art.points, spec));
+        std::printf("{\"refit\": \"row_outcome\", \"row\": \"%s\", \"outcome\": \"%s\"}\n", row_name(row),
+                    row_fit_outcome_name(o));
+        if (boundary && o != RowFitOutcome::Fitted)
+          rejected += (rejected.empty() ? "" : "; ") + std::string("row ") + row_name(row) + " " +
+                      row_fit_outcome_name(o) + (c.refusal.empty() ? "" : " (" + c.refusal + ")");
+      }
+      fits.push_back({row, n.name, std::move(c)});
     }
     if (row == Row::Fused) continue;
     // The commands line, and on request the with-commands fit whole (never Calibrated: a comparison).
@@ -217,8 +215,17 @@ int main(int argc, char** argv) {
     wc.sitting = v;
     check::CostCalibration c = check::calibrate_cost(art.points, wc);
     hold_to_status(c, {check::CalibrationState::Refused, "the with-commands comparison, in no artifact's specs"});
+    with_commands_fits[row] = std::move(c);
+  }
+  for (Fit& f : fits) {
+    hold_to_status(f.c, standing);  // Calibrated only where every artifact of the sitting reads Calibrated
+    if (!rejected.empty()) hold_to_status(f.c, {check::CalibrationState::Refused, "the pair is rejected: " + rejected});
+    // A list row's fits print under its name ("simple.row"); the fused row's as before ("row").
+    print_overlay_fit("refit", (f.row == Row::Fused ? "" : std::string(row_name(f.row)) + ".") + f.name, f.c);
+  }
+  for (const auto& [row, c] : with_commands_fits) {
     print_commands_line("refit", row_name(row), commands_count(row), c);
-    if (with_commands) print_overlay_fit("refit", prefix + "with-commands", c);
+    if (with_commands) print_overlay_fit("refit", std::string(row_name(row)) + ".with-commands", c);
   }
   // The bracket line (each row's own B, the pooled B, their difference against the preflight's empty-bracket spread),
   // as the sitting prints it, the spread read from the preflight's sample notes.
@@ -242,6 +249,11 @@ int main(int argc, char** argv) {
                 "of it\n",
                 a.run_id.c_str(), v.disagreeing.size(), v.points, v.refusal().c_str());
     return 7;
+  }
+  if (!rejected.empty()) {
+    std::printf("refit refused: the boundary pair of %s is rejected: %s; neither row comes of it\n", a.run_id.c_str(),
+                rejected.c_str());
+    return 8;
   }
   std::printf("refit sitting %s: its passes hold (%zu of %zu points disagree)\n", a.run_id.c_str(), v.disagreeing.size(),
               v.points);
