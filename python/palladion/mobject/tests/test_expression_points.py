@@ -228,8 +228,9 @@ def test_manims_builders_and_placements_run_on_expressions() -> None:
     for r in (0.5, 2.0, -3.0):
         assert np.allclose(at(s.points, radius(r)), smooth(r, exprs=False).points)
         assert np.allclose(at(ln.points, radius(r)), line(r, exprs=False).points)
-    with pytest.raises(TypeError, match=r"apply_matrix\(\[\[cos"):
-        ln.rotate(R)  # a turn by an expression names its form on an expression path
+    turned = line(R).rotate(R, about_point=ORIGIN)  # a turn by an expression: Manim's matrix, its entries expressions
+    for r in (0.5, 1.25, -2.0):
+        assert np.allclose(at(turned.points, radius(r)), line(r, exprs=False).rotate(r, about_point=ORIGIN).points)
     a = X.const(0.0) + R  # an angle that is an expression
     ln.apply_matrix(np.array([[X.cos(a), -X.sin(a)], [X.sin(a), X.cos(a)]], dtype=object), about_point=ORIGIN)
     ref = line(1.25, exprs=False).rotate(1.25, about_point=ORIGIN)

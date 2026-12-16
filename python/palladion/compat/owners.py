@@ -284,6 +284,20 @@ EXTRA = [
      "using it as a number raises, naming that form"),
 ]
 
+# -- refused until built ---------------------------------------------------------------------
+# A Manim name whose counterpart is not built yet, refused by name where it is written rather
+# than a NameError: (receiver, name) -> the form that builds today. Its row's check becomes
+# `interim`: the name raises MANIM_FORM_UNSUPPORTED at the author's line, naming the form; the
+# row keeps its classification and its child. The child that builds the counterpart removes
+# the entry (two exports of one name are refused by the vocabulary, so the entry cannot linger
+# beside the class).
+INTERIM = {
+    ("top", "TransformMatchingTex"): (
+        "not built yet; write `TransformMatchingShapes(a, b)`, which morphs each glyph of `a` into a glyph of `b` "
+        "of the same shape and fades the rest out and in (Manim's `TransformMatchingShapes`, which pairs glyphs by "
+        "shape where `TransformMatchingTex` pairs them by their TeX strings)"),
+}
+
 # Texts the generated table exports beside its rows, by name, for a raiser outside the table
 # (V7's `CameraFrame` raises SAVE_STATE_FRAME for `save_state` and `Restore`: the general
 # `Restore` row's text speaks of a mobject on screen and a copy, which the frame has neither).

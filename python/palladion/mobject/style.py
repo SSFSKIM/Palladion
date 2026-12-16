@@ -19,6 +19,13 @@ handle. A collection or an owner keeps the values it was given, as Manim's group
 and passes them on; paint on a wrapped node with no paint the package draws (a
 camera, a light, a plain group node) is refused.
 
+A colour that follows a value is its three sRGB channels in [0, 1] given where a colour goes,
+each a number or an expression: `set_fill(color=(r, g, b))`, `set_stroke(color=(r, g, b))`,
+`set_color((r, g, b))`, `color=(r, g, b)` / `fill_color=` / `stroke_color=` at construction.
+The node holds the channels as they are (composited in encoded sRGB, as every colour); a read
+of the paint gives them back. Manim's `ManimColor` holds numbers, so one built of expressions
+is refused naming these forms.
+
 Differences, named: `set_fill`, `set_stroke` and `set_opacity` on a `Group` reach its
 members (Manim's `Group` has no such methods and sets an unused attribute). Paint
 that the package cannot draw yet raises at the author's line: a gradient of colours
@@ -84,7 +91,43 @@ def apply_style(node, *, color=None, fill_color=None, fill_opacity=None, stroke_
     return node
 
 
+class _ExpressionColor(Color):
+    """A colour whose sRGB channels follow values: what `set_fill(color=(r, g, b))` holds
+    where r, g or b is an expression, written on the node as it is, never evaluated."""
+
+    def __new__(cls, channels):
+        return tuple.__new__(cls, tuple(channels))
+
+    def __repr__(self) -> str:
+        return f"Color(({', '.join(repr(c) for c in self)}))"
+
+
+def _expression_triple(c) -> bool:
+    """Whether `c` is a colour given as its three sRGB channels with an expression among them."""
+    if isinstance(c, Color) or not isinstance(c, (list, tuple, np.ndarray)) or len(c) != 3:
+        return False
+    channels = [fold(x) for x in np.asarray(c, dtype=object).reshape(-1)] if isinstance(c, np.ndarray) else \
+        [fold(x) for x in c]
+    if len(channels) != 3 or not any(is_expr(v) for v in channels):
+        return False
+    return all(is_expr(v) or (isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool))
+               for v in channels)
+
+
+def _expression_color(c) -> Color:
+    """The colour of three sRGB channels in [0, 1], some of them expressions (a number outside
+    [0, 1] is refused, as `Color` refuses it)."""
+    channels = [fold(x) for x in (np.asarray(c, dtype=object).reshape(-1) if isinstance(c, np.ndarray) else c)]
+    for v in channels:
+        if not is_expr(v) and not 0.0 <= float(v) <= 1.0:
+            raise ValueError("a colour that follows a value is its three sRGB channels in [0, 1], each a number "
+                             f"or an expression; got {float(v)!r} among them")
+    return _ExpressionColor(v if is_expr(v) else float(v) for v in channels)
+
+
 def _paint_color(c) -> Color:
+    if _expression_triple(c):  # a colour that follows a value: its sRGB channels, on the node as they are
+        return _expression_color(c)
     if isinstance(c, (list, tuple)) and c and not isinstance(c, Color) and not isinstance(c[0], (int, float)):
         if len(c) == 1:
             return BLACK if c[0] is None else _color(c[0])
@@ -108,10 +151,10 @@ def _one_value(v, name: str):
 def _or_none(color: Color, opacity):
     """Manim's `ManimColor(rgba[:3]) if rgba.any() else None`: black that is fully
     transparent reads as no colour."""
+    if any(is_expr(c) for c in color):
+        return color  # a colour that follows a value, or a view's recorded blend: its channels stay expressions
     if isinstance(opacity, (int, float)) and opacity == 0 and not any(tuple(color)):
         return None
-    if any(is_expr(c) for c in color):
-        return color  # an animation view's recorded blend: its channels stay expressions
     return _computed(color)  # a getter's colour is opaque RGB: its paint's opacity is apart, as in Manim
 
 
@@ -166,6 +209,8 @@ class StyleMixin:
         if name == "stroke_width":
             return v / STROKE_WIDTH_UNIT if isinstance(v, float) else v * (1 / STROKE_WIDTH_UNIT)
         if name.endswith("color"):
+            if any(is_expr(fold(c)) for c in v):  # a colour that follows a value
+                return _ExpressionColor(fold(c) for c in v)
             return _computed(tuple(v))  # what the node holds, unchecked: the SDK's own value
         return v
 

@@ -194,9 +194,43 @@ class _Config:
         return "<Manim's config: the frame's sizes read as the theme's; nothing else is here>"
 
 
+class _InterimClass(type):
+    """The metaclass of a Manim class whose counterpart is not built yet (an `interim` row):
+    calling it or subclassing it raises MANIM_FORM_UNSUPPORTED, naming the form that builds
+    today; nothing is an instance of it."""
+
+    def __new__(mcs, name, bases, ns, **kwargs):
+        for b in bases:
+            if isinstance(b, _InterimClass):
+                b._refuse()
+        return super().__new__(mcs, name, bases, ns, **kwargs)
+
+    def __call__(cls, *args, **kwargs):
+        cls._refuse()
+
+    def _refuse(cls):
+        file, line = call_site()
+        raise DiagnosticError("MANIM_FORM_UNSUPPORTED", f"{_written(cls._row)}: {cls._row.form}.", file, line)
+
+    def __instancecheck__(cls, obj) -> bool:
+        return False
+
+    def __subclasscheck__(cls, sub) -> bool:
+        return False
+
+    def __repr__(cls) -> str:
+        return f"<Manim name {cls.__name__}, not built yet>"
+
+
+def _interim(r: Row) -> type:
+    return _InterimClass(r.name, (), {"_row": r, "__module__": __name__,
+                                      "__doc__": f"Manim's `{r.name}`: raises MANIM_FORM_UNSUPPORTED. {r.form}"})
+
+
 def top_level() -> dict[str, object]:
-    """The idiom names of `from palladion import *`, each a stand-in that raises."""
-    out: dict[str, object] = {}
+    """The idiom names of `from palladion import *`, each a stand-in that raises, and the
+    names refused until built (`interim` rows)."""
+    out: dict[str, object] = {r.name: _interim(r) for r in rows_at("top", "interim").values()}
     for name, r in rows_at("top").items():
         if name == "config":
             out[name] = _Config()

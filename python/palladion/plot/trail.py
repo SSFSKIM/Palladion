@@ -1,6 +1,11 @@
-"""The path a point has traced, Manim's `TracedPath` in the native form (C3 V7). Not exported:
-Manim's own `TracedPath` is lifted onto this with head 1's emitter, which places the traced
-point's step clips as the release calls its updater.
+"""The path a point has traced: Manim's `TracedPath`, over the native form `trail` (C3 V7).
+
+`TracedPath(traced_point_func, ...)` is Manim's: its updater is the release's (`update_path`,
+the point read once a frame while the path is on the scene), carried by the updater emitter
+(`palladion.animation.updaters`) onto a hidden holder whose stepped value the path draws, so
+it builds wherever the emitter builds an updater (not under `Scene(frame_clock="manim")`).
+`trail(point, during=...)` is the native form under it, for a core scene's intervals, reachable
+from the vocabulary as `TracedPath.trail`.
 
 The point is stepped once a frame onto a hidden holder (a `Tracker`, the trail's child), and the
 trail is a `StepTrail` of the holder's value: the build bakes the samples and joins them into one
@@ -20,6 +25,9 @@ from collections.abc import Callable, Sequence
 from fractions import Fraction
 
 from palladion.core import nodes as N
+from palladion.mobject.owner import Owner
+from palladion.mobject.tracker import ComplexValue, ComplexValueTracker
+from palladion.theme.colors import WHITE
 
 
 def dissipation_keep(dissipating_time: float | None, frame_rate: Fraction | float) -> int:
@@ -128,3 +136,39 @@ def trail(point, *, during, keep: int | None = None, dissipating_time: float | N
     out.stroke_width = stroke_width
     out.stroke_opacity = stroke_opacity
     return out
+
+
+class TracedPath(Owner):
+    """Manim's `TracedPath` (`animation/changing.py` of Manim CE 0.20.1): the path
+    `traced_point_func()` has taken, a line to where it is at each frame, from the frame it
+    is on the scene. `dissipating_time` keeps the last that many seconds of it
+    (`dissipation_keep`). Drawn as the native trail (`trail`): a `StepTrail` of a hidden
+    holder, a member of its own, which an updater (the emitter's) steps to the point. The
+    samples are in the scene's coordinates, so the path is added at the top of the scene,
+    as Manim's is. Its stroke is Manim's (`stroke_width=2`, white). `TracedPath.trail` is the
+    native form, `trail`."""
+
+    _VECTOR = True  # Manim's TracedPath is a VMobject
+    trail = staticmethod(trail)
+
+    def __init__(self, traced_point_func, stroke_width: float = 2, stroke_color=WHITE,
+                 dissipating_time: float | None = None, *, stroke_opacity: float = 1.0, key: str | None = None):
+        if not callable(traced_point_func):
+            raise TypeError(f"TracedPath traces a function of nothing that gives a point, not "
+                            f"{type(traced_point_func).__name__}")
+        holder = ComplexValueTracker(0)
+
+        def update_path(m):
+            p = traced_point_func()
+            m.set_value(ComplexValue(p[0], p[1]))
+
+        holder.add_updater(update_path)
+        resolver = None if dissipating_time is None else functools.partial(dissipation_keep, dissipating_time)
+        node = N.StepTrail(holder.node, keep=0, resolver=resolver, key=key, type_name="TracedPath")
+        super().__init__(node, holder)
+        self.traced_point_func, self.dissipating_time = traced_point_func, dissipating_time
+        self.set_fill(opacity=0.0, family=False)
+        self.set_stroke(stroke_color, stroke_width, stroke_opacity, family=False)
+
+
+__all__ = ["TracedPath"]

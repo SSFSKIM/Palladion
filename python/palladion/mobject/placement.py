@@ -27,6 +27,8 @@ from palladion import expr as X
 from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 
+from palladion.ir.diagnostics import DiagnosticError
+
 from . import manim_math as mm
 from .frame import add, affine_vector, matmul3, mul
 from .membership import member_read, owner_of, scene_affine, scene_linear, to_scene
@@ -497,6 +499,12 @@ class Placement:
         return self.rotate(angle, axis, about_point=C.ORIGIN)
 
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None) -> Placement:
+        turn = _turn_by_expression(angle)
+        if turn is not None:  # an expression path turned by Manim's rotation matrix, its entries expressions
+            _expression_carriers(self, "rotate", turn)
+            rot_matrix = _expression_rotation(turn, _direction(axis))
+            return self.apply_points_function_about_point(lambda points: np.dot(points, rot_matrix.T), about_point,
+                                                          about_edge, linear=rot_matrix)
         a, axis_ = _linear_number(angle, "rotate"), _direction(axis)
         rot_matrix = mm.rotation_matrix(a, axis_)
         call = CALL.get() if _IN_CALL else None
@@ -1062,21 +1070,65 @@ def _linear_number(v, what: str) -> float:
     if is_expr(v):
         if _IN_CALL:
             _refuse_animated(v)
-        turn = (" (a turn by an expression is `apply_matrix([[cos(a), -sin(a)], [sin(a), cos(a)]], about_point=...)` "
-                "there, which leaves the sheen direction as it is)") if what == "rotate" else ""
-        raise TypeError(f"{what} by an expression ({v._shown()}) makes the points vary: {_EXPRESSION_PATH}{turn}")
+        raise TypeError(f"{what} by an expression ({v._shown()}) makes the points vary: {_EXPRESSION_PATH}")
     raise TypeError(f"{what}: a number, not {type(v).__name__}")
+
+
+class ExpressionEditRefused(DiagnosticError, TypeError):
+    """An edit by an expression of a path whose points are numbers (`_expression_carriers`):
+    MANIM_FORM_UNSUPPORTED, and a TypeError as the refusal of a value of the wrong kind."""
+
+
+def _reads_tracker(v) -> bool:
+    """Whether expression `v` reads a value tracker's value (a Read leaf of a core `Tracker`)."""
+    from palladion.core import Tracker
+
+    return any(leaf.op == X.Op.Read and isinstance(getattr(leaf.owner, "node", None), Tracker)
+               for leaf in X.leaves(v))
 
 
 def _expression_carriers(handle, what: str, by) -> None:
     """Refuses, before anything changes, an edit by an expression of a family whose points
-    are not all an expression path's (AD6: the node class is chosen at construction).
-    `by` is what the edit is by: words, or the expression (shown bounded, on refusal only)."""
+    are not all an expression path's (AD6: the node class is chosen at construction),
+    naming the forms that build. `by` is what the edit is by: words, or the expression
+    (shown bounded, on refusal only)."""
     for m in handle._carriers():
         if not getattr(m, "_expression_path", False):
-            by = f"an expression ({by._shown()})" if is_expr(by) else by
-            raise TypeError(f"{what} by {by} makes the points of {m!r} vary, and its points are numbers (a constant "
-                            f"path, chosen when it was made): {_EXPRESSION_PATH}")
+            shown = f"an expression ({by._shown()})" if is_expr(by) else by
+            base = (f" For the number the tracker holds when this line runs (what Manim's `get_value()` gives "
+                    f"here), {what} by `tracker.base`." if is_expr(by) and _reads_tracker(by) else "")
+            file, line = X.call_site()
+            raise ExpressionEditRefused(
+                "MANIM_FORM_UNSUPPORTED",
+                f"{what} by {shown} makes the points of {m!r} vary, and its points are numbers: a constant path, "
+                f"chosen when it was made. For a {what} that follows the value, make it an expression path when it "
+                f"is made, `{type(m).__name__}(..., expression_points=True)`, whose {what} takes expressions; or "
+                f"animate the {what} on the timeline (`mob.animate.{what}(...)`).{base}", file, line)
+
+
+def _turn_by_expression(angle):
+    """The angle of `rotate(angle)` where it is an expression an expression path can be
+    turned by (not a domain parameter's or a loop's, and no stepped bake's call active,
+    whose refusal `_linear_number` gives); None for a number, which takes Manim's path."""
+    v = fold(angle)
+    if not is_expr(v) or v.has_param or v.has_loop or (_IN_CALL and CALL.get() is not None):
+        return None
+    return v
+
+
+def _expression_rotation(angle, axis: np.ndarray) -> np.ndarray:
+    """Manim's rotation matrix (SciPy's `from_rotvec(angle * normalize(axis)).as_matrix()`)
+    for an angle that is an expression, its entries expressions by SciPy's arithmetic
+    (`helpers.rotation_matrix`). About the screen's normal, the entries that are zero there
+    (those coupling the plane with depth) and the one on depth (1) are the numbers they are,
+    so the plane's points keep a depth of numbers."""
+    from .helpers import rotation_matrix
+
+    m = np.array(rotation_matrix(angle, axis), dtype=object)
+    if axis[0] == 0 and axis[1] == 0 and axis[2] != 0:
+        m[0, 2] = m[1, 2] = m[2, 0] = m[2, 1] = 0.0
+        m[2, 2] = 1.0
+    return m
 
 
 def _linear_factor(handle, v, what: str):

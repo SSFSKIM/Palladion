@@ -1,0 +1,208 @@
+"""Manim forms a translation of an owner's script meets: each builds, or is refused by name with
+the form that builds today, and that form, applied as the message words it, builds."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import palladion
+import palladion.expr
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import using_measure_provider
+from palladion.theme import LEFT, ORIGIN, RIGHT
+from palladion.timeline import Scene, Sequential, Wait
+
+
+def _refused(op, code: str = "MANIM_FORM_UNSUPPORTED") -> str:
+    with pytest.raises(DiagnosticError) as info:
+        op()
+    e = info.value
+    assert e.code == code and (e.file, e.line) == (__file__, op.__code__.co_firstlineno), str(e)
+    return str(e)
+
+
+def test_transform_matching_tex_is_refused_naming_transform_matching_shapes_which_builds() -> None:
+    from palladion.animation.tests import signed
+
+    with using_measure_provider(signed.signed()):
+        a, b = palladion.MathTex("x^2 + y"), palladion.MathTex("y + x^2")
+        text = _refused(lambda: palladion.TransformMatchingTex(a, b))
+        assert "write `TransformMatchingShapes(a, b)`" in text, text
+        with pytest.raises(DiagnosticError, match="MANIM_FORM_UNSUPPORTED"):
+            type("Mine", (palladion.TransformMatchingTex,), {})
+        assert not isinstance(a, palladion.TransformMatchingTex)
+        # the remedy, as worded
+        scene = Scene(fps=30)
+        scene.add(a)
+        scene.timeline = Sequential(palladion.TransformMatchingShapes(a, b), Wait(1 / 30))
+        assert scene.to_wire()
+
+
+# -- shapes edited by a value that varies ------------------------------------------------------
+
+class _At:
+    """An expression's value with every read, runtime input and time bound to `x`."""
+
+    def __init__(self, x: float):
+        from palladion import expr as X
+
+        class Bound(X._Eval):
+            def value(self, e, frame):
+                if e.op in (X.Op.Read, X.Op.RuntimeInput, X.Op.Time):
+                    return np.float64(x)
+                return super().value(e, frame)
+
+        self.ev = Bound()
+
+    def __call__(self, a) -> np.ndarray:
+        from palladion import expr as X
+
+        flat = [float(c) if not isinstance(c, X.Expr) else float(self.ev.value(c, None))
+                for c in np.asarray(a, dtype=object).reshape(-1)]
+        return np.array(flat).reshape(np.shape(a))
+
+
+def _builds(*mobjects) -> None:
+    scene = Scene()
+    scene.add(*mobjects)
+    scene.timeline = Wait(0.5)
+    assert scene.to_wire()
+
+
+def test_a_turn_by_an_expression_turns_an_expression_path_by_manims_matrix() -> None:
+    t = palladion.ValueTracker(0.4)
+    turned = palladion.Ellipse(width=2, height=1, expression_points=True).rotate(t.get_value(), about_point=ORIGIN)
+    for a in (0.4, -1.3, 2.9):
+        want = palladion.Ellipse(width=2, height=1).rotate(a, about_point=ORIGIN).points
+        assert np.allclose(_At(a)(turned.points), want, atol=1e-12)
+    in_place = palladion.Ellipse(width=2, height=1, expression_points=True).shift(RIGHT).rotate(t.get_value())
+    assert np.allclose(_At(0.7)(in_place.points),
+                       palladion.Ellipse(width=2, height=1).shift(RIGHT).rotate(0.7).points, atol=1e-12)
+    assert all(not isinstance(z, palladion.expr.Expr) for z in np.asarray(turned.points)[:, 2])  # depth stays numbers
+    _builds(turned, in_place)
+
+
+def test_a_turn_by_an_expression_of_a_constant_path_is_refused_naming_the_expression_path_which_builds() -> None:
+    t = palladion.ValueTracker(0.4)
+    text = _refused(lambda: palladion.Ellipse(width=2, height=1).rotate(t.get_value()))
+    assert "`Ellipse(..., expression_points=True)`" in text and "`tracker.base`" in text, text
+    with pytest.raises(TypeError):  # still the refusal of a value of the wrong kind
+        palladion.Circle().rotate(t.get_value())
+    # the remedies, as worded
+    _builds(palladion.Ellipse(width=2, height=1, expression_points=True).rotate(t.get_value()),
+            palladion.Ellipse(width=2, height=1).rotate(t.base))
+
+
+def test_a_scale_by_a_trackers_value_at_construction_names_the_trackers_number_and_the_expression_path() -> None:
+    t = palladion.ValueTracker(1.5)
+    text = _refused(lambda: palladion.Square().scale(t.get_value()))
+    assert "`Square(..., expression_points=True)`" in text and "scale by `tracker.base`" in text, text
+    group = palladion.VGroup(palladion.Square(), palladion.Circle())
+    text = _refused(lambda: group.scale(t.get_value()))
+    assert "`Square(..., expression_points=True)`" in text, text
+    # the remedies, as worded: Manim's number now, or a scale that follows the tracker
+    now = palladion.Square().scale(t.base)
+    assert np.allclose(now.points, palladion.Square().scale(1.5).points)
+    follows = palladion.Square(expression_points=True).scale(t.get_value())
+    assert np.allclose(_At(2.0)(follows.points), palladion.Square().scale(2.0).points)
+    _builds(now, follows)
+    # a scale by an expression of time alone names no tracker
+    text = _refused(lambda: palladion.Square().scale(1 + palladion.expr.time()))
+    assert "tracker.base" not in text and "`Square(..., expression_points=True)`" in text, text
+
+
+def test_a_rectangle_whose_width_and_height_are_expressions_builds_and_follows_them() -> None:
+    t = palladion.ValueTracker(1.0)
+    w = np.maximum(1e-3, 0.8 * t.get_value())
+    bar = palladion.Rectangle(width=w, height=0.5 * t.get_value() + 0.1)
+    for x in (1.0, 2.5):
+        want = palladion.Rectangle(width=max(1e-3, 0.8 * x), height=0.5 * x + 0.1).points
+        assert np.allclose(_At(x)(bar.points), want)
+    # placed by its left edge, as the photoelectric scene's bar is
+    left = palladion.Rectangle(width=w, height=0.3).move_to(np.array((1.0, -0.5, 0.0)), aligned_edge=LEFT)
+    assert np.allclose(_At(2.0)(left.get_left()), (1.0, -0.5, 0.0))
+    _builds(bar, left)
+
+
+# -- a colour that follows a value ----------------------------------------------------------
+
+def test_a_colour_that_follows_a_value_is_its_srgb_channels_where_the_colour_goes() -> None:
+    t = palladion.ValueTracker(0.25)
+    r = np.clip(t.get_value(), 0, 1)
+    rgb = (r, 0.2, 1 - r)
+    made = [palladion.Square().set_fill(color=rgb, opacity=1),
+            palladion.Square(fill_color=rgb, fill_opacity=1),
+            palladion.Circle(color=rgb),
+            palladion.Square().set_stroke(color=rgb),
+            palladion.VGroup(palladion.Square(), palladion.Circle()).set_color(rgb)]
+    for m in made:
+        for leaf in m.family_members_with_points():
+            node_colours = [tuple(leaf.node.base(k)) for k in ("fill_color", "stroke_color")]
+            assert any(c[0] is r for c in node_colours), node_colours
+    fill = made[0].get_fill_color()
+    assert isinstance(fill, palladion.Color) and fill[0] is r and fill[1] == 0.2 and repr(fill)
+    assert made[3].get_stroke_color()[0] is r
+    _builds(*made)
+    with pytest.raises(ValueError, match=r"in \[0, 1\]"):
+        palladion.Square().set_fill(color=(r, 2.0, 0.0))
+
+
+def test_a_manim_colour_of_expressions_is_refused_naming_the_channels_form() -> None:
+    t = palladion.ValueTracker(0.25)
+    text = _refused(lambda: palladion.ManimColor((t.get_value(), 0.2, 0.3)))
+    assert "`set_fill(color=(r, g, b))`" in text, text
+    _refused(lambda: palladion.rgb_to_color((t.get_value(), 0.2, 0.3)))
+    with pytest.raises(TypeError):
+        palladion.ManimColor(np.array([t.get_value(), 0.2, 0.3], dtype=object))
+    # the remedy, as worded
+    _builds(palladion.Square().set_fill(color=(t.get_value(), 0.2, 0.3), opacity=1))
+
+
+# -- a text's line spacing ------------------------------------------------------------------
+
+def test_text_line_spacing_other_than_manims_default_is_refused_on_several_lines_naming_the_default() -> None:
+    from palladion.mobject import RecordedBoxes
+
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+        text = _refused(lambda: palladion.Text("a\nb", line_spacing=0.8))
+        assert "1.35 em" in text and "without `line_spacing`" in text, text
+        # one line: the spacing moves nothing, so it builds; Manim's default, given or not, builds
+        made = [palladion.Text("ab", line_spacing=0.8), palladion.Text("a\nb", line_spacing=-1),
+                palladion.Text("a\nb", line_spacing=0.3)]
+        # the remedy, as worded
+        made.append(palladion.Text("a\nb"))
+        _builds(*made)
+
+
+# -- a traced path ----------------------------------------------------------------------------
+
+def test_a_traced_path_is_manims_traced_path_over_the_native_trail() -> None:
+    from palladion.ir import schema_fb as fb
+    from palladion.timeline.tests.wiremodel import Model
+
+    from palladion.plot.trail import trail
+
+    assert palladion.TracedPath.trail is trail  # the native form, reachable from the vocabulary
+    dot = palladion.Dot()
+    path = palladion.TracedPath(dot.get_center, stroke_width=3, stroke_color=palladion.YELLOW, dissipating_time=0.5)
+    assert isinstance(path, palladion.Mobject) and isinstance(palladion.VGroup(path), palladion.VGroup)
+    assert path.node.stroke_width == pytest.approx(0.03)
+    scene = Scene(fps=30)
+    scene.add(dot, path)
+    scene.timeline = Sequential(dot.animate.shift(2 * RIGHT), Wait(0.5))
+    m = Model(scene.to_wire())
+    trail = m.types.index("TracedPath")
+    holder = next(i for i, p in enumerate(m.parents) if p == trail)
+    assert m.clips(holder, fb.PropertyId.Value), "the holder's value is stepped to the point"
+
+
+def test_a_traced_path_under_manims_frame_clock_is_refused_as_every_updater_is() -> None:
+    from palladion.animation.updaters import UpdaterRefused
+
+    dot = palladion.Dot()
+    scene = Scene(fps=30, frame_clock="manim")
+    scene.add(dot, palladion.TracedPath(dot.get_center))
+    scene.timeline = Sequential(dot.animate.shift(RIGHT), Wait(0.5))
+    with pytest.raises(UpdaterRefused, match="frame_clock"):
+        scene.to_wire()
