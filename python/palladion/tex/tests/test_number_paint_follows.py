@@ -71,7 +71,12 @@ def test_glyphs_painted_apart_are_refused_by_name_and_one_paint_builds(fake) -> 
         scene.to_wire()
 
 
-@pytest.mark.parametrize("rate", ["a number at its end", "one that follows a value"])
+RATES = {"a number at its end": lambda h: (lambda p: p / 2),
+         "one that follows a value": lambda h: (lambda p: p * h.get_value() / 2),
+         "a one-output tuple that follows a value": lambda h: (lambda p: (p * h.get_value() / 2,))}
+
+
+@pytest.mark.parametrize("rate", sorted(RATES))
 def test_glyphs_whose_opacities_end_apart_name_set_opacity_and_it_builds(fake, rate) -> None:
     def made():
         num, h, _settle, _colour = _following()
@@ -79,10 +84,12 @@ def test_glyphs_whose_opacities_end_apart_name_set_opacity_and_it_builds(fake, r
         return num, h
 
     def played(num, h):
-        half = (lambda p: p / 2) if rate == "a number at its end" else (lambda p: p * h.get_value() / 2)
         scene = Scene(fps=30)
         scene.add(num)
-        scene.timeline = Sequential(num.animate(rate_func=half).set_opacity(0.5), h.animate.set_value(0.1))
+        # A second whole-number paint, stopping half way, ends where the first left each glyph: the
+        # compile reads that from the first's rate as emitted (an expression where the rate follows a value).
+        scene.timeline = Sequential(num.animate(rate_func=RATES[rate](h)).set_opacity(0.5), h.animate.set_value(0.1),
+                                    num.animate(rate_func=lambda p: p / 2).set_opacity(0.9))
         return scene
 
     with pytest.raises(DiagnosticError) as info:
@@ -93,6 +100,43 @@ def test_glyphs_whose_opacities_end_apart_name_set_opacity_and_it_builds(fake, r
     num, h = made()
     num.set_opacity(0.8)  # the remedy, as worded, before the animation: the same start, target and rate on each
     played(num, h).to_wire()
+
+
+def test_a_rate_that_is_a_number_at_its_end_only_once_folded_ends_alike(fake) -> None:
+    """`minimum(1, 2 p)` is 1 at its end, read from the rate the tween emitted: glyphs at 0.4 and
+    1.0 tweened to 0.5 both end on 0.5, and the scene builds as it is."""
+    from palladion import expr as X
+
+    num, h, _settle, _colour = _following()
+    _glyph_nodes(num)[0].fill_opacity = 0.4
+    scene = Scene(fps=30)
+    scene.add(num)
+    scene.timeline = Sequential(num.animate(rate_func=lambda p: X.minimum(1.0, 2.0 * p)).set_opacity(0.5),
+                                h.animate.set_value(0.1), num.animate(rate_func=lambda p: p / 2).set_opacity(0.9))
+    scene.to_wire()
+
+
+def test_writers_the_timeline_does_not_order_name_a_sequential_and_it_builds(fake) -> None:
+    from palladion.timeline import Parallel, Wait
+
+    def played(ordered: bool, painted: bool = False):
+        num, h, _settle, _colour = _following()
+        if painted:
+            num.set_opacity(0.8)
+        first, second = num.animate.set_opacity(0.5), num.animate.set_opacity(0.9)
+        scene = Scene(fps=30)
+        scene.add(num)
+        plays = Sequential(first, Wait(0.5), second) if ordered else Parallel(first.at(0.0), second.at(1.5))
+        scene.timeline = Sequential(plays, h.animate.set_value(0.1))
+        return scene
+
+    for painted in (False, True):  # a setter before them does not order them: the same refusal
+        with pytest.raises(DiagnosticError) as info:
+            played(ordered=False, painted=painted).to_wire()
+        e = info.value
+        assert e.code == "MANIM_FORM_UNSUPPORTED" and "`Sequential`" in str(e) and "`Wait`" in str(e), str(e)
+        assert "`num.set_opacity(a)`" not in str(e), str(e)  # no setter is named
+    played(ordered=True).to_wire()  # the remedy, as worded: one after the other, the gap a Wait
 
 
 def test_a_format_of_a_value_that_varies_names_a_following_decimal_number_and_it_builds(fake) -> None:

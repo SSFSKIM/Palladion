@@ -418,17 +418,40 @@ def _ends_apart(compiler, w, props, slots) -> tuple[list, list]:
 
 
 def _known_end(compiler, w, unknown, slots, props) -> str:
-    """What makes the end of `w` on the slots known at compile, for the properties
-    `unknown`: the paint each glyph holds before it, where that is what the compile cannot
-    read; else `w`'s own end, which its rate decides."""
-    starts = any(_end_of(compiler, w, slots[nid].node, prop, exprs=True)[1] is None
-                 for prop in unknown for nid in props[prop])
+    """What makes the end of `w` on the slots known at compile, for the properties `unknown`
+    (its first cause, in this order): another animation writing them that the timeline does
+    not order against `w`, which a `Sequential` orders; an earlier animation of them whose end
+    the compile cannot read; a base it cannot read, which a setter on the whole number gives
+    (`_SETTERS`, for a property that has one); else `w`'s own end, which its rate decides."""
+    pairs = [(prop, slots[nid].node) for prop in unknown for nid in props[prop]]
+    beside = [a for prop, node in pairs for by, _s, _e in compiler.beside(node, prop, at=w) for a in by]
+    if beside:
+        other = beside[0]
+        return (f"{_name(w)} at {_at(w)} and {_name(other)} at {_at(other)} both write its "
+                f"{', '.join(unknown)} at times the timeline does not order against each other (beside each "
+                "other in a `Parallel`, however they are pinned): play them one after the other in a "
+                "`Sequential`, in the order they run, with a `Wait` for any gap between them")
+    starts = [(prop, node) for prop, node in pairs if compiler.held(node, prop, at=w, exprs=True) is None]
     if starts:
-        return ("What each glyph holds before it is not known at compile (an earlier change the build "
-                "cannot read): give the number its paint before this animation with a number or one "
-                "expression for every glyph, as `num.set_opacity(a)` or `num.set_color(c)` does")
+        earlier = [r for prop, node in starts for r in compiler.written.get((id(node), prop), ())
+                   if r[0] is not w and w not in r[1]]
+        if earlier:
+            return (f"What each glyph holds before it is not known at compile: an earlier animation of its "
+                    f"{', '.join(dict.fromkeys(p for p, _ in starts))} ends where the build cannot read it. Give "
+                    "that animation a rate whose value at its end is a number, `rate_func=linear` or one of "
+                    "`palladion.rate`'s")
+        setters = [_SETTERS[p] for p in dict.fromkeys(p for p, _ in starts) if p in _SETTERS]
+        return ("What each glyph holds before it is not known at compile: give the number its "
+                f"{', '.join(dict.fromkeys(p for p, _ in starts))} before this animation with a number or one "
+                "expression for every glyph" + (f", as {' and '.join(dict.fromkeys(setters))} does" if setters else ""))
     return ("Its own end is not known at compile: give it a rate whose value at its end is a number, "
             "`rate_func=linear` or one of `palladion.rate`'s")
+
+
+# The setter on a whole number that gives every glyph one base value of a paint property.
+_SETTERS = {"fill_opacity": "`num.set_opacity(a)`", "stroke_opacity": "`num.set_opacity(a)`",
+            "opacity": "`num.set_opacity(a)`", "fill_color": "`num.set_color(c)`",
+            "stroke_color": "`num.set_color(c)`"}
 
 
 _COLOURS = ("fill_color", "stroke_color")

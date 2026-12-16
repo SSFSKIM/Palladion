@@ -2648,7 +2648,7 @@ class Compiler(PresenceMixin):
                 rate = _rate_on(clock, rate)
             clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, release=release, site=site)
             self._exprs(clip)
-            self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop),
+            self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop, clip),
                                begin=_tween_at(FROM_CURRENT if start is None else start, end, rate, c.prop, 0.0))
             return
         prop = getattr(type(node), c.prop)
@@ -2689,7 +2689,7 @@ class Compiler(PresenceMixin):
         if clock is not None:
             self._on_clock(clock, node, prop, clip, additive=bool(kw.get("additive")))
         self._clip_written(node, prop, (), None if release or kw.get("additive")
-                           else _tween_end(clip.start, clip.end, kw.get("rate"), prop),
+                           else _tween_end(clip.start, clip.end, kw.get("rate"), prop, clip),
                            begin=None if kw.get("additive") else _tween_at(clip.start, clip.end, kw.get("rate"), prop,
                                                                            0.0))
         return clip
@@ -3561,51 +3561,73 @@ def _about_out(q) -> bool:
             and all(isinstance(c, (int, float)) and c == 0 for c in q[:2]))
 
 
-def _tween_end(start, end, rate, prop: str):
+def _tween_end(start, end, rate, prop: str, clip=None):
     """`end(current)` of a tween clip: where the engine holds it, its value at its rate's end,
     `start + (end - start) · rate(1)` (`start` FROM_CURRENT reads the current value; no rate
     is linear). A turn (`rotation`) that stops short of its target is the engine's slerp,
-    not that blend: not known here (a TypeError, which `held` reads as None)."""
-    return _tween_at(start, end, rate, prop, 1.0)
+    not that blend: not known here (a TypeError, which `held` reads as None). With the clip
+    emitted (`clip`), its `symbolic` reads the end from the clip's own rate graph
+    (`_emitted_end`)."""
+    at = _tween_at(start, end, rate, prop, 1.0)
+    if clip is not None:
+        at.symbolic = lambda cur: _emitted_end(clip, prop, cur)
+    return at
 
 
 def _tween_at(start, end, rate, prop: str, p: float):
     """`value(current)` of a tween clip at linear progress `p` (0 or 1): `start + (end -
     start) · rate(p)`, as `_tween_end` reads its end; a turn is known only where the rate is
-    at one of its ends (0 or 1). Its `symbolic` reads a rate whose value there is an
-    expression (a rate that follows a value) as that expression, so the value is one too:
-    the expression reading of ends (`held(exprs=True)`), where the same start, target and
-    rate give one expression."""
-    def at(cur, symbolic: bool = False):
+    at one of its ends (0 or 1)."""
+    def at(cur):
         if rate is None:
             r = p
         else:
-            v = rate(p)
-            got = _numbers(v, 1)
-            if got is not None:
-                r = got[0]
-            elif symbolic and isinstance(v, X.Expr) and prop != "rotation":
-                r = v
-            else:
+            got = _numbers(rate(p), 1)
+            if got is None:
                 raise TypeError("a rate whose value there is not a number at compile")
-        s = cur if isinstance(start, FromCurrent) else start
-        s, e = (tuple(v) if isinstance(v, tuple) else (v,) for v in (s, end))
-        if isinstance(r, X.Expr):
-            return tuple(a + (b - a) * r for a, b in zip(s, e, strict=True))
+            r = got[0]
+        return _blend(cur, start, end, prop, r)
+
+    return at
+
+
+def _blend(cur, start, end, prop: str, r):
+    """`start + (end - start) · r` (`start` FROM_CURRENT reads `cur`), `r` a number or an
+    expression; a turn only at r = 0 or 1 (else the engine's slerp, a TypeError here)."""
+    s = cur if isinstance(start, FromCurrent) else start
+    s, e = (tuple(v) if isinstance(v, tuple) else (v,) for v in (s, end))
+    if isinstance(r, X.Expr):
         if prop == "rotation":
-            if r == 0.0:
-                return s
-            if r != 1.0:
-                raise TypeError("a turn stopped short of its target is a slerp")
-            return _turn_end(s, e)
-        if r == 1.0:
-            return e
+            raise TypeError("a turn under a rate that follows a value is a slerp")
+        return tuple(a + (b - a) * r for a, b in zip(s, e, strict=True))
+    if prop == "rotation":
         if r == 0.0:
             return s
-        return tuple(a + (b - a) * r for a, b in zip(s, e, strict=True))
+        if r != 1.0:
+            raise TypeError("a turn stopped short of its target is a slerp")
+        return _turn_end(s, e)
+    if r == 1.0:
+        return e
+    if r == 0.0:
+        return s
+    return tuple(a + (b - a) * r for a, b in zip(s, e, strict=True))
 
-    at.symbolic = lambda cur: at(cur, True)
-    return at
+
+def _emitted_end(clip, prop: str, cur):
+    """The end of tween `clip` read from what the engine evaluates: its start and target as
+    emitted, and its rate graph (`clip.rate`, the author's rate traced once, its first
+    output) with its progress at 1, folded to a number where nothing in it varies
+    (`minimum(1, 2 · p)` is 1 there), else the expression it is; then blended (`_blend`).
+    The expression reading of ends (`held(exprs=True)`): the same start, target and rate
+    give one expression."""
+    r = 1.0
+    if clip.rate is not None:
+        (r,) = X.substitute([clip.rate], {0: 1.0})
+        if isinstance(r, X.Expr) and not (r.has_time or r.has_runtime_input or r.has_param or r.has_loop):
+            r = float(r)
+        elif not isinstance(r, X.Expr):
+            r = float(r)
+    return _blend(cur, clip.start, clip.end, prop, r)
 
 
 def _turn_end(start, end) -> tuple:
