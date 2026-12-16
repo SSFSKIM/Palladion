@@ -23,9 +23,10 @@ if [[ $1 = sheets-build ]]; then
     sed -n '239,294p' "$w" > "$TMPDIR/draws.inc"
     exec nice -n 18 c++ -std=c++20 -O2 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic -I"$TMPDIR" "$d/sheets.cpp" -o "$TMPDIR/sheets"
 fi
-if [[ $1 = sheets || $1 = parity || $1 = quality || $1 = nocorner || $1 = unstitched || $1 = moments || $1 = product || $1 = weighted ]]; then
-    exec nice -n 18 "$TMPDIR/sheets" "$@"
-fi
+case "$1" in
+    sheets|parity|quality|nocorner|unstitched|moments|product|weighted|raster)
+        exec nice -n 18 "$TMPDIR/sheets" "$@" ;;
+esac
 if [[ $1 = build ]]; then
     exec nice -n 18 c++ -std=c++20 -O2 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic "$d/probe.cpp" -o "$b"
 fi

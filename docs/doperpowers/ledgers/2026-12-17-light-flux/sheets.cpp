@@ -143,7 +143,9 @@ struct Profile {
     vector<Mark> edges;
     int root=0;
 };
+#include "anchor.h"
 V onLight(V p,V a){return p+(a-p)*(H/a.z);}
+#include "bundle.h"
 bool covers(V a,V b) {
     double l=0,h=1;
     for(int k:{0,1}) {
@@ -157,7 +159,7 @@ bool covers(V a,V b) {
 }
 // Map the support of an emitter line segment back to the ground.
 // For every direction component the extrema occur at endpoint/corner pairs.
-void bin(const Scene& m,const Indexed& topo,array<Profile,S>& out,Work& w,bool narrow) {
+void bin(const Scene& m,const Indexed& topo,array<Profile,S>& out,Work& w,bool narrow,Anchor* anchor=nullptr) {
     for(int j=0;j<int(topo.mate.size());j++) {
         if(topo.mate[j]==Indexed::skip)continue;
         int faces[2]{j/3+1,topo.mate[j]};
@@ -171,6 +173,21 @@ void bin(const Scene& m,const Indexed& topo,array<Profile,S>& out,Work& w,bool n
             fixed+=f>0?s:-s;
         }
         if(!fixed&&!dynamic)continue;
+        if(anchor) {
+            int at=fixed;
+            if(dynamic) {
+                at=0;
+                for(int h=0;h<n;h++) {
+                    ++anchor->starts;
+                    auto f=faces[h];
+                    at+=(f>0?-1:1)*m.signs[abs(f)-1].sign(corner);
+                }
+            }
+            if(at){
+                auto link=topo.edge(j);
+                anchor->put(m.v[link.a],m.v[link.b],at);
+            }
+        }
         Bounds lightBounds;
         if(dynamic)++w.ambiguous;
         if(narrow&&dynamic&&n==2) {
@@ -216,9 +233,10 @@ void bin(const Scene& m,const Indexed& topo,array<Profile,S>& out,Work& w,bool n
             if(covers(onLight(p,a),onLight(p,b)))out[id].edges.push_back({int(j),jump});
         }
     }
+    if(anchor)anchor->finish(out);
     for(int i=0;i<S;i++) {
         auto& s=out[i];
-        s.root=m.layers(ground(i),corner,w.anchorBox,w.anchorTri);
+        if(!anchor)s.root=m.layers(ground(i),corner,w.anchorBox,w.anchorTri);
         long n=s.edges.size();
         w.segments+=n;w.nonempty+=n>0;w.peak=max(w.peak,n);
         w.profile+=n*sizeof(Profile::Mark)+2*sizeof(int);
@@ -294,7 +312,7 @@ struct Result {
     long queries=0,nonzero=0,layered=0,changed=0;
     double weighted=0;
 };
-int run(bool parity,bool stitch){
+int run(bool parity,bool stitch,bool raster){
     auto draws=model::scene();
     // Compare a fresh BVH on every request with the same silhouette reused
     // for the edited opacity and a new set of samples. Store one draw at
@@ -305,6 +323,7 @@ int run(bool parity,bool stitch){
     for(size_t d=0;d<draws.size();d++) {
         const auto& draw=draws[d];
         Work w,wide;
+        array<long,6> bundle{};
         Indexed topo(draw.mesh,w,stitch);
         cout<<"mate "<<d+6<<" bucketSteps "<<topo.steps-topo.seamTests
             <<" maxChain "<<topo.peak<<" remaining "<<topo.raw<<" seamCmp "<<topo.seamCmp
@@ -313,7 +332,10 @@ int run(bool parity,bool stitch){
         for(int k=0;k<count;k++) {
             Scene scene(draw,(49+k)/60.,w);
             array<Profile,S> active;
-            bin(scene,topo,active,w,true);
+            Anchor a;
+            bin(scene,topo,active,w,true,raster?&a:nullptr);
+            if(raster)cout<<"anchor "<<d+6<<" "<<k<<" signs "<<a.starts<<" edges "<<a.edges
+                <<" touchedRows "<<a.rows<<" visits "<<a.visits<<" updates "<<a.marks<<"\n";
             // AABB-only support control, same scene and site grid.
             array<Profile,S> other;
             bin(scene,topo,other,wide,false);
@@ -333,6 +355,12 @@ int run(bool parity,bool stitch){
                         r.queries++;r.nonzero+=actual[i]>0;r.layered+=actual[i]>1;
                     }
                     auto got=lookup(scene,topo,prof,p,q,w,parity);
+                    if(raster) {
+                        Bundle packet(scene.bvh,p,q);
+                        packet.visit();
+                        assert(packet.result==actual);
+                        packet.record(bundle);
+                    }
                     if(actual!=got) {
                         int i=0;while(i<K&&got[i]==actual[i])++i;
                         cerr<<"FAIL draw "<<d<<" pose "<<k<<" site "<<j<<" sample "<<i<<" truth "
@@ -347,7 +375,13 @@ int run(bool parity,bool stitch){
                 }
             }
         }
-        w.show("sheet"+to_string(d+6));wide.show("wide"+to_string(d+6));cout<<flush;
+        w.show("sheet"+to_string(d+6));wide.show("wide"+to_string(d+6));
+        if(raster){
+            cout<<"bundle "<<d+6<<" boxes tris setup tests active peak";
+            for(auto x:bundle)cout<<" "<<x;
+            cout<<"\n";
+        }
+        cout<<flush;
     }
     long packed=0,nonblack=0;
     for(int f=0;f<poses;f++)for(int j=0;j<S;j++){
@@ -379,6 +413,6 @@ int main(int argc,char** argv) {
     if(mode=="weighted")return moments(false,true);
     if(mode=="moments"||mode=="product")return moments(mode=="product");
     if(mode=="quality"||mode=="nocorner")return quality(mode=="nocorner");
-    if(mode!="parity"&&mode!="sheets"&&mode!="unstitched")return 2;
-    return run(mode=="parity",mode!="unstitched");
+    if(mode!="parity"&&mode!="sheets"&&mode!="unstitched"&&mode!="raster")return 2;
+    return run(mode=="parity",mode!="unstitched",mode=="raster");
 }
