@@ -68,14 +68,20 @@ def test_required_data_is_staged_and_binds_both_versions(name, sidecar, tmp_path
 
 
 def test_reference_shots_enter_delivery_at_their_full_length_in_one_origin():
-    from perf.c11 import revision, suite
+    from perf.c11 import evidence, revision, suite
     origins = set()
     for path in (suite.ROOT / "perf/c11/library").glob("*/source.json"):
         ref = json.loads(path.read_text())
         plan = revision.spec("mini", path.parent.name, "master-1080p")
-        case, = plan["cases"]
+        case, = evidence.make_plan(plan)["spec"]["cases"]
         assert case["project"] == ref["project"]
-        assert case["split"] == "development" and not case["project"].startswith("amc10-")
+        anchor = path.parent.name in {"unit_circle", "experiment", "discs", "formula"}
+        assert case["split"] == ("anchor" if anchor else "development")
+        assert not case["project"].startswith("amc10-")
+        if anchor:
+            for split in ("development", "holdout"):
+                with pytest.raises(ValueError, match="anchor"):
+                    evidence.make_plan(dict(plan, cases=[dict(case, split=split)]))
         assert (case["frames"], case["rate"]) == (ref["frames"], [ref["fps"], 1])
         key = case["project"], ref["scene"]
         assert key not in origins

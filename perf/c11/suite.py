@@ -115,7 +115,8 @@ def catalog(names):
         except (OSError, ValueError) as exc:
             gaps[name] = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
             continue
-        shots.append(dict(name=name, family=family, project=project, asset_family=asset,
+        split = "anchor" if project in evidence.ANCHORS else "development"
+        shots.append(dict(name=name, family=family, project=project, asset_family=asset, split=split,
                           features=features.split(), frames=frames, fps=fps, script=str(script.relative_to(ROOT)),
                           inputs=hashes, input_sha256=evidence.digest(hashes), edit=edit_name,
                           edit_sha256=evidence.digest([hashes, old, new]), visual_match=None))

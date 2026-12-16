@@ -1,4 +1,4 @@
-# Executable development shots
+# Executable development and anchor shots
 
 Use `tools/env python3 -B perf/c11/suite.py` to list the trusted inputs.
 `--check` builds and verifies each package and evaluates every frame;
@@ -51,7 +51,7 @@ the original *at the same position*. A new key can cover many positions.
 | discs | 2,280 | cutting plane opacity | 185 | 1,102 | 185 |
 | formula | 2,490 | shaded area opacity | 2,447 | 35 | 1,209 |
 | tetrahedron | 872 | electron lobe ink | 756 | 103 | 715 |
-| linearity | 2,394 | result box padding | 57 | 1,157 | 57 |
+| linearity | 2,394 | result highlight padding | 57 | 1,157 | 57 |
 | tangent | 2,400 | pulse scale | 47 | 666 | 24 |
 | mvt | 2,115 | point radius | 460 | 1,350 | 416 |
 | area_scale | 625 | square fill | 579 | 43 | 290 |
@@ -99,12 +99,16 @@ refusals and the clock adaptations. Neither is a new holdout.
   The late opacity edit changes a key before the first highlight has
   visible length; a changed frame key need not imply changed pixels.
 
-### Thirteen more development shots from SDK discovery
+### Thirteen more shots from SDK discovery
 
 These are adaptations of the owner's lessons, deliberately selected to
 exercise SDK gaps, **not** a random draw or replacements for unported
-panel entries. Count both disc-method scenes together and both determinant
-scenes together. All 13 are silent. Each `source.json` identifies the
+panel entries. **Four are anchor excerpts**: unit_circle, experiment,
+discs and formula share the three A1 master projects. Keep these out
+of both tuning and independent evaluation; results on them do not
+validate the full productions. The other nine are development shots;
+count both determinant scenes together. All 13 are silent.
+Each `source.json` identifies the
 input translation before packaging and the reference source and movie
 by SHA-256. Compare by position: the video packet counts agree with
 the built frame counts, and the largest departure of sorted presentation
