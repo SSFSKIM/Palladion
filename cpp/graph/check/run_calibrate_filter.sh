@@ -113,7 +113,14 @@ elif [ -f "$art" ] && grep -q '^end points=' "$art"; then
 else
   echo "run_calibrate_filter.sh: the artifact calibrate-filter-points.txt is $([ -f "$art" ] && echo incomplete || echo missing)" >&2
 fi
-[ "$rc" = 0 ] || { echo "run_calibrate_filter.sh: the binary exited $rc" >&2; exit 1; }
+refit="$(dirname "$bin")/graph-calibrate-refit"
+if [ "$rc" != 0 ]; then
+  # An overcharge failure records its verdict before the binary exits nonzero. A quiet after-read
+  # can expose that refusal, but must never release a passing row from a failed job.
+  if [ "$art_ok" = 1 ]; then "$refit" --guard-clear --refusal-only "$art" || :; fi
+  echo "run_calibrate_filter.sh: the binary exited $rc" >&2
+  exit 1
+fi
 grep -q "^\[       OK \] $filter " "$out/calibrate-filter.log" ||
   { echo "run_calibrate_filter.sh: $filter did not pass (a skip fails)" >&2; exit 1; }
 if grep -q '^calibrate-filter: not a measurement' "$out/calibrate-filter.log"; then
@@ -122,5 +129,5 @@ fi
 [ "${PLD_CALIBRATE_PREFLIGHT-}" != 1 ] || exit 0
 [ "$art_ok" = 1 ] || { echo "run_calibrate_filter.sh: no complete artifact, so no refit could run" >&2; exit 1; }
 # Until the quiet after-read and the job's own checks pass, even a pair of passing verdicts is pending.
-"$(dirname "$bin")/graph-calibrate-refit" --guard-clear "$art"
+"$refit" --guard-clear "$art"
 echo "run_calibrate_filter.sh: $(grep -c '^calibrate-filter point ' "$out/calibrate-filter.log") calibrate-filter points in calibrate-filter.log"

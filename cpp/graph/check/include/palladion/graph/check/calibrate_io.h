@@ -15,8 +15,8 @@
 //   pending run_id=<s>                          required in v3 just before end
 //   end points=<n>                              the sweep is complete; its checks may still be pending
 //   verdict run_id=<s> digest=<d> fit=<s> row=<d> covers=overcharge[,chain] status=passed|refused reason=<s>
-//   chain-verdict run_id=<s> digest=<d> fit=<s> row=<d> status=passed|refused reason=<s>
-//   guard-clear scope=sweep|chain digest=<d> verdict=<d>  after the corresponding verdict and a quiet after-read
+//   chain-verdict run_id=<s> digest=<d> fit=<s> row=<d> attempt=<32 lowercase hex> status=passed|refused reason=<s>
+//   guard-clear scope=sweep|chain [attempt=<32 lowercase hex>] digest=<d> verdict=<d>   attempt required for chain only
 //   refused when=after rule=R1|R2|preflight found=<s>   v2+, at most once, last: guard/preflight voids the
 //                                               measurement, overriding even two passing verdicts. No refit fits it.
 // Only v3 has verdicts, each at most once, newline-terminated. The sweep verdict names the fitted spec, whether
@@ -90,7 +90,7 @@ struct CalibrationArtifact {
   std::vector<SweepPoint> points;
   CalibrationStatus status;
   std::string sweep_digest, row_digest, row_name;
-  std::string sweep_verdict_digest, chain_verdict_digest;
+  std::string sweep_verdict_digest, chain_verdict_digest, chain_attempt;
   bool inline_chain = false, sweep_cleared = false, chain_cleared = false;
   std::optional<ArtifactRefusal> refused;  // version 2+'s `refused` line: no refit fits the artifact
   /// The sitting's notes (`# note <text>` comment lines: what it printed beside its points, such as the warm-up's
@@ -98,12 +98,19 @@ struct CalibrationArtifact {
   std::vector<std::string> notes;
 };
 
+/// A fresh 128-bit attempt id for each chain execution, even for retries on the same sweep and row.
+/// The inline writer generates it; a separate chain writer calls this once per verdict, never per clearance.
+std::string calibration_chain_attempt();
+
 /// Only after the wrapper's after-run GPU-quiet read succeeds, still inside the measurement lock:
 /// graph-calibrate-refit --guard-clear <artifact>         sweep, including its inline chain if run
 /// graph-calibrate-refit --guard-clear-chain <artifact>   separate chain job, after appending its own verdict
+/// If the binary failed but the after-read was quiet, insert --refusal-only before <artifact> and keep
+/// the job failure: this exposes a recorded negative result without authorizing a passing verdict.
 /// A failed after-read appends refused instead. A direct or interrupted v3 sitting without a matching
 /// clearance remains pending, even if the verdicts pass. A separate chain needs both jobs' clearances.
-bool clear_calibration_guard(const std::string& path, bool chain_only = false, std::string* error = nullptr);
+bool clear_calibration_guard(const std::string& path, bool chain_only = false, std::string* error = nullptr,
+                             bool refusal_only = false);
 
 /// The `refused` line a refused run appends after the end line (the guard writes the same text in shell).
 std::string calibration_refused_line(const ArtifactRefusal& r);
