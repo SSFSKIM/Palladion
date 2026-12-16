@@ -47,7 +47,8 @@ Run chunk_run(const ChunkKernels& k, const ChunkRun& c, const std::string& name,
   const std::uint64_t bound = chunk_bound_ns(k, c.width, c.rows);
   if (!bound) {
     if (error)
-      *error = name + ": a chunk of " + std::to_string(c.width) + "x" + std::to_string(c.rows) + " is above dispatch_ns's ceiling " +
+      *error = name + ": a chunk of " + std::to_string(c.width) + "x" + std::to_string(c.rows) + " is above dispatch_ns's ceiling of " +
+               std::to_string(kDispatchNsCeiling / 1'000'000) + " ms " +
                "at this kernel's figure (at most " + std::to_string(chunk_rows_ceiling(k, c.width)) + " rows)";
     return r;
   }

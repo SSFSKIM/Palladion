@@ -229,8 +229,8 @@ std::string head_of(std::span<const NamedSpec> specs) {
 
 std::string end_line(std::size_t points) { return "end points=" + std::to_string(points) + "\n"; }
 
-/// The rules an AFTER read voids a run on (cpp/graph/check/gpu_quiet.sh): R1 and R2; R3 never refuses after.
-bool parse_rule(std::string_view v) { return v == "R1" || v == "R2"; }
+/// The rules an AFTER read voids a run on (cpp/graph/check/gpu_quiet.sh): R1 and R2; or the preflight itself after its samples.
+bool parse_rule(std::string_view v) { return v == "R1" || v == "R2" || v == "preflight"; }
 
 /// "" where the point's facts allow its eligibility; else why not, by name.
 std::string eligibility_contradiction(const SweepPoint& p) {
@@ -349,7 +349,7 @@ bool append_calibration_note(const std::string& path, const std::string& text, s
   return ok && closed;
 }
 
-bool CalibrationArtifactWriter::close(std::string* error) {
+bool CalibrationArtifactWriter::close(std::string* error, const std::optional<ArtifactRefusal>& refusal) {
   if (!f_) {
     if (error) *error = "the writer is not open";
     return false;
@@ -359,7 +359,8 @@ bool CalibrationArtifactWriter::close(std::string* error) {
     if (error) *error = "an earlier write failed: the artifact is left without its end line";
     return false;
   }
-  const bool ok = std::fputs(end_line(points_).c_str(), f_) >= 0;
+  const std::string end = end_line(points_) + (refusal ? calibration_refused_line(*refusal) : "");
+  const bool ok = std::fputs(end.c_str(), f_) >= 0;
   const bool closed = std::fclose(f_) == 0;
   f_ = nullptr;
   if (!(ok && closed) && error) *error = "the artifact's end does not write";
@@ -569,7 +570,9 @@ CostCalibration refit_calibration(const CalibrationArtifact& a, const std::strin
   std::size_t times = 0;
   for (const NamedSpec& n : a.specs)
     if (n.name == name) recorded = &n, ++times;
-  if (a.refused)
+  if (a.refused && a.refused->rule == "preflight")
+    why = "the preflight refused the sitting: " + a.refused->found;
+  else if (a.refused)
     why = "the run was refused by the GPU-quiet guard " + a.refused->when + " it measured: " + a.refused->rule + ": " +
           a.refused->found;
   else if (!recorded) why = "no spec named " + name + " is recorded";

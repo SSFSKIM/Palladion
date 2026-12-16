@@ -444,7 +444,7 @@ RunJudgement judge_chain(const Exec& ex, const RunChain& ch, std::string name, s
   r.bracket_only = [calibration](const Work& w) {
     return calibration ? w.implementation == "g.run.filter" : w.implementation.rfind("g.run.", 0) == 0;
   };
-  // TODO(keepawake merge): if (calibration) r.awake = calibration->awake;
+  if (calibration) r.awake = calibration->awake;
   std::vector<std::vector<RunTime>> executions(kTimingWarmups + kTimingRepeats);
   for (auto& runs : executions) {
     RunJudgement failure;
@@ -457,7 +457,7 @@ RunJudgement judge_chain(const Exec& ex, const RunChain& ch, std::string name, s
           EXPECT_LE(count, kCalibrationMaxCommits) << r.name;
           calibration->max_commits = std::max(calibration->max_commits, count);
         }
-        // TODO(keepawake merge): if (t.handover_ns) calibration->handovers_ns.push_back(*t.handover_ns);
+        if (t.handover_ns) calibration->handovers_ns.push_back(*t.handover_ns);
       }
       runs.insert(runs.end(), t.runs.begin(), t.runs.end());
     };

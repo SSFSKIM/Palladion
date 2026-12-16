@@ -1,0 +1,64 @@
+// The calibration queue form. A lane sets InstanceContext::empty_bracket and ::handover_bracket,
+// records its measured unit, then calls KeepAwake::execute. run_times returns the hand-over separately;
+// the unit's empty pair is still B. Nothing here depends on a particular lane's registry or shaders.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+
+#include "palladion/gpu/gpu.h"
+
+namespace palladion::graph::check {
+
+inline constexpr std::size_t kPreflightExecutions = 50;
+struct AwakeSample {
+  std::uint64_t handover_ns = 0, empty_ns = 0, work_ns = 0;
+};
+
+struct Preflight {
+  std::string verdict;
+  std::uint64_t floor_ns = 0;
+  double empty_median_ns = 0;
+  std::size_t within = 0;
+};
+
+/// At least 95% within 20 us of this point's own floor; the median of its empty pairs strictly below 10 us.
+Preflight judge_preflight(std::span<const AwakeSample> samples);
+
+struct SubmissionArm {
+  std::uint32_t submissions = 0;
+  std::uint64_t wall_ns = 0;  // first submit (filler included) to measured completion, no recording or reading
+  bool answered = false;    // all six intervals were readable after clean completion
+  AwakeSample sums;           // sums over the same tiny segments, by bracket
+};
+
+class KeepAwake {
+ public:
+  /// Warm once before starting the sitting. settle is for a trace device that needs its driver to advance it.
+  explicit KeepAwake(gpu::Device& device, std::function<void()> settle = {});
+
+  /// Records the unbracketed filler, submits both in immediate succession, waits on the measured one.
+  /// Returns its serial, zero on failure. The caller owns the measured frame, recording and pipelines.
+  gpu::Serial execute(std::span<const gpu::SegmentRef> measured, std::string& error) const;
+
+  /// The same filler alone: wall time including admission, recording, submission, wait and release.
+  std::uint64_t filler_wall_ns(std::string& error) const;
+  std::uint32_t rounds() const { return rounds_; }
+
+  /// Report only: two segments with six stamps each (the most that fit in a single submission), queued
+  /// separately or together behind the same filler. No idle, recording or wait between segments.
+  SubmissionArm submission_arm(bool separate, std::string& error) const;
+
+ private:
+  gpu::Serial launch(std::span<const gpu::SegmentRef> measured, bool separate, std::uint64_t* wall_ns,
+                     std::string& error) const;
+  gpu::Device& device_;
+  std::function<void()> settle_;
+  std::shared_ptr<gpu::Pipeline> pipeline_;
+  std::uint32_t rounds_;
+};
+
+}  // namespace palladion::graph::check
