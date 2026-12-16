@@ -246,13 +246,24 @@ struct Grammar {
 
 #include "volume.h"
 
-static L dirty(const Pixels& a,const Pixels& b,int w,int h) {
-  L n=0;
+// Cost the immutable 4x4 picture layout of 3707c1524 on our own packed output.
+// A page changes iff a logical tile does: new nonuniform tiles never alias.
+static L dirty(const Pixels& a,const Pixels& b,int w,int h,L* book=nullptr) {
+  L n=0, tiles=0;
+  int cols=(w+31)/32;
+  vector<uint8_t> pages(cols*((h+31)/32));
   for(int y=0;y<h;y+=4) for(int x=0;x<w;x+=4) {
-    bool d=false;
-    for(int j=y;j<y+4;++j) d|=!equal(a.begin()+j*w+x,a.begin()+j*w+x+4,b.begin()+j*w+x);
+    bool d=a.empty();
+    for(int j=y;j<y+4 && !d;++j) d=!equal(a.begin()+j*w+x,a.begin()+j*w+x+4,b.begin()+j*w+x);
     n+=d;
+    if(d && book) {
+      pages[y/32*cols+x/32]=1;
+      bool uniform=true;
+      for(int j=y;j<y+4;++j) for(int k=x;k<x+4;++k) uniform &= b[j*w+k]==b[y*w+x];
+      tiles+=!uniform;
+    }
   }
+  if(book) *book+=pages.size()*4+256*count(pages.begin(),pages.end(),1)+64*tiles;
   return n;
 }
 static void check(List& l,int w,int h,vector<U> frames,const char* name) {
@@ -334,6 +345,7 @@ static void check(List& l,int w,int h,vector<U> frames,const char* name) {
   assert(mismatch && editCount==frames.size() && localExpr==c.localExpr);
   cout<<"localDictB="<<localBytes<<" maxLocalDictB="<<maxLocalBytes<<" localStackTotal="<<localStacks
       <<" localExprTotal="<<localExpr<<endl;
+  L history=0, newRows=0;
   for(U pos=0;pos<frames.size();++pos) {
     for(int y=0;y<h;++y) {
       auto& row=g.bank[g.address[pos][y]];
@@ -342,17 +354,19 @@ static void check(List& l,int w,int h,vector<U> frames,const char* name) {
       for(size_t i=0;i<row.end.size();++i) raw.append(row.end[i],base[row.token[i]]);
       c.rawRuns+=raw.end.size();
       if(raw==lastRow[y]) c.rawSaved+=raw.end.size();
+      else ++newRows;
       lastRow[y]=move(raw);
     }
-    if(pos) c.adjacentTiles+=dirty(prev,got,w,h);
-    else c.adjacentTiles+=w*h/16;
+    c.adjacentTiles+=dirty(prev,got,w,h,&history);
     prev=got;
   }
   rusage usage{}; getrusage(RUSAGE_SELF,&usage);
   cout<<"checkedB="<<8ull*w*h*frames.size()<<" stalePixels="<<mismatch
       <<" editTiles="<<c.revisionTiles<<" adjacentTilesInclCold="<<c.adjacentTiles
       <<" allTiles="<<L(w)*h*frames.size()/16<<" finalRuns="<<c.rawRuns
-      <<" savedRuns="<<c.rawSaved<<" processHighKiB="<<usage.ru_maxrss<<endl;
+      <<" savedRuns="<<c.rawSaved<<" historyB="<<history
+      <<" rawSpanB="<<4*(1+frames.size()*h+newRows)+6*(c.rawRuns-c.rawSaved)
+      <<" processHighKiB="<<usage.ru_maxrss<<endl;
 }
 
 void witness() {
