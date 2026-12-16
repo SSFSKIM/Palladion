@@ -135,6 +135,28 @@ def test_an_edge_anchor_under_a_play_that_resizes_its_object_is_refused():
     assert "changes what Manim draws" in text
 
 
+def test_an_edge_anchor_under_a_reveal_is_refused_and_the_remedy_builds():
+    """`.always.next_to` under Create (the shape the freeze's tests used to build): refused,
+    and the one remedy, applied as worded, builds."""
+    from palladion import Create
+
+    label, sq = anchored()
+    with pytest.raises(DiagnosticError) as got:
+        scene(label, sq, middle=[Create(sq, run_time=1)]).to_wire()
+    assert got.value.code == CODE
+    text = str(got.value)
+    assert re.search(
+        r"<Square key='sq'> follows through \.always\.next_to\(\.\.\.\) at test_follow_copies\.py:\d+, which places "
+        r"it by an edge of its own box, and Create at test_follow_copies\.py:\d+ reshapes it while it plays\. Manim "
+        r"runs the follow on the play's copies of <Square key='sq'>, each placed by its own edge, so <Square "
+        r"key='sq'> stays at that edge through the play; this build would keep the offset \.always\.next_to gave "
+        r"<Square key='sq'>'s shape before the play, so Square\['sq'\]'s translation would part from Manim's\. "
+        r"Fix: Put SuspendUpdating\(obj\) before the play and ResumeUpdating\(obj\) after it\. This changes what "
+        r"Manim draws too", text), text
+    label, sq = anchored()
+    scene(label, sq, middle=[SuspendUpdating(sq), Create(sq, run_time=1), ResumeUpdating(sq)]).to_wire()
+
+
 def test_the_remedy_as_worded_builds_and_draws_the_play_alone(pld_ir, tmp_path):
     """SuspendUpdating before, ResumeUpdating after: Manim's copies are born suspended and draw
     Indicate alone about the centre (measured equal to the release on every frame)."""
