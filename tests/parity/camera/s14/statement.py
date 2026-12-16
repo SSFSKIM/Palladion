@@ -21,12 +21,13 @@ kept for every frame):
 - `ink_iou`: the intersection over union of the two ink masks (luma above 96);
 - `ink_ratio`: our ink's sum over Manim's (the fade's progress agrees when it is near 1);
 - `shift_px`: our ink centroid less Manim's, (x, y) in pixels;
-- `aligned_iou`, `aligned_mean_abs` (bands only): the same after our band is moved by the
-  whole pixels nearest `-shift_px`, so a band placed a few pixels off (its neighbours'
-  sizes move it) still shows how its own glyphs agree.
+- `aligned_iou`, `aligned_mean_abs`, `aligned_by` (bands only): the same with our band moved
+  by the whole pixels, within 4 either way, that give the best IoU, so a band placed a few
+  pixels off (its neighbours' sizes move it) still shows how its own glyphs agree.
 
-DIR receives `statement.json`, and per frame our PNG, Manim's and a difference image (each
-channel's absolute difference times 4). Nothing is judged pass or fail: the numbers are the
+DIR receives `statement.json`; our PNG and a greyscale difference image (the largest
+channel's absolute difference, times 4) for frames 0 and 20; and a quarter-size preview of
+ours for every frame. Manim's frames are the blob's, not copied back. Nothing is judged pass or fail: the numbers are the
 evidence the 2b note asks for. Exit 0 when every frame rendered and compared."""
 
 from __future__ import annotations
@@ -110,14 +111,18 @@ def compare(ours: np.ndarray, theirs: np.ndarray) -> dict:
     return out
 
 
-def band(ours: np.ndarray, theirs: np.ndarray, r0: int, r1: int, pad: int = 12) -> dict:
+def band(ours: np.ndarray, theirs: np.ndarray, r0: int, r1: int, pad: int = 8, reach: int = 4) -> dict:
     out = {"rows": [r0, r1], **compare(ours[r0:r1], theirs[r0:r1])}
-    if out["shift_px"] is not None:
-        dx, dy = (int(round(-v)) for v in out["shift_px"])
-        a0, a1 = max(r0 - pad, 0), min(r1 + pad, ours.shape[0])
-        moved = np.roll(np.roll(ours[a0:a1], dy, axis=0), dx, axis=1)
-        got = compare(moved, theirs[a0:a1])
-        out["aligned_iou"], out["aligned_mean_abs"] = got["ink_iou"], got["mean_abs"]
+    a0, a1 = max(r0 - pad, 0), min(r1 + pad, ours.shape[0])
+    best = None
+    for dy in range(-reach, reach + 1):
+        for dx in range(-reach, reach + 1):
+            # the window's own rows wrap: its pad (wider than the reach) holds no other band's ink
+            got = compare(np.roll(np.roll(ours[a0:a1], dy, axis=0), dx, axis=1), theirs[a0:a1])
+            if got["ink_iou"] is not None and (best is None or got["ink_iou"] > best[0]["ink_iou"]):
+                best = (got, [dx, dy])
+    if best is not None:
+        out["aligned_iou"], out["aligned_mean_abs"], out["aligned_by"] = best[0]["ink_iou"], best[0]["mean_abs"], best[1]
     return out
 
 
@@ -143,17 +148,20 @@ def main() -> int:
             if got != MANIM_SHA256[k]:
                 raise SystemExit(f"s14 statement: Manim's frame {k} is {got}, not the recorded {MANIM_SHA256[k]}")
             theirs[k] = measure.read_png(png)
-            shutil.copy(png, out / f"manim-{k:04d}.png")
         package = C.build(scratch / "pkg", env, True)
         render = C.render_gpu if a.renderer == "gpu" else C.render_cpu
         regions = bands(luma(theirs[0]) > 96)
         rows = []
         for k in FRAMES:
-            png = out / f"ours-{k:04d}.png"
+            png = scratch / f"ours-{k:04d}.png"
             render(package, k, png, env)
             ours = measure.read_png(png)
-            diff = np.clip(np.abs(ours[:, :, :3].astype(np.int32) - theirs[k][:, :, :3].astype(np.int32)) * 4, 0, 255)
-            measure.write_png(out / f"diff-{k:04d}.png", diff.astype(np.uint8))
+            C.preview(png, out / f"preview-{k:04d}.png")
+            if k in (0, 20):
+                shutil.copy(png, out / png.name)
+                diff = np.abs(ours[:, :, :3].astype(np.int32) - theirs[k][:, :, :3].astype(np.int32)).max(axis=2)
+                grey = np.clip(diff * 4, 0, 255).astype(np.uint8)
+                measure.write_png(out / f"diff-{k:04d}.png", np.repeat(grey[:, :, None], 3, axis=2))
             row = {"frame": k, "whole": compare(ours, theirs[k]),
                    "bands": [band(ours, theirs[k], r0, r1) for r0, r1 in regions]}
             rows.append(row)
