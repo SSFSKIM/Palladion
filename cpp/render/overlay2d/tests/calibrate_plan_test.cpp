@@ -669,7 +669,8 @@ TEST(Overlay2dCalibratePlan, TheSeparateArmNeverDeclaresACalibratedRow) {
   const graph::check::PlanRecovery r = recover(sitting());
   ASSERT_EQ(r.fit.provenance, graph::Cost::Provenance::Calibrated) << r.fit.refusal;
   graph::Cost row = r.fit.envelope;
-  if (row.swept.empty()) row.swept = {{"unit", 1, 1u << 20}};  // a production row's swept range
+  if (row.swept.empty()) row.swept = {{"unit", 1, 1u << 20}};  // a production row's swept ranges
+  if (!row.swept_run) row.swept_run = graph::Cost::RunRange{1, 1u << 20};
   // A production row carries its provisional terms (Cost::provisional, required with Calibrated): here twice the fit's.
   graph::Cost::Terms twice{graph::Cost::Fs::fs(2 * row.fixed.value()), graph::Cost::Fs::fs(2 * row.unit.value()), row.counts};
   for (graph::Cost::CountPrice& c : twice.counts) c.price = graph::Cost::Fs::fs(2 * c.price.value());
@@ -695,7 +696,7 @@ TEST(Overlay2dCalibratePlan, TheSeparateArmNeverDeclaresACalibratedRow) {
     EXPECT_EQ(cost->dispatches, form_dispatches(form));
     EXPECT_EQ(cost->provenance, fused ? graph::Cost::Provenance::Calibrated : graph::Cost::Provenance::Provisional);
     EXPECT_EQ(cost->swept.empty(), !fused);
-    EXPECT_EQ(cost->swept_run.has_value(), fused && row.swept_run.has_value());
+    EXPECT_EQ(cost->swept_run.has_value(), fused);
     if (!fused) {
       EXPECT_EQ(cost->fixed, row.provisional->fixed);
       EXPECT_EQ(cost->unit, row.provisional->unit);
