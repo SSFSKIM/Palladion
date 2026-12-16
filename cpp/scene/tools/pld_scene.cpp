@@ -50,7 +50,8 @@
 //       taken after the first worker's run. --production-only times production alone in a process that
 //       opens nothing of N1 (property 5's floor), and prints only that. --order random is random access
 //       (the same frames asked of both sides); with --every-step and --no-memo it is the floor.
-//   pld-scene threads <package> [--steps n] [--threads 1,2,4,...] [--frames a:b]
+//   pld-scene threads <package> [--steps n] [--threads 1,2,4,...] [--frames a:b] [--counters local|shared]
+//                     [--laps n] [--open shared|per-worker]
 //       Frames a second as threads rise, production beside N1, everything made before the clock;
 //       each worker's memo counts (threads_cmd, below).
 //   pld-scene reruns <package> [--steps n] [--frames a:b]
@@ -947,7 +948,7 @@ std::string memo_json(const scene::MemoCounts& m) {
 /// Runs `body(lane)` on `lanes` threads released together once every one has started, and returns
 /// the wall time from the release to the last one's end (ms). Lane 0 runs on the calling thread.
 template <class Body>
-double released_together(std::uint32_t lanes, Body&& body) {
+double released_together(std::uint32_t lanes, Body&& body, std::chrono::steady_clock::time_point* release = nullptr) {
   using Clock = std::chrono::steady_clock;
   std::atomic<std::uint32_t> ready{0};
   std::atomic<bool> go{false};
@@ -962,6 +963,7 @@ double released_together(std::uint32_t lanes, Body&& body) {
   for (std::uint32_t k = 1; k < lanes; ++k) threads.emplace_back(lane, k);
   while (ready.load() + 1 < lanes) std::this_thread::yield();
   const auto t0 = Clock::now();
+  if (release) *release = t0;
   go.store(true, std::memory_order_release);
   body(0);
   ends[0] = Clock::now();
@@ -979,6 +981,11 @@ double released_together(std::uint32_t lanes, Body&& body) {
 /// snapshot with ir::frame_key, N1's describe. Per worker: its frames, scene copies, steps run and
 /// each memo's made, hits, misses and evictions. A frame refused on either side is counted and the
 /// run prints "complete": false and exits 1. Untimed figures from a steady clock.
+/// Diagnostics of N1's side: --counters shared keeps each lane's frame counts in adjacent slots of one
+/// vector as M4's slices ran (default local: lane-local, published at the lane's end); --laps n runs
+/// each lane's block n times (frames a second count every lap; a lane's "us" splits its start after
+/// the release, its first frame, its first lap and its end); --open per-worker gives each worker a
+/// scene opened on its own in place of one shared scene.
 int threads_cmd(const Args& a) {
   if (a.pos.empty()) return 2;
   const auto bytes = read(a.pos[0]);
@@ -1003,6 +1010,12 @@ int threads_cmd(const Args& a) {
   if (last <= first) return 2;
   const std::uint32_t steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
   const std::uint32_t cores = std::max(1u, std::thread::hardware_concurrency());
+  // Diagnostics of N1's scaling (C12's writer, 2026-12-16; untimed): where each lane's counters live,
+  // laps of each lane's block after the first, and one opened scene per worker against one shared.
+  const bool shared_counters = a.get("--counters", "local") == "shared";
+  const std::uint32_t laps = std::uint32_t(std::stoul(a.get("--laps", "1")));
+  const bool scene_per_worker = a.get("--open", "shared") == "per-worker";
+  if (laps == 0) return 2;
   std::vector<std::uint32_t> counts;
   {
     const std::string list = a.get("--threads", "");
@@ -1021,8 +1034,10 @@ int threads_cmd(const Args& a) {
   const auto block = [&](std::uint32_t lanes, std::uint32_t k) {
     return std::pair<std::int64_t, std::int64_t>{first + n * k / lanes, first + n * (k + 1) / lanes};
   };
-  std::printf("{\"package\": \"%s\", \"steps\": %u, \"frames\": %lld, \"cores\": %u, \"deal\": \"blocks\"}\n",
-              a.pos[0].c_str(), steps, static_cast<long long>(n), cores);
+  std::printf("{\"package\": \"%s\", \"steps\": %u, \"frames\": %lld, \"cores\": %u, \"deal\": \"blocks\", "
+              "\"counters\": \"%s\", \"laps\": %u, \"open\": \"%s\"}\n",
+              a.pos[0].c_str(), steps, static_cast<long long>(n), cores, shared_counters ? "shared" : "local", laps,
+              scene_per_worker ? "per-worker" : "shared");
   bool complete = true;
   std::uint64_t sink = 0;
   for (std::size_t ci = 0; ci < counts.size(); ++ci) {
@@ -1050,14 +1065,24 @@ int threads_cmd(const Args& a) {
     }
     // N1: the scene opened afresh, a worker per thread, made before the clock.
     ir::Diagnostics od;
-    const auto opened = scene::OpenedScene::open(*bytes, od);
-    if (!opened) {
-      std::fprintf(stderr, "pld-scene: %s", messages(od).c_str());
-      return 1;
+    std::vector<std::shared_ptr<const scene::OpenedScene>> scenes;
+    for (std::uint32_t k = 0; k < (scene_per_worker ? lanes : 1u); ++k) {
+      scenes.push_back(scene::OpenedScene::open(*bytes, od));
+      if (!scenes.back()) {
+        std::fprintf(stderr, "pld-scene: %s", messages(od).c_str());
+        return 1;
+      }
     }
     std::vector<scene::Worker> workers;
-    for (std::uint32_t k = 0; k < lanes; ++k) workers.emplace_back(opened);
+    for (std::uint32_t k = 0; k < lanes; ++k) workers.emplace_back(scenes[scene_per_worker ? k : 0]);
     std::vector<std::uint64_t> n1_refused(lanes, 0), n1_frames(lanes, 0), n1_sink(lanes, 0);
+    // Per lane, from the release (lane-local, published once at the lane's end): its start, its first
+    // frame's end, its first lap's end, its last lap's end (us).
+    struct LaneTimes {
+      double start = 0, first = 0, lap1 = 0, end = 0;
+    };
+    std::vector<LaneTimes> lane_times(lanes);
+    std::chrono::steady_clock::time_point release{};
     const auto run_prod = [&] {
       return released_together(lanes, [&](std::uint32_t k) {
         Prod& p = *prods[k];
@@ -1077,18 +1102,33 @@ int threads_cmd(const Args& a) {
     };
     const auto run_n1 = [&] {
       return released_together(lanes, [&](std::uint32_t k) {
+        using Clock = std::chrono::steady_clock;
+        const auto us = [&](Clock::time_point t) { return std::chrono::duration<double, std::micro>(t - release).count(); };
+        LaneTimes lt;
+        lt.start = us(Clock::now());
         const auto [b, e] = block(lanes, k);
-        for (std::int64_t f = b; f < e; ++f) {
-          ir::Diagnostics x;
-          const auto desc = workers[k].describe(f, steps, x);
-          if (!desc) {
-            ++n1_refused[k];
-            continue;
+        std::uint64_t refused_k = 0, frames_k = 0, sink_k = 0;
+        for (std::uint32_t lap = 0; lap < laps; ++lap) {
+          for (std::int64_t f = b; f < e; ++f) {
+            ir::Diagnostics x;
+            const auto desc = workers[k].describe(f, steps, x);
+            if (!desc) {
+              if (shared_counters) ++n1_refused[k]; else ++refused_k;
+            } else if (shared_counters) {
+              ++n1_frames[k];
+              n1_sink[k] += desc->digest.bytes[0];
+            } else {
+              ++frames_k;
+              sink_k += desc->digest.bytes[0];
+            }
+            if (lap == 0 && f == b) lt.first = us(Clock::now());
           }
-          ++n1_frames[k];
-          n1_sink[k] += desc->digest.bytes[0];
+          if (lap == 0) lt.lap1 = us(Clock::now());
         }
-      });
+        lt.end = us(Clock::now());
+        if (!shared_counters) n1_refused[k] = refused_k, n1_frames[k] = frames_k, n1_sink[k] = sink_k;
+        lane_times[k] = lt;
+      }, &release);
     };
     double prod_ms = 0, n1_ms = 0;
     const bool n1_first = ci % 2 == 1;
@@ -1112,6 +1152,10 @@ int threads_cmd(const Args& a) {
                     k ? ", " : "", static_cast<unsigned long long>(n1_frames[k]),
                     static_cast<unsigned long long>(c.scene_copies), static_cast<unsigned long long>(c.steps_run));
       per += buf;
+      const LaneTimes& lt = lane_times[k];
+      std::snprintf(buf, sizeof buf, "\"us\": {\"start\": %.3f, \"first\": %.3f, \"lap1\": %.3f, \"end\": %.3f}, ",
+                    lt.start, lt.first, lt.lap1, lt.end);
+      per += buf;
       per += "\"geometry\": " + memo_json(c.geometry) + ", \"narrow\": " + memo_json(c.narrow) +
              ", \"cut\": " + memo_json(c.cut) + ", \"lattice\": " + memo_json(c.lattice) + "}";
     }
@@ -1121,7 +1165,7 @@ int threads_cmd(const Args& a) {
         "\"refused\": {\"production\": %llu, \"n1\": %llu}, \"frames_done\": {\"production\": %llu, \"n1\": %llu}, "
         "\"complete\": %s,\n \"workers\": [%s]}\n",
         lanes, n1_first ? "n1" : "production", prod_ms, n1_ms, prod_ms > 0 ? double(n) * 1e3 / prod_ms : 0.0,
-        n1_ms > 0 ? double(n) * 1e3 / n1_ms : 0.0, n1_ms > 0 ? prod_ms / n1_ms : 0.0,
+        n1_ms > 0 ? double(n) * laps * 1e3 / n1_ms : 0.0, n1_ms > 0 ? prod_ms * laps / n1_ms : 0.0,
         static_cast<unsigned long long>(prod_refused), static_cast<unsigned long long>(refused),
         static_cast<unsigned long long>(prod_frames), static_cast<unsigned long long>(frames),
         row_complete ? "true" : "false", per.c_str());
