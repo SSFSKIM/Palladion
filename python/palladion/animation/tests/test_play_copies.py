@@ -674,13 +674,14 @@ BUILT = {
 
 
 def apart(case) -> float:
-    """How far the release's live frames are from its held ones (box and paint, every frame),
-    or 1 where presence or the members differ."""
+    """How far the release's live frames are from its held ones (box and paint, every frame,
+    every watched object), or 1 where presence or the members differ."""
     out = 0.0
-    for (live,), (held,) in zip(case["frames"], case["held"], strict=True):
-        if live[2:] != held[2:]:
-            return 1.0
-        out = max(out, float(np.max(np.abs(np.r_[live[0], live[1]] - np.r_[held[0], held[1]]))))
+    for lives, helds in zip(case["frames"], case["held"], strict=True):
+        for live, held in zip(lives, helds, strict=True):
+            if live[2:] != held[2:]:
+                return 1.0
+            out = max(out, float(np.max(np.abs(np.r_[live[0], live[1]] - np.r_[held[0], held[1]]))))
     return out
 
 
@@ -830,3 +831,43 @@ def test_a_still_following_number_rotated_is_refused():
     with _numbers():
         d, top, t = _following("DecimalNumber")
         refused(scene(top, t, timeline=Sequential(d.animate(run_time=1).rotate(0.5))))
+
+
+def _s06(cleared: bool, moving: bool = False, clock=None):
+    """ladderval-u1c02-elimination S06_Singular.py:149's shape: three numbers following a tracker,
+    after its slide, each morphed to a digit in one play (Manim's `Transform`, written here
+    `ReplacementTransform`); with `cleared`, their updaters cleared first, as that scene does;
+    with `moving`, the tracker moving over the play."""
+    from palladion.tex import DecimalNumber, MathTex
+
+    c = keyed(ValueTracker(11.0), "c")
+    nums = [DecimalNumber(c.live.get_value(), num_decimal_places=1),
+            DecimalNumber(c.live.get_value(), num_decimal_places=1).shift(C.LEFT * 3),
+            DecimalNumber(c.live.get_value() - 3, num_decimal_places=1).shift(C.LEFT * 3 + C.DOWN)]
+    play = [ReplacementTransform(n, MathTex(digit).move_to(n), run_time=0.8) for n, digit in zip(nums, "303")]
+    if moving:
+        play.append(c.animate(run_time=0.8).set_value(1.0))
+    before = [ClearUpdaters(n) for n in nums] if cleared else []
+    return scene(c, *nums, clock=clock,
+                 timeline=Sequential(c.animate(run_time=1).set_value(3.0), *before, Parallel(*play), Wait(1)))
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
+@pytest.mark.parametrize("cleared", [True, False], ids=["cleared", "running"])
+def test_a_still_following_number_morphed_builds(cleared, clock):
+    """As the owner's scene writes it (its numbers' updaters cleared before the morph), the
+    release draws the play as the freeze does (`c_number_*_s06_cleared`: live and held agree,
+    every frame and after it). With the updaters left running it cannot draw it at all: each
+    start copy's `set_value` re-lays the digits the morph aligned to its target, and the
+    interpolation raises (`c_number_*_s06`). Builds either way; the tracker moving over the
+    morph is refused (ii)."""
+    rows = release()
+    for name in ("transform", "replacement"):
+        assert apart(rows[f"c_number_{name}_s06_cleared"]) <= 1e-9
+        assert rows[f"c_number_{name}_s06"]["raises"].startswith("ValueError: operands could not be broadcast")
+    with _numbers():
+        _s06(cleared, clock=clock).to_wire()
+    if not cleared:
+        with _numbers():
+            text = refused(_s06(False, moving=True, clock=clock))
+        assert "The follow reads " in text and "writes while the play may run" in text
