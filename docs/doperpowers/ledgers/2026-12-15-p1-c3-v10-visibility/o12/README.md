@@ -234,6 +234,13 @@ or rotate.
 - 19 [24] of those scenes reach the number through a group. The pinned `suspend_updating` is recursive by default,
   so the group's play suspends x too.
 
+**Since corrected (V5, 2026-12-16): 2 [2] refused, 61 [80] admitted.** S06_Singular is admitted. A Manim CE 0.20.1
+row on S06's own construction reads 0.0 between the live and the held number on all 26 frames of the 0.8 s play and
+the 0.4 s after it, for both `Transform` and `ReplacementTransform` of a following number whose tracker is still,
+so the build admits that case. Counting every Transform-family site as refused over-counted. On this population the
+build refuses 2 [2] scenes and 2 sites (S24_Knight:222 and S01_Hook:55), and admits 61 [80] scenes and 102 sites.
+The row and its test are on V5's copies-record branch.
+
 **ApplyMethod or MoveToTarget of a follower inside an AnimationGroup or LaggedStart** (V5's;
 `am_follow.py` → `am_follow.md`). A follower is any name with an add_updater, an always_redraw result, `.always` or
 f_always earlier in the same function and not ended between. The result is 0 [0] scenes, 0 sites. `ApplyMethod`
