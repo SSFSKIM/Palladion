@@ -303,7 +303,8 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
           EXPECT_EQ(again.fit[i].envelope_fs, f.c.fit[i].envelope_fs) << name << " " << again.fit[i].name;
         // The numbers are the sitting's; the claim is withheld until the chain verdict (or refused with the sweep's).
         EXPECT_EQ(again.provenance, graph::Cost::Provenance::Provisional) << name;
-        if (truth.noise_free) EXPECT_NE(again.refusal.find("chain verdict owed"), std::string::npos) << again.refusal;
+        if (states[(dir / calibration_artifact_file(name)).string()] == check::CalibrationState::ChainOwed)
+          EXPECT_NE(again.refusal.find("chain verdict owed"), std::string::npos) << again.refusal;
         EXPECT_EQ(again.bracket_ns, f.c.bracket_ns) << name;
         // A spec rebuilt otherwise is refused by name.
         check::CalibrationSpec other = calibration_spec(f.ev, f.pass, art->run_id, art->device_class).spec;
@@ -336,9 +337,10 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       for (const check::TermFit& t : f.c.fit) EXPECT_TRUE(t.fitted) << t.name << ": " << t.note;
       EXPECT_EQ(f.c.provenance, graph::Cost::Provenance::Calibrated) << f.c.refusal;
       // What fixes the fixed term is named (fixed_determination). Without noise a determining point accepts it on
-      // fix-up and flags; under noise which points the LP's row meets moves, and the verdict is printed, not asserted.
+      // fix-up and flags (the noise-free truth's evaluate fixed term holds no point at 80%: its verdict says so); under
+      // noise which points the LP's row meets moves, and the verdict is printed, not asserted.
       EXPECT_GT(f.fixed.determining, 0u);
-      if (!truth.noise) EXPECT_TRUE(f.fixed.accepted) << "best share " << f.fixed.best_share;
+      if (!truth.noise && f.pass != Pass::Evaluate) EXPECT_TRUE(f.fixed.accepted) << "best share " << f.fixed.best_share;
       // Fused, every pass's K = 1 runs record one dispatch: N3's single check's first form.
       const check::SingleForm form = check::SingleForm::OneDispatchRun;
       for (std::uint32_t sweep : {0u, 1u}) {
@@ -402,6 +404,7 @@ TEST(ExprCalibrate, APendingRefusedOrLegacySittingIsNotCalibrated) {
     for (bool first = true; std::getline(in, line); first = false) {
       if (first) line = "palladion-calibration-artifact 2";
       if (line.rfind("pending ", 0) == 0) continue;
+      if (line.rfind("run ", 0) == 0) line = line.substr(0, line.find(" publish="));  // version 3 binds the fit there
       text += line + "\n";
     }
     std::ofstream(path_of("legacy")) << text;
