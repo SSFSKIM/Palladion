@@ -1954,13 +1954,23 @@ class Build {
                                "', whose extent is 0 this frame, so it has no chunks";
       const std::string tail = "; a pass lowers to no chunk only where every slot it writes is a slot of a "
                                "complementary set (Fragment::complements) with a member that has chunks";
+      // The slots it declares it writes, by name, for each refusal.
+      std::string declared;
+      for (const UseTemplate& ut : pt.uses)
+        if (ut.access != gpu::Access::Read) declared += (declared.empty() ? "" : ", ") + slot_ref_name(f, ut.slot);
       if (pt.cut->combine)
         return head + ", and it has a combine (template " + std::to_string(*pt.cut->combine) + " '" +
-               f.passes[*pt.cut->combine].name + "'), which is not built for a count of 0" + tail;
+               f.passes[*pt.cut->combine].name + "'), which is not built for a count of 0" +
+               (declared.empty() ? std::string("; it declares no write") : "; it writes " + declared) +
+               ", unwritten with no chunks" + tail;
       std::optional<std::size_t> set;
       for (std::size_t k = 0; k < f.complements.size(); ++k)
         if (std::find(f.complements[k].members.begin(), f.complements[k].members.end(), t) != f.complements[k].members.end())
           set = k;
+      // No set authorizes it, whatever it writes: a pass that declares no write is refused as one that does.
+      if (!set && declared.empty())
+        return head + ": it declares no write and is a member of no complementary set, so none authorizes it to have "
+                      "no chunks" + tail;
       for (const UseTemplate& ut : pt.uses) {
         if (ut.access == gpu::Access::Read) continue;
         const bool covered = set && std::find(f.complements[*set].slots.begin(), f.complements[*set].slots.end(),
@@ -1976,7 +1986,7 @@ class Build {
         for (std::uint32_t m : f.complements[*set].members) other = other || (m != t && chunks_of(m) != 0);
         if (!other)
           return head + ": every member of complementary set " + std::to_string(*set) +
-                 " has no chunks this frame, so its slots are unwritten" + tail;
+                 " has no chunks this frame, so its slots, " + declared + ", are unwritten" + tail;
       }
     }
     return {};

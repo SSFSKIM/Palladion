@@ -38,11 +38,6 @@ std::map<std::string, Chunk>& chunked() {
   static std::map<std::string, Chunk> m;
   return m;
 }
-/// The uses t.many's combine was handed, per template use, at its last record call.
-std::vector<std::vector<std::uint32_t>>& combine_uses() {
-  static std::vector<std::vector<std::uint32_t>> m;
-  return m;
-}
 int cpu_runs = 0;
 
 /// Records as the test implementations do (exec_kinds.cpp's recorder), keeping the rectangle each pass is handed.
@@ -192,8 +187,7 @@ void register_run_kinds(Registry& r) {
   // t.many: `in`, `items`, `declared`, `calls`; as t.list's "items" pass (cut along `items`, finest 8; 1 us and 10 us
   // an item, the output written whole by a combine), whose record call makes `calls` dispatches of a chunk and whose
   // Cost declares `declared` (Cost::dispatches). A shape parameter, so the plan holds the declaration. t.many.cal: the
-  // same with a Calibrated Cost (fixed and run swept at `declared`, unit at 0 to 32), whose record call makes no dispatch on
-  // an empty chunk, as a list with nothing in its range records none; its combine hands on the uses it was given.
+  // same with a Calibrated Cost (fixed and run swept at `declared`, unit at 0 to 32).
   for (const bool cal : {false, true}) {
     const std::string id = cal ? "t.many.cal" : "t.many";
     NodeKind k = reaching(id);
@@ -220,13 +214,11 @@ void register_run_kinds(Registry& r) {
       f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       return f;
     });
-    i.exec.record = [cal](RecordContext& c) {
+    i.exec.record = [](RecordContext& c) {
       chunked()[c.tmpl.name + "#" + std::to_string(c.chunk.index)] = c.chunk;
-      if (c.template_index == 1) combine_uses() = {c.uses.begin(), c.uses.end()};
       gpu::PassEncoder* e = c.open();
       if (!e) return;
-      const bool empty = cal && c.template_index == 0 && c.chunk.begin == c.chunk.end;
-      const std::uint32_t calls = empty ? 0 : c.template_index == 0 ? c.nodes[0]->params[2].u : 1;
+      const std::uint32_t calls = c.template_index == 0 ? c.nodes[0]->params[2].u : 1;
       for (std::uint32_t k = 0; k < calls; ++k) e->dispatch(c.pipelines[0], nullptr, 0, 1);
       e->end();
     };
@@ -304,7 +296,7 @@ void register_run_kinds(Registry& r) {
     line(r, "t.idcut", {"t.idcut"});
   }
   // Kinds whose cut pass "items" (on `items`, finest 1; 1 us and 10 us an item) has a combine of another shape, each
-  // `in`, `items`, recording as t.many does (its combine's uses kept in combine_uses):
+  // `in`, `items`, recording as t.many does:
   //   t.zc.alias    "items" writes the output; "combine" reads its component 0 and writes it (in place, by an alias)
   //   t.zc.init     "init" writes the partials, "items" updates them, "combine" reads them into the output
   //   t.zc.inplace  "items" writes the partials; "combine" keeps them (a ReadWrite) and writes the output
@@ -317,7 +309,6 @@ void register_run_kinds(Registry& r) {
     Implementation i = impl(id, id, "", rgba, [make](std::span<const NodeShape>, const PlanContext&) { return make(); });
     i.exec.record = [](RecordContext& c) {
       chunked()[c.tmpl.name + "#" + std::to_string(c.chunk.index)] = c.chunk;
-      if (c.tmpl.name == "combine") combine_uses() = {c.uses.begin(), c.uses.end()};
       gpu::PassEncoder* e = c.open();
       if (!e) return;
       e->dispatch(c.pipelines[0], nullptr, 0, 1);
@@ -378,6 +369,7 @@ void register_run_kinds(Registry& r) {
   //   t.zc.order    as t.zc.inplace, its combine listing a Write of the partials before its Read of them
   //   t.zc.twice    "init" and "items", both cut on `items`: init writes the partials, items updates them, combined
   //   t.zc.half     "left", uncut, writes part 0 of 2 of the output, and "right", cut on `items`, part 1 of 2
+  //   t.zc.readonly "items", cut on `items`, only reads `in`; "main", uncut, writes the output
   zc("t.zc.order", [cut_items] {
     Fragment f;
     f.slots = {bytes("partials")};
@@ -407,6 +399,14 @@ void register_run_kinds(Registry& r) {
                      {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC, 2, false, 1)})};
     f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
     cut_items(f.passes[1], std::nullopt);
+    return f;
+  }, 0);
+  zc("t.zc.readonly", [cut_items] {
+    Fragment f;
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC)}),
+                pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+    cut_items(f.passes[0], std::nullopt);
+    f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
     return f;
   }, 0);
   // t.zc.wide: one pass cut on `items` over 10^19 + 1 items, at 1 fs an item and no fixed term, so a bound of 10^13 ns
@@ -1842,18 +1842,19 @@ TEST(ZeroChunks, ACutWithACombineAtAnExtentOf0IsRefusedByName) {
   struct Case {
     std::string kind;
     Params none, some;
-    std::string pass, combine;
+    std::string slot;
   };
-  for (const Case& c : std::vector<Case>{{"t.many", many(0, 1, 1), many(100, 1, 1), "items", "combine"},
-                                         {"t.many.cal", many(0, 1, 1), many(100, 1, 1), "items", "combine"},
-                                         {"t.list.fixup", items(0), items(3), "items", "combine"},
-                                         {"t.zc.alias", items(0), items(3), "items", "combine"},
-                                         {"t.zc.init", items(0), items(3), "items", "combine"},
-                                         {"t.zc.inplace", items(0), items(3), "items", "combine"},
-                                         {"t.zc.order", items(0), items(3), "items", "combine"}}) {
+  const std::string partials = "it writes own slot 0 'partials'";
+  for (const Case& c : std::vector<Case>{{"t.many", many(0, 1, 1), many(100, 1, 1), partials},
+                                         {"t.many.cal", many(0, 1, 1), many(100, 1, 1), partials},
+                                         {"t.list.fixup", items(0), items(3), partials},
+                                         {"t.zc.alias", items(0), items(3), "it writes its main output"},
+                                         {"t.zc.init", items(0), items(3), "it writes own slot 0 'partials'"},
+                                         {"t.zc.inplace", items(0), items(3), partials},
+                                         {"t.zc.order", items(0), items(3), partials}}) {
     SCOPED_TRACE(c.kind);
     named(refused(w, chain(*w.snapshot(), {{c.kind, c.none}}), {{"dispatch_ns", 330'000}}),
-          {"L5.chunks", c.kind, "'" + c.pass + "'", "'items'", "it has a combine", "'" + c.combine + "'"});
+          {"L5.chunks", c.kind, "'items'", "it has a combine", "'combine'", c.slot});
     const auto some = make(w, chain(*w.snapshot(), {{c.kind, c.some}}), {{"dispatch_ns", 330'000}});
     ASSERT_TRUE(some->in.instance);
     EXPECT_EQ(check_unit(frame_unit(*some), w.cls), "");
@@ -1897,6 +1898,17 @@ TEST(ZeroChunks, ASlotNoComplementarySetCoversIsRefusedByNameAtAnExtentOf0) {
   }
 }
 
+// A pass at an extent of 0 that declares no write and is a member of no complementary set is refused by name too: no
+// set authorizes it to have no chunks, though it would leave nothing unwritten (t.zc.readonly). With items it lowers.
+TEST(ZeroChunks, AReadOnlyCutInNoComplementarySetIsRefusedByNameAtAnExtentOf0) {
+  Runs w;
+  named(refused(w, chain(*w.snapshot(), {{"t.zc.readonly", items(0)}}), {{"dispatch_ns", 330'000}}),
+        {"L5.chunks", "t.zc.readonly", "'items'", "it declares no write and is a member of no complementary set"});
+  const auto some = make(w, chain(*w.snapshot(), {{"t.zc.readonly", items(3)}}), {{"dispatch_ns", 330'000}});
+  ASSERT_TRUE(some->in.instance);
+  EXPECT_EQ(check_unit(frame_unit(*some), w.cls), "");
+}
+
 // A complementary set whose members all have no chunks this frame is refused by name: t.pair at 0 and 0, and
 // t.pair.shared published from a unit of its own at 0 and 0 (nothing in its unit reads the product). With one member's
 // units, each lowers, the published one in two units.
@@ -1905,7 +1917,7 @@ TEST(ZeroChunks, AComplementarySetWhoseMembersAllHaveNoChunksIsRefusedByName) {
   for (const auto& [kind, answer] : {std::pair{std::string("t.pair"), Answer::Keep}, std::pair{std::string("t.pair.shared"), Answer::Publish}}) {
     SCOPED_TRACE(kind);
     named(refused(w, chain(*w.snapshot(), {{kind, {Value::u32(0), Value::u32(0)}}}), {{"dispatch_ns", 33'000}}, answer),
-          {"L5.chunks", kind, "'a'", "every member of complementary set 0 has no chunks"});
+          {"L5.chunks", kind, "'a'", "every member of complementary set 0 has no chunks", "its main output"});
     const auto some = make(w, chain(*w.snapshot(), {{kind, {Value::u32(0), Value::u32(4)}}}), {{"dispatch_ns", 33'000}}, answer);
     ASSERT_TRUE(some->in.instance);
     EXPECT_EQ(some->instance().units.size(), answer == Answer::Publish ? 2u : 1u) << some->instance().print();
@@ -2055,7 +2067,11 @@ TEST(ZeroChunks, AMalformedComplementarySetIsRefusedByName) {
        "a combine"},
       {"t.set.readwrite", [](Fragment& f) { f.complements[0].members = {0, 2}; }, "declares no Write of"},
       {"t.set.two", [](Fragment& f) { f.passes[2].uses[1].access = W; f.complements.push_back({{1, 2}, {SlotRef::output()}, false}); },
-       "two sets"}};
+       "two sets"},
+      // A member reading a slot of its set, which it may have to initialize: the slot, or a component of it.
+      {"t.set.reads", [](Fragment& f) { f.passes[1].uses.push_back(use(SlotRef::output(), R, kC)); }, "member 1 'b' reads out,"},
+      {"t.set.readspart", [](Fragment& f) { f.passes[1].uses.push_back(use(SlotRef::output(Port::Main, 0), R, kC)); },
+       "member 1 'b' reads out.0,"}};
   for (const Case& c : cases) {
     w.r.add_kind(reaching(c.id));
     Implementation i = impl(c.id, c.id, "", rgba, [edit = c.edit](std::span<const NodeShape>, const PlanContext&) {

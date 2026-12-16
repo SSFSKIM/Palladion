@@ -399,6 +399,16 @@ std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
         });
         if (!writes) return who + " declares no Write of " + fmt_ref(r) + ", one of the set's slots";
       }
+      // A member may be the set's first with chunks, its Write the slot's first: it reads no slot of the set (nor any
+      // component of one), which it may have to initialize, or lowering would coalesce the two into a ReadWrite.
+      for (const UseTemplate& u : pt.uses) {
+        if (u.access == gpu::Access::Write) continue;
+        for (const SlotRef& r : c.slots) {
+          const bool same = u.slot.space == r.space && u.slot.index == r.index && u.slot.link == r.link &&
+                            (u.slot.component == SlotRef::kAll || r.component == SlotRef::kAll || u.slot.component == r.component);
+          if (same) return who + " reads " + fmt_ref(u.slot) + ", a slot of the set it may have to initialize";
+        }
+      }
     }
   }
   return {};
