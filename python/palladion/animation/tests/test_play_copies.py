@@ -913,3 +913,25 @@ def test_a_still_following_number_morphed_builds(cleared, clock):
         with _numbers():
             text = refused(_s06(False, moving=True, clock=clock))
         assert "The follow reads " in text and "writes while the play may run" in text
+
+
+GROUP_FORMS = ("In Manim, .animate makes this target at its line, before the group begins and suspends the object, so "
+               "Manim's own frame follows during the play, and the remedy freezes it there. Written as ApplyMethod, "
+               "the target is made as the group begins, once it has suspended the object, so Manim's frame is the "
+               "play alone already, and the remedy leaves it so.")
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
+def test_a_group_member_s_refusal_says_what_the_remedy_changes_for_either_manim_form(clock):
+    """Inside an AnimationGroup, which suspends its members' objects as it begins, Manim's
+    ApplyMethod form of the play makes its target after that and draws the play alone, its
+    `.animate` form before and follows: the text says so (the composition golden's
+    AnimationGroup row is the ApplyMethod form). Beside the play in a Parallel, no group
+    suspends the object first, and the text does not."""
+    sq, dot = mover()
+
+    def play():
+        return [sq.animate(run_time=0.5).set_fill(opacity=0.5), dot.animate(run_time=1).shift(C.RIGHT * 2)]
+
+    assert GROUP_FORMS in refused(scene(dot, sq, clock=clock, timeline=Sequential(AnimationGroup(*play()))))
+    assert "ApplyMethod" not in refused(scene(dot, sq, clock=clock, timeline=Sequential(Parallel(*play()))))

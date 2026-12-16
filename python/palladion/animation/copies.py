@@ -309,6 +309,9 @@ class Lifecycle:
     uncopied: list
     flowed: list = None
     stopped: list = None
+    # the `.animate` plays whose object is suspended as they begin (by their group's begin): where
+    # Manim's ApplyMethod form, which makes its target there, draws the play alone
+    held_at_begin: frozenset = frozenset()
 
 
 class _Replay(calls._Loop):
@@ -327,6 +330,7 @@ class _Replay(calls._Loop):
         self._order = itertools.count()
         self._made: dict = {}  # (id(leaf), kind) -> the births of that copy, for its copy's (`recopy`)
         self._playing: list = []  # the leaves begun in the current root child
+        self.held_at_begin: set = set()  # `Lifecycle.held_at_begin`
 
     # the producer's seams
     def counts(self, fn) -> bool:
@@ -397,6 +401,8 @@ class _Replay(calls._Loop):
     # the births
     def born(self, a, made: str) -> None:
         name = LC.manim_name(a.item)
+        if made == "begin" and name == "_MethodAnimation" and a.subject is not None and self.susp.get(id(a.subject)):
+            self.held_at_begin.add(id(a.item))
         reads, recorded = consumes(name)
         copies = [c for c in a.row.copies if c[2] == made or (made == "begin" and c[2] == "given")]
         if made == "begin":  # Manim's order: `Transform.begin` and `DrawBorderThenFill.begin` copy first
@@ -576,7 +582,8 @@ def replay(compiler, handles=None) -> Lifecycle:
         handles = compiler.__dict__.get("_copies_handles", ())
     loop = _Replay(compiler, calls.root_children(compiler), _handles(compiler, handles))
     loop.run()
-    got = compiler.__dict__["_copies_lifecycle"] = Lifecycle(loop.births, loop.uncopied, loop.flowed, loop.stopped)
+    got = compiler.__dict__["_copies_lifecycle"] = Lifecycle(loop.births, loop.uncopied, loop.flowed, loop.stopped,
+                                                             frozenset(loop.held_at_begin))
     return got
 
 
@@ -648,6 +655,8 @@ def refuse(compiler, handles) -> None:
             if why is not None:
                 parent = next((p for p in life.births if p.play is b.play and p.child == b.child
                                and p.role == b.parent and p.path == b.path), None) if b.parent else None
+                if id(b.play) in life.held_at_begin and "construction" in (b.made, parent and parent.made):
+                    why += _GROUP_FORMS
                 found.append((b.child, 0, CopyRefused(_birth_text(b, f, hit, parent) + why, f.site)))
                 break
     for u in life.uncopied:
@@ -749,6 +758,14 @@ def _differs(compiler, f, play, carried) -> str | None:
 
 
 _CHANNEL = {"points": "place and shape", "paint": "paint"}
+
+# a group's `.animate` member, its object suspended by the group as it begins: Manim's two forms of
+# the play draw differently there (`Transform.begin` makes ApplyMethod's target, transform.py:203,
+# after `AnimationGroup.begin` suspends the group, composition.py:94)
+_GROUP_FORMS = (" In Manim, .animate makes this target at its line, before the group begins and suspends the "
+                "object, so Manim's own frame follows during the play, and the remedy freezes it there. Written as "
+                "ApplyMethod, the target is made as the group begins, once it has suspended the object, so Manim's "
+                "frame is the play alone already, and the remedy leaves it so.")
 
 
 def _inside(compiler, item) -> bool:
