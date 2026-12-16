@@ -844,7 +844,7 @@ def _guard_text(name: str, R_leaf: float, differs: str, manim: str) -> str:
 
 def _followed_pair():
     a, b = P.Square(), P.Circle().shift(2 * P.RIGHT)
-    a.always.next_to(b, P.UP)
+    a.next_to(b.live, P.UP)  # the redraw form (a property set to an expression), which the freeze holds
     return a, b
 
 
@@ -1667,10 +1667,10 @@ def test_a_co_written_visibility_is_refused_in_either_order() -> None:
 # -- G1/G2 and a Succession (review finding 3): resume.out --------------------------------------
 
 def _resume_scene(item, extra=()):
-    """`item(a, ...)` beside a 1 s Indicate, `a` following `b` (`always`)."""
+    """`item(a, ...)` beside a 1 s Indicate, `a` following `b` (a `live` read)."""
     s = TL.Scene(fps=30, frame_clock="manim")
     a, b, z = P.Square(), P.Circle().shift(2 * P.RIGHT), P.Triangle()
-    a.always.next_to(b, P.UP)
+    a.next_to(b.live, P.UP)  # the redraw form (a property set to an expression), which the freeze holds
     s.add(a, b, z)
     s.timeline = TL.Sequential(TL.Parallel(item(a), P.Indicate(z, run_time=1)))
     return s

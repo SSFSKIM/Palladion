@@ -29,7 +29,7 @@ def pair():
     """`a` kept above `b` by an updater, `b` at (3.5, 0.5): `a` at (3.5, 1.75)."""
     a = square().set_fill(RED, opacity=1.0).set_stroke(width=0)
     b = square(at=(3.0, 0.0)).set_fill(BLUE, opacity=1.0).set_stroke(width=0)
-    a.always.next_to(b, C.UP)
+    a.next_to(b.live, C.UP)  # the redraw form (a property set to an expression), which the freeze holds
     return a, b
 
 
