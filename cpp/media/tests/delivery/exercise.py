@@ -117,7 +117,33 @@ def exercise(root, rgb):
           'child_max_kib', resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, flush=True)
 
 
+def real(root, rgb):
+    fixture = Path('handoff')/('rgba' if rgb else 'nv12')
+    seed, edit = fixture/'worker-seed.mkv', fixture/'worker-edit.mkv'
+    plan = [set(p) for p in json.loads((fixture/'plan.json').read_text())]
+    expected = [bytes.fromhex(h) for h in (fixture/'fresh.sha256').read_text().splitlines()]
+    assert len(expected) == 18 and list(map(len, plan)) == [17, 18, 17]
+    identity = bytes.fromhex('80f562099ba8ca21e4a03c61c4b381b71dfef5d4c425991ff920c802a387f30d'
+                             if rgb else 'fc6ff5a4b1e96a6bf938f61e2ed6663602f216a8982adc009ec07ee38448364d')
+    dest = root/'published.mkv'
+    reference = []
+    with d.Reader(edit, rgb) as stream:
+        def patches():
+            for i in range(len(expected)):
+                packet = stream.take(i)
+                reference.append(sha256(packet).digest())
+                pieces = d.split(packet)
+                yield {j:bytes(pieces[j]) for j in plan[i//6]}
+            stream.finish()
+        result, work = d.publish(seed, identity, stream.profile, plan, patches(), expected, dest, rgb)
+    assert reference == result.packets
+    assert audit(dest, rgb, result.packets) == audit(edit, rgb, reference)
+    print(fixture, 'supplier', stream.io, 'prior edit', edit.stat().st_size,
+          'final', dest.stat().st_size, 'work', work, 'verified', result.io,
+          'rss_kib', resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, flush=True)
+
+
 if __name__ == '__main__':
     for rgb in (False, True):
         with TemporaryDirectory(dir=os.environ['PALLADION_RUNTIME_DIR']) as root:
-            exercise(Path(root), rgb)
+            (real if '--real' in sys.argv else exercise)(Path(root), rgb)
