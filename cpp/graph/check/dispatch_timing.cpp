@@ -471,8 +471,8 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
         std::vector<std::string> names{"fixed", "unit"};
         r.per_dispatch = {"fixed"};
         for (std::size_t k = 0; k < cost.counts.size(); ++k) {
-          names.push_back(cost.counts[k].first);
-          if (k < c.terms.size() && c.terms[k].per_dispatch) r.per_dispatch.push_back(cost.counts[k].first);
+          names.push_back(cost.counts[k].name);
+          if (k < c.terms.size() && c.terms[k].per_dispatch) r.per_dispatch.push_back(cost.counts[k].name);
         }
         std::vector<std::uint64_t> sums(names.size(), 0);
         for (std::uint32_t p : held) {

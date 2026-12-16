@@ -694,7 +694,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   // at most 2^926 / 2^925; the fixed term's least raise sh / (D col), at most 2^489 / 2^489 (two compared: 2^978), assigned
   // whole (the fixed term is 0 where it applies); a change found by cross-multiplying a term before (stage 1's,
   // 2^437 / 2^436) and after (2^926 / 2^925), either product at most 2^1362; times the headroom's (10^6 + h) / 10^6 (h
-  // at most 10^7: < 2^24), at most 2^950 / 2^945, and the negligible-term check's further x 1000, at most 2^960. All
+  // at most 10^7: < 2^24), at most 2^950 / 2^945, and the conversion to fs (x 1000), at most 2^960. All
   // under WideInt's 2^1536.
   struct Ratio {
     WideInt num{0}, den{1};
@@ -714,7 +714,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   // covers every single row the stage-1 row leaves short: a chunk's further dispatches each pay them again, which a
   // single figure counts once. A short row whose per-dispatch part is 0 raises the fixed term alone, by the least
   // amount. Each raise is recorded. Exact: a row is short only where its estimate is under its target.
-  std::vector<bool> negligible(n, false);  // a positive term under a thousandth of a picosecond after the headroom
+  std::vector<bool> negligible(n, false);  // a positive term under one femtosecond after the headroom
   try {
     Ratio factor{WideInt(1), WideInt(1)};
     std::vector<std::pair<std::size_t, WideInt>> flat;  // (point, its shortfall x D) where the per-dispatch part is 0
@@ -768,36 +768,37 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       }
 
     // ---- The final row: +headroom, rounded up, checked exactly ------------------------------------------------
-    // Each term times (10^6 + h) / 10^6, h the headroom in millionths, rounded up to a whole picosecond.
+    // Each term times (10^6 + h) / 10^6, h the headroom in millionths, in fs, rounded up once.
     const WideInt hnum(std::int64_t(1'000'000) + std::llround(spec.headroom * 1e6)), hden(std::int64_t(1'000'000));
     for (std::size_t i : fitted) {
       TermFit& f = out.fit[i];
-      const WideInt e = WideInt::ceil_div(term[i].num * hnum, term[i].den * hden);
+      const WideInt num_fs = term[i].num * hnum * WideInt(1000), den = term[i].den * hden;
+      const WideInt e = WideInt::ceil_div(num_fs, den);
       if (e > WideInt(std::uint64_t(UINT64_MAX)))
-        return refuse("term '" + f.name + "' comes to " + e.to_string() + " ps after the headroom, above 2^64");
-      f.envelope_ps = e.limb(0);
-      negligible[i] = term[i].num.sign() > 0 && term[i].num * hnum * WideInt(1000) < term[i].den * hden;
+        return refuse("term '" + f.name + "' comes to " + e.to_string() + " fs after the headroom, above 2^64");
+      f.envelope_fs = e.limb(0);
+      negligible[i] = num_fs.sign() > 0 && num_fs < den;
     }
   } catch (const exact::Overflow& e) {
     return refuse(std::string("the single check or the rounding: an overflow of the exact width (") + e.what() + ")");
   } catch (const exact::Inexact& e) {
     return refuse(std::string("the single check or the rounding: an inexact division (") + e.what() + ")");
   }
-  // Exact: the final row (integer ps) times the integer columns, in unsigned __int128 with overflow-checked products and
-  // sums (saturating: an overflow covers any target), against the integer target (median ps - B x 1000 x brackets).
+  // Exact: the final row (integer fs) times the integer columns, in unsigned __int128 with overflow-checked products and
+  // sums (saturating: an overflow covers any target), against the integer target (ps x 1000), before any chunk rounding.
   using u128 = unsigned __int128;
   const auto estimate = [&](const std::vector<std::uint64_t>& row) {
     u128 sum = 0;
     for (std::size_t i = 0; i < n; ++i) {
       u128 v;
-      if (__builtin_mul_overflow(u128(out.fit[i].envelope_ps), u128(row[i]), &v) || __builtin_add_overflow(sum, v, &sum))
+      if (__builtin_mul_overflow(u128(out.fit[i].envelope_fs), u128(row[i]), &v) || __builtin_add_overflow(sum, v, &sum))
         return ~u128(0);
     }
     return sum;
   };
   const auto covers = [&](const std::vector<std::uint64_t>& row, const SweepPoint& p) {
     const __int128 t = exact_target(p);
-    return t <= 0 || estimate(row) >= u128(t);
+    return t <= 0 || estimate(row) >= u128(t) * 1000;
   };
   const auto covers_all = [&] {
     for (std::size_t j = 0; j < m; ++j)
@@ -806,36 +807,36 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       if (!covers(single_row(points[j]), points[j])) return false;
     return true;
   };
-  // A positive term under a thousandth of a picosecond is dropped only where every target stays covered.
+  // A positive term under one femtosecond is dropped only where every target stays covered.
   for (std::size_t i : fitted) {
     TermFit& f = out.fit[i];
     if (negligible[i]) {
-      const std::uint64_t kept = f.envelope_ps;
-      f.envelope_ps = 0;
-      if (!covers_all()) f.envelope_ps = kept;
+      const std::uint64_t kept = f.envelope_fs;
+      f.envelope_fs = 0;
+      if (!covers_all()) f.envelope_fs = kept;
     }
   }
-  // The rounding factor, from the final row (a dropped term's is 0: the row carries 0 ps).
+  // The rounding factor, from the final row (a dropped term's is 0: the row carries 0 fs).
   for (std::size_t i : fitted)
     if (out.fit[i].fitted_ps > 0)
-      out.fit[i].rounding = double(out.fit[i].envelope_ps) / (out.fit[i].fitted_ps * (1 + spec.headroom));
+      out.fit[i].rounding = double(out.fit[i].envelope_fs) / (out.fit[i].fitted_ps * 1000 * (1 + spec.headroom));
   for (std::size_t j = 0; j < m; ++j)
     if (!covers(run_rows[j], points[j]))
       return refuse(point_name(points[j]) + ": the final row estimates " + fmt("%.0f", double(estimate(run_rows[j]))) +
-                    " ps under the target " + fmt("%.0f", double(exact_target(points[j]))) + " ps (exact)");
+                    " fs under the target " + fmt("%.0f", double(exact_target(points[j]))) + " ps (exact)");
   for (std::size_t j : singles)
     if (!covers(single_row(points[j]), points[j]))
       return refuse(point_name(points[j]) + ": the final row's single figure " + fmt("%.0f", double(estimate(single_row(points[j])))) +
-                    " ps is under the target " + fmt("%.0f", double(exact_target(points[j]))) + " ps (exact)");
+                    " fs is under the target " + fmt("%.0f", double(exact_target(points[j]))) + " ps (exact)");
   {
     long double charged = 0, targets = 0;
     for (std::size_t j = 0; j < m; ++j) {
-      charged += (long double)estimate(run_rows[j]);
+      charged += (long double)estimate(run_rows[j]) / 1000;
       targets += (long double)std::max<__int128>(exact_target(points[j]), 0);
     }
     out.slack = targets > 0 ? double(charged / targets) : 0.0;
     out.lines.push_back("calibrate " + spec.run_id + ": slack " + fmt("%.4f", out.slack) +
-                        " (the final row's summed charged estimate over the summed targets)" + (out.slack > 1.5 ? ": loose" : ""));
+                        " (the final row's unrounded fs sum over the summed targets)" + (out.slack > 1.5 ? ": loose" : ""));
   }
   // The swept range of each term's column over the fitted points, at one dispatch (PassCut::single's columns): a
   // per-dispatch column as charged a dispatch, a volume column a chunk. The row claims nothing outside it.
@@ -867,7 +868,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   }
   for (std::size_t i : fitted) {
     TermFit& f = out.fit[i];
-    f.calibrated = f.envelope_ps > 0;
+    f.calibrated = f.envelope_fs > 0;
     if (!f.calibrated) {
       f.note = "zero-priced at the envelope: the sweep does not show it";
       provisional.push_back("term '" + f.name + "' " + f.note);
@@ -890,41 +891,40 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   // ---- The result ----------------------------------------------------------------------------------------------
   for (const TermFit& f : out.fit) {
     if (f.calibrated) out.varied.push_back(f.name);
-    if (f.name == "fixed") out.envelope.fixed_ps = f.envelope_ps;
-    else if (f.name == "unit") out.envelope.unit_ps = f.envelope_ps;
-    else if (f.envelope_ps) out.envelope.counts.push_back({f.name, f.envelope_ps});
+    if (f.name == "fixed") out.envelope.fixed = Cost::Fs::fs(f.envelope_fs);
+    else if (f.name == "unit") out.envelope.unit = Cost::Fs::fs(f.envelope_fs);
+    else if (f.envelope_fs) out.envelope.counts.push_back({f.name, Cost::Fs::fs(f.envelope_fs)});
   }
   for (const std::string& why : provisional) out.refusal += (out.refusal.empty() ? "" : "; ") + why;
   out.provenance = provisional.empty() ? Cost::Provenance::Calibrated : Cost::Provenance::Provisional;
   out.envelope.provenance = out.provenance;
   for (std::size_t j = 0; j < m; ++j) {
     const SweepPoint& p = points[j];
-    long double e = 0;
-    for (std::size_t i = 0; i < n; ++i) e += (long double)out.fit[i].envelope_ps * (long double)X[j][i];
+    const auto e = estimate(run_rows[j]);
     std::string cols;
     for (const auto& [name, v] : p.columns) cols += " " + name + "=" + std::to_string(v);
     out.lines.push_back("calibrate " + spec.run_id + ": point " + point_name(p) + (p.growing ? " growing" : "") + ":" + cols +
                         " median " + fmt("%.0f", double(*p.median_ps) / 1000.0) + " ns, empty " +
                         fmt("%.0f", double(*p.empty_median_ps) / 1000.0) + " ns, target " + fmt("%.0f", target[j] / 1000.0) +
-                        " ns, envelope " + fmt("%.0f", double(e) / 1000.0) + " ns");
+                        " ns, envelope " + fmt("%.0f", double(e) / 1e6) + " ns");
   }
   for (const TermFit& f : out.fit)
     out.lines.push_back("calibrate " + spec.run_id + ": term " + f.name + ": " +
-                        (f.fitted ? fmt("%.6g ps", f.fitted_ps) + " fitted, " + std::to_string(f.envelope_ps) + " ps with " +
+                        (f.fitted ? fmt("%.6g ps", f.fitted_ps) + " fitted, " + std::to_string(f.envelope_fs) + " fs with " +
                                         fmt("%.0f%%", spec.headroom * 100) + " headroom"
                                   : std::string("unfitted")) +
                         ", over " + std::to_string(f.run_min) + " to " + std::to_string(f.run_max) + " a run, " +
                         fmt("%.6g", f.chunk_min) + " to " + fmt("%.6g", f.chunk_max) + " a chunk" +
                         (f.rounding ? fmt(", rounding x%.4f", *f.rounding) : std::string()) +
                         (f.note.empty() ? "" : " (" + f.note + ")"));
-  // The rounding finding: a term the whole-picosecond ceiling raises by more than kRoundingFindingAbove past its fit
+  // The rounding finding: a term the whole-femtosecond ceiling raises by more than kRoundingFindingAbove past its fit
   // times the headroom, by name. Printed, not refused: the coordinator sees it before the row is offered.
   for (const TermFit& f : out.fit)
     if (f.rounding && *f.rounding > 1 + kRoundingFindingAbove)
       out.lines.push_back("calibrate " + spec.run_id + ": finding: term " + f.name + " rounded up by " +
-                          fmt("%.2f%%", (*f.rounding - 1) * 100) + " to a whole picosecond (" +
-                          std::to_string(f.envelope_ps) + " ps over " + fmt("%.6g", f.fitted_ps * (1 + spec.headroom)) +
-                          " ps, its fit with the headroom), above " + fmt("%.0f%%", kRoundingFindingAbove * 100) +
+                          fmt("%.2f%%", (*f.rounding - 1) * 100) + " to a whole femtosecond (" +
+                          std::to_string(f.envelope_fs) + " fs over " + fmt("%.6g", f.fitted_ps * 1000 * (1 + spec.headroom)) +
+                          " fs, its fit with the headroom), above " + fmt("%.0f%%", kRoundingFindingAbove * 100) +
                           "; printed, not refused");
   std::string passes;
   for (std::uint32_t p : out.passes) passes += (passes.empty() ? "" : " and ") + std::to_string(p);
@@ -975,13 +975,14 @@ PlanRecovery plan_recovery(std::span<const SweepPoint> plan, const CalibrationSp
     r.name = f.name;
     const auto truth = sitting.truth_ps.find(f.name);
     r.truth_ps = truth == sitting.truth_ps.end() ? 0.0 : truth->second;
-    r.final_ps = f.envelope_ps;
-    r.ratio = r.truth_ps > 0 ? double(r.final_ps) / r.truth_ps : 0.0;
-    r.ok = r.truth_ps > 0 ? double(r.final_ps) >= r.truth_ps && double(r.final_ps) <= factor * r.truth_ps : r.final_ps == 0;
+    r.final_fs = f.envelope_fs;
+    const double truth_fs = r.truth_ps * 1000;
+    r.ratio = truth_fs > 0 ? double(r.final_fs) / truth_fs : 0.0;
+    r.ok = truth_fs > 0 ? double(r.final_fs) >= truth_fs && double(r.final_fs) <= factor * truth_fs : r.final_fs == 0;
     out.ok = out.ok && r.ok;
     out.lines.push_back("plan recovery: term " + r.name + ": truth " + fmt("%.6g", r.truth_ps) + " ps, final " +
-                        std::to_string(r.final_ps) + " ps, ratio " + fmt("%.6f", r.ratio) +
-                        (r.ok ? "" : r.truth_ps > 0 && double(r.final_ps) < r.truth_ps ? ": UNDER its truth, not Calibrated by this plan"
+                        std::to_string(r.final_fs) + " fs, ratio " + fmt("%.6f", r.ratio) +
+                        (r.ok ? "" : truth_fs > 0 && double(r.final_fs) < truth_fs ? ": UNDER its truth, not Calibrated by this plan"
                                                                                          : ": outside the factor " + fmt("%.3g", factor)));
     out.terms.push_back(std::move(r));
   }

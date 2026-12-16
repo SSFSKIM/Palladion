@@ -101,7 +101,7 @@ void expect_same_fit(const CostCalibration& a, const CostCalibration& b) {
   ASSERT_EQ(a.fit.size(), b.fit.size());
   for (std::size_t i = 0; i < a.fit.size(); ++i) {
     const TermFit &x = a.fit[i], &y = b.fit[i];
-    EXPECT_TRUE(x.name == y.name && same_double(x.fitted_ps, y.fitted_ps) && x.envelope_ps == y.envelope_ps &&
+    EXPECT_TRUE(x.name == y.name && same_double(x.fitted_ps, y.fitted_ps) && x.envelope_fs == y.envelope_fs &&
                 x.fitted == y.fitted && x.calibrated == y.calibrated && x.raised_from_ps.has_value() == y.raised_from_ps.has_value() &&
                 (!x.raised_from_ps || same_double(*x.raised_from_ps, *y.raised_from_ps)) && x.note == y.note &&
                 x.run_min == y.run_min && x.run_max == y.run_max && same_double(x.chunk_min, y.chunk_min) &&
@@ -207,7 +207,7 @@ TEST(CalibrateIo, AFullRankComparisonIsNeverACost) {
   }
   EXPECT_NE(c.provenance, Cost::Provenance::Calibrated);
   EXPECT_NE(c.envelope.provenance, Cost::Provenance::Calibrated);
-  EXPECT_EQ(c.envelope.fixed_ps, 0u);
+  EXPECT_EQ(c.envelope.fixed.value(), 0u);
   EXPECT_TRUE(c.envelope.counts.empty());
   EXPECT_EQ(c.refusal, "a comparison, not a Cost");
   for (const std::string& l : c.lines) {
