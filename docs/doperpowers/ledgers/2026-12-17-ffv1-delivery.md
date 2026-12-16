@@ -86,7 +86,7 @@ works for copying that **entire** part. If some slices change, checking
 a single part digest still needs the replaced old bytes. The smallest
 unit here that is selected as a whole is one ordinal's history in a part.
 
-### Proposed narrower commitment
+### Tested narrower commitment
 
 `history.py` captures a sidecar during one forward pass over the verified
 original. For a real producer the same tap belongs in cold verification;
@@ -140,6 +140,49 @@ integration removed the supplier-control read but still read **and**
 wrote a full raw atlas (26,873,856 B RGBA / 10,077,696 B NV12 each).
 Those transfers are the larger target.
 
+### Results: keep the strict forward path
+
+At `fc013ce9c` all four arms produced the same ordered packet digest
+as the verified reference and matched fresh tight images in both
+decoders, both layouts. Profile, flags, count and PTS checked on the
+closed file. Output writes, sizes and checked reads matched the first
+study. This serial run uses no external ffprobe audit. The following
+are **old input costs only**, including the extra header and index reads
+for every history arm. The same reference supplier read, output writes,
+and final verification read as in the first table apply to **each** row.
+
+| Old input | RGBA bytes | calls | 4 KiB pages | NV12 bytes | calls | 4 KiB pages |
+|---|---:|---:|---:|---:|---:|---:|
+| Strict | 2,601,535 | 40 | 636 | 2,224,068 | 32 | 543 |
+| History forward | 2,620,831 | 46 | 640 | 2,243,364 | 40 | 547 |
+| History exact | 1,991,630 | 186 | 594 | 1,763,397 | 186 | 525 |
+| History pages | 2,279,968 | 69 | 594 | 2,107,886 | 46 | 525 |
+
+Index overhead per edit is 15,200 bytes, five reads including EOF and
+four pages, in addition to the separate 4,096-byte, one-read prefix.
+The prefetched prefix overlaps the first seed page, counted once.
+Cold capture in this experiment separately read each whole seed (40/32
+calls), wrote the 15,200-byte sidecar and yielded a 32-byte root. That
+additional read alone outweighs savings for a single revision if not
+folded into cold verification. Rolling digests removed the two ordered
+digest lists from the join and output check. The checked-decoder work
+remains two full decodes. Whole serial probe high water including both
+layouts, supply, fault cases and lease tests was 110,712 KiB.
+
+One skipped-byte mutation outside the prefix passed both forward and
+exact history checks even though the strict digest changed. A bad
+commitment and a mutation of a retained slice each failed. This is
+evidence for the difference in guarantees, not evidence that integrity
+checking is free. Keep strict unless a job explicitly permits proving
+only consumed content, and only consider indexing where the access
+pattern justifies it: **42/18 net pages saved here**, alongside more
+calls, metadata and a different trust contract. In a separate read-only
+counterfactual on the same seeds, replacing 17 contiguous slices per
+frame (40–56) touched 524/446 seed pages; dispersing 17 slices (every
+sixth starting at zero) touched 630/543. Replacing everything still
+read one header page and the sidecar. These alternative masks model
+access only, not valid edits.
+
 ## CPU-side interfaces to the last GPU pass
 
 1. `9d8ae0f49:cpp/media/tests/sparse/live.c` adds `supply_tiles` to
@@ -174,13 +217,61 @@ may lose on additional GPU work, memory access from CPU, padding,
 copy/compute overlap, or holds that delay a frame slot. No prediction of
 native latency follows from counting host copies.
 
+### Results: readback layout and lifetime
+
+At the same pin, `tiles.py` compared 13 packets per layout against a
+separate reference encoder over 3 slots (middle), 1 slot, and 100 slots
+(last), with global shuffled source tables, two full groups and a short
+tail. All matched. Null map, short input, out-of-range slot, incorrect
+offset and bad final source index were refused in each group (15
+refusals per layout). No claim of detecting a valid but wrong permutation.
+
+For borrowing, compare two banks of 18 FFV1 contexts at widths 18, 17,
+0, 18 with six positions per group except the last three. The two
+active banks receive the same values in atlas and already codec-native
+layouts, respectively. Alternate starting on a page and just before a
+page boundary. Leave 64 bytes accessible at the end of the readback
+and no extra inter-slice padding.
+
+| Format, row strides | Alternate start | Bytes/slice | Active rows crossing 4 KiB | Matching packets |
+|---|---:|---:|---:|---:|
+| YUV420P 192/96/96 | −64 | 31,104 | 1,342 | 264 |
+| YUV420P 256/256/256 | −32 | 55,296 | 1,662 | 264 |
+| BGRA 768 | −64 | 82,944 | 4,400 | 264 |
+| BGRA 768 | −32 | 82,944 | 4,400 | 264 |
+
+All four peaked at **one live picture allocation and one slice lease**.
+The AVBufferRef release callback had fired on every submission by the
+time the caller dropped its own frame reference after send, before
+receiving the packet. No outstanding lease after receipt, including
+the parked final slot on 18→17. Preserve callback-driven ownership:
+this result is not a contract about other codecs or threading modes.
+Prefer tight 32-byte-aligned planes over 256-byte pitches if the GPU
+can write a storage buffer; the padded planar version uses 78% more
+bytes. These are sufficient layouts on this host, not minimal alignment
+requirements.
+
+One possible alternative to GPU scatter is to move just the four-word
+tile headers and simple/complex tile indices in `worker/plan.h:append_tile`
+at `48564cf25`. Leave the row builder in screen order and place each tile
+at its atlas destination in a 192×(108 × slots) image. That avoids
+the 64×(324 × slots) strip's height limit for 100 slots. The resolve
+uses local tile coordinates and the header's command offsets, but this
+has not been tested on either GPU. The atlas would still need native
+packing to use the borrowed-input path.
+
 ## Reproduction
 
 On the assigned engineering CPU turn only, Linux through tools/on and
-the locked FFmpeg install. `nice -n18 bash cpp/media/tests/delivery/probe.sh`
-in the named checkout for the synthetic seed. Add `--real` to substitute
-the verified Worker fixture; `--tiles` and `--leases` add the independent
-CPU simulations. These later options require the matching bridge and
+the locked FFmpeg install. The single-TU guest command at `fc013ce9c`
+was `nice -n18 bash cpp/media/tests/delivery/probe.sh --real --serial --tiles --leases`
+in the named checkout: load 13.00, available RAM over 56 GiB, 1 GiB
+virtual-memory cap. No children inside the Python probe. An earlier
+admission at 13.29 was refused under the original below-12 limit before
+compilation; the separate below-18 single-TU class was approved later.
+The original synthetic controls at `10c9df301` used no arguments and
+sequential pinned ffmpeg/ffprobe children, not the serial guest class.
+These later options require the matching bridge and
 Python pair, not the live integration's older two-file pin.
 The real fixture uses private `handoff/{rgba,nv12}/` folders containing
 `worker-seed.mkv`, `worker-edit.mkv`, `fresh.sha256` (one tight digest
