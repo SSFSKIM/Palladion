@@ -1,0 +1,218 @@
+"""One play, one drawn receiver: when independent property clips cannot compose.
+
+CE 0.20.1 scene/scene.py:1687-1699 interpolates in list order. In particular
+animation/transform.py:231-248 interpolates each family member *from the
+copies*, replacing points and paint, even if the AnimationBuilder only
+requested a change of colour. Moving the original beforehand does not move
+those copies. Presence at cleanup, read arguments, and private copies are
+not additional receivers. The manim clock refuses via Compiler._f1_cowrites;
+the exact clock keeps per-property composition (AD18) and names the difference.
+"""
+
+from functools import cache
+from typing import NoReturn
+import warnings
+
+from .animation import Parallel, Sequential, played
+from .composition import AnimationGroup, Succession, _exact
+from .presence import _name, _subtree
+
+
+class PlayCoWrite(NotImplementedError):
+    code = "PLAY_COWRITE"
+
+
+class PlayComposedWarning(UserWarning):
+    code = "PLAY_COWRITE_COMPOSED"
+
+    def __init__(self, message: str):
+        self.text = message
+        super().__init__(f"{self.code}: {message}")
+
+
+def refuse(message: str) -> NoReturn:
+    raise PlayCoWrite(message)
+
+
+# Each row names the writer of the author's receiver, not what an SDK clip
+# happens to update. Sources relative to CE 0.20.1 manim/animation/. "whole"
+# includes Transform subclasses (transform.py:231-248). "points" restores
+# from a copy, "absolute" sets the centre on current geometry, "incremental" adds
+# one step to it (so a preceding rewrite loses history). "members" changes
+# the visible subset. None: no author receiver, or no CE play (SDK only).
+WRITES = {
+    "AnimationBuilder": "whole",  # transform.py:405,442-450 (_MethodAnimation)
+    "ReplacementTransform": "whole",  # transform.py:296-303
+    "TransformFromCopy": "whole",  # transform.py:306-313 (target, backwards)
+    "ClockwiseTransform": "whole",  # transform.py:316
+    "CounterclockwiseTransform": "whole",  # transform.py:356
+    "ApplyPointwiseFunction": "whole",  # transform.py:502
+    "ApplyPointwiseFunctionToCenter": "whole",  # transform.py:533-541 (as written)
+    "ApplyMatrix": "whole",  # transform.py:637
+    "MatrixTransform": "whole",  # SDK alias for ApplyMatrix, transform.py:637
+    "ApplyComplexFunction": "whole",  # transform.py:688
+    "FadeToColor": "whole",  # transform.py:543
+    "ScaleInPlace": "whole",  # transform.py:561
+    "ShrinkToCenter": "whole",  # transform.py:579
+    "CyclicReplace": "whole",  # transform.py:703 (group)
+    "Swap": "whole",  # transform.py:749
+    "FadeTransform": "whole",  # transform.py:837-888 (source and private copy)
+    "FadeTransformPieces": "whole",  # transform.py:894,924
+    "TransformMatchingShapes": "whole",  # transform_matching_parts.py:95-141,172
+    "FadeIn": "whole",  # fading.py:34,98,139-144
+    "FadeOut": "whole",  # fading.py:34,146,187-192
+    "GrowFromPoint": "whole",  # growing.py:49,90
+    "GrowFromCenter": "whole",  # growing.py:102
+    "GrowFromEdge": "whole",  # growing.py:136
+    "GrowArrow": "whole",  # growing.py:176,206
+    "SpinInFromNothing": "whole",  # growing.py:214
+    "Rotate": "whole",  # rotation.py:115
+    "Rotating": "whole",  # rotation.py:105-107 (become)
+    "Indicate": "whole",  # indication.py:125
+    "DrawBorderThenFill": "whole",  # creation.py:274-289 (match_style/interpolate)
+    "Write": "whole",  # creation.py:291,360
+    "Unwrite": "whole",  # creation.py:371
+    "SpiralIn": "whole",  # creation.py:458-490 (restore)
+    "Create": "points",  # creation.py:126-136,140
+    "Uncreate": "points",  # creation.py:180
+    "ShowPassingFlash": "points",  # indication.py:274; creation.py:126-136
+    "Homotopy": "points",  # movement.py:97-105
+    "SmoothedVectorizedHomotopy": "points",  # movement.py:111-122
+    "ComplexHomotopy": "points",  # movement.py:124
+    "ApplyWave": "points",  # indication.py:358
+    "Wiggle": "points",  # indication.py:553-569
+    "MoveAlongPath": "absolute",  # movement.py:200-202 (move_to)
+    "PhaseFlow": "incremental",  # movement.py:164-171
+    "ShowIncreasingSubsets": "members",  # creation.py:527-537
+    "ShowSubmobjectsOneByOne": "opacity",  # creation.py:633-650
+    "Blink": "opacity",  # indication.py:701-721 (UpdateFromFunc)
+    "ChangingDecimal": "value",  # numbers.py:70-71
+    "ChangeDecimalToValue": "value",  # numbers.py:74
+    "AnimationGroup": "children",  # composition.py:86-121,162
+    "LaggedStart": "children",  # composition.py:297
+    "LaggedStartMap": "children",  # composition.py:351
+    "Succession": "children",  # composition.py:198,238-286
+    "ChangeSpeed": "held",  # speedmodifier.py:279-289; played() unwraps it
+    "FocusOn": None,  # indication.py:72 (new dot)
+    "Flash": None,  # indication.py:171 (new lines)
+    "Circumscribe": None,  # indication.py:571 (new frame)
+    "Broadcast": None,  # specialized.py:15 (copies)
+    "ShowPassingFlashWithThinningStrokeWidth": None,  # indication.py:328 (copies)
+    "Wait": None,  # animation.py:584-637
+    "Add": None,  # animation.py:709-721
+    "SpringTo": None,  # SDK only: animation/spring.py:61
+    "Hold": None,  # SDK only: timeline/animation.py:591
+    "Do": None,  # SDK instant: animation/do.py:21
+    "AddUpdater": None,  # SDK instant: animation/updaters.py:844
+    "RemoveUpdater": None,  # SDK instant: animation/updaters.py:860
+    "ClearUpdaters": None,  # SDK instant: animation/updaters.py:873
+    "SuspendUpdating": None,  # SDK instant: animation/updaters.py:885
+    "ResumeUpdating": None,  # SDK instant: animation/updaters.py:899
+}
+
+
+@cache
+def _writers():
+    import palladion as p
+    from palladion.mobject.animate import AnimationBuilder
+
+    return {AnimationBuilder if name == "AnimationBuilder" else getattr(p, name): kind
+            for name, kind in WRITES.items() if kind}
+
+
+def _leaves(x, start=0, scale=1):
+    """In interpolation order, with half-open windows in the play's own time.
+
+    Root Sequential children are separate plays. A nested Sequential or a
+    pin schedules SDK plays, not CE members sharing a play. A group's own
+    run time stretches its children's windows, including a Succession's.
+    """
+    x = played(x)
+    if isinstance(x, Sequential):
+        return
+    if isinstance(x, Parallel):
+        for child in x.items:
+            if child._at is None:
+                yield from _leaves(child, start, scale)
+        return
+    kind = _writers().get(type(x))
+    if kind == "children" or (isinstance(x, AnimationGroup) and type(x).__name__ not in WRITES):
+        if x.max_end_time:
+            unit = scale * _exact(x.run_time) / x.max_end_time
+            for i, (child, (s, end)) in enumerate(zip(x.animations, x.timings, strict=True)):
+                if isinstance(x, Succession) and i + 1 < len(x.timings):
+                    # A Succession finishes one child before beginning the
+                    # next, even at lag 0 (composition.py:238-286).
+                    end = x.timings[i + 1][0]
+                if end > s and child.run_time:
+                    yield from _leaves(child, start + unit * s, unit * (end - s) / _exact(child.run_time))
+    elif kind and x.length[0] == "fixed" and x.run_time > 0:
+        yield x, start, start + scale * _exact(x.run_time), kind
+
+
+def _composes(first, kind):
+    """CE controls in test_clock_t: a paint change survives a later live
+    move or point reset; a geometry change need not. No converse: even
+    .animate.set_fill is a full Transform when listed last."""
+    from palladion.animation.fading import FadeIn, FadeOut
+    from palladion.mobject.animate import AnimationBuilder
+
+    if kind not in ("points", "absolute"):
+        return False
+    if type(first) in (FadeIn, FadeOut):
+        return (first.shift_vector is None and not first.point_target and
+                type(first.scale_factor) in (float, int) and first.scale_factor == 1)
+    return (type(first) is AnimationBuilder and
+            all(name in ("set_fill", "set_stroke", "set_color", "set_opacity")
+                for name, _, _ in first._calls))
+
+
+def _difference(play, leaves, compiler):
+    from .compile import _line
+
+
+    # family_nodes() includes a rigid owner's node, not its children. Walk
+    # those too, without treating two siblings as the same receiver.
+    seen = {}
+    for last, start, end, kind in leaves:
+        if end <= start:
+            continue
+        nodes = {id(n): n for h in last._grouped_mobjects() for root in h.family_nodes() for n in _subtree(root)}
+        for key, node in nodes.items():
+            for first, lo, hi in seen.get(key, ()):
+                if hi <= start or end <= lo or _composes(first, kind):
+                    continue
+                if kind not in ("whole", "points", "incremental"):
+                    continue
+                a, b = type(first).__name__, type(last).__name__
+                pair = (isinstance(play, Parallel) and len(play.items) == 2 and
+                        play.items[0] is first and play.items[1] is last)
+                detail = compiler._cowrite_remedy(first, last) if pair else ""
+                if detail.startswith(" Manim shows"):
+                    detail += " This changes the frames."
+                if kind == "whole":
+                    reason = "Manim shows the last listed animation on that object."
+                elif kind == "points":
+                    reason = "Manim takes the points from the last listed animation, losing the earlier motion."
+                else:
+                    reason = "Manim applies just one incremental step after each rewrite, not the accumulated motion."
+                return (f"{a} at {_line(first)} and {b} at {_line(last)} both write {_name(node)} in the play at "
+                        f"{_line(play)}. On the exact clock each keeps its own change. {reason}{detail}")
+            seen.setdefault(key, []).append((last, start, end))
+    return None
+
+
+def warn_composed(compiler):
+    """One warning per play, even when the shared family has many members."""
+    for play in compiler.items:
+        if not isinstance(play, (Parallel, AnimationGroup)):
+            continue
+        if play._at is None and isinstance(compiler.places[id(play)].parent, (Parallel, AnimationGroup)):
+            continue  # part of a larger play, checked there
+        leaves = list(_leaves(play))
+        if len(leaves) < 2:
+            continue
+        message = _difference(play, leaves, compiler)
+        if message:
+            file, line = getattr(play, "_play_site", None) or play.site or ("<play>", 1)
+            warnings.warn_explicit(PlayComposedWarning(message), PlayComposedWarning, file, line)
