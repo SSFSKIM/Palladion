@@ -663,6 +663,46 @@ def _clip(a, a_min, a_max, **kwargs):
 def _square(a): return _binary(Op.Mul, a, a)
 
 
+# numpy's `npy_rad2deg` and `npy_deg2rad` multiply by the constant folded from 180.0 / NPY_PI
+# (NPY_PI / 180.0), so one multiplication by the same double gives numpy's bits.
+def _degrees(a): return _binary(Op.Mul, a, 180.0 / math.pi)
+def _radians(a): return _binary(Op.Mul, a, math.pi / 180.0)
+
+
+def _linspace(start, stop, num=50, endpoint=True, retstep=False, dtype=None, axis=0, *, device=None):
+    """`numpy.linspace` of two scalar ends, either an expression: an object array of its
+    samples, each by numpy's own arithmetic (numpy 2's `linspace`): `i * step + start`, with
+    `step = (stop - start) / div`, or `(i / div) * delta + start` where `step` is 0 (numpy's
+    branch for a step that underflows), and `stop` itself last when `endpoint`. The count is
+    a number (it decides how many samples there are)."""
+    for v, what in ((start, "start"), (stop, "stop")):
+        if isinstance(v, (list, tuple)) or (isinstance(v, np.ndarray) and v.ndim > 0):
+            raise TypeError(f"numpy.linspace of an expression: {what} is one number or expression here, not an array")
+    if dtype is not None and np.dtype(dtype) != np.float64:
+        raise TypeError(f"numpy.linspace of an expression gives float64 samples, not dtype={dtype!r}")
+    if axis not in (0, -1) or device not in (None, "cpu"):
+        raise TypeError("numpy.linspace of an expression: one axis of samples (axis=0), on the CPU")
+    num = operator.index(num)
+    if num < 0:
+        raise ValueError(f"Number of samples, {num}, must be non-negative.")
+    div = (num - 1) if endpoint else num
+    s, e = _f64(start), _f64(stop)
+    delta = _binary(Op.Sub, e, s)
+    if div > 0:
+        step = _binary(Op.Div, delta, float(div))
+        zero = eq(step, 0.0)
+        ys = [where(zero, _binary(Op.Mul, float(i) / div, delta), _binary(Op.Mul, float(i), step)) for i in range(num)]
+    else:  # no sample or one, with endpoint: no step
+        step = math.nan
+        ys = [_binary(Op.Mul, float(i), delta) for i in range(num)]
+    ys = [_binary(Op.Add, y, s) for y in ys]
+    if endpoint and num > 1:
+        ys[-1] = e
+    out = np.empty(num, dtype=object)
+    out[:] = ys
+    return (out, step) if retstep else out
+
+
 UFUNCS: dict[np.ufunc, Callable] = {
     np.add: lambda a, b: _binary(Op.Add, a, b),
     np.subtract: lambda a, b: _binary(Op.Sub, a, b),
@@ -677,6 +717,7 @@ UFUNCS: dict[np.ufunc, Callable] = {
     np.arctan2: arctan2, np.sinh: sinh, np.cosh: cosh, np.tanh: tanh, np.exp: exp, np.log: log,
     np.sqrt: sqrt, np.floor: floor, np.ceil: ceil, np.minimum: minimum, np.maximum: maximum,
     np.square: _square,
+    np.degrees: _degrees, np.rad2deg: _degrees, np.radians: _radians, np.deg2rad: _radians,
     np.remainder: mod,  # np.mod is np.remainder; np.fmod (C's sign) is not traced
     np.floor_divide: floor_divide,
     np.divmod: lambda a, b: (floor_divide(a, b), mod(a, b)),  # divmod(np.float64(5), x) dispatches here
@@ -695,6 +736,7 @@ UFUNCS: dict[np.ufunc, Callable] = {
 ARRAY_FUNCTIONS: dict[Callable, Callable] = {
     np.where: where,
     np.clip: _clip,
+    np.linspace: _linspace,
 }
 
 
