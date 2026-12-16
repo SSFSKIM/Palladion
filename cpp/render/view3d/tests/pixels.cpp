@@ -1518,6 +1518,14 @@ void check_picture(gpu::Device& d, gpu::trace::TraceDevice* trace) {
 TEST(ViewControlTrace, PictureReuse) { traced(check_picture); }
 TEST(ViewControl, PictureReuse) { validated(check_picture); }
 
+void check_history(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const scene::FrameDescription unused{};
+  const Overlay empty;
+  ASSERT_NO_FATAL_FAILURE(testing::picture(d, trace, output, [&](Registry& r) { fixture(r, unused, empty, false); }, true));
+}
+TEST(ViewControlTrace, PackedHistory) { traced(check_history); }
+TEST(ViewControl, PackedHistory) { validated(check_history); }
+
 template<relight::Basis basis>
 void check_relight(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   relight::Session session(d, trace);

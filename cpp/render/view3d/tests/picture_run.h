@@ -3,6 +3,7 @@
 #include <iostream>
 #include <string_view>
 #include "pressure_graph.h"
+#include "history_run.h"
 #include "palladion/graph/key.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/render/regions/counters.h"
@@ -12,7 +13,7 @@ namespace palladion::render::view3d::testing {
 // Private comparison using the packed + linear test output. Never keep
 // a surface or an entity map. Every occurrence runs output conversion.
 template<class AddSink>
-void picture(gpu::Device& d, gpu::trace::TraceDevice* trace, std::string_view output, AddSink sink) {
+void picture(gpu::Device& d, gpu::trace::TraceDevice* trace, std::string_view output, AddSink sink, bool archive = false) {
   using namespace graph;
   using U = std::uint32_t;
   constexpr U width = 320, height = 180, count = width * height;
@@ -48,6 +49,7 @@ void picture(gpu::Device& d, gpu::trace::TraceDevice* trace, std::string_view ou
   fresh.policy = [](const ProductRequest&) { return Answer::Keep; };
   struct Image {
     std::vector<U> encoded, ids;
+    history::Product linear;
     ir::Hash key;
     regions::ProducerCounts work;
   };
@@ -154,11 +156,55 @@ void picture(gpu::Device& d, gpu::trace::TraceDevice* trace, std::string_view ou
       ASSERT_FALSE(failed);
     }
     ASSERT_EQ(bound, expected != Answer::Keep);
+    if (archive) image.linear = a.product;
     ASSERT_TRUE(encoded);
     ASSERT_EQ(picked, ids);
     ASSERT_EQ(image.work.view_prepares, hit && !ids ? 0u : 1u);
     ASSERT_EQ(image.work.view_draws, hit && !ids ? 0u : 2u);
   };
+
+  if (archive) {
+    // New pictures only: two overlapping squares with a sub-tile shift
+    // on one; the stationary one's boundaries also need nonuniform tiles.
+    std::vector<history::Product> inputs;
+    std::vector<std::vector<U>> expected;
+    for (U pos = 0; pos < history::frames; ++pos) {
+      scene::DescriptionBuilder b;
+      b.view(*shot.frame->view);
+      for (auto draw : shot.frame->scene3->draws) {
+        if (draw.entity == 1) {
+          draw.model[0][12] = -33;
+          draw.model[0][13] = -15;
+        } else {
+          draw.material.base_color = {0, .5f, 1, .75f};
+          draw.model[0][12] = 13 + 3 * pos;
+          draw.model[0][13] = 15 + pos;
+        }
+        b.draw3(draw);
+      }
+      b.overlay_step({});
+      Image image;
+      ASSERT_NO_FATAL_FAILURE(render(b.finish(), false, stored, Answer::Publish, {}, image));
+      ASSERT_TRUE(image.linear);
+      inputs.push_back(std::move(image.linear));
+      image.encoded.resize(count);
+      if (!trace) {
+        for (auto& old : expected) ASSERT_NE(old, image.encoded);
+        expected.push_back(std::move(image.encoded));
+      }
+    }
+    stored.forget();
+    std::vector<std::weak_ptr<gpu::Product>> refs(inputs.begin(), inputs.end());
+    history::Product failed, saved;
+    ASSERT_NO_FATAL_FAILURE(history::encode(d, trace, inputs, 16, failed));
+    ASSERT_EQ(failed->state(), gpu::ProductState::Failed);
+    ASSERT_NO_FATAL_FAILURE(history::encode(d, trace, inputs, history::budget, saved, expected));
+    ASSERT_EQ(saved->state(), gpu::ProductState::Complete);
+    inputs.clear();
+    for (auto& p : refs) ASSERT_TRUE(p.expired());
+    ASSERT_NO_FATAL_FAILURE(history::decode(d, trace, saved, expected));
+    return;
+  }
 
   // A, tint B, A with new entities (without and with picks), A.
   // Evict; cold picks, publish again, change epoch, return to it.

@@ -157,3 +157,11 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" factors'
 timeout = 10
+
+# Direct packed replay after dropping every source picture.
+[[job]]
+name = "n4-view3d-history"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" history'
+timeout = 10

@@ -27,6 +27,7 @@ case "${3-pixels}" in
   requested) cases=(RequestedViews) ;;
   colour) cases=(LargeColour) ;;
   factors) cases=(FixedLight) ;;
+  history) cases=(PackedHistory) ;;
   picture) cases=(PictureReuse) ;;
   relight) cases=(RelightEdits) ;;
   slope|slope-time) cases=(RequestSlope) ;;

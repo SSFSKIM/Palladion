@@ -25,4 +25,4 @@ add_custom_command(OUTPUT ${_modules}
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders SOURCES ${_modules} tail_args.slang inspect_samples.slang relight_args.slang)
 
 pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check
-  SOURCES control.slang)
+  SOURCES control.slang history.slang)
