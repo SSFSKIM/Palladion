@@ -179,7 +179,9 @@ offline_tools() {
       offline_missing+="${offline_missing:+ and }$tool"
   done
   [ -z "$offline_missing" ] || return 0
-  if ! offline_version="$( ( "$xcrun" -sdk macosx metal --version || exit "$?" ) 2>"$private/xcrun-err" | head -n 1)" ||
+  # Its first line, read to the end (sed, not head): a reader that leaves early ends a writer still writing, and
+  # pipefail would read that as a metal that does not run.
+  if ! offline_version="$( ( "$xcrun" -sdk macosx metal --version || exit "$?" ) 2>"$private/xcrun-err" | sed -n 1p)" ||
      [ -z "$offline_version" ]; then
     offline_missing="a metal that runs (its --version said: $(head -n 1 "$private/xcrun-err" | filter))"
     offline_version=""

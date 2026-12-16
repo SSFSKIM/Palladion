@@ -7,6 +7,8 @@ pictures use (cpp/eval, curve, scene, render/tier0, daemon/lint, perf/tools/pdl)
 as the equal range at its start, and no case has a reversed range at any frame (out/trims_check.txt). The smooth
 cases' and create_then_shear's frames are also the run at ec4bc9cc9's, pixel count and largest code frame for frame.
 Pole cases are compared with trunk only (named exception); their 'vs release' columns are not a criterion.
+Redrawn at c96da96a5 (the twenty-ninth landing merged) against main 700b824ff, from 2026-12-14T14:25:04Z at load
+31.58 (scripts/redraw/redraw.sh): b2_frames.json and pictures byte-identical to these (out/redraw_c96da96.txt).
 == sin: 14 frames
     7: trunk vs head    67 px differ, largest   7 | A3 head vs trunk  0.008  0.008 | vs release: trunk  0.008  0.008, head  0.008  0.008
    24: trunk vs head   106 px differ, largest   8 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.008  0.043, head  0.004  0.043

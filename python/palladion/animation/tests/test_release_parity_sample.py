@@ -1,5 +1,6 @@
 """A fixed sample of the release-parity grid, one case per wrapper and form, so a break shows on a plain unit run:
-each refuses as pinned (`release_grid`). No case of the grid builds: every one's updater takes dt under a suspender
+each refuses as pinned (`release_grid`), with the Python stepped bake withheld (the conftest), and with it on
+each scene the bake takes builds the release's frames or is refused by name (`bake_on`, needing pld-ir). No case of the grid builds: every one's updater takes dt under a suspender
 of its carrier (clause 5 of the admission), or writes another object through its argument (clause 1). The whole grid, with its
 pinned counts, is `tests/parity/test_release_parity_grid.py` in the c3-sdk job. The grid lands ahead of head 1;
 until then this skips, saying so (or reads a copy from `PALLADION_RELEASE_PARITY`)."""
@@ -56,6 +57,30 @@ def _case(name):
 def test_a_sampled_case_refuses_as_pinned(name):
     kind, why = G.run(RP, _case(name), pld_ir="")
     assert kind in ("admission", "refused") and why == REFUSED[name], (kind, why)
+
+
+# With the bake on, each scene's outcome, pinned: the release's frames by the alignment below
+# ("match"), or the one refusal by name expected of it, from the phase that raises it. Every
+# other outcome fails, an admission refusal among them (the bake takes every case the
+# admission refuses), and the bake's own `BAKE_NEEDS_RUNNER` (its samples dropped).
+# each sampled case the bake reaches holds its updater's object (a play or a suspender over it),
+# which the bake refuses by name until it steps around a hold; the parity of scenes that hold
+# nothing is test_bake_parity.py's
+BAKED = {name: ("refused", "UpdaterRefused at _refuse_held") for name in REFUSED}
+BAKED.update({
+    "6 H, its Wait frozen_frame=True d=1 | step": ("refused", "ValueError at _check_frame_clock"),  # before the bake
+    "FadeOut top-level 1.5 s ; FadeOut top-level 1.5 s | step": ("refused", "UpdaterRefused at _refuse_return"),
+})
+
+
+@needs_grid
+@pytest.mark.parametrize("name", list(REFUSED))
+def test_a_sampled_case_the_bake_takes_draws_the_releases_frames_or_is_refused_as_pinned(name, pld_ir, bake_on):
+    """The same scenes with the bake on: each builds from its two compiles and draws the pinned
+    release's frames, or is refused by name as pinned (`BAKED`)."""
+    kind, why = G.run(RP, _case(name), pld_ir=pld_ir, baked=True)
+    want, reason = BAKED[name]
+    assert kind == want and (reason is None or why == reason), (kind, why)
 
 
 def test_the_alignment_holds_y_at_every_frame_it_compares():
