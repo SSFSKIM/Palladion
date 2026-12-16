@@ -19,7 +19,9 @@ from palladion.timeline.composition import AnimationGroup
 
 from . import bake, calls
 from .bake_copies import Endpoints, Transform, refused
+from .creation import Create
 from .fading import FadeIn, FadeOut
+from .indication import Indicate
 from .updaters import UpdaterRefused, _UpdaterItem, _events, _takes_dt
 
 
@@ -112,7 +114,7 @@ def _endpoints(item):
     return None
 
 
-def _fixed_centers(moves):
+def _fixed_centers(moves, blocked):
     """Leave families needing a second, moving center to ordinary playback.
 
     The authoring box used by a scaled fade is valid only before the
@@ -122,7 +124,7 @@ def _fixed_centers(moves):
     hold check. Exclude the whole connected family, not unrelated plays.
     """
     families = {it: {id(h.node) for h in it.mobject.get_family() if h.node is not None} for it in moves}
-    moved, blocked = set(), set()
+    moved = set()
     for it, endpoints in moves.items():
         if endpoints.scale != 1 and moved.intersection(families[it]):
             blocked.update(families[it])
@@ -142,7 +144,7 @@ def _fixed_centers(moves):
 def record(compiler, plan):
     """Use the existing loop unchanged outside the closed set of supported plays."""
     kids = calls.root_children(compiler)
-    moves = {}
+    moves, blocked = {}, set()
     special = any(r.handle.node is None for r in plan.runs)
     for h in plan.handles:
         last = next((e.kind for e in reversed(_events(h)) if e.kind in ("suspend", "resume")), None)
@@ -155,23 +157,24 @@ def record(compiler, plan):
             return bake._Loop(compiler, plan).run()
         if type(it) is Wait:
             continue
-        if type(it) is Parallel and compiler.frame_clock == "manim":
-            for a in it.items:
-                if type(a) in (AnimationBuilder, FadeIn, FadeOut):
-                    offset = _endpoints(a)
-                    if offset is not None:
-                        moves[a] = offset
-            continue
-        if type(it) not in (AnimationBuilder, FadeIn, FadeOut) or it.length[0] != "fixed" or it.run_time <= 0:
-            return _External(compiler, plan).run()
-        offset = _endpoints(it)
-        if offset is None:
-            return _External(compiler, plan).run()
-        moves[it] = offset
+        leaves = it.items if type(it) is Parallel else (it,)
+        for a in leaves:
+            if type(a) not in (AnimationBuilder, FadeIn, FadeOut, Create, Indicate) or \
+                    a.length[0] != "fixed" or a.run_time <= 0 or a._at is not None or a._until is not None:
+                return _External(compiler, plan).run()
+            # Do not invent an interpolation rule for a separate receiver.
+            # Its compiled clips and the ordinary bake's checks still apply.
+            offset = None if type(a) in (Create, Indicate) else _endpoints(a)
+            if offset is not None:
+                moves[a] = offset
+            else:
+                blocked.update(id(h.node) for h in a.mobject.get_family() if h.node is not None)
     if moves:
-        moves = _fixed_centers(moves)
+        moves = _fixed_centers(moves, blocked)
         if not moves:
             return _External(compiler, plan).run()
+    elif blocked:
+        return _External(compiler, plan).run()
     elif not special:
         return bake._Loop(compiler, plan).run()
     if compiler.frame_clock != "manim" and type(compiler.root_item) is not Sequential:
