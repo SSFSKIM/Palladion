@@ -218,3 +218,8 @@ fix = "Write the zero-length play that does it at that line (s.play(Add(x)) for 
 severity = "warning"
 summary = "A scene that plays (s.play, s.wait) and gives no frame_clock builds on Manim's frame clock, where this build cannot yet place something it holds (a group nested in a group, a composite outside the admitted ones, three groups in one play, an updater), whose one remedy is the exact clock: it builds on the exact clock instead, where a play's first and last frames may differ from Manim's by one and updaters step by the scene's true time."
 fix = "Give Scene(frame_clock=\"exact\") to choose the exact clock and drop the warning; the message names what Manim's clock could not place."
+
+[BASE_EDIT_AFTER_ITEM]
+severity = "warning"
+summary = "A base edit (a value, a style, a place, members, or a write on the node) of an object was made after an animation of it, and the timeline plays that animation: every animation plays from the base, so the edit shows from the first frame, before that animation. Where it was meant at that point of the timeline, as an edit between two of Manim's plays is, the frame is not the one meant. The scene builds; the warning names the edit."
+fix = "To hold from the scene's start, make the edit before the first animation of the object is made; to start at a point of the timeline, put a zero-length animation of the same change there (mob.animate(run_time=0).<method>(...)). The message names the edit's line and the animation's."

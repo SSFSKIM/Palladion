@@ -871,6 +871,15 @@ def refuse_read_only(handle, what: str, site=None) -> None:
         f"{what} writes {handle!r}, which {name}{at} owns and others only read: {why}.", file, line)
 
 
+def _record_named(handle, membership: bool) -> None:
+    """An edit `_guard_edit` lets through, of a handle an item names: kept for the hand-over,
+    which refuses it where an item made before it plays (`edits`)."""
+    if handle.__dict__.get("_named") and "_real" not in handle.__dict__:
+        from .edits import record
+
+        record(handle, membership)
+
+
 def _guard_edit(handle, *, membership: bool = False) -> None:
     """Raises BASE_EDIT_AFTER_TIMELINE when an author edits the base of a handle the
     timeline has taken: the edit would change the object from the first frame. A change
@@ -890,12 +899,14 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         return
     ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
     if ro is None and taken is None:
+        _record_named(handle, membership)
         return
     from .animate import FAMILY_METHODS
 
     if membership and not handle._owns_members():  # a change of its own members: only its own marks refuse
         ro, taken = (ro if ro is handle else None), (taken if taken is handle else None)
         if ro is None and taken is None:
+            _record_named(handle, membership)
             return
     method = _authored_method()  # words the message; what is written is the caller's to say (`membership`)
     members = membership or method in FAMILY_METHODS or method in ("set_members", "members_changed")
@@ -913,17 +924,18 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         _refuse_after_play(handle, what, method, members, prop, played, file, line)
     where = f" at {item.site[0]}:{item.site[1]}" if item.site[1] > 0 else ""
     if members:
-        how = ("change its members before the timeline names it; to bring a member on screen at a point of the "
-               "timeline, add it to the collection before then and introduce it there with `Add(x)` or `FadeIn(x)`")
+        how = ("change its members before the first animation of it is made; to bring a member on screen at a "
+               "point of the timeline, add it to the collection before then and introduce it there with `Add(x)` or "
+               "`FadeIn(x)`")
     elif method in _NOT_RECORDED:
         how = _NOT_RECORDED[method]
     elif prop and method not in _RECORDED_AS:
-        how = f"set `mob.{method}` before the timeline names it"
+        how = f"set `mob.{method}` before the first animation of it is made"
     else:
         form = _RECORDED_AS.get(method, f"{method}(...)")
         how = (f"to change it at that point of the timeline, write `mob.animate.{form}` there, or "
                f"`mob.animate(run_time=0).{form}` to change it at once; to change it from the start, edit "
-               "it before the timeline names it")
+               "it before the first animation of it is made")
     raise DiagnosticError(
         "BASE_EDIT_AFTER_TIMELINE",
         f"{what} edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}): "
@@ -960,10 +972,10 @@ _NOT_RECORDED = {
     "visible": ("visible is the authored base for the whole scene, not a change at a point of it: leave it True; "
                 "for an object that appears later, leave it out of the scene's initial `scene.add` (and out of any "
                 "group added there) and introduce it where it comes on with `FadeIn(mob)` or `Add(mob)`; for one that "
-                "goes, write `FadeOut(mob)` there; to change it from the start, set `mob.visible` before the timeline "
-                "names it"),
-    "z_index": "z_index is not interpolated: set it before the timeline names it",
-    "set_z_index": "z_index is not interpolated: set it before the timeline names it",
+                "goes, write `FadeOut(mob)` there; to change it from the start, set `mob.visible` before the first "
+                "animation of it is made"),
+    "z_index": "z_index is not interpolated: set it before the first animation of it is made",
+    "set_z_index": "z_index is not interpolated: set it before the first animation of it is made",
 }
 # Manim's attribute forms (a property assignment): the call `.animate` records for it, as the
 # setter makes it (the setters of the paint's opacity and width reach the handle alone).

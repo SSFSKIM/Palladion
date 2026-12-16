@@ -758,9 +758,12 @@ class Scene:
             from palladion.generation.generation import RejectedAssetBlob
 
             raise RejectedAssetBlob(rejected)
+        from palladion.mobject import edits
         from palladion.mobject.handle import emitting
 
         from .compile import wire
+
+        edits.check(self)  # names a base edit made after an animation of its family that the timeline plays
 
         from palladion.morph.matching import COMPILE
 
@@ -779,6 +782,7 @@ class Scene:
         for item in adopted:  # kept: an adoption's undo is for a compile that fails
             item.__dict__.pop("_layout_undo", None)
             item.__dict__.pop("_members_before", None)
+        edits.handed_over(self)
         return out
 
     # -- Manim's scene class: `construct` as the body, run at the hand-over -----------------

@@ -15,9 +15,10 @@ tests count as outside), of a number (an expression already follows the engine),
 handle and not a view (`.animate`'s, `.live`'s), outside a compile and a stepped bake's
 call. What names it (`check`, once the compile has written every clip): a writer of
 the geometry of the handle's node or of a node above it (translation, rotation, angle,
-scale), or of any node of its family (those and its points), made before the read (an
-`.animate` chain by its making order, any other animation by its line in the read's
-file; one written in another file is taken as made before), whose clip ends other
+scale), or of any node of its family (those and its points), made before the read (by
+the making order items and reads share, an item's taken when its construction ends;
+an item with none by its line in the read's file, and one written in another file is
+taken as made before), whose clip ends other
 than where it starts or not on a number. An `.animate` chain that has a view of the
 handle answers the read itself, as its chain leaves it: named where that differs from
 the base by more than `TOLERANCE`. Any other writer may move it, and is named as such.
@@ -123,10 +124,12 @@ def _holds_expr(value) -> bool:
     return False
 
 
-def _number(value) -> np.ndarray | None:
-    """The read's value as floats, or None where it is not numbers (an expression that
-    varies, which converting would refuse as a concrete read)."""
-    if _holds_expr(value):
+def _number(value, *, view: bool = False) -> np.ndarray | None:
+    """The read's value as floats, or None where it is not numbers: an author's read of an
+    expression that varies, which converting would refuse as a concrete read. A chain's
+    view (`view`) answers in reads of the state it captured, which convert to where the
+    chain leaves the object."""
+    if not view and _holds_expr(value):
         return None
     try:
         if isinstance(value, tuple):
@@ -260,7 +263,7 @@ def _moves(compiler, node, prop: str, leaf, end) -> bool:
 
 
 def _made_before(w, read: Read) -> bool:
-    made = getattr(w, "_made", None)
+    made = getattr(w, "_made_seq", None)
     if made is not None:
         return made < read.seq
     site = getattr(w, "site", None)
@@ -329,7 +332,7 @@ def check(compiler) -> None:
                 try:
                     with Off():
                         there = _number(getattr(view, read.name)(*read.args, **read.kwargs)
-                                        if read.name not in PROPERTIES else getattr(view, read.name))
+                                        if read.name not in PROPERTIES else getattr(view, read.name), view=True)
                 except Exception:  # noqa: BLE001 - a view that cannot answer: the chain may move it
                     there = None
                 if there is None or there.shape != read.value.shape:
