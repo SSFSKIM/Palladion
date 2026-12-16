@@ -7,10 +7,10 @@ target_compile_options(pld_gpu_pass_graph_test PRIVATE ${_pld_gpu_prefix_map})
 pld_test(pld_gpu_derive_test SOURCES derive_test.cpp DEPS pld_gpu)
 target_compile_options(pld_gpu_derive_test PRIVATE ${_pld_gpu_prefix_map})
 
-pld_test(pld_gpu_core_test SOURCES core_test.cpp brackets_test.cpp pools_test.cpp DEPS pld_gpu_trace)
+pld_test(pld_gpu_core_test SOURCES core_test.cpp room_model.cpp brackets_test.cpp pools_test.cpp DEPS pld_gpu_trace)
 target_compile_options(pld_gpu_core_test PRIVATE ${_pld_gpu_prefix_map})
 # The frame pool's room model is an entry of its own (the same binary, filtered), so the balancer places it apart; the
-# main entry leaves it out. It runs the gate's named sub-world (core_test.cpp, PALLADION_ROOM_MODEL; "family" and then
+# main entry leaves it out. It runs the gate's named worlds and sub-family (room_model.cpp, PALLADION_ROOM_MODEL; "family" and then
 # "stamp" close every generated class, sharded, on an engineering host). Not under the sanitizers: it exercises pure functions and
 # test code, and the device code it stands for runs there in the walk and the named cases.
 # Its stamp's guard (TheNeedModelsWholeWorldStampMatchesItsSources) reads the sources it digests.
