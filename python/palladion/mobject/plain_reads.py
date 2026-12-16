@@ -101,7 +101,10 @@ class PlainReadWarning(UserWarning):
 
     def __init__(self, code: str, message: str):
         self.code, self.text = code, message
-        super().__init__(f"{code}: {message}")
+        super().__init__(code, message)  # the args rebuild it (`type(w)(*w.args)`, as pytest-xdist does)
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.text}"
 
 
 class Read:
