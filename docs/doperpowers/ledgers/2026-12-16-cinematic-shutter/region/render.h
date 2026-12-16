@@ -16,6 +16,7 @@ struct Counts {
     long long visits[side*side]={};
     long long byPixel[side*side]={}, lamp[side*side]={}, mark=0,markLit=0,peakShade=0,peakLit=0;
     long long maxCells=0,areaPixels=0,panels=0,masses=0,spills=0;
+    long long peakDeferred=0;
     void frame() {
         fill(begin(visits),end(visits),0);
         fill(begin(byPixel),end(byPixel),0);
@@ -42,11 +43,17 @@ struct Hit {
     double depth;
     int id;
     V radiance;
+    int face=-1;
+};
+struct Visible {
+    V first{};
+    double mass=0;
 };
 using Stack = vector<Hit>;
 struct FilmSample { Film film; int first; };
 using Mass=array<double,size(mat)>;
-FilmSample resolve(Stack& s,Counts& work,Mass* distribution=nullptr,double dt=0) {
+FilmSample resolve(Stack& s,Counts& work,Mass* distribution=nullptr,double dt=0,
+                   Visible* moments=nullptr,V position={}) {
     work.sorted(int(s.size()));
     work.samples++;
     sort(s.begin(),s.end(),[](auto a,auto b){
@@ -58,6 +65,12 @@ FilmSample resolve(Stack& s,Counts& work,Mass* distribution=nullptr,double dt=0)
         auto &h=s[i];
         if(i && h.id==s[i-1].id && abs(h.depth-s[i-1].depth)<1e-10) continue;
         double a=t*mat[h.id].alpha;
+        if(moments){
+            auto& v=moments[h.face];
+            v.mass+=a*dt;
+            v.first=v.first+position*(a*dt);
+            work.masses++;
+        }
         if(distribution){
             (*distribution)[h.id]+=a*dt;
             work.masses++;

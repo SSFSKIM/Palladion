@@ -120,7 +120,8 @@ void depthPieces(const Region& cell,const vector<Lines>& planes,Counts& w,vector
     }
 }
 template<class MakeHit>
-Film partitioned(const vector<Projection>& triangles,Camera cam,int x,int y,Counts& w,MakeHit makeHit) {
+Film partitioned(const vector<Projection>& triangles,Camera cam,int x,int y,Counts& w,MakeHit makeHit,
+                 bool defer=false) {
     vector<Region> cells={{{{0,0,1},{1,0,1},{1,1,1},{0,1,1}}, {}}};
     vector<Lines> planes;
     for(size_t i=0;i<triangles.size();i++){
@@ -132,6 +133,7 @@ Film partitioned(const vector<Projection>& triangles,Camera cam,int x,int y,Coun
     }
     Film sum;
     vector<Polygon> pieces;
+    vector<Visible> moments(defer?triangles.size():0);
     Stack hits;
     double area=0;
     int count=0;
@@ -145,11 +147,21 @@ Film partitioned(const vector<Projection>& triangles,Camera cam,int x,int y,Coun
             hits.clear();
             for(int i:cell.faces){
                 w.tests++;
-                hits.push_back(makeHit(i,q,view,planes[i]));
+                if(defer) hits.push_back({1/dot(q,planes[i].depth),triangles[i].id,{},i});
+                else hits.push_back(makeHit(i,q,view,planes[i]));
             }
             area+=weight;
-            sum.add(resolve(hits,w).film,weight);
+            sum.add(resolve(hits,w,nullptr,weight,defer?moments.data():nullptr,q).film,weight);
         }
+    }
+    // Same triangle, pixel, light time and facing only. Collapse the
+    // *visible* footprint after order and transmission, not raw coverage.
+    for(size_t i=0;i<moments.size();++i) {
+        w.tests++;
+        if(moments[i].mass<=0) continue;
+        auto q=moments[i].first/moments[i].mass;
+        auto hit=makeHit(i,q,cam.view(x+q.x,y+q.y),planes[i]);
+        sum.signal=sum.signal+hit.radiance*moments[i].mass;
     }
     if(abs(1-area)>1e-9) throw runtime_error("pixel partition not conservative");
     w.maxCells=max(w.maxCells,(long long)count);

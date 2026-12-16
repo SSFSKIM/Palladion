@@ -64,7 +64,8 @@ void compare(string label,const Result& row,const Result& ref,const Result& open
         <<" "<<double(w.total())/count<<" "<<w.maxPixel<<" "<<w.refined
         <<" "<<double(w.lit)/count<<" "<<double(w.builds)/count<<" "<<double(w.proxies)/count
         <<" "<<w.slots*sizeof(Response)<<" "<<w.peakShade<<" "<<w.peakLit<<" "<<w.maxCells
-        <<" "<<w.areaPixels<<" "<<w.panels<<" "<<worst<<" "<<double(w.masses)/count<<" "<<w.spills<<endl;
+        <<" "<<w.areaPixels<<" "<<w.panels<<" "<<worst<<" "<<double(w.masses)/count<<" "<<w.spills
+        <<" "<<w.peakDeferred<<endl;
     if(ids && mismatch) throw runtime_error("opening picks disagree");
 }
 
@@ -84,7 +85,7 @@ void study(Crop c,int space,int time) {
     };
     auto ref=sliced?scanRef(time,3):uniform(time,space,true,false);
     cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
-          "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells areaPixels panels worstIndex massOps spills"<<endl;
+          "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells areaPixels panels worstIndex massOps spills peakDeferred"<<endl;
     if(sliced) {
         compare("GL2",scanRef(time,2),ref,opening,false);
         compare("halfT",scanRef(time/2,3),ref,opening,false);
@@ -145,6 +146,9 @@ void study(Crop c,int space,int time) {
     }),ref,opening);
     compare("chordEdges",run(c,[&](int i,Counts& w){
         return swept(c,i,2,w,true,1,1,Policy::tangent,silhouette<true,32,Overflow::chordEdges>,true,true);
+    }),ref,opening);
+    compare("deferred",run(c,[&](int i,Counts& w){
+        return swept(c,i,2,w,true,1,1,Policy::tangent,silhouette<true,32,Overflow::deferred>,true,true);
     }),ref,opening);
     // Separate the discretization change in isolation from its effect on
     // event search and scheduling. Compare at equal sample positions and times.
@@ -218,7 +222,7 @@ int main(int argc,char**argv){
     }
     if(string(argv[1])=="light"){
         cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
-              "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells areaPixels panels worstIndex massOps spills"<<endl;
+              "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells areaPixels panels worstIndex massOps spills peakDeferred"<<endl;
         for(string s:{"flash","depth","grazing","blade","closing"}) lighting(crop(s));
         return 0;
     }

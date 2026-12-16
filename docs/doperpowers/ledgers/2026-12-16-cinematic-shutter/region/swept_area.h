@@ -13,7 +13,7 @@ Projection at(const Motion& face,double t) {
     }
     return result;
 }
-enum class Overflow { merge, spill, facing, chord, chordAll, chordEdges };
+enum class Overflow { merge, spill, facing, chord, chordAll, chordEdges, deferred };
 
 // A large stack need not move quickly. Distinguish an almost static edge
 // from one whose signed projected area can vanish in the exposure.
@@ -86,6 +86,7 @@ Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,
         vertical=abs(ul+ur-ll-lr)>abs(lr+ur-ll-ul);
     }
     Film sum;
+    auto start=w.shades+w.proxies;
     for(size_t i=1;i<times.size();i++){
         double dt=times[i]-times[i-1];
         if(dt<1e-10) continue;
@@ -112,8 +113,13 @@ Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,
                 return Hit{1/dot(q,planes.depth),face.id,colour};
             };
             if(useLine) sum.add(chords(triangles,cam,x,y,w,hit,vertical,spill==Overflow::chordEdges),dt/rule);
-            else sum.add(partitioned(triangles,cam,x,y,w,hit),dt/rule);
+            else sum.add(partitioned(triangles,cam,x,y,w,hit,spill==Overflow::deferred),dt/rule);
         }
+    }
+    if(spill==Overflow::deferred){
+        auto calls=w.shades+w.proxies-start;
+        if(calls>64) throw runtime_error("clipped light call budget exceeded");
+        w.peakDeferred=max(w.peakDeferred,calls);
     }
     return sum;
 }
