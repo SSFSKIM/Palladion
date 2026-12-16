@@ -2478,6 +2478,8 @@ class Compiler(PresenceMixin):
             target, tprop = (self.predicates[nid], "value") if prop == "visible" and nid in self.predicates \
                 else (n, prop)
             for items, during in self._gaps(n, prop, holds):
+                if prop == "geometry" and self._frame_unproved(n, items):
+                    continue  # no hold where it could hold nothing (`_frame_unproved` names the difference)
                 self.current = items[0]
                 self._enroll(target)  # a hold is not an authored change (`_wrote`), but its node is restored
                 if prop == "geometry":  # a path's following points: the identity warp holds those captured at its start
@@ -2573,57 +2575,79 @@ class Compiler(PresenceMixin):
                         continue
                     if prop == "geometry" and not self._moves_during(n, item):
                         continue  # what its points read stands still while the item plays: following is holding
-                    if prop == "geometry" and self._scale_unproved(n, item):
-                        continue  # no hold where it could hold nothing (`_scale_unproved` names the difference)
                     writers = self.leaf_writers.get((id(n), prop), ())
                     if any(w is item for w in writers) or any(not self._ordered(w, item) for w in writers):
                         continue
                     plan.setdefault((id(n), prop), (n, []))[1].append((item, iv))
         return plan
 
-    def _scale_unproved(self, node: Node, item: Item) -> bool:
-        """Whether the build cannot prove that `node` and every node above it have a scale
-        that is not zero in x and y as `item` starts. The identity warp's capture carries
-        the points back through the transform at its start (`_held_point`; package.fbs
-        WarpClip), and where that cannot be inverted it holds nothing. So such a path is
-        not held: it follows what it reads during the play, as before the hold, and a
-        warning names that difference at the item's line, once.
+    def _frame_unproved(self, node: Node, items: tuple) -> bool:
+        """Whether the build cannot prove, for each of `items` (one gap's leaves, which start
+        together), that the frame the identity warp captures `node`'s points in as it starts
+        can be inverted. The warp carries the points into that frame and back (path_ops.cpp
+        `apply_warp`), and where its x-y part has no inverse it holds nothing. So such a path
+        is not held: it follows what it reads during the play, as before the hold, and a
+        warning names that difference at each item's line, once.
 
-        Proved: a scale whose base is numbers, and each clip on it either released (back to
-        the base from its end) or ending at numbers the build can evaluate. The clips are
-        read with the leaves' records of them, which are written in the same order; a clip
-        no leaf recorded counts as unknown."""
-        def nonzero(v) -> bool:
-            vs = tuple(v) if isinstance(v, tuple) else (v,)
-            return all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in vs) and all(c != 0 for c in vs[:2])
-
-        m, proved = node, True
-        while m is not None and proved:
-            base = m.base("scale")
-            clips, records = m.clips("scale"), self.written.get((id(m), "scale"), [])
-            proved = nonzero(base) and len(records) == len(clips)
-            for clip, (_leaf, _by, end, _begin) in zip(clips, records):
-                if not proved or clip.release:
-                    continue
-                try:
-                    proved = end is not None and nonzero(end(tuple(base)))
-                except Exception:  # noqa: BLE001 - an end the build cannot evaluate is not proved
-                    proved = False
-            m = m.parent
-        if proved:
-            return False
-        warned = self.__dict__.setdefault("_scale_warned", set())
-        if (id(node), id(item)) not in warned:
+        The frame is the one the engine takes (captures.cpp `embedding_frame`): under the
+        view group the nodes below it, on an in-world card those below the card's root, else
+        the world. Its nodes' rotation, angle and scale are read as the gap starts (`held`:
+        each clip the tree orders before it, in order; the clips of the gap's leaves start
+        with the warp, and the engine leaves them out of its capture; a clip still running,
+        or a released one, is not proved). Proved: each is numbers, and the x-y part of their
+        product is not singular, nor near enough to it that carrying points there and back
+        loses them."""
+        chain = self._warp_frame(node)
+        unproved = []
+        for item in items:
+            m = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+            for k in chain:  # bottom up: the frame is the top node's local times ... times node's
+                vals = [self.held(k, prop, at=item, alongside=items) for prop in _LINEAR_PROPS]
+                local = None if None in vals else _linear(*vals)
+                if local is None:
+                    m = None
+                    break
+                m = tuple(tuple(sum(local[r][j] * m[j][c] for j in range(3)) for c in range(3)) for r in range(3))
+            if m is None or not _invertible_xy(m):
+                unproved.append(item)
+        warned = self.__dict__.setdefault("_frame_warned", set())
+        for item in unproved:
+            if (id(node), id(item)) in warned:
+                continue
             warned.add((id(node), id(item)))
             import warnings
 
             warnings.warn(PointsNotHeldWarning(
                 f"{type(item).__name__} at {_line(item)}: {_name(node)} follows what it reads while "
-                f"{type(item).__name__} plays, where Manim keeps it frozen until the play ends: its scale, or a "
-                "scale above it, is zero as the play starts or is not a number the build can prove is not zero, "
-                "so its points cannot be held. Give it a scale that is a number other than zero before the "
-                "play to have it held."), stacklevel=2)
-        return True
+                f"{type(item).__name__} plays, where Manim keeps it frozen until the play ends: as the play starts, "
+                "its transform or one above it is not one the build can prove keeps its plane (a scale of zero or "
+                "near it, a rotation that turns it edge-on, a value that is not a number, or an animation of them "
+                "still running), so its points cannot be held. To have it held, give it and each group above it, "
+                "settled before the play starts, a scale and a rotation that are numbers and keep it flat in x and y: "
+                "scales well away from zero and turns about z only (scale 1 and no rotation, set as numbers and not "
+                "animated before the play, always do)."),
+                stacklevel=2)
+        return bool(unproved)
+
+    def _warp_frame(self, node: Node) -> list:
+        """The nodes, `node` first, whose local transforms make the frame a warp of `node`
+        captures its points in (captures.cpp `embedding_frame`): those below the view group
+        when it is above `node`; else, where `node`'s embedding resolves to PlanarInWorld,
+        those below its card's root (the nearest that sets it); else all, the world."""
+        up = []
+        m = node
+        while m is not None:
+            up.append(m)
+            m = m.parent
+        view = getattr(self.core, "view_group", None)
+        for k, a in enumerate(up[1:], 1):
+            if a is view:
+                return up[:k]
+        planar = Node.EMBEDDINGS["planar_in_world"]
+        own = next((a.embedding for a in up if a.embedding != Node.EMBEDDINGS["inherit"]), None)
+        if own == planar:
+            return up[:next(k for k, a in enumerate(up) if a.embedding == planar)]
+        return up
 
     def _gap(self, cluster: list) -> list:
         """The spans one group of unordered suspending leaves freezes over (`_clustered`), each
@@ -3088,24 +3112,32 @@ class Compiler(PresenceMixin):
         written after, are not among them."""
         return list(dict.fromkeys(self.authors.get((id(node), prop), ())))
 
-    def held(self, node: Node, prop: str, *, at: Item) -> tuple[float, ...] | None:
+    def held(self, node: Node, prop: str, *, at: Item, alongside: tuple = ()) -> tuple[float, ...] | None:
         """The components `node.prop` holds when `at` starts, read from the clips written
         (in `Animation._check`): the base, then the end of each clip the tree proves to end
         before `at` starts, in that order. None when that is not a number known at compile:
         an expression, a clip the tree does not order against `at` or against another one
         before it, a clip whose end is not a number (a spring, an additive tween, a value
         reading the engine's state), or a clip on the property this compile did not write.
-        `at`'s own clips (and a group's clip `at` alone writes) are not before it."""
+        `at`'s own clips (and a group's clip `at` alone writes) are not before it, nor are
+        those of the leaves `alongside`, which the tree proves start with `at`, when they
+        last (a warp's capture leaves those out; one of no length it takes)."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
-        if len(node.clips(prop)) != len(recs):  # a clip this compile did not write
+        clips = node.clips(prop)
+        if len(clips) != len(recs):  # a clip this compile did not write
             return None
         value = _numbers(node.base(prop), p.components)
         if value is None:
             return None
         before = []
+        own = (at, *alongside)
         for k, (leaf, by, end, _) in enumerate(recs):
-            if leaf is at or by == (at,):
+            if alongside and clips[k].interval.max == 0 and (any(leaf is x for x in own) or
+                                                             all(any(b is x for x in own) for b in by)):
+                return None  # in force at the instant the capture is taken: not proved
+            if leaf is at or by == (at,) or (alongside and (any(leaf is x for x in own) or
+                                                            all(any(b is x for x in own) for b in by))):
                 continue
             if self._before(leaf, at):
                 before.append((k, leaf, end))
@@ -3818,7 +3850,36 @@ def _followed(node: Node) -> list[str]:
 
 class PointsNotHeldWarning(UserWarning):
     """A path whose points follow an expression, left following under a play that animates
-    it, where Manim keeps it frozen (`Compiler._scale_unproved` names why)."""
+    it, where Manim keeps it frozen (`Compiler._frame_unproved` names why)."""
+
+
+def _linear(rotation, angle, scale):
+    """A node's local linear part, rows, as the engine makes it (scene.cpp `local_transform`):
+    R(rotation, at unit length; the identity where it has none) Rz(angle) diag(scale)."""
+    import math
+
+    x, y, z, w = rotation
+    n = math.sqrt(x * x + y * y + z * z + w * w)
+    x, y, z, w = (x / n, y / n, z / n, w / n) if n > 0 and math.isfinite(n) else (0.0, 0.0, 0.0, 1.0)
+    r = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
+         (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
+         (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
+    c, s = math.cos(angle[0]), math.sin(angle[0])
+    rz = ((c, -s, 0.0), (s, c, 0.0), (0.0, 0.0, 1.0))
+    return tuple(tuple(sum(r[i][k] * rz[k][j] for k in range(3)) * scale[j] for j in range(3)) for i in range(3))
+
+
+def _invertible_xy(m) -> bool:
+    """Whether the x-y part of the linear part `m` (rows) can carry points there and back
+    (path_ops.cpp `apply_warp` refuses a determinant of zero) without losing them: its smaller
+    stretch, which |det| / its norm gives within a factor of √2, at least 1e-6. The trip
+    through a translation loses a point's part along a smaller stretch to rounding (about
+    2e-16 of the translation over the stretch), which shows once the frame opens again."""
+    import math
+
+    a, c, b, d = m[0][0], m[0][1], m[1][0], m[1][1]
+    det, norm = a * d - b * c, math.sqrt(a * a + b * b + c * c + d * d)
+    return math.isfinite(det) and math.isfinite(norm) and norm > 0 and abs(det) >= 1e-6 * norm
 
 
 # What a read is computed from (cpp/eval/src/reads.cpp): a world transform its nodes' transform
