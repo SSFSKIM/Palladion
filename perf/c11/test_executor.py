@@ -112,6 +112,18 @@ def test_only_initial_load_can_settle(tmp_path, monkeypatch, validation_host, lo
     assert not (tmp_path / "checked.json").exists()
 
 
+def test_stale_ticks_are_not_a_failed_render(tmp_path, monkeypatch, validation_host):
+    import json
+    from perf.c11 import pilot, revision
+
+    monkeypatch.setenv("PALLADION_ARTIFACTS", str(tmp_path))
+    monkeypatch.setattr(revision, "_mach_ticks", lambda: (range(10), [3, 2, 1, 0]))
+    with pytest.raises(ValueError):
+        pilot.main()
+    assert not validation_host
+    assert json.loads((tmp_path / "failure.json").read_text())["error"] == "cpu-sample"
+
+
 def test_mini_samples_current_use_not_the_last_minute(monkeypatch):
     from perf.c11 import revision
 

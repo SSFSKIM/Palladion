@@ -191,6 +191,10 @@ def _take(folder, job, base_env, validate, *, ready=False):
         return {} if validate else dict(first_ns=times["first"], wall_ns=times["edit"])
 
 
+class CpuSampleError(ValueError):
+    """No valid interval to judge; no render was attempted."""
+
+
 class HostLoad(ValueError):
     """The host did not meet the load limit before launching a take."""
 
@@ -253,12 +257,15 @@ def _quiet_sample(host, limit, *, first):
     # The minute average between takes includes our own renders. Measure
     # current capacity with the same fixed gap on both arms, never a retry.
     load = _load_below(limit, settle=True) if first else os.getloadavg()[0]
-    cpus, start = read()
-    time.sleep(1)
-    after, end = read()
-    delta = [b-a for a, b in zip(start, end, strict=True)]
-    total = sum(delta)
-    evidence.require(cpus == after and min(delta) >= 0 and total > 0, "invalid CPU counter delta")
+    try:
+        cpus, start = read()
+        time.sleep(1)
+        after, end = read()
+        delta = [b-a for a, b in zip(start, end, strict=True)]
+        total = sum(delta)
+        evidence.require(cpus == after and min(delta) >= 0 and total > 0, "invalid CPU counter delta")
+    except (ValueError, OSError, IndexError, AttributeError) as exc:
+        raise CpuSampleError("could not measure current CPU use") from exc
     busy = len(cpus)*(total-delta[idle])/total
     if busy >= limit:
         raise HostLoad(f"pilot host busy: {busy:.2f} CPUs, need < {limit}")
