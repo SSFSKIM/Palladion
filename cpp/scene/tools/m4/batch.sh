@@ -18,6 +18,9 @@
 #            1 is the whole block with each worker's cold first frame, as the slices of 2026-12-16 ran); 3 seeds
 #   open     `open` (its first frame at 1 step) and `sheet` (12 frames, cold) on every package; 12 seeds
 #   reruns   `reruns` on foundation_seams' read-driven plot and its base at 1 and 8 steps: counts, untimed; 1 seed
+#   prod     production alone (`cost --production-only`) at 1 and 8 steps on M4_PKGS (default the deep vertical-zoom
+#            tiling at 7,143 glyphs), the tunables arm beside it where M4_TUN_BLOCKS names prod: a row for a change to
+#            production's evaluator (C3's), its later frames being the snapshot-and-key pass; 12 seeds
 # Launch parameters, not properties of the links: M4_SEEDS, the link seeds a block uses (a list and ranges, "1-6 9";
 # M4_SEEDS_<block> for one block, e.g. M4_SEEDS_threads=1-3); M4_REPS, rows per seed, repeats of the same link
 # (M4_REPS_<block> for one block); rounds of repeats run one after another, each interleaved by seed. M4_PKGS
@@ -62,7 +65,8 @@ END_AT=; [ -z "${SLICE_END:-}" ] || END_AT=$(end_epoch "$SLICE_END") || exit 2
 VERDICT="vertex_form foundation_seams morph_algebra camera_grid w_math static_paths glyph_tiling_7143_glyph"
 THREADS="w_math camera_grid vertex_form morph_algebra"
 frames_of() { case $1 in w_math) echo "--frames 0:600" ;; static_paths) echo "--frames 0:200" ;;
-  glyph_tiling_7143_glyph) echo "--frames 0:24" ;; glyph_tiling_715_glyph) echo "--frames 0:120" ;; esac; }
+  glyph_tiling_7143_glyph | glyph_tiling_vzoom_deep_7143) echo "--frames 0:24" ;;
+  glyph_tiling_715_glyph) echo "--frames 0:120" ;; esac; }
 expand() { local x; for x in $(echo "$*" | tr ',' ' '); do case $x in *-*) seq "${x%-*}" "${x#*-}" ;; *) echo "$x" ;; esac; done | tr '\n' ' '; }
 seeds_of() {
   local v="M4_SEEDS_$1"
@@ -76,6 +80,7 @@ pkgs_of() {
     threads) p=$THREADS ;;
     open) p=$(cd "$PK" && ls ./*.pldn | sed 's|^\./||; s|\.pldn$||' | grep -v '^foundation_seams_\(base\|plot\)$' | tr '\n' ' ') ;;
     reruns) p="foundation_seams_base foundation_seams_plot" ;;
+    prod) p="glyph_tiling_vzoom_deep_7143" ;;
   esac
   if [ -n "${M4_PKGS:-}" ]; then for x in $p; do case " $M4_PKGS " in *" $x "*) echo "$x" ;; esac; done; else echo $p; fi
 }
@@ -190,6 +195,7 @@ for blk in $BLOCKS; do
         open) row $blk "open-$p-seed$seed-r$r" "$seed" open "$f" --steps 1 --frames 0:1
               row $blk "sheet-$p-seed$seed-r$r" "$seed" sheet "$f" ;;
         reruns) for st in 1 8; do row $blk "reruns-$p-s$st-seed$seed-r$r" "$seed" reruns "$f" --steps $st; done ;;
+        prod) for st in 1 8; do armed prod "$p" "$st" "$seed" "$r" cost "$f" --steps $st --production-only $(frames_of $p); done ;;
         *) echo "batch: no block $blk"; finish 2 ;;
       esac
     done
