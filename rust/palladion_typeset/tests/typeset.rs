@@ -689,12 +689,15 @@ fn environments_keep_the_text_size_in_scripts() {
 
 #[test]
 fn matrix_rows_carry_the_array_strut() {
-    // amsmath's matrices are arrays: each row at least \@arstrut (8.4 pt up, 3.6 pt down)
+    // an array's rows (amsmath's matrices are arrays) are each at least \@arstrut (8.4 pt
+    // up, 3.6 pt down)
     // and rows abut, so delimiters take TeX's sizes. Ink heights measured with latex:
     for (tex, h) in [
         (r"\max\begin{Bmatrix}u\end{Bmatrix}", 1.199),
         (r"\left[\begin{matrix}a\\b\\c\\d\end{matrix}\right]", 4.798),
         (r"\begin{pmatrix}a\\b\\c\\d\\e\\f\end{pmatrix}", 7.198),
+        // Manim's Matrix brackets (mobject/matrix.py, _add_brackets); latex through Manim
+        (r"\left[\begin{array}{c}\quad \\\quad \\\quad \\\quad \\\end{array}\right.", 4.798),
     ] {
         let got = ink_height(tex);
         assert!(near(got, h, 0.004), "{tex}: {got}, latex {h}");
