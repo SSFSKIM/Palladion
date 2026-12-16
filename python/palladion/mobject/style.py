@@ -85,22 +85,25 @@ class _ExpressionColor(Color):
         return f"Color(({', '.join(repr(c) for c in self)}))"
 
 
-def _expression_triple(c) -> bool:
-    """Whether `c` is a colour given as its three sRGB channels with an expression among them."""
+def _given_channels(c):
+    """`c`'s three channels where it is a colour given as its three sRGB channels with an
+    expression among them, each constant expression as its number and the rest as given (the
+    numbers' reading, float or byte, is the colour's own); else None."""
     if isinstance(c, Color) or not isinstance(c, (list, tuple, np.ndarray)) or len(c) != 3:
-        return False
-    channels = [fold(x) for x in np.asarray(c, dtype=object).reshape(-1)] if isinstance(c, np.ndarray) else \
-        [fold(x) for x in c]
-    if len(channels) != 3 or not any(is_expr(v) for v in channels):
-        return False
-    return all(is_expr(v) or (isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool))
-               for v in channels)
+        return None
+    flat = list(np.asarray(c, dtype=object).reshape(-1)) if isinstance(c, np.ndarray) else list(c)
+    if len(flat) != 3 or not any(is_expr(x) for x in flat):
+        return None
+    channels = [fold(x) if is_expr(x) else x for x in flat]
+    if not all(is_expr(v) or (isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool))
+               for v in channels):
+        return None
+    return channels
 
 
-def _expression_color(c) -> Color:
-    """The colour of three sRGB channels in [0, 1], some of them expressions (a number outside
-    [0, 1] is refused, as `Color` refuses it)."""
-    channels = [fold(x) for x in (np.asarray(c, dtype=object).reshape(-1) if isinstance(c, np.ndarray) else c)]
+def _expression_color(channels) -> Color:
+    """The colour of three sRGB channels in [0, 1], some of them expressions that vary (a number
+    outside [0, 1] is refused, as `Color` refuses it)."""
     for v in channels:
         if not is_expr(v) and not 0.0 <= float(v) <= 1.0:
             raise ValueError("a colour that follows a value is its three sRGB channels in [0, 1], each a number "
@@ -111,11 +114,14 @@ def _expression_color(c) -> Color:
 def _paint_color(c) -> Color:
     if isinstance(c, _ExpressionColor):  # already one (a setter hands its value to `apply_style`)
         return c
-    if _expression_triple(c):  # a colour that follows a value: its sRGB channels, on the node as they are
-        return _expression_color(c)
+    channels = _given_channels(c)
+    if channels is not None:
+        if any(is_expr(v) for v in channels):  # a colour that follows a value: its sRGB channels, on the node
+            return _expression_color(channels)
+        c = tuple(channels)  # every expression constant: the numbers they are, a colour like any other
     if isinstance(c, (list, tuple)) and c and not isinstance(c, Color) and not isinstance(c[0], (int, float)):
-        if len(c) == 1:
-            return BLACK if c[0] is None else _color(c[0])
+        if len(c) == 1:  # Manim's list of one colour (`get_style()`, what `match_style` passes)
+            return BLACK if c[0] is None else _paint_color(c[0])
         raise NotImplementedError("a gradient of colours across one shape is not drawn by the package yet: "
                                   "colour its parts, or use set_color_by_gradient on a group")
     return _color(c)

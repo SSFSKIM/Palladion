@@ -159,6 +159,40 @@ def test_a_manim_colour_of_expressions_is_refused_naming_the_channels_form() -> 
     _builds(palladion.Square().set_fill(color=(t.get_value(), 0.2, 0.3), opacity=1))
 
 
+def test_a_colour_that_follows_a_value_is_kept_through_a_style_copy() -> None:
+    t = palladion.ValueTracker(0.25)
+    rgb = (t.get_value(), 0.2, 0.3)
+    src = palladion.Square().set_fill(color=rgb, opacity=1).set_stroke(color=rgb)
+    copied = palladion.Circle().match_style(src)
+    restyled = palladion.Circle().set_style(**src.get_style())
+    for m in (copied, restyled):
+        assert m.get_fill_color()[0] is rgb[0] and m.get_stroke_color()[0] is rgb[0]
+    with using_measure_provider(_per_group()):
+        # a following number's slots take its paint by a style copy as they are made
+        num = palladion.DecimalNumber(t.get_value(), value_range=(0, 9), color=rgb)
+        _builds(num, copied, restyled)
+        glyphs = _glyph_nodes(num)
+        assert glyphs and all(tuple(g.base("fill_color"))[0] is rgb[0] for g in glyphs)
+
+
+def test_a_constant_expression_among_a_colours_channels_is_the_number_it_is() -> None:
+    from palladion import expr as X
+
+    # a ManimColor reads it as it reads the numbers beside it (bytes here, as for (255, 128, 0))
+    assert palladion.ManimColor((X.const(255), 128, 0)) == palladion.ManimColor((255, 128, 0))
+    assert palladion.rgb_to_color((X.const(255), 128, 0)) == palladion.rgb_to_color((255, 128, 0))
+    # a shape's colour of channels that are constant is a colour like any other, not a gradient
+    sq = palladion.Square().set_fill(color=(X.const(0.5), 0.2, 0.3), opacity=1)
+    assert tuple(sq.get_fill_color()) == pytest.approx((0.5, 0.2, 0.3))
+    t = palladion.ValueTracker(0.25)
+    ramp = np.linspace(t.get_value(), 1, 4)
+    assert isinstance(ramp[-1], X.Expr) and not ramp[-1].has_time  # numpy's endpoint: a constant expression
+    made = [palladion.Square().set_fill(color=(v, 0.2, 0.3), opacity=1) for v in ramp]
+    assert tuple(made[-1].get_fill_color()) == pytest.approx((1.0, 0.2, 0.3))
+    assert made[0].get_fill_color()[0] is ramp[0]
+    _builds(sq, *made)
+
+
 # -- a text's line spacing ------------------------------------------------------------------
 
 def test_text_line_spacing_other_than_manims_default_is_refused_on_several_lines_naming_the_default() -> None:

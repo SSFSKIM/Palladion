@@ -120,11 +120,14 @@ class ColorRefused(DiagnosticError, TypeError):
 
 
 def _refuse_expression_channels(value) -> None:
-    """A `ManimColor` holds numbers: one given channels that are expressions is refused, naming
-    the form a colour that follows a value takes."""
+    """A `ManimColor` holds numbers: one given channels that vary (an expression that reads
+    time, a runtime input, a domain parameter or a loop leaf) is refused, naming the form a
+    colour that follows a value takes. A constant expression is the number it is, read as the
+    numbers beside it are (floats, or bytes)."""
     from palladion.expr import Expr, call_site
 
-    if not any(isinstance(x, Expr) for x in (value.reshape(-1) if isinstance(value, np.ndarray) else value)):
+    if not any(isinstance(x, Expr) and (x.has_time or x.has_runtime_input or x.has_param or x.has_loop)
+               for x in (value.reshape(-1) if isinstance(value, np.ndarray) else value)):
         return
     file, line = call_site()
     raise ColorRefused(
