@@ -96,10 +96,31 @@ def test_a_lagged_member_reading_live_state_names_the_form_that_builds() -> None
     s, item = own0351(False)
     _refused(s.to_wire, LiveMemberRefused, "MANIM_FORM_UNSUPPORTED",
              r"TransformFromCopy, a member of LaggedStart, writes opacity from state it reads live.*It reads the "
-             r"opacity of Circle, which an animation beside the group changes.*`Sequential\(LaggedStart\("
+             r"opacity of Circle, which the FadeOut beside the group changes.*`Sequential\(LaggedStart\("
              r"TransformFromCopy\(\.\.\.\), TransformFromCopy\(\.\.\.\)\), FadeOut\(x\)\)` in place of "
-             r"`Parallel\(FadeOut\(x\), LaggedStart\(", item)
+             r"`Parallel\(FadeOut\(x\), LaggedStart\(.*a play of its own after the group", item)
     own0351(True)[0].to_wire()
+
+    # The writer beside the group is named as it is: another animation of the end's opacity
+    # moves after the group in the form named, not a FadeOut that is not there.
+    def other(remedy: bool):
+        s = Scene(fps=30)
+        x0, x2, t4 = Circle(), Circle(), Dot()
+        g1, t3 = VGroup(x0), VGroup(t4)
+        s.add(g1, x0, x2)
+        i_a5, i_a6 = TransformFromCopy(g1, t3), TransformFromCopy(g1, x2)
+        fade = FadeIn(x2)
+        group = LaggedStart(i_a5, i_a6)
+        s.timeline = Sequential(group, fade) if remedy else Parallel(fade, group)
+        return s, i_a6
+
+    s, item = other(False)
+    e = _refused(s.to_wire, LiveMemberRefused, "MANIM_FORM_UNSUPPORTED",
+                 r"It reads the opacity of Circle, which the FadeIn beside the group changes.*"
+                 r"`Sequential\(LaggedStart\(TransformFromCopy\(\.\.\.\), TransformFromCopy\(\.\.\.\)\), "
+                 r"FadeIn\(\.\.\.\)\)` in place of the two side by side", item)
+    assert "FadeOut" not in str(e)
+    other(True)[0].to_wire()  # the remedy as worded
 
     def tracked(remedy: bool):
         t = ValueTracker(0)

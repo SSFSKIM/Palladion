@@ -142,3 +142,73 @@ def test_animate_apply_matrix_of_a_shear_names_the_method_and_applymatrix_which_
     assert "`.animate.apply_matrix` of" in text and "update" not in text
     assert "Write `ApplyMatrix([[3, 1], [1, 2]], mob, about_point=(1.5, -1.2, 0), run_time=4)` in its place" in text
     _build(ApplyMatrix([[3, 1], [1, 2]], moving, about_point=(1.5, -1.2, 0), run_time=4), moving)
+
+
+def test_the_copy_replays_what_the_timeline_did_before_the_warp() -> None:
+    """The refusal says the copy is of the plane as authored: after `plane.animate.shift(v)`,
+    Manim's target is the shifted plane mapped, so the remedy shifts the copy first; the morph
+    then ends at f(p + v), not f(p)."""
+    from palladion import RIGHT, ReplacementTransform
+
+    plane = _plane()
+    s = Scene(fps=30)
+    s.add(plane)
+    s.timeline = Sequential(plane.animate.shift(RIGHT), ApplyPointwiseFunction(bend, plane))
+    with pytest.raises(DiagnosticError, match=r"The copy is of mob as authored.*after `mob\.animate\.shift\(v\)`, "
+                                              r"`target = mob\.copy\(\)\.shift\(v\)`"):
+        s.to_wire()
+    plane = _plane()  # the remedy as worded, the shift replayed on the copy
+    target = plane.copy().shift(RIGHT)
+    VGroup(*target.family_members_with_points()).apply_function(bend).make_smooth()
+    s = Scene(fps=30)
+    s.add(plane)
+    s.timeline = Sequential(plane.animate.shift(RIGHT), ReplacementTransform(plane, target, run_time=3))
+    s.to_wire()
+    for m, t in zip(plane.family_members_with_points(), target.family_members_with_points(), strict=True):
+        a = np.asarray(m.points, dtype=float) + RIGHT  # where the line stands when the warp begins
+        np.testing.assert_allclose(np.asarray(t.points, dtype=float)[0], bend(a[0]), atol=1e-9)
+        np.testing.assert_allclose(np.asarray(t.points, dtype=float)[-1], bend(a[-1]), atol=1e-9)
+
+
+def test_the_written_forms_of_applymatrix_and_applycomplexfunction_carry_their_arguments_and_build() -> None:
+    """The remedy names each class's own map, its run time exactly (2/3 s stays 20 frames on
+    Manim's clock), a rate function it cannot name as the same one passed again, and the lag
+    and reversal given; each built as worded."""
+    from palladion import ApplyComplexFunction, ReplacementTransform
+
+    def ease(a):
+        return a * a
+
+    square = Square()
+    square.make_smooth_after_applying_functions = True
+    with pytest.raises(DiagnosticError) as info:
+        _build(ApplyMatrix(MX, square, about_point=ORIGIN_, run_time=2 / 3, rate_func=ease, lag_ratio=0.25,
+                           reverse_rate_function=True), square)
+    text = str(info.value)
+    form = ("`VGroup(*target.family_members_with_points()).apply_function(lambda p: np.dot(p - np.array([1.5, -1.2, "
+            "0]), np.array([[3, 1, 0], [1, 2, 0], [0, 0, 1]]).T) + np.array([1.5, -1.2, 0])).make_smooth()`, then "
+            "`ReplacementTransform(mob, target, run_time=0.6666666666666666, rate_func=rate_func, lag_ratio=0.25, "
+            "reverse_rate_function=True)`")
+    assert form in text and "rate_func being the rate function given to ApplyMatrix" in text, text
+    square = Square()  # the remedy as worded
+    square.make_smooth_after_applying_functions = True
+    target = square.copy()
+    VGroup(*target.family_members_with_points()).apply_function(
+        lambda p: np.dot(p - np.array([1.5, -1.2, 0]), np.array([[3, 1, 0], [1, 2, 0], [0, 0, 1]]).T)
+        + np.array([1.5, -1.2, 0])).make_smooth()
+    _build(ReplacementTransform(square, target, run_time=0.6666666666666666, rate_func=ease, lag_ratio=0.25,
+                                reverse_rate_function=True), square)
+
+    def cube(z):
+        return z * z * z / 40
+
+    plane = _plane()
+    with pytest.raises(DiagnosticError) as info:
+        _build(ApplyComplexFunction(cube, plane, rate_func=linear), plane)
+    text = str(info.value)
+    assert ("`VGroup(*target.family_members_with_points()).apply_complex_function(f).make_smooth()`, then "
+            "`ReplacementTransform(mob, target, run_time=1, rate_func=linear)`") in text, text
+    plane = _plane()  # the remedy as worded
+    target = plane.copy()
+    VGroup(*target.family_members_with_points()).apply_complex_function(cube).make_smooth()
+    _build(ReplacementTransform(plane, target, run_time=1, rate_func=linear), plane)

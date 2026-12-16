@@ -427,7 +427,7 @@ class AnimationBuilder(Animation):
             f"`.animate.{name}(f)` of {self.mobjects[0]!r}: Manim moves each point straight to its image under `f`, "
             "which is a map of the points, not a change of a node's transform. Write "
             f"`{cls}(f, mob, {', '.join(given)})` in its place, which moves them as Manim's `.animate` does (mob being "
-            f"{self.mobjects[0]!r}){rest}", file, line)
+            f"{self.mobjects[0]!r}{_rate_note(given)}){rest}", file, line)
 
     def _pose_members(self, name: str, args, kwargs) -> None:
         """The container's view takes the members a posed call brings in or takes out, so
@@ -1917,11 +1917,13 @@ def _builder_args(builder) -> list[str]:
     the axis already folded into its sign) where it has one."""
     from palladion.rate import smooth
 
-    given = [f"run_time={float(builder.run_time):g}"]
-    if builder.rate_func is not smooth:
-        given.append(f"rate_func={getattr(builder.rate_func, '__name__', repr(builder.rate_func))}")
+    from palladion.animation.pointwise import number_text, rate_name
+
+    given = [f"run_time={number_text(builder.run_time)}"]
+    if builder.rate_func is not smooth:  # by its name, else the same function passed again
+        given.append(f"rate_func={rate_name(builder.rate_func) or 'rate_func'}")
     if builder.lag_ratio:
-        given.append(f"lag_ratio={builder.lag_ratio!r}")
+        given.append(f"lag_ratio={number_text(builder.lag_ratio)}")
     if getattr(builder, "_path_arc", None) is not None:  # the arc as Manim's builder resolved it, about OUT
         given.append(f"path_arc={builder._path_arc!r}")
     return given
@@ -1935,8 +1937,10 @@ def _refuse_linear(view, L, about) -> None:
     from palladion.expr import call_site
 
     def num(x):
+        from palladion.animation.pointwise import number_text
+
         x = fold(x)
-        return f"{x:g}" if isinstance(x, float) else repr(x)
+        return number_text(x) if isinstance(x, float) else repr(x)
 
     flat = np.allclose(L[2], (0.0, 0.0, 1.0)) and np.allclose(L[:2, 2], 0.0)
     M = L[:2, :2] if flat else L
@@ -1950,8 +1954,13 @@ def _refuse_linear(view, L, about) -> None:
         "MANIM_FORM_UNSUPPORTED",
         f"`.animate.{_caller_name()}` of {subject!r} maps it by {matrix} about {point}, a linear map other than a "
         "scale along the axes or a `rotate`, which a node's transform cannot hold. Write "
-        f"`ApplyMatrix({matrix}, mob, about_point={point}, {given})` in its place (mob being {subject!r}), which "
-        "moves each point straight to its image as Manim's `.animate` does", file, line)
+        f"`ApplyMatrix({matrix}, mob, about_point={point}, {given})` in its place (mob being {subject!r}"
+        f"{_rate_note(given)}), which moves each point straight to its image as Manim's `.animate` does", file, line)
+
+
+def _rate_note(given) -> str:
+    """The note a remedy adds where it passes the rate function it cannot name."""
+    return ", rate_func being the rate function given to `.animate`" if "rate_func=rate_func" in given else ""
 
 
 def _caller_name() -> str:
