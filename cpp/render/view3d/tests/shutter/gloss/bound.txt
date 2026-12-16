@@ -1,0 +1,41 @@
+# a0a74d73c, check then reuse at frame 17, fixed camera, subset printed.
+# bound0 raw / bound1 near-lobe D filter / bound2 disjoint hot lanes.
+# Per-pixel scene-linear max channel radius; summary includes zeros.
+direct and plane hits=10788
+quad test 6160 peak direction component 4.35478e-06
+width=320 frame=17 stride=1 pin=1 wall=0 stationary=103288 never=4485 late=468 maskChanges=1038 liveChanges=3 visibleTrans=1386654 partialTrans=78
+stress=0 staticRepeated=786275 splitNodes=0 extraRecords=0 peakExtra=0
+bound0 avg=3.6533241e-06 p999=0.00051832214 peak=0.005690523
+bound1 avg=3.6533241e-06 p999=0.00051832214 peak=0.005690523
+bound2 avg=3.6533241e-06 p999=0.00051832214 peak=0.005690523
+stress=1 staticRepeated=786275 splitNodes=3 extraRecords=3 peakExtra=1
+bound0 avg=3.8662643e-06 p999=0.00040248978 peak=0.047060072
+bound1 avg=3.6108973e-06 p999=0.00040248978 peak=0.037781026
+bound2 avg=2.755787e-06 p999=0.00040035625 peak=0.0076502625
+width=320 frame=17 stride=1 pin=1 wall=1 stationary=183871 never=10694 late=173177 maskChanges=173177 liveChanges=3813 visibleTrans=699667 partialTrans=14093
+stress=0 staticRepeated=699667 splitNodes=0 extraRecords=0 peakExtra=0
+bound0 avg=8.2291179e-06 p999=0.0010717838 peak=0.012858769
+bound1 avg=8.2291179e-06 p999=0.0010717838 peak=0.012858769
+bound2 avg=8.2291179e-06 p999=0.0010717838 peak=0.012858769
+stress=1 staticRepeated=699667 splitNodes=15 extraRecords=15 peakExtra=1
+bound0 avg=0.00033694002 p999=0.00083573618 peak=18.552192
+bound1 avg=2.9522812e-05 p999=0.00083052583 peak=1.0060497
+bound2 avg=6.710257e-06 p999=0.00078441081 peak=0.018013005
+width=1920 frame=17 stride=6 pin=1 wall=0 stationary=58290 never=2453 late=252 maskChanges=622 liveChanges=93 visibleTrans=761131 partialTrans=575
+stress=0 staticRepeated=444330 splitNodes=0 extraRecords=0 peakExtra=0
+bound0 avg=1.3162834e-05 p999=0.00051475275 peak=0.0021792513
+bound1 avg=1.3162834e-05 p999=0.00051475275 peak=0.0021792513
+bound2 avg=1.3162834e-05 p999=0.00051475275 peak=0.0021792513
+stress=1 staticRepeated=444330 splitNodes=30 extraRecords=69 peakExtra=3
+bound0 avg=2.4387652e-05 p999=0.00024302548 peak=0.42913418
+bound1 avg=2.3507132e-05 p999=0.00024302548 peak=0.40893632
+bound2 avg=1.1361036e-05 p999=0.00022489566 peak=0.0014963764
+width=1920 frame=17 stride=6 pin=1 wall=1 stationary=100519 never=5363 late=95156 maskChanges=95156 liveChanges=49598 visibleTrans=487688 partialTrans=214234
+stress=0 staticRepeated=487688 splitNodes=0 extraRecords=0 peakExtra=0
+bound0 avg=5.2284389e-05 p999=0.0034007813 peak=0.0088395219
+bound1 avg=5.2284389e-05 p999=0.0034007813 peak=0.0088395219
+bound2 avg=5.2284389e-05 p999=0.0034007813 peak=0.0088395219
+stress=1 staticRepeated=487688 splitNodes=355 extraRecords=646 peakExtra=3
+bound0 avg=0.00062317242 p999=0.014072675 peak=7.3003218
+bound1 avg=0.00048717407 p999=0.011594467 peak=5.6412314
+bound2 avg=3.0275548e-05 p999=0.00061654536 peak=0.028930107
