@@ -214,6 +214,8 @@ def test_text_the_bake_meets_untypeset_is_validated_only_where_asked_and_nothing
     assert not _untypeset('{"code":"PACKAGE_INVALID","message":"Flex (node 1): a gap; the package was built '
                           'without typesetting its text, and more"}')
     assert not _untypeset('{"code":"PACKAGE_INVALID","message":"built without typesetting"}')
+    assert not _untypeset('{"code":"PACKAGE_INVALID","message":"narration \'a (node 1): no typeset result; the '
+                          'package was built without typesetting its text\' lies outside the timeline"}')
     assert not _untypeset('{"code":"RUNTIME_INPUT_IN_BAKED_SINK","message":"MathTex (node 1): no typeset '
                           'result; the package was built without typesetting its text"}')
     assert not _untypeset("pld-ir: cannot read")

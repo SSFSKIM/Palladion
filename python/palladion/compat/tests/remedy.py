@@ -100,7 +100,7 @@ def rewrite(text: str, source: str) -> str:
 
 
 BUILT = "built"
-VALIDATED = "validated; its text's bake is unproved"  # see `native`
+VALIDATED = "validated; its bake is unproved"  # see `native`
 
 
 def builds(*mobjects, timeline=None, untypeset: bool = False) -> str:
@@ -125,8 +125,10 @@ def native(wire: bytes, *, untypeset: bool = False) -> str:
     VALIDATED is a scene with text. Text is typeset by the daemon's build, which `pld-ir build`
     does not run, so a scene whose text the bake stage evaluates is refused there as built
     without typesetting. The validate stage runs before the bake and ends the build on any
-    refusal of its own, so a build whose every refusal is exactly that one passed validation,
-    and the bake of its text is unproved here (the parity grid builds text through the daemon).
+    refusal of its own, so a build whose every refusal is exactly that one passed validation.
+    Its bake is unproved here, the text's and every other refusal the bake would make once the
+    scene evaluator exists (a morph's endpoints, a glyph's choice): the parity grid builds text
+    through the daemon.
     It is an outcome only where the test asks for it (`untypeset=True`) and then asserts it, so
     no reader takes it for a whole build; anywhere else it fails, saying so."""
     assert wire
@@ -146,7 +148,7 @@ def native(wire: bytes, *, untypeset: bool = False) -> str:
         return BUILT
     refused = [ln for ln in built.stderr.splitlines() if ln.strip()]
     if built.returncode != 0 and refused and all(_untypeset(ln) for ln in refused):
-        assert untypeset, ("the remedy's wire passed validation, and its text's bake is unproved here: pld-ir does "
+        assert untypeset, ("the remedy's wire passed validation, and its bake is unproved here: pld-ir does "
                            "not typeset (the daemon's build does). Ask for that outcome with untypeset=True and "
                            f"assert VALIDATED: {built.stderr.strip()}")
         return VALIDATED
@@ -155,7 +157,7 @@ def native(wire: bytes, *, untypeset: bool = False) -> str:
 
 # The one refusal VALIDATED tolerates: the bake stage's, of text it evaluates untypeset, as the
 # scene evaluator words it (cpp/eval/src/scene.cpp, glyph_nodes.cpp), and nothing else of that code.
-_UNTYPESET = re.compile(r".+ \(node \d+\): (no typeset result; the package was built without typesetting its text"
+_UNTYPESET = re.compile(r"\w+(\[[^\]]*\])? \(node \d+\): (no typeset result; the package was built without typesetting its text"
                         r"|(no|its alternate \d+'s item is no) typeset item; the package was built without "
                         r"typesetting its parent by items)")
 
