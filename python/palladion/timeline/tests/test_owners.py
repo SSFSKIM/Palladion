@@ -725,10 +725,11 @@ def test_a_rebuilt_group_keeps_its_authored_class_and_a_swap_moves_as_manims(pld
     np.testing.assert_allclose(0.5 * (pts.min(axis=0) + pts.max(axis=0)), want["d"], atol=1e-6)
 
 
-def test_an_unordered_edit_inside_the_operand_gets_the_rule():
+def test_an_unordered_edit_inside_the_operand_gets_the_rule(windows_route):
     """`g`'s member replaced, then `pair` read beside a replacement of a member of `h` that
-    no window orders against the read: `h`'s members at the read are one linearization's, so
-    the remedy written for `g` gets the rule, naming no object."""
+    no window orders against the read (the windows route: a solve orders it): `h`'s members
+    at the read are one linearization's, so the remedy written for `g` gets the rule, naming
+    no object."""
     def make():
         a = Square()
         b = Circle()
