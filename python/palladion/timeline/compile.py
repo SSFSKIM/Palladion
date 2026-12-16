@@ -41,17 +41,24 @@ from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node
 from palladion.core.nodes import FromCurrent
 from palladion.core import timing as T
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
-from .composition import AnimationGroup, Succession, _finish_of
+from .composition import AnimationGroup, Succession, _finish_of, _written
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
 from . import owners
 from . import solve
 from .presence import PresenceMixin, _Event, _name
+from .presence import _site as _item_site
 
 INT64_MAX = T.INT64_MAX
+
+
+class SuccessionClockRefused(DiagnosticError, TypeError):
+    """A member that is not a value of its progress in a Succession whose clock maps its
+    members' time (MANIM_FORM_UNSUPPORTED), at the group's line."""
 
 
 class _Rollback(BaseException):
@@ -1819,11 +1826,15 @@ class Compiler(PresenceMixin):
                 if manim:
                     raise TypeError(f"{type(a).__name__} in {name}: {window(k, a)}, and its motion is not a value of "
                                     f"its progress, so the group's clock cannot be applied to it. {default_clock}.")
-                raise TypeError(f"{type(a).__name__} in a Succession that maps its members' time (a rate function "
-                                "other than linear, a run time of its own, a lag_ratio below 1, or members that are "
-                                "not whole frames): "
-                                "its motion is not a value of its progress, so the group's clock cannot be applied: "
-                                "write the members in a Sequential")
+                members_text = ", ".join(_written(m) for m in members)
+                raise SuccessionClockRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{type(a).__name__} in a Succession that maps its members' time (a rate function other than "
+                    "linear, a run time of its own, a lag_ratio below 1, or members that are not whole frames): its "
+                    "motion is not a value of its progress, so the group's clock cannot be applied. Write the members "
+                    f"in a Sequential: `Sequential({members_text})` in place of `Succession({members_text})`, each "
+                    "member as written, which plays each for its own run time one after another",
+                    *_item_site(g))
             ivk = self.beat(a, length=("fixed", T.Flicks(frames * f)))
             self.intervals[id(a)] = ivk
             self.item_of[id(ivk)] = a
