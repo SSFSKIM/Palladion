@@ -186,13 +186,14 @@ V points(const Physical& scene,const Site& s,Rect w,unsigned seed,int n,long& te
     }
     return rgb;
 }
-int trial(bool omit) {
+int trial(bool omit,bool oblique=false) {
     Cache cache[frames][N];
     Survey setup,cold;
     Stat scan,cuts,angles,tests64,brdf64,tests1024,brdf1024;
     long bytes=0,verified=0;
     long classes[4]{};
     for(int edit:{0,1}){
+        skew::Stats corrected;
         bool prev[N]{};
         int active=0,empty=0,hits=0,escaped=0,miss=0,dis=0,builds=0,falseReuse=0;
         array<Scores,4> score;
@@ -270,6 +271,10 @@ int trial(bool omit) {
                 }
                 auto ref=lit(oracle(scene,s,8192,true),hue);
                 energy.add(norm(ref));
+                if(oblique) {
+                    corrected.add(skew::quad(clipped),s,hue,ref,i,kept,fresh);
+                    continue;
+                }
                 score[0].record(lit(oracle(scene,s,4096,false),hue),ref,i,0,kept,fresh);
                 score[1].record(rgb,ref,i,0,kept,fresh);
                 for(int j=0;j<reps;j++)for(int n:{64,1024}) {
@@ -283,11 +288,13 @@ int trial(bool omit) {
         }
         cout<<setprecision(7)<<"edit="<<edit<<" active="<<active<<" reveal="<<dis<<" empty_window="<<empty
             <<" escaped="<<escaped<<" hit="<<hits<<" miss="<<miss<<" builds="<<builds<<" energy="<<energy.rms()<<"\n";
+        if(oblique){corrected.print("relay");continue;}
         if(!stale.a.empty())cout<<"uncertified changed "<<falseReuse<<"/"<<stale.a.size()<<" RMS "<<stale.rms()<<" max "<<stale.pct(1)<<"\n";
         cout<<"method linearRMS codeRMS code99 codeMax adjErrRMS revealRMS negativeFrac\n";
         for(int j=0;j<4;j++)score[j].print(array<string,4>{"refDelta","flux","point64","point1024"}[j]);
         cout<<flush;
     }
+    if(oblique)return 0;
     cout<<"verified "<<verified<<" payload "<<bytes<<" directory "<<sizeof(cache)<<" physical open/mirror/outbound/return";
     for(auto n:classes)cout<<" "<<n;
     cout<<"\nmean/p99 source splits angles tests64 shaded64 tests1024 shaded1024\n"<<setprecision(2);

@@ -166,6 +166,7 @@ void run(bool grid) {
     cout<<setprecision(7)<<flush;
 }
 #include "outline.h"
+#include "oblique.h"
 #include "revision.h"
 #include "sparse.h"
 #include "discovery.h"
@@ -174,6 +175,10 @@ int main(int argc,char**argv) {
     if(argc!=2)return 2;
     string mode=argv[1];
     cout<<fixed<<setprecision(7);
+    if(mode=="skew-check"||mode=="no-warp")return skew::verify(mode=="no-warp");
+    if(mode=="skew-relay")return relay::trial(false,true);
+    if(mode=="skew-screen")return revision(false,true);
+    if(mode=="skew-stress")return skew::stress();
     if(mode=="relay"||mode=="oneleg")return relay::trial(mode=="oneleg");
     if(mode=="discover"||mode=="anchor"||mode=="cross")return discovery(mode=="anchor",mode=="cross");
     if(mode=="revision"||mode=="omit")return revision(mode=="omit");

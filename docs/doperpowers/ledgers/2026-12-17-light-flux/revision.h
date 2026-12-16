@@ -10,13 +10,14 @@ bool winding(const Boundary& e,V p) {
     assert(n==0||n==1);
     return n==1;
 }
-int revision(bool omit) {
+int revision(bool omit,bool oblique=false) {
     Cache history[frames][N];
     array<Stat,9> work;
     long payload=0,verified=0,comparisons=0;
     Survey setup,cold,point,fast,highWork;
     Stat screenTests;
     for(int edit:{0,1}) {
+        skew::Stats corrected;
         int shift=edit*9;
         bool prev[N]{};
         int seen=0,hits=0,missFrames=0,reveal=0;
@@ -76,6 +77,10 @@ int revision(bool omit) {
                 for(auto x:{e.vertical,e.visits,e.slots,e.crossings,e.compares,e.out,2*e.out,e.brdf,e.peak})
                     work[j++].add(x);
                 V ref=lit(reference(world,site,8192),hue);
+                if(oblique) {
+                    corrected.add(outline,site,hue,ref,i,kept,fresh);
+                    continue;
+                }
                 auto record=[&](int k,V value,int r=0){
                     scores[k].record(lit(value,hue),ref,i,r,kept,fresh);
                 };
@@ -105,11 +110,13 @@ int revision(bool omit) {
         }
         cout<<"edit "<<edit<<" seen "<<seen<<" newly_visible "<<reveal<<" hits "<<hits
             <<" setup_frames "<<missFrames<<"\n";
+        if(oblique){corrected.print("screen");continue;}
         cout<<"method linearRMS codeRMS code99 codeMax adjErrRMS revealRMS negativeFrac\n";
         for(int k=0;k<6;k++)scores[k].print(array<string,6>{
             "refDelta","flux","centroid","affine","point64","point1024"}[k]);
         cout<<flush;
     }
+    if(oblique)return 0;
     cout<<"ray_checks "<<comparisons<<" hit_checks "<<verified<<" retained "<<payload
         <<" directory "<<sizeof(history)<<"\n";
     cout<<setprecision(2)<<"seamEnds visits slots crossings compares out angles allBrdf scratchB (mean/p99)\n";
