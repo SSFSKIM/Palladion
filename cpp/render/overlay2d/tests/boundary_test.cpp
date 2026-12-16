@@ -69,7 +69,7 @@ std::vector<Frame> frames() {
 
 /// One frame's run on a trace device: its section's work, the plan's resolve passes by template, the dispatch calls the
 /// node made, and N3's counts.
-struct Run {
+struct FrameRun {
   std::string error;
   Work work;
   StepUniforms uniforms;  // the step's lists' bases, as the node pushes them
@@ -81,8 +81,8 @@ struct Run {
   std::vector<gpu::Access> simple_out, complex_out;  // the main (and ids) uses' access of each template's first pass
 };
 
-Run run(DeviceClass cls, Options o, const Frame& fr, bool ids, bool record = true) {
-  Run r;
+FrameRun run_frame(DeviceClass cls, Options o, const Frame& fr, bool ids, bool record = true) {
+  FrameRun r;
   o.observe = [&r](const Options::Dispatched& x) { r.calls.push_back(x); };
   auto dev = gpu::trace::TraceDevice::running(cls);
   FrameSetup f(*dev, registry(o), fr.d, kNone, ids, Answer::Keep, 1, 640, 360, {stand_in_bound()});
@@ -128,8 +128,8 @@ TEST(Overlay2dBoundary, TwoPassesAListEachSimpleFirstWithItsOwnAxisUsesAndRow) {
       ASSERT_TRUE(f.error.empty()) << f.error;
       const Instantiated in = instantiate(f.ic);
       ASSERT_TRUE(in.instance) << in.error;
-      const Work* resolve = nullptr;
-      for (const Work& w : in.instance->works)
+      const graph::Work* resolve = nullptr;
+      for (const graph::Work& w : in.instance->works)
         if (w.fragment && !w.fragment->passes.empty() && is_resolve_pass(w.fragment->passes.back().name)) resolve = &w;
       ASSERT_NE(resolve, nullptr);
       const auto& ps = resolve->fragment->passes;
@@ -178,7 +178,7 @@ TEST(Overlay2dBoundary, EachListsPassWritesItsListsTilesAndTogetherEveryTileOnce
         for (std::uint64_t k : {std::uint64_t(1) << 40, std::uint64_t(1)}) {
           SCOPED_TRACE(std::string(fr.name) + " " + gpu::className(cls) + (ids ? " ids" : "") +
                        (k == 1 ? " finest" : " uncut"));
-          const Run r = run(cls, rows(boundary(), k_row(k)), fr, ids);
+          const FrameRun r = run_frame(cls, rows(boundary(), k_row(k)), fr, ids);
           ASSERT_EQ(r.error, "");
           EXPECT_EQ(r.work.simple.tiles > 0, fr.simple) << "the frame's simple list";
           EXPECT_EQ(r.work.complex.tiles > 0, fr.complex) << "the frame's complex list";
@@ -322,7 +322,7 @@ TEST(Overlay2dBoundary, Rule17ACalibratedRowsChunkRecordsExactlyItsDeclaredDispa
     for (DeviceClass cls : kBoth)
       for (std::uint64_t k : {std::uint64_t(1) << 40, std::uint64_t(kStraddleGroups), std::uint64_t(1)}) {
         SCOPED_TRACE(std::string(fr.name) + " " + gpu::className(cls) + " k " + std::to_string(k));
-        const Run r = run(cls, rows(boundary(), calibrated(k_row(k))), fr, true);
+        const FrameRun r = run_frame(cls, rows(boundary(), calibrated(k_row(k))), fr, true);
         const bool empty_list = !fr.simple || !fr.complex;
         if (empty_list && !r.error.empty()) {
           // Today's lowering: the empty list's one chunk, refused by N3's exact count (the expected failure).
@@ -347,7 +347,7 @@ TEST(Overlay2dBoundary, AnEmptyListsPassHasNoChunk) {
     if (fr.simple && fr.complex) continue;
     for (DeviceClass cls : kBoth) {
       SCOPED_TRACE(std::string(fr.name) + " " + gpu::className(cls));
-      const Run r = run(cls, rows(boundary(), k_row(1)), fr, true, false);
+      const FrameRun r = run_frame(cls, rows(boundary(), k_row(1)), fr, true, false);
       ASSERT_EQ(r.error, "");
       const std::vector<std::uint32_t>& empty = fr.simple ? r.complex_passes : r.simple_passes;
       if (empty.size() == 1) GTEST_SKIP() << "awaiting N3's zero-cut commit: today's lowering gives an empty list's pass "
