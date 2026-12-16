@@ -67,5 +67,31 @@ def record(mode):
             for row, phase in zip(u.R["rows"]["d"], u.R["phase"], strict=True) if phase == "frame"]
 
 
+def shift_join(separate):
+    """The two-shift refusal and its remedy, retaining the zero-time reads."""
+    seen = []
+
+    def build(sc):
+        a, b = Dot(), Dot(UP)
+
+        def follow(m, dt):
+            x = float(a.get_x())
+            m.set_x(x)
+            seen.append(x)
+
+        b.add_updater(follow)
+        sc.add(a, b)
+        u.watch({"a": a, "b": b})
+        u.item(sc, "play", .3, a.animate.shift(RIGHT))
+        if separate:
+            u.item(sc, "wait", 1 / u.FPS)
+        u.item(sc, "play", .3, a.animate.shift(RIGHT))
+
+    u.run(build, {})
+    frames = [row[0] for phase, row in zip(u.R["phase"], u.R["rows"]["b"], strict=True) if phase == "frame"]
+    return {"calls": seen, "drawn_x": frames}
+
+
 if __name__ == "__main__":
-    print(json.dumps({name: record(name) for name in ("branch", "shade", "partial", "nudge", "fade", "detach")}))
+    cases = {name: record(name) for name in ("branch", "shade", "partial", "nudge", "fade", "detach")}
+    print(json.dumps(dict(cases, joined=shift_join(False), separated=shift_join(True))))

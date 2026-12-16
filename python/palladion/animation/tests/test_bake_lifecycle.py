@@ -576,8 +576,8 @@ else:
         with bake.forced(scene):
             bake.provide(scene, _handoff(samples))
             ev = golden.Evaluated(pld_ir, scene, tmp_path)
-        # CE 0.20.1, updater_calls.py's renderer stub, two 0.3 s
-        # shifts with a single 0.1 s wait. The wait adds three calls.
+        # CE 0.20.1, release_boundaries.py::shift_join. Two 0.3 s
+        # shifts, separated by a 0.1 s wait that adds three calls.
         assert seen == pytest.approx([*_UP, 1., 1., 1., 1., 1., 1 + _UP[1], 1 + _UP[2], 2.], abs=1e-9)
         assert len(ev.frames) == 7 + 1
         for k, x in enumerate([*_UP, 1., 1., 1 + _UP[1], 1 + _UP[2]]):
