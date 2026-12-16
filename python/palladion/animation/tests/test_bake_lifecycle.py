@@ -124,6 +124,31 @@ def _record():
         cases[name] = {key: [[round(float(v), 12) for v in row] if row[-1] else None
                              for phase, row in zip(u.R["phase"], rows, strict=True) if phase == "frame"]
                        for key, rows in u.R["rows"].items()}
+    for name in ("line", "item", "line_resume", "item_resume"):
+        def family(scene):
+            child = u.Dot()
+            parent = u.VGroup(child)
+            child.add_updater(lambda m, dt: m.shift(u.RIGHT * dt))
+            u.watch({"c": child})
+            scene.add(parent)
+            if name == "line":
+                parent.suspend_updating(recursive=False)
+                u.item(scene, "wait", 0.3)
+            elif name == "item":
+                u.item(scene, "wait", 0.1)
+                parent.suspend_updating(recursive=False)
+                u.item(scene, "wait", 0.2)
+            else:
+                if name == "item_resume":
+                    u.item(scene, "wait", 0.2)
+                parent.suspend_updating()
+                u.item(scene, "wait", 0.2)
+                child.resume_updating()
+                u.item(scene, "wait", 0.2)
+
+        u.run(family, {})
+        cases[name] = [round(float(row[0]), 12) for row, phase in zip(u.R["rows"]["c"], u.R["phase"], strict=True)
+                       if phase == "frame"]
     VALUES.write_text(json.dumps(cases, sort_keys=True, separators=(",", ":")) + "\n")
 
 
@@ -148,6 +173,15 @@ else:
         before = (Wait(0.4), p.RemoveUpdater(watched["b"], push)) if name.startswith("detach") else ()
         sc.timeline = Sequential(*before, change, Wait(0.3))
         return sc, watched
+
+    def compare_child(sc, name, pld_ir, tmp_path):
+        with bake.forced(sc):
+            bake.provide(sc, bake.record(sc))
+            ev = golden.Evaluated(pld_ir, sc, tmp_path)
+        want = json.loads(VALUES.read_text())[name]
+        assert len(ev.frames) == len(want) + 1
+        np.testing.assert_allclose([ev.prop("c", "translation", k)[0] for k in range(len(want))],
+                                   want, rtol=0, atol=1e-9)
 
     def test_scratch_stays_out_of_the_package(pld_ir):
         """A detached Dot helps find x; no node or resource from it crosses compiles."""
