@@ -3,6 +3,7 @@
 Paired takes defer decoding. A separate single-file probe after all pairs
 includes verification. Only trusted in-tree library scripts can be run here.
 """
+from functools import cache
 import hashlib
 import json
 import os
@@ -223,6 +224,10 @@ def _take(folder, job, base_env, validate, *, ready=False):
         return {} if validate else dict(first_ns=times["first"], wall_ns=times["edit"])
 
 
+class CpuSampleError(ValueError):
+    """No valid interval to judge; no render was attempted."""
+
+
 class HostLoad(ValueError):
     """The host did not meet the load limit before launching a take."""
 
@@ -243,6 +248,61 @@ def _load_below(limit, *, settle=False):
     if not load < limit:
         raise HostLoad(f"pilot host busy: load {load:.2f}, need < {limit}")
     return load
+
+
+def _cpu_ticks():
+    lines = Path("/proc/stat").read_text().splitlines()
+    # user nice system idle iowait irq softirq steal. Guest is already
+    # included in user/nice; count only idle as available.
+    fields = lines[0].split()
+    cpus = [line.split()[0] for line in lines[1:] if line.startswith("cpu")]
+    evidence.require(fields[0] == "cpu" and len(fields) >= 9 and cpus, "missing CPU counters")
+    return cpus, list(map(int, fields[1:9]))
+
+
+@cache
+def _mach_host():
+    # Retain a single port right for the life of this pilot process.
+    import ctypes as c
+
+    lib = c.CDLL(None)
+    lib.mach_host_self.restype = c.c_uint
+    lib.host_statistics.argtypes = (c.c_uint, c.c_int, c.POINTER(c.c_uint), c.POINTER(c.c_uint))
+    return lib.host_statistics, lib.mach_host_self()
+
+
+def _mach_ticks():
+    import ctypes as c
+
+    statistics, port = _mach_host()
+    # mach/host_info.h HOST_CPU_LOAD_INFO = 3. mach/machine.h:
+    # user, system, idle, nice. Fail closed on a wrap or stale sample.
+    ticks = (c.c_uint * 4)()
+    count = c.c_uint(len(ticks))
+    cpus = os.cpu_count()
+    status = statistics(port, 3, ticks, c.byref(count))
+    evidence.require(status == 0 and count.value == len(ticks) and cpus, "missing Mach CPU counters")
+    return range(cpus), list(ticks)
+
+
+def _quiet_sample(host, limit, *, first):
+    read, idle = (_mach_ticks, 2) if host == "mini" else (_cpu_ticks, 3)
+    # The minute average between takes includes our own renders. Measure
+    # current capacity with the same fixed gap on both arms, never a retry.
+    load = _load_below(limit, settle=True) if first else os.getloadavg()[0]
+    try:
+        cpus, start = read()
+        time.sleep(1)
+        after, end = read()
+        delta = [b-a for a, b in zip(start, end, strict=True)]
+        total = sum(delta)
+        evidence.require(cpus == after and min(delta) >= 0 and total > 0, "invalid CPU counter delta")
+    except (ValueError, OSError, IndexError, AttributeError) as exc:
+        raise CpuSampleError("could not measure current CPU use") from exc
+    busy = len(cpus)*(total-delta[idle])/total
+    if busy >= limit:
+        raise HostLoad(f"pilot host busy: {busy:.2f} CPUs, need < {limit}")
+    return dict(load=load, busy_cpus=busy, cpu_count=len(cpus), cpu_ticks=delta)
 
 
 def run(plan, directory, hold, max_load, *, validate=False):
@@ -271,18 +331,18 @@ def run(plan, directory, hold, max_load, *, validate=False):
         for job in _jobs(plan, validate):
             folder = directory / str(job["index"])
             folder.mkdir()
-            load = _load_below(max_load, settle=job["index"] == 0)
+            sample = _quiet_sample(host, max_load, first=job["index"] == 0)
             before = executor.marker(host)
             times = _take(folder, job, base_env, validate)
-            record = dict(job, **header, load=load, before=before, after=executor.marker(host), **times)
+            record = dict(job, **header, **sample, before=before, after=executor.marker(host), **times)
             (folder / "take.json").write_text(json.dumps(record) + "\n")
         if not validate and case.get("verified_original"):
             folder = directory / "ready"
             folder.mkdir()
-            load = _load_below(max_load)
+            sample = _quiet_sample(host, max_load, first=False)
             before = executor.marker(host)
             receipt = _take(folder, plan["jobs"][0], base_env, False, ready=True)
-            receipt.update(load=load, before=before, after=executor.marker(host))
+            receipt.update(**sample, before=before, after=executor.marker(host))
             (folder/"receipt.json").write_text(json.dumps(receipt) + "\n")
         evidence.require(pin == executor.pin(ROOT), "binary or checkout changed")
         (directory / "complete").write_text(header["plan_sha256"] + "\n")

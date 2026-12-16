@@ -97,6 +97,9 @@ def validation_host(monkeypatch):
     from types import SimpleNamespace
     monkeypatch.setattr(revision.shutil, "disk_usage", lambda p: SimpleNamespace(free=50*2**30))
     monkeypatch.setattr(os, "getloadavg", lambda: (0, 0, 0))
+    ticks = iter([[0, 0, 0, 0], [0, 0, 1000, 0], [0, 0, 1000, 0], [0, 0, 2000, 0]])
+    monkeypatch.setattr(revision, "_mach_ticks", lambda: (range(10), next(ticks)))
+    monkeypatch.setattr(revision.time, "sleep", lambda seconds: None)
     actions = []
     monkeypatch.setattr(revision, "_take", lambda folder, job, env, validate:
                         actions.append((job["arm"], validate)) or {})
@@ -110,8 +113,14 @@ def test_only_initial_load_can_settle(tmp_path, monkeypatch, validation_host, lo
 
     monkeypatch.setenv("PALLADION_ARTIFACTS", str(tmp_path))
     # Simulate a build tail, then either persistent load or a new busy host mid-pair.
+    ticks = iter([[0, 0, 0, 0], [0, 0, 1000, 0], [0, 0, 1000, 0], [800, 0, 1200, 0]])
+    monkeypatch.setattr(revision, "_mach_ticks", lambda: (range(10), next(ticks)))
+    samples = []
     clock = [0]
     def sleep(seconds):
+        if seconds == 1:
+            samples.append(len(validation_host))
+            return
         assert seconds > 0 and not validation_host  # no cooling pauses between takes
         clock[0] += seconds
         assert clock[0] <= 180
@@ -125,8 +134,59 @@ def test_only_initial_load_can_settle(tmp_path, monkeypatch, validation_host, lo
     reason = json.loads((tmp_path / "failure.json").read_text())
     assert reason["error"] == "host-load" and reason["index"] == expected_index
     assert len(validation_host) == expected_index
+    assert samples == ([0, 1] if expected_index else [])
     assert 0 < clock[0] <= 180
     assert not (tmp_path / "checked.json").exists()
+
+
+def test_stale_ticks_are_not_a_failed_render(tmp_path, monkeypatch, validation_host):
+    import json
+    from perf.c11 import pilot, revision
+
+    monkeypatch.setenv("PALLADION_ARTIFACTS", str(tmp_path))
+    monkeypatch.setattr(revision, "_mach_ticks", lambda: (range(10), [3, 2, 1, 0]))
+    with pytest.raises(ValueError):
+        pilot.main()
+    assert not validation_host
+    assert json.loads((tmp_path / "failure.json").read_text())["error"] == "cpu-sample"
+
+
+def test_mini_samples_current_use_not_the_last_minute(monkeypatch):
+    from perf.c11 import revision
+
+    # Darwin tick order is user, system, idle, nice (not Linux's).
+    readings = iter([[0, 0, 0, 0], [100, 150, 700, 50], [100, 150, 700, 50], [300, 250, 1300, 150]])
+    monkeypatch.setattr(revision, "_mach_ticks", lambda: (range(10), next(readings)))
+    waits = []
+    monkeypatch.setattr(revision.time, "sleep", waits.append)
+    monkeypatch.setattr(revision.os, "getloadavg", lambda: (4.61, 0, 0))
+    sample = revision._quiet_sample("mini", 4, first=False)
+    assert sample == dict(load=4.61, busy_cpus=3, cpu_ticks=[100, 150, 700, 50], cpu_count=10)
+    with pytest.raises(revision.HostLoad):
+        revision._quiet_sample("mini", 4, first=False)
+    assert waits == [1, 1]
+
+
+def test_linux_distinguishes_prior_takes_from_current_contention(monkeypatch):
+    from perf.c11 import revision
+
+    # 16 CPUs, 100 ticks each. Guest ticks are already counted in user.
+    cpus = "".join(f"cpu{i} 0 0 0 0 0 0 0 0\n" for i in range(16))
+    start = "cpu 0 0 0 0 0 0 0 0 0 0\n" + cpus
+    readings = iter([start, "cpu 300 0 0 1300 0 0 0 0 200 0\n" + cpus,
+                     start, "cpu 300 0 0 1200 40 0 0 60 0 0\n" + cpus,
+                     start, start])
+    waits = []
+    monkeypatch.setattr(revision.Path, "read_text", lambda self: next(readings))
+    monkeypatch.setattr(revision.time, "sleep", waits.append)
+    monkeypatch.setattr(revision.os, "getloadavg", lambda: (4.47, 0, 0))
+    sample = revision._quiet_sample("palladion-l4", 4, first=False)
+    assert sample["load"] == 4.47 and sample["busy_cpus"] == 3
+    with pytest.raises(revision.HostLoad):
+        revision._quiet_sample("palladion-l4", 4, first=False)
+    with pytest.raises(ValueError):
+        revision._quiet_sample("palladion-l4", 4, first=False)
+    assert waits == [1, 1, 1]
 
 
 def test_validation_job_without_numbers_and_foreign_activity(tmp_path, validation_host):
