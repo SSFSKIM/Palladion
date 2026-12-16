@@ -1,0 +1,27 @@
+CE 0.20.1 goldens. visibility.py uses V10's P2 per-frame readers, not its
+guard switches. A refusal is the public build path's first stop. The
+first scene compile asking for the two runs is followed by a record and
+a fresh scene with the samples, accepted against the completed package.
+
+P2 sample plus all updater_calls rows, daa1b5c95 (81 observations):
+  16 builds, all 144 drawn frames within 1.20e-13 px at 135 px/unit.
+  Largest paint difference 2.23e-16. No missing objects or frame gaps.
+  18 tracer frame-clock refusals, 17 holds, 10 compiler clock checks,
+  10 animated reads (6 value, 4 cycle), 4 unsupported copies, 3 returns,
+  2 co-writes, 1 unsupported nesting. No unclassified errors.
+
+This is not the forced-bake test count. With the bake forced, 34 of
+47 updater_calls cases compare the release's drawn values. Of 14 newly
+admitted forced cases, the non-suspending .animate case still reaches
+the tracer's frame-clock refusal without forcing the bake. For row 11
+both SDK and release increment m.n, not a shift as a proxy for counting
+calls. Two further observer tests compare the emitted probe position to
+the release's recorded value of the attribute on the original.
+
+--exemption, 610e53e77 (60 observations, not additive):
+  23 builds at the release's own indices, largest gap 3.00e-14 px.
+  20 holds, 14 unsupported channels, 3 returns. No unclassified errors.
+  Includes index 37, FadeOut(x, 1.5 s) beside a 2 s shift. CE runs x's
+  copies up to frame 19, where x is at 1.9; the shorter exact list cut
+  would hold x at 1.5. Refused even though x has faded, because another
+  callback can still read it. The Manim clock independently refuses.

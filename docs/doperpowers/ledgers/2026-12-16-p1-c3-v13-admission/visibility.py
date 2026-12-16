@@ -1,7 +1,8 @@
 """P2's bake/clock/return samples and every updater golden, with no guard switched off.
 
 Run at the checkout root under tools/env with PALLADION_PLD_IR set. Pass
---grid to include every release-parity case rather than just P2's sample.
+--grid to include every release-parity case rather than just P2's sample,
+or --exemption for only the 60 release-parity exemption rows.
 """
 
 import json
@@ -45,6 +46,11 @@ engine_build = admit.common.engine_build
 
 
 def sample():
+    if "--exemption" in sys.argv:
+        for case in admit.populations.ids("grid"):
+            if case.startswith("release_parity_exemption/"):
+                yield "grid", case, "control"
+        return
     seen = set()
     for path in ("jobs.jsonl", "grid_refuse_held_extra.jsonl"):
         for line in (P2 / "results" / path).read_text().splitlines():
