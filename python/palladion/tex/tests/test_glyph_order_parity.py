@@ -16,26 +16,27 @@ import numpy as np
 import pytest
 from scipy.optimize import linear_sum_assignment
 
+from palladion.glyphs.structure import GLYPH_DIFFERENCES
 from palladion.tex import MathTex
 
 GOLDEN = Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens" / "tex_glyph_order.json"
 CASES = json.loads(GOLDEN.read_text())["cases"]
 
-# Cases whose glyph counts differ from Manim's: order can agree only up to the pieces.
-COUNT_DIFFERS = {
-    r"\underbrace{a+b}_{c}": "a brace assembly", r"\overbrace{a+b}^{c}": "a brace assembly",
-    r"\underbrace{x + y}_{n}": "a brace assembly", r"x \xrightarrow{f} y": "an arrow assembly",
-    r"a \xleftarrow{g} b": "an arrow assembly", r"\overrightarrow{AB}": "an arrow assembly",
-    r"\iint_D f \, dA": "one glyph for Manim's two integral signs",
-    r"\begin{vmatrix} a & b \\ c & d \end{vmatrix}": "bars assembled from pieces in Manim",
-    r"a \neq b": "one glyph for Manim's relation and slash", r"\boxed{x}": "one rule for Manim's four",
-    r"\vdots": "one glyph for Manim's three dots",
-}
-# Cases whose counts agree and whose order differs (the docstring's named differences).
-ORDER_DIFFERS = {  # Manim's glyphs as indices into ours, in Manim's order
-    r"x \not\in A": [0, 2, 1, 3], r"x \not= y": [0, 2, 1, 3],  # the overlaid slash and its relation exchanged
-    r"a\hspace{-.18em}B\hspace{-.76em}i": [2, 0, 1],  # ours B, i, a: the run pulled together read as a column
-}
+
+
+def count_differs() -> dict:
+    """The cases whose glyph counts differ from Manim's (order can agree only up to the
+    pieces), from the named differences (`glyphs.structure.GLYPH_DIFFERENCES`, one entry per
+    construct), read at use."""
+    return {case: d.what for d in GLYPH_DIFFERENCES.values() if d.kind == "count" for case in d.cases}
+
+
+def order_differs() -> dict:
+    """The cases whose counts agree and whose order differs: Manim's glyphs as indices into
+    ours, in Manim's order."""
+    return {case: order for d in GLYPH_DIFFERENCES.values() if d.kind == "order" for case, order in d.cases.items()}
+
+
 # Matching by position is refused where two of our glyphs lie within this distance (in
 # normalised box coordinates) of being equally near one of Manim's: the assignment could
 # then certify an order it cannot see. The golden's closest call is 0.078.
@@ -90,17 +91,32 @@ def test_an_equations_glyphs_go_in_manims_order(tool, case) -> None:
     assert "error" not in case, f"Manim could not set {tex!r}: {case['error']}"
     glyphs = [g for g in MathTex(tex)[0] if g.item.ink is not None]
     manim = decode(case["boxes"])
+    COUNT_DIFFERS, ORDER_DIFFERS = count_differs(), order_differs()
     if len(glyphs) != len(manim):
         assert tex in COUNT_DIFFERS, (f"{tex!r}: {len(glyphs)} glyphs, Manim {len(manim)}: a new difference of "
-                                      "counts, to be named in palladion.tex.structure's docstring and here")
+                                      "counts, to be named in glyphs.structure's docstring and GLYPH_DIFFERENCES")
         return
-    assert tex not in COUNT_DIFFERS, f"{tex!r}: its glyph count now agrees with Manim's: take it off COUNT_DIFFERS"
+    assert tex not in COUNT_DIFFERS, f"{tex!r}: its glyph count now agrees with Manim's: take its case off GLYPH_DIFFERENCES"
     theirs = manim_order(manim, np.array([g.item.ink for g in glyphs]))
     agrees = theirs == list(range(len(glyphs)))
     if tex in ORDER_DIFFERS:
-        assert not agrees, f"{tex!r} now goes in Manim's order: take it off ORDER_DIFFERS and the docstring"
+        assert not agrees, f"{tex!r} now goes in Manim's order: take its case off GLYPH_DIFFERENCES and the docstring"
         assert theirs == ORDER_DIFFERS[tex], f"{tex!r}: Manim's order is now {theirs} of ours, not the one named"
     else:
         src = tex.encode()
         label = [src[g.item.source[0]:g.item.source[1]].decode() if g.item.source else "?" for g in glyphs]
         assert agrees, f"{tex!r}: ours {label}, Manim's {[label[k] for k in theirs]}"
+
+
+def test_each_named_difference_is_found_in_the_cases_that_measure_it() -> None:
+    """Each entry of `GLYPH_DIFFERENCES` is found (`differences_in`, under one of its names)
+    in each of its cases, and each case is the golden's, so what a lag warns of is what this
+    test measures."""
+    from palladion.glyphs.structure import differences_in
+
+    golden = {c["tex"] for c in CASES}
+    for construct, d in GLYPH_DIFFERENCES.items():
+        names = {c for c, e in GLYPH_DIFFERENCES.items() if e is d}
+        for case in d.cases:
+            assert case in golden, f"{case!r} ({construct}) is no case of the golden"
+            assert names & {c for c, _ in differences_in(case)}, f"{construct} is not found in {case!r}"
