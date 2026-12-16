@@ -4,6 +4,7 @@
 # palladion-eng1. Reads what prep.sh made: the packages in $M4_PK (.m4/pk) and the links named by M4_LINKS.
 #   RUN=<name> [M4_BLOCKS="verdict random floor threads open reruns"] [M4_SEEDS=1-12] [M4_REPS=1] [M4_PKGS="..."]
 #   [M4_LINKS=build/shuffle/seeds/s%s/pld-scene] [M4_LOAD_MAX=16] [SLICE_END=HH:MM:SS] [M4_COMMIT=<commit>]
+#   [M4_LINKS_COMMIT=<commit>] [M4_TUN=<tunables>|''] [M4_TUN_PKGS=...] [M4_TUN_BLOCKS=...]
 #   bash cpp/scene/tools/m4/batch.sh
 # Blocks (one pld-scene process a row; a row per link seed, interleaved by seed: every row of the block for seed 1,
 # then for seed 2, ...; the seed's link runs both sides, so each row compares N1 with production on one layout):
@@ -89,13 +90,16 @@ stamps() {
   done; done
   (cd "$PK" && $SHA ./*.pldn | sed 's/^\(.\{16\}\)[0-9a-f]*/\1/')
 }
-# M4_COMMIT, when set (a timed run): the checkout is synced at that commit, and so is every seed's link (its PROVENANCE).
+# M4_COMMIT, when set (a timed run): the checkout is synced at that commit, and every seed's link (its PROVENANCE) at
+# M4_LINKS_COMMIT (M4_COMMIT unless set: the links may be built at an earlier commit whose code the scripts' commit
+# does not change).
 if [ -n "${M4_COMMIT:-}" ]; then
   case "$(cat .pld-sync-commit 2>/dev/null || git rev-parse HEAD)" in "$M4_COMMIT"*) ;;
     *) echo "batch: CHECK FAILED: the checkout is not synced at $M4_COMMIT"; exit 2 ;; esac
   for blk in $BLOCKS; do for s in $(seeds_of $blk); do
     pv=$(dirname "$(bin_of "$s")")/PROVENANCE
-    [ ! -f "$pv" ] || grep -q "synced at $M4_COMMIT" "$pv" || { echo "batch: CHECK FAILED: $pv does not name $M4_COMMIT"; exit 2; }
+    [ ! -f "$pv" ] || grep -q "synced at ${M4_LINKS_COMMIT:-$M4_COMMIT}" "$pv" ||
+      { echo "batch: CHECK FAILED: $pv does not name ${M4_LINKS_COMMIT:-$M4_COMMIT}"; exit 2; }
   done; done
 fi
 stamps > "$OUT/stamps-before.txt" || { cat "$OUT/stamps-before.txt"; echo "batch: a binary is missing"; exit 2; }
