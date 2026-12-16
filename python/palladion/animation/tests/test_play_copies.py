@@ -24,9 +24,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from palladion import (AnimationGroup, ApplyPointwiseFunction, Create, Dot, FadeIn, FadeOut, FadeToColor,
-                       Indicate, Line, ResumeUpdating, Rotating, Square, SuspendUpdating, ValueTracker, VGroup,
-                       Wiggle)
+from palladion import (AnimationGroup, ApplyPointwiseFunction, Circle, Create, Dot, FadeIn, FadeOut, FadeToColor,
+                       Indicate, Line, ReplacementTransform, ResumeUpdating, Rotating, Square, SuspendUpdating,
+                       ValueTracker, VGroup, Wiggle, Write)
 from palladion.animation import copies
 from palladion.animation.updaters import Attachment, ClearUpdaters, _events
 from palladion.ir.diagnostics import DiagnosticError, registry
@@ -461,6 +461,18 @@ def test_a_following_number_under_its_own_fade_is_refused_and_the_remedy_builds(
                                                   t.animate(run_time=1).set_value(3.5)))).to_wire()
 
 
+@pytest.mark.parametrize("how", ["DecimalNumber", "set_value", "Variable"])
+def test_a_number_following_a_still_value_under_its_own_write_is_refused(how):
+    """The release's Write of such a number draws no outline (`n_num_write`: its copies'
+    `set_value` ends in `init_colors`, which puts the number's own stroke back on the
+    outline's digits), where the freeze draws it."""
+    assert apart(release()["n_num_write"]) >= 1.0
+    with _numbers():
+        d, top, t = _following(how)
+        text = refused(scene(t, timeline=Sequential(Write(d, run_time=1))))
+        assert "Write at" in text and "outline" in text, text
+
+
 # -- built: no live copy the play reads carries an attachment; Manim's frame -------------------
 
 def test_finding_7_an_opacity_follow_under_create_is_the_objects_own_paint(pld_ir, tmp_path):
@@ -593,7 +605,39 @@ NARROWING = {
         sq.animate(run_time=1).set_color(RED), Wait(1 / FPS))))(*_next_to()),
     "n_ii_admit_still": lambda: (lambda sq, dot: scene(dot, sq, timeline=Sequential(
         sq.animate(run_time=1).set_color(RED), Wait(1 / FPS))))(*mover()),
+    "n_i_fadeout_still": lambda: (lambda sq, dot: scene(dot, sq, timeline=Sequential(
+        FadeOut(sq, run_time=1), Wait(1 / FPS))))(*_next_to()),
 }
+
+
+def _target_follows():
+    dot = keyed(Dot(C.RIGHT * 2), "dot")
+    sq = keyed(Square(0.5).move_to(C.LEFT * 2), "sq")
+    circ = keyed(Circle(0.4), "circ")
+    circ.always.next_to(dot, C.UP)
+    return scene(dot, sq, timeline=Sequential(ReplacementTransform(sq, circ, run_time=1), Wait(1 / FPS)))
+
+
+# the release draws these as the freeze does too (live and held agree), where this side's frames
+# are not read point for point (a reveal's trim, a morph's own node)
+BUILT = {
+    "n_i_create_still": lambda: (lambda sq, dot: scene(dot, sq, timeline=Sequential(Create(sq, run_time=1))))(
+        *_next_to()),
+    "n_i_replace_given_still": lambda: (lambda sq, dot: scene(dot, sq, timeline=Sequential(ReplacementTransform(
+        sq, Circle(0.4).move_to(C.RIGHT * 2), run_time=1))))(*_next_to()),
+    "n_i_replace_target_follows_still": _target_follows,
+}
+
+
+def apart(case) -> float:
+    """How far the release's live frames are from its held ones (box and paint, every frame),
+    or 1 where presence or the members differ."""
+    out = 0.0
+    for (live,), (held,) in zip(case["frames"], case["held"], strict=True):
+        if live[2:] != held[2:]:
+            return 1.0
+        out = max(out, float(np.max(np.abs(np.r_[live[0], live[1]] - np.r_[held[0], held[1]]))))
+    return out
 
 
 def drawn(ev, key, k) -> tuple:
@@ -609,11 +653,31 @@ def test_a_follow_on_copies_that_draws_as_the_freeze_builds_and_is_the_releases_
     want = release()[case]
     ev = golden.Evaluated(pld_ir, NARROWING[case](), tmp_path)
     assert len(want["frames"]) == FPS + 1
+    assert apart(want) <= 1e-9  # the release's own: the copies' follow changes nothing
     for k, (rec,) in enumerate(want["frames"]):
         box, style, present = drawn(ev, "sq", k)
         assert present == rec[2], k
-        assert box == pytest.approx(rec[0], abs=1e-6), k
-        assert list(style) == pytest.approx(rec[1], abs=1e-4), k
+        if present:
+            assert box == pytest.approx(rec[0], abs=1e-6), k
+            assert list(style) == pytest.approx(rec[1], abs=1e-4), k
+
+
+@pytest.mark.parametrize("case", sorted(BUILT))
+def test_a_follow_on_copies_the_release_draws_as_the_freeze_builds(case):
+    assert apart(release()[case]) <= 1e-9
+    BUILT[case]().to_wire()
+
+
+@pytest.mark.parametrize("case", ["n_i_refuse_shift", "n_ii_refuse_moving", "n_i_indicate_still"])
+def test_where_the_release_draws_other_than_the_freeze_the_follow_is_refused(case):
+    """The release's live and held frames part here: the boundary refuses each."""
+    assert apart(release()[case]) >= 0.04
+    sq, dot = _next_to() if case != "n_ii_refuse_moving" else mover()
+    play = {"n_i_refuse_shift": lambda: Sequential(sq.animate(run_time=1).shift(C.RIGHT)),
+            "n_ii_refuse_moving": lambda: Parallel(sq.animate(run_time=1).set_color(RED),
+                                                   dot.animate(run_time=1).shift(C.RIGHT * 2)),
+            "n_i_indicate_still": lambda: Sequential(Indicate(sq, run_time=1))}[case]
+    refused(scene(dot, sq, timeline=play()))
 
 
 def test_i_the_play_writes_the_channel_the_follow_writes():
