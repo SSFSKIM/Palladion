@@ -22,6 +22,9 @@ def audit(folder,video):
             distance=int(part[0]["chosen"])
             check(all(int(row["chosen"])==distance for row in part),"source changes within cut")
             check(distance in range(6,min(24,base)+1,6) if base else distance==0,"wrong ring phase")
+            for i,r in enumerate(part,base):
+                check(r["donor"] == (rows[i-distance]["digest"] if distance else "-"),
+                      "wrong donor phase or stale ring slot")
             if distance:
                 chosen[distance]+=1
                 if part[0]["reason"]=="proved":
@@ -33,6 +36,8 @@ def audit(folder,video):
                     work+=int(r["cells"])
         print(name,"chosen",dict(chosen),"admitted",dict(admitted),"extra_hashes",scans,
               "comparisons",probes,"read",work,"delta_fixed",work-baseline)
+        print("extra_reader", name, "inspected",sum(int(r["inspected"]) for r in rows),
+              "encoded_bytes",sum(int(r["encoded_bytes"]) for r in rows))
         if name=="physics":
             check(admitted[24]>0,"did not find the distant donor")
             print("motion examples",[(base,rows[base]["chosen"],rows[base]["reason"],rows[base]["slots"])

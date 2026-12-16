@@ -16,7 +16,7 @@ struct ColourOnly : Consumer {
 };
 
 template<class Reader>
-void scan(const char* path, unsigned lag) {
+void scan(const char* path, unsigned lag, bool choose=false) {
   using Book = std::unique_ptr<BasicBook<Reader>>;
   Input src(path);
   auto get=src.resource();
@@ -25,15 +25,51 @@ void scan(const char* path, unsigned lag) {
   StripBuilder builder(pool);
   LocalRows assembler(pool);
   std::vector<Book> books(lag/cut);
+  std::vector<std::vector<ir::Hash>> signatures(lag/cut);
+  std::vector<unsigned> starts(lag/cut);
   std::vector<ir::Hash> digests(lag);
   std::vector<StripBuffer> oracle(lag); // oracle only
   std::vector<unsigned> all(8100);
   std::iota(all.begin(),all.end(),0);
-  std::cout << "pos,key,digest,reason,slots,cells,normal,patch,gathered,groups,damage_points,seed_points,book,attempted_slots,shape\n";
+  std::cout << "pos,key,digest,reason,slots,cells,normal,patch,gathered,groups,damage_points,seed_points,book,attempted_slots,shape,chooser,chosen,signatures,compares,inspected,encoded_bytes,donor\n";
   for (unsigned base=0;base<count;base+=cut) {
-    auto& prior=books[base%lag/cut];
-    auto keys=std::span(digests).subspan(base%lag,cut);
-    auto reference=std::span(oracle).subspan(base%lag,cut);
+    const unsigned dst=base%lag, at=dst/cut;
+    auto first=src.describe(base);
+    unsigned distance=base>=lag?lag:0;
+    unsigned comparisons=0;
+    uint64_t inspected=0,encodedBytes=0;
+    std::vector<ir::Hash> signature;
+    if (choose) {
+      // The hint can only select which proof to try, never certify a hit.
+      // No knowledge of the shot, expected period or future phases.
+      Reader reader(*first);
+      Charges probe;
+      if (reader.valid()) {
+        for (unsigned j=0;j<std::min(reader.size(),16u);++j)
+          signature.push_back(reader.block(j,1,probe));
+      }
+      inspected=reader.inspected;
+      encodedBytes=reader.bytes;
+      unsigned best=0;
+      for (unsigned d=cut;d<=std::min(base,lag);d+=cut) {
+        const auto& old=signatures[(base-d)%lag/cut];
+        unsigned score=0;
+        for (size_t j=0;j<std::min(signature.size(),old.size());++j) {
+          ++comparisons;
+          score+=old[j]==signature[j];
+        }
+        if (d==cut || score>best) {
+          distance=d;
+          best=score;
+        }
+      }
+    }
+    const auto from=(base-distance)%lag;
+    const auto& prior=books[from/cut];
+    if (distance) require(prior && starts[from/cut]==base-distance,"stale ring slot");
+    else require(!prior,"unseeded slot");
+    const auto donor=std::span(digests).subspan(from,cut);
+    const auto reference=std::span(oracle).subspan(from,cut);
     const unsigned len=std::min(cut,count-base);
     Book next=std::make_unique<BasicBook<Reader>>(1920,1080,len,1u<<20,16,true);
     std::array<FramePtr,cut> frames;
@@ -43,10 +79,10 @@ void scan(const char* path, unsigned lag) {
     std::string reason=prior?"proved":"start";
     for (unsigned k=0;k<len;++k) {
       auto& f=frames[k];
-      f=src.describe(base+k);
+      f=k?src.describe(base+k):std::move(first);
       if (reason!="proved") continue;
       auto& r=batch[k];
-      r=prior->witness(k,Reader(*f),get,&keys[k],f->digest,16384,costs[k],false,true,true,next.get());
+      r=prior->witness(k,Reader(*f),get,&donor[k],f->digest,16384,costs[k],false,true,true,next.get());
       if (!r) reason=costs[k].reason;
       else for (auto t:r->dirty) mask.mark(t);
     }
@@ -104,11 +140,18 @@ void scan(const char* path, unsigned lag) {
       std::cout << base+k << ',' << ir::frame_key(snap).hex() << ',' << f->digest.hex()
                 << ',' << reason << ',' << (full?grid:order.ids.size()) << ',' << cells.size()
                 << ',' << control.stats.segments << ',' << segments << ',' << cost.gathered
-                << ',' << cost.groups << ',' << cost.points << ',' << cost.seed_points << ',' << next->used() << ',' << order.ids.size() << ',' << shape << '\n';
-      reference[k]=std::move(control);
-      keys[k]=f->digest;
+                << ',' << cost.groups << ',' << cost.points << ',' << cost.seed_points << ',' << next->used() << ',' << order.ids.size() << ',' << shape
+                << ',' << (choose?"prefix":"fixed") << ',' << distance
+                << ',' << (k?0:signature.size()) << ',' << (k?0:comparisons)
+                << ',' << (k?0:inspected) << ',' << (k?0:encodedBytes)
+                << ',' << (distance?donor[k].hex():"-") << '\n';
+      // If reading the oldest part we overwrite just the consumed phase.
+      oracle[dst+k]=std::move(control);
+      digests[dst+k]=f->digest;
     }
-    prior=std::move(next);
+    books[at]=std::move(next);
+    signatures[at]=std::move(signature);
+    starts[at]=base;
   }
 }
 }
@@ -119,6 +162,7 @@ int main(int argc,char** argv) try {
   else if (argc==3 && std::string_view(argv[2])=="24") scan<Consumer>(argv[1],24);
   else if (argc==3 && std::string_view(argv[2])=="colour24") scan<ColourOnly>(argv[1],24);
   else if (argc==3 && std::string_view(argv[2])=="colour6") scan<ColourOnly>(argv[1],6);
+  else if (argc==3 && std::string_view(argv[2])=="auto") scan<ColourOnly>(argv[1],24,true);
   else return 2;
 } catch (const std::exception& e) {
   std::cerr << e.what() << '\n';
