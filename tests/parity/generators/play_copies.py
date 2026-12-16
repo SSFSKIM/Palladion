@@ -432,6 +432,34 @@ CENSUS = {
                        ["d"], "d"),
     "c_number_indicate": (lambda s: _number(s, True), lambda o: [(None, lambda: [manim.Indicate(o["d"])], None)],
                           ["d"], "d"),
+    # a play no frame shows past its start: an input moving in it, and the frame's own length and a hair over
+    "c_brief_moving_input": (_mover, lambda o: [(None, lambda: [
+        o["sq"].animate(run_time=0.025).set_color(RED), o["dot"].animate(run_time=0.025).shift(RIGHT * 2)], None)],
+        ["sq"], "sq"),
+    "c_one_frame_shift": (_pair, lambda o: [(None, lambda: [o["a"].animate(run_time=1 / FPS).shift(LEFT)], None)],
+                          ["a"], "a"),
+    "c_hair_over_a_frame_shift": (_pair, lambda o: [(None, lambda: [
+        o["a"].animate(run_time=1 / FPS + 1e-6).shift(LEFT)], None)], ["a"], "a"),
+    # a still following number under each family of changes made to it as a whole
+    **{f"c_number_{name}": (lambda s: _number(s, True), (lambda make: lambda o: [(None, lambda: [make(o["d"])],
+                                                                                 None)])(make), ["d"], "d")
+       for name, make in {
+           "move_to": lambda d: d.animate.move_to(RIGHT * 2),
+           "next_to": lambda d: d.animate.next_to(ORIGIN + RIGHT * 2, UP),
+           "align_to": lambda d: d.animate.align_to(RIGHT * 2, LEFT),
+           "to_edge": lambda d: d.animate.to_edge(LEFT),
+           "to_corner": lambda d: d.animate.to_corner(UP + LEFT),
+           "set_x": lambda d: d.animate.set_x(2.0),
+           "set_y": lambda d: d.animate.set_y(1.0),
+           "set_z": lambda d: d.animate.set_z(0.5),
+           "scale": lambda d: d.animate.scale(2.0),
+           "FadeToColor": lambda d: manim.FadeToColor(d, RED),
+           "set_color": lambda d: d.animate.set_color(RED),
+           "set_fill": lambda d: d.animate.set_fill(RED, opacity=0.5),
+           "set_stroke": lambda d: d.animate.set_stroke(RED, width=2),
+           "set_opacity": lambda d: d.animate.set_opacity(0.5),
+           "fade": lambda d: d.animate.fade(0.5),
+       }.items()},
 }
 
 
