@@ -531,11 +531,8 @@ class Morphing(ManimAnimation):
         compile. `record` keeps each number read, keyed `(id(node), prop)`, which
         `_check_as` proves is what the timeline holds (a writer beside the morph, or one
         before it written after these changes, is refused there)."""
-        held = None
-        if self._compiler is not None:
-            def held(node, prop):
-                return self._compiler.held(node, prop, at=self._held_at)
-        return _alphas(end, held, record)
+        c = self._compiler
+        return _alphas(end, None if c is None else (lambda node, prop: c.held(node, prop, at=self._held_at)), record)
 
     def _node_opacity(self, end: End, at_start: bool, record: dict | None = None):
         """An end's drawn node opacity as the morph reads it: 0 for a faded copy; else its
