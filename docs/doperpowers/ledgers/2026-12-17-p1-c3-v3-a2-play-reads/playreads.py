@@ -1,0 +1,912 @@
+"""playreads (C3 V3's (a2) wave, 2026-12-17): a mirror over the pinned release (Manim CE 0.20.1), not an SDK
+build, of the play form's script state (`timeline/script_state.py`) before and after the wave that inverts its
+default to a proved list. Each scene runs through the release with plain.py's guards, config and raster stub; every
+play's leaves are decided by both rules, and every plain read the scene's own code makes after a play (outside a
+play, its updaters and the release's own reads inside a read) is judged by both: refused or answered.
+
+- old: the rule at 49e9dc5dc: a deny-list (a class not ported is unknown; a ported class replays its end where its
+  rate function, reversed where it is, gives 1, and nothing where it gives 0; fades, reveals and indications leave
+  their subject as it was; groups through their members, a Succession or a lag of 1 in turn, a parallel group
+  reading what it moves as it began, innermost scope only). Its answer is mirrored: a shadow per object (a copy taken
+  at the object's first play, then the old rule's edits replayed on it with the release's own methods), so a read
+  the old rule answered can be compared with the release's value at the same read.
+- new: the proved list (`ScriptState._decide`, `_settle`): a leaf's end only where its class and argument shape are
+  on the list, propagating through operands, co-writes and operands another leaf of the play moves.
+
+One line per scene: the first read each rule refuses, and for each read the new rule refuses that the old one
+answered, the release's value and the old answer, and whether they differ beyond 1 px at 1080p (1/135 unit): a
+wrong read (the refusal is justified) or a right read (an AD14 loss: the list is missing that shape).
+
+    <pinned venv>/bin/python -I -B playreads.py WORK MEDIA MODULE OUT MODE [SCENE ...]
+
+MODE `census` runs the named scenes of MODULE (every Scene subclass with a construct of its own when none is named);
+MODE `planted` ignores MODULE and runs the planted validation scenes below, each with its expected classification."""
+import importlib.util
+import json
+import numbers
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import traceback
+
+WORK, MEDIA, MODULE, OUT, MODE = sys.argv[1:6]
+ONLY = sys.argv[6:]
+TEX_PROGRAMS = {"latex", "xelatex", "lualatex", "pdflatex", "dvisvgm"}
+TOL = 1 / 135
+EPS = 1e-12
+
+
+def _no_network(*a, **k):
+    raise OSError("the instrument has no network")
+
+
+socket.socket = type("socket", (), {"__init__": _no_network})
+socket.create_connection = socket.getaddrinfo = socket.gethostbyname = _no_network
+_popen = subprocess.Popen
+
+
+class Popen(_popen):
+    def __init__(self, args, *a, **k):
+        first = args if isinstance(args, str) else args[0]
+        if pathlib.Path(str(first).split()[0]).name not in TEX_PROGRAMS:
+            raise OSError("the instrument starts no program but TeX")
+        super().__init__(args, *a, **k)
+
+
+subprocess.Popen = Popen
+os.system = os.popen = lambda *a, **k: (_ for _ in ()).throw(OSError("the instrument starts no program"))
+os._exit = lambda code=0: (_ for _ in ()).throw(SystemExit(f"os._exit({code}) from the scene's own check"))
+
+import numpy as np  # noqa: E402
+import manim as M  # noqa: E402
+from manim import config  # noqa: E402
+from manim.animation.transform import _MethodAnimation  # noqa: E402
+from manim.renderer.cairo_renderer import CairoRenderer  # noqa: E402
+assert M.__version__ == "0.20.1"
+
+
+def render(self, scene, time, moving_mobjects=None):
+    self.time += 1 / self.camera.frame_rate
+
+
+def freeze_current_frame(self, duration):
+    dt = 1 / self.camera.frame_rate
+    self.time += int(duration / dt) * dt
+
+
+CairoRenderer.render = render
+CairoRenderer.freeze_current_frame = freeze_current_frame
+CairoRenderer.save_static_frame_data = lambda self, scene, static_mobjects: setattr(self, "static_image", None)
+CairoRenderer.update_frame = lambda self, *a, **k: None
+M.Scene.add_sound = lambda self, *a, **k: None
+
+
+def settle():
+    config.dry_run, config.disable_caching, config.media_dir = True, True, MEDIA
+    config.verbosity, config.progress_bar = "ERROR", "none"
+    config.pixel_width, config.pixel_height, config.frame_rate = 1920, 1080, 30
+
+
+# -- the reads: plain_reads.READS, PROPERTIES, SCRIPT_READS, PROPERTY_READS at the wave's head -------------------
+READS = ("get_critical_point", "get_edge_center", "get_corner", "get_center", "get_bounding_box",
+         "get_center_of_mass", "get_boundary_point", "get_midpoint", "get_top", "get_bottom", "get_right",
+         "get_left", "get_zenith", "get_nadir", "length_over_dim", "get_width", "get_height", "get_depth",
+         "get_coord", "get_x", "get_y", "get_z", "get_start", "get_end", "get_start_and_end",
+         "get_color", "get_colors", "get_fill_color", "get_fill_colors", "get_fill_opacity",
+         "get_fill_opacities", "get_stroke_color", "get_stroke_colors", "get_stroke_width",
+         "get_stroke_opacity", "get_stroke_opacities", "get_opacity", "get_sheen_direction",
+         "get_sheen_factor", "get_style", "get_all_points", "get_anchors", "get_start_anchors",
+         "get_end_anchors", "get_vertices", "get_arc_length", "point_from_proportion", "get_angle",
+         "get_length", "get_vector", "get_unit_vector", "get_slope", "get_projection", "get_arc_center",
+         "get_first_handle", "get_last_handle", "get_num_points", "c2p", "coords_to_point", "p2c",
+         "point_to_coords", "n2p", "number_to_point", "p2n", "point_to_number", "i2gp",
+         "input_to_graph_point", "get_origin", "copy", "get_nth_curve_points", "get_subpaths",
+         "get_anchors_and_handles", "get_points_defining_boundary")
+PROPS = ("width", "height", "depth", "color", "fill_color", "stroke_color")
+CURRENT = [None]
+
+
+def _caller_is_author(depth: int) -> tuple | None:
+    f = sys._getframe(depth)
+    file = f.f_code.co_filename
+    return (file, f.f_lineno) if file.startswith(WORK) else None
+
+
+def _wrap(name, fn):
+    def read(self, *a, **k):
+        st = CURRENT[0]
+        if st is None or st.busy or st.in_play or st.closed or not st.plays:
+            return fn(self, *a, **k)
+        st.busy += 1
+        try:
+            st.read(self, name, fn, a, k, _caller_is_author(2))
+        except Exception as e:  # noqa: BLE001 - the instrument's own fault is recorded, never the scene's
+            st.faults.append(f"{name}: {type(e).__name__}: {e}"[:300])
+        finally:
+            st.busy -= 1
+        return fn(self, *a, **k)
+
+    read._playreads = True
+    return read
+
+
+def _install():
+    seen, stack = set(), [M.Mobject]
+    while stack:
+        cls = stack.pop()
+        if cls in seen:
+            continue
+        seen.add(cls)
+        stack.extend(cls.__subclasses__())
+        for name in READS:
+            fn = cls.__dict__.get(name)
+            if callable(fn) and not getattr(fn, "_playreads", False):
+                setattr(cls, name, _wrap(name, fn))
+        for name in PROPS:
+            p = cls.__dict__.get(name)
+            if isinstance(p, property) and p.fget is not None and not getattr(p.fget, "_playreads", False):
+                setattr(cls, name, property(_wrap(name, p.fget), p.fset, p.fdel))
+
+
+# -- rates --------------------------------------------------------------------------------------------------------
+def _num(v):
+    if isinstance(v, numbers.Real):
+        return float(v)
+    if isinstance(v, np.ndarray) and v.shape == ():
+        return float(v)
+    return None
+
+
+def _snap(r):
+    return 0.0 if abs(r) <= EPS else 1.0 if abs(r - 1.0) <= EPS else r
+
+
+def _new_ends(anim, p, rate_only=False):
+    try:
+        if rate_only:
+            vals = [anim.rate_func(p)]
+        else:
+            n = 1
+            if getattr(anim, "lag_ratio", 0):
+                n = max(1, len(anim.mobject.get_family()))
+            vals = [anim.get_sub_alpha(p, i, n) for i in range(n)]
+    except Exception:  # noqa: BLE001
+        return None
+    got = [_num(v) for v in vals]
+    if any(v is None for v in got) or max(got) - min(got) > EPS:
+        return None
+    return _snap(got[0])
+
+
+def _old_end(anim):
+    try:
+        r = _num(anim.rate_func(0.0 if getattr(anim, "reverse_rate_function", False) else 1.0))
+    except Exception:  # noqa: BLE001
+        return None
+    return r
+
+
+def _mobjects_in(v, out):
+    if isinstance(v, M.Mobject):
+        out.append(v)
+    elif isinstance(v, (list, tuple)):
+        for x in v:
+            _mobjects_in(x, out)
+    elif isinstance(v, dict):
+        for x in v.values():
+            _mobjects_in(x, out)
+    return out
+
+
+def _cname(a):
+    return type(a).__name__
+
+
+NON_WRITERS = {"Wait", "Add", "Flash", "Circumscribe", "Broadcast", "ShowPassingFlashWithThinningStrokeWidth", "FocusOn"}
+OWN_SHAPES = {"Flash", "Circumscribe", "Broadcast", "ShowPassingFlashWithThinningStrokeWidth"}
+RECORDED = {"FadeToColor", "ScaleInPlace", "Indicate", "GrowFromPoint", "GrowFromCenter", "GrowFromEdge", "GrowArrow",
+            "SpinInFromNothing"}
+BACKWARDS = {"GrowFromPoint", "GrowFromCenter", "GrowFromEdge", "GrowArrow", "SpinInFromNothing"}
+
+
+def _shape_of(a):
+    """The argument shape that decides a leaf: its class, its rate's ends, reversal and lag."""
+    d = {"class": _cname(a), "reverse": bool(getattr(a, "reverse_rate_function", False)),
+         "lag": float(getattr(a, "lag_ratio", 0) or 0)}
+    for p in (0.0, 1.0):
+        try:
+            d[f"rate{int(p)}"] = _num(a.rate_func(p))
+        except Exception:  # noqa: BLE001
+            d[f"rate{int(p)}"] = None
+    return d
+
+
+# -- the new rule: `_leaves` and `_decide` ----------------------------------------------------------------------
+def new_leaves(a, out, seq, end):
+    n = _cname(a)
+    if isinstance(a, M.ChangeSpeed):
+        held = a.anim
+        if isinstance(held, M.AnimationGroup):
+            return new_leaves(held, out, seq, None)
+        if getattr(held, "reverse_rate_function", False) or getattr(held, "lag_ratio", 0):
+            out.append((held, seq, ("unknown", "ChangeSpeed over a reversed or lagged animation")))
+            return
+        saved = (getattr(a, "t", None), M.ChangeSpeed.dt, M.ChangeSpeed.is_changing_dt)
+        try:
+            r = _num(held.rate_func(1.0))  # the remapped rate the release set on it (`func`)
+        except Exception:  # noqa: BLE001
+            r = None
+        finally:
+            if saved[0] is not None:
+                a.t = saved[0]
+            M.ChangeSpeed.dt, M.ChangeSpeed.is_changing_dt = saved[1], saved[2]
+        if r is None:
+            out.append((held, seq, ("unknown", "no number")))
+            return
+        if _snap(r) != 0.0:
+            out.append((held, seq, ("unknown", "ChangeSpeed remap ends short of 0")))
+            return
+        return new_leaves(held, out, seq, 0.0)
+    if n in OWN_SHAPES:
+        out.append((a, seq, ("noop",)))
+        return
+    if isinstance(a, M.AnimationGroup):
+        for i, x in enumerate(a.animations):
+            new_leaves(x, out, seq + ((id(a), i, True),) if isinstance(a, M.Succession) else seq, None)
+        return
+    out.append((a, seq, new_decide(a, end)))
+
+
+def _begins_after(first, later):
+    """The SDK's `_begins_after`: both in one Succession, `later` in a later member."""
+    for x, y in zip(first, later):
+        if x == y:
+            continue
+        return x[0] == y[0] and x[2] and y[1] > x[1]
+    return False
+
+
+# A model of the SDK's coverage test (`cowrites._covered` over the compiler's per-property
+# writers): the paint keys a chain's calls write; any other call writes the points.
+def _chain_keys(a):
+    keys = set()
+    for m in a.methods:
+        name, kw, n = m.method.__name__, dict(m.kwargs), len(m.args)
+        if name == "set_color":
+            keys |= {"fill_color", "stroke_color"}
+        elif name == "set_opacity":
+            keys |= {"fill_opacity", "stroke_opacity"}
+        elif name in ("set_fill", "set_stroke"):
+            side = name[4:]
+            given = {"color": n >= 1 or "color" in kw, "opacity": n >= 2 or "opacity" in kw}
+            if name == "set_stroke":
+                given = {"color": n >= 1 or "color" in kw, "width": n >= 2 or "width" in kw,
+                         "opacity": n >= 3 or "opacity" in kw}
+            keys |= {f"{side}_{k}" for k, v in given.items() if v}
+        else:
+            keys.add("points")
+    return keys
+
+
+def _composed_model(firsts, last, top):
+    """Whether the build draws both changes (the SDK refuses a read through it at the compile)."""
+    for f in firsts:
+        if id(f) not in top or id(last) not in top:
+            return True
+        if not (f.run_time <= last.run_time) or f.rate_func not in (M.smooth, M.linear):
+            return True
+        if not _chain_keys(f) <= _chain_keys(last):
+            return True
+    return False
+
+
+def new_decide(a, end):
+    n = _cname(a)
+    if end is not None and n in ("FadeOut", "TransformFromCopy"):
+        return ("unknown", "held by a ChangeSpeed")
+    e1 = end if end is not None else _new_ends(a, 1.0)
+    if n in ("Wait", "Add", "Flash", "Circumscribe", "Broadcast", "ShowPassingFlashWithThinningStrokeWidth",
+             "FocusOn", "ShowPassingFlash", "FadeTransform", "FadeTransformPieces"):
+        return ("noop",)
+    if isinstance(a, _MethodAnimation) and n == "_MethodAnimation":
+        ops = []
+        for m in a.methods:
+            _mobjects_in(list(m.args), ops)
+            _mobjects_in(dict(m.kwargs), ops)
+        return ("noop",) if e1 == 0.0 else ("edit", ops, "line") if e1 == 1.0 else ("unknown", f"partway {e1}")
+    if n == "Rotate":
+        return ("noop",) if e1 == 0.0 else ("edit", [], "begin") if e1 == 1.0 else ("unknown", f"partway {e1}")
+    if n == "Rotating":
+        r = end if end is not None else _new_ends(a, 1.0, rate_only=True)
+        return ("unknown", "no number") if r is None else ("edit", [], "begin")
+    if n in RECORDED:
+        if e1 is None:
+            return ("unknown", "no number")
+        shape = 1.0 - e1 if n in BACKWARDS else e1
+        ops = _mobjects_in([getattr(a, "point", None)], []) if n in BACKWARDS else []
+        return ("noop",) if abs(shape) <= EPS else ("edit", ops, "begin") if abs(shape - 1) <= EPS else (
+            "unknown", f"partway {shape}")
+    if n == "FadeIn":
+        return ("noop",) if e1 == 1.0 else ("unknown", f"FadeIn ends at {e1}")
+    if n == "FadeOut":
+        e0 = _new_ends(a, 0.0)
+        return ("noop",) if e0 == 0.0 else ("unknown", f"FadeOut clean-up at {e0}")
+    if n in ("Create", "Write", "DrawBorderThenFill"):
+        if getattr(a, "reverse", False):
+            return ("unknown", "Write reversed")
+        return ("noop",) if e1 == 1.0 else ("unknown", f"reveal ends at {e1}")
+    if n in ("Wiggle", "ApplyWave"):
+        return ("noop",) if e1 in (0.0, 1.0) else ("unknown", f"partway {e1}")
+    if n == "TransformFromCopy":
+        e0 = _new_ends(a, 0.0)
+        return ("noop",) if e0 == 0.0 else ("unknown", f"partway {e0}")
+    if n == "ReplacementTransform":
+        return ("noop",) if e1 == 0.0 else ("replace", [a.target_mobject], "begin") if e1 == 1.0 else (
+            "unknown", f"partway {e1}")
+    if n == "MoveAlongPath":
+        r = end if end is not None else _new_ends(a, 1.0, rate_only=True)
+        if r is None or not -EPS <= r <= 1 + EPS:
+            return ("unknown", f"rate end {r}")
+        return ("edit", [a.path], "finish")
+    return ("unknown", f"{n} is not on the proved list")
+
+
+# -- the old rule: `_apply` at 49e9dc5dc ------------------------------------------------------------------------
+OLD_NOOP = {"Wait", "Add", "TransformFromCopy", "FadeTransform", "FadeTransformPieces", "FocusOn", "Wiggle",
+            "ApplyWave"}
+OLD_RECORDED = RECORDED | {"Restore", "ApplyPointwiseFunctionToCenter"}
+
+
+def old_leaves(a, out, seq):
+    n = _cname(a)
+    if n in OWN_SHAPES or n == "Blink":
+        out.append((a, seq, ("noop",)))
+        return
+    if isinstance(a, M.AnimationGroup):
+        inner = isinstance(a, M.Succession) or (a.lag_ratio >= 1 and len(a.animations) > 1)
+        for x in a.animations:
+            old_leaves(x, out, inner)
+        return
+    if isinstance(a, M.ChangeSpeed):
+        return old_leaves(a.anim, out, seq)
+    out.append((a, seq, old_decide(a)))
+
+
+def old_decide(a):
+    n = _cname(a)
+    if n in OLD_NOOP or isinstance(a, (M.FadeIn, M.FadeOut)):
+        return ("noop",)
+    if isinstance(a, (M.Uncreate, M.Unwrite)):
+        return ("unknown", "uncreate")
+    if isinstance(a, (M.Create, M.DrawBorderThenFill, M.ShowIncreasingSubsets, M.SpiralIn, M.ShowPartial)):
+        return ("noop",)
+    r = _old_end(a)
+    if n in ("_MethodAnimation", "Rotate", "Rotating") or n in OLD_RECORDED:
+        if r is not None and n in BACKWARDS:
+            r = 1.0 - r
+        if r is None:
+            return ("unknown", "no number")
+        if abs(r) <= EPS:
+            return ("noop",)
+        if abs(r - 1) > EPS:
+            return ("unknown", f"partway {r}")
+        return ("edit",)
+    if n == "MoveAlongPath":
+        return ("unknown", "no number") if r is None else ("move", r)
+    if n == "ReplacementTransform":
+        if r is not None and abs(r) <= EPS:
+            return ("noop",)
+        return ("replace",) if r is not None and abs(r - 1) <= EPS else ("unknown", "partway")
+    return ("unknown", f"{n} not ported")
+
+
+# -- the mirror of one scene -------------------------------------------------------------------------------------
+class State:
+    def __init__(self, scene):
+        self.scene = scene
+        self.plays = 0
+        self.busy = 0
+        self.in_play = 0
+        self.faults = []
+        self.new_unknown = {}  # id -> why (the leaf that left it so)
+        self.old_unknown = {}
+        self.shadow = {}  # id(real) -> the old rule's shadow (a copy)
+        self.pinned = []
+        self.parents = {}  # id(child) -> [parent]
+        self.played_on = set()  # ids of mobjects on the scene during a play (an updater on one refuses both)
+        self.reads = 0
+        self.first_new = self.first_old = None
+        self.newly = []  # reads the new rule refuses and the old answered
+        self.pending = None
+        self.frozen = {}
+        self.closed = False  # construct returned: what the renderer reads after it is not the script's
+
+    # family and owners
+    def _index(self, roots):
+        for r in roots:
+            for m in r.get_family():
+                for c in m.submobjects:
+                    lst = self.parents.setdefault(id(c), [])
+                    if not any(p is m for p in lst):
+                        lst.append(m)
+
+    def owners(self, h):
+        out, stack, seen = [], [h], {id(h)}
+        while stack:
+            x = stack.pop()
+            for p in self.parents.get(id(x), ()):
+                if id(p) not in seen:
+                    seen.add(id(p))
+                    out.append(p)
+                    stack.append(p)
+        return out
+
+    def fam(self, h):
+        return {id(x) for x in h.get_family()} | {id(x) for x in self.owners(h)}
+
+    def own(self, h):
+        return {id(x) for x in h.get_family()}
+
+    def mark(self, table, h, why):
+        for x in list(h.get_family()) + self.owners(h):
+            table.setdefault(id(x), why)
+            self.pinned.append(x)
+
+    def updated(self, h):
+        return any(x.updaters and id(x) in self.played_on for x in list(h.get_family()) + self.owners(h))
+
+    # the old rule's view of an object: its shadow, a copy over the shadows its family holds, or itself
+    def view(self, h):
+        got = self.shadow.get(id(h))
+        if got is not None:
+            return got
+        fam = h.get_family()
+        if not any(id(x) in self.shadow for x in fam):
+            return h
+        c = h.copy()
+        for real, mine in zip(fam, c.get_family()):
+            s = self.shadow.get(id(real))
+            if s is not None and real is not h:
+                mine.points = s.points.copy()
+                mine.match_style(s, family=False) if hasattr(mine, "match_style") else None
+        return c
+
+    def touch(self, h):
+        """The old rule's shadow of `h`, made with its outermost owner's family at its first play."""
+        if id(h) in self.shadow:
+            return self.shadow[id(h)]
+        top = h
+        while self.parents.get(id(top)):
+            top = self.parents[id(top)][0]
+        c = top.copy()
+        for real, mine in zip(top.get_family(), c.get_family()):
+            if id(real) not in self.shadow:
+                self.shadow[id(real)] = mine
+                self.pinned.append(real)
+        if id(h) not in self.shadow:
+            self.shadow[id(h)] = h.copy()
+            self.pinned.append(h)
+        return self.shadow[id(h)]
+
+    # a play
+    def before(self, anims):
+        self.plays += 1
+        roots = list(self.scene.mobjects)
+        for a in anims:
+            roots.append(a.mobject)
+            for x in _mobjects_in([getattr(a, k, None) for k in ("path", "target_mobject")], []):
+                roots.append(x)
+        self._index(roots)
+        for m in self.scene.mobjects:
+            for x in m.get_family():
+                self.played_on.add(id(x))
+        new, old = [], []
+        for a in anims:
+            new_leaves(a, new, (), None)
+            old_leaves(a, old, False)
+        # the old rule's shadows of every subject, as they stood before this play
+        for a, _, _ in old:
+            if getattr(a, "mobject", None) is not None:
+                self.touch(a.mobject)
+        # the old rule's parallel snapshot (one scope a play): operands it reads as the play began
+        self.frozen = {}
+        self.pending = (new, old)
+        f = sys._getframe(1)
+        while f is not None and not f.f_code.co_filename.startswith(WORK):
+            f = f.f_back
+        self.play_at = f"{os.path.relpath(f.f_code.co_filename, WORK)}:{f.f_lineno}" if f is not None else None
+        self.top = {id(a) for a in anims}
+        self.play_leaves = [[_cname(a), _cname(getattr(a, "mobject", None)), id(getattr(a, "mobject", None)) % 100000, d[0]] for a, _, d in new]
+
+    def after(self):
+        new, old = self.pending
+        self.pending = None
+        self._settle_new(new)
+        self._apply_old(old)
+        self.frozen = {}
+
+    def _settle_new(self, leaves):
+        writes = []
+        for a, seq, d in leaves:
+            if d[0] == "noop" and getattr(a, "mobject", None) is not None and _cname(a) not in NON_WRITERS:
+                writes.append((a, self.own(a.mobject), True, seq))
+            elif d[0] == "unknown":
+                writes.append((a, self.own(a.mobject) if getattr(a, "mobject", None) is not None else set(), False, seq))
+            elif d[0] in ("edit", "replace"):
+                writes.append((a, self.own(a.mobject), False, seq))
+        order = {id(a): i for i, (a, _, _) in enumerate(leaves)}
+        decided = {id(a): d for a, _, d in leaves}
+
+        def chain(x):
+            return _cname(x) == "_MethodAnimation" and decided[id(x)][0] == "edit"
+        for a, seq, d in leaves:
+            if d[0] == "noop":
+                continue
+            why = {"leaf": _shape_of(a), "play_at": getattr(self, "play_at", None),
+                   "leaves": getattr(self, "play_leaves", None), "subject": id(getattr(a, "mobject", None)) % 100000}
+            if d[0] == "unknown":
+                why["why"] = d[1]
+                if getattr(a, "mobject", None) is not None:
+                    self.mark(self.new_unknown, a.mobject, why)
+                continue
+            mine = self.own(a.mobject)
+            bad = None
+            rivals = [o for o, ids, w, oseq in writes
+                      if o is not a and mine & ids and not (w and (order[id(o)] < order[id(a)] or _begins_after(seq, oseq)))]
+            if rivals and chain(a) and all(chain(o) and o.mobject is a.mobject for o in rivals):
+                if any(order[id(o)] > order[id(a)] for o in rivals):
+                    continue
+                if _composed_model(rivals, a, self.top):
+                    bad = "overwritten chain the build composes"
+            elif rivals:
+                bad = "two writers"
+            for op in (d[1] if bad is None else ()):
+                if any(id(x) in self.new_unknown for x in list(op.get_family()) + self.owners(op)) or self.updated(op):
+                    bad = "unknown operand"
+                    break
+                if d[2] == "line" or (d[2] == "begin" and not seq):
+                    continue
+                if any(o is not a and self.fam(op) & ids for o, ids, _, _ in writes):
+                    bad = "operand moved in the play"
+                    break
+            if bad is not None:
+                why["why"] = bad
+                self.mark(self.new_unknown, a.mobject, why)
+
+    def _apply_old(self, leaves):
+        for a, seq, d in leaves:
+            h = getattr(a, "mobject", None)
+            if d[0] == "noop" or h is None:
+                continue
+            if d[0] == "unknown":
+                self.mark(self.old_unknown, h, {"leaf": _shape_of(a), "why": d[1]})
+                continue
+            try:
+                self._replay_old(a, d, h)
+            except Exception as e:  # noqa: BLE001 - the old rule's replay failing: unknown there too
+                self.mark(self.old_unknown, h, {"leaf": _shape_of(a), "why": f"replay {type(e).__name__}"})
+
+    def _old_arg(self, v):
+        if isinstance(v, M.Mobject):
+            got = self.frozen.get(id(v))
+            return got if got is not None else self.view(v)
+        if isinstance(v, (list, tuple)):
+            return type(v)(self._old_arg(x) for x in v)
+        return v
+
+    def _freeze(self, h):
+        if id(h) not in self.frozen:
+            self.frozen[id(h)] = self.view(h).copy()
+
+    def _replay_old(self, a, d, h):
+        n = _cname(a)
+        self._freeze(h)
+        s = self.touch(h)
+        if d[0] == "edit":
+            if n == "_MethodAnimation":
+                for m in a.methods:
+                    m.method.__func__(s, *[self._old_arg(x) for x in m.args],
+                                      **{k: self._old_arg(v) for k, v in m.kwargs.items()})
+            elif n in ("Rotate", "Rotating"):
+                kw = {"axis": a.axis}
+                if a.about_point is not None:
+                    kw["about_point"] = a.about_point
+                elif getattr(a, "about_edge", None) is not None and n == "Rotating":
+                    kw["about_edge"] = a.about_edge
+                s.rotate(a.angle, **kw)
+            elif n in ("FadeToColor", "ScaleInPlace"):
+                a.method.__func__(s, *a.method_args)
+            elif n in BACKWARDS:
+                s.become(a.starting_mobject)  # the old rule's backwards shape 1: the shrunk start
+            else:
+                s.become(a.target_copy if hasattr(a, "target_copy") else a.target_mobject)
+        elif d[0] == "move":
+            path = self.frozen.get(id(a.path))
+            path = path if path is not None else self.view(a.path)
+            s.move_to(path.point_from_proportion(min(max(d[1], 0.0), 1.0)))
+        elif d[0] == "replace":
+            t = a.target_mobject
+            if any(id(x) in self.old_unknown for x in t.get_family()):
+                self.mark(self.old_unknown, h, {"leaf": _shape_of(a), "why": "target unknown"})
+                return
+            worn = self.frozen.get(id(t))
+            worn = (worn if worn is not None else self.view(t)).copy()
+            for x in h.get_family()[1:] + self.owners(h):
+                self.old_unknown.setdefault(id(x), {"leaf": _shape_of(a), "why": "replaced members"})
+            self.shadow[id(h)] = worn
+
+    # a read
+    def read(self, h, name, fn, a, k, site):
+        self.reads += 1
+        if self.updated(h):
+            return  # an updater moves it: both rules refuse
+        fam = list(h.get_family()) + self.owners(h)
+        new = next((self.new_unknown[id(x)] for x in fam if id(x) in self.new_unknown), None)
+        old = next((self.old_unknown[id(x)] for x in fam if id(x) in self.old_unknown), None)
+        at = f"{os.path.relpath(site[0], WORK)}:{site[1]}" if site else None
+        if new is not None and self.first_new is None:
+            self.first_new = {"read": name, "obj": _cname(h), "at": at, "why": new, "play": self.plays,
+                              "play_at": getattr(self, "play_at", None), "leaves": getattr(self, "play_leaves", None)}
+        if old is not None and self.first_old is None:
+            self.first_old = {"read": name, "obj": _cname(h), "at": at, "why": old, "play": self.plays}
+        if new is None or old is not None or len(self.newly) >= 20:
+            return
+        ev = {"read": name, "obj": _cname(h), "at": at, "why": new, "play": self.plays}
+        try:
+            ce = fn(h, *a, **k)
+            was = fn(self.view(h), *[self._old_arg(x) for x in a], **k)
+            ev.update(_compare(ce, was))
+        except Exception as e:  # noqa: BLE001
+            ev["kind"], ev["error"] = "error", f"{type(e).__name__}: {e}"[:200]
+        self.newly.append(ev)
+
+
+def _compare(ce, was):
+    if isinstance(ce, M.Mobject):
+        try:
+            d = float(np.max(np.abs(ce.get_all_points() - was.get_all_points()))) if len(ce.get_all_points()) == len(
+                was.get_all_points()) else float("inf")
+            d = max(d, abs(float(ce.get_fill_opacity()) - float(was.get_fill_opacity())),
+                    abs(float(ce.get_stroke_opacity()) - float(was.get_stroke_opacity())))
+            same_colour = M.ManimColor(ce.get_color()).to_hex() == M.ManimColor(was.get_color()).to_hex()
+        except Exception as e:  # noqa: BLE001
+            return {"kind": "copy", "error": str(e)[:200]}
+        return {"kind": "copy", "diff": d, "wrong": d > TOL or not same_colour}
+    try:
+        x, y = np.asarray(ce, dtype=float), np.asarray(was, dtype=float)
+        if x.shape != y.shape:
+            return {"kind": "numeric", "diff": float("inf"), "wrong": True}
+        d = float(np.max(np.abs(x - y))) if x.size else 0.0
+        return {"kind": "numeric", "diff": d, "wrong": d > TOL, "ce": _short(x), "old": _short(y)}
+    except (TypeError, ValueError):
+        pass
+    try:
+        hx, hy = M.ManimColor(ce).to_hex(), M.ManimColor(was).to_hex()
+        return {"kind": "colour", "wrong": hx != hy, "ce": hx, "old": hy}
+    except Exception:  # noqa: BLE001
+        return {"kind": "other", "wrong": None, "ce": repr(ce)[:80], "old": repr(was)[:80]}
+
+
+def _short(x):
+    return [round(float(v), 4) for v in np.ravel(x)[:6]]
+
+
+# -- the hooks ---------------------------------------------------------------------------------------------------
+_compile = M.Scene.compile_animation_data
+_play = M.Scene.play
+
+
+def compile_animation_data(self, *args, **kwargs):
+    out = _compile(self, *args, **kwargs)
+    st = CURRENT[0]
+    if st is not None and st.scene is self and st.pending is None and not st.busy:
+        try:
+            st.before(list(self.animations or ()))
+        except Exception as e:  # noqa: BLE001
+            st.faults.append(f"before: {type(e).__name__}: {e}"[:300])
+            st.pending = None
+    return out
+
+
+def play(self, *args, **kwargs):
+    st = CURRENT[0]
+    mine = st is not None and st.scene is self
+    if mine:
+        st.in_play += 1
+    try:
+        return _play(self, *args, **kwargs)
+    finally:
+        if mine:
+            st.in_play -= 1
+            if st.pending is not None and not st.in_play:
+                try:
+                    st.after()
+                except Exception as e:  # noqa: BLE001
+                    st.faults.append(f"after: {type(e).__name__}: {e}"[:300])
+                    st.pending = None
+
+
+def _quiet(fn):
+    """`fn` with no read counted: `.animate` builds its target on a copy at the line, eagerly, where the SDK
+    records the calls and reads nothing then."""
+    def run(*a, **k):
+        st = CURRENT[0]
+        if st is None:
+            return fn(*a, **k)
+        st.busy += 1
+        try:
+            out = fn(*a, **k)
+        finally:
+            st.busy -= 1
+        if callable(out) and getattr(out, "__name__", "") == "update_target":
+            return _quiet(out)
+        return out
+
+    return run
+
+
+from manim.mobject.mobject import _AnimationBuilder  # noqa: E402
+
+_AnimationBuilder.__init__ = _quiet(_AnimationBuilder.__init__)
+_AnimationBuilder.__getattr__ = _quiet(_AnimationBuilder.__getattr__)
+_AnimationBuilder.__call__ = _quiet(_AnimationBuilder.__call__)
+M.Scene.compile_animation_data = compile_animation_data
+M.Scene.play = play
+_install()
+
+
+def run_scene(cls, name):
+    settle()
+    np.random.seed(0)
+    scene = cls()
+    st = State(scene)
+    body = scene.construct
+
+    def construct(*a, **k):
+        try:
+            return body(*a, **k)
+        finally:
+            st.closed = True
+
+    scene.construct = construct
+    CURRENT[0] = st
+    err = None
+    try:
+        scene.render()
+    except BaseException as e:  # noqa: BLE001
+        err = type(e).__name__ + ": " + (str(e).splitlines() or [""])[0][:200]
+    finally:
+        CURRENT[0] = None
+    return {"t": "playreads", "scene": name, "error": err, "plays": st.plays, "reads": st.reads,
+            "new_refused": st.first_new, "old_refused": st.first_old, "newly": st.newly, "faults": st.faults[:10]}
+
+
+# -- planted validation scenes -----------------------------------------------------------------------------------
+class PlantedWrong(M.Scene):  # expected: newly refused, wrong read
+    def construct(self):
+        a = M.Square()
+        self.add(a)
+        self.play(M.FadeIn(a, shift=M.UP, rate_func=M.there_and_back))
+        a.get_center()
+
+
+class PlantedRight(M.Scene):  # expected: newly refused, right read (Blink is off the list; it leaves the centre)
+    def construct(self):
+        a = M.Square()
+        self.add(a)
+        self.play(M.Blink(a))
+        a.get_center()
+
+
+class PlantedFamily(M.Scene):  # expected: newly refused through a member, wrong read
+    def construct(self):
+        a, b = M.Square(), M.Circle().shift(2 * M.RIGHT)
+        g = M.VGroup(a, b)
+        self.add(g)
+        self.play(M.FadeIn(a, shift=M.UP, rate_func=M.there_and_back))
+        g.get_center()
+
+
+class PlantedOperand(M.Scene):  # expected: newly refused through an unknown operand, wrong read
+    def construct(self):
+        a, b = M.Square(), M.Circle().shift(3 * M.LEFT)
+        self.add(a, b)
+        self.play(a.animate(rate_func=lambda t: 0.5 * t).shift(M.RIGHT))
+        self.play(b.animate.move_to(a))
+        b.get_center()
+
+
+class PlantedProved(M.Scene):  # expected: answered by both (a proved play)
+    def construct(self):
+        a = M.Square()
+        self.add(a)
+        self.play(a.animate.shift(M.RIGHT))
+        a.get_center()
+
+
+class PlantedCovered(M.Scene):  # expected: answered (two paint chains on one subject, the last covers the first)
+    def construct(self):
+        a = M.Square()
+        self.add(a)
+        self.play(a.animate.set_color(M.RED), a.animate.set_color(M.BLUE))
+        a.get_center()
+
+
+class PlantedComposed(M.Scene):  # expected: newly refused, right read (the build composes the two chains)
+    def construct(self):
+        a = M.Square()
+        self.add(a)
+        self.play(a.animate.set_stroke(opacity=0.35), a.animate.set_fill(opacity=0.35))
+        a.get_center()
+
+
+class PlantedSuccession(M.Scene):  # expected: answered (the fade begins after the move finished)
+    def construct(self):
+        d, path = M.Dot(), M.Line(2 * M.LEFT, 2 * M.RIGHT + M.UP)
+        self.add(d, path)
+        self.play(M.Succession(M.FadeIn(d), M.MoveAlongPath(d, path), M.FadeOut(d)))
+        d.get_center()
+
+
+class PlantedLagged(M.Scene):  # expected: newly refused, wrong read (a lagged group begins the fade at once)
+    def construct(self):
+        d, path = M.Dot(), M.Line(2 * M.LEFT, 2 * M.RIGHT + M.UP)
+        self.add(d, path)
+        self.play(M.AnimationGroup(M.FadeIn(d), M.MoveAlongPath(d, path), M.FadeOut(d), lag_ratio=1))
+        d.get_center()
+
+
+PLANTED = {"PlantedWrong": "wrong", "PlantedRight": "right", "PlantedFamily": "wrong", "PlantedOperand": "wrong",
+           "PlantedProved": "answered", "PlantedCovered": "answered", "PlantedComposed": "right",
+           "PlantedSuccession": "answered", "PlantedLagged": "wrong"}
+
+
+def verdict(rec):
+    if rec["new_refused"] is None:
+        return "answered"
+    if rec["old_refused"] is not None:
+        return "both"
+    first = rec["newly"][0] if rec["newly"] else None
+    if first is None or first.get("wrong") is None:
+        return "unclassified"
+    return "wrong" if first["wrong"] else "right"
+
+
+out = open(OUT, "a")
+if MODE == "planted":
+    for name, want in PLANTED.items():
+        rec = run_scene(globals()[name], name)
+        rec["want"], rec["got"] = want, verdict(rec)
+        out.write(json.dumps(rec) + "\n")
+    sys.exit(0)
+os.chdir(WORK)
+module_path = pathlib.Path(WORK, MODULE)
+sys.path[:0] = [str(module_path.parent), WORK]
+settle()
+np.random.seed(0)
+spec = importlib.util.spec_from_file_location(module_path.stem, module_path)
+module = importlib.util.module_from_spec(spec)
+sys.modules[module_path.stem] = module
+try:
+    spec.loader.exec_module(module)
+except BaseException as e:  # noqa: BLE001
+    out.write(json.dumps({"t": "playreads", "scene": None, "error": "module " + type(e).__name__ + ": " +
+                          (str(e).splitlines() or [""])[0][:200]}) + "\n")
+    sys.exit(0)
+_install()  # the module's own subclasses of Mobject that override a read
+names = ONLY or [k for k, v in vars(module).items() if isinstance(v, type) and issubclass(v, M.Scene)
+                 and "construct" in v.__dict__ and v.__module__ == module.__name__]
+for name in names:
+    cls = vars(module).get(name)
+    if cls is None:
+        out.write(json.dumps({"t": "playreads", "scene": name, "error": "no such scene"}) + "\n")
+        continue
+    try:
+        rec = run_scene(cls, name)
+    except BaseException:  # noqa: BLE001
+        rec = {"t": "playreads", "scene": name, "error": "instrument " + traceback.format_exc()[-300:]}
+    rec["got"] = verdict(rec) if "new_refused" in rec else "error"
+    out.write(json.dumps(rec) + "\n")
+    out.flush()
