@@ -78,7 +78,7 @@ class CyclicReplace(ManimAnimation):
             "members": members,
             "centres": [D.captured_point(reads, m, C.ORIGIN) for m in members],
             "lagged": {id(n): (i, k) for n, i, k, _ in D.placed(self.group, type(self).__name__,
-                                                                  D.drawn(self.group, self.lag_ratio))},
+                                                                  D.drawn(self.group, self.lag_ratio, type(self).__name__))},
             "nodes": [[(n, f) for n, _, _, f in D.placed(m, type(self).__name__)] for m in members],
         }
 

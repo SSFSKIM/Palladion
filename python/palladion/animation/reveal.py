@@ -105,4 +105,34 @@ def refuse_typeset_items(subject, what: str) -> None:
                                   "until then fade it in whole, or put the pieces in a group of their own")
 
 
-__all__ = ["declared", "drawn_members", "paint_nodes", "refuse_typeset_items"]
+def refuse_lagged_glyphs(subject, lag_ratio, what: str) -> None:
+    """Refuses a lag over `subject`'s drawn members where its family holds a text or an
+    equation of more than one glyph with ink whose glyphs are not declared: walked as one
+    member here, where Manim CE 0.20.1 staggers its letters or glyphs. The release's lag
+    runs over `family_members_with_points()` (`Animation.get_all_families_zipped`,
+    animation.py:284; `Transform`'s, transform.py:239; `interpolate_mobject`,
+    animation.py:349-351), and a `Text` or `MathTex` has no points of its own there: its
+    glyph paths are its members (an equation's in its parts). A typeset of one glyph
+    with ink is one member on both sides, and a declared one is walked by its glyphs, so
+    neither is refused. Asked at the hand-over, after it declares what the timeline
+    names (`Item._members_needed`)."""
+    if not lag_ratio:
+        return
+    from palladion.glyphs.typeset import GlyphTypeset
+    from palladion.text.text import Text
+
+    for m in subject.get_family():
+        if not isinstance(m, GlyphTypeset) or m.glyphs_declared:
+            continue
+        n = m._drawn_count()
+        if n > 1:
+            noun = "letters" if isinstance(m, Text) else "glyphs"
+            raise NotImplementedError(
+                f"{what}(lag_ratio={lag_ratio!r}) staggers the drawn members of {subject!r} one after another, and "
+                f"in Manim those include each of the {n} {noun} of {m!r}, which has no points of its own there; this "
+                f"build would stagger {m!r} as one member, so it and every member after it would start at another "
+                f"time than Manim's. Write it with lag_ratio=0: every member then moves at once, where Manim "
+                f"staggers them")
+
+
+__all__ = ["declared", "drawn_members", "paint_nodes", "refuse_lagged_glyphs", "refuse_typeset_items"]

@@ -42,6 +42,7 @@ from palladion import expr as X
 from palladion.rate import smooth
 
 from ._base import ManimAnimation
+from .reveal import refuse_lagged_glyphs
 from ._warp import Z, check_depth, keeps_z, member_smooths, point_map, reads, warped
 
 _APPLY_FUNCTION_KWARGS = ("about_point", "about_edge")
@@ -102,6 +103,7 @@ class Homotopy(ManimAnimation):
         # Manim's drawn members, in its order (the units a lag staggers), each with whether
         # its handles are smoothed after the map.
         what = type(self).__name__
+        refuse_lagged_glyphs(self.mobject, self.lag_ratio, what)
         return [(m, self._smooth_handles or member_smooths(m, what))
                 for m in warped(self, self.mobject.family_members_with_points())]
 

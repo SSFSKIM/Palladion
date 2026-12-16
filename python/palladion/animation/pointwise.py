@@ -64,6 +64,7 @@ from ._complex import Traced, traced_complex
 from ._warp import (Z, bind, captured, check_depth, keeps_z, live_reads, point_map, reads, receiver_smooths, warped,
                     zero)
 from .recorded import Recorded
+from .reveal import refuse_lagged_glyphs
 
 # Manim's (utils/paths.py, constants.py).
 STRAIGHT_PATH_THRESHOLD = 0.01
@@ -205,6 +206,7 @@ class _PointwiseWarp(ManimAnimation):
         # Manim's drawn members, in its order: the units a lag staggers. A member that
         # smooths its handles after a function is refused (the module's docstring).
         what = type(self).__name__
+        refuse_lagged_glyphs(self.mobject, self.lag_ratio, what)
         if receiver_smooths(self.mobject, what, affine=self._affine):
             raise NotImplementedError(
                 f"{what}: {self.mobject!r} smooths its handles after applying a function "

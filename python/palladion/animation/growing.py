@@ -200,10 +200,9 @@ class SpinInFromNothing(GrowFromCenter):
         return 0.0 if abs(self.angle) < STRAIGHT_PATH_THRESHOLD else float(self.angle)
 
     def _more(self) -> dict:
-        h = self.mobjects[0]
+        h, what = self.mobjects[0], type(self).__name__
         return {"centre": D.captured_point(self.target, h, C.ORIGIN),
-                "nodes": D.placed(h, type(self).__name__, D.drawn(h, self.lag_ratio), turns=bool(self._theta()),
-                                  scales=True)}
+                "nodes": D.placed(h, what, D.drawn(h, self.lag_ratio, what), turns=bool(self._theta()), scales=True)}
 
     def changes(self) -> list[Change]:
         made = self._ready()

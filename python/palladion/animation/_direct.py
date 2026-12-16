@@ -248,9 +248,16 @@ def scales_by_parts(handle) -> bool:
     return bool(getattr(getattr(type(handle), "scale", None), "scales_by_parts", False))
 
 
-def drawn(handle, lag_ratio) -> list | None:
-    """The drawn members a lag staggers, in Manim's order, or None without a lag."""
-    return handle.family_members_with_points() if lag_ratio else None
+def drawn(handle, lag_ratio, what: str) -> list | None:
+    """The drawn members a lag staggers, in Manim's order, or None without a lag; refused
+    for `what` where a text or an equation among them would be one member here and its
+    glyphs Manim's (`reveal.refuse_lagged_glyphs`)."""
+    if not lag_ratio:
+        return None
+    from .reveal import refuse_lagged_glyphs
+
+    refuse_lagged_glyphs(handle, lag_ratio, what)
+    return handle.family_members_with_points()
 
 
 def captured_point(chain, handle, direction):

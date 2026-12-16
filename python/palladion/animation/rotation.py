@@ -64,7 +64,7 @@ class _Turn(Recorded):
             centre = list(as_point(self.about_point, "about_point"))
         else:
             centre = D.captured_point(self.target, h, C.ORIGIN if self._edge is None else self._edge)
-        members = D.drawn(h, self.lag_ratio if self.staggered else 0)
+        members = D.drawn(h, self.lag_ratio if self.staggered else 0, type(self).__name__)
         return {"centre": centre, "nodes": D.placed(h, type(self).__name__, members, tilts=True)}
 
     def changes(self) -> list[Change]:

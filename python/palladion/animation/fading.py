@@ -80,6 +80,9 @@ class _Fade(Recorded):
         super()._set_up()
         if not self.lag_ratio:
             return [(n, 0, 1) for n in self.outermost_subjects()]
+        from .reveal import refuse_lagged_glyphs
+
+        refuse_lagged_glyphs(self.mobjects[0], self.lag_ratio, type(self).__name__)
         members = _painted(self.mobjects[0].family_members_with_points(), type(self).__name__)
         return [(m.node, i, len(members)) for i, m in enumerate(members)]
 
