@@ -292,6 +292,9 @@ void sweep(bool timed) {
   if (d->deviceClass() == gpu::DeviceClass::AppleTile) keep_awake.emplace(*d);
   const check::KeepAwake* awake = keep_awake ? &*keep_awake : nullptr;
   std::uint64_t one_dispatch_k1 = 0, mixed_k1 = 0, max_commits = 0;
+  // The commits Metal reported for each completed measured submission (testkit::commitTimes): their least and most, and
+  // how many submissions reported (none off Metal).
+  std::uint64_t device_commits_min = ~0ull, device_commits_max = 0, device_reports = 0;
   std::vector<std::uint64_t> handovers;
   // One execution as measure_point calls it: exactly one measured submission of the expected commits (7 behind the
   // filler, 5 without), its hand-over pair answered (the preflight's may not be: it judges what it reads).
@@ -301,7 +304,12 @@ void sweep(bool timed) {
     if (!x.error.empty() || x.units.size() != 1) return x;
     const check::RunTimes& t = x.units[0];
     for (std::uint32_t c : t.commits) max_commits = std::max<std::uint64_t>(max_commits, c);
-    if (committed) max_commits = std::max<std::uint64_t>(max_commits, *committed);
+    if (committed) {
+      max_commits = std::max<std::uint64_t>(max_commits, *committed);
+      device_commits_min = std::min<std::uint64_t>(device_commits_min, *committed);
+      device_commits_max = std::max<std::uint64_t>(device_commits_max, *committed);
+      ++device_reports;
+    }
     const std::uint32_t want = awake ? kAwakeCommits : kCommits;
     // The plan's topology (segment_commits, every executor, trace included) and, on Metal, what the completed
     // submission committed.
@@ -742,13 +750,15 @@ void sweep(bool timed) {
   pairs();
   std::printf("{\"calibrate\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", \"diagnostic\": %s, "
               "\"passes\": %u, \"plan_points\": %zu, \"points\": %zu, \"capped\": %zu, \"one_dispatch_k1\": %llu, "
-              "\"mixed_k1\": %llu, \"max_commits\": %llu, \"keep_awake\": %s, \"timestamps\": %s, \"setup_seconds\": %.1f, "
+              "\"mixed_k1\": %llu, \"max_commits\": %llu, \"device_commits\": [%llu, %llu], \"device_reports\": %llu, "
+              "\"keep_awake\": %s, \"timestamps\": %s, \"setup_seconds\": %.1f, "
               "\"execution_seconds\": %.1f, \"warm_up_rounds\": %zu, \"warm_up_settled\": %s, \"warm_up_seconds\": %.1f, "
               "\"seconds\": %.1f}\n",
               timed ? "timed-summary" : "validated-summary", cls, tk::executor().c_str(), validation.on() ? "on" : "off",
               diagnostic ? "true" : "false", passes, plan.size(), points.size(), capped.size() + capped_from.size(),
               (unsigned long long)one_dispatch_k1, (unsigned long long)mixed_k1, (unsigned long long)max_commits,
-              awake ? "true" : "false", d->facts().timestamps ? "true" : "false", setup_s, executions_s, warm_rounds,
+              (unsigned long long)(device_reports ? device_commits_min : 0), (unsigned long long)device_commits_max,
+              (unsigned long long)device_reports, awake ? "true" : "false", d->facts().timestamps ? "true" : "false", setup_s, executions_s, warm_rounds,
               warm_settled ? "true" : "false", warm_up_s, since(start));
   std::fflush(stdout);
   EXPECT_TRUE(tk::noErrors(*d));
