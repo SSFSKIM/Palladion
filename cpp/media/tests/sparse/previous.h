@@ -2,6 +2,11 @@
 #include "palladion/ir/hash.h"
 
 namespace palladion::sparse {
+inline bool changed_locally(std::span<const ir::Hash>,std::span<const ir::Hash>,
+                            std::span<const uint32_t>) {
+    return false;
+}
+
 // Only these private FFV1 parts, written by this process. Check the bytes
 // delivered to the first encoder, not a digest made by the decoder itself.
 inline bool matches(std::string_view data, size_t frame, std::span<const ir::Hash> expected) {

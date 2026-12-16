@@ -145,3 +145,17 @@ TEST(OldPositions, PaintWithNoCommandRecipeStillDirtiesTheChangedDraw) {
     for (auto& d : b.list.draws) d.transform=Affine::translate(5,0)*d.transform;
     EXPECT_FALSE(decide(a,{},b,16384)) << "global movement should take the dense path";
 }
+
+namespace palladion::sparse {
+TEST(RevisionSource, VisibleEditMustUseThePatchNotJustTheFallback) {
+    const auto first=ir::blake3(std::vector<uint8_t>{1,2,3});
+    const auto other=ir::blake3(std::vector<uint8_t>{1,2,4});
+    const ir::Hash seed[]{first,first,other};
+    const ir::Hash changed[]{other,first,other};
+    const U patch[]{1,2};
+    const U withVisible[]{0,2};
+    EXPECT_FALSE(changed_locally(seed,seed,patch));
+    EXPECT_FALSE(changed_locally(seed,changed,patch));
+    EXPECT_TRUE(changed_locally(seed,changed,withVisible));
+}
+}
