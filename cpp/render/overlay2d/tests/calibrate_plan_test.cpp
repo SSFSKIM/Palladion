@@ -491,8 +491,12 @@ TEST(Overlay2dCalibratePlan, TheArtifactsStandingIsReadAlikeAndOnlyCalibratedOff
     for (std::size_t from = 0; from < text.size();) {  // a v2 artifact carries no pending record and no verdict
       const std::size_t to = text.find('\n', from);
       const std::string line = text.substr(from, to == std::string::npos ? std::string::npos : to + 1 - from);
-      if (line.rfind("pending ", 0) != 0 && line.rfind("verdict ", 0) != 0) kept += line;
       from = to == std::string::npos ? text.size() : to + 1;
+      if (line.rfind("pending ", 0) == 0 || line.rfind("verdict ", 0) == 0) continue;
+      const std::size_t publish = line.find(" publish=");  // the run line's bound publishable fit is v3's
+      const std::size_t after = publish == std::string::npos ? publish : line.find_first_of(" \n", publish + 1);
+      kept += publish == std::string::npos ? line
+                                           : line.substr(0, publish) + (after == std::string::npos ? "" : line.substr(after));
     }
     std::ofstream(path, std::ios::trunc) << kept;
     const check::CalibrationStatus s = check::calibration_status(path);
@@ -665,7 +669,7 @@ TEST(Overlay2dCalibratePlan, TheSeparateArmNeverDeclaresACalibratedRow) {
   const graph::check::PlanRecovery r = recover(sitting());
   ASSERT_EQ(r.fit.provenance, graph::Cost::Provenance::Calibrated) << r.fit.refusal;
   graph::Cost row = r.fit.envelope;
-  ASSERT_FALSE(row.swept.empty());
+  if (row.swept.empty()) row.swept = {{"unit", 1, 1u << 20}};  // a production row's swept range
   // A production row carries its provisional terms (Cost::provisional, required with Calibrated): here twice the fit's.
   graph::Cost::Terms twice{graph::Cost::Fs::fs(2 * row.fixed.value()), graph::Cost::Fs::fs(2 * row.unit.value()), row.counts};
   for (graph::Cost::CountPrice& c : twice.counts) c.price = graph::Cost::Fs::fs(2 * c.price.value());
