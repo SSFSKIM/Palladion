@@ -578,8 +578,8 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
     if kind == "restructure":
         assert err.drawn == [handles[owner]]
         _facts_only(err)
-        assert f"first, where {made(handles[owner])} is made, make it a VGroup of a shape of its own" in str(err), \
-            str(err)
+        assert f"first, where {made(handles[owner])} is made, make it a VGroup whose first member is a new " \
+               f"{type(handles[owner]).__name__} with no members" in str(err), str(err)
         MAKERS[name]("FadeOut(VGroup(t, r))")[0].to_wire()  # changed by hand: no such refusal
         return
     if kind == "in_play":
@@ -630,9 +630,9 @@ def test_an_owner_that_draws_itself_made_a_group_as_the_remedy_words_it_then_bui
     err = refused(scene(g, timeline=Sequential(rt, FadeOut(g))))
     assert err.kind == "restructure" and err.drawn == [g], str(err)
     fix = str(err).split(O.REMEDY, 1)[1]
-    assert fix.startswith(f"first, where {made(g)} is made, make it a VGroup of a shape of its own, holding no "
-                          "members, and its members (it draws a shape of its own beside them, which no group of "
-                          f"members holds); then in place of {made(g)} use a new VGroup of ("), fix
+    assert fix.startswith(f"first, where {made(g)} is made, make it a VGroup whose first member is a new Square "
+                          "with no members, followed by its members (the Square draws a shape of its own, which no "
+                          f"group of its members holds); then in place of {made(g)} use a new VGroup of ("), fix
     p, r, t = Square(), Circle(), Triangle()
     sq = Square()
     g = VGroup(sq, p, r)  # as the remedy words it
@@ -642,7 +642,10 @@ def test_an_owner_that_draws_itself_made_a_group_as_the_remedy_words_it_then_bui
     _facts_only(err)
     call = _named_by_remedy(err, dict(rt=rt, out=out), dict(sq=sq, p=p, r=r, t=t))
     assert call == "VGroup(sq, t, r)"
-    scene(g, timeline=Sequential(rt, FadeOut(eval(call)))).to_wire()  # noqa: S307
+    p, r, t = Square(), Circle(), Triangle()
+    sq = Square()
+    g = VGroup(sq, p, r)
+    scene(g, timeline=Sequential(ReplacementTransform(p, t), FadeOut(eval(call)))).to_wire()  # noqa: S307
 
 
 def test_the_fade_after_a_remove_of_a_wrapper_takes_the_remedy_as_worded_and_builds():

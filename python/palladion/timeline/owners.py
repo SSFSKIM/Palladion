@@ -13,8 +13,9 @@ place of what the item names, a new group of what Manim holds there, member by m
 (a target also as the target of the replacement at its line, a member whose class and
 line a sibling shares also by its place as authored, a member Manim wrote into too as a
 new group likewise), through each node on the way down to the owner; and, first, each
-node with a drawing of its own made a group of its own shape and its members. The other
-kinds state facts alone for now (#2). The author writes the code.
+node with a drawing of its own made a VGroup whose first member is a new shape of its
+class with no members, followed by its members. The other kinds state facts alone for
+now (#2). The author writes the code.
 
 **The table** (`table`, once per compile, and only where an item can write into a list,
 `scenelist.may_replace`). The timeline as authored is played through the port of Manim's
@@ -709,7 +710,7 @@ def _later(item, root, role, path, held: Held, held_of) -> OwnerRefused:
                         kind="restructure" if drawn else "ordered", root=root, path=path, structure=data, drawn=drawn)
 
 
-REMEDY = " To name what Manim names here: "  # where a message's facts end and its remedy begins
+REMEDY = " To match Manim here: "  # where a message's facts end and its remedy begins
 
 
 def _cls_of(members) -> str:
@@ -753,11 +754,10 @@ def _remedy(root, path, held: Held, held_of, drawn) -> str:
     new group of what Manim holds there, member by member, down to the owner."""
     out = ""
     if drawn:
-        one = len(drawn) == 1
-        out = (f"first, where {_and([_desc(h) for h in drawn])} {'is' if one else 'are'} made, make "
-               f"{'it' if one else 'each'} a VGroup of a shape of its own, holding no members, and its members "
-               f"({'it draws' if one else 'each draws'} a shape of its own beside them, which no group of members "
-               "holds); then ")
+        out = "first, " + "; ".join(
+            f"where {_desc(h)} is made, make it a VGroup whose first member is a new {type(h).__name__} with no "
+            f"members, followed by its members (the {type(h).__name__} draws a shape of its own, which no group of "
+            "its members holds)" for h in drawn) + "; then "
     text = _held_text(held, held_of)
     nodes = _path(root, path) if path else [root]
     child, top = held.owner, held.owner
