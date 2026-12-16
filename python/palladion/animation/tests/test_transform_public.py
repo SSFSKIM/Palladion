@@ -155,6 +155,7 @@ def test_restore_after_resaving_names_the_order_that_restores_the_fresh_pose():
     assert s.to_wire()
 
 
+@pytest.mark.filterwarnings("error::palladion.mobject.edits.BaseEditWarning")
 @pytest.mark.parametrize("kind", ["Transform", "ReplacementTransform", "TransformFromCopy", "become",
                                   "move_to", "change_shape", "MoveToTarget", "Restore"])
 def test_public_forms_follow_manims_points_and_paint(kind, pld_ir, tmp_path):

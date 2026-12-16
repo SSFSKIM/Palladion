@@ -89,6 +89,38 @@ def test_each_remedy_builds_with_no_warning() -> None:
     clean(s)
 
 
+@pytest.mark.parametrize("use", ["private", "source", "drawn", "alias", "member", "fade"])
+def test_only_an_offscreen_pose_used_exclusively_as_a_destination_is_not_a_base(use) -> None:
+    from palladion.mobject import Mobject, edits
+
+    a = P.VGroup(P.Square(), P.Circle())
+    target = a.generate_target()
+    move = P.MoveToTarget(a)
+    s = TL.Scene(fps=10)
+    s.add(a)
+    if use == "drawn":
+        s.add(target)
+    elif use == "alias":
+        s.add(Mobject(target[0].node))
+    elif use == "member":
+        s.add(target[0])
+    edited = a if use == "source" else target
+    edited.shift(P.UP)
+    edited[1].node.fill_color = (1.0, 0.0, 0.0)
+    items = [move, P.FadeIn(target)] if use == "fade" else [move]
+    s.timeline = TL.Sequential(*items)
+    # Test the warning before hand-over: a shared target may independently refuse to morph.
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        edits.check(s)
+    messages = [str(w.message) for w in got if isinstance(w.message, BaseEditWarning)]
+    if use == "private":
+        assert not messages
+    else:
+        assert any("shift" in m for m in messages)
+        assert any("fill_color" in m for m in messages)
+
+
 def test_an_animation_never_played_names_nothing() -> None:
     s, t = _tracked()
     t.animate.set_value(3)  # made, never played
