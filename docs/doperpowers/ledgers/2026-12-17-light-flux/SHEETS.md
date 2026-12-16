@@ -145,3 +145,39 @@ selected unique profiles), eight interpolation factors and product
 derivatives per site, a central shading evaluation and the discrepancy
 sums. No physical per-hit absorption law, GPU execution, encoder or
 whole-picture quality measurement is implied.
+
+## Remove the cold sort and cancel seams at 0f013c6f9
+
+**Prefer source indices plus a position match on the unmatched boundary
+only.** In a rigid draw, two exactly equal stored positions undergo the
+same transformation. That says nothing about normals, material identity
+or vertex shading reuse. Never weld across draws; a deformed stream needs
+a different certificate. [Numbers](mates.txt), jobs `sheets-build`,
+`unstitched`, `sheets`, `quality`.
+
+[Pairing](mates.h) uses one word per directed index corner. Keep pending
+edges in buckets by lesser endpoint; use their words for the links.
+On pairing, store the other face number and relative direction in one
+word and mark the other skipped. Additional incident faces form independent
+pairs or boundary singles. Match the surviving singles again using the
+draw's float position tuples (±0 equivalent), not a world-space epsilon.
+Once a profile is captured its handles index the original stream, not
+the mate storage.
+
+- 3,038,830 initial bucket probes plus 95,951 boundary-map comparisons
+  and 2,681 boundary bucket probes (longest observed search 3,
+  **not** a worst-case bound). 11,788,032 B links across draws. Also
+  charge initialization and traversal of bucket heads, the boundary
+  list, temporary vertex leaders (two 4-byte vertex arrays together)
+  and a boundary position map; none of this is GPU construction evidence.
+- Profiles: 81,904→55,692 segments, 864,128→654,432 logical bytes.
+  Sphere peak 512→14; torus 114→32. Both variants matched all 3,342,336
+  BVH counts and corresponding linear and packed comparisons. This
+  removes apparent boundaries, not actual shadow crossings.
+- Fewer cancelling unit jumps affect the **estimator**, too. The number
+  of draw/site/pose entries with inferred step above one rose 39→82.
+  The corrected 16-point estimate reached .000137 linear RMS / .251
+  packed / .263 adjacent / 2 peak, now better than point64 on both RMS
+  measures and tied on peak. Corrected 64 reached .000044 / .135 /
+  .180 / 1. With no points the peak is still 8 codes. This is an
+  estimator-specific representation, not permission to change keys.
