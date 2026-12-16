@@ -78,9 +78,43 @@ struct FixedDetermination {
     bool single = false;
   };
   std::vector<Point> points;
+  /// E, the error propagated into the fixed term (the coordinator's form, 2026-12-16; calibrate_fit.cpp states it and
+  /// its looseness): each other term's e = min(1, (1 - s)/s) from its best own share s at a determining point, E(Q) the
+  /// sum of c x e at a tight point Q (c the term's part over the fixed part there), the fixed term's best point the one
+  /// of least E. Identified where E <= kFixedError, or (`today`, the sufficient case kept tonight) where some determining
+  /// point's fixed share reaches kFixedShareToAccept. The amendment (at P, the largest share: s(P) >=
+  /// kFixedShareRestated and every term with c > small_part pinned at kTermPinnedShare) is reported, never a gate.
+  struct Term {
+    std::string name;
+    std::size_t index = 0;          // in CostCalibration::fit
+    double best_own_share = 0;      // s
+    double e = 1;                   // min(1, (1 - s)/s)
+    double c_at_e = 0, c_at_p = 0;  // its part over the fixed part at the least-E point and at P
+    std::string best_at;
+    std::uint32_t best_k = 0;
+    bool pinned = false;            // s >= kTermPinnedShare
+  };
+  std::vector<Term> terms;
+  double error_bound = 0;  // E at its least point
+  std::string e_shape;
+  std::uint32_t e_chunks = 0;
+  double e_share = 0;
+  std::string p_shape;
+  std::uint32_t p_chunks = 0;
+  double p_share = 0, rest_over_fixed = 0;
+  bool today = false, by_error = false;
+  bool amendment = false, amendment_strict = false;  // the amendment's column at small_part and at 0
+  std::string form;     // "80%", "E" or "none"
+  std::string refusal;  // why neither test accepts a Calibrated fit; "" where accepted
 };
+/// E's bound (the headroom, 1.10, covers a fixed term understated by it); the amendment's constants (P's floor, a term's
+/// pinning share, and the part of the fixed term at P under which a term need not be pinned).
+inline constexpr double kFixedError = 0.10;
+inline constexpr double kFixedShareRestated = 0.50;
+inline constexpr double kTermPinnedShare = 0.80;
+inline constexpr double kSmallPart = 0.10;
 FixedDetermination fixed_determination(const std::string& fit_name, std::span<const graph::check::SweepPoint> points,
-                                       const graph::check::CostCalibration& c);
+                                       const graph::check::CostCalibration& c, double small_part = kSmallPart);
 
 /// A sitting refitted from its artifacts as pld-exprnodes-refit refits it: each artifact's spec rebuilt
 /// (calibration_spec), the sitting's between-pass verdict pooled over every artifact (judge_sitting) and handed to each

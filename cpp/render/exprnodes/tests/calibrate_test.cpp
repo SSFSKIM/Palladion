@@ -211,6 +211,45 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
     }
     const std::string run_id = "synthetic-" + label;
     const std::vector<CalFit> fits = fit_design(points, gpu::DeviceClass::AppleTile, run_id);
+    // tape.evaluate's identification (E, the error propagated into the fixed term, beside today's 80% case), with the
+    // plane and without it (the plane's points left out, as pld-exprnodes-refit --without "plane u,v,u" refits): the
+    // noisy truth is identified by E both ways; the noise-free truth's E is over the bound both ways, so it is refused
+    // (its exact recovery is asserted apart); the perturbed one passes today's 80% case.
+    {
+      std::vector<CalPoint> without;
+      for (const CalPoint& p : points)
+        if (p.point.shape.find(".rows.plane u,v,u.") == std::string::npos) without.push_back(p);
+      ASSERT_LT(without.size(), points.size());
+      const std::vector<CalFit> fits_without = fit_design(without, gpu::DeviceClass::AppleTile, run_id + "-without-plane");
+      const auto tape_evaluate = [](const std::vector<CalFit>& fs) -> const FixedDetermination* {
+        for (const CalFit& f : fs)
+          if (f.ev == Evaluator::Tape && f.pass == Pass::Evaluate) return &f.fixed;
+        return nullptr;
+      };
+      const FixedDetermination* with = tape_evaluate(fits);
+      const FixedDetermination* wo = tape_evaluate(fits_without);
+      ASSERT_TRUE(with && wo);
+      for (const auto& [arm, f] : {std::pair{"with", with}, std::pair{"without", wo}})
+        std::printf("calibrate-expr witness %s tape.evaluate %s the plane: E=%.4f at=\"%s\" best_share=%.1f%% form=%s "
+                    "today=%d by_E=%d amendment(%.2f)=%d amendment(0)=%d\n", label.c_str(), arm, f->error_bound,
+                    f->e_shape.c_str(), 100 * f->best_share, f->form.c_str(), f->today, f->by_error, kSmallPart,
+                    f->amendment, f->amendment_strict);
+      const std::string name = truth.name;
+      if (truth.noise_free) {
+        EXPECT_FALSE(with->accepted);
+        EXPECT_GT(with->error_bound, kFixedError);
+        EXPECT_FALSE(wo->accepted);
+        EXPECT_GT(wo->error_bound, kFixedError);
+      } else if (name == "noisy") {
+        EXPECT_EQ(with->form, "E");
+        EXPECT_TRUE(with->accepted);
+        EXPECT_EQ(wo->form, "E");
+        EXPECT_TRUE(wo->accepted) << wo->refusal;
+      } else if (name == "perturbed table-like") {
+        EXPECT_EQ(with->form, "80%");
+        EXPECT_TRUE(with->accepted);
+      }
+    }
     // The refit's path: the six artifacts written as the sitting writes them, read back and refitted through the same
     // specs, give the same rows.
     {
@@ -274,7 +313,7 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
           const check::CalibrationStatus st = check::calibration_status(path);
           EXPECT_EQ(st.state, f.fixed.accepted ? check::CalibrationState::ChainOwed : check::CalibrationState::Refused)
               << path << " " << st.line();
-          if (!f.fixed.accepted) EXPECT_NE(st.reason.find("fixed term is accepted by no determining point"), std::string::npos);
+          if (!f.fixed.accepted) EXPECT_NE(st.reason.find("fixed term is not identified"), std::string::npos);
           if (f.pass != Pass::Evaluate) EXPECT_EQ(st.state, check::CalibrationState::ChainOwed) << path;
         }
       // The sitting is its least artifact: 6, "fitted, chain verdict owed", only over the whole sitting. Its ChainOwed
@@ -714,6 +753,82 @@ TEST(ExprCalibrate, AFixedTermNoPointHoldsAt80PercentIsNotAccepted) {
   bool named = false;
   for (const auto& l : d.lines) named = named || (l.find("grid=64x2") != std::string::npos && l.find("accepting (non-fixed part 9 ns)") != std::string::npos);
   EXPECT_TRUE(named);
+  EXPECT_EQ(d.form, "80%");
+}
+
+// E (fixed_determination): each other term's e = min(1, (1 - s)/s) from its best own share s at a determining point,
+// E the least over tight points of sum c x e (c its part over the fixed part there); identified where E <= kFixedError
+// or some point is 80% fixed. Four constructed fits, each point met exactly: every term pinned yet E over the bound
+// (fixed a small part of its best point); a share of 60% beside an unpinned term (e = 1, c 0.667); a 70% share beside
+// a term pinned at 98% (E 0.009, identified by E); and the amendment's column (accepted at small_part 0.10, refused at
+// 0) where E refuses.
+TEST(ExprCalibrate, TheFixedTermIsIdentifiedByThePropagatedError) {
+  const auto calibration = [] {
+    check::CostCalibration c;
+    c.provenance = graph::Cost::Provenance::Calibrated;
+    c.bracket_ns = 0;
+    for (const auto& [name, ps] : std::vector<std::pair<std::string, double>>{{"fixed", 1e6}, {"unit", 1000}, {kDepth, 1000}}) {
+      check::TermFit t;
+      t.name = name, t.fitted_ps = ps, t.fitted = t.calibrated = true;
+      c.fit.push_back(t);
+    }
+    return c;
+  }();
+  // A point of `units` and `depth` beside one fixed dispatch (1 us), its median its row.
+  const auto point = [](const std::string& surface, std::uint64_t units, std::uint64_t depth) {
+    check::SweepPoint q;
+    q.shape = "tape.rows." + surface + ".64x2-rows.evaluate";
+    q.chunks = 1;
+    q.columns = {{"fixed", 1}, {"unit", units}, {kDepth, depth}};
+    q.median_ps = 1'000'000 + 1000 * (units + depth), q.empty_median_ps = 0;
+    return q;
+  };
+  const auto judge = [&](std::vector<check::SweepPoint> pts, double small_part = kSmallPart) {
+    const FixedDetermination d = fixed_determination("tape.evaluate", pts, calibration, small_part);
+    for (const auto& l : d.lines) std::printf("%s\n", l.c_str());
+    return d;
+  };
+  // Every term pinned (unit 90% at b: e 0.111), yet a is 40% fixed beside 60% unit: E = 1.5 x 0.111 = 0.167. Refused.
+  {
+    const FixedDetermination d = judge({point("a", 1500, 0), point("b", 9000, 0)});
+    EXPECT_EQ(d.determining, 2u);
+    ASSERT_EQ(d.terms.size(), 2u);
+    EXPECT_TRUE(d.terms[0].pinned) << d.terms[0].name;
+    EXPECT_NEAR(d.terms[0].e, 1.0 / 9, 1e-9);
+    EXPECT_NEAR(d.error_bound, 1.5 / 9, 1e-9);
+    EXPECT_NE(d.e_shape.find(".a."), std::string::npos) << d.e_shape;
+    EXPECT_FALSE(d.by_error);
+    EXPECT_FALSE(d.accepted);
+    EXPECT_NE(d.refusal.find("E 0.1667 is over 0.10"), std::string::npos) << d.refusal;
+  }
+  // 60% fixed beside 40% unit, unit dominating no point (e 1): E = 0.667. Refused; the amendment refuses it too.
+  {
+    const FixedDetermination d = judge({point("a", 667, 0)});
+    EXPECT_GE(d.p_share, kFixedShareRestated);
+    EXPECT_NEAR(d.error_bound, 0.667, 1e-9);
+    EXPECT_FALSE(d.accepted);
+    EXPECT_FALSE(d.amendment);
+  }
+  // 70% fixed beside 30% depth, depth 98% at b (e 0.0204): E = 0.4286 x 0.0204 = 0.0087. Identified by E.
+  {
+    const FixedDetermination d = judge({point("a", 0, 429), point("b", 0, 49000)});
+    EXPECT_FALSE(d.today);
+    EXPECT_TRUE(d.by_error);
+    EXPECT_EQ(d.form, "E");
+    EXPECT_TRUE(d.accepted);
+    EXPECT_NEAR(d.error_bound, 0.429 * (1 - 0.98) / 0.98, 1e-9);
+  }
+  // The amendment's column: 70% fixed, unit 5% of it (c 0.071, e 1), depth 25% (c 0.357, 85% at b, e 0.176): E 0.134,
+  // refused; the amendment accepts it at small_part 0.10 (the unit exempt) and refuses it at 0. Never a gate.
+  {
+    const std::vector<check::SweepPoint> small = {point("a", 71, 357), point("b", 0, 5700)};
+    FixedDetermination d = judge(small, 0.10);
+    EXPECT_GT(d.error_bound, kFixedError);
+    EXPECT_TRUE(d.amendment);
+    EXPECT_FALSE(d.amendment_strict);
+    EXPECT_FALSE(d.accepted);
+    EXPECT_EQ(d.form, "none");
+  }
 }
 
 }  // namespace

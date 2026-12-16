@@ -713,7 +713,7 @@ SittingVerdicts record_verdicts(CalArtifacts& artifacts, const std::string& dir,
       failure = "the fit is not Calibrated" + (f.c.refusal.empty() ? std::string() : ": " + f.c.refusal);
     } else {
       const FixedDetermination fixed = fixed_determination(f.name, f.art.points, f.c);
-      if (!fixed.accepted) failure = "its fixed term is accepted by no determining point";
+      if (!fixed.accepted) failure = "its fixed term is not identified: " + fixed.refusal;
       const Overcharge oc = overcharge_at_tight_points(cls, f.ev, f.pass, f.c, f.art.points);
       out.lines.insert(out.lines.end(), oc.lines.begin(), oc.lines.end());
       if (!oc.failure.empty()) failure += std::string(failure.empty() ? "" : "; ") + "over-charge: " + oc.failure;

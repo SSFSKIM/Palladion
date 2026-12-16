@@ -164,7 +164,7 @@ int main(int argc, char** argv) {
     const FixedDetermination d = fixed_determination(f.name, f.art.points, c);
     for (const std::string& l : d.lines) std::printf("%s\n", l.c_str());
     if (!d.accepted)
-      std::printf("calibrate-expr refit %s fixed term accepted by no determining point\n", f.name.c_str());
+      std::printf("calibrate-expr refit %s fixed term not identified: %s\n", f.name.c_str(), d.refusal.c_str());
   }
   if (v.refused()) std::printf("calibrate-expr refit the sitting's between-pass verdict refuses it\n");
   if (!without.empty()) {

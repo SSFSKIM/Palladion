@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <set>
 #include <tuple>
@@ -95,7 +96,7 @@ void print_calibration_fit(const std::string& name, std::size_t points, const ch
 }
 
 FixedDetermination fixed_determination(const std::string& name, std::span<const check::SweepPoint> points,
-                                       const check::CostCalibration& c) {
+                                       const check::CostCalibration& c, double small_part) {
   FixedDetermination out;
   const auto line = [&](const std::string& l) { out.lines.push_back(l); };
   std::size_t fixed = c.fit.size();
@@ -120,18 +121,24 @@ FixedDetermination fixed_determination(const std::string& name, std::span<const 
     Entered& e = entered[{q.shape, q.chunks}];
     if (!e.p || t > e.target) e = {&q, t};
   }
+  // A point's row under the fit, and each term's part of it (index as c.fit).
+  struct Valued {
+    long double row = 0;
+    std::vector<long double> parts;
+  };
   const auto value = [&](const check::SweepPoint& q, const std::vector<std::uint64_t>* single, bool stage1) {
-    long double row = 0, fixed_part = 0;
+    Valued v;
+    v.parts.assign(c.fit.size(), 0);
     for (std::size_t i = 0; i < c.fit.size(); ++i) {
       const check::TermFit& t = c.fit[i];
       const double ps = stage1 && t.raised_from_ps ? *t.raised_from_ps : t.fitted_ps;
       std::uint64_t col = 0;
       for (std::size_t k = 0; k < q.columns.size(); ++k)
         if (q.columns[k].first == t.name) col = single && k < single->size() ? (*single)[k] : q.columns[k].second;
-      row += (long double)ps * col;
-      if (i == fixed) fixed_part = (long double)ps * col;
+      v.parts[i] = (long double)ps * col;
+      v.row += v.parts[i];
     }
-    return std::pair{row, fixed_part};
+    return v;
   };
   const auto units_of = [](const check::SweepPoint& q) -> std::uint64_t {
     for (const auto& [n, v] : q.columns)
@@ -145,43 +152,143 @@ FixedDetermination fixed_determination(const std::string& name, std::span<const 
     return prev == std::string::npos ? shape : shape.substr(prev + 1, last - prev - 1);
   };
   const bool raised = c.fit[fixed].raised_from_ps.has_value();
+  struct Determining {
+    const check::SweepPoint* q = nullptr;
+    Valued v;
+  };
+  std::vector<Determining> det;
   for (const auto& [key, e] : entered) {
     const check::SweepPoint& q = *e.p;
     const char* how = nullptr;
-    long double row = 0, fixed_part = 0;
-    if (auto [r1, f1] = value(q, nullptr, true); r1 <= e.target * (1 + check::kTightWithin)) how = "stage 1 tight", row = r1, fixed_part = f1;
+    Valued v;
+    if (Valued v1 = value(q, nullptr, true); v1.row <= e.target * (1 + check::kTightWithin)) how = "stage 1 tight", v = v1;
     if (!how && raised && q.chunks == 1 && !q.chunk_columns.empty())
-      if (auto [r2, f2] = value(q, &q.chunk_columns[0], false); r2 <= e.target * (1 + check::kTightWithin))
-        how = "single check tight", row = r2, fixed_part = f2;
+      if (Valued v2 = value(q, &q.chunk_columns[0], false); v2.row <= e.target * (1 + check::kTightWithin))
+        how = "single check tight", v = v2;
     if (!how) continue;
+    const long double fixed_part = v.parts[fixed];
     const std::uint64_t units = units_of(q);
-    const double share = row > 0 ? double(fixed_part / row) : 0.0;
+    const double share = v.row > 0 ? double(fixed_part / v.row) : 0.0;
     const bool accepting = share >= kFixedShareToAccept;
     ++out.determining, out.accepting += accepting;
     out.points.push_back({q.shape, q.chunks, double(e.target), share, std::string(how) == "single check tight"});
     out.best_share = std::max(out.best_share, share);
+    det.push_back({&q, v});
     char b[240];
     std::snprintf(b, sizeof b, " K=%u (sweep pass %u) grid=%s units_a_chunk=%llu %s: target %.0f ns, estimate %.0f ns, fixed share %.1f%%",
                   q.chunks, q.pass, grid_of(q.shape).c_str(), (unsigned long long)units, how, double(e.target / 1000),
-                  double(row / 1000), 100 * share);
+                  double(v.row / 1000), 100 * share);
     std::string l = "calibrate-expr fixed " + name + " determined by " + q.shape + b;
     if (accepting) {
-      std::snprintf(b, sizeof b, " accepting (non-fixed part %.0f ns)", double((row - fixed_part) / 1000));
+      std::snprintf(b, sizeof b, " accepting (non-fixed part %.0f ns)", double((v.row - fixed_part) / 1000));
       l += b;
     }
     line(l);
   }
-  if (c.provenance == graph::Cost::Provenance::Calibrated && out.accepting == 0) {
-    out.accepted = false;
-    char b[64];
-    std::snprintf(b, sizeof b, "%.1f%%", 100 * out.best_share);
-    line("calibrate-expr unaccepted " + name + " term=fixed: no determining point's fixed share reaches " +
-         std::to_string(int(kFixedShareToAccept * 100)) + "% (best " + b + " over " + std::to_string(out.determining) +
+  // E, the error propagated into the fixed term (the coordinator's form, 2026-12-16). Each other term i is bounded by
+  // its best own share s_i at any determining tight point: e_i = min(1, (1 - s_i) / s_i), 1 where no point is mostly
+  // that term. At a tight point Q, c_i is term i's part over the fixed part and E(Q) = sum_i c_i e_i; the fixed term's
+  // best point is the one of least E (not necessarily the largest share), and it is identified where E <= kFixedError
+  // (the headroom: a fixed term understated by E is still covered) or, the sufficient case kept tonight, where some
+  // determining point's fixed share reaches kFixedShareToAccept. The bound is loose by design: (1 - s)/s bounds how far
+  // a term's true price can exceed its fitted one; the other direction is bounded only through the other terms' own
+  // bounds. A plan is protected by the envelope, the over-charge check and the headroom; this rule decides only
+  // whether `fixed` is a measured term.
+  // The amendment, reported as a column and never a gate: at P, the point of the largest fixed share, s(P) >=
+  // kFixedShareRestated and every term with c_i > small_part pinned (its s_i >= kTermPinnedShare).
+  out.today = out.accepting > 0;
+  for (std::size_t i = 0; i < c.fit.size(); ++i) {
+    if (i == fixed) continue;
+    FixedDetermination::Term t;
+    t.name = c.fit[i].name;
+    t.index = i;
+    for (const Determining& d : det) {
+      const double own = d.v.row > 0 ? double(d.v.parts[i] / d.v.row) : 0.0;
+      if (own > t.best_own_share || t.best_at.empty()) t.best_own_share = own, t.best_at = d.q->shape, t.best_k = d.q->chunks;
+    }
+    t.e = t.best_own_share > 0 ? std::min(1.0, (1 - t.best_own_share) / t.best_own_share) : 1.0;
+    t.pinned = t.best_own_share >= kTermPinnedShare;
+    out.terms.push_back(t);
+  }
+  const auto e_at = [&](const Determining& d) {
+    const long double fp = d.v.parts[fixed];
+    if (fp <= 0) return std::numeric_limits<double>::infinity();
+    double e = 0;
+    for (const FixedDetermination::Term& t : out.terms) e += double(d.v.parts[t.index] / fp) * t.e;
+    return e;
+  };
+  const Determining* P = nullptr;  // the largest fixed share
+  const Determining* Q = nullptr;  // the least E
+  double q_e = std::numeric_limits<double>::infinity();
+  for (const Determining& d : det) {
+    if (!P || d.v.parts[fixed] * P->v.row > P->v.parts[fixed] * d.v.row) P = &d;
+    if (const double e = e_at(d); !Q || e < q_e) Q = &d, q_e = e;
+  }
+  const auto share_of = [&](const Determining& d) { return d.v.row > 0 ? double(d.v.parts[fixed] / d.v.row) : 0.0; };
+  std::string why_strict, why;
+  char b[400];
+  if (!P) {
+    why_strict = why = "no determining point";
+    out.error_bound = std::numeric_limits<double>::infinity();
+  } else {
+    const long double fp = P->v.parts[fixed];
+    out.p_shape = P->q->shape, out.p_chunks = P->q->chunks;
+    out.p_share = share_of(*P);
+    out.rest_over_fixed = fp > 0 ? double((P->v.row - fp) / fp) : std::numeric_limits<double>::infinity();
+    out.error_bound = q_e, out.e_shape = Q->q->shape, out.e_chunks = Q->q->chunks, out.e_share = share_of(*Q);
+    std::snprintf(b, sizeof b, " E=%.4f at=\"%s\" K=%u fixed_share=%.1f%% bound=%.2f", q_e, Q->q->shape.c_str(),
+                  Q->q->chunks, 100 * out.e_share, kFixedError);
+    line("calibrate-expr identified " + name + b);
+    if (out.p_share < kFixedShareRestated) {
+      std::snprintf(b, sizeof b, "s(P) %.1f%% under %.0f%%", 100 * out.p_share, 100 * kFixedShareRestated);
+      why_strict = why = b;
+    }
+    const long double fq = Q->v.parts[fixed];
+    for (FixedDetermination::Term& t : out.terms) {
+      t.c_at_p = fp > 0 ? double(P->v.parts[t.index] / fp) : std::numeric_limits<double>::infinity();
+      t.c_at_e = fq > 0 ? double(Q->v.parts[t.index] / fq) : std::numeric_limits<double>::infinity();
+      const auto status = [&](double sp) { return t.c_at_p > sp ? (t.pinned ? "pinned" : "unpinned") : "exempt"; };
+      const auto miss = [&](std::string& w, double sp) {
+        if (std::string(status(sp)) == "unpinned")
+          w += (w.empty() ? "" : "; ") + t.name + " unpinned (c " + std::to_string(t.c_at_p).substr(0, 6) +
+               ", best own share " + std::to_string(100 * t.best_own_share).substr(0, 5) + "%)";
+      };
+      miss(why_strict, 0.0);
+      miss(why, small_part);
+      std::snprintf(b, sizeof b, " term=%s c=%.4f s=%.1f%% e=%.4f c_e=%.4f s_at=\"%s\" K=%u amendment: c_at_P=%.4f %s",
+                    t.name.c_str(), t.c_at_e, 100 * t.best_own_share, t.e, t.c_at_e * t.e, t.best_at.c_str(), t.best_k,
+                    t.c_at_p, status(small_part));
+      line("calibrate-expr identified " + name + b);
+    }
+    std::snprintf(b, sizeof b, " amendment P=\"%s\" K=%u s=%.1f%% rest_over_fixed=%.4f", P->q->shape.c_str(),
+                  P->q->chunks, 100 * out.p_share, out.rest_over_fixed);
+    line("calibrate-expr identified " + name + b);
+  }
+  out.amendment_strict = why_strict.empty();
+  out.amendment = why.empty();
+  out.by_error = out.error_bound <= kFixedError;
+  const bool calibrated = c.provenance == graph::Cost::Provenance::Calibrated;
+  out.form = out.today ? "80%" : out.by_error ? "E" : "none";
+  out.accepted = !calibrated || out.today || out.by_error;
+  if (calibrated && !out.accepted) {
+    char e[160];
+    std::snprintf(e, sizeof e, "%.1f%%) and E %.4f is over %.2f", 100 * out.best_share, out.error_bound, kFixedError);
+    out.refusal = "no determining point's fixed share reaches " + std::to_string(int(kFixedShareToAccept * 100)) +
+                  "% (best " + e + (out.e_shape.empty() ? "" : " (at " + out.e_shape + ")");
+    line("calibrate-expr unaccepted " + name + " term=fixed: " + out.refusal + " (over " + std::to_string(out.determining) +
          " points): not accepted as Calibrated from this sitting");
   }
-  char b[64], fx[64];
+  char fx[64], sp[32];
   std::snprintf(b, sizeof b, "%.1f%%", 100 * out.best_share);
   std::snprintf(fx, sizeof fx, "%.0f", c.fit[fixed].fitted_ps / 1000);
+  std::snprintf(sp, sizeof sp, "%.2f", small_part);
+  char ev[32];
+  std::snprintf(ev, sizeof ev, "%.4f", out.error_bound);
+  line("calibrate-expr identified " + name + " rules today=" + (out.today ? "accepted" : "refused") + " E=" + ev +
+       " by_E=" + (out.by_error ? "accepted" : "refused") + " amendment(small_part=" + sp +
+       ")=" + (out.amendment ? "accepted" : "refused") + " amendment(small_part=0)=" +
+       (out.amendment_strict ? "accepted" : "refused") + " form=" + out.form + " identified=" + (out.today || out.by_error ? "yes" : "no") +
+       (why.empty() ? "" : " amendment_why=\"" + why + "\""));
   line("calibrate-expr fixed " + name + " summary determining=" + std::to_string(out.determining) +
        " accepting=" + std::to_string(out.accepting) + " best_share=" + b + " fixed_fitted_ns=" + fx +
        " raised=" + (raised ? "yes" : "no") + " accepted=" + (out.accepted ? "yes" : "no"));
