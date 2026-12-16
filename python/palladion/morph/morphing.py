@@ -503,15 +503,17 @@ class Morphing(ManimAnimation):
         def line(a):
             return (1 - a) * o_s + a * o_t
 
-        S, T = self._paint_alphas(pr.source, record), self._paint_alphas(pr.target, record)
+        S, T = self._paint_alphas(pr.source, record), self._paint_alphas(pr.target, record, at_end=True)
         dropped = S is not None and T is not None and _unstroked(pr.source) and _unstroked(pr.target) \
             and (S[1] != 0 or T[1] != 0)
+        if record is not None:
+            record[("dropped", id(pr.node))] = dropped
         if dropped:
             S, T = (S[0], 0.0), (T[0], 0.0)  # a stroke of no width at both ends draws nothing
         if S is not None and T is not None and S == T:  # one paint alpha: the straight line of the node opacities
             return line, False, dropped
         live = [] if S is None or T is None else [k for k in (0, 1) if S[k] != 0 or T[k] != 0]
-        one = S is not None and T is not None and (len(live) < 2 or S[0] * T[1] == S[1] * T[0])
+        one = S is not None and T is not None and (len(live) < 2 or _one_ratio(S[0] * T[1], S[1] * T[0]))
         if not one:
             return line, True, dropped
         if not live:  # nothing painted at either end
@@ -523,16 +525,18 @@ class Morphing(ManimAnimation):
             return (lambda a: o_s), False, dropped
         return (lambda a: ((1 - a) * o_s * Xs + a * o_t * Xt) / ((1 - a) * Xs + a * Xt)), False, dropped
 
-    def _paint_alphas(self, end: End, record: dict | None = None):
-        """`_alphas` of `end` as the bake samples it when the morph starts: a paint opacity
-        an animation writes is the number the timeline holds there (`Compiler.held`: a
-        `Write` or a `Create` ended at the authored value, a `set_fill` at the value it
-        sets), as far as the compile has written; None where that is not a number known at
-        compile. `record` keeps each number read, keyed `(id(node), prop)`, which
-        `_check_as` proves is what the timeline holds (a writer beside the morph, or one
-        before it written after these changes, is refused there)."""
+    def _paint_alphas(self, end: End, record: dict | None = None, at_end: bool = False):
+        """`_alphas` of `end` as the bake samples it (the source at the morph's start, the
+        target at its end, `at_end`): a paint opacity a clip writes is the number the
+        timeline holds there (`_held_at_sample`: a `Write` ended at the authored value, a
+        `set_fill` at the value it sets), as far as the compile has written; None where that
+        is not a number known at compile. `record` keeps each channel's read, keyed
+        `(id(node), prop)` (`_UNKNOWN` where it is not a number), which `_check_as` proves is
+        what the timeline holds."""
         c = self._compiler
-        return _alphas(end, None if c is None else (lambda node, prop: c.held(node, prop, at=self._held_at)), record)
+        if c is None:
+            return _alphas(end, None, record)
+        return _alphas(end, lambda node, prop: _held_at_sample(c, node, prop, self._held_at, at_end), record)
 
     def _node_opacity(self, end: End, at_start: bool, record: dict | None = None):
         """An end's drawn node opacity as the morph reads it: 0 for a faded copy; else its
@@ -645,24 +649,26 @@ class Morphing(ManimAnimation):
             factor, proof, dropped = self._opacity_plan(pr)
             if factor is None or _equal_when_it_starts(compiler, item, pr):
                 continue  # one node opacity at both ends: the paint does not enter the factor
-            for end in (pr.source, pr.target):  # the paint the factor read is what the timeline holds
+            for at_end, end in ((False, pr.source), (True, pr.target)):  # the paint the factor read is held
                 node = _drawn_node(end)
                 if node is not None:
                     for prop in ("fill_opacity", "stroke_opacity"):
-                        self._check_paint(compiler, item, end, node, prop)
+                        self._check_paint(compiler, item, end, node, prop, at_end)
+            dropped = self._read.get(("dropped", id(pr.node)), dropped)  # what the changes' factor took
             if dropped:
-                for end in (pr.source, pr.target):
+                for at_end, end in ((False, pr.source), (True, pr.target)):
                     node = _drawn_node(end)
-                    if node is None or not writers(node, "stroke_width"):
+                    if node is None or not node.clips("stroke_width"):
                         continue
-                    held = compiler.held(node, "stroke_width", at=item)
-                    if held is None or float(held[0]) != 0:
+                    held = _held_at_sample(compiler, node, "stroke_width", item, at_end)
+                    if held is None or not _no_width(float(held[0])):
                         raise NotImplementedError(
                             f"{what} at {site[0]}:{site[1]}: the stroke of {end.handle!r} has no width as authored, "
-                            "from which this morph draws Manim's alpha of the fill alone across ends of different "
-                            "node opacity, and an animation before it gives the stroke a width the timeline does "
-                            "not prove back to 0 when it starts: set the width back to 0 before the morph, or give "
-                            "the ends one node opacity")
+                            "and an animation or an updater gives it a width the build cannot prove back to 0 where "
+                            "the morph samples it; across ends of different opacity (Manim's faded copy of a "
+                            "repeated member, or a fade) the morph draws Manim's opacity from the fill alone only "
+                            "where neither end's stroke has a width: give the two families the same number of "
+                            "members")
             if proof:
                 S, T = self._paint_alphas(pr.source), self._paint_alphas(pr.target)
                 raise NotImplementedError(
@@ -673,15 +679,17 @@ class Morphing(ManimAnimation):
                     "needs the bake to carry each end's drawn alpha). Give the two families the same number of "
                     "members, fade before or after the morph to full opacity, or give the ends fill and stroke "
                     "opacities in one proportion")
+            self._check_overshoot(pr, factor, item)
 
-    def _check_paint(self, compiler, item, end: End, node, prop: str) -> None:
+    def _check_paint(self, compiler, item, end: End, node, prop: str, at_end: bool = False) -> None:
         """Where the ends' node opacities differ, the factor (`_opacity`) is computed from
-        each end's paint alpha as the timeline holds it when the morph starts: an animation
-        that writes `node.prop` passes where it ends no later than the morph starts and the
-        timeline proves the value it leaves there to be the one the factor read (a `Write`
-        ends at the authored value, a `set_fill` at the value it sets); or where it starts
-        no earlier than the morph ends. One beside the morph, or one before it whose value
-        is not proved, is refused."""
+        each end's paint alpha where the bake samples it: every clip on `node.prop` passes
+        where the timeline proves the value there to be the one the factor read
+        (`_held_at_sample`: an animation ended before the morph, a `Write` at the authored
+        value, an updater's steps starting after the sample), and an animation that starts
+        no earlier than the morph ends. One beside the morph, or a value not proved, is
+        refused, naming the one remedy that builds whatever the change: the animation (or
+        the updater) after the morph."""
         what, site = type(item).__name__, item.site
         words = prop.replace("_", " ")
         earlier = []
@@ -691,30 +699,60 @@ class Morphing(ManimAnimation):
             if not compiler.before(w, item):
                 raise NotImplementedError(
                     f"{what} at {site[0]}:{site[1]}: {_named(w)} changes the {words} of {end.handle!r} while the "
-                    f"morph plays, and the morph draws Manim's opacity across ends of different opacity (a fade, or "
-                    f"Manim's faded copy of a repeated member) from each end's {words} when it starts: play "
-                    f"{_named(w, the=True)} before the morph")
+                    f"morph plays, and across ends of different opacity (Manim's faded copy of a repeated member, "
+                    f"or a fade) the morph draws Manim's opacity from each end's {words} where it samples it: play "
+                    f"{_named(w, the=True)} after the morph")
             earlier.append(w)
-        if not earlier:
+        if not earlier and not node.clips(prop):
             return
-        held = compiler.held(node, prop, at=item)
-        base = node.base(prop)
-        read = self._read.get((id(node), prop), float(base) if isinstance(base, (int, float)) else None)
-        if held is not None and read is not None and float(held[0]) == read:
+        held = _held_at_sample(compiler, node, prop, item, at_end)
+        read = self._read.get((id(node), prop), _UNKNOWN)
+        if held is not None and read is not _UNKNOWN and float(held[0]) == read:
             return
-        w = _named(earlier[-1])
-        if held is None or read is None:
-            fact = (f"{w} changes the {words} of {end.handle!r} before the morph, to a value the build cannot read "
-                    "as a number when the morph starts (one known only as the scene renders, or the animations that "
-                    "change it before the morph are not played one after another)")
+        who = _named(earlier[-1]) if earlier else "an updater"
+        remedy = f"play {_named(earlier[-1], the=True)} after the morph" if earlier else "add the updater after the morph"
+        if held is None or read is _UNKNOWN:
+            fact = (f"{who} changes the {words} of {end.handle!r} before the morph, to a value the build cannot read "
+                    "as a number where the morph samples it (one known only as the scene renders, an updater's, or "
+                    "one of animations that are not played one after another)")
         else:
-            fact = (f"{w} changes the {words} of {end.handle!r} before the morph and is written after it on the "
+            fact = (f"{who} changes the {words} of {end.handle!r} before the morph and is written after it on the "
                     f"timeline, so the morph took the {words} to be {read:g} where the timeline holds "
                     f"{float(held[0]):g}")
         raise NotImplementedError(
-            f"{what} at {site[0]}:{site[1]}: {fact}; across ends of different opacity (a fade, or Manim's faded "
-            f"copy of a repeated member) the morph draws Manim's opacity from that {words}: change the {words} "
-            "after the morph")
+            f"{what} at {site[0]}:{site[1]}: {fact}; across ends of different opacity (Manim's faded copy of a "
+            f"repeated member, or a fade) the morph draws Manim's opacity from that {words}: {remedy}")
+
+    def _check_overshoot(self, pr: _Pair, factor, item) -> None:
+        """The morph node's opacity is drawn clamped to 0..1; where the pair's progress
+        leaves 0..1 (a rate function past its end, `ease_out_back`) its factor can need more
+        than 1 (or less than 0) to draw Manim's alpha, which the renderer cannot: refused,
+        naming the rate. Sampled at 1025 points of the play and at its frames' progress."""
+        i = self._ready().index(pr)
+        n = len(self._ready())
+        ps = np.linspace(0.0, 1.0, 1025)
+        try:
+            alphas = [float(self._progress(float(p), i, n)) for p in ps]
+        except (TypeError, ValueError):
+            return  # a progress that is not a number here: the rate function's own check refuses it
+        if all(0.0 <= a <= 1.0 for a in alphas):
+            return
+        def f(a):
+            try:
+                return float(factor(a))
+            except (TypeError, ValueError):
+                return None  # an opacity read live: the factor's range is not known here
+        values = [f(a) for a in alphas]
+        if all(v is not None and 0.0 <= v <= 1.0 for v in values):
+            return
+        lo, hi = min(alphas), max(alphas)
+        what, site = type(item).__name__, item.site
+        raise NotImplementedError(
+            f"{what} at {site[0]}:{site[1]}: its rate function takes the morph of {pr.source.handle!r} into "
+            f"{pr.target.handle!r} outside 0 to 1 (from {lo:.4g} to {hi:.4g}) across ends of different opacity "
+            "(Manim's faded copy of a repeated member, or a fade), where Manim's alpha needs the morph node's "
+            "opacity outside 0 to 1, which the renderer clamps: give the morph a rate function that stays between "
+            "0 and 1")
 
 
 def _named(w, the: bool = False) -> str:
@@ -766,11 +804,34 @@ def _band(end: End):
     return end.handle.node.base("z_index")
 
 
+_UNKNOWN = object()  # a channel the morph read and found not a number known at compile
+
+# What the morph node's one opacity can draw is decided to within this bound (relative on the
+# ratio of fill and stroke, absolute on a stroke's width): Manim 0.20.1's `get_sub_alpha` ends a lagged last member at
+# 0.9999999999999999 (lag 0.2 over three: 1.4 - 0.4), so the release's own paint after a `Write`
+# is 1e-16 off the authored value (a half fill is 0.4999999999999999 where the stroke is 0.5), and
+# its outline's width is 1e-16 off 0. The bound is used only by the representability checks (one
+# ratio of fill and stroke, a stroke of no width); the values held are compared bit for bit.
+DRAWABLE_BOUND = 1e-12
+
+
+def _one_ratio(x: float, y: float) -> bool:
+    """Whether the cross products `x` = S_fill·T_stroke and `y` = S_stroke·T_fill are equal
+    to within `DRAWABLE_BOUND`, relative: fill and stroke keep one ratio between the ends."""
+    return abs(x - y) <= DRAWABLE_BOUND * max(abs(x), abs(y))
+
+
+def _no_width(w: float) -> bool:
+    """Whether a stroke's width is 0 to within `DRAWABLE_BOUND`."""
+    return abs(w) <= DRAWABLE_BOUND
+
+
 def _alphas(end: End, held=None, record: dict | None = None):
     """(fill, stroke) paint opacity of an end: each the authored number, or, where a clip
     written so far writes it, what `held(node, prop)` proves the timeline holds (without
     `held`, the authored number); None where either follows an expression or is not
-    proved. `record` keeps each number, keyed `(id(node), prop)`."""
+    proved. `record` keeps each channel on its own, keyed `(id(node), prop)`: its number, or
+    `_UNKNOWN`."""
     if end.point and _empty(end.handle):
         style = _style_of_group(end.handle)
         return (float(style["fill_opacity"]), float(style["stroke_opacity"]))
@@ -779,17 +840,77 @@ def _alphas(end: End, held=None, record: dict | None = None):
     for prop in ("fill_opacity", "stroke_opacity"):
         x = node.base(prop)
         if not isinstance(x, (int, float)):
-            return None
-        if held is not None and node.clips(prop):
+            x = None
+        elif held is not None and node.clips(prop):
             h = held(node, prop)
-            if h is None:
+            x = None if h is None else h[0]
+        if record is not None:
+            record[(id(node), prop)] = _UNKNOWN if x is None else float(x)
+        out.append(None if x is None else float(x))
+    return None if None in out else tuple(out)
+
+
+def _held_at_sample(compiler, node, prop: str, item, at_end: bool = False):
+    """The components `node.prop` holds where the bake samples a morph's end (its start for
+    the source; its end for the target, `at_end`), from every clip on the node: the
+    compile's `held` where its record holds every clip; else, where each clip the record
+    does not hold (an updater's steps and holds, which are written outside it) is proved by
+    the solved frames to start after that sample, the same fold over the recorded clips
+    alone. None where the value there is not proved."""
+    clips, recs = node.clips(prop), getattr(compiler, "written", {}).get((id(node), prop), [])
+    if len(clips) == len(recs):
+        return compiler.held(node, prop, at=item)
+    from palladion.animation.bake import _frames
+
+    try:
+        first, last = _frames(compiler, item, f"{type(item).__name__} at {item.site[0]}:{item.site[1]}")
+        # the source with the steps at its start applied; the target in the left limit of its end
+        # (morph_bake.cpp's sample instants): a clip starting at the target's sample does not reach it
+        def late(f0):
+            return f0 >= last if at_end else f0 > first
+        n_late = sum(1 for c in clips if late(_frames(compiler, c.interval, f"a clip of {prop}")[0]))
+        n_recorded = sum(1 for leaf, *_ in recs if late(_frames(compiler, leaf, type(leaf).__name__)[0]))
+    except Exception:  # noqa: BLE001 -- a clip the frames do not place: the value is not proved
+        return None
+    if n_late - n_recorded != len(clips) - len(recs):
+        return None  # an unrecorded clip at or before the sample: its value there is not known here
+    return _held_recorded(compiler, node, prop, item)
+
+
+def _held_recorded(compiler, node, prop: str, item):
+    """`Compiler.held` over the compile's recorded clips of `node.prop` alone (the base,
+    then the end of each recorded clip the tree proves to end before `item` starts, in that
+    order); None where a recorded clip is not ordered against `item` or the others, or its
+    end is not a number."""
+    from palladion.timeline.compile import _numbers
+
+    components = getattr(type(node), prop).components
+    value = _numbers(node.base(prop), components)
+    if value is None:
+        return None
+    before = []
+    for leaf, by, end, _ in compiler.written.get((id(node), prop), []):
+        if leaf is item or by == (item,):
+            continue
+        if compiler.before(leaf, item):
+            before.append((leaf, end))
+        elif not compiler.before(item, leaf):
+            return None
+    for i, (a, _) in enumerate(before):
+        for b, _ in before[i + 1:]:
+            if a is not b and not compiler.before(a, b) and not compiler.before(b, a):
                 return None
-            x = h[0]
-        out.append(float(x))
-    if record is not None:
-        for prop, x in zip(("fill_opacity", "stroke_opacity"), out, strict=True):
-            record[(id(node), prop)] = x
-    return tuple(out)
+    before.sort(key=lambda r: sum(1 for o in before if o[0] is not r[0] and compiler.before(o[0], r[0])))
+    for _, end in before:
+        if end is None:
+            return None
+        try:
+            value = _numbers(end(value), components)
+        except (TypeError, ValueError, AttributeError, ArithmeticError):
+            return None
+        if value is None:
+            return None
+    return value
 
 
 def _unstroked(end: End) -> bool:
