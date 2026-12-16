@@ -1957,10 +1957,16 @@ TEST(Mutant, ForecastCharges) { expectRed(bindPastPart(false), Mutation::Forecas
 WorldConfig bindRefusedWaits(bool readbackHold) {
   WorldConfig w = world(readbackHold ? "bind-refused-waits-for-room/readback-hold" : "bind-refused-waits-for-room", 4);
   w.core.retryLimit = 1;
-  // The older job is the winner: each of its three frames can refuse the younger frame's bind twice (its try and its
-  // one retry; then it waits for room, and the room that comes admits the winner's next frame beside it), so the
-  // younger position may take seven attempts before it records with room. The coverage run's walks reach that path.
-  w.attemptBound = 8;
+  // The older job is the winner (S4's age order), and the younger position's attempts are bounded by its remaining
+  // work: two thrown away per winner frame, then the one that records. Per winner frame: the younger records first in
+  // room that frame then needs (frame and bind, three of four), and S4 revokes it before it submits (cause Revoked);
+  // its cold retry records while the winner holds the frame and is refused at bind (cause BindRefused), and waits for
+  // room; the room the winner's release gives admits the winner's next frame beside it, and the pair repeats. Three
+  // frames, two each, plus the one that succeeds: 7, the bound exactly (no slack: a path past it is a finding). The
+  // coverage run's walks reach it (30,000 walks on palladion-eng1 at 954ae3be8: none past 7); the bounded exhaustive run
+  // does not. Each thrown-away attempt is a whole CPU record (JobCounts::revoked and ::bindRefusals count them apart,
+  // ::droppedUnits counts the records).
+  w.attemptBound = 7;
   w.jobs.push_back(job(1, 3, 2, 0, 1));
   JobPlan e = job(2, 1, 1);
   e.positions[0].frame.bindCharge = 2;
