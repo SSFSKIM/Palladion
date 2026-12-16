@@ -17,9 +17,12 @@ from __future__ import annotations
 import warnings
 
 CODE = "FRAME_CLOCK_FALLBACK"
-# Where a refusal's text turns to its remedy: what the warning leaves out of it.
+# Where a refusal's text turns to its remedy: what the warning and the note leave out of it (a
+# remedy for Manim's clock, which the scene no longer builds on). A refusal that states where
+# its facts end (`facts`, the frame-clock guard's) is cut there first.
 _REMEDIES = (" Use the exact clock", " Use the default clock", " Build the scene without", " Build the scene on",
-             " Build the narrated")
+             " Build the narrated", " Fix: ", " To show both animations", " Keep FadeOut alone",
+             " Taking the remedy")
 
 
 class FrameClockWarning(UserWarning):
@@ -42,13 +45,19 @@ def clock_only(e: BaseException) -> BaseException:
 
 def _refusal(e: BaseException) -> bool:
     """Whether `e` is the SDK's refusal, which the play form falls back from: a diagnostic, a
-    lowering's NotImplementedError, or one marked `clock_only`; never a bare TypeError or
-    ValueError, which may be a fault of the path on Manim's clock and surfaces."""
+    lowering's NotImplementedError, the scene list's refusals of an order or of an owner's
+    later use (`scenelist.OrderRefused`, `owners.OwnerRefused`, named ValueErrors the owners'
+    table raises before the clock is checked), or one marked `clock_only`; never a bare
+    TypeError or ValueError, which may be a fault of the path on Manim's clock and surfaces."""
     from palladion.ir.diagnostics import DiagnosticError
+
+    from .owners import OwnerRefused
+    from .scenelist import OrderRefused
 
     # A diagnostic first: a named refusal may keep TypeError or ValueError as a second base
     # for older `except`s (B3's SuccessionClockRefused, NeverOnScreen), and is still a refusal.
-    return isinstance(e, (DiagnosticError, NotImplementedError)) or bool(getattr(e, "clock_only", False))
+    return isinstance(e, (DiagnosticError, NotImplementedError, OrderRefused, OwnerRefused)) or \
+        bool(getattr(e, "clock_only", False))
 
 
 def handed_over(scene, hand_over):
@@ -84,7 +93,7 @@ def handed_over(scene, hand_over):
     if frozen:
         _name_frozen(refused, frozen)
         raise refused
-    said = str(refused)
+    said = getattr(refused, "facts", None) or str(refused)
     code = getattr(refused, "code", None)
     if isinstance(code, str) and code not in said:  # a refusal's code is named (a diagnostic's is in its text)
         said = f"{code}: {said}"
