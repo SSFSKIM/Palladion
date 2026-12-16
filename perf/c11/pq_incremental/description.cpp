@@ -1,10 +1,7 @@
 // Private FrameDescription consumer. Never link into the renderer.
+#include "consumer.h"
 #include <iostream>
 #include "palladion/scene/frame_program.h"
-#include "palladion/scene/bridge.h"
-#include "palladion/scene/compose.h"
-#include "palladion/scene/leaf4.h"
-#include "support.h"
 #include "oracle.h"
 
 namespace palladion::pq {
@@ -37,76 +34,6 @@ FramePtr fixture(double tx, double scale, bool fixed, double blocker=0, unsigned
                  scene::OverlayHeader{{1,0,0,1,tx,0},scale});
   return b.finish();
 }
-
-// Borrow only the current immutable description. The book stores neither
-// the visible pointer vector nor the description, current or previous.
-struct Consumer {
-  const scene::FrameDescription& frame;
-  std::vector<const scene::Draw2*> visible;
-  uint64_t inspected = 0;
-  mutable uint64_t encoded = 0, bytes = 0;
-  bool supported = false;
-  explicit Consumer(const scene::FrameDescription& f) : frame(f) {
-    if (!f.view || !f.scene3 || !f.scene3->draws.empty() || !f.scene3->cards.empty() ||
-        f.overlay.size()!=1 || !f.overlay.front()) return;
-    auto& step = *f.overlay.front();
-    if (step.draws.size()>kMaxPaints) return;
-    visible.reserve(step.draws.size());
-    for (auto d : step.draws) {
-      ++inspected;
-      if (!d || (d->place==scene::Place::InView && !step.header)) return;
-      if (scene::composed_shows(*d,step.header)) visible.push_back(d);
-    }
-    supported = true;
-  }
-  bool valid() const { return supported; }
-  unsigned size() const { return visible.size(); }
-  ir::Hash block(unsigned start, unsigned stride, Charges& c) const {
-    // Private domain. Length-delimit every record. The fixed, strong geometry
-    // hash for generated paths is already present; never rewalk its points.
-    constexpr std::string_view domain = "pq.composed-draws.v1";
-    std::array<uint8_t,domain.size()+16*(8+scene::kRecordMax)> buf;
-    std::memcpy(buf.data(),domain.data(),domain.size());
-    size_t n = domain.size();
-    auto put = [&](uint32_t value) {
-      for (unsigned k=0; k<4; ++k) buf[n++]=uint8_t(value>>(8*k));
-    };
-    for (unsigned i=start; i<std::min(start+stride,size()); ++i) {
-      auto& d = *visible[i];
-      auto out = buf.data()+n+8;
-      size_t length = d.place==scene::Place::InView ?
-          scene::encode_draw2(scene::composed_draw(d,frame.overlay[0]->header).value(),out) :
-          scene::encode_draw2(d,out);
-      put(length);
-      put(d.entity);  // Conservative, still not an ID certificate.
-      n += length;
-      ++encoded;
-    }
-    ++c.groups;
-    bytes += n;
-    return ir::blake3(std::span<const uint8_t>(buf.data(),n));
-  }
-  // Adapt only the selected current draws to the stock Tier0 input. No
-  // hashing, list building or conversion of any old frame in this adapter.
-  void expand(const PathResource& get, const std::vector<unsigned>& ids, OverlayLists& lists,
-              Charges& c, unsigned w, unsigned h) const {
-    if (ids.empty()) return;
-    std::vector<const scene::Draw2*> draws;
-    draws.reserve(ids.size());
-    for (auto i : ids) draws.push_back(visible.at(i));
-    auto step = std::make_shared<scene::OverlayStep>();
-    step->draws = draws;
-    step->header = frame.overlay.front()->header;
-    scene::FrameDescription part;
-    part.view = frame.view;
-    part.overlay.push_back(step);
-    auto data = scene::to_snapshot(part);
-    c.gathered += data.size();
-    overlay_lists(*flatbuffers::GetRoot<schema::FrameSnapshot>(data.data()),w,h,get,kFlattenTolerance,lists);
-    require(lists.steps.at(0).draws.size()==ids.size(),"composed subset");
-  }
-};
-using ConsumerBook = BasicBook<Consumer>;
 
 ir::Hash first(const FramePtr& d, unsigned j) {
   Charges c;
@@ -142,6 +69,8 @@ struct Source {
 
 struct Result {
   Charges c;
+  Rows rows;
+  size_t packed_commands{}, workspace{}, rank_bytes{};
   uint64_t used{}, inspected{}, encoded{}, bytes{}, scratch{}, full{}, prior{};
   uint64_t draws{}, segments{}, grid{}, tiles{}, clears{};
   void consumer(const Consumer& d) {
@@ -163,7 +92,10 @@ struct Result {
               << ',' << c.seed_boxes << ',' << c.seed_points << ',' << c.hashes
               << ',' << c.fingerprints << ',' << c.groups << ',' << c.comparisons << ',' << c.reads
               << ',' << c.probes << ',' << c.changed << ',' << c.overlaps << ',' << c.points
-              << ',' << c.gathered << ',' << c.full_prep << '\n';
+              << ',' << c.gathered << ',' << c.full_prep
+              << ',' << rows.strips << ',' << rows.sweeps << ',' << rows.total_sweeps
+              << ',' << rows.emitted << ',' << packed_commands << ',' << workspace
+              << ',' << rows.temp << ',' << rank_bytes << '\n';
   }
 };
 struct Manifest {
@@ -173,6 +105,7 @@ enum Arm { Direct, Auto, Prior, Fresh };
 struct Trial {
   ThreadPool pool{1};
   StripBuilder builder{pool}, oracle{pool};
+  LocalRows assemblers[3]{LocalRows(pool),LocalRows(pool),LocalRows(pool)};
   unsigned w,h;
   bool pixels;
   ConsumerBook direct;
@@ -266,12 +199,19 @@ struct Trial {
           std::optional<Rank> rank;
           if (!patch->dirty.empty()) {
             require(r.draws==patch->selected.draws.size(),"selected count");
-            auto built=fresh(builder,patch->selected);
-            r.segments=built.stats.segments;
-            r.grid=built.tiles.size()/4;
-            r.tiles=patch->dirty.size();
-            compacted=compact(built,patch->dirty);
             rank.emplace(dense.tiles,patch->dirty);
+            r.rank_bytes=rank->blocks.capacity()*sizeof(Rank::Block);
+            compacted=assemblers[j].assemble(patch->selected,patch->dirty,r.rows);
+            r.segments=compacted.stats.segments;
+            r.grid=r.rows.grid;
+            r.tiles=patch->dirty.size();
+            r.packed_commands=compacted.commands.size()/2;
+            r.workspace=assemblers[j].workspace();
+            // Verification only: the former complete subset grid and
+            // compaction must yield byte-identical replacement programs.
+            auto built=fresh(builder,patch->selected);
+            require(r.grid==r.tiles && r.segments==built.stats.segments &&
+                    compacted.same_content(compact(built,patch->dirty)),"direct assembly diverged");
             for (size_t k=0;k<patch->dirty.size();++k)
               r.clears+=!compacted.tiles[4*k+1] && base->tiles[4*patch->dirty[k]+1]!=0;
           }
@@ -297,7 +237,8 @@ struct Trial {
 void heading() {
   std::cout << "pass,pos,description,ir,kind,variant,route,used,inspected,encoded,bytes,pointers,full,prior,"
                "draws,segments,grid,tiles,clears,boxes,seed_points,rehash,fingerprints,groups,comparisons,"
-               "reads,probes,changed,overlaps,points,gathered,full_prep\n";
+               "reads,probes,changed,overlaps,points,gathered,full_prep,"
+               "rows,sweeps,all_sweeps,emitted,packed,max_workspace,max_temp,max_rank\n";
 }
 void controls(bool report) {
   auto a=fixture(0,1,false), pan=fixture(.001,1,false), stroke=fixture(0,2,false);
@@ -326,6 +267,8 @@ void controls(bool report) {
       require(!std::strcmp(edit[j].c.reason,expected),std::string("unexpected route ")+edit[j].c.reason);
     if (!std::strcmp(expected,"local")) {
       require(!edit[Direct].full && !edit[Direct].prior && edit[Direct].tiles,"full frame on local");
+      for (unsigned j=0;j<3;++j)
+        require(edit[j].grid==edit[j].tiles,"assembled headers outside the local override");
       if (pos==1) require(edit[Direct].c.overlaps && edit[Direct].tiles<edit[Fresh].tiles,
                           "missing revealed paint");
     }
@@ -358,6 +301,27 @@ void controls(bool report) {
             ir::frame_key(snap(scene::to_snapshot(*a)))==ir::frame_key(snap(scene::to_snapshot(*rounded))),
             "need unequal N1, equal projected IR");
     run(8,rounded,"same");
+
+    // Insert inactive and active records before an unchanged subsequence,
+    // delete the stroke after it and move the blocker. The active palette
+    // no longer has a one-to-one correspondence with selected draw slots.
+    scene::DescriptionBuilder shifted;
+    shifted.view(*a->view);
+    const auto& step=*a->overlay.front();
+    auto zero=*step.draws[1], extra=zero, moving=zero;
+    zero.opacity=0;
+    zero.entity=50;
+    extra.entity=60;
+    extra.placement[4]=-2.25;
+    moving.placement[4]=1.125;
+    shifted.overlay_step({zero,extra,*step.draws[0],moving,*step.draws[3]},step.header);
+    auto shifted_frame=shifted.finish();
+    Trial shift(1080,1,4096,true);
+    shift.step(false,0,0,*a,get,{},get,false);
+    auto shifted_result=shift.step(true,0,0,*shifted_frame,get,[&]{return a;},get,false);
+    for (auto& r:shifted_result) if (&r!=&shifted_result[Fresh])
+      require(r.tiles && r.grid==r.tiles && r.clears && r.c.overlaps &&
+              r.c.changed==3 && r.tiles<shifted_result[Fresh].tiles,"shift/clear assembly");
     std::cout << "description controls passed\n";
   }
 }

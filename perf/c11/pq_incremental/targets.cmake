@@ -15,14 +15,23 @@ string(REPLACE "struct StripBuilder::Impl" "struct LocalRows::Impl" slice "${sli
 string(REPLACE "double now_ms()" "[[maybe_unused]] double now_ms()" slice "${slice}")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/pq-rows.inc" CONTENT "${slice}\n};\n" @ONLY)
 
-add_executable(pq-corpus EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/corpus.cpp"
-                                         "${CMAKE_CURRENT_LIST_DIR}/rows.cpp")
-target_include_directories(pq-corpus PRIVATE "${CMAKE_BINARY_DIR}" "${t0}")
+add_library(pq-local-rows STATIC EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/rows.cpp")
+target_include_directories(pq-local-rows PRIVATE "${CMAKE_BINARY_DIR}" "${t0}")
+target_compile_options(pq-local-rows PRIVATE -Wall -Wextra -ffp-contract=off)
+target_link_libraries(pq-local-rows PUBLIC pld_render_tier0_overlay)
+
+# Private delivery probes can link this interface without either replay driver.
+add_library(pq-worker INTERFACE)
+target_link_libraries(pq-worker INTERFACE pq-local-rows pld_scene)
+target_include_directories(pq-worker INTERFACE "${CMAKE_CURRENT_LIST_DIR}")
+target_compile_options(pq-worker INTERFACE -ffp-contract=off)
+
+add_executable(pq-corpus EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/corpus.cpp")
 target_compile_options(pq-corpus PRIVATE -Wall -Wextra -ffp-contract=off)
-target_link_libraries(pq-corpus PRIVATE pld_eval pld_render_tier0_overlay)
+target_link_libraries(pq-corpus PRIVATE pld_eval pq-local-rows)
 set_target_properties(pq-corpus PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 add_executable(pq-description EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/description.cpp")
-target_compile_options(pq-description PRIVATE -Wall -Wextra -ffp-contract=off)
-target_link_libraries(pq-description PRIVATE pld_scene pld_render_tier0_overlay)
+target_compile_options(pq-description PRIVATE -Wall -Wextra)
+target_link_libraries(pq-description PRIVATE pq-worker)
 set_target_properties(pq-description PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

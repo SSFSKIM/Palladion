@@ -15,6 +15,8 @@ routes = ("stored unchanged hold local same absent source header keys all_change
           "old_budget new_budget overlap_budget dense").split()
 columns = ("shot pass variant positions legacy_differences ir_only ir_only_draws ir_only_segments "
            "ir_only_tiles used max_pointers").split() + routes + metrics
+assembly = "rows sweeps all_sweeps emitted packed".split()
+peaks = "max_workspace max_temp max_rank".split()
 
 
 def inputs(root, name):
@@ -30,7 +32,7 @@ def inputs(root, name):
     return a, b
 
 
-def reduce_shot(root, label, name, first, count, grid, out):
+def reduce_shot(root, label, name, first, count, grid, out, direct):
     cases = name == "cases"
     old, new = ([None]*8, [None]*8) if cases else inputs(root, name)
     end = first + count if count else len(old)
@@ -77,7 +79,16 @@ def reduce_shot(root, label, name, first, count, grid, out):
             check(pair == (description,key) and kind == row["kind"])
             route = row["route"]
             check(route in routes)
-            v = Counter({k:int(row[k]) for k in metrics+["used","pointers"]})
+            v = Counter({k:int(row[k]) for k in metrics+["used","pointers"]+(peaks if direct else [])})
+            check(direct == ("rows" in row))
+            if direct:
+                check(v["grid"] == v["tiles"])
+                if route == "local":
+                    check(0 < v["rows"] <= min(v["tiles"],270 if grid==8100 else 540))
+                    check(v["sweeps"] <= v["all_sweeps"] and v["packed"] <= v["emitted"])
+                    check(v["max_rank"] >= 8*((grid+31)//32) and v["max_workspace"])
+                else:
+                    check(not sum(v[k] for k in assembly+peaks))
             check(min(v.values()) >= 0 and v["used"] <= 4194304)
             if not cases:
                 check(v["used"] >= used[arm] if cold else v["used"] == used[arm])
@@ -101,7 +112,8 @@ def reduce_shot(root, label, name, first, count, grid, out):
                 if route in ("local","same"):
                     check((v["full"] == 0) == (arm == "consumer"))
                     check(v["tiles"] <= 4096 and v["clears"] <= v["tiles"])
-                    check(v["grid"] == (grid if route == "local" else 0))
+                    if not direct:
+                        check(v["grid"] == (grid if route == "local" else 0))
                     check(v["draws"] == v["changed"]+v["overlaps"])
                     check(not v["full_prep"] or v["tiles"] <= grid//4)
                 else:
@@ -126,6 +138,9 @@ def reduce_shot(root, label, name, first, count, grid, out):
             t[route] += 1
             t["used"] = max(t["used"], v["used"])
             t["max_pointers"] = max(t["max_pointers"], v["pointers"])
+            if direct:
+                for k in peaks:
+                    t[k] = max(t[k],v[k])
             for k in metrics:
                 t[k] += v[k]
     for (phase,arm), t in totals.items():
@@ -141,7 +156,11 @@ if __name__ == "__main__":
     p.add_argument("--count", type=int, default=0)
     p.add_argument("--height", type=int, choices=(1080,2160), default=1080)
     p.add_argument("--positions", type=Path, help="new private gzip CSV for independent comparison")
+    p.add_argument("--direct", action="store_true", help="check direct assembly; do not accept a dense local grid")
     args = p.parse_args()
+    if args.direct:
+        metrics.extend(assembly)
+        columns.extend(assembly+peaks)
     print(*columns, sep="\t")
     with gzip.open(args.positions,"xt",newline="") if args.positions else nullcontext() as f:
         out = csv.writer(f) if f else None
@@ -149,4 +168,5 @@ if __name__ == "__main__":
             out.writerow("name position old_description old_ir description ir kind route tiles draws "
                          "segments clears full_prep".split())
         for name in args.names:
-            reduce_shot(args.root,args.label,name,args.first,args.count,8100 if args.height==1080 else 32400,out)
+            reduce_shot(args.root,args.label,name,args.first,args.count,8100 if args.height==1080 else 32400,
+                        out,args.direct)

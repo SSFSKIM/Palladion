@@ -13,6 +13,8 @@ class LocalRows {
   LocalRows(const LocalRows&) = delete;
   LocalRows& operator=(const LocalRows&) = delete;
   StripBuffer assemble(const Plan& plan, Rows& stats);
+  StripBuffer assemble(const DisplayList& list, const std::vector<unsigned>& dirty, Rows& stats,
+                       const std::vector<uint64_t>* columns=nullptr);
   size_t workspace() const;
 
  private:

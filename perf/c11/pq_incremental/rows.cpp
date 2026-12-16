@@ -27,9 +27,14 @@ size_t LocalRows::workspace() const {
 }
 
 StripBuffer LocalRows::assemble(const Plan& plan, Rows& stats) {
+  require(plan.route == Route::Local, "not a local plan");
+  return assemble(plan.selected,plan.dirty,stats,&plan.columns);
+}
+
+StripBuffer LocalRows::assemble(const DisplayList& list, const std::vector<unsigned>& dirty, Rows& stats,
+                                const std::vector<uint64_t>* columns) {
   auto& z = *impl;
-  const auto& list = plan.selected;
-  require(plan.route == Route::Local && !plan.dirty.empty() && list.width % 64 == 0 &&
+  require(!dirty.empty() && list.width % 64 == 0 &&
           list.height % 4 == 0 && list.width <= 3840, "local survey domain");
   auto& pattern = standard_pattern();
   z.set_pattern(pattern);
@@ -39,42 +44,59 @@ StripBuffer LocalRows::assemble(const Plan& plan, Rows& stats) {
   z.HA = z.H = list.height;
   StripBuffer palette, patch;
   z.prepare(list, palette);
-  require(palette.paints.size() == plan.columns.size(), "active slots");
   z.flatten_all();
+  // A Worker subset can contain inactive records. Derive masks in the
+  // builder's actual active order from the control bounds flatten already
+  // computed. No extra path walk, correspondence or retained geometry.
+  std::vector<uint64_t> derived;
+  if (!columns) {
+    derived.reserve(z.n_items);
+    for (size_t i=0; i<z.n_items; ++i) {
+      const auto& b = z.items[i].bb;
+      uint64_t mask = ~uint64_t(0);
+      if (!b.empty() && b.x0 >= -16384 && b.x1 <= 16384 && b.y0 >= -16384 && b.y1 <= 16384) {
+        auto column = [&](float x) { return std::clamp(int(std::floor(x/64)),0,list.width/64); };
+        mask = Outline::mask(column(b.x0-1),column(b.x1+1+64));
+      }
+      derived.push_back(mask);
+    }
+    columns = &derived;
+  }
+  require(palette.paints.size() == columns->size(), "active slots");
   z.bucket_all();
   for (size_t i=0; i<z.n_items; ++i) patch.stats.segments += z.items[i].segs.size();
   for (auto& row : z.row_items) stats.total_sweeps += row.size();
 
   // Only the CPU origin map knows where these cells came from.
   patch.width = 64;
-  patch.height = 4*int(plan.dirty.size());
+  patch.height = 4*int(dirty.size());
   patch.tiles_x = 1;
-  patch.tiles_y = int(plan.dirty.size());
+  patch.tiles_y = int(dirty.size());
   patch.positions = pattern.positions;
   for (int j=0; j<4; ++j) patch.sample_bits |= uint32_t(pattern.bits[j]) << (8*j);
-  patch.tiles.reserve(4*plan.dirty.size());
+  patch.tiles.reserve(4*dirty.size());
   std::vector<unsigned> slots(palette.paints.size(), ~0u);
   if (z.scratch.empty()) z.scratch.resize(1);
   RowOut row;
   unsigned nx = list.width/64;
-  for (size_t k=0; k<plan.dirty.size();) {
-    unsigned r = plan.dirty[k]/nx;
+  for (size_t k=0; k<dirty.size();) {
+    unsigned r = dirty[k]/nx;
     uint64_t mask = 0;
     size_t end = k;
-    while (end < plan.dirty.size() && plan.dirty[end]/nx == r)
-      mask |= uint64_t(1) << (plan.dirty[end++]%nx);
+    while (end < dirty.size() && dirty[end]/nx == r)
+      mask |= uint64_t(1) << (dirty[end++]%nx);
 
     // Remove only whole draw-rows, never pieces. Keep all lateral winding
     // contributors of any draw whose box can reach a requested cell.
     auto& active = z.row_items.at(r);
-    std::erase_if(active, [&](int i) { return !(plan.columns[i] & mask); });
+    std::erase_if(active, [&](int i) { return !((*columns)[i] & mask); });
     ++stats.strips;
     stats.sweeps += active.size();
     z.process_row(int(r), z.scratch.front(), row);
     stats.emitted += row.cmds.size()/2;
     auto entry = row.entries.begin();
     for (; k<end; ++k) {
-      int col = int(plan.dirty[k]%nx);
+      int col = int(dirty[k]%nx);
       while (entry != row.entries.end() && entry->wt < col) ++entry;
       uint32_t h[4]{};  // explicit clear
       if (entry != row.entries.end() && entry->wt == col) {
@@ -87,7 +109,8 @@ StripBuffer LocalRows::assemble(const Plan& plan, Rows& stats) {
   }
   stats.grid = patch.tiles.size()/4;
   stats.temp = 4*(row.cmds.capacity()+row.data.capacity()+slots.capacity()) +
-               sizeof(RowOut::Entry)*row.entries.capacity() + sizeof(Paint)*palette.paints.capacity();
+               sizeof(RowOut::Entry)*row.entries.capacity() + sizeof(Paint)*palette.paints.capacity() +
+               sizeof(uint64_t)*derived.capacity();
   return patch;
 }
 }  // namespace palladion::pq
