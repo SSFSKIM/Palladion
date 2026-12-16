@@ -220,9 +220,11 @@ struct Worker::State {
   std::vector<std::uint32_t> inline_guess;  // the resources under path operations the last frame drew inline
   std::vector<std::uint32_t> rerun;
   // A frame's hops between its instants and what each runs again, asked of Varies back to back
-  // before the writer moves the scene through them (plan()); `hops_planned` of them hold this frame's.
+  // before the writer moves the scene through them (plan()), by the step each reaches: the first
+  // `hops_planned` hold this frame's, and one with nothing to ask (`asked` clear) is not taken.
   struct Hop {
     std::int64_t from = 0, to = 0;
+    bool asked = false;
     std::vector<std::uint32_t> run;
   };
   std::vector<Hop> hops;
@@ -350,28 +352,30 @@ struct Worker::State {
   /// instant to the first, then from each to the next. The queries read only Varies' tables, so
   /// asked together they keep them in cache, as a worker with a scene per step asked them, where
   /// asked as the writer reaches each step they follow the walk and the hash, which evict them.
-  /// advance() takes a hop's answer where it is the one it needs (the replay's hop back to t_0 is not).
+  /// advance() takes step k's answer where its ends are the hop it makes (the replay's hop back to
+  /// t_0 is not).
   void plan(std::span<const std::int64_t> times) {
     hops_planned = 0;
     if (o.varies->ever().empty() || times.empty()) return;
     using Clock = std::chrono::steady_clock;
     const auto v0 = Clock::now();
+    if (hops.size() < times.size()) hops.resize(times.size());
     std::int64_t from = own ? own->time : times[0];  // a scene made at t_0 needs no query to reach it
-    for (std::int64_t t : times) {
-      if (t == from) continue;
-      if (hops.size() <= hops_planned) hops.emplace_back();
-      Hop& h = hops[hops_planned++];
+    for (std::size_t k = 0; k < times.size(); ++k) {
+      Hop& h = hops[k];
       h.from = from;
-      h.to = t;
-      o.varies->steps(detail::Span::between(from, t), scratch, h.run);
-      from = t;
+      h.to = times[k];
+      h.asked = times[k] != from;
+      if (h.asked) o.varies->steps(detail::Span::between(from, times[k]), scratch, h.run);
+      from = times[k];
     }
+    hops_planned = times.size();
     counts.varies_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - v0).count());
   }
 
   /// The scene at instant t: made from the resident scene with every step that can vary run, or
   /// moved from its instant by the steps that can vary between the two; null when nothing can vary.
-  const Scene* advance(std::int64_t t) {
+  const Scene* advance(std::int64_t t, std::size_t k) {
     // Nothing can vary: every record and the whole overlay are resident, so nothing writes into
     // the scene and it serves every frame uncopied.
     if (o.varies->ever().empty()) return nullptr;
@@ -392,11 +396,7 @@ struct Worker::State {
     using Clock = std::chrono::steady_clock;
     const auto v0 = Clock::now();
     if (run_list == &rerun) {
-      for (std::size_t h = 0; h < hops_planned; ++h)
-        if (hops[h].from == own->time && hops[h].to == t) {
-          run_list = &hops[h].run;
-          break;
-        }
+      if (k < hops_planned && hops[k].asked && hops[k].from == own->time && hops[k].to == t) run_list = &hops[k].run;
       if (run_list == &rerun) o.varies->steps(detail::Span::between(own->time, t), scratch, rerun);
     }
     EvaluatedScene& sc = *own;
@@ -592,7 +592,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     if (ir::self_check())
       for (std::size_t k = 0; k < m; ++k) full.push_back(o.e->evaluate(times[k]));
     const auto step = [&](std::size_t k) -> const Scene* {
-      const Scene* sc = s.advance(times[k]);
+      const Scene* sc = s.advance(times[k], k);
       if (!sc) sc = &resident;
       if (ir::self_check())
         if (const std::string d = scene_difference(*sc, o.resident.nodes.size(), full[k], sc == &resident, o.inexact);
