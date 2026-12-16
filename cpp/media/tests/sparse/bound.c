@@ -6,6 +6,7 @@
 
 struct PQJoin {
     Session *file;
+    PQBank *bank;
     Slot *contexts[18];
     uint8_t digest[32];
     uint32_t group[18];
@@ -16,6 +17,7 @@ struct PQJoin {
 int pq_drop(PQJoin *job) {
     if (!job) return 0;
     for (int i=0; i<18; ++i) drop_slot(job->contexts[i]);
+    pq_bank_drop(job->bank);
     int rc = dispose(job->file);
     free(job);
     return rc;
@@ -69,7 +71,7 @@ static int relocate(uint8_t *dst, const uint8_t *old, int index, int rgb,
 
 int pq_emit(PQJoin *job, int i, int n, const uint32_t *ids, const uint32_t *source,
             const uint8_t *strip, int bytes) {
-    NEED(job && i == job->next && i<18 && n>0 && n<=18 && ids && source);
+    NEED(job && !job->bank && i == job->next && i<18 && n>0 && n<=18 && ids && source);
     for (int k=0; k<n; ++k) NEED(ids[k]<100 && (!k || ids[k]>ids[k-1]));
     if (i%CUT == 0) {
         memcpy(job->group, ids, n*sizeof(*ids));
@@ -133,8 +135,31 @@ fail:
     return __LINE__;
 }
 
+int pq_group(PQJoin *job, int grid, int capacity) {
+    NEED(job && !job->next && !job->bank);
+    return pq_bank_new(&job->bank, grid, job->file->rgb, capacity, 18);
+}
+
+int pq_group_emit(PQJoin *job, int i, int n, const uint32_t *ids, const uint32_t *source,
+                  int cells, const uint8_t *strip, int bytes, PQBankRow *row) {
+    NEED(job && job->bank && i == job->next && i < 18);
+    uint8_t *old;
+    int size;
+    int64_t pos;
+    NEED(!take(job->file, i, &old, &size, &pos));
+    const uint8_t *data;
+    int rc = pq_bank_packet(job->bank, i, old, size, n, ids, source, cells, strip, bytes, &data, row);
+    if (rc) return rc;
+    NEED(!emit(job->file, data, (int)(row->copied+row->replaced)));
+    job->copied += row->copied;
+    job->replaced += row->replaced;
+    ++job->next;
+    return 0;
+}
+
 int pq_finish(PQJoin *job) {
     NEED(job && job->next == 18);
+    if (job->bank) NEED(!pq_bank_finish(job->bank));
     for (int k=0; k<18; ++k)
         if (job->contexts[k]) NEED(!drain_slot(job->contexts[k]));
     uint8_t digest[32];

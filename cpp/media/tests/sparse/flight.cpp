@@ -216,9 +216,39 @@ struct WorkerFilm : FilmIO {
 #ifdef PLD_PRIVATE_BOUND
     using Digest = std::array<uint8_t,32>;
     std::vector<uint8_t> seedTruth;
-    Digest identity{};
+    struct Profile {
+        U grid, capacity, outer, middle, packets;
+    };
+    static constexpr std::array<Profile,3> profiles{{
+        {100,28,17,18,42}, {225,46,32,30,60}, {450,79,52,46,90}
+    }};
+    const bool grouped=std::getenv("PQ_BANK")!=nullptr;
+    auto arms() const { return std::span(profiles).first(grouped?3:1); }
+    auto folder(Profile p) const { return grouped ? root/std::to_string(p.grid) : root; }
 
-    void deliver_parts(const std::filesystem::path& path) {
+    // Controls only. Re-slice the common dense original, or encode a whole
+    // independently verified picture sequence to check compressed packets.
+    void full_encode(const std::filesystem::path& src,const std::filesystem::path& dst,U grid) {
+        auto result=media::run(media::pinnedTool("ffmpeg"),{
+            "-nostdin","-v","error","-xerror","-n","-filter_threads","1","-threads","1","-i",src.string(),
+            "-map","0:v:0","-fps_mode","passthrough","-threads","1","-c:v","ffv1","-level","3",
+            "-pix_fmt",rgb?"bgra":"yuv420p","-g","6","-slices",std::to_string(grid),"-slicecrc","1",dst.string()});
+        ASSERT_EQ(result.status,0) << result.err;
+    }
+
+    void deliver_parts(const std::filesystem::path& path,Profile arm) {
+        const auto out=folder(arm);
+        const auto seed=out/"worker-seed.mkv";
+        Digest identity{};
+        if (kernels) {
+            if (grouped) {
+                ASSERT_TRUE(std::filesystem::create_directory(out));
+                if (arm.grid==100) std::filesystem::create_hard_link(root/"worker-seed.mkv",seed);
+                else ASSERT_NO_FATAL_FAILURE(full_encode(root/"worker-seed.mkv",seed,arm.grid));
+            }
+            ASSERT_EQ(seedTruth.size(),32*n);
+            ASSERT_EQ(pq_check(seed.c_str(),rgb,seedTruth.data(),identity.data()),0);
+        }
         ir::Diagnostics diag;
         auto opened=scene::OpenedScene::open_file(path,diag);
         ASSERT_TRUE(opened);
@@ -229,15 +259,18 @@ struct WorkerFilm : FilmIO {
         Work work;
         std::string hex;
         PQJoin* raw=nullptr;
-        int rc=kernels ? pq_begin(&raw,(root/"worker-seed.mkv").c_str(),
-                                  (root/"pending.mkv").c_str(),rgb,identity.data()) : 0;
+        int rc=kernels ? pq_begin(&raw,seed.c_str(),
+                                  (out/"pending.mkv").c_str(),rgb,identity.data()) : 0;
         std::unique_ptr<PQJoin,decltype(&pq_drop)> job(raw,pq_drop);
         ASSERT_EQ(rc,0);
+        if (kernels && grouped) ASSERT_EQ(pq_group(job.get(),arm.grid,arm.capacity),0);
+        PQBankRow row{};
+        U calls=0, replaced=0;
         B visible=0, late=0, stored=0, peakPoints=0;
         for (U base=0; base<n; base+=cut) {
             std::array<std::shared_ptr<const scene::FrameDescription>,cut> frames;
             std::array<std::optional<direct_rows::Revision>,cut> revisions;
-            direct_rows::HistoryGrid used(100);
+            direct_rows::HistoryGrid used(arm.grid);
             const B prior=charges.points;
             for (U k=0;k<cut;++k) {
                 const U i=base+k;
@@ -259,7 +292,7 @@ struct WorkerFilm : FilmIO {
             }
             peakPoints=std::max<B>(peakPoints,charges.points-prior);
             const auto [ids,screen,source]=used.order();
-            ASSERT_EQ(ids.size(),base==cut ? 18u : 17u);
+            ASSERT_EQ(ids.size(),base==cut ? arm.middle : arm.outer);
             ASSERT_EQ(screen.size(),source.size());
             ASSERT_LE(screen.size()*4,d.facts().limits.maxTextureExtent);
             for (U k=0;k<cut;++k) {
@@ -284,8 +317,16 @@ struct WorkerFilm : FilmIO {
                 auto bytes=held->bytes();
                 ASSERT_EQ(bytes.size(),(rgb?1024:384)*rows.grid);
                 work.readback+=bytes.size();
-                if (kernels) ASSERT_EQ(pq_emit(job.get(),i,int(ids.size()),ids.data(),source.data(),
-                    reinterpret_cast<const uint8_t*>(bytes.data()),int(bytes.size())),0);
+                if (kernels) {
+                    auto data=reinterpret_cast<const uint8_t*>(bytes.data());
+                    if (grouped) {
+                        ASSERT_EQ(pq_group_emit(job.get(),i,int(ids.size()),ids.data(),source.data(),
+                            int(source.size()),data,int(bytes.size()),&row),0) << i;
+                        calls+=row.packets;
+                        replaced+=row.relocated;
+                    } else ASSERT_EQ(pq_emit(job.get(),i,int(ids.size()),ids.data(),source.data(),
+                                             data,int(bytes.size())),0);
+                }
                 revisions[k].reset();
                 frames[k].reset();
             }
@@ -297,15 +338,21 @@ struct WorkerFilm : FilmIO {
             ASSERT_EQ(pq_drop(job.release()),0);
         }
         ASSERT_EQ(charges.attempted,n);
-        std::cout << "bound descriptions=" << n << " visible=" << visible << " changed=" << charges.changed
+        std::cout << "bound grid=" << arm.grid << " descriptions=" << n << " visible=" << visible << " changed=" << charges.changed
                   << " pending=" << stored << " overlaps=" << late << " probes=" << charges.probes
                   << " peakChangedPoints=" << peakPoints << " gathered=" << charges.gathered
                   << " headers=" << work.headers << " segments=" << work.built
                   << " readback=" << work.readback << std::endl;
-        // Full histories of 17, 18 and 17 slots, not individual dirty
-        // cells or one common atlas with 18 for every part.
-        EXPECT_EQ(work.headers,81u*6*(17+18+17));
-        EXPECT_EQ(work.readback,(rgb?1024u:384u)*81*6*(17+18+17));
+        const U histories=cut*(2*arm.outer+arm.middle);
+        EXPECT_EQ(work.headers,histories*(8100/arm.grid));
+        EXPECT_EQ(work.readback,(rgb?1024u:384u)*work.headers);
+        if (kernels && grouped) {
+            EXPECT_EQ(replaced,histories);
+            EXPECT_EQ(calls,arm.packets);
+            std::cout << "bank grid=" << arm.grid << " packets=" << calls << " relocated=" << replaced
+                      << " contexts=" << row.contexts << " resident=" << row.resident_slices
+                      << " buffer=" << row.buffer_capacity << std::endl;
+        }
         EXPECT_LT(work.built,413341u); // full-expansion control
         EXPECT_EQ(work.decoderStarts,0u);
         if (kernels) EXPECT_FALSE(std::filesystem::exists(root/"atlas.raw"));
@@ -531,11 +578,12 @@ struct WorkerFilm : FilmIO {
                 ASSERT_FALSE(std::getenv("PQ_ATLAS") || std::getenv("PQ_WORKER_CUT"));
                 if (seed) {
                     ASSERT_NO_FATAL_FAILURE(deliver(dir/"physics.pldn",true));
-                    if (kernels) {
-                        ASSERT_EQ(seedTruth.size(),32*n);
-                        ASSERT_EQ(pq_check((root/"worker-seed.mkv").c_str(),rgb,seedTruth.data(),identity.data()),0);
+                } else {
+                    for (auto arm:arms()) {
+                        SCOPED_TRACE(arm.grid);
+                        ASSERT_NO_FATAL_FAILURE(deliver_parts(dir/"physics-edit.pldn",arm));
                     }
-                } else ASSERT_NO_FATAL_FAILURE(deliver_parts(dir/"physics-edit.pldn"));
+                }
             } else
 #endif
             {
@@ -569,12 +617,26 @@ struct WorkerFilm : FilmIO {
                 for (auto& h : hashes) expectedFile << h << '\n';
                 expectedFile.close();
                 ASSERT_TRUE(expectedFile);
-                Digest edit{};
                 ASSERT_EQ(truth.size(),32*n);
-                ASSERT_EQ(pq_check((root/"pending.mkv").c_str(),rgb,truth.data(),edit.data()),0);
-                std::filesystem::create_hard_link(root/"pending.mkv",root/"worker-edit.mkv");
-                ASSERT_TRUE(std::filesystem::remove(root/"pending.mkv"));
-                continue; // Additional independent packet/part control: check_bound.py.
+                for (auto arm:arms()) {
+                    SCOPED_TRACE(arm.grid);
+                    auto out=folder(arm);
+                    auto candidate=out/"pending.mkv";
+                    Digest edit{};
+                    ASSERT_EQ(pq_check(candidate.c_str(),rgb,truth.data(),edit.data()),0);
+                    if (grouped) {
+                        auto full=out/"full.mkv";
+                        ASSERT_NO_FATAL_FAILURE(full_encode(candidate,full,arm.grid));
+                        Files actual,control;
+                        ASSERT_NO_FATAL_FAILURE(packets(candidate.string(),n,actual));
+                        ASSERT_NO_FATAL_FAILURE(packets(full.string(),n,control));
+                        ASSERT_EQ(actual,control);
+                        ASSERT_NO_FATAL_FAILURE(verify_info(candidate.string(),width,height,clip.rate,n,rgb));
+                    }
+                    std::filesystem::create_hard_link(candidate,out/"worker-edit.mkv");
+                    ASSERT_TRUE(std::filesystem::remove(candidate));
+                }
+                continue;
             }
 #endif
             if (std::getenv("PQ_ATLAS") && !seed) {
@@ -824,6 +886,7 @@ struct Film : FilmIO {
 };
 
 TEST(JoinedFile, Flight) {
+    if (std::getenv("PQ_BANK")) ASSERT_TRUE(std::getenv("PQ_WORKER") && std::getenv("PQ_BOUND"));
 #ifndef PLD_PRIVATE_WORKER
     ASSERT_FALSE(std::getenv("PQ_WORKER")) << "PQ_WORKER requires -DPLD_PRIVATE_WORKER=ON";
 #endif

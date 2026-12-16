@@ -288,7 +288,7 @@ reads the raw atlas; it does not exercise the new C++ producer.
 
 ```sh
 p=cpp/media/tests/sparse
-cc -std=c11 -O2 -Wall -Wextra -Werror -shared -fPIC "$p/bound.c" \
+cc -std=c11 -O2 -Wall -Wextra -Werror -shared -fPIC "$p/bound.c" "$p/packet_bank.c" \
   -o "$scratch/direct.so" $(pkg-config --cflags --libs libavformat libavcodec libavutil)
 python3 -IB "$p/inline_control.py" "$scratch/direct.so" "$pair"
 ```
