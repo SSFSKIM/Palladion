@@ -2,12 +2,17 @@
 for the timeline: member progress of whole-frame lagged groups whose members animate
 different objects; the state of one object under two members of a Succession).
 
-    ~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/timeline.py
+    <the pinned release's python> -I tests/parity/generators/timeline.py
 
-Each case is a program of `tests/parity/programs.py` that builds the animation named by
-`play`, then a run of it as `Scene.play` runs one, at 30 fps for `frames` frames, a whole
-number: `begin()`, then `interpolate(k / frames)` for frame k = 0 .. frames - 1, then
-`finish()` (frame `frames`, the next leaf's first, shows the end state).
+Each case is a program of `tests/parity/programs.py`, run inside a `manim.Scene`'s
+`construct`, that builds the animation named by `play`; the release's own `Scene.play`
+then plays it at 30 fps for `frames` frames, a whole number, so nothing of its loop is
+stood in for: each frame's `update_to_time` runs every animation's `update_mobjects`
+(the copies a play makes, with their updaters), then its `interpolate`, then the scene's
+updaters (a suspended mobject's skipped); then the finish, the clean-up and the scene's
+last update. A read is taken after each frame's `update_to_time` and once after `play`
+returns (frame `frames`, the next leaf's first, shows the end state). The loop is the
+shared one's (`_scene_loop.py`, `_settle`: a dry run on a small frame).
 
 - `kind: "members"`: the subjects are `Subject()`s and each member a `Probe` of one,
   which records the progress its group last gave it (`interpolate`'s argument). `results`
@@ -15,10 +20,10 @@ number: `begin()`, then `interpolate(k / frames)` for frame k = 0 .. frames - 1,
 - `kind: "object"`: `results` is the control points of the object `record` names at each
   frame, (frames + 1) × points × 3.
 - `kind: "updated"`: as "object", for `f`, a square kept above `lead` by an updater
-  (`Follow(f, lead)`); after each `interpolate` the updaters of `f` run, as
-  `Scene.update_mobjects` runs them after the animations each frame and once more after
-  the finish (a suspended mobject's are skipped), so the frames show when Manim suspends
-  and resumes them.
+  (`Follow(f, lead)`), with `f` and `lead` on the scene before the play. The frames show
+  what the release draws where it suspends and resumes `f`'s updaters, the copies its
+  play makes of `f` running theirs included (a copy is made before the suspension, so
+  its updater is live: the transform's target follows `lead` each frame).
 
 The namespace a program sees is Manim's, plus `Subject` (a `Mobject`), `Probe`,
 `ProbeMap(group, **kw)` (a `LaggedStartMap` of probes over `group`), `rate_<name>()`,
@@ -44,6 +49,7 @@ import numpy as np  # noqa: E402
 
 import manim  # noqa: E402
 from _golden import f64, write  # noqa: E402
+from _scene_loop import _settle  # noqa: E402
 from programs import run as run_program  # noqa: E402
 
 FPS = 30
@@ -169,66 +175,59 @@ CASES = [
 ]
 
 
-def play(anim, frames: int, sample, updated=()) -> list:
-    """Manim's play of `anim` as `Scene.play` steps it (`get_time_progression`: a frame at
-    each t of `np.arange(0, run_time, 1 / fps)`, at progress t / run_time), then its
-    finish: `sample()` after each. A run time whose float stepping gives Manim a frame
-    count other than run_time · fps is refused: Palladion's counts are exact, so such a
-    case would compare different frames."""
-    out = []
-    stack = [anim]
-    while stack:  # no scene: a Succession begins its members against none
-        a = stack.pop()
-        if isinstance(a, manim.Succession):
-            a.scene = None
-        stack.extend(getattr(a, "animations", []))
-    times = np.arange(0, anim.run_time, 1 / FPS)
-    if len(times) != frames:
-        sys.exit(f"Manim steps a run of {anim.run_time} s at {FPS} fps in {len(times)} frames, not {frames}: "
-                 "choose a run time whose float stepping is exact")
-    anim.begin()
-    last = 0.0
-    for t in times:
-        anim.interpolate(t / anim.run_time)
-        for m in updated:
-            m.update(t - last)
-        last = t
-        out.append(sample())
-    anim.finish()
-    for m in updated:  # Scene.play_internal's update_mobjects(0) after the finish
-        m.update(0)
-    out.append(sample())
+def played(name: str, kind: str, steps: list, target: str, frames: int) -> dict:
+    """One case played by the release's own `Scene.play` (the module's docstring)."""
+    import tempfile
+
+    out: dict = {}
+
+    class Loop(manim.Scene):
+        def construct(self):
+            objs = run_program(steps, namespace(), manim.ManimColor, lambda step, v: None)
+            anim = manim.animation.animation.prepare_animation(objs[target])
+            if abs(anim.run_time * FPS - frames) > 1e-9:
+                sys.exit(f"{name}: a run of {anim.run_time} s is {anim.run_time * FPS} frames at {FPS} fps, "
+                         f"not {frames}")
+            if kind == "members":
+                probes = _probes(anim)
+                out["probes"] = [next((k for k, v in objs.items() if v is p), f"member{i}")
+                                 for i, p in enumerate(probes)]
+                self._sample = lambda: [p.last for p in probes]
+            else:
+                record = "f" if kind == "updated" else "sq"
+                self.add(*[objs[n] for n in (("f", "lead") if kind == "updated" else ("sq",))])
+                out["record"] = record
+                self._sample = lambda: np.array(objs[record].points)
+            self._rows = []
+            self.play(anim)
+            self._rows.append(self._sample())  # after `play` returns: finish, clean-up, the last update
+            out["rows"] = self._rows
+
+        def update_to_time(self, t):
+            super().update_to_time(t)
+            self._rows.append(self._sample())
+
+    with tempfile.TemporaryDirectory() as media:
+        _settle(media)
+        Loop().render()
+    if len(out["rows"]) != frames + 1:
+        sys.exit(f"{name}: the release stepped {len(out['rows']) - 1} frames, not {frames}: choose a run time whose "
+                 "float stepping is exact (Palladion's counts are exact, so such a case would compare other frames)")
     return out
 
 
 def main() -> None:
     cases = []
-    ns = namespace()
     for name, kind, steps, target, frames in CASES:
-        objs = run_program(steps, ns, manim.ManimColor, lambda step, v: None)
-        anim = objs[target]
-        anim = manim.animation.animation.prepare_animation(anim)
-        if abs(anim.run_time * FPS - frames) > 1e-9:
-            sys.exit(f"{name}: a run of {anim.run_time} s is {anim.run_time * FPS} frames at {FPS} fps, not {frames}")
+        got = played(name, kind, steps, target, frames)
         case = {"name": name, "kind": kind, "steps": steps, "play": target, "frames": frames, "fps": FPS}
         if kind == "members":
-            names = [k for k, v in objs.items() if isinstance(v, Probe)]
-            group_probes = _probes(anim)
-            case["probes"] = [next(k for k, v in objs.items() if v is p) if any(v is p for v in objs.values())
-                              else f"member{i}" for i, p in enumerate(group_probes)]
-            rows = play(anim, frames, lambda: [p.last for p in group_probes])
-            case["results"] = f64(np.array(rows, dtype=float))
-            del names
-        elif kind == "updated":
-            case["record"] = "f"
-            rows = play(anim, frames, lambda: np.array(objs["f"].points), updated=[objs["f"]])
-            case["results"] = f64(np.array(rows, dtype=float))
+            case["probes"] = got["probes"]
         else:
-            case["record"] = "sq"
-            rows = play(anim, frames, lambda: np.array(objs["sq"].points))
-            case["results"] = f64(np.array(rows, dtype=float))
+            case["record"] = got["record"]
+        case["results"] = f64(np.array(got["rows"], dtype=float))
         cases.append(case)
-    print(write("timeline", cases, __file__))
+    print(write("timeline", cases, __file__, loop="Scene.play"))
 
 
 def _probes(anim) -> list:
