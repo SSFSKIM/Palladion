@@ -144,7 +144,7 @@ void register_run_kinds(Registry& r) {
     Implementation i = impl("t.rcost", "t.rcost", "", rgba, [](std::span<const NodeShape>, const PlanContext&) {
       Fragment f;
       f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{Cost::Fs{1'000'000'000}, Cost::Fs{1'000'000'000}, {{"items", Cost::Fs{100'000'000}}}};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(1'000'000'000), {{"items", Cost::Fs::fs(100'000'000)}}};
       return f;
     });
     i.exec.regional = true;
@@ -170,9 +170,9 @@ void register_run_kinds(Registry& r) {
       f.slots = {bytes("partials")};
       f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
                   pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{Cost::Fs{1'000'000'000}, Cost::Fs{10'000'000'000}, {}};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
       f.passes[0].cut = CutAxis{"items", 8, 1};
-      f.passes[1].cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
+      f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       return f;
     });
     i.exec.record = capture();
@@ -199,10 +199,10 @@ void register_run_kinds(Registry& r) {
       f.slots = {bytes("partials")};
       f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
                   pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{Cost::Fs{1'000'000'000}, Cost::Fs{10'000'000'000}, {}};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
       f.passes[0].cost->dispatches = s[0].param("declared")->u;
       f.passes[0].cut = CutAxis{"items", 8, 1};
-      f.passes[1].cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
+      f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       return f;
     });
     i.exec.record = [](RecordContext& c) {
@@ -234,8 +234,8 @@ void register_run_kinds(Registry& r) {
     Implementation i = impl("t.depth", "t.depth", "", rgba, [](std::span<const NodeShape> s, const PlanContext&) {
       Fragment f;
       f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{Cost::Fs{std::uint64_t(s[0].param("fixed_us")->u) * 1'000'000'000}, {},
-                              {{"depth", Cost::Fs{1'000'000}}}};
+      f.passes[0].cost = Cost{Cost::Fs::fs(std::uint64_t(s[0].param("fixed_us")->u) * 1'000'000'000), {},
+                              {{"depth", Cost::Fs::fs(1'000'000)}}};
       f.passes[0].cost->dispatches = s[0].param("declared")->u;
       return f;
     });
@@ -269,9 +269,9 @@ void register_run_kinds(Registry& r) {
       f.passes = {pass("draw", gpu::PassKind::Render, {use(SlotRef::own(0), W, gpu::kStageColorTarget)}),
                   pass("resolve", gpu::PassKind::Compute,
                        {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = bare ? std::nullopt : std::optional<Cost>(Cost{Cost::Fs{1'000'000'000}, Cost::Fs{100'000'000'000}, {}});
+      f.passes[0].cost = bare ? std::nullopt : std::optional<Cost>(Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(100'000'000'000), {}});
       if (!bare) f.passes[0].cut = CutAxis{"items", 1, std::nullopt};
-      f.passes[1].cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
+      f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       return f;
     });
     i.exec.record = capture();
@@ -290,7 +290,7 @@ void register_run_kinds(Registry& r) {
     Implementation i = impl("t.rbytes", "t.rbytes", "", {"t.readback8", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
       Fragment f;
       f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{Cost::Fs{1'000'000'000}, Cost::Fs{1'000'000'000}, {}};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(1'000'000'000), {}};
       return f;
     });
     i.exec.regional = true;
@@ -1021,7 +1021,7 @@ TEST(RecordsRuns, AMixedGroupsRegionalMemberThatWritesRecordsIsNeverCutByRows) {
     Implementation i = impl("t.rrec.mixed", regional ? "rmix.rows" : "rmix.plain", "rmix", {"t.rrows", "", {}},
                             [](std::span<const NodeShape> s, const PlanContext& c) {
                               Fragment f = generic(s, c);
-                              f.passes[0].cost = Cost{Cost::Fs{1'000'000'000}, Cost::Fs{1'000'000'000}, {}};  // 1 us and 1 us a row
+                              f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(1'000'000'000), {}};  // 1 us and 1 us a row
                               return f;
                             });
     i.exec.regional = regional;
@@ -1235,13 +1235,13 @@ void register_cut_write_kinds(Registry& r) {
       f.slots = {bytes("partials")};
       f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
                   pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{Cost::Fs{1'000'000'000}, Cost::Fs{10'000'000'000}, {}};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
       f.passes[0].cut = CutAxis{"items", 8, 1};
-      f.passes[1].cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
+      f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       if (fixup) {
         f.passes.insert(f.passes.begin() + 1,
                         pass("fixup", gpu::PassKind::Compute, {use(SlotRef::own(0), gpu::Access::ReadWrite, kC)}));
-        f.passes[1].cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
+        f.passes[1].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
         f.passes[0].cut = CutAxis{"items", 8, 2};
       }
       return f;
@@ -1758,7 +1758,7 @@ TEST(DispatchBound, AShadowProductionIsJudgedInPartsAtItsOwnSplitNotTheStoredOne
   Implementation i = impl("t.rshadow", "t.rshadow", "", {"t.readback8", "t.ids", {}},
                           [](std::span<const NodeShape> s, const PlanContext& c) {
                             Fragment f = generic(s, c);
-                            f.passes[0].cost = Cost{Cost::Fs{1'000'000'000}, Cost::Fs{1'000'000'000}, {}};  // 1 us and 1 us a row
+                            f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(1'000'000'000), {}};  // 1 us and 1 us a row
                             f.capacities = {"n"};
                             return f;
                           });
@@ -1970,8 +1970,8 @@ TEST(DispatchBound, AnIndirectDispatchPerBandIsEstimatedOncePerBandAtItsDeclared
                        {use(SlotRef::own(0), R, gpu::kStageIndirect), use(SlotRef::input(0), R, kC),
                         use(SlotRef::output(), W, kC, 0, true)},
                        Axis::Band)};
-      f.passes[0].cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
-      f.passes[1].cost = Cost{Cost::Fs{2'000'000'000}, {}, {{"page", Cost::Fs{10'000'000}}}};  // 2 us, and 10 ns a texel of its band's page
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+      f.passes[1].cost = Cost{Cost::Fs::fs(2'000'000'000), {}, {{"page", Cost::Fs::fs(10'000'000)}}};  // 2 us, and 10 ns a texel of its band's page
       return f;
     });
     i.exec.record = capture();
@@ -2264,8 +2264,8 @@ TEST(DispatchBound, TimeEachPassBracketsEachTemplatesDispatchesOnceAndTheEmptyPa
       const Work& work = m->instance().works[s.work];
       const PassCut& c = work.cuts[s.tmpl];
       const std::vector<std::uint64_t> cols = c.charged(s.units);
-      std::uint64_t priced = c.fixed.value * cols[0] + c.unit.value * cols[1];
-      for (std::size_t k = 0; k < c.terms.size(); ++k) priced += c.terms[k].coefficient.value * cols[2 + k];
+      std::uint64_t priced = c.fixed.value() * cols[0] + c.unit.value() * cols[1];
+      for (std::size_t k = 0; k < c.terms.size(); ++k) priced += c.terms[k].coefficient.value() * cols[2 + k];
       EXPECT_EQ(priced, 1000 * s.estimate_ps) << work.implementation << " " << s.tmpl;
       EXPECT_EQ(c.charged(s.units, 1)[0], 1u);
     }
@@ -2282,9 +2282,9 @@ TEST(DispatchBound, APerDispatchCountsColumnIsItsDepthTimesTheDispatches) {
   PassCut c;
   c.axis = PassCut::Axis::Own;
   c.extent = 100;
-  c.fixed = Cost::Fs{1'000'000};
+  c.fixed = Cost::Fs::fs(1'000'000);
   c.dispatches = 3;
-  c.terms = {{Cost::Fs{1'000'000}, 5'010, 5'010, true}, {Cost::Fs{7'000}, 100, 1, false}};
+  c.terms = {{Cost::Fs::fs(1'000'000), 5'010, 5'010, true}, {Cost::Fs::fs(7'000), 100, 1, false}};
   for (const std::uint64_t units : {1u, 35u}) {
     EXPECT_EQ(c.charged(units), (std::vector<std::uint64_t>{3, units, 3 * 5'010, units})) << units;
     EXPECT_EQ(c.charged(units, 1), (std::vector<std::uint64_t>{1, units, 5'010, units})) << units;
@@ -2392,18 +2392,18 @@ TEST(PassCutEstimate, FemtosecondsAreSummedBeforeCeilingToPicoseconds) {
   using palladion::graph::PassCut;
   PassCut c;
   c.axis = PassCut::Axis::Own;
-  c.fixed = Cost::Fs{125};
-  c.unit = Cost::Fs{100};
+  c.fixed = Cost::Fs::fs(125);
+  c.unit = Cost::Fs::fs(100);
   c.dispatches = 2;
-  c.terms = {{Cost::Fs{75}, 3, 3, false}, {Cost::Fs{50}, 4, 4, true}};
+  c.terms = {{Cost::Fs::fs(75), 3, 3, false}, {Cost::Fs::fs(50), 4, 4, true}};
   EXPECT_EQ(c.single(2), 1u);
   EXPECT_EQ(c.at(2), 2u);
   c.swept = {{}, {true, 1, 1}};
-  c.provisional = PassCut::Provisional{Cost::Fs{600}, Cost::Fs{400}, {{Cost::Fs{1}, 3, 3, false}, {{}, 4, 4, true}}};
+  c.provisional = PassCut::Provisional{Cost::Fs::fs(600), Cost::Fs::fs(400), {{Cost::Fs::fs(1), 3, 3, false}, {{}, 4, 4, true}}};
   EXPECT_EQ(c.at(2), 3u) << "2003 fs outside the swept range";
   // More than 64 bits in fs is not yet saturation in ps.
   c = PassCut{};
-  c.fixed = Cost::Fs{std::numeric_limits<std::uint64_t>::max()};
+  c.fixed = Cost::Fs::fs(std::numeric_limits<std::uint64_t>::max());
   c.dispatches = 100;
   EXPECT_EQ(c.at(1), 1'844'674'407'370'955'162ull);
 }
@@ -2414,7 +2414,7 @@ TEST(PassCutEstimate, AFlaggedCountTimesItsDispatchesSaturates) {
   using palladion::graph::Cost;
   palladion::graph::PassCut c;
   c.dispatches = 4;
-  c.terms.push_back({Cost::Fs{std::uint64_t(1) << 63}, std::uint64_t(1) << 63, std::uint64_t(1) << 63, true});
+  c.terms.push_back({Cost::Fs::fs(std::uint64_t(1) << 63), std::uint64_t(1) << 63, std::uint64_t(1) << 63, true});
   EXPECT_EQ(c.at(1), std::numeric_limits<std::uint64_t>::max());
   EXPECT_EQ(c.single(1), std::numeric_limits<std::uint64_t>::max());
   c.terms.back().per_dispatch = false;
@@ -2422,6 +2422,6 @@ TEST(PassCutEstimate, AFlaggedCountTimesItsDispatchesSaturates) {
   // Several saturated terms summed stay saturated.
   c.terms.push_back(c.terms.back());
   c.terms.back().per_dispatch = true;
-  c.fixed = Cost::Fs{std::numeric_limits<std::uint64_t>::max()};
+  c.fixed = Cost::Fs::fs(std::numeric_limits<std::uint64_t>::max());
   EXPECT_EQ(c.at(1), std::numeric_limits<std::uint64_t>::max());
 }

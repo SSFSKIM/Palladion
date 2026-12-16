@@ -207,7 +207,7 @@ TEST(CalibrateIo, AFullRankComparisonIsNeverACost) {
   }
   EXPECT_NE(c.provenance, Cost::Provenance::Calibrated);
   EXPECT_NE(c.envelope.provenance, Cost::Provenance::Calibrated);
-  EXPECT_EQ(c.envelope.fixed.value, 0u);
+  EXPECT_EQ(c.envelope.fixed.value(), 0u);
   EXPECT_TRUE(c.envelope.counts.empty());
   EXPECT_EQ(c.refusal, "a comparison, not a Cost");
   for (const std::string& l : c.lines) {

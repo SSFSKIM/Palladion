@@ -891,9 +891,9 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   // ---- The result ----------------------------------------------------------------------------------------------
   for (const TermFit& f : out.fit) {
     if (f.calibrated) out.varied.push_back(f.name);
-    if (f.name == "fixed") out.envelope.fixed = Cost::Fs{f.envelope_fs};
-    else if (f.name == "unit") out.envelope.unit = Cost::Fs{f.envelope_fs};
-    else if (f.envelope_fs) out.envelope.counts.push_back({f.name, Cost::Fs{f.envelope_fs}});
+    if (f.name == "fixed") out.envelope.fixed = Cost::Fs::fs(f.envelope_fs);
+    else if (f.name == "unit") out.envelope.unit = Cost::Fs::fs(f.envelope_fs);
+    else if (f.envelope_fs) out.envelope.counts.push_back({f.name, Cost::Fs::fs(f.envelope_fs)});
   }
   for (const std::string& why : provisional) out.refusal += (out.refusal.empty() ? "" : "; ") + why;
   out.provenance = provisional.empty() ? Cost::Provenance::Calibrated : Cost::Provenance::Provisional;

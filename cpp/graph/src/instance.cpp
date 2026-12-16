@@ -3024,10 +3024,10 @@ U price(Cost::Fs fixed, Cost::Fs unit, const std::vector<PassCut::Term>& terms,
     return swept && k < swept->size() && (*swept)[k].ranged ? std::max<U>(v, U((*swept)[k].min)) : v;
   };
   const U fixed_times = total ? lift(0, U(times)) : U(times);
-  U t = cap_fs(cap_fs(fixed_times * U(fixed.value)) + cap_fs(U(unit.value) * lift(1, U(units))));
+  U t = cap_fs(cap_fs(fixed_times * U(fixed.value())) + cap_fs(U(unit.value()) * lift(1, U(units))));
   for (std::size_t i = 0; i < terms.size(); ++i) {
     const PassCut::Term& x = terms[i];
-    U term = cap_fs(U(x.coefficient.value) * lift(2 + i, count_column(x, units)));
+    U term = cap_fs(U(x.coefficient.value()) * lift(2 + i, count_column(x, units)));
     if (x.per_dispatch) term = cap_fs(term * U(times));
     t = cap_fs(t + term);
   }

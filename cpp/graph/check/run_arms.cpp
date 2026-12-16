@@ -241,11 +241,11 @@ std::uint64_t stage_pixel_ps(const RunStage& s, std::uint64_t texel_ps) {
 std::uint64_t costliest_row_ns(const RunChain& ch, std::uint32_t width, std::uint64_t texel_ps) {
   std::uint64_t most = 0;
   for (const RunStage& s : ch.stages) most = std::max(most, stage_pixel_ps(s, texel_ps));
-  return (placeholder_cost().fixed.value / 1000 + std::uint64_t(width) * most) / 1000;
+  return (placeholder_cost().fixed.value() / 1000 + std::uint64_t(width) * most) / 1000;
 }
 std::uint64_t whole_non_regional_ns(std::uint32_t width, std::uint32_t height) {
   const Cost c = placeholder_cost();
-  return (c.fixed.value + std::uint64_t(width) * height * c.counts.at(0).price.value) / 1'000'000;
+  return (c.fixed.value() + std::uint64_t(width) * height * c.counts.at(0).price.value()) / 1'000'000;
 }
 
 /// The bound the time-cut arms run at, derived from the estimates: room for two rows of the chain's costliest stage at

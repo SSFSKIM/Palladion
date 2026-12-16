@@ -68,7 +68,7 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
     const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
     const U bytes = what == View ? 92 : what == Overlay ? 20 : 32;
     const U texel_fs = !apple && what == Capture ? 19'000'000 : 10'000 * bytes;
-    p.cost = Cost{Cost::Fs{apple ? 6'500'000'000ull : 8'000'000'000ull}, {}, {{std::string(kTexels), Cost::Fs{texel_fs}}}};
+    p.cost = Cost{Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull), {}, {{std::string(kTexels), Cost::Fs::fs(texel_fs)}}};
     if (what == Capture) p.uses.push_back({SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute});
     p.uses.push_back({SlotRef::output(), gpu::Access::Write, gpu::kStageCompute});
     if (nodes[0].ids) p.uses.push_back({SlotRef::output(Port::Ids), gpu::Access::Write, gpu::kStageCompute});

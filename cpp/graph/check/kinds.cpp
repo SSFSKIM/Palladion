@@ -159,7 +159,7 @@ UseTemplate use(SlotRef s, Access a, std::uint32_t stages, std::uint16_t parts =
 /// a whole pass is estimated at about 4.2 ms, under apple_tile's default bound of 8 ms, so no existing arm is cut.
 }  // namespace
 
-Cost placeholder_cost() { return Cost{Cost::Fs{10'000'000'000}, {}, {{std::string(kTexels), Cost::Fs{500'000}}}}; }
+Cost placeholder_cost() { return Cost{Cost::Fs::fs(10'000'000'000), {}, {{std::string(kTexels), Cost::Fs::fs(500'000)}}}; }
 
 namespace {
 
@@ -980,7 +980,7 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
   // measured: graph-check's time-cut arms raise it so that the time rule cuts these stages and nothing else). None is
   // the declared table (kinds.h), where g.run.filter on apple_tile takes its Calibrated row instead.
   const bool declared = !declared_texel_ps;
-  const Cost::Fs texel{declared_texel_ps.value_or(kPlaceholderTexelPs) * 1000};
+  const auto texel = Cost::Fs::fs(declared_texel_ps.value_or(kPlaceholderTexelPs) * 1000);
   const auto costed = [texel](Fragment f) {
     for (PassTemplate& p : f.passes)
       if (p.cost) p.cost->counts = {{std::string(kTexels), texel}};
@@ -1090,10 +1090,10 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
                 Cost::Terms{p.cost->fixed,
                             p.cost->unit,
                             {{std::string("taps"), texel}, {std::string(kTexels), {}}, {std::string("depth"), {}}}};
-            p.cost->fixed = Cost::Fs{4'489'641'000};
+            p.cost->fixed = Cost::Fs::fs(4'489'641'000);
             p.cost->unit = {};
-            p.cost->counts = {{"taps", Cost::Fs{21'000}}, {std::string(kTexels), Cost::Fs{166'000}},
-                               {"depth", Cost::Fs{190'508'000}}};
+            p.cost->counts = {{"taps", Cost::Fs::fs(21'000)}, {std::string(kTexels), Cost::Fs::fs(166'000)},
+                               {"depth", Cost::Fs::fs(190'508'000)}};
             p.cost->swept = {{"fixed", 1, 1},
                              {"taps", 320, 170'035'200},
                              {std::string(kTexels), 160, 2'073'600},
@@ -1297,7 +1297,7 @@ void register_lifetime(Registry& r) {
       f.slots = {staging};
       f.passes = {pass("stage", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
                   pass("unstage", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
-      f.passes[0].cost = Cost{Cost::Fs{1'000'000'000}, Cost::Fs{10'000'000}, {}};
+      f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000), {}};
       f.passes[0].cut = CutAxis{"records", 64, std::nullopt};
       return f;
     };
@@ -1393,11 +1393,11 @@ void register_recycle(Registry& r, bool declare) {
       for (std::uint32_t k = 0; k < 4; ++k) render.push_back(use(SlotRef::output(Port::Main, k), W, kC));
       PassTemplate p0 = pass("render", gpu::PassKind::Compute, std::move(render));
       const std::uint64_t fs = cut ? 50'000'000 : 2'000'000;
-      p0.cost = Cost{Cost::Fs{1'000'000'000}, Cost::Fs{cut ? fs : 0}, {{"pixels", Cost::Fs{cut ? 0 : fs}}}};
+      p0.cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(cut ? fs : 0), {{"pixels", Cost::Fs::fs(cut ? 0 : fs)}}};
       if (cut) p0.cut = CutAxis{"pixels", 1, std::nullopt};
       PassTemplate p1 = pass("resolve", gpu::PassKind::Compute,
                              {use(SlotRef::output(Port::Main, 4), W, kC), use(SlotRef::own(0), W, kC)});
-      p1.cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
+      p1.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       f.passes = {std::move(p0), std::move(p1)};
       f.judged = {{"store", {0}}};
       f.capacities = {"store"};
@@ -1466,7 +1466,7 @@ void register_recycle(Registry& r, bool declare) {
         sum.accumulate = true;
         u.push_back(sum);
         PassTemplate p = pass("fold", gpu::PassKind::Compute, std::move(u), Axis::Step);
-        p.cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
+        p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
         f.passes = {std::move(p)};
         return f;
       }
@@ -1478,7 +1478,7 @@ void register_recycle(Registry& r, bool declare) {
         u.push_back(use(SlotRef::own(0), k ? Access::ReadWrite : W, kC));
         if (k + 1 == steps) u.push_back(use(SlotRef::output(), W, kC));
         PassTemplate p = pass("fold." + std::to_string(k), gpu::PassKind::Compute, std::move(u));
-        p.cost = Cost{Cost::Fs{1'000'000'000}, {}, {{std::string(kTexels), Cost::Fs{100'000'000}}}};
+        p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {{std::string(kTexels), Cost::Fs::fs(100'000'000)}}};
         f.passes.push_back(std::move(p));
       }
       return f;
@@ -1510,7 +1510,7 @@ void register_recycle(Registry& r, bool declare) {
     i.exec.regional = regional;
     i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
       PassTemplate p = pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)});
-      p.cost = Cost{Cost::Fs{1'000'000'000}, {}, {{std::string(kTexels), Cost::Fs{1'000'000}}}};
+      p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {{std::string(kTexels), Cost::Fs::fs(1'000'000)}}};
       return one(std::move(p));
     };
     i.exec.record = [t = threads(module, "csPoint")](RecordContext& c) {

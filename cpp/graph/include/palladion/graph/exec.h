@@ -259,12 +259,17 @@ struct UseTemplate {
 struct Cost {
   /// An explicit price on every term: a bare integer from a picosecond row must not silently become 1000x cheaper.
   struct Fs {
-    std::uint64_t value = 0;
     constexpr Fs() = default;
-    constexpr explicit Fs(std::uint64_t v) : value(v) {}
+    static constexpr Fs fs(std::uint64_t v) { return Fs(v); }
+    constexpr std::uint64_t value() const { return value_; }
     bool operator==(const Fs&) const = default;
+
+   private:
+    // Even .fixed{5} calls an explicit constructor; only the named factory may use it.
+    constexpr explicit Fs(std::uint64_t v) : value_(v) {}
+    std::uint64_t value_ = 0;
   };
-  // Not std::pair: its forwarding constructor lets emplace_back("count", integer) bypass the explicit unit.
+  /// A named count and its price per counted unit, including in the provisional figure.
   struct CountPrice {
     std::string name;
     Fs price;

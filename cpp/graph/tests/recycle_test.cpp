@@ -94,13 +94,13 @@ void register_world(Registry& r, const Options& o) {
       }
       if (s[0].ids) render.push_back(use(SlotRef::output(Port::Ids), W, kC));
       PassTemplate p0 = pass("render", gpu::PassKind::Compute, std::move(render));
-      p0.cost = Cost{Cost::Fs{1'000'000'000}, Cost::Fs{o.cut ? o.view_ps * 1000 : 0},
-                     {{"pixels", Cost::Fs{o.cut ? 0 : o.view_ps * 1000}}}};
+      p0.cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(o.cut ? o.view_ps * 1000 : 0),
+                     {{"pixels", Cost::Fs::fs(o.cut ? 0 : o.view_ps * 1000)}}};
       if (o.cut) p0.cut = CutAxis{"pixels", 1, std::nullopt};
       std::vector<UseTemplate> resolve{use(SlotRef::own(0), R, kC), use(SlotRef::output(Port::Main, 4), RW, kC)};
       if (o.judged) resolve.push_back(use(SlotRef::own(1), W, kC));
       PassTemplate p1 = pass("resolve", gpu::PassKind::Compute, std::move(resolve));
-      p1.cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
+      p1.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       f.passes = {std::move(p0), std::move(p1)};
       if (o.copy_read)  // an opening pick's capture: a copy out of the product, so its first component is a copy source
         f.passes.push_back(pass("capture", gpu::PassKind::Copy,
@@ -147,7 +147,7 @@ void register_world(Registry& r, const Options& o) {
       Fragment f;
       f.slots = {bytes("scratch")};
       PassTemplate p = pass("render", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC)});
-      p.cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
+      p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       f.passes = {std::move(p)};
       f.recyclable = true;
       return f;
@@ -177,7 +177,7 @@ void register_world(Registry& r, const Options& o) {
           u.push_back(use(SlotRef::output(Port::Ids), W, kC));
         }
         PassTemplate p = pass("fold." + std::to_string(k), gpu::PassKind::Compute, std::move(u));
-        p.cost = Cost{Cost::Fs{1'000'000'000}, {}, {{std::string(kTexels), Cost::Fs{o.fold_ps * 1000}}}};
+        p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {{std::string(kTexels), Cost::Fs::fs(o.fold_ps * 1000)}}};
         f.passes.push_back(std::move(p));
       }
       return f;
@@ -199,7 +199,7 @@ void register_world(Registry& r, const Options& o) {
         u.push_back(use(SlotRef::output(Port::Ids), W, kC, 0, true));
       }
       PassTemplate p = pass("fold", gpu::PassKind::Compute, std::move(u), Axis::Step);
-      p.cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
+      p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       f.passes = {std::move(p)};
       return f;
     });
@@ -226,7 +226,7 @@ void register_world(Registry& r, const Options& o) {
         u.push_back(use(SlotRef::own(0), k ? RW : W, kC));
         if (k + 1 == n) u.push_back(use(SlotRef::output(), W, kC));
         PassTemplate p = pass("fold." + std::to_string(k), gpu::PassKind::Compute, std::move(u));
-        p.cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
+        p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
         f.passes.push_back(std::move(p));
       }
       return f;
@@ -243,7 +243,7 @@ void register_world(Registry& r, const Options& o) {
     Implementation i = impl("engine.out.rgba8", "rv.encode", "", {"t.readback8", "", {{}}}, [](std::span<const NodeShape>, const PlanContext&) {
       Fragment f;
       PassTemplate p = pass("encode", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)});
-      p.cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
+      p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
       f.passes = {std::move(p)};
       return f;
     });
@@ -256,7 +256,7 @@ void register_world(Registry& r, const Options& o) {
     Implementation i = impl(id, id, "", {"t.picture", "", {{}}}, [](std::span<const NodeShape>, const PlanContext&) {
       Fragment f;
       PassTemplate p = pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)});
-      p.cost = Cost{Cost::Fs{1'000'000'000}, {}, {{std::string(kTexels), Cost::Fs{1'000'000}}}};
+      p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {{std::string(kTexels), Cost::Fs::fs(1'000'000)}}};
       f.passes = {std::move(p)};
       return f;
     });

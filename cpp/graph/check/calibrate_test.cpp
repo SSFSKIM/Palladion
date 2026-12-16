@@ -178,7 +178,7 @@ TEST(Calibrate, ExactPointsRecoverTheTermsPlusHeadroomInBothSweepDesigns) {
       EXPECT_TRUE(term(c, name).calibrated) << design << " " << name;
     }
     EXPECT_EQ(c.envelope.provenance, Cost::Provenance::Calibrated);
-    EXPECT_EQ(c.envelope.fixed.value, term(c, "fixed").envelope_fs);
+    EXPECT_EQ(c.envelope.fixed.value(), term(c, "fixed").envelope_fs);
     ASSERT_EQ(c.envelope.counts.size(), 2u);
     EXPECT_EQ(c.envelope.counts[0].name, "taps");
     EXPECT_EQ(c.envelope.counts[1].name, "texels");
@@ -1234,10 +1234,10 @@ TEST(Calibrate, EachTargetSubtractsWhatTheJudgeSubtracts) {
   EXPECT_EQ(c.bracket_ns, 6'000u) << c.bracket_source;
   for (const SweepPoint& p : points) {
     const std::uint64_t subtracted = std::min(*p.empty_median_ps, c.bracket_ns * 1000);
-    EXPECT_FALSE(run_over_estimate(*p.median_ps, subtracted, c.envelope.fixed.value / 1000 * p.chunks))
-        << p.shape << " K=" << p.chunks << ": the judge would fail it at " << c.envelope.fixed.value << " fs a dispatch";
+    EXPECT_FALSE(run_over_estimate(*p.median_ps, subtracted, c.envelope.fixed.value() / 1000 * p.chunks))
+        << p.shape << " K=" << p.chunks << ": the judge would fail it at " << c.envelope.fixed.value() << " fs a dispatch";
   }
-  EXPECT_EQ(c.envelope.fixed.value, 5'500'000'000u) << "5 us, the K = 1 run's corrected median, +10%";
+  EXPECT_EQ(c.envelope.fixed.value(), 5'500'000'000u) << "5 us, the K = 1 run's corrected median, +10%";
 }
 
 // A near-collinear sweep, M = 2e6 and 1e5, targets 1, 2, 1, 1, 1 ns, whose ratio test meets a tiny entry at a ratio of
@@ -1904,10 +1904,10 @@ void register_calibration_kinds(Registry& r) {
                 pass("c", gpu::PassKind::Compute, {use(SlotRef::own(1), R, kC), use(SlotRef::own(2), W, kC)}),
                 pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(2), R, kC), use(SlotRef::output(), W, kC)})};
     for (std::size_t t = 0; t < 3; ++t) {
-      f.passes[t].cost = Cost{Cost::Fs{1'000'000'000}, Cost::Fs{10'000'000'000}, {}};
+      f.passes[t].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
       f.passes[t].cut = CutAxis{"items", 8, std::nullopt};
     }
-    f.passes[3].cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
+    f.passes[3].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
     return f;
   });
   three.exec.record = [](RecordContext& c) {
@@ -1929,7 +1929,7 @@ void register_calibration_kinds(Registry& r) {
   Implementation deep = impl("t.deep", "t.deep", "", rgba, [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
     f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
-    f.passes[0].cost = Cost{Cost::Fs{1'000'000'000}, {}, {}};
+    f.passes[0].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
     f.passes[0].cost->dispatches = 3;
     return f;
   });
