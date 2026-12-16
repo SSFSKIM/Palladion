@@ -1059,6 +1059,26 @@ def test_a_followed_object_the_timeline_steps_varies_over_every_later_play():
     assert "an updater steps each frame" in text
 
 
+@pytest.mark.parametrize("where", ["timeline", "handle"])
+def test_an_updater_stepping_what_a_follow_does_not_read_leaves_it_still(pld_ir, tmp_path, where):
+    """An updater on the dot that writes its fill steps no input of the square's place follow:
+    the dot's place is still, and the square's recolour is the release's (`n_ii_admit_still`,
+    the same square beside a dot that does not move), on the timeline (`AddUpdater`) or the
+    handle alike. Only what the updater's trace writes varies."""
+    from palladion import AddUpdater
+
+    sq, dot = mover()
+    fill = lambda m: m.set_fill(opacity=0.5)  # noqa: E731
+    if where == "handle":
+        dot.add_updater(fill)
+    kids = [AddUpdater(dot, fill)] if where == "timeline" else []
+    ev = golden.Evaluated(pld_ir, scene(dot, sq, timeline=Sequential(
+        *kids, sq.animate(run_time=1).set_color(RED), Wait(1 / FPS))), tmp_path)
+    for k, (rec,) in enumerate(release()["n_ii_admit_still"]["frames"]):
+        box, style, _ = drawn(ev, "sq", k)
+        assert box == pytest.approx(rec[0], abs=1e-6) and style[:3] == pytest.approx(rec[1][:3], abs=1e-6), k
+
+
 def _cleared_then_new(remedy: bool):
     sq, dot = keyed(Square(0.5), "sq"), keyed(Dot(C.LEFT * 2), "dot")
     if remedy:  # the cleared call made once, as the refusal words it

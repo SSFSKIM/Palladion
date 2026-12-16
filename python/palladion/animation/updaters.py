@@ -3870,6 +3870,8 @@ def emit(compiler, handles) -> None:
     (`compiler.writers`), and the step clips written, one `Updater` per handle in update
     order. A refusal of the copies' (`copies.refuse`) comes before every refusal of the
     emitter's, and is held to the compile's end (`Compiler.defer`)."""
+    from palladion.ir.diagnostics import DiagnosticError
+
     from . import copies
 
     held = None
@@ -3879,7 +3881,7 @@ def emit(compiler, handles) -> None:
         held = e
     try:
         _emit(compiler, handles)
-    except Exception:
+    except (UpdaterRefused, WaitsForV3, DiagnosticError):
         if held is not None:  # the emitter's own refusals come after it, as they always have
             raise held from None
         raise

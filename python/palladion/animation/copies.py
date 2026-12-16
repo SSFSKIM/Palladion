@@ -833,7 +833,7 @@ def _differs(compiler, f, play, carried) -> str | None:
         if n is not None:
             roots += _exprs_of(n, prop)
     own = {(id(nodes[q]), prop) for q, prop, _ in f.writes if q in nodes}
-    stepped = _stepped_nodes(compiler)
+    varies = _stepped(compiler)
     seen: set = set()
     stack = [(e, None) for e in _live_reads(roots)]
     while stack:
@@ -851,7 +851,7 @@ def _differs(compiler, f, play, carried) -> str | None:
                     by = "" if its(w) else f" at {_site(w)}"
                     return (f" The follow reads {_node_name(node, compiler)}'s {prop}{_via(via, compiler)}, which "
                             f"{_play(w)}{by} writes while the play may run.")
-            if id(node) in stepped:
+            if varies(node, prop):
                 return (f" The follow reads {_node_name(node, compiler)}'s {prop}{_via(via, compiler)}, which an "
                         "updater steps each frame.")
             if key in own:
@@ -1009,12 +1009,31 @@ def _exprs_of(node, prop) -> list:
     return out
 
 
-def _stepped_nodes(compiler) -> set:
-    """The ids of the nodes of handles that carry an updater this build steps (not an
-    `Attachment`), on the handle or added by the timeline (`AddUpdater`): their values change
-    frame by frame wherever it runs."""
+_PLACES = frozenset({"translation", "rotation", "angle", "scale"})  # a parent's, which moves its members
+
+
+def _stepped(compiler):
+    """`varies(node, prop)`: whether an updater this build steps (not an `Attachment`), on a
+    handle or added by the timeline (`AddUpdater`), writes `node.prop` or the place of a node
+    above it, anywhere on the timeline. Read from the writes the emitter traced and declared
+    (`Compiler.stepped`); where the scene bakes, which traces nothing, every node of a handle
+    that carries such an updater varies, whatever it writes."""
+    from . import bake
     from .updaters import _AddUpdater, _events, _expr_form, _family
 
+    if compiler not in bake._PLANS:
+        keys = compiler.__dict__.get("_stepped", set())
+
+        def varies(node, prop) -> bool:
+            if (id(node), prop) in keys:
+                return True
+            up = getattr(node, "parent", None)
+            while up is not None:
+                if any((id(up), q) in keys for q in _PLACES):
+                    return True
+                up = getattr(up, "parent", None)
+            return False
+        return varies
     out = set()
     stepped = [h for h in _handles(compiler, compiler.__dict__.get("_copies_handles", ())).values()
                if any(e.kind == "add" and not _expr_form(e.fn) for e in _events(h))]
@@ -1022,7 +1041,7 @@ def _stepped_nodes(compiler) -> set:
                 for h in _family(it.mobject, True)]
     for h in stepped:
         out |= {id(x) for n, _ in _paths(h).values() for x in _subtree(n)}
-    return out
+    return lambda node, prop: id(node) in out
 
 
 # -- the texts ---------------------------------------------------------------------------------
