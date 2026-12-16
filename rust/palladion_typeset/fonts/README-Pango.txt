@@ -52,11 +52,12 @@ gen/gen_fallback.py from the four packages above and fontconfig-config
 holds fontconfig's order of these faces for each family and style, and the
 names it resolves to them. With only these faces of each family, a weight
 between two resolves to the nearer one, as fontconfig resolves it there.
-Pango picks a character's face by its character map alone, so a face that
-lacks a precomposed character (not equal, U+2260, in Noto Serif) does not draw
-it from its decomposition, as HarfBuzz could; the table lists those characters
-for each face (DECOMPOSED_ONLY), and the text is set to take them from the next
-face, as Pango does.
+Pango picks a character's face by its character map alone (spaces, controls
+and default ignorables aside, which stay in the face around them), so a face
+that lacks a precomposed character (not equal, U+2260, in Noto Serif) does not
+draw it from a decomposition, as HarfBuzz could; the table lists those
+characters for each face (DECOMPOSED_ONLY), and the text is set to take them
+from the next face, as Pango does.
 
 Licences.
   Noto (all Noto*.ttf): the SIL Open Font License, version 1.1 (Noto-OFL.txt,

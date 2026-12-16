@@ -1277,6 +1277,13 @@ fn pango_text_falls_back_as_fontconfig_does_in_the_owners_image() {
         // monospace and DejaVu Sans Mono resolve to Noto Mono, which borrows arrows from Noto Sans Mono
         ("monospace", 400, false, "\u{2212}\u{2248}\u{221a}\u{2265}\u{2264}\u{2260}\u{221e}", "NotoMono"),
         ("DejaVu Sans Mono", 400, false, "\u{2192}\u{2190}\u{21d2}\u{2194}\u{22a5}", "NotoSansMono-Regular"),
+        // Noto Mono could compose U+01D7 from U+00DC and an acute, one step short of its full
+        // decomposition; Pango, choosing by cmap, takes Noto Sans Mono's
+        ("monospace", 400, false, "\u{01d7}", "NotoSansMono-Regular"),
+        // the bold row from where Typst picks the bold faces (a weight above 550): Nimbus Roman
+        // comes before Noto Sans Math there, after it in the regular row
+        ("monospace", 525, false, "\u{2196}", "NotoSansMath-Regular"),
+        ("monospace", 575, false, "\u{2196}", "NimbusRoman-Bold"),
     ];
     for (family, weight, italic, chars, want) in cases {
         for c in chars.chars() {

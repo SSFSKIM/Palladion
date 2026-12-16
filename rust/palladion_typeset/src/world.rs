@@ -125,11 +125,12 @@ pub(crate) fn resolve(name: &str) -> Option<&'static str> {
 
 /// The families text in linked `family` draws from, in order: the family, then, for a face of
 /// Pango's text, the other linked faces in the order fontconfig sorts them for its pattern in
-/// the owner's render image (`fallback_table::FALLBACK`; bold for a weight from 600, as the
-/// faces resolve), then the LaTeX faces. A LaTeX family draws from its own world's two faces,
+/// the owner's render image (`fallback_table::FALLBACK`; the bold row for a weight above 550,
+/// where Typst picks a family's 700 face over its 400 one, a tie going to the 400), then the
+/// LaTeX faces. A LaTeX family draws from its own world's two faces,
 /// by Typst's fallback (`Shared::world`).
 pub(crate) fn chain(family: &str, weight: u16, italic: bool) -> Vec<&'static str> {
-    let bold = weight >= 600;
+    let bold = weight > 550;
     let lower = family.to_ascii_lowercase();
     if let Some((_, _, _, fams)) =
         crate::fallback_table::FALLBACK.iter().find(|(f, b, i, _)| *f == lower && *b == bold && *i == italic)
@@ -140,7 +141,8 @@ pub(crate) fn chain(family: &str, weight: u16, italic: bool) -> Vec<&'static str
     if own == MATH_FAMILY { vec![MATH_FAMILY, TEXT_FAMILY] } else { vec![own, MATH_FAMILY, TEXT_FAMILY] }
 }
 
-/// The characters linked `family`'s cmap lacks whose canonical decomposition it has whole
+/// The characters linked `family`'s cmap lacks that its shaping would still draw in it, from
+/// a decomposition or as U+2010 for U+2011, where Pango takes another face
 /// (`fallback_table::DECOMPOSED_ONLY`), ascending: none for a LaTeX family, which keeps
 /// Typst's own behaviour.
 pub(crate) fn decomposed_only(family: &str) -> &'static [char] {

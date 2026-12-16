@@ -5,6 +5,8 @@ videos were rendered in.
 
     python3 rust/palladion_typeset/gen/gen_fallback.py DEBS > rust/palladion_typeset/src/fallback_table.rs
 
+(Python 3.14, with fontTools: its unicodedata is at Unicode 16.0, as rustybuzz is.)
+
 DEBS is a directory holding the four Debian 13 (trixie) packages that make that image's fonts
 and font configuration (fonts/README-Pango.txt names each and its sha256, which this checks).
 Pango sets a character with the first face of fontconfig's sort for the text's pattern that
@@ -16,8 +18,10 @@ C.UTF-8 locale), the weight (fontconfig's 80 or 200 for 400 or 700) and the slan
 An order is the linked families in the order of their first face in the sort; the LaTeX faces,
 which the image does not have, follow last.
 
-Pango picks a face by its cmap alone, where shaping in a face that lacks a character can
-still draw it from its canonical decomposition (≠ as = and a combining long solidus); so
+Pango picks a face by its cmap alone (spaces, controls and default ignorables aside, which
+stay in the face around them), where shaping in a face that lacks a character can still
+draw it: from its canonical decomposition, a step of which may stop at a precomposed part the
+face has (≠ as = and a combining long solidus; Ǘ as Ü and an acute), or U+2011 as U+2010. So
 each family's characters of that kind, read from its regular face's cmap and Unicode's
 decompositions (Python's unicodedata), are listed too, for the library to keep them from
 that family as Pango does.
@@ -153,18 +157,50 @@ REGULAR = {"Noto Serif": "truetype/noto/NotoSerif-Regular.ttf", "Noto Sans": "tr
            "Noto Sans Math": "truetype/noto/NotoSansMath-Regular.ttf"}
 
 
+def canonical_step(c: int):
+    """One step of c's canonical decomposition as HarfBuzz takes it (rustybuzz's
+    unicode::decompose): (a, b), b None for a singleton, or None. Hangul syllables split
+    algorithmically, LV,T or L,V."""
+    if 0xAC00 <= c <= 0xD7A3:
+        s = c - 0xAC00
+        return (c - s % 28, 0x11A7 + s % 28) if s % 28 else (0x1100 + s // 588, 0x1161 + s % 588 // 28)
+    d = unicodedata.decomposition(chr(c))
+    if not d or d.startswith("<"):
+        return None
+    parts = [int(x, 16) for x in d.split()]
+    return parts[0], parts[1] if len(parts) > 1 else None
+
+
+def composable(c: int, cmap) -> bool:
+    """Whether HarfBuzz draws c, which `cmap` lacks, from its decomposition
+    (hb-ot-shape-normalize decompose()): the second part in the cmap, the first in it or
+    itself composable, so a step may stop short of the full decomposition."""
+    step = canonical_step(c)
+    if step is None:
+        return False
+    a, b = step
+    return (b is None or b in cmap) and (a in cmap or composable(a, cmap))
+
+
+def pango_keeps_the_face(c: int) -> bool:
+    """Whether Pango sets c in the face around it instead of choosing one by cmap:
+    consider_as_space() in pango/itemize.c (1.56), spaces, controls and default ignorables,
+    which HarfBuzz then synthesizes in that face."""
+    cat = unicodedata.category(chr(c))
+    return (cat in ("Cc", "Cs", "Zl", "Zp") or (cat == "Zs" and c != 0x1680)
+            or (cat == "Cf" and not (0x600 <= c <= 0x6FF or c in (0x70F, 0x8E2)))
+            or 0xFE00 <= c <= 0xFE0F or 0xE0100 <= c <= 0xE01EF)
+
+
 def decomposed_only(root: str) -> list:
-    """(family, the characters its cmap lacks whose canonical decomposition it has whole)."""
+    """(family, the characters Pango chooses a face for by cmap that the family's cmap lacks
+    and HarfBuzz would still draw in it: from a decomposition, or U+2011 as U+2010)."""
     out = []
     for fam in LINKED:
         cmap = TTFont(os.path.join(root, "fonts", REGULAR[fam])).getBestCmap()
-        chars = []
-        for c in range(0x20, 0x30000):
-            if c in cmap or 0xD800 <= c <= 0xDFFF:
-                continue
-            d = unicodedata.normalize("NFD", chr(c))
-            if d != chr(c) and all(ord(x) in cmap for x in d):
-                chars.append(c)
+        chars = [c for c in range(0x20, 0x30000)
+                 if c not in cmap and not pango_keeps_the_face(c)
+                 and (composable(c, cmap) or (c == 0x2011 and 0x2010 in cmap))]
         out.append((fam, chars))
     return out
 
@@ -193,8 +229,9 @@ def main() -> None:
         print(f'    ("{name}", "{fam}"),')
     print("];")
     print()
-    print(f"/// (a linked family; the characters its cmap lacks whose canonical decomposition (Unicode")
-    print(f"/// {unicodedata.unidata_version}) it has whole, ascending: Pango takes them from another face).")
+    print(f"/// (a linked family; ascending, the characters its cmap lacks that HarfBuzz would draw in")
+    print(f"/// it, from their canonical decomposition (Unicode {unicodedata.unidata_version}) or U+2011 as U+2010,")
+    print(f"/// and that Pango, choosing a face by cmap, takes from another face).")
     print("pub(crate) static DECOMPOSED_ONLY: &[(&str, &[char])] = &[")
     for fam, chars in decomposed:
         print(f'    ("{fam}", &[{", ".join(chr(39) + "\\u{" + format(c, "x") + "}" + chr(39) for c in sorted(chars))}]),')
