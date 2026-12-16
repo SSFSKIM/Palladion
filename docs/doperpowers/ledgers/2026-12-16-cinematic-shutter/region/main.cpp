@@ -1,6 +1,7 @@
 // CPU-only. No SDK, device or third-party dependency. Run at the repository root.
 #include "swept_area.h"
 #include "scan.h"
+#include "bins.h"
 #include <iomanip>
 #include <numeric>
 
@@ -212,6 +213,10 @@ Crop band(int k,bool bottom){
 }
 int main(int argc,char**argv){
     if(argc<2) return 2;
+    if(string(argv[1])=="bins"){
+        survey();
+        return 0;
+    }
     if(string(argv[1])=="face" || string(argv[1])=="scan"){
         sliced=string(argv[1])=="scan";
         primitiveSide=true;
