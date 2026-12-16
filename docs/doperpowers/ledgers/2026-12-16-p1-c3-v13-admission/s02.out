@@ -58,3 +58,20 @@ frame at 0:45, plus the same one translation at frame 586 as the
 manual version. The verifier evaluates 587 frames for the 4,321 checks
 versus one for the manual version, including 541 unobserved frames
 after the fade. This is verification cost, not work at render time.
+
+Contiguous-range verifier, same native bundle and comparison. In each
+paired trial all 4,321 checks remain, but they require only 46 evaluated
+frames, 0:45 and 586:587. Each is a single shared-host observation.
+The two runs agreed with the errors and byte counts above.
+
+SDK         mode      record_s  build_s  check_s   total_s    net_s
+21c9806b6   restored  40.970949 5.881154 1.347689 46.852103 45.504414
+            manual    41.161221 4.884240 0.390757 46.045461 45.654704
+777463c15   restored  66.417269 5.978259 1.322656 72.395528 71.072872
+            manual    45.800282 5.145648 0.402833 50.945930 50.543097
+
+One-minute load at pair start and end: 12.94 to 7.45, then 21.62 to
+15.62. The second pair's 20.6 s difference is nearly all in recording,
+not verification. No claim about net speed from one pair under changing
+contention. On 21c9806b6 the timing and cost probes completed before
+the separate test suite was stopped to release its slot.
