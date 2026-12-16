@@ -57,10 +57,10 @@ def audit(native, thumb, frames):
                 trailing_pairs=(frames-1) % 6, quiet_changes=quiet_changes)
 
 
-def _planes(movie, small):
+def _planes(movie, small, extent=(1920, 1080)):
     vf = (r"select=not(mod(n\,6)),extractplanes=y,scale=320:180:flags=area+accurate_rnd+bitexact"
           if small else "extractplanes=y")
-    w, h = (320, 180) if small else (1920, 1080)
+    w, h = (320, 180) if small else extent
     cmd = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-filter_threads", "1", "-threads", "2",
            "-hwaccel", "none", "-i", movie, "-map", "0:v:0", "-vf", vf, "-fps_mode", "passthrough",
            "-threads", "1", "-f", "rawvideo", "-"]
