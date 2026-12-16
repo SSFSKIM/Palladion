@@ -94,6 +94,32 @@ inline void support_check() {
   auto before_key = ir::frame_key(before.snapshot());
   SupportBook align(1920,1080,1,60);
   require(align.add(0,before.snapshot(),before_key,before.frame.list,c), "align seed");
+  // An old thin rectangular frame covers the window only in bounding
+  // box terms. It exceeds one packed strip but its edges fit easily.
+  SnapshotScene outline_scene(16,9);
+  auto& page = outline_scene.step();
+  page.draws.push_back(item(0,2));
+  auto window = inline_draw(tier0_test::Outline().move(-7,-3.9f).line(7,-3.9f)
+      .line(7,3.9f).line(-7,3.9f).close()
+      .move(-6.9f,-3.8f).line(-6.9f,3.8f).line(6.9f,3.8f).line(6.9f,-3.8f),
+      {1,0,0,1},1,42);
+  page.draws.push_back(std::move(window));
+  Expanded one,two;
+  one.make(outline_scene.pack(),get,1080,nullptr);
+  page.draws.back()->transform = affine2f(1,0,0,1,.0125f,-.008f);
+  two.make(outline_scene.pack(),get,1080,nullptr);
+  auto first = ir::frame_key(one.snapshot()), second = ir::frame_key(two.snapshot());
+  SupportBook outlines(1920,1080,1,48);
+  require(outlines.add(0,one.snapshot(),first,one.frame.list,c),"large outline seed");
+  PathResource source = get;
+  require(!outlines.patch(0,one.snapshot(),two.snapshot(),get,&first,second,16384,c),
+          "baseline shouldn't fit");
+  auto rim = outlines.patch(0,one.snapshot(),two.snapshot(),get,&first,second,16384,c,false,false,&source);
+  require(rim && !rim->dirty.empty() && c.old_expanded==1,"large outline not recovered");
+  Rank map(8100,rim->dirty);
+  auto edge = compact(fresh(builder,rim->selected),rim->dirty);
+  verify(fresh(builder,two.frame.list),fresh(builder,one.frame.list),edge,&map,true,pool,true);
+
   step.draws.pop_back();
   step.draws.insert(step.draws.begin(),item(6,23));
   Expanded after;

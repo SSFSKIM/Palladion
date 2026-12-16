@@ -69,6 +69,7 @@ def check(root, label, name, height, budget, start, count, positions):
                     require(v["hashes"] == (0 if i not in stored else 1 if group else 2), i)
                     require(v["lookups"] == (1 if i not in stored or group else 2), i)
                     require(v["dtiles"] == grid, i)
+                    require(v.get("outline_work",0) <= 32*grid and v.get("old_expanded",0)<=1, i)
                     partial = r in ("same","local")
                     if v.get("full_prep"):
                         require(r == "local" and v["tiles"] <= grid//4, i)
@@ -107,8 +108,11 @@ if __name__ == "__main__":
     p.add_argument("--routes", type=Path, help="new private gzip CSV for independent C11 replay")
     p.add_argument("--full-prep", action="store_true", help="also report the small-output full-selection arm")
     p.add_argument("--details", type=Path, help="new private per-position cost gzip CSV")
+    p.add_argument("--rescue", action="store_true")
     p.add_argument("--witness", action="store_true")
     args = p.parse_args()
+    if args.rescue:
+        metrics.extend(["old_expanded","outline_work"])
     if args.witness:
         metrics.extend(["cold_fingerprints", "cold_groups", "fingerprints", "groups"])
     if args.full_prep:

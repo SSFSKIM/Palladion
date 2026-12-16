@@ -11,6 +11,9 @@ inline void support_run(Scene& original, Scene& edit, int h, int first, int n,
   bool pack_full = opt && !std::strcmp(opt,"1");
   auto grouping = std::getenv("PQ_GROUP");
   unsigned group = grouping ? std::stoul(grouping) : 0;
+  auto rescue = std::getenv("PQ_RESCUE");
+  bool refine = rescue && !std::strcmp(rescue,"1");
+  require(!refine || !group, "outline rescue requires old resources");
   SupportBook book(w,h,n,budget,group);
   ThreadPool pool(1);
   StripBuilder builder(pool), oracle(pool);
@@ -35,7 +38,7 @@ inline void support_run(Scene& original, Scene& edit, int h, int first, int n,
   std::vector<ir::Hash> keys(n);
   std::cout << "arm,pos,key,route,stored,used,capacity,snapbytes,oldsnap,draws,actual,seg,dseg,tiles,dtiles,"
                "clear,lookups,hashes,seed_boxes,seed_points,comparisons,reads,stores,probes,changed,overlaps,"
-               "points,gathered,attempted,full_prep,group,fingerprints,groups\n";
+               "points,gathered,attempted,full_prep,group,fingerprints,groups,old_expanded,outline_work\n";
   for (int pass=0; pass<2; ++pass) {
     auto& src = pass ? edit : original;
     std::optional<ir::Hash> previous;
@@ -71,7 +74,9 @@ inline void support_run(Scene& original, Scene& edit, int h, int first, int n,
         } else if (book.has(i,keys[i],c)) {
           old = original.scene->snapshot(first+i,1,original.diag).value();
           oldbytes = old.size();
-          p = book.patch(i,snap(old),s,get(src),&keys[i],key,max_strip,c,false,pack_full);
+          auto prior = get(original);
+          p = book.patch(i,snap(old),s,get(src),&keys[i],key,max_strip,c,false,pack_full,
+                         refine ? &prior : nullptr);
         } else c.reason = "absent";
         route = c.reason;
         actual = c.changed + c.overlaps;
@@ -114,7 +119,8 @@ inline void support_run(Scene& original, Scene& edit, int h, int first, int n,
                 << ',' << c.seed_boxes << ',' << c.seed_points << ',' << c.comparisons << ',' << c.reads
                 << ',' << c.stores << ',' << c.probes << ',' << c.changed << ',' << c.overlaps
                 << ',' << c.points << ',' << c.gathered << ',' << c.attempted << ',' << c.full_prep
-                << ',' << group << ',' << c.fingerprints << ',' << c.groups << '\n';
+                << ',' << group << ',' << c.fingerprints << ',' << c.groups
+                << ',' << c.old_expanded << ',' << c.outline_work << '\n';
     } catch (...) {
       std::cerr << "support pass " << pass << " position " << first+i << ": ";
       throw;

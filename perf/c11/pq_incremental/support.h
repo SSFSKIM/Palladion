@@ -7,7 +7,7 @@ namespace palladion::pq {
 struct Charges {
   uint64_t lookups{}, hashes{}, seed_boxes{}, seed_points{}, comparisons{}, reads{}, stores{},
            probes{}, changed{}, overlaps{}, points{}, gathered{}, attempted{};
-  uint64_t full_prep{}, fingerprints{}, groups{};
+  uint64_t full_prep{}, fingerprints{}, groups{}, old_expanded{}, outline_work{};
   const char* reason = "none";
 };
 
@@ -210,7 +210,8 @@ class SupportBook {
   // an input to the dirty decision. Requests for IDs always take fresh.
   std::optional<Revision> patch(unsigned i, const Snapshot& a, const Snapshot& b,
       const PathResource& get, const ir::Hash* checked, const ir::Hash& expected,
-      unsigned max_extent, Charges& c, bool ids = false, bool pack_full = false) const {
+      unsigned max_extent, Charges& c, bool ids = false, bool pack_full = false,
+      const PathResource* previous = nullptr) const {
     auto refuse = [&](const char* why) -> std::optional<Revision> { c.reason = why; return {}; };
     ++c.attempted;
     if (!checked || ids) return refuse("source");
@@ -259,13 +260,14 @@ class SupportBook {
     }
     while (i0<u0) old.push_back(i0++);
     while (j0<v0) moved.push_back(j0++);
-    return gather(slot,b,get,origin,old,moved,max_extent,c,pack_full);
+    return gather(slot,b,get,origin,old,moved,max_extent,c,pack_full,&a,previous);
   }
 
  private:
   std::optional<Revision> gather(const Slot& slot, const Snapshot& b, const PathResource& get,
       const std::vector<unsigned>& origin, const std::vector<unsigned>& old,
-      const std::vector<unsigned>& moved, unsigned max_extent, Charges& c, bool pack_full) const {
+      const std::vector<unsigned>& moved, unsigned max_extent, Charges& c, bool pack_full,
+      const Snapshot* prior=nullptr, const PathResource* previous=nullptr) const {
     auto refuse = [&](const char* why) -> std::optional<Revision> { c.reason = why; return {}; };
     unsigned na = slot.size, nb = size(b);
     if (nb && moved.size() == nb) return refuse("all_changed");
@@ -277,9 +279,19 @@ class SupportBook {
     size_t cells = 0;
     auto read = [&](unsigned j) { ++c.reads; return unpack(slab[slot.begin+j]); };
     auto bits = [](Box q) { return (uint64_t(1)<<q.r) - (uint64_t(1)<<q.l); };
-    auto mark = [&](Box q) {
-      auto mask = bits(q);
+    // Second chance only if this one old draw would force a refusal.
+    // Recompute both whole outlines, not the rest of the original.
+    Outline outline;
+    bool refine = false;
+    size_t work = 0;
+    auto mark = [&](Box q, const Draw* d=nullptr) {
+      if (d) {
+        auto result = outline.scan(*d,q,view,work,32*grid);
+        c.outline_work = work;
+        if (result != Outline::Refine) return false;
+      }
       for (int r=q.t; r<q.b; ++r) {
+        auto mask = d ? outline.edges[r-q.t] : bits(q);
         if (!budget) return false;
         --budget; ++c.probes;
         cells += std::popcount(mask & ~rows[r]);
@@ -288,12 +300,24 @@ class SupportBook {
       }
       return true;
     };
-    for (auto j : old) if (!mark(read(j))) return refuse("old_budget");
+    for (auto j : old) {
+      auto q = read(j);
+      if (previous && prior && old.size()==1 && moved.size()==1 &&
+          size_t(q.r-q.l)*(q.b-q.t) > max_extent/4) {
+        OverlayLists prior_shape;
+        expand(*prior,*previous,old,prior_shape,c);
+        ++c.old_expanded;
+        const auto& draw = prior_shape.steps.front().draws.front();
+        c.points += draw.path->points().size();
+        if (pack(bounds(draw,view,64)) != pack(q) || !mark(q,&draw)) return refuse("old_budget");
+        refine = true;
+      } else if (!mark(q)) return refuse("old_budget");
+    }
     c.changed += moved.size();
     expand(b,get,moved,out.moved,c);
     if (!moved.empty()) for (const auto& d : out.moved.steps.front().draws) {
       c.points += d.path->points().size();
-      if (!mark(bounds(d,view,64))) return refuse("new_budget");
+      if (!mark(bounds(d,view,64),refine ? &d : nullptr)) return refuse("new_budget");
     }
     if (!cells) { c.reason = "same"; return out; }
     std::vector<unsigned> still;
