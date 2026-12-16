@@ -2,8 +2,8 @@
 the examples job builds it (from the repository's root: a wire's sites name files from the
 working directory). Its wire on the tree's presence (`listpresence.TREE`, the default before
 stage C) is byte-equal to its wire with the model never run (`listpresence.TREE_ONLY`) and,
-by digest, to the one the base f5d13d3a0 wrote (trunk 3e7931fa, which it merged, writes the
-same five; a package is `pld-ir build` of the wire and the blobs it names, so equal wires are
+by digest, to TRUNK's (the base f5d13d3a0's, retaken when Tex glyphs became LaTeX's Computer
+Modern outlines; a package is `pld-ir build` of the wire and the blobs it names, so equal wires are
 equal packages); its default wire (the scene-list model's arm since stage C) is compared with
 the digest stage C took. The digests were taken on linux; a platform without its own is
 compared with the tree-only wire alone. Measuring needs `pld-measure`
@@ -43,14 +43,16 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # between the two under python/, examples/, rust/, deps.lock, tools/env or tools/bootstrap,
 # wrote 1a347eee… and d8fd8ada… for it; on one host its wire is 1a347eee… under OpenBLAS's
 # SkylakeX kernel and d8fd8ada… under its Haswell, Zen, Sandybridge or Prescott one
-# (OPENBLAS_CORETYPE), and the other four examples' wires do not move.
+# (OPENBLAS_CORETYPE), and the other four examples' wires do not move. All four digests here and
+# in MODEL were retaken when MathTex's glyphs became LaTeX's own Computer Modern outlines
+# (rust/palladion_typeset/src/cm.rs), which moved the glyph shapes and ink boxes the wires carry.
 TRUNK = {
     "linux": {
-        "foundation_seams": "b0a4784a24710e1941c2d449154ea69113d0cd70ff93dbb319be4f7555b17f1b",
+        "foundation_seams": "ed5468fcff24345bb4419bf1ba50cf7ed66ed7ebd269c8c6027ae7fd62f09ddb",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above TRUNK)
-        "vertex_form": "79286ebe3bf819973c54d9c741fde84a927687661cd528813858c215cab07144",
-        "circle_area": "f82fcaa82b602ea68a6c02a5e69d3ce990e77d5a87f86f701706413aa80a93f0",
-        "camera_pixels": "1b191fa008d84f75f0efe3561d396dbc22df8dbb753c4c29f1ad13210208780d",
+        "vertex_form": "b2a09bec2169d94579d76528236652fca1c486ed0ca09f116dad0c94b4801dfb",
+        "circle_area": "2d1c6ed42ef36e6dc768e4a698d45e80802589828acda9b6c745f52c9cd2fbde",
+        "camera_pixels": "675fc99d8a9eef1dc9a8458fcfac33976f60bc3bb627c86d77c78c8ca31971a6",
     },
 }
 
@@ -63,11 +65,11 @@ TRUNK = {
 # picture of a supported example moved.
 MODEL = {
     "linux": {
-        "foundation_seams": "b0a4784a24710e1941c2d449154ea69113d0cd70ff93dbb319be4f7555b17f1b",
+        "foundation_seams": "ed5468fcff24345bb4419bf1ba50cf7ed66ed7ebd269c8c6027ae7fd62f09ddb",
         "expr_surface": None,  # follows the host's BLAS kernel (the note above TRUNK)
-        "vertex_form": "57be7a437d07529c5508042849ca41d80b16e7f3cdf0c2cda59f50741db45442",
-        "circle_area": "80927385dd9917f335c5c4ecaf33cce15d5d19a7934a453c9bcd1597cbb03271",
-        "camera_pixels": "7cde636d02c34eb37b0b2cf2042c8cf36e07054afab04fbadb86525610a1b083",
+        "vertex_form": "5750140076697918481dd5124cf182e033f0c7d709f8dd3db41056c9536adae4",
+        "circle_area": "db4a837f762e2a309b07a7ba609de08a41e5234e5ad6d4eed8fe86ad5e09ccf8",
+        "camera_pixels": "d304086212fb9911dfbddff5f170fc0e423177f921463e61e104db6c5db48832",
     },
 }
 
