@@ -1,0 +1,3 @@
+case hT-shift row equal frames rel 41 sdk 41 segs [((0, 41), (0, 41))]
+steps [['add', 0, 0], ['play', 0, 11], ['wait', 11, 41]]
+clock manim
