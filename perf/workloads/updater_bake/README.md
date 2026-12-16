@@ -35,8 +35,9 @@ inherited values), bit for bit as the hex floats come out. A keyed node is ident
 the parent's id and the key), so one key under two parents is two nodes and a keyed child of an
 unkeyed group is compared; two siblings with one key cannot be told apart, and the scene is a build
 failure. Reports and declarations name a node by its key path from the root, an unkeyed ancestor
-as `{"index": i}`; a bare key in a declaration must name one compared node, else it is refused and
-the path is required. A difference outside the scene's declared
+as `{"index": i}`; a bare key in a declaration that names more than one compared node is refused
+and the path is required, and one that names none matches nothing, so its frames are reported as
+stale (a misspelled key does not stop the run). A difference outside the scene's declared
 `NAMED_DIFFERENCES` makes the scene a parity failure, reported by node, property and frames; a
 declared difference that does not occur on a frame it names is reported as stale. Timing a bake
 that draws something else would compare two different scenes.
