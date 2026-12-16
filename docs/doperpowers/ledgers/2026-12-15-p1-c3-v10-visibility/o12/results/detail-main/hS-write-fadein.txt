@@ -1,0 +1,5 @@
+case hS-write-fadein row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]
+steps [['add', 0, 0], ['play', 0, 10], ['wait', 10, 20]]
+rel 1-19 sdk 1-19 (19 fr):
+   first BOX z 10.3px rel=[+2.080,+2.000,+0.000,+0.000] sdk=[+2.052,+2.038,+0.055,+0.076]
+   last  BOX z 21.6px rel=[+2.080,+2.000,+0.000,+0.000] sdk=[+2.000,+2.000,+0.160,+0.160]
