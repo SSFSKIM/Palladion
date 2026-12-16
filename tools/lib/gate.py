@@ -4098,22 +4098,30 @@ def ci_verify(cfg: Config, host: str, lanes_dir: Path, head: str, needs: dict) -
                 changed = True
     expected = {k for k in nodes if k not in consumers}
     # A job's record is named for its attempt (`-a<N>`, lane_job): a rerun leaves the earlier
-    # attempts' records beside its own, and the latest attempt of each lane shard is the one judged.
+    # attempts' records beside its own. Only each job's latest record is read, so an earlier
+    # attempt's pass never stands in for a later record that holds no summary or a broken one.
     def attempt(d: Path) -> int:
         m = re.search(r"-a(\d+)$", d.name)
         return int(m.group(1)) if m else 0
 
+    latest: dict[str, Path] = {}
+    for d in sorted((d for d in (lanes_dir.iterdir() if lanes_dir.is_dir() else ()) if d.is_dir()),
+                    key=lambda d: (attempt(d), d.name)):
+        latest[re.sub(r"-a\d+$", "", d.name)] = d
     runs: dict[tuple[str, int], tuple[Path, dict]] = {}
-    for p in sorted(lanes_dir.glob("*/summary.json"), key=lambda p: (attempt(p.parent), p.parent.name)):
+    for d in sorted(latest.values()):
+        p = d / "summary.json"
+        if not p.is_file():
+            continue  # its lane is named below, with no record of its gate run
         try:
             s = json.loads(p.read_text())
         except (OSError, ValueError) as e:
-            problems.append(f"{p.parent.name}: an unreadable summary ({e})")
+            problems.append(f"{d.name}: an unreadable summary ({e})")
             continue
         key = (s.get("lane") or "", (s.get("shard") or [1, 1])[0])
-        if key in runs and attempt(runs[key][0]) == attempt(p.parent):
-            problems.append(f"lane {key[0]} shard {key[1]}: two runs ({runs[key][0].name}, {p.parent.name})")
-        runs[key] = (p.parent, s)
+        if key in runs:
+            problems.append(f"lane {key[0]} shard {key[1]}: two runs ({runs[key][0].name}, {d.name})")
+        runs[key] = (d, s)
     known = {(lane["name"], k) for lane in lanes for k in range(1, lane.get("shards", 1) + 1)}
     for key in sorted(set(runs) - known):
         problems.append(f"{runs[key][0].name}: a run of no lane of {host} ({key[0] or 'none'} shard {key[1]})")

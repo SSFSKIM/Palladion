@@ -270,6 +270,22 @@ def test_the_judge_reads_a_rerun_lanes_latest_attempt(repo, tmp_path):
     assert r.returncode == 1 and "lane rest: slow@linux fail: exit 1" in r.stdout, r.stdout + r.stderr
 
 
+def test_the_judge_reads_only_a_rerun_lanes_latest_record(repo, tmp_path):
+    # an earlier attempt's broken summary is not read once a later attempt holds a good one
+    rerun(all_lanes(repo, tmp_path / "lanes"), "rest", attempt_of_rest=1)
+    (tmp_path / "lanes/rest-a1/summary.json").write_text("{")
+    r = verify(repo, tmp_path / "lanes")
+    assert r.returncode == 0, r.stdout + r.stderr
+    # and a later attempt that left no summary is no gate run, whatever an earlier attempt passed
+    shutil.rmtree(tmp_path / "lanes")
+    rerun(all_lanes(repo, tmp_path / "lanes"), "rest", attempt_of_rest=1)
+    shutil.rmtree(tmp_path / "lanes/rest-a1")
+    shutil.copytree(tmp_path / "lanes/rest-a2", tmp_path / "lanes/rest-a1")
+    (tmp_path / "lanes/rest-a2/summary.json").unlink()
+    r = verify(repo, tmp_path / "lanes")
+    assert r.returncode == 1 and "lane rest: no record of its gate run" in r.stdout, r.stdout + r.stderr
+
+
 def test_the_judge_fails_two_runs_of_one_lane_in_one_attempt(repo, tmp_path):
     runs = all_lanes(repo, tmp_path / "lanes")
     shutil.copytree(runs["rest"][1], runs["rest"][1].with_name("rest-again"))
