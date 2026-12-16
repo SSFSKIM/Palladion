@@ -1,0 +1,32 @@
+Default clock; shape match plus P1 run verdicts. Distinct scenes [files].
+seven 30 [35]
+  no interleaving stop in P1 10 [10]
+  shape accepted, all plays 0 [0]
+  no interleaving stop OR shape accepted 10 [10]
+  dynamic hold/writer classes 'FadeIn': 17, 'FadeOut': 5, 'Indicate': 3, '_MethodAnimation': 2, 'Create': 1
+  scratch 'makes a Line': 6, 'makes a Dot': 5, 'makes a Circle': 2, 'makes a Rectangle': 2, 'makes a Ellipse': 1, 'removes a member (VGroup.remove)': 1, 'makes a MathTex': 1, 'makes a Arc': 1, 'makes a DashedLine': 1, 'makes a VGroup': 1, 'makes a Arrow': 1, 'makes a VMobject': 1, 'makes a RoundedRectangle': 1
+  extra play forms (nonexclusive) 'parallel': 28, 'Create': 25, 'Write': 23, 'fade with options': 19, 'Indicate': 19, '.animate.set_value': 16, 'Circumscribe': 14, 'GrowArrow': 10, 'unresolved': 7, 'ReplacementTransform': 6, 'LaggedStart': 6, 'GrowFromCenter': 6, 'TransformFromCopy': 5, '.animate.set_opacity': 3, '.animate.set_stroke': 3, 'GrowFromPoint': 3, '.animate.move_to': 2, '.animate.set_fill': 2, '.animate.scale.to_edge': 1, 'GrowFromEdge': 1, '.animate.set_fill.set_stroke': 1, 'TransformMatchingTex': 1, '.animate.scale.move_to': 1
+  extras on scenes needing interleaving 'parallel': 19, 'Create': 18, 'Write': 15, '.animate.set_value': 12, 'fade with options': 12, 'Indicate': 12, 'Circumscribe': 10, 'GrowArrow': 8, 'ReplacementTransform': 4, 'unresolved': 4, 'LaggedStart': 3, 'GrowFromCenter': 3, 'TransformFromCopy': 3, '.animate.set_opacity': 2, 'GrowFromPoint': 2, '.animate.move_to': 1, '.animate.scale.to_edge': 1, '.animate.set_fill': 1, 'TransformMatchingTex': 1, '.animate.scale.move_to': 1, '.animate.set_stroke': 1
+nine 151 [184]
+  no interleaving stop in P1 58 [71]
+  shape accepted, all plays 0 [0]
+  no interleaving stop OR shape accepted 58 [71]
+  dynamic hold/writer classes 'FadeIn': 81, 'FadeOut': 37, 'Indicate': 19, '_MethodAnimation': 9, 'Create': 3, 'ReplacementTransform': 1, 'LaggedStart': 1
+  scratch 'makes a Line': 18, 'makes a Dot': 16, 'makes a VGroup': 9, 'makes a Circle': 6, 'makes a Text': 6, 'makes a RoundedRectangle': 5, 'makes a Rectangle': 4, 'makes a ImageMobject': 3, 'makes a VMobject': 3, 'makes a Arc': 2, 'adds to the scene': 1, 'makes a Ellipse': 1, 'removes a member (VGroup.remove)': 1, 'makes a MathTex': 1, 'makes a DashedLine': 1, 'makes a Arrow': 1
+  extra play forms (nonexclusive) 'parallel': 145, 'Create': 120, 'Write': 113, '.animate.set_value': 107, 'fade with options': 94, 'Indicate': 85, 'Circumscribe': 68, 'unresolved': 45, 'LaggedStart': 42, 'GrowArrow': 40, 'ReplacementTransform': 25, 'GrowFromCenter': 19, '.animate.move_to': 17, 'Flash': 15, 'TransformFromCopy': 12, '.animate.set_fill': 7, '.animate.set_opacity': 6, '.animate.scale.move_to': 6, 'ShowPassingFlash': 5, 'GrowFromPoint': 5, 'TransformMatchingTex': 4, 'GrowFromEdge': 4, '.animate.set_stroke': 4, 'MoveAlongPath': 3, '.animate.set_color': 3, '.animate.scale.to_edge': 2, 'Wiggle': 2, '.animate.rotate': 2, '.animate.set_fill.set_stroke': 2, 'TransformMatchingShapes': 2, '.animate.scale.set_stroke': 1, 'Rotate': 1, 'FadeTransform': 1, '.animate.scale.shift': 1, '.animate.shift.set_color': 1, 'FocusOn': 1
+  extras on scenes needing interleaving 'parallel': 92, 'Create': 79, 'Write': 74, '.animate.set_value': 70, 'fade with options': 56, 'Indicate': 55, 'Circumscribe': 47, 'unresolved': 28, 'GrowArrow': 26, 'LaggedStart': 25, 'ReplacementTransform': 22, '.animate.move_to': 14, 'Flash': 12, 'GrowFromCenter': 11, 'TransformFromCopy': 7, '.animate.set_fill': 5, '.animate.set_opacity': 4, '.animate.scale.move_to': 4, 'ShowPassingFlash': 4, 'TransformMatchingTex': 3, 'GrowFromPoint': 3, '.animate.rotate': 2, 'GrowFromEdge': 2, '.animate.scale.to_edge': 1, 'MoveAlongPath': 1, '.animate.scale.shift': 1, '.animate.shift.set_color': 1, '.animate.set_stroke': 1, 'Wiggle': 1, 'FocusOn': 1, '.animate.set_color': 1, 'TransformMatchingShapes': 1
+
+P1 recorded the classes of the plays that suspend a carrier and the first
+writer hit, not every animation the script plays. The shape match reads all
+play arguments reachable in the class's construct body and local helpers.
+A class at a site is not evidence that the site ran, or that a given
+updater observes it. Requiring every site in a scene to be a .animate.shift,
+a plain fade or a wait leaves no candidate in either cohort.
+
+In the 30-scene cohort, 10 have no interleaving stop, 15 of the remaining
+20 have only fades among the dynamic hold/writer classes, two more add
+Indicate, one adds Indicate and Create, two need _MethodAnimation. Keeping
+only the first two groups, then excluding the three with scratch outside
+Line, Dot, Circle, Rectangle and Square, leaves 22 potential candidates.
+This is an upper bound before property, topology and timing checks, not a
+build count. 'scratch' uses P1's first observed constructor per updater.
