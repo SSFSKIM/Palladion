@@ -324,6 +324,8 @@ TEST(Errors, APlacedTextureWhoseViewIsRefusedIsUndoneOutsideTheLock) {
     auto r = d->record(f, g);
     EXPECT_EQ(r->state(), RecordingState::Refused);
     EXPECT_NE(r->refusal().find("the device refused its texture"), std::string::npos) << r->refusal();
+    EXPECT_EQ(r->refusalKind(), RefusalKind::Physical) << "a growth does not answer the device's refusal";
+    EXPECT_EQ(r->refusalShortfall(), 0u);
     const testkit::DriverCounts at = testkit::driverCounts();
     EXPECT_EQ(at.releasedOnFramePath(testkit::DriverClass::Texture), 0u)
         << "the refused placement's image was destroyed inside record, under the device's lock: " << at.describe();
@@ -366,6 +368,9 @@ TEST(Errors, ARenderPassWhoseAttachmentViewIsRefusedRefusesItsRecording) {
     EXPECT_EQ(r->state(), RecordingState::Refused) << "a pass was begun on a view the device refused";
     EXPECT_NE(r->refusal().find("refused by the device"), std::string::npos) << r->refusal();
     EXPECT_NE(r->refusal().find("vkCreateImageView"), std::string::npos) << r->refusal();
+    // Injected as a driver out of memory: physical, as the same fault at the texture's placement is.
+    EXPECT_EQ(r->refusalKind(), RefusalKind::Physical) << r->refusal();
+    EXPECT_EQ(r->refusalShortfall(), 0u);
     r.reset();
     auto again = d->record(f, g);
     const Serial s = recordAndSubmit(*d, again, g, 0, *f, clear);

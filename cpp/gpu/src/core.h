@@ -586,10 +586,11 @@ BackendImpl& backendOf(Device&);
 size_t trackedByteWrites(Recording&);
 // Testing: credits past what a budget had charged (a core bug; a build with assertions aborts at the first).
 uint64_t budgetUnderruns(Device&);
-// A backend's reason for refusing what the calling thread asked it to make (an allocation, a texture), noted on that
-// thread before it answers false; the core takes it into the refusal's text.
-void noteRefusal(std::string why);
-std::string takeRefusal();
+// A backend's reason for refusing what the calling thread asked it to make (an allocation, a texture, a view), noted on
+// that thread before it answers false; the core takes it into the refusal's text. `memory`: the driver was out of
+// memory, which the core reports as physical (RefusalKind::Physical) where it has no kind of its own for the refusal.
+void noteRefusal(std::string why, bool memory = false);
+std::string takeRefusal(bool* memory = nullptr);
 // Testing: the readers of carried slots a frame retains (its kept slots' and its live recordings' bindings').
 size_t retainedReaders(Frame&);
 // Testing: how many credits that made room this thread has made, on any device.

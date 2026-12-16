@@ -591,7 +591,8 @@ public:
 //
 // Inside a frame, a recording's slots take the frame's memory, each its own: the layer never puts two slots of a graph
 // in the same memory (a transient texture counts nothing on apple_tile). When the recording is done its kept slots
-// stay with the frame, and the rest return to it. A graph that needs more than the frame holds is a growth.
+// stay with the frame, and the rest return to it. A graph that needs more than the frame holds, where its slots
+// place, is a growth (Frame::grow(graph)).
 //
 // Growths cannot wait on each other for ever. A growth larger than its budget could ever hold fails by name at once. A
 // growth that waits is served before any new admission on its budget, the oldest frame's first. When every frame that
@@ -638,6 +639,24 @@ public:
     // leaves the frame with what it had, and makes every live recording of the frame whose Stream slot of `key` is not
     // yet bound Refused at once (none for kWholeFrame). `done` may be null.
     virtual Grow grow(uint32_t key, uint64_t bytes, std::function<void(bool granted, const std::string& why)> done) = 0;
+    // What recording `graph` on the frame now would add beyond its slack (reserved() less the bytes of the chunks it
+    // holds): a dry run, changing nothing, of the placement record makes for the graph's frame-local slots that take
+    // new memory, each in its kind's usable chunks, first fit, at its placement alignment, among the free ranges the
+    // frame's placements leave, else in a new chunk, at the reservation the figure itself would give the frame (a new
+    // chunk takes its size class where the reservation holds it, else its block's size: the figure is one at which that
+    // placement needs no more). 0 when the graph places as the frame is. Stream slots are outside it (they bind to the
+    // frame's stream regions, which Frame::stream places and moves and grow(key, bytes) governs), and so are carried
+    // slots. Its cost is a walk of those slots over the frame's free ranges: meant for the path a refusal or a growth
+    // takes, not for every record.
+    virtual uint64_t shortfall(const PassGraph& graph) const = 0;
+    // A growth for the frame as a whole (kWholeFrame) of shortfall(graph), computed under the same hold: Granted at
+    // once with nothing charged when that is 0, a growth of the frame's own that waits left as it is; else Granted,
+    // Waiting or Refused, the circle rule included, exactly as grow(kWholeFrame, bytes). A wait is served at the figure
+    // its dry run gives under the serving hold, which may differ from the one it began with (the frame's own placements
+    // may have moved: a recording done returns its slots to the frame), and Granted with nothing charged if that is 0.
+    // Releasing the frame refuses it at once, while its recordings are still live too. What a grant guarantees is under
+    // Device::frameCharge.
+    virtual Grow grow(const PassGraph& graph, std::function<void(bool granted, const std::string& why)> done) = 0;
     // The frame's owner is done with it: its memory returns when its last recording is done.
     virtual void release() = 0;
 };
@@ -1090,6 +1109,16 @@ public:
 // and its end() and the list's end() touch nothing freed. The list's end() then returns false: the list will not run.
 // A list of a stopped recording that is never ended keeps all of it until the recording's last handle goes.
 class ReadbackHold;
+// Why a Refused recording was refused, in a form its owner routes on (refusal()'s text is for people):
+// - Placement: a frame-local slot found no room in the frame's reservation, or its budget had none for the new chunk
+//   (the record-time charge); refusalShortfall() is the graph's shortfall then (Frame::shortfall), which one grow
+//   answers (Frame::grow(graph)).
+// - Physical: the device or the frame pool refused memory the reservation and the budget had room for, a driver out
+//   of memory at a pass's open (an attachment view) among them. No growth answers it and it carries no shortfall:
+//   memory comes back as frames finish and the reclaim step frees idle chunks.
+// - Other: anything else (a rule broken, a stream slot whose growth was refused, a product refused, a stop).
+// None while it is not Refused.
+enum class RefusalKind : uint8_t { None, Placement, Physical, Other };
 class Recording {
 public:
     virtual ~Recording() = default;
@@ -1101,6 +1130,10 @@ public:
     virtual bool settled(uint32_t segment) const = 0;
     // Refused: the rule broken, or the slot's or range's label and the budget that refused it.
     virtual std::string refusal() const = 0;
+    // Refused: why, by kind (RefusalKind); None otherwise.
+    virtual RefusalKind refusalKind() const = 0;
+    // RefusalKind::Placement: the graph's shortfall at the refusal, what one grow for it asks; 0 for any other kind.
+    virtual uint64_t refusalShortfall() const = 0;
     // A recording refused at record has none: lists() is 0, and list() is null.
     virtual uint32_t lists() const = 0;
     virtual uint32_t segments() const = 0;
@@ -1229,6 +1262,18 @@ public:
     // frame's total still fits is placed in a new chunk, which is charged; and, however the placements stay within
     // their parts, an admission at the pool's bound may be lent an idle readback chunk larger than its part's charge,
     // and the first holdReadback on it charges the rest.
+    //
+    // A grant of Frame::grow(graph) means that recording that graph next places with no record-time budget charge, if
+    // nothing is placed on the frame and no range of it is returned between the grant's dry run and the record;
+    // physical memory can still wait or be refused at the pool's bound. So a frame that records only graphs it was
+    // admitted or grown for is charged exactly frameCharge(r) plus its grants, the record-time charge of a new chunk
+    // being the named exception: charged where the budget has room, else the record is refused as
+    // RefusalKind::Placement, with the graph's shortfall then (Recording::refusalShortfall), so that one grow by it
+    // converges. Placements on the frame between a grant and its record are its owner's own calls: another recording
+    // of the frame, Frame::stream placing or moving a region, and holdReadback taking a chunk. A return in that window
+    // (a recording of the frame completing, its slots coming back) can change first fit, so that the graph no longer
+    // places in what the dry run saw: the backstop's refusal then carries the new shortfall, and one more grow
+    // converges unless another return lands in the new window.
     virtual uint64_t frameCharge(const Reservation& r) const = 0;
     // What Frame::grow(key, bytes) charges the frame's budget when granted (at once, or when its wait is served).
     virtual uint64_t growCharge(uint64_t bytes) const = 0;
