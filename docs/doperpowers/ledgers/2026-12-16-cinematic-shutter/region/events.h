@@ -50,6 +50,7 @@ V interp(V a,V m,V b,double t) {
 struct Motion {
     Projection p[3];
     Box box;
+    bool stationary=false;
     void bound(){
         for(auto &s:p) for(V v:s.p) box.add(v);
         // Empirical padding for this motion class, not a general bound.
@@ -86,7 +87,7 @@ struct Track {
         return {den/num,p[0].id,shade(p[0].id,n,view,w)};
     }
 };
-struct Span {Track track; double lo,hi;};
+struct Span {Track track; double lo,hi; Hit held{};};
 void findSpans(Track track,vector<Span>& spans,Counts& w) {
     auto &e=track.e;
     // Two edges with opposite signs throughout exclude the entire face.
@@ -114,7 +115,11 @@ Film events(const vector<Motion>& faces,double x,double y,V view,Counts& w,bool 
     for(auto &face:faces) {
         w.edges++;
         if(!face.box.overlaps(x,y,0)) continue;
-        findSpans(Track(face,x,y),spans,w);
+        Track track(face,x,y);
+        if(face.stationary){
+            w.tests++;
+            if(track.inside(0)) spans.push_back({track,0,1,track.hit(0,view,w)});
+        } else findSpans(track,spans,w);
     }
     vector<double> times{0,1};
     for(size_t i=0;i<spans.size();i++){
@@ -125,6 +130,7 @@ Film events(const vector<Motion>& faces,double x,double y,V view,Counts& w,bool 
         for(size_t j=0;j<i;j++){
             w.pairs++;
             auto& b=spans[j];
+            if(a.track.m->stationary && b.track.m->stationary) continue;
             double lo=max(a.lo,b.lo),hi=min(a.hi,b.hi);
             if(hi<=lo) continue;
             auto distance=[&](double t){
@@ -146,14 +152,55 @@ Film events(const vector<Motion>& faces,double x,double y,V view,Counts& w,bool 
         stack.clear();
         for(auto &a:spans) {
             w.tests++;
-            if(a.lo<=t && t<a.hi) stack.push_back(a.track.hit(t,view,w));
+            if(a.lo<=t && t<a.hi) stack.push_back(a.track.m->stationary?a.held:a.track.hit(t,view,w));
         }
         sum.add(resolve(stack,w).film,dt);
     }
     return sum;
 }
 
-Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1) {
+// Dyadic nodes at pixel boundaries can be shared by up to four neighbours.
+// Cache the *integrated correlated signal*, not an encoded colour.
+struct Spatial {
+    static constexpr int pitch=8, extent=pitch*side+1;
+    const Crop& c;
+    const vector<Motion>& faces;
+    Camera camera;
+    Counts& w;
+    bool valid[extent*extent]={};
+    Film cache[extent*extent]={};
+    Film fetch(int x,int y) {
+        int i=y*extent+x;
+        w.lookups++;
+        if(!valid[i]){
+            double u=c.x+x/double(pitch),v=c.y+y/double(pitch);
+            cache[i]=events(faces,u,v,camera.view(u,v),w,true);
+            valid[i]=true;
+        }
+        return cache[i];
+    }
+    Film cell(int x,int y,int size,int levels) {
+        Film average,centre;
+        for(int j=0;j<3;j++) for(int i=0;i<3;i++){
+            auto sample=fetch(x+i*size/2,y+j*size/2);
+            average.add(sample,(i==1?4:1)*(j==1?4:1)/36.);
+            if(i==1 && j==1) centre=sample;
+        }
+        if(levels==0) return average;
+        // Test the discrepancy in display codes. Only use it to choose the
+        // rule; the actual reconstruction remains scene-linear through pooling.
+        w.views+=2;
+        V d=average.code()-centre.code();
+        if(max({abs(d.x),abs(d.y),abs(d.z)})<=.25) return average;
+        w.refined++;
+        Film sum;
+        for(int j=0;j<2;j++) for(int i=0;i<2;i++)
+            sum.add(cell(x+i*size/2,y+j*size/2,size/2,levels-1),.25);
+        return sum;
+    }
+};
+
+Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1,int levels=-1) {
     // Negative grid selects adaptive quadrature: pilot at standard 4x,
     // then replace just high-contrast pixels by a full grid.
     auto points=pattern(grid<0?2:grid);
@@ -174,9 +221,13 @@ Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1) 
         w.triangles+=3*A.size();
         for(size_t i=0;i<A.size();i++){
             Motion face{{Projection(A[i],ca),Projection(M[i],cm),Projection(B[i],cb)},{}};
+            // Explicitly known invariant: the disc camera, solid, coin and
+            // illumination hold throughout this cue. No endpoint heuristic.
+            face.stationary=levels>=0 && !c.washer && A[i].id!=3;
             face.bound();
             if(face.box.overlaps(c.x,c.y,side)) faces.push_back(face);
         }
+        Spatial spatial{c,faces,cm,w};
         for(int i=0;i<side*side;i++) {
             auto start=w.total();
             int x=c.x+i%side,y=c.y+i/side;
@@ -213,6 +264,13 @@ Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1) 
                 }
                 return pair{avg,spread};
             };
+            if(levels>=0){
+                auto value=spatial.cell((x-c.x)*Spatial::pitch,(y-c.y)*Spatial::pitch,
+                                         Spatial::pitch,levels);
+                out[i].film.add(value,hi-lo);
+                w.charge(i,start);
+                continue;
+            }
             auto [avg,spread]=gather(points,grid<0);
             if(grid<0 && spread>.01){
                 w.refined++;

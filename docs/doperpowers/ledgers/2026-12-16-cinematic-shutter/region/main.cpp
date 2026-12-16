@@ -57,7 +57,8 @@ void compare(string label,const Result& row,const Result& ref,const Result& open
         <<" "<<double(w.edges)/count<<" "<<double(w.tests)/count<<" "<<double(w.roots)/count
         <<" "<<double(w.pairs)/count<<" "<<double(w.cuts)/count<<" "<<double(w.sort)/count
         <<" "<<double(w.shades)/count<<" "<<double(w.layers)/count<<" "<<double(w.samples)/count
-        <<" "<<double(w.hulls)/count<<" "<<double(w.total())/count<<" "<<w.maxPixel<<" "<<w.refined<<endl;
+        <<" "<<double(w.hulls)/count<<" "<<double(w.lookups)/count<<" "<<double(w.views)/count
+        <<" "<<double(w.total())/count<<" "<<w.maxPixel<<" "<<w.refined<<endl;
     if(ids && mismatch) throw runtime_error("opening picks disagree");
 }
 
@@ -73,7 +74,7 @@ void study(Crop c,int space,int time) {
     auto opening=uniform(1,2);
     auto ref=uniform(time,space,true,false);
     cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
-          "sort shades layers resolves hulls total pixelPeak refined"<<endl;
+          "sort shades layers resolves hulls lookups extraViews total pixelPeak refined"<<endl;
     compare("halfS",uniform(time,space/2,true,false),ref,opening,false);
     compare("halfT",uniform(time/2,space,true,false),ref,opening,false);
     compare("open",opening,ref,opening);
@@ -84,6 +85,9 @@ void study(Crop c,int space,int time) {
     for(int g:{2,4,8}) compare("E"+to_string(g*g),event(g),ref,opening);
     for(int g:{4,8}) compare("A"+to_string(g*g),event(-g),ref,opening);
     compare("E16x2",event(4,true,2),ref,opening);
+    for(int level:{0,1,2}) compare("Q"+to_string(level),run(c,[&](int i,Counts& w){
+        return swept(c,i,2,w,true,1,level);
+    }),ref,opening);
     // Distinguish fixed-pattern error from temporal error at the same four points.
     auto fixedRef=uniform(time,2,true,false);
     compare("E4_fixed",event(2),fixedRef,opening);
@@ -101,7 +105,13 @@ int main(int argc,char**argv){
     if(argc<2) return 2;
     int space=argc>=3?stoi(argv[2]):16, time=argc>=4?stoi(argv[3]):128;
     assert(space>=8 && time>=8);
-    if(string(argv[1])=="all"){
+    if(string(argv[1])=="custom"){
+        // custom space time disc|washer x y local-first length
+        if(argc!=9) return 2;
+        Crop c{"custom",string(argv[4])=="washer",stoi(argv[5]),stoi(argv[6]),stoi(argv[7]),stoi(argv[8])};
+        if(c.first<0 || c.length<2 || c.first+c.length>(c.washer?330:96)) return 2;
+        study(c,space,time);
+    } else if(string(argv[1])=="all"){
         for(string s:{"flash","depth","grazing","blade","closing"}) study(crop(s),space,time);
     } else study(crop(argv[1]),space,time);
 }

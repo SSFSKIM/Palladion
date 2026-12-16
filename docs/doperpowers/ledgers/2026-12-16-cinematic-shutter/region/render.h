@@ -4,14 +4,14 @@
 struct Counts {
     long long times=0, triangles=0, edges=0, tests=0, roots=0, pairs=0;
     long long cuts=0, sort=0, shades=0, layers=0, samples=0;
-    long long maxPixel=0,hulls=0,refined=0;
+    long long maxPixel=0,hulls=0,refined=0,lookups=0,views=0;
     long long visits[side*side]={};
     void charge(int i,long long start) {
         visits[i]+=total()-start;
         maxPixel=max(maxPixel,visits[i]);
     }
     long long total() const {
-        return times+triangles+edges+tests+hulls+roots+pairs+cuts+sort+shades+layers+samples;
+        return times+triangles+edges+tests+hulls+roots+pairs+cuts+sort+shades+layers+samples+lookups+views;
     }
     void sorted(int n) {
         for(int i=1;i<n;i*=2) sort+=n;
