@@ -1715,6 +1715,7 @@ public:
         uint64_t growing = 0;       // of its fresh parts, those not yet made (counted in the pool's `growing`)
         bool undone = false;        // rolled back (rollBackCommit)
         Sample at;                  // sampled at the commit (a device wait's)
+        uint64_t marks = 0;         // its root's marks at the commit (a limit cut's undo waits on them: the cut moved them)
     };
     // The call, under the lock: its checks (never; a wait for a surface, a growth, credit), the decision, and then a
     // Commit (`c.frame` set), a Batch scheduled or a Wait (a ticket in `roomEpoch`).
@@ -1766,7 +1767,9 @@ public:
         pressForDevice();
     }
     // An admission's wait: its root's epoch now (the refusing hold's), and for the device's refusal its samples.
-    Need admissionNeed(BudgetImpl* b, Why why, const Sample& at, uint64_t own = 0) const;
+    // `at`: sampled before the call made anything; `later`: a sample since (at its refusal), which counts the call's own
+    // made bytes (`own`), taken out of it alone.
+    Need admissionNeed(BudgetImpl* b, Why why, const Sample& at, uint64_t own = 0, uint64_t later = 0) const;
     // A creation's refusal (a range, a texture range, a staged copy, a product, a surface): by its budget, or by the
     // device after its reservation (`own`: what it made itself and gives back, counted out of the device's bytes).
     // `at`: as the attempt sampled it (a refusal by the budget is sampled where it is refused).
@@ -4441,9 +4444,21 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
         size_t entries = 0;
         rollBackCommit(b, c, own, entries);
         if (!device) {
+            // Answered against the new limit: never when the request no longer fits it; otherwise a ticket on the
+            // marks at the commit, which the cut moved, so it is called at once and its retry decides afresh (a
+            // ticket on the marks after the cut and the rollback would wait for a change that may never come).
+            if (!b->everFits(c.total)) {
+                out.never = true;
+                out.what = "a reservation of " + std::to_string(c.total) + " bytes is larger than budget '" + b->name() +
+                           "' can now hold (its limit was lowered before the admission's chunks were made)";
+                out.roomEpoch = b->epochLocked() << kTicketBits;
+                return;
+            }
             out.what = "the frame pool's limit (" + std::to_string(root->limit()) +
                        " bytes) was lowered below what it holds before the admission's chunks were made";
-            out.roomEpoch = ticket(b, admissionNeed(b, Why::Bound, sampleLocked(b)));
+            Need n = admissionNeed(b, Why::Bound, sampleLocked(b));
+            n.marks = c.marks;
+            out.roomEpoch = ticket(b, std::move(n));
             return;
         }
         // The credits are the root's returns (roomCameBack: a release's credit, a raised limit). Another call's
@@ -4457,8 +4472,25 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
             out.roomEpoch = b->epochLocked() << kTicketBits;
             return;
         }
-        out.roomEpoch = ticket(b, admissionNeed(b, Why::Device, {std::max(c.at.live, live), c.at.credits}, own));
+        out.roomEpoch = ticket(b, admissionNeed(b, Why::Device, c.at, own, live));
     };
+    // An exceptional exit (an allocation that throws, a string that cannot be built) undoes the commit as a refusal
+    // would, under the lock, before the exception leaves: nothing taken, reserved or charged stays behind.
+    struct Guard {
+        DeviceImpl* d;
+        BudgetImpl* b;
+        Commit& c;
+        ~Guard() {
+            if (!c.frame || c.undone) return;  // finished (the frame moved out) or undone already
+            {
+                DeviceLock l(d->m_);
+                uint64_t own = 0;
+                size_t entries = 0;
+                d->rollBackCommit(b, c, own, entries);
+            }
+            c.frame.reset();
+        }
+    } guard{this, b, c};
     for (int k = 0; k < 4; ++k) {
         if (c.step[k] != needplan::Step::Fresh) continue;
         const MemKind kind = MemKind(k);
@@ -4475,8 +4507,8 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
         Allocation a;
         const bool ok = backend_->allocate(kind, c.parts[k], a);
         if (ok) made_ += a.bytes;
+        parkAt(ParkPoint::Made);  // testing: its answer held before it is sampled and the lock is taken again
         const uint64_t live = liveNow();
-        parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
         {
             DeviceLock l(m_);
             FramePool& p = root->pool;
@@ -4571,14 +4603,18 @@ bool DeviceImpl::canComeBack(BudgetImpl* b, bool device, size_t own) const {
     return false;
 }
 
-DeviceImpl::Need DeviceImpl::admissionNeed(BudgetImpl* b, Why why, const Sample& at, uint64_t own) const {
+DeviceImpl::Need DeviceImpl::admissionNeed(BudgetImpl* b, Why why, const Sample& at, uint64_t own, uint64_t later) const {
     Need n;
     n.credits = at.credits;
     n.why = why;
     n.admission = true;
     n.marks = b->marksLocked();
-    const uint64_t live = std::max(at.live, liveNow());  // as creationTicket: raised to now, under the lock; the ratchet
-    n.device = live > own ? live - own : 0;
+    // The ratchet, as creationTicket: raised to the later samples and to now, under the lock, with the call's own made
+    // bytes taken out of those alone. The sample before the call made anything holds none of them: taking them out of
+    // it too would set the bound below what the device held at the commit, so a return between the commit and the
+    // refusal's sample (another root's release) would leave this wait asleep when its retry fits.
+    const uint64_t after = std::max(later, liveNow());
+    n.device = std::max(at.live, after > own ? after - own : 0);
     return n;
 }
 
@@ -4638,7 +4674,11 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
         return wait(Why::Bound, pl.outcome == needplan::Outcome::Batch);
     }
     // The commit, atomic under this hold: exact chunks and loans taken, fresh bytes reserved in the pool's held bytes,
-    // the charge on every ancestor, the surfaces held. Only the makes are left.
+    // the charge on every ancestor, the surfaces held. Only the makes are left. What can throw (the frame and its
+    // vectors) is made first, before anything is taken, so a throw leaves the pool and the budgets as they were.
+    auto f = std::make_shared<FrameImpl>(this, b, ++frameSeq_);
+    f->surfaces.reserve(r.surfaces.size());
+    f->arenas.reserve(4);
     noteAnswer(root, false);
     FramePool& p = root->pool;
     for (int k = 0; k < 4; ++k) {
@@ -4662,7 +4702,6 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     }
     p.held += c.unmade, p.growing += c.growing;
     b->charge(total);
-    auto f = std::make_shared<FrameImpl>(this, b, ++frameSeq_);
     f->reserve(total);
     f->physical_ = total;
     for (auto& s : r.surfaces) {
@@ -4675,6 +4714,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     ++framesInFlight_;
     c.frame = f;
     c.at = sampleLocked(b);
+    c.marks = b->marksLocked();
     if (!c.unmade) out.frame = finishCommit(c);  // nothing to make: served under this hold
     return out;
 }

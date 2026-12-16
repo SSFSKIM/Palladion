@@ -152,6 +152,9 @@ public:
     // default): a device whose memory is shared with others. And those bytes now.
     void capMemory(uint64_t bytes);
     uint64_t liveBytes() const;
+    // Testing a caller's exceptional exit: the device's allocation after `allocations` more succeed throws
+    // std::bad_alloc instead of answering (~0: never; the default), once.
+    void throwOnAllocate(uint64_t allocations);
     // The frame pool of the frame budget (gpu.h, "Release"): the chunks it holds, lent to frames and idle, and the
     // chunks it asked the device for and gave back.
     struct FramePool {

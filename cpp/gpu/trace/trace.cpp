@@ -102,6 +102,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::set<uint64_t> placed;             // textures placed and not unplaced
     uint64_t allowed = ~uint64_t(0);       // allocations still granted before the device refuses
     uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
+    uint64_t throwAfter = ~uint64_t(0);    // allocations still answered before one throws (throwOnAllocate)
     uint64_t liveBytes = 0;
     Serial holdUntil = 0;  // testing (holdFrees): frees answer this serial until it has ended
     uint64_t heldFrees = 0;
@@ -292,6 +293,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         const bool underLock = detail::layerLocksHeld() > 0;
         std::lock_guard<std::mutex> l(m);
         if (underLock) ++madeUnderLock[size_t(kind)];
+        if (throwAfter != ~uint64_t(0) && throwAfter-- == 0) throw std::bad_alloc();
         if (allowed == 0) return false;
         const uint64_t size = bytes ? bytes : 1;
         if (liveBytes + size > cap) return false;
@@ -787,6 +789,11 @@ uint64_t TraceDevice::tableEntriesLive() const {
 void TraceDevice::capMemory(uint64_t bytes) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->cap = bytes;
+}
+
+void TraceDevice::throwOnAllocate(uint64_t allocations) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->throwAfter = allocations;
 }
 
 uint64_t TraceDevice::liveBytes() const {

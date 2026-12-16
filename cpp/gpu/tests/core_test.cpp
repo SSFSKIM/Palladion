@@ -6045,7 +6045,9 @@ using detail::MemKind;
 // first fresh part reserved, 3 the reservation returned between parts, 4 a call that waits unreservable retires
 // anyway, 5 a completed free unmarked, 6 the credit charged after the makes, 7 a witnessed rollback moves no epoch,
 // 8 a device refusal answers never only if no marked change came since its commit, 9 a rollback's uncharge counted as
-// a credit move for the device judgement (8 and 9: red in the capped worlds, a spin).
+// a credit move for the device judgement (8 and 9: red in the capped worlds, a spin), 10 a device ticket's bound with
+// the call's own bytes taken out of the commit's sample too, 11 a limit cut's undo waiting on the marks after the cut
+// (10 and 11: red at the sleeper check).
 int gMut = 0;
 
 struct Shape {
@@ -6456,6 +6458,13 @@ std::vector<Next> successors(const State& s0, const World& w) {
                     int e = 0;
                     rollBack(s, w, i, false, &e);
                     toWait(s, s.o[i], false);
+                    // Answered against the new limit (production's undo): never when it no longer fits; else its
+                    // ticket is on the marks at the commit, which the cut moved (called at once). Mutation 11: on the
+                    // marks after the cut and the rollback.
+                    if (gMut != 11) {
+                        if (w.s[i].total() > s.L) s.o[i].phase = Never, s.o[i].tk = TNone;
+                        else s.o[i].moved = 1;
+                    }
                     emit(s, T::Cancel, i, true);
                     break;
                 }
@@ -6504,8 +6513,13 @@ std::vector<Next> successors(const State& s0, const World& w) {
                     if (!returned && !canComeBack(s, own)) {
                         s.o[i].phase = Never, s.o[i].tk = TNone, s.o[i].device = 0;
                     } else {
-                        const uint64_t at = std::max<uint64_t>(liveAtCommit, liveNow);
-                        s.o[i].liveAt = uint8_t(at > ownBytes ? at - ownBytes : 0);
+                        // The commit's sample holds none of the call's own bytes; the refusal's does (production's
+                        // admissionNeed). Mutation 10: the own bytes taken out of the larger of the two.
+                        const uint64_t later = liveNow - std::min<uint64_t>(liveNow, ownBytes);
+                        const uint64_t both = std::max<uint64_t>(liveAtCommit, liveNow);
+                        s.o[i].liveAt = uint8_t(gMut == 10 ? (both > ownBytes ? both - ownBytes : 0)
+                                                           : std::max<uint64_t>(liveAtCommit, later));
+                        s.o[i].liveAtCommit = liveAtCommit;  // kept: the sleeper check's
                         s.o[i].creditMoved = creditSince;  // its ticket samples the credits at the commit
                     }
                     emit(s, T::Refuse, i, true);
@@ -6641,6 +6655,31 @@ std::string describe(const World& w) {
                   sh(w.s[1]).c_str(), w.L, w.child, w.noLoan[0], w.noLoan[1], w.idle0, w.third);
     return b;
 }
+// The sleeper check, at a state where only the limit's restoration, the third frame's release or its growth is left:
+// each of those may never come (a cut that stays, a holder that never releases). A sleeper (a registered ticket not
+// called) whose retry would get further now is stranded there: a room ticket whose ask would commit, batch or be
+// answered never; a device ticket while the device holds less than at the call's commit (the device gives here: its
+// one refusal is spent); the bare waiter while its ask would hold.
+std::string sleeper(const State& s, const World& w) {
+    for (int i = 0; i < 2; ++i) {
+        const Own& o = s.o[i];
+        if (o.phase != Waiting || o.tk != Registered) continue;
+        const std::string who = i ? "B" : "A";
+        if (o.device) {
+            if (!w.capped && live(s) < o.liveAtCommit)
+                return who + " asleep on the device while it holds less than at its commit";
+            continue;
+        }
+        State c = s;
+        const Res r = ask(c, w, i);
+        if (r != RWait)
+            return who + " asleep while its retry would " +
+                   (r == RCommit ? "commit" : r == RBatch ? "batch" : "be answered never");
+    }
+    if (s.w.phase == 3 && s.w.tk == Registered && !growthWaits(s) && rootUsed(s) + 1 <= s.L)
+        return "the bare waiter asleep while its ask would hold";
+    return {};
+}
 Counts explore(const World& w) {
     Counts c;
     std::unordered_map<std::string, uint32_t> seen;
@@ -6678,6 +6717,11 @@ Counts explore(const World& w) {
                                 at),
                            c;
         }
+        bool frozen = !next.empty();
+        for (const Next& n : next) frozen &= n.t == T::Restore || n.t == T::ThirdRelease || n.t == T::Grow;
+        if (frozen)
+            if (const std::string z = sleeper(s, w); !z.empty())
+                return fail(z + ", with only a restore or the third frame's release left", at), c;
         for (const Next& n : next) {
             if (!n.bad.empty()) {
                 parent.push_back({at, uint8_t(int(n.t) << 2 | (n.who + 1))});
@@ -7623,42 +7667,181 @@ TEST(FramePool, ACalledWaiterOvertakenByACallAlreadyOutRetriesAndIsAdmitted) {
 
 // ---- The medium read of 1e0fa1fa7..8ea3495dc (2026-12-16 ~16:35Z): its findings as named cases ----------------------
 
-// A limit lowered below the pool before an admission's next make is honoured (gpu.h, Budget::setLimit): a 2 MiB root;
-// an admission of 1 MiB scratch + 1 MiB stream is parked after its scratch chunk is made; the limit is lowered to
-// 1 MiB and the call resumes. Its stream chunk is not made: the call is undone (its made chunk to its free, its
-// reservation and charge back) and waits. Raised again, the limit's return calls it, and its retry is admitted.
+// A limit lowered before an unstarted make undoes the admission, and the undo is answered against the new limit (M2 of
+// the closing read): an admission of 1 MiB scratch + 1 MiB stream is held after its scratch chunk is made.
+//  - Cut below the request (1 MiB): the retry could only be refused, so the undo answers never at once.
+//  - Cut to the request but below what the pool holds (an idle readback chunk beside it): the undo waits with a ticket
+//    on the marks before the cut, called as it registers, with no other change (a ticket on the marks after the cut
+//    and the rollback would sleep until something else marked, and nothing need).
 TEST(FramePool, ALimitLoweredBeforeAnUnstartedMakeUndoesTheAdmission) {
+    const Reservation r = parts(1 * MiB, 1 * MiB, 0);
+    {
+        DeviceOptions o;
+        o.budgets.frame = 2 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        Budget& fb = f.d().frameBudget();
+        auto& core = detail::coreOf(f.d());
+        core.armPark(detail::Core::ParkPoint::Claimed);
+        Admission got;
+        std::thread t([&] { got = f.d().admit(fb, r); });
+        const bool parked = core.waitParked(detail::Core::ParkPoint::Claimed, 5000);
+        if (parked) fb.setLimit(1 * MiB);
+        core.releasePark(detail::Core::ParkPoint::Claimed);
+        t.join();
+        ASSERT_TRUE(parked);
+        ASSERT_FALSE(got.frame) << "a chunk was made past the lowered limit";
+        EXPECT_TRUE(got.never) << "cut below the request, the undo waits: " << got.what;
+        EXPECT_EQ(f.t->framePool().made, 1u) << "the stream chunk was made";
+        const auto v = detail::poolView(f.d(), fb);
+        EXPECT_EQ(v.retiring, 1 * MiB) << "the made scratch chunk was not sent to its free";
+        EXPECT_EQ(v.growing, 0u);
+        EXPECT_EQ(fb.used(), 0u) << "the charge stayed";
+    }
+    {
+        DeviceOptions o;
+        o.budgets.frame = 3 * MiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        Budget& fb = f.d().frameBudget();
+        {
+            auto x = f.admit(0, 0, 1 * MiB);  // an idle readback chunk: no match for the request
+            ASSERT_TRUE(x);
+            x->release();
+        }
+        auto& core = detail::coreOf(f.d());
+        core.armPark(detail::Core::ParkPoint::Claimed);
+        Admission got;
+        std::thread t([&] { got = f.d().admit(fb, r); });
+        const bool parked = core.waitParked(detail::Core::ParkPoint::Claimed, 5000);
+        if (parked) fb.setLimit(2 * MiB);
+        core.releasePark(detail::Core::ParkPoint::Claimed);
+        t.join();
+        ASSERT_TRUE(parked);
+        ASSERT_FALSE(got.frame || got.never) << got.what;
+        EXPECT_NE(got.what.find("lowered"), std::string::npos) << got.what;
+        std::atomic<int> calls{0};
+        fb.whenRoom(got.roomEpoch, [&] { ++calls; });
+        EXPECT_EQ(calls.load(), 1) << "the undo's wait sleeps though the cut it answers came before it";
+        f.d().reclaim();
+        got = f.d().admit(fb, r);
+        EXPECT_TRUE(got.frame) << got.what;
+        if (got.frame) got.frame->release();
+    }
+}
+
+// M6 of the closing read: an admission whose make throws (the backend's own allocation failing by exception) leaves
+// nothing taken, reserved or charged; its made chunk goes to its free, and the same request is admitted after.
+TEST(FramePool, AnAdmissionWhoseMakeThrowsLeavesNothingBehind) {
     DeviceOptions o;
-    o.budgets.frame = 2 * MiB;
+    o.budgets.frame = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    const Reservation r = parts(1 * MiB, 1 * MiB, 0);
+    f.t->throwOnAllocate(1);  // the scratch chunk is made; the stream chunk's make throws
+    bool threw = false;
+    try {
+        (void)f.d().admit(fb, r);
+    } catch (const std::bad_alloc&) {
+        threw = true;
+    }
+    ASSERT_TRUE(threw) << "the injected throw did not reach the caller";
+    auto v = detail::poolView(f.d(), fb);
+    EXPECT_EQ(fb.used(), 0u) << "the charge stayed";
+    EXPECT_EQ(v.growing, 0u) << "a make stayed counted as in progress";
+    EXPECT_EQ(v.held, v.retiring) << "the pool holds more than the made chunk going to its free";
+    f.d().reclaim();
+    v = detail::poolView(f.d(), fb);
+    EXPECT_EQ(v.held, 0u);
+    Admission got = f.d().admit(fb, r);
+    EXPECT_TRUE(got.frame) << got.what;
+    if (got.frame) got.frame->release();
+}
+
+// M5 of the closing read: a device waiter's bound takes the call's own made bytes out of the samples taken since it
+// made them, never out of the commit's, which holds none. The device capped at 4 MiB holds a persistent 1 MiB range
+// and another root's 1 MiB product; an admission of 1 MiB scratch + 2 MiB stream commits (2 MiB live), makes its
+// scratch chunk and is refused its stream chunk; the product is released and freed before the call samples. The call
+// waits (the range can come back); its scratch chunk freed, the device holds 1 MiB, below the 2 MiB at the commit, and
+// the request fits: its ticket must be called (a bound of max(2, 2) - 1 = 1 MiB would leave it asleep).
+TEST(FramePool, M5ADeviceWaitersBoundKeepsTheCommitsSampleWhole) {
+    DeviceOptions o;
+    o.budgets.frame = 8 * MiB, o.budgets.resident = 4 * MiB, o.budgets.derived = 4 * MiB;
     Fixture f(DeviceClass::VulkanCore, o);
     Budget& fb = f.d().frameBudget();
     auto& core = detail::coreOf(f.d());
+    auto persistent = f.d().allocate(f.d().residentBudget(), 1 * MiB, "persistent");
+    ASSERT_NE(persistent->state(), RangeState::Refused);
+    ComponentDesc c;
+    c.kind = SlotKind::Bytes, c.bytes = 1 * MiB, c.label = "c";
+    auto product = f.d().product(f.d().derivedBudget(), {c}, "other");
+    ASSERT_NE(product->state(), ProductState::Refused);
+    f.t->capMemory(f.t->liveBytes() + 2 * MiB);
     core.armPark(detail::Core::ParkPoint::Claimed);
-    const Reservation r = parts(1 * MiB, 1 * MiB, 0);
     Admission got;
-    std::thread t([&] { got = f.d().admit(fb, r); });
-    const bool parked = core.waitParked(detail::Core::ParkPoint::Claimed, 5000);
-    if (parked) fb.setLimit(1 * MiB);
+    std::thread t([&] { got = f.d().admit(fb, parts(1 * MiB, 2 * MiB, 0)); });
+    bool parked = core.waitParked(detail::Core::ParkPoint::Claimed, 5000);  // the scratch chunk made
+    if (parked) {
+        core.armPark(detail::Core::ParkPoint::Made);
+        core.releasePark(detail::Core::ParkPoint::Claimed);
+        parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the stream chunk refused, not yet sampled
+    }
+    if (parked) {
+        product.reset();
+        f.d().reclaim();
+    }
     core.releasePark(detail::Core::ParkPoint::Claimed);
+    core.releasePark(detail::Core::ParkPoint::Made);
     t.join();
     ASSERT_TRUE(parked);
-    ASSERT_FALSE(got.frame) << "a chunk was made past the lowered limit";
-    ASSERT_FALSE(got.never) << got.what;
-    EXPECT_NE(got.what.find("lowered"), std::string::npos) << got.what;
-    EXPECT_EQ(f.t->framePool().made, 1u) << "the stream chunk was made";
-    const auto v = detail::poolView(f.d(), fb);
-    EXPECT_EQ(v.retiring, 1 * MiB) << "the made scratch chunk was not sent to its free";
-    EXPECT_EQ(v.growing, 0u);
-    EXPECT_EQ(v.held, 1 * MiB) << "the unmade reservation stayed held";
-    EXPECT_EQ(fb.used(), 0u) << "the charge stayed";
+    ASSERT_FALSE(got.frame || got.never) << got.what;
+    ASSERT_NE(got.what.find("refused"), std::string::npos) << got.what;
     std::atomic<int> calls{0};
     fb.whenRoom(got.roomEpoch, [&] { ++calls; });
-    f.d().reclaim();
-    fb.setLimit(2 * MiB);
-    EXPECT_GE(calls.load(), 1) << "the waiter was never called";
-    got = f.d().admit(fb, r);
-    EXPECT_TRUE(got.frame) << got.what;
+    f.d().reclaim();  // the call's own scratch chunk freed
+    EXPECT_EQ(calls.load(), 1) << "the waiter sleeps with the device holding less than at its commit";
+    got = f.d().admit(fb, parts(1 * MiB, 2 * MiB, 0));
+    EXPECT_TRUE(got.frame) << "its retry does not fit: " << got.what;
     if (got.frame) got.frame->release();
+}
+
+// B1 of the fourth form's design read, red until the fourth form: two admissions that each fit the device alone keep
+// waking each other through the frees their failed prefixes make. A 4 MiB pool, a device capped at 2 MiB; A and B each
+// ask 1 MiB scratch + 1 MiB readback. Both make their scratch chunk and are held; both second makes fail; both roll
+// back (no reclaim thread), neither is answered never (each sees the other's reservation or free); a reclaim frees
+// both chunks and both are called; and the round repeats exactly. Rounds are forced as long as both wait again; the
+// form must break the repetition (one admitted or answered never) within two.
+TEST(FramePool, B1TwoAdmissionsThatEachFitAloneDoNotWakeEachOtherForEver) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    auto& core = detail::coreOf(f.d());
+    f.t->capMemory(2 * MiB);
+    const Reservation r = parts(1 * MiB, 0, 1 * MiB);
+    int spun = 0;
+    for (int round = 0; round < 4; ++round) {
+        core.armPark(detail::Core::ParkPoint::Claimed);
+        Admission a, b;
+        std::thread ta([&] { a = f.d().admit(fb, r); });
+        std::thread tb([&] { b = f.d().admit(fb, r); });
+        for (int i = 0; i < 400 && f.t->liveBytes() < 2 * MiB; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        core.releasePark(detail::Core::ParkPoint::Claimed);
+        ta.join();
+        tb.join();
+        if (a.frame || a.never || b.frame || b.never) {
+            if (a.frame) a.frame->release();
+            if (b.frame) b.frame->release();
+            break;
+        }
+        std::atomic<int> calls{0};
+        fb.whenRoom(a.roomEpoch, [&] { ++calls; });
+        fb.whenRoom(b.roomEpoch, [&] { ++calls; });
+        f.d().reclaim();
+        if (calls.load() < 2) break;  // not both called: no exact repetition
+        ++spun;
+    }
+    EXPECT_LT(spun, 2) << "both admissions were refused, rolled back and called again in " << spun
+                       << " rounds with nothing released but their own failed prefixes";
 }
 
 // R2: a device waiter whose wait becomes a pool refusal is called, so its retry batches. A 2 MiB root, a resident

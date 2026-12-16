@@ -3580,6 +3580,44 @@ TEST(Pressure, F3MemoryCountedBeforeTheWaiterRegistersIsInItsBound) {
     EXPECT_NE(d.allocate(d.residentBudget(), 8 * KiB, "a")->state(), RangeState::Refused);
 }
 
+// B2 of the fourth form's design read, red until the fourth form: F3 with its resume order reversed, beside one
+// persistent unit. B's derived product fills the device's cap but is held after its driver call, before its memory is
+// counted; A's resident range is refused by the device and registers before B goes on, so every sample A took is the
+// persistent unit alone. B is counted, published and dropped: the device's live bytes return to A's samples, not
+// below; only the derived root's credit moved; the persistent range keeps A from never. A's retry fits, so A must be
+// called.
+TEST(Pressure, B2ADeviceWaiterIsCalledWhenMemoryCountedAfterItsSamplesComesBack) {
+    DeviceOptions o;
+    o.reclaimThread = false;
+    o.budgets.resident = 64 * KiB, o.budgets.derived = 64 * KiB;
+    auto t = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
+    Device& d = t->device();
+    detail::Core& core = detail::coreOf(d);
+    auto persistent = d.allocate(d.residentBudget(), 8 * KiB, "persistent");
+    ASSERT_NE(persistent->state(), RangeState::Refused);
+    t->capMemory(t->liveBytes() + 8 * KiB);
+    core.armPark(detail::Core::ParkPoint::Driven);
+    std::shared_ptr<Product> product;
+    std::thread tb([&] {
+        ComponentDesc c;
+        c.kind = SlotKind::Bytes, c.bytes = 8 * KiB, c.label = "c";
+        product = d.product(d.derivedBudget(), {c}, "b");
+    });
+    const bool bParked = core.waitParked(detail::Core::ParkPoint::Driven, 5000);
+    std::shared_ptr<ResidentRange> range = d.allocate(d.residentBudget(), 8 * KiB, "a");
+    std::atomic<int> calls{0};
+    if (range->state() == RangeState::Refused) d.residentBudget().whenRoom(range->roomEpoch(), [&] { ++calls; });
+    core.releasePark(detail::Core::ParkPoint::Driven);
+    tb.join();
+    ASSERT_TRUE(bParked);
+    ASSERT_EQ(range->state(), RangeState::Refused) << "A was not refused by the device";
+    ASSERT_NE(product->state(), ProductState::Refused);
+    product.reset();
+    d.reclaim();
+    EXPECT_EQ(calls.load(), 1) << "A sleeps though B's memory, counted after A's samples, came back";
+    EXPECT_NE(d.allocate(d.residentBudget(), 8 * KiB, "a")->state(), RangeState::Refused) << "A's retry does not fit";
+}
+
 // F2: with the reclaim thread on and a frame open (no idle point), an admission the device refused waits for a
 // resident range another root holds (D13); the range dropped goes to the kept ranges (spare_), which only a pressure
 // step frees once the frame stays open: the waiter keeps pressure marked, and the reclaimer frees it and calls it.
