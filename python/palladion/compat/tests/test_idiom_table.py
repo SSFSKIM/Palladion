@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import palladion
+from palladion.animation.tests.conftest import pld_ir  # noqa: F401 (fixture)
 from palladion.compat import regen
 from palladion.compat.idioms import top_level
 from palladion.compat.table import ROWS
@@ -231,27 +232,67 @@ def test_restore_of_what_names_its_own_text_raises_that_text() -> None:
 
 def test_become_names_a_remedy_that_is_not_become_and_each_remedy_builds():
     """`become`'s rows name what to write instead, never `become` itself, and each remedy,
-    applied as worded, builds: `other` in `mob`'s place before the timeline, and on the timeline
-    `ReplacementTransform(mob, other)` (with the chain's `run_time=` and `rate_func=`), after
-    which a later item names `other`."""
+    applied as worded, builds: `dst` in `mob`'s place before the timeline, and on the timeline
+    `ReplacementTransform(mob, dst, ...)`, after which a later item names `dst`."""
     from palladion import FadeOut, ReplacementTransform, Sequential, Square
     from palladion import rate as R
 
     mob, other = Square(), Square().shift((2, 0, 0))
-    _raises(lambda: mob.become(other), "ReplacementTransform(mob, other)")
-    _raises(lambda: mob.animate.become(other), "`ReplacementTransform(mob, other)` where the chain was",
-            "`run_time=` and `rate_func=`")
+    _raises(lambda: mob.become(other), "ReplacementTransform(mob, dst, run_time=0)", "other.copy()")
+    _raises(lambda: mob.animate.become(other), "`ReplacementTransform(mob, dst, run_time=..., rate_func=...)` where "
+            "the chain was", "`dst = other.copy().shift(RIGHT)`")
     for r in ROWS:
         if r.name == "become":
             assert "become" not in r.form, r
         elif r.name in ("restore", "save_state", "match_points", "generate_target"):
             assert "become" not in r.form, r  # the shared rows lose only the become clause
-    s = Scene()  # before the timeline: `other` in `mob`'s place
-    s.add(other)
-    s.timeline = Sequential(FadeOut(other))
+    s = Scene()  # before the timeline: `dst` in `mob`'s place
+    dst = other
+    s.add(dst)
+    s.timeline = Sequential(FadeOut(dst))
     s.to_wire()
-    mob, other = Square(), Square().shift((2, 0, 0))
-    s = Scene()  # on the timeline: the morph, then `other` named
+    mob, other = Square(), Square().shift((2, 0, 0))  # the chain's form: its later calls on `dst` first
+    dst = other.copy().shift((1, 0, 0))
+    s = Scene()
     s.add(mob)
-    s.timeline = Sequential(ReplacementTransform(mob, other, run_time=2, rate_func=R.linear), FadeOut(other))
+    s.timeline = Sequential(ReplacementTransform(mob, dst, run_time=2, rate_func=R.linear), FadeOut(dst))
     s.to_wire()
+
+
+def _become_cut(copy: bool):
+    """`mob.become(other)` between two one-second waits, as the method row words it."""
+    from palladion import ReplacementTransform, Sequential, Square, Wait
+
+    mob, other = Square(), Square().shift((2, 0, 0))
+    mob.node.key, other.node.key = "mob", "other"
+    s = Scene(fps=10)
+    s.add(mob)
+    if copy:  # `other` keeps a role of its own: on screen beside
+        s.add(other)
+        dst = other.copy()
+    else:
+        dst = other
+    dst.node.key = "dst"
+    s.timeline = Sequential(Wait(1), ReplacementTransform(mob, dst, run_time=0), Wait(1))
+    return s
+
+
+@pytest.mark.parametrize("copy", [False, True], ids=["other", "a copy"])
+def test_a_plain_become_on_the_timeline_is_a_cut_at_its_line(pld_ir, tmp_path, copy):
+    """Manim's `mob.become(other)` between two waits changes the shape at once and advances
+    no clock: `ReplacementTransform(mob, dst, run_time=0)` keeps the timeline's length, cuts
+    at the frame where the statement sits, shows `dst` from there on with `mob` gone, and,
+    where `other` keeps a role of its own, `dst = other.copy()` leaves both shapes on screen."""
+    from palladion import Sequential, Wait
+    from palladion.animation.tests import golden
+
+    plain = Scene(fps=10)
+    plain.timeline = Sequential(Wait(1), Wait(1))
+    want = len(golden.Evaluated(pld_ir, plain, tmp_path, "plain").frames)
+    ev = golden.Evaluated(pld_ir, _become_cut(copy), tmp_path, "cut")
+    assert len(ev.frames) == want
+    before, after = ev.drawn(9), [ev.drawn(f) for f in range(10, len(ev.frames))]
+    assert "mob" in before and "dst" not in before, before
+    for d in after:
+        assert "dst" in d and "mob" not in d, d
+        assert ("other" in d) == copy, d
