@@ -39,14 +39,9 @@ class Box:
         (tmp / "home/locks/measure").write_text("")
         (tmp / "etc").mkdir()
         self.pause_rc(0)
+        # What FakeConns did and is told: (pid, signal) sent; a hook run on each; and the failures to act out.
         self.signals, self.on_signal = [], None
-
-    def signal(self, p, sig):
-        """Stands in for l4agent.signal_conn: records (pid, signal), runs on_signal, reports it sent."""
-        self.signals.append((p.pid, sig))
-        if self.on_signal:
-            self.on_signal(p, sig)
-        return True
+        self.refused, self.unopenable, self.unstoppable = set(), set(), set()
 
     def proc(self, pid, comm, cmdline, *, ppid=1, uid=1000, cpu=0, start=100, nvidia=False, cwd=None, reaped=0):
         d = self.tmp / "proc" / str(pid)
@@ -97,11 +92,33 @@ class FakeFence:
         self.log.append("open")
 
 
+class FakeConns:
+    """Stands in for l4agent.CONNS, whose pids are real: a handle is the staged pid."""
+
+    def __init__(self, box):
+        self.box = box
+
+    def open(self, pid, start):
+        return None if pid in self.box.unopenable else pid
+
+    def send(self, h, sig):
+        self.box.signals.append((h, sig))
+        if self.box.on_signal:
+            self.box.on_signal(h, sig)
+        return (h, sig) not in self.box.refused
+
+    def stopped(self, pid, start):
+        return pid not in self.box.unstoppable
+
+    def close(self, h):
+        pass
+
+
 @pytest.fixture
 def box(tmp_path, monkeypatch):
     b = Box(tmp_path)
     # Before a pause the agent signals the ssh connections it sees; staged pids are not processes to signal.
-    monkeypatch.setattr(l4agent, "signal_conn", b.signal)
+    monkeypatch.setattr(l4agent, "CONNS", FakeConns(b))
     return b
 
 
@@ -178,24 +195,26 @@ def test_open_connections_are_ended_before_the_call_and_a_command_racing_that_ca
     box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
     l4agent.write_json(box.paths.request, {"at": T0, "by": "k0"})
 
-    def racing(p, sig):
+    def racing(pid, sig):
         if sig == signal.SIGSTOP:  # a gate's preflight sent over the master just before it froze
+            assert json.loads(box.paths.frozen.read_text()) == ["21:100"]  # listed before it is stopped
             box.proc(22, "bash", "bash -c 'tools/gate preflight'", ppid=21)
 
     box.on_signal = racing
     what, fw = tick(box, T0 + 60)
     assert what == "pause cancelled: 1 ssh session(s)" and box.pause_calls() == 0 and not fw.closed
     assert box.signals == [(21, signal.SIGSTOP), (21, signal.SIGCONT)]  # let go, not ended
+    assert not box.paths.frozen.exists()
 
     box.gone(22)
     box.signals.clear()
 
-    def before_the_call(p, sig):
+    def before_the_call(pid, sig):
         assert box.pause_calls() == 0
 
     box.on_signal = before_the_call
     assert tick(box, T0 + 120)[0] == "paused"
-    assert box.signals == [(21, signal.SIGSTOP), (21, signal.SIGKILL)]
+    assert box.signals == [(21, signal.SIGSTOP), (21, signal.SIGKILL)] and not box.paths.frozen.exists()
 
 
 def test_a_failure_while_connections_are_frozen_lets_them_go(box, monkeypatch):
@@ -205,7 +224,7 @@ def test_a_failure_while_connections_are_frozen_lets_them_go(box, monkeypatch):
     def broken_disk(*_a):
         raise OSError("I/O error")
 
-    def frozen(p, sig):
+    def frozen(pid, sig):
         if sig == signal.SIGSTOP:
             monkeypatch.setattr(l4agent, "holds", broken_disk)
 
@@ -215,19 +234,53 @@ def test_a_failure_while_connections_are_frozen_lets_them_go(box, monkeypatch):
     assert box.signals == [(21, signal.SIGSTOP), (21, signal.SIGCONT)]
 
 
-def test_a_connection_that_cannot_be_frozen_holds_the_pause(box, monkeypatch):
+def test_a_connection_that_cannot_be_frozen_or_ended_holds_the_pause(box):
     box.proc(20, "sshd", "sshd: dev [priv]", uid=0)
     box.proc(21, "sshd", "sshd: dev@notty", ppid=20)
-    monkeypatch.setattr(l4agent, "signal_conn", lambda p, sig: False)
-    what, fw = tick(box, idle_box(box))
-    assert what == "pause cancelled: 1 ssh connection(s) could not be frozen" and box.pause_calls() == 0
+    box.proc(30, "sshd", "sshd: dev [priv]", uid=0)
+    box.proc(31, "sshd", "sshd: dev@notty", ppid=30)
+    stop, cont, kill = signal.SIGSTOP, signal.SIGCONT, signal.SIGKILL
+    cases = [
+        ("unopenable", {31}, "1 ssh connection(s) could not be frozen", [(21, stop), (21, cont)]),
+        ("refused", {(31, stop)}, "an ssh connection could not be frozen", [(21, stop), (31, stop), (21, cont),
+                                                                            (31, cont)]),
+        ("unstoppable", {31}, "an ssh connection did not stop", [(21, stop), (31, stop), (21, cont), (31, cont)]),
+        # one SIGKILL failed: the pause is off, and the one still there is let go
+        ("refused", {(31, kill)}, "an ssh connection could not be ended", [(21, stop), (31, stop), (21, kill),
+                                                                          (31, kill), (21, cont), (31, cont)]),
+    ]
+    for attr, value, why, sent in cases:
+        box.signals.clear()
+        box.refused, box.unopenable, box.unstoppable = set(), set(), set()
+        setattr(box, attr, value)
+        what, fw = tick(box, idle_box(box))
+        assert what == "pause cancelled: " + why and box.pause_calls() == 0 and not fw.closed, attr
+        assert box.signals == sent and not box.paths.frozen.exists(), attr
+
+
+def test_connections_a_cut_off_tick_left_frozen_are_let_go(box):
+    """A tick that dies holding frozen connections (killed by its unit, say) skips its own cleanup: the list
+    in /run has the next tick let them go, and a SIGCONT that fails keeps its entry for the tick after."""
+    box.proc(20, "sshd", "sshd: dev [priv]", uid=0)
+    box.proc(21, "sshd", "sshd: dev@notty", ppid=20)
+    box.proc(22, "bash", "bash -c make", ppid=21)
+    box.paths.frozen.parent.mkdir(parents=True, exist_ok=True)
+    box.paths.frozen.write_text(json.dumps(["21:100", "99:5"]))  # 99 is gone: the fake opens it, so refuse it
+    box.unopenable = {99}
+    box.refused = {(21, signal.SIGCONT)}
+    assert tick(box, T0)[0].startswith("busy")
+    assert box.signals == [(21, signal.SIGCONT)] and json.loads(box.paths.frozen.read_text()) == ["21:100"]
+    box.refused = set()
+    tick(box, T0 + 60)
+    assert box.signals[-1] == (21, signal.SIGCONT) and not box.paths.frozen.exists()
+    assert "let go 1 ssh connection(s) a cut-off tick had frozen" in box.paths.events.read_text()
 
 
 def test_a_session_forked_but_not_yet_running_its_command_when_frozen_holds_the_pause(box):
     box.proc(20, "sshd", "sshd: dev [priv]", uid=0)
     box.proc(21, "sshd", "sshd: dev@notty", ppid=20)
 
-    def forked(p, sig):
+    def forked(pid, sig):
         if sig == signal.SIGSTOP:  # the session's child, still sshd until it execs the command
             box.proc(23, "sshd", "sshd: dev@notty", ppid=21)
 

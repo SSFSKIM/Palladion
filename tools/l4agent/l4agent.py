@@ -46,9 +46,10 @@ reruns its command, which finds the machine pausing or paused and resumes it. Th
 broken agent: the timer's unit removes it before the agent runs unless a pause call is in flight and
 younger than FENCE_MAX_S, and a boot clears /run. A connection already open is the one way in the
 fence does not close (a command sent over one, a ControlMaster's, is no login), and an idle one does not
-count as in use: so once the last check passes, every connection is frozen (SIGSTOP: it can start nothing
-more), the check is made again, and they are ended before the call, as the pause would end them anyway.
-Anything found then lets them go (SIGCONT) and gives up this attempt.
+count as in use: so once the last check passes, every connection is frozen (SIGSTOP, waited for until it
+shows as stopped: it can start nothing more), the check is made again, and they are ended before the call,
+as the pause would end them anyway. Anything found, or a signal that fails, lets them go (SIGCONT) and gives
+up this attempt; a tick cut off while holding them leaves their list in /run for the next to let them go.
 """
 
 from __future__ import annotations
@@ -83,6 +84,7 @@ ACTIVE_TICKS = 50         # CPU (1/100 s) a process outside any session uses bet
 SESSION_GRACE_S = 60      # a connection this young counts with nothing in it yet: a login that just landed (the
                           # fence's drain waits for those) has its command a round trip or two later
 HZ = os.sysconf("SC_CLK_TCK")  # the unit of a process's start time in /proc/<pid>/stat
+FREEZE_WAIT_S = 2.0       # frozen ssh connections that have not all shown as stopped by then call the pause off
 PROVIDER_DAEMONS = {"nv-hostengine", "dcgm-exporter", "nvidia-persistenced", "nvidia-powerd"}
 USER_DAEMONS = {"systemd", "(sd-pam)"}  # the per-user manager a login starts
 SSHD_SESSION = re.compile(r"^sshd(?:-session)?: (\S+)@(\S+)")
@@ -114,6 +116,7 @@ class Paths:
         self.verified = self.state / "verified.json"
         # The retry deadline, also kept where a full state disk cannot stop it being written (tmpfs).
         self.run_backoff = Path(run) / "palladion-l4-retry"
+        self.frozen = Path(run) / "palladion-l4-frozen.json"  # connections a tick has stopped (Freeze)
         self.blob_store = Path(conf.get("blob_store") or self.home / ".local/share/palladion/blobs")
         self.pause_cmd = self.etc / "pause"      # executable; exit 0 = the provider accepted the pause
         self.expect = self.etc / "expect.json"   # pinned GPU, driver, Vulkan
@@ -267,23 +270,133 @@ def live_sessions(procs: dict[int, Proc], now: float, boot: float, reaped_before
     return [p for p in ssh_sessions(procs) if running(p.pid) or ran(p) or young(p)]
 
 
-def signal_conn(p: Proc, sig: int) -> bool:
-    """Sends sig to p if it is still the process seen (its pid and start time in the live /proc), through a
-    pidfd, so a pid reused meanwhile is never signalled. False when it is gone or could not be signalled."""
+def _stat(pid: int) -> tuple[str, int] | None:
+    """(state, start time) of a process in the live /proc, or None when there is none."""
+    st = read(Path("/proc") / str(pid) / "stat")
     try:
-        fd = os.pidfd_open(p.pid)
-    except OSError:
-        return False
-    try:
-        st = read(Path("/proc") / str(p.pid) / "stat")
-        if not st or int(st[st.rfind(")") + 2:].split()[19]) != p.start:
+        f = st[st.rfind(")") + 2:].split()
+        return f[0], int(f[19])
+    except (ValueError, IndexError):
+        return None
+
+
+class Conns:
+    """Signals to ssh connections through pidfds: each opened once and checked against the start time seen,
+    so a pid reused meanwhile is never signalled. Tests replace CONNS (their pids are staged, not real)."""
+
+    def open(self, pid: int, start: int):
+        """A handle on that process, or None when it is gone, is another, or cannot be had."""
+        try:
+            fd = os.pidfd_open(pid)
+        except OSError:
+            return None
+        if (_stat(pid) or ("", -1))[1] != start:
+            os.close(fd)
+            return None
+        return fd
+
+    def send(self, h, sig: int) -> bool:
+        """False only when the signal could not be sent; a process already gone has nothing to receive."""
+        try:
+            signal.pidfd_send_signal(h, sig)
+        except ProcessLookupError:
+            pass
+        except OSError:
             return False
-        signal.pidfd_send_signal(fd, sig)
         return True
-    except (OSError, ValueError, IndexError):
-        return False
-    finally:
-        os.close(fd)
+
+    def stopped(self, pid: int, start: int) -> bool:
+        """Stopped, or gone: either way it starts nothing more."""
+        st = _stat(pid)
+        return st is None or st[1] != start or st[0] in "TtZX"
+
+    def close(self, h) -> None:
+        os.close(h)
+
+
+CONNS = Conns()
+
+
+class Freeze:
+    """The ssh connections held still for the last check before a pause. Each is listed in paths.frozen before
+    it is stopped (/run: a full state disk cannot stop it), so a tick that dies holding some has the next
+    tick let them go (thaw_leftovers); a SIGCONT that fails keeps its entry for the same reason."""
+
+    def __init__(self, paths: Paths):
+        self.paths = paths
+        self.held: dict[str, tuple[int, int, object]] = {}  # "pid:start" -> (pid, start, handle)
+
+    def _record(self, keys) -> None:
+        if keys:
+            write_json(self.paths.frozen, sorted(keys))
+        else:
+            self.paths.frozen.unlink(missing_ok=True)
+
+    def stop(self, conns: list[Proc], sleep) -> str:
+        """Stops each connection and waits until all show as stopped, so a fork under way has finished and its
+        child is in /proc. Returns why the pause cannot go on, or ""."""
+        for c in conns:
+            h = CONNS.open(c.pid, c.start)
+            if h is None:
+                continue  # gone, or not to be had: then the recheck finds it loose
+            self.held[f"{c.pid}:{c.start}"] = (c.pid, c.start, h)
+            self._record(self.held)
+            if not CONNS.send(h, signal.SIGSTOP):
+                return "an ssh connection could not be frozen"
+        waited = 0.0
+        while not all(CONNS.stopped(pid, start) for pid, start, _ in self.held.values()):
+            if waited >= FREEZE_WAIT_S:
+                return "an ssh connection did not stop"
+            sleep(0.05)
+            waited += 0.05
+        return ""
+
+    def end(self) -> bool:
+        """SIGKILL to every held connection; False when one could not be sent (release() then lets the rest go)."""
+        if not all([CONNS.send(h, signal.SIGKILL) for _, _, h in self.held.values()]):  # every one is sent
+            return False
+        self._close([])
+        return True
+
+    def release(self) -> None:
+        """SIGCONT to every held connection (one already ended has nothing to receive)."""
+        self._close([k for k, (_, _, h) in self.held.items() if not CONNS.send(h, signal.SIGCONT)])
+
+    def _close(self, kept: list[str]) -> None:
+        for _, _, h in self.held.values():
+            CONNS.close(h)
+        self.held = {}
+        self._record(kept)
+
+
+def thaw_leftovers(paths: Paths, now: float) -> None:
+    """Lets go the connections a tick stopped and did not live to release or end."""
+    keys = load_json(paths.frozen, None)
+    if not isinstance(keys, list) or not keys:
+        return
+    kept, sent = [], 0
+    for k in keys:
+        try:
+            pid, start = (int(x) for x in str(k).split(":"))
+        except ValueError:
+            continue
+        h = CONNS.open(pid, start)
+        if h is None:
+            continue  # gone
+        if CONNS.send(h, signal.SIGCONT):
+            sent += 1
+        else:
+            kept.append(k)
+        CONNS.close(h)
+    event(paths, now, f"let go {sent} ssh connection(s) a cut-off tick had frozen"
+                      + (f"; {len(kept)} could not be" if kept else ""))
+    try:
+        if kept:
+            write_json(paths.frozen, kept)
+        else:
+            paths.frozen.unlink(missing_ok=True)
+    except OSError:
+        pass  # the list stands: the next tick tries again
 
 
 def preauth(procs: dict[int, Proc]) -> list[Proc]:
@@ -672,6 +785,7 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
           run=subprocess.run, procs_fn=None) -> str:
     fence = fence or Fence()
     procs_fn = procs_fn or (lambda: processes(paths))
+    thaw_leftovers(paths, now)
     clock = load_json(paths.clock, {})
     bid = boot_id(paths)
     if clock.get("boot_id") != bid:  # a fresh boot (a resume): the clock starts at boot
@@ -826,26 +940,26 @@ def _prepare_pause(paths: Paths, clock: dict, bid: str, procs_fn, early: set, sl
     fingerprint(paths, later)
     final = clock_fn()  # the fingerprint may have taken a while: a restart of the idle clock is from now
     # Connections already open get past the fence: frozen, none can start anything while the check is made.
-    held = {(c.pid, c.start): c for c in ssh_sessions(procs_fn()) if signal_conn(c, signal.SIGSTOP)}
-    ended = False
+    frozen, ended = Freeze(paths), False
     try:
+        stuck = frozen.stop(ssh_sessions(procs_fn()), sleep)
         procs = procs_fn()
         last = busy(paths, final, clock, procs=procs, gpu=lambda: "")
         if not last:  # one not frozen is still a way in; one with any child (a fork not yet exec'd) is starting
-            loose = [c for c in ssh_sessions(procs) if (c.pid, c.start) not in held]
-            forking = [c for c in held.values() if any(q.ppid == c.pid for q in procs.values())]
-            last = ([f"{len(loose)} ssh connection(s) could not be frozen"] if loose else []) \
+            loose = [c for c in ssh_sessions(procs) if f"{c.pid}:{c.start}" not in frozen.held]
+            forking = {c.ppid for c in procs.values()} & {pid for pid, _, _ in frozen.held.values()}
+            last = ([stuck] if stuck else []) \
+                + ([f"{len(loose)} ssh connection(s) could not be frozen"] if loose else []) \
                 + ([f"{len(forking)} ssh session(s) starting"] if forking else [])
+        if not last and not frozen.end():
+            last = ["an ssh connection could not be ended"]
         seen.extend(last)
         if last:
             return final, "; ".join(last), False
-        for c in held.values():
-            signal_conn(c, signal.SIGKILL)
         ended = True
     finally:
         if not ended:
-            for c in held.values():
-                signal_conn(c, signal.SIGCONT)
+            frozen.release()
     paths.pausing.write_text(bid + "\n")
     return later, "", False
 
