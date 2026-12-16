@@ -9,7 +9,7 @@ read -r load rest </proc/loadavg
 mem=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
 disk=$(df -Pk . | awk 'END{print $4}')
 echo "launch load=$load availableKiB=$mem diskKiB=$disk" >&2
-test "${load%%.*}" -lt 18 && test "$mem" -gt 20971520 && test "$disk" -gt 52428800 || exit 48
+test "${load%%.*}" -lt 28 && test "$mem" -gt 20971520 && test "$disk" -gt 52428800 || exit 48
 if ps -e -o comm= | grep -E '^(ld|ld[.](lld|gold|bfd)|collect2|mold|lld)$' >&2; then exit 49; fi
 mkdir -p "$TMPDIR"
 ulimit -v 1048576
