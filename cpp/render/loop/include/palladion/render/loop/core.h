@@ -194,6 +194,7 @@ struct CoreCounters {
   // rise before the wake): reported by the long stage, not asserted (cover-same-stream's comment says why).
   std::uint64_t coverReasksNeed = 0;
   std::uint64_t coverNeedsAbove = 0;  // a refused bind's learned need above its budget's limit: stays zero
+  std::uint64_t displacedUnwinds = 0;  // a grower the winner's place passed from, unwound cold (S4)
   std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
   std::uint64_t conservativeYields = 0;  // a conservative master revoked for an edit's head (S5 under the baseline)
   std::uint64_t noLoanAdmits = 0;        // admissions asked without a loan (a replay after a sibling's refusal)

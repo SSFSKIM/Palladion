@@ -233,6 +233,7 @@ Result run(const WorldConfig& world, const std::vector<Action>& prefix = {}) {
   std::printf("  ends:");
   for (const std::string& e : r.witness.ends) std::printf(" {%s}", e.c_str());
   if (r.walks) std::printf("  (coverage: walks seeded 1..%u)", r.walks);
+  if (r.witness.displacedUnwinds) std::printf("  (displaced growers unwound)");
   if (rankCheckRun())
     std::printf("  (rank check: merges %llu, renamed %llu, (a) none beside tokens %llu, (b) issued past retired %llu)",
                 (unsigned long long)r.rankMerges, (unsigned long long)r.rankRenamed,

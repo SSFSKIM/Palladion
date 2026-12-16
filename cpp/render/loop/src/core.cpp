@@ -901,7 +901,10 @@ void Core::unwindDisplacedGrowers() {
       }
   }
   for (AttemptId id : displaced)
-    if (Attempt* a = attempt(id); a && a->death == Death::None) unwindCold(*a);
+    if (Attempt* a = attempt(id); a && a->death == Death::None) {
+      tally_.add(&CoreCounters::displacedUnwinds);
+      unwindCold(*a);
+    }
 }
 
 // ---- Events ------------------------------------------------------------------------------------------------------
