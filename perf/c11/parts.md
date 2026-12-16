@@ -119,16 +119,21 @@ four, Flight 90 in one. Keep the encoder and decoder schedules separate.
 ## Which old parts are worth opening?
 
 More accepted patches can mean **more old pictures to decode**. Under
-the same 4 MiB limit, [ordered support](part-routes-f48b0849e.json.gz)
+the same 4 MiB limit, [ordered support plus full-selection packing](part-routes-f48b0849e.json.gz)
 at `f48b0849e` reduces modeled NV12 readback from 4.946 to 1.905 GB
 (decimal), but raises whole-part decode from 7,544 to 8,462 pictures
 (1,258 to 1,411 parts). These are unconditional requests at six-frame
 cuts, not times. Same 11,326 changed positions and exact pairs of keys;
 source gzip SHA-256
 `befb577c691976849a192cb0e119921bfd16ad0c2fae8cca2dc0bdc232973816`.
-Of 8,127 local results, 680 still need full preparation. On physics
-612–629 the new mask matches a separate RGBA8 FFV1 probe (`6d13f4688`):
-10,016 cells × 1,024 bytes, **not** the 384-byte NV12 cell used here.
+Throughout this study the `f48b0849e` label means the **combined** arm:
+`PQ_SUPPORT_BYTES=4194304 PQ_PACK_FULL=1`, counted with `--full-prep`
+(see `4021729e7`). The second option is off by default. It accounts
+for 680 of the 8,127 local results; those still need full preparation.
+On the deliberately refusal-heavy physics 612–629 interval, the mask
+matches a separate RGBA8 FFV1 probe (`6d13f4688`) **without** that
+override: 10,016 cells × 1,024 bytes, not the 384-byte NV12 cell used
+here. That probe does not validate the extra admissions.
 
 ```sh
 tools/env python3 -B -m perf.c11.part_prices --producer f48b0849e --price 1/2 --startup 6 --reset 1
