@@ -1,0 +1,31 @@
+Unit A owner reach, 2026-12-16. A run of the CE mirror, not SDK builds.
+Distinct scenes [files]. Count only a previously refused scene whose
+refusals all belong to unit_a.py's LIFTS and whose measured residue is
+empty. The cohorts overlap and are not additive. No crashes or errors.
+
+Cohort                         Clock      Candidates  Empty residue
+core-pick.json                 default       29 [37]        10 [12]
+core-pick.json                 manim         29 [37]        10 [12]
+whole-census candidates        default       97 [126]       29 [41]
+whole-census candidates        manim         96 [125]       28 [40]
+
+The candidate union is 97 [126]. Leading residue reasons, in scenes
+with a record (not exclusive; a group edit can count in several rows):
+core: family change 14, non-pose change 14, VGroup.add 12.
+candidate union: non-pose change 48, family change 46, Indicate 16,
+VGroup.add 16, VGroup construction 11, Create 6.
+
+The mirror observes which plays and families meet the updater and the
+kinds of changes it makes. It cannot establish that a particular point
+change is a supported translation, or that the SDK can serve its reads
+at the required instant. A shorter faded sibling's unread tail is not a
+separate field here. The empty-residue count is not a build guarantee.
+
+Inputs and outputs by SHA-256, from the two independent census picks:
+1db1c686f9c2021f023faf205f77a7da261b4a6943c1671a11765f48ce212a07  unit_a.py
+410734d1f82bb2fbcc78918f98ab10850f0e5d93db1393ab144ebf5501023362  core-pick.json
+9a45cbd6e40c663cbf47b43f0f94b022c4a59329719e9ac87c811f48eecf6fda  unit_a_runs.py
+42aca9e86671b5b973b57648c10557b3b46bd0de4f214e8e8d442308205aa367  admit-unita.py
+6cd3e1d0cdd163c16a9cd9da4734be6a9ea9552ace9d1bb6ea62c208c882633f  unita-cand-pick.json
+f118ab9cb942745d5c4a332dd0117674aeb2980180515fc0f897435b0b826d6e  unita-core.jsonl
+bd0402409c1df1e01cafffb4de35ccb463d9e246542a9307e97bd10a9c621be7  unita-cand.jsonl
