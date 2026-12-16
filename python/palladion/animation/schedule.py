@@ -535,7 +535,8 @@ class Call:
     updater's key as `Run.entries` gives it (a handle's two updaters are two calls); `seq`, the
     call's place among every call of its frame, across all runs (`Schedule.frame_calls`);
     `maker`, under Manim's frame clock, the root child index of the body item that makes the
-    call (`calls.Record.maker`)."""
+    call (`calls.Record.maker`); `serial` and `visit`, under that clock, the call's event in the
+    producer's stream and its visit's (`calls.Record.serial`, `calls.Record.visit`), else None."""
 
     dt: float | None
     bound: object
@@ -544,6 +545,8 @@ class Call:
     key: object = None
     seq: int = 0
     maker: int | None = None
+    serial: int | None = None
+    visit: int | None = None
 
     def __post_init__(self):
         if self.phase not in PHASES:

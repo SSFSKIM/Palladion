@@ -37,6 +37,15 @@ play per root child (the frame-clock plan's B2), and records every updater call 
    (`Compiler.static`), the scene's pass at `dt` 0, before the wait's first frame. A static
    wait calls nothing.
 
+**The stream** (the boundary-execution page, `docs/doperpowers/plans/2026-12-17-p1-c3-boundary-
+execution.md`, section 1): every call is one event of the execution's one ordered stream
+(`Event`, `_Trace.events`), beside the events that give its inputs: each leaf's begin, its
+interpolate at each frame through every clock above it, its finish, each top-level animation's
+clean-up after its own finish, each body item at its place, and the passes, visits, copy births
+and drawn frames that place them. Whatever reads the execution reads this order: the schedule's
+calls (`frame_calls`), the bake's loop, one builder call per visit, and the bake's binding ledger
+and receipts (`ledger`).
+
 A call is bound to the object (its handle), or to a copy (`schedule.CopyRef`: the animation
 item that made it, the object it copies, its kind and the member's path inside it). Each
 call is of one updater of one handle's `Run`: the run of that handle whose segment covers
@@ -240,7 +249,9 @@ class Record:
     golden writes them; `maker`, the root child index of the body item that makes the call (an
     `AddUpdater` with `call_updater`, a `ResumeUpdating`), None for a call no body item makes;
     `occ`, which attachment of `fn` on the object it is, counting the equal functions before it in
-    Manim's list (a function attached twice is called twice, once as each)."""
+    Manim's list (a function attached twice is called twice, once as each); `serial`, the call's
+    event in the stream (`Event.serial`); `visit`, the serial of its visit (`VISIT`: the one
+    `Mobject.update` of one object or copy that makes it, with the visit's other calls)."""
 
     frame: int
     at: int
@@ -254,6 +265,70 @@ class Record:
     role: str
     maker: int | None = None
     occ: int = 0
+    serial: int = -1
+    visit: int = -1
+
+
+# -- the stream: every event of the execution, in its order (the boundary-execution page, section 1) --------
+#
+# The calls are events of one stream with the lifecycle events that produce their inputs, so
+# whatever reads the execution (the schedule's calls, the bake's loop, its binding ledger and its
+# receipts, `ledger`) reads one order. The value events (`BEGIN`, `INTERPOLATE`, `FINISH`,
+# `CLEANUP`, `BODY`, `LINE`) carry what the release does to a value; the structural ones (`SETUP`,
+# `COPY`, `SUSPEND`, `RESUME`, `ADD_PASS`, `LISTS_END`, `PASS`, `VISIT`, `DRAW`) where it stands.
+
+LINE = "line"  # a script call before the timeline: add_updater, remove_updater, clear_updaters, suspend, resume
+BODY = "body"  # a root child of no length, at its place among the body's items
+ADD_PASS = "add_pass"  # a play's (or wait's) add pass and set-ups on the lists (the model's "begin")
+CONSTRUCT = "construct"  # a leaf's construction: the copies its arguments make (`.animate`'s target)
+SETUP = "setup"  # a top-level animation's, or a Succession member's at its hand-off, `_setup_scene`
+COPY = "copy"  # a copy of an object's family born (`subject`: its `CopyRef`)
+BEGIN = "begin"  # a leaf's begin: its starting copies made, its object suspended, its interpolate(0)
+SUSPEND = "suspend"  # a group's suspension of its group's family at its begin
+INTERPOLATE = "interpolate"  # a leaf's interpolate at `alpha` (its own, after every clock above it)
+FINISH = "finish"  # a leaf's finish: its interpolate(1)
+RESUME = "resume"  # a finish's, or a body item's, resume of a family (its zero-time calls follow)
+CLEANUP = "cleanup"  # a top-level animation's `clean_up_from_scene`, after its finish
+LISTS_END = "lists_end"  # a play's clean-ups applied to the lists (the model's "end", after the last)
+PASS = "pass"  # the scene's update pass (`phase`: frame, after_loop, wait_entry)
+VISIT = "visit"  # one `Mobject.update` of one object or copy that makes calls (its calls follow)
+CALL = "call"  # one updater call (`record`)
+DRAW = "draw"  # a frame's picture taken (`count` frames: a frozen wait's block is one)
+KINDS = (LINE, BODY, ADD_PASS, CONSTRUCT, SETUP, COPY, BEGIN, SUSPEND, INTERPOLATE, FINISH, RESUME, CLEANUP,
+         LISTS_END, PASS, VISIT, CALL, DRAW)
+VALUE_KINDS = frozenset((LINE, BODY, BEGIN, INTERPOLATE, FINISH, CLEANUP))
+
+
+@dataclass(frozen=True, eq=False)
+class Event:
+    """One event of the execution (`KINDS`), in order: `serial`, its index in the stream;
+    `frame`, the frame it falls before (as `Record.frame`); `at`, the index of the root child
+    whose run covers it; `item`, the release's item number (`Record.item`); `phase` and `side`,
+    a call's or a pass's place (`schedule.PHASES`); `anim`, the SDK item (as played) a lifecycle
+    event belongs to, and `path`, its place: the top-level animation's index in its play, then
+    the member indices down to it; `subject`, the object (a handle, or the `CopyRef` of a copy)
+    it acts on; `j`, the frame's index in its play; `alpha`, the progress handed to a leaf's
+    interpolate (the release's double, before the leaf's own rate function); `dt`, a call's or a
+    pass's `dt`; `record`, a call's `Record`; `visit`, a call's visit (`Record.visit`); `count`,
+    the frames a `DRAW` covers; `maker`, a body item's or line call's root child index."""
+
+    serial: int
+    kind: str
+    frame: int
+    at: int
+    item: float
+    phase: str | None = None
+    side: str | None = None
+    anim: object = None
+    path: tuple = ()
+    subject: object = None
+    j: int | None = None
+    alpha: float | None = None
+    dt: float | None = None
+    record: Record | None = None
+    visit: int | None = None
+    count: int = 1
+    maker: int | None = None
 
 
 class _Trace:
@@ -265,6 +340,7 @@ class _Trace:
         loop = _Loop(compiler, schedule, self.kids)
         loop.run()
         self.records: list = loop.records
+        self.events: list = loop.events  # the whole stream, the records' calls among its events
         self.child_frames = loop.child_frames  # index -> first frame (positive children), and the end
         self.total = loop.frame
         self.frames: dict = {}
@@ -280,7 +356,8 @@ class _Trace:
                 self.uncovered.append(rec)
                 continue
             out = self.frames.setdefault(rec.frame, [])
-            out.append((run, Call(rec.dt, rec.bound, rec.phase, rec.side, keys[rec.occ], len(out), rec.maker)))
+            out.append((run, Call(rec.dt, rec.bound, rec.phase, rec.side, keys[rec.occ], len(out), rec.maker,
+                                   rec.serial, rec.visit)))
 
     def _range(self, run) -> tuple[int, int]:
         def index(pt) -> int:
@@ -297,6 +374,38 @@ class _Trace:
 
     def covers(self, run) -> tuple[int, int]:
         return self._ranges[id(run)]
+
+    def digest(self) -> str:
+        """The stream as the bytes of its events' places (`Event`), objects by their first
+        appearance in it: two compiles of one scene that execute the same events give the same
+        digest. The bake's samples carry it, so the compile that plays them can check that it
+        executes what the recording executed (`bake._begin`)."""
+        import hashlib
+        import struct
+
+        seen: dict = {}
+
+        def ref(x) -> str:
+            if x is None:
+                return "-"
+            from .schedule import CopyRef
+
+            if isinstance(x, CopyRef):
+                return f"copy({ref(x.play)},{ref(x.member)},{x.kind},{x.path})"
+            return f"#{seen.setdefault(id(x), len(seen))}"
+
+        def bits(v) -> str:
+            return "-" if v is None else struct.pack("<d", float(v)).hex()
+
+        h = hashlib.sha256()
+        for e in self.events:
+            r = e.record
+            call = "" if r is None else (f"{getattr(r.fn, '__qualname__', type(r.fn).__name__)}/{r.occ}/{r.role}/"
+                                         f"{ref(r.handle)}")
+            h.update((f"{e.serial}|{e.kind}|{e.frame}|{e.at}|{bits(e.item)}|{e.phase}|{e.side}|{ref(e.anim)}|"
+                      f"{e.path}|{ref(e.subject)}|{e.j}|{bits(e.alpha)}|{bits(e.dt)}|{e.visit}|{e.count}|{e.maker}|"
+                      f"{call}\n").encode())
+        return h.hexdigest()
 
     def _covering(self, runs, rec):
         for r in runs:
@@ -328,11 +437,11 @@ class _Copy:
     """A copy a play made of an object's family (Manim's `Mobject.copy`): its updaters and
     suspended flag as they stood when it was made, and its members' copies."""
 
-    __slots__ = ("source", "fns", "suspended", "kids", "bound", "role")
+    __slots__ = ("source", "fns", "suspended", "kids", "bound", "role", "birth")
 
-    def __init__(self, source, fns, suspended, kids, bound, role):
+    def __init__(self, source, fns, suspended, kids, bound, role, birth=-1):
         self.source, self.fns, self.suspended, self.kids = source, fns, suspended, kids
-        self.bound, self.role = bound, role
+        self.bound, self.role, self.birth = bound, role, birth
 
 
 class _Leaf:
@@ -346,6 +455,7 @@ class _Leaf:
         # what a call on a copy is bound to (`CopyRef.member`), and the path's prefix to drop: a
         # copy of `FadeTransform`'s group is bound to the object whose family is its first member
         self.member, self.strip = subject if member is None else member, strip
+        self.path: tuple = ()  # its place in its play (`Event.path`), set once the play's tree is built
 
 
 class _Group:
@@ -359,6 +469,7 @@ class _Group:
         n = len(members)
         self.begun, self.finished, self.time = [False] * n, [False] * n, 0.0
         self.active = None  # a Succession's active index (None once every member is done)
+        self.path: tuple = ()  # its place in its play (`Event.path`)
 
 
 class _Loop:
@@ -367,6 +478,9 @@ class _Loop:
         self.c, self.schedule, self.kids = compiler, schedule, kids
         self.T = 1.0 / float(compiler.s.frame_rate)  # Manim's 1 / fps over its float frame rate
         self.records: list = []
+        self.events: list = []  # the stream (`Event`), every record's call among its events
+        self.visit = -1  # the serial of the running visit (`VISIT`), or -1 outside one
+        self.j = None  # the running frame's index in its play
         self.child_frames: dict = {}
         self.frame = 0
         self.at = 0
@@ -404,6 +518,8 @@ class _Loop:
         resumed: set = set()
         for n, _, h, e in evs:
             fns = self.ups[id(h)]
+            if e.kind != "resume" or n not in resumed:  # a recursive resume is one script call, made once
+                self.event(LINE, subject=h, phase=e.kind)
             if e.kind == "add":
                 fns.append(e.fn) if e.index is None else fns.insert(e.index, e.fn)
                 if e.call:
@@ -427,14 +543,36 @@ class _Loop:
                     self.update(top, 0.0, recursive=False)
         self.phase, self.side = None, None
 
+    def event(self, kind: str, **fields) -> Event:
+        """Appends one event to the stream at the loop's place (its frame, root child and item)."""
+        ev = Event(len(self.events), kind, self.frame, self.at, self.item, **fields)
+        self.events.append(ev)
+        return ev
+
+    def animation(self, kind: str, a, **fields) -> Event:
+        """A lifecycle event of `a` (a `_Leaf` or `_Group`), at its place in its play."""
+        return self.event(kind, anim=a.item, path=a.path, **fields)
+
     def members(self, obj) -> tuple:
         return tuple(self.sl.submobjects(obj))
 
     def call(self, handle, fn, bound, dt: float, role: str, occ: int = 0) -> None:
         from .updaters import _takes_dt
 
-        self.records.append(Record(self.frame, self.at, self.phase, self.side, handle, fn, bound,
-                                   float(dt) if _takes_dt(fn) else None, self.item, role, self.maker, occ))
+        serial = len(self.events)
+        rec = Record(self.frame, self.at, self.phase, self.side, handle, fn, bound,
+                     float(dt) if _takes_dt(fn) else None, self.item, role, self.maker, occ, serial, self.visit)
+        self.records.append(rec)
+        self.event(CALL, phase=self.phase, side=self.side, subject=bound, j=self.j, dt=rec.dt, record=rec,
+                   visit=self.visit, maker=self.maker)
+
+    def visiting(self, subject, fns: list, dt: float) -> int:
+        """Opens a visit of `subject` (the one `Mobject.update` of it that calls `fns`): its `VISIT`
+        event, whose serial the visit's calls carry; the visit before it, to restore."""
+        was = self.visit
+        self.visit = self.event(VISIT, phase=self.phase, side=self.side, subject=subject, j=self.j, dt=float(dt),
+                                maker=self.maker).serial
+        return was
 
     def update(self, obj, dt: float, recursive: bool = True) -> None:
         """Manim's `Mobject.update(dt, recursive)` on an object: its updaters in list order
@@ -442,17 +580,22 @@ class _Loop:
         (`mobject.py:932-941`: a member resumed alone is called through its suspended holder)."""
         if not self.susp.get(id(obj)):
             fns = list(self.ups.get(id(obj), ()))
-            for i, fn in enumerate(fns):
-                self.call(obj, fn, obj, dt, "original", sum(1 for g in fns[:i] if g == fn))
+            if fns:
+                was = self.visiting(obj, fns, dt)
+                for i, fn in enumerate(fns):
+                    self.call(obj, fn, obj, dt, "original", sum(1 for g in fns[:i] if g == fn))
+                self.visit = was
         if recursive:
             for m in self.members(obj):
                 self.update(m, dt)
 
     def update_copy(self, cp: _Copy, dt: float) -> None:
         """`update` on a play's copy of an object and its members' copies."""
-        if not cp.suspended:
+        if not cp.suspended and cp.fns:
+            was = self.visiting(cp.bound, cp.fns, dt)
             for i, fn in enumerate(cp.fns):
                 self.call(cp.source, fn, cp.bound, dt, cp.role, sum(1 for g in cp.fns[:i] if g == fn))
+            self.visit = was
         for k in cp.kids:
             self.update_copy(k, dt)
 
@@ -485,8 +628,9 @@ class _Loop:
         role = f"{name}.{attribute}" + (" member" if own else "")
         kids = [k for k in (self.copy(leaf, m, kind, attribute, path + (i,)) for i, m in enumerate(self.members(obj)))
                 if k is not None]
-        return _Copy(obj, list(self.ups.get(id(obj), ())), bool(self.susp.get(id(obj))), kids,
-                     CopyRef(leaf.item, leaf.member, kind, own or None), role)
+        bound = CopyRef(leaf.item, leaf.member, kind, own or None)
+        birth = self.animation(COPY, leaf, subject=bound, phase=attribute).serial
+        return _Copy(obj, list(self.ups.get(id(obj), ())), bool(self.susp.get(id(obj))), kids, bound, role, birth)
 
     def recopy(self, leaf: _Leaf, cp: _Copy | None, kind: str, attribute: str, path=()):
         """A copy of a copy (Manim's `target_copy`, `target_mobject.copy()`): the same updaters and
@@ -498,13 +642,23 @@ class _Loop:
         role = f"{LC.manim_name(leaf.item)}.{attribute}" + (" member" if path else "")
         kids = [self.recopy(leaf, k, kind, attribute, path + k.bound.path[len(path):len(path) + 1])
                 for k in cp.kids]
-        return _Copy(cp.source, list(cp.fns), cp.suspended, kids, CopyRef(leaf.item, leaf.member, kind, path or None),
-                     role)
+        bound = CopyRef(leaf.item, leaf.member, kind, path or None)
+        birth = self.animation(COPY, leaf, subject=bound, phase=attribute).serial
+        return _Copy(cp.source, list(cp.fns), cp.suspended, kids, bound, role, birth)
 
     # -- the scene's pass ------------------------------------------------------------------
     def scene_pass(self, dt: float) -> None:
+        self.event(PASS, phase=self.phase, side=self.side, j=self.j, dt=float(dt))
         for m in list(self.sl.mobjects):
             self.update(m, dt)
+
+    @staticmethod
+    def place(a, path: tuple) -> None:
+        """Sets each node of a built play's tree to its place (`Event.path`)."""
+        a.path = path
+        if isinstance(a, _Group):
+            for i, m in enumerate(a.members):
+                _Loop.place(m, path + (i,))
 
     # -- animations ------------------------------------------------------------------------
     def build(self, model):
@@ -561,6 +715,8 @@ class _Loop:
             for m in a.members:
                 self.construct(m)
             return
+        if any(made == "construction" for _, _, made in a.row.copies):
+            self.animation(CONSTRUCT, a, subject=a.subject)
         for attribute, kind, made in a.row.copies:
             if made == "construction":
                 a.copies[attribute] = self.copy(a, a.subject, kind, attribute)
@@ -572,6 +728,7 @@ class _Loop:
                 self.activate(a, 0)
                 return
             if a.suspends and a.model.group is not None:
+                self.animation(SUSPEND, a, subject=a.model.group)
                 self.suspend(a.model.group)
             for m in a.members:
                 self.begin(m)
@@ -585,6 +742,7 @@ class _Loop:
                 a.copies[attribute] = self.copy(a, a.subject, kind, attribute)
         if a.suspends and a.subject is not None:
             self.suspend(a.subject)
+        self.animation(BEGIN, a, subject=a.subject, alpha=0.0)  # its interpolate(0), after its copies and suspend
 
     def update_mobjects(self, a, dt: float) -> None:
         if isinstance(a, _Group):
@@ -606,6 +764,7 @@ class _Loop:
         hand-offs, in the release's arithmetic (`AnimationGroup.interpolate`,
         `Succession.interpolate`)."""
         if not isinstance(a, _Group):
+            self.animation(INTERPOLATE, a, subject=a.subject, j=j, alpha=float(alpha))
             return
         model = a.model
         tau = float(model.rate_func(alpha)) * model.max_end_time
@@ -642,6 +801,7 @@ class _Loop:
             g.active = None
             return
         g.active = k
+        self.animation(SETUP, g.members[k])
         self.begin(g.members[k])
 
     def next_member(self, g: _Group, j: int | None) -> None:
@@ -657,6 +817,7 @@ class _Loop:
                     k = a.active + 1
                     a.active = k if k < len(a.members) else None
                     if a.active is not None:
+                        self.animation(SETUP, a.members[a.active])
                         self.begin(a.members[a.active])
                 return
             for m in a.members:
@@ -664,11 +825,14 @@ class _Loop:
             a.begun, a.finished = [True] * len(a.members), [True] * len(a.members)
             if a.suspends and a.model.group is not None:
                 phase, self.phase = self.phase, "finish_resume"
+                self.animation(RESUME, a, subject=a.model.group)
                 self.resume(a.model.group)
                 self.phase = phase
             return
+        self.animation(FINISH, a, subject=a.subject, alpha=1.0)  # its interpolate(1)
         if a.suspends and a.subject is not None:
             phase, self.phase = self.phase, "finish_resume"
+            self.animation(RESUME, a, subject=a.subject)
             self.resume(a.subject)
             self.phase = phase
 
@@ -744,13 +908,16 @@ class _Loop:
                 self.stop()
             if isinstance(child, Wait):
                 self.play = SL.Play(SL.Wait(float(child.run_time), item=child), item=child)
+                self.event(ADD_PASS, anim=child)
                 self.lists("begin")
                 if not self.c.static(child):
                     self.phase, self.side = "wait_entry", "after"
                     self.scene_pass(0.0)
                     self.frames(child, [], n)
                     self.end([])
-                else:
+                else:  # a frozen wait: its picture repeated, with no pass and no finish (`cairo_renderer.py:108-120`)
+                    self.event(DRAW, anim=child, count=n)
+                    self.event(LISTS_END, anim=child)
                     self.lists("end")
                     self.frame += n
                 n_item += 1
@@ -759,10 +926,16 @@ class _Loop:
             models = [SL.animation_of(x) for x in leaves]
             self.play = SL.Play(*models, item=child)
             anims = [self.build(m) for m in models]
+            for k, a in enumerate(anims):
+                self.place(a, (k,))
             for a in anims:
                 self.construct(a)
+            # the add pass and every set-up on the lists at once, before the begins (the model's "begin"):
+            # a set-up changes membership, which only the frames' passes read, never a begin
+            self.event(ADD_PASS, anim=child)
             self.lists("begin")
             for a in anims:
+                self.animation(SETUP, a)
                 self.begin(a)
             self.frames(child, anims, n)
             self.end(anims)
@@ -776,16 +949,26 @@ class _Loop:
             dt = t - last
             last = t
             self.phase, self.side = "frame", ("after" if j == 0 else None)
+            self.j = j
             for a in anims:
                 self.update_mobjects(a, dt)
                 self.interpolate(a, t / a.run_time if a.run_time else 1.0, j)
             self.scene_pass(dt)
+            self.event(DRAW, anim=child, j=j)  # the frame's picture, after its pass (`scene.py:1371`)
             self.frame += 1
+        self.j = None
 
     def end(self, anims: list) -> None:
+        """Each top-level animation finishes and is cleaned up before the next finishes
+        (`scene.py:1376-1378`), then the after-loop pass. The clean-ups' list effects are the
+        model's one "end" event, applied once the last is cleaned up: a clean-up changes
+        membership, which only the after-loop pass reads, not a later finish's resume (its
+        recursion walks members, `members`, which a clean-up leaves as they were)."""
         self.phase, self.side = "finish_resume", "before"
         for a in anims:
             self.finish(a)
+            self.animation(CLEANUP, a, subject=getattr(a, "subject", None))
+        self.event(LISTS_END)
         self.lists("end")
         self.phase = "after_loop"
         self.scene_pass(0.0)
@@ -797,6 +980,7 @@ class _Loop:
 
         SL = self.model.SL
         self.phase, self.side = None, None
+        self.event(BODY, anim=item, subject=getattr(item, "mobject", None), maker=self.maker)
         if isinstance(item, _UpdaterItem):
             h, fn = item.mobject, item.update_function
             if item.kind == "add":
@@ -817,6 +1001,7 @@ class _Loop:
                     self.keep[id(m)] = m
             elif item.kind == "resume":
                 self.phase = "body_resume"
+                self.event(RESUME, anim=item, subject=h, maker=self.maker)
                 if item.recursive:
                     self.resume(h)
                 else:  # `resume_updating(recursive=False)`: `update(dt=0, recursive=False)`
