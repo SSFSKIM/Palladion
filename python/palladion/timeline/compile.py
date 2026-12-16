@@ -982,12 +982,48 @@ class Compiler(PresenceMixin):
             pass
         return out
 
+    def _cowrite_remedy(self, first, last) -> str:
+        """Only for a bare pair whose CE begin-copies and replacement spelling are known.
+
+        The second animation starts *after* the first has interpolated at zero.
+        Dropping the first is faithful for an ordinary scale followed by the
+        longer fade, not for Write: FadeIn has already copied a collapsed path.
+        """
+        from palladion.animation.creation import Write
+        from palladion.animation.fading import FadeIn, FadeOut
+        from palladion.animation.updaters import _UpdaterItem, _events
+        from palladion.geometry.arc import Dot
+        from palladion.mobject.animate import AnimationBuilder
+        from palladion.rate import linear, smooth
+
+        if (type(first), type(last)) not in ((AnimationBuilder, FadeOut), (Write, FadeIn)):
+            return ""
+        obj = first.mobject
+        if obj is not last.mobject or last.rate_func is not smooth or last.reverse_rate_function or last.lag_ratio:
+            return ""
+        if last.shift_vector is not None or last.point_target or type(last.scale_factor) not in (int, float) \
+                or last.scale_factor != 1 or not last.suspend_mobject_updating or not first.suspend_mobject_updating:
+            return ""
+        if any(isinstance(it, _UpdaterItem) for it in self.items) or any(_events(h) for h in self._declaring_handles()):
+            return ""
+        if type(first) is AnimationBuilder:
+            if first.rate_func is not smooth or first.lag_ratio or last.run_time < first.run_time \
+                    or len(first._calls) != 1 or first._calls[0][0] != "scale":
+                return ""
+            fact = " Manim shows the fade without the scale. Keep FadeOut alone at the play's run time."
+        else:
+            if type(obj) is not Dot or first.rate_func is not linear or first.reverse or first.reverse_rate_function:
+                return ""
+            fact = " FadeIn copies the point left by Write at its start. In Manim the dot stays collapsed and invisible."
+        return fact
+
     def _f1_cowrites(self) -> None:
         """Part 1's co-written objects (the frame-clock plan's section 10; page v6): under
         Manim's frame clock the build draws no object two leaves of one play write. Each root
         play is read on its own (never through `_f1_items`, which holds only a play's own
         leaves and lagged groups: f1_items_path.out), before any clip is written. Refused by
-        name, each with the facts and no remedy (none keeps the release's frames):
+        name, with a separate-plays remedy for direct co-writes and the release's
+        behaviour for the two pairs checked against it:
 
         - a `ChangeSpeed` anywhere in a play's tree, wrappers included (the release's frames
           for one depend on its speed profile's float rounding and its held rate's return
@@ -1117,9 +1153,12 @@ class Compiler(PresenceMixin):
                             f"{who}, members of the {type(common).__name__} at {_line(common)} in {play}: {clock_text} "
                             "this build does not draw an object two members of one group write.")
                     if not u["chain"] or not w["chain"]:
+                        pair = len(us) == 2 and not (u["chain"] or w["chain"])
+                        remedy = self._cowrite_remedy(u["x"], w["x"]) if pair else ""
                         raise NotImplementedError(
                             f"{who} in {play}: {clock_text} this build does not draw an object two animations of one "
-                            "play write on one frame.")
+                            f"play write on one frame.{remedy} To show both animations, put them in separate plays, "
+                            "one after the other in a root Sequential. This changes the frames.")
                     raise NotImplementedError(
                         f"{who} in {play}, on two of its branches: {clock_text} this build has no order between "
                         "animations on two branches of a play, so it does not draw an object both write.")

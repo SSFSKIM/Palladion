@@ -141,6 +141,12 @@ def test_the_pair_specific_explanation_is_not_general(form, kwargs):
     assert "FadeOut alone" not in str(caught.value) and "collapsed" not in str(caught.value)
 
 
+def test_a_shorter_fade_only_offers_separate_plays(pld_ir, tmp_path):
+    with pytest.raises(NotImplementedError, match="separate plays.*Sequential.*changes the frames"):
+        _cowriters("manim", "scale", shorter=True).to_wire()
+    Evaluated(pld_ir.exe, _cowriters("manim", "scale", shorter=True, separate=True), tmp_path)
+
+
 @pytest.mark.parametrize("form", ["scale", "write"])
 def test_two_distinct_channels_remain_legal_on_the_exact_clock(pld_ir, tmp_path, form):
     ev = Evaluated(pld_ir.exe, _cowriters("exact", form), tmp_path)
