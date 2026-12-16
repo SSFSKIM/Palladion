@@ -69,6 +69,10 @@ check::RunExecution execute_runs(FrameSetup& f, const std::string& name) {
 
 Coefficients design_rows(gpu::DeviceClass, Evaluator ev) { return provisional_coefficients(ev); }
 
+Coefficients sweep_admission_rows(bool fit, gpu::DeviceClass cls, Evaluator ev) {
+  return fit ? design_rows(cls, ev) : coefficients(cls, ev);
+}
+
 CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& evaluators, TableOf table_of) {
   CalDesign d;
   struct Pick {

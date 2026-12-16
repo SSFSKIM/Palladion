@@ -134,5 +134,23 @@ TEST(ExprConsumers, TheCalibrationDesignReadsTheProvisionalRows) {
   }
 }
 
+// The timed sweep's fit mode admits and preflights its points by the provisional rows, judge by the table: on tape
+// 2 x 65,536, one step, a 769-unit flags chunk is over fit's 6 ms admission by the provisional rows (the guard fit's
+// forced chunk sizes rely on), and far under it by the table, past the sitting's swept seam scan.
+TEST(ExprConsumers, TheFitSweepIsAdmittedByTheProvisionalRows) {
+  for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
+    EXPECT_EQ(sweep_admission_rows(true, gpu::DeviceClass::AppleTile, ev), provisional_coefficients(ev));
+    EXPECT_EQ(sweep_admission_rows(false, gpu::DeviceClass::AppleTile, ev), coefficients(gpu::DeviceClass::AppleTile, ev));
+  }
+  const StreamsLayout l = streams_layout(2, 65536, 1);
+  const auto counts = counts_of(l, 10);
+  const std::uint64_t fit = single_ps(Pass::Flags, sweep_admission_rows(true, gpu::DeviceClass::AppleTile, Evaluator::Tape), counts, l, 769),
+                      judge = single_ps(Pass::Flags, sweep_admission_rows(false, gpu::DeviceClass::AppleTile, Evaluator::Tape), counts, l, 769);
+  std::printf("consumer fit-admission grid=2x65536 units=769 pass=flags fit_ms=%.3f judge_ms=%.3f\n", double(fit) / 1e9,
+              double(judge) / 1e9);
+  EXPECT_GT(fit, 6'000'000'000ull);
+  EXPECT_LT(judge, 6'000'000'000ull);
+}
+
 }  // namespace
 }  // namespace palladion::render::exprnodes::test

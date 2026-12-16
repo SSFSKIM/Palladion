@@ -852,7 +852,8 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
     auto reg = ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(pkg, o);
     auto warmed = Pipelines::warm(*reg, *dev_, nullptr, &error);
     ASSERT_TRUE(warmed) << error;
-    const Coefficients table = coefficients(cls, ev);
+    // fit's admission and preflights read the provisional rows, judge's the table (sweep_admission_rows).
+    const Coefficients table = sweep_admission_rows(fit, cls, ev);
     for (std::size_t i = 0; i < shapes.size(); ++i) {
       const Shape& sh = shapes[i];
       const StreamsLayout l = streams_layout(sh.u, sh.v, sh.steps);

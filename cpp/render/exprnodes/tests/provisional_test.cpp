@@ -1,8 +1,10 @@
-// The table's provisional rows (cost.cpp, coefficients()) against today's Prepass record on the mini: every recorded
-// pass of every expression whose row is provisional (evaluate's; apple_tile's fix-up and flags are calibrated and only
-// printed against the record), under each evaluator, is estimated at or above its time, and every expression's finest
-// chunk stays within apple_tile's default dispatch_ns. Prints, per evaluator, the largest measured-to-estimated ratio
-// and the per sample-operation figure the record needs, the derivation's inputs.
+// The provisional rows (cost.cpp, provisional_coefficients(): the table on every class but apple_tile's calibrated
+// fix-up and flags, and what the calibration design admits by) against today's Prepass record on the mini: every
+// recorded pass of every expression, under each evaluator, is estimated at or above its time, and every expression's
+// finest chunk stays within apple_tile's default dispatch_ns, under the provisional rows and the table alike. The
+// table's calibrated passes (apple_tile's fix-up and flags) are printed against the record, never asserted. Prints, per
+// evaluator, the largest measured-to-estimated ratio and the per sample-operation figure the record needs, the
+// derivation's inputs.
 #include <gtest/gtest.h>
 
 #include <cstdio>
@@ -93,37 +95,41 @@ TEST(ExprProvisional, TheTableBoundsTodaysRecordAndEveryFinestChunkFits) {
     std::uint32_t u = 64, v = 96;
     if (r.samples == 1048576) u = params == 2 ? 1024 : 1048576, v = params == 2 ? 1024 : 1;
     const StreamsLayout l = streams_layout(u, v, 1);
-    const Coefficients c = coefficients(gpu::DeviceClass::AppleTile, r.ev);
+    const Coefficients c = provisional_coefficients(r.ev), table = coefficients(gpu::DeviceClass::AppleTile, r.ev);
     const auto counts = counts_of(l, n);
     for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
       // Uncut, as recorded: one dispatch per grid, each paying the fixed term.
       const std::uint64_t e = extent(p, l), dispatches = rects(p, l, 0, e).size();
-      const std::uint64_t fixed = dispatches * c.dispatch_ps[int(p)], unit = c.group_ps[int(p)] * e;
       const std::uint64_t evals = p == Pass::Evaluate ? std::uint64_t(l.count) * n : 0;
       const std::uint64_t scans = p == Pass::Flags ? 64ull * l.seam_words * l.seam_words : 0;
-      const double depth = p == Pass::Evaluate ? double(dispatches) * double(c.latency_ps) * double(n) : 0;
-      const double est =
-          double(fixed + unit) + depth + double(c.operation_ps) * double(evals) + double(c.scan_ps) * double(scans);
+      const auto estimate = [&](const Coefficients& k, double* fixed_unit, double* depth) {
+        *fixed_unit = double(dispatches * k.dispatch_ps[int(p)] + k.group_ps[int(p)] * e);
+        *depth = p == Pass::Evaluate ? double(dispatches) * double(k.latency_ps) * double(n) : 0;
+        return *fixed_unit + *depth + double(k.operation_ps) * double(evals) + double(k.scan_ps) * double(scans);
+      };
       const double measured = r.ms[int(p)] * 1e9;
+      double fixed_unit = 0, depth = 0;
+      const double est = estimate(c, &fixed_unit, &depth);
       const double ratio = measured / est;
-      // A calibrated row (apple_tile's fix-up and flags, cost.cpp) answers to its sitting, not to this record: the
-      // record stamped every dispatch with a commit per stamp (N3's stamp check), so its small grids carry per-stamp
-      // idle the stamp-free sitting does not. Its ratio is printed, never asserted.
-      if (c.provenance[int(p)] == graph::Cost::Provenance::Calibrated) {
-        calibrated_worst[int(r.ev)][int(p)] = std::max(calibrated_worst[int(r.ev)][int(p)], ratio);
-        if (measured > est) ++calibrated_over[int(r.ev)][int(p)];
-        ++calibrated_seen[int(r.ev)][int(p)];
-        continue;
-      }
       worst[int(r.ev)] = std::max(worst[int(r.ev)], ratio);
-      if (evals)
-        needed_op[int(r.ev)] = std::max(needed_op[int(r.ev)], (measured - double(fixed + unit) - depth) / double(evals));
+      if (evals) needed_op[int(r.ev)] = std::max(needed_op[int(r.ev)], (measured - fixed_unit - depth) / double(evals));
       EXPECT_LE(measured, est) << r.expr << " " << r.samples << " pass " << int(p);
       ++checked;
+      // A calibrated row answers to its sitting, not to this record: the record stamped every dispatch with a commit
+      // per stamp (N3's stamp check), so its small grids carry per-stamp idle the stamp-free sitting does not, and its
+      // 2^20-sample grids run past the sitting's swept units. Printed, never asserted.
+      if (table.provenance[int(p)] == graph::Cost::Provenance::Calibrated) {
+        double tu = 0, td = 0;
+        const double t_ratio = measured / estimate(table, &tu, &td);
+        calibrated_worst[int(r.ev)][int(p)] = std::max(calibrated_worst[int(r.ev)][int(p)], t_ratio);
+        if (t_ratio > 1) ++calibrated_over[int(r.ev)][int(p)];
+        ++calibrated_seen[int(r.ev)][int(p)];
+      }
     }
     // The finest chunk on apple_tile at the default bound, at this expression's operation count.
     for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags})
-      EXPECT_LE(single_ps(p, c, counts, l, 1), graph::kAppleTileDispatchNs * 1000) << r.expr << " pass " << int(p);
+      for (const Coefficients* k : {&c, &table})
+        EXPECT_LE(single_ps(p, *k, counts, l, 1), graph::kAppleTileDispatchNs * 1000) << r.expr << " pass " << int(p);
   }
   for (int ev = 0; ev < 2; ++ev)
     for (int p = 1; p < 3; ++p)
@@ -131,7 +137,7 @@ TEST(ExprProvisional, TheTableBoundsTodaysRecordAndEveryFinestChunkFits) {
         std::printf("{\"evaluator\": \"%s\", \"pass\": %d, \"calibrated\": true, \"record_passes\": %zu, "
                     "\"record_over_row\": %zu, \"largest_record_over_row\": %.3f}\n",
                     ev ? "kernel" : "tape", p, calibrated_seen[ev][p], calibrated_over[ev][p], calibrated_worst[ev][p]);
-  EXPECT_GT(checked, 100u);  // evaluate's rows, provisional on every class
+  EXPECT_GT(checked, 300u);
   for (int ev = 0; ev < 2; ++ev) EXPECT_LE(worst[ev], 0.75) << "a provisional row keeps a margin over the record";
   for (int ev = 0; ev < 2; ++ev)
     std::printf("{\"evaluator\": \"%s\", \"largest_measured_over_estimated\": %.3f, \"op_ps_needed\": %.2f}\n",

@@ -106,6 +106,10 @@ using TableOf = Coefficients (*)(gpu::DeviceClass, Evaluator);
 /// would admit chunks the provisional row caps; a design read from the table would also move with every sitting it
 /// calibrates.
 Coefficients design_rows(gpu::DeviceClass cls, Evaluator ev);
+/// The rows the timed sweep (check_gpu_test.cpp, PLD_EXPRNODES_SWEEP) admits and preflights its points by: fit's are
+/// design_rows (a plan never depends on its own outputs: fit forces the admitted chunk sizes with its fixture, so the
+/// preflight is the only guard on them); judge's are the table, whose cuts it judges.
+Coefficients sweep_admission_rows(bool fit, gpu::DeviceClass cls, Evaluator ev);
 /// The design on `dev` for `evaluators`; the cap and the tiny shapes are read from `table_of`'s rows for the device's
 /// class (design_rows: the provisional rows).
 CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& evaluators, TableOf table_of = design_rows);
