@@ -185,7 +185,7 @@ def _resolve(tree, node, items: dict) -> list:
             out.append(c)
         elif c[2] is not None:  # the replacement of that class at that line whose target the words name
             [item] = [x for x in items.values() if at(x) == c[3] and O._cls(x) == c[2]
-                      and made(getattr(x, "target_mobject", None) or x) == c[1]]
+                      and getattr(x, "target_mobject", None) is not None and O._desc(x.target_mobject) == c[1]]
             out.append(item.target_mobject)
         elif c[4] is not None:
             m = authored[int(c[4]) - 1]
