@@ -167,8 +167,9 @@ def test_a_followed_object_is_suspended_where_manims_updaters_are(case) -> None:
     s.timeline = group
     if case.get("refuses"):
         # The SDK refuses this case by name (the golden's `refuses`), so no frame is compared:
-        # the release's copies of f follow the lead while f's play runs. Where the refusal is
-        # not yet raised (before the copies boundary), what is drawn is not the release's.
+        # its `mob.animate` is Manim's own `.animate`, whose copy of f follows the lead while
+        # f's play runs (the golden's row is ApplyMethod's, which freezes f: the generator's
+        # REFUSES). Where the refusal is not yet raised, this build draws ApplyMethod's freeze.
         from palladion.ir.diagnostics import DiagnosticError
 
         try:
@@ -176,8 +177,8 @@ def test_a_followed_object_is_suspended_where_manims_updaters_are(case) -> None:
         except DiagnosticError as e:
             assert e.code == case["refuses"], str(e)
             return
-        pytest.xfail(f"{case['refuses']} is not raised here yet: this build freezes f where the release's copies "
-                     "follow the lead")
+        pytest.xfail(f"{case['refuses']} is not raised here yet: this build freezes f, as Manim's ApplyMethod "
+                     "does, where Manim's .animate keeps it on the lead")
     n = case["frames"]
     if isinstance(group, TL.Succession):
         keys = []

@@ -175,10 +175,13 @@ CASES = [
 ]
 
 
-# The cases the SDK refuses by name, by their code: not a fact of the release, which draws
-# them, but of the SDK, so the test asserts the refusal where it is raised and compares
-# nothing (the copies boundary, `animation/copies.py`: the lead moves while f's play runs,
-# and the release's copies of f follow it there).
+# The cases the SDK refuses by name, by their code: a fact of the SDK, not of the release, so
+# the test asserts the refusal where it is raised and compares nothing. Here the golden's
+# `Change` is Manim's ApplyMethod, whose copies are made after the AnimationGroup suspends
+# its group, so the release freezes f (this row); the SDK's form, `mob.animate`, is Manim's
+# own `.animate`, whose target is made when written, before the suspension, so its updater
+# runs and the release keeps f on the lead (0.5 off at the group's middle). The copies
+# boundary (`animation/copies.py`) refuses that form: the lead moves while f's play runs.
 REFUSES = {"an AnimationGroup freezes a followed object until the group's end": "FOLLOW_ON_PLAY_COPY"}
 
 
