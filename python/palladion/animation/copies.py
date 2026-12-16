@@ -179,13 +179,21 @@ CARRIES: dict[str, dict[str, object]] = {
 }
 
 
-# Manim 0.20.1's classes whose change to a copy's paint is made to the object and every member
-# alike: a fade (`_create_faded_mobject`, fading.py:90, `VMobject.fade`, vectorized_mobject.py:544,
-# family), `Indicate.create_target`'s `set_color` (indication.py:167, family), `FadeToColor`'s
-# (transform.py:558). A number's `set_value` restates the number's own style on every member
-# (`init_colors()`, numbers.py:308), which such a copy already wears: it writes over no paint
-# of theirs (`_restates_style`).
-UNIFORM_PAINT = frozenset({"FadeIn", "FadeOut", "Indicate", "FadeToColor"})
+# A number's `set_value` (Manim's `add_updater(lambda m: m.set_value(...))`) rebuilds its digits
+# and restates, from the copy it runs on, that copy's own place at the edge it is fixed by
+# (`move_to(move_to_point, edge_to_fix)`, numbers.py:296), its size, read from its height
+# (`font_size`, numbers.py:140 and :295), and its own style on every member (`init_colors()`,
+# numbers.py:308). A copy changed as a whole by a translation, a scale by one factor or a paint
+# change of it and every member alike already wears what that restates, so a still number's
+# follow writes over none of it (`_restated`); a rotation, a stretch, or a member changed apart
+# from the number (Write's outline, creation.py:257) it does write over. The release's classes
+# whose copy is changed so (`_create_faded_mobject`, fading.py:77, a shift, a scale and
+# `VMobject.fade`, vectorized_mobject.py:544, on the family; `Indicate.create_target`,
+# indication.py:164, a scale and `set_color`; `FadeToColor`, transform.py:543), and `.animate`'s
+# methods that change the number so (`WHOLE_METHODS`, each on the family).
+WHOLE = frozenset({"FadeIn", "FadeOut", "Indicate", "FadeToColor"})
+WHOLE_METHODS = frozenset({"shift", "move_to", "next_to", "to_edge", "to_corner", "align_to", "set_x", "set_y",
+                           "set_z", "scale", "set_color", "set_fill", "set_stroke", "set_opacity", "fade"})
 
 
 def carries(name: str, kind: str):
@@ -669,8 +677,8 @@ def _differs(compiler, f, play, carried) -> str | None:
 
     # (i) the play's own change, carried in the copy, in a channel the follow writes over
     over = set(wrote)
-    if "paint" in over and _restates_style(f, carrier) and LC.manim_name(play) in UNIFORM_PAINT:
-        over.discard("paint")  # a number's own style, restated on members that already wear it
+    if carried == _PLAY and _restates_number(f, carrier) and _whole(play):
+        over = set()  # a still number's place, size and style, restated as the copy wears them
     if carried == _PLAY:
         for (nid, prop), ws in getattr(compiler, "authors", {}).items():
             if nid in family and channel(prop) in over and any(its(w) for w in ws):
@@ -722,13 +730,28 @@ def _differs(compiler, f, play, carried) -> str | None:
 _CHANNEL = {"points": "place and shape", "paint": "paint"}
 
 
-def _restates_style(f, carrier) -> bool:
-    """Whether attachment `f` is a number's `set_value`, whose paint is the number's own style
-    restated on every member (`init_colors()`, numbers.py:308): it writes over paint a copy's
-    members wear apart from the number, not paint the number and its members wear alike."""
+def _restates_number(f, carrier) -> bool:
+    """Whether attachment `f` is a number's `set_value` (`WHOLE`'s note)."""
     from palladion.tex.numbers import DecimalNumber
 
     return f.name == "set_value" and isinstance(carrier, DecimalNumber)
+
+
+def _whole(play) -> bool:
+    """Whether `play` changes the copy a number's follow runs on only as a whole (`WHOLE`):
+    one of the release's classes that do, or `.animate` whose every method does (a scale by
+    one factor, and no method told to leave the family out)."""
+    if LC.manim_name(play) in WHOLE:
+        return True
+    calls = getattr(play, "_calls", None)
+    if LC.manim_name(play) != "_MethodAnimation" or not calls:
+        return False
+    for name, args, kwargs in calls:
+        if name not in WHOLE_METHODS or kwargs.get("family", True) is False:
+            return False
+        if name == "scale" and not (len(args) == 1 and isinstance(args[0], (int, float))):
+            return False
+    return True
 
 
 def _via(via) -> str:
@@ -1031,5 +1054,5 @@ def _write_hold(compiler, node, prop, s0, s1, site) -> None:
 
 
 __all__ = ["ALL", "CARRIES", "CONSUMES", "CopyBirth", "CopyRefused", "FLOWS", "Flowed", "Lifecycle", "POINTS",
-           "ROWS", "Stopped", "StoppedRefused", "UNIFORM_PAINT", "Uncopied", "carries", "channel", "consumes", "hold",
-           "refuse", "replay", "resolve"]
+           "ROWS", "Stopped", "StoppedRefused", "Uncopied", "WHOLE", "WHOLE_METHODS", "carries", "channel",
+           "consumes", "hold", "refuse", "replay", "resolve"]

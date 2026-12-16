@@ -108,10 +108,11 @@ def run_each(setup, plays, probe) -> list:
     return [[float(v) for v in g] for g in got]
 
 
-def run_frames(setup, plays, watch) -> list:
+def run_frames(setup, plays, watch, own_times: bool = False) -> list:
     """As `run`, every frame of the last play (after the release's `update_to_time` of
     frame j, j = 0 .. 29) and once it has returned (frame 30, what the next frame shows):
-    per frame, for each name in `watch`, `frame_record` of that object."""
+    per frame, for each name in `watch`, `frame_record` of that object. With `own_times`,
+    the play's animations keep their own run times (no `run_time=1` on the play)."""
     got: list = []
 
     class Loop(manim.Scene):
@@ -129,7 +130,7 @@ def run_frames(setup, plays, watch) -> list:
                 if before is not None:
                     before()
                 self.reading = i == len(steps) - 1
-                self.play(*anims(), run_time=1)
+                self.play(*anims(), **({} if own_times else {"run_time": 1}))
                 self.reading = False
                 if after is not None:
                     after()
@@ -379,7 +380,8 @@ NARROWING = {
 
 
 # -- the shapes of the existing tests a follow on copies now refuses (C3's census of the 26):
-# each as the test writes it, live and held, the follower's frames over the play recorded
+# each as the test writes it, its animations' own run times, live and held, the follower's
+# frames over the play recorded
 
 def _pair(scene):
     """timeline/tests/test_suspension.py's `pair`: `a` kept above `b` (`next_to(b, UP)`)."""
@@ -454,9 +456,11 @@ def main() -> None:
         rows = [consumption(name, make) for name, make in CLASSES.items()]
         cases = [{"case": name, "mid": run(*spec)} for name, spec in CASES.items()]
         cases += [{"case": name, "each": run_each(*spec)} for name, spec in EACH.items()]
-        cases += [{"case": name, "watch": watch, "carrier": carrier, "frames": run_frames(setup, plays, watch),
-                   "held": run_frames(setup, _held(plays, carrier), watch)}
-                  for name, (setup, plays, watch, carrier) in {**NARROWING, **CENSUS}.items()]
+        for table, own in ((NARROWING, False), (CENSUS, True)):
+            cases += [{"case": name, "watch": watch, "carrier": carrier,
+                       "frames": run_frames(setup, plays, watch, own),
+                       "held": run_frames(setup, _held(plays, carrier), watch, own)}
+                      for name, (setup, plays, watch, carrier) in table.items()]
     if "--check" in sys.argv:
         for r in rows:
             print(r["class"], np.round(r["live"], 4), np.round(r["held"], 4))
