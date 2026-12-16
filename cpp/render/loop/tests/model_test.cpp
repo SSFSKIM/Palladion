@@ -153,8 +153,44 @@ WorldConfig world(std::string name, std::uint64_t frameLimit) {
   return w;
 }
 
+// The coverage run's raised budgets (the coordinator's ruling: a world that cannot meet its coverage assertion inside
+// the default budget gets its budget raised, never the assertion dropped). Each is the smallest tried (30 thousand,
+// 100 thousand, 300 thousand, a million transitions; 300 or 3,000 walks) under which the world takes every transition
+// kind its release run takes; the kinds these worlds miss below it come late in a run (room, reclaim, a dropped or
+// discarded hold), which the depth-first budget reaches only past its early branchings and the walks rarely.
+// edit-parks-behind-master's budget is its whole space (3.33 million transitions): it takes a discarded hold only there.
+// Keyed by the world's name up to its first " (".
+void coverageBudget(WorldConfig& w) {
+  static const std::map<std::string, std::pair<std::uint64_t, std::uint32_t>> budgets = {
+      {"bind-block-ends-with-the-edit", {100'000, 0}},
+      {"carried-arena-order/4", {100'000, 0}},
+      {"cross-instance-reader/before-bind", {300'000, 0}},
+      {"cross-instance-reader/after-bind", {300'000, 0}},
+      {"cross-instance-reader/after-submit", {300'000, 0}},
+      {"edit-parks-behind-master", {3'400'000, 0}},
+      {"empty-after-refusal", {100'000, 0}},
+      {"lent-master-over-backlog", {300'000, 0}},
+      {"pack-quarantine-retry", {300'000, 0}},
+      {"parked-holder/pooled", {100'000, 0}},
+      {"pool-lends-larger-chunk", {300'000, 0}},
+      {"pool-lends-larger-chunk/reclaim-thread", {300'000, 0}},
+      {"producer-parks-under-waiting-winner", {300'000, 0}},
+      {"queued-x-stage-y/early-room-retired", {1'000'000, 0}},
+      {"shared-claim-two-classes/takeover", {0, 3'000}},
+      {"winner-on-producer-waiting-on-claim", {300'000, 0}},
+      {"winner-on-two-neighbours", {300'000, 0}},
+      {"winner-reads-submitted-sibling/three-jobs/keep-clean/from-window", {100'000, 0}},
+  };
+  const auto it = budgets.find(w.name.substr(0, w.name.find(" (")));
+  if (it == budgets.end()) return;
+  if (!w.coverageStates) w.coverageStates = it->second.first;
+  if (!w.coverageWalks) w.coverageWalks = it->second.second;
+}
+
 // Runs a world and reports it: its states, depth, whether the space closed, its end states.
-Result run(const WorldConfig& w) {
+Result run(const WorldConfig& world) {
+  WorldConfig w = world;
+  coverageBudget(w);
   Result r = explore(w);
   checkKinds(w, r);
   std::printf("[model] %-34s states %8llu transitions %9llu finals %6llu depth %4llu %s  ends:", w.name.c_str(),
@@ -1902,6 +1938,10 @@ TEST(Mutant, ForecastCharges) { expectRed(bindPastPart(false), Mutation::Forecas
 WorldConfig bindRefusedWaits(bool readbackHold) {
   WorldConfig w = world(readbackHold ? "bind-refused-waits-for-room/readback-hold" : "bind-refused-waits-for-room", 4);
   w.core.retryLimit = 1;
+  // The older job is the winner: each of its three frames can refuse the younger frame's bind twice (its try and its
+  // one retry; then it waits for room, and the room that comes admits the winner's next frame beside it), so the
+  // younger position may take seven attempts before it records with room. The coverage run's walks reach that path.
+  w.attemptBound = 8;
   w.jobs.push_back(job(1, 3, 2, 0, 1));
   JobPlan e = job(2, 1, 1);
   e.positions[0].frame.bindCharge = 2;
