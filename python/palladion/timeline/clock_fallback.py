@@ -59,8 +59,8 @@ def handed_over(scene, hand_over):
     warnings.warn_explicit(FrameClockWarning(
         f"this scene plays (s.play, s.wait) and gives no frame_clock, so it builds on Manim's frame clock, where "
         f"this build cannot yet place what it holds ({said.rstrip('.:; ')}); it builds on the exact clock instead, "
-        "where a play's first and last frames may differ from Manim's by one and updaters step by the scene's true "
-        "time. Give Scene(frame_clock=\"exact\") to choose that clock and drop this warning"),
+        "where a play's first and last frames may differ from Manim's by one, motion can lead or trail Manim by up "
+        "to a frame within a play, and updaters step by the scene's true time. Give Scene(frame_clock=\"exact\") to choose that clock and drop this warning"),
         FrameClockWarning, file, line)
     try:
         return hand_over()

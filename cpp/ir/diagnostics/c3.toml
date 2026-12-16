@@ -216,7 +216,7 @@ fix = "Write the zero-length play that does it at that line (s.play(Add(x)) for 
 
 [FRAME_CLOCK_FALLBACK]
 severity = "warning"
-summary = "A scene that plays (s.play, s.wait) and gives no frame_clock builds on Manim's frame clock, where this build cannot yet place something it holds (a group nested in a group, a composite outside the admitted ones, three groups in one play, an updater), whose one remedy is the exact clock: it builds on the exact clock instead, where a play's first and last frames may differ from Manim's by one and updaters step by the scene's true time."
+summary = "A scene that plays (s.play, s.wait) and gives no frame_clock builds on Manim's frame clock, where this build cannot yet place something it holds (a group nested in a group, a composite outside the admitted ones, three groups in one play, an updater), whose one remedy is the exact clock: it builds on the exact clock instead, where a play's first and last frames may differ from Manim's by one, motion can lead or trail Manim by up to a frame within a play, and updaters step by the scene's true time."
 fix = "Give Scene(frame_clock=\"exact\") to choose the exact clock and drop the warning; the message names what Manim's clock could not place."
 
 [BASE_EDIT_AFTER_ITEM]
