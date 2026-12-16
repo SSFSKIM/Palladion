@@ -603,6 +603,83 @@ FAIL_CLOSED = {
 }
 
 
+# -- the A rows: admissions the model makes, and the remedies' frames --------------------------------
+
+def _move_to_target(o):
+    """`MoveToTarget` of the square, its target (`generate_target()`, a copy that carries the
+    follow) moved up."""
+    o["sq"].generate_target()
+    o["sq"].target.shift(UP)
+    return [manim.MoveToTarget(o["sq"])]
+
+
+def _restore(o):
+    """`Restore` of the square, its saved state (`save_state()`, a copy that carries the follow)
+    moved up."""
+    o["sq"].save_state()
+    o["sq"].saved_state.shift(UP)
+    return [manim.Restore(o["sq"])]
+
+
+def _one_frame_box(scene):
+    """A square kept beside a line's box (`next_to`), the line created in one frame."""
+    line = manim.Line(LEFT, RIGHT)
+    sq = manim.Square(0.5)
+    sq.add_updater(lambda m: m.next_to(line, UP), call_updater=True)
+    scene.add(line, sq)
+    return {"sq": sq, "line": line}
+
+
+MODEL_ROWS = {
+    # a colour change of an opacity follower: the colour and the opacity are written apart
+    "y_set_color_of_opacity_follower": (lambda s: _opacity_follower(s, 0.8), lambda o: [(None, lambda: [
+        o["sq"].animate.set_color(RED)], None)], ["sq"], "sq"),
+    # plays that map their output from the starting copy: a still dot's place follower
+    "y_wiggle_still": (_mover, lambda o: [(None, lambda: [manim.Wiggle(o["sq"])], None)], ["sq"], "sq"),
+    "y_rotating_still": (_mover, lambda o: [(None, lambda: [manim.Rotating(o["sq"], angle=PI / 2)], None)],
+                         ["sq"], "sq"),
+    "y_apply_wave_still": (_mover, lambda o: [(None, lambda: [manim.ApplyWave(o["sq"])], None)], ["sq"], "sq"),
+    # FadeIn's copy of its target, the object itself, on a still dot's place follower
+    "y_fadein_still_place": (_mover, lambda o: [(None, lambda: [manim.FadeIn(o["sq"])], None)], ["sq"], "sq"),
+    # MoveToTarget (transform.py:431-433) and Restore (transform.py:619-620) of a still dot's place
+    # follower: the target, the object's copy, carries the follow
+    "x_move_to_target_place": (_mover, lambda o: [(None, lambda: _move_to_target(o), None)], ["sq"], "sq"),
+    "x_restore_place": (_mover, lambda o: [(None, lambda: _restore(o), None)], ["sq"], "sq"),
+    # a PhaseFlow of one frame on a place follower: the follow undoes the flow at the next frame
+    "x_one_frame_phaseflow": (_mover, lambda o: [(None, lambda: [manim.PhaseFlow(
+        lambda p: np.array([1.0, 0.0, 0.0]), o["sq"], run_time=1 / FPS)], None)], ["sq"], "sq"),
+    # a Create of one frame of a line whose box a square follows
+    "y_one_frame_create_box": (_one_frame_box, lambda o: [(None, lambda: [manim.Create(o["line"], run_time=1 / FPS)],
+                                                           None)], ["sq"], "sq"),
+    # a Create of one frame of a square that follows a dot's place beside it, reading its own box:
+    # the frame after it is the updater's on the whole square
+    "x_one_frame_create_own_box": (_next_to, lambda o: [(None, lambda: [manim.Create(o["sq"], run_time=1 / FPS)],
+                                                         None)], ["sq"], "sq"),
+}
+
+# every frame of each play: the remedy's span split at the object's own play, and a constant
+# follow restored at the resume
+REMEDY_ROWS = {
+    "z_hold_split_at_writer": (_mover, lambda o: [
+        (o["sq"].suspend_updating, lambda: [o["dot"].animate.shift(RIGHT)], None),
+        (None, lambda: [o["sq"].animate.shift(UP)], None),
+        (None, lambda: [manim.Wait(0.5)], None)], ["sq"], "sq"),
+    # the same span with the dot recoloured, not moved: what the square follows stays still
+    "z_hold_still_into_writer": (_mover, lambda o: [
+        (o["sq"].suspend_updating, lambda: [o["dot"].animate.set_color(RED)], None),
+        (None, lambda: [o["sq"].animate.shift(UP)], None),
+        (None, lambda: [manim.Wait(0.5)], None)], ["sq"], "sq"),
+    "z_constant_restored_at_resume": (lambda s: _opacity_follower(s, 0.8), lambda o: [
+        (o["sq"].suspend_updating, lambda: [o["sq"].animate.set_opacity(0)], o["sq"].resume_updating),
+        (None, lambda: [manim.Wait(0.5)], None)], ["sq"], "sq"),
+    # a constant follow and a follow of a still dot cleared, then a wait and a move of the square
+    "z_constant_cleared": (lambda s: _opacity_follower(s, 0.8), lambda o: [
+        (o["sq"].clear_updaters, lambda: [manim.Wait(0.5)], None)], ["sq"], "sq"),
+    "z_still_place_cleared": (_mover, lambda o: [
+        (o["sq"].clear_updaters, lambda: [manim.Wait(0.5)], None)], ["sq"], "sq"),
+}
+
+
 def _held(plays, carrier):
     """`plays`, the follow's carrier (a name, or a tuple of them) suspended before the first
     (`suspend_updating()`): its copies are born suspended, so the release draws the play
@@ -621,13 +698,18 @@ def _held(plays, carrier):
 
 
 def main() -> None:
+    """`--cases a,b`: only those cases of the tables, each written in place of (or after) its
+    namesake in the existing golden, every other entry kept as it is."""
+    only = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--cases=")), None)
     with tempfile.TemporaryDirectory() as media:
         _settle(media)
-        rows = [consumption(name, make) for name, make in CLASSES.items()]
-        cases = [{"case": name, "mid": run(*spec)} for name, spec in CASES.items()]
-        cases += [{"case": name, "each": run_each(*spec)} for name, spec in EACH.items()]
+        rows = [] if only else [consumption(name, make) for name, make in CLASSES.items()]
+        cases = [] if only else [{"case": name, "mid": run(*spec)} for name, spec in CASES.items()]
+        cases += [] if only else [{"case": name, "each": run_each(*spec)} for name, spec in EACH.items()]
         for table, own, every in ((NARROWING, False, False), (CENSUS, True, False), (AFTER, True, True),
-                                  (FAIL_CLOSED, True, False)):
+                                  (FAIL_CLOSED, True, False), (MODEL_ROWS, True, False), (REMEDY_ROWS, True, True)):
+            if only:
+                table = {k: v for k, v in table.items() if k in only}
             cases += [{"case": name, "watch": watch,
                        "carrier": carrier if isinstance(carrier, str) else list(carrier),
                        **({"every": True} if every else {}),
@@ -651,6 +733,16 @@ def main() -> None:
             else:
                 print(c["case"], np.round(c["mid"] if "mid" in c else c["each"], 4))
         return
+    if only:
+        import json
+
+        missing = set(only) - {c["case"] for c in cases}
+        if missing:
+            sys.exit(f"no such case: {sorted(missing)}")
+        old = json.loads((Path(__file__).resolve().parents[1] / "goldens" / "play_copies.json").read_text())["cases"]
+        new = {c["case"]: c for c in cases}
+        kept = [new.pop(c["case"], c) if "case" in c else c for c in old]
+        rows, cases = [], [*kept, *new.values()]
     out = write("play_copies", [*rows, *cases], __file__, fps=FPS, frame=MID,
                 probe="square: centre x, centre y, fill opacity, stroke opacity; line: start x, y, end x, y; "
                       "group: a's centre y, b's centre y; frames (the narrowing's cases): per frame of the "
