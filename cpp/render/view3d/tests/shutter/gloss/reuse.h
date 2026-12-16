@@ -15,9 +15,40 @@ struct CountsReuse {
     long long cached=0,never=0,late=0,changes=0,changesNonzero=0,part=0,active=0,rawSteps=0;
     long long repeated=0,hot=0,extra=0,maxExtra=0;
 };
+struct Bound {
+    V lo{},hi{};
+    V prefix{};
+    void add(V error) {
+        prefix=prefix+error;
+        lo={min(lo.x,prefix.x),min(lo.y,prefix.y),min(lo.z,prefix.z)};
+        hi={max(hi.x,prefix.x),max(hi.y,prefix.y),max(hi.z,prefix.z)};
+    }
+    void include(Bound lane) {
+        lo=lo+lane.lo*.25;
+        hi=hi+lane.hi*.25;
+    }
+    bool contains(V v) const{
+        auto a=v-lo,b=hi-v;
+        return min({a.x,a.y,a.z,b.x,b.y,b.z})>=-1e-9;
+    }
+    double radius() const { return max(peak(lo),peak(hi)); }
+};
+void prefixTest(){
+    // A later layer can only receive less transmittance than an
+    // earlier one. Its independent maximum is not generally attainable.
+    Bound b;
+    b.add({.5,-.5,0}); b.add({-.4,.4,0}); b.add({.3,-.3,0});
+    assert(abs(b.radius()-.5)<1e-12 && !b.contains({.8,-.8,0}));
+    for(int i=0;i<=10;i++) for(int j=0;j<=i;j++) for(int k=0;k<=j;k++){
+        double f=.05*i-.04*j+.03*k;
+        assert(b.contains({f,-f,0}));
+    }
+}
 struct Exchange {
     Film out[2][NStrategies]{};
     vector<Node> cache;
+    Bound bound[2][3]{};
+    V observed[2][3]{};
     void step(const Inputs& in,const Camera& cam,int x,int y,int j,bool pin,bool wall,CountsReuse& c){
         // The synthetic opaque edge exposes progressively more lanes in x
         // and comes back. Other meshes and their camera are frozen here.
@@ -77,6 +108,30 @@ struct Exchange {
                 node->base[stress]=r;node->filtered[stress]=d;
             }
         }
+        if(pin && !j) for(int k=0;k<4;k++) {
+            // Bound the contribution of the cached colour approximation
+            // under every monotone additional attenuation, not just this wall.
+            Stack stack;
+            stackAt(in.faces,cam.ray(x+dx[k],y+dy[k]),false,stack);
+            Bound lane[2][3]{};
+            double trans=1;
+            for(auto h:stack){
+                auto& f=in.faces[h.at];
+                if(!fixed(f)) continue;
+                auto node=lookup(f);
+                assert(node && (node->raw&(1u<<k)));
+                for(int stress:{0,1}){
+                    V exact=shade(material(f,stress),h.normal,in.look[k]).total();
+                    double scale=trans*f.draw->m.opacity;
+                    lane[stress][0].add((node->base[stress]-exact)*scale);
+                    lane[stress][1].add((node->filtered[stress]-exact)*scale);
+                    V split=stress && node->split ? node->perLane[k] : node->filtered[stress];
+                    lane[stress][2].add((split-exact)*scale);
+                }
+                trans*=1-f.draw->m.opacity;
+            }
+            for(int stress:{0,1}) for(int a=0;a<3;a++) bound[stress][a].include(lane[stress][a]);
+        }
         for(auto& g:in.groups){
             auto& f=in.faces[g.face];
             unsigned live=0;
@@ -102,17 +157,26 @@ struct Exchange {
                 put(Centre,shade(m,n,normalize(ray)*(-1)).total());
                 put(Post,p);put(AllRaw,r);put(StaticRaw,e?e->base[stress]:p);
                 put(PostFilter,pd);put(RawFilter,rd);put(HybridFilter,e?e->filtered[stress]:pd);
+                V splitSignal=e?e->filtered[stress]:pd;
                 if(stress && e && e->split){
                     assert((e->split&live)==live);
                     V subtotal{};
                     for(int k=0;k<4;k++) if(live&(1u<<k))
                         subtotal=subtotal+e->perLane[k]*g.weight[k];
-                    put(Split,subtotal/W);
-                } else put(Split,e?e->filtered[stress]:pd);
+                    splitSignal=subtotal/W;
+                }
+                put(Split,splitSignal);
                 V correct{};
                 for(int k=0;k<4;k++) if(live&(1u<<k))
                     correct=correct+shade(m,g.n[k],in.look[k]).total()*g.weight[k];
                 put(Truth,correct/W);
+                if(e){
+                    int a=0;
+                    for(auto value:{e->base[stress],e->filtered[stress],splitSignal}){
+                        auto& v=observed[stress][a++];
+                        v=v+(value*W-correct)*.125;
+                    }
+                }
             }
         }
     }
@@ -140,6 +204,7 @@ void reuse(const World& world,int width,int frame,int stride,bool pin,bool wall)
     vector<Camera> cams;
     for(int j=0;j<8;j++) cams.emplace_back(world,width,frame+(wall?0:.5*j/8),pin?frame:-1);
     Errors stats[2][Truth+3];
+    vector<double> bounds[2][3];
     CountsReuse c;
     Inputs in;
     for(int v=0;v<cams.front().height;v+=stride) for(int u=0;u<width;u+=stride){
@@ -153,6 +218,10 @@ void reuse(const World& world,int width,int frame,int stride,bool pin,bool wall)
         }
         acc.finish(c);
         for(int k=0;k<2;k++){
+            for(int j=0;j<3;j++){
+                assert(acc.bound[k][j].contains(acc.observed[k][j]));
+                bounds[k][j].push_back(acc.bound[k][j].radius());
+            }
             auto p=acc.out[k];
             auto diff=[&](int j,Film a,Film b) {
                 assert(abs(a.w-b.w)<1e-10);
@@ -173,6 +242,12 @@ void reuse(const World& world,int width,int frame,int stride,bool pin,bool wall)
     for(int k=0;k<2;k++) {
         cout<<"stress="<<k<<" staticRepeated="<<c.repeated<<" splitNodes="<<k*c.hot
             <<" extraRecords="<<k*c.extra<<" peakExtra="<<k*c.maxExtra<<endl;
+        for(int j=0;j<3;j++){
+            auto& a=bounds[k][j];
+            sort(a.begin(),a.end());
+            cout<<"bound"<<j<<" avg="<<accumulate(a.begin(),a.end(),0.)/a.size()
+                <<" p999="<<a[(a.size()-1)*999/1000]<<" peak="<<a.back()<<endl;
+        }
         for(int j=0;j<Truth;j++) stats[k][j].report(names[j]);
         stats[k][Truth].report("raw-post");stats[k][Truth+1].report("hybrid-post");
         stats[k][Truth+2].report("hybridD-postD");
