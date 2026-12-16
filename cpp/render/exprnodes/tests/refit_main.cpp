@@ -1,4 +1,4 @@
-// pld-exprnodes-refit <artifact directory | artifact>...: the CPU refit of engine.expr_surface's calibration sitting
+// pld-exprnodes-refit [--without <surface>]... <artifact directory | artifact>...: the CPU refit of engine.expr_surface's calibration sitting
 // (Check.CalibrateStampFree) from its artifacts (calibrate_fit.h; N3's calibrate_io.h), on N3's exact solver. No device:
 // each artifact's one spec is rebuilt through calibration_spec for the artifact's run, class and recorded D and refitted
 // (refit_calibration, refused by name where the rebuilt spec is not the recorded one), and the fit printed as the
@@ -17,6 +17,7 @@
 // the sitting was refused after its measurement (a REFUSED beside the artifacts, or a `refused` line): nothing of it is
 // fitted. The between-pass verdict (N3's judge_sitting, pooled over the artifacts given) and each fit's fixed
 // determination are printed; in version 3 the sitting's own verdict already carries them.
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <map>
@@ -30,19 +31,41 @@
 int main(int argc, char** argv) {
   using namespace palladion::render::exprnodes;
   namespace check = palladion::graph::check;
-  if (argc < 2) {
-    std::fprintf(stderr, "usage: pld-exprnodes-refit <artifact directory | calibrate-expr-<fit>.txt>...\n");
+  // --without <surface> (repeatable): a diagnostic refit with the points of that rows surface left out (a point's shape
+  // "<ev>.rows.<surface>.<grid>-rows.<pass>"), e.g. the fit without the plane beside the sitting's own. Over part of the
+  // sitting, so never a row: its exit is kIncompleteSittingExit (7) wherever it would otherwise pass.
+  std::vector<std::string> without, args;
+  for (int i = 1; i < argc; ++i) {
+    if (std::string(argv[i]) == "--without") {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "pld-exprnodes-refit: --without needs a surface\n");
+        return 2;
+      }
+      without.push_back(argv[++i]);
+    } else {
+      args.push_back(argv[i]);
+    }
+  }
+  if (args.empty()) {
+    std::fprintf(stderr,
+                 "usage: pld-exprnodes-refit [--without <surface>]... <artifact directory | calibrate-expr-<fit>.txt>...\n");
     return 2;
   }
-  for (int i = 1; i < argc; ++i)
-    if (const auto why = calibration_sitting_refused(argv[i])) {
-      std::printf("calibrate-expr refit %s refused: %s\n", argv[i], why->c_str());
-      std::fprintf(stderr, "pld-exprnodes-refit: %s: the sitting is refused, nothing fitted: %s\n", argv[i], why->c_str());
+  for (const std::string& a : args)
+    if (const auto why = calibration_sitting_refused(a)) {
+      std::printf("calibrate-expr refit %s refused: %s\n", a.c_str(), why->c_str());
+      std::fprintf(stderr, "pld-exprnodes-refit: %s: the sitting is refused, nothing fitted: %s\n", a.c_str(), why->c_str());
       return 3;
     }
+  const auto left_out = [&](const check::SweepPoint& p) {
+    for (const std::string& w : without)
+      if (p.shape.find(".rows." + w + ".") != std::string::npos) return true;
+    return false;
+  };
+  std::size_t removed = 0;
   std::vector<std::string> paths;
-  for (int i = 1; i < argc; ++i) {
-    const std::filesystem::path a = argv[i];
+  for (const std::string& arg : args) {
+    const std::filesystem::path a = arg;
     if (!std::filesystem::is_directory(a)) {
       paths.push_back(a.string());
       continue;
@@ -70,7 +93,12 @@ int main(int argc, char** argv) {
   std::vector<Fit> fits;
   for (const std::string& path : paths) {
     std::string error;
-    const std::optional<check::CalibrationArtifact> art = check::read_calibration_artifact(path, &error);
+    std::optional<check::CalibrationArtifact> art = check::read_calibration_artifact(path, &error);
+    if (art && !without.empty()) {
+      const std::size_t before = art->points.size();
+      std::erase_if(art->points, left_out);
+      removed += before - art->points.size();
+    }
     if (!art) {
       std::fprintf(stderr, "pld-exprnodes-refit: %s: %s\n", path.c_str(), error.c_str());
       return 2;
@@ -139,6 +167,15 @@ int main(int argc, char** argv) {
       std::printf("calibrate-expr refit %s fixed term accepted by no determining point\n", f.name.c_str());
   }
   if (v.refused()) std::printf("calibrate-expr refit the sitting's between-pass verdict refuses it\n");
+  if (!without.empty()) {
+    std::string w;
+    for (const std::string& x : without) w += (w.empty() ? "\"" : ", \"") + x + "\"";
+    std::printf("calibrate-expr refit without %s removed_points=%zu: a diagnostic over part of the sitting, never a row "
+                "(exit %d where it would pass)\n",
+                w.c_str(), removed, kIncompleteSittingExit);
+    std::fflush(stdout);
+    return rc ? rc : status.passing_state() ? kIncompleteSittingExit : status.exit();
+  }
   std::printf("calibrate-expr refit rows state=\"%s\"\n", status.phrase());
   std::fflush(stdout);
   return rc ? rc : status.exit();
