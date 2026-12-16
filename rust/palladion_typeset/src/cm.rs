@@ -291,8 +291,10 @@ mod tests {
             (r"\biggl\backslash", "cmex10", 0o037),
             (r"\Biggl\backslash", "cmex10", 0o055),
         ];
-        // the accented base's letters (cmmi10) and plus sign (cmr10)
-        let base = |f: &str, c: u8| (f == "cmmi10" && c.is_ascii_lowercase()) || (f == "cmr10" && c == b'+');
+        // the accented base's letters (cmmi10), digits and plus sign (cmr10)
+        let base = |f: &str, c: u8| {
+            (f == "cmmi10" && c.is_ascii_lowercase()) || (f == "cmr10" && (c.is_ascii_digit() || c == b'+'))
+        };
         let mut bad = Vec::new();
         for &(tex, font, code) in cases {
             let got: Vec<_> = characters(tex).into_iter().filter(|(f, c)| !base(f, *c)).collect();
