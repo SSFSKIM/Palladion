@@ -298,6 +298,8 @@ class Lens:
     def check_live(self):
         """An uncaptured reference to an original node has no item-time
         operand to rebind. Do not let it silently read the hidden source."""
+        from palladion.ir.schema_fb import PropertyId
+
         from .owners import _desc
         from .presence import _read_targets, _stated_exprs, _subtree
         from .view import _exprs
@@ -319,6 +321,8 @@ class Lens:
 
         candidates, consumers = {}, {}
         frames = compiler.model_frames() or {}
+        paints = (PropertyId.FillOpacity, PropertyId.StrokeOpacity, PropertyId.StrokeWidth,
+                  PropertyId.FillColor, PropertyId.StrokeColor)
 
         def before(item, play):
             if item is None:
@@ -333,10 +337,13 @@ class Lens:
             for read in _read_targets(exprs):
                 if affected:
                     consumers.setdefault(id(read.node), []).append((node, item))
-                    if not read.captured and read.channel in ("anchor_box", "points_box"):
+                    paint = read.channel == "property" and read.property in paints
+                    if not read.captured and (paint or read.channel in ("anchor_box", "points_box")):
                         for edge in affected.get(id(read.node), ()):
+                            if paint and read.node is edge.owner.node:
+                                continue  # list edits do not change the owner's own paint
                             if not before(item, edge.item):
-                                candidates[id(node), id(edge)] = (node, edge)
+                                candidates[id(node), id(edge)] = (node, edge, paint)
                 for play in self._live_sources.get(id(read.node), ()):
                     if item is not None and (item is play or compiler.before(item, play)):
                         continue
@@ -378,9 +385,14 @@ class Lens:
                 stack.extend(n for n, item in consumers.get(id(node), ()) if not before(item, play))
             return True
 
-        for node, edge in candidates.values():
+        for node, edge, paint in candidates.values():
             if gone(node, edge.item):
                 continue
+            if paint:
+                raise NotImplementedError(
+                    f"LIVE_OWNER: {_site(edge.item)} changes a member of {_desc(edge.owner)}. "
+                    "Manim morphs the member's paint during the play. This live read keeps the original paint. "
+                    "To use the final paint from the start instead, read the replacement target directly.")
             raise NotImplementedError(
                 f"LIVE_OWNER: {_site(edge.item)} changes the members of {_desc(edge.owner)}. "
                 "In Manim a live follower tracks the moving member through the hand-over, "

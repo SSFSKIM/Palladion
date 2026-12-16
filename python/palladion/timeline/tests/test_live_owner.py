@@ -92,6 +92,24 @@ def test_the_solve_proves_the_follower_gone_on_a_parallel_branch(needs_solver):
     assert _follow("parallel_gone").to_wire()
 
 
+def test_a_live_paint_read_uses_the_replaced_member_not_the_owners_paint(pld_ir):
+    def make(final):
+        p, t = P.Square(fill_opacity=0.2), P.Triangle(fill_opacity=0.8)
+        dot = P.Dot(key="follower")
+        dot.shift(P.UP * (t if final else p).live.get_fill_opacity())
+        scene = P.Scene(fps=10)
+        scene.add(P.VGroup(p, P.Circle()), dot)
+        scene.timeline = P.Sequential(P.ReplacementTransform(p, t), P.Wait(1))
+        return scene
+
+    with pytest.raises(NotImplementedError, match="LIVE_OWNER.*paint.*read the replacement target"):
+        make(False).to_wire()
+    ev = Evaluated(pld_ir.exe, make(True), pld_ir.tmp)
+    for frame in (0, 5, 10):
+        pts = ev.points("follower", frame)
+        assert (pts.max(0)[1] + pts.min(0)[1]) / 2 == pytest.approx(0.8)
+
+
 def test_an_equation_read_before_its_parts_are_declared_also_refuses():
     from palladion.mobject.typeset import using_measure_provider
     from palladion.tex.tests.conftest import FakeStructures
