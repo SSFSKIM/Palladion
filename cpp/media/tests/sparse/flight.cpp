@@ -633,6 +633,7 @@ struct WorkerFilm : FilmIO {
                         ASSERT_EQ(actual,control);
                         ASSERT_NO_FATAL_FAILURE(verify_info(candidate.string(),width,height,clip.rate,n,rgb));
                     }
+                    ASSERT_FALSE(::testing::Test::HasFailure()) << "refusing failed metadata or work checks";
                     std::filesystem::create_hard_link(candidate,out/"worker-edit.mkv");
                     ASSERT_TRUE(std::filesystem::remove(candidate));
                 }
