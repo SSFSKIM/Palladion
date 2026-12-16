@@ -30,6 +30,9 @@ COUNT_DIFFERS = {
     r"\begin{vmatrix} a & b \\ c & d \end{vmatrix}": "bars assembled from pieces in Manim",
     r"a \neq b": "one glyph for Manim's relation and slash", r"\boxed{x}": "one rule for Manim's four",
     r"\vdots": "one glyph for Manim's three dots",
+    # Manim's defects, not ours: Manim draws fewer glyphs than LaTeX sets.
+    r"n \choose k": "Manim's defect: at the top of its align* the parentheses are lost (ours 4, as LaTeX)",
+    "90°": "Manim's defect: its template drops a degree sign typed as its character (ours 3)",
 }
 # Cases whose counts agree and whose order differs (the docstring's named differences).
 ORDER_DIFFERS = {  # Manim's glyphs as indices into ours, in Manim's order
