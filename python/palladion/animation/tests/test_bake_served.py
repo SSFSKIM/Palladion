@@ -168,14 +168,14 @@ class _Facts:
     """The completed compile's stand-in (`bake._Compiled`): each clip with the origin `origins` gives it (by the
     clip), else the one the bake gives a clip it places itself."""
 
-    def __init__(self, origins: dict):
-        self.origins = origins
+    def __init__(self, origins: dict, merged: dict | None = None):
+        self.origins, self.merged = origins, merged or {}
 
     def fact(self, node, prop):
         from palladion.core.nodes import UNSET
 
-        clips = tuple((c.interval.frames, c, self.origins.get(id(c), bake._origin(c.interval.frames)))
-                      for c in node.clips(prop))
+        clips = tuple((c.interval.frames, self.merged.get(id(c), c),
+                       self.origins.get(id(c), bake._origin(c.interval.frames))) for c in node.clips(prop))
         pid = node._prop(prop).pid
         return bake._fact_of(node._props.get(pid, UNSET[pid]), clips)
 
@@ -248,6 +248,93 @@ def test_a_body_call_reads_the_value_before_the_next_plays_begin(frames, phase):
     w = working(t, frame=15, phase=phase)
     w.compiled = _Facts({id(t.clips("value")[1]): bake.BEGIN})
     assert served(w, t) == 14
+
+
+# Presence writes the compile merges at one instant (`bake._Merged`): Manim CE 0.20.1 makes a play's clean-ups first
+# (`Scene.play_internal`: each animation's `finish()` and `clean_up_from_scene` in turn, scene/scene.py:1376-1378), then
+# its after-loop `update_mobjects(0)` (1379-1380), then the body in the script's order, then the next play's begin
+# (`compile_animation_data`: 1308, 1327-1331). A call reads the state the writes before it leave: served where that is
+# a whole frame's value (k's, the package's after them all, or k - 1's, before them), refused otherwise.
+
+C, B, G = bake.CLEANUP, bake.BODY, bake.BEGIN
+
+
+def _merged_instant(events, before, after, unordered=frozenset()):
+    """t: the instant at frame 10 where the compile merged `events` (`(origin, presence)`, in Manim's order) and
+    keeps `after`, held at `before` until then."""
+    t = tracker("t", (10, 10))
+    clip = t.clips("value")[0]
+    facts = _Facts({}, {id(clip): bake._Merged(clip, list(events), before, after, unordered)})
+    return t, facts
+
+
+@pytest.mark.parametrize("events,before,after,phase,want", [
+    # off/on/off (FadeOut's clean-up, an Add, a ReplacementTransform's begin hiding its source): the after-loop call
+    # sees the clean-up's off; served where the package keeps off at k, though an on stands between, after the call
+    ([(C, 0.0), (B, 1.0), (G, 0.0)], 1.0, 0.0, AFTER_LOOP, 10),
+    ([(C, 0.0), (B, 1.0), (G, 0.0)], 1.0, 1.0, AFTER_LOOP, None),  # the package keeps the Add's on: neither frame
+    ([(C, 0.0), (B, 1.0), (G, 0.0)], 1.0, 0.0, WAIT_ENTRY, None),  # the entry, after the body, sees on: neither
+    ([(C, 0.0), (B, 1.0), (G, 0.0)], 1.0, 0.0, CALL_UPDATER, "at-once"),  # among the body's own writes
+    # on/off/on
+    ([(C, 1.0), (B, 0.0), (G, 1.0)], 0.0, 1.0, AFTER_LOOP, 10),
+    ([(C, 1.0), (B, 0.0), (G, 1.0)], 0.0, 0.0, AFTER_LOOP, None),
+    # four writes: off, on, off, on
+    ([(C, 0.0), (B, 1.0), (B, 0.0), (G, 1.0)], 1.0, 1.0, AFTER_LOOP, None),
+    ([(C, 0.0), (B, 1.0), (B, 0.0), (G, 1.0)], 1.0, 0.0, AFTER_LOOP, 10),
+    ([(C, 0.0), (B, 1.0), (B, 0.0), (G, 1.0)], 1.0, 0.0, WAIT_ENTRY, 10),
+    ([(C, 0.0), (B, 1.0), (B, 0.0), (G, 1.0)], 1.0, 1.0, WAIT_ENTRY, None),
+    # no clean-up: the after-loop call stands before them all, and reads the frame before
+    ([(B, 0.0), (G, 1.0)], 1.0, 1.0, AFTER_LOOP, 10),
+    ([(B, 1.0), (G, 0.0)], 1.0, 0.0, AFTER_LOOP, 9),
+    ([(B, 0.0), (G, 1.0)], 1.0, 1.0, BODY_RESUME, "at-once"),
+    ([(B, 1.0), (G, 0.0)], 1.0, 0.0, bake.DO, 9),  # the body's writes leave it on: the begin's off comes after
+])
+def test_a_call_at_merged_presence_writes_reads_the_state_at_its_own_place(frames, events, before, after, phase, want):
+    t, facts = _merged_instant(events, before, after)
+    w = working(t, frame=10, phase=phase)
+    w.compiled = facts
+    got = served(w, t)
+    if isinstance(want, int):
+        assert got == want, w.why
+        return
+    assert got is None
+    why = w.why[(id(t), "value")]
+    assert why.cause == (want or "cleanup"), why
+    if want is None:
+        assert "a value neither frame 9 nor frame 10 holds" in why, why
+
+
+def test_a_call_whose_own_state_is_a_frames_is_served_though_a_state_between_differs(frames):
+    """The rule is the state the call sees, not every state at the instant: the after-loop call reads the
+    clean-up's off, which frame 10 holds, and is served though the body's on stands between it and the begin's off."""
+    t, facts = _merged_instant([(C, 0.0), (B, 1.0), (G, 0.0)], 1.0, 0.0)
+    w = working(t, frame=10, phase=AFTER_LOOP)
+    w.compiled = facts
+    assert served(w, t) == 10
+
+
+@pytest.mark.parametrize("phase", [AFTER_LOOP, WAIT_ENTRY])
+def test_a_call_after_clean_up_writes_in_no_known_order_is_not_served(frames, phase):
+    """A group's clean-up of its member is not placed among the clean-up's other writes by the timeline's order
+    (`_presence_rank`): where they differ, a call after the clean-up and before any later write is refused."""
+    t, facts = _merged_instant([(C, 0.0), (C, 1.0)], 1.0, 1.0, frozenset({C}))
+    w = working(t, frame=10, phase=phase)
+    w.compiled = facts
+    assert w.serve(t, "value") is None and w.why[(id(t), "value")].cause == "cleanup-order"
+    t, facts = _merged_instant([(C, 0.0), (C, 1.0), (B, 0.0)], 1.0, 0.0, frozenset({C}))
+    w = working(t, frame=10, phase=phase)
+    w.compiled = facts
+    if phase == WAIT_ENTRY:  # the body's off follows them all: the entry reads it, which frame 10 holds
+        assert served(w, t) == 10
+    else:
+        assert w.serve(t, "value") is None and w.why[(id(t), "value")].cause == "cleanup-order"
+
+
+def test_a_finishs_resume_among_merged_writes_with_a_clean_up_is_not_served(frames):
+    t, facts = _merged_instant([(C, 0.0), (B, 1.0)], 1.0, 1.0)
+    w = working(t, frame=10, phase=FINISH_RESUME)
+    w.compiled = facts
+    assert w.serve(t, "value") is None and w.why[(id(t), "value")].cause == "cleanup-order"
 
 
 def test_the_reach_follows_an_expression_into_another_trackers_clips(frames):
@@ -723,8 +810,9 @@ def test_a_read_between_a_clean_up_and_a_set_at_its_frame_is_refused_and_its_rem
 
 
 _FROZEN = (r"Put a frozen wait of one frame, Wait\(1 / fps, frozen_frame=True\), between {where} \(it delays {what}, "
-           r"and everything after it, by one frame, and no updater runs in that frame: a dt-updater is called once "
-           r"less, which leaves a lasting offset where it adds up its dt\)\.")
+           r"and everything after it, by one frame, and no updater runs in that frame: the scene's time moves on a "
+           r"frame that no dt reaches an updater for, so one that adds up its dt falls a frame behind it for good; a "
+           r"plain one-frame Wait would call it three times there\)\.")
 
 
 def test_a_clean_up_and_a_set_where_the_value_reads_the_time_has_the_frozen_wait_remedy(pld_ir, tmp_path):
@@ -774,17 +862,59 @@ def test_a_clean_up_a_same_frame_add_hides_is_refused_where_a_call_reads_between
         bake.record(s)
     assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ .*, which reads visible "
                         r"of Dot\['dot'\], the change at once of visible of Dot\['dot'\] at test_bake_served\.py:\d+ "
-                        r"is a clean-up at the end of a play at frame 10, before this call, and the change at once of "
-                        r"visible of Dot\['dot'\] at test_bake_served\.py:\d+ changes it after this call at that "
-                        r"frame, so the value this call reads is the value at neither frame; the bake records numbers "
-                        r"each frame\. Put a Wait of one frame between this call and that change \(it delays that "
-                        r"change, and everything after it, by one frame\)\." + _FIX, str(e.value)), str(e.value)
+                        r"at frame 10 is one of 2 writes of visible of Dot\['dot'\] there, which Manim makes in turn "
+                        r"\(the clean-up's off, the body's on\), and this call reads it between two of them, a value "
+                        r"neither frame 9 nor frame 10 holds; the bake records numbers each frame\. Put a Wait of "
+                        r"one frame between this call and that change \(it delays that change, and everything after "
+                        r"it, by one frame\)\." + _FIX, str(e.value)), str(e.value)
     s, seen = _readded(apart=False, reads=False)
     _built(pld_ir, s, tmp_path, "unread")
     assert seen
     s, seen = _readded(apart=True)
     _built(pld_ir, s, tmp_path, "apart")
     assert seen == RELEASE_READDED_APART
+
+
+def _replaced():
+    """A dot faded out (linear, one second), added back at once, then replaced by another (a ReplacementTransform,
+    linear, one second) and a one-second wait; another object's updater reads whether the dot shows. At the fade's
+    end Manim writes the dot's presence three times: the clean-up's off, the Add's on, and the transform's."""
+    from palladion import Add, FadeOut
+    from palladion.animation import ReplacementTransform
+    from palladion.rate import linear
+
+    dot, target, m = Dot(), Dot(), Dot()
+    dot.node.key, target.node.key, m.node.key = "dot", "target", "m"
+    target.set_x(2.0)
+    seen = []
+
+    def look(mob, dt):
+        on = bool(dot.visible)
+        seen.append(on)
+        mob.set_x(1.0 if on else 0.0)
+
+    m.add_updater(look)
+    tl = [FadeOut(dot, run_time=1.0, rate_func=linear), Add(dot),
+          ReplacementTransform(dot, target, run_time=1.0, rate_func=linear), Wait(1.0)]
+    return _scene(dot, m, timeline=Sequential(*tl)), seen
+
+
+def test_a_call_among_a_clean_up_an_add_and_a_replacement_reads_the_state_at_its_own_place(pld_ir, tmp_path):
+    """Three writes of the dot's presence at the fade's end (frame 10), in Manim CE 0.20.1's order: the fade's
+    clean-up's off (scene/scene.py:1376-1378), the Add's on (the script's body), and the transform's begin
+    (1308, 1327-1331), whose source the package hides (off); the package keeps off. The fade's after-loop call
+    (1379-1380) stands after the clean-up and before the Add: it reads off, which frame 10 holds, and is served
+    there, though the Add's on stands between it and the value kept. The release's calls up to that one are the
+    removal scene's (nothing the script does after the play changes them): on at frame 9, off at the after-loop
+    call."""
+    s, _ = _replaced()
+    with bake.forced(s):
+        got = bake.record(s)
+    after = [(v.at, v.value) for v in got.served if v.key == "Dot['dot']" and v.phase == AFTER_LOOP and v.frame == 10]
+    assert after == [(10, (0.0,))], got.served
+    s, seen = _replaced()
+    _built(pld_ir, s, tmp_path, "replaced")
+    assert seen[:11] == RELEASE_REMOVAL[:11], seen
 
 
 def _back_to_back_timed(frozen: bool):
@@ -1271,6 +1401,51 @@ def test_a_run_that_cannot_publish_its_package_fails_by_name_and_leaves_no_stagi
     assert report["publish_error"].startswith(f"publishing {out / 'provided.pldn'}: "), report
     assert (out / "provided.pldn" / "kept").read_text() == "a directory in the package's place"
     assert [p.name for p in out.iterdir() if "staging" in p.name] == []
+
+
+def test_a_run_whose_output_turns_read_only_after_staging_keeps_its_failure_and_names_the_staging(
+        pld_ir, tmp_path, monkeypatch, capsys):
+    """The package staged, then the output directory made read-only: publishing fails, the staging file cannot be
+    removed, and neither can the report be written. The run still ends as the failure it is (no traceback past
+    it), with the publishing error, the staging file left and the report's failure on stderr."""
+    import os
+    import runpy
+    import stat
+
+    from palladion import runner
+
+    if os.geteuid() == 0:
+        pytest.skip("a read-only directory does not stop root")
+    out = tmp_path / "out"
+
+    def build(self, wire, package):
+        ok = subprocess.run([pld_ir, "build", "/dev/stdin", "-o", str(package)], input=wire,
+                            capture_output=True).returncode == 0
+        out.chmod(stat.S_IRUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
+        return ok
+
+    monkeypatch.setattr(runner.Runner, "build", build)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "m1b"}))
+    script = tmp_path / "provided.py"
+    script.write_text(_RUNNER_SCRIPT)
+    monkeypatch.setattr(sys, "argv", [str(script), "true"])
+    scene = runpy.run_path(str(script))["scene"]
+    out.mkdir()
+    try:
+        with bake.forced(scene):
+            status = runner.run(scene, ["--out", str(out)], script=script)
+        err = capsys.readouterr().err
+        assert status == runner.EXIT_ERROR, err
+        left = [p for p in out.iterdir() if "staging" in p.name]
+        assert len(left) == 1, err
+        assert f"palladion: publishing {out / 'provided.pldn'}: " in err, err
+        assert f"palladion: a staged package is left at {left[0]}: " in err, err
+        assert f"palladion: the report could not be written to {out}: " in err, err
+        assert "Traceback" not in err, err
+        assert not (out / "report.json").exists()
+    finally:
+        out.chmod(stat.S_IRWXU)
 
 
 def _sparse():

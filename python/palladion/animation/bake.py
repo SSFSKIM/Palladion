@@ -68,7 +68,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import entropy, running
-from .schedule import BODY_RESUME, CALL_UPDATER, FINISH_RESUME, FIRST_FRAME, FRAME, WAIT_ENTRY
+from .schedule import AFTER_LOOP, BODY_RESUME, CALL_UPDATER, FINISH_RESUME, FIRST_FRAME, FRAME, WAIT_ENTRY
 from .updaters import UpdaterRefused, _where, made_at_the_line, pending_calls
 from .updaters import _updater_name as _named
 
@@ -238,8 +238,10 @@ class _Compiled:
             for c in n.clips():
                 frames, origin = _placed(compiler, core, c, n)
                 self._clips.setdefault((id(n), c.prop.name), []).append((frames, c, origin))
-                for hidden in _merged_cleanups(compiler, c, n, frames, origin):
-                    self._clips[(id(n), c.prop.name)].append(hidden)
+        for (nid, prop), clips in self._clips.items():
+            n = self._nodes[nid]
+            base = self._bases[nid].get(n._prop(prop).pid)
+            clips[:] = [(frames, _merged(compiler, c, n, frames, clips, base), origin) for frames, c, origin in clips]
         self._animated = {nid for nid, _ in self._clips}
 
     def _holds(self, node) -> bool:
@@ -353,45 +355,100 @@ def _edge_origin(compiler, a, start: bool, span, at: int, text) -> str:
     return BODY
 
 
-class _Hidden:
-    """A presence write the compile merged into the write that holds its instant (`write_presence`'s
-    `presence_merged`): the kept clip, named at the dropped write's line."""
+# The order in which Manim CE 0.20.1 makes the changes at one frame, and within each, the timeline's:
+# a play's clean-up first (`Scene.play_internal`, after its frame loop: `animation.finish()` and then
+# `animation.clean_up_from_scene(self)` for each animation in turn, scene/scene.py:1376-1378), before its
+# after-loop `update_mobjects(0)` (1379-1380); then the body (the script's own `add`/`remove`, in its order);
+# then the next play's begin (`Scene.compile_animation_data`: `add_mobjects_from_animations`, scene.py:1308,
+# then `begin_animations`, each animation's `_setup_scene` and `begin` in turn, 1327-1331). Within the begin,
+# Manim adds every introducer before any animation begins, which is not the timeline's order; no call reads
+# between two writes of the begin, so only the order of the clean-up's and the body's writes is read
+# (`_Merged.state`). Within the clean-up, a group's clean-up of a member (`_presence_rank`'s) is not placed
+# by the timeline's order either: where such a write and another of the clean-up differ, the state after the
+# clean-up is not known (`_Merged.unordered`), and a call that reads it is refused.
+_RANK = {CLEANUP: 0, BODY: 1, BEGIN: 2}
 
-    def __init__(self, clip, site):
-        self._clip, self.site = clip, site
+
+class _Merged:
+    """A presence write the compile merged at its instant with others (`write_presence`'s
+    `presence_merged`), which the package holds as one write, the one kept: the clip, proxied,
+    with every write there in the order Manim makes them (`events`: `(origin, its value)`, by
+    `_RANK`, then the timeline's order), the value before the instant (`before`, None where it
+    is not a number) and the one the package holds from it (`after`); `unordered`, the
+    origins whose writes differ in an order the timeline does not give. What a call at the
+    instant reads depends on where it stands among them (`state`)."""
+
+    def __init__(self, clip, events: list, before, after, unordered=frozenset()):
+        self._clip, self.events, self.before, self.after = clip, events, before, after
+        self.unordered = unordered
+        self.cleanup = any(o == CLEANUP for o, _ in events)
 
     def __getattr__(self, name):
         return getattr(self._clip, name)
 
+    def state(self, upto: int):
+        """The value after the writes up to rank `upto` (`_RANK`), else the value before;
+        `_UNORDERED` where the last of them is of an origin in `unordered`."""
+        v, last = self.before, None
+        for o, x in self.events:
+            if _RANK[o] <= upto:
+                v, last = x, o
+        return _UNORDERED if last in self.unordered else v
 
-def _merged_cleanups(compiler, c, node, frames, origin) -> list:
-    """`(frames, clip, CLEANUP)` of each presence write the compile dropped at clip `c`'s instant
-    (`write_presence` merges the writes at one instant, and the last holds) that Manim makes in a
-    play's clean-up, before `c`'s change, with the other value: a removal in a fade's clean-up,
-    then an introduction among the body's items. The package never holds that value, which the
-    calls between the two see (`_Working._at`)."""
-    held = compiler.__dict__.get("presence_merged", {}).get(id(c.interval))
-    merged = held[1] if held is not None and held[0] is c.interval else None
-    if not merged or origin == CLEANUP or isinstance(frames, Exception) or frames[0] != frames[1]:
-        return []
+
+_UNORDERED = object()  # `_Merged.state` where Manim's order among the writes it ends with is not known
+
+
+def _phases(events) -> str:
+    """The writes of `_Merged.events` in an author's terms: "the clean-up's off, the body's on"."""
+    where = {CLEANUP: "the clean-up's", BODY: "the body's", BEGIN: "the begin's"}
+    return ", ".join(f"{where[o]} {'on' if v else 'off'}" for o, v in events)
+
+
+def _number(v):
+    """`v`'s first component as a float, or None where it is not a number."""
     try:
-        kept = float(np.ravel(np.asarray(c.start, dtype=float))[0])
+        return float(np.ravel(np.asarray(v, dtype=float))[0])
     except (TypeError, ValueError):
-        return []
-    out = []
+        return None
+
+
+def _merged(compiler, c, node, frames, clips, base):
+    """Clip `c` as a `_Merged` where the compile merged other presence writes into it at its
+    instant, else `c`. The writes' values are presence's (1 on, 0 off), which the property's
+    own are where the node is drawn at all; a property whose every write and base is 0 (an
+    authored `visible` of 0) has no state to tell apart, and stays as it is."""
+    held = compiler.__dict__.get("presence_merged", {}).get(id(c.interval))
+    if held is None or held[0] is not c.interval or isinstance(frames, Exception) or frames[0] != frames[1]:
+        return c
+    values = [_number(x.start) for _, x, _ in clips if not isinstance(x, _Merged)] + [_number(base)]
+    if all(v == 0.0 for v in values):
+        return c
     text = _clip_text(c, node)
-    for ev in merged:
-        if ev.value == kept:
-            continue
+    groups = {id(ev) for ev in held[1] if compiler._presence_rank(ev, held[1])[2] == 1}  # a group's member clean-up
+    events, grouped = [], set()
+    for ev in held[1]:
         try:
             span = _frames(compiler, ev.interval, text)
         except UpdaterRefused:
-            continue
+            return c  # a write the bake cannot place: read as the package holds it
         start = ev.which == "start"
         at = span[0] if start else span[1]
-        if at == frames[0] and _edge_origin(compiler, ev.interval, start, span, at, text) == CLEANUP:
-            out.append((frames, _Hidden(c, ev.item.site), CLEANUP))
-    return out
+        origin = _edge_origin(compiler, ev.interval, start, span, at, text) if at == frames[0] else BODY
+        events.append((_RANK[origin], ev.order, origin, float(ev.value)))
+        if id(ev) in groups:
+            grouped.add(origin)
+    events.sort(key=lambda e: e[:2])
+    unordered = frozenset(o for o in grouped if len({v for _, _, x, v in events if x == o}) > 1)
+    before, last = base, None  # the value held before the instant: the last write before it, else the base
+    for fr, x, _ in clips:
+        if isinstance(fr, Exception):
+            return c
+        if fr[0] < frames[0] and (last is None or fr[0] >= last):
+            last = fr[0]
+            before = x.start if _held_constant(x) or fr[0] == fr[1] else None
+    return _Merged(c, [(o, v) for _, _, o, v in events], _number(before) if before is not None else None,
+                   _number(c.start), unordered)
 
 
 def _root_span(compiler, iv, text):
@@ -2011,12 +2068,14 @@ _REMEDIES = {
     # `update_mobjects(0)` it skips)
     "cleanup-frozen": (None, "Put a frozen wait of one frame, Wait(1 / fps, frozen_frame=True), between this call and "
                              "that change (it delays that change, and everything after it, by one frame, and no "
-                             "updater runs in that frame: a dt-updater is called once less, which leaves a lasting "
-                             "offset where it adds up its dt)."),
+                             "updater runs in that frame: the scene's time moves on a frame that no dt reaches an "
+                             "updater for, so one that adds up its dt falls a frame behind it for good; a plain "
+                             "one-frame Wait would call it three times there)."),
     "between-frozen": (None, "Put a frozen wait of one frame, Wait(1 / fps, frozen_frame=True), between the two "
                              "animations (it delays the second, and everything after it, by one frame, and no "
-                             "updater runs in that frame: a dt-updater is called once less, which leaves a lasting "
-                             "offset where it adds up its dt)."),
+                             "updater runs in that frame: the scene's time moves on a frame that no dt reaches an "
+                             "updater for, so one that adds up its dt falls a frame behind it for good; a plain "
+                             "one-frame Wait would call it three times there)."),
     "cleanup-order": (None, "Take the updater off the object for that play: RemoveUpdater before it and AddUpdater "
                             "after it (this also changes what Manim draws: the object stops following during that "
                             "play)."),
@@ -2723,13 +2782,22 @@ class _Working:
         the reason (the class's docstring). At a frame, Manim makes a play's clean-up (`CLEANUP`)
         before the calls after its loop, the body's changes (`BODY`) after them and before the
         body's own calls, and the next play's begin (`BEGIN`) after the body."""
-        clips = reach.clips
         k, phase = self.frame, self.phase
+        if phase in (FRAME, FIRST_FRAME):  # after the begin: `update_to_time` in the play's frame loop
+            return k  # (Manim CE 0.20.1, scene/scene.py:1366-1367), after `begin_animations` (1327-1331)
+        clips = []
+        for (a, b), c, n, o in reach.clips:
+            if not (a == b == k and isinstance(c, _Merged)):
+                clips.append(((a, b), c, n, o))
+                continue
+            got = self._merged_at(c, n, reach.timed)  # where the call stands among the writes merged at k
+            if got is None:
+                return None
+            if got != "done":  # the call reads the value before them all: one change after it
+                clips.append(((a, b), c, n, got))
         starts = [(c, n) for (a, b), c, n, _ in clips if a == k < b]
         cleanups = [(c, n) for (a, b), c, n, o in clips if a == b == k and o == CLEANUP]
         instants = [(c, n, o) for (a, b), c, n, o in clips if a == b == k and o != CLEANUP]
-        if phase in (FRAME, FIRST_FRAME):
-            return k
         if phase == WAIT_ENTRY:
             # A deviation from C3's phase rule, accepted by C3: a value set at once at k is served here (only an
             # animation starting at k is refused), since the wait's entry call follows the body's sets, so right(k)
@@ -2773,6 +2841,48 @@ class _Working:
                                   f"{_change_text(*first, at_once)} changes it at frame {k}, so the value just "
                                   "before that change is the value at neither frame", "time-change")
         return k - 1
+
+    def _merged_at(self, c: _Merged, n, timed: bool):
+        """Where the running call stands among the presence writes `c` merges at its instant (k):
+        "done" where the value it reads there is the package's at k (all of them before it), the
+        origin of a change after it where that value is the one before k, else None with the
+        reason. The call's place, in Manim CE 0.20.1: a play's after-loop `update_mobjects(0)`
+        after every animation's clean-up (scene/scene.py:1376-1380); a finish's resume in
+        `animation.finish()`, before that animation's clean-up and after the ones before it (1377);
+        a body's call among the body's own writes, after the clean-up and before the next play
+        (`Scene.add`, `Mobject.add_updater`, `resume_updating`, a `Do`: the script's order); the next
+        wait's entry `update_mobjects(dt=0)` after the body (`compile_animation_data`, 1316-1318).
+        Any other call is refused here."""
+        k, phase = self.frame, self.phase
+        head = f"{_change_text(c, n, True)} at frame {k} is one of {len(c.events)} writes of {c.prop.name} of " \
+               f"{_node_text(n)} there, which Manim makes in turn ({_phases(c.events)})"
+        if phase == FINISH_RESUME:
+            if c.cleanup:
+                return self._unserved(f"{head}, and the bake does not know where a finish's resume stands among "
+                                      "the clean-up's", "cleanup-order")
+            state = c.before
+        elif phase == AFTER_LOOP:
+            state = c.state(_RANK[CLEANUP])
+        elif phase in _BODY:
+            state = c.state(_RANK[CLEANUP])
+            if state != c.state(_RANK[BODY]):
+                return self._unserved(f"{head}, and the bake does not know whether this call comes before the "
+                                      "body's or after them", "at-once")
+        elif phase == WAIT_ENTRY:
+            state = c.state(_RANK[BODY])
+        else:
+            return self._unserved(f"{head}, and the bake does not place this call among them", "cleanup")
+        if state is _UNORDERED:
+            return self._unserved(f"{head}, in an order the timeline does not give (a group's clean-up of its "
+                                  "member among the others), so the bake does not know which of them this call "
+                                  "reads", "cleanup-order")
+        if state is not None and state == c.after:
+            return "done"
+        if state is not None and state == c.before and phase != WAIT_ENTRY:
+            return BEGIN if phase in _BODY else BODY  # all of them after the call: a change after it
+        cause = "cleanup-frozen" if timed and phase != DO else "cleanup"
+        return self._unserved(f"{head}, and this call reads it between two of them, a value neither frame {k - 1} "
+                              f"nor frame {k} holds", cause)
 
     def _unserved(self, why: str, cause: str):
         self.why[self._asked] = _Why(why, cause)
