@@ -1,0 +1,53 @@
+b9f38dfe508a58ea9cfa128e744155780100fbb6
+free_KiB=204918940 available_KiB=54270988 load=2.73
+free_KiB=204918820 available_KiB=54237000 load=2.73
+controls
+empty 0 tail 0 shallow 4 links 8 partial 1 partialLinks 1 commonOrderPartial 1 ofWhichAccDiffers 1 opaqueSplit 0
+full 3 fullLinks 6 singleton 0 shared 1 rangePairs 6 guards 3 failed 2 backDiff 1 backColourDiff 1 wrongHold 1 wrongOrder 2 wrongDedupe 1
+ depth 29 compare 13 fold 23 depth 21 compare 12 fold 20
+laneIterations fresh 64 residual 64 directProof 64 compactProof 64 compactResidual 64 pairSlots fresh 32 residual 32 directProof 32
+width 320 f 7 steps 1
+empty 41651 tail 7516 shallow 8433 links 38837 partial 7835 partialLinks 37293 commonOrderPartial 7700 ofWhichAccDiffers 7700 opaqueSplit 17
+full 598 fullLinks 1196 singleton 0 shared 598 rangePairs 1196 guards 598 failed 0 backDiff 598 backColourDiff 326 wrongHold 326 wrongOrder 0 wrongDedupe 0
+ depth 44312 compare 12718 fold 44312 depth 39528 compare 10924 fold 40724
+laneIterations fresh 207200 residual 206368 directProof 4096 compactProof 1216 compactResidual 166016 pairSlots fresh 29184 residual 28768 directProof 2048
+row jobs 57600 groups 7200 loops 207200 peakPairs 29184 stepPairs 77248 layerSlots 63552 sectors4B 7200 sectors16B 14400 localTiles 0
+quad jobs 57600 groups 7200 loops 197184 peakPairs 28000 stepPairs 71456 layerSlots 60672 sectors4B 14400 sectors16B 14400 localTiles 0
+tile32 jobs 57600 groups 7200 loops 175552 peakPairs 23264 stepPairs 56416 layerSlots 54560 sectors4B 8335 sectors16B 15502 localTiles 1800
+tile64 jobs 57600 groups 7200 loops 169440 peakPairs 22720 stepPairs 52288 layerSlots 53312 sectors4B 8259 sectors16B 15921 localTiles 900
+compact jobs 8433 groups 1055 loops 175264 peakPairs 24960 stepPairs 67552 layerSlots 53056 sectors4B 1712 sectors16B 3117 localTiles 0
+bucket jobs 8433 groups 1057 loops 155744 peakPairs 21920 stepPairs 45984 layerSlots 51360 sectors4B 2325 sectors16B 3725 localTiles 0
+width 320 f 51 steps 8
+empty 333378 tail 66716 shallow 60706 links 282352 partial 57118 partialLinks 267204 commonOrderPartial 55805 ofWhichAccDiffers 55805 opaqueSplit 0
+full 3588 fullLinks 7176 singleton 0 shared 3588 rangePairs 7176 guards 3588 failed 0 backDiff 17 backColourDiff 15 wrongHold 15 wrongOrder 0 wrongDedupe 0
+ depth 338844 compare 127052 fold 338843 depth 310140 compare 116288 fold 317315
+laneIterations fresh 1572992 residual 1571136 directProof 24192 compactProof 7232 compactResidual 1265952 pairSlots fresh 256320 residual 255392 directProof 12096
+row jobs 460800 groups 57600 loops 1572992 peakPairs 256320 stepPairs 654976 layerSlots 494912 sectors4B 57600 sectors16B 115200 localTiles 0
+quad jobs 460800 groups 57600 loops 1485344 peakPairs 234944 stepPairs 589440 layerSlots 466272 sectors4B 115200 sectors16B 115200 localTiles 0
+tile32 jobs 460800 groups 57600 loops 1302688 peakPairs 193920 stepPairs 444000 layerSlots 415872 sectors4B 67461 sectors16B 124928 localTiles 14400
+tile64 jobs 460800 groups 57600 loops 1254720 peakPairs 189120 stepPairs 411872 layerSlots 404768 sectors4B 67188 sectors16B 128675 localTiles 7200
+compact jobs 60706 groups 7591 loops 1321696 peakPairs 223008 stepPairs 575968 layerSlots 410816 sectors4B 12665 sectors16B 22421 localTiles 0
+bucket jobs 60706 groups 7617 loops 1133376 peakPairs 189376 stepPairs 353216 layerSlots 385184 sectors4B 17805 sectors16B 27428 localTiles 0
+width 1920 f 51 steps 8
+empty 12062095 tail 1304760 shallow 3221945 links 13030739 partial 2820966 partialLinks 10726254 commonOrderPartial 2804951 ofWhichAccDiffers 2804948 opaqueSplit 470
+full 400979 fullLinks 637819 singleton 190237 shared 400750 rangePairs 447582 guards 236757 failed 229 backDiff 199992 backColourDiff 28534 wrongHold 28534 wrongOrder 122 wrongDedupe 0
+ depth 26704500 compare 22506848 fold 26704500 depth 24155528 compare 21714948 fold 24792771
+laneIterations fresh 81599264 residual 80566496 directProof 3190368 compactProof 831424 compactResidual 61888000 pairSlots fresh 38707232 residual 38183520 directProof 1735712
+row jobs 16588800 groups 2073600 loops 81599264 peakPairs 38707232 stepPairs 89696096 layerSlots 36113984 sectors4B 2073600 sectors16B 4147200 localTiles 0
+quad jobs 16588800 groups 2073600 loops 81468736 peakPairs 38591968 stepPairs 89477632 layerSlots 35937120 sectors4B 4147200 sectors16B 4147200 localTiles 0
+tile32 jobs 16588800 groups 2073600 loops 61033632 peakPairs 27694944 stepPairs 57753184 layerSlots 29804160 sectors4B 3004574 sectors16B 5344099 localTiles 518400
+tile64 jobs 16588800 groups 2073600 loops 57096928 peakPairs 26061600 stepPairs 52072384 layerSlots 28787168 sectors4B 2718486 sectors16B 5515134 localTiles 259200
+compact jobs 3221945 groups 402744 loops 66311264 peakPairs 24664416 stepPairs 65656128 layerSlots 27665120 sectors4B 619216 sectors16B 1191181 localTiles 0
+bucket jobs 3221945 groups 402770 loops 52126752 peakPairs 26574496 stepPairs 47656576 layerSlots 28464096 sectors4B 1100657 sectors16B 2087682 localTiles 0
+width 3840 f 51 steps 1
+empty 6036853 tail 398811 shallow 1858736 links 6881249 partial 1331738 partialLinks 4368383 commonOrderPartial 1325714 ofWhichAccDiffers 1325711 opaqueSplit 351
+full 526998 fullLinks 913731 singleton 290043 shared 526429 rangePairs 623688 guards 386335 failed 569 backDiff 345951 backColourDiff 27820 wrongHold 27820 wrongOrder 322 wrongDedupe 0
+ depth 17913877 compare 19783601 fold 17913877 depth 14266721 compare 17994373 fold 15178510
+laneIterations fresh 40475232 residual 39700128 directProof 3985792 compactProof 1065568 compactResidual 29289280 pairSlots fresh 28677728 residual 27930112 directProof 4684992
+row jobs 8294400 groups 1036800 loops 40475232 peakPairs 28677728 stepPairs 59344128 layerSlots 21769472 sectors4B 1036800 sectors16B 2073600 localTiles 0
+quad jobs 8294400 groups 1036800 loops 40491552 peakPairs 28677600 stepPairs 59709024 layerSlots 21716512 sectors4B 2073600 sectors16B 2073600 localTiles 0
+tile32 jobs 8294400 groups 1036800 loops 32078656 peakPairs 23578112 stepPairs 41655776 layerSlots 19571264 sectors4B 1531461 sectors16B 2702298 localTiles 259200
+tile64 jobs 8294400 groups 1036800 loops 29910400 peakPairs 21987200 stepPairs 37414912 layerSlots 18891072 sectors4B 1366666 sectors16B 2783481 localTiles 129600
+compact jobs 1858736 groups 232342 loops 35397696 peakPairs 20655040 stepPairs 47957472 layerSlots 18226976 sectors4B 347155 sectors16B 666485 localTiles 0
+bucket jobs 1858736 groups 232346 loops 27525600 peakPairs 21528544 stepPairs 33787840 layerSlots 18535360 sectors4B 593048 sectors16B 1153703 localTiles 0
+OK
