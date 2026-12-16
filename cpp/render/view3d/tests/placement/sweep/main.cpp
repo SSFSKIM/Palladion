@@ -125,11 +125,13 @@ void run(Shot s) {
     }
 }
 }
+#include "fallback.h"
 int main(int argc,char** argv) {
     try {
         if (argc!=2) return 2;
         std::cout<<std::setprecision(8);
         if (std::string(argv[1])=="check") sweep::check();
+        else if (std::string(argv[1])=="fallback") sweep::fallback();
         else if (std::string(argv[1])=="wall") sweep::run(sweep::shots[1]);
         else if (std::string(argv[1])=="compare") for (auto s:sweep::shots) sweep::run(s);
         else return 2;

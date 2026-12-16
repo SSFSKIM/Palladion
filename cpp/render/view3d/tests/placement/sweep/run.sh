@@ -19,6 +19,6 @@ case "$1" in
     exec c++ -std=c++20 -Wall -Wextra -Wpedantic -O3 -fno-fast-math -ffp-contract=off \
       "$1"/main.cpp $(pkg-config --cflags --libs OpenColorIO) \
       -Wl,-rpath,"$(pkg-config --variable=libdir OpenColorIO)" -o "$2"/sweep' _ "$d" "$r" ;;
-  check|compare|wall) exec nice -n 18 tools/env "$r/sweep" "$1" ;;
+  check|compare|wall|fallback) exec nice -n 18 tools/env "$r/sweep" "$1" ;;
   *) exit 2 ;;
 esac
