@@ -150,6 +150,19 @@ def test_wrappers_expose_only_their_own_uses_of_a_destination(pose, wrapper, use
     assert any(isinstance(w.message, BaseEditWarning) for w in got) == (use != "private")
 
 
+@pytest.mark.parametrize("effect", [P.Circumscribe, P.Flash])
+def test_a_group_effects_own_operand_is_not_a_private_pose(effect) -> None:
+    a = P.Square()
+    target = a.generate_target()
+    mark, move = effect(target), P.MoveToTarget(a)
+    here = sys._getframe().f_lineno + 1
+    target.shift(P.UP)
+    s = TL.Scene(fps=10)
+    s.add(a)
+    s.timeline = TL.Sequential(mark, move)
+    assert [w.lineno for w in warned(s)] == [here]
+
+
 def test_an_animation_never_played_names_nothing() -> None:
     s, t = _tracked()
     t.animate.set_value(3)  # made, never played

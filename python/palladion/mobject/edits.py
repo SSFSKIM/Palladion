@@ -251,6 +251,7 @@ def _uses(scene, items):
     """
     from palladion.morph.transform import MoveToTarget, Restore
     from palladion.timeline.composition import AnimationGroup
+    from palladion.timeline.owners import _operands
 
     poses = {id(it): _family([it.target_mobject]) for it in items if isinstance(it, (MoveToTarget, Restore))}
     exposed = set(_identities(_family(scene._handles))) if poses else set()
@@ -265,7 +266,7 @@ def _uses(scene, items):
             if id(item) in poses:
                 used = _family(item.mobjects)  # the source
             elif isinstance(item, AnimationGroup):
-                used = _family([item.group])  # only an explicit group is its own
+                used = _family([item.group, *_operands(item)])  # e.g. Circumscribe's subject
             elif item._stands_for() is not None:
                 used = []  # ChangeSpeed delegates to the held animation
             else:
