@@ -403,6 +403,22 @@ def test_the_remedy_of_a_stopped_follow_holds_it(pld_ir, tmp_path, how, clock):
         assert probe(ev, "sq", k)[:2] == pytest.approx([-2.0, 0.0], abs=1e-6), k
 
 
+@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
+def test_the_remedy_of_a_stopped_follow_with_a_later_play_on_its_object(pld_ir, tmp_path, clock):
+    """The remedy changes what Manim draws where a later play animates the object (its text
+    says so): that play's finish resumes the follow, which `clear_updaters` had ended. As
+    worded, Manim holds the square through the dot's move and its own play, and at that play's
+    finish the resume's call puts it on the dot again."""
+    sq, dot = mover()
+    s = scene(dot, sq, clock=clock, timeline=Sequential(
+        SuspendUpdating(sq), dot.animate(run_time=1).shift(C.RIGHT * 2), sq.animate(run_time=1).set_color("#FF0000"),
+        Wait(0.5)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    for k in (MID, FPS + MID):  # the dot's move, then the square's own play
+        assert probe(ev, "sq", k)[:2] == pytest.approx([-2.0, 0.0], abs=1e-6), k
+    assert probe(ev, "sq", 2 * FPS + 5)[:2] == pytest.approx([0.0, 0.0], abs=1e-6)  # resumed: on the dot
+
+
 # -- a number that follows a value (Manim's `add_updater(lambda m: m.set_value(...))`) ------------
 
 def _numbers():

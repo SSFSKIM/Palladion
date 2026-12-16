@@ -680,8 +680,9 @@ def hold(compiler, handles) -> None:
     attachments write that follows an expression, points included, at its value at the
     suspension, where no animation in the span writes it. Where the span is a play that
     suspends the carrier itself, the compile's freeze holds what the play does not write,
-    points excepted, which are held here. A span holding both such a play and other time is
-    refused: the freeze holds over the play alone."""
+    points excepted, which are held here. Where the span holds such a play and other time too,
+    the hold is over the whole span, and the freeze's hold over the play starts from its
+    value."""
     if not _carriers(compiler, handles):
         return
     for node, prop, s0, s1, site in _held(compiler, handles):
@@ -736,10 +737,8 @@ def _held(compiler, handles) -> list:
                     done.add((id(node), prop))
                     if _written_in(compiler, node, prop, inside):
                         continue  # the play's own clip shows, from the value at its start
-                    if prop != "geometry" and playing:
-                        if len(playing) < len(inside):
-                            _refuse_mixed(x, playing[0], next(k for k in inside if k not in playing))
-                        continue  # the freeze holds it over the play
+                    if prop != "geometry" and len(playing) == len(inside):
+                        continue  # the freeze holds it over the play, which is the whole span
                     out.append((node, prop, s0, s1, site))
     return out
 
@@ -754,16 +753,6 @@ def _written_in(compiler, node, prop, kids) -> bool:
     """Whether a leaf of `kids` writes `node.prop` (`Compiler.leaf_writers`)."""
     ids = set().union(*(_leaves(k) for k in kids))
     return any(id(w) in ids for w in getattr(compiler, "leaf_writers", {}).get((id(node), prop), ()))
-
-
-def _refuse_mixed(x, play, other) -> None:
-    from .updaters import UpdaterRefused, _play, _where
-
-    raise UpdaterRefused(
-        f"SuspendUpdating({x!r}) holds what {x!r} follows over {_play(play)} at {_where(play.site)}, which "
-        f"suspends {x!r} itself, and over {_play(other)} at {_where(other.site)} as well: this build holds a "
-        f"follow over a suspension that is one play on {x!r}, or that has none. Put SuspendUpdating({x!r}) just "
-        f"before {_play(play)} and ResumeUpdating({x!r}) just after it.")
 
 
 def _write_hold(compiler, node, prop, s0, s1, site) -> None:
