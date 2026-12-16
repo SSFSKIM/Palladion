@@ -644,6 +644,8 @@ public:
         tlReleased = TlReleased{nullptr, 0, 0};
         return r;
     }
+    // This thread's releases on this backend not yet published, read without taking them.
+    uint64_t releasedHereSoFar() const { return tlReleased.backend == this ? tlReleased.bytes : 0; }
     struct TlReleased {
         const BackendImpl* backend;
         uint64_t bytes;
@@ -877,6 +879,14 @@ PoolView poolView(Device&, Budget& root);
 // Testing: the marked changes under a budget's root so far (gpu.h, "Release", "Room"), which call its admission
 // tickets.
 uint64_t roomMarks(Device&, Budget&);
+// Testing: the device's pressure as the fourth form keeps it (gpu.h, "Room"): whether it is gated, whether the gate is
+// available, whether nothing can come back (E6), the recoveries completed (the cohort, E5) and the non-speculative
+// return generation (E2). What a harness watches to tell the bounded events that call a ticket with no memory returned.
+struct PressureView {
+    bool gated = false, available = true, nothingBack = false;
+    uint64_t cohort = 0, returnGen = 0;
+};
+PressureView pressureView(Device&);
 // Testing: a Budget ticket on `b`'s root as its marks stand now, as a refusal under `b` would give one: what a harness
 // that only watches room come back waits on (Budget::whenRoom).
 RoomTicket rootTicket(Device&, Budget& b);

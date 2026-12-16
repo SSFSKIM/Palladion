@@ -2135,36 +2135,49 @@ TEST(Budget, ARefusedReservationCallsWhomItsBytesRefused) {
     EXPECT_TRUE(called) << "the first one's rollback left the call it refused waiting";
 }
 
-// A rollback calls only the calls refused while it was in flight (the pressure world's sequence range-held(R1)
-// range(R3) cap range(R2) range(R2)): R3 is refused beside R1's reservation; R2's, begun after, is refused by the
-// device and calls no one, R3 (refused for R1's bytes) nor R2 itself, so that neither retries with nothing returned
-// to it (each retry refused again would call the other, for as long as R1 is held); R1's rollback calls R3.
-TEST(Budget, ARollbackCallsOnlyTheCallsRefusedWhileItWasInFlight) {
+// No alternation with nothing returned (the pressure world's sequence range-held(R1) range(R3) cap range(R2)
+// range(R2)): R3 is refused beside R1's reservation; R2, begun after, is refused by the device, and its rollback is a
+// marked change under the root that may call R3 once. The device is gated from R2's refusal on, and R1 is still
+// making, so R2's retries take the gate's wait: they charge nothing, roll nothing back and call no one, R3's retry
+// (refused again for R1's bytes) included, nor R2 itself. R1's rollback calls R3's retry. (Before the fourth form the
+// premise was the deleted witness: a rollback called only the calls refused while it was in flight.)
+TEST(Budget, ARefusalBesideAHeldReservationAndADeviceRefusedOneDoNotAlternate) {
     Fixture f;  // a resident budget of 64 KiB
     auto& core = detail::coreOf(f.d());
     core.armPark(detail::Core::ParkPoint::Create);
     std::shared_ptr<ResidentRange> r1;
     std::thread maker([&] { r1 = f.d().allocate(f.d().residentBudget(), 32 * KiB, "R1"); });
     const bool parked = core.waitParked(detail::Core::ParkPoint::Create, 5000);
-    int r3Calls = 0, r2Calls = 0;
+    int r3Calls = 0, r3Again = 0, r2Calls = 0;
     if (parked) {
         auto r3 = f.d().allocate(f.d().residentBudget(), 48 * KiB, "R3");
         EXPECT_EQ(r3->state(), RangeState::Refused) << "the budget held R1's bytes";
+        EXPECT_TRUE(r3->refused().waits());
         f.d().residentBudget().whenRoom(r3->refused().ticket(), [&] { ++r3Calls; });
         f.t->capMemory(f.t->liveBytes());  // the device refuses what is made from here
-        for (int i = 0; i < 2; ++i) {
-            auto r2 = f.d().allocate(f.d().residentBudget(), 32 * KiB, "R2");
-            EXPECT_EQ(r2->state(), RangeState::Refused);
-            f.d().residentBudget().whenRoom(r2->refused().ticket(), [&] { ++r2Calls; });
+        auto r2 = f.d().allocate(f.d().residentBudget(), 32 * KiB, "R2");  // made and refused: the device gated
+        EXPECT_EQ(r2->state(), RangeState::Refused);
+        EXPECT_TRUE(r2->refused().waits()) << r2->refusal();
+        f.d().residentBudget().whenRoom(r2->refused().ticket(), [&] { ++r2Calls; });
+        EXPECT_LE(r3Calls, 1) << "R2's rollback, one marked change, called R3 more than once";
+        auto r3b = f.d().allocate(f.d().residentBudget(), 48 * KiB, "R3");  // R3's retry: R1's bytes still held
+        EXPECT_EQ(r3b->state(), RangeState::Refused);
+        EXPECT_TRUE(r3b->refused().waits()) << r3b->refusal();
+        f.d().residentBudget().whenRoom(r3b->refused().ticket(), [&] { ++r3Again; });
+        for (int i = 0; i < 2; ++i) {  // R2's retries: the gate is not available while R1 makes
+            auto again = f.d().allocate(f.d().residentBudget(), 32 * KiB, "R2");
+            EXPECT_EQ(again->state(), RangeState::Refused);
+            EXPECT_TRUE(again->refused().waits()) << again->refusal();
+            f.d().residentBudget().whenRoom(again->refused().ticket(), [&] { ++r2Calls; });
         }
-        EXPECT_EQ(r3Calls, 0) << "R2's rollback, begun after R3 was refused, called R3";
-        EXPECT_EQ(r2Calls, 0) << "R2's rollback called its own owner";
+        EXPECT_EQ(r3Again, 0) << "a gated retry of R2's called R3: the exchange goes on with nothing returned";
+        EXPECT_EQ(r2Calls, 0) << "R2 was called with nothing returned to it";
     }
     core.releasePark(detail::Core::ParkPoint::Create);
     maker.join();
     ASSERT_TRUE(parked);
     EXPECT_EQ(r1->state(), RangeState::Refused);
-    EXPECT_EQ(r3Calls, 1) << "R1's rollback left the call it refused waiting";
+    EXPECT_EQ(r3Again, 1) << "R1's rollback left the call it refused waiting";
     f.t->capMemory(~uint64_t(0));
 }
 
@@ -4337,15 +4350,21 @@ TEST(Budget, ADeviceRefusingAFramesMemoryFreesWhatWasMadeOnceAndWaitsOnlyForWhat
     r.scratch = 4 * KiB, r.readback = 4 * KiB;
     const uint64_t before = f.t->liveAllocations();
     f.t->refuseAllocationsAfter(1);
+    int recovery = 0;
     {
+        // The first device refusal under no pressure gates the device and starts its cohort's recovery: a wait, which
+        // the recovery calls once, when the chunk made for it (its own rollback, speculative) is freed and acknowledged.
         Admission a = f.d().admit(f.d().frameBudget(), r);
         EXPECT_FALSE(a.frame);
-        EXPECT_TRUE(a.refused.never()) << "nothing under the budget can come back: the chunk made for it is its own rollback";
+        ASSERT_TRUE(a.refused.waits()) << a.what;
         EXPECT_NE(a.what.find("the device refused"), std::string::npos) << a.what;
+        f.d().frameBudget().whenRoom(a.refused.ticket(), [&] { ++recovery; });
+        EXPECT_EQ(recovery, 0) << "called before its own speculative chunk's free was acknowledged";
     }
     EXPECT_EQ(f.d().frameBudget().used(), 0u);
     EXPECT_EQ(f.t->liveAllocations(), before + 1) << "nothing is freed on the admitting thread";
     ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(recovery, 1) << "the cohort's recovery did not call the refused call once";
     EXPECT_EQ(f.t->liveAllocations(), before);
     EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, 0u);
     EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().idleFrees, 1u);
@@ -4353,7 +4372,7 @@ TEST(Budget, ADeviceRefusingAFramesMemoryFreesWhatWasMadeOnceAndWaitsOnlyForWhat
     {
         Admission a = f.d().admit(f.d().frameBudget(), r);
         EXPECT_FALSE(a.frame);
-        EXPECT_TRUE(a.refused.never()) << "nothing under the budget, and nothing idle, can come back";
+        EXPECT_TRUE(a.refused.never()) << "gated, with nothing under the budget, and nothing idle, to come back";
     }
     EXPECT_EQ(f.t->liveAllocations(), before);
     // With a frame held, a wait, woken when that frame's memory returns.
@@ -4389,6 +4408,14 @@ TEST(Budget, ADeviceRefusalOnAnEmptyChildWaitsForASiblingsMemory) {
     EXPECT_FALSE(x.frame);
     EXPECT_FALSE(x.refused.never()) << "the sibling's frame will finish and free device memory";
     EXPECT_NE(x.what.find("the device refused"), std::string::npos) << x.what;
+    // The first device refusal under no pressure is its cohort's: the recovery calls it once (here at once: nothing
+    // was being made). Its retry, gated, is the wait the sibling's memory answers.
+    int recovery = 0;
+    a->whenRoom(x.refused.ticket(), [&] { ++recovery; });
+    EXPECT_EQ(recovery, 1) << "the first refusal's recovery did not call it once";
+    x = f.d().admit(*a, r);
+    ASSERT_FALSE(x.frame);
+    EXPECT_FALSE(x.refused.never()) << "gated: the sibling's frame will finish and free device memory";
     bool room = false;
     a->whenRoom(x.refused.ticket(), [&] { room = true; });
     EXPECT_FALSE(room) << "nothing has come back yet";
@@ -4441,6 +4468,12 @@ TEST(Budget, AReleaseUnderOneBranchWakesAWaiterOnAGrandchildOfTheOther) {
     Admission x = f.d().admit(*job, r);
     ASSERT_FALSE(x.frame);
     EXPECT_FALSE(x.refused.never()) << "the other branch's frame will free device memory";
+    int recovery = 0;  // the first refusal's cohort recovery calls it once; its retry, gated, waits
+    job->whenRoom(x.refused.ticket(), [&] { ++recovery; });
+    EXPECT_EQ(recovery, 1);
+    x = f.d().admit(*job, r);
+    ASSERT_FALSE(x.frame);
+    EXPECT_FALSE(x.refused.never()) << "gated: the other branch's frame will free device memory";
     bool room = false;
     job->whenRoom(x.refused.ticket(), [&] { room = true; });
     EXPECT_FALSE(room);
@@ -4672,31 +4705,38 @@ void admitBesideAGrowth(bool refuseTheGrowth) {
 TEST(FramePool, AnAdmissionBesideAGrowthWaitsAndIsCalledAsTheGrownFrameGoes) { admitBesideAGrowth(false); }
 TEST(FramePool, AnAdmissionBesideARefusedGrowthIsCalledAsTheGrowthIsRefused) { admitBesideAGrowth(true); }
 
-// A refused growth calls only the waiters told to wait beside it, never the grower itself: the grower's answer keeps
-// admitOnce's epoch, so a call from its own refusal would come at once, and its retry would be refused and call it
-// again. With a frame holding memory (room that can come back), the refused grower waits and is called as that frame
-// goes.
-TEST(FramePool, ARefusedGrowthDoesNotCallItsOwnWaiterAtOnce) {
+// A refused growth calls its own grower only through its cohort's recovery, once (gpu.h, "Room"): the first device
+// refusal under no pressure gates the device and its recovery calls it; its retry, gated and refused again, waits for
+// room that can come back (a frame holding memory) and is not called at once (it would retry and be refused again,
+// without end), and is called as that frame goes.
+TEST(FramePool, ARefusedGrowthCallsItsOwnWaiterOnlyByItsRecovery) {
     Fixture f;
     auto held = f.admit(8 * KiB);
     ASSERT_TRUE(held);
     f.t->capMemory(f.t->liveBytes());
     Reservation r;
     r.scratch = 32 * KiB;
-    const Admission a = f.d().admit(f.d().frameBudget(), r);
+    Admission a = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_FALSE(a.frame);
+    ASSERT_FALSE(a.refused.never()) << a.what;
+    int recovery = 0;
+    f.d().frameBudget().whenRoom(a.refused.ticket(), [&] { ++recovery; });
+    EXPECT_EQ(recovery, 1) << "the first refusal's recovery did not call it once";
+    a = f.d().admit(f.d().frameBudget(), r);  // its retry, gated
     ASSERT_FALSE(a.frame);
     ASSERT_FALSE(a.refused.never()) << a.what;
     int calls = 0;
     f.d().frameBudget().whenRoom(a.refused.ticket(), [&] { ++calls; });
-    EXPECT_EQ(calls, 0) << "the refused grower's own refusal called its waiter";
+    EXPECT_EQ(calls, 0) << "the refused grower's gated retry called its waiter";
     held->release();
     EXPECT_EQ(calls, 1) << "the frame holding memory went, and the waiter was not called";
+    EXPECT_EQ(recovery, 1);
 }
 
-// A growth refused outside the lock, beside which another admission was told to wait, calls that admission and not
-// its own grower (P1, the pressure world): the grower's answer keeps the epoch admitOnce sampled before the growth, so
-// the call its refusal makes for the other would otherwise reach it at once, with nothing returned to it.
-TEST(FramePool, ARefusedGrowthCallsTheAdmissionBesideItAndNotItsGrower) {
+// A growth refused outside the lock, beside which another admission was told to wait, calls that admission (its
+// rollback is a marked change) and its own grower only through its cohort's recovery, once (P1, the pressure world):
+// the grower's gated retry is not called at once, with nothing returned to it.
+TEST(FramePool, ARefusedGrowthCallsTheAdmissionBesideItAndItsGrowerOnlyByItsRecovery) {
     Fixture f;
     auto& core = detail::coreOf(f.d());
     core.armPark(detail::Core::ParkPoint::Growth);
@@ -4724,7 +4764,15 @@ TEST(FramePool, ARefusedGrowthCallsTheAdmissionBesideItAndNotItsGrower) {
     EXPECT_EQ(besideCalls, 1) << "the admission told to wait beside the refused growth was not called";
     int growerCalls = 0;
     if (!grown.refused.never()) f.d().frameBudget().whenRoom(grown.refused.ticket(), [&] { ++growerCalls; });
-    EXPECT_EQ(growerCalls, 0) << "the refused grower was called at once by the call its own refusal made for the other";
+    EXPECT_EQ(growerCalls, 1) << "the refused grower's cohort recovery did not call it once";
+    Reservation r;
+    r.scratch = 56 * KiB;
+    const Admission retry = f.d().admit(f.d().frameBudget(), r);  // gated
+    ASSERT_FALSE(retry.frame);
+    int retryCalls = 0;
+    if (retry.refused.waits()) f.d().frameBudget().whenRoom(retry.refused.ticket(), [&] { ++retryCalls; });
+    EXPECT_EQ(retryCalls, 0) << "the grower's gated retry was called at once with nothing returned to it";
+    EXPECT_EQ(growerCalls, 1);
     f.t->capMemory(~uint64_t(0));
 }
 
@@ -4797,7 +4845,13 @@ TEST(FramePool, AGrowthMadeLeavesNoCallForALaterRefusal) {
     f.t->capMemory(f.t->liveBytes());
     Reservation r;
     r.scratch = 32 * KiB;
-    const Admission later = f.d().admit(f.d().frameBudget(), r);  // grows, and the device refuses
+    Admission later = f.d().admit(f.d().frameBudget(), r);  // grows, and the device refuses
+    ASSERT_FALSE(later.frame);
+    ASSERT_FALSE(later.refused.never()) << later.what;
+    int recovery = 0;  // the first device refusal under no pressure: its cohort's recovery calls it once
+    f.d().frameBudget().whenRoom(later.refused.ticket(), [&] { ++recovery; });
+    EXPECT_EQ(recovery, 1);
+    later = f.d().admit(f.d().frameBudget(), r);  // its retry, gated
     ASSERT_FALSE(later.frame);
     ASSERT_FALSE(later.refused.never()) << later.what;
     int calls = 0;
@@ -5302,8 +5356,9 @@ TEST(FramePool, AChunkMadeForARetryIsNotReclaimedBeforeTheRetryTakesIt) {
 }
 
 // A pressure step whose free the backend holds until a serial: the call that started it counts it as deferred (room
-// the serial's completion brings), not as freed; the later step that finds it released counts nothing (no call counts
-// bytes another started) and acknowledges it in the pool. The room it gives back serves the open needs, so a chunk
+// the serial's completion brings), not as freed; the later step acknowledges it in the pool, and counts it as freed
+// only when that step's own ask released it (the trace device's held free), not when the device had released it on
+// the completing thread (Metal's park): gpu.h, Reclaimed::freed. The room it gives back serves the open needs, so a chunk
 // that goes idle after it stays pooled under the floor. Two backends' forms: the trace device's held free, which
 // the later ask releases, and Metal's park, which the device releases as the serial completes and the later ask only
 // acknowledges (TraceDevice::parkFrees).
@@ -5364,7 +5419,10 @@ void heldPressureFree(bool park) {
         f.d().frameBudget().whenRoom(retry.refused.ticket(), [room] { *room = true; });
     }
     const Reclaimed acknowledged = f.d().reclaim();
-    EXPECT_EQ(acknowledged.freed(), 0u) << "a later call counted bytes another call started";
+    EXPECT_EQ(acknowledged.freed(), park ? 0u : 4 * MiB)
+        << (park ? "a release made on the completing thread counted in the call that only acknowledged it"
+                 : "the held free this call released is not counted");
+    EXPECT_EQ(acknowledged.frameBytes[size_t(FrameKind::Scratch)], park ? 0u : 4 * MiB);
     for (uint64_t x : acknowledged.deferredBytes) EXPECT_EQ(x, 0u);
     EXPECT_EQ(f.t->framePool().bytes, 512 * KiB) << "the pool's bound not given the room back";
     EXPECT_TRUE(*room);
@@ -5421,10 +5479,13 @@ TEST(FramePool, TheReclaimThreadStepsForABatchOnlyWhenAChunkGoesToItsFree) {
 namespace {
 // Work in flight on the resident root, so that a free the device is asked for now waits for `s` (holdFrees,
 // parkFrees).
-Serial inFlightOnResident(Fixture& f) {
+// `mayWait`: where a gated device may keep the gate (another call's make window, speculative frees not yet
+// acknowledged; gpu.h, "Room"), a wait is an answer, and nothing is put in flight (0).
+Serial inFlightOnResident(Fixture& f, bool mayWait = false) {
     Reservation small;
     small.scratch = 4 * KiB;
     Admission other = f.d().admit(f.d().residentBudget(), small);
+    if (mayWait && other.refused.waits()) return 0;
     EXPECT_TRUE(other.frame) << other.what;
     if (!other.frame) return 0;
     Builder b;
@@ -5834,10 +5895,12 @@ TEST(FramePool, TheDeviceWalkKeepsReservationsAndTicketsAndDrains) {
                     break;
                 case 6:
                     if (!deferred) {
-                        deferred = inFlightOnResident(f);
+                        // A gated device keeps the gate for the call in a window, or until its speculative frees
+                        // are acknowledged: the work put in flight may wait, and then nothing is deferred.
+                        deferred = inFlightOnResident(f, true);
                         parkMode = (rng() & 1) != 0;
-                        if (parkMode) f.t->parkFrees(deferred);
-                        else f.t->holdFrees(deferred);
+                        if (deferred && parkMode) f.t->parkFrees(deferred);
+                        else if (deferred) f.t->holdFrees(deferred);
                     }
                     name = "defer";
                     break;
@@ -6184,7 +6247,9 @@ void ackOnly(bool park) {
     EXPECT_EQ(started.deferredBytes[size_t(FrameKind::Scratch)], 4 * MiB);
     ASSERT_TRUE(f.t->complete(s));
     const Reclaimed ack = f.d().reclaim();
-    EXPECT_EQ(ack.freed(), 0u);
+    // The held free is released by this call's ask (counted); the parked one was released on the completing thread
+    // (counted in no call's figure): gpu.h, Reclaimed::freed.
+    EXPECT_EQ(ack.freed(), park ? 0u : 4 * MiB);
     EXPECT_FALSE(ack.pressure) << "the acknowledgement-only call reported pressure";
     if (park) f.t->parkFrees(0);
     else f.t->holdFrees(0);
@@ -6704,9 +6769,9 @@ TEST(FramePool, R2ADeviceWaiterThatBecomesPoolBoundIsCalled) {
 
 // Two admissions a device that gives nothing more refuses end in never, not in calls back and forth (the model's capped
 // worlds; mutation 8 there). A's 1 MiB scratch admission is held before its make; B's 1 MiB stream admission is refused
-// by the device beside A's reservation (which might yet be made), so B waits on the device. Then A's make is refused:
-// B's rollback gave back no device memory and no credit, and nothing can come back, so A is answered never (on marks,
-// B's rollback kept it waiting). B's ticket is called, since nothing can come back, and its retry is answered never.
+// by the device beside A's reservation (which might yet be made), so B waits on the device, and the device is gated.
+// Then A's make is refused: A and B were both of the cohort B's refusal closed, so its recovery, complete as A leaves,
+// calls each once; their retries are gated, nothing can come back, and each is answered never.
 TEST(FramePool, TwoAdmissionsACappedDeviceRefusesEndInNever) {
     DeviceOptions o;
     o.budgets.frame = 8 * MiB;
@@ -6734,10 +6799,18 @@ TEST(FramePool, TwoAdmissionsACappedDeviceRefusesEndInNever) {
     first.join();
     ASSERT_TRUE(parked) << "A did not reach its make";
     EXPECT_FALSE(b.frame || b.refused.never()) << "B, refused beside A's reservation, waits on the device: " << b.what;
-    EXPECT_TRUE(a.refused.never()) << "A, refused with nothing to come back, waits: " << a.what;
-    EXPECT_EQ(calls.load(), 1) << "B's device ticket was not called once nothing could come back";
+    ASSERT_TRUE(a.refused.waits()) << "A, of the recovering cohort, does not wait for its recovery: " << a.what;
+    EXPECT_EQ(calls.load(), 1) << "B's device ticket was not called once by the cohort's recovery";
+    int aCalls = 0;
+    fb.whenRoom(a.refused.ticket(), [&] { ++aCalls; });
+    EXPECT_EQ(aCalls, 1) << "the completed recovery did not call A once";
     b = f.d().admit(fb, rb);
     EXPECT_TRUE(b.refused.never()) << "B's retry: " << b.what;
+    Reservation ra;
+    ra.scratch = 1 * MiB;
+    a = f.d().admit(fb, ra);
+    EXPECT_TRUE(a.refused.never()) << "A's retry: " << a.what;
+    EXPECT_EQ(calls.load(), 1);
 }
 
 // R4: a registered no-loan ticket keeps the no-loan rule in its dry answer. A root holds idle 1 MiB scratch, 3 MiB
@@ -6911,7 +6984,7 @@ TEST(FramePool, TheLoopsShapeOnAPoolThatCannotFitItReachesANamedRefusal) {
     std::string why;
     a = u.run(std::move(a), 1, &why);
     EXPECT_TRUE(a.refused.never()) << why << " (" << a.what << ")";
-    EXPECT_NE(a.what.find("could ever hold"), std::string::npos) << a.what;
+    EXPECT_NE(a.what.find("can ever hold"), std::string::npos) << a.what;
     h->release();
 }
 
@@ -7084,7 +7157,7 @@ TEST(FramePool, ASaturatedReservationIsRefusedAsNeverFittingAtTheLargestLimit) {
     const Admission a = f.d().admit(f.d().frameBudget(), huge);
     EXPECT_FALSE(a.frame);
     EXPECT_TRUE(a.refused.never());
-    EXPECT_NE(a.what.find("could ever hold"), std::string::npos) << a.what;
+    EXPECT_NE(a.what.find("can ever hold"), std::string::npos) << a.what;
     EXPECT_EQ(f.d().frameBudget().used(), 0u);
 }
 
@@ -7375,7 +7448,15 @@ TEST(FramePool, AHeldFreeComesDueAndIsFreedWhileFramesAreInFlight) {
     Reservation want;
     want.scratch = 1 * MiB;
     const uint64_t runs = detail::coreOf(f.d()).reclaimStats().runs;
-    const Admission a = f.d().admit(derived, want);  // the device refuses: pressure, and the step asks the backend
+    Admission a = f.d().admit(derived, want);  // the device refuses: pressure, and the step asks the backend
+    ASSERT_FALSE(a.frame);
+    ASSERT_FALSE(a.refused.never()) << a.what;
+    // The first device refusal under no pressure is its cohort's: the recovery calls it once (nothing was being made
+    // or pending). Its retry, gated, is the wait the due held free answers.
+    int recovery = 0;
+    derived.whenRoom(a.refused.ticket(), [&] { ++recovery; });
+    EXPECT_EQ(recovery, 1) << "the first refusal's recovery did not call it once";
+    a = f.d().admit(derived, want);
     ASSERT_FALSE(a.frame);
     ASSERT_FALSE(a.refused.never()) << a.what;
     std::atomic<bool> room{false};

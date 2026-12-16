@@ -1598,6 +1598,10 @@ public:
         BudgetImpl* pool = nullptr;  // a frame pool's chunk: its root, whose pool counts the chunk until it is freed
         bool staging = false;        // an idle staging buffer: counted in stagingHeld_ until it is freed
         bool pressed = false;  // a pool's chunk sent to its free for an unserved need (Reclaimed::pressure)
+        // Set by freeNow: its memory's release completed in this step on the calling thread (Reclaimed::freed). A
+        // free asked again that the backend had released on another thread (a parked removal, released as its
+        // serial landed) answers 0 with no release here: acknowledged, and counted in no figure of the step's.
+        bool releasedNow = false;
     };
     bool alloc(MemKind k, uint64_t bytes, Allocation& out) {
         if (!backend_->allocate(k, bytes, out)) return notePressure(), false;
@@ -2251,7 +2255,9 @@ bool DeviceImpl::nothingBack(size_t ownEntries, const FrameImpl* ownFrame) const
     if (pressureState_.makers) return false;
     const BudgetImpl* frameRoot = ownFrame ? ownFrame->budget_->root() : nullptr;
     for (const BudgetImpl* x : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
-        uint64_t used = x->usedLocked(), held = x->pool.held;
+        // A pool's chunks on their way to their free stay in `held` until freed: they are the retire list's entries
+        // (and the frees in progress) below, where the caller's own rollback is counted out.
+        uint64_t used = x->usedLocked(), held = x->pool.held - std::min(x->pool.held, x->pool.retiring);
         if (x == frameRoot) {
             used -= std::min(used, ownFrame->reserved_);
             held -= std::min(held, ownFrame->physical_);
@@ -4460,13 +4466,17 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
         }
     for (Retired& r : left)
         if (r.entry != kNoTableIndex) backend_->releaseTableEntry(r.entry), r.entry = kNoTableIndex;
-    for (Retired& r : left)
-        if (r.alloc.id) {
-            const Serial s = backend_->free(r.alloc);
-            r.after = std::max(r.after, s);
-            if (!s && !backend_->countsReleases()) backend_->releasedHere(r.alloc.bytes, r.alloc.speculative);
-            if (!s) r.alloc = {};
-        }
+    for (size_t i = 0; i < left.size(); ++i) {
+        Retired& r = left[i];
+        if (!r.alloc.id) continue;
+        const uint64_t before = backend_->releasedHereSoFar();
+        const Serial s = backend_->free(r.alloc);
+        r.after = std::max(r.after, s);
+        if (!s && !backend_->countsReleases()) backend_->releasedHere(r.alloc.bytes, r.alloc.speculative);
+        // A first ask answered 0 is released in this step on this thread (at once, or, on Metal, at the step's
+        // residency commit below); one asked again only if the backend released it in this call.
+        if (!s) r.releasedNow = rs[i].after == 0 || backend_->releasedHereSoFar() > before, r.alloc = {};
+    }
     backend_->reclaim();
     return left;
 }
@@ -4592,9 +4602,10 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
         if (!todo.empty()) --freesInProgress_, m_.changed();
         // Only what was freed counts and makes room: what the backend still holds goes back on the retire list, and a
         // pool's chunk (an idle staging buffer) stays counted in its pool until it is freed. What this call counts is
-        // what this step released, whoever started its free (gpu.h, Reclaimed::freed): an entry asked before
-        // (Retired::after set when it was taken) and released now counts as well; one the backend holds after this
-        // call's first ask is deferred (a frame pool's chunk, by kind). Speculative memory counts apart.
+        // what this step released on this thread, whoever started its free (gpu.h, Reclaimed::freed): an entry asked
+        // before (Retired::after set when it was taken) and released now counts as well, one another thread released
+        // (a parked removal) is acknowledged and counts nowhere; one the backend holds after this call's first ask is
+        // deferred (a frame pool's chunk, by kind). Speculative memory counts apart.
         uint64_t freed = 0;
         for (size_t i = 0; i < todo.size(); ++i) {
             const Retired& r = todo[i];
@@ -4613,6 +4624,7 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
                 r.pool->marked();  // a free completed: a marked change under its root (gpu.h, "Release", "Room")
             }
             if (r.staging) stagingHeld_ -= r.alloc.bytes;
+            if (!left[i].releasedNow) continue;
             if (r.pool) ++out.frameChunks;
             if (r.alloc.speculative) out.speculativeBytes += bytes;
             else if (r.pool) out.frameBytes[size_t(r.alloc.kind)] += bytes;
@@ -6809,6 +6821,13 @@ uint64_t roomMarks(Device& d, Budget& b) {
     auto& di = static_cast<DeviceImpl&>(d);
     DeviceLock l(di.m_);
     return static_cast<BudgetImpl*>(&b)->marksLocked();
+}
+
+PressureView pressureView(Device& d) {
+    auto& di = static_cast<DeviceImpl&>(d);
+    DeviceLock l(di.m_);
+    const needplan::Pressure& p = di.pressureState_;
+    return {p.gated, needplan::gateAvailable(p), di.nothingBack(0, nullptr), p.cohort, p.returnGen};
 }
 
 RoomTicket rootTicket(Device& d, Budget& b) {

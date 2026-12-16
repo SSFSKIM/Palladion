@@ -2001,6 +2001,8 @@ TEST(Lifecycle, ARejectedSegmentBeforeAnEmptyOneMakesTheRecordingFailed) {
 //      for room, or its growth, across its retries) is called at most once. A real return is a frame finished (its
 //      memory and its surfaces), a range released, memory the reclaim step freed, or, for a waiter told to wait after
 //      it began, a growth or a reservation held outside the lock and rolled back (what finding 14's waiter waits on).
+//      The fourth form's device-pressure events (a cohort's recovery, the gate made available, nothing able to come
+//      back; gpu.h, "Room") justify a call as a rollback does: bounded by attempts, so the rollback-only bound applies.
 //      The strict form, a call with no return since the waiter sampled its epoch, is counted and printed as a figure:
 //      a single idle call (the epoch calls every waiter under the root, so a rollback's call for the one told to wait
 //      beside it also reaches the rest). PALLADION_PRESSURE_STRICT=1 makes the strict form the gate.
@@ -2767,6 +2769,17 @@ private:
                 marks_[r] = m;
             }
         }
+        // The fourth form's bounded events since the last settle (gpu.h, "Room"): a cohort's recovery (E5), the gate
+        // made available (E4) and nothing able to come back (E6) call Device and Gate tickets with no memory returned.
+        // Each is bounded by attempts, so it counts as a rollback does: no real return, and the rollback-only bound
+        // below still applies.
+        {
+            const detail::PressureView p = detail::pressureView(d());
+            if (pressureSeen_ && (p.cohort != pressure_.cohort || (p.available && !pressure_.available) ||
+                                  (p.nothingBack && !pressure_.nothingBack)))
+                returns_.push_back({op_, Root::All, -1, 0, false, true, false});
+            pressure_ = p, pressureSeen_ = true;
+        }
         std::vector<std::pair<int, Call>> calls;
         {
             std::lock_guard<std::mutex> l(callsM_);
@@ -2869,6 +2882,8 @@ private:
     std::deque<int> pending_;
     std::vector<Return> returns_;
     uint64_t marks_[4] = {};  // each root's marked changes at the last settle
+    detail::PressureView pressure_;  // the device's pressure at the last settle
+    bool pressureSeen_ = false;
     std::map<int, uint64_t> liveAt_;  // the device's live bytes as each operation began
     std::mutex callsM_;
     std::vector<std::pair<int, Call>> calls_;
@@ -3345,6 +3360,14 @@ TEST(Pressure, D4AReleaseIsCalledOnTheThreadThatMadeIt) {
     t->capMemory(t->liveBytes());
     auto refused = d.allocate(d.residentBudget(), 8 * KiB, "r");
     ASSERT_EQ(refused->state(), RangeState::Refused);
+    // The first device refusal under no pressure is its cohort's: the recovery calls it once, here at its registration
+    // (nothing was being made or pending). Its retry, gated, is the wait a release answers.
+    int recovery = 0;
+    d.residentBudget().whenRoom(refused->refused().ticket(), [&] { ++recovery; });
+    EXPECT_EQ(recovery, 1) << "the first refusal's recovery did not call it once";
+    refused = d.allocate(d.residentBudget(), 8 * KiB, "r");
+    ASSERT_EQ(refused->state(), RangeState::Refused);
+    ASSERT_TRUE(refused->refused().waits()) << refused->refusal();
     std::mutex m;
     std::vector<std::thread::id> calledOn;
     d.residentBudget().whenRoom(refused->refused().ticket(), [&] {
@@ -3388,6 +3411,16 @@ TEST(Pressure, D8ASurfaceFreedIsNoMemoryForADeviceWait) {
     big.scratch = 16 * KiB;
     Reservation surfaceOnly;
     surfaceOnly.surfaces = {sfs[0]};
+    {
+        // The first device refusal under no pressure is its cohort's: the recovery calls it once (nothing was being
+        // made). The retries below are gated: what a surface freed must not call.
+        const Admission a = d.admit(d.frameBudget(), big);
+        ASSERT_FALSE(a.frame);
+        ASSERT_FALSE(a.refused.never());
+        int recovery = 0;
+        d.frameBudget().whenRoom(a.refused.ticket(), [&] { ++recovery; });
+        EXPECT_EQ(recovery, 1) << "the first refusal's recovery did not call it once";
+    }
     std::atomic<int> calls{0};
     for (int round = 0; round < 3; ++round) {
         const Admission a = d.admit(d.frameBudget(), big);
@@ -3663,6 +3696,7 @@ TEST(Pressure, L2AHeldChunkWakesNoEmptyReclaimSteps) {
 
 TEST(Pressure, F2AKeptRangeIsFreedForADeviceWaitWhileAFrameStaysOpen) {
     std::atomic<int> calls{0};  // before the device: a call the reclaim thread makes late (a timeout) finds it alive
+    std::atomic<int> recovery{0};
     DeviceOptions o;
     o.budgets.frame = 64 * KiB, o.budgets.resident = 64 * KiB;
     o.reclaimIdleMs = 60000;  // no idle step in the window: the step seen below is the refusal's pressure step
@@ -3677,10 +3711,18 @@ TEST(Pressure, F2AKeptRangeIsFreedForADeviceWaitWhileAFrameStaysOpen) {
     const uint64_t runs = core.reclaimStats().runs;
     Reservation r;
     r.scratch = 8 * KiB;
+    const Admission first = d.admit(d.frameBudget(), r);
+    ASSERT_FALSE(first.frame);
+    ASSERT_FALSE(first.refused.never()) << first.what;
+    // The first device refusal under no pressure is its cohort's: the recovery calls it once (nothing was being made
+    // or pending). Its retry, gated, is the device wait the kept range answers.
+    d.frameBudget().whenRoom(first.refused.ticket(), [&recovery] { ++recovery; });
+    EXPECT_EQ(recovery.load(), 1) << "the first refusal's recovery did not call it once";
     const Admission a = d.admit(d.frameBudget(), r);
     ASSERT_FALSE(a.frame);
     ASSERT_FALSE(a.refused.never()) << "D13: the range under another root can come back";
     d.frameBudget().whenRoom(a.refused.ticket(), [&calls] { ++calls; });
+    EXPECT_EQ(calls.load(), 0) << "the gated retry was called with nothing returned";
     auto waitFor = [](auto pred) {
         for (int k = 0; k < 400 && !pred(); ++k) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         return pred();
