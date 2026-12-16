@@ -933,194 +933,248 @@ def test_a_clean_up_a_same_frame_add_hides_is_refused_where_a_call_reads_between
     assert seen == RELEASE_READDED_APART
 
 
-def _replaced():
-    """A dot faded out (linear, one second), added back at once, then replaced by another (a ReplacementTransform,
-    linear, one second) and a one-second wait; another object's updater reads whether the dot shows. At the fade's
-    end Manim writes the dot's presence three times: the clean-up's off, the Add's on, and the transform's."""
-    from palladion import Add, FadeOut
-    from palladion.animation import ReplacementTransform
-    from palladion.rate import linear
+# -- what a play outside the allow-list plays: refused wherever it is read (C3's ruling) ----------------------------
 
-    dot, target, m = Dot(), Dot(), Dot()
-    dot.node.key, target.node.key, m.node.key = "dot", "target", "m"
-    target.set_x(2.0)
-    seen = []
-
-    def look(mob, dt):
-        on = bool(dot.visible)
-        seen.append(on)
-        mob.set_x(1.0 if on else 0.0)
-
-    m.add_updater(look)
-    tl = [FadeOut(dot, run_time=1.0, rate_func=linear), Add(dot),
-          ReplacementTransform(dot, target, run_time=1.0, rate_func=linear), Wait(1.0)]
-    return _scene(dot, m, timeline=Sequential(*tl)), seen
+_PLAYED = (r" holds or is in what {cls} at test_bake_served\.py:\d+ plays, a play this build serves no read "
+           r"through\. No form of this read builds yet\.")
 
 
-# the dot on the scene's list (Manim CE 0.20.1, tests/parity/generators/m1b_served_release.py's replaced): the fade
-# (its first frame, nine frames: on; its after-loop call: off), the transform, which keeps its source on the list
-# until its clean-up (ten calls: on; its after-loop call: off), then Wait(1) (off)
-RELEASE_REPLACED = [True] * 10 + [False] + [True] * 10 + [False] * 13
+def _played_message(what: str, receiver: str, cls: str) -> str:
+    """The refusal of a read `what` of an object (`receiver` holds or is in what `cls` plays): the call, the read,
+    the play that puts it outside the allow-list, and that no form builds."""
+    return (r".*(test_bake_served|author_helper)\.py:\d+: BAKE_ANIMATED_READ: the updater look at "
+            r"(test_bake_served|author_helper)\.py:\d+ "
+            r"(uses .* as a number \(\w+\(\)\) while it steps, which )?reads " + what + ", " + receiver
+            + _PLAYED.format(cls=cls) + _FIX)
 
 
-def test_a_call_among_a_clean_up_an_add_and_a_replacement_is_refused(pld_ir, tmp_path):
-    """Three writes of the dot's presence at the fade's end (frame 10), in Manim CE 0.20.1's order: the fade's
-    clean-up's off (scene/scene.py:1376-1378), the Add's on (the script's body), and the transform's begin
-    (1308, 1327-1331), whose source the package hides (off); the package keeps off. The release's fade after-loop
-    call (1379-1380) reads off, after the clean-up and before the Add (RELEASE_REPLACED: on at frame 9, off there).
-    The call stands among several writes: refused by name, and no form of it is known to build."""
-    s, _ = _replaced()
-    with bake.forced(s), pytest.raises(DiagnosticError) as e:
-        bake.record(s)
-    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ .*, which reads visible "
-                        r"of Dot\['dot'\], at frame 10 Manim makes 3 writes in turn to what it follows \(the "
-                        r"clean-up's "
-                        r"off at test_bake_served\.py:\d+ \(visible of Dot\['dot'\]\); the body's on at "
-                        r"test_bake_served\.py:\d+ \(visible of Dot\['dot'\]\); the begin's off at "
-                        r"test_bake_served\.py:\d+ \(visible of Dot\['dot'\]\)\), and this call stands among them; "
-                        r"this build runs no call among several writes at one frame\. " + _NO_FORM + _FIX,
-                        str(e.value)), str(e.value)
-    assert RELEASE_REPLACED[9:11] == [True, False]
-
-
-def _replacing(remedy: bool = False, added: bool = True):
-    """A dot replaced by another (a ReplacementTransform, linear, one second) between two one-second waits; another
-    object's updater reads whether the dot shows (`remedy`: the updater off for the transform's play; without
-    `added`, the dot is never added to the scene, so it has no presence of its own before the play)."""
-    from palladion import AddUpdater, RemoveUpdater
-    from palladion.animation import ReplacementTransform
-    from palladion.rate import linear
-
-    dot, target, m = Dot(), Dot(), Dot()
-    dot.node.key, target.node.key, m.node.key = "dot", "target", "m"
-    target.set_x(2.0)
-    seen = []
-
-    def look(mob, dt):
-        on = bool(dot.visible)
-        seen.append(on)
-        mob.set_x(1.0 if on else 0.0)
-
-    m.add_updater(look)
-    rt = ReplacementTransform(dot, target, run_time=1.0, rate_func=linear)
-    tl = [Wait(1.0), RemoveUpdater(m, look), rt, AddUpdater(m, look), Wait(1.0)] if remedy else \
-        [Wait(1.0), rt, Wait(1.0)]
-    return _scene(*([dot] if added else []), m, timeline=Sequential(*tl)), seen
-
-
-def test_a_read_of_a_replaced_source_during_its_play_is_refused_by_name(pld_ir, tmp_path):
-    """The package takes the transform's source off the screen at its start and draws the morph in its place; Manim
-    keeps the source on the scene's list until the transform's clean-up (RELEASE_REPLACED: on through the transform's
-    calls). A read of its visibility during that play is refused by name; the remedy, the updater off for the play,
-    builds."""
-    s, _ = _replacing()
-    with bake.forced(s), pytest.raises(DiagnosticError) as e:
-        bake.record(s)
-    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ .*, which reads visible "
-                        r"of Dot\['dot'\], it is what ReplacementTransform at test_bake_served\.py:\d+ replaces from "
-                        r"frame 10 to frame 20: the build takes it off the screen there and draws the morph in its "
-                        r"place, where Manim keeps it on the scene through that play, so what this call reads of it is "
-                        r"not what Manim's reads\. Read whether the object shows "
-                        r"before that play or after it, not during it\." + _FIX, str(e.value)), str(e.value)
-    s, seen = _replacing(remedy=True)
-    _built(pld_ir, s, tmp_path, "replacing")
-    assert seen[:12] == [True] * 12 and seen[12:] and not any(seen[12:]), seen
-
-
-def _readded_after_replacing(remedy: bool = False):
-    """A dot at x = -2 on the scene, replaced by one at x = 2 (a ReplacementTransform, linear, one second) after a
-    one-second wait, added back at once (`remedy`: a frame later), then a one-second wait. Another object's updater
-    reads whether the dot shows only at the transform's after-loop call (the 23rd call, as Manim CE 0.20.1 makes
-    them: tests/parity/goldens/m1b_served_release_replacement.jsonl's add_at_replacement_end), so no read falls in
-    the play."""
-    from palladion import Add
-    from palladion.animation import ReplacementTransform
-    from palladion.rate import linear
-
-    a, b, m = Dot(), Dot(), Dot()
-    a.node.key, b.node.key, m.node.key = "a", "b", "m"
-    a.set_x(-2.0)
-    b.set_x(2.0)
+def _reading(subject, read, tl, *, at: int | None = None, added=True):
+    """A scene where another object's updater reads `read(subject)` (at its `at`-th call only, else at every
+    call) through timeline `tl`; returns the scene and what was read."""
+    m = Dot()
+    m.node.key = "m"
     calls, seen = [], []
 
     def look(mob, dt):
         calls.append(None)
-        if len(calls) == 23:
-            seen.append(bool(a.visible))
+        if at is None or len(calls) == at:
+            seen.append(read(subject))
         mob.set_x(0.0)
 
     m.add_updater(look)
-    tl = [Wait(1.0), ReplacementTransform(a, b, run_time=1.0, rate_func=linear), *([Wait(1 / FPS)] if remedy else []),
-          Add(a), Wait(1.0)]
-    return _scene(a, m, timeline=Sequential(*tl)), seen
+    return _scene(*([subject] if added else []), m, timeline=Sequential(*tl)), seen
 
 
-def test_a_read_between_a_replacements_clean_up_and_an_add_of_its_source_is_refused(pld_ir, tmp_path):
-    """At the transform's end Manim takes the source off the scene's list in its clean-up (`Scene.replace`), then
-    the Add puts it back: two writes, though the package, which hid the source from the start, writes only the
-    Add's. The after-loop call between them is refused by name; its remedy, a frame between the transform and the
-    Add, builds and reads the source gone, as Manim's call does (on Manim's list: b alone)."""
-    s, _ = _readded_after_replacing()
+def _dots(*xs):
+    out = []
+    for i, x in enumerate(xs):
+        d = Dot()
+        d.node.key = "abcdefgh"[i]
+        d.set_x(x)
+        out.append(d)
+    return out
+
+
+def _case(name):
+    """`(scene, read text, receiver text, play class)` of each refused case."""
+    from palladion import Add, Circle, FadeOut, Square, Triangle, VGroup
+    from palladion.animation import ReplacementTransform, Uncreate
+    from palladion.morph import Transform, TransformFromCopy
+    from palladion.morph.matching import TransformMatchingShapes
+    from palladion.rate import linear
+    from palladion.timeline import AnimationGroup
+
+    from .m1b import author_helper
+
+    lin = {"run_time": 1.0, "rate_func": linear}
+    vis = (lambda x: bool(x.visible))
+    if name == "a replacement's source, read before its play":
+        a, b = _dots(-2.0, 2.0)
+        s, _ = _reading(a, vis, [Wait(1.0), ReplacementTransform(a, b, **lin), Wait(1.0)])
+        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "ReplacementTransform"
+    if name == "a replacement's source never added":
+        a, b = _dots(-2.0, 2.0)
+        s, _ = _reading(a, vis, [Wait(1.0), ReplacementTransform(a, b, **lin), Wait(1.0)], added=False)
+        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "ReplacementTransform"
+    if name == "a source added back at its replacement's clean-up":
+        a, b = _dots(-2.0, 2.0)
+        s, _ = _reading(a, vis, [Wait(1.0), ReplacementTransform(a, b, **lin), Add(a), Wait(1.0)], at=23)
+        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "ReplacementTransform"
+    if name in ("a group's visibility at its replacement's clean-up", "a group's length after its alignment",
+                "a group's members after its alignment", "a group's length through an author's helper"):
+        src = VGroup(Square(1.0), Circle())
+        target = VGroup(Triangle(), Circle(0.3), Square(0.4))
+        g = r"VGroup\(<Square>, <Circle>\)"
+        if "visibility" in name:
+            s, _ = _reading(src, vis, [Wait(1.0), ReplacementTransform(src, target, **lin), Wait(1.0)], at=23)
+            return s, "visible of " + g, g, "ReplacementTransform"
+        read, what = {"length": (len, "the length"), "members": (lambda x: [m for m in x], "the members"),
+                      "helper": (author_helper.count, "the length")}[next(k for k in ("helper", "length", "members")
+                                                                          if k in name)]
+        s, _ = _reading(src, read, [Wait(1.0), Transform(src, target, **lin), Wait(1.0)], at=23)
+        return s, what + " of " + g, g, "Transform"
+    if name == "a paint during a fill morph":
+        a, b = Square(1.0).set_fill(opacity=1.0), Square(1.0).set_fill(opacity=0.25)
+        a.node.key, b.node.key = "a", "b"
+        s, _ = _reading(a, lambda x: float(x.get_fill_opacity()), [Wait(1.0), Transform(a, b, **lin), Wait(1.0)])
+        return s, r"fill_opacity of Square\['a'\]", r"Square\['a'\]", "Transform"
+    if name == "TransformFromCopy":
+        a, b = _dots(-2.0, 2.0)
+        s, _ = _reading(a, vis, [Wait(1.0), TransformFromCopy(a, b, **lin), Wait(1.0)])
+        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "TransformFromCopy"
+    if name == "a mixed AnimationGroup":
+        a, b, c, d = _dots(-3.0, -1.0, 1.0, 3.0)
+        s, _ = _reading(a, vis, [Wait(1.0), AnimationGroup(Transform(a, b, **lin), ReplacementTransform(c, d, **lin)),
+                                 Wait(1.0)])
+        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "AnimationGroup"
+    if name == "Transform(remover=True)":
+        a, b = _dots(-2.0, 2.0)
+        s, _ = _reading(a, vis, [Wait(1.0), Transform(a, b, remover=True, **lin), Wait(1.0)])
+        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "Transform"
+    if name == "Uncreate":
+        a = Square(1.0)
+        a.node.key = "a"
+        s, _ = _reading(a, vis, [Wait(1.0), Uncreate(a, **lin), Wait(1.0)])
+        return s, r"visible of Square\['a'\]", r"Square\['a'\]", "Uncreate"
+    if name == "TransformMatchingShapes":
+        src, target = VGroup(Square(1.0), Circle()), VGroup(Circle().shift([2.0, 0.0, 0.0]), Square(1.0))
+        s, _ = _reading(src, len, [Wait(1.0), TransformMatchingShapes(src, target, **lin), Wait(1.0)])
+        g = r"VGroup\(<Square>, <Circle>\)"
+        return s, "the length of " + g, g, "TransformMatchingShapes"
+    if name == "an author's subclass of FadeOut":
+        class _MyFadeOut(FadeOut):
+            pass
+
+        (a,) = _dots(0.0)
+        s, _ = _reading(a, vis, [Wait(1.0), _MyFadeOut(a, **lin), Wait(1.0)])
+        return s, r"visible of Dot\['a'\]", r"Dot\['a'\]", "_MyFadeOut"
+    raise AssertionError(name)
+
+
+_CASES = ["a replacement's source, read before its play", "a replacement's source never added",
+          "a source added back at its replacement's clean-up", "a group's visibility at its replacement's clean-up",
+          "a group's length after its alignment", "a group's members after its alignment",
+          "a group's length through an author's helper", "a paint during a fill morph", "TransformFromCopy",
+          "a mixed AnimationGroup", "Transform(remover=True)", "Uncreate", "TransformMatchingShapes",
+          "an author's subclass of FadeOut"]
+
+
+@pytest.mark.parametrize("name", _CASES)
+def test_a_read_of_what_a_play_outside_the_allow_list_plays_is_refused(pld_ir, name):
+    """A baked updater's read is served only where every play in the timeline that plays the object read, a member
+    of it or a group that holds it, is on the allow-list (`bake._served_play`, classes by identity): anywhere else,
+    whatever the read's accessor (a property, a group's visibility, its length, its members, a paint) and wherever
+    in the timeline it falls, it is refused by name, naming the play, and no form builds."""
+    s, what, receiver, cls = _case(name)
     with bake.forced(s), pytest.raises(DiagnosticError) as e:
         bake.record(s)
-    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ .*, which reads visible "
-                        r"of Dot\['a'\], at frame 20 Manim makes 2 writes in turn to what it follows \(the clean-up's "
-                        r"removal of Dot\['a'\] by ReplacementTransform at test_bake_served\.py:\d+; .*\), and this "
-                        r"call stands among them; this build runs no call between two writes at one frame\. " + _WAIT
-                        + _FIX, str(e.value), re.S), str(e.value)
-    s, seen = _readded_after_replacing(remedy=True)
-    _built(pld_ir, s, tmp_path)
-    assert seen == [False], seen
+    assert re.fullmatch(_played_message(what, receiver, cls), str(e.value), re.S), str(e.value)
 
 
-@pytest.mark.parametrize("nested", [False, True], ids=["a group of shapes", "a group holding an object with a node"])
-def test_a_read_of_a_replaced_groups_visibility_during_its_play_is_refused(pld_ir, nested):
-    """A group without a node of its own replaced by another (a supported shape: test_transform_family.py): its
-    visibility, read during the play, is refused by name at the handle's own read, before its flag is given, as a
-    node's is (`test_a_read_of_a_replaced_source_during_its_play_is_refused_by_name`)."""
-    from palladion import Circle, Square, Triangle, VGroup, VMobject
-    from palladion.animation import ReplacementTransform
+# The handle's public and dunder methods that reach its members but need no guard, one line each with why.
+_STRUCTURE_UNGUARDED = {
+    "visible": "its getter goes through Call.visible (refuse_played for a handle without a node); its setter is an "
+               "edit, refused in a call",
+    "add": "a change of membership: refused in a call by _set_members (Call.refuse_members)",
+    "insert": "a change of membership: refused in a call by _set_members",
+    "add_to_back": "a change of membership: refused in a call by _set_members",
+    "remove": "a change of membership: refused in a call by _set_members",
+    "replace_submobject": "a change of membership: refused in a call by _set_members",
+    "sort": "a change of membership order: refused in a call by _set_members",
+    "shuffle": "a change of membership order: refused in a call by _set_members",
+    "invert": "a change of membership order: refused in a call by _set_members",
+    "arrange_submobjects": "an edit of the members' placement, refused in a call as an edit",
+    "sort_submobjects": "a change of membership order: refused in a call by _set_members",
+    "shuffle_submobjects": "a change of membership order: refused in a call by _set_members",
+    "__setstate__": "unpickling, which no call makes",
+}
+_STRUCTURE_MARKS = ("_submobjects", "split()", "get_family(", "family_members_with_points(", "submobjects")
+
+
+def test_every_accessor_of_a_handles_members_is_guarded():
+    """Each public or dunder method of the handle whose body reaches its members (its family, its split, its
+    `submobjects`) either reports the read to the call (`call.structure`, so the allow-list decides) or is listed
+    above with why it needs none: an accessor added later cannot read members past the gate unseen. Private methods
+    are the SDK's own, which the gate does not judge (only an author's read is one)."""
+    import ast
+    import inspect
+
+    from palladion.mobject import handle
+
+    src = inspect.getsource(handle)
+    tree = ast.parse(src)
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Mobject")
+    missing = []
+    for f in cls.body:
+        if not isinstance(f, ast.FunctionDef):
+            continue
+        name = f.name
+        if name.startswith("_") and not (name.startswith("__") and name.endswith("__")):
+            continue
+        if any(isinstance(d, ast.Attribute) and d.attr == "setter" for d in f.decorator_list):
+            continue  # a setter is an edit, refused in a call (refuse_edit, refuse_members)
+        body = ast.get_source_segment(src, f)
+        if not any(m in body for m in _STRUCTURE_MARKS):
+            continue
+        if "call.structure(" in body or name in _STRUCTURE_UNGUARDED:
+            continue
+        missing.append(name)
+    assert not missing, f"accessors of a handle's members with no guard: {missing}"
+    assert "__contains__" not in vars(handle.Mobject) and "__reversed__" not in vars(handle.Mobject) and \
+        "__bool__" not in vars(handle.Mobject)  # `in`, reversed() and truth go through __iter__, __len__, __getitem__
+
+
+# -- a call at an instant of several changes: refused only where its writes touch what Manim changes there --------
+
+def _at_an_add(updater: str):
+    """A tracker ramped over one second, then at its end (frame 10) a dot added again (Add), then a one-second wait:
+    two changes at frame 10, the ramp's end and the Add. `updater`: on the added dot, a dt-only step ("subject"); on
+    another dot, the same step ("unrelated"); on the added dot, a counter that writes nothing ("counter"); on another
+    dot, a write of the added dot ("write")."""
+    from palladion import Add
+    from palladion.theme import constants as C
     from palladion.rate import linear
 
-    if nested:
-        holder = VMobject()
-        holder.add(Square(1.0))
-        src = VGroup(holder, Circle())
-    else:
-        src = VGroup(Square(1.0), Circle())
-    target, m = VGroup(Triangle(), Circle(0.3), Square(0.4)), Dot()
-    m.node.key = "m"
-    seen = []
+    t, d, e = ValueTracker(0.0, key="t"), Dot(), Dot()
+    d.node.key, e.node.key = "d", "e"
+    count = []
 
-    def look(mob, dt):
-        on = bool(src.visible)
-        seen.append(on)
-        mob.set_x(1.0 if on else 0.0)
+    def shift(m, dt):
+        m.shift(C.RIGHT * dt)
 
-    m.add_updater(look)
-    s = _scene(src, m, timeline=Sequential(Wait(1.0), ReplacementTransform(src, target, run_time=1.0,
-                                                                           rate_func=linear), Wait(1.0)))
+    def counter(m, dt):
+        count.append(dt)
+
+    def push(m, dt):
+        d.set_x(1.0)
+
+    {"subject": (d, shift), "unrelated": (e, shift), "counter": (d, counter), "write": (e, push)}[updater][0] \
+        .add_updater({"subject": shift, "unrelated": shift, "counter": counter, "write": push}[updater])
+    tl = [t.animate(run_time=1.0, rate_func=linear).set_value(1.0), Add(d), Wait(1.0)]
+    return _scene(t, d, e, timeline=Sequential(*tl)), count
+
+
+@pytest.mark.parametrize("updater", ["unrelated", "counter"])
+def test_a_call_at_an_instant_of_several_changes_that_touches_none_of_them_runs(pld_ir, tmp_path, updater):
+    """A dt-only step of an object nothing changes at frame 10, or a counter that writes nothing, runs there as it
+    does on main."""
+    s, count = _at_an_add(updater)
+    _built(pld_ir, s, tmp_path)
+    assert updater != "counter" or count
+
+
+@pytest.mark.parametrize("updater", ["subject", "write"])
+def test_a_call_at_an_instant_of_several_changes_that_writes_what_one_changes_is_refused(pld_ir, updater):
+    """At frame 10 Manim ends the ramp and adds the dot again; a call there that writes the dot (its own dt-only step,
+    or another object's updater) stands among those changes in an order this build does not follow: refused by
+    name."""
+    s, _ = _at_an_add(updater)
     with bake.forced(s), pytest.raises(DiagnosticError) as e:
         bake.record(s)
-    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ reads visible of "
-                        r"VGroup\(<(Square|VMobject)>, <Circle>\), it is what ReplacementTransform at "
-                        r"test_bake_served\.py:\d+ replaces from frame 10 to "
-                        r"frame 20: .*Read whether the object shows before that play or after it, not during it\."
-                        + _FIX, str(e.value), re.S), str(e.value)
-    assert len(seen) == 12, seen  # the wait's calls; none of the play's
-
-
-def test_a_read_of_a_replaced_source_never_added_is_refused_on_the_direct_read(pld_ir):
-    """A source never added has a constant base (off) the bake could return before any serving: the read during the
-    play is refused by name all the same, on the direct read path, before any base is returned."""
-    s, seen = _replacing(added=False)
-    with bake.forced(s), pytest.raises(DiagnosticError) as e:
-        bake.record(s)
-    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ .*, which reads visible "
-                        r"of Dot\['dot'\], it is what ReplacementTransform at test_bake_served\.py:\d+ replaces from "
-                        r"frame 10 to frame 20: .*Read whether the object shows before that play or after it, not "
-                        r"during it\." + _FIX, str(e.value)), str(e.value)
-    assert len(seen) == 12, seen  # the wait's calls; none of the play's
+    assert re.fullmatch(r".*BAKE_LIVE_OBJECT_WRITE: the updater (shift|push) writes translation of Dot\['d'\] at "
+                        r"frame 10, where Manim makes 2 changes in turn, .*Add.* at test_bake_served\.py:\d+ changing "
+                        r"Dot\['d'\] among them, and this call stands among them in an order this build does not "
+                        r"follow\. No form of this write builds yet\..*", str(e.value), re.S), str(e.value)
 
 
 def _finish_order(reverse: bool):

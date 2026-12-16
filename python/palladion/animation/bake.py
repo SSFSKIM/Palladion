@@ -363,18 +363,51 @@ _RANK = {CLEANUP: 0, BODY: 1, BEGIN: 2}
 _WHERE = {CLEANUP: "the clean-up's", BODY: "the body's", BEGIN: "the begin's"}
 
 
-def _removes_source(item) -> bool:
-    """Whether Manim's clean-up of `item`, which replaces a source at its start (`replaces`),
-    takes that source off the scene's list: every such item but a plain `Transform`, whose
-    source stays on it morphed (Manim CE 0.20.1: `Transform.clean_up_from_scene` replaces it
-    only with `replace_mobject_with_target_in_scene`, which is `ReplacementTransform`'s); a
-    group's, where a member that replaces does."""
-    from palladion.morph.transform import Transform
+def _served_play(item) -> bool:
+    """Whether a read of what `item` plays is served (C3's ruling: an allow-list, classes by
+    identity, a subclass only where listed itself), each entry with the Manim CE 0.20.1 record
+    that proves the reads through it:
 
-    members = getattr(item, "animations", None)
-    if members is not None:
-        return any(_removes_source(a) for a in members if list(a.replaces()))
-    return not isinstance(item, Transform)
+    - `Add`: tests/parity/generators/m1b_served_release.py's presence and readded_apart
+      (test_bake_served's RELEASE_PRESENCE, RELEASE_READDED_APART);
+    - `FadeOut` without shift, target position or scale: its removal and readded_apart
+      (RELEASE_REMOVAL, RELEASE_READDED_APART) and tests/parity/goldens/
+      m1b_served_release_fade_apart.jsonl (fade_apart, fade_group_apart);
+    - `.animate` of a `ValueTracker` whose every method is `set_value`:
+      tests/parity/goldens/m1b_cloud.jsonl and m1b_cloud_wait065.jsonl (ramp_b, ramp_f), and
+      m1b_served_release.py's between_frozen and time_left (RELEASE_BETWEEN_FROZEN, the
+      time_left rows);
+    - `.animate` whose every method is `set_fill(opacity=...)`:
+      m1b_served_release_fade_apart.jsonl (fade_apart, fade_group_apart)."""
+    from palladion.animation.add import Add
+    from palladion.animation.fading import FadeOut
+    from palladion.mobject.animate import AnimationBuilder
+    from palladion.mobject.tracker import ValueTracker
+
+    t = type(item)
+    if t is Add:
+        return True
+    if t is FadeOut:
+        return item.shift_vector is None and item.target_position is None and item.scale_factor == 1
+    if t is AnimationBuilder:
+        calls = list(item._calls)
+        if not calls:
+            return False
+        if all(n == "set_value" for n, _, _ in calls) and type(item.mobject) is ValueTracker:
+            return True
+        return all(n == "set_fill" and not a and set(kw) == {"opacity"} for n, a, kw in calls)
+    return False
+
+
+def _not_a_play(item) -> bool:
+    """An item that plays nothing on what it names: a wait, a `Do`, an updater's attachment
+    or removal, or the timeline's own grouping."""
+    from palladion.animation.do import Do
+    from palladion.timeline.animation import Hold, Wait, _Group
+
+    from .updaters import _UpdaterItem
+
+    return isinstance(item, (Wait, Hold, Do, _UpdaterItem, _Group))
 
 
 class _Merged:
@@ -1996,17 +2029,9 @@ class _BakesOwn:
         serve = getattr(self.source, "serve", None)
         return None if serve is None else self._outside(serve, node, prop)
 
-    def replaced_visible(self, nodes):
-        replaced = getattr(self.source, "replaced_visible", None)
-        if replaced is None:
-            return None
-        from palladion.core.nodes import _STEPPING as STEPPING
-
-        token = STEPPING.set(None)
-        try:
-            return replaced(nodes)
-        finally:
-            STEPPING.reset(token)
+    def played(self, h):
+        played = getattr(self.source, "played", None)
+        return None if played is None else played(h)
 
     @staticmethod
     def _outside(fn, node, prop: str):
@@ -2127,7 +2152,7 @@ _REMEDIES = {
                             "one frame, and no updater runs in that frame: the scene's time moves on a frame that no "
                             "dt reaches an updater for, so one that adds up its dt falls a frame behind it for good; "
                             "a plain one-frame Wait would call it three times there)."),
-    "replaced": (None, "Read whether the object shows before that play or after it, not during it."),
+    "played": (None, "No form of this read builds yet."),
     "unplaced": (None, "Animate the value with a play on the timeline's own frames (a ValueTracker's animate)."),
     "undrawn": (None, "Add the object to the scene, so that the build draws it (an object with points then shows)."),
     "fade-write": (None, "Fade the object only where no updater writes its paint (the fade then leaves that paint "
@@ -2625,9 +2650,9 @@ class _Working:
     remover's presence step: `CLEANUP`) comes before the after-loop call and the body: those
     read the value after it, the frame's, where nothing else changes there. Where the frame
     holds several writes to the reach (or a finish or clean-up where the call is a finish's
-    resume, among the play's finishes), no call there is served (C3's ruling). A read of a node
-    a morph replaces, during its play, is not served, nor read directly (`_replaced_read`,
-    `_replaced_direct`). Every served read is logged (`log`), for
+    resume, among the play's finishes), no call there is served (C3's ruling). A read of what a
+    play outside the allow-list plays (`_served_play`), anywhere in the timeline, is neither
+    served nor read from a base (`_played`). Every served read is logged (`log`), for
     `verify` and for the loop's check that no bake writes into a served reach (`_Loop.run`).
     Its successor is the stage's read table under Y, whose rows these are a subset of.
 
@@ -2673,7 +2698,7 @@ class _Working:
         self.values[key], self.last[key], self.after[key] = value, frame, self.side
 
     def read(self, node, prop: str):
-        if self._replacements() and self._replaced_direct(node, prop):
+        if (id(node), prop) not in self.values and self._played_refused(node, prop):
             return None
         got = self._read(node, prop)
         if got is None or prop not in _PAINT_OPACITY:
@@ -2761,7 +2786,7 @@ class _Working:
         """`prop` of `node` as the package without the bakes evaluates it for the running call
         (the class's docstring), or None, with the reason in `why`; a paint composed with the
         opacities above it."""
-        if self._replacements() and self._replaced_direct(node, prop):
+        if self._played_refused(node, prop):
             return None
         if prop not in _PAINT_OPACITY:
             return self._serve(node, prop)
@@ -2808,16 +2833,82 @@ class _Working:
             timed = timed or r.timed
         return self._merged_why(_Reach(keys, clips, None, timed))
 
-    def replaced_visible(self, nodes):
-        """For a handle without a node of its own whose visibility is read (`callform`): the
-        first of `nodes` (its family's) a replacement takes off the screen during its play
-        (`_replaced_why`), its reason in `why`; else None."""
-        if not self._replacements():
+    def played(self, h):
+        """For a read of handle `h` that reaches no node of its own (`callform`): the reason
+        it is refused where a play outside the allow-list plays it, a member of it or a group
+        that holds it (`_played`); else None."""
+        nodes = [m.node for m in h.get_family() if m.node is not None]
+        item = self._played_item(nodes, [h, *h.get_family()])
+        return None if item is None else self._played_text(repr(h), item)
+
+    def _played_refused(self, node, prop: str) -> bool:
+        """Whether `prop` of `node` is refused because a play outside the allow-list plays the
+        node, a node it holds or one that holds it, anywhere in the timeline (`_played`), its
+        reason in `why`."""
+        item = self._played_item([node], ())
+        if item is None:
+            return False
+        self.why[(id(node), prop)] = _Why(self._played_text(_node_text(node), item), "played")
+        return True
+
+    @staticmethod
+    def _played_text(what: str, item) -> str:
+        return (f"{what} holds or is in what {type(item).__name__} at {_where(getattr(item, 'site', None))} plays, a "
+                "play this build serves no read through")
+
+    def _played_item(self, nodes, handles):
+        """The first play outside the allow-list that plays one of `nodes`, a node under one or
+        above one, or one of `handles`; else None."""
+        by_node, by_handle = self._played()
+        if not by_node and not by_handle:
             return None
+        for h in handles:
+            if id(h) in by_handle:
+                return by_handle[id(h)]
         for n in nodes:
-            if self._replaced_direct(n, "visible"):
-                return n
+            if self._parent(n) is None:  # the scene's root holds everything and is no object of the author's
+                continue
+            stack, seen = [n], set()
+            while stack:  # the node and every node under it
+                x = stack.pop()
+                if id(x) in seen:
+                    continue
+                seen.add(id(x))
+                if id(x) in by_node:
+                    return by_node[id(x)]
+                stack.extend(getattr(x, "children", ()) or ())
+            x = self._parent(n)
+            while x is not None and self._parent(x) is not None:  # every node above it, the scene's root aside
+                if id(x) in by_node:
+                    return by_node[id(x)]
+                x = self._parent(x)
         return None
+
+    def _parent(self, n):
+        return self.compiled.parent(n) if self.compiled is not None else n.parent
+
+    def _played(self) -> tuple:
+        """`(id(node) -> item, id(handle) -> item)`: every node and handle in the family of a
+        handle a play outside the allow-list names (`_handles`; its subject, its target, the
+        groups it makes), the first such play in the timeline's order kept."""
+        got = self.__dict__.get("_played_by")
+        if got is not None:
+            return got
+        by_node, by_handle = {}, {}
+        comp = self.compiler
+        items = [*getattr(comp, "items", ()), *getattr(comp, "__dict__", {}).get("_wrappers", ())]
+        for item in items:
+            if _not_a_play(item) or _served_play(item):
+                continue
+            for h in item._handles():
+                if h is None:
+                    continue
+                for m in h.get_family():
+                    by_handle.setdefault(id(m), item)
+                    if m.node is not None:
+                        by_node.setdefault(id(m.node), item)
+        got = self._played_by = (by_node, by_handle)
+        return got
 
     def _serve(self, node, prop: str):
         if self.evaluation is None:
@@ -2878,9 +2969,6 @@ class _Working:
         its loop, the body's changes (`BODY`) after them and before the body's own calls, and the
         next play's begin (`BEGIN`) after the body."""
         k, phase = self.frame, self.phase
-        replaced = self._replaced_read(reach)
-        if replaced is not None:
-            return self._unserved(*replaced)
         merged = self._merged_why(reach)
         if merged is not None:
             return self._unserved(*merged)
@@ -2972,92 +3060,7 @@ class _Working:
                 out.append((BEGIN, f"the start of {_change_text(c, n)}"))
             elif a < k == b:
                 out.append((CLEANUP, f"the end of {_change_text(c, n)}"))
-        seen: set = set()
-        for n, p in reach.keys.values():
-            if p != "visible":
-                continue
-            for item, a, b in self._replacements().get(id(n), ()):
-                if a < b == k and id(item) not in seen and _removes_source(item):
-                    # Manim takes the source off the scene's list in the clean-up
-                    # (`Scene.replace`), where the package, which hid it from the start, writes nothing
-                    seen.add(id(item))
-                    out.append((CLEANUP, f"the clean-up's removal of {_node_text(n)} by {type(item).__name__} at "
-                                         f"{_where(getattr(item, 'site', None))}"))
         return sorted(out, key=lambda w: _RANK.get(w[0], len(_RANK)))  # in Manim's order (stable within one)
-
-    def _replaced_read(self, reach: _Reach):
-        """`(why, "replaced")` where the reach follows the `visible` of a node an item replaces
-        at its start (`replaces`: a morph's source, which the package takes off the screen and
-        draws the morph in its place) during that item's play, which Manim keeps on the scene's
-        list through it (Manim CE 0.20.1: `Transform.begin` animates the source in place, and a
-        `ReplacementTransform` takes it off only in its `clean_up_from_scene`); else None. During
-        the play: its frames' own calls from its first, the calls between its frames, and a
-        finish's resume at its last."""
-        return self._replaced_why(reach.keys, self._asked)
-
-    def _replaced_why(self, keys: dict, asked):
-        """`_replaced_read`'s, over `keys` (`(id(node), prop) -> (node, prop)`), the read's own
-        being `asked`."""
-        k, phase = self.frame, self.phase
-        for key, (n, p) in keys.items():
-            if p != "visible":
-                continue
-            for item, a, b in self._replacements().get(id(n), ()):
-                if (a <= k < b and phase in (FRAME, FIRST_FRAME)) or a < k < b or (a < k == b and
-                                                                                    phase == FINISH_RESUME):
-                    return (f"{'it' if key == asked else 'it follows visible of ' + _node_text(n) + ', which'} "
-                            f"is what {type(item).__name__} at {_where(item.site)} replaces from frame {a} to frame "
-                            f"{b}: the build takes it off the screen there and draws the morph in its place, where "
-                            "Manim keeps it on the scene through that play, so what this call reads of it is not "
-                            "what Manim's reads", "replaced")
-        return None
-
-    def _replaced_direct(self, node, prop: str) -> bool:
-        """Whether a read of `prop` of `node` follows a replaced source's `visible` during its
-        play (`_replaced_why`), through the bases and clips of the properties it follows (the
-        facts' reads, transitively), refused here with the reason in `why` before any value is
-        given: a source never added holds a constant base (off), which the direct read would
-        give."""
-        keys, stack = {}, [(node, prop)]
-        while stack:
-            n, p = stack.pop()
-            if (id(n), p) in keys:
-                continue
-            keys[(id(n), p)] = (n, p)
-            stack.extend(self._fact(n, p).reads)
-        got = self._replaced_why(keys, (id(node), prop))
-        if got is None:
-            return False
-        self.why[(id(node), prop)] = _Why(*got)
-        return True
-
-    def _replacements(self) -> dict:
-        """id(node) -> `(item, first frame, last frame)` of each item that replaces it at its start
-        (`Compiler.replacements`), for every node of the family it replaces."""
-        got = self.__dict__.get("_replaced")
-        if got is not None:
-            return got
-        got = self._replaced = {}
-        comp = self.compiler
-        replacements = getattr(comp, "replacements", None)
-        if replacements is None:
-            return got
-        from palladion.timeline.presence import _subtree
-
-        for item in getattr(comp, "items", ()):
-            pairs = list(replacements.of(item))
-            if not pairs:
-                continue
-            text = f"{type(item).__name__} at {_where(getattr(item, 'site', None))}"
-            try:
-                a, b = _frames(comp, item, text)
-            except UpdaterRefused:
-                continue
-            for _, source in pairs:
-                for top in comp._nodes_at(item, source):
-                    for n in _subtree(top):
-                        got.setdefault(id(n), []).append((item, a, b))
-        return got
 
     def _unserved(self, why: str, cause: str):
         self.why[self._asked] = _Why(why, cause)
@@ -3514,6 +3517,59 @@ class _Loop:
         run, k = self.current
         self._refuse_live_object(targets, run, origin, k)
         self._refuse_held(run, k)
+        self._refuse_merged_write(targets, origin, k)
+
+    def _refuse_merged_write(self, targets, origin, k: int) -> None:
+        """A write by a baked call at frame `k`, an instant where Manim makes several changes
+        (two or more plays begin, end or put something on or off the screen there), of a node
+        one of those plays changes there, its own object's included: the call stands among
+        those changes in an order this build does not follow. Refused by name
+        (`BAKE_LIVE_OBJECT_WRITE`). Another object's write within a play's frames is
+        `_refuse_live_object`'s, and a write while a play holds the call's own object
+        `_refuse_held`'s, both raised first; a call whose writes touch none of them runs as it
+        does everywhere else."""
+        edges = self._edges().get(k, ())
+        if len(edges) < 2 or not targets:
+            return
+        from .updaters import _play
+
+        for (nid, prop), node in targets.items():
+            for it, ids in edges:
+                if nid in ids:
+                    fn = origin((nid, prop))
+                    raise _diagnostic("BAKE_LIVE_OBJECT_WRITE",
+                                      f"{_updater_name(fn)} writes {prop} of {_node_text(node)} at frame {k}, where "
+                                      f"Manim makes {len(edges)} changes in turn, {_play(it)} at {_where(it.site)} "
+                                      f"changing {_node_text(node)} among them, and this call stands among them in an "
+                                      "order this build does not follow. No form of this write builds yet.",
+                                      _site(fn))
+
+    def _edges(self) -> dict:
+        """frame -> `[(item, ids of the nodes it changes)]` for each play that begins or ends
+        there, or puts its subjects on or off the screen at once there (its subjects' nodes and
+        every node beneath them)."""
+        got = self.__dict__.get("_edges_by")
+        if got is not None:
+            return got
+        got = self._edges_by = {}
+        for it in self.compiler.items:
+            if _not_a_play(it):
+                continue
+            try:
+                a, b = _frames(self.compiler, it, f"{type(it).__name__} at {_where(it.site)}")
+            except UpdaterRefused:
+                continue
+            ids, stack = set(), list(it.subjects())
+            while stack:
+                n = stack.pop()
+                if id(n) not in ids:
+                    ids.add(id(n))
+                    stack.extend(n.children)
+            if not ids:
+                continue
+            for f in {a, b}:
+                got.setdefault(f, []).append((it, ids))
+        return got
 
     def _refuse_held(self, run, k: int) -> None:
         held = self.held[self.index[id(run)]]
