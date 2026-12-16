@@ -15,6 +15,17 @@ mkdir -p "$TMPDIR"
 ulimit -v 1048576
 ulimit -c 0
 b="$TMPDIR/probe"
+if [[ $1 = sheets-build ]]; then
+    # Same pinned W-3d source sections as the 5f6681ad6 indexed study.
+    w=perf/tools/w3d/src/w3d.cpp
+    test "$(git hash-object "$w")" = 55da1ea0c2c92259df459bdbf7563c612a9e3ca3
+    sed -n '22,76p;92,180p;374s/\[&\]/[]/;374,386p' "$w" > "$TMPDIR/geometry.inc"
+    sed -n '239,294p' "$w" > "$TMPDIR/draws.inc"
+    exec nice -n 18 c++ -std=c++20 -O2 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic -I"$TMPDIR" "$d/sheets.cpp" -o "$TMPDIR/sheets"
+fi
+if [[ $1 = sheets || $1 = parity ]]; then
+    exec nice -n 18 "$TMPDIR/sheets" "$@"
+fi
 if [[ $1 = build ]]; then
     exec nice -n 18 c++ -std=c++20 -O2 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic "$d/probe.cpp" -o "$b"
 fi
