@@ -18,7 +18,7 @@ echo "driver pid $D" >> $OUT.start
 touch $OUT.pids
 while kill -0 $D 2>/dev/null; do
   for p in $(ps -o pid= --ppid $D); do
-    grep -q "^$p " $OUT.pids || echo "$p $(date -u +%TZ) $(ps -o args= -p $p | grep -oE '(admit-census|plain).py.*' | cut -c1-160)" >> $OUT.pids
+    grep -q "^$p " $OUT.pids || echo "$p $(date -u +%TZ) $(ps -o args= -p $p | grep -oE '(admit-census|admit-ratio|admit-fp|admit-unita|plain).py.*' | cut -c1-160)" >> $OUT.pids
   done
   echo "$(date -u +%FT%TZ) $(cut -d' ' -f1-3 /proc/loadavg)" >> $OUT.loads
   sleep 20

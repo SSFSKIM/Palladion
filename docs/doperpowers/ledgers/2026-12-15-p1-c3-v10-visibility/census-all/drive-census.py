@@ -1,5 +1,5 @@
 """The whole-set census (M1 for V10, 2026-12-16): P1's drive-admit.py with three changes, nothing else changed:
-mode `census` runs admit-census.py (mode `plain`, plain.py: the bare release for the rider's errors); a PICK entry may name any copy of a file, not only the first file with its bytes
+mode `census` runs admit-census.py (mode `plain`, plain.py: the bare release for the rider's errors; mode `ratio`, admit-ratio.py: the ratio rerun; mode `fp`, admit-fp.py at each scene's own fps from FPS_MAP: the redraw fingerprint run); a PICK entry may name any copy of a file, not only the first file with its bytes
 (the census runs each distinct scene's latest copy, and a copy's data files are its own video's); and the record is
 resumable after a preemption (each unit's lines are written in one write and fsynced, and a partial last line is cut
 on restart, so that unit reruns).
@@ -20,6 +20,8 @@ LIMIT = int(sys.argv[5]) if len(sys.argv) > 5 else 10 ** 9
 PICK = json.load(open(sys.argv[6])) if len(sys.argv) > 6 else None
 sys.path[:0] = [str(REPO / "tests/parity/registration"), str(REPO / "tests/parity")]
 import owner_set as O  # noqa: E402
+if os.environ.get("LINK_JSONL") == "1":  # the census's rerun batch only: link .jsonl data files too (a harness gap)
+    O.LINKED = set(O.LINKED) | {".jsonl"}
 
 HERE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("REFROOT", "~/.local/share/palladion-manim-ref")).expanduser()
@@ -76,15 +78,62 @@ n = [0]
 
 
 LOADMAX = float(os.environ.get("LOADMAX", "0"))
+FPSMAP = json.load(open(os.environ["FPS_MAP"])) if os.environ.get("FPS_MAP") else {}  # mode fp: each scene's own fps
 DFMIN = float(os.environ.get("DFMIN_GB", "50")) * 1024 ** 3  # the host's disk floor, read before each unit
+
+
+HOLD = Path.home() / ".local/share/palladion-gate/host-hold.json"  # tools/lib/host_hold.py's hold file
+
+
+def held():
+    """A live host-alone hold (host_hold.read: until, or 6 h after the file's last write; unreadable counts as held)."""
+    try:
+        t, w = HOLD.read_text(), HOLD.stat().st_mtime
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    try:
+        h = json.loads(t)
+        return min(float(h["until"]), w + 6 * 3600) > time.time()
+    except Exception:  # noqa: BLE001
+        return True
+
+
+WIDTH_GUARD = os.environ.get("WIDTH_GUARD") == "1"  # the queue's width rule: down to 4, for good, once the load stays over 40
+CAP = [None]
+
+
+def cap():
+    """How many units may run now: WIDTH; 4 from the first time the five-minute load is over 40 (WIDTH_GUARD); and no
+    more than OUT.WIDTH says, if that file exists."""
+    c = WIDTH
+    if WIDTH_GUARD and (CAP[0] == 4 or os.getloadavg()[1] > 40):
+        c = min(c, 4)
+    p = HERE / (OUTF.name + ".WIDTH")
+    if p.exists():
+        try:
+            c = min(c, int(p.read_text().strip()))
+        except ValueError:
+            pass
+    if c != CAP[0]:
+        print(f"width {CAP[0]} -> {c} at {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, load "
+              f"{' '.join(f'{x:.2f}' for x in os.getloadavg())}", flush=True)
+        CAP[0] = c
+    return c
 
 
 def run(u):
     v, rel, h, only = u
-    while (LOADMAX and os.getloadavg()[0] > LOADMAX) or shutil.disk_usage(HERE).free < DFMIN:
-        time.sleep(15)  # start nothing while the host is loaded past the cap or the disk is under the floor
-    with lock:
-        box = free.pop()
+    box = None
+    while box is None:  # start nothing while the host is loaded past the cap, the disk is under the floor, OUT.PAUSE
+        if not ((LOADMAX and os.getloadavg()[0] > LOADMAX) or shutil.disk_usage(HERE).free < DFMIN  # exists, a host
+                or (HERE / (OUTF.name + ".PAUSE")).exists() or held()):  # hold is live, or `cap()` units already run
+            with lock:
+                if WIDTH - len(free) < cap():
+                    box = free.pop()
+        if box is None:
+            time.sleep(15)
     try:
         shutil.rmtree(box, ignore_errors=True)
         box.mkdir()
@@ -92,7 +141,7 @@ def run(u):
         res = box / "out.jsonl"
         env = {"PATH": os.environ.get("TEXBIN", "/Library/TeX/texbin") + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(box / "home"),
                "TMPDIR": str(box / "tmp"), "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
-               "DT0": os.environ.get("DT0", "0"), "DT0_LIMIT": os.environ.get("DT0_LIMIT", "60"), "DT0_DUMP": os.environ.get("DT0_DUMP", ""), "SUCC_EXACT": os.environ.get("SUCC_EXACT", "0"), "PREV_TEST": os.environ.get("PREV_TEST", "1"), "BAKE_FILE": os.environ.get("BAKE_FILE", ""), "WRITERS": os.environ.get("WRITERS", "0"), "BAKE_VIDEO": v, "PROBE_CAP": os.environ.get("PROBE_CAP", "800"), "PROBE_OBJS": os.environ.get("PROBE_OBJS", "32"), "DIAG": os.environ.get("DIAG", "0"), "UNK_CAP": os.environ.get("UNK_CAP", "200"), "REL": os.environ.get("REL", "0"), "WATCH_CAP": os.environ.get("WATCH_CAP", "200"), "WATCH_EXTRA": os.environ.get("WATCH_EXTRA", "0"), "PTSROW": os.environ.get("PTSROW", "0"), "R25": os.environ.get("R25", "0"), "PINCELLS": os.environ.get("PINCELLS", ""), "PIN_N": os.environ.get("PIN_N", "3"), "OTHERDIAG": os.environ.get("OTHERDIAG", "0"), "R2PATH": os.environ.get("R2PATH", "0"), "RERUN_N": os.environ.get("RERUN_N", "4"), "PTGEO": os.environ.get("PTGEO", "0"), "PINS2": os.environ.get("PINS2", "0"), "PTGEO2": os.environ.get("PTGEO2", "0"), "R2TAG4": os.environ.get("R2TAG4", "0"), "T4_N": os.environ.get("T4_N", "40"), "UPDROW": os.environ.get("UPDROW", "0"),
+               "DT0": os.environ.get("DT0", "0"), "DT0_LIMIT": os.environ.get("DT0_LIMIT", "60"), "DT0_DUMP": os.environ.get("DT0_DUMP", ""), "SUCC_EXACT": os.environ.get("SUCC_EXACT", "0"), "PREV_TEST": os.environ.get("PREV_TEST", "1"), "BAKE_FILE": os.environ.get("BAKE_FILE", ""), "WRITERS": os.environ.get("WRITERS", "0"), "BAKE_VIDEO": v, "PROBE_CAP": os.environ.get("PROBE_CAP", "800"), "PROBE_OBJS": os.environ.get("PROBE_OBJS", "32"), "DIAG": os.environ.get("DIAG", "0"), "UNK_CAP": os.environ.get("UNK_CAP", "200"), "REL": os.environ.get("REL", "0"), "WATCH_CAP": os.environ.get("WATCH_CAP", "200"), "WATCH_EXTRA": os.environ.get("WATCH_EXTRA", "0"), "PTSROW": os.environ.get("PTSROW", "0"), "R25": os.environ.get("R25", "0"), "PINCELLS": os.environ.get("PINCELLS", ""), "PIN_N": os.environ.get("PIN_N", "3"), "OTHERDIAG": os.environ.get("OTHERDIAG", "0"), "R2PATH": os.environ.get("R2PATH", "0"), "RERUN_N": os.environ.get("RERUN_N", "4"), "PTGEO": os.environ.get("PTGEO", "0"), "PINS2": os.environ.get("PINS2", "0"), "PTGEO2": os.environ.get("PTGEO2", "0"), "R2TAG4": os.environ.get("R2TAG4", "0"), "T4_N": os.environ.get("T4_N", "40"), "UPDROW": os.environ.get("UPDROW", "0"), "FPS": str(FPSMAP.get(f"{v}|{rel}|{only[0]}") or "") if only else "",
                **{k: "1" for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")}}
         for d in ("home", "tmp"):
             (box / d).mkdir(exist_ok=True)
@@ -117,11 +166,14 @@ def run(u):
                   else [str(HERE / "held4.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "held4"
                   else [str(HERE / "admit.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "admit"
                   else [str(HERE / "admit-census.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "census"
+                  else [str(HERE / "admit-ratio.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "ratio"
+                  else [str(HERE / "admit-fp.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "fp"
+                  else [str(HERE / "admit-unita.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "unita"
                   else [str(HERE / "plain.py"), str(work), str(media), rel, str(res), *only] if MODE == "plain"
                   else [str(HERE / "playlist.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "playlist"
                   else [str(HERE / "instrument.py"), str(work), str(media), rel, str(res), MODE, *only])]
         BM = float(os.environ.get("BUDGET_MULT", "1"))  # the reads modes' budget scale (the diagnostic's write log is slower)
-        budget = ({"processor": 5400.0 * BM, "deadline": time.monotonic() + 9000 * BM} if MODE in ("reads", "reads3", "reads4", "reads5", "redraw", "held", "held3", "held4", "admit", "census", "plain")
+        budget = ({"processor": 5400.0 * BM, "deadline": time.monotonic() + 9000 * BM} if MODE in ("reads", "reads3", "reads4", "reads5", "redraw", "held", "held3", "held4", "admit", "census", "plain", "ratio", "fp", "unita")
                   else {"processor": 900.0, "deadline": time.monotonic() + 2700} if MODE == "playlist" and os.environ.get("DT0") == "1"
                   else {"processor": 300.0, "deadline": time.monotonic() + 900} if MODE in ("census", "lists", "waits", "leaves", "removes", "playlist")
                   else {"processor": 1800.0, "deadline": time.monotonic() + 3600})

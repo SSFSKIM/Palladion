@@ -13,10 +13,23 @@ The mirror decides admission predicates. It does not decide:
 - engine rejections other than PROPERTY_CONFLICT;
 - typeset errors.
 
+**Measured since (item 5, "The lowering refusals, measured" below):** the ratio rerun mirrors the morph and fade
+`_check_as`, composition and creation refusals at run time on all 793 [1,032] scenes that pass on exact. **605 [801]
+still pass, and 589 [783] with V5's lag PR.** That supersedes K1's static estimate, kept here as it was made.
+
+**Standing rule (main's):** every static shape-match count is labelled where it is reported. A strict tier, which can
+only miss, is a **static floor**. A loose tier or a reported upper bound is **static, unmeasured**: it can miss
+constructs it can't follow and overcount loose matches. No figure goes toward the owner until a mirror run or a build
+has measured it. When a ruling turns on a count (an AD14 exposure, a lift's value), a measured figure is needed before
+the ruling is final; a static figure only starts the discussion. Two cases set it:
+- the lowering refusals: a static floor of 5–9 scenes against 188 [231] measured (793 [1,032] less 605 [801]);
+- V5's lag PR: a static floor of 0–1 against 20 [24] measured.
+
 K1's estimate of how many of the passing scenes those refusals would take, by a static shape match over the 792
-[1,031] scenes that pass on exact: **at least 5 [7], probably about 9 [11], and at most about 362 [459]** under a
-trigger-based bound. The sources it matched are the MacBook reference copy, where 778 [1,017] of the 792 were found;
-the other 14 are uncounted. 745 [983] reach a lowering check at all.
+[1,031] scenes that passed on exact before the rerun batch: **at least 5 [7] (strict: a static floor), probably about
+9 [11] (with the medium tier: static, unmeasured), and at most about 362 [459]** under a trigger-based bound (static,
+unmeasured). The sources it matched are the MacBook reference copy, where 778 [1,017] of the 792 were found; the
+other 14 are uncounted. 745 [983] reach a lowering check at all.
 - Both low tiers are morph-opacity refusals (morphing `_check_as`).
 - Most of the upper bound is the one trigger a static match cannot read: the opacity-ratio check across morph ends
   whose node opacities differ.
@@ -26,7 +39,8 @@ the other 14 are uncounted. 745 [983] reach a lowering check at all.
   pilot-spot55f-u3c01-k2 S03_Derivation, pilot-spot55g-u3c01 S03_KineticEnergyEmerges, pilot-walkc-u9c01
   S08_IdealGasLaw.
 
-K1's matches by trigger family (shape match, scenes [files]):
+K1's matches by trigger family (shape match, scenes [files]; the strict column is a static floor, the others are static,
+unmeasured):
 
 | family | strict | strict or medium | loose |
 |---|---|---|---|
@@ -52,28 +66,32 @@ through the real SDK:
 ## Results
 
 Counts are distinct scenes [files, every copy counted], from a run. `sum/summary.md` has every table, and
-`sum/census-verdicts.jsonl` has every scene's verdict on each column. 75 [92] scenes have no settled verdict yet:
-- 73 [90] whose rider run errored, waiting for the bare release's check;
-- 1 rider crash;
-- 1 harness crash.
+`sum/census-verdicts.jsonl` has every scene's verdict on each column, both settled by the rerun batch below and
+corrected in place. 13 [13] scenes have no settled verdict:
+- 12 [12] of precalc-unit-circle-voice36rnn: their module reads `audio/beats.jsonl`, which the reference copy does
+  not hold (a gap in the reference set);
+- 1 rider crash: apchem-u5c01 S07_TempCatalyst.
 
-The rerun batch below settles them. Coverage is shown as a range: the unsettled scenes counted as not building, then
-as building.
+Coverage is shown as a range: the unsettled scenes counted as not building, then as building.
 
 | column | passes the mirrored refusals | with AD18's named difference | coverage, low – high |
 |---|---|---|---|
-| **exact**, "builds today" (`Scene()`, main's default) | 792 [1,031] | 797 [1,039] (+5 [8]) | 797 [1,039] – 872 [1,131] of 4,232 [5,674] (18.8–20.6%) |
-| **manim alone**, the work list for the manim lowerings | 783 [1,017] | – | 783 [1,017] – 858 [1,109] |
-| **(a2) projected**: manim builds 783 [1,017], plus 9 [14] by fallback to exact | 792 [1,031] | 797 [1,039] | 797 [1,039] – 872 [1,131] |
+| **exact**, "builds today" (`Scene()`, main's default) | 793 [1,032] | 798 [1,040] (+5 [8]) | 798 [1,040] – 811 [1,053] of 4,232 [5,674] (18.9–19.2%) |
+| **manim alone**, the work list for the manim lowerings | 784 [1,018] | – | 784 [1,018] – 797 [1,031] |
+| **(a2) projected**: manim builds 784 [1,018], plus 9 [14] by fallback to exact | 793 [1,032] | 798 [1,040] | 798 [1,040] – 811 [1,053] |
 
+- **"Builds today", with the lowering refusals measured** (item 5, below): of exact's 793 [1,032], **605 [801]**
+  still pass the run-time mirror of the morph and fade `_check_as`, composition and creation refusals, and **589
+  [783]** with V5's lag PR (`refuse_lagged_glyphs`). Every figure stays an upper bound on SDK builds.
 - **P1's part (432 [666]) builds on no column.** All the scenes that pass come from the other 3,800 [5,008].
-- **With every shape-match class switched off,** exact passes 1,223 [1,616] and manim 1,207 [1,593].
+- **With every shape-match class switched off,** exact passes 1,224 [1,617] and manim 1,208 [1,594].
 - **Verdicts on exact:**
   - refused 3,365 [4,551];
-  - no release error is confirmed yet: 73 [90] are unconfirmed;
+  - release error 61 [78], each confirmed by the bare release (`plain.py`) erroring too. 13 of them
+    (pilot1-noplugin-alg1-slope-as-rate) error only because the reference set lacks `audio/durations.json`;
+  - unsettled 12 [12]: the precalc-unit-circle-voice36rnn gap above;
   - rider crash 1 [1]: apchem-u5c01 S07_TempCatalyst;
-  - harness crash 1 [1]: regress-g2-w7-eval934 S09_Payoff. The run's 19:47Z width change killed it, but its unit
-    line was written, so the run did not redo it.
+  - regress-g2-w7-eval934 S09_Payoff, killed by the first run's width change, builds on its rerun.
 
 **First refusal on exact, ranked by the scenes it blocks first.** Manim and (a2) are in the same order. On manim alone,
 `traced:frame_clock` is first for 12 [18].
@@ -136,11 +154,28 @@ names all 55. It is the only refusal of 5 [8] scenes, which count as builds on e
 
 - **Size, at the census's 30 fps:** median 3 sites per scene (p90 8, max 27). A redraw runs a median of 773 frames
   (p90 1,492, max 3,508).
-- **Not run yet:** the expression form's reach, from redraw.py's T/B/U split over the whole set, is queued.
+- **The expression form's reach** (item 3, `items/out/redraw.md`; `redraw.py`'s T/B/U split over the whole set, a
+  shape match on the source: static, unmeasured). Over the 1,549 [2,087] scenes where always_redraw is first (0
+  sources unplaced):
+
+  | per scene | scenes |
+  |---|---|
+  | every site T | 358 [470] |
+  | every site T, counting an admitted show-or-hide select as T | 372 [485] |
+  | some site B | 1,039 [1,416] |
+  | no B, some U | 151 [199] |
+  | no site found | 1 [2] |
+
+  Per site: T 2,422 [3,167], B 2,345 [3,072], U 788 [1,048]. The leading B reasons are a branch on a varying value
+  (1,795 sites), a loop whose count varies (782) and points (761). Over every scene the class fires on, 1,928
+  [2,614], every site is T in 472 [638]. 2,364 [3,119] of the 5,555 [7,287] sites have an object that a `self.play`
+  in the same function animates, in 950 [1,276] scenes.
 
 **The cumulative lift ladder** (`sum/ladder.md`, `ladder.py`). Each rung switches off more classes, cumulatively, and
 counts the scenes that then pass every mirrored refusal, an upper bound on SDK builds at every rung. The ladder covers
-the 4,157 [5,582] scenes with a record and no error.
+the 4,157 [5,582] scenes with a record and no error. It was computed before the rerun batch, so rung 0 reads 792
+[1,031] and 783 [1,017]; settled, they are 793 [1,032] and 784 [1,018], and the rungs above move by at most that
+one scene.
 
 | rung | classes switched off | exact | manim |
 |---|---|---|---|
@@ -172,7 +207,8 @@ the 4,157 [5,582] scenes with a record and no error.
 
   The (b) reads count 3,228 b1r, 465 b1u and 99 b2. A lift for (b2) under I1 gains 11 [12] scenes at rung 2.
 
-**Own frame rate of the always_redraw scenes** (`sum/own-fps.md`, `own_fps.py`, a shape match). The rate is read from
+**Own frame rate of the always_redraw scenes** (`sum/own-fps.md`, `own_fps.py`, a shape match: static, unmeasured).
+The rate is read from
 the last full-render manim call that names the scene in its video's `render_commands.txt`. A `config.frame_rate` set
 in the source is not read. Of the 1,549 scenes where always_redraw is first:
 
@@ -187,16 +223,19 @@ Over the 1,928 scenes where it fires, the shares are 40%, 38%, 22% and 1%. The c
 
 **`become`.** It fires on 176 [249] scenes, 110 [172] of them by the author's own call. The state family is first,
 with become among its labels, on 115 [150]. become is the family's only label, and lifting the family makes the scene
-build, on 5 [6]. The record does not say whether become was called inside an updater; that source scan is queued.
+build, on 5 [6]. Inside updaters (item 3, `items/out/become-scan.md`, a shape match on the source crossed with the
+census: static, unmeasured): 74 [96] scenes hand `add_updater` a callable that calls become, with 0 sources unread.
+On both clocks the state family fires on 73 [95] of them, is first on 45 [45], and is the sole refusal of 0 [0].
 
-**Glyph-to-glyph morph scenes by verdict, on exact** (`../counts/glyphs_all.jsonl`, a shape match; [files] counts the
-copies that have such a morph):
+**Glyph-to-glyph morph scenes by verdict, on exact** (`../counts/glyphs_all.jsonl`, a shape match: static,
+unmeasured; [files] counts the copies that have such a morph):
 
 | verdict | whole | indexed | either |
 |---|---|---|---|
 | builds | 173 [217] | 41 [48] | 206 [257] |
 | refused | 876 [1,119] | 182 [237] | 976 [1,254] |
-| unconfirmed release error | 16 [19] | 1 [2] | 16 [19] |
+| release error | 15 [18] | 1 [2] | 15 [18] |
+| unsettled | 1 [1] | 0 [0] | 1 [1] |
 | crash | 1 [1] | 0 [0] | 1 [1] |
 | all | 1,066 [1,356] | 224 [287] | 1,199 [1,531] |
 
@@ -210,18 +249,122 @@ compared on both clocks.
 | agree | 420 | |
 | differ | 1 (apchem-u5c01 S07_TempCatalyst) | P1 counted a release error. The census reruns every rider error through `plain.py`, the bare release, which completes this scene, so it is a rider crash. P1's record is corrected in place. |
 
-**Unsettled scenes (the rerun batch, after the host-alone slots).**
-- **48 rider-run errors, for `plain.py`:** S07 (done: a rider crash), ClearanceError 16, os._exit from the owner's
-  own checks 15, KeyError 12, AttributeError 2, and one each of NotImplementedError, ValueError and FileNotFoundError.
-  The KeyErrors are mostly base classes such as `Beat` and `PoseBeat`, whose construct reads a subclass's key.
-- **26 module errors:**
-  - precalc-unit-circle-voice36rnn, 12 scenes: a harness gap. `owner_set.shadow` links no `.jsonl` data file, and
-    these scenes read `audio/beats.jsonl`. The rerun adds `.jsonl` to the linked suffixes in `drive-census.py` only.
-  - pilot1-noplugin-alg1-slope-as-rate, 13 scenes: a gap in the reference set, not a rider crash.
-    `audio/durations.json` is not in the reference set.
-  - regress-g2-w5-eval928 `prof/p3d.py` `P`, 1 scene: a profiling script that reads `sys.argv` as an integer. Its
-    class chain defines construct, so it is in the population. It is named here as a non-scene.
-- **1 unit killed by the width change:** regress-g2-w7-eval934 S09_Payoff.
+**The rerun batch (item 1, settled; `items/out/queue-items.log`).**
+- **61 bare-release runs (`plain.py`), every one erroring, so 61 [78] confirmed release errors:** ClearanceError 16,
+  os._exit from the owner's own checks 15, module FileNotFoundError 13, KeyError 12, AttributeError 2, and one each of
+  NotImplementedError, module ValueError and FileNotFoundError. The KeyErrors are mostly base classes such as `Beat`
+  and `PoseBeat`, whose construct reads a subclass's key.
+  - The 13 module FileNotFoundErrors are pilot1-noplugin-alg1-slope-as-rate: `audio/durations.json` is not in the
+    reference set.
+  - The module ValueError is regress-g2-w5-eval928 `prof/p3d.py` `P`, a profiling script that reads `sys.argv` as an
+    integer. Its class chain defines construct, so it is in the population; it is named here as a non-scene.
+- **13 census reruns:**
+  - precalc-unit-circle-voice36rnn, 12 scenes: still a module FileNotFoundError with `.jsonl` linked (`drive-census.py`
+    only). The reference copy does not hold `audio/beats.jsonl`, so this is a gap in the reference set, not the
+    harness gap first named here. They stay unsettled.
+  - regress-g2-w7-eval934 S09_Payoff, killed by the first run's width change: builds.
+- **S07_TempCatalyst** stays a rider crash: the bare release completes it.
+
+## The lowering refusals, measured (item 5)
+
+**A run of the mirror over the 793 [1,032] exact-pass scenes** (`items/out/ratio-summary.md`). The ratio rider
+(`items/ratio_hooks.py`, inserted into `admit-census.py` by `items/mkratio.py`) decides at run time, on the release's
+state, the lowering refusals the census leaves out:
+- the morph's `_check_as`: ratio, ratio_width, ratio_paint, fade_beside, adjacent;
+- bands, fade_copied, fade_delayed, reveal, group, succession, stretch;
+- tfc_offscreen: a TransformFromCopy whose source is in no family on the scene.
+
+P1's admission records are unchanged: every scene reran, and no admission verdict moved. Hook errors: 0.
+
+| trigger | fires on | alone among the decided |
+|---|---|---|
+| ratio | 31 [37] | 21 [27] |
+| ratio_width | 123 [149] | 85 [100] |
+| ratio_paint | 4 [6] | 2 [3] |
+| adjacent | 36 [45] | 13 [15] |
+| bands | 1 [1] | 1 [1] |
+| group | 9 [10] | 7 [8] |
+| tfc_offscreen | 37 [50] | 14 [20] |
+| fade_beside, fade_copied, fade_delayed, reveal, succession, stretch | 0 [0] | 0 [0] |
+
+- **Still pass** (no decided trigger fires): **605 [801]** of the 793 [1,032].
+- **The morph's `_check_as` as a lift:** it fires on 166 [202] and is the sole refusal of 141 [170].
+- **Runtime membership,** over the `_check_as` fire records: glyph pairs (glyphs of a Text or Tex) 191, other pairs
+  84; groups built in construct 192, by a helper 83. A static match sees neither.
+
+**V5's lag PR** (c3/v5-lag-glyphs ec739621b, `refuse_lagged_glyphs`), mirrored by its settled rule
+(`ratio_summary.lag_refused`):
+- the reveals (Write, Create, DrawBorderThenFill, Uncreate) and FadeTransformPieces declare their glyphs and are
+  admitted;
+- the refusal is asked only in the seven non-reveal families: fading, growing, Wiggle, the homotopy warps, pointwise,
+  rotation (Rotating exempt), CyclicReplace and Swap;
+- it refuses a lagged form over a typeset walked whole with several inked glyphs, or with none beside a drawn member;
+  the warps also refuse several declared glyphs among their members.
+
+Each lagged leaf over a typeset is recorded by site: form, family, subject kind, effective lag_ratio, inked glyphs
+per typeset (`items/out/lag-split.md`, `lag-split.json`).
+- **Refused: 20 [24] of the 793 [1,032], at 32 sites**, against K1's static floor of 0–1 [0–1]. 16 [18] are among the
+  605 still-pass scenes, so with the PR **589 [783]** still pass. 659 [857] scenes have a lagged leaf over a typeset;
+  the rest are reveals, which declare.
+- **By family:** every refusal is a FadeIn (20 [24], 32 sites); the other six families refuse none.
+- **By subject:** MathTex or Tex inside a group 11 [12], 13 sites; a Text inside a group 6 [9], 16 sites; a bare
+  MathTex or Tex 3 [3], 3 sites (Tex blocks of 137–352 glyphs in amc10-u5c04 S08, S10 and S12); bare Text,
+  MarkupText and parts 0.
+- **By how the subject was built** (the source at each site):
+
+  | construct | scenes [files] | sites |
+  |---|---|---|
+  | a literal `VGroup(...)` of calls, with or without `.arrange()` | 5 [8] | 7 |
+  | an element of a list or group (`rows = card[0]`) | 3 [3] | 3 |
+  | tuple unpacking | 3 [3] | 3 |
+  | a helper's return value | 2 [3] | 7 |
+  | a comprehension or `*list` | 2 [4] | 3 |
+  | a `VGroup` of subscripts | 1 [1] | 1 |
+  | not read: the site is the author's own `play` override | 6 [6] | 8 |
+
+  In amc10-u1c01 and amc10-u3c05 the scenes' base class overrides `play` in `style.py`, and the rider's author frame
+  is that override (style.py:44 and :62), not the scene's call. The refusals stand; their construct is unread.
+  `lag-split.md`'s table names the element case "a slice or index".
+- **Against K1's rule as relayed** (a subject bound to Text, MathTex, Tex or MarkupText with literal strings over one
+  glyph, or a literal group holding one transitively, with an explicit lag_ratio > 0), applied to each site's source:
+  it finds 4 [6] scenes, 6 sites. The first is linalg-u1c02 S10_Inverse, repair/scenes.py:1227 and 1229:
+  `on = VGroup(Text("on:"), sock_icon(), MathTex(r"\to"), shoe_icon()).arrange(...)`, then
+  `FadeIn(on, lag_ratio=0.3)`. So K1's 0–1 came from a narrower implementation or population than the rule; its
+  staging is gone. What hides the other 16 [18] from the rule: the play override 6 [6]; helper returns 3 [5]; an
+  element of a list or group 4 [4]; tuple unpacking 3 [3]; `*list` 2 [4].
+
+## Items 3 and 4
+
+**Fade rows** (`items/out/fade-rows.jsonl`, `items/fade_redraw.py`, synthetic scenes in the release): per frame, the
+redrawn object's suspension, its become calls and each animation role's members, while a tracker moves under
+FadeIn, FadeOut or Indicate. In the argument-bound form (`add_updater(lambda m: m.become(f()))`), the original is
+suspended and takes 1–2 become calls while the copies (`starting_mobject`, `target_copy`) take the redraws. In the
+captured form (always_redraw), the original takes them all. With `suspend_mobject_updating=False` it is never
+suspended. Growth and FollowerUnfrozen run with `frozen_frame=False`.
+
+**Label box** (`items/out/label-box.jsonl`, `items/label_box.py`, the release): typical owner labels redrawn with a
+changing string. After each become, CE's box of the redrawn object is compared with the box of the new string built
+fresh: centre, width, height, and where a follower's `next_to` places it, in px at 1080p. There are eight cases
+(decimal_mathtex, decimal_text, name_text, subscript_mathtex, each placed `next_to` a dot and by `move_to`), with 61
+becomes each. The largest difference is **0.0 px at 3-decimal rounding** in all eight, so any difference is below
+0.0005 px.
+
+**Unit A over the mirror** (item 4, V13's Unit A, `items/out/unita-core.md`, `unita-cand.md`; a run of the mirror, not
+an SDK build; admitted means lifted with an empty residue):
+- the 29 core scenes: 29 [37] refused, every refusal in the seven LIFTS; Unit A admits 10 [12] on both clocks;
+- the census candidates (every scene the census refuses on a clock where switching LIFTS off builds): 97 [126];
+  Unit A admits 29 [41] of the default cohort's 97 [126] and 28 [40] of the manim cohort's 96 [125].
+- The leading residue reasons are a non-pose change (48 candidate scenes), a family change (46), Indicate (16) and
+  `VGroup.add` (16).
+
+**Dry checks** (item 3's step 0 and item 3b; nothing in them is a record):
+- the fingerprint rider leaves P1's admit lines byte-identical apart from object ids, `draws` and `incidental`
+  included (item 3b). Item 3's first check found the rider's own clock and family reads counted in those two fields;
+  `fp_hooks.py` now clears P1's current call around its own work;
+- `become_diff.py`'s self-test passes all 12 cases, and every attribute it keeps or writes is in a live Circle's,
+  glyph's and VGroup's `__dict__`;
+- the repo's Python (`palladion.ir.container`, `schema_fb`, at origin/main 7d49f32a9) does not import into the pinned
+  release env: `flatbuffers` is not in it. The env stays as pinned.
 
 ## Run
 
@@ -248,6 +391,24 @@ compared on both clocks.
 - **Summarised on palladion-eng2**, single process at nice 10, from a copy of the record. The host was booked
   host-alone at the time. The copy had the same size as the original and passed zstd's checksum.
 
+**Follow-up runs (2026-12-16, UTC).** These were queue items on palladion-cpu, each run whole under the host's queue
+lock (`items/queue-item.sh`: no live host hold, a one-minute load below 48 checked in the same command) at nice 10,
+in the same env. Each item's log is in `items/out/`.
+
+| item | what | UTC | start load | origin/main | exit |
+|---|---|---|---|---|---|
+| 1 | the rerun batch: 13 census reruns, 61 bare-release runs | 20:52:29 – 20:53:54 | 1.16 | | 0 |
+| 3 | dry checks; T/B/U, become scan, fade rows, label box | 21:41:24 – 21:48:00 | 30.73 | 7d49f32a9 | 0 |
+| 3b | the dry checks after two fixes | 21:48:00 – 21:48:02 | 2.94 | | 0 |
+| 4 | Unit A: 29 core, then 97 candidates, width 8 | 22:05:10 – 22:10:34 | 1.70 | 48924e21d | 0 |
+| 5 dry | the ratio rider on 20 synthetic scenes and S10/S13 (the last of four tries) | 22:23:04 – 22:23:25 | 2.91 | b994b4e36 | 0 |
+| 5 | the ratio rerun of the 793, width 4 with the load guard | 22:24:38 – 22:35:00 | 0.68 | b994b4e36 | 0 |
+| lag split | `items/lag_split.py` over item 5's record and the sources | 22:36:12 | 1.99 | | 0 |
+
+The built riders: admit-ratio.py 9174e12d…, admit-unita.py 42aca9e8…, admit-fp.py 24711902… (item 3b). Item 4's
+inputs were V13's (unit_a.py 1db1c686…, core-pick.json 410734d1…, unchanged from cdb0118e2 to 777463c15). Item 5's
+pick, ratio-pick.json (4cab478d…), is the 793.
+
 **Env and parity.** The env is the one P1 ran: a 3-scene smoke of P1's scenes through this rider reproduced P1's
 admit records, differing only in Python object ids, and S07's error byte for byte. The env manifest, sha256 of every
 file, is on palladion-cpu in `~/c1/c3-v10-m1/manifest-*`:
@@ -259,7 +420,9 @@ file, is on palladion-cpu in `~/c1/c3-v10-m1/manifest-*`:
 - `census.jsonl`: 2,595,310,693 bytes, sha256 14974fde853f3f5ef85085916a41ccb2dc1af316fdcc07f7f247be77375c23af;
 - the full `verdicts.jsonl` that `census_summary.py` writes: ef774890…;
 - `pop/population.json`: abe64977…;
-- `smoke.jsonl` and `smoke-plain.jsonl`.
+- `smoke.jsonl` and `smoke-plain.jsonl`;
+- from the follow-ups: `census-rerun.jsonl`, `plain.jsonl`, `ratio.jsonl`, `unita-core.jsonl`, `unita-cand.jsonl`
+  and `redraw-out/sites.jsonl`.
 
 `pick.json` here is the census's pick, one entry per distinct scene (3b60f129…).
 
@@ -304,7 +467,22 @@ the run, as far as the mirror reaches. The rider was not re-pointed.
     every unit with a unit line is skipped;
   - mode `plain` runs `plain.py`;
   - for the rerun batch only, `.jsonl` joins the data-file suffixes that `owner_set.shadow` links. This change lives
-    in this driver only, not in `tests/parity/registration/owner_set.py`.
+    in this driver only, not in `tests/parity/registration/owner_set.py`;
+  - for the follow-ups: modes `ratio`, `fp` and `unita` run `admit-ratio.py`, `admit-fp.py` and `admit-unita.py`
+    (FPS per unit from `FPS_MAP` in `fp`). Before each unit it holds on a live host hold, a `PAUSE` file, the load
+    or the disk floor. With `WIDTH_GUARD=1` it drops to width 4 for good once the five-minute load passes 40, and a
+    `WIDTH` file caps the width. The check and the start of a unit are one step under its lock.
+
+**The follow-up code** is in `items/`:
+- `queue-item.sh` and the `item*.sh` scripts, one per queue item;
+- the riders' hooks and generators: `ratio_hooks.py` and `mkratio.py`; `fp_hooks.py`, `mkfp.py` and
+  `become_diff.py` (item 6, the redraw fingerprints; tried dry in item 3);
+- the summaries: `ratio_summary.py`, `lag_split.py` and `unit_a_runs.py`;
+- the release-side rows: `fade_redraw.py`, `label_box.py` and `become_scan.py`;
+- the dry scenes: `ratio_dry.py`, `fp_dry.py` and `become_diff_selftest.py`.
+
+V13's `unit_a.py` (1db1c686…) is in its admission ledger, `2026-12-16-p1-c3-v13-admission/`, on V13's branch and not
+yet on main. `redraw.py` is in `../redraw/`.
 
   Budgets are P1's: per unit, 5,400 s of processor and a 9,000 s deadline. The sandbox is P1's: `unshare -rn`, no
   network, no program but TeX.
