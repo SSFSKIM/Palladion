@@ -2181,7 +2181,7 @@ The workloads' build step was not timed: about a minute, by its parts.
 - **`cross`:** two roots (27 s × 2) plus the same 330 s of workloads, on a CPU like eng1's: about 7–9 minutes with its build.
 - **`mac`:** one root plus the workloads. The mini's cores are faster per thread than eng1's vCPUs, but N1 has no mac figure to scale by. The estimate is the eng1 time, 6–7 minutes, as an upper bound, and perhaps 4–5 minutes. All of it lands on the mini's one slot, on top of the mac half's roughly 80 minutes.
 
-**Proposed, not built (the placement is C12's writer's and main's).** Move the workloads' full frame ranges to `cross`. Keep on `mac` the SUPPORTED scenes in full, plus each workload over its first frames only, for example:
+**Accepted (C12's recommendation, placed by the Phase 1 writer, 2026-12-16) and built at `772f54bf1`: `scene_values.sh --workload-frames first --no-tripwire` on `mac`; the job file says what each host runs and why.** As first proposed: Move the workloads' full frame ranges to `cross`. Keep on `mac` the SUPPORTED scenes in full, plus each workload over its first frames only, for example:
 - w_math 0:24;
 - static_paths 0:6;
 - glyph 715 0:4 and glyph 7,143 0:1;
@@ -2192,3 +2192,5 @@ This drops the tripwire from `mac`: it reads only sources, and `unit` runs it on
 What `mac` uniquely proves is that the description's bytes equal production's on arm64 under Apple's toolchain. That covers floating-point contraction, the NEON hashing path, and the standard library's containers. Every frame of every mode exercises it, so a few frames of each workload keep every code path under that proof on arm64.
 
 What moves to Linux only: the later frames of the workloads on arm64, that is, the kept-record and adoption paths over many frames. Those paths are the same logic on both architectures, and `cross` runs them in full on both hosts' packages.
+
+*The mac share, rehearsed* (palladion-eng1, untimed, 21:08–21:11Z, exit 0, every check passed): the SUPPORTED scenes 21 s, the workloads over their first frames 75 s (glyph 7,143 over frame 0 alone 46 s, nearly all of it its ten modes' opening; w_math 13 s; static_paths 10 s; glyph 715 5 s; the leaf packages 1 s), so about 1.6 minutes of checks, plus the build and the workloads' build.
