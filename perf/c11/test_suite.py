@@ -1,4 +1,5 @@
 """A shot is an authored timeline, not each configuration, pose or edit."""
+import json
 import os
 
 import pytest
@@ -46,6 +47,39 @@ def test_one_revision_changes_only_the_private_script(tmp_path):
     assert path.read_bytes() == before and dest.read_bytes() != before
     with pytest.raises(ValueError):
         suite.edit(shot, dest)
+
+
+@pytest.mark.parametrize("name,sidecar", [("flask", "input.json"), ("discs", "geometry.json.gz")])
+def test_required_data_is_staged_and_binds_both_versions(name, sidecar, tmp_path, monkeypatch):
+    from perf.c11 import suite
+    shot, = suite.catalog([name])["shots"]
+    scene = suite.stage(shot, tmp_path)
+    data = scene.with_name(sidecar)
+    assert data.read_bytes() == (suite.ROOT / shot["script"]).with_name(sidecar).read_bytes()
+    monkeypatch.setattr(suite, "ROOT", tmp_path)
+    data.write_bytes(data.read_bytes() + b" ")
+    changed, = suite.catalog([name])["shots"]
+    for field in ("input_sha256", "edit_sha256"):
+        assert changed[field] != shot[field]
+    with pytest.raises(ValueError, match="input changed"):
+        suite.stage(shot, tmp_path / "stale")
+    data.unlink()
+    assert name in suite.catalog([name])["gaps"]
+
+
+def test_reference_shots_enter_delivery_at_their_full_length_in_one_origin():
+    from perf.c11 import revision, suite
+    origins = set()
+    for path in (suite.ROOT / "perf/c11/library").glob("*/source.json"):
+        ref = json.loads(path.read_text())
+        plan = revision.spec("mini", path.parent.name, "master-1080p")
+        case, = plan["cases"]
+        assert case["project"] == ref["project"]
+        assert case["split"] == "development" and not case["project"].startswith("amc10-")
+        assert (case["frames"], case["rate"]) == (ref["frames"], [ref["fps"], 1])
+        key = case["project"], ref["scene"]
+        assert key not in origins
+        origins.add(key)
 
 
 def test_integration_checks_the_built_package_not_declared_length():

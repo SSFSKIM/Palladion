@@ -1,0 +1,18 @@
+{
+  "project": "ap2-u14c03-superposition-standing-waves",
+  "scene": "S07_StandingWave",
+  "translation_sdk": "b60c79f4b",
+  "translation_sha256": "e98eb3c65f32d34c56e830e8536007534e627a7a581a87750f74e71ee1acbf6c",
+  "frames": 1518,
+  "fps": 30,
+  "size": [
+    1920,
+    1080
+  ],
+  "max_reference_pts_offset_frames": 0.029297,
+  "reference_sha256": {
+    "scenes.py": "b449cf2733ee74b6014f75151f48a19cb3cd2036b9f4bd2a73b7cada94ae7dad",
+    "style.py": "b726a86736e25ae075e3a504d036299993b6f49d053c93db661d3eb692d0efdd",
+    "media/videos/scenes/1080p30/S07_StandingWave.mp4": "2e561ec4486443b8a9dc9f73f57e7c92e077f2f61781e9c3faeaa5231582426b"
+  }
+}
