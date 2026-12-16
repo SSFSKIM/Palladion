@@ -8,6 +8,7 @@
 #include <memory>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace palladion::render::loop::model {
 
@@ -2918,6 +2919,7 @@ struct Node {
   std::size_t next = 0;
   Action via;
   std::uint32_t tree = 0;  // the rank check's: its index in the tree of first arrivals
+  Hash2 hash{};            // its digest (the states on the stack are the run being extended)
 };
 
 // An action's kind with the event (a core step) or the effect (an executor's step) it carries.
@@ -3044,6 +3046,10 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
                : config.maxStates;
   std::unordered_map<Hash2, std::uint32_t, Hash2Hasher> seen;
   std::vector<std::unique_ptr<Node>> stack;
+  // The run the stack holds, by digest. A step back to one of its states is a cycle: a run that can go round it for ever
+  // never finishes. Tokens are hashed by rank, so a cycle that issues fresh tokens returns to the same digest (before the
+  // rank, each turn was a new state and the run met the depth bound instead).
+  std::unordered_set<Hash2, Hash2Hasher> onStack;
   // The rank check: per digest, the first state's view (rankView), and every later arrival compared with it.
   const bool rankCheck = rankCheckRun() && config.core.mutation == Mutation::None && !coverage;
   struct Kept {
@@ -3078,6 +3084,8 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     n->acts = n->world.actions(n->core);
     const Hash2 h0 = hashOf(n->core, n->world);
     seen[h0] = 0;
+    n->hash = h0;
+    onStack.insert(h0);
     keep(h0, *n, 0);
     if (coverage) rootCore.emplace(n->core), rootWorld.emplace(n->world);
     stack.push_back(std::move(n));
@@ -3092,6 +3100,7 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
   while (!stack.empty()) {
     Node& top = *stack.back();
     if (top.next >= top.acts.size()) {
+      onStack.erase(top.hash);
       stack.pop_back();
       continue;
     }
@@ -3111,6 +3120,12 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     const Hash2 h = hashOf(child->core, child->world);
     // Each state is expanded once. A state cut by the depth bound makes the run bounded, never closed.
     if (!seen.emplace(h, depth).second) {
+      if (onStack.count(h)) {
+        res.ok = false;
+        res.violation = "progress: a run returns to a state it passed, so it can go round for ever without finishing\n" +
+                        child->world.describe(child->core) + replay(config, traceOf(a));
+        return res;
+      }
       if (rankCheck) {
         const Kept& k = views.at(h);
         const RankView v = rankView(child->core, child->world, false);
@@ -3156,8 +3171,8 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
       res.witness.ends.insert(endOf(config, child->core));
     }
     if (depth >= config.maxDepth && !child->acts.empty() && !child->world.final(child->core)) {
-      // No legitimate run of these small worlds comes near the depth bound: one that reaches it is a cycle with no exit
-      // (each attempt id is new, so such a cycle never revisits a state).
+      // No legitimate run of these small worlds comes near the depth bound: one that reaches it is a cycle whose turns
+      // differ in what the digest keeps (a cycle back to the same digest is caught where it closes, above).
       res.ok = false;
       res.violation = "progress: a run reached the depth bound (" + std::to_string(config.maxDepth) +
                       " steps) without finishing\n" + child->world.describe(child->core) + replay(config, traceOf(a));
@@ -3167,7 +3182,11 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
       if (!child->acts.empty()) closed = false;
       continue;
     }
-    if (!child->acts.empty()) stack.push_back(std::move(child));
+    if (!child->acts.empty()) {
+      child->hash = h;
+      onStack.insert(h);
+      stack.push_back(std::move(child));
+    }
   }
   res.complete = closed && !coverage;  // under coverage a budget, never a closure
   if (coverage) {
