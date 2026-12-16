@@ -259,6 +259,27 @@ def row7(variant):
     return sc
 
 
+ROW12 = ["AnimationGroup(Indicate(P), Succession(Indicate(C), Wait)), 0.3, 0.1 and 0.1 s: C resumed by its "
+         "Indicate's finish while P's Indicate runs",
+         "ResumeUpdating(C, recursive=False) with P suspended, then a play of P with suspend_mobject_updating=False "
+         "and a wait"]
+
+
+def row12(variant):
+    """A member called through its suspended holder: `Mobject.update` skips only a suspended
+    object's own updaters and updates its members."""
+    p, c = holder()
+    s = P.Square(0.5).shift(3 * C.LEFT)
+    sc = scene(p, s)
+    if variant == ROW12[0]:
+        kids = [P.AnimationGroup(P.Indicate(p, run_time=0.3), P.Succession(P.Indicate(c, run_time=0.1), Wait(0.1)))]
+    else:
+        kids = [shift(s, 0.1, C.UP), P.SuspendUpdating(p), P.ResumeUpdating(c, recursive=False),
+                p.animate(run_time=0.1, suspend_mobject_updating=False).shift(C.RIGHT)]
+    sc.timeline = Sequential(*kids, Wait(0.1))
+    return sc
+
+
 def row8(boundary, nxt):
     d, s = P.Dot(), P.Square().shift(C.DOWN)
     sq = P.Square(0.5).shift(2 * C.RIGHT)
@@ -376,6 +397,9 @@ BUILDS = (
        for v in ("a counter and its follower", "three handles", "the follower listed first")]
     + [(f"resume_counts: {v}", (lambda v=v: row10(v)), None) for v in ROW10]
     + [(f"forked number: n += dt under {v}", (lambda v=v: row11(v)), None) for v in ("FadeOut", ".animate.shift")]
+    + [(f"member of a suspended holder: {v}", (lambda v=v: row12(v)), w) for v, w in zip(ROW12, (
+        "an AnimationGroup holding a Succession is not drawn under Manim's frame clock yet (the scene list's), so "
+        "the compile stops before the plan", None))]
 )
 
 
