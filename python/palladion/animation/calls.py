@@ -30,7 +30,9 @@ play per root child (the frame-clock plan's B2), and records every updater call 
 5. **The body** between two plays, in the timeline's order: `AddUpdater` (with
    `call_updater=True`, one call at its instant, whether or not the object is suspended, as
    Manim's `add_updater` makes it), `RemoveUpdater`, `ClearUpdaters`, `SuspendUpdating`,
-   `ResumeUpdating` (Manim's recursive resume, calling at its instant), and `Add` and `Remove`
+   `ResumeUpdating` (calling at its instant: by default each member resumes first and the
+   object then calls its whole family at `dt` 0; with `recursive=False` it resumes and
+   calls the object alone at `dt` 0, as Manim's `update(recursive=False)`), and `Add` and `Remove`
    of no length on the lists; then, before a wait that is not static
    (`Compiler.static`), the scene's pass at `dt` 0, before the wait's first frame. A static
    wait calls nothing.
