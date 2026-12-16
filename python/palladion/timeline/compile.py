@@ -549,6 +549,8 @@ class Compiler(PresenceMixin):
             self._compile()
 
     def _compile(self) -> None:
+        from palladion.mobject import plain_reads
+
         root = self.root_item
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
         self.turners: dict[int, list] = {}  # node id -> the animations that turn it
