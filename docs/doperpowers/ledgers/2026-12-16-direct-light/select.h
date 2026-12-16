@@ -1,7 +1,7 @@
 // Conditional sampling in the normals of two projected families.
 struct Work {
     Cost cost;
-    int groups=0, comparisons=0, selected=0, chords=0, residual=0;
+    int groups=0, comparisons=0, selected=0, chords=0, residual=0, recoded=0;
 };
 struct Square {
     double a,b;
@@ -173,16 +173,16 @@ Result selected(const Case& c,const Site& site,int budget,int cap,uint32_t seed,
 }
 struct Extra {
     Stats stats;
-    vector<double> groups,compare,selected,chords,residual;
+    vector<double> groups,compare,selected,chords,residual,recoded;
     void add(Result v,Result b,Work w){
         stats.add(v,b,w.cost);
         groups.push_back(w.groups); compare.push_back(w.comparisons);
-        selected.push_back(w.selected); chords.push_back(w.chords); residual.push_back(w.residual);
+        selected.push_back(w.selected); chords.push_back(w.chords); residual.push_back(w.residual);recoded.push_back(w.recoded);
     }
     void print(string name) const {
         stats.print(name);
         cout<<"  strips";
-        for(auto x:{&groups,&compare,&selected,&chords,&residual})
+        for(auto x:{&groups,&compare,&selected,&chords,&residual,&recoded})
             cout<<" "<<accumulate(x->begin(),x->end(),0.)/x->size()<<" "<<pct(*x,.99);
         cout<<endl;
     }

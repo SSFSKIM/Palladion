@@ -548,6 +548,7 @@ int main(int argc,char** argv) {
     if(cmd=="select") return selectiveRun();
     if(cmd=="guide-check") return guideCheck();
     if(cmd=="guide") return guideRun();
+    if(cmd=="radial") return guideRun(true);
     if(cmd=="compact") {
         auto reduced=makeCase("washer",false,true);
         auto original=makeCase("washer");

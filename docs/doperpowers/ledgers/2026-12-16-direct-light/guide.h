@@ -19,7 +19,16 @@ struct Guide {
     Marginal a,b;
     Skip primary,secondary;
     double jac,lo,hi,available;
-    Guide(const Select& sel,const Site& site) {
+    bool radial;
+    // When the secondary normal is nearly parallel to the primary,
+    // a fixed conditional width in that oblique coordinate is much too wide.
+    Marginal conditional(double x) const {
+        if(!radial) return b;
+        // Match the peak of the normalized (1+y^2)^-2 conditional using
+        // an invertible (1+y^2)^-3/2 density with scale pi/4.
+        return {b.m+(x-a.m)*dot(n,o),abs(jac)*(numbers::pi/4)*hypot(a.width,x-a.m)};
+    }
+    Guide(const Select& sel,const Site& site,bool radial=false):radial(radial) {
         n=sel.primary<0?V{1,0,0}:sel.n;
         t={-n.y,n.x,0};
         o=sel.secondary<0?t:sel.other;
@@ -31,10 +40,11 @@ struct Guide {
         lo=a.F(-r);hi=a.F(r);
         for(auto g:sel.first.gaps)
             primary.add(a.F(sel.square.inv(g.lo)),a.F(sel.square.inv(g.hi)));
-        for(auto g:sel.second.gaps) secondary.add(b.F(g.lo),b.F(g.hi));
+        if(radial) secondary=sel.second;
+        else for(auto g:sel.second.gaps) secondary.add(b.F(g.lo),b.F(g.hi));
         available=max(0.,hi-lo-(primary.gaps.empty()?0:primary.gaps.back().lost));
     }
-    Span chord(double x) const {
+    Span chord(double x,Marginal given) const {
         double l=-3*R,h=3*R;
         for(int k:{0,1}){
             double origin=axis(n,k)*x,d=axis(t,k);
@@ -44,28 +54,36 @@ struct Guide {
         }
         assert(l<h);
         double y=x*dot(n,o);
-        return {b.F(y+jac*l),b.F(y+jac*h)};
+        return {given.F(y+jac*l),given.F(y+jac*h)};
     }
     double draw(double u,double v,V& light,Work& w) const {
         if(!available) return 0;
         double x=a.inv(primary.inv(lo+u*available,w));
         w.chords++;
-        auto [l,h]=chord(x);
-        double start=secondary.map(l,w),end=secondary.map(h,w);
+        auto given=conditional(x);
+        auto [l,h]=chord(x,given);
+        Skip cut;
+        if(radial) for(auto gap:secondary.gaps){
+            cut.add(given.F(gap.lo),given.F(gap.hi));
+            w.recoded++;
+        }
+        auto& active=radial?cut:secondary;
+        double start=active.map(l,w),end=active.map(h,w);
         if(start==end) return 0;
-        double y=b.inv(secondary.inv(start+v*(end-start),w));
+        double y=given.inv(active.inv(start+v*(end-start),w));
         light=n*x+t*((y-x*dot(n,o))/jac)+V{0,0,H};
         return available/(hi-lo)*((end-start)/(h-l));
     }
     double pdf(V l) const {
         double x=dot(n,l);
-        auto [start,end]=chord(x);
-        return a.pdf(x)/(hi-lo)*b.pdf(dot(o,l))*abs(jac/(end-start));
+        auto given=conditional(x);
+        auto [start,end]=chord(x,given);
+        return a.pdf(x)/(hi-lo)*given.pdf(dot(o,l))*abs(jac/(end-start));
     }
 };
-Result guided(const Case& c,const Site& site,int budget,int cap,uint32_t seed,Work& w,bool split) {
+Result guided(const Case& c,const Site& site,int budget,int cap,uint32_t seed,Work& w,bool split,bool radial=false) {
     Select sel(c,site.p,cap,w);
-    Guide guide(sel,site);
+    Guide guide(sel,site,radial);
     int n=budget/2;
     Result result;
     for(int pass=0;pass<2;pass++) {
@@ -93,7 +111,7 @@ Result guided(const Case& c,const Site& site,int budget,int cap,uint32_t seed,Wo
     }
     return result;
 }
-int guideRun(){
+int guideRun(bool radial=false){
     for(string name:{"clear","cross","grid","oblique","skew","finite","mixed","rim"}){
         auto c=makeCase(name,true);
         vector<Extra> stats(7);
@@ -108,7 +126,7 @@ int guideRun(){
                     Work w;
                     int n=k==1||k==3||k==6?64:16;
                     Result r=k<2?selected(c,site,n,0,seed,w):
-                        guided(c,site,n,k<4?0:16,seed,w,k==5||k==6);
+                        guided(c,site,n,k<4?0:16,seed,w,k==5||(!radial && k==6),radial);
                     stats[k].add(r,truth,w);
                 }
             }
@@ -116,7 +134,7 @@ int guideRun(){
         cout<<name<<" triangles="<<c.mesh.t.size()<<" sharp=1\n";
         delta.print("refDelta");
         for(int i=0;i<7;i++)
-            stats[i].print(array<string,7>{"point16","point64","marg16","marg64","mis16","split16","split64"}[i]);
+            stats[i].print(array<string,7>{"point16","point64","marg16","marg64","mis16","split16",radial?"mis64":"split64"}[i]);
     }
     return 0;
 }
@@ -134,7 +152,14 @@ int guideCheck(){
         Site site({0,0,0},true);
         Work w;
         Select sel(c,site.p,16,w);
-        Guide g(sel,site);
+        Guide g(sel,site,true);
+        // In emitter coordinates, a glint's conditional center cannot depend
+        // on the strip basis. Its conditional width grows away from peak.
+        double x=g.a.m+.3;
+        auto test=g.conditional(x);
+        V peak{site.warp[0].m,site.warp[1].m,0};
+        assert(abs((test.m-x*dot(g.n,g.o))/g.jac-dot(peak,g.t))<1e-10);
+        assert(test.width>g.conditional(g.a.m).width);
         constexpr int n=131072;
         double estimate=0;
         for(int i=0;i<n;i++){
