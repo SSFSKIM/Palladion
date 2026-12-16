@@ -403,9 +403,9 @@ class _Loop:
                 self.keep[id(top)] = top
                 if e.recursive:
                     self.resume(top)
-                else:
+                else:  # `resume_updating(recursive=False)`: `update(dt=0, recursive=False)`
                     self.susp.pop(id(top), None)
-                    self.update(top, 0.0)
+                    self.update(top, 0.0, recursive=False)
         self.phase, self.side = None, None
 
     def members(self, obj) -> tuple:
@@ -417,21 +417,22 @@ class _Loop:
         self.records.append(Record(self.frame, self.at, self.phase, self.side, handle, fn, bound,
                                    float(dt) if _takes_dt(fn) else None, self.item, role, self.maker))
 
-    def update(self, obj, dt: float) -> None:
-        """Manim's `Mobject.update(dt)` on an object: nothing while it is suspended, else its
-        updaters in list order, then its members'."""
-        if self.susp.get(id(obj)):
-            return
-        for fn in list(self.ups.get(id(obj), ())):
-            self.call(obj, fn, obj, dt, "original")
-        for m in self.members(obj):
-            self.update(m, dt)
+    def update(self, obj, dt: float, recursive: bool = True) -> None:
+        """Manim's `Mobject.update(dt, recursive)` on an object: its updaters in list order
+        unless it is suspended, then, when recursive, its members', each by its own suspension
+        (`mobject.py:932-941`: a member resumed alone is called through its suspended holder)."""
+        if not self.susp.get(id(obj)):
+            for fn in list(self.ups.get(id(obj), ())):
+                self.call(obj, fn, obj, dt, "original")
+        if recursive:
+            for m in self.members(obj):
+                self.update(m, dt)
 
     def update_copy(self, cp: _Copy, dt: float) -> None:
-        if cp.suspended:
-            return
-        for fn in cp.fns:
-            self.call(cp.source, fn, cp.bound, dt, cp.role)
+        """`update` on a play's copy of an object and its members' copies."""
+        if not cp.suspended:
+            for fn in cp.fns:
+                self.call(cp.source, fn, cp.bound, dt, cp.role)
         for k in cp.kids:
             self.update_copy(k, dt)
 
@@ -798,9 +799,9 @@ class _Loop:
                 self.phase = "body_resume"
                 if item.recursive:
                     self.resume(h)
-                else:
+                else:  # `resume_updating(recursive=False)`: `update(dt=0, recursive=False)`
                     self.susp.pop(id(h), None)
-                    self.update(h, 0.0)
+                    self.update(h, 0.0, recursive=False)
             return
         if self.model.between(item):
             self.play = SL.Play(SL.SceneAdd(item.mobject, item=item), item=item)
