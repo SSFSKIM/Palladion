@@ -514,3 +514,18 @@ The release trace sweep passed all 136 runs and 222 composite dispatches
 per class; the noisy synthetic ratios stayed in 1.123–1.168. No trace
 duration enters the fit. This does not perform the 50-execution hardware
 preflight or supply measured, sealed calibration rows.
+
+### Check a longer cut and a short final part
+
+`cb512f9e1`, same Worker test with `PQ_WORKER_CUT=12`. The 18
+positions now close as 12 + 6, rather than three six-frame parts.
+Validated software Vulkan passed both layouts, both versions. All
+four staged-layout SHA-256s matched the six-frame control. In this
+fixture all parts change. Opening two old parts instead of three
+reduced their compressed bytes from 2,508,582 to 2,498,404 (RGBA)
+and 2,082,725 to 2,074,502 (NV12). No fewer raw bytes decoded,
+patched or piped. The largest raw buffer **payload** doubles to
+99,532,800 or 37,324,800 bytes respectively; capacity, staging,
+encoder queues and decoder memory are additional. A streaming
+reader is preferable to retaining entire parts just to amortize
+decoder startup. No cut chosen by this correctness check.
