@@ -84,8 +84,12 @@ DeviceOptions budgetOptions() {
 // still holds many frames in flight; a GPU executor fills the device's default budget, unchanged.
 constexpr uint64_t kCpuFrameBudget = 512ull << 20;
 
+// No reclaim thread: once memory returns, the frames' chunks lie idle near the pool's bound, and an idle step could
+// take them, still counted in the pool until freed, as the late frame asks: that first ask would meet the bound.
 TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsAdmittedWhenMemoryReturns) {
-    PLD_GPU_OPEN(d, budgetOptions());
+    DeviceOptions o = budgetOptions();
+    o.reclaimThread = false;
+    PLD_GPU_OPEN(d, o);
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
@@ -507,8 +511,14 @@ std::vector<std::pair<std::string, Reservation>> chargeTable() {
     return t;
 }
 
+// The reclaim step runs only where the case calls it: between cases, at an idle point. On the device's reclaim thread
+// an idle step may run while an admission makes its chunks outside the lock, take those fresh chunks with the earlier
+// cases' idle ones, and hold them counted in the pool until they are freed; a first ask may then meet the pool's bound
+// and be told to wait, as the contract allows (gpu.h, "Release"), which is not what this case asks.
 TEST(Budget, AnAdmissionChargesTheBudgetAndTheFrameExactlyItsFrameCharge) {
-    PLD_GPU_OPEN(d, budgetOptions());
+    DeviceOptions o = budgetOptions();
+    o.reclaimThread = false;
+    PLD_GPU_OPEN(d, o);
     const auto table = chargeTable();
     for (const auto& [name, r] : table) {
         const uint64_t figure = d->frameCharge(r);
@@ -531,6 +541,7 @@ TEST(Budget, AnAdmissionChargesTheBudgetAndTheFrameExactlyItsFrameCharge) {
             EXPECT_TRUE(n.never) << name;
             EXPECT_EQ(tight.used(), 0u) << name;
         }
+        ASSERT_TRUE(d->reclaim()) << name;  // the next case meets a pool trimmed to its floor
     }
     // Surfaces add nothing to the figure or to the frame budget's charge: they are charged when made.
     Reservation r;
