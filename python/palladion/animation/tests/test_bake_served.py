@@ -560,6 +560,68 @@ def test_the_release_grid_accepts_its_package_as_a_build_does(pld_ir, tmp_path, 
         G.evaluate(pld_ir, wire, tmp_path, s)
 
 
+_RUNNER_SCRIPT = textwrap.dedent('''
+    import dataclasses, math, sys
+    from palladion import Dot, ValueTracker
+    from palladion.animation import bake
+    from palladion.timeline import Scene, Sequential, Wait
+
+    t = ValueTracker(0.0, key="t")
+    d = Dot()
+    d.node.key = "d"
+    seen = []
+
+    def follow(m, dt):
+        seen.append(t.get_value())
+        m.set_x(t.get_value())
+
+    d.add_updater(follow)
+    scene = Scene(fps=10, frame_clock="manim")
+    scene.add(d)
+    scene.timeline = Sequential(t.animate(run_time=1.0).set_value(1.0), Wait(1.0),
+                                t.animate(run_time=1.0).set_value(2.0), Wait(0.5))
+    with bake.forced(scene):
+        got = bake.record(scene)
+        if sys.argv[1] == "tampered":
+            v = got.served[len(got.served) // 2]
+            bad = dataclasses.replace(v, value=(math.nextafter(v.value[0], math.inf), *v.value[1:]))
+            got = dataclasses.replace(got, served=tuple(bad if w is v else w for w in got.served))
+        bake.provide(scene, got)  # at the script's top level: the runner's compile plays them
+''')
+
+
+@pytest.mark.parametrize("tampered", [False, True], ids=["as recorded", "tampered"])
+def test_the_runner_accepts_a_package_built_from_provided_samples(pld_ir, tmp_path, monkeypatch, tampered):
+    """A script that provides samples at its top level reaches the runner's build with them (the runner's compile
+    plays them): the runner checks the served values against the package it built, and a value that differs is
+    the run's error, by name. The build is `pld-ir build` here, in the daemon's place."""
+    import runpy
+
+    from palladion import runner
+
+    def build(self, wire, package):
+        return subprocess.run([pld_ir, "build", "/dev/stdin", "-o", str(package)], input=wire,
+                              capture_output=True).returncode == 0
+
+    monkeypatch.setattr(runner.Runner, "build", build)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "m1b"}))
+    script = tmp_path / "provided.py"
+    script.write_text(_RUNNER_SCRIPT)
+    monkeypatch.setattr(sys, "argv", [str(script), "tampered" if tampered else "true"])
+    scene = runpy.run_path(str(script))["scene"]
+    out = tmp_path / "out"
+    with bake.forced(scene):
+        status = runner.run(scene, ["--out", str(out)], script=script)
+    report = json.loads((out / "report.json").read_text())
+    if not tampered:
+        assert status == runner.EXIT_OK, report
+        assert (out / "provided.pldn").is_file()
+        return
+    assert status == runner.EXIT_ERROR
+    assert report["diagnostic"]["code"] == "BAKE_SERVED_READ_DIFFERS", report
+
+
 def test_a_package_shorter_than_the_served_frames_fails_by_name(pld_ir, tmp_path):
     """`pld-ir evaluate` refuses a range past the package's end before it prints a frame: that refusal is the
     build's by name (the package has no such frame), not a failure of the tool."""
