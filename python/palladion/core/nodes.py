@@ -904,14 +904,29 @@ class Text(_Shape):
 
 
 class Equation(_Shape):
-    """A LaTeX-syntax equation; engine "typst" (default) or "tex" (root I1's opt-in)."""
+    """A LaTeX-syntax equation; engine "typst" (default) or "tex" (root I1's opt-in).
+
+    `mode` is how the source is set (package.fbs EquationMode): "math" (default), a math
+    body as Manim's MathTex sets it; or "paragraph", a Manim Tex's string set as LaTeX's
+    paragraph in `environment` ("center", "" for tex_environment=None, ...), broken at
+    `markers`, the sorted byte offsets in the source of Manim's group markers. The four
+    are the request every measure and the build make of it."""
 
     KIND = fb.NodeKind.Equation
+    MODES = {"math": fb.EquationMode.Math, "paragraph": fb.EquationMode.TexParagraph}
 
-    def __init__(self, source: str, *children: Node, style: TextStyle = TextStyle(), engine: str = "typst", **kw):
+    def __init__(self, source: str, *children: Node, style: TextStyle = TextStyle(), engine: str = "typst",
+                 mode: str = "math", environment: str = "", markers=(), **kw):
         super().__init__(*children, **kw)
         self.source, self.style = _text(source), style
         self.engine = {"typst": fb.TexEngine.Typst, "tex": fb.TexEngine.Tex}[engine]
+        if mode not in self.MODES:
+            raise ValueError(f"an Equation's mode is one of {sorted(self.MODES)}, not {mode!r}")
+        self.mode = self.MODES[mode]
+        self.environment = _text(environment)
+        self.markers = _markers(markers)
+        if self.mode == fb.EquationMode.Math and (self.environment or self.markers):
+            raise ValueError("an Equation in math mode has no environment or markers: they are a paragraph's")
 
 
 class _Varying:
@@ -1344,6 +1359,17 @@ def _text(source) -> str:
     if not isinstance(source, str):
         raise TypeError("text source is a str")
     return source
+
+
+def _markers(markers) -> tuple[int, ...]:
+    """A paragraph's markers: byte offsets, each a uint32, in order (the library refuses one
+    that is not a character boundary of the source, naming it)."""
+    out = tuple(markers)
+    if not all(isinstance(m, int) and not isinstance(m, bool) and 0 <= m < 2**32 for m in out):
+        raise TypeError(f"an Equation's markers are byte offsets (non-negative ints), not {out!r}")
+    if list(out) != sorted(out):
+        raise ValueError(f"an Equation's markers are sorted, and {out!r} is not")
+    return out
 
 
 __all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",

@@ -876,10 +876,21 @@ class _Emitter:
                 fb.TextAddSource(b, src)
                 fb.TextAddStyle(b, style)
                 return fb.NodeKind.Text, fb.TextEnd(b)
+            # A math equation writes no paragraph field: its bytes are what they were before them.
+            paragraph = n.mode != fb.EquationMode.Math
+            env = self.string(n.environment) if paragraph and n.environment else None
+            markers = (b.CreateNumpyVector(np.asarray(n.markers, dtype=np.uint32))
+                       if paragraph and n.markers else None)
             fb.EquationStart(b)
             fb.EquationAddSource(b, src)
             fb.EquationAddStyle(b, style)
             fb.EquationAddEngine(b, n.engine)
+            if paragraph:
+                fb.EquationAddMode(b, n.mode)
+                if env is not None:
+                    fb.EquationAddEnvironment(b, env)
+                if markers is not None:
+                    fb.EquationAddMarkers(b, markers)
             return fb.NodeKind.Equation, fb.EquationEnd(b)
         if isinstance(n, N._Container):
             # Every member the container holds; one left None (an optional member unset,

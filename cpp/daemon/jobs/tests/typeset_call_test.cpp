@@ -153,6 +153,33 @@ TEST(TypesetCall, AnAskIsTheStagesRequestAndReadsOnlyTheNode) {
   }
 }
 
+TEST(TypesetCall, AParagraphsAskCarriesItsEnvironmentAndMarkersIntoEveryCopy) {
+  et::Package p = scene();
+  const std::uint32_t n = text(p, true, "fi", 0.5);
+  auto& e = *p.pkg->composition->nodes[n]->kind.AsEquation();
+  e.mode = S::EquationMode::TexParagraph;
+  e.environment = "center";
+  e.markers = {1};
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = p.wire();
+  std::optional<ir::PackageBuild> b = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(b && ir::validate_stage(*b, d)) << et::messages(d);
+  auto ask = detail::typeset_ask(b->view(), n);
+  ASSERT_TRUE(ask);
+  EXPECT_EQ(ask->request.kind, PLD_TS_TEX);
+  EXPECT_EQ(ask->request.font.len, 0u) << "a paragraph names no face";
+  std::vector<detail::TypesetAsk> held;
+  for (int i = 0; i < 8; ++i) held.push_back(*ask);
+  ask.reset();
+  for (const auto& a : held) {
+    EXPECT_EQ(a.request.environment.ptr, a.environment.data());
+    EXPECT_EQ(std::string(a.request.environment.ptr, a.request.environment.len), "center");
+    ASSERT_EQ(a.request.marker_count, 1u);
+    EXPECT_EQ(a.request.markers, a.markers.data());
+    EXPECT_EQ(a.request.markers[0], 1u);
+  }
+}
+
 // Every text the stage set, rewritten from the stage's own contents: one at a time, or in one batch.
 void the_stages_own_content_written_back(bool batch) {
   et::Package p = scene();
