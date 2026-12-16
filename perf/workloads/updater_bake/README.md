@@ -29,8 +29,11 @@ A scene whose traced compile already bakes (the tracer refuses one of its update
 
 **Parity comes first.** A scene gets a timing row only when its two packages evaluate equal by
 `pld-ir evaluate`: the same frame count, and every keyed node (every node, when the two node lists
-have the same shape) at every frame with the same world matrix, visibility, opacity, geometry and
-properties, bit for bit as the hex floats come out. A difference outside the scene's declared
+have the same shape) at every frame with the same world matrix, inherited visibility and opacity,
+geometry and properties (a node's own `visible` and `opacity` properties are compared apart from the
+inherited values), bit for bit as the hex floats come out. A node is identified by its key path from
+the root, so one key under two parents is two nodes; two siblings with one key cannot be told apart,
+and the scene is a build failure. A difference outside the scene's declared
 `NAMED_DIFFERENCES` makes the scene a parity failure, reported by node, property and frames; a
 declared difference that does not occur on a frame it names is reported as stale. Timing a bake
 that draws something else would compare two different scenes.
@@ -42,7 +45,8 @@ that draws something else would compare two different scenes.
   super()"` (an author's override reaching a library method through `super()`, which the bake
   refuses today), counted in the summary's `by_cause` within each class; `SOURCE` is free text
   provenance; `NAMED_DIFFERENCES` lists the traced-against-baked differences allowed, each
-  `{"key": <node key>, "property": <schema name, or world/visible/opacity/geometry>, "frames":
+  `{"key": <node key, or its key path from the root as a list when one key sits under several
+  parents>, "property": <schema name, or world/inherited_visible/inherited_opacity/geometry>, "frames":
   [k, ...] or "a:b", "named": <the documented named difference: document and section>}`, empty
   unless a documented one applies.
 - `measure.py` runs every scene (or those named): parity once, then the timed runs.
@@ -58,8 +62,9 @@ Set `CLASS` and `Y_ROWS` by the allow-list's rule and the stage's table, not by 
 trace or bake today. A step that reads the scene's time inside a recurrence is (b-refused), with
 `Y_ROWS = ["time(), no row"]`, until the table has a pinned row for that read.
 
-The bake runs only on the default frame clock: a scene built with `frame_clock="manim"` is refused
-by it as a whole, so translate on the default clock unless that clock is what is being measured.
+Translate on the default frame clock, so the traced and baked rows compare the same scene, unless
+that clock is what is being measured: the bake does not refuse a scene for `frame_clock="manim"` as
+a whole, only a `Do` in one.
 
 ## Running it
 
@@ -72,19 +77,26 @@ Without `--check`, the script re-runs itself under the machine's measurement loc
 and times `--runs` runs (default 5; medians), traced and forced alternating within a run, with the
 load average before and after. Inside the lock it first waits for the one-minute load to fall below
 `--quiet-load` (default 4), up to `--quiet-wait` seconds (default 900; past that it exits 3 and times
-nothing), and records the seconds waited. No pass or fail number.
+nothing), and records the seconds waited. No pass or fail number on the timings; the exit status is
+1 when a scene fails parity, fails to build or raises, and 2 when the `pld-ir` executable is
+missing, with the full JSON printed either way. A refusal by the bake and a scene that already
+bakes are findings, not failures. `test_measure.py` checks the parity function and the exit status on
+synthetic `evaluate` output, with no `pld-ir`.
 
 Each row also carries `calls_traced` and `calls_baked`: the author-Python calls a build makes (every
 call into the scene's own file but `make`), counted once in the untimed pass under a profile hook,
-which is the build-time cost's untimed proxy: the bake calls each updater once a frame, the tracer
-once.
+which is the build-time cost's untimed proxy. In the recorded rows the bake makes frames + 1 calls
+per updater (601 for the 10 s, 60 fps spin; 91 for the 3 s, 30 fps forms), and the traced build three
+per updater (3 for each single-updater scene, 60 for the 20-updater `spin20_10s_60`).
 
 ## The scenes
 
-The three seeds; four scaled class (a) recurrences (`spin_10s_60`, `spin_60s_60`, `spin20_10s_60`,
-and the follower `follower_10s_60`, class (c)), which give the loop's cost its length and width;
-four of the updater forms the tracer admits (`form_*`), so the traced and baked rows compare the
-same scene; `compile_heavy`, where the bake's second compile outweighs its loop; and
+The three seeds; four scaled scenes, three class (a) recurrences (`spin_10s_60`, `spin_60s_60`,
+`spin20_10s_60`) and one class (c) follower (`follower_10s_60`), which give the loop's cost its
+length and width; four of the updater forms the tracer admits (`form_*`), so the traced and baked
+rows compare the same scene; `compile_heavy`, a large scene (200 still circles) with one updater: in
+its recorded row the forced compile is 262 ms, of which `record` (a compile and the loop) is 235 ms,
+against 52 ms for the traced compile, a split the harness does not break down further; and
 `calcab_s01_hook` and `calcab_s12_payoff`, reduced translations of the two distinct scenes the
 tracer takes whole in the held4 census (each also has a patch copy). Neither builds by either path
 yet: `become` waits on the floor's `Baked.redraw_paths`, and S12's opacity branches on an animated
@@ -97,7 +109,8 @@ cost of the node reads and writes the guard sits on, two method-level reads, and
 of every scene here that compiles on both trees, in fresh processes, A then B, round after round.
 Each case reports both trees' medians, the same-tree spread and the difference; the guard's cost
 counts as unmeasurable where the difference stays within the spread. The timed part takes the
-measurement lock and waits for the same quiet load:
+measurement lock and waits for the same quiet load. It stops, timing nothing, when no scene compiles on
+both trees, and it discards a sample whose timed compile did not build exactly the selected scenes:
 
     python3 perf/workloads/updater_bake/guard_inactive.py --a <base checkout> --b <change checkout> --rounds 10 [--check]
 

@@ -1,5 +1,7 @@
-"""Two hundred still circles and one square with a dt recurrence, at 30 fps for 5 s: the second
-compile of a large scene is most of what the bake adds here, the loop little."""
+"""Two hundred still circles and one square with a dt recurrence, at 30 fps for 5 s: a large scene
+with one updater. In the recorded row the forced compile is 262 ms, 235 ms of it `record` (which
+includes a compile and the loop), against 52 ms for the traced compile; the harness does not split
+`record` between the two."""
 
 from palladion import Circle, Square
 from palladion.theme import constants as C

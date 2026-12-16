@@ -60,7 +60,7 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import palladion  # noqa: F401  (the tree's own package, first on the path)
 total, built, refused = 0.0, [], {}
-only = set(sys.argv[3].split(",")) if len(sys.argv) > 3 and sys.argv[3] else None
+only = set(filter(None, sys.argv[3].split(","))) if len(sys.argv) > 3 else None  # given, even empty, it filters
 for p in sorted(Path(sys.argv[2]).glob("*.py")):
     if only is not None and p.stem not in only:
         continue
@@ -116,17 +116,28 @@ def main() -> int:
         out = {k: {"micro": child(MICRO, t, "check"), "macro": child(MACRO, t, str(SCENES))} for k, t in trees.items()}
         both = sorted(set(out["A"]["macro"]["built"]) & set(out["B"]["macro"]["built"]))
         print(json.dumps({"check": out, "macro_scenes_on_both": both}, indent=1))
+        if not both:
+            print("guard_inactive: no scene of scenes/ compiles on both trees: the timed run has no macro "
+                  "comparison and would refuse to start", file=sys.stderr)
+            return 4
         return 0
     # the macro set: the scenes that compile on both trees, found once, untimed
-    both = ",".join(sorted(set(child(MACRO, trees["A"], str(SCENES))["built"])
-                           & set(child(MACRO, trees["B"], str(SCENES))["built"])))
+    both = sorted(set(child(MACRO, trees["A"], str(SCENES))["built"])
+                  & set(child(MACRO, trees["B"], str(SCENES))["built"]))
+    if not both:
+        raise SystemExit("guard_inactive: no scene of scenes/ compiles on both trees, so there is no macro "
+                         "comparison to time; nothing timed (run with --check to see each tree's refusals)")
     waited = quiet(a.quiet_load, a.quiet_wait)
     load_before = os.getloadavg()
     runs = {k: {"micro": [], "macro": []} for k in trees}
     for _ in range(a.rounds):
         for k, t in trees.items():
             runs[k]["micro"].append(child(MICRO, t, "timed"))
-            runs[k]["macro"].append(child(MACRO, t, str(SCENES), both))
+            r = child(MACRO, t, str(SCENES), ",".join(both))
+            if r["refused"] or sorted(r["built"]) != both:  # a scene left out would shrink one tree's cost
+                raise SystemExit(f"guard_inactive: tree {k}'s timed macro built {sorted(r['built'])} with "
+                                 f"refusals {r['refused']}, not the selected {both}; the sample is not taken")
+            runs[k]["macro"].append(r)
     load_after = os.getloadavg()
     med = statistics.median
     rows = []
@@ -140,7 +151,7 @@ def main() -> int:
     xb = [r["cpu_s"] for r in runs["B"]["macro"]]
     rows.append({"case": "compile (to_wire) of scenes/", "unit": "cpu s", "A_median": med(xa), "B_median": med(xb),
                  "A_spread": [min(xa), max(xa)], "B_spread": [min(xb), max(xb)], "B_minus_A": med(xb) - med(xa),
-                 "scenes": both.split(",")})
+                 "scenes": both})
     print(json.dumps({"trees": {k: str(v) for k, v in trees.items()}, "rounds": a.rounds,
                       "quiet_load": a.quiet_load, "waited_s": waited, "loadavg_before": load_before,
                       "loadavg_after": load_after, "cpus": os.cpu_count(), "rows": rows}, indent=1))
