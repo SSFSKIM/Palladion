@@ -1,0 +1,13 @@
+case v1-55~1 row differs:order frames rel 67 sdk 65 segs [((0, 5), (0, 5)), ((5, 26), (5, 25)), ((26, 57), (25, 55)), ((57, 67), (55, 65))]
+steps [['add', 0, 0], ['wait', 0, 5], ['play', 5, 26], ['play', 26, 57], ['wait', 57, 67]]
+rel 26-27 sdk 25-26 (2 fr):
+   first ORDER rel=g0,g1,w,a,c,b,x sdk=g0,g1,a,b,c,w,x
+   last  ORDER rel=g0,g1,w,a,c,b,x sdk=g0,g1,a,b,c,w,x
+rel 28-28 sdk 27-27 (1 fr):
+   first ORDER rel=g0,g1,w,a,c,b,x sdk=g0,g1,a,b,c,w,x
+   first BOX c 3.6px rel=[+0.000,+2.000,+2.315,+2.005] sdk=[+0.000,+2.000,+2.342,+2.029]
+rel 29-29 sdk 28-28 (1 fr):
+   first ORDER rel=g0,g1,w,a,c,b,x sdk=g0,g1,a,b,c,w,x
+rel 30-66 sdk 29-64 (36 fr):
+   first ORDER rel=g0,g1,w,a,c,x sdk=g0,g1,a,c,w,x
+   last  ORDER rel=g0,g1,w,a,c,x sdk=g0,g1,a,c,w,x
