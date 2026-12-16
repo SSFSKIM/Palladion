@@ -481,6 +481,12 @@ TEST(Overlay2dCalibratePlan, TheArtifactsStandingIsReadAlikeAndOnlyCalibratedOff
     EXPECT_TRUE(check::clear_calibration_guard(refused, false, &e, true)) << e;
     EXPECT_EQ(check::calibration_status(refused).state, S::Refused) << check::calibration_status(refused).line();
     EXPECT_EQ(run_status(refused).exit, int(S::Refused));
+    {
+      std::ifstream in(refused);
+      const std::string text((std::istreambuf_iterator<char>(in)), {});
+      EXPECT_NE(text.find("\nguard-refusal scope=sweep "), std::string::npos) << "its own receipt, not a clearance";
+      EXPECT_EQ(text.find("\nguard-clear "), std::string::npos) << text.substr(text.size() > 400 ? text.size() - 400 : 0);
+    }
     const std::string passed = write_sitting("refusal-only-passed", specs, points, &row.envelope, "");
     EXPECT_FALSE(check::clear_calibration_guard(passed, false, &e, true)) << "a passing verdict is never released";
     EXPECT_EQ(check::calibration_status(passed).state, S::Pending) << check::calibration_status(passed).line();
