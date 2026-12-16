@@ -260,7 +260,7 @@ static void compare(Bundle& reference,Bundle& test,const List& list,vector<Event
   }
   test.list.clear();
 }
-static void run(const List& l,const Compiled& compiled,int w,U f,bool edit) {
+[[maybe_unused]] static void run(const List& l,const Compiled& compiled,int w,U f,bool edit) {
   int h=w*9/16;
   Bundle fresh(w),query(w),single(w),angle(w);
   Rank rank;
@@ -321,6 +321,7 @@ static void run(const List& l,const Compiled& compiled,int w,U f,bool edit) {
       <<" ranked="<<rank.ranked<<" fallback="<<rank.fallbackTests<<" queries="<<rank.queries
       <<" tests="<<rank.tests<<" projections="<<rank.projections<<" records="<<angle.c.records<<endl;
 }
+#ifndef LATTICE_STUDY
 int main(int argc,char** argv) {
   assert(argc==3);
   List art(argv[2]); Compiled field(art);
@@ -332,3 +333,4 @@ int main(int argc,char** argv) {
   rusage usage{}; getrusage(RUSAGE_SELF,&usage);
   cout<<"peakKiB="<<usage.ru_maxrss<<endl;
 }
+#endif
