@@ -1,0 +1,29 @@
+f0ace76eae34b05b72558f817ae5e4a0fc82c52e
+free_KiB=204972804 available_KiB=61900152 load=2.28
+free_KiB=204972692 available_KiB=61707072 load=2.28
+controls
+empty 0 tail 0 shallow 4 links 8 partial 1 partialLinks 1 commonOrderPartial 1 ofWhichAccDiffers 1 opaqueSplit 0
+full 3 fullLinks 6 singleton 0 shared 1 rangePairs 6 guards 3 failed 2 backDiff 1 backColourDiff 1 wrongHold 1 wrongOrder 2 wrongDedupe 1
+ depth 29 compare 13 fold 23 depth 21 compare 12 fold 20
+laneIterations fresh 64 residual 64 directProof 64 compactProof 64 compactResidual 64 pairSlots fresh 32 residual 32 directProof 32
+width 320 f 7 steps 1
+empty 41651 tail 7516 shallow 8433 links 38837 partial 7835 partialLinks 37293 commonOrderPartial 7700 ofWhichAccDiffers 7700 opaqueSplit 17
+full 598 fullLinks 1196 singleton 0 shared 598 rangePairs 1196 guards 598 failed 0 backDiff 598 backColourDiff 326 wrongHold 326 wrongOrder 0 wrongDedupe 0
+ depth 44312 compare 12718 fold 44312 depth 39528 compare 10924 fold 40724
+laneIterations fresh 207200 residual 206368 directProof 4096 compactProof 1216 compactResidual 166016 pairSlots fresh 29184 residual 28768 directProof 2048
+width 320 f 51 steps 8
+empty 333378 tail 66716 shallow 60706 links 282352 partial 57118 partialLinks 267204 commonOrderPartial 55805 ofWhichAccDiffers 55805 opaqueSplit 0
+full 3588 fullLinks 7176 singleton 0 shared 3588 rangePairs 7176 guards 3588 failed 0 backDiff 17 backColourDiff 15 wrongHold 15 wrongOrder 0 wrongDedupe 0
+ depth 338844 compare 127052 fold 338843 depth 310140 compare 116288 fold 317315
+laneIterations fresh 1572992 residual 1571136 directProof 24192 compactProof 7232 compactResidual 1265952 pairSlots fresh 256320 residual 255392 directProof 12096
+width 1920 f 51 steps 8
+empty 12062095 tail 1304760 shallow 3221945 links 13030739 partial 2820966 partialLinks 10726254 commonOrderPartial 2804951 ofWhichAccDiffers 2804948 opaqueSplit 470
+full 400979 fullLinks 637819 singleton 190237 shared 400750 rangePairs 447582 guards 236757 failed 229 backDiff 199992 backColourDiff 28534 wrongHold 28534 wrongOrder 122 wrongDedupe 0
+ depth 26704500 compare 22506848 fold 26704500 depth 24155528 compare 21714948 fold 24792771
+laneIterations fresh 81599264 residual 80566496 directProof 3190368 compactProof 831424 compactResidual 61888000 pairSlots fresh 38707232 residual 38183520 directProof 1735712
+width 3840 f 51 steps 1
+empty 6036853 tail 398811 shallow 1858736 links 6881249 partial 1331738 partialLinks 4368383 commonOrderPartial 1325714 ofWhichAccDiffers 1325711 opaqueSplit 351
+full 526998 fullLinks 913731 singleton 290043 shared 526429 rangePairs 623688 guards 386335 failed 569 backDiff 345951 backColourDiff 27820 wrongHold 27820 wrongOrder 322 wrongDedupe 0
+ depth 17913877 compare 19783601 fold 17913877 depth 14266721 compare 17994373 fold 15178510
+laneIterations fresh 40475232 residual 39700128 directProof 3985792 compactProof 1065568 compactResidual 29289280 pairSlots fresh 28677728 residual 27930112 directProof 4684992
+OK

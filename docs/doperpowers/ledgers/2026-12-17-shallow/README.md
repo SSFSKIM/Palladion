@@ -1,8 +1,47 @@
 # Can four covered lanes share one transparent fold?
 
-Private experiment at f0ace76ea, authored but not yet compiled or run.
-The exactness question is about both order and deduplication; winning
-that argument alone says nothing about issuing four divergent lanes.
+**Do not add a separate full-coverage path on this evidence.** The
+proof worked at almost every eligible pixel, but traffic from the other
+pixels still dominated the same groups. Compaction could help the
+ordinary fresh consumer too. [Observations](observed.txt) at f0ace76ea,
+private Linux CPU check. Every shallow accumulator and opaque end matched
+the fresh comparison, including the tie and inversion controls.
+
+| W-3d | nonempty shallow | all masks full | shared fold | actual wrong full folds if unguarded | wrong opaque hold after proof |
+|---|---:|---:|---:|---:|---:|
+| 320×180 f7 open | 8,433 | 598 | 598 | 0 | 326 |
+| 320×180 f51 U8 | 60,706 | 3,588 | 3,588 | 0 | 15 |
+| 1080p f51 U8 | 3,221,945 | 400,979 | 400,750 | 122 | 28,534 |
+| 4K f51 open | 1,858,736 | 526,998 | 526,429 | 322 | 27,820 |
+
+At 1080p there were 12,062,095 empty or opaque-only positions and
+1,304,760 deep ones outside this comparison. Among 2,820,966 partial
+shallow positions 2,804,951 admitted a common order, yet **2,804,948**
+of those had different transparent accumulators. In 470 pixels a fully
+covered primitive survived with only a partial mask after opaque tests.
+Among successful full proofs, **199,992** had different opaque ends
+(including depths) and 28,534 different opaque colour. Always finish
+each lane. Even before the proof, 10,726,254 partial links could incur
+extra classification work. Do not treat the scheduler as free.
+
+| active work | 1080p U8 fresh → proof + fallback | 4K open fresh → proof + fallback |
+|---|---:|---:|
+| depths, excluding interval bounds | 26,704,500 → 24,155,528 | 17,913,877 → 14,266,721 |
+| insertion comparisons, excluding guards | 22,506,848 → 21,714,948 | 19,783,601 → 17,994,373 |
+| transparent folds | 26,704,500 → 24,792,771 | 17,913,877 → 15,178,510 |
+| issued traversal proxy | 81,599,264 → 83,756,864 | 40,475,232 → 43,685,920 |
+| issued pair-slot proxy | 38,707,232 → 39,919,232 | 28,677,728 → 32,615,104 |
+
+The proof also needs up to 447,582 low/high pairs and 236,757 adjacent
+guards at 1080p. An idealized compact split yields 62,719,424 traversal
+slots instead of 83,756,864. **That is not a measured win over compacted
+fresh.** Even if the very same two bins were given to a fresh consumer,
+the full-candidate bin could use at most 4×831,424 slots by dividing
+its 32-pixel groups into eights; the 61,888,000-slot residual bin does
+not need a proof. This is a conditional scheduling bound, not a second
+run: the residual includes the 229 failed proofs. The interesting next
+question is how cheaply to group pixels **without** classifying order
+or keeping a second list of full-coverage tickets.
 
 ## Scope
 
