@@ -93,6 +93,7 @@ class Owned {
     memory.peak=0;
   }
   void clear() { by_key.clear(); queue.clear(); next(); }
+  size_t live() const { return sizeof(Owned)+memory.live; }
   void next() {
     memory.peak=memory.live;
     made={}; copies=evictions=bypass=0;
@@ -129,23 +130,14 @@ class Owned {
 
 // The slot and previous-work-set baselines have free retention, not
 // a limit imposed to make a new cache look better.
-struct Stage {
-  std::map<Key,Key> checked;
-  std::set<Key> seen, last, current, outputs;
+struct Recent {
+  std::set<Key> last,current;
   std::map<unsigned,Key> slots, compact;
-  Weight total, slot, recent, compulsory, lifetime, distinct_output, intra, gain, loss;
-  Owned small{1u<<20}, bounded{8u<<20}, carried{8u<<20};
+  Weight slot,recent,intra;
   void frame() {
     if (!current.empty()) { last.swap(current); current.clear(); }
   }
-  void access(unsigned position,Key k,Key baseline,const Blob& payload,size_t amount,unsigned index=~0u) {
-    total.add(amount);
-    auto output=ir::blake3(payload);
-    auto [it,first]=checked.emplace(k,output);
-    require(it->second==output,"unequal bytes across placements");
-    if (first) lifetime.add(amount);
-    if (seen.insert(k).second) compulsory.add(amount);
-    if (outputs.insert(output).second) distinct_output.add(amount);
+  bool visit(unsigned position,Key baseline,size_t amount,unsigned index) {
     auto prev=slots.find(position);
     bool at_slot=prev!=slots.end() && prev->second==baseline;
     if (index!=~0u) {
@@ -159,6 +151,24 @@ struct Stage {
     if (duplicate) intra.add(amount);
     bool residual=!duplicate && !at_slot && !last.contains(baseline);
     if (residual) recent.add(amount);
+    return residual;
+  }
+};
+
+struct Stage : Recent {
+  std::map<Key,Key> checked;
+  std::set<Key> seen,outputs;
+  Weight total,compulsory,lifetime,distinct_output,gain,loss;
+  Owned small{1u<<20}, bounded{8u<<20}, carried{8u<<20};
+  void access(unsigned position,Key k,Key baseline,const Blob& payload,size_t amount,unsigned index=~0u) {
+    total.add(amount);
+    auto output=ir::blake3(payload);
+    auto [it,first]=checked.emplace(k,output);
+    require(it->second==output,"unequal bytes across placements");
+    if (first) lifetime.add(amount);
+    if (seen.insert(k).second) compulsory.add(amount);
+    if (outputs.insert(output).second) distinct_output.add(amount);
+    bool residual=visit(position,baseline,amount,index);
     small.read(k,payload,amount);
     bool reused=bounded.read(k,payload,amount);
     if (residual && reused) gain.add(amount);

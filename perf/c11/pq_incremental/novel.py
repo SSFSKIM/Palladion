@@ -53,7 +53,7 @@ def read(root, name, info, baseline):
             audit(v)
             b=baseline[phase]
             if policy=="direct":
-                for k,expected in (("expanded","draws"),("tiles","grid"),("local","local"),
+                for k,expected in (("expanded","draws"),("tiles","tiles"),("local","local"),
                                    ("same","same"),("unchanged","unchanged"),("holds","hold")):
                     check(v[k]==b[expected],(name,phase,k,v[k],b[expected]))
                 check(v["frames"]+v["unchanged"]+v["holds"]==b["positions"],name)
@@ -69,11 +69,16 @@ def read(root, name, info, baseline):
 
 def totals(table):
     indexed={}
-    names=set()
+    with Path(__file__).with_name("description_inputs.tsv").open() as f:
+        expected={(r["shot"],phase,policy,stage) for r in csv.DictReader(f,delimiter="\t")
+                  if r["shot"]!="zoom" for phase in ("cold","revision")
+                  for policy in ("direct","unique") for stage in ("stroke","flat")}
     for row in csv.DictReader(table,delimiter="\t"):
         if row["name"]=="zoom":
             continue
-        names.add(row["name"])
+        token=tuple(row[k] for k in ("name","phase","policy","stage"))
+        check(token in expected,("unexpected or duplicate row",token))
+        expected.remove(token)
         stage=row["stage"]
         for phase in (row["phase"],"both"):
             key=(row["policy"],phase,stage)
@@ -83,7 +88,7 @@ def totals(table):
                     continue
                 old=t.get(k,0)
                 t[k]=max(old,int(value)) if k.endswith("_peak") else old+int(value)
-    check(len(names)==16,names)
+    check(not expected,("missing rows",expected))
     print("policy","phase","stage",*next(iter(indexed.values())),sep="\t")
     for key,v in sorted(indexed.items()):
         print(*key,*v.values(),sep="\t")

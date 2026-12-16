@@ -8,6 +8,8 @@
   of original paths or strips. This is metadata, not the old image.
 - [Ordered matching](order.md): two separated edits need not invalidate
   the slots in between. Includes the full-vs-compact preparation distinction.
+- [Placed geometry novelty](novel.md): cost above existing reuse, before
+  row processing, including bounded copies and worker assignment.
 - [Optional row support](row_support.md): use spare book bytes on conservative
   polygon footprints; price the extra proof against the C11 locality join.
 - [Direct Worker assembly](worker_rows.md): private producer interface and

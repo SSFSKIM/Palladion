@@ -1,13 +1,21 @@
 // Counts only. Scratch keys and independent oracle payloads are not proposed storage.
 #include "worker_input.h"
 #include "realization.h"
+#include "histories.h"
 
 namespace palladion::pq {
 struct Stats {
+  std::unique_ptr<Histories> worker_strokes,worker_edges;
   Stage strokes, edges;
   uint64_t frames{}, expansions{}, loads{}, key_bytes{}, flat_keys{}, active{}, wire{};
   uint64_t misses{}, locals{}, same{}, inactive{}, tiles{}, holds{}, unchanged{};
-  void begin() { ++frames; strokes.frame(); edges.frame(); }
+  void begin(unsigned worker) {
+    ++frames; strokes.frame(); edges.frame();
+    if (worker_strokes) {
+      worker_strokes->frame(worker);
+      worker_edges->frame(worker);
+    }
+  }
   void reset() {
     strokes.reset(); edges.reset();
     frames=expansions=loads=key_bytes=flat_keys=active=wire=0;
@@ -51,7 +59,10 @@ struct Observed : Consumer {
         ++s->expansions;
         s->key_bytes+=bytes;
         if (d.geometry.kind==scene::GeometryRef::Kind::Resource) ++s->loads;
-        if (d.stroke) s->strokes.access(i,key,key,path,draw.path->points().size());
+        if (d.stroke) {
+          s->strokes.access(i,key,key,path,draw.path->points().size());
+          if (s->worker_strokes) s->worker_strokes->observe(i,key,key,path,draw.path->points().size());
+        }
       }
     }
   }
@@ -85,6 +96,7 @@ struct Observed : Consumer {
       for (auto s:on) if (s) {
         ++s->active; s->wire+=v.size(); ++s->flat_keys;
         s->edges.access(i,input,geom,v,segments.size(),j);
+        if (s->worker_edges) s->worker_edges->observe(i,input,geom,v,segments.size(),j);
       }
     }
   }
@@ -100,7 +112,7 @@ void heading() {
   std::cout<<'\n';
 }
 
-void trial(const char* original,const char* edit,int first,int n) {
+void trial(const char* original,const char* edit,int first,int n,unsigned block=0) {
   auto before=std::make_unique<Source>(original);
   require(first>=0 && first<before->opened->duration(),"range");
   if (!n) n=int(before->opened->duration())-first;
@@ -114,6 +126,10 @@ void trial(const char* original,const char* edit,int first,int n) {
     auto src=revision?std::make_unique<Source>(edit):std::move(before);
     std::optional<Key> previous;
     if (revision) { direct.reset(); pruned.reset(); }
+    if (block) {
+      direct.worker_strokes=std::make_unique<Histories>();
+      direct.worker_edges=std::make_unique<Histories>();
+    }
     for (int i=0;i<n;++i) {
       auto f=src->describe(first+i);
       bool hit=revision && f->digest==keys[i];
@@ -129,7 +145,7 @@ void trial(const char* original,const char* edit,int first,int n) {
         require(input.valid(),"outside one-step overlay");
         input.on[0]=&direct;
         if (novel) input.on[1]=&pruned;
-        for (auto s:input.on) if(s) s->begin();
+        for (auto s:input.on) if(s) s->begin(block ? (i/block)%16 : 0);
         if (revision) patch=book.witness(i,input,src->get(),&keys[i],f->digest,16384,c,false,true);
       }
       // Full projection for the independent IR stream check. The spatial
@@ -163,6 +179,12 @@ void trial(const char* original,const char* edit,int first,int n) {
     auto phase=revision?"revision":"cold";
     direct.print(phase,"direct");
     pruned.print(phase,"unique");
+    if (block) {
+      direct.worker_strokes->print(phase,"stroke",block);
+      direct.worker_edges->print(phase,"flat",block);
+      direct.worker_strokes.reset();
+      direct.worker_edges.reset();
+    }
   }
 }
 
@@ -226,6 +248,11 @@ void novelty_controls() {
 
 int main(int argc,char** argv) try {
   if (argc==2 && !std::strcmp(argv[1],"--controls")) palladion::pq::novelty_controls();
+  else if (argc==5 && !std::strcmp(argv[1],"--workers")) {
+    unsigned block=std::stoul(argv[2]);
+    palladion::pq::require(block==1 || block==6,"block");
+    palladion::pq::trial(argv[3],argv[4],0,0,block);
+  }
   else if (argc==3) palladion::pq::trial(argv[1],argv[2],0,0);
   else throw std::runtime_error("pass --controls or ORIGINAL EDIT");
 }
