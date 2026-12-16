@@ -208,6 +208,66 @@ struct WorkerFilm : FilmIO {
     Keys seedKeys;
     std::vector<std::array<float,4>> backgrounds;
 
+    static U slice(U t) { return t/30/27*10 + t%30/3; }
+
+    void write_atlas(scene::Worker& worker,const render::tier0::PathResource& get,
+                     const std::array<bool,100>& used,const std::string& hex,Work& work) {
+        // One geometry per clip. Render in screen order, then stack
+        // complete 192x108 slices vertically in slice-index order.
+        std::vector<U> screen, dest;
+        for (U t=0;t<8100;++t) {
+            U s=slice(t);
+            if (!used[s]) continue;
+            screen.push_back(t);
+            dest.push_back(81*std::count(used.begin(),used.begin()+s,true) + t/30%27*3 + t%3);
+        }
+        const U tiles=U(screen.size());
+        ASSERT_GT(tiles,0u);
+        ASSERT_LE(4*tiles,d.facts().limits.maxTextureExtent);
+        std::ofstream out(root/"atlas.raw",std::ios::binary);
+        direct_rows::LocalRows assembler(pool);
+        ir::Diagnostics diag;
+        B snapshotBytes=0;
+        for (U i=0;i<n;++i) {
+            // Widen BEFORE assembly. Neighbours outside the original
+            // proof may contribute. Charge a second describe and full
+            // current expansion; no old snapshot or decoded pixels.
+            auto f=worker.describe(first+i,1,diag);
+            ASSERT_TRUE(f);
+            ASSERT_EQ(f->digest.hex(),hex.substr(i*64,64));
+            Input input(scene::to_snapshot(*f),get);
+            snapshotBytes+=input.bytes.size();
+            direct_rows::Rows rows;
+            auto patch=assembler.assemble(input.frame.list,screen,rows);
+            ASSERT_EQ(rows.grid,tiles);
+            work.headers+=rows.grid;
+            work.built+=patch.stats.segments;
+            Held held;
+            ASSERT_NO_FATAL_FAILURE(read_picture(d,patch,held,input.bg,rgb));
+            auto bytes=held->bytes();
+            ASSERT_EQ(bytes.size(),(rgb?1024:384)*rows.grid);
+            work.readback+=bytes.size();
+            Raw data(bytes.size());
+            auto copy=[&](U offset,U lines,U stride) {
+                for (U k=0;k<tiles;++k) {
+                    U tile=dest[k];
+                    U start=(tile/3*3*lines + tile%3)*stride;
+                    for (U r=0;r<lines;++r)
+                        std::memcpy(data.data()+offset+start+3*r*stride,
+                                    bytes.data()+offset+(k*lines+r)*stride,stride);
+                }
+            };
+            copy(0,4,rgb?256:64);
+            if (!rgb) copy(tiles*256,2,64);
+            out.write(reinterpret_cast<const char*>(data.data()),data.size());
+            ASSERT_TRUE(out);
+        }
+        out.close();
+        ASSERT_TRUE(out);
+        std::cout << "atlas tiles=" << tiles << " edit descriptions=" << n*2
+                  << " full snapshot bytes=" << snapshotBytes << "\n";
+    }
+
     void deliver(const std::filesystem::path& path,bool seed) {
         const std::string name=seed?"worker-seed":"worker-edit";
         const U parts=U(edges.size()-1);
@@ -227,12 +287,15 @@ struct WorkerFilm : FilmIO {
         Work work;
         Files files;
         std::string hex;
+        const bool slices=std::getenv("PQ_ATLAS")!=nullptr;
+        const bool atlas=slices && !seed;
+        std::array<bool,100> used{};
         PictureReader reader;
         std::unique_ptr<media::ChildProcess> pipe;
-        if (kernels) {
-            ASSERT_TRUE(std::filesystem::create_directory(root/name));
+        if (kernels) ASSERT_TRUE(std::filesystem::create_directory(root/name));
+        if (kernels && !atlas) {
             std::string error;
-            pipe=encoder(segment_path(root/name).string(),width,height,error,clip.rate,edges.at(1),parts,rgb);
+            pipe=encoder(segment_path(root/name).string(),width,height,error,clip.rate,edges.at(1),parts,rgb,slices);
             ASSERT_TRUE(pipe) << error;
             if (!seed) {
                 // All parts are selected in this particular window.
@@ -242,7 +305,7 @@ struct WorkerFilm : FilmIO {
         }
         for (U j=0;j<parts;++j) {
             files.push_back(name+"/"+std::to_string(j)+".mkv");
-            if (kernels && !seed) work.disk+=std::filesystem::file_size(root/original.at(j));
+            if (kernels && !seed && !atlas) work.disk+=std::filesystem::file_size(root/original.at(j));
             for (U i=edges[j];i<edges[j+1];++i) {
                 SCOPED_TRACE(first+i);
                 auto f=worker.describe(first+i,1,diag);
@@ -259,7 +322,7 @@ struct WorkerFilm : FilmIO {
                     if (kernels) staged.push_back(ir::blake3(data));
                 } else {
                     // Traces model the graph but never publish an image.
-                    if (kernels) {
+                    if (kernels && !atlas) {
                         data.resize(frameBytes);
                         ASSERT_TRUE(reader.read(data,staged.at(i))) << "unverified prior picture";
                         work.readerPeak=std::max<B>(work.readerPeak,data.size());
@@ -271,11 +334,15 @@ struct WorkerFilm : FilmIO {
                         d.facts().limits.maxTextureExtent,charges,false,true);
                     ASSERT_TRUE(p) << charges.reason;
                     ASSERT_EQ(p->dirty.size(),expected.at(i));
-                    if (kernels && std::getenv("PQ_SLICE_PROOF")) {
+                    if (atlas || (kernels && std::getenv("PQ_SLICE_PROOF"))) {
                         std::ofstream cells(root/name/(std::to_string(i)+".cells"));
                         for (U t : p->dirty) cells << t << '\n';
                         cells.close();
                         ASSERT_TRUE(cells);
+                    }
+                    if (atlas) {
+                        for (U t : p->dirty) used.at(slice(t))=true;
+                        continue;
                     }
                     direct_rows::Rows rows;
                     auto patch=assembler.assemble(p->selected,p->dirty,rows);
@@ -298,7 +365,9 @@ struct WorkerFilm : FilmIO {
                 }
             }
         }
-        if (kernels) {
+        if (atlas) {
+            ASSERT_NO_FATAL_FAILURE(write_atlas(worker,get,used,hex,work));
+        } else if (kernels) {
             if (!seed) { ASSERT_TRUE(reader.finish()) << "trailing picture or failed decoder"; }
             ASSERT_TRUE(pipe->close()) << pipe->diagnostics();
         }
@@ -312,9 +381,15 @@ struct WorkerFilm : FilmIO {
             original=files;
         } else {
             ASSERT_EQ(charges.attempted,n);
-            check_direct(work,charges,rgb,kernels);
+            if (atlas) {
+                EXPECT_EQ(work.decoderStarts,0u);
+                EXPECT_EQ(work.decoded,0u);
+                EXPECT_GT(work.readback,0u);
+                EXPECT_LT(work.readback,n*frameBytes/4);
+                EXPECT_EQ(work.readback,std::filesystem::file_size(root/"atlas.raw"));
+            } else check_direct(work,charges,rgb,kernels);
         }
-        if (kernels) ASSERT_NO_FATAL_FAILURE(assemble(root,files,name,edges));
+        if (kernels && !atlas) ASSERT_NO_FATAL_FAILURE(assemble(root,files,name,edges));
         std::cout << name << (rgb?" rgba":" nv12") << " book=" << book.used()
                   << " parts=" << parts << " reserved=" << book.bytes() << " keys=" << seedKeys.size()*sizeof(ir::Hash)
                   << " staged=" << staged.size()*sizeof(ir::Hash)
@@ -324,7 +399,7 @@ struct WorkerFilm : FilmIO {
                   << " readback=" << (seed?n*frameBytes:work.readback)
                   << " decoders=" << work.decoderStarts << " readerPeak=" << work.readerPeak
                   << " decoded=" << work.decoded << " disk=" << work.disk
-                  << " pipe=" << n*frameBytes << std::endl;
+                  << " pipe=" << (atlas ? 0 : n*frameBytes) << std::endl;
     }
 
     void run(const std::filesystem::path& dir) {
@@ -335,6 +410,10 @@ struct WorkerFilm : FilmIO {
             ASSERT_EQ(edges,(std::vector<U>{0,12,18})) << "must close the short final part";
         } else {
             ASSERT_EQ(edges,(std::vector<U>{0,6,12,18}));
+        }
+        if (std::getenv("PQ_ATLAS")) {
+            ASSERT_TRUE(kernels);
+            ASSERT_FALSE(std::getenv("PQ_WORKER_CUT"));
         }
         ASSERT_FALSE(ir::self_check()) << "self-check rebuilds full snapshots";
         auto budget=d.frameBudget().used();
@@ -358,6 +437,13 @@ struct WorkerFilm : FilmIO {
             }
             if (seed) { ASSERT_EQ(staged,fresh); }
             else { ASSERT_NE(staged,fresh); }
+            if (std::getenv("PQ_ATLAS") && !seed) {
+                std::ofstream oracle(root/"fresh.sha256");
+                for (auto& h : hashes) oracle << h << '\n';
+                oracle.close();
+                ASSERT_TRUE(oracle);
+                continue; // Verify after the external slice join.
+            }
             const std::string name=seed?"worker-seed":"worker-edit";
             ASSERT_NO_FATAL_FAILURE(verify_flight((root/(name+".mkv")).string(),hashes,clip.rate,rgb));
             std::cout << "verified " << name << " positions=" << n << std::endl;

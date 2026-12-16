@@ -12,7 +12,7 @@ namespace palladion::sparse {
 // The readback sink's FFV1 settings, not a hardware encoder. Use the
 // production pipe, cap threads on shared machines, and refuse overwrite.
 inline auto encoder(const std::string& path, U w, U h, std::string& error,U fps=25,
-                    U framesPerPart=0,U parts=1,bool rgb=false) {
+                    U framesPerPart=0,U parts=1,bool rgb=false,bool atlas=false) {
     std::vector<std::string> args{"-nostdin","-v","error","-xerror","-n","-filter_threads","1",
         "-f","rawvideo","-pix_fmt",rgb?"rgba":"nv12","-s",std::to_string(w)+"x"+std::to_string(h),"-framerate",std::to_string(fps)+"/1"};
     auto tags = media::ffmpegTagArgs();
@@ -20,6 +20,7 @@ inline auto encoder(const std::string& path, U w, U h, std::string& error,U fps=
     args.insert(args.end(),tags.begin(),tags.end());
     args.insert(args.end(),{"-i","pipe:0","-c:v","ffv1","-threads","2","-level","3",
                             "-pix_fmt",rgb?"bgra":"yuv420p"});
+    if (atlas) args.insert(args.end(),{"-slices","100","-slicecrc","1"});
     if (parts>1) {
         // Only inside a newly created private directory: -n alone does not
         // guard the segment muxer's individual outputs. Reset the codec at

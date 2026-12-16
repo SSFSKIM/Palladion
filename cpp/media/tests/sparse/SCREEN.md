@@ -102,3 +102,47 @@ SceneEvaluator snapshots and compare the decoded files. A trace has
 no pixels, no prior-file authorization and no file result.
 
 For the proposed measured producer see [receipt](RECEIPT.md).
+
+## Spatial reuse inside closed FFV1 parts
+
+Private two-stage fixture, **both commands required**. Use the Worker
+build above and a fresh output root without percent signs, on the same
+Linux host. Leave PQ_WORKER_CUT unset. Set PQ_RGBA=1 for RGBA8, or
+unset it for NV12. Do not mix roots. Only use these scripts with the
+complete artifacts from their own trusted test, not arbitrary MKVs.
+
+```sh
+export PQ_WORKER=1 PQ_SCREEN=physics-order PQ_ATLAS=1
+bash cpp/media/tests/sparse/flight.sh lavapipe "$fresh_out"
+python3 -I cpp/media/tests/sparse/slices.py --direct "$fresh_out/lavapipe"
+```
+
+The first stage writes a 100-slice FFV1 v3 seed with checksums, one
+vertical raw atlas of complete slices per edited frame, the screen-cell
+proof and independent dense reference hashes. It does **not** deliver
+the edit. The Worker must widen to whole slices *before* drawing:
+unchanged geometry outside the dirty cells can now contribute. The
+control pays for a second description pass and full current expansion.
+At this fixed size each slice is 3 × 27 cells; one common atlas across
+the whole clip allows a single replacement encode. No seed picture
+is requested as raw input to the edit. The independent seed check
+does decode it.
+
+The second stage reads the raw atlas, pads the rest black and runs
+stock ffmpeg (still encoding a full-sized picture). It combines encoded
+slices from the seed and the replacement only at matching positions,
+keeping the same source for each slice throughout a six-frame part
+because entropy state can carry. It verifies the join after remux
+and checks every decoded picture, including decoding each part alone,
+before linking worker-edit.mkv. It reads the compressed seed several
+times and holds whole compressed streams. The small intermediate muxer
+only supports this pinned one-track fixture and clock. Not a persistence
+or recovery protocol, production sink, general FFV1 implementation or
+timing comparison.
+
+For the independent packet-level control, **instead** unset PQ_ATLAS
+and set PQ_SLICE_PROOF=1 for the ordinary Worker run. Use slices.py
+without --direct on that root with --side 2, 6 or 10. It extracts the
+atlas from a finished edit and compares joined payloads byte-for-byte
+against full re-encodes at that grid. The four-quadrant grid is a losing
+case: every part touches every quadrant.
