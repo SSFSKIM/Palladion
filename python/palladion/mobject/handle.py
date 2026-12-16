@@ -894,17 +894,18 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     file, line = call_site()
     where = f" at {item.site[0]}:{item.site[1]}" if item.site[1] > 0 else ""
     if members:
-        how = ("change its members before the timeline names it; to bring a member on screen at a point of the "
-               "timeline, add it to the collection before then and introduce it there with `Add(x)` or `FadeIn(x)`")
+        how = ("change its members before the first animation of it is made; to bring a member on screen at a "
+               "point of the timeline, add it to the collection before then and introduce it there with `Add(x)` or "
+               "`FadeIn(x)`")
     elif method in _NOT_RECORDED:
         how = _NOT_RECORDED[method]
     elif prop and method not in _RECORDED_AS:
-        how = f"set `mob.{method}` before the timeline names it"
+        how = f"set `mob.{method}` before the first animation of it is made"
     else:
         form = _RECORDED_AS.get(method, f"{method}(...)")
         how = (f"to change it at that point of the timeline, write `mob.animate.{form}` there, or "
                f"`mob.animate(run_time=0).{form}` to change it at once; to change it from the start, edit "
-               "it before the timeline names it")
+               "it before the first animation of it is made")
     raise DiagnosticError(
         "BASE_EDIT_AFTER_TIMELINE",
         f"{what} edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}): "
@@ -916,10 +917,10 @@ _NOT_RECORDED = {
     "visible": ("visible is the authored base for the whole scene, not a change at a point of it: leave it True; "
                 "for an object that appears later, leave it out of the scene's initial `scene.add` (and out of any "
                 "group added there) and introduce it where it comes on with `FadeIn(mob)` or `Add(mob)`; for one that "
-                "goes, write `FadeOut(mob)` there; to change it from the start, set `mob.visible` before the timeline "
-                "names it"),
-    "z_index": "z_index is not interpolated: set it before the timeline names it",
-    "set_z_index": "z_index is not interpolated: set it before the timeline names it",
+                "goes, write `FadeOut(mob)` there; to change it from the start, set `mob.visible` before the first "
+                "animation of it is made"),
+    "z_index": "z_index is not interpolated: set it before the first animation of it is made",
+    "set_z_index": "z_index is not interpolated: set it before the first animation of it is made",
 }
 # Manim's attribute forms (a property assignment): the call `.animate` records for it, as the
 # setter makes it (the setters of the paint's opacity and width reach the handle alone).

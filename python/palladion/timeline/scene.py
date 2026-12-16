@@ -598,7 +598,7 @@ class Scene:
 
         from .compile import wire
 
-        edits.check(self)  # a base edit made after an animation of its family that the timeline plays
+        edits.check(self)  # names a base edit made after an animation of its family that the timeline plays
 
         from palladion.morph.matching import COMPILE
 
