@@ -375,6 +375,8 @@ class _Loop(bake._Loop):
     def _bound(self, run, c, steps, frame):
         if c.bound is run.handle:
             return run.handle, steps
+        if c.bound.play not in self.moves:
+            return super()._bound(run, c, steps, frame)
         return self.transforms[c.bound.play].bind(c.bound, run, steps)
 
     def _held(self, run):
@@ -386,14 +388,25 @@ class _Loop(bake._Loop):
         return None
 
     def _targets(self, targets, origin):
-        remaining = {k: n for k, n in targets.items() if k[0] not in self.private and k[0] not in self.animated}
-        if remaining:
-            run, k = self.current
-            self._refuse_live_object(remaining, run, origin, k)
+        run, k = self.current
+        lo, hi = self.frames[self.index[id(run)]]
+        remaining = {}
         for (nid, prop), node in targets.items():
             orig, _ = self.private.get(nid, (node, None))
-            if orig is not None and id(orig) in self.animated and prop != "translation":
-                raise refused(self.animated[id(orig)][0], f"the play's copies do not yet carry {prop}")
+            if orig is None or nid in self.working.scratch:
+                continue
+            # A window ending at begin only supplies the initial value; it
+            # doesn't need the play to carry that channel on a copy.
+            for it in self.animated.get(id(orig), ()):
+                a, b = bake._frames(self.compiler, it, "the animated subject")
+                if b <= lo or hi <= a:
+                    continue
+                if prop != "translation":
+                    raise refused(it, f"the play's copies do not yet carry {prop}")
+            if nid not in self.private and any(a <= k <= b and nid in ids and it not in self.moves
+                                               for a, b, it, ids in self.plays):
+                remaining[nid, prop] = node
+        self._refuse_live_object(remaining, run, origin, k)
 
     def claim(self, node, prop, fn, frame):
         run, _ = self.current
