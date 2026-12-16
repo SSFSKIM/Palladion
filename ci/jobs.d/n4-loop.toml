@@ -1,0 +1,25 @@
+# C12 N4's frame loop (cpp/render/loop; the plan docs/doperpowers/plans/2026-12-14-p1-c12-n4-frame-loop.md, M1).
+# The model test (pld_loop_model_test) and the trace-device tests carry no gpu label: they run in `unit` and
+# `unit-sanitize` at the model's default state bound. These two jobs are on demand (no group).
+
+[[job]]
+# `tools/gate run n4-loop-thread-sanitize`: the loop's concurrency tests (its engine on the trace device: a scheduler
+# thread, a pool, a thread per stream, completions posted from the layer's thread) under ThreadSanitizer, without the
+# gpu label. The model test is single-threaded (the core has no thread) and stays in `unit` and `unit-sanitize`. A report fails its test (ThreadSanitizer's exit status). From M3 it also
+# carries the jobs' concurrency tests (R9's condition f), and a report from the uninstrumented Rust library is
+# classified, never suppressed silently. Premerge membership is proposed once its time per host is known.
+name = "n4-loop-thread-sanitize"
+hosts = ["mac", "linux"]
+run = "cmake --preset thread-sanitize && cmake --build --preset thread-sanitize --target pld_loop_trace_test ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && ctest --preset thread-sanitize -R '^pld_loop_trace' -LE gpu"
+timeout = 90
+
+[[job]]
+# `tools/gate run n4-loop-model-long`: the model's worlds whose state space does not close under the default bound,
+# explored to closure under a bound of 150 million states (PLD_LOOP_MODEL_STATES; each world prints its states, depth,
+# and closed or BOUNDED). A world still BOUNDED there fails, except those named bounded by design (explored to 20
+# million). Untimed; CPU only.
+name = "n4-loop-model-long"
+hosts = ["linux"]
+needs = ["build"]
+run = "PLD_LOOP_MODEL_STATES=150000000 build/release/cpp/render/loop/pld_loop_model_test"
+timeout = 240

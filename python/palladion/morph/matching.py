@@ -279,6 +279,10 @@ class TransformMatchingShapes(ManimAnimation):
     """Transforms the members of `mobject` into the members of `target_mobject` that have
     the same shape, and fades the rest (the module's docstring)."""
 
+    # The inner morphs and copies declare their presence at hand-over.
+    # An item-time re-key would leave that declaration on the old parts.
+    _requires_authored_family = True
+
     def __init__(self, mobject, target_mobject, transform_mismatches: bool = False,
                  fade_transform_mismatches: bool = False, key_map: dict | None = None, **kwargs):
         what = type(self).__name__

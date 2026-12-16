@@ -3970,7 +3970,7 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
     every planned step clip, whose values the compile does not know yet."""
     if not (pw.stateful or any(d[4] == "play_and_after" for d in drawn)):
         return
-    from palladion.morph import ReplacementTransform, TransformFromCopy
+    from palladion.morph import ReplacementTransform, Transform, TransformFromCopy
 
     reads = _reads(pw.write)
     fn = pw.write.origin if pw.write.origin is not None else pw.fns[0]
@@ -3990,13 +3990,19 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
                        for a, b in ivs):
                 continue
             empty = None
-            kept = _family_ids(tgt) if after else set()  # the remedy reads the target after the play
+            persistent = isinstance(it, Transform)
+            kept = _family_ids(tgt) if after and not persistent else set()
             mine = _drawn_nodes(src, tgt, kept)
             if not any(_takes(r, mine) for r in reads):
                 empty = next((m for m in _pointless(src, kept) if id(m) in pw.write.reached), None)
                 if empty is None:
                     continue
             play = f"{_play(it)}({it.mobject!r}, {it.target_mobject!r}) at {_where(it.site)}"
+            if persistent:
+                when = "after" if after else "during"
+                raise UpdaterRefused(
+                    f"{head} {src!r} {when} {play}. In Manim this updater reads the source's "
+                    "morphed shape, not the target object. This build cannot represent this updater read in any form.")
             if empty is not None:
                 if after:
                     raise UpdaterRefused(

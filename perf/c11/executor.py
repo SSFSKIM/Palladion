@@ -3,12 +3,33 @@ import hashlib
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 if __package__:
     from .evidence import require
 else:
     from evidence import require
+
+
+HOSTS_FILE = Path(__file__).resolve().parents[2] / "ci/hosts.toml"
+PRIMARY = ("mini", "palladion-l4")
+
+
+def pilot_hosts():
+    # Only an explicitly named standby may take a timed node. The gate's
+    # other untimed alternatives are not eligible.
+    with HOSTS_FILE.open("rb") as stream:
+        role = tomllib.load(stream)["host"]["l4"]
+    return (*PRIMARY, *role.get("standby", []))
+
+
+def check_boot(row, validated):
+    # A preemptible machine can return on a different physical GPU with the
+    # same public name, disk and driver. A fresh boot needs a fresh check.
+    if row["host"] not in PRIMARY:
+        require(re.fullmatch(r"[0-9a-f]{64}", row["boot"]) and row["boot"] == validated.get("boot"),
+                "standby boot changed or not validated")
 
 
 def pin(root):
@@ -22,7 +43,7 @@ def pin(root):
 
 
 def launch(env, host, hold, *, validate=False):
-    require(host in ("mini", "palladion-l4") and host == env.get("PALLADION_GATE_MACHINE") and
+    require(host in pilot_hosts() and host == env.get("PALLADION_GATE_MACHINE") and
             hold and hold == env.get("PALLADION_GATE_RUN_ID"), "wrong gate machine or run")
     name = "c11-revision-check" if validate else "c11-revision-time"
     require(name == env.get("PALLADION_GATE_JOB") and (validate or env.get("PALLADION_MEASURE_LOCK_FILE")),
@@ -41,13 +62,21 @@ def launch(env, host, hold, *, validate=False):
     return clean
 
 
+def check_gate(gate, job, host, commit, run_id):
+    """A producer may write its output before the gate can record the node's final state."""
+    require(gate["dirty"] is False and gate["changed_during_run"] is False and not gate["gate_errors"]
+            and host not in gate.get("lost", {}), "gate not clean or machine lost")
+    node, = (x for x in gate["nodes"] if x["job"] == job and x["machine"] == host)
+    require(node["status"] == "pass" and run_id and run_id == gate["run_id"] and commit == gate["commit"],
+            "gate does not match producer")
+
+
 def attest(rows, gate, quiet_run):
     """Only the operator can attest exclusivity after inspecting the booking and logs."""
-    require(gate["dirty"] is False and gate["changed_during_run"] is False and not gate["gate_errors"],
-            "gate not clean")
-    require(quiet_run and quiet_run == gate["run_id"] and rows, "missing isolation attestation")
-    node, = (x for x in gate["nodes"] if x["job"] == "c11-revision-time" and x["machine"] == rows[0]["host"])
-    require(node["status"] == "pass" and all(r["host"] == node["machine"] and r["hold"] == quiet_run
+    require(quiet_run and rows, "missing isolation attestation")
+    host = rows[0]["host"]
+    check_gate(gate, "c11-revision-time", host, rows[0]["commit"], quiet_run)
+    require(all(r["host"] == host and r["hold"] == quiet_run
             and r["commit"] == gate["commit"] for r in rows), "gate does not match takes")
     for row in rows:
         row.update(alone=True, quiet_run=quiet_run)
@@ -62,11 +91,13 @@ def warm_python(root, env):
 
 
 def marker(host):
+    """A take's edge refuses competition (mark.sh --edge, exit 76), never utilization: load left
+    between takes is the sitting's own, and pausing or a threshold here would bias the next take."""
     if host == "mini":
         processes = subprocess.check_output(["ps", "-axo", "comm="], text=True)
         require(not re.search(r"Runner\.Worker|Virtualization\.VirtualMachine|(?:^|/)(tart|lume|anka|qemu-system[^/]*)$",
                               processes, flags=re.MULTILINE), "busy: CI worker or VM")
-    line = subprocess.check_output([str(Path(__file__).resolve().parents[1] / "tools/mark.sh")], text=True).strip()
-    if host == "palladion-l4":
+    line = subprocess.check_output([str(Path(__file__).resolve().parents[1] / "tools/mark.sh"), "--edge"], text=True).strip()
+    if host != "mini":
         require(line.endswith(" apps none") and "gpu ?" not in line, "GPU busy or cannot read users")
     return line

@@ -105,6 +105,13 @@ class MoveAlongPath(ManimAnimation):
     def _handles(self) -> list:
         return [*self.mobjects, self.path]
 
+    def _check_view_operands(self, views):
+        if views[id(self.path)] is not self.path:
+            raise NotImplementedError(
+                f"TRANSFORM_POINTS: MoveAlongPath at {self.site[0]}:{self.site[1]} needs a path's "
+                "points before the morph is baked. Use ReplacementTransform for the earlier play "
+                "and follow its target instead.")
+
     def _plan(self, compiler) -> None:
         """Before the compile emits anything: whether the path's transform, or an
         ancestor's, may change while the move runs (`compiler.may_change_during`), which

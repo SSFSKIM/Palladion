@@ -23,6 +23,7 @@
 #include "palladion/scene/frame_program.h"
 #include "compare.h"
 #include "program.h"
+#include "readers.h"
 #include "writer.h"
 
 namespace palladion::scene {
@@ -43,13 +44,18 @@ eval::EvaluatedNode& node_to_write(const Scene& sc, std::size_t i) { return sc.w
 
 std::uint64_t bits(double v) { return std::bit_cast<std::uint64_t>(v); }
 
+/// Node i of a worker's scene as D19's readers read it (readers.h).
+detail::NodeRef at(const OpenedScene::Impl& o, const Scene& sc, std::uint32_t i) {
+  return {sc.node(i), i, o.inexact.empty() || !o.inexact[i]};
+}
+
 // -- the geometry memo's key (D7, mirror D2c: run_geometry of cpp/eval/src/scene.cpp) -------------
 
 /// The tolerance exponent run_geometry samples a curve at: its world's largest stretch, as there
 /// (a node under a box read in a frame, whose stretch is its locals', is not memoized).
-int curve_exponent(const detail::EvalImpl& e, const eval::NodePrep& p, const eval::EvaluatedNode& n) {
+int curve_exponent(const detail::EvalImpl& e, const eval::NodePrep& p, const detail::NodeRef& n) {
   const double z = p.embedding == schema::Embedding::Screen ? 0.0 : 1.0;
-  const eval::Mat4& linear = n.world;
+  const eval::Mat4& linear = detail::world(n, detail::Reader::E3);
   const double u[3] = {linear[0], linear[1], z * linear[2]};
   const double v[3] = {linear[4], linear[5], z * linear[6]};
   const double uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2], vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
@@ -82,11 +88,14 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
   if (p.chooses) h.u64(bits(n[P::Choice][0]));
   if (p.morph) h.u64(bits(n[P::MorphProgress][0]));
   if (p.ops.any) h.u64(bits(n[P::TrimStart][0])).u64(bits(n[P::TrimEnd][0])).u64(bits(n[P::DashOffset][0]));
-  if (p.curve) h.u32(std::uint32_t(curve_exponent(*o.e, p, n)));
+  if (p.curve) h.u32(std::uint32_t(curve_exponent(*o.e, p, at(o, sc, i))));
   return h.done();
 }
 
-/// The step's effect as run_geometry writes it, the world bounds made from the node's world.
+/// The step's effect as run_geometry writes it, the world bounds made from the node's world. Row E4
+/// of D19's table: the world is read here as run_geometry reads it, so a hit equals the step run
+/// (effect_difference); for a node whose world is not exact the bounds written are exempt as its
+/// world is, and nothing reads them (no box read exists under the view group, E5).
 void apply(const detail::GeometryEffect& g, const eval::NodePrep& p, eval::EvaluatedNode& n) {
   n.embedding = p.embedding;
   n.domain = p.domain;
@@ -137,8 +146,10 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
 /// full at its instant (`b`), every value by its bits (read_varies_test.cpp's scene_difference,
 /// with every read the full evaluation took compared, taken again or not: a kernel reads them). The
 /// resident scene, which a worker of a package where nothing varies uses at every instant, holds
-/// the first instant's time.
-std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedScene& b, bool resident) {
+/// the first instant's time. Row W10 of D19's table: a node `inexact` names (under a moving view
+/// group, no read node) is exempt in exactly its world, world bounds and stroke scale.
+std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedScene& b, bool resident,
+                             const std::vector<char>& inexact) {
   auto bits = [](const auto& x, const auto& y) {
     return x.size() == y.size() && std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0;
   };
@@ -149,13 +160,15 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
   for (std::size_t i = 0; i < count; ++i) {
     const eval::EvaluatedNode &x = a.node(std::uint32_t(i)), &y = b.nodes[i];
     const std::string at = "node " + std::to_string(i) + ": ";
+    const bool exempt = !inexact.empty() && inexact[i];
     for (std::size_t k = 0; k < eval::kPropertyCount; ++k)
       if (!bits(x.properties[k], y.properties[k])) return at + "property " + std::to_string(k);
-    if (!bits(x.world, y.world) || !bits(x.local, y.local)) return at + "transform";
-    if (x.visible != y.visible || !same(x.opacity, y.opacity) || !same(x.stroke_scale, y.stroke_scale))
+    if ((!exempt && !bits(x.world, y.world)) || !bits(x.local, y.local)) return at + "transform";
+    if (x.visible != y.visible || !same(x.opacity, y.opacity) || (!exempt && !same(x.stroke_scale, y.stroke_scale)))
       return at + "paint";
     if (x.embedding != y.embedding || x.domain != y.domain) return at + "embedding";
-    if (!same_bounds(x.bounds, y.bounds) || !same_bounds(x.local_bounds, y.local_bounds)) return at + "bounds";
+    if ((!exempt && !same_bounds(x.bounds, y.bounds)) || !same_bounds(x.local_bounds, y.local_bounds))
+      return at + "bounds";
     if (x.geometry.kind != y.geometry.kind || x.geometry.resource != y.geometry.resource ||
         !x.geometry.path != !y.geometry.path)
       return at + "geometry";
@@ -215,10 +228,11 @@ struct Worker::State {
   std::uint32_t steps = 0;
 
   bool time_steps = false;
+  bool stretch_bound = true;
 
   State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
       : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o),
-        time_steps(options.time_steps) {
+        time_steps(options.time_steps), stretch_bound(options.stretch_bound) {
     memos.geometry.bound(options.memo_entries, options.memo_bytes);
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
     memos.cut.bound(options.memo_entries, options.memo_bytes);
@@ -423,7 +437,9 @@ Worker::StateParts Worker::state_parts() const {
   auto kept_bytes = [&](const detail::Kept& k) {
     out.slots += k.nodes.capacity() * sizeof(detail::Kept::Node) + k.dirty.capacity() + k.moved.capacity() +
                  k.identity.capacity() * sizeof(ir::Hash) + k.local_at.capacity() * sizeof(std::uint64_t) +
-                 k.movers.capacity() * sizeof(detail::Kept::Placed);
+                 k.movers.capacity() * sizeof(detail::Kept::Placed) +
+                 k.node_stretches.capacity() * sizeof(detail::Kept::NodeStretch) +
+                 k.plains.capacity() * sizeof(detail::PlainForm);
     out.lists += k.pieces.capacity() * sizeof(detail::Kept::Piece) + k.groups.capacity() * sizeof(ir::Hash) +
                  k.leaves.capacity() * sizeof(std::vector<ir::Hash>);
     for (const std::vector<ir::Hash>& l : k.leaves) out.lists += l.capacity() * sizeof(ir::Hash);
@@ -451,7 +467,7 @@ Worker::StateParts Worker::state_parts() const {
   kept_bytes(s_->none);
   const detail::Varies::Scratch& x = s_->scratch;
   out.fixed += x.properties.capacity() * sizeof(std::uint32_t) + x.transform.capacity() + x.paint.capacity() +
-               x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
+               x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
                s_->rerun.capacity() * sizeof(std::uint32_t);
   out.owned_nodes = s_->o.owned.size();
   out.draw_slots = s_->o.draw_slots;
@@ -521,10 +537,12 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
       scenes.push_back(ss ? ss->view.get() : &resident);
       kept.push_back(ss ? &ss->kept : &s.none);
     }
+    std::vector<EvaluatedScene> full;  // under the self-check: each scene's full evaluation
     if (ir::self_check())
       for (std::size_t k = 0; k < m; ++k)
-        if (const std::string d =
-                scene_difference(*scenes[k], o.resident.nodes.size(), o.e->evaluate(times[k]), scenes[k] == &resident);
+        if (const std::string d = scene_difference(*scenes[k], o.resident.nodes.size(),
+                                                   full.emplace_back(o.e->evaluate(times[k])), scenes[k] == &resident,
+                                                   o.inexact);
             !d.empty())
           defect(frame, shutter_steps,
                  "the scene of shutter step " + std::to_string(k) + " differs from the full evaluation at " +
@@ -541,6 +559,8 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     ctx.leaves = &s.leaves;
     ctx.check = ir::self_check();
     ctx.time = s.time_steps;
+    ctx.stretch_bound = s.stretch_bound;
+    ctx.full = full;
     detail::Writer w(o, scenes, times, ctx);
     auto d = w.run(s.scene);
     for (const auto& [node, time] : w.unresolved()) {
