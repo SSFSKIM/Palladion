@@ -41,6 +41,7 @@ from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node
 from palladion.core.nodes import FromCurrent
 from palladion.core import timing as T
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
@@ -2969,6 +2970,10 @@ class Compiler(PresenceMixin):
                 value = components(end(value), p.components)
             except (TypeError, ValueError, AttributeError, ArithmeticError):
                 return None  # a value that needs the engine's state, not numbers
+            except DiagnosticError:
+                if not exprs:
+                    raise
+                return None  # an end that reads an expression it was given as a number
             if value is None:
                 return None
         return value

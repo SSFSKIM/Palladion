@@ -362,6 +362,10 @@ def _end_of(compiler, w, node, prop, exprs: bool = False):
             value = components(end(value), k)
         except (TypeError, ValueError, AttributeError, ArithmeticError):
             return None, found
+        except DiagnosticError:
+            if not exprs:
+                raise
+            return None, found  # an end that reads an expression it was given as a number
         if value is None:
             return None, found
     return value, found
