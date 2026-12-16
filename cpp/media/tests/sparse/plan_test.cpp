@@ -34,6 +34,10 @@ TEST(SparsePlan, DoesNotAllocateAnOversizedPatch) {
     std::vector<U> ids;
     for (U i = 0; i < 32; ++i) ids.push_back(i);
     EXPECT_EQ(plan(l, 128, 128, 128, ids).route, Route::Patch);
+    l.maxDispatch[1] = 16; // paint needs 16 groups, word scatter needs 32
+    EXPECT_EQ(route(l, 128, 128, 128, ids, Sink::Scatter), Route::Dense);
+    EXPECT_EQ(plan(l, 128, 128, 128, ids).route, Route::Patch);
+    l.maxDispatch[1] = 65535;
     ids.push_back(32);
     EXPECT_EQ(plan(l, 128, 128, 128, ids).route, Route::Dense);
     l.maxTextureExtent = 127;

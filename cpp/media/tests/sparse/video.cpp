@@ -97,7 +97,7 @@ void publish(Device& d, Scene s, Saved& base, int denseEdit = -1) {
     if (denseEdit < 0) std::cout << "base RGBA8=" << B(s.w)*s.h*4 << " derived_budget_used=" << d.derivedBudget().used() << '\n';
 }
 
-void convert(Device& d, Scene s, U edit, const Saved& base, Result& out) {
+void convert(Device& d, Scene s, U edit, const Saved& base, Result& out, Saved* retain = nullptr) {
     const auto ids = s.changes(edit);
     const Plan p = plan(d.facts().limits,s.w,s.h,s.pitch,ids);
     const bool patch = edit != 0;
@@ -105,6 +105,11 @@ void convert(Device& d, Scene s, U edit, const Saved& base, Result& out) {
     const U n = U(ids.size());
     const B dirBytes = p.rank.size()*sizeof(Rank), idBytes = n*sizeof(U);
     enum : U { Base, Words, Y, UV, YRead, UVRead, Strip, RankStream, TileStream };
+    if (retain) {
+        ASSERT_FALSE(patch);
+        *retain = d.product(d.derivedBudget(),{{SlotKind::Bytes,s.size(),{},"NV12"}},"immutable words");
+        ASSERT_EQ((*retain)->state(),ProductState::Empty) << (*retain)->refusal();
+    }
     PassGraph g;
     g.slots = {{.own=Ownership::SharedDerived,.kind=SlotKind::Texture,.texture=base->component(0).texture},
                {.memory=Memory::Readback,.key=Words,.bytes=s.size(),.texture={}},
@@ -112,6 +117,11 @@ void convert(Device& d, Scene s, U edit, const Saved& base, Result& out) {
                {.kind=SlotKind::Texture,.key=UV,.texture={Format::RG8Unorm,s.w/2,s.h/2,1,1,1,kTexStorage|kTexCopySrc}},
                {.memory=Memory::Readback,.key=YRead,.bytes=B(s.w)*s.h,.texture={}},
                {.memory=Memory::Readback,.key=UVRead,.bytes=B(s.w)*s.h/2,.texture={}}};
+    const U coldCopy = U(g.slots.size());
+    if (retain) {
+        g.slots[Words] = {.own=Ownership::SharedDerived,.produced=true,.bytes=s.size(),.texture={}};
+        g.slots.push_back({.memory=Memory::Readback,.key=coldCopy,.bytes=s.size(),.texture={}});
+    }
     auto pass = [&](PassKind kind, std::initializer_list<UseDecl> uses) {
         g.passes.push_back({kind,U(g.uses.size()),U(uses.size())});
         g.uses.insert(g.uses.end(),uses);
@@ -131,6 +141,7 @@ void convert(Device& d, Scene s, U edit, const Saved& base, Result& out) {
         else g.uses.push_back({Words,ReadWrite,kStageCompute});
         g.passes.push_back({PassKind::Compute,first,U(g.uses.size())-first});
     }
+    if (retain) pass(PassKind::Copy,{{Words,Read,kStageCopy},{coldCopy,Write,kStageCopy}});
     pass(PassKind::Copy,{{Y,Read,kStageCopy},{YRead,Write,kStageCopy}});
     pass(PassKind::Copy,{{UV,Read,kStageCopy},{UVRead,Write,kStageCopy}});
     g.lists = {{0,U(g.passes.size())}};
@@ -138,6 +149,7 @@ void convert(Device& d, Scene s, U edit, const Saved& base, Result& out) {
     Bindings bind;
     bind.slots.resize(g.slots.size());
     bind.slots[Base].product = base;
+    if (retain) bind.slots[Words].product = *retain;
     auto paint = d.computePipeline({sh::paint(),"materialize","patch"});
     auto words = d.computePipeline({sh::reader(),"csBuffer","NV12 buffer"});
     auto planes = d.computePipeline({sh::reader(),"csPlanes","NV12 planes"});
@@ -184,13 +196,14 @@ void convert(Device& d, Scene s, U edit, const Saved& base, Result& out) {
         }
         e->end();
     }
+    if (retain) ASSERT_TRUE(list->copy(index++,0,0,s.size()));
     ASSERT_TRUE(list->copy(index++,0,0,B(s.w)*s.h,0,s.w));
     ASSERT_TRUE(list->copy(index++,0,0,B(s.w)*s.h/2,0,s.w));
     ASSERT_TRUE(list->end()) << rec->refusal();
     rec->onSegment([&](SegmentEvent& event) {
         if (event.completion().outcome != Outcome::Completed) return;
         for (U slot : {Words,YRead,UVRead}) {
-            const auto b = rec->readback(slot);
+            const auto b = rec->readback(retain && slot == Words ? coldCopy : slot);
             auto& bytes = slot == Words ? out.buffer : out.planes;
             bytes.insert(bytes.end(),b.begin(),b.end());
         }
@@ -203,6 +216,7 @@ void convert(Device& d, Scene s, U edit, const Saved& base, Result& out) {
               << " draw_ids=" << idBytes << " nv12_active=" << B(s.w)*s.h*3/2 << " pitched=" << s.size()
               << " both_with_readbacks_reserved=" << a.frame->reserved() << '\n';
     a.frame->release();
+    if (retain) ASSERT_EQ((*retain)->state(),ProductState::Complete);
     ASSERT_EQ(out.buffer.size(),s.size());
     ASSERT_EQ(out.planes.size(),B(s.w)*s.h*3/2);
 }
@@ -216,26 +230,42 @@ void equal_bytes(const char* dest, const Bytes& got, const Bytes& want) {
     }
 }
 
-TEST(SparseVideo, BothNativeLayoutsAgainstTodaysConverter) {
-    PLD_GPU_OPEN(d,tk::options());
-    const bool kernels = tk::runsKernels(*d);
+void open_reference(Device& d, std::unique_ptr<rhi::Device>& oracle, std::atomic<U>& errors) {
+    const bool kernels = tk::runsKernels(d);
     // The locked CPU Vulkan driver lacks RHI's required samples.4x.
     // It checks selection against dense N2, not the production converter.
     const bool software = tk::executor() == "lavapipe";
-    if (kernels) ASSERT_TRUE(d->validationState().api);
-    std::atomic<U> errors{0};
-    std::unique_ptr<rhi::Device> oracle;
+    if (kernels) ASSERT_TRUE(d.validationState().api);
     if (kernels && !software) {
         const bool metal = tk::executor() == "metal";
-        if (metal) ASSERT_TRUE(d->validationState().shader);
+        if (metal) ASSERT_TRUE(d.validationState().shader);
         rhi::DeviceOptions opts;
         opts.validation = true;
         opts.onError = [&](const char* m) { ++errors; std::cerr << m << '\n'; };
         oracle = rhi::createDevice(metal ? rhi::Backend::Metal : rhi::Backend::Vulkan,opts);
         ASSERT_TRUE(oracle);
         ASSERT_TRUE(oracle->caps().validation);
-        ASSERT_EQ(oracle->caps().adapter,d->facts().adapter);
+        ASSERT_EQ(oracle->caps().adapter,d.facts().adapter);
     }
+}
+
+void fresh(Device& d, rhi::Device* oracle, Scene s, U edit, Result& want) {
+    if (oracle) {
+        ASSERT_NO_FATAL_FAILURE(ordinary(*oracle,s,edit,want));
+    } else {
+        ASSERT_EQ(tk::executor(),"lavapipe");
+        Saved dense;
+        ASSERT_NO_FATAL_FAILURE(publish(d,s,dense,int(edit)));
+        ASSERT_NO_FATAL_FAILURE(convert(d,s,0,dense,want));
+    }
+}
+
+TEST(SparseVideo, BothNativeLayoutsAgainstTodaysConverter) {
+    PLD_GPU_OPEN(d,tk::options());
+    const bool kernels = tk::runsKernels(*d);
+    std::atomic<U> errors{0};
+    std::unique_ptr<rhi::Device> oracle;
+    ASSERT_NO_FATAL_FAILURE(open_reference(*d,oracle,errors));
     U compared = 0;
     for (Scene s : {Scene{516,34,544},Scene{1920,1080,1920},Scene{3840,2160,4096}}) {
         ASSERT_EQ(plan(d->facts().limits,s.w,s.h,s.pitch,{}).route,Route::Dense);
@@ -251,13 +281,7 @@ TEST(SparseVideo, BothNativeLayoutsAgainstTodaysConverter) {
             ASSERT_NO_FATAL_FAILURE(convert(*d,s,edit,base,got));
             if (kernels) {
                 Result want;
-                if (software) {
-                    Saved dense;
-                    ASSERT_NO_FATAL_FAILURE(publish(*d,s,dense,int(edit)));
-                    ASSERT_NO_FATAL_FAILURE(convert(*d,s,0,dense,want));
-                } else {
-                    ASSERT_NO_FATAL_FAILURE(ordinary(*oracle,s,edit,want));
-                }
+                ASSERT_NO_FATAL_FAILURE(fresh(*d,oracle.get(),s,edit,want));
                 equal_bytes("buffer",got.buffer,want.buffer);
                 equal_bytes("planes",got.planes,want.planes);
                 if (!edit) cold = std::move(want);
@@ -274,7 +298,133 @@ TEST(SparseVideo, BothNativeLayoutsAgainstTodaysConverter) {
     EXPECT_EQ(errors.load(),0u);
     EXPECT_TRUE(tk::noErrors(*d));
     if (kernels) EXPECT_EQ(compared,13u);
-    if (kernels && !HasFailure()) std::cout << (software ? "dense N2" : "production RHI")
+    if (kernels && !HasFailure()) std::cout << (tk::executor() == "lavapipe" ? "dense N2" : "production RHI")
         << ": both layouts equal fresh on " << compared << " frames, validated\n";
+}
+
+// Buffer layout only. One complete copy even for A -> A, no dependency on
+// an encoder retaining any previous frame in a recycled surface.
+void scatter(Device& d, Scene s, U edit, const Saved& source, Bytes& result) {
+    ASSERT_EQ(source->state(),ProductState::Complete);
+    ASSERT_EQ(source->component(0).bytes,s.size());
+    const auto ids = s.changes(edit);
+    const U n = U(ids.size());
+    const auto& limits = d.facts().limits;
+    ASSERT_EQ(route(limits,s.w,s.h,s.pitch,ids,Sink::Scatter),n ? Route::Patch : Route::Dense);
+    const B idBytes = n*sizeof(U);
+    using Layout = sh::push::scatter::g;
+    static_assert(Layout::size == sizeof(Reader) && Layout::offset::ids == offsetof(Reader,directory) &&
+                  Layout::offset::strip == offsetof(Reader,strip) && Layout::offset::nv12 == offsetof(Reader,nv12));
+    PassGraph g;
+    g.slots = {{.own=Ownership::SharedDerived,.bytes=s.size(),.texture={}},
+               {.memory=Memory::Readback,.key=1,.bytes=s.size(),.texture={}}};
+    g.uses = {{0,Read,kStageCopy},{1,Write,kStageCopy}};
+    g.passes = {{PassKind::Copy,0,2}};
+    if (n) {
+        g.slots.push_back({.memory=Memory::Stream,.key=2,.bytes=idBytes,.texture={}});
+        g.slots.push_back({.kind=SlotKind::Texture,.key=3,.texture=rgba(64,4*n)});
+        g.uses.insert(g.uses.end(),{{2,Read,kStageCompute},{3,Write,kStageCompute},
+                                    {2,Read,kStageCompute},{3,Read,kStageCompute},{1,Write,kStageCompute}});
+        g.passes.push_back({PassKind::Compute,2,2});
+        g.passes.push_back({PassKind::Compute,4,3});
+    }
+    g.lists = {{0,U(g.passes.size())}};
+    g.segments = {{0,1}};
+    Bindings b;
+    b.slots.resize(g.slots.size());
+    b.slots[0].product = source;
+    auto paint = d.computePipeline({sh::paint(),"materialize","patch"});
+    auto update = d.computePipeline({sh::scatter(),"csScatter","replace cells"});
+    ASSERT_TRUE(paint && update);
+    auto a = d.admit(d.frameBudget(),d.need(g));
+    ASSERT_TRUE(a.frame) << a.what;
+    if (n) {
+        auto dst = a.frame->stream(2,idBytes);
+        ASSERT_GE(dst.size(),idBytes);
+        std::memcpy(dst.data(),ids.data(),idBytes);
+    }
+    auto rec = d.record(a.frame,g,b);
+    auto* list = rec->list(0);
+    ASSERT_TRUE(list) << rec->refusal();
+    ASSERT_TRUE(list->copy(0,0,0,s.size()));
+    if (n) {
+        auto* e = list->compute(1);
+        ASSERT_TRUE(e);
+        const Paint draw{e->address(0),64,4*n,s.cols(),edit,e->handle(1)};
+        e->dispatch(paint.get(),&draw,sizeof draw,8,(n+1)/2);
+        e->end();
+        e = list->compute(2);
+        ASSERT_TRUE(e);
+        Reader r = constants(s,false);
+        r.directory = e->address(0); // the scatter module binds the tile IDs here
+        r.strip = e->handle(1);
+        r.nv12 = e->address(2);
+        e->dispatch(update.get(),&r,sizeof r,1,n);
+        e->end();
+    }
+    ASSERT_TRUE(list->end()) << rec->refusal();
+    rec->onSegment([&](SegmentEvent& event) {
+        if (event.completion().outcome != Outcome::Completed) return;
+        const auto bytes = rec->readback(1);
+        result.assign(bytes.begin(),bytes.end());
+    });
+    const SegmentRef ref{rec,0};
+    const auto serial = d.submit({&ref,1});
+    ASSERT_NE(serial,0u) << rec->refusal();
+    ASSERT_EQ(d.wait(serial).outcome,Outcome::Completed);
+    std::cout << "scatter edit=" << edit << " tiles=" << n << " copy=" << s.size()
+              << " reserved=" << a.frame->reserved() << '\n';
+    a.frame->release();
+    ASSERT_EQ(result.size(),s.size());
+}
+
+TEST(SparseVideo, OnlyPitchedNv12SurvivesAcrossBufferEdits) {
+    PLD_GPU_OPEN(d,tk::options());
+    const bool kernels = tk::runsKernels(*d);
+    std::atomic<U> errors{0};
+    std::unique_ptr<rhi::Device> oracle;
+    ASSERT_NO_FATAL_FAILURE(open_reference(*d,oracle,errors));
+    U compared = 0;
+    for (Scene s : {Scene{516,34,544},Scene{1920,1080,1920},Scene{3840,2160,4096}}) {
+        Saved nv;
+        Result cold;
+        std::weak_ptr<Product> old;
+        {
+            Saved rgba;
+            ASSERT_NO_FATAL_FAILURE(publish(*d,s,rgba));
+            old = rgba;
+            ASSERT_NO_FATAL_FAILURE(convert(*d,s,0,rgba,cold,&nv));
+        }
+        ASSERT_TRUE(old.expired());
+        if (kernels) {
+            Result want;
+            ASSERT_NO_FATAL_FAILURE(fresh(*d,oracle.get(),s,0,want));
+            equal_bytes("cold",cold.buffer,want.buffer);
+        }
+        std::cout << "held NV12=" << nv->component(0).bytes << " derived_charge=" << d->derivedBudget().used() << '\n';
+        std::vector<U> edits{2,1,0,1};
+        if (s.h == 1080) edits.push_back(3);
+        if (s.h == 2160) edits = {3,0};
+        for (U edit : edits) {
+            SCOPED_TRACE(::testing::Message() << s.w << " edit=" << edit);
+            Bytes got;
+            ASSERT_NO_FATAL_FAILURE(scatter(*d,s,edit,nv,got));
+            if (!kernels) continue;
+            // Render the entire requested picture separately, after the
+            // candidate finished. Never use the patch path as its oracle.
+            Result want;
+            ASSERT_NO_FATAL_FAILURE(fresh(*d,oracle.get(),s,edit,want));
+            ++compared;
+            EXPECT_EQ(want.buffer != cold.buffer,edit != 0);
+            equal_bytes("scatter",got,want.buffer);
+        }
+    }
+    if (oracle) EXPECT_EQ(oracle->errorCount(),0u);
+    oracle.reset();
+    EXPECT_EQ(errors.load(),0u);
+    if (kernels) EXPECT_EQ(compared,11u);
+    if (kernels && !HasFailure()) std::cout << (tk::executor() == "lavapipe" ? "dense N2" : "production RHI")
+        << ": NV12 scatter equal fresh on " << compared << " requests after 3 cold starts, validated\n";
+    EXPECT_TRUE(tk::noErrors(*d));
 }
 }

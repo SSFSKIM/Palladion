@@ -50,3 +50,23 @@ float3 texel(uint cell, uint x, uint y) {
     return g.base.Load(int3(int(x), int(y), 0)).rgb;
 }""")
 Path(sys.argv[2]).write_text(text)
+
+# The second arm has no directory and no base texture: one group writes
+# the replacement words of one tile after the full NV12 base copy.
+scatter = text[:text.index("// A cell never")] + """
+float3 texel(uint cell, uint x, uint y) {
+    return g.strip.Load(int3(x % 64, 4 * cell + (y & 3), 0)).rgb;
+}
+
+""" + text[text.index("// One thread per 4x2 block:"):]
+scatter = change(scatter, "uint2* directory;", "uint* ids;")
+scatter = change(scatter, "[numthreads(16, 8, 1)]", "[numthreads(16, 2, 1)]")
+scatter = change(scatter, "void csBuffer", "void csScatter")
+scatter = change(scatter, "    uint bx = t.x * 4, by = t.y * 2;", """
+    uint cell = t.y >> 1;
+    uint tile = g.ids[cell];
+    uint cols = (w + 63) >> 6;
+    uint bx = (tile % cols) * 64 + t.x * 4;
+    uint by = (tile / cols) * 4 + (t.y & 1u) * 2;""")
+scatter = change(scatter, "    uint cell = locate(bx, by);", "")
+Path(sys.argv[3]).write_text(scatter)

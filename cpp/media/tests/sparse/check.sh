@@ -13,3 +13,4 @@ mkdir -p "$out"
 PALLADION_BATTERY_EXECUTORS="$arm" GTEST_FILTER=SparseVideo.* \
     cpp/gpu/testkit/run_battery.sh build/release/bin/pld-sparse-video "$out" | tee "$out/compare.txt"
 grep -Fxq 'production RHI: both layouts equal fresh on 13 frames, validated' "$out/compare.txt"
+grep -Fxq 'production RHI: NV12 scatter equal fresh on 11 requests after 3 cold starts, validated' "$out/compare.txt"
