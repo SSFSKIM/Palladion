@@ -1,7 +1,7 @@
 // Development package pair, colour only, fixed 1-step, FFV1, no daemon.
 #include "picture.h"
 #include "chunks.h"
-#include "history.h"
+#include "support.h"
 #include "previous.h"
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/scene.h"
@@ -32,6 +32,13 @@ struct Package {
         scene.emplace(eval::SceneEvaluator::create(*file,diag).value());
         pq::require(scene->duration()==360 && scene->grid().num()==rate && scene->grid().den()==1,"film");
     }
+    render::tier0::PathResource resource() {
+        return [this](const schema::Hash256& hash) {
+            ir::Hash h;
+            for (U i=0;i<32;++i) h.bytes[i]=hash.bytes()->Get(i);
+            return scene->resource(h).value();
+        };
+    }
     Keys keys(U first,U n) {
         Keys result;
         for (U i=0;i<n;++i) {
@@ -46,18 +53,17 @@ struct Input {
     render::tier0::OverlayLists lists;
     pq::Frame frame;
     std::array<float,4> bg{};
-    Input(Package& src,U pos) {
-        auto bytes=src.scene->snapshot(pos,1,src.diag).value();
-        const auto& s=*flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data());
+    Raw bytes;
+    const schema::FrameSnapshot& snapshot() const {
+        return *flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data());
+    }
+    Input(Package& src,U pos) : bytes(src.scene->snapshot(pos,1,src.diag).value()) {
+        const auto& s=snapshot();
         auto t=s.tier1();
         pq::require(!t || ((!t->draws() || !t->draws()->size()) && (!t->cards() || !t->cards()->size())),"3D");
         const auto rgb=render::tier1::Tier1Pass::background_linear(*s.view());
         std::copy(rgb.begin(),rgb.end(),bg.begin());
-        render::tier0::overlay_lists(s,width,height,[&](const schema::Hash256& hash) {
-            ir::Hash h;
-            for (U i=0;i<32;++i) h.bytes[i]=hash.bytes()->Get(i);
-            return src.scene->resource(h).value();
-        },render::tier0::kFlattenTolerance,lists);
+        render::tier0::overlay_lists(s,width,height,src.resource(),render::tier0::kFlattenTolerance,lists);
         pq::require(lists.steps.size()==1,"shutter");
         frame.list=std::move(lists.steps.front());
         frame.camera=pq::Affine::scale(s.view()->frame_size()->x());
@@ -85,8 +91,8 @@ void verify_flight(const std::string& path,const Files& hashes) {
 
 enum class Arm { Seed, Dense, Book, Decode };
 struct Work {
-    U parts{}, starts{}, written{}, holds{}, fresh{}, same{}, local{}, fromBook{}, missed{};
-    B decoded{}, readback{}, probes{}, disk{}, built{}, attempted{};
+    U parts{}, starts{}, written{}, holds{}, fresh{}, same{}, local{}, missed{};
+    B decoded{}, readback{}, probes{}, disk{}, built{}, originalBytes{};
 };
 
 struct Film {
@@ -99,11 +105,11 @@ struct Film {
     std::vector<U> edges;
     Files original;
     Keys staged;
-    std::vector<U> decodePatches;
-    History history;
-    bool full=false;
+    std::vector<U> decodePatches, supportPatches;
+    pq::Charges charges;
+    pq::SupportBook support;
     Film(Device& dev,U start,U count) : d(dev),first(start),n(count),
-        history(width,height,n,count==360 ? 256ull<<20 : 16ull<<20) {
+        support(width,height,n,4u<<20) {
         pq::require(n%cut==0 && (!kernels || !root.empty()),"cut");
         for (U i=0;i<=n;i+=cut) edges.push_back(i);
     }
@@ -132,51 +138,69 @@ struct Film {
         work.disk+=std::filesystem::file_size(path);
     }
 
-    void draw(Package& before,Package& src,Arm arm,U i,bool equal,const std::string& old,
-              Raw& data,Work& work) {
-        const bool book=arm==Arm::Book && (!kernels || i<history.size());
-        if (arm==Arm::Book && !book) ++work.missed;
-        if (!book && arm!=Arm::Decode) {
-            ASSERT_NO_FATAL_FAILURE(dense(Input(src,first+i),data));
-            ++work.fresh;
-            work.readback+=frameBytes;
-            return;
-        }
-        if (kernels) {
-            if (book) {
-                data=history.get(i);
-                ASSERT_EQ(ir::blake3(data),staged.at(i));
-                ++work.fromBook;
-            } else {
+    void local(const pq::DisplayList& selected,const std::vector<U>& dirty,
+               std::array<float,4> bg,Raw& data,Work& work) {
+        const auto built=pq::fresh(builder,selected);
+        work.built+=built.stats.segments;
+        auto patch=pq::compact(built,dirty);
+        Held held;
+        ASSERT_NO_FATAL_FAILURE(read_picture(d,patch,held,bg));
+        ASSERT_EQ(held->bytes().size(),384*dirty.size());
+        if (kernels) patch_rows(width,height,data,dirty,held->bytes());
+        ++work.local;
+        work.readback+=held->bytes().size();
+    }
+
+    void draw(Package& before,Package& src,Arm arm,U i,const ir::Hash& key,const ir::Hash& target,
+              const std::string& old,Raw& data,Work& work) {
+        if (arm==Arm::Book || arm==Arm::Decode) {
+            // decode() has checked this entire part against the exact seed.
+            // Traces walk graph calls only; no image is published on a trace.
+            if (kernels) {
                 data.resize(frameBytes);
                 std::memcpy(data.data(),old.data()+(i%cut)*frameBytes,frameBytes);
             }
+            if (key==target) { ++work.same; return; }
         }
-        if (equal) { ++work.same; return; }
-        const Input previous(before,first+i), next(src,first+i);
-        pq::Change change;
-        std::optional<pq::Plan> p;
-        if (previous.bg==next.bg)
-            p=pq::decide(previous.frame,{},next.frame,d.facts().limits.maxTextureExtent,false,&change);
-        work.probes+=change.probes;
-        if (!p) {
-            ASSERT_NO_FATAL_FAILURE(dense(next,data));
-            ++work.fresh;
-            work.readback+=frameBytes;
-            return;
+        if (arm==Arm::Book && support.has(i,key,charges)) {
+            auto a=before.scene->snapshot(first+i,1,before.diag).value();
+            auto b=src.scene->snapshot(first+i,1,src.diag).value();
+            work.originalBytes+=a.size();
+            const auto& next=*flatbuffers::GetRoot<schema::FrameSnapshot>(b.data());
+            auto p=support.patch(i,*flatbuffers::GetRoot<schema::FrameSnapshot>(a.data()),next,
+                                 src.resource(),&key,target,d.facts().limits.maxTextureExtent,charges);
+            if (p) {
+                if (p->dirty.empty()) { ++work.same; return; }
+                const auto rgb=render::tier1::Tier1Pass::background_linear(*next.view());
+                ASSERT_NO_FATAL_FAILURE(local(p->selected,p->dirty,{rgb[0],rgb[1],rgb[2],0},data,work));
+                supportPatches.push_back(i);
+                return;
+            }
         }
-        if (p->dirty.empty()) { ++work.same; return; }
-        ASSERT_EQ(p->route,pq::Route::Local);
-        const auto built=pq::fresh(builder,p->selected);
-        work.built+=built.stats.segments;
-        auto patch=pq::compact(built,p->dirty);
-        Held held;
-        ASSERT_NO_FATAL_FAILURE(read_picture(d,patch,held,next.bg));
-        ASSERT_EQ(held->bytes().size(),384*p->dirty.size());
-        if (kernels) patch_rows(width,height,data,p->dirty,held->bytes());
-        if (arm==Arm::Decode) decodePatches.push_back(i);
-        ++work.local;
-        work.readback+=held->bytes().size();
+        // Ordinary decode path expands both full lists. The support path
+        // reaches the stock expansion only on a refusal or a missing entry.
+        const Input next(src,first+i);
+        if (arm==Arm::Book) ++work.missed;
+        if (arm==Arm::Decode) {
+            const Input previous(before,first+i);
+            work.originalBytes+=previous.bytes.size();
+            pq::Change change;
+            std::optional<pq::Plan> p;
+            if (previous.bg==next.bg)
+                p=pq::decide(previous.frame,{},next.frame,d.facts().limits.maxTextureExtent,false,&change);
+            work.probes+=change.probes;
+            if (p) {
+                if (p->dirty.empty()) { ++work.same; return; }
+                ASSERT_EQ(p->route,pq::Route::Local);
+                ASSERT_NO_FATAL_FAILURE(local(p->selected,p->dirty,next.bg,data,work));
+                decodePatches.push_back(i);
+                return;
+            }
+        }
+        ASSERT_NO_FATAL_FAILURE(dense(next,data));
+        if (arm==Arm::Seed) support.add(i,next.snapshot(),key,next.frame.list,charges);
+        ++work.fresh;
+        work.readback+=frameBytes;
     }
 
     void deliver(Package& before,Package& src,const Keys& a,const Keys& keys,Arm arm,
@@ -212,13 +236,14 @@ struct Film {
                 }
             }
             std::string old;
-            if (kernels && arm==Arm::Decode) ASSERT_NO_FATAL_FAILURE(decode(j,old,work));
+            if (kernels && (arm==Arm::Decode || arm==Arm::Book)) ASSERT_NO_FATAL_FAILURE(decode(j,old,work));
             for (U i=edges[j];i<edges[j+1];++i) {
                 SCOPED_TRACE(first+i);
                 if (last+1==i && keys[i]==keys[last]) {
                     ++work.holds;
+                    if (seed) support.hold(i,a[i],charges);
                 } else {
-                    ASSERT_NO_FATAL_FAILURE(draw(before,src,arm,i,a[i]==keys[i],old,data,work));
+                    ASSERT_NO_FATAL_FAILURE(draw(before,src,arm,i,a[i],keys[i],old,data,work));
                 }
                 last=i;
                 ++work.written;
@@ -226,10 +251,6 @@ struct Film {
                 ASSERT_EQ(data.size(),frameBytes);
                 if (seed) {
                     staged.push_back(ir::blake3(data));
-                    if (!full) {
-                        ++work.attempted;
-                        full=!history.append(data);
-                    }
                 }
                 // Keep a vector only for a contiguous, equal-key successor.
                 if (i+1<n && keys[i]==keys[i+1]) {
@@ -251,20 +272,42 @@ struct Film {
         ASSERT_EQ(work.written,work.holds+work.fresh+work.local+work.same);
         ASSERT_EQ(work.parts,seed ? n/cut : n==360 ? 15u : 2u);
         if (arm==Arm::Decode) EXPECT_GT(work.local,0u);
+        if (arm==Arm::Book) {
+            work.probes=charges.probes;
+            ASSERT_EQ(charges.stores,n) << "the old package must supply a validated support record per position";
+            ASSERT_EQ(charges.attempted,n==360?89u:11u);
+            ASSERT_EQ(work.local,charges.attempted);
+            ASSERT_GT(charges.overlaps,0u);
+            ASSERT_GT(charges.changed,0u);
+            ASSERT_LT(charges.overlaps+charges.changed,charges.comparisons);
+        }
         std::cout << "Flight " << name << " starts=" << work.starts << " parts=" << work.parts << " pipe=" << work.written*frameBytes
                   << " held=" << work.holds << " dense=" << work.fresh << " local=" << work.local
                   << " same=" << work.same << " readback=" << work.readback << " probes=" << work.probes
-                  << " localSegments=" << work.built << " book=" << work.fromBook << " miss=" << work.missed
+                  << " localSegments=" << work.built << " oldSnapshots=" << work.originalBytes << " miss=" << work.missed
                   << " disk=" << work.disk << " decoded=" << work.decoded;
-        if (seed) std::cout << " kept=" << history.size() << " bytes=" << history.bytes()
-                            << " attempted=" << work.attempted;
+        if (seed) std::cout << " stored=" << charges.stores << " bytes=" << support.used()
+                            << " reserved=" << support.bytes() << " boxes=" << charges.seed_boxes
+                            << " points=" << charges.seed_points << " hashes=" << charges.hashes;
+        if (arm==Arm::Book) std::cout << " changed=" << charges.changed << " overlap=" << charges.overlaps
+                            << " compared=" << charges.comparisons << " reads=" << charges.reads
+                            << " hashes=" << charges.hashes << " gathered=" << charges.gathered;
         if (kernels) std::cout << " file=" << std::filesystem::file_size(root/(name+".mkv"));
         std::cout << std::endl;
     }
 
     void run(Package& before,Package& after) {
         const auto budget=d.frameBudget().used();
-        const auto a=before.keys(first,n), b=after.keys(first,n);
+        auto checked=[&](Package& src,const char* expected) {
+            auto all=src.keys(0,360);
+            std::string hex;
+            for (auto& key : all) hex+=key.hex();
+            auto digest=curve::sha256({reinterpret_cast<const uint8_t*>(hex.data()),hex.size()});
+            pq::require(curve::to_hex(digest)==expected,"not the C11 ordered key stream");
+            return Keys(all.begin()+first,all.begin()+first+n);
+        };
+        const auto a=checked(before,"1ee5d40ec5e0bff2488436925046a3c126f498c0a86adb64ffc7c66dd8eef4a2");
+        const auto b=checked(after,"4a0fc0417c68769666d88ee6d0612c4566fae7a490ed5d9eb17c66706c6eb228");
         for (U i=0;i<n;++i) {
             const U pos=first+i;
             ASSERT_EQ(a[i]!=b[i],pos>=181 && pos<270) << pos;
@@ -290,6 +333,7 @@ struct Film {
                 fresh.push_back(ir::blake3(data));
             }
             if (edit) {
+                ASSERT_TRUE(changed_locally(staged,fresh,supportPatches));
                 ASSERT_TRUE(changed_locally(staged,fresh,decodePatches)) << "vacuous Flight edit";
             } else {
                 ASSERT_EQ(staged,fresh);
