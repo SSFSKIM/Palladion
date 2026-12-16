@@ -3399,9 +3399,10 @@ def plan(compiler, handles) -> None:
     scene's reached handles, in Manim's update order. A refusal here waits for `emit`, so that
     clause 4's second read, over the animations' clips, comes before it; the declarations
     made before it are taken back."""
-    from . import bake
+    from . import bake, follow_copies
 
     _PLANS.pop(compiler, None)
+    follow_copies.plan(compiler)  # what follows in the updater form other than by add_updater, under copies
     if bake.plan(compiler, handles):  # a `Do` beside an updater: the bake takes every updater, untraced
         return
     items = [it for it in compiler.items if isinstance(it, _UpdaterItem)]
@@ -3767,7 +3768,11 @@ _AXES = "xyz"
 
 
 def _component_names(w: Write, ks) -> str:
-    named = w.node._prop(w.prop).components == 3 and w.prop in ("translation", "scale")
+    return _component_names_of(w.node, w.prop, ks)
+
+
+def _component_names_of(node, prop: str, ks) -> str:
+    named = node._prop(prop).components == 3 and prop in ("translation", "scale")
     return _and([_AXES[k] if named else str(k) for k in sorted(ks)])
 
 
