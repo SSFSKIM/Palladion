@@ -89,6 +89,7 @@ struct Study {
   std::string last;
   int age{};
   uint64_t debt{};
+  unsigned refusals{}, cooldown{};
   int height;
   bool pixels;
   Study(int h, bool check) : height(h), pixels(check) {}
@@ -101,6 +102,7 @@ struct Study {
     rank.reset();
     age = 0;
     recipe = retained = 0;
+    refusals = cooldown = 0;
     debt = 0;
   }
 
@@ -131,7 +133,22 @@ struct Study {
       auto start = now();
       rank.reset();
       patch = {};
-      auto plan = pinned ? decide(pinned->frame, base, current->frame, max_strip, false, &change) : std::nullopt;
+      std::optional<Plan> plan;
+      if (cooldown) {
+        --cooldown;
+        change.reason = "cooldown";
+      } else if (pinned) {
+        plan = decide(pinned->frame, base, current->frame, max_strip, false, &change);
+        // Repeated expensive extent misses: stop probing temporarily.
+        // Only declines work; no admission or output depends on this history.
+        bool costly_miss = !plan && !std::strcmp(change.reason, "extent") &&
+                           change.outline >= 2*(base.tiles.size()/kTileWords);
+        refusals = costly_miss ? refusals+1 : 0;
+        if (refusals == 2) {
+          cooldown = 16;
+          refusals = 0;
+        }
+      }
       // Only prior actual geometry work can bring a refresh forward.
       // Never inspect a fresh build or a rendered sample for this decision.
       if (plan && plan->route == Route::Local && debt >= 8*std::max<uint64_t>(1, base.stats.segments)) {
