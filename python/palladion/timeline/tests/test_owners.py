@@ -3282,7 +3282,8 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
         call = text.splitlines()[err.site[1] - 1].split(" = ", 1)[1]
         fix = str(err).split(O.REMEDY, 1)[1]
         if all(_CONCRETE.match(c + ".") for c in fix[:-1].split("; ")):  # the printed remedy, built as worded
-            names = {k: v for k, v in ns.items() if not k.startswith("_") and hasattr(v, "_submobjects")}
+            names = {k: v for k, v in ns.items()
+                     if not k.startswith("_") and not isinstance(v, type) and hasattr(v, "_submobjects")}
             fixed = _worded_call(err, call, _items_in(ns), names)
             worded.add(label)
         else:  # the rule: its property by hand
