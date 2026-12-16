@@ -14,22 +14,33 @@ Projection at(const Motion& face,double t) {
     return result;
 }
 Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,int y,
-                   int rule,Counts& w) {
+                   int rule,Counts& w,Spatial* pilot=nullptr) {
     vector<Motion> support;
     for(auto& face:tile) {
         w.edges++;
         if(face.box.overlaps(x,y,1)) support.push_back(face);
     }
     vector<double> times{0,1};
-    for(int a=0;a<2;a++) for(int b=0;b<2;b++)
-        events(support,x+a,y+b,{},w,true,&times);
+    for(int a=0;a<2;a++) for(int b=0;b<2;b++){
+        if(!pilot) events(support,x+a,y+b,{},w,true,&times);
+        else {
+            auto& cuts=*pilot->knots((x+a-pilot->c.x)*Spatial::pitch,(y+b-pilot->c.y)*Spatial::pitch);
+            w.lookups+=cuts.size();
+            times.insert(times.end(),cuts.begin(),cuts.end());
+        }
+    }
     w.sorted(int(times.size())-2);
     sort(times.begin(),times.end());
+    if(pilot){
+        times.erase(unique(times.begin(),times.end(),[](double a,double b){return abs(a-b)<1e-10;}),times.end());
+        if(times.size()>5) times={0,.25,.5,.75,1.};
+    }
     vector<Projection> triangles;
     Film sum;
     for(size_t i=1;i<times.size();i++){
         double dt=times[i]-times[i-1];
         if(dt<1e-10) continue;
+        w.panels++;
         for(int node=0;node<rule;node++) {
             double t=times[i-1]+dt*(rule==1?.5:(node==0?.211324865405187:.788675134594813));
             triangles.clear();
@@ -45,14 +56,38 @@ Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,
                 for(int k=0;k<3;k++)
                     normal=normal+face.n[k]*(dot(q,planes.e[k])*face.p[k].z);
                 V geom=cross(face.p[1]-face.p[0],face.p[2]-face.p[0]);
-                if(primitiveSide && geom.z*face.sign>0) normal=normal*(-1);
-                V colour=shade(face.id,normal,view,w);
+                bool back=geom.z*face.sign>0;
+                if(primitiveSide && back) normal=normal*(-1);
+                auto response=support[j].response;
+                V colour=response?response->eval(face.id,normal,view,w,back):shade(face.id,normal,view,w);
                 return Hit{1/dot(q,planes.depth),face.id,colour};
             };
             sum.add(partitioned(triangles,cam,x,y,w,hit),dt/rule);
         }
     }
     return sum;
+}
+
+Film silhouette(Spatial& s,Scene scene,double duration,int x,int y) {
+    int i=(x-s.c.x)*s.pitch,j=(y-s.c.y)*s.pitch;
+    double low=1,high=0;
+    for(int a:{0,s.pitch}) for(int b:{0,s.pitch}){
+        double weight=s.fetch(i+a,j+b).weight;
+        low=min(low,weight);
+        high=max(high,weight);
+    }
+    if(high-low>.25){
+        int count=0;
+        for(auto& face:s.faces){
+            s.w.edges++;
+            count+=face.box.overlaps(x,y,1);
+        }
+        if(count<=8){
+            s.w.areaPixels++;
+            return integrateCell(s.faces,scene,duration,x,y,2,s.w,&s);
+        }
+    }
+    return s.cell(i,j,s.pitch,1);
 }
 
 Image sweptArea(const Crop& c,int f,int rule,Counts& w) {

@@ -119,7 +119,7 @@ void findSpans(Track track,vector<Span>& spans,Counts& w) {
     }
 }
 Film events(const vector<Motion>& faces,double x,double y,V view,Counts& w,bool order,
-            vector<double>* collect=nullptr) {
+            vector<double>* collect=nullptr,bool alsoShade=false) {
     vector<Span> spans;
     for(auto &face:faces) {
         w.edges++;
@@ -152,7 +152,7 @@ Film events(const vector<Motion>& faces,double x,double y,V view,Counts& w,bool 
     }
     if(collect){
         collect->insert(collect->end(),times.begin()+2,times.end());
-        return {};
+        if(!alsoShade) return {};
     }
     w.sorted(int(times.size())-2);
     sort(times.begin(),times.end());
@@ -182,12 +182,16 @@ struct Spatial {
     Counts& w;
     bool valid[extent*extent]={};
     Film cache[extent*extent]={};
+    vector<double>* corners=nullptr;
+    vector<double>* knots(int x,int y) {
+        return corners && !(x%pitch) && !(y%pitch) ? corners+(y/pitch)*(side+1)+x/pitch : nullptr;
+    }
     Film fetch(int x,int y) {
         int i=y*extent+x;
         w.lookups++;
         if(!valid[i]){
             double u=c.x+x/double(pitch),v=c.y+y/double(pitch);
-            cache[i]=events(faces,u,v,camera.view(u,v),w,true);
+            cache[i]=events(faces,u,v,camera.view(u,v),w,true,knots(x,y),true);
             valid[i]=true;
         }
         return cache[i];
@@ -213,8 +217,9 @@ struct Spatial {
     }
 };
 
+using Footprint=Film(*)(Spatial&,Scene,double,int,int);
 Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1,int levels=-1,
-            Policy policy=Policy::direct) {
+            Policy policy=Policy::direct,Footprint refineCell=nullptr) {
     // Negative grid selects adaptive quadrature: pilot at standard 4x,
     // then replace just high-contrast pixels by a full grid.
     auto points=pattern(grid<0?2:grid);
@@ -253,6 +258,8 @@ Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1,i
             }
         }
         Spatial spatial{c,faces,cm,w};
+        array<vector<double>,(side+1)*(side+1)> corners;
+        if(refineCell) spatial.corners=corners.data();
         for(int i=0;i<side*side;i++) {
             auto start=w.total();
             int x=c.x+i%side,y=c.y+i/side;
@@ -289,6 +296,11 @@ Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1,i
                 }
                 return pair{avg,spread};
             };
+            if(refineCell){
+                out[i].film.add(refineCell(spatial,a,hi-lo,x,y),hi-lo);
+                w.charge(i,start);
+                continue;
+            }
             if(levels>=0){
                 auto value=spatial.cell((x-c.x)*Spatial::pitch,(y-c.y)*Spatial::pitch,
                                          Spatial::pitch,levels);
