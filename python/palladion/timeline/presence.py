@@ -574,7 +574,11 @@ class PresenceMixin:
                         evs.append(_Event(1.0 if v else 0.0, self.intervals[id(s.item)], s.edge, s.item, s.index,
                                           span=v))
                         cur = v
-                events[nid].events = evs  # the order's intro and outro read them (`_model_order`)
+                on = next((e for e in events[nid].events if e.value == 1.0), None)
+                # only where the lists bring it on before its fade's own set-up (a later member's): a
+                # fade set up at its play's begin keeps the tree's writes, the same instants
+                if evs and on is not None and self.canonical(evs[0]) != self.canonical(on):
+                    events[nid].events = evs  # the order's intro and outro read them (`_model_order`)
             self.write_presence(targets[nid], events[nid].events, nid in removed)
         drawn = [{id(n) for n in s.drawn} for s in model.steps]
 

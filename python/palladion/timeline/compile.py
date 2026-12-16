@@ -2826,11 +2826,12 @@ class Compiler(PresenceMixin):
             return tuple(_select_end(p, f, v) for f, v in zip(c.finish(cur), c.value(1.0, cur), strict=True))
 
         self._exprs(node.progress(c.prop, own, during=interval, release=True, site=site))
+        self._clip_written(node, c.prop, c.by, lambda cur: tuple(cur))  # released: what it started from
         span = self.core.beat(0, min=0, max=T.Flicks(INT64_MAX), weight=0, label="clean-up", site=site)
         self.core.constrain(interval.end, span.start, lo=0, hi=0, label="clean-up", site=site)
         self.core.constrain(cleanup.end, span.end, lo=0, hi=0, label="clean-up", site=site)
         self._exprs(node.progress(c.prop, kept, during=span, site=site))
-        self._clip_written(node, c.prop, c.by, lambda cur: tuple(c.finish(cur)))
+        self._clip_written(node, c.prop, c.by, lambda cur: tuple(c.finish(cur)))  # one record per clip (`recorded`)
 
     def tween(self, node: Node, prop: str, **kw):
         """A tween on `node` for the animation being compiled, at its author's line.
