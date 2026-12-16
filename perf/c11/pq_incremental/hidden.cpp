@@ -240,7 +240,10 @@ void run() {
   auto bad=field(false);
   bad[0].velocity.r=-250;
   check(!Calendar(bad).accepted,"inverted deformation");
-  bad.resize(limit+1);
+  const Track legal=bad.at(1);
+  bad.assign(limit,legal);
+  check(Calendar(bad).accepted,"capacity boundary");
+  bad.push_back(legal);
   check(!Calendar(bad).accepted,"budget");
 }
 using State=std::bitset<128>;
