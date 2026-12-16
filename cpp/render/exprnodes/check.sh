@@ -242,6 +242,20 @@ void_log() {
     echo "n4-expr: $(basename "$log") could not be marked refused, quarantined or removed: it is no measurement"
   fi
 }
+# guard_clear <artifact> <battery exit>: N3's clearance of one sealed artifact (calibrate_io.h,
+# clear_calibration_guard), once per artifact after a quiet after-read, inside the measure lock; every clearance call
+# of the job is here. The battery passed (0): the full clearance, a refusal of it a named failure (non-zero). The
+# battery failed: the refusal-only clearance, which exposes a recorded negative verdict (refused, 3) and never releases
+# a passing one (that stays pending, 4); its refusal ("no negative verdict for this job") is expected, and the job
+# fails on the battery's own exit.
+guard_clear() {
+  local a=$1 battery=$2
+  if [[ $battery == 0 ]]; then
+    "$bin/graph-calibrate-refit" --guard-clear "$a" >> "$out/n4-expr-guard-clear.log" 2>&1
+  else
+    "$bin/graph-calibrate-refit" --guard-clear --refusal-only "$a" >> "$out/n4-expr-guard-clear.log" 2>&1 || :
+  fi
+}
 # timed <executor> <run> <cases> <artifacts or ""> [VAR=value...]: the guard around one timed battery.
 timed() {
   local executor=$1 run=$2 cases=$3 artifacts=$4
@@ -261,19 +275,16 @@ timed() {
     echo "n4-expr: $executor $run: refused: gpu-quiet after (exit $g; n4-expr-gpu-quiet.log): the run is invalid${artifacts:+, its artifacts marked REFUSED}"
     return 1
   fi
-  # The after-read passed: each sealed artifact takes N3's guard-clear record (bound to its sweep), the order being
-  # before-read, the sitting (its seal and verdicts), after-read, guard-clear, refit; and only when the battery passed
-  # whole, since a verdict is written before the occupancy pair and the sitting's last assertions. Without the record a
-  # sealed sweep reads pending (4) however its verdict went: a failed battery, an after-read refusal (above; refused
-  # there) or an interrupted wrapper leaves none.
+  # The after-read passed: each sealed artifact takes N3's guard-clear record (guard_clear, below), the order being
+  # before-read, the sitting (its seal and verdicts), after-read, guard-clear, refit. Without the record a sealed sweep
+  # reads pending (4) however its verdict went; an after-read refusal (above) or an interrupted wrapper writes none.
   local a
-  if [[ -n $artifacts && $b != 0 ]]; then
-    echo "n4-expr: $executor $run: the battery failed: no guard-clear record is written; its artifacts stay pending"
-  elif [[ -n $artifacts ]]; then
+  if [[ -n $artifacts ]]; then
+    [[ $b == 0 ]] ||
+      echo "n4-expr: $executor $run: the battery failed: refusal-only clearance; a passing verdict stays pending"
     for a in "$artifacts"/calibrate-expr-*.txt; do
       [[ -f $a ]] || continue
-      "$bin/graph-calibrate-refit" --guard-clear "$a" >> "$out/n4-expr-guard-clear.log" 2>&1 ||
-        { echo "n4-expr: $executor $run: $(basename "$a") did not take its guard-clear record (exit $?)"; b=1; }
+      guard_clear "$a" "$b" || { echo "n4-expr: $executor $run: $(basename "$a") did not take its guard-clear record (exit $?)"; b=1; }
     done
   fi
   return $b

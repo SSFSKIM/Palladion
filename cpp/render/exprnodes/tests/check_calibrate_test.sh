@@ -10,7 +10,8 @@
 #   - a quiet run runs CalibrateStampFree, then each artifact's guard-clear (after the after-read passed, the battery
 #     having passed), then the refit, and exits 0 where the refit reads its rows as fitted with
 #     the chain verdict owed (its 6); a refit reading them pending (4) fails the run by name;
-#   - a battery that failed, the after-read quiet: no guard-clear, the artifacts pending, the refit's 4 a named failure;
+#   - a battery that failed, the after-read quiet: the refusal-only clearance alone (a passing verdict stays pending),
+#     the refit's 4 a named failure;
 #   - the first line says whether the run is a rehearsal (PLD_REHEARSAL=1), which calls the same; the last, once, is
 #     the wall time;
 #   - a palladiond lingering in the job's own runtime directory (its --socket's) is the job's own, never refused;
@@ -40,8 +41,12 @@ if [[ ${1-} == --gtest_list_tests ]]; then
 fi'
 stub "$root/build/release/bin/palladiond" ':'
 stub "$root/build/release/bin/graph-calibrate-refit" '
-echo "guard-clear $(basename "$2")" >> "$T/calls"
-[[ $1 == --guard-clear ]] && echo "guard-clear" >> "$2"'
+a=${!#}
+if [[ $2 == --refusal-only ]]; then
+  echo "guard-clear --refusal-only $(basename "$a")" >> "$T/calls"; echo "guard-clear-refusal-only" >> "$a"
+else
+  echo "guard-clear $(basename "$a")" >> "$T/calls"; [[ $1 == --guard-clear ]] && echo "guard-clear" >> "$a"
+fi'
 stub "$root/build/release/cpp/ir/pld-ir" ':'
 stub "$root/build/release/bin/pld-exprnodes-refit" '
 echo "refit $*" >> "$T/calls"
@@ -174,14 +179,16 @@ grep -q "^gpu-quiet after:" "$t/out-failed-after/n4-expr-gpu-quiet.log" || fail 
 [[ $(tail -1 "$t/out-failed-after/calibrate-artifacts/calibrate-expr-tape.evaluate.txt") == "refused when=after rule=R1 "* ]] ||
   fail "failed-after: the artifact's typed record"
 
-# A battery that failed after the seal with the after-read quiet: no guard-clear, so the artifacts stay pending and
-# the refit's 4 fails the run by name.
+# A battery that failed after the seal with the after-read quiet: only the refusal-only clearance (a passing verdict
+# stays pending), and the refit's 4 fails the run by name.
 reset
 : > "$t/calibrate_fails"
 check failed-quiet 1
 [[ $calls == *"battery Check.CalibrateStampFree"*"refit "* ]] || fail "failed-quiet: order: $calls"
-[[ $calls != *"guard-clear"* ]] || fail "failed-quiet: a guard-clear written after a failed battery: $calls"
-[[ $out == *"the battery failed: no guard-clear record is written"* ]] || fail "failed-quiet: the run's line: $out"
+[[ $calls == *"battery Check.CalibrateStampFree"*"guard-clear --refusal-only calibrate-expr-tape.evaluate.txt"*"refit "* ]] ||
+  fail "failed-quiet: no refusal-only clearance: $calls"
+[[ $calls != *"guard-clear calibrate-expr"* ]] || fail "failed-quiet: a full guard-clear after a failed battery: $calls"
+[[ $out == *"the battery failed: refusal-only clearance; a passing verdict stays pending"* ]] || fail "failed-quiet: the run's line: $out"
 [[ $out == *"the sitting's artifacts do not refit to a fitted row (exit 4"* ]] || fail "failed-quiet: the refit's exit: $out"
 
 # The battery's log (the measurement) ends with the refusal, after a newline.

@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <set>
 
 #include "calibrate_sweep.h"
 #include "palladion/graph/check/calibrate_io.h"
@@ -235,16 +236,23 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       const SittingVerdicts verdicts = record_verdicts(artifacts, dir.string(), gpu::DeviceClass::AppleTile, true);
       for (const std::string& l : verdicts.lines) std::printf("%s\n", l.c_str());
       ASSERT_EQ(verdicts.error, "");
-      // The guard's clearance (N3's clear_calibration_guard; the wrapper's graph-calibrate-refit --guard-clear, once
-      // its battery passed and its after-read was quiet). Before it no verdict reads passed: a passing one reads
-      // pending (4). After it, 6; a second clearance is refused by name.
+      // The guard's clearance (N3's clear_calibration_guard; the wrapper's guard_clear after a quiet after-read).
+      // Before it no verdict reads as recorded: every one reads pending (4). The refusal-only clearance (a failed
+      // battery's) takes a refused verdict, which then reads 3, and refuses a passing one; the full clearance (a passing
+      // battery's) takes the passing ones, which then read 6. A second clearance is refused by name.
       std::map<std::string, check::CalibrationState> uncleared;
+      std::set<std::string> refusal_cleared;
       for (const std::string& path : paths) {
         const check::CalibrationStatus st = check::calibration_status(path);
         uncleared[path] = st.state;
-        EXPECT_NE(st.state, check::CalibrationState::ChainOwed) << "uncleared: " << path << " " << st.line();
+        EXPECT_EQ(st.state, check::CalibrationState::Pending) << "uncleared: " << path << " " << st.line();
         std::string ce;
-        ASSERT_TRUE(check::clear_calibration_guard(path, false, &ce)) << path << ": " << ce;
+        if (check::clear_calibration_guard(path, false, &ce, /*refusal_only=*/true)) {
+          refusal_cleared.insert(path);
+          EXPECT_EQ(check::calibration_status(path).state, check::CalibrationState::Refused) << path;
+        } else {
+          ASSERT_TRUE(check::clear_calibration_guard(path, false, &ce)) << path << ": " << ce;
+        }
         EXPECT_FALSE(check::clear_calibration_guard(path, false, &ce)) << path << ": cleared twice";
       }
       std::map<std::string, check::CalibrationState> states;
@@ -254,7 +262,7 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
         states[path] = st.state;
         if (st.state == check::CalibrationState::ChainOwed) {
           owed.push_back(path);
-          EXPECT_EQ(uncleared[path], check::CalibrationState::Pending) << "a passing verdict before its clearance: " << path;
+          EXPECT_FALSE(refusal_cleared.count(path)) << "the refusal-only clearance took a passing verdict: " << path;
         }
         EXPECT_TRUE(st.state == check::CalibrationState::ChainOwed ||
                     (st.state == check::CalibrationState::Refused && !st.reason.empty()))
@@ -314,7 +322,9 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
         for (const std::string& l : v.lines) std::printf("%s\n", l.c_str());
         ASSERT_EQ(v.error, "");
         const std::vector<std::string> bent_paths = calibration_artifact_paths(bent.string());
-        for (const std::string& path : bent_paths) ASSERT_TRUE(check::clear_calibration_guard(path, false, &e)) << e;
+        for (const std::string& path : bent_paths)
+          if (!check::clear_calibration_guard(path, false, &e, /*refusal_only=*/true))
+            ASSERT_TRUE(check::clear_calibration_guard(path, false, &e)) << e;
         for (std::size_t i = 0; i < bent_paths.size(); ++i) {
           const std::string& path = bent_paths[i];
           const check::CalibrationStatus st = check::calibration_status(path);
@@ -429,6 +439,10 @@ TEST(ExprCalibrate, APendingRefusedOrLegacySittingIsNotCalibrated) {
     ASSERT_TRUE(w.close(&e)) << e;
     ASSERT_TRUE(w.verdict(spec.name, graph::Cost{}, "over-charge: a tight point above its bound", std::nullopt, &e)) << e;
   }
+  // A recorded refusal reads pending until a quiet after-read's clearance: the refusal-only one (a failed battery's)
+  // takes it, and it reads refused.
+  EXPECT_EQ(check::calibration_status(path_of("refused")).state, check::CalibrationState::Pending);
+  ASSERT_TRUE(check::clear_calibration_guard(path_of("refused"), false, &e, /*refusal_only=*/true)) << e;
   {
     check::CalibrationArtifactWriter w;
     ASSERT_TRUE(w.open(path_of("preflight"), std::span<const check::NamedSpec>(&spec, 1), &e)) << e;
