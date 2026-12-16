@@ -209,10 +209,12 @@ REWOUND = ("divides.ex", "parallel.ex", "parallel.tp", "uni2980.ex", "uni2980.tp
 # 2.4, 3.0 em, which New Computer Modern does not draw) replace the font's own variant
 # lists as change 4 cuts the other delimiters', each centred on the axis as TeX centres
 # it. \widehat and \widetilde start at cmex10's smallest wide accent: a glyph of their
-# own whose variants are TeX's three widths; TeX takes the widest that is no wider than
-# the base, Typst the first whose measurement reaches the target, so each variant is
-# measured at its successor's width less one unit (the library asks for the base's
-# width without Typst's 0.5 em short fall). Each is placed where TeX sets it, its accent
+# own whose variants are TeX's widths, cmex10's three and, over a base wider than 2 em,
+# msbm10's two (amsfonts.sty's \widehat and \widetilde). TeX takes the widest of a chain
+# that is no wider than the base, Typst the first variant whose measurement reaches the
+# target, so a variant is measured at its successor's width less one unit, and cmex10's
+# widest at the 2 em that hands over to msbm10 (the library asks for the base's width
+# without Typst's 0.5 em short fall). Each is placed where TeX sets it, its accent
 # attachment the centre of its width.
 OWN = {  # glyph: (New Computer Modern glyph drawn, TeX font, position, code point)
     "nleqq": ("uni2266_slash", "msbm10", 0o024, 0xEB00),
@@ -240,12 +242,15 @@ OWN_DELIMITERS = {  # base glyph: [(glyph, New Computer Modern glyph drawn, cmex
     "backslash": [("backslash.big", "backslash.v1", 0o017), ("backslash.Big", "backslash.v2", 0o057),
                   ("backslash.bigg", "backslash.v3", 0o037), ("backslash.Bigg", "backslash.v4", 0o055)],
 }
-OWN_ACCENTS = {  # code point: [(glyph, New Computer Modern glyph drawn, cmex10 position)], narrowest first
-    0xEB12: [("hatwide", "circumflexcmb.h1", 0o142), ("hatwider", "circumflexcmb.h3", 0o143),
-             ("hatwidest", "circumflexcmb.h6", 0o144)],
-    0xEB13: [("tildewide", "tildecomb.h1", 0o145), ("tildewider", "tildecomb.h3", 0o146),
-             ("tildewidest", "tildecomb.h6", 0o147)],
+OWN_ACCENTS = {  # code point: chains of [(glyph, New Computer Modern glyph drawn, position)], narrowest first
+    0xEB12: {"cmex10": [("hatwide", "circumflexcmb.h1", 0o142), ("hatwider", "circumflexcmb.h3", 0o143),
+                        ("hatwidest", "circumflexcmb.h6", 0o144)],
+             "msbm10": [("hatwide.ams", "circumflexcmb.h7", 0o133), ("hatwider.ams", "circumflexcmb.h7", 0o134)]},
+    0xEB13: {"cmex10": [("tildewide", "tildecomb.h1", 0o145), ("tildewider", "tildecomb.h3", 0o146),
+                        ("tildewidest", "tildecomb.h6", 0o147)],
+             "msbm10": [("tildewide.ams", "tildecomb.h7", 0o135), ("tildewider.ams", "tildecomb.h7", 0o136)]},
 }
+AMS_WIDE = 2000  # amsfonts.sty: a base wider than 2 em takes msbm10's chain (1/1000 em)
 # The Type 1 fonts change 9 reads ink boxes from, as TeX Live 2026 ships them.
 PFB_SHA256 = {
     "cmex10": "791b31aa1db8608d0144b3a40fc0fe53383a60f6b00d0e8fd9f06ac4a11df8cb",
@@ -677,29 +682,32 @@ def own_glyphs(font):
             made(glyph, source, "cmex10", code, round(axis - (ht - dp) * 500))
     accents = math_table.MathGlyphInfo.MathTopAccentAttachment
     horizontal = tables.HorizGlyphCoverage.glyphs
-    for point, sizes in OWN_ACCENTS.items():
-        widths = []
-        for glyph, source, code in sizes:
-            wd, _, _ = made(glyph, source, "cmex10", code)
-            widths.append(round(wd * 1000))
-            record = copy.deepcopy(accents.TopAccentAttachment[0])
-            record.Value = round(wd * 500)
-            accents.TopAccentCoverage.glyphs.append(glyph)
-            accents.TopAccentAttachment.append(record)
-        construction = copy.deepcopy(tables.HorizGlyphConstruction[horizontal.index(sizes[0][1].split(".")[0])])
+    for point, chains in OWN_ACCENTS.items():
+        sizes = []  # (glyph, measurement): the note of 9
+        for k, (tex, chain) in enumerate(chains.items()):
+            widths = []
+            for glyph, source, code in chain:
+                wd, _, _ = made(glyph, source, tex, code)
+                widths.append(round(wd * 1000))
+                record = copy.deepcopy(accents.TopAccentAttachment[0])
+                record.Value = round(wd * 500)
+                accents.TopAccentCoverage.glyphs.append(glyph)
+                accents.TopAccentAttachment.append(record)
+            last = AMS_WIDE if k + 1 < len(chains) else widths[-1]
+            sizes += [(g, widths[i + 1] - 1 if i + 1 < len(chain) else last) for i, (g, _, _) in enumerate(chain)]
+        first = chains["cmex10"][0]
+        construction = copy.deepcopy(tables.HorizGlyphConstruction[horizontal.index(first[1].split(".")[0])])
         construction.GlyphAssembly = None
         template = construction.MathGlyphVariantRecord[0]
         construction.MathGlyphVariantRecord = []
-        for i, (glyph, _, _) in enumerate(sizes):
+        for glyph, measurement in sizes:
             record = copy.deepcopy(template)
-            # measured at the next width less one unit, the last at its own (the note of 9)
-            record.VariantGlyph = glyph
-            record.AdvanceMeasurement = widths[i + 1] - 1 if i + 1 < len(sizes) else widths[i]
+            record.VariantGlyph, record.AdvanceMeasurement = glyph, measurement
             construction.MathGlyphVariantRecord.append(record)
         construction.VariantCount = len(sizes)
-        horizontal.append(sizes[0][0])
+        horizontal.append(first[0])
         tables.HorizGlyphConstruction.append(construction)
-        cmap[point] = sizes[0][0]
+        cmap[point] = first[0]
     tables = [t for t in font["cmap"].tables if t.isUnicode() and t.format in (4, 12)]
     assert not any(set(cmap) & set(t.cmap) for t in tables), "a private-use code point the font already maps"
     for table in tables:

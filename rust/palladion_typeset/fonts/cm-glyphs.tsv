@@ -2318,9 +2318,13 @@ PalladionMath-Regular	8844	cmex10	055	\displaystyle \Biggl\backslash
 PalladionMath-Regular	8845	cmex10	142	\displaystyle \widehat{}
 PalladionMath-Regular	8846	cmex10	143	\displaystyle \widehat{abc}
 PalladionMath-Regular	8847	cmex10	144	\displaystyle \widehat{abcd}
-PalladionMath-Regular	8848	cmex10	145	\displaystyle \widetilde{}
-PalladionMath-Regular	8849	cmex10	146	\displaystyle \widetilde{abc}
-PalladionMath-Regular	8850	cmex10	147	\displaystyle \widetilde{abcd}
+PalladionMath-Regular	8848	msbm10	133	\displaystyle \widehat{x+y}
+PalladionMath-Regular	8849	msbm10	134	\displaystyle \widehat{abcde}
+PalladionMath-Regular	8850	cmex10	145	\displaystyle \widetilde{}
+PalladionMath-Regular	8851	cmex10	146	\displaystyle \widetilde{abc}
+PalladionMath-Regular	8852	cmex10	147	\displaystyle \widetilde{abcd}
+PalladionMath-Regular	8853	msbm10	135	\displaystyle \widetilde{x+y}
+PalladionMath-Regular	8854	msbm10	136	\displaystyle \widetilde{abcde}
 PalladionText-Bold	27	cmbx10	101	\displaystyle \textbf{A}
 PalladionText-Bold	28	cmbx10	141	\displaystyle \textbf{a}
 PalladionText-Bold	32	cmbx10	052	\displaystyle \textbf{*}

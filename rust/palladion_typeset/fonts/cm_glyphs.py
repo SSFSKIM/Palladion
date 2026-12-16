@@ -129,7 +129,8 @@ def probes():
         for body in ("a", "abc"):
             styled(CONSTRUCT, f"{a}{{{body}}}", ("D",))
     for w in WIDE:
-        for body in ("a", "ab", "abc", "abcd"):
+        # past 2 em, amsfonts.sty's msbm10 sizes
+        for body in ("a", "ab", "abc", "abcd", "x+y", "abcde"):
             styled(CONSTRUCT, f"\\{w}{{{body}}}", ("D",))
     for d in DELIMITERS:
         for b in BIG:

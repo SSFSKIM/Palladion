@@ -242,11 +242,15 @@ mod tests {
             (r"\widehat{ab}", "cmex10", 0o142),
             (r"\widehat{abc}", "cmex10", 0o143),
             (r"\widehat{abcd}", "cmex10", 0o144),
+            (r"\widehat{x+y}", "msbm10", 0o133),
+            (r"\widehat{abcde}", "msbm10", 0o134),
             (r"\tilde{a}", "cmr10", 0o176),
             (r"\widetilde{a}", "cmex10", 0o145),
             (r"\widetilde{ab}", "cmex10", 0o145),
             (r"\widetilde{abc}", "cmex10", 0o146),
             (r"\widetilde{abcd}", "cmex10", 0o147),
+            (r"\widetilde{x+y}", "msbm10", 0o135),
+            (r"\widetilde{abcde}", "msbm10", 0o136),
             (r"\preceq", "cmsy10", 0o026),
             (r"\preccurlyeq", "msam10", 0o064),
             (r"\succeq", "cmsy10", 0o027),
@@ -283,12 +287,11 @@ mod tests {
             (r"\biggl\backslash", "cmex10", 0o037),
             (r"\Biggl\backslash", "cmex10", 0o055),
         ];
-        let letters = |s: &str| ["cmmi10", "cmr10"].contains(&s);
+        // the accented base's letters (cmmi10) and plus sign (cmr10)
+        let base = |f: &str, c: u8| (f == "cmmi10" && c.is_ascii_lowercase()) || (f == "cmr10" && c == b'+');
         let mut bad = Vec::new();
         for &(tex, font, code) in cases {
-            // the command's own glyphs, without the accented letters
-            let got: Vec<_> =
-                characters(tex).into_iter().filter(|(f, c)| !(letters(f) && (0o141..=0o144).contains(c))).collect();
+            let got: Vec<_> = characters(tex).into_iter().filter(|(f, c)| !base(f, *c)).collect();
             if got != [(font.to_string(), code)] {
                 bad.push(format!("{tex}: {got:?}, LaTeX {font} '{code:03o}"));
             }

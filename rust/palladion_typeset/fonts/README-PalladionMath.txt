@@ -118,7 +118,7 @@ its METAFONT sources.
      same region as before; an assembly drawn as one path, its parts
      overlapping where they join, now fills the union of its parts under the
      non-zero rule instead of leaving the overlaps empty.
-  9. 32 glyphs are added for commands that classic LaTeX sets as characters
+  9. 36 glyphs are added for commands that classic LaTeX sets as characters
      of their own where New Computer Modern has none of that design or
      metric, so that the library no longer draws them with another
      command's glyph. Each has the TeX character's width (CHARWD) as its
@@ -137,12 +137,14 @@ its METAFONT sources.
          \big to \Bigg: 1.2, 1.8, 2.4 and 3.0 em), each centred on the
          axis as TeX centres it; with the text-size glyph they replace the
          two delimiters' variant lists, as change 4 cuts the others';
-       - cmex10's three wide hats and three wide tildes, the first of each
-         at U+EB12 and U+EB13 with the other two as its size variants.
-         TeX takes the widest that is no wider than the accented base and
-         Typst the first whose measurement reaches its target, so each
-         variant is measured at the next one's width less 1/1000 em (the
-         last at its own).
+       - the wide hats and tildes: cmex10's three of each, and the two of
+         msbm10 that amsfonts.sty's \widehat and \widetilde take over a
+         base wider than 2 em, the narrowest at U+EB12 and U+EB13 with the
+         others as its size variants. TeX takes the widest of a chain that
+         is no wider than the base and Typst the first variant whose
+         measurement reaches its target, so each is measured at the next
+         one's width less 1/1000 em, cmex10's widest at 2 em, and the last
+         at its own.
      The accents' attachments are the centre of their width.
  10. The font is renamed, as the GUST Font License requests: family
      "Palladion Math", PostScript name "PalladionMath-Regular", file name
