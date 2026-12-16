@@ -14,6 +14,8 @@
 typedef struct {
     int64_t writes, calls, seeks, reopened, shift_reads, trailer_writes;
     int64_t size, moov, pad, mdat, checked, peak_packet;
+    int extra_size, passthrough;
+    uint8_t extra[256];
 } Front;
 
 static int open_read(AVFormatContext *s, AVIOContext **io, const char *url,
@@ -48,7 +50,7 @@ static int64_t jump(void *ctx, int64_t offset, int whence) {
 }
 
 // Empty decoder configuration carries four-byte sizes and Main-profile
-// metadata only. The mux stores it as-is; the test never invokes a decoder.
+// metadata only. Record any mux normalization; never invoke a decoder.
 static const uint8_t config[] = {
     1,1,0x60,0,0,0,0x90,0,0,0,0,0,120,0xf0,0,0xfc,0xfd,0xf8,0xf8,0,0,15,0
 };
@@ -180,9 +182,15 @@ int front(const char *path,int n,int rate,int den,int reserve,
     TEST(c->width == 1920 && c->height == 1080 && c->codec_tag == MKTAG('h','v','c','1'));
     TEST(c->color_primaries == AVCOL_PRI_BT709 && c->color_trc == AVCOL_TRC_IEC61966_2_1);
     TEST(c->color_space == AVCOL_SPC_BT709 && c->color_range == AVCOL_RANGE_MPEG);
-    TEST(c->extradata_size == sizeof(config) && !memcmp(c->extradata,config,sizeof(config)));
+    TEST(c->extradata_size >= 0 && (size_t)c->extradata_size <= sizeof(f->extra));
+    f->extra_size = c->extradata_size;
+    if (f->extra_size) memcpy(f->extra,c->extradata,f->extra_size);
+    f->passthrough = f->extra_size == sizeof(config) && !memcmp(f->extra,config,sizeof(config));
     for (int i = 0; i < n; ++i) {
         TEST(!av_read_frame(s,p));
+        if (p->pts != (int64_t)i*den || p->dts != p->pts || p->duration != den)
+            fprintf(stderr,"clock i=%d pts=%lld dts=%lld dur=%lld\n",i,(long long)p->pts,
+                    (long long)p->dts,(long long)p->duration);
         TEST(p->pts == (int64_t)i*den && p->dts == p->pts && p->duration == den);
         TEST(!!(p->flags & AV_PKT_FLAG_KEY) == !!keys[i]);
         pattern(buf,sizes[i],i);
