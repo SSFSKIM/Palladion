@@ -1,0 +1,158 @@
+"""The pinned Manim's end states of `test_play_ends`' cases: where each object stands, as a
+plain read gives it, before the case's plays and after them (C3 V3's proved list,
+`timeline/script_state.py`). Per case and object: the centre, the width and height, the
+start and end of the open paths, the fill and stroke opacity and the stroke colour.
+Run by the pinned Manim's interpreter at 10 fps, outside the tests (which never import
+Manim); `play_ends_manim.json` holds what it wrote.
+Usage: <pinned python> play_ends_manim.py play_ends_manim.json"""
+import json
+import sys
+
+import manim as M
+
+M.config.dry_run = True
+M.config.disable_caching = True
+M.config.verbosity = "ERROR"
+M.config.progress_bar = "none"
+M.config.frame_rate = 10
+OPEN = ("line", "path")  # the objects whose start and end are read
+out = {}
+
+
+def _r(v):
+    return [round(float(x), 6) for x in v]
+
+
+def reads(s):
+    got = {}
+    for name in ("a", "b", "c", "line", "dot", "path", "f", "arr"):
+        m = getattr(s, name)
+        d = {"center": _r(m.get_center()), "width": round(float(m.width), 6), "height": round(float(m.height), 6),
+             "fill_opacity": round(float(m.get_fill_opacity()), 6),
+             "stroke_opacity": round(float(m.get_stroke_opacity()), 6),
+             "stroke_color": M.ManimColor(m.get_stroke_color()).to_hex().lower()}
+        if name in OPEN:
+            d["start"], d["end"] = _r(m.get_start()), _r(m.get_end())
+        got[name] = d
+    return got
+
+
+def run(name, body):
+    record = {}
+
+    class S(M.Scene):
+        def construct(self):
+            self.a = M.Square().shift(0.3 * M.RIGHT)
+            self.b = M.Circle(radius=0.5).shift(M.LEFT)
+            self.c = M.Triangle().shift(2 * M.DOWN)
+            self.line = M.Line(M.LEFT, M.RIGHT)
+            self.dot = M.Dot()
+            self.path = M.Line(2 * M.LEFT, 2 * M.RIGHT + M.UP)
+            self.f = M.Square(side_length=1).set_fill(M.BLUE, 0.5).shift(2 * M.UP)
+            self.arr = M.Arrow(M.LEFT, M.RIGHT).shift(3 * M.DOWN)
+            self.add(self.a, self.b, self.c, self.line, self.dot, self.path, self.f)
+            record["before"] = reads(self)
+            for step in body(self):
+                if step == "wait":
+                    self.wait(0.5)
+                else:
+                    self.play(*step)
+            record["after"] = reads(self)
+
+    S().render()
+    out[name] = record
+
+
+there_and_back = M.there_and_back
+CASES = {
+    # nothing to end
+    "wait": lambda s: ["wait"],
+    "add": lambda s: [[M.Add(s.arr, run_time=0.5)]],
+    # own shapes or copies
+    "flash": lambda s: [[M.Flash(s.a)]],
+    "circumscribe": lambda s: [[M.Circumscribe(s.a)]],
+    "broadcast": lambda s: [[M.Broadcast(s.b)]],
+    "passing_flash_thinning": lambda s: [[M.ShowPassingFlashWithThinningStrokeWidth(s.line)]],
+    "focus_on": lambda s: [[M.FocusOn(s.a)]],
+    "passing_flash": lambda s: [[M.ShowPassingFlash(s.line, time_width=0.3)]],
+    "passing_flash_there_and_back": lambda s: [[M.ShowPassingFlash(s.line, time_width=0.3,
+                                                                   rate_func=there_and_back)]],
+    "fade_transform": lambda s: [[M.FadeTransform(s.a, s.b)]],
+    "fade_transform_there_and_back": lambda s: [[M.FadeTransform(s.a, s.b, rate_func=there_and_back)]],
+    "fade_transform_pieces": lambda s: [[M.FadeTransformPieces(s.a, s.b)]],
+    # .animate
+    "animate": lambda s: [[s.a.animate.shift(M.RIGHT).scale(0.5).set_color(M.RED)]],
+    "animate_operand": lambda s: [[s.b.animate.next_to(s.a, M.UP)]],
+    "animate_there_and_back": lambda s: [[s.a.animate(rate_func=there_and_back).shift(M.RIGHT)]],
+    "animate_lagged": lambda s: [[M.VGroup(s.a, s.b).animate(lag_ratio=0.5).shift(M.UP)]],
+    # turns
+    "rotate": lambda s: [[M.Rotate(s.line, M.PI / 3)]],
+    "rotate_reversed": lambda s: [[M.Rotate(s.line, M.PI / 3, reverse_rate_function=True)]],
+    "rotate_about_point": lambda s: [[M.Rotate(s.line, M.PI / 2, about_point=M.RIGHT)]],
+    "rotating": lambda s: [[M.Rotating(s.line, angle=M.PI / 2, run_time=1)]],
+    "rotating_there_and_back": lambda s: [[M.Rotating(s.line, angle=M.PI / 2, run_time=1,
+                                                      rate_func=there_and_back)]],
+    "rotating_reversed": lambda s: [[M.Rotating(s.line, angle=M.PI / 2, run_time=1, reverse_rate_function=True)]],
+    # transforms to a copy edited by the subject's methods
+    "fade_to_color": lambda s: [[M.FadeToColor(s.a, M.RED)]],
+    "fade_to_color_there_and_back": lambda s: [[M.FadeToColor(s.a, M.RED, rate_func=there_and_back)]],
+    "scale_in_place": lambda s: [[M.ScaleInPlace(s.a, 2)]],
+    "indicate": lambda s: [[M.Indicate(s.a)]],
+    "grow_from_point": lambda s: [[M.GrowFromPoint(s.a, 2 * M.UP)]],
+    "grow_from_center": lambda s: [[M.GrowFromCenter(s.a)]],
+    "grow_from_edge": lambda s: [[M.GrowFromEdge(s.a, M.DOWN)]],
+    "grow_arrow": lambda s: [[M.GrowArrow(s.arr)]],
+    "spin_in": lambda s: [[M.SpinInFromNothing(s.a)]],
+    # fades
+    "fade_in_shift": lambda s: [[M.FadeIn(s.a, shift=M.UP)]],
+    "fade_in_there_and_back": lambda s: [[M.FadeIn(s.a, shift=M.UP, rate_func=there_and_back)]],
+    "fade_in_reversed": lambda s: [[M.FadeIn(s.a, shift=M.UP, reverse_rate_function=True)]],
+    "fade_out_shift": lambda s: [[M.FadeOut(s.a, shift=M.UP)]],
+    "fade_out_there_and_back": lambda s: [[M.FadeOut(s.a, shift=M.UP, rate_func=there_and_back)]],
+    "fade_out_reversed": lambda s: [[M.FadeOut(s.a, shift=M.UP, reverse_rate_function=True)]],
+    # reveals
+    "create": lambda s: [[M.Create(s.line)]],
+    "write": lambda s: [[M.Write(M.VGroup(s.a, s.b))]],
+    "draw_border_then_fill": lambda s: [[M.DrawBorderThenFill(s.f)]],
+    "create_reversed": lambda s: [[M.Create(s.line, reverse_rate_function=True)]],
+    "create_there_and_back": lambda s: [[M.Create(s.line, rate_func=there_and_back)]],
+    "show_increasing_subsets": lambda s: [[M.ShowIncreasingSubsets(M.VGroup(s.a, s.b))]],
+    # indications that move and return
+    "wiggle": lambda s: [[M.Wiggle(s.a)]],
+    "wiggle_there_and_back": lambda s: [[M.Wiggle(s.a, rate_func=there_and_back)]],
+    "apply_wave": lambda s: [[M.ApplyWave(s.line)]],
+    "apply_wave_there_and_back": lambda s: [[M.ApplyWave(s.line, rate_func=there_and_back)]],
+    # morphs
+    "transform_from_copy": lambda s: [[M.TransformFromCopy(s.a, s.b)]],
+    "transform_from_copy_there_and_back": lambda s: [[M.TransformFromCopy(s.a, s.b, rate_func=there_and_back)]],
+    "replacement_transform": lambda s: [[M.ReplacementTransform(s.a, s.c)]],
+    "replacement_transform_there_and_back": lambda s: [[M.ReplacementTransform(s.a, s.c, rate_func=there_and_back)]],
+    # a move along a path
+    "move_along_path": lambda s: [[M.MoveAlongPath(s.dot, s.path)]],
+    "move_along_path_reversed": lambda s: [[M.MoveAlongPath(s.dot, s.path, reverse_rate_function=True)]],
+    "move_along_path_there_and_back": lambda s: [[M.MoveAlongPath(s.dot, s.path, rate_func=there_and_back)]],
+    "move_along_moving_path": lambda s: [[s.path.animate.shift(M.UP), M.MoveAlongPath(s.dot, s.path)]],
+    # groups and wrappers
+    "group_there_and_back": lambda s: [[M.AnimationGroup(s.a.animate.shift(M.RIGHT), rate_func=there_and_back)]],
+    "speed_animate": lambda s: [[M.ChangeSpeed(s.a.animate.shift(M.RIGHT), speedinfo={0.5: 2})]],
+    "speed_there_and_back": lambda s: [[M.ChangeSpeed(s.a.animate.shift(M.RIGHT), speedinfo={0.5: 2},
+                                                      rate_func=there_and_back)]],
+    "speed_group": lambda s: [[M.ChangeSpeed(M.AnimationGroup(s.a.animate.shift(M.RIGHT)), speedinfo={0.5: 2})]],
+    # what propagates: a replay reading an object whose state is not known; operands read as
+    # the play began in either order of a parallel group; two writers of one object
+    "stale_operand": lambda s: [[s.a.animate.shift(M.RIGHT)], [s.a.animate(rate_func=lambda t: 0.5 * t).shift(M.RIGHT)],
+                                [s.b.animate.move_to(s.a)]],
+    "parallel_operand": lambda s: [[M.AnimationGroup(s.a.animate.shift(M.RIGHT), s.b.animate.shift(M.UP)),
+                                    s.c.animate.move_to(s.a)]],
+    "parallel_operand_after": lambda s: [[s.c.animate.move_to(s.a),
+                                          M.AnimationGroup(s.a.animate.shift(M.RIGHT), s.b.animate.shift(M.UP))]],
+    "two_writers": lambda s: [[s.a.animate.shift(M.RIGHT), s.a.animate.shift(M.UP)]],
+    "succession_replacement": lambda s: [[M.Succession(s.c.animate.shift(M.UP), M.ReplacementTransform(s.a, s.c))]],
+    # a fade beside an edit of its subject: Manim finishes them in order, the later one's end standing
+    "race_fade_then_edit": lambda s: [[M.FadeIn(s.a), s.a.animate.shift(M.RIGHT)]],
+    "race_edit_then_fade": lambda s: [[s.a.animate.shift(M.RIGHT), M.FadeIn(s.a)]],
+}
+
+for name, body in CASES.items():
+    run(name, body)
+json.dump(out, open(sys.argv[1], "w"), indent=0, sort_keys=True)
