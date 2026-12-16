@@ -653,6 +653,17 @@ class Compiler(PresenceMixin):
         self.trackers()
         if "lens" in self.__dict__:
             self.lens.check_live()
+        deferred = self.__dict__.pop("_deferred_refusal", None)
+        if deferred is not None:
+            raise deferred
+
+    def defer(self, error: Exception) -> None:
+        """Holds a refusal whose remedy another check may still reject, to be raised once
+        every check of the compile has run (the updater emitter's, for a play Manim draws
+        from copies: its remedy, a suspension, leaves the play as it is): any other refusal
+        of the scene comes first, so the one raised last names a remedy that builds. The
+        first held wins."""
+        self.__dict__.setdefault("_deferred_refusal", error)
 
     # -- the frame clock (`Scene(frame_clock=...)`; C3's frame-clock plan) ---------------
     @property
