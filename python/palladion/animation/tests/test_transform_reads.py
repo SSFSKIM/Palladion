@@ -104,13 +104,18 @@ def test_a_prepared_replacement_can_be_reused_after_a_persistent_transform():
     a, b, c = P.Circle(), P.Triangle(), P.Square()
     replacement = P.ReplacementTransform(a, c, key="again")
     shell = replacement.morph.node
-    s = scene(a, timeline=P.Sequential(replacement))
-    original = s.to_wire()
+    ordinary = P.Sequential(replacement)
+    s = scene(a, timeline=ordinary)
+
+    def export():  # generated nodes record the export site
+        return s.to_wire()
+
+    original = export()
     prior, = shell.children
     s.timeline = P.Sequential(Transform(a, b), replacement)
     for _ in range(2):
-        model = Model(s.to_wire())
-        assert model.node("again.morph.0") is not None
+        model = Model(export())
+        assert model.keys.count("again.morph.0") == 1
         assert shell.children == [prior] and prior.parent is shell
-    s.timeline = P.Sequential(replacement)
-    assert s.to_wire() == original
+    s.timeline = ordinary
+    assert export() == original
