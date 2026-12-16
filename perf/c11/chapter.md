@@ -7,7 +7,7 @@ A1 projects are anchors; they do not train a forecast.
 
 ```sh
 tools/env python3 -B -m perf.c11.chapter "$MANIFEST" --ledger "$LEDGER"
-tools/env python3 -B -m perf.c11.chapter "$MANIFEST" --ledger "$LEDGER" \\
+tools/env python3 -B -m perf.c11.chapter "$MANIFEST" --ledger "$LEDGER" \
   --height 2160 --fps 60 --movie "$CANDIDATE"
 ```
 
