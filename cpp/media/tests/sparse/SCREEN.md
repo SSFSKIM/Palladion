@@ -71,3 +71,28 @@ not contiguous. The test stages only the selected file links and compares
 every output hash in requested order against the assembled original. One
 raw buffer in the reader, no claim on decoder memory. This does not
 change the C++ delivery, which still opens a decoder for each old part.
+
+## Direct Worker crossing (correctness only)
+
+Configure release with `-DPLD_PRIVATE_WORKER=ON` and build
+`pld-sparse-video`. Set `PQ_WORKER=1 PQ_SCREEN=physics-order` in the
+environment and use the same three commands above, with a fresh root
+per run. The trial pins Tier 0 by source digest; do not update it
+without auditing the extracted methods. Worker headers from
+`6bf4d6202` share the existing conservative activity-change refusal
+for recipe-backed callers. This probe does not supply a recipe.
+
+This window has 18 changing positions, no holds and no skipped parts.
+Each run has its own seed. Match the ordered description digests and
+local counts of the independent Worker replay (protocol at
+`8b449a31c:perf/c11/pq_incremental/worker_rows.md`), not legacy IR
+keys. Only the original job takes full Worker snapshots;
+the original scene expires before the edited job. Check each decoded
+part against the actual seed inputs, then allow an edit against that
+position only. An unproved position fails this fixture. This exercises
+the actual selected-row assembler and an output graph, not just the
+selection decision. After delivery, render independently from legacy
+SceneEvaluator snapshots and compare the decoded files. A trace has
+no pixels, no prior-file authorization and no file result.
+
+For the proposed measured producer see [receipt](RECEIPT.md).
