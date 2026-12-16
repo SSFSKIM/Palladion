@@ -1,0 +1,3 @@
+case v1-12 row equal frames rel 92 sdk 92 segs [((0, 92), (0, 92))]
+steps [['add', 0, 0], ['play', 0, 62], ['wait', 62, 92]]
+clock manim

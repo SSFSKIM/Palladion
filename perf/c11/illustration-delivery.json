@@ -1,0 +1,552 @@
+{
+  "provenance": "C11 same-shot HEVC file delivery, second NVIDIA L4, 2026-12-15. Extract of three strict reports; raw timing intervals in ns, no private host identifiers.",
+  "identity": {
+    "device": "vulkan NVIDIA L4",
+    "driver": "NVIDIA 615.71.10 (615.71.10; Vulkan 1.4.351)",
+    "binary": "a7254a5e6cb7c2a0bf55c89ede794108bcabd8bc6129291123c35e26f0735be2",
+    "case": {
+      "workload": "illustration",
+      "project": "cross-pollination",
+      "split": "development",
+      "family": "illustration",
+      "asset_family": "fluent-emoji",
+      "edit": "flight",
+      "suite": "revision",
+      "preset": "master-1080p",
+      "steps": 1,
+      "endpoint": "file",
+      "method": "wall",
+      "sink": "hardware",
+      "cache": "cold-then-revise",
+      "budget": "engine-default",
+      "frames": 360,
+      "rate": [
+        60,
+        1
+      ],
+      "input_sha256": "ae28894320f35c323b1adb1106a4622e4eef685dc50e58c945a7662c2f52cabb",
+      "verified_original": true
+    },
+    "packages": [
+      "6659fd7715066b0a3a4b84fca736579ab217b165c547b0128ca1d0178b75d874",
+      "e4fdf3d490b41dc79217a33ed51f47e704fa03235ea6877a6726d0f110dc3a70"
+    ],
+    "epoch": "9377dac26ce5c468e69b2432f61e560dbc0969a9ec5423d7b2340a47f21c9154"
+  },
+  "forecast_file_sha256": "cb2dcf9fbe09814c6f222928abc0a62f6351c9a0b16bd0b2db72dd4ccea70f6b",
+  "predicted_ns": {
+    "redraw.first": {
+      "area": 38922943184,
+      "affine": 16577629617.35
+    },
+    "redraw.edit": {
+      "area": 37171362126.0,
+      "affine": 15832292710.35
+    },
+    "write-cache.first": {
+      "area": 46644534610.0,
+      "affine": 25541762630.35
+    },
+    "write-cache.edit": {
+      "area": 26944885809.0,
+      "affine": 12742505185.95
+    }
+  },
+  "series": [
+    {
+      "extent": [
+        1280,
+        720
+      ],
+      "commit": "42de91a9de153bd0c4782716a5c1aa694ef2ae18",
+      "validated_run": "20261215-154942-c11-pilot-42de91a-43208",
+      "quiet_run": "20261215-155122-c11-pilot-42de91a-66158",
+      "observations_sha256": "5c468bd35db059f7570e444981dcd6da557dc567da076478efdaf32b27c93cdc",
+      "files": [
+        {
+          "review_clip_sha256": "e0f625d96e3e31064a41479cd3752b5b4d2317f441dd046231ebe2c774172412",
+          "decoded_sha256": "d0092d42cf955a5f74f891167350f0c6f842141fc2f7ed470a4a256d9558b6c5",
+          "file_bytes": 4252413
+        },
+        {
+          "review_clip_sha256": "4de942459ae22987baf36f37344ddb1b5bc5138e80aa0346ef72f432792d73eb",
+          "decoded_sha256": "428c60bbe1e6410c741bb09c5cda46ddd9627e385a21d1843115047dddd0a7e3",
+          "file_bytes": 4254537
+        }
+      ],
+      "cache_readback_bytes": [
+        1054310400,
+        328089600
+      ],
+      "edit_sources": {
+        "cached": 197,
+        "reused": 74,
+        "rendered": 89
+      },
+      "takes": [
+        {
+          "index": 0,
+          "block": 0,
+          "arm": "redraw",
+          "first_ns": 8538992490,
+          "wall_ns": 8208555854,
+          "load": 1.01025390625,
+          "busy_cpus": 0.01
+        },
+        {
+          "index": 1,
+          "block": 0,
+          "arm": "write-cache",
+          "first_ns": 9203722884,
+          "wall_ns": 5522297685,
+          "load": 2.11279296875,
+          "busy_cpus": 0.10006253908692933
+        },
+        {
+          "index": 2,
+          "block": 1,
+          "arm": "write-cache",
+          "first_ns": 9074495276,
+          "wall_ns": 5375482916,
+          "load": 1.8017578125,
+          "busy_cpus": 0.009987515605493134
+        },
+        {
+          "index": 3,
+          "block": 1,
+          "arm": "redraw",
+          "first_ns": 8361409830,
+          "wall_ns": 8007848542,
+          "load": 2.7412109375,
+          "busy_cpus": 0.0
+        },
+        {
+          "index": 4,
+          "block": 2,
+          "arm": "write-cache",
+          "first_ns": 9029015876,
+          "wall_ns": 5478196326,
+          "load": 2.35498046875,
+          "busy_cpus": 0.0
+        },
+        {
+          "index": 5,
+          "block": 2,
+          "arm": "redraw",
+          "first_ns": 8534370523,
+          "wall_ns": 8110005773,
+          "load": 4.1025390625,
+          "busy_cpus": 0.0
+        },
+        {
+          "index": 6,
+          "block": 3,
+          "arm": "redraw",
+          "first_ns": 8416397140,
+          "wall_ns": 8000913306,
+          "load": 4.17578125,
+          "busy_cpus": 0.0
+        },
+        {
+          "index": 7,
+          "block": 3,
+          "arm": "write-cache",
+          "first_ns": 9055353183,
+          "wall_ns": 6119809820,
+          "load": 4.75341796875,
+          "busy_cpus": 0.0
+        }
+      ],
+      "probe": {
+        "load": 4.78955078125,
+        "busy_cpus": 0.03997501561524047,
+        "file_ns": 8447244116,
+        "verified_ns": 12860080506,
+        "stages": {
+          "builder_s": 0.2339,
+          "build_job_s": 0.065338,
+          "build_stages_s": [
+            [
+              "from_wire",
+              0.009319
+            ],
+            [
+              "validate",
+              0.022283
+            ],
+            [
+              "typeset",
+              3.8e-05
+            ],
+            [
+              "glyph",
+              9e-06
+            ],
+            [
+              "solve",
+              0.002158
+            ],
+            [
+              "resolve",
+              0.000649
+            ],
+            [
+              "layout",
+              0.002098
+            ],
+            [
+              "bake",
+              0.001805
+            ],
+            [
+              "blob",
+              1e-06
+            ],
+            [
+              "entity",
+              0.00022
+            ],
+            [
+              "finish",
+              0.021614
+            ]
+          ],
+          "package_write_s": 0.000697,
+          "encode_job_s": 7.578156,
+          "frame_bytes_read_on_cpu": 0,
+          "host_barriers": 0
+        }
+      }
+    },
+    {
+      "extent": [
+        1920,
+        1080
+      ],
+      "commit": "cd61a154261d4551051101f378dffef93046f549",
+      "validated_run": "20261215-155454-c11-pilot-cd61a15-21748",
+      "quiet_run": "20261215-155640-c11-pilot-cd61a15-26109",
+      "observations_sha256": "0ea9a564dcd422f49c3103d55d18de1cbb52f87024951a00900abf6275c071b7",
+      "files": [
+        {
+          "review_clip_sha256": "76bb72100f6eb74baea9b490bc2a941f47a15f6c190f482e545ee11a07849c76",
+          "decoded_sha256": "4a448c7907ec5d00963013113b7711f2fb8b29fcd8c5d785a12df8e0791a175f",
+          "file_bytes": 5966477
+        },
+        {
+          "review_clip_sha256": "01ee96f276bd69c72ba41646a71f4b92e54534461bda8a12d64f0455b2d98307",
+          "decoded_sha256": "ed52bbeb42cf5a4b3c61ce4612a8ae2977bdad4b8c80dc7055fa1adf5b24077b",
+          "file_bytes": 5972447
+        }
+      ],
+      "cache_readback_bytes": [
+        2372198400,
+        738201600
+      ],
+      "edit_sources": {
+        "cached": 197,
+        "reused": 74,
+        "rendered": 89
+      },
+      "takes": [
+        {
+          "index": 0,
+          "block": 0,
+          "arm": "redraw",
+          "first_ns": 9827215834,
+          "wall_ns": 9325454693,
+          "load": 1.66259765625,
+          "busy_cpus": 0.019987507807620236
+        },
+        {
+          "index": 1,
+          "block": 0,
+          "arm": "write-cache",
+          "first_ns": 11703733212,
+          "wall_ns": 6721318524,
+          "load": 2.49072265625,
+          "busy_cpus": 0.11
+        },
+        {
+          "index": 2,
+          "block": 1,
+          "arm": "write-cache",
+          "first_ns": 11567026445,
+          "wall_ns": 6748684369,
+          "load": 2.14697265625,
+          "busy_cpus": 0.019987507807620236
+        },
+        {
+          "index": 3,
+          "block": 1,
+          "arm": "redraw",
+          "first_ns": 9780900635,
+          "wall_ns": 9373786116,
+          "load": 2.91162109375,
+          "busy_cpus": 0.2801751094434021
+        },
+        {
+          "index": 4,
+          "block": 2,
+          "arm": "write-cache",
+          "first_ns": 11971164120,
+          "wall_ns": 6693336005,
+          "load": 3.626953125,
+          "busy_cpus": 0.0
+        },
+        {
+          "index": 5,
+          "block": 2,
+          "arm": "redraw",
+          "first_ns": 9618154012,
+          "wall_ns": 9198389574,
+          "load": 4.14990234375,
+          "busy_cpus": 0.0
+        },
+        {
+          "index": 6,
+          "block": 3,
+          "arm": "redraw",
+          "first_ns": 9696672703,
+          "wall_ns": 9273731743,
+          "load": 3.2548828125,
+          "busy_cpus": 0.0
+        },
+        {
+          "index": 7,
+          "block": 3,
+          "arm": "write-cache",
+          "first_ns": 11402610833,
+          "wall_ns": 6781546911,
+          "load": 3.79296875,
+          "busy_cpus": 0.0
+        }
+      ],
+      "probe": {
+        "load": 4.1044921875,
+        "busy_cpus": 0.0,
+        "file_ns": 9903134448,
+        "verified_ns": 19087899769,
+        "stages": {
+          "builder_s": 0.2377,
+          "build_job_s": 0.066555,
+          "build_stages_s": [
+            [
+              "from_wire",
+              0.009244
+            ],
+            [
+              "validate",
+              0.022266
+            ],
+            [
+              "typeset",
+              3.9e-05
+            ],
+            [
+              "glyph",
+              1e-05
+            ],
+            [
+              "solve",
+              0.002215
+            ],
+            [
+              "resolve",
+              0.000618
+            ],
+            [
+              "layout",
+              0.002186
+            ],
+            [
+              "bake",
+              0.001809
+            ],
+            [
+              "blob",
+              1e-06
+            ],
+            [
+              "entity",
+              0.000243
+            ],
+            [
+              "finish",
+              0.022187
+            ]
+          ],
+          "package_write_s": 0.000862,
+          "encode_job_s": 9.015732,
+          "frame_bytes_read_on_cpu": 0,
+          "host_barriers": 0
+        }
+      }
+    },
+    {
+      "extent": [
+        3840,
+        2160
+      ],
+      "commit": "ac4e36b933507fb3089ca2402ae978def5dfbea6",
+      "validated_run": "20261215-160046-c11-pilot-ac4e36b-31078",
+      "quiet_run": "20261215-160348-c11-pilot-ac4e36b-31928",
+      "observations_sha256": "eec764fad3003f5b91a686b68e7ef1218c8ba8a6fba51d38484eb581f097ea1d",
+      "files": [
+        {
+          "review_clip_sha256": "1848eeaed42c40c14f25c357beb60b3cf16079ee2c48a0bfd7df231f5a3d89ca",
+          "decoded_sha256": "b5f2cead2eccb78f435c554598cbe0d6929bedaffbf777a160aa27c299e0a6fe",
+          "file_bytes": 11425091
+        },
+        {
+          "review_clip_sha256": "357739e0b5c11de4fd58d487e488fdce7c44b90ae42ff4cd5da583af30313fbe",
+          "decoded_sha256": "e769f32daefdf09c6ca64ed0ca1b9b068d9d94b89f9304fa4bb49d4a4d3b5305",
+          "file_bytes": 11422650
+        }
+      ],
+      "cache_readback_bytes": [
+        9488793600,
+        2952806400
+      ],
+      "edit_sources": {
+        "cached": 197,
+        "reused": 74,
+        "rendered": 89
+      },
+      "takes": [
+        {
+          "index": 0,
+          "block": 0,
+          "arm": "redraw",
+          "first_ns": 13093627046,
+          "wall_ns": 12683701675,
+          "load": 0.94384765625,
+          "busy_cpus": 0.0
+        },
+        {
+          "index": 1,
+          "block": 0,
+          "arm": "write-cache",
+          "first_ns": 17795174857,
+          "wall_ns": 12610813469,
+          "load": 0.9140625,
+          "busy_cpus": 0.0
+        },
+        {
+          "index": 2,
+          "block": 1,
+          "arm": "write-cache",
+          "first_ns": 17830749754,
+          "wall_ns": 12712104245,
+          "load": 2.40185546875,
+          "busy_cpus": 0.0
+        },
+        {
+          "index": 3,
+          "block": 1,
+          "arm": "redraw",
+          "first_ns": 13100018121,
+          "wall_ns": 12704167407,
+          "load": 5.318359375,
+          "busy_cpus": 0.0
+        },
+        {
+          "index": 4,
+          "block": 2,
+          "arm": "write-cache",
+          "first_ns": 17986520357,
+          "wall_ns": 15022165992,
+          "load": 7.88916015625,
+          "busy_cpus": 0.0
+        },
+        {
+          "index": 5,
+          "block": 2,
+          "arm": "redraw",
+          "first_ns": 12973256466,
+          "wall_ns": 12538522602,
+          "load": 5.1337890625,
+          "busy_cpus": 0.0
+        },
+        {
+          "index": 6,
+          "block": 3,
+          "arm": "redraw",
+          "first_ns": 13040768246,
+          "wall_ns": 12577447123,
+          "load": 8.9228515625,
+          "busy_cpus": 0.0
+        },
+        {
+          "index": 7,
+          "block": 3,
+          "arm": "write-cache",
+          "first_ns": 17858005108,
+          "wall_ns": 12561829808,
+          "load": 9.4609375,
+          "busy_cpus": 0.0
+        }
+      ],
+      "probe": {
+        "load": 6.81005859375,
+        "busy_cpus": 0.019975031210986267,
+        "file_ns": 13115779654,
+        "verified_ns": 48626848186,
+        "stages": {
+          "builder_s": 0.233,
+          "build_job_s": 0.064417,
+          "build_stages_s": [
+            [
+              "from_wire",
+              0.009224
+            ],
+            [
+              "validate",
+              0.022002
+            ],
+            [
+              "typeset",
+              3.8e-05
+            ],
+            [
+              "glyph",
+              9e-06
+            ],
+            [
+              "solve",
+              0.002076
+            ],
+            [
+              "resolve",
+              0.000634
+            ],
+            [
+              "layout",
+              0.00205
+            ],
+            [
+              "bake",
+              0.001799
+            ],
+            [
+              "blob",
+              1e-06
+            ],
+            [
+              "entity",
+              0.000215
+            ],
+            [
+              "finish",
+              0.021274
+            ]
+          ],
+          "package_write_s": 0.000682,
+          "encode_job_s": 12.246557,
+          "frame_bytes_read_on_cpu": 0,
+          "host_barriers": 0
+        }
+      }
+    }
+  ]
+}
