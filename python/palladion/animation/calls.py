@@ -30,7 +30,9 @@ play per root child (the frame-clock plan's B2), and records every updater call 
 5. **The body** between two plays, in the timeline's order: `AddUpdater` (with
    `call_updater=True`, one call at its instant, whether or not the object is suspended, as
    Manim's `add_updater` makes it), `RemoveUpdater`, `ClearUpdaters`, `SuspendUpdating`,
-   `ResumeUpdating` (Manim's recursive resume, calling at its instant), and `Add` and `Remove`
+   `ResumeUpdating` (calling at its instant: by default each member resumes first and the
+   object then calls its whole family at `dt` 0; with `recursive=False` it resumes and
+   calls the object alone at `dt` 0, as Manim's `update(recursive=False)`), and `Add` and `Remove`
    of no length on the lists; then, before a wait that is not static
    (`Compiler.static`), the scene's pass at `dt` 0, before the wait's first frame. A static
    wait calls nothing.
@@ -198,11 +200,13 @@ class _Model:
         sl.start_run(None, guard=True)
         return sl
 
-    def apply(self, kind: str, play, data, sl, plans: dict, fps: float) -> None:
+    def apply(self, kind: str, play, data, sl, index: int, fps: float) -> None:
         """One event of a play on the lists (`SceneList.apply_event`): "begin" (the add pass,
         the set-ups and begins), "frame" (a `Succession`'s hand-off, `data` its `(frame,
-        order, succession, k)`) or "end" (the finishes and clean-ups)."""
-        sl.apply_event(self.SL.Event(kind, play, play, data), plans, fps)
+        order, succession, k)`) or "end" (the finishes and clean-ups). `index` is the event's
+        position in the run the lists started (`lists`), which the model records as the event of
+        each write; the run's plans are the lists' own."""
+        sl.apply_event(self.SL.Event(kind, play, play, data, index), fps)
 
     def between(self, item) -> bool:
         """An `Add` of no length between plays: Manim's `Scene.add`."""
@@ -364,7 +368,7 @@ class _Loop:
         self.sl = self.model.lists(compiler.s)
         self.lists_stopped = False
         self.ever_on: set = set(self.sl.get_mobject_family_members())  # every object listed so far, by id
-        self.plans: dict = {}
+        self.events = 0  # the lists' events applied so far in this run: the next event's index
 
     # -- updaters and suspension, on objects and copies ----------------------------------
     def start(self) -> None:
@@ -401,9 +405,9 @@ class _Loop:
                 self.keep[id(top)] = top
                 if e.recursive:
                     self.resume(top)
-                else:
+                else:  # `resume_updating(recursive=False)`: `update(dt=0, recursive=False)`
                     self.susp.pop(id(top), None)
-                    self.update(top, 0.0)
+                    self.update(top, 0.0, recursive=False)
         self.phase, self.side = None, None
 
     def members(self, obj) -> tuple:
@@ -415,21 +419,22 @@ class _Loop:
         self.records.append(Record(self.frame, self.at, self.phase, self.side, handle, fn, bound,
                                    float(dt) if _takes_dt(fn) else None, self.item, role, self.maker))
 
-    def update(self, obj, dt: float) -> None:
-        """Manim's `Mobject.update(dt)` on an object: nothing while it is suspended, else its
-        updaters in list order, then its members'."""
-        if self.susp.get(id(obj)):
-            return
-        for fn in list(self.ups.get(id(obj), ())):
-            self.call(obj, fn, obj, dt, "original")
-        for m in self.members(obj):
-            self.update(m, dt)
+    def update(self, obj, dt: float, recursive: bool = True) -> None:
+        """Manim's `Mobject.update(dt, recursive)` on an object: its updaters in list order
+        unless it is suspended, then, when recursive, its members', each by its own suspension
+        (`mobject.py:932-941`: a member resumed alone is called through its suspended holder)."""
+        if not self.susp.get(id(obj)):
+            for fn in list(self.ups.get(id(obj), ())):
+                self.call(obj, fn, obj, dt, "original")
+        if recursive:
+            for m in self.members(obj):
+                self.update(m, dt)
 
     def update_copy(self, cp: _Copy, dt: float) -> None:
-        if cp.suspended:
-            return
-        for fn in cp.fns:
-            self.call(cp.source, fn, cp.bound, dt, cp.role)
+        """`update` on a play's copy of an object and its members' copies."""
+        if not cp.suspended:
+            for fn in cp.fns:
+                self.call(cp.source, fn, cp.bound, dt, cp.role)
         for k in cp.kids:
             self.update_copy(k, dt)
 
@@ -659,7 +664,8 @@ class _Loop:
         if self.lists_stopped:
             return
         try:
-            self.model.apply(kind, self.play, data, self.sl, self.plans, 1.0 / self.T)
+            index, self.events = self.events, self.events + 1
+            self.model.apply(kind, self.play, data, self.sl, index, 1.0 / self.T)
         except (SL.ManimRaises, SL.Unmodelled):
             self.stop()
             return
@@ -797,9 +803,9 @@ class _Loop:
                 self.phase = "body_resume"
                 if item.recursive:
                     self.resume(h)
-                else:
+                else:  # `resume_updating(recursive=False)`: `update(dt=0, recursive=False)`
                     self.susp.pop(id(h), None)
-                    self.update(h, 0.0)
+                    self.update(h, 0.0, recursive=False)
             return
         if self.model.between(item):
             self.play = SL.Play(SL.SceneAdd(item.mobject, item=item), item=item)

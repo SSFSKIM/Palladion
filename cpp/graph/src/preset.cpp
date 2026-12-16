@@ -148,6 +148,18 @@ std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> b
                                                                         : "is out of order after '" +
                                                                               t.implementations[k - 1]->node + "'"));
   }
+  // One entry for each tuning key, as resolution gives (any other reading would depend on which one a reader takes).
+  if (t.tuning) {
+    std::set<std::string_view> keys;
+    for (const auto& e : t.tuning->entries)
+      if (!keys.insert(e->name).second) return fail(error, name + ": tuning '" + e->name + "' is given twice");
+  }
+  // On apple_tile one dispatch is kept short (design 4.6), as resolution holds it: a dispatch_ns that is given is more
+  // than 0 and at most kDispatchNsCeiling; one that is absent is the class default (the instance falls back to it).
+  if (*gpu_class(t.device_class) == gpu::DeviceClass::AppleTile)
+    if (const std::optional<std::uint64_t> ns = out.tuning("dispatch_ns"); ns && (*ns == 0 || *ns > kDispatchNsCeiling))
+      return fail(error, name + ": tuning 'dispatch_ns' of " + std::to_string(*ns) +
+                             " ns on apple_tile: a bound of more than 0 and at most 25 ms (25000000 ns) is held there");
   // The table packed afresh, as resolution packs it, so that one key has one stored form (no trailing bytes or
   // another vtable layout carried from the input).
   flatbuffers::FlatBufferBuilder fbb;
@@ -247,7 +259,12 @@ std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, cons
     auto e = std::make_unique<schema::TuningEntryT>();
     e->name = f->name;
     auto it = given.find(f->name);
-    e->value = it != given.end() ? it->second : f->default_value(facts);
+    e->value = it != given.end() ? it->second : f->default_value(facts, device_class);
+    // On apple_tile one dispatch is kept short (design 4.6): a bound is held, and it is at most kDispatchNsCeiling.
+    if (f->name == "dispatch_ns" && device_class == gpu::DeviceClass::AppleTile &&
+        (e->value == 0 || e->value > kDispatchNsCeiling))
+      return fail(error, name + ": tuning 'dispatch_ns' of " + std::to_string(e->value) +
+                             " ns on apple_tile: a bound of more than 0 and at most 25 ms (25000000 ns) is held there");
     out.table.tuning->entries.push_back(std::move(e));
   }
 

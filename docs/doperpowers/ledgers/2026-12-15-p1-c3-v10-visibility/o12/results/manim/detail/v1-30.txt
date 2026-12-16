@@ -1,0 +1,2 @@
+case v1-30 REFUSED not-implemented:palladion/timeline/compile.py {'file': 'palladion/timeline/compile.py', 'line': 737, 'qualname': 'Compiler._admitted_shapes.<locals>.refuse', 'type': 'NotImplementedError', 'code': None} Parallel at <v1-30>:42 holds the Parallel at <v1-30>:42: this build does not yet draw this nesting under Manim's frame clock (Scene(frame_clock="manim")). Use the default clock to build the scene today: drop frame_clock="manim".
+clock manim

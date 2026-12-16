@@ -1,0 +1,2 @@
+case v1-59 REFUSED scene-list:OrderRefused {'file': 'palladion/timeline/scenelist.py', 'line': 1997, 'qualname': '_check_order', 'type': 'OrderRefused', 'code': None} The model cannot establish the order of Write at <v1-59>:41 and AnimationGroup at <v1-59>:41 from the timeline's structure (they are in different branches of the Parallel at <v1-59>:41).
+clock manim
