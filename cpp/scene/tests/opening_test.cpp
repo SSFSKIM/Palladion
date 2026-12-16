@@ -18,6 +18,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/scene/hashes.h"
 #include "palladion/scene/scene_cache.h"
 #include "palladion/scene/testing/key_contract.h"
 #include "program.h"
@@ -673,6 +674,68 @@ TEST(SceneOpening, AnEmptiedGenerationLivesOnlyAsLongAsItsDescriptions) {
       EXPECT_EQ(o->impl().resident_holds.size(), 1u) << name;
     }
   }
+}
+
+/// NX1's rule for a step (C12's writer, 2026-12-16): a step is readable while its description, or
+/// the current generation, is held, and a worker's steps take no reference of their own to the
+/// resident records they point into. Its positive half: a later frame's description held across
+/// the control that empties the slots, its worker then describing from the new generation and
+/// ending, reads every step's draws and list as made (hashes recomputed equal, the same snapshot
+/// bytes), at 1 and 8 shutter steps, on a package whose whole overlay is resident and on one of
+/// resident runs beside a varying node. Under the sanitizer, a read outside live memory fails here.
+TEST(SceneOpening, AHeldDescriptionsStepsStayReadableAfterTheSlotsAreEmptied) {
+  std::vector<std::pair<std::string, std::vector<std::uint8_t>>> packages;
+  {
+    Package s;  // nothing varies: the resident-overlay path (one realization, a view per step)
+    for (int k = 0; k < 8; ++k) {
+      const auto n = s.path(0, unit_square());
+      styled(s, n);
+      s.base(n, P::Translation, constant({k * 0.5 - 2, 0, 0}));
+      s.base(n, P::Scale, constant({0.2, 0.2, 1}));
+    }
+    s.t().root = s.frames(12);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    packages.emplace_back("still squares", b->file);
+  }
+  auto sheet = sheets();
+  packages.emplace_back(sheet[2].first, sheet[2].second->file);  // resident runs, one square fading in
+  bool resident_overlay = false;
+  for (const auto& [name, file] : packages)
+    for (std::uint32_t steps : {1u, 8u}) {
+      ir::Diagnostics d;
+      const auto o = OpenedScene::open(file, d);
+      ASSERT_TRUE(o) << messages(d);
+      resident_overlay = resident_overlay || o->impl().overlay_resident;
+      std::shared_ptr<const FrameDescription> held;
+      std::vector<std::uint8_t> bytes;
+      std::weak_ptr<detail::Resident> old;
+      {
+        Worker w(o);
+        ir::Diagnostics x;
+        ASSERT_TRUE(w.describe(3, steps, x)) << name << ": " << messages(x);
+        held = w.describe(4, steps, x);
+        ASSERT_TRUE(held) << name << ": " << messages(x);
+        bytes = to_snapshot(*held);
+        std::uint64_t epoch = 0;
+        old = o->impl().generation(epoch);
+        o->empty_slots();
+        ASSERT_TRUE(w.describe(5, steps, x)) << name << ": " << messages(x);  // realized again, in the new one
+      }  // the worker ends: only the held description keeps the old generation
+      ASSERT_FALSE(old.expired()) << name << " at " << steps << " steps";
+      std::size_t draws = 0;
+      for (const auto& step : held->overlay) {
+        ASSERT_TRUE(step) << name;
+        EXPECT_EQ(overlay_list_hash(step->draws), step->list) << name << " at " << steps << " steps";
+        EXPECT_EQ(overlay_step_hash(step->header, step->list), step->hash) << name << " at " << steps << " steps";
+        draws += step->draws.size();
+      }
+      EXPECT_GT(draws, 0u) << name;
+      EXPECT_EQ(to_snapshot(*held), bytes) << name << " at " << steps << " steps";
+      held.reset();
+      EXPECT_TRUE(old.expired()) << name << " at " << steps << " steps";
+    }
+  EXPECT_TRUE(resident_overlay) << "no package took the resident-overlay path";
 }
 
 /// D6: the resident scene is published once and never written; the view a worker and the writer
