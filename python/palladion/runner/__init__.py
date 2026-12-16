@@ -697,8 +697,11 @@ def _generated_keys(wire: bytes) -> list[str]:
 
 
 def _report_diagnostic(runner: Runner, e: DiagnosticError) -> None:
-    print(f"palladion: {e}", file=sys.stderr)
-    runner.report["diagnostic"] = {"code": e.code, "message": str(e), "file": e.file, "line": e.line}
+    # The exception's notes are the author's too (a refusal on both frame clocks notes the
+    # first: `clock_fallback.handed_over`).
+    said = "\n".join([str(e), *getattr(e, "__notes__", ())])
+    print(f"palladion: {said}", file=sys.stderr)
+    runner.report["diagnostic"] = {"code": e.code, "message": said, "file": e.file, "line": e.line}
 
 
 def _finish(runner: Runner, status: int) -> None:
@@ -938,6 +941,17 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     measuring = _measuring
     if measuring is not None:  # its daemon starts before this run, and any during it, go in this report
         measuring.attach(runner)
+    # A measurement inside Manim's body (`construct`) answers through a provider of this run,
+    # made from this command line, its client's lines in this report and its build this run's
+    # (`attach`); it keeps no blob root, as the default's keeps none, so the run's own client,
+    # which connects after the body named its store, chooses that root alone. Left in the slot
+    # for the run where the body measured; else taken out, and the run provides as before.
+    early = None
+    if measuring is None and current_measure_provider() is None:
+        early = Runner(out=out, stem=stem, project=runner.project, label="measure provider")
+        early.provider = DaemonMeasure(early.connect)
+        early.attach(runner)
+        set_measure_provider(early.provider)
     try:
         out.mkdir(parents=True, exist_ok=True)
         # An earlier run's manifest goes before the author's body runs: the materializer
@@ -950,6 +964,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 runner.blob_root = flags.blob_root if flags.blob_root is not None else (
                     store.root if store is not None else None)
                 runner.needs_blobs = bool(core.blobs)
+            if early is not None and early.client is None and current_measure_provider() is early.provider:
+                set_measure_provider(None)  # the body measured nothing: the run provides as before
+                early.detach()
+                early = None
             provide = current_measure_provider() is None
             if not _requests(runner, scene, script_path, out, _other_store(flags, scene)):
                 raise _Stop(EXIT_UNBOUND)
@@ -1004,8 +1022,17 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     finally:
         if provide:
             set_measure_provider(None)
+        if early is not None:
+            if current_measure_provider() is early.provider:
+                set_measure_provider(None)
+            early.detach()
+            if early.client is not None:
+                early.client.close()
         if measuring is not None:
             measuring.detach()
+        let_go = getattr(scene, "_let_script_go", None)
+        if let_go is not None:  # a run that stops before its hand-over leaves no script state answering reads
+            let_go()
         if runner.client is not None:
             runner.client.close()
     _finish(runner, status)

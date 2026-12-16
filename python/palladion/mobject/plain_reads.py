@@ -72,8 +72,8 @@ READS = ("get_critical_point", "get_edge_center", "get_corner", "get_center", "g
          "get_coord", "get_x", "get_y", "get_z", "get_start", "get_end", "get_start_and_end")
 PROPERTIES = ("width", "height", "depth")
 # The play form's script state (`timeline/script_state.py`) answers these too, after a play, as
-# it answers the geometry reads above: a colour read, a point the shape gives, and a copy (a
-# copy is of the object as it stands at the line). Not recorded for the warning, which names
+# it answers the geometry reads above: a colour read, a point the shape gives (the control
+# points themselves among them), and a copy (a copy is of the object as it stands at the line). Not recorded for the warning, which names
 # geometry reads alone.
 SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", "get_fill_opacity",
                 "get_fill_opacities", "get_stroke_color", "get_stroke_colors", "get_stroke_width",
@@ -83,8 +83,9 @@ SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", 
                 "get_length", "get_vector", "get_unit_vector", "get_slope", "get_projection", "get_arc_center",
                 "get_first_handle", "get_last_handle", "get_num_points", "c2p", "coords_to_point", "p2c",
                 "point_to_coords", "n2p", "number_to_point", "p2n", "point_to_number", "i2gp",
-                "input_to_graph_point", "get_origin", "copy")
-PROPERTY_READS = ("color", "fill_color", "stroke_color")
+                "input_to_graph_point", "get_origin", "copy", "get_nth_curve_points", "get_subpaths",
+                "get_anchors_and_handles", "get_points_defining_boundary")
+PROPERTY_READS = ("color", "fill_color", "stroke_color", "points")
 # The play form's script state while a play-form scene answers reads (`script_state.ScriptState`),
 # else None: set by the scene at its first play.
 HOOK: list = [None]

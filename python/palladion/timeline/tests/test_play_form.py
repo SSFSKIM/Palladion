@@ -6,6 +6,7 @@ refused, naming the play that does it there, which builds as worded."""
 
 from __future__ import annotations
 
+import sys
 import warnings
 
 import numpy as np
@@ -370,6 +371,30 @@ def test_a_fault_on_manims_clock_surfaces_and_is_not_rebuilt(monkeypatch):
     assert s.frame_clock == "manim"
 
 
+def test_a_warning_then_a_fault_on_manims_clock_surfaces_the_fault_and_its_warning_once(monkeypatch):
+    """A warning the try on Manim's clock gives before a bare fault is given again once, and
+    the fault surfaces (giving it again inside the recording walked a list it grew)."""
+    from palladion.timeline.compile import Compiler
+
+    compile_ = Compiler.compile
+
+    def on_manims(self, *args, **kwargs):
+        if self.s.frame_clock == "manim":
+            warnings.warn("said before the fault", UserWarning)
+            raise TypeError("a fault")
+        return compile_(self, *args, **kwargs)
+
+    monkeypatch.setattr(Compiler, "compile", on_manims)
+    s = _played()
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        with pytest.raises(TypeError, match="a fault"):
+            s.to_wire()
+    assert [str(w.message) for w in got if issubclass(w.category, UserWarning)
+            and not issubclass(w.category, FrameClockWarning)].count("said before the fault") == 1
+    assert s.frame_clock == "manim"
+
+
 @pytest.mark.parametrize("builtin", [TypeError, ValueError])
 def test_a_named_refusal_with_a_builtin_second_base_falls_back_where_the_bare_builtin_surfaces(monkeypatch, builtin):
     """A diagnostic class that keeps TypeError or ValueError as its second base, for older
@@ -432,3 +457,72 @@ def test_a_refusal_on_both_clocks_is_the_exact_ones_noting_manims(monkeypatch):
         s.to_wire()
     assert any("on Manim's frame clock it was refused first (refused on manim)" in n for n in e.value.__notes__)
     assert s.frame_clock == "manim"
+
+
+_POINT_READS = {
+    "points": lambda m: m.points[0],
+    "get_nth_curve_points": lambda m: m.get_nth_curve_points(0)[0],
+    "get_subpaths": lambda m: m.get_subpaths()[0][0],
+    "get_anchors_and_handles": lambda m: m.get_anchors_and_handles()[0][0],
+    "get_points_defining_boundary": lambda m: m.get_points_defining_boundary()[0],
+}
+
+
+@pytest.mark.parametrize("read", sorted(_POINT_READS))
+def test_a_read_of_the_points_after_a_play_answers_where_the_plays_leave_them_or_is_refused(read):
+    """The control points read directly (the property and the curve readers) are the script
+    state's as the geometry reads are: shifted after a shift, refused after a play whose end
+    is not known here (a Create reversed leaves none of the path drawn)."""
+    from palladion import Create, Line
+
+    s = Scene(fps=10)
+    line = Line((-1.0, 0.0, 0.0), (1.0, 0.0, 0.0))
+    s.add(line)
+    first = np.asarray(_POINT_READS[read](line), float)
+    s.play(line.animate.shift(UP))
+    assert np.allclose(_POINT_READS[read](line), first + (0.0, 1.0, 0.0))
+    s.play(Create(line, reverse_rate_function=True))
+    with pytest.raises(DiagnosticError) as e:
+        _POINT_READS[read](line)
+    assert e.value.code == "PLAY_READ_UNKNOWN"
+
+
+def test_a_construct_that_raises_lets_its_script_go_and_is_refused_for_export_where_a_new_one_builds(pld_ir):
+    """A body that plays and then raises holds only what it did before the raise: its script
+    state answers no read after it, the same instance is refused for export (running the body
+    again would repeat its plays), and a new instance of the fixed class builds (the remedy)."""
+    class Broken(Scene):
+        fail = True
+
+        def construct(self):
+            sq = Square()
+            self.play(sq.animate.shift(RIGHT))
+            if type(self).fail:
+                raise RuntimeError("a fault in the body")
+
+    s = Broken(fps=10)
+    with pytest.raises(RuntimeError, match="a fault in the body"):
+        s.construct()
+    assert plain_reads.HOOK[0] is None
+    e = _refused(lambda: s.to_wire(), "CONSTRUCT_INCOMPLETE", "Broken.construct() raised at test_play_form.py:",
+                 "(RuntimeError: a fault in the body)")
+    assert len(s._plays) == 1, e  # not run again
+    Broken.fail = False
+    _built(pld_ir, Broken(fps=10))
+
+
+def test_a_play_of_another_made_scene_names_the_dropped_script_at_that_play():
+    """Two scenes made before either plays: a play of the second while the first's script
+    answers reads drops the first's, named at that play's line (not at the scene's making)."""
+    first, second = Scene(fps=10), Scene(fps=10)
+    a = Square()
+    first.play(a.animate.shift(RIGHT))
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        here = sys._getframe().f_lineno + 1
+        second.wait()
+    [w] = [w for w in got if issubclass(w.category, ScriptDroppedWarning)]
+    assert (w.filename, w.lineno) == (__file__, here)
+    assert "a play of the Scene made at test_play_form.py:" in str(w.message), str(w.message)
+    assert plain_reads.HOOK[0] is second._script
+    assert np.allclose(a.get_center(), (0.0, 0.0, 0.0))  # the first scene's state answers nothing now

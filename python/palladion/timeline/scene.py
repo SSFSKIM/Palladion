@@ -29,7 +29,7 @@ from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
 from palladion.core.invocation import scene_script
-from palladion.expr import call_site
+from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme.colors import color
 from palladion.theme.default import current_theme
@@ -322,6 +322,8 @@ class Scene:
             self.frame_clock = "manim"
         if self._script is None:
             self._script = ScriptState(self)
+        if plain_reads.HOOK[0] is not self._script:  # this scene's script takes over: another's is dropped, named
+            _drop_script(self, site)
         plain_reads.HOOK[0] = self._script  # this scene's script state answers reads from now on
         self._script.played(item)
         self._plays.append(item)
@@ -723,6 +725,7 @@ class Scene:
     def _to_wire(self, arm=None, *, for_build: bool = False) -> bytes:
         """`to_wire`, with presence drawn by `arm` (`compile.wire`): a test's way to run both
         arms of presence over one scene (C3 AD17); `to_wire` always takes the default."""
+        self._refuse_incomplete()
         self._run_construct()
         self._resolve_clock()
         from palladion.mobject import plain_reads
@@ -733,8 +736,7 @@ class Scene:
             with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
                 return handed_over(self, lambda: self._handed_over(arm, for_build=for_build))
         finally:  # the script is over: another scene's reads are its own (a play hooks this one again)
-            if self._script is not None and plain_reads.HOOK[0] is self._script:
-                plain_reads.HOOK[0] = None
+            self._let_script_go()
 
     def _resolve_clock(self) -> None:
         """A scene that plays with no `frame_clock` given: the exact clock, with no warning,
@@ -797,7 +799,11 @@ class Scene:
             @functools.wraps(fn)
             def construct(self, *args, **kw):
                 self.__dict__["_constructed"] = True  # first: a body that raises has still run
-                return fn(self, *args, **kw)
+                try:
+                    return fn(self, *args, **kw)
+                except BaseException as e:
+                    self._construct_failed(e)
+                    raise
 
             construct._palladion_construct = True
             cls.construct = construct
@@ -825,7 +831,47 @@ class Scene:
         for name in ("setup", "construct", "tear_down"):
             hook = getattr(cls, name, None)
             if name == "construct" or callable(hook) and name in _defined_below(cls, name):
-                getattr(self, name)()
+                try:
+                    getattr(self, name)()
+                except BaseException as e:
+                    self.__dict__["_constructed"] = True  # a setup that raises has run its part too
+                    self._construct_failed(e, name)
+                    raise
+
+    def _construct_failed(self, e: BaseException, name: str = "construct") -> None:
+        """A body (or its setup or tear_down) that raised: the scene holds only what it did
+        before the raise, so it is refused for export (`_refuse_incomplete`), and its script
+        state answers no read after this (nothing hands it over)."""
+        if "_construct_raised" not in self.__dict__:
+            site = None
+            tb = e.__traceback__
+            while tb is not None:  # the author's line that raised: the innermost frame of the body's file
+                if not _internal(tb.tb_frame.f_code.co_filename):
+                    site = (tb.tb_frame.f_code.co_filename, tb.tb_lineno)
+                tb = tb.tb_next
+            self.__dict__["_construct_raised"] = (name, type(e).__name__, str(e).split("\n", 1)[0], site)
+        self._let_script_go()
+
+    def _let_script_go(self) -> None:
+        """This scene's script state answers no further read (a body that raised, a run that
+        stops before the hand-over)."""
+        from palladion.mobject import plain_reads
+
+        if self._script is not None and plain_reads.HOOK[0] is self._script:
+            plain_reads.HOOK[0] = None
+
+    def _refuse_incomplete(self) -> None:
+        failed = self.__dict__.get("_construct_raised")
+        if failed is None:
+            return
+        name, kind, said, site = failed
+        file, line = call_site()
+        at = f" at {_short(site[0])}:{site[1]}" if site is not None else ""
+        raise DiagnosticError(
+            "CONSTRUCT_INCOMPLETE",
+            f"{type(self).__name__}.{name}() raised{at} ({kind}: {said}), so this scene holds only what its body did "
+            "before the raise; it is not run again, which would repeat its plays and edits. Fix what raised and build "
+            f"a new {type(self).__name__}", file, line)
 
     def _let_go(self, adopted: list) -> list:
         """Undoes every adoption of a failed hand-over, latest first, each whatever an
@@ -921,10 +967,11 @@ class ScriptDroppedWarning(UserWarning):
         super().__init__(f"{SCRIPT_DROPPED}: {message}")
 
 
-def _drop_script(new) -> None:
-    """Clears the play form's script state as `new` is made. Where a scene that played and
-    was not handed over still answers reads (`plain_reads.HOOK`), its reads after this line
-    answer the bases, not where its plays leave its objects: named once, at `new`'s line."""
+def _drop_script(new, site=None) -> None:
+    """Clears the play form's script state as `new` is made, or (`site`, the line of a play
+    of `new`) as `new`'s script takes over the reads at that play. Where a scene that played
+    and was not handed over still answers reads (`plain_reads.HOOK`), its reads after this
+    line answer the bases, not where its plays leave its objects: named once, at that line."""
     import warnings
 
     from palladion.mobject import plain_reads
@@ -934,12 +981,18 @@ def _drop_script(new) -> None:
     first = state._scene() if state is not None else None
     if first is None or first is new:
         return
-    file, line = new._made_site
+    file, line = new._made_site if site is None else site
     made = getattr(first, "_made_site", None)
     at = f" made at {_short(made[0])}:{made[1]}" if made is not None and made[1] > 0 else ""
     played = first._plays[0]._play_site if first._plays else None
     play = f", which plays from {_short(played[0])}:{played[1]}" if played is not None and played[1] > 0 else ""
-    message = (f"a {type(new).__name__} is made while the {type(first).__name__}{at}{play} has played and was not "
+    if site is None:
+        what = f"a {type(new).__name__} is made"
+    else:
+        mine = getattr(new, "_made_site", None)
+        of = f" made at {_short(mine[0])}:{mine[1]}" if mine is not None and mine[1] > 0 else ""
+        what = f"a play of the {type(new).__name__}{of} takes the script's reads"
+    message = (f"{what} while the {type(first).__name__}{at}{play} has played and was not "
                f"handed over: from here, a plain read of that scene's objects answers where they are before its "
                f"timeline, not where its plays leave them, as one scene's script is read at a time. Build one scene "
                f"per script, or hand the first over (first.to_wire(), or run it) before making the next")

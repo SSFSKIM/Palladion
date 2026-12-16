@@ -204,6 +204,11 @@ severity = "error"
 summary = "A scene class defines construct() (Manim's body of a scene), which the hand-over runs where it has not run, and the scene handed over has a timeline set: the body would play into it, and it is never dropped."
 fix = "Put the scene's plays in construct and set no timeline, or build the timeline and rename construct."
 
+[CONSTRUCT_INCOMPLETE]
+severity = "error"
+summary = "A scene whose construct() (or its setup or tear_down) raised is handed over: it holds only what its body did before the raise, and the body is not run again, which would repeat its plays and edits."
+fix = "Fix what raised and build a new instance of the scene; the message names the body's line that raised."
+
 [PLAY_READ_UNKNOWN]
 severity = "error"
 summary = "A plain read after a play of an object whose state at that line is not known here: a play left it through an animation whose class and argument shape are not on the proved list of ends (its rate function's end, a reversal, a lag), or that read an object whose state was not known or that another animation of the same play moved, or an updater moves it every frame."

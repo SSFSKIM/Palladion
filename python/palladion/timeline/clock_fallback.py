@@ -57,18 +57,22 @@ def handed_over(scene, hand_over):
     Manim's clock are given only where it builds."""
     if scene._clock_given or not scene._plays or scene.frame_clock != "manim":
         return hand_over()
+    refused = fault = None
     with warnings.catch_warnings(record=True) as said_there:
         warnings.simplefilter("always")
         try:
             out = hand_over()
         except Exception as e:  # noqa: BLE001 - a refusal is taken (`_refusal`), anything else raised again
-            if not _refusal(e):
-                for w in said_there:
-                    warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
-                raise
-            refused = e
-        else:
-            refused = None
+            if _refusal(e):
+                refused = e
+            else:
+                fault = e
+    if fault is not None:
+        # Given again only here, outside the recording: inside it each would be recorded
+        # into the list being walked.
+        for w in said_there:
+            warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+        raise fault
     if refused is None:
         for w in said_there:  # the try on Manim's clock built: its warnings, as given
             warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
