@@ -167,14 +167,14 @@ def check(scene) -> None:
         return
     items = scene._timeline_items()
     found: dict = {}  # (edit line, id(item)) -> (edit, handle, item), in making order
-    for e, h, item in sorted(_after(items), key=lambda x: (x[0].seq, x[2]._made)):
-        earliest = min((it for it in items if it.__dict__.get("_made") is not None and it._made < e.seq
-                        and _names(it, h)), key=lambda it: it._made, default=item)
+    for e, h, item in sorted(_after(items), key=lambda x: (x[0].seq, x[2]._made_seq)):
+        earliest = min((it for it in items if it.__dict__.get("_made_seq") is not None and it._made_seq < e.seq
+                        and _names(it, h)), key=lambda it: it._made_seq, default=item)
         found.setdefault((e.site, id(earliest)), (e, h, earliest))
     for e, h, item in found.values():
         _warn(e, h, item)
     said = set()
-    for item in sorted((it for it in items if "_paint_at_made" in it.__dict__), key=lambda it: it._made):
+    for item in sorted((it for it in items if "_paint_at_made" in it.__dict__), key=lambda it: it._made_seq):
         for h, node, before, declared in item.__dict__["_paint_at_made"]:
             if _declared(h) != declared:  # its glyphs declared since: the SDK moved its paint onto its node
                 continue
@@ -189,7 +189,7 @@ def check(scene) -> None:
 def _after(items):
     """(edit, handle, item) for each edit recorded on a handle `item` names, made after it."""
     for item in items:
-        made = item.__dict__.get("_made")
+        made = item.__dict__.get("_made_seq")
         if made is None:
             continue
         for h in _family(list(item._handles())):

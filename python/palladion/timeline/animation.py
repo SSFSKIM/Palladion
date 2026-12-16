@@ -116,7 +116,7 @@ def _stamping(init):
             from palladion.mobject import edits
             from palladion.mobject.plain_reads import SEQ
 
-            d["_made"] = next(SEQ)
+            d["_made_seq"] = next(SEQ)
             edits.snapshot(self)
 
     __init__._stamps = True
@@ -125,7 +125,7 @@ def _stamping(init):
 
 class Item:
     """A node of the timeline tree: an animation, a narration, or a group. Each takes its
-    place in the making order the script's base edits share (`_made`, `mobject.edits`) when
+    place in the making order the script's base edits share (`_made_seq`, `mobject.edits`) when
     its construction ends, so an edit its own constructor makes is before it."""
 
     def __init__(self):
