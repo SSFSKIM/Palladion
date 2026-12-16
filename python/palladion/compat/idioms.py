@@ -38,6 +38,12 @@ class IdiomError(DiagnosticError, AttributeError):
     probe of the name sees it absent."""
 
 
+class InterimError(DiagnosticError, AttributeError):
+    """MANIM_FORM_UNSUPPORTED for a method or attribute of Manim's whose counterpart is not
+    built yet (an `interim` row at a receiver): an AttributeError as well, so a probe of the
+    name sees it absent."""
+
+
 def rows_at(receiver: str, check: str = "raise") -> dict[str, Row]:
     return {r.name: r for r in ROWS if r.receiver == receiver and r.check == check}
 
@@ -76,15 +82,20 @@ def idiom(receiver: str, name: str) -> None:
 # -- methods and attributes of a receiver ------------------------------------------------
 def install(cls: type, receiver: str) -> None:
     """Gives `cls` a `__getattr__` that diagnoses `receiver`'s rows once normal lookup has
-    failed (a name the class or its bases define is theirs); any other missing name is
-    the AttributeError Python gives."""
+    failed (a name the class or its bases define is theirs): an idiom's MANIM_IDIOM, and a
+    name not built yet (`interim`) MANIM_FORM_UNSUPPORTED; any other missing name is the
+    AttributeError Python gives."""
     rows = rows_at(receiver)
+    interim = rows_at(receiver, "interim")
     inherited = next((b.__dict__["__getattr__"] for b in cls.__mro__ if "__getattr__" in b.__dict__), None)
 
     def __getattr__(self, name: str):
         r = rows.get(name)
         if r is not None:
             raise_idiom(r, IdiomError)
+        r = interim.get(name)
+        if r is not None:
+            refuse_interim(r, InterimError)
         if inherited is not None:
             return inherited(self, name)
         raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
@@ -209,8 +220,7 @@ class _InterimClass(type):
         cls._refuse()
 
     def _refuse(cls):
-        file, line = call_site()
-        raise DiagnosticError("MANIM_FORM_UNSUPPORTED", f"{_written(cls._row)}: {cls._row.form}.", file, line)
+        refuse_interim(cls._row)
 
     def __instancecheck__(cls, obj) -> bool:
         return False
@@ -220,6 +230,13 @@ class _InterimClass(type):
 
     def __repr__(cls) -> str:
         return f"<Manim name {cls.__name__}, not built yet>"
+
+
+def refuse_interim(r: Row, error: type = DiagnosticError) -> None:
+    """Raises MANIM_FORM_UNSUPPORTED for `interim` row `r` at the author's line, naming the
+    form that builds today."""
+    file, line = call_site()
+    raise error("MANIM_FORM_UNSUPPORTED", f"{_written(r)}: {r.form}.", file, line)
 
 
 def _interim(r: Row) -> type:
@@ -241,4 +258,5 @@ def top_level() -> dict[str, object]:
     return out
 
 
-__all__ = ["IdiomError", "rows_at", "row", "raise_idiom", "idiom", "install", "hook_in_use", "top_level"]
+__all__ = ["IdiomError", "InterimError", "refuse_interim", "rows_at", "row", "raise_idiom", "idiom", "install",
+           "hook_in_use", "top_level"]

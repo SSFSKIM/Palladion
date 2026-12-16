@@ -291,11 +291,53 @@ EXTRA = [
 # row keeps its classification and its child. The child that builds the counterpart removes
 # the entry (two exports of one name are refused by the vocabulary, so the entry cannot linger
 # beside the class).
+# A name another child builds, which C3 has no row for, gets one where the classification places it
+# (a class at `top`, a scene class's own method at `Scene`), its child that builder (regen `_places`).
+# The 3D names C5 builds (ThreeDScene's camera, its axes and solids), as the forms that build today:
+_CAMERA = ("the 3D camera is the core `Camera` node (`from palladion.core import Camera`) placed as Manim's "
+           "ThreeDCamera (focal distance 20, the frame 8 units high there, gamma 0): with `p, t = phi.get_value(), "
+           "theta.get_value()` of two ValueTrackers holding phi and theta, and `a, b = (t + PI / 2) / 2, p / 2`, write "
+           "`cam = Camera(); cam.vertical_fov = 2 * np.arctan(4 / 20); cam.translation = (20 * np.sin(p) * np.cos(t), "
+           "20 * np.sin(p) * np.sin(t), 20 * np.cos(p)); cam.rotation = (np.cos(a) * np.sin(b), np.sin(a) * np.sin(b), "
+           "np.sin(a) * np.cos(b), np.cos(a) * np.cos(b)); scene.add(Mobject(cam))`")
+_TUBE = ("a tube from `start` to `end` (numpy arrays): `ParametricSurface(lambda u, v: start + u * (end - start) + r * "
+         "(np.cos(v) * a + np.sin(v) * b), u_range=(0, 1), v_range=(0, TAU), resolution=(1, 24))` with `r` the "
+         "thickness (Manim's 0.02), `a = normalize(np.cross(end - start, OUT))` and `b = normalize(np.cross(end - "
+         "start, a))` (for a line along OUT, cross with RIGHT)")
 INTERIM = {
     ("top", "TransformMatchingTex"): (
         "not built yet; write `TransformMatchingShapes(a, b)`, which morphs each glyph of `a` into a glyph of `b` "
         "of the same shape and fades the rest out and in (Manim's `TransformMatchingShapes`, which pairs glyphs by "
         "shape where `TransformMatchingTex` pairs them by their TeX strings)"),
+    ("top", "ThreeDScene"): f"not built yet; a scene is a `Scene` (`scene = Scene()`), and {_CAMERA}",
+    ("top", "ThreeDAxes"): (
+        f"not built yet; draw its axes as tubes between the points its coordinates give, each {_TUBE}, with "
+        "`c2p(x, y, z) = Axes(x_range, y_range, x_length=10.5, y_length=10.5).c2p(x, y) + (z - z0) * 6.5 / "
+        "(z_max - z_min) * OUT` (Manim's ThreeDAxes lengths; `z0` is 0, or the end of `z_range` nearest it when "
+        "the range does not hold 0); the tubes draw no ticks or tips"),
+    ("top", "Line3D"): f"not built yet; draw {_TUBE}",
+    ("top", "Cylinder"): (
+        "not built yet; draw its side and its two ends as surfaces: for Manim's `Cylinder(radius=r, height=h)` "
+        "along OUT, `Group(ParametricSurface(lambda u, v: (r * np.cos(v), r * np.sin(v), u), u_range=(-h / 2, h / 2), "
+        "v_range=(0, TAU), resolution=(24, 24)), *[ParametricSurface(lambda s, v, z=z: (s * r * np.cos(v), "
+        "s * r * np.sin(v), z), v_range=(0, TAU), resolution=(1, 24)) for z in (-h / 2, h / 2)])`, each with "
+        "`fill_color=BLUE_D` for Manim's colour (its checkerboard and face outlines are not drawn, as for "
+        "`Surface`); for another `direction`, write the axis into the functions"),
+    ("Scene", "set_camera_orientation"): (
+        f"not built yet; the camera's orientation is the camera node's, built from trackers holding phi and theta: "
+        f"{_CAMERA}"),
+    ("Scene", "move_camera"): (
+        "not built yet; `move_camera(phi=phi1, theta=theta1, run_time=r)` is a play of the camera's trackers, "
+        "`Parallel(phi.animate(run_time=r).set_value(phi1), theta.animate(run_time=r).set_value(theta1))` on the "
+        f"timeline, the camera built from them as follows: {_CAMERA}"),
+    ("Scene", "add_fixed_in_frame_mobjects"): (
+        "not built yet; content outside an `InWorld` is drawn on the screen over the 3D content, fixed in the frame: "
+        "`scene.add(*mobjects)`"),
+    ("Scene", "add_fixed_orientation_mobjects"): (
+        "not built yet; Manim moves such a mobject by its centre's projection and nothing else: with `R = "
+        "rotation_matrix(-phi, RIGHT) @ rotation_matrix(-theta - PI / 2, OUT)` at the camera's phi and theta "
+        "(numbers) and `q = R @ mob.get_center()`, write `mob.move_to(np.array([q[0], q[1], 0]) * 20 / (20 - q[2]))` "
+        "and `scene.add(mob)`, drawn on the screen (it stays there when the camera moves)"),
 }
 
 # Texts the generated table exports beside its rows, by name, for a raiser outside the table

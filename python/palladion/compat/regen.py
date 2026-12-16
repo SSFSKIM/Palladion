@@ -260,12 +260,39 @@ def generate() -> list[Row]:
                     raise Unplaced(f"{where}: hook {n} is neither kept nor diagnosed at use (owners.py)")
     for section, family, n, recv, child, form in O.EXTRA:
         add(n, section, family, "same", "same name", "raise", recv, "call", child, form, "owners.py")
-    return _interim(_dedupe(rows))
+    return _interim(_dedupe(rows), _places(C, cam_rows))
 
 
-def _interim(rows: list[Row]) -> list[Row]:
+def _places(C: _Classes, cam_rows: list) -> dict[tuple[str, str], Row]:
+    """Where the classification puts each name another child builds (its builder not C3): a
+    class or scene class at `top`, a scene or camera class's own method at `Scene` (an author's
+    scene is the SDK's `Scene`; the scene class's family where both list it), each as an
+    `interim` row whose child is that builder."""
+    out: dict[tuple[str, str], Row] = {}
+    for name, (section, family, cls, builder, counterpart, _, where) in C.rows.items():
+        if cls != "excluded" and not _c3(builder):
+            out[("top", name)] = Row(name, section, family, cls, counterpart, "interim", "top", "call", builder, "",
+                                     where)
+    for section, _, f, where in cam_rows:
+        head, cls, builder, counterpart = f[:4]
+        if cls == "excluded" or _c3(builder):
+            continue
+        if ":" not in head:
+            out[("top", head)] = Row(head, section, "", cls, counterpart, "interim", "top", "call", builder, "", where)
+        else:  # a scene class's family places its method before a camera's of the same name
+            scene = head.split(":")[0].endswith("Scene")
+            for n in f[5].split():
+                if scene or ("Scene", n) not in out:
+                    out[("Scene", n)] = Row(n, section, head, cls, counterpart, "interim", "Scene", "call", builder,
+                                            "", where)
+    return out
+
+
+def _interim(rows: list[Row], places: dict[tuple[str, str], Row]) -> list[Row]:
     """Each row `owners.INTERIM` names, refused until built: its check `interim`, its form the
-    entry's. An entry that names no row is an error, as is one on a row that already raises."""
+    entry's. A name with no row of C3's (another child builds it) gets one where the
+    classification places it (`_places`), after C3's rows. An entry that names neither is an
+    error, as is one on a row that already raises."""
     left = dict(O.INTERIM)
     out = []
     for r in rows:
@@ -276,6 +303,9 @@ def _interim(rows: list[Row]) -> list[Row]:
                                f"{r.check!r}, not one that builds")
             r = r._replace(check="interim", form=form)
         out.append(r)
+    for key, form in list(left.items()):
+        if key in places:
+            out.append(places[key]._replace(form=left.pop(key)))
     if left:
         raise Unplaced(f"owners.INTERIM names no row: {sorted(left)}")
     return out

@@ -157,7 +157,7 @@ TracedPath | same | C3 | TracedPath | the path of a point up to the frame's time
 AnimatedBoundary | same | C3 | AnimatedBoundary |
 # -- 3D (drawn through Tier 1, with Manim's colours and defaults; root I1's second deliberate difference)
 ThreeDVMobject | general | C5 | embed | a 2D path placed in the world: any path node with a world embedding
-Surface | better | C3+C5 | Surface | also under root I1's name `ParametricSurface`; normals from the function's derivative, not from faces, and drawn lit through Tier 1 with Manim's checkerboard colours
+Surface | better | C3+C5 | Surface | also under root I1's name `ParametricSurface`; `resolution` counts Manim's faces. Normals from the function's derivative, not from faces, and drawn lit through Tier 1 in one colour, `fill_color` (or a checkerboard's one colour), at `fill_opacity`. A checkerboard of two colours or more and Manim's face outlines (a `stroke_width` above 0) are not drawn and are refused by name, so Manim's default `Surface(f)` is refused and `Surface(f, checkerboard_colors=False, stroke_width=0)` draws its faces in BLUE_D
 Sphere | better | C5 | Sphere | a lit surface with exact normals in Manim's colours
 Dot3D | better | C5 | Dot3D | lit through Tier 1 with a depth buffer, in Manim's colours and defaults, where Manim paints depth-sorted flat faces
 Cube | better | C5 | Cube | lit through Tier 1 with a depth buffer, in Manim's colours and defaults, where Manim paints depth-sorted flat faces
