@@ -837,6 +837,29 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   EXPECT_EQ(hash_before_band_bytes(*eight.plan), "9ea84dd0e1a344fb");
 }
 
+// A slot declared lifetime-local (SlotTemplate::lifetime_local) is marked in the plan's print, so the plan's hash
+// moves for a graph whose fragments declare one and for no other: today's 2D frame holds no view and plans as before
+// when the stand-in view's "heads" is declared; today's 3D frame, which holds views, prints the mark.
+TEST(LifetimeLocal, ThePlanPrintMarksADeclaredSlotAndOnlyGraphsThatHoldOneMove) {
+  World plain(true);
+  ExecOptions o;
+  o.wrap = lifetime_local("standin.abuf", 5);
+  World flagged(true, gpu::DeviceClass::VulkanCore, o);
+  const ResolvedPreset a = plain.preset(), b = flagged.preset();
+  const Planned d2a = plan_of(built(today_2d(*plain.snapshot())), a, plain.r);
+  const Planned d2b = plan_of(built(today_2d(*flagged.snapshot())), b, flagged.r);
+  const Planned d3a = plan_of(built(today_3d(*plain.snapshot(), 1)), a, plain.r);
+  const Planned d3b = plan_of(built(today_3d(*flagged.snapshot(), 1)), b, flagged.r);
+  for (const Planned* p : {&d2a, &d2b, &d3a, &d3b}) ASSERT_TRUE(p->plan) << p->error;
+  EXPECT_EQ(d2a.plan->print(), d2b.plan->print());
+  EXPECT_EQ(d2a.plan->hash(), d2b.plan->hash());
+  EXPECT_EQ(d3a.plan->print().find("lifetime-local"), std::string::npos);
+  const std::string printed = d3b.plan->print();
+  EXPECT_NE(printed.find("slot 5 heads bytes mem 0 lifetime-local\n"), std::string::npos) << printed;
+  EXPECT_EQ(printed.find("slot 6 nodes bytes mem 0 lifetime-local"), std::string::npos) << "only the declared slot";
+  EXPECT_NE(d3a.plan->hash(), d3b.plan->hash());
+}
+
 /// The ids products of the plan's nodes of `kind`.
 std::size_t ids_products(const Plan& P, std::string_view kind) {
   std::size_t n = 0;

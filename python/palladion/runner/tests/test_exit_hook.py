@@ -236,13 +236,16 @@ def test_the_registry_the_hook_reads_holds_the_live_scenes(module):
     """What the hook rests on: a scene is weak-referenceable and registered once made; one
     dropped leaves the registry, and one whose construction raised was never in it."""
     gc.collect()  # earlier tests' scenes held only by cycles leave first
-    before = len(module.scenes())
+    # Held, not counted: a scene another test left in a cycle could otherwise be collected by
+    # this test's own `gc.collect()` and shorten the registry between the two counts.
+    before_scenes = module.scenes()
+    before = len(before_scenes)
     s = module.Scene(fps=30)
     dropped = weakref.ref(s)
     assert module.scenes()[-1] is s and len(module.scenes()) == before + 1
     del s
     gc.collect()
-    assert dropped() is None and len(module.scenes()) == before
+    assert dropped() is None and module.scenes() == before_scenes
     with pytest.raises(ValueError) as raised:
         module.Scene(fps=0)
     # Checked while the traceback still holds the half-made scene, as when the hook runs.

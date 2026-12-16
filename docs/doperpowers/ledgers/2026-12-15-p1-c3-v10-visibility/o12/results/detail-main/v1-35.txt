@@ -1,0 +1,5 @@
+case v1-35 row differs:presence frames rel 306 sdk 306 segs [((0, 306), (0, 306))]
+steps [['add', 0, 0], ['play', 0, 123], ['play', 123, 246], ['wait', 246, 306]]
+rel 183-245 sdk 183-245 (63 fr):
+   first PRES rel-only=b' sdk-only=
+   last  PRES rel-only=b' sdk-only=

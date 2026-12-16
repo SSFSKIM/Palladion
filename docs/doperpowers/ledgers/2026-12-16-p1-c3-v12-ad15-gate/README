@@ -1,0 +1,56 @@
+AD15 gate reproduction
+
+Read gate.json for the tested revisions and media hashes. Paths below assume
+a checkout at the indicated revision with tools/env active. Keep the ledger
+directory available separately as $L. Set $D to an empty absolute scratch
+directory and $PY to the pinned Manim CE 0.20.1 Python (3.12.16 with PyAV
+19.0.2 and PyCairo); put TinyTeX with dvisvgm 3.6 on PATH. For a daemon run
+set PALLADION_RUNTIME_DIR to a private mode-700 directory. Use the repository's
+host scheduling and load guards. No media is included here.
+
+At the gate revision (74b14c7aa), on a render host:
+
+    for s in display elastic; do
+        python3 tests/parity/transform/$s.py --encode --sink readback \
+            --preset preview --size 1920x1080 --no-cache --out "$D/$s" || exit
+    done
+
+Keep each lossless movie as $D/{display,elastic}.mkv. On a CPU host with the
+original 1,274-frame S08 as $D/owner.mp4, from the gate checkout:
+
+    "$PY" -I tests/parity/generators/transform_display.py "$D/chain.jsonl"
+    v=tests/parity/transform/video.py
+    "$PY" -I "$v" display "$D/chain.jsonl" "$D/display-reference.mp4"
+    "$PY" -I "$v" display "$D/display.mkv" "$D/display.mp4" --compare "$D/chain.jsonl"
+    "$PY" -I "$v" elastic "$D/elastic.mkv" "$D/elastic.mp4" --compare "$D/owner.mp4"
+
+The separate owner-session finediff2 read used each reference MP4 first.
+That temporal comparison subtracts persistent differences; the raw test in
+video.py does not.
+
+Glyph isolation (CPU only; no movie or reference set needed)
+
+Build the S08 package with the daemon, not bare pld-ir. At 74b14c7aa:
+
+    python3 tests/parity/transform/elastic.py --build --out "$D/elastic"
+    PYTHONHASHSEED=0 "$PY" -I "$L/glyphs.py" "$D/glyphs.json"
+
+The release recorder writes the four unaligned MathTex families in tex,
+then the actual aligned points for each play and progress in plays. It
+prints the Camera rule (WINDING). To test a different typesetter, replace
+only elastic/elastic.pldn with its build of the same recipe, keeping keys,
+timing and placement. For the control below, use the SDK at 7719690c9,
+with PALLADION_PLD_IR set to the release pld-ir executable:
+
+    bash "$L/compare" "$D" "$PY"
+
+Compare points.json and masks.json with the records here (JSON values, not
+serialization). The script also produces transient packages and glyphdiff.json
+in $D. Glyph indices are zero-based: 4 and 7 are factors, 13 is the answer.
+The three mask arms use one CPU Cairo A8 rasterizer at 135 pixels/unit and
+a common sampling phase, centered on the label. Each row compares the
+release's interpolated points against the package's, a V12 chain given the
+release outlines, and the release under even-odd instead of winding. sum_abs
+is the sum of absolute 8-bit alpha differences; pixels_gt_48 counts pixels
+with error above 48, with no neighbourhood allowance. These numbers are
+not directly comparable to the RGB movie residuals.

@@ -122,6 +122,9 @@ struct PlanProduct {
   bool root = false;          // a cache write, an output, or an ids root
   bool offset_read = false;   // a port with an offset reaches it (never elided)
   bool place_read = false;    // its place is read at an offset (other frames' graphs likely read it)
+  /// A main product a member of its node's group declares recyclable (Fragment::recyclable): printed, so it moves the
+  /// plan's hash only where it is declared. Whether it is recycled is the instance's (Unit::recycling).
+  bool recyclable = false;
   bool operator==(const PlanProduct&) const = default;
 };
 

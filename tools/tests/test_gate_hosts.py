@@ -242,6 +242,191 @@ def test_machine_names_the_pick_and_never_puts_a_timed_node_on_a_preferred_machi
     assert r.returncode != 0 and "g runs on main or pref, not cpu" in r.stderr, r.stderr
 
 
+# ------------------------------------------------------------------ a standby machine
+
+# As the L4 roles with the Spot L4 standing by: `standby` is tried only when the machine itself
+# cannot be brought up, and its runs count for the roles' statuses.
+STANDBY_HOSTS = HOSTS.replace('prefer = ["pref"]', 'standby = ["pref"]')
+
+
+def test_a_standby_is_never_contacted_while_the_machine_answers(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
+    r, s, _ = run(world, tmp_path, "gpu-test", "compare", "--host", "g,x")
+    assert {k: (n["status"], n["machine"]) for k, n in nodes(s).items()} == {
+        ("build", "g"): ("pass", "main"), ("gpu-test", "g"): ("pass", "main"),
+        ("compare", "x"): ("pass", "main")}, r.stdout + r.stderr
+    assert s["picks"][0]["machine"] == "main" and s["picks"][0]["how"] == "default", s["picks"]
+    assert ssh_calls(machines, "pref") == []
+
+
+def test_a_machine_that_cannot_be_brought_up_hands_its_group_to_the_standby(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
+    (machines / "main.down").touch()
+    r, s, _ = run(world, tmp_path, "gpu-test", "compare", "--host", "g,x")
+    assert {k: (n["status"], n["machine"]) for k, n in nodes(s).items()} == {
+        ("build", "g"): ("pass", "pref"), ("gpu-test", "g"): ("pass", "pref"),
+        ("compare", "x"): ("pass", "pref")}, r.stdout + r.stderr
+    p = s["picks"][0]
+    assert (p["machine"], p["how"]) == ("pref", "standby"), p
+    assert "main: could not be brought up" in p["reason"], p["reason"]
+    assert r.returncode == 0 and set(s["lost"]) == {"main"}, (r.returncode, s["lost"])  # recorded, nothing lost
+
+
+def test_with_the_machine_and_its_standby_down_the_group_is_lost(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
+    (machines / "main.down").touch()
+    (machines / "pref.down").touch()
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g")
+    assert {n["status"] for n in s["nodes"]} == {"lost"}, r.stdout + r.stderr
+    assert r.returncode == 75
+
+
+def test_a_timed_node_never_goes_to_the_standby_unless_it_is_named(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS.replace('build_load = 16', 'build_load = 16\n[machine.side]\n'
+                                                           'ssh = "cpu"\nslots = 1\nmin_free_gb = 0', 1)
+          .replace('standby = ["pref"]\nstatus = "premerge (g)"',
+                   'standby = ["pref"]\nothers = ["side"]\nstatus = "premerge (g)"', 1))
+    (machines / "main.down").touch()
+    r, s, _ = run(world, tmp_path, "gpu-test", "measure", "--host", "g")
+    assert {n["status"] for n in s["nodes"]} == {"lost"}, r.stdout + r.stderr
+    assert s["picks"][0]["how"] == "timed" and ssh_calls(machines, "pref") == []
+    # named outright, the standby takes a timed node (a series of its own); an `others` machine never does
+    r, s, _ = run(world, tmp_path, "measure", "--host", "g", "--machine", "g=pref", run_dir="run2")
+    assert r.returncode == 0 and {(n["status"], n["machine"]) for n in s["nodes"]} == {("pass", "pref")}, \
+        r.stdout + r.stderr
+    r, s, _ = run(world, tmp_path, "measure", "--host", "g", "--machine", "g=side", run_dir="run3")
+    assert r.returncode != 0 and s is None and "side takes no timed node" in r.stderr, r.stderr
+
+
+def test_a_resume_after_both_were_lost_contacts_the_machine_again(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
+    (machines / "main.down").touch()
+    (machines / "pref.down").touch()
+    r, s, rd = run(world, tmp_path, "gpu-test", "--host", "g")
+    assert r.returncode == 75 and set(s["lost"]) == {"main", "pref"}, r.stdout + r.stderr
+    (machines / "main.down").unlink()
+    (machines / "pref.down").unlink()
+    shutil.copytree(rd, tmp_path / "resumed")
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", run_dir="resumed")
+    assert r.returncode == 0 and {(n["status"], n["machine"]) for n in s["nodes"]} == {("pass", "main")}, \
+        r.stdout + r.stderr
+
+
+def test_a_resume_with_the_machine_still_down_tries_a_standby_lost_before(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
+    (machines / "main.down").touch()
+    (machines / "pref.down").touch()
+    r, s, rd = run(world, tmp_path, "gpu-test", "--host", "g")
+    assert r.returncode == 75, r.stdout + r.stderr
+    (machines / "pref.down").unlink()
+    shutil.copytree(rd, tmp_path / "resumed")
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", run_dir="resumed")
+    assert r.returncode == 0 and {(n["status"], n["machine"]) for n in s["nodes"]} == {("pass", "pref")}, \
+        r.stdout + r.stderr
+
+
+def test_roles_on_one_machine_name_one_standby(world):
+    checkout, _, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS.replace('standby = ["pref"]\nstatus = "premerge (x)"',
+                                                           'status = "premerge (x)"', 1))
+    r = gate(world, "list")
+    assert r.returncode != 0 and "roles on main name one standby list" in r.stderr, r.stderr
+
+
+def test_a_machine_that_answers_but_fails_its_checks_keeps_the_group_and_is_contacted_once(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
+    for f in (machines / "main").rglob("env.sh"):
+        f.unlink()
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g")
+    assert {n["status"] for n in s["nodes"]} == {"fail", "skip"} or {n["status"] for n in s["nodes"]} == {"fail"}, \
+        r.stdout + r.stderr
+    assert "no dependency install for this lock" in nodes(s)[("build", "g")]["reason"]
+    assert ssh_calls(machines, "pref") == []
+    assert len([x for x in ssh_calls(machines, "main") if "install-ok" in x]) == 1, ssh_calls(machines, "main")
+
+
+def test_a_group_with_no_work_left_wakes_neither_machine(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
+    r, s, _ = run(world, tmp_path, "compare", "--host", "x")  # its input, build@g, is left out
+    assert ssh_calls(machines, "main") == [] and ssh_calls(machines, "pref") == [], r.stdout + r.stderr
+
+
+def test_a_standby_turned_away_keeps_no_hold_for_the_run(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS.replace(
+        'ssh = "pref"\nslots = 1', 'ssh = "pref"\nslots = 1\nhold_dir = "~/locks/holds"', 1))
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace(
+        """run = 'echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt";""",
+        """run = 'sleep 20; ls "$FAKE_MACHINES/pref/locks/holds" > "$PALLADION_ARTIFACTS/holds.txt"; """
+        """echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt";"""))
+    (machines / "pref/locks/holds").mkdir(parents=True)
+    for f in (machines / "pref").rglob("env.sh"):
+        f.unlink()
+    (machines / "main.down").touch()  # main is given up on in about RECONNECT_S; the listing comes well after
+    r, s, rd = run(world, tmp_path, "gpu-test", "build", "--host", "g,lin")
+    assert nodes(s)[("build", "lin")]["status"] == "pass", r.stdout + r.stderr
+    assert "no dependency install" in s["picks"][0]["reason"], s["picks"]
+    assert (rd / "lin/build/artifacts/holds.txt").read_text() == "", "pref kept a hold while the run went on"
+
+
+def test_a_node_left_without_a_verdict_by_a_machine_that_restarted_is_lost(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'echo second > "$HOME/boot_id"; kill -9 $PPID'
+    """)
+    (machines / "main/boot_id").write_text("first\n")
+    r, s, _ = run(world, tmp_path, "build", "--host", "g", extra={"PALLADION_GATE_BOOT_ID": "$HOME/boot_id"})
+    n = nodes(s)[("build", "g")]
+    assert n["status"] == "lost" and "restarted while the node ran" in n["reason"], r.stdout + r.stderr
+    assert r.returncode == 75
+
+
+def test_a_standby_may_be_named_and_its_runs_post_the_roles_status(world, monkeypatch, capsys):
+    checkout, _, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
+    gate_mod = gate_lib()
+    cfg = gate_mod.load_config(checkout)
+    assert gate_mod.parse_overrides(cfg, ["g=pref"])  # --machine may name it
+    posted = []
+    monkeypatch.setattr(gate_mod.subprocess, "run", lambda cmd, **kw: posted.append(cmd) or
+                        subprocess.CompletedProcess(cmd, 0, "", ""))
+    n = gate_mod.Node("gpu-test", "g", [])
+    n.status, n.machine = "pass", "pref"
+    gate_mod.post_statuses(cfg, {("gpu-test", "g"): n}, ["g"], ["c"], "abc", {}, {"g": {"pref"}})
+    assert [x for c in posted for x in c if x.startswith(("context=", "description="))] == [
+        "context=premerge (g)", "description=1 job(s) passed on pref"], capsys.readouterr().out
+
+
+def test_a_standby_is_a_machine_of_its_own_listed_once(world):
+    checkout, _, _ = world
+    for bad, why in ((STANDBY_HOSTS.replace('standby = ["pref"]', 'standby = ["main"]', 1), "main is its machine and in its standby"),
+                     (STANDBY_HOSTS.replace('standby = ["pref"]', 'standby = ["pref"]\nothers = ["pref"]', 1),
+                      "pref is listed twice"),
+                     (STANDBY_HOSTS.replace('standby = ["pref"]', 'standby = ["nowhere"]', 1), "standby lists machines")):
+        write(checkout, "ci/hosts.toml", bad)
+        r = gate(world, "list")
+        assert r.returncode != 0 and why in r.stderr, (why, r.stderr)
+
+
+def test_list_shows_a_roles_standby(world):
+    checkout, _, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
+    r = gate(world, "list")
+    assert "g        a Linux GPU (main; standby pref)" in r.stdout, r.stdout
+
+
 # ------------------------------------------------------------------ a lost machine
 
 def test_a_machine_lost_mid_run_ends_its_nodes_as_lost_and_is_not_contacted_again(world, tmp_path):
@@ -1349,12 +1534,14 @@ def test_a_jobs_own_output_cannot_stand_in_for_the_nodes_last_word(world, tmp_pa
 
 def test_a_machine_that_refuses_a_later_login_fails_the_node_by_name(world, tmp_path):
     checkout, machines, _ = world
-    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace(
-        "run = 'echo ran > \"$PALLADION_ARTIFACTS/out.txt\"'", "run = 'true'").replace(
-        """run = 'echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt";""",
-        """run = 'touch "$FAKE_MACHINES/$PALLADION_GATE_MACHINE.prompt";"""))
+    # main asks for a second factor from gpu-test's start on, which comes after build@g's last login
+    # however slow the host (a marker made by build@g's own job raced the driver's follow of build@g)
+    (machines / "inject.json").write_text(json.dumps([{"host": "main", "site": "gate exec gpu-test",
+                                                       "fault": "prompt"}]))
     r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", "--machine", "g=main")
-    n = nodes(s)[("gpu-test", "g")]
+    ns = nodes(s)
+    assert ns[("build", "g")]["status"] == "pass", r.stdout + r.stderr
+    n = ns[("gpu-test", "g")]
     assert n["status"] == "fail" and "main refused the connection" in n["reason"], r.stdout + r.stderr
     assert not s["lost"]
 
@@ -1868,6 +2055,35 @@ def test_a_posted_run_naming_an_others_machine_posts_the_rest_and_not_its_roles(
     ran = {(n["job"], n["host"]): (n["status"], n["machine"]) for n in summary["nodes"]}
     assert ran[("build", "g")] == ("pass", "cpu") and ran[("gpu-test", "g")] == ("pass", "cpu")
     assert ran[("compare", "x")] == ("pass", "cpu") and ran[("build", "lin")] == ("pass", "cpu")
+
+
+def test_a_posted_run_with_its_machine_down_runs_on_the_standby_and_posts_every_context(world, tmp_path):
+    # as the landing with the L4 out of capacity and the Spot L4 standing by: the l4 and cross
+    # contexts are posted from the standby's run, and nothing is owed
+    checkout, machines, env = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS
+          .replace('build_load = 16', 'build_load = 16\nhold_dir = "~/locks/holds"')
+          .replace('machine = "cpu"\ngpu = false', 'machine = "cpu"\ngpu = false\nstatus = "premerge (lin)"'))
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace('run = \'echo "$PALLADION_GATE_MACHINE"',
+                                                      'groups = ["premerge"]\nrun = \'echo "$PALLADION_GATE_MACHINE"')
+          .replace('needs = ["build"]', 'needs = ["build"]\ngroups = ["premerge"]')
+          .replace('consumes = [{ job = "build", hosts = ["g"] }]',
+                   'consumes = [{ job = "build", hosts = ["g"] }]\ngroups = ["premerge"]'))
+    commit_all(checkout, env)
+    (machines / "main.down").touch()
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "gh").write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$GH_LOG"\n')
+    (bindir / "gh").chmod(0o755)
+    gh_log = tmp_path / "gh.log"
+    r = run_group([str(checkout / "tools/gate"), "run", "premerge", "--post"], cwd=checkout,
+                  env={**env, "PATH": f"{bindir}:{env['PATH']}", "GH_LOG": str(gh_log)}, timeout=300)
+    assert r.returncode == 0, r.stdout + r.stderr
+    posts = [c for c in gh_log.read_text().splitlines() if "/statuses/" in c]
+    for ctx in ("premerge (g)", "premerge (x)", "premerge (lin)"):
+        assert any(f"context={ctx}" in c and "state=success" in c for c in posts), (ctx, r.stdout, posts)
+    assert any("context=premerge (g)" in c and "passed on pref" in c for c in posts), posts
+    assert "gate: g,x -> pref (main: could not be brought up" in r.stdout, r.stdout
 
 
 def test_a_context_with_no_job_planned_is_not_posted(world, monkeypatch, capsys):

@@ -35,7 +35,11 @@
 //     of their slots' dependencies: work that no judged point precedes first (so the segments a retry would carry come
 //     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
 //     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
-//     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken.
+//     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken. In a
+//     recycled group (Recycling) no pass of a product's work is taken before every use of the group's previous product
+//     has been, and a reader in a run of one is emitted a step at a time (each template's bands before the next's), so
+//     the rule never meets the band order; a unit that cannot be ordered so declines the group by name and is ordered
+//     without it. `timed` with a declared product is refused by name (Defect): its program order bypasses the rule.
 //     With `timed`, program order, with a timestamp before and after each node's passes; with the test-only
 //     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
 //     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
@@ -297,8 +301,18 @@ struct InstanceContext {
   /// first pass's work is accepted); empty: every work. It keeps a calibration's run, and its empty pair, within a
   /// submission's commit cap (kCalibrationMaxCommits) beside neighbours it does not measure. In no key, hash or plan.
   std::function<bool(const Work&)> bracket_only;
+  /// Check-only (graph-check's per-lifetime fill, modelled on time_each_dispatch: off by default, not tuning, in no key,
+  /// hash or plan). Nonzero: with reuse_scratch, a Fill pass (PassSite::Kind::LifetimeFill) goes before the first use
+  /// of each lifetime of every Scratch byte slot that reuse made hold more than one, filling its words with
+  /// lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot); where that use's pass has a timestamp pair
+  /// opening right before it (time_each_dispatch, `timed`), before the opening stamp, so no interval holds a fill. A
+  /// read of a word its own lifetime never
+  /// wrote then depends on the fill, where the layer's poison at bind reaches only a slot's first lifetime. Not at the
+  /// gpu layer: a regional band's Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
+  std::uint32_t lifetime_fill = 0;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
-  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches). It covers
+  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches), or, for a
+  /// Calibrated Cost, other than it: a Calibrated row's chunk records exactly its declared count. It covers
   /// direct and indirect gpu::PassEncoder calls, not dispatches issued through the raw native() encoder. Off by
   /// default; it enters no key and no plan, and production counts nothing.
   bool count_dispatches = false;
@@ -307,6 +321,10 @@ struct InstanceContext {
   /// recording threads, possibly at once for distinct passes. Empty: nothing is told. In no key, hash or plan.
   std::function<void(std::uint32_t unit, std::uint32_t pass, std::uint64_t dispatches)> recorded_dispatches;
 };
+
+/// The 32-bit word InstanceContext::lifetime_fill fills lifetime `lifetime` of a reused slot with, under fill `fill`:
+/// different for every lifetime and every fill.
+std::uint32_t lifetime_fill_pattern(std::uint32_t fill, std::uint32_t lifetime);
 
 /// How one pass template of a work is cut under dispatch_ns (Cost, CutAxis): the extent of its axis (rows of the
 /// raster for a regional work, its CutAxis's count otherwise, 1 with no axis) and the most units one chunk may hold.
@@ -397,7 +415,7 @@ struct Work {
 };
 
 struct PassSite {
-  enum class Kind : std::uint8_t { Work, HandOff, Timestamp };
+  enum class Kind : std::uint8_t { Work, HandOff, Timestamp, LifetimeFill /* InstanceContext::lifetime_fill */ };
   Kind kind = Kind::Work;
   std::uint32_t work = 0;
   std::uint32_t tmpl = 0, repetition = 0, count = 1;
@@ -413,6 +431,8 @@ struct PassSite {
   /// picoseconds; `estimated` false where the template declares none (a Copy or Fill pass declares none).
   std::uint64_t estimate_ps = 0;
   bool estimated = false;
+  /// Kind::LifetimeFill: the word its Fill writes over its one use's slot (lifetime_fill_pattern).
+  std::uint32_t pattern = 0;
   /// The units of its axis its estimate is taken at (PassCut::at): its rectangle's rows, its chunk's extent, or 1 with
   /// no axis; 0 where not `estimated`. In no key, print or plan.
   std::uint64_t units = 0;
@@ -503,6 +523,19 @@ struct StreamWrite {
   bool operator==(const StreamWrite&) const = default;
 };
 
+/// What a unit did with the main products its works declare recyclable (Fragment::recyclable). A group is the declared
+/// products one work reads through one list port, in element order (a shutter's views, read by its fold a step at a
+/// time). A group is recycled when every product in it is private with that one reader, written whole first by its own
+/// work, neither it nor its reader fused or a stage of a run of several, and its reader not judged: L4 then takes no
+/// pass of a product's work before every use of the product before it in the group (L4's recycling rule), so that
+/// product is dead before the next is written, and reuse gives it that product's storage. Its slots are then never kept,
+/// so a retry carries nothing of them. Each declared product that is not recycled is named in `declined`, with why.
+struct Recycling {
+  std::uint32_t views = 0;   // declared products recycled
+  std::uint32_t groups = 0;  // the groups they are in
+  std::string declined;      // empty where every declared product was recycled; else each one that was not, and why
+};
+
 struct Unit {
   enum class Kind : std::uint8_t { Frame, Producer };
   Kind kind = Kind::Frame;
@@ -527,6 +560,16 @@ struct Unit {
   /// With InstanceContext::empty_bracket: the opening one of the unit's empty Timestamp pair (the closing one follows
   /// it); -1 without. Outside every hash and print.
   std::int32_t empty_bracket = -1;
+  /// Per graph slot, nonzero where the slot holds no bump pool's header, so a record callback's bump naming it is
+  /// refused (record_list): 1, an own slot its fragment declares lifetime-local (SlotTemplate::lifetime_local), or one
+  /// sharing its storage with such a slot; 2, the slot of a Write the time rule cut into chunks (CutAxis) that reuse
+  /// shares with another lifetime (a later chunk's use is a ReadWrite only because of the cut, and the uncut Write
+  /// could not have been bumped). Empty where no slot is either: the unit's callbacks record straight into the layer's
+  /// list and pay nothing. A recycled product's slot (Fragment::recyclable) counts as a declared one: 1.
+  std::vector<std::uint8_t> no_header;
+  /// The products its works declare recyclable: how many it recycled, or why not (Recycling). Printed only where a work
+  /// of the unit declares one, so it moves no instance's print that declares nothing.
+  Recycling recycling;
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that
@@ -608,6 +651,14 @@ bool record_list(const Instance& instance, std::uint32_t unit, std::uint32_t lis
 /// Every list of the unit's recording, in order, on this thread; then the recording's state.
 bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& recording, const gpu::Device& device,
             const InstanceContext& ctx, std::string* error = nullptr);
+/// As above, with the refusal's type where it has one: a record callback's context refused (a bump naming a slot that
+/// holds no header, Unit::no_header; a pin with no recording) is a Refusal::Kind::Defect of the pass's node. Untyped
+/// (left as it was) for anything else.
+bool record_list(const Instance& instance, std::uint32_t unit, std::uint32_t list, gpu::Recording& recording,
+                 const gpu::Device& device, const InstanceContext& ctx, std::string* error,
+                 std::optional<Refusal>* refusal);
+bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& recording, const gpu::Device& device,
+            const InstanceContext& ctx, std::string* error, std::optional<Refusal>* refusal);
 
 // ---- The verdict ------------------------------------------------------------------------------------------------
 

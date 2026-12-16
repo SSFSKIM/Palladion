@@ -41,6 +41,15 @@ using trace::TraceDevice;
 
 constexpr uint64_t KiB = 1024;
 
+// The text of an incident the device's record still holds (gpu.h, Device::errors); empty when it holds none of that id.
+std::string textOf(Device& d, uint64_t id) {
+    for (const Incident& e : d.errors(id ? id - 1 : 0).incidents)
+        if (e.id == id) return e.text;
+    return {};
+}
+// A completion's first incident's text.
+std::string firstText(Device& d, const Completion& c) { return c.incidents.empty() ? std::string() : textOf(d, c.incidents.front()); }
+
 struct Fixture {
     std::unique_ptr<TraceDevice> t;
     ~Fixture() {
@@ -363,7 +372,7 @@ TEST(Record, RefusesAGraphThatBreaksARuleNamingIt) {
     EXPECT_NE(r->refusal().find("'pool'"), std::string::npos) << r->refusal();
     Completion done;
     r->onDone([&](const Completion& c) { done = c; });
-    EXPECT_EQ(done.errors, 1u) << "a counted error, delivered by onDone since nothing was submitted";
+    EXPECT_EQ(done.incidents.size(), 1u) << "a counted error, delivered by onDone since nothing was submitted";
     EXPECT_EQ(f.d().errorCount(), 1u);
 }
 
@@ -934,9 +943,9 @@ TEST(Pipelines, ARenderPipelinesSizeIsItsStagesNonZeroOneAndTwoDifferentSizesAre
     Completion done;
     f.d().onComplete(next, [&](const Completion& c) { done = c; });
     f.t->completeAll();
-    EXPECT_NE(done.what.find("its vertex entry vs16 reads a pushed block of 16 bytes and its fragment entry fs32 one of 32"),
+    EXPECT_NE(firstText(f.d(), done).find("its vertex entry vs16 reads a pushed block of 16 bytes and its fragment entry fs32 one of 32"),
               std::string::npos)
-        << done.what;
+        << firstText(f.d(), done);
 }
 
 // A direct dispatch past the device's groups per dimension is refused by name (DeviceFacts::limits.maxDispatch; the
@@ -1483,6 +1492,9 @@ TEST(Record, NothingANativeListNamesIsFreedWhileItIsRecordedOrInFlight) {
     b.compute({{a, RW, kStageCompute}, {p, R, kStageCompute}});                               // 2: list 2, segment 1
     b.lists({1, 2}).segments({1});
     const PassGraph g = b.build();
+    Builder pb;
+    pb.compute({{pb.product(true, 256), W, kStageCompute}});
+    const PassGraph pg = pb.build();
     const Reservation need = f.d().need(g);
     const uint64_t baseline = f.t->liveAllocations();
     auto jitter = [](std::mt19937& rng) {
@@ -1496,6 +1508,10 @@ TEST(Record, NothingANativeListNamesIsFreedWhileItIsRecordedOrInFlight) {
         ASSERT_TRUE(frame);
         auto pp = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "p"}}, "p");
         auto qq = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "q"}}, "q");
+        // p's producer, never submitted: the reader below binds p Producing (a reader of an Empty product is refused
+        // at record), and dropping the producer fails p, which lets it be resized under the reader (case 4).
+        std::shared_ptr<Recording> producer = f.d().record(frame, pg, Bindings{{{pp, 0, nullptr, 0}}});
+        ASSERT_EQ(producer->refusal(), "");
         std::shared_ptr<Recording> r = f.d().record(frame, g, Bindings{{{}, {}, {pp, 0, nullptr, 0}, {qq, 0, nullptr, 0}}});
         ASSERT_EQ(r->refusal(), "");
         const bool reject = rng() % 3 == 0;
@@ -1536,7 +1552,10 @@ TEST(Record, NothingANativeListNamesIsFreedWhileItIsRecordedOrInFlight) {
                 case 3:
                     if (r && rng() % 3 == 0) r->drop();
                     break;
-                case 4: pp->resize(0, 256); break;
+                case 4:
+                    if (producer) producer.reset();  // dropped: p fails, and is resized below while r binds it
+                    pp->resize(0, 256);
+                    break;
                 case 5: qq->resize(0, 256); break;
                 case 6:
                     if (!released && rng() % 2) frame->release(), released = true;
@@ -1549,7 +1568,7 @@ TEST(Record, NothingANativeListNamesIsFreedWhileItIsRecordedOrInFlight) {
         for (std::thread& t : lists) t.join();
         if (r) f.submit(r, 0), f.submit(r, 1);
         f.t->completeAll();
-        r.reset();
+        r.reset(), producer.reset();
         if (!released) frame->release();
         frame.reset(), pp.reset(), qq.reset();
         ASSERT_EQ(f.t->lifetimeViolations(), 0u) << f.t->lastLifetimeViolation();
@@ -1962,7 +1981,7 @@ TEST(Submit, ARefusalAfterDoneIsSynchronousOnly) {
     EXPECT_EQ(f.submit(submitted, 0), 0u);
     EXPECT_EQ(submitted->state(), RecordingState::Submitted);
     f.t->completeAll();
-    EXPECT_EQ(seen.errors, 1u) << "a Submitted recording's refusal reaches its onDone";
+    EXPECT_EQ(seen.incidents.size(), 1u) << "a Submitted recording's refusal reaches its onDone";
     auto done = f.record(frame, g);
     ASSERT_NE(f.submitAll(done), 0u);
     f.t->completeAll();
@@ -1972,10 +1991,17 @@ TEST(Submit, ARefusalAfterDoneIsSynchronousOnly) {
     EXPECT_EQ(f.d().errorCount(), before + 1);
     EXPECT_NE(done->refusal().find("already submitted"), std::string::npos) << done->refusal();
     EXPECT_EQ(done->state(), RecordingState::Done);
+    // The refusal after Done is an incident naming the recording and no serial, which nothing delivers.
+    const IncidentRead rd = f.d().errors(before);
+    ASSERT_EQ(rd.incidents.size(), 1u);
+    EXPECT_EQ(rd.incidents[0].scope, IncidentScope::Recording);
+    EXPECT_EQ(rd.incidents[0].recording, done->id());
+    EXPECT_TRUE(rd.incidents[0].serials.empty());
+    EXPECT_EQ(rd.incidents[0].code, int64_t(LayerRule::Submit));
     Completion late;
-    late.errors = 99;
+    late.incidents.assign(99, 1);
     done->onDone([&](const Completion& c) { late = c; });
-    EXPECT_EQ(late.errors, 0u) << "an onDone registered after Done gets the delivered completion";
+    EXPECT_TRUE(late.incidents.empty()) << "an onDone registered after Done gets the delivered completion";
 }
 
 // A submission of empty segments alone is an ordinary submission with no lists: under Derived its hooks have not run
@@ -3649,12 +3675,12 @@ TEST(Errors, ARecordingsErrorFailsItsOwnSegmentsAndNotItsPackMates) {
     f.d().onComplete(serial, [&](const Completion& c) { whole = c; });
     f.t->completeAll();
     EXPECT_EQ(outcomes(seen1), "0:failed ");
-    EXPECT_EQ(c1.errors, 1u);
-    EXPECT_EQ(c1.what, "validation on the recording thread");
+    EXPECT_EQ(c1.incidents.size(), 1u);
+    EXPECT_EQ(firstText(f.d(), c1), "validation on the recording thread");
     EXPECT_EQ(outcomes(seen2), "0:completed ");
-    EXPECT_EQ(c2.errors, 0u);
+    EXPECT_EQ(c2.incidents.size(), 0u);
     EXPECT_EQ(range->state(), RangeState::Published) << "the batched copy is not the recording's";
-    EXPECT_EQ(whole.errors, 1u) << "the submission delivers the errors of what it carried";
+    EXPECT_EQ(whole.incidents.size(), 1u) << "the submission delivers the errors of what it carried";
     EXPECT_EQ(f.d().errorCount(), 1u);
 }
 
@@ -3688,14 +3714,14 @@ TEST(Errors, AreCountedAgainstTheSubmissionTheyBelongTo) {
     const Serial s4 = f.submitAll(r4);
     f.d().onComplete(s4, [&](const Completion& c) { got[3] = c; });
     f.t->completeAll();
-    EXPECT_EQ(got[0].errors, 1u);
-    EXPECT_EQ(got[0].what, "a late driver callback");
+    EXPECT_EQ(got[0].incidents.size(), 1u);
+    EXPECT_EQ(firstText(f.d(), got[0]), "a late driver callback");
     EXPECT_EQ(got[0].outcome, Outcome::Failed);
-    EXPECT_EQ(got[1].errors, 1u);
-    EXPECT_EQ(got[1].what, "validation on the recording thread");
-    EXPECT_EQ(got[2].errors, 1u);
-    EXPECT_EQ(got[2].what, "seen with nothing outstanding");
-    EXPECT_EQ(got[3].errors, 0u);
+    EXPECT_EQ(got[1].incidents.size(), 1u);
+    EXPECT_EQ(firstText(f.d(), got[1]), "validation on the recording thread");
+    EXPECT_EQ(got[2].incidents.size(), 1u);
+    EXPECT_EQ(firstText(f.d(), got[2]), "seen with nothing outstanding");
+    EXPECT_EQ(got[3].incidents.size(), 0u);
     EXPECT_EQ(got[3].outcome, Outcome::Completed);
     EXPECT_EQ(f.d().errorCount(), 3u);
 }
@@ -3715,9 +3741,11 @@ TEST(Errors, AnErrorWithNothingOutstandingPassesAMarkByForTheNextWork) {
     EXPECT_EQ(f.d().errorCount(), 1u);
 }
 
-// An error counted against a submission while its last recording's onDone runs (the lock let go, the serial not yet
-// delivered) fails it (whole-layer read I3): wait() never succeeds on a completion that carries errors.
-TEST(Errors, AnErrorCountedWhileTheLastOnDoneRunsFailsTheSubmission) {
+// A recording's onDone runs after its submission's final settlement (gpu.h, SegmentEvent; M3d): an error counted with no
+// scope inside it is no longer the settled submission's, whose outcome, products and copies are final. With nothing
+// else outstanding it waits for the next submission of work (pendingNext). Whole-layer read I3's rule still holds:
+// wait() never succeeds on a completion that carries incidents, and this one carries none.
+TEST(Errors, AnErrorCountedInsideAnOnDoneIsNotTheSettledSubmissions) {
     Fixture f;
     Builder b;
     b.compute({{b.scratch(), W, kStageCompute}});
@@ -3726,14 +3754,13 @@ TEST(Errors, AnErrorCountedWhileTheLastOnDoneRunsFailsTheSubmission) {
     r->onDone([&](const Completion&) { f.t->raise("a driver's message during the last onDone"); });
     const Serial s = f.submitAll(r);
     f.t->completeAll();
-    Completion got;
-    bool failed = false;
-    try {
-        got = f.d().wait(s);
-    } catch (const SubmissionFailed&) {
-        failed = true;
-    }
-    EXPECT_TRUE(failed) << "wait() succeeded with " << got.errors << " error(s) counted";
+    const Completion got = f.d().wait(s);
+    EXPECT_TRUE(got.incidents.empty());
+    const IncidentRead rd = f.d().errors(0);
+    ASSERT_EQ(rd.incidents.size(), 1u);
+    EXPECT_EQ(rd.incidents[0].scope, IncidentScope::Unscoped);
+    EXPECT_TRUE(rd.incidents[0].pendingNext);
+    EXPECT_TRUE(rd.incidents[0].serials.empty());
 }
 
 TEST(Errors, TheDevicesVerdictFailsItsOwnSubmissionAlone) {
@@ -4811,6 +4838,93 @@ TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
     EXPECT_EQ(f.t->framePool().reused, 1u);
 }
 
+// The layer's figures of what it charges (gpu.h, Device::frameCharge, growCharge, stagingCharge): the frame pool's size
+// classes part by part, the 256-byte alignment for a growth and a staged copy; each saturates at UINT64_MAX, which no
+// budget ever fits, so a reservation or growth whose figure would wrap is refused as never fitting, not charged the
+// wrapped figure.
+TEST(FramePool, TheChargeFiguresAreThePoolsRoundingAndSaturate) {
+    constexpr uint64_t kMax = UINT64_MAX;
+    Fixture f;
+    const Device& d = f.d();
+    Reservation r;
+    r.scratch = 1, r.stream = 1 * MiB + 1, r.textures = 3 * MiB + 1;
+    EXPECT_EQ(d.frameCharge(r), 256 + (1 * MiB + 128 * KiB) + (3 * MiB + 256 * KiB));
+    EXPECT_EQ(d.frameCharge(Reservation{}), 0u);
+    EXPECT_EQ(d.growCharge(0), 0u);
+    EXPECT_EQ(d.growCharge(1), 256u);
+    EXPECT_EQ(d.growCharge(3 * MiB + 1), 3 * MiB + 256);  // a growth is charged its bytes, not a chunk's size class
+    EXPECT_EQ(d.stagingCharge(1000), 1024u);
+    EXPECT_EQ(d.stagingCharge(64 * KiB + 1), 64 * KiB + 256);  // the staging pool's 128 KiB class is no budget's
+    // Saturation: a part whose alignment or size class would wrap, and parts whose sum would.
+    EXPECT_EQ(detail::framepool::chunkSize(kMax - 100), kMax);
+    EXPECT_EQ(detail::framepool::chunkSize(kMax - (uint64_t(1) << 59)), kMax);
+    Reservation huge;
+    huge.scratch = kMax - 100;
+    EXPECT_EQ(d.frameCharge(huge), kMax);
+    Reservation wraps;
+    wraps.scratch = wraps.stream = wraps.readback = wraps.textures = uint64_t(1) << 62;  // four chunks of 2^62
+    EXPECT_EQ(d.frameCharge(wraps), kMax);
+    EXPECT_EQ(d.growCharge(kMax - 10), kMax);
+    EXPECT_EQ(d.stagingCharge(kMax), kMax);
+}
+
+TEST(FramePool, AReservationWhoseChargeWouldWrapIsRefusedAsNeverFitting) {
+    Fixture f;
+    Reservation huge;
+    huge.scratch = UINT64_MAX - 100;  // aligned, wrapped to 0: a frame that holds nothing
+    Reservation wraps;
+    wraps.scratch = wraps.stream = wraps.readback = wraps.textures = uint64_t(1) << 62;  // summed, wrapped to 0
+    for (const Reservation& r : {huge, wraps}) {
+        const Admission a = f.d().admit(f.d().frameBudget(), r);
+        EXPECT_FALSE(a.frame) << "admitted, holding " << (a.frame ? a.frame->reserved() : 0) << " bytes";
+        EXPECT_TRUE(a.never) << a.what;
+        EXPECT_EQ(f.d().frameBudget().used(), 0u);
+    }
+}
+
+TEST(FramePool, AGrowthWhoseChargeWouldWrapIsRefusedAsNeverFitting) {
+    Fixture f;
+    auto fr = f.admit(8 * KiB);
+    ASSERT_TRUE(fr);
+    const uint64_t used = f.d().frameBudget().used();
+    // Aligned, wrapped to 0; and aligned without wrapping, but wrapping once added to what the frame holds.
+    for (const uint64_t bytes : {UINT64_MAX - 10, UINT64_MAX - 4 * KiB}) {
+        EXPECT_EQ(fr->grow(kWholeFrame, bytes, {}), Grow::Refused) << bytes;
+        EXPECT_EQ(f.d().frameBudget().used(), used) << bytes;
+        EXPECT_EQ(fr->reserved(), used) << bytes;
+    }
+    fr->release();
+}
+
+// At a limit of UINT64_MAX (Budget::setLimit accepts it), a saturated figure is still one the budget could never hold:
+// refused as never fitting, not charged, its fit check, charge and reservation not wrapped, and never asked of the
+// device.
+TEST(FramePool, ASaturatedReservationIsRefusedAsNeverFittingAtTheLargestLimit) {
+    Fixture f;
+    f.d().frameBudget().setLimit(UINT64_MAX);
+    Reservation huge;
+    huge.scratch = UINT64_MAX - 100;
+    ASSERT_EQ(f.d().frameCharge(huge), UINT64_MAX);
+    const Admission a = f.d().admit(f.d().frameBudget(), huge);
+    EXPECT_FALSE(a.frame);
+    EXPECT_TRUE(a.never);
+    EXPECT_NE(a.what.find("could ever hold"), std::string::npos) << a.what;
+    EXPECT_EQ(f.d().frameBudget().used(), 0u);
+}
+
+TEST(FramePool, ASaturatedGrowthIsRefusedAsNeverFittingAtTheLargestLimit) {
+    Fixture f;
+    auto fr = f.admit(8 * KiB);
+    ASSERT_TRUE(fr);
+    f.d().frameBudget().setLimit(UINT64_MAX);
+    const uint64_t used = f.d().frameBudget().used();
+    ASSERT_EQ(f.d().growCharge(UINT64_MAX - 10), UINT64_MAX);
+    EXPECT_EQ(fr->grow(kWholeFrame, UINT64_MAX - 10, {}), Grow::Refused);
+    EXPECT_EQ(f.d().frameBudget().used(), used);
+    EXPECT_EQ(fr->reserved(), used);
+    fr->release();
+}
+
 TEST(FramePool, ASteadyLoopMakesAndFreesNothingAfterWarmUp) {
     DeviceOptions o;
     o.budgets.frame = 64 * MiB;
@@ -5797,7 +5911,7 @@ TEST(Completions, AnOldSerialIsAnsweredFromTheWatermarkAndItsFailureIsRetained) 
     f.d().onComplete(bad, [&](const Completion& x) { seen = x; });
     EXPECT_EQ(seen.serial, bad);
     EXPECT_EQ(seen.outcome, Outcome::Failed);
-    EXPECT_EQ(seen.errors, 1u);
+    EXPECT_EQ(seen.incidents.size(), 1u);
     // A mark's serial is answered the same way.
     const Serial mk = f.d().mark();
     EXPECT_EQ(f.d().wait(mk).outcome, Outcome::Completed);
@@ -5829,6 +5943,1324 @@ TEST(Completions, ASerialAtOrBelowAForgottenFailureThrowsSerialForgotten) {
     f.d().onComplete(early, [&](const Completion& x) { seen = x; });
     EXPECT_EQ(seen.outcome, Outcome::Failed);
     EXPECT_NE(seen.what.find("forgotten"), std::string::npos) << seen.what;
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// M3d, the delivery group: the incident record, final settlement, the record-time refusals of a reader, the carrier of a
+// staged copy, the readback hold and a budget's limit. The frame loop's named cases (its plan's M1 model) that live at
+// the layer's boundary are mirrored here by name.
+// ---------------------------------------------------------------------------------------------------------------------
+
+Incident verdict(IncidentDomain domain, int64_t code, std::string text) {
+    Incident e;
+    e.source = IncidentSource::Device, e.domain = domain, e.code = code, e.text = std::move(text);
+    return e;
+}
+Incident metalTimeout() { return verdict(IncidentDomain::MetalCommandQueue, kMetalCommandQueueTimeout, "timeout"); }
+
+PassGraph oneCompute() {
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    return b.build();
+}
+PassGraph producerOf() {
+    Builder b;
+    b.compute({{b.product(true, 256), W, kStageCompute}});
+    return b.build();
+}
+PassGraph readerOf() {
+    Builder b;
+    b.compute({{b.product(false, 256), R, kStageCompute}});
+    return b.build();
+}
+Bindings bindP(const std::shared_ptr<Product>& p) { return Bindings{{{p, 0, nullptr, 0}}}; }
+std::shared_ptr<Product> productP(Device& d, const char* label = "p") {
+    return d.product(d.derivedBudget(), {{SlotKind::Bytes, 256, {}, label}}, label);
+}
+
+// count-before-delivery: an incident is in errorCount() and the record before any completion it belongs to is
+// delivered, naming what it was counted against; an unscoped one names every outstanding submission of work.
+TEST(Delivery, CountBeforeDelivery) {
+    Fixture f;
+    const PassGraph g = oneCompute();
+    auto r1 = f.record(f.admit(), g), r2 = f.record(f.admit(), g);
+    const Serial s1 = f.submitAll(r1), s2 = f.submitAll(r2);
+    const Serial m = f.d().mark();  // a mark is no submission of work: no incident names it
+    f.t->raiseUnscoped("a driver thread's message");
+    EXPECT_EQ(f.d().errorCount(), 1u);
+    IncidentRead rd = f.d().errors(0);
+    ASSERT_EQ(rd.incidents.size(), 1u);
+    EXPECT_EQ(rd.incidents[0].id, 1u);
+    EXPECT_EQ(rd.incidents[0].scope, IncidentScope::Unscoped);
+    EXPECT_EQ(rd.incidents[0].serials, (std::vector<Serial>{s1, s2})) << "not the mark " << m;
+    EXPECT_FALSE(rd.incidents[0].pendingNext);
+    EXPECT_LT(f.d().finished(), s1);
+    Completion c1, c2;
+    f.d().onComplete(s1, [&](const Completion& c) { c1 = c; });
+    f.d().onComplete(s2, [&](const Completion& c) { c2 = c; });
+    ASSERT_TRUE(f.t->complete(s1));
+    // The later submission's own verdict: counted as its end reaches the core, before its delivery.
+    detail::Core& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Finished);
+    std::thread later([&] { f.t->complete(s2, {verdict(IncidentDomain::Vulkan, -4, "the device's verdict")}); });
+    ASSERT_TRUE(core.waitParked(detail::Core::ParkPoint::Finished, 5000));
+    EXPECT_EQ(f.d().errorCount(), 2u) << "counted before its delivery";
+    rd = f.d().errors(1);
+    ASSERT_EQ(rd.incidents.size(), 1u);
+    EXPECT_EQ(rd.incidents[0].scope, IncidentScope::Submission);
+    EXPECT_EQ(rd.incidents[0].serials, std::vector<Serial>{s2});
+    EXPECT_EQ(rd.incidents[0].domain, IncidentDomain::Vulkan);
+    EXPECT_EQ(rd.incidents[0].code, -4);
+    EXPECT_LT(f.d().finished(), s2) << "not yet delivered";
+    core.releasePark(detail::Core::ParkPoint::Finished);
+    later.join();
+    EXPECT_EQ(c1.incidents, std::vector<uint64_t>{1});
+    EXPECT_EQ(c1.outcome, Outcome::Failed);
+    EXPECT_EQ(c2.incidents, (std::vector<uint64_t>{1, 2}));
+}
+
+// packed-timeout: each of a submission's errors is an incident of its own, and one error over a submission that packs
+// several recordings is one incident, which every segment's event carries by the same id.
+TEST(Delivery, PackedTimeout) {
+    Fixture f;
+    const PassGraph g = oneCompute();
+    std::vector<std::shared_ptr<Recording>> rs;
+    std::vector<std::vector<uint64_t>> seen(3);
+    for (int i = 0; i < 3; ++i) {
+        rs.push_back(f.record(f.admit(4 * KiB), g));
+        rs.back()->onSegment([&seen, i](SegmentEvent& e) { seen[size_t(i)] = e.completion().incidents; });
+    }
+    SegmentRef pack[] = {{rs[0], 0}, {rs[1], 0}, {rs[2], 0}};
+    const Serial s = f.d().submit(pack);
+    Completion c;
+    f.d().onComplete(s, [&](const Completion& x) { c = x; });
+    ASSERT_TRUE(f.t->complete(s, {metalTimeout()}));
+    EXPECT_EQ(c.incidents, std::vector<uint64_t>{1}) << "one timeout over a pack is one incident";
+    for (const auto& v : seen) EXPECT_EQ(v, std::vector<uint64_t>{1}) << "each segment carries the one id";
+    const IncidentRead one = f.d().errors(0);
+    ASSERT_EQ(one.incidents.size(), 1u);
+    EXPECT_TRUE(one.incidents[0].metalTimeout());
+    EXPECT_EQ(one.incidents[0].serials, std::vector<Serial>{s});
+    // Several errors in one submission (Metal: one per commit's feedback): each its own incident.
+    std::vector<std::shared_ptr<Recording>> more;
+    for (int i = 0; i < 2; ++i) more.push_back(f.record(f.admit(4 * KiB), g));
+    SegmentRef pack2[] = {{more[0], 0}, {more[1], 0}};
+    const Serial s2 = f.d().submit(pack2);
+    Completion c2;
+    f.d().onComplete(s2, [&](const Completion& x) { c2 = x; });
+    ASSERT_TRUE(f.t->complete(s2, {metalTimeout(), metalTimeout(),
+                                   verdict(IncidentDomain::MetalCommandQueue, 6, "MTL4CommandQueueErrorInternal")}));
+    EXPECT_EQ(c2.incidents, (std::vector<uint64_t>{2, 3, 4}));
+    const IncidentRead three = f.d().errors(1);
+    ASSERT_EQ(three.incidents.size(), 3u);
+    EXPECT_TRUE(three.incidents[0].metalTimeout() && three.incidents[1].metalTimeout());
+    EXPECT_FALSE(three.incidents[2].metalTimeout()) << "a mixed set: the loop's precedence reads each code";
+    for (const Incident& e : three.incidents) EXPECT_EQ(e.serials, std::vector<Serial>{s2});
+    EXPECT_EQ(f.d().errorCount(), 4u);
+}
+
+// recording-error-idle: nothing outstanding, a recording's list raises: the incident names the recording and no
+// serial, is not pending for the next submission, and reaches the completion of the recording's next segment, its
+// record unchanged.
+TEST(Delivery, RecordingErrorIdle) {
+    Fixture f;
+    const PassGraph g = oneCompute();
+    auto r = f.d().record(f.admit(), g);
+    PassEncoder* e = r->list(0)->compute(0);
+    f.t->raise("validation on the recording thread");
+    e->end();
+    r->list(0)->end();
+    IncidentRead rd = f.d().errors(0);
+    ASSERT_EQ(rd.incidents.size(), 1u);
+    const Incident first = rd.incidents[0];
+    EXPECT_EQ(first.scope, IncidentScope::Recording);
+    EXPECT_EQ(first.recording, r->id());
+    EXPECT_TRUE(first.serials.empty());
+    EXPECT_FALSE(first.pendingNext);
+    EXPECT_EQ(first.domain, IncidentDomain::Validation);
+    // Another recording's submission made now does not take it.
+    auto other = f.record(f.admit(), g);
+    const Serial so = f.submitAll(other);
+    const Serial s = f.submitAll(r);
+    Completion co, c;
+    f.d().onComplete(so, [&](const Completion& x) { co = x; });
+    f.d().onComplete(s, [&](const Completion& x) { c = x; });
+    f.t->completeAll();
+    EXPECT_TRUE(co.incidents.empty());
+    EXPECT_EQ(co.outcome, Outcome::Completed);
+    EXPECT_EQ(c.incidents, std::vector<uint64_t>{1});
+    rd = f.d().errors(0);
+    ASSERT_EQ(rd.incidents.size(), 1u);
+    EXPECT_TRUE(rd.incidents[0].serials.empty()) << "a recording's incident is never given a serial";
+    EXPECT_EQ(rd.incidents[0].recording, r->id());
+}
+
+// unscoped-idle: an error with nothing live and nothing outstanding is pending for the next submission of work, passes
+// a mark by, and gains that submission's serial once, without being counted again.
+TEST(Delivery, UnscopedIdle) {
+    Fixture f;
+    f.t->raiseUnscoped("seen with nothing outstanding");
+    IncidentRead rd = f.d().errors(0);
+    ASSERT_EQ(rd.incidents.size(), 1u);
+    EXPECT_TRUE(rd.incidents[0].pendingNext);
+    EXPECT_TRUE(rd.incidents[0].serials.empty());
+    EXPECT_EQ(rd.incidents[0].source, IncidentSource::Injected);
+    const Serial m = f.d().mark();
+    EXPECT_NO_THROW(f.d().wait(m));
+    EXPECT_TRUE(f.d().errors(0).incidents[0].pendingNext) << "a mark carries none";
+    auto r = f.record(f.admit(), oneCompute());
+    const Serial s = f.submitAll(r);
+    rd = f.d().errors(0);
+    ASSERT_EQ(rd.incidents.size(), 1u);
+    EXPECT_FALSE(rd.incidents[0].pendingNext);
+    EXPECT_EQ(rd.incidents[0].serials, std::vector<Serial>{s});
+    EXPECT_EQ(f.d().errorCount(), 1u) << "not counted again";
+    f.t->completeAll();
+    EXPECT_THROW(f.d().wait(s), SubmissionFailed);
+    EXPECT_EQ(f.d().wait(f.d().mark()).incidents.size(), 0u);
+}
+
+// The device goes away with an incident still pending for a next submission that never comes.
+TEST(Delivery, ADeviceClosesWithAnIncidentStillPending) {
+    Fixture f;
+    f.t->raiseUnscoped("never carried");
+    EXPECT_TRUE(f.d().errors(0).incidents.at(0).pendingNext);
+    f.t->completeAll();
+    f.t.reset();  // closes with the designation pending: nothing to carry it, and nothing goes wrong
+    f.t = TraceDevice::create(DeviceClass::VulkanCore);  // the fixture's checks run on a fresh device
+}
+
+// The gap marker: a reader that falls behind the record is told, in the same answer, the first id still held and how
+// many were lost; one that kept up meets none.
+TEST(Delivery, AReaderBehindTheRecordIsToldWhatWasLost) {
+    Fixture f;
+    for (uint64_t i = 0; i < kIncidentRecord + 10; ++i) f.t->raiseUnscoped("message " + std::to_string(i + 1));
+    const uint64_t n = kIncidentRecord + 10;
+    ASSERT_EQ(f.d().errorCount(), n);
+    IncidentRead rd = f.d().errors(0);
+    EXPECT_EQ(rd.count, n);
+    EXPECT_EQ(rd.firstHeld, 11u);
+    EXPECT_EQ(rd.lost, 10u);
+    ASSERT_EQ(rd.incidents.size(), kIncidentRecord);
+    EXPECT_EQ(rd.incidents.front().id, 11u);
+    EXPECT_EQ(rd.incidents.front().text, "message 11");
+    EXPECT_EQ(rd.incidents.back().id, n);
+    rd = f.d().errors(10);  // read up to the first id held: nothing lost
+    EXPECT_EQ(rd.lost, 0u);
+    EXPECT_EQ(rd.incidents.size(), kIncidentRecord);
+    rd = f.d().errors(n - 1);
+    EXPECT_EQ(rd.lost, 0u);
+    ASSERT_EQ(rd.incidents.size(), 1u);
+    EXPECT_EQ(rd.incidents[0].id, n);
+    rd = f.d().errors(n);
+    EXPECT_TRUE(rd.incidents.empty());
+    EXPECT_EQ(rd.lost, 0u);
+    // Every pending one, held or not, is carried by the next submission of work.
+    auto r = f.record(f.admit(), oneCompute());
+    const Serial s = f.submitAll(r);
+    Completion c;
+    f.d().onComplete(s, [&](const Completion& x) { c = x; });
+    f.t->completeAll();
+    EXPECT_EQ(c.incidents.size(), n);
+    EXPECT_EQ(f.d().errors(n - 1).incidents.at(0).serials, std::vector<Serial>{s});
+}
+
+// Domains and codes: a rule of this interface (Layer, its LayerRule) and a validation message.
+TEST(Delivery, AnInterfaceRuleIsALayerIncidentWithItsRule) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), R, kStageCompute}});  // reads what nothing wrote: rule 3
+    auto r = f.d().record(f.admit(), b.build());
+    ASSERT_EQ(r->state(), RecordingState::Refused);
+    const IncidentRead rd = f.d().errors(0);
+    ASSERT_EQ(rd.incidents.size(), 1u);
+    EXPECT_EQ(rd.incidents[0].source, IncidentSource::Interface);
+    EXPECT_EQ(rd.incidents[0].domain, IncidentDomain::Layer);
+    EXPECT_EQ(rd.incidents[0].code, int64_t(LayerRule::Record));
+    EXPECT_EQ(rd.incidents[0].codeName, "Record");
+    EXPECT_EQ(rd.incidents[0].recording, r->id());
+    EXPECT_EQ(rd.incidents[0].text, r->refusal());
+}
+
+// late-error-seeds-reader: an error with no scope counted after a producer's hook, inside a later hook of the same
+// submission, fails the product (no Complete before it), the submission and the staged copy at its head; a reader bound
+// to the producer meanwhile is Invalidated, and one recorded after is refused (uncounted) and its pin refused.
+TEST(Delivery, LateErrorSeedsReader) {
+    Fixture f;
+    auto P = productP(f.d());
+    auto range = f.d().allocate(f.d().residentBudget(), 256, "lut");
+    auto staged = f.d().stage(range);
+    ASSERT_TRUE(staged->commit());
+    auto prod = f.record(f.admit(), producerOf(), bindP(P));
+    auto other = f.record(f.admit(), oneCompute());
+    std::shared_ptr<Recording> during;  // recorded inside the window: names the producer
+    ProductState inProducersHook = ProductState::Refused;
+    prod->onSegment([&](SegmentEvent&) { inProducersHook = P->state(); });
+    other->onSegment([&](SegmentEvent&) {
+        EXPECT_EQ(P->state(), ProductState::Producing) << "Complete before the final settlement";
+        EXPECT_EQ(range->state(), RangeState::Uploading) << "Published before the final settlement";
+        during = f.d().record(f.admit(), readerOf(), bindP(P));
+        f.t->raiseUnscoped("late, after the producer's hook");
+    });
+    SegmentRef both[] = {{prod, 0}, {other, 0}};
+    const Serial s = f.d().submit(both);
+    ASSERT_NE(s, 0u);
+    EXPECT_EQ(range->uploadSerial(), s);
+    Completion done;
+    prod->onDone([&](const Completion& c) { done = c; });
+    f.t->completeAll();
+    EXPECT_EQ(inProducersHook, ProductState::Producing);
+    EXPECT_THROW(f.d().wait(s), SubmissionFailed);
+    EXPECT_EQ(P->state(), ProductState::Failed);
+    EXPECT_EQ(range->state(), RangeState::Failed);
+    EXPECT_EQ(done.outcome, Outcome::Failed) << "the producer's onDone, after the final settlement";
+    ASSERT_TRUE(during && during->state() == RecordingState::Recording) << (during ? during->refusal() : "");
+    ASSERT_TRUE(Fixture::recordAll(*during, readerOf()));
+    const uint64_t before = f.d().errorCount();
+    const Serial sd = f.submitAll(during);
+    ASSERT_NE(sd, 0u);
+    f.t->completeAll();
+    try {
+        f.d().wait(sd);
+        ADD_FAILURE() << "a reader of a failed product completed";
+    } catch (const SubmissionFailed& e) {
+        EXPECT_EQ(e.outcome, Outcome::Invalidated);
+    }
+    auto after = f.d().record(f.admit(), readerOf(), bindP(P));
+    EXPECT_EQ(after->state(), RecordingState::Refused);
+    auto pinner = f.d().record(f.admit(), oneCompute());
+    EXPECT_FALSE(pinner->pin(range).ok()) << "a range whose carrier failed is pinned";
+    EXPECT_EQ(f.d().errorCount(), before) << "none of the dependents' refusals is counted";
+}
+
+// The injection inside the carrying submission's onDone: onDone runs after the final settlement, so the error is no
+// longer that submission's. Its products and copies stay as settled, Complete and Published, its completion Completed:
+// the record agrees with them, and the error is pending for the next submission of work.
+TEST(Delivery, AnErrorInsideOnDoneComesAfterTheSettlement) {
+    Fixture f;
+    auto P = productP(f.d());
+    auto range = f.d().allocate(f.d().residentBudget(), 256, "lut");
+    auto staged = f.d().stage(range);
+    ASSERT_TRUE(staged->commit());
+    auto prod = f.record(f.admit(), producerOf(), bindP(P));
+    ProductState atDone = ProductState::Refused;
+    RangeState rangeAtDone = RangeState::Refused;
+    prod->onDone([&](const Completion&) {
+        atDone = P->state(), rangeAtDone = range->state();
+        f.t->raiseUnscoped("inside onDone");
+    });
+    const Serial s = f.submitAll(prod);
+    f.t->completeAll();
+    EXPECT_EQ(atDone, ProductState::Complete) << "onDone ran before the final settlement";
+    EXPECT_EQ(rangeAtDone, RangeState::Published);
+    EXPECT_EQ(f.d().wait(s).outcome, Outcome::Completed);
+    EXPECT_EQ(P->state(), ProductState::Complete);
+    const IncidentRead rd = f.d().errors(0);
+    ASSERT_EQ(rd.incidents.size(), 1u);
+    EXPECT_TRUE(rd.incidents[0].pendingNext);
+    auto reader = f.record(f.admit(), readerOf(), bindP(P));
+    ASSERT_EQ(reader->state(), RecordingState::Recording) << reader->refusal();
+    const Serial sr = f.submitAll(reader);
+    f.t->completeAll();
+    EXPECT_THROW(f.d().wait(sr), SubmissionFailed) << "the next submission carries it";
+}
+
+// mixed-pack-innocent-head: a pack of an innocent producer, a producer its owner rejects (an overflow, no incident),
+// and a reader of the rejected one. The innocent segment is final and untouched: Completed, its product Complete with
+// the bytes it has alone, its onDone Completed; the dependent is Invalidated, uncounted, in the pack and in a later
+// one; the submission is Failed with no incident. Either order of the two producers.
+TEST(Delivery, MixedPackInnocentHead) {
+    for (bool rejectedFirst : {false, true}) {
+        SCOPED_TRACE(rejectedFirst ? "the rejected producer first" : "the innocent producer first");
+        Fixture f;
+        auto A = productP(f.d(), "a"), B = productP(f.d(), "b");
+        // The innocent producer alone, for its bytes.
+        auto alone = f.record(f.admit(), producerOf(), bindP(A));
+        auto writeA = [&](Recording& r) {
+            std::span<std::byte> b = f.t->bytes(r, 0);
+            for (size_t i = 0; i < b.size(); ++i) b[i] = std::byte(i * 7 + 3);
+        };
+        writeA(*alone);
+        const Serial sa = f.submitAll(alone);
+        f.t->completeAll();
+        ASSERT_EQ(f.d().wait(sa).outcome, Outcome::Completed);
+        auto A2 = productP(f.d(), "a2");
+        auto innocent = f.record(f.admit(4 * KiB), producerOf(), bindP(A2));
+        writeA(*innocent);
+        auto rejected = f.record(f.admit(4 * KiB), producerOf(), bindP(B));
+        auto dependent = f.record(f.admit(4 * KiB), readerOf(), bindP(B));  // bound to B's producer
+        auto later = f.record(f.admit(4 * KiB), readerOf(), bindP(B));
+        rejected->onSegment([](SegmentEvent& e) { e.reject("the pool overflowed"); });
+        Outcome innocentSeg = Outcome::Failed, dependentSeg = Outcome::Completed;
+        innocent->onSegment([&](SegmentEvent& e) { innocentSeg = e.completion().outcome; });
+        dependent->onSegment([&](SegmentEvent& e) { dependentSeg = e.completion().outcome; });
+        Completion innocentDone;
+        innocent->onDone([&](const Completion& c) { innocentDone = c; });
+        std::vector<SegmentRef> pack;
+        if (rejectedFirst) pack = {{rejected, 0}, {innocent, 0}, {dependent, 0}};
+        else pack = {{innocent, 0}, {rejected, 0}, {dependent, 0}};
+        const Serial s = f.d().submit(pack);
+        ASSERT_NE(s, 0u);
+        Completion c;
+        f.d().onComplete(s, [&](const Completion& x) { c = x; });
+        f.t->completeAll();
+        EXPECT_EQ(c.outcome, Outcome::Failed);
+        EXPECT_TRUE(c.incidents.empty()) << "a rejection is a verdict, not an incident";
+        EXPECT_EQ(innocentSeg, Outcome::Completed);
+        EXPECT_EQ(innocentDone.outcome, Outcome::Completed);
+        EXPECT_EQ(A2->state(), ProductState::Complete) << "the innocent neighbour's product was touched";
+        EXPECT_EQ(B->state(), ProductState::Failed);
+        EXPECT_EQ(dependentSeg, Outcome::Invalidated) << "a reader of the rejected recording is not Completed";
+        const Serial sl = f.submitAll(later);
+        ASSERT_NE(sl, 0u) << later->refusal();
+        f.t->completeAll();
+        try {
+            f.d().wait(sl);
+            ADD_FAILURE() << "the later dependent completed";
+        } catch (const SubmissionFailed& e) {
+            EXPECT_EQ(e.outcome, Outcome::Invalidated);
+        }
+        EXPECT_EQ(f.d().errorCount(), 0u);
+        // The innocent product reads clean afterwards, with the bytes the same producer gives alone: each read through
+        // a fresh reader bound to it, after the settlement and before that reader completes (a product's bytes are
+        // reachable on the trace device only through a live recording that binds it).
+        auto readAlone = f.record(f.admit(4 * KiB), readerOf(), bindP(A));
+        auto readPacked = f.record(f.admit(4 * KiB), readerOf(), bindP(A2));
+        ASSERT_EQ(readPacked->state(), RecordingState::Recording) << readPacked->refusal();
+        const Serial sra = f.submitAll(readAlone), srp = f.submitAll(readPacked);
+        const std::span<std::byte> aloneBytes = f.t->bytes(*readAlone, 0), packed = f.t->bytes(*readPacked, 0);
+        ASSERT_EQ(aloneBytes.size(), 256u);
+        ASSERT_EQ(packed.size(), 256u);
+        EXPECT_TRUE(std::equal(packed.begin(), packed.end(), aloneBytes.begin(), aloneBytes.end()))
+            << "the innocent neighbour's bytes differ from its producer's alone";
+        f.t->completeAll();
+        EXPECT_EQ(f.d().wait(sra).outcome, Outcome::Completed);
+        EXPECT_EQ(f.d().wait(srp).outcome, Outcome::Completed);
+    }
+}
+
+// empty-after-refusal: a producer refused at record leaves its product Empty, and a reader of it is refused at record,
+// counted (its caller could know); recorded behind a producer, it is accepted.
+TEST(Delivery, EmptyAfterRefusal) {
+    Fixture f;
+    auto P = productP(f.d());
+    auto gone = f.admit();
+    gone->release();
+    auto refused = f.d().record(gone, producerOf(), bindP(P));
+    ASSERT_EQ(refused->state(), RecordingState::Refused);
+    EXPECT_EQ(P->state(), ProductState::Empty);
+    const uint64_t before = f.d().errorCount();
+    auto reader = f.d().record(f.admit(), readerOf(), bindP(P));
+    EXPECT_EQ(reader->state(), RecordingState::Refused);
+    EXPECT_EQ(reader->lists(), 0u);
+    EXPECT_NE(reader->refusal().find("product 'p', which nothing had produced"), std::string::npos) << reader->refusal();
+    EXPECT_EQ(f.d().errorCount(), before + 1);
+    EXPECT_EQ(f.d().errors(before).incidents.at(0).code, int64_t(LayerRule::Record));
+    auto prod = f.record(f.admit(), producerOf(), bindP(P));
+    auto again = f.record(f.admit(), readerOf(), bindP(P));
+    EXPECT_EQ(again->state(), RecordingState::Recording) << again->refusal();
+    ASSERT_NE(f.submitAll(prod), 0u);
+    ASSERT_NE(f.submitAll(again), 0u);
+    f.t->completeAll();
+    EXPECT_EQ(f.d().errorCount(), before + 1);
+}
+
+// cross-instance-reader: a reader of another producer's product, the producer rejected before the reader binds (refused
+// at record, uncounted), after it binds (Invalidated at submit), after both are submitted (Invalidated at completion),
+// and replaced by a new producer while the reader waits (Invalidated: bound to the generation that failed).
+TEST(Delivery, CrossInstanceReader) {
+    Fixture f;
+    const auto reject = [](SegmentEvent& e) { e.reject("overflow"); };
+    const auto invalidated = [&](Serial s) {
+        try {
+            f.d().wait(s);
+        } catch (const SubmissionFailed& e) {
+            return e.outcome == Outcome::Invalidated;
+        }
+        return false;
+    };
+    {  // before bind
+        auto P = productP(f.d());
+        auto prod = f.record(f.admit(4 * KiB), producerOf(), bindP(P));
+        prod->onSegment(reject);
+        f.submitAll(prod);
+        f.t->completeAll();
+        ASSERT_EQ(P->state(), ProductState::Failed);
+        auto r = f.d().record(f.admit(4 * KiB), readerOf(), bindP(P));
+        EXPECT_EQ(r->state(), RecordingState::Refused);
+        EXPECT_NE(r->refusal().find("which had failed when this recording bound it"), std::string::npos) << r->refusal();
+    }
+    {  // after bind
+        auto P = productP(f.d());
+        auto prod = f.record(f.admit(4 * KiB), producerOf(), bindP(P));
+        auto r = f.record(f.admit(4 * KiB), readerOf(), bindP(P));
+        prod->onSegment(reject);
+        f.submitAll(prod);
+        f.t->completeAll();
+        const Serial s = f.submitAll(r);
+        ASSERT_NE(s, 0u) << r->refusal();
+        f.t->completeAll();
+        EXPECT_TRUE(invalidated(s));
+    }
+    {  // after submit
+        auto P = productP(f.d());
+        auto prod = f.record(f.admit(4 * KiB), producerOf(), bindP(P));
+        auto r = f.record(f.admit(4 * KiB), readerOf(), bindP(P));
+        prod->onSegment(reject);
+        f.submitAll(prod);
+        const Serial s = f.submitAll(r);
+        ASSERT_NE(s, 0u) << r->refusal();
+        f.t->completeAll();
+        EXPECT_TRUE(invalidated(s));
+    }
+    {  // replaced while the reader waits
+        auto P = productP(f.d());
+        auto prod = f.record(f.admit(4 * KiB), producerOf(), bindP(P));
+        auto r = f.record(f.admit(4 * KiB), readerOf(), bindP(P));
+        prod->drop();
+        ASSERT_EQ(P->state(), ProductState::Failed);
+        auto prod2 = f.record(f.admit(4 * KiB), producerOf(), bindP(P));
+        ASSERT_EQ(P->state(), ProductState::Producing);
+        f.submitAll(prod2);
+        const Serial s = f.submitAll(r);
+        ASSERT_NE(s, 0u) << r->refusal();
+        f.t->completeAll();
+        EXPECT_TRUE(invalidated(s));
+        EXPECT_EQ(P->state(), ProductState::Complete) << "the new generation";
+    }
+    EXPECT_EQ(f.d().errorCount(), 0u) << "a dependent of another's failure counts nothing";
+}
+
+// debt-ride: a copy queued with no serial rides the next submission of work, whoever's, which uploadSerial names; a
+// commit with nothing to commit and a refused submit carry nothing; flushUploads' own submission and the transfer
+// queue's carry theirs.
+TEST(Delivery, DebtRide) {
+    Fixture f;
+    auto range = f.d().allocate(f.d().residentBudget(), 256, "lut");
+    EXPECT_EQ(range->uploadSerial(), 0u);
+    auto staged = f.d().stage(range);
+    ASSERT_TRUE(staged->commit());
+    EXPECT_EQ(range->state(), RangeState::Uploading);
+    EXPECT_EQ(range->uploadSerial(), 0u) << "queued: no carrier yet";
+    EXPECT_FALSE(staged->commit()) << "nothing to commit";
+    EXPECT_EQ(range->uploadSerial(), 0u);
+    // A refused submit carries nothing.
+    auto r = f.record(f.admit(), oneCompute());
+    EXPECT_EQ(f.submit(r, 1), 0u);
+    EXPECT_EQ(range->uploadSerial(), 0u);
+    auto carrier = f.record(f.admit(), oneCompute());
+    const Serial s = f.submitAll(carrier);
+    EXPECT_EQ(range->uploadSerial(), s);
+    f.t->completeAll();
+    EXPECT_EQ(range->state(), RangeState::Published);
+    EXPECT_EQ(range->uploadSerial(), s) << "it stays";
+    // flushUploads' own.
+    auto r2 = f.d().allocate(f.d().residentBudget(), 256, "lut2");
+    auto st2 = f.d().stage(r2);
+    ASSERT_TRUE(st2->commit());
+    const Serial fl = f.d().flushUploads();
+    EXPECT_EQ(r2->uploadSerial(), fl);
+    f.t->completeAll();
+    EXPECT_EQ(r2->state(), RangeState::Published);
+    // The transfer queue takes it at once.
+    DeviceOptions o;
+    o.transferQueue = true;
+    o.budgets.frame = o.budgets.resident = o.budgets.derived = o.budgets.surface = 64 * KiB;
+    DeviceFacts facts = trace::factsFor(DeviceClass::VulkanCore);
+    facts.transferQueue = true;
+    Fixture g;
+    g.t = TraceDevice::create(DeviceClass::VulkanCore, facts, o);
+    auto r3 = g.d().allocate(g.d().residentBudget(), 512, "lut3");
+    auto st3 = g.d().stage(r3);
+    ASSERT_TRUE(st3->commit());
+    const auto pending = g.t->pending();
+    ASSERT_EQ(pending.size(), 1u);
+    EXPECT_EQ(r3->uploadSerial(), pending[0]);
+    g.t->completeAll();
+    EXPECT_EQ(r3->state(), RangeState::Published);
+}
+
+// The readback hold: given only inside the hook of the segment holding the slot's last write, for a slot its frame
+// does not keep; it takes the frame's readback chunk out of reuse, and keeps it charged to the frame's budget past the
+// frame's finish until the last drop, which answers a waiting admission.
+TEST(Delivery, AReadbackHoldKeepsItsChunkChargedAndUnreusedUntilItsDrop) {
+    Fixture f;
+    Builder b;
+    const uint32_t rb = b.readback(4096);
+    b.fill(rb);
+    const PassGraph g = b.build();
+    auto frame = f.admit(0, 0, 8 * KiB);
+    auto r = f.record(frame, g);
+    std::unique_ptr<ReadbackHold> hold, outside;
+    uint64_t addressHeld = 0;
+    r->onSegment([&](SegmentEvent&) {
+        const auto bytes = r->readback(rb);
+        hold = r->holdReadback(rb);
+        ASSERT_TRUE(hold);
+        EXPECT_EQ(hold->slot(), rb);
+        EXPECT_EQ(hold->bytes().data(), bytes.data());
+        EXPECT_EQ(hold->bytes().size(), 4096u);
+        addressHeld = reinterpret_cast<uint64_t>(bytes.data());
+    });
+    EXPECT_FALSE(r->holdReadback(rb)) << "outside the hook";
+    std::memset(f.t->bytes(*r, rb).data(), 0x5a, 4096);
+    f.submitAll(r);
+    f.t->completeAll();
+    ASSERT_TRUE(hold);
+    EXPECT_FALSE(r->holdReadback(rb)) << "after the hook";
+    // A later graph of the same frame takes nothing of the held chunk (it grows past it).
+    auto later = f.record(frame, g);
+    ASSERT_EQ(later->state(), RecordingState::Recording) << later->refusal();
+    const uint64_t laterAddress = reinterpret_cast<uint64_t>(f.t->bytes(*later, rb).data());
+    EXPECT_NE(laterAddress, addressHeld) << "a held chunk took a new slot";
+    f.submitAll(later);
+    f.t->completeAll();
+    later.reset(), r.reset();
+    frame->release();
+    frame.reset();
+    EXPECT_EQ(std::to_integer<int>(hold->bytes()[100]), 0x5a) << "the held bytes changed";
+    EXPECT_EQ(f.d().frameBudget().used(), 8 * KiB) << "the held chunk stays charged past the frame's finish";
+    // An admission that needs that room waits, and the drop (from another thread) answers it.
+    Reservation big;
+    big.scratch = 60 * KiB;
+    Admission a = f.d().admit(f.d().frameBudget(), big);
+    ASSERT_FALSE(a.frame);
+    ASSERT_FALSE(a.never) << a.what;
+    std::atomic<int> called{0}, returned{0};
+    f.d().frameBudget().whenRoom(a.roomEpoch, [&] { ++called; });
+    f.d().frameBudget().whenRoom(f.d().frameBudget().roomEpoch(), [&] { ++returned; });  // any real return
+    EXPECT_EQ(called.load(), 0);
+    std::thread([&] { hold.reset(); }).join();
+    EXPECT_EQ(returned.load(), 1) << "the drop was no real return";
+    EXPECT_EQ(f.d().frameBudget().used(), 0u);
+    // The budget has room now; the pool's idle chunks (the held one among them) are the reclaim step's to free.
+    f.d().reclaim();
+    EXPECT_EQ(called.load(), 1) << "the waiting admission was not answered";
+    Admission retry = f.d().admit(f.d().frameBudget(), big);
+    EXPECT_TRUE(retry.frame) << retry.what;
+}
+
+// A slot its frame keeps is not held (a later graph of the frame may write it); a frame not yet finished gets the
+// chunk back at the drop.
+TEST(Delivery, AKeptSlotIsNotHeldAndADropBeforeTheFinishGivesTheChunkBack) {
+    Fixture f;
+    Builder kb;
+    const uint32_t kept = kb.readback(256, 7);
+    kb.fill(kept);
+    kb.slot(kept).kept = true;
+    const PassGraph kg = kb.build();
+    auto frame = f.admit(0, 0, 8 * KiB);
+    auto r = f.record(frame, kg);
+    bool refused = false;
+    r->onSegment([&](SegmentEvent&) { refused = !r->holdReadback(kept) && !r->readback(kept).empty(); });
+    f.submitAll(r);
+    f.t->completeAll();
+    EXPECT_TRUE(refused) << "a kept slot was held (or its readback was empty)";
+    Builder b;
+    const uint32_t rb = b.readback(256);
+    b.fill(rb);
+    const PassGraph g = b.build();
+    auto frame2 = f.admit(0, 0, 8 * KiB);
+    auto a = f.record(frame2, g);
+    std::unique_ptr<ReadbackHold> hold;
+    a->onSegment([&](SegmentEvent&) { hold = a->holdReadback(rb); });
+    f.submitAll(a);
+    f.t->completeAll();
+    ASSERT_TRUE(hold);
+    const uint64_t first = reinterpret_cast<uint64_t>(hold->bytes().data());
+    a.reset();
+    hold.reset();  // the frame lives: its chunk is its own again
+    auto c = f.record(frame2, g);
+    EXPECT_EQ(reinterpret_cast<uint64_t>(f.t->bytes(*c, rb).data()), first) << "the chunk was not given back";
+    f.submitAll(c);
+    f.t->completeAll();
+    c.reset();
+    frame->release(), frame2->release();
+}
+
+// Budget::setLimit: raising it answers a waiter; lowering it revokes nothing held and refuses new charges until the
+// use is under it; an admission waiting that is now larger than the limit is answered never, and a growth refused.
+TEST(Delivery, ABudgetsLimitMovesUnderItsHolders) {
+    Fixture f;
+    Budget& fb = f.d().frameBudget();
+    ASSERT_EQ(fb.limit(), 64 * KiB);
+    auto held = f.admit(48 * KiB);
+    Reservation r32;
+    r32.scratch = 32 * KiB;
+    Admission w = f.d().admit(fb, r32);
+    ASSERT_FALSE(w.frame || w.never) << w.what;
+    std::atomic<int> raised{0};
+    fb.whenRoom(w.roomEpoch, [&] { ++raised; });
+    fb.setLimit(128 * KiB);  // a real return
+    EXPECT_EQ(raised.load(), 1);
+    Admission got = f.d().admit(fb, r32);
+    ASSERT_TRUE(got.frame) << got.what;
+    // Lowered under what is held: nothing revoked.
+    fb.setLimit(40 * KiB);
+    EXPECT_EQ(held->reserved(), 48 * KiB);
+    EXPECT_EQ(fb.used(), 80 * KiB);
+    Reservation r8;
+    r8.scratch = 8 * KiB;
+    Admission small = f.d().admit(fb, r8);
+    ASSERT_FALSE(small.frame || small.never) << "a new charge over the lowered limit: " << small.what;
+    std::atomic<int> smallCalled{0};
+    fb.whenRoom(small.roomEpoch, [&] { ++smallCalled; });
+    // A waiting admission now larger than the limit: never.
+    Admission bigger = f.d().admit(fb, r32);
+    ASSERT_FALSE(bigger.frame || bigger.never) << bigger.what;
+    std::atomic<int> biggerCalled{0};
+    fb.whenRoom(bigger.roomEpoch, [&] { ++biggerCalled; });
+    fb.setLimit(24 * KiB);
+    EXPECT_EQ(biggerCalled.load(), 1) << "an admission that can never fit was not answered";
+    EXPECT_TRUE(f.d().admit(fb, r32).never);
+    EXPECT_EQ(smallCalled.load(), 0);
+    // A growth waiting that the lowered limit can never hold: refused.
+    fb.setLimit(128 * KiB);
+    EXPECT_EQ(smallCalled.load(), 1);
+    std::atomic<int> growthAnswer{-1};
+    ASSERT_EQ(held->grow(0, 56 * KiB, [&](bool granted, const std::string&) { growthAnswer = granted; }), Grow::Waiting);
+    fb.setLimit(64 * KiB);
+    EXPECT_EQ(growthAnswer.load(), 0) << "a growth larger than the lowered limit was not refused";
+    got.frame->release();
+    held->release();
+    EXPECT_EQ(fb.used(), 0u);
+}
+// The completion window is published with the delivery it belongs to: inside the onDone of the submission whose
+// serial takes an old one's slot, that old serial still answers as itself (its own outcome, never the newer one's),
+// from a completion waiter and from a wait on another thread. (The fix wave's finding 1: the window's slot was written
+// before onDone ran, while answer() still read it by the old delivered serial.)
+TEST(Delivery, AnOldSerialAnswersAsItselfInsideTheOnDoneOfTheSerialTakingItsSlot) {
+    Fixture f;
+    const Serial first = f.d().submit({});
+    ASSERT_TRUE(f.t->complete(first, true, "a fault"));
+    for (uint32_t i = 0; i + 2 < completions::kWindow + 1; ++i) f.d().mark();  // serials 2 .. kWindow
+    const PassGraph g = oneCompute();
+    auto r = f.record(f.admit(), g);
+    Serial seenSerial = 0;
+    Outcome seenOutcome = Outcome::Completed;
+    bool threw = false, completedInstead = false;
+    r->onDone([&](const Completion&) {
+        f.d().onComplete(first, [&](const Completion& c) { seenSerial = c.serial, seenOutcome = c.outcome; });
+        std::thread([&] {
+            try {
+                completedInstead = f.d().wait(first).outcome == Outcome::Completed;
+            } catch (const SubmissionFailed&) {
+                threw = true;
+            }
+        }).join();
+    });
+    const Serial s = f.submitAll(r);
+    ASSERT_EQ(s % completions::kWindow, first % completions::kWindow) << "the case needs the slot shared";
+    ASSERT_TRUE(f.t->complete(s));
+    f.d().wait(f.d().mark());
+    EXPECT_EQ(seenSerial, first);
+    EXPECT_EQ(seenOutcome, Outcome::Failed);
+    EXPECT_TRUE(threw) << "a wait on the failed serial did not throw";
+    EXPECT_FALSE(completedInstead);
+}
+
+// A held readback, taken in the hook of a recording of `frame` (one 8 KiB readback slot, filled).
+std::unique_ptr<ReadbackHold> holdOne(Fixture& f, const std::shared_ptr<Frame>& frame) {
+    Builder b;
+    const uint32_t rb = b.readback(8 * KiB);
+    b.fill(rb);
+    const PassGraph g = b.build();
+    auto r = f.record(frame, g);
+    EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    std::unique_ptr<ReadbackHold> h;
+    r->onSegment([&](SegmentEvent&) { h = r->holdReadback(rb); });
+    f.submitAll(r);
+    f.t->completeAll();
+    return h;
+}
+uint64_t heldBytes(Fixture& f) {
+    const auto st = f.t->framePool();
+    return st.bytes - st.idleBytes;
+}
+
+// Each held chunk is charged for itself, the whole chunk, until its own drop, whatever its size against the frame's
+// charge for it (a larger idle chunk served at the pool's bound) and whichever hold goes first. (The fix wave's finding
+// 2: the charges were spread over the held chunks at the frame's finish, so a lent 48 KiB chunk stayed held with
+// nothing charged for it once the other hold was dropped.)
+TEST(Delivery, EachHeldReadbackChunkIsChargedForItselfUntilItsDrop) {
+    Fixture f;
+    Budget& budget = f.d().frameBudget();
+    {  // the pool at its bound with two idle readback chunks, 48 and 16 KiB
+        auto big = f.admit(0, 0, 48 * KiB), small = f.admit(0, 0, 16 * KiB);
+        big->release(), small->release();
+    }
+    ASSERT_EQ(f.t->framePool().idleBytes, 64 * KiB);
+    auto frame = f.admit(0, 0, 8 * KiB);
+    auto h1 = holdOne(f, frame), h2 = holdOne(f, frame);
+    ASSERT_TRUE(h1 && h2);
+    frame->release();
+    frame.reset();
+    EXPECT_EQ(budget.used(), heldBytes(f)) << "after the frame's finish";
+    h1.reset();
+    EXPECT_GT(heldBytes(f), 0u);
+    EXPECT_EQ(budget.used(), heldBytes(f)) << "after the first drop";
+    h2.reset();
+    EXPECT_EQ(heldBytes(f), 0u);
+    EXPECT_EQ(budget.used(), 0u) << "after the last drop";
+}
+
+// A cursor at or past the count reads nothing and has lost nothing, at any value. (The fix wave's finding 6:
+// errors(UINT64_MAX) wrapped the cursor to zero.)
+TEST(Delivery, ACursorAtOrPastTheCountReadsNothingAndLosesNothing) {
+    Fixture f;
+    f.t->raiseUnscoped("one");
+    for (uint64_t since : {uint64_t(1), uint64_t(5), ~uint64_t(0)}) {
+        SCOPED_TRACE(since);
+        const IncidentRead rd = f.d().errors(since);
+        EXPECT_TRUE(rd.incidents.empty());
+        EXPECT_EQ(rd.lost, 0u);
+        EXPECT_EQ(rd.count, 1u);
+        EXPECT_EQ(rd.firstHeld, 1u);
+    }
+}
+
+
+// A chunk that goes idle while its root's pool is over a lowered limit marks pressure, so the reclaim step frees it
+// past the floor it keeps otherwise. (The fix wave's finding 3: setLimit marked pressure once, and a chunk held then
+// came back idle with none marked.)
+TEST(Delivery, AChunkThatGoesIdleOverALoweredLimitIsFreedByTheReclaimStep) {
+    Fixture f;
+    {
+        auto big = f.admit(0, 0, 64 * KiB);
+        big->release();
+    }
+    auto frame = f.admit(0, 0, 8 * KiB);
+    auto h = holdOne(f, frame);
+    ASSERT_TRUE(h);
+    frame->release();
+    frame.reset();
+    f.d().frameBudget().setLimit(4 * KiB);
+    f.d().reclaim();  // the pressure setLimit marked, spent while the chunk is still held
+    h.reset();
+    f.d().reclaim();
+    EXPECT_EQ(f.t->framePool().idleBytes, 0u) << "an idle chunk kept over the lowered limit";
+}
+
+// A hold refused because the rest of a lent chunk does not fit: a larger idle chunk served at the pool's bound, under a
+// child budget too small for the whole chunk. The caller sees null, the readback keeps its default lifetime (readable
+// in the hook, empty after it), and nothing more is charged: the frame's finish gives back all it held.
+TEST(Delivery, AHoldWhoseLentChunkDoesNotFitIsRefusedAndChargesNothing) {
+    Fixture f;
+    Budget& root = f.d().frameBudget();
+    Budget* child = root.child("small", 16 * KiB);
+    {
+        auto big = f.admit(0, 0, 48 * KiB);
+        big->release();
+    }
+    auto filler = f.admit(16 * KiB);  // the pool at its bound: the idle 48 KiB chunk and this frame's 16 KiB
+    Reservation rv;
+    rv.readback = 8 * KiB;
+    Admission a = f.d().admit(*child, rv);
+    ASSERT_TRUE(a.frame) << a.what;
+    EXPECT_EQ(f.t->framePool().idleBytes, 0u) << "the 48 KiB chunk was not lent at the bound";
+    EXPECT_EQ(child->used(), 8 * KiB);
+    Builder b;
+    const uint32_t rb = b.readback(8 * KiB);
+    b.fill(rb);
+    const PassGraph g = b.build();
+    auto r = f.record(a.frame, g);
+    std::unique_ptr<ReadbackHold> h;
+    bool readableInHook = false, called = false;
+    r->onSegment([&](SegmentEvent&) {
+        called = true;
+        readableInHook = !r->readback(rb).empty();
+        h = r->holdReadback(rb);
+    });
+    f.submitAll(r);
+    f.t->completeAll();
+    ASSERT_TRUE(called);
+    EXPECT_TRUE(readableInHook);
+    EXPECT_FALSE(h) << "a hold whose chunk's rest does not fit the child budget was given";
+    EXPECT_TRUE(r->readback(rb).empty()) << "the default lifetime: empty after the hook";
+    EXPECT_EQ(child->used(), 8 * KiB) << "the refused hold charged something";
+    EXPECT_EQ(root.used(), 24 * KiB);
+    a.frame->release();
+    a.frame.reset();
+    r.reset();
+    EXPECT_EQ(child->used(), 0u);
+    EXPECT_EQ(root.used(), 16 * KiB) << "only the filler's charge is left";
+    EXPECT_EQ(f.t->framePool().idleBytes, 48 * KiB) << "the lent chunk is idle again";
+    filler->release();
+}
+
+// ---- Growth for placement (gpu.h, Frame::shortfall and Frame::grow(graph)) -----------------------------------------
+
+// A frame's shortfall for a graph is what placing it adds beyond the frame's slack, by the placement record makes (its
+// kind, first fit, alignment, fragmentation); a byte total cannot see it. These fill the frame's budget with a second
+// frame, so that only a grant can give the graph its room. Where the grant's new chunk is of a kind the pool holds no
+// idle chunk of, the budget is a child of a larger root, so that the pool's bound (the root's limit, idle chunks
+// counted) does not refuse the chunk: that refusal is the device's, which a grant does not cover.
+
+// The frame loop's case (N3): room left in the frame's scratch chunk, the graph needs a texture, the budget is full. By
+// the byte total the frame has room (a growth of 0 is granted, and the record is refused for a new texture chunk); by
+// placement it is short a texture chunk, its growth waits, is granted as the budget gets room, and the graph places
+// with no record-time charge.
+TEST(Budget, AGrowthForAGraphCoversItsPlacementNotItsBytes) {
+    DeviceOptions o;
+    o.budgets.frame = 1 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& b = *f.d().frameBudget().child("placement", 64 * KiB);
+    auto frame = f.d().admit(b, {16 * KiB, 0, 0, 0, {}}).frame;
+    auto filler = f.d().admit(b, {48 * KiB, 0, 0, 0, {}}).frame;
+    ASSERT_TRUE(frame && filler);
+    ASSERT_EQ(b.used(), 64 * KiB);
+    Builder g;
+    const uint32_t t = g.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 16, 16);  // 1 KiB
+    g.compute({{t, W, kStageCompute}});
+    const PassGraph graph = g.build();
+    // By the byte total it fits: the frame holds 16 KiB and uses none.
+    ASSERT_LE(f.d().need(graph).total(), frame->reserved() - frame->used());
+    EXPECT_EQ(frame->shortfall(graph), 1 * KiB) << "a texture chunk of its footprint, beyond a slack of 0";
+    std::vector<std::string> calls;
+    EXPECT_EQ(frame->grow(graph, [&](bool ok, const std::string& why) { calls.push_back(ok ? "granted" : why); }),
+              Grow::Waiting);
+    EXPECT_EQ(frame->reserved(), 16 * KiB);
+    EXPECT_TRUE(calls.empty());
+    filler->release();
+    EXPECT_EQ(calls, (std::vector<std::string>{"granted"}));
+    EXPECT_EQ(frame->reserved(), 17 * KiB);
+    EXPECT_EQ(b.used(), 17 * KiB);
+    EXPECT_EQ(frame->shortfall(graph), 0u);
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 17 * KiB) << "a record-time charge after a grant";
+    EXPECT_EQ(b.used(), 17 * KiB);
+}
+
+// A graph that places as the frame is has a shortfall of 0, and its growth is granted at once with nothing charged,
+// even behind a waiting growth on its budget.
+TEST(Budget, AGraphThatPlacesHasNoShortfallAndItsGrowthChargesNothing) {
+    Fixture f;
+    Builder g;
+    const uint32_t s = g.scratch(3 * KiB), t = g.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 16, 16);
+    const uint32_t rb = g.readback(1 * KiB);
+    g.compute({{s, W, kStageCompute}, {t, W, kStageCompute}});
+    g.copy(s, rb);
+    const PassGraph graph = g.build();
+    const Reservation need = f.d().need(graph);
+    Admission a = f.d().admit(f.d().frameBudget(), need);
+    ASSERT_TRUE(a.frame) << a.what;
+    auto other = f.admit(64 * KiB - a.frame->reserved());
+    ASSERT_EQ(other->grow(kWholeFrame, 1 * KiB, {}), Grow::Waiting);
+    const uint64_t used = f.d().frameBudget().used(), reserved = a.frame->reserved();
+    EXPECT_EQ(a.frame->shortfall(graph), 0u);
+    bool called = false;
+    EXPECT_EQ(a.frame->grow(graph, [&](bool, const std::string&) { called = true; }), Grow::Granted);
+    EXPECT_FALSE(called) << "a growth granted at once calls nothing";
+    EXPECT_EQ(a.frame->reserved(), reserved);
+    EXPECT_EQ(f.d().frameBudget().used(), used);
+    auto r = f.record(a.frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(a.frame->reserved(), reserved);
+    other->release();
+}
+
+// Two kinds short at once, each past 1 MiB, are granted in one step at one figure, and the graph places with no
+// record-time charge. The figure is placement's own: with the grant, the first new chunk takes its size class (12.5%
+// over its block), which the second must not then find short.
+TEST(Budget, TwoKindsShortAtOnceAreGrantedInOneStep) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto frame = f.admit(1 * MiB);
+    Builder g;
+    const uint32_t s = g.scratch(512 * KiB);  // fits the scratch chunk
+    const uint32_t t = g.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 513, 512);  // 1 MiB + 2 KiB
+    const uint32_t rb = g.readback(1 * MiB + 1);
+    g.compute({{s, W, kStageCompute}, {t, W, kStageCompute}});
+    g.copy(s, rb);
+    const PassGraph graph = g.build();
+    const uint64_t sf = frame->shortfall(graph);
+    const uint64_t tex = detail::alignUp(textureBytes(graph.slots[t].texture)), rbBytes = detail::alignUp(1 * MiB + 1);
+    EXPECT_GE(sf, tex + rbBytes);
+    EXPECT_LE(sf, detail::framepool::chunkSize(tex) + detail::framepool::chunkSize(rbBytes));
+    Budget& b = f.d().frameBudget();
+    const uint64_t used = b.used(), reserved = frame->reserved();
+    int calls = 0;
+    EXPECT_EQ(frame->grow(graph, [&](bool, const std::string&) { ++calls; }), Grow::Granted);
+    EXPECT_EQ(calls, 0);
+    EXPECT_EQ(frame->reserved() - reserved, sf);
+    EXPECT_EQ(b.used() - used, sf);
+    EXPECT_EQ(frame->shortfall(graph), 0u);
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved() - reserved, sf) << "a record-time charge after a grant";
+    EXPECT_EQ(b.used() - used, sf);
+}
+
+// Fragmentation: the frame's free scratch adds up to the slot, but no free range holds it.
+TEST(Budget, AShortfallSeesFragmentation) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB);
+    {
+        Builder g1;  // four 2 KiB slots; the second and the fourth kept, the others returned when it is done
+        const uint32_t a = g1.scratch(2 * KiB), b = g1.scratch(2 * KiB);
+        const uint32_t c = g1.scratch(2 * KiB), d = g1.scratch(2 * KiB);
+        g1.slot(b).kept = g1.slot(d).kept = true;
+        g1.compute({{a, W, kStageCompute}, {b, W, kStageCompute}, {c, W, kStageCompute}, {d, W, kStageCompute}});
+        auto r = f.record(frame, g1.build());
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        f.submitAll(r);
+        f.t->completeAll();
+    }
+    ASSERT_EQ(frame->used(), 4 * KiB);
+    auto filler = f.admit(56 * KiB);
+    Builder g2;
+    const uint32_t s = g2.scratch(4 * KiB);
+    g2.compute({{s, W, kStageCompute}});
+    const PassGraph graph = g2.build();
+    ASSERT_LE(f.d().need(graph).total(), frame->reserved() - frame->used()) << "by its bytes it fits";
+    EXPECT_EQ(frame->shortfall(graph), 4 * KiB);
+    // Recorded as it is, it is refused for a new chunk the full budget cannot hold, and the refusal names the figure.
+    auto refused = f.record(frame, graph);
+    ASSERT_EQ(refused->state(), RecordingState::Refused);
+    EXPECT_NE(refused->refusal().find("shortfall is 4096 bytes"), std::string::npos) << refused->refusal();
+    bool granted = false;
+    EXPECT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { granted = ok; }), Grow::Waiting);
+    filler->release();
+    EXPECT_TRUE(granted);
+    EXPECT_EQ(frame->reserved(), 12 * KiB);
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 12 * KiB);
+    EXPECT_EQ(f.d().frameBudget().used(), 12 * KiB);
+}
+
+// A served wait reruns its dry run under the serving hold: the frame's own recording, done meanwhile, returned the
+// memory the graph needed, and the growth is granted at the figure it has then (here none), not the one it waited
+// with.
+TEST(Budget, AServedGrowthForAGraphIsServedAtItsFigureThen) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB);
+    Builder g1;
+    const uint32_t a = g1.scratch(8 * KiB);
+    g1.compute({{a, W, kStageCompute}});
+    auto first = f.record(frame, g1.build());
+    ASSERT_EQ(first->state(), RecordingState::Recording) << first->refusal();
+    f.submitAll(first);  // in flight: it holds the frame's scratch until it is done
+    auto filler = f.admit(56 * KiB);
+    Builder g2;
+    const uint32_t s = g2.scratch(8 * KiB);
+    g2.compute({{s, W, kStageCompute}});
+    const PassGraph graph = g2.build();
+    EXPECT_EQ(frame->shortfall(graph), 8 * KiB);
+    std::vector<bool> calls;
+    EXPECT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    f.t->completeAll();  // the first recording is done: its slot returns to the frame
+    EXPECT_EQ(calls, (std::vector<bool>{true})) << "served as the frame's own memory came back";
+    EXPECT_EQ(frame->reserved(), 8 * KiB) << "served at the 8 KiB it waited with, not at its figure then";
+    EXPECT_EQ(f.d().frameBudget().used(), 64 * KiB);
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 8 * KiB);
+    filler->release();
+}
+
+// The record-time charge stays as the backstop: its refusal names the graph's current shortfall, and one grow by that
+// figure (here the byte form, for the frame as a whole) converges, past 1 MiB, where a chunk's size class differs from
+// its block.
+TEST(Budget, TheBackstopsRefusalNamesTheShortfallAndOneGrowByItConverges) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& b = *f.d().frameBudget().child("placement", 8 * MiB);
+    auto frame = f.d().admit(b, {1 * MiB, 0, 0, 0, {}}).frame;
+    auto filler = f.d().admit(b, {7 * MiB, 0, 0, 0, {}}).frame;
+    ASSERT_TRUE(frame && filler);
+    Builder g;
+    const uint32_t s = g.scratch(4 * KiB);
+    const uint32_t t = g.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 513, 512);
+    const uint32_t rb = g.readback(1 * MiB + 1);
+    g.compute({{s, W, kStageCompute}, {t, W, kStageCompute}});
+    g.copy(s, rb);
+    const PassGraph graph = g.build();
+    auto refused = f.record(frame, graph);
+    ASSERT_EQ(refused->state(), RecordingState::Refused);
+    std::smatch m;
+    const std::string text = refused->refusal();
+    ASSERT_TRUE(std::regex_search(text, m, std::regex("shortfall is ([0-9]+) bytes"))) << text;
+    const uint64_t figure = std::stoull(m[1].str());
+    EXPECT_EQ(figure, frame->shortfall(graph));
+    filler->release();
+    const uint64_t reserved = frame->reserved();
+    ASSERT_EQ(frame->grow(kWholeFrame, figure, {}), Grow::Granted);
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), reserved + figure) << "the grow by the refusal's figure did not converge";
+    EXPECT_EQ(b.used(), frame->reserved());
+}
+
+// A readback hold dropped on a live frame makes its chunk usable again: a growth for a graph that fits that chunk, and
+// waits while it is held, is served by the drop alone, with nothing charged.
+TEST(Budget, ADroppedReadbackHoldServesAGrowthForAGraphThatFitsItsChunk) {
+    Fixture f;
+    auto frame = f.admit(0, 0, 8 * KiB);  // one readback chunk of 8 KiB
+    std::unique_ptr<ReadbackHold> hold;
+    {
+        Builder g1;
+        const uint32_t rb = g1.readback(256);
+        g1.fill(rb);
+        auto r = f.record(frame, g1.build());
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        r->onSegment([&](SegmentEvent&) { hold = r->holdReadback(rb); });
+        f.submitAll(r);
+        f.t->completeAll();
+        ASSERT_TRUE(hold);
+    }
+    auto filler = f.admit(56 * KiB);
+    ASSERT_EQ(f.d().frameBudget().used(), 64 * KiB);
+    Builder g2;
+    const uint32_t rb = g2.readback(4 * KiB);
+    g2.fill(rb);
+    const PassGraph graph = g2.build();
+    ASSERT_EQ(frame->shortfall(graph), 4 * KiB) << "a held chunk takes nothing new";
+    std::vector<bool> calls;
+    ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    hold.reset();  // the frame lives: its chunk is its own again
+    EXPECT_EQ(calls, (std::vector<bool>{true})) << "the drop did not serve the growth";
+    EXPECT_EQ(frame->reserved(), 8 * KiB);
+    EXPECT_EQ(f.d().frameBudget().used(), 64 * KiB);
+    auto r = f.record(frame, graph);
+    EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 8 * KiB);
+    filler->release();
+}
+
+// The least figure that places the graph, not the first one a rising walk meets: a larger early chunk may absorb later
+// slots, so a figure past the least one can also place. Each case is granted on a budget with exactly that much room,
+// and records with no more charged. The frame holds no scratch chunk and no slack.
+void leastFigurePlaces(const std::vector<uint64_t>& scratch, uint64_t least) {
+    DeviceOptions o;
+    o.budgets.frame = 256 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Reservation r;
+    r.textures = 4 * KiB;
+    Budget& b = *f.d().frameBudget().child("least", f.d().frameCharge(r) + least);
+    auto frame = f.d().admit(b, r).frame;
+    ASSERT_TRUE(frame);
+    Builder g;
+    for (const uint64_t bytes : scratch) g.compute({{g.scratch(bytes), W, kStageCompute}});
+    const PassGraph graph = g.build();
+    EXPECT_EQ(frame->shortfall(graph), least);
+    const uint64_t reserved = frame->reserved();
+    EXPECT_EQ(frame->grow(graph, {}), Grow::Granted) << "a budget with exactly the least figure's room";
+    EXPECT_EQ(frame->reserved(), reserved + least);
+    auto rec = f.record(frame, graph);
+    ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
+    EXPECT_EQ(frame->reserved(), reserved + least) << "a record-time charge after a grant";
+    EXPECT_EQ(b.used(), b.limit());
+}
+
+// Placed at their sizes the four need 36,860 KiB; at that reservation the second takes its size class and the fourth
+// a chunk of its own (36,920 KiB); at 36,864 KiB the first takes its size class and holds the other three.
+TEST(Budget, AGrowthForAGraphIsTheLeastFigureThatPlacesIt) {
+    leastFigurePlaces({34816 * KiB, 1856 * KiB, 4 * KiB, 184 * KiB}, 36864 * KiB);
+}
+
+// The least figure sits at a size-class threshold rather than at a trial's requirement: placed at their sizes the
+// three need 35.875 MiB + 512; there the second takes its size class (36 MiB + 256); at 36 MiB, the first's size class,
+// the first's chunk holds the other two.
+TEST(Budget, AGrowthForAGraphsLeastFigureMaySitAtASizeClass) {
+    leastFigurePlaces({32 * MiB + 256, 1 * MiB + 256, 2 * MiB + 896 * KiB}, 36 * MiB);
+}
+
+// A frame released while its recordings are live refuses its waiting growth for a graph at the release: no later
+// serve reports a grant for a frame that record() already refuses, even when one of its recordings gives back the
+// memory the graph needed.
+TEST(Budget, AReleasedFramesGrowthForAGraphIsRefusedNeverGranted) {
+    Fixture f;
+    auto frame = f.admit(16 * KiB);
+    std::vector<std::shared_ptr<Recording>> live;
+    for (int i = 0; i < 2; ++i) {
+        Builder g;
+        const uint32_t s = g.scratch(8 * KiB);
+        g.compute({{s, W, kStageCompute}});
+        live.push_back(f.record(frame, g.build()));
+        ASSERT_EQ(live.back()->state(), RecordingState::Recording) << live.back()->refusal();
+        ASSERT_NE(f.submitAll(live.back()), 0u);
+    }
+    auto filler = f.admit(48 * KiB);
+    Builder g;
+    const uint32_t s = g.scratch(8 * KiB);
+    g.compute({{s, W, kStageCompute}});
+    const PassGraph graph = g.build();
+    ASSERT_EQ(frame->shortfall(graph), 8 * KiB);
+    std::vector<bool> calls;
+    ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    frame->release();
+    EXPECT_EQ(calls, (std::vector<bool>{false})) << "not refused at the release";
+    ASSERT_TRUE(f.t->complete());  // the first recording is done: its 8 KiB return to the frame
+    EXPECT_EQ(calls, (std::vector<bool>{false})) << "a released frame's growth was granted";
+    f.t->completeAll();
+    live.clear();
+    filler->release();
+    EXPECT_EQ(f.d().frameBudget().used(), 0u);
+}
+
+// A graph that places as the frame is, asked for while the same frame's growth waits, is Granted with nothing charged,
+// and the waiting growth is left as it was: served later at its own figure.
+TEST(Budget, AGraphWithNoShortfallIsGrantedWhileItsFramesGrowthWaits) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB);
+    auto filler = f.admit(56 * KiB);
+    Builder big;
+    const uint32_t b = big.scratch(16 * KiB);
+    big.compute({{b, W, kStageCompute}});
+    const PassGraph bigGraph = big.build();
+    std::vector<bool> calls;
+    ASSERT_EQ(frame->grow(bigGraph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    Builder small;
+    const uint32_t s = small.scratch(4 * KiB);
+    small.compute({{s, W, kStageCompute}});
+    const PassGraph smallGraph = small.build();
+    ASSERT_EQ(frame->shortfall(smallGraph), 0u);
+    bool called = false;
+    EXPECT_EQ(frame->grow(smallGraph, [&](bool, const std::string&) { called = true; }), Grow::Granted);
+    EXPECT_FALSE(called);
+    EXPECT_EQ(frame->reserved(), 8 * KiB);
+    EXPECT_TRUE(calls.empty()) << "the waiting growth was answered";
+    filler->release();
+    EXPECT_EQ(calls, (std::vector<bool>{true})) << "the waiting growth was not left as it was";
+    EXPECT_EQ(frame->reserved(), 24 * KiB);
+}
+
+// A record refused for placement and one refused for physical memory are told apart without reading the text: the
+// first is RefusalKind::Placement with the graph's shortfall, the second RefusalKind::Physical with none (a growth
+// does not answer it), and its text names no shortfall.
+TEST(Budget, APlacementRefusalAndAPhysicalOneAreToldApartByKind) {
+    Builder g;
+    const uint32_t t = g.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 16, 16);  // 1 KiB
+    g.compute({{t, W, kStageCompute}});
+    const PassGraph graph = g.build();
+    {
+        // The budget is full: the new texture chunk is refused by the budget.
+        Fixture f;
+        auto frame = f.admit(16 * KiB);
+        auto filler = f.admit(48 * KiB);
+        auto r = f.record(frame, graph);
+        ASSERT_EQ(r->state(), RecordingState::Refused);
+        EXPECT_EQ(r->refusalKind(), RefusalKind::Placement) << r->refusal();
+        EXPECT_EQ(r->refusalShortfall(), 1 * KiB);
+        EXPECT_NE(r->refusal().find("shortfall is 1024 bytes"), std::string::npos) << r->refusal();
+        filler->release();
+    }
+    {
+        // The budget has room, but the pool is at its bound (the root's limit, an idle scratch chunk counted) and
+        // holds no idle texture chunk: the device refuses the new chunk.
+        Fixture f;
+        auto frame = f.admit(16 * KiB);
+        auto filler = f.admit(40 * KiB);
+        f.admit(8 * KiB)->release();  // an idle 8 KiB scratch chunk: the pool holds 64 KiB
+        ASSERT_EQ(f.d().frameBudget().used(), 56 * KiB);
+        auto r = f.record(frame, graph);
+        ASSERT_EQ(r->state(), RecordingState::Refused);
+        EXPECT_EQ(r->refusalKind(), RefusalKind::Physical) << r->refusal();
+        EXPECT_EQ(r->refusalShortfall(), 0u);
+        EXPECT_EQ(r->refusal().find("shortfall"), std::string::npos) << r->refusal();
+        EXPECT_EQ(frame->reserved(), 16 * KiB) << "a physical refusal charged the budget";
+        filler->release();
+    }
+    {
+        // Not refused, and refused for a rule: None, and Other.
+        Fixture f;
+        auto frame = f.admit(16 * KiB);
+        auto ok = f.record(frame, graph);
+        EXPECT_EQ(ok->refusalKind(), RefusalKind::None);
+        Builder bad;
+        bad.slot(bad.scratch(256)).key = kWholeFrame;  // reserved for a growth of the whole frame: a rule broken
+        bad.compute({{0, W, kStageCompute}});
+        auto r = f.record(frame, bad.build());
+        ASSERT_EQ(r->state(), RecordingState::Refused);
+        EXPECT_EQ(r->refusalKind(), RefusalKind::Other) << r->refusal();
+        EXPECT_EQ(r->refusalShortfall(), 0u);
+    }
+}
+
+// The named exception (gpu.h, Device::frameCharge): a range of the frame returned between a grant and its record can
+// change first fit. The frame's scratch holds holes of 3, 2, 3 and 4 KiB, the 1 KiB after the first held by a
+// recording in flight; a graph of 4, 1, 2, 2 and 3 KiB places in them as they are (a grant of 0). The recording then
+// completes, the first hole becomes 4 KiB, the 4 KiB slot takes it, and the 3 KiB slot finds no hole: the record ends
+// in the backstop's refusal with the new shortfall, and one more grow records.
+TEST(Budget, ARangeReturnedBetweenAGrantAndItsRecordCanChangeFirstFit) {
+    Fixture f;
+    auto frame = f.admit(16 * KiB);
+    // [a 3][x 1][k1 1][b 2][k2 1][c 3][k3 1][d 4] KiB: x and the k's kept.
+    const uint64_t sizes[] = {3 * KiB, 1 * KiB, 1 * KiB, 2 * KiB, 1 * KiB, 3 * KiB, 1 * KiB, 4 * KiB};
+    const bool keep[] = {false, true, true, false, true, false, true, false};
+    Builder g1;
+    for (uint32_t i = 0; i < 8; ++i) {
+        g1.slot(g1.scratch(sizes[i], 100 + i)).kept = keep[i];
+        g1.compute({{i, W, kStageCompute}});
+    }
+    auto r1 = f.record(frame, g1.build());
+    ASSERT_EQ(r1->state(), RecordingState::Recording) << r1->refusal();
+    f.submitAll(r1);
+    f.t->completeAll();  // a, b, c and d return: holes of 3, 2, 3 and 4 KiB
+    // A recording that carries x without keeping it, and keeps the k's: in flight, it holds x.
+    Builder g2;
+    for (const uint32_t i : {1u, 2u, 4u, 6u}) {
+        const uint32_t s = g2.scratch(sizes[i], 100 + i);
+        g2.slot(s).carried = true, g2.slot(s).kept = i != 1;
+        g2.compute({{s, R, kStageCompute}});
+    }
+    auto r2 = f.record(frame, g2.build());
+    ASSERT_EQ(r2->state(), RecordingState::Recording) << r2->refusal();
+    f.submitAll(r2);
+    auto filler = f.admit(48 * KiB);
+    Builder g3;
+    for (const uint64_t bytes : {4 * KiB, 1 * KiB, 2 * KiB, 2 * KiB, 3 * KiB})
+        g3.compute({{g3.scratch(bytes), W, kStageCompute}});
+    const PassGraph graph = g3.build();
+    ASSERT_EQ(frame->shortfall(graph), 0u);
+    ASSERT_EQ(frame->grow(graph, {}), Grow::Granted);
+    f.t->completeAll();  // the second recording is done: x returns, and the first hole is 4 KiB
+    auto refused = f.record(frame, graph);
+    ASSERT_EQ(refused->state(), RecordingState::Refused);
+    EXPECT_EQ(refused->refusalKind(), RefusalKind::Placement) << refused->refusal();
+    EXPECT_EQ(refused->refusalShortfall(), 3 * KiB) << refused->refusal();
+    EXPECT_NE(refused->refusal().find("shortfall is 3072 bytes"), std::string::npos) << refused->refusal();
+    bool granted = false;
+    ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { granted = ok; }), Grow::Waiting);
+    filler->release();
+    EXPECT_TRUE(granted);
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 19 * KiB);
+    EXPECT_EQ(f.d().frameBudget().used(), 19 * KiB);
+}
+
+// The walk to the least figure is bounded by the figure at which every new chunk takes its size class, not by a count
+// of slots: a chunk that takes its size class moves the thresholds of the chunks after it, so one slot may cross a
+// threshold again. Here the walk takes 19 trials to the least figure; it is granted on a budget with exactly that much
+// room. Nothing is recorded: the graph's chunks would be gigabytes.
+TEST(Budget, AGrowthForAGraphsLeastFigureIsFoundHoweverManyThresholdsItCrosses) {
+    constexpr uint64_t GiB = 1024 * MiB;
+    // 2 GiB + 133 MiB + 512 KiB; the figure at which every new chunk takes its size class is 2,421,817,344.
+    constexpr uint64_t least = 2287599872;
+    DeviceOptions o;
+    o.budgets.frame = 4 * GiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Reservation r;
+    r.textures = 4 * KiB;
+    Budget& b = *f.d().frameBudget().child("least", f.d().frameCharge(r) + least);
+    auto frame = f.d().admit(b, r).frame;
+    ASSERT_TRUE(frame);
+    Builder g;
+    g.compute({{g.scratch(GiB + 256), W, kStageCompute}});
+    g.compute({{g.scratch(64 * MiB + 256), W, kStageCompute}});
+    for (uint64_t k = 1; k <= 5; ++k) g.compute({{g.readback(MiB + 256 * k), W, kStageCompute}});
+    g.compute({{g.scratch(GiB + 256), W, kStageCompute}});
+    const PassGraph graph = g.build();
+    EXPECT_EQ(frame->shortfall(graph), least);
+    EXPECT_EQ(frame->grow(graph, {}), Grow::Granted) << "a budget with exactly the least figure's room";
+    EXPECT_EQ(frame->shortfall(graph), 0u) << "the grant does not place the graph";
+    EXPECT_EQ(b.used(), b.limit());
 }
 
 }  // namespace

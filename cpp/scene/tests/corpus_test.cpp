@@ -41,6 +41,10 @@ TEST(SceneCorpus, FillAndStroke) {
   auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("fill-and-stroke", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  EXPECT_EQ(o->counts().inexact_nodes, 0u);  // the walk without D19 (Writer::overlay_step_exact)
 }
 
 TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
@@ -132,6 +136,10 @@ TEST(SceneCorpus, UnderAZoomingViewGroup) {
   auto built = build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); });
   ASSERT_TRUE(built);
   expect_same("view-group", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  EXPECT_GT(o->counts().inexact_nodes, 0u);  // the walk with D19 (Writer::overlay_step)
 }
 
 /// K5.d's re-based form, carried (D11, D18's eighth property). Under a view group that zooms from

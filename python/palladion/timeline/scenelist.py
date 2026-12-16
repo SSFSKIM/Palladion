@@ -231,6 +231,34 @@ class SceneList:
         self.write_events: list[int] = []  # per write of the order applied, the index of its event
         self.applied: _Order | None = None  # the events of the last `run` that marked, and the tree's order of them
 
+    # -- the public seam (V5's call producer drives the lists event by event) ------------
+    def start_run(self, timeline, *, guard: bool = False, marks: dict | None = None) -> None:
+        """Set the state a run of `timeline` keeps on these lists before its first event, as
+        `run` sets it (`run` calls this): `guard` (a play the model does not port raises
+        `Unported` at its begin, as the compile runs it), the guard's records kept across
+        runs, the plays another may be open beside, the foreground entries before the
+        timeline with their families, `marks` (`run`'s), and the run's plans of its open plays
+        (one dict for the whole run: the plays a `Parallel` splits into by their ends share one
+        begin, made once at the first of them, `_CoBegin`)."""
+        self._guarded = guard
+        self._plans: dict = {}
+        # `_guard`'s and `ReversedWrite`'s: kept on the scene, so plays run one `run` at a time
+        # (a replay) see what earlier ones marked
+        self._pads, self._reversed = getattr(self, "_pads", {}), getattr(self, "_reversed", {})
+        self._open = _under_par(timeline)  # `_guard`'s: plays another play may be open beside
+        # the foreground entries before the timeline, each with its family then (what a stop's
+        # foreground entries come from: `_run`)
+        self._fg_start = [(f, self.family(f)) for f in self.foreground_mobjects]
+        self._marks = marks
+
+    def apply_event(self, event: "Event", fps: float) -> None:
+        """Apply one event of a play (`Event`: its begin, a frame's activations, or its
+        finish) to these lists after `start_run`, as `run` does in order (`run` calls this).
+        `event.index` is the event's position in the run (`run`'s order), which a
+        replacement's marks and `write_events` record; the plans are the run's own."""
+        self._event = event.index
+        _apply(event, self, self._plans, fps)
+
     # -- members and families --------------------------------------------------------
     def submobjects(self, m) -> list | tuple:
         """`m`'s members as Manim's play has left them."""
@@ -1781,18 +1809,11 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
     a frame is ordered by them."""
     order = _Order(timeline, fps, solved)
     scene.contradicted = list(order.contradicted)  # the Pars ordered by the tree's windows (`Contradicted`)
-    scene._guarded = guard
-    # `_guard`'s and `ReversedWrite`'s: kept on the scene, so plays run one `run` at a time
-    # (a replay) see what earlier ones marked
-    scene._pads, scene._reversed = getattr(scene, "_pads", {}), getattr(scene, "_reversed", {})
-    scene._open = _under_par(timeline)  # `_guard`'s: plays another play may be open beside
+    scene.start_run(timeline, guard=guard)
     if not order.events:
         return []
     check = check_order and order.concurrent
     entries, foreground = list(scene.mobjects), list(scene.foreground_mobjects)
-    # the foreground entries before the timeline, each with its family then (what a stop's
-    # foreground entries come from: `_run`)
-    scene._fg_start = [(f, scene.family(f)) for f in foreground]
     scene._marks = marks
     if marks is not None:
         scene.applied = order
@@ -1842,7 +1863,6 @@ def _origins(scene: SceneList, ids: set) -> list:
 
 
 def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tuple:
-    plans: dict = {}
     present: dict[int, set] = {}  # a quiet play's begin (`_quiet`) -> the family members on the scene before it
     results: list[PlayResult] = []
     play_writes: dict[int, list] = {}
@@ -1853,11 +1873,10 @@ def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tu
             per_event.append(())
             continue
         n = len(scene.writes)
-        scene._event = ev.index
         if check and _QUIET and ev.kind == "begin" and _quiet(ev.play):
             present[ev.index] = scene.get_mobject_family_members()
         try:
-            _apply(ev, scene, plans, fps)
+            scene.apply_event(ev, fps)
         except (ManimRaises, Unmodelled) as e:
             attempt = getattr(e, "attempt", None)
             per_event.append(tuple(scene.writes[n:]) + ((attempt,) if attempt is not None else ()))
@@ -2602,3 +2621,21 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
     if isinstance(item, SdkAnimation):
         return Play(animation_of(item, classify=classify), item=item)
     return None  # a narration plays nothing on the scene's lists
+
+
+# -- the public seam: names a consumer outside this module may hold ----------------------
+Event = _Event  # one event of a play, as `apply_event` takes it
+
+
+def is_scene_add(item) -> bool:
+    """Whether the SDK's `item`, a child of a `Sequential`, is `Scene.add` between plays."""
+    return _between(item)
+
+
+def is_scene_remove(item, root: bool) -> bool:
+    """Whether the SDK's `item`, a child of a `Sequential` (the scene's root one when
+    `root`), is `Scene.remove` between plays."""
+    return _scene_remove(item, root)
+
+
+__all__ += ["Event", "is_scene_add", "is_scene_remove"]  # the public seam

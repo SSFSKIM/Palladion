@@ -1,0 +1,150 @@
+"""Optional validation-only check of the actual HEVC against K9's matching NV12 replay."""
+from fractions import Fraction
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+if __package__:
+    from . import delivery, evidence, executor, quality, suite
+else:
+    import delivery
+    import evidence
+    import executor
+    import quality
+    import suite
+
+require = evidence.require
+
+
+def match_source(source, video):
+    frames = source["frames"]
+    require(source["format"] == "palladion.encode/0" and source["sink"] == "nv12"
+            and [source["width"], source["height"]] == video["extent"]
+            and Fraction(source["rate"]) == Fraction(*video["rate"])
+            and all(source[k] == video[k] for k in ("preset_key", "render_epoch"))
+            and len(frames) == video["committed"]
+            and all(f["frame"] == i and f["source"] in ("rendered", "reused") for i, f in enumerate(frames))
+            and evidence.digest([f["render_key"] for f in frames]) == video["keys_sha256"],
+            "NV12 replay does not match the delivered timeline")
+    return [i for i, f in enumerate(frames) if f["source"] == "reused"]
+
+
+def compare(source, decoded, extent, rate, pts, reused, out, *, budget=128 << 20):
+    """K4 loads both files in RAM. Overlap one frame and count each residual change once."""
+    w, h = extent
+    stride = w*h*3//2
+    capacity = budget//stride
+    n = len(pts)
+    clock = Fraction(*rate)
+    require(capacity >= 2 and n and source.stat().st_size == decoded.stat().st_size == n*stride,
+            "incomplete NV12 stream or window too small")
+    expected = [i/clock for i in range(n)]
+    require(pts == expected, "decoded presentation times differ")
+    out.mkdir()
+    frames, windows = [], []
+    with tempfile.TemporaryDirectory(dir=source.parent) as tmp:
+        a, b, ta, tb = [Path(tmp)/name for name in ("a", "b", "a.pts", "b.pts")]
+        while len(frames) < n:
+            start = max(0, len(frames)-1)
+            end = min(start+capacity, n)
+            for src, dest, times, stamps in ((source, a, expected, ta), (decoded, b, pts, tb)):
+                with src.open("rb") as f:
+                    f.seek(start*stride)
+                    dest.write_bytes(f.read((end-start)*stride))
+                stamps.write_text("".join(f"{t.numerator}/{t.denominator}\n" for t in times[start:end]))
+            path = out/f"{start}.json"
+            proc = subprocess.run([suite.BIN/"pld-compare", "yuv", a, b, "--size", f"{w}x{h}",
+                                   "--pix-fmt", "nv12", "--timestamps", ta, tb, "--profile", "decode-scene",
+                                   "--quality-detail", "--json", path], stdout=subprocess.DEVNULL)
+            require(proc.returncode in (0, 1), "comparison failed")
+            report = json.loads(path.read_text())
+            reduced = quality.reduce_clip(report)
+            require(reduced["positions"] == end-start and reduced["temporal"] is not None
+                    and reduced["k4_pass"] is (proc.returncode == 0), "missing or inconsistent K4 detail")
+            windows.append(dict(start=start, end=end, sha256=delivery._clip_digest(path),
+                                passed=reduced["k4_pass"]))
+            frames.extend(report["frames"][1 if frames else 0:])
+    # This is not a new whole-file K4 verdict. Preserve the actual verdicts above.
+    minimum = min((v for f in frames for v in f["plane_psnr_db"] if v is not None), default=None)
+    merged = dict(tool="pld-compare", mode="yuv", frames=frames, source_frames=n, decoded_frames=n,
+                  source_timestamps=n, decoded_timestamps=n, timestamps_equal=True,
+                  min_plane_psnr_db=minimum, bit_exact=minimum is None)
+    return dict(metrics=quality.reduce_clip(merged, reused), windows=windows,
+                all_windows_pass=all(p["passed"] for p in windows))
+
+
+def decode(clip, video, decoded):
+    require(delivery._clip_digest(clip) == video["review_clip_sha256"], "changed HEVC file")
+    data = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+        "stream=time_base,codec_name:frame=width,height,pts,pix_fmt", "-of", "json", clip]))
+    stream, = data["streams"]
+    frames = data["frames"]
+    require(stream["codec_name"] == "hevc" and len(frames) == video["committed"]
+            and all(f["pix_fmt"] == "yuv420p" and [f["width"], f["height"]] == video["extent"]
+                    for f in frames), "expected the verified 8-bit 4:2:0 video")
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "1", "-i", clip,
+                    "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "nv12",
+                    decoded], check=True)
+    return [f["pts"]*Fraction(stream["time_base"]) for f in frames]
+
+
+def capture(folder, rows, out):
+    row, = (r for r in rows if r["arm"] == "redraw")
+    require(row["validation"] is True, "quality requires validation")
+    env = executor.launch(os.environ, row["host"], row["hold"], validate=True)
+    pin = executor.pin(suite.ROOT)
+    require(all(row[k] == pin[k] for k in pin), "wrong capture binary")
+    result = {k: row[k] for k in ("host", "driver", "device", "validation_level", "commit", "binary",
+                                  "boot", "hold", "plan_sha256", "parity_ref", "index")}
+    for phase, video in zip(("first", "edit"), row["files"], strict=True):
+        (folder/"checking.json").write_text(json.dumps(dict(index=row["index"], phase="quality-"+phase)))
+        src = folder/str(row["index"])/phase
+        w, h = video["extent"]
+        package = src/"scene.pldn"
+        verified = json.loads(subprocess.check_output([suite.IR, "verify", package]))
+        require(verified["package_hash"] == video["package_hash"], "wrong source package")
+        # The gate reaps its own tree even after SIGKILL. Keep the prefix
+        # short enough for the private daemon's Unix-domain socket.
+        with tempfile.TemporaryDirectory(prefix="q", dir=env["PALLADION_RUNTIME_DIR"]) as tmp:
+            root = Path(tmp)
+            require(shutil.disk_usage(root).free > 3*w*h*video["committed"] + 5*2**30, "quality scratch space")
+            raw, decoded = root/"source.nv12", root/"decoded.nv12"
+            rt = root/"rt"
+            rt.mkdir(mode=0o700)
+            private = dict(env, PALLADION_RUNTIME_DIR=str(rt), PALLADION_CACHE_DIR=str(root/"cache"),
+                           PALLADION_DAEMON=str(suite.BIN/"palladiond"), PALLADION_DAEMON_IDLE_EXIT="0")
+            cli = suite.BIN/"palladion"
+            executor.marker(row["host"])
+            proc = None
+            try:
+                proc = subprocess.run([cli, "encode", package, "--sink", "nv12", "--no-cache",
+                                       "--size", f"{w}x{h}", "--preset", video["preset"], "--out", raw],
+                                      env=private, capture_output=True, text=True)
+            finally:
+                try:
+                    if any(rt.glob("palladiond-*.sock")):
+                        subprocess.run([cli, "daemon", "stop", "--wait", "30"], env=private,
+                                       capture_output=True, check=True, timeout=60)
+                finally:
+                    logs = [p.read_text(errors="replace") for p in rt.glob("palladiond-*.sock.log")]
+                    text = "\n".join(logs + ([proc.stderr] if proc else []))
+                    if re.search(r"MTL4CommandQueueErrorDomain[^\n]*?(?:Code=|error )1\b", text):
+                        (folder/"quality-timeout").touch()
+                        raise RuntimeError("metal-timeout-341 during source replay")
+            proc.check_returncode()
+            log, = logs
+            identity = delivery.device(log)
+            require(all(v == row[k] for k, v in identity.items()), "different replay device or validation")
+            executor.marker(row["host"])
+            reused = match_source(json.loads((root/"source.nv12.json").read_text()), video)
+            pts = decode(src/"scene.mp4", video, decoded)
+            measurements = compare(raw, decoded, video["extent"], video["rate"], pts, reused, out/phase)
+            result[phase] = dict(clip=video, source_sha256=delivery._clip_digest(raw),
+                                 decoded_nv12_sha256=delivery._clip_digest(decoded), **measurements)
+    require(pin == executor.pin(suite.ROOT), "binary changed during quality capture")
+    (out/"pair.json").write_text(json.dumps(result, indent=2)+"\n")

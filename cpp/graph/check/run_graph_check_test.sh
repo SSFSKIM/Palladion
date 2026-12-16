@@ -174,10 +174,10 @@ echo "bootstrap: the extra 'cpu-vulkan' is not installed on this machine" >&2; e
 R
 cp "$tmp/bin" "$tmp/graph-cost-coldcache"  # the archive arm's binary, beside the binary as the build puts it
 # xcrun's stand-in (PLD_XCRUN, honoured inside the run's TMPDIR): -sdk macosx and then --find <tool> (a path, or a
-# failure for each tool STUB_XCRUN_LACKS names), metal --version (its version line and a line with a path; a failure
-# under STUB_METAL_RUNS=no), metal -c <flags> <src> -o <air> (refusing STUB_REFUSE_STD's -std, or every module under
-# STUB_REFUSE_ALL=1, with an error naming the source's path), metallib <air> -o <lib> (failing under
-# STUB_METALLIB_FAIL=1). Under STUB_XCRUN_STDOUT=1 both tools print a path and an assignment on stdout. Each call's
+# failure for each tool STUB_XCRUN_LACKS names), metal --version (its version line and a line with a path, written apart
+# with STUB_METAL_SLOW seconds between them when it is set; a failure under STUB_METAL_RUNS=no), metal -c <flags> <src>
+# -o <air> (refusing STUB_REFUSE_STD's -std, or every module under STUB_REFUSE_ALL=1, with an error naming the source's
+# path), metallib <air> -o <lib> (failing under STUB_METALLIB_FAIL=1). Under STUB_XCRUN_STDOUT=1 both tools print a path and an assignment on stdout. Each call's
 # arguments are added to $TMPDIR/xcrun-calls.
 cat > "$tmp/xcrun" <<'R'
 #!/usr/bin/env bash
@@ -192,7 +192,8 @@ case "$1" in
     shift
     if [ "$1" = --version ]; then
       [ "${STUB_METAL_RUNS-}" = no ] && { echo "error: cannot execute tool 'metal' due to missing Metal Toolchain at /SENTINEL-PATH/user-name/x" >&2; exit 1; }
-      echo "Apple metal version 32023.922 (metalfe-32023.922.4)"; echo "InstalledDir: /SENTINEL-PATH/user-name/bin"; exit 0
+      echo "Apple metal version 32023.922 (metalfe-32023.922.4)"; [ -n "${STUB_METAL_SLOW-}" ] && sleep "$STUB_METAL_SLOW"
+      echo "InstalledDir: /SENTINEL-PATH/user-name/bin"; exit 0
     fi
     out="" src="" std=""
     while [ "$#" -gt 0 ]; do
@@ -554,7 +555,7 @@ fi
 [ "$(awk '$2 != "unset" {print $2}' <<<"$salts" | sort -u | wc -l | tr -d ' ')" = "$([ "$gpu" = metal ] && echo 12 || echo 6)" ] \
   || fail "salts shared between arms: $salts"
 #     A second run draws new salts.
-[ "$(grep -o ' salt=f[0-9a-f]*' <<<"$o" | head -1)" != "$(grep -o ' salt=f[0-9a-f]*' <<<"$o2" | head -1)" ] \
+[ "$(grep -o ' salt=f[0-9a-f]*' <<<"$o" | sed -n 1p)" != "$(grep -o ' salt=f[0-9a-f]*' <<<"$o2" | sed -n 1p)" ] \
   || fail "a second run drew the same salt"
 if [ "$gpu" = metal ]; then
   a="$(sed -n '11p;12p' <<<"$salts")"
@@ -740,7 +741,7 @@ if [ "$gpu" = metal ]; then
   : > "$af/mine"; : > "$af/com.apple.gpuarchiver"; ln -s "$tmp/elsewhere2" "$af/com.apple.metalfe"
   : > "$af/"$'a\nb'; : > "$af/"$'\xc3\xa9'; : > "$af/"$'\xc3\xbc'
   if o="$(cost)"; then fail "a folder holding entries outside the list was removed: $o"; fi
-  r="$(grep "holds what is not one of Apple's entries" <<<"$o" | head -1)"
+  r="$(grep "holds what is not one of Apple's entries" <<<"$o" | sed -n 1p)"
   for e in "com.apple.metal.bak (not an entry of Apple's cache)" "com.apple.metalx (not an entry of Apple's cache)" \
            "mine (not an entry of Apple's cache)" "com.apple.gpuarchiver (not a directory)" \
            "com.apple.metalfe (a symbolic link)" "\$'a\\nb' (not an entry of Apple's cache)"; do
@@ -806,6 +807,13 @@ if [ "$(uname -s)" = Darwin ]; then
   [ "$(grep -c "^metal -c $flags .*/m[0-9]*\.metal -o .*/m[0-9]*\.air$" "$tmp/xcrun-calls")" = 12 ] \
     || fail "the compile's flags: $(cat "$tmp/xcrun-calls")"
   [ "$(grep -c '^metallib .*\.air -o .*\.metallib$' "$tmp/xcrun-calls")" = 12 ] || fail "the link: $(cat "$tmp/xcrun-calls")"
+  pass
+  #  A version that arrives in two writes, the second after the reader has its first line, is still a metal that runs:
+  #  the tools check reads its output to the end, so the writer is never ended by a closed pipe (under pipefail).
+  o="$(STUB_METAL_SLOW=0.2 STUB_SECTIONS="metal:9:9 kosmickrisp:9:9" check PALLADION_GATE_HOST=mac)" \
+    || fail "check with a version in two writes: $o"
+  [[ "$o" == *"handed metallibs=metallib salt=f0c0ffee settings=none, libs=none:12,"* && "$o" != *"not built"* ]] \
+    || fail "a version in two writes read as no metal: $o"
   pass
   rm -f "$tmp/xcrun-calls"
   o="$(SETTINGS="none metal4.1 metal4.0" STUB_REFUSE_STD=metal4.1 STUB_SECTIONS="metal:9:9 kosmickrisp:9:9" check \
