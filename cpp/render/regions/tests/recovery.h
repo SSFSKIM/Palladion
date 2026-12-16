@@ -9,7 +9,7 @@ struct Case {
 };
 
 void point(Runner& runner, gpu::trace::TraceDevice& trace, const Case& c,
-           cal::SweepPoint& result) {
+           cal::SweepPoint& result, const cal::KeepAwake* awake) {
   const auto& r = *runner.registry;
   auto& dev = runner.device;
   auto p = builtin_preset("preview", r);
@@ -71,6 +71,7 @@ void point(Runner& runner, gpu::trace::TraceDevice& trace, const Case& c,
   ctx.bracket_only = [](const Work& w) { return w.implementation == "motion.composite"; };
   ctx.count_dispatches = true;
   ctx.empty_bracket = true;
+  ctx.handover_bracket = awake != nullptr;
   auto made = instantiate(ctx);
   ASSERT_TRUE(made.instance) << made.error;
   auto& inst = *made.instance;
@@ -87,13 +88,22 @@ void point(Runner& runner, gpu::trace::TraceDevice& trace, const Case& c,
   auto rec = dev.record(a.frame, unit.graph, unit.bindings, unit.labels);
   ASSERT_TRUE(record(inst, 0, *rec, dev, ctx, &why)) << why;
   const gpu::SegmentRef seg{rec, 0};
-  auto serial = dev.submit({&seg,1});
-  ASSERT_NE(serial, 0u) << rec->refusal();
-  trace.completeAll();
+  const auto before = trace.submitted().size();
+  const auto serial = awake ? awake->execute({&seg,1}, why) : dev.submit({&seg,1});
+  ASSERT_NE(serial, 0u) << (awake ? why : rec->refusal());
+  if (!awake) trace.completeAll();
   ASSERT_EQ(dev.wait(serial).outcome, gpu::Outcome::Completed);
   auto times = cal::run_times(dev, inst, 0, *rec, "one-step", cal::RunGranularity::Node, &counts);
   a.frame->release();
   ASSERT_TRUE(times.error.empty()) << times.error;
+  // The trace must see the actual Apple filler and a separate H pair.
+  // H is never a sweep point or the empty pair B. Vulkan has no filler.
+  ASSERT_EQ(trace.submitted().size() - before, apple ? 2u : 1u);
+  ASSERT_EQ(unit.empty_bracket, apple ? 2 : 0);
+  ASSERT_EQ(times.handover_ns.has_value(), apple);
+  ASSERT_EQ(times.unanswered, 0u);
+  ASSERT_EQ(times.commits.size(), 1u);
+  ASSERT_LE(times.commits.front(), cal::kCalibrationMaxCommits);
   ASSERT_EQ(times.runs.size(), 2u);
   ASSERT_TRUE(times.runs[0].empty);
   const auto& run = times.runs[1];
@@ -166,13 +176,18 @@ TEST(CompositeRecovery, OneStepOfEachClass) {
     std::string why;
     runner.pipelines = Pipelines::warm(*runner.registry, dev, nullptr, &why);
     ASSERT_TRUE(runner.pipelines) << why;
+    std::optional<cal::KeepAwake> awake;
+    if (cls == gpu::DeviceClass::AppleTile) awake.emplace(dev, [&] {
+      EXPECT_EQ(trace->pending().size(), 2u);
+      trace->completeAll();
+    });
     std::vector<cal::SweepPoint> points;
     U dispatches = 0;
     for (U pass : {0u,1u}) {
       for (const auto& c : sweep()) {
         SCOPED_TRACE(::testing::Message() << c.width << 'x' << c.height << " K=" << c.chunks << " mask=" << c.mask);
         auto& p = points.emplace_back();
-        ASSERT_NO_FATAL_FAILURE(point(runner, *trace, c, p));
+        ASSERT_NO_FATAL_FAILURE(point(runner, *trace, c, p, awake ? &*awake : nullptr));
         p.pass = pass;
         dispatches += p.chunks;
         ASSERT_TRUE(dev.reclaim());

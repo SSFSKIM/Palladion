@@ -7,6 +7,8 @@
 #include <iostream>
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/check/calibrate.h"
+#include "palladion/graph/check/keep_awake.h"
+#include <optional>
 #include <cstring>
 #include <string>
 
