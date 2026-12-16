@@ -42,3 +42,19 @@ For every position, render the Tier 0 Hybrid64 CPU mirror and composite over the
 | W-illus-flat, parallax | 4K | 39/60 | 1,293,926,400 | 262,845,568 | 53,304,192 |
 
 The 4K math sequence fits in less than one 4K packed frame. Full parallax does not fit the history budget: bypass or evict rather than assume sparsity. The illustration lists are flattened (no isolation, clips, filters or gradients). This measures compression after a full render, not avoided drawing. A GPU path must pay for detecting differences, publishing immutable storage, retaining the pages a reader uses, and directly serving the output without reading pixels back through the CPU. This layout is only for sinks that want the same packed bytes. It cannot serve linear preview, fresh IDs or a different output transform.
+
+## Can the device serve that representation after dropping the inputs?
+
+**Yes for packed RGBA8 in a small Vulkan control; test the video conversion next.** At `c34bd9411`, validated untimed L4 run `20261216-132536-c12-s3-integ-c34bd94-48836`, driver 615.71.10, `n4-view3d-history`. The graph produced eight distinct 320×180 linear composites of two overlapping translucent squares, one moving across tile boundaries. The GPU rejected a deliberate one-tile overflow before publication. A fresh batch succeeded. After all eight source products expired, direct GPU lookups of positions 7,0,5,3,6,2,4,1,0 matched every packed word from the ordinary output path. Host pixels are comparison data only.
+
+* 789 new nonuniform 4×4 tiles, 767 reused, 160 directory pages. Two 16-byte headers, 480 four-byte roots, 160 × 256 page bytes and 789 × 64 tile bytes: **93,408 bytes used**.
+* **190,368 bytes provisioned** for the bounded product (including spare tiles and pages), against 1,843,200 bytes for eight packed pictures. Neither figure includes placement, inputs or diagnostic readback. This is a batch, not an online eviction policy. It saves neither drawing nor the full-image comparison at capture. An upstream proof of unchanged regions could avoid both. A previously occupied tile becoming empty must explicitly replace its old value.
+
+### Two rounding witnesses for a direct video sink
+
+A byte-addressed reader replacing RGBA8Unorm must match the conversion it replaces, not an idealized real-valued matrix. CPU float32, contraction off, current limited-range `kVideoTags` rows from `cpp/media/src/convert.cpp`, dot accumulated left to right, then offset, then floor(code + 0.5):
+
+* RGB8 (9,198,149) gives Y=148 for division by 255.f and 149 for multiplication by the rounded reciprocal. This changed 73 of the 16,777,216 possible colours.
+* RGB8 in row order (45,116,103), (166,147,28), (165,180,171), (19,220,122), normalized by division: Cb=108 for sequential addition and 109 for (a+c)+(b+d), each followed by multiplication by 0.25 and the same matrix.
+
+These distinguish arithmetic paths; they do not predict a native sampler's rounding. Compare each `shaders/media/convert.slang` destination against its own ordinary source and addition order. The 4×4 tiles align both with 2×2 chroma blocks and the buffer writer's 4×2 word blocks, so a direct reader need not reconstruct another tile for either.
