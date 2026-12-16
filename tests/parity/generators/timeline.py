@@ -175,6 +175,13 @@ CASES = [
 ]
 
 
+# The cases the SDK refuses by name, by their code: not a fact of the release, which draws
+# them, but of the SDK, so the test asserts the refusal where it is raised and compares
+# nothing (the copies boundary, `animation/copies.py`: the lead moves while f's play runs,
+# and the release's copies of f follow it there).
+REFUSES = {"an AnimationGroup freezes a followed object until the group's end": "FOLLOW_ON_PLAY_COPY"}
+
+
 def played(name: str, kind: str, steps: list, target: str, frames: int) -> dict:
     """One case played by the release's own `Scene.play` (the module's docstring)."""
     import tempfile
@@ -218,6 +225,7 @@ def played(name: str, kind: str, steps: list, target: str, frames: int) -> dict:
 
 def main() -> None:
     cases = []
+    assert set(REFUSES) <= {c[0] for c in CASES}, "REFUSES names a case that is not one"
     for name, kind, steps, target, frames in CASES:
         got = played(name, kind, steps, target, frames)
         case = {"name": name, "kind": kind, "steps": steps, "play": target, "frames": frames, "fps": FPS}
@@ -226,6 +234,8 @@ def main() -> None:
         else:
             case["record"] = got["record"]
         case["results"] = f64(np.array(got["rows"], dtype=float))
+        if name in REFUSES:
+            case["refuses"] = REFUSES[name]
         cases.append(case)
     print(write("timeline", cases, __file__, loop="Scene.play"))
 
