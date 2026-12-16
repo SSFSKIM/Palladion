@@ -1059,21 +1059,35 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
     // ps, depth 107,229 ps a dispatch, Calibrated; B (kinds.h, filter_bracket_ns) 3,083 ns. Run
     // 20261216-124225-c12-n3-gate-cal-2b2cd1a-30891 on the mini (Apple M2 Pro), refit at d0b7275d7; slack 1.1865.
     // Swept: taps 320 to 170,035,200 a chunk, texels 160 to 2,073,600 a chunk, depth 2 to 82 a dispatch, 1 to 36
-    // dispatches a run; Calibrated only inside the swept ranges. Taken under post-boot load (mediaanalysisd running,
-    // launch load 3.86; the after-read logged 68% device utilization). It prices the awake device: the cold arm (2.495x
-    // after 5 s idle) and any wake cost are reported and never fitted. A quiet re-sit is owed and replaces this row if
-    // it passes. Every other class (vulkan_core, on hardware or the trace device) keeps the Taps placeholder,
-    // Provisional, and has no B; on every class the raised arms and the chunk runs (an explicit texel_ps), the Sweep
-    // form and the Reference fixture are never the row.
+    // dispatches a run; Calibrated only inside the swept ranges, which the Cost carries (Cost::swept, swept_run): a
+    // chunk past one is priced at the larger of the row and today's Taps placeholder (Cost::provisional), Provisional
+    // and named, and a run past 36 dispatches gets no (a) verdict. Calibrated on the sweep's envelope only; the
+    // production-chain (a) check did not exist at its sitting and is owed at the quiet re-sit. Taken under post-boot
+    // load (mediaanalysisd running, launch load 3.86; the after-read logged 68% device utilization). It prices the
+    // awake device: the cold arm (2.495x after 5 s idle) and any wake cost are reported and never fitted. A quiet
+    // re-sit is owed and replaces this row if it passes. Every other class (vulkan_core, on hardware or the trace
+    // device) keeps the Taps placeholder, Provisional, and has no B; on every class the raised arms and the chunk runs
+    // (an explicit texel_ps), the Sweep form and the Reference fixture are never the row.
     const bool row = declared && costs == RunCosts::Taps;
     i.exec.plan = [texel_ps, costs, row](std::span<const NodeShape> s, const PlanContext& ctx) {
       Fragment f = texture_pass(s[0], "filter", gpu::kPassNoAddress);
       for (PassTemplate& p : f.passes)
         if (p.cost) {
           if (row && ctx.device_class == gpu::DeviceClass::AppleTile) {
+            // Outside the swept ranges: this row's own choice, today's Taps placeholder for the same pass (the
+            // texels term, which that form does not price, at 0).
+            p.cost->provisional =
+                Cost::Terms{p.cost->fixed_ps,
+                            p.cost->unit_ps,
+                            {{std::string("taps"), texel_ps}, {std::string(kTexels), 0}, {std::string("depth"), 0}}};
             p.cost->fixed_ps = 8'655'797;
             p.cost->unit_ps = 0;
             p.cost->counts = {{std::string("taps"), 22}, {std::string(kTexels), 129}, {std::string("depth"), 107'229}};
+            p.cost->swept = {{"fixed", 1, 1},
+                             {"taps", 320, 170'035'200},
+                             {std::string(kTexels), 160, 2'073'600},
+                             {"depth", 2, 82}};
+            p.cost->swept_run = Cost::RunRange{1, 36};
             p.cost->provenance = Cost::Provenance::Calibrated;
             continue;
           }

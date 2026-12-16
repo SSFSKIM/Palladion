@@ -164,6 +164,9 @@ timeout = 30
 # before writing it. Unvalidated is guaranteed by the script, not by the binary: it clears Vulkan's layer switches
 # (VK_LOADER_LAYERS_ALLOW among them) and sets VK_LOADER_LAYERS_DISABLE=~implicit~ (every implicit layer off), because
 # an implicit layer is one the backend cannot see, so the binary's assertion of an unvalidated device cannot catch it.
+# Case (f) (GraphCost.TimestampsAgainstEstimates, the timestamps arm unvalidated): (b), each dispatch against the bound
+# in force, fails the run; (a), each run against its chunks' summed calibrated estimates, is print-only here and says so
+# by name, since this job is unguarded (graph-check's placement keeps (a)'s verdict and records under validation).
 # Indicative, not a timed row: not under tools/measure, no uptime token, the GPU possibly shared; each line states the
 # validation the device reports.
 name = "graph-cost"

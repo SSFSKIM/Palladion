@@ -420,7 +420,8 @@ void runs_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* cap
   }
 }
 
-void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes) {
+void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes,
+                    TimingPlacement placement) {
   std::string error;
   const Exec ex = runs_exec(base, &error);
   ASSERT_TRUE(ex.pipelines) << error;
@@ -436,6 +437,7 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
   const auto stage = [](const Work& w) { return w.implementation.rfind("g.run.", 0) == 0; };
   RunJudgeOptions judge_options;
   judge_options.calibrated_bracket_ns = filter_bracket_ns(ex.device->deviceClass());
+  if (placement == TimingPlacement::GraphCost) judge_options.print_only = "graph-cost: an unguarded job";
   std::size_t compared = 0, unanswered = 0, bracketed = 0;
   for (const auto [w, h] : sizes)
     for (const RunChain& ch : run_chains()) {

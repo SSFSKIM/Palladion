@@ -121,7 +121,12 @@ void runs_cut_arm(const Exec& ex, const Exec& heavy, const RunChain& ch, std::ui
 /// (graph-check's cases all validate); unvalidated (graph-cost's timed row) it fails on either rule. It fails on any
 /// bracket the device left unanswered, which would leave later dispatches uncompared. On a device that reports no
 /// timestamps it reports a vacuous compare.
-void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes);
+/// Where the timestamps arm runs: graph-check's cases (and the trace tests), where (a) gives a verdict; or graph-cost's
+/// TimestampsAgainstEstimates, an unguarded job, where (a) is print-only by name (RunJudgeOptions::print_only) and (b)
+/// keeps its verdict.
+enum class TimingPlacement : std::uint8_t { GraphCheck, GraphCost };
+void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes,
+                    TimingPlacement placement = TimingPlacement::GraphCheck);
 /// The four-stage chains at the picture's size, whole and in 7 bands, over runs_exec(base): their pictures appended
 /// to `captures` (job_captures, so the oracle and poison passes cover banding too).
 void runs_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures);

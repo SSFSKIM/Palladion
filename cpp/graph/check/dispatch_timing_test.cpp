@@ -566,6 +566,85 @@ TEST(RunTiming, UnderValidationNothingIsJudged) {
   EXPECT_NE(j.lines[0].find("not judged: the device validates"), std::string::npos) << j.lines[0];
 }
 
+// A run with a chunk priced outside its Calibrated Cost's swept ranges is no Calibrated run (run_times reads the
+// chunks' PassSite status): over its sum it is printed with the reason and gets no (a) verdict.
+TEST(RunTiming, AnOutsideChunksRunGetsNoVerdict) {
+  Device d;
+  std::vector<std::vector<RunTime>> x = run_series({90, 30, 30, 30, 30, 30, 30, 30}, empties(5), 1'000, false, 4);
+  const std::string why = "outside the row's swept range: taps 239616000 a chunk, swept 320 to 170035200";
+  for (std::vector<RunTime>& e : x) e[1].outside = why;
+  const RunJudgement j = judge_runs(d.device(), "outside", x, RunGranularity::Node, RunJudgeOptions{5});
+  EXPECT_EQ(j.error, "");
+  EXPECT_TRUE(j.judged);
+  EXPECT_FALSE(j.failed());
+  ASSERT_EQ(j.runs.size(), 1u);
+  EXPECT_FALSE(j.runs[0].verdict);
+  std::string all;
+  for (const std::string& l : j.lines) all += l + "\n";
+  EXPECT_NE(all.find("(" + why + "): provisional (printed)"), std::string::npos)
+      << all;
+}
+
+// A Calibrated run of more dispatches than its Costs' swept run range gets no (a) verdict, by name, with its median and
+// estimate side by side; at the range's maximum it is judged.
+TEST(RunTiming, ARunPastItsSweptDispatchesGetsNoVerdict) {
+  Device d;
+  const auto with = [](std::uint64_t dispatches) {
+    std::vector<std::vector<RunTime>> x = run_series({90, 30, 30, 30, 30, 30, 30, 30}, empties(5), 1'000, true, 4);
+    for (std::vector<RunTime>& e : x) e[1].dispatches = dispatches, e[1].swept_run = Cost::RunRange{1, 36};
+    return x;
+  };
+  const RunJudgement past = judge_runs(d.device(), "past", with(37), RunGranularity::Node, RunJudgeOptions{5});
+  EXPECT_FALSE(past.failed());
+  ASSERT_EQ(past.no_verdicts.size(), 1u);
+  EXPECT_NE(past.no_verdicts[0].find("median 30 ns"), std::string::npos) << past.no_verdicts[0];
+  EXPECT_NE(past.no_verdicts[0].find("estimated sum 1 ns"), std::string::npos) << past.no_verdicts[0];
+  EXPECT_NE(past.no_verdicts[0].find(
+                "no verdict: outside the row's swept range (dispatches a run): 37 dispatches, swept 1 to 36"),
+            std::string::npos)
+      << past.no_verdicts[0];
+  const RunJudgement at = judge_runs(d.device(), "at", with(36), RunGranularity::Node, RunJudgeOptions{5});
+  EXPECT_TRUE(at.failed()) << "36 dispatches is inside: judged, and 30 ns less 5 ns is above 1 ns";
+}
+
+// graph-cost's placement (RunJudgeOptions::print_only): unvalidated, (a) is printed by name and fails nothing, a run
+// over its calibrated sum included; graph-check's (none) fails the same run.
+TEST(RunTiming, UnderGraphCostAnUnvalidatedAIsPrintedAndFailsNothing) {
+  Device d;
+  const std::vector<std::vector<RunTime>> x = run_series({90, 30, 30, 30, 30, 30, 30, 30}, empties(5), 1'000, true, 4);
+  RunJudgeOptions cost{5};
+  cost.print_only = "graph-cost: an unguarded job";
+  const RunJudgement printed = judge_runs(d.device(), "cost", x, RunGranularity::Node, cost);
+  EXPECT_TRUE(printed.judged);
+  EXPECT_FALSE(printed.failed());
+  EXPECT_TRUE(printed.envelope_failures.empty());
+  ASSERT_EQ(printed.print_only.size(), 1u);
+  EXPECT_NE(printed.print_only[0].find(
+                "(a) print-only (graph-cost: an unguarded job): corrected median above its calibrated sum"),
+            std::string::npos)
+      << printed.print_only[0];
+  EXPECT_FALSE(printed.runs[0].verdict);
+  EXPECT_TRUE(judge_runs(d.device(), "check", x, RunGranularity::Node, RunJudgeOptions{5}).failed());
+}
+
+// The device-read validation rule is the same in both placements: validated, nothing is judged or printed as (a).
+TEST(RunTiming, UnderValidationNeitherPlacementJudges) {
+  Device d;
+  const std::vector<std::vector<RunTime>> x = run_series({60, 90, 90, 90, 90, 90, 90, 90}, empties(5), 1'000, true);
+  RunJudgeOptions cost{5};
+  cost.print_only = "graph-cost: an unguarded job";
+  d.w.td->setValidationState({true, true, "the trace device, told so"});
+  for (const RunJudgeOptions& o : {RunJudgeOptions{5}, cost}) {
+    const RunJudgement j = judge_runs(d.device(), "validated", x, RunGranularity::Node, o);
+    EXPECT_FALSE(j.judged);
+    EXPECT_FALSE(j.failed());
+    EXPECT_TRUE(j.print_only.empty());
+    ASSERT_FALSE(j.lines.empty());
+    EXPECT_NE(j.lines[0].find("not judged: the device validates"), std::string::npos) << j.lines[0];
+  }
+  d.w.td->setValidationState({});
+}
+
 // run_times on the trace device (a stamp answers its pass index, so a bracket measures the passes it spans plus one):
 // under `timed` with the empty bracket, each node's dispatches in one bracket, the empty one first, measuring 1 ns.
 // The 12-commit cap counts stamps alone here, since every pass lies inside a bracket.

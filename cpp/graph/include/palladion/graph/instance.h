@@ -327,12 +327,43 @@ struct PassCut {
     bool operator==(const Term&) const = default;
   };
   std::vector<Term> terms;
+  /// A Calibrated Cost's swept ranges (Cost::swept), aligned with the terms by index: 0 the fixed term (dispatches a
+  /// chunk), 1 the unit term (units a chunk), 2 + i `terms[i]` (its count a chunk; a per-dispatch count's, a dispatch).
+  /// Resolved from the names when the work is sized; empty for a Provisional Cost, whose figure is priced as declared.
+  struct Swept {
+    bool ranged = false;  // the Cost has a range for this term
+    std::uint64_t min = 0, max = 0;
+    bool operator==(const Swept&) const = default;
+  };
+  std::vector<Swept> swept;
+  /// The dispatches a run the calibration swept (Cost::swept_run); none for a Provisional Cost. Moves no pricing.
+  std::optional<Cost::RunRange> swept_run;
+  /// The provisional figure a chunk outside the swept ranges is priced with as well (Cost::provisional), its counts
+  /// resolved like `terms`.
+  struct Provisional {
+    std::uint64_t fixed_ps = 0, unit_ps = 0;
+    std::vector<Term> terms;
+    bool operator==(const Provisional&) const = default;
+  };
+  std::optional<Provisional> provisional;
+  /// Where a chunk sits against the swept ranges, from its charged columns at the declared dispatches: inside them
+  /// (each term below its minimum taken at the minimum), or outside, the first term above its maximum named by index
+  /// (as `swept`) with its column. Without ranges every chunk is inside.
+  struct Fit {
+    bool outside = false;
+    std::uint32_t term = 0;   // outside: the term above its maximum
+    std::uint64_t value = 0;  // outside: its column
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> clamped;  // inside: each term below its minimum, its column
+  };
+  Fit fit(std::uint64_t units) const;
   /// A chunk of `units` units of its axis, every dispatch of its record call: the fixed term and each per-dispatch
-  /// count `dispatches` times, the unit and other count terms once (saturating). What the site's estimate, and every
-  /// total built from it, holds.
+  /// count `dispatches` times, the unit and other count terms once (saturating), each ranged term below its minimum at
+  /// its minimum; outside the ranges (fit) the larger of that and the provisional figure. What the site's estimate,
+  /// and every total built from it, holds. Never decreasing in `units`.
   std::uint64_t at(std::uint64_t units) const;
   /// The worst single dispatch of that chunk: the fixed term and each per-dispatch count once, with the unit and other
-  /// count terms (saturating). What dispatch_ns holds, and a DispatchBound refusal names.
+  /// count terms (saturating), priced as `at` prices the chunk. What dispatch_ns holds, and a DispatchBound refusal
+  /// names.
   std::uint64_t single(std::uint64_t units) const;
   /// The charged columns of that chunk over `times` dispatches (none: the declared `dispatches`), which `at` prices at
   /// the declared count and `single` at 1: the fixed term's multiplier (`times`), the units (0 with no axis, where the
@@ -385,9 +416,13 @@ struct PassSite {
   /// The units of its axis its estimate is taken at (PassCut::at): its rectangle's rows, its chunk's extent, or 1 with
   /// no axis; 0 where not `estimated`. In no key, print or plan.
   std::uint64_t units = 0;
-  /// Its Cost's provenance (Cost::Provenance), where `estimated`: what case (f)'s print says of the figure. In no key,
-  /// print or plan.
+  /// Its estimate's status, where `estimated`: its Cost's provenance (Cost::Provenance), except Provisional for a
+  /// chunk of a Calibrated Cost outside its swept ranges (PassCut::fit). What case (f)'s print says of the figure. In no
+  /// key, print or plan.
   Cost::Provenance provenance = Cost::Provenance::Provisional;
+  /// Why: outside the swept ranges, "outside the row's swept range: <term> <value> a chunk (a dispatch), swept <min> to
+  /// <max>"; inside them with a term below its minimum, "clamped: <term> <value> ... up to <min>"; else empty.
+  std::string cost_note;
 };
 
 /// A frame-local slot's key (gpu::SlotDecl::key) names its node and what it is, so it is the same in every instance and

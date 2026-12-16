@@ -204,7 +204,15 @@ struct RunTime {
   std::uint64_t units = 0;      // the units of its chunks' axis, summed (PassSite::units)
   std::uint64_t estimate_ps = 0;  // its chunks' site estimates summed (saturating), at the declared Cost::dispatches
   bool estimated = false;       // every chunk declares an estimate
-  bool calibrated = false;      // every chunk's Cost is Calibrated
+  bool calibrated = false;      // every chunk's estimate is Calibrated (PassSite::provenance: inside its swept ranges)
+  /// The first chunk priced outside its Calibrated Cost's swept ranges, its reason (PassSite::cost_note); empty where
+  /// none is.
+  std::string outside;
+  /// Its dispatches: each chunk's recorded count where known, else its Cost's declared dispatches.
+  std::uint64_t dispatches = 0;
+  /// The dispatches a run its chunks' Calibrated Costs swept (Cost::swept_run; the tightest where they differ); none
+  /// where a chunk's Cost has none.
+  std::optional<Cost::RunRange> swept_run;
   std::uint32_t brackets = 1;   // Timestamp pairs its interval spans
   /// The run-sum charged columns the calibration fits (PassCut::charged), named "fixed", "unit", then each count of
   /// the Cost, in its order: the fixed term and each per-dispatch count charged at the dispatches each chunk recorded
@@ -256,6 +264,11 @@ struct RunJudgeOptions {
   /// less, the safe direction. None: no run with a Calibrated chunk gets an (a) verdict ("a Calibrated run with no
   /// calibrated bracket: B not supplied"); a sitting's own empty-bracket median is never subtracted uncapped from one.
   std::optional<std::uint64_t> calibrated_bracket_ns;
+  /// Where (a) runs: none for graph-check's and the calibration's placements, which give it a verdict; a reason for
+  /// graph-cost's TimestampsAgainstEstimates, an unguarded job, where (a) is print-only and says so by that reason:
+  /// each Calibrated run's comparison is printed, decides nothing and fails nothing. (b) and the device-read
+  /// validation rule are the same in either placement.
+  std::optional<std::string> print_only;
 };
 
 /// (a)'s one comparison: the run's median less what is subtracted, against the sum of its chunks' estimates, no margin.
@@ -293,6 +306,7 @@ struct RunJudgement {
   std::vector<std::string> envelope_failures;     // (a), judged only
   std::vector<std::string> calibration_findings;  // Provisional runs above their sum: printed
   std::vector<std::string> no_verdicts;           // Calibrated runs given no verdict, each with why
+  std::vector<std::string> print_only;            // (a) under RunJudgeOptions::print_only: each comparison, printed
   /// Too few executions, a key one judged execution lacks or repeats, a bracket of the other granularity, or a run
   /// whose chunks, units, summed estimate, calibrated status or recorded counts differ between judged executions.
   std::string error;
@@ -303,8 +317,10 @@ struct RunJudgement {
 /// runs (every unit's run_times(...).runs, the empty brackets with them), matched across the judged ones by (unit,
 /// node, shadow, pass, empty). Each run's median less the subtraction RunVerdict states is compared with its sum
 /// (run_over_estimate). A run whose unit's empty bracket went unanswered in any judged execution, or that holds none,
-/// gets no verdict, by name; so does a Calibrated run without `options.calibrated_bracket_ns`. Whether to judge is read
-/// from the device (Device::validationState).
+/// gets no verdict, by name; so does a Calibrated run without `options.calibrated_bracket_ns`, and one whose dispatches
+/// are above its Costs' swept run range ("outside the row's swept range (dispatches a run)"); a run with a chunk priced
+/// outside its swept ranges is not Calibrated (printed with the reason). Whether to judge is read from the device
+/// (Device::validationState); under `options.print_only` a judged (a) is printed alone.
 RunJudgement judge_runs(const gpu::Device& device, const std::string& name,
                         const std::vector<std::vector<RunTime>>& executions,
                         RunGranularity granularity = RunGranularity::Node, const RunJudgeOptions& options = {});

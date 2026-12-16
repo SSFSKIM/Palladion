@@ -62,6 +62,8 @@
 
 namespace palladion::graph {
 
+struct Instance;  // instance.h
+
 // ---- The graph's shape ----------------------------------------------------------------------------------------
 
 struct ShapeInput {
@@ -169,6 +171,9 @@ struct ProvisionalCost {
   std::uint32_t pass = 0;      // the pass template, in that fragment
   std::string name;            // its name
   bool no_cost = false;        // a compute pass with no Cost at all (lowered where the class does not refuse it)
+  /// Listed from an instance: a Calibrated Cost an instance priced outside its swept ranges (PassSite::cost_note, its
+  /// first such site's); empty otherwise.
+  std::string outside;
   bool operator==(const ProvisionalCost&) const = default;
 };
 
@@ -194,6 +199,10 @@ struct Plan {
   /// those: the frame loop runs it over the plans of its composed registry's supported scenes, against an explicit
   /// list that may only shrink, and a node is accepted into production only when it is off that list in those plans.
   std::vector<ProvisionalCost> provisional_costs() const;
+  /// The same, and after them each (node, implementation, pass) whose Calibrated Cost `instance` (instantiated from this
+  /// plan) priced some chunk of outside its swept ranges (Cost::swept), once, with its reason (`outside`). The plan
+  /// alone cannot list those: a chunk's extent is the instance's.
+  std::vector<ProvisionalCost> provisional_costs(const Instance& instance) const;
   std::optional<std::uint32_t> product(std::uint32_t node, Port port) const;
 };
 
