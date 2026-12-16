@@ -2539,7 +2539,7 @@ class Compiler(PresenceMixin):
         function reads changes while the leaf suspends it (`_moves_during` asked for a
         refusal, `span`). Where nothing it reads changes, following is holding, and nothing
         is refused."""
-        from palladion.core.nodes import ParametricCurve, Surface
+        from palladion.core.nodes import ParametricCurve, Prop, Surface
 
         stepped = self.__dict__.get("_stepped", set())
         live = self.__dict__.get("_live", set())
@@ -2551,7 +2551,8 @@ class Compiler(PresenceMixin):
                     continue
                 if (id(n), "geometry") in stepped or (live and self._is_live(n, "geometry", item)):
                     continue
-                if any(self._warp_holds(w, item, iv) for w in self.leaf_writers.get((id(n), "geometry"), ())):
+                warps = n.clips("geometry") if isinstance(getattr(type(n), "geometry", None), Prop) else ()
+                if any(self._warp_holds(c, item, iv) for c in warps if c.kind == "warp"):
                     continue
                 if not self._moves_during(n, item, span=iv):
                     continue
@@ -2559,7 +2560,7 @@ class Compiler(PresenceMixin):
                 reads = _function_reads(n)
                 example = (", `ax.plot(lambda x: 1.0 * x**2)` for `ax.plot(lambda x: a.get_value() * x**2)` where `a` "
                            "holds 1.0 then" if kind == "plot" else "")
-                other = ("" if reads == ["the scene's time"] else
+                other = ("" if self._reads_time(n) else
                          f"; or change what it reads in a play of its own, before or after {what}, in a Sequential")
                 raise FollowingFunctionRefused(
                     "MANIM_FORM_UNSUPPORTED",
@@ -2570,21 +2571,39 @@ class Compiler(PresenceMixin):
                     f"function reads written as the number it holds as the play starts{example}{other}",
                     *_item_site(item))
 
-    def _warp_holds(self, w: Item, item: Item, span) -> bool:
-        """Whether a warp of a function's node that `w` writes holds the node from `item`'s
-        suspension (`span`) on: `w` is `item`, or starts by its start, as the tree proves
-        (ordered before it, or starting at the same instant) or the solved frames do where
-        the solve was read. A function's warp is not released (`released`: its geometry is
-        not a followed property), so once started it holds what it captured."""
-        if w is item or self._before(w, item):
+    def _warp_holds(self, clip, item: Item, span) -> bool:
+        """Whether a warp `clip` of a function's node holds the node from `item`'s suspension
+        (`span`) on: its interval (on a lagged group's clock, the group's) starts by the
+        suspension's start, as the tree proves (the item's own, one ordered before it, or a
+        start at the same instant) or the solved frames do where the solve was read. A
+        function's warp is not released (`released`: its geometry is not a followed
+        property), so once started it holds what it captured."""
+        if clip.interval is span:  # written over the suspension's own interval (a lagged group's clock)
             return True
-        ivw = self.intervals.get(id(w)) or self.intervals.get(id(self.stood.get(id(w), w)))
-        if ivw is None:
-            return False
-        if self.canonical(_Event(1.0, ivw, "start", w, 0)) == self.canonical(_Event(1.0, span, "start", item, 0)):
+        w = self.item_of.get(id(clip.interval))
+        if w is not None and (w is item or (id(w) in self.places and self._before(w, item))):
             return True
-        frames = self._solved_pair(ivw, span)
+        if w is not None and (self.canonical(_Event(1.0, clip.interval, "start", w, 0))
+                              == self.canonical(_Event(1.0, span, "start", item, 0))):
+            return True
+        frames = self._solved_pair(clip.interval, span)
         return frames is not None and frames[0][0] <= frames[1][0]
+
+    def _clip_meets(self, clip, item: Item, span) -> bool:
+        """Whether `clip`, on a property a function reads, may change it while `item`'s
+        suspension (`span`) lasts: unless the tree orders the clip's item (its interval's,
+        the group's on a lagged clock) before or after `item`, or the solved frames, where
+        read, put the two apart. A clip whose interval is no item's (a raw core tween's
+        own, or presence's) is placed by the solved frames alone."""
+        w = self.item_of.get(id(clip.interval))
+        if w is not None and w is not item and id(w) in self.places and (self._before(w, item)
+                                                                        or self._before(item, w)):
+            return False
+        frames = self._solved_pair(clip.interval, span)
+        if frames is None:
+            return True
+        (cs, ce), (ss, se) = frames
+        return cs < se and ss < ce if ce > cs else ss < cs < se
 
     def _solved_pair(self, a, b) -> tuple | None:
         """The solved `(start, end)` frames of intervals `a` and `b` where this compile has
@@ -2596,15 +2615,33 @@ class Compiler(PresenceMixin):
         fa, fb = self._interval_frames(a, got), self._interval_frames(b, got)
         return None if fa is None or fb is None else (fa, fb)
 
-    def _overlaps(self, w: Item, span) -> bool:
-        """Whether writer `w`, which the tree does not order against the suspension `span`, may
-        write in its frames: unless the solved frames, where read, put the two apart."""
-        ivw = self.intervals.get(id(w)) or self.intervals.get(id(self.stood.get(id(w), w)))
-        frames = None if ivw is None else self._solved_pair(ivw, span)
-        if frames is None:
-            return True
-        (ws, we), (ss, se) = frames
-        return ws < se and ss < we if we > ws else ss < ws < se
+    def _reads_time(self, node: Node) -> bool:
+        """Whether what a function's components read is driven by the scene's time: the time
+        itself, or a property that reads it through its base expression or that an updater
+        steps, read by read. Such a change cannot be moved into a play of its own."""
+        from palladion.core.nodes import Prop
+        from palladion.expr import Expr, Op
+
+        stepped = self.__dict__.get("_stepped", set())
+        stack, seen = [c for c in node.components if isinstance(c, Expr)], set()
+        while stack:
+            x = stack.pop()
+            if id(x) in seen:
+                continue
+            seen.add(id(x))
+            if x.op == Op.Time:
+                return True
+            if x.op == Op.Read and x.owner.channel == "property":
+                t = x.owner
+                prop = next((k for cls in type(t.node).__mro__ for k, v in vars(cls).items()
+                             if isinstance(v, Prop) and v.pid == t.property), None)
+                if prop is not None:
+                    if (id(t.node), prop) in stepped:
+                        return True
+                    base = t.node.base(prop)
+                    stack.extend(v for v in (base if isinstance(base, tuple) else (base,)) if isinstance(v, Expr))
+            stack.extend(x.args)
+        return False
 
     def suspension_spans(self, node: Node, prop: str | None = None) -> list[tuple[tuple[Item, ...], T.Interval]]:
         """Where Manim's suspension holds `node`'s updaters still (AD7), clustered: each
@@ -2934,10 +2971,9 @@ class Compiler(PresenceMixin):
         item of a flex or grid (its flow's lengths and poses), an avoiding node where a pose
         re-chooses it.
         Asked for a refusal, with `span` the suspension's interval: a runtime input is fixed
-        for the render and does not move; a clip on a read property the timeline did not
-        write (a raw core tween) moves it; and a writer the tree does not order against
-        `item` moves it only where its frames may meet the span's (`_overlaps`). The freeze
-        asks without `span`: a hold where nothing moves is harmless.
+        for the render and does not move, and a value moves where a clip of it, whoever wrote
+        it, may change it within the span (`_clip_meets`, by the clip's own interval). The
+        freeze asks without `span`: a hold where nothing moves is harmless.
         Where nothing moves, following is holding (`_freeze_plan` writes no warp, G1 counts
         nothing)."""
         from palladion.core import nodes as N
@@ -2961,13 +2997,15 @@ class Compiler(PresenceMixin):
             if prop is None or not has(n, prop) or (id(n), prop) in values:
                 return False
             values.add((id(n), prop))
-            if (id(n), prop) in stepped or (span is not None and not self.recorded(n, prop)):
+            if (id(n), prop) in stepped:
                 return True
             leaves, steps = self.leaf_writers.get((id(n), prop), ()), presence.get((id(n), prop), ())
-            if any(w is item or id(w) not in self.places or
-                   (not self._ordered(w, item) and (span is None or self._overlaps(w, span))) for w in (*leaves, *steps)):
+            if span is not None:  # a refusal's: each clip of the property, by its own interval
+                if any(self._clip_meets(c, item, span) for c in n.clips(prop)):
+                    return True
+            elif any(w is item or id(w) not in self.places or not self._ordered(w, item) for w in (*leaves, *steps)):
                 return True
-            if prop == "visible" and not leaves and len(n.clips(prop)) > len(steps):
+            elif prop == "visible" and not leaves and len(n.clips(prop)) > len(steps):
                 return True  # a visibility clip neither an animation nor presence wrote (a core tween)
             if prop != "geometry":
                 push(n.base(prop))

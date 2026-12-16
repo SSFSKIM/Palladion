@@ -116,6 +116,40 @@ def test_a_change_the_tree_does_not_order_or_record_is_refused(case) -> None:
                     str(got)), str(got)
 
 
+def test_a_plot_driven_by_the_scenes_time_is_told_the_plot_of_numbers_alone() -> None:
+    """With the time among what moves it, a change moved into a play of its own would not
+    stop it moving: the message names the plot of numbers alone."""
+
+    def make(s, ax, a):
+        g = ax.plot(lambda x: a.get_value() * x ** 2 + X.time(), key="g")
+        s.add(g)
+        return Sequential(Parallel(Create(g, run_time=1.0), a.animate(run_time=1.0).set_value(2.0)))
+
+    got = _refusal(_scene(make))
+    assert re.match(_worded("Create", "ParametricFunction 'g'", "plot", "the value of Tracker 'a', the scene's time",
+                            PLOT_EXAMPLE, movable=False), str(got)), str(got)
+
+
+@pytest.mark.parametrize("case", ["a raw clip in a later play", "a warp on its lagged group's clock"])
+def test_a_change_placed_apart_from_the_suspension_is_not_refused(case) -> None:
+    """A raw clip on the tracker in a play the tree orders after the suspension does not move
+    the plot during it; a warp written on a lagged group's clock captures the plot at the
+    group's start, where the group's suspension starts."""
+    from palladion.timeline import LaggedStart
+
+    def make(s, ax, a):
+        if case == "a raw clip in a later play":
+            g = ax.plot(lambda x: a.get_value() * x ** 2, key="g")
+            s.add(g)
+            return Sequential(Indicate(g, run_time=1.0), _Direct(a, run_time=1.0))
+        g = ax.plot(lambda x: x ** 2 + X.time(), key="g")
+        s.add(g)
+        return Sequential(LaggedStart(Wait(1.0), ApplyMatrix(np.array([[1.0, 0.5], [0.0, 1.0]]), g, run_time=1.0),
+                                      lag_ratio=1.0))
+
+    assert _wire(_scene(make))
+
+
 def test_a_change_the_solve_puts_after_the_play_is_not_refused(pld_ir_build) -> None:
     """On the default clock a play suspends the plot over its own run: a change of what it
     reads on another branch, which the solved frames put after that run, is not refused."""
