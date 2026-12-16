@@ -328,3 +328,25 @@ def test_a_blob_root_that_changes_no_binding_builds(tmp_path, recorder):
     out = tmp_path / "out"
     assert runner.run(s, ["--out", str(out), "--blob-root", str(selected.root)], script=script) == runner.EXIT_OK
     assert recorder and "blob_root_error" not in report(out)
+
+
+def test_what_a_scene_classs_construct_declares_reaches_the_manifest(tmp_path, recorder):
+    """Manim's body of a scene (`construct`) runs before the run reads the scene's requests:
+    a narration and an image it declares are in the manifest, and the unbound narration
+    stops the run as one declared at module level does."""
+    project(tmp_path)
+    script = tmp_path / "scene.py"
+    store = BlobStore(tmp_path / "blobs")
+
+    class Narrated(Scene):
+        def construct(self):
+            self.lock_dir, self.blob_store = script.with_name(script.stem + ".lock"), store
+            self.narrate("narr/seams", TEXT, key="narration", **SPEC)
+            self.image("gen/still", "a still", model="openai/gpt-image-2.6-flare")
+            self.play(FadeIn(Square(side_length=1.0, key="sq")))
+
+    out = tmp_path / "out"
+    assert runner.run(Narrated(fps=30), ["--out", str(out)], script=script) == runner.EXIT_UNBOUND
+    m = load_manifest(out / "requests.json")
+    assert sorted(r["id"] for r in m["requests"]) == ["gen/still", "narr/seams"]
+    assert report(out)["unbound"] == ["narr/seams"] and not recorder

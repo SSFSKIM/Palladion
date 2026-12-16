@@ -70,7 +70,8 @@ class Scene:
         does not yet promise the release's frames everywhere: the frame-clock plan's section
         10 lists the known differences, each the default clock's too. It adds nothing to the
         package's schema. Not given, it is "exact", except in a scene that plays (`play`),
-        where it is "manim" from the first play on."""
+        where it is "manim" from the first play on, unless Manim's clock refuses the scene's
+        updaters: then the scene builds on "exact", with a warning (`clock_fallback`)."""
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
                              f"{', '.join(repr(v) for v in _PLANE_LINES)}")
@@ -721,8 +722,14 @@ class Scene:
         self._run_construct()
         from palladion.mobject import plain_reads
 
-        with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
-            return self._handed_over(arm, for_build=for_build)
+        from .clock_fallback import handed_over
+
+        try:
+            with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
+                return handed_over(self, lambda: self._handed_over(arm, for_build=for_build))
+        finally:  # the script is over: another scene's reads are its own (a play hooks this one again)
+            if self._script is not None and plain_reads.HOOK[0] is self._script:
+                plain_reads.HOOK[0] = None
 
     def _handed_over(self, arm, *, for_build: bool) -> bytes:
         from palladion.narration.narration import MalformedLockEntry, UnboundSpeech

@@ -868,6 +868,17 @@ def _measure_failed(runner: Runner, e: Exception) -> int:
     return EXIT_ERROR
 
 
+def _construct(scene) -> bool:
+    """Runs the body of a scene class (Manim's `construct`, with `setup` and `tear_down`)
+    where it has not run (`Scene._run_construct`), before anything of the run reads what
+    the scene declares: True when it ran."""
+    run_construct = getattr(scene, "_run_construct", None)
+    if run_construct is None or scene.__dict__.get("_constructed"):
+        return False
+    run_construct()
+    return bool(scene.__dict__.get("_constructed"))
+
+
 def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | None = None) -> int:
     """Builds `scene` through the daemon and makes the artifacts the command line asks for;
     exits the process with the run's status (returns it when `argv` is given, for tests)."""
@@ -898,13 +909,19 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     # A provider already in the slot stays: the script's own, or the default the script's
     # first measurement made (`default_measure_provider`), which keeps its own client; this
     # run builds through a second socket to the same daemon beside it, never a second daemon.
-    provide = current_measure_provider() is None
+    provide = False
     measuring = _measuring
     if measuring is not None:  # its daemon starts before this run, and any during it, go in this report
         measuring.attach(runner)
     try:
         out.mkdir(parents=True, exist_ok=True)
         with _builder_diagnostics(runner):
+            if _construct(scene):  # what Manim's body declares is what the requests and the store read
+                store = scene.selected_blob_store
+                runner.blob_root = flags.blob_root if flags.blob_root is not None else (
+                    store.root if store is not None else None)
+                runner.needs_blobs = bool(core.blobs)
+            provide = current_measure_provider() is None
             if not _requests(runner, scene, script_path, out, _other_store(flags, scene)):
                 raise _Stop(EXIT_UNBOUND)
             if provide:

@@ -213,3 +213,8 @@ fix = "Write what reads it as an animation at that line, whose reads are the eng
 severity = "error"
 summary = "The scene's lists (add, remove, ...) were edited after a play: they are where the plays start from, so the edit would take effect from the first frame, where Manim's takes effect at that line."
 fix = "Write the zero-length play that does it at that line (s.play(Add(x)) for add, s.play(FadeOut(x, run_time=0)) for remove), or make the edit before the first play."
+
+[FRAME_CLOCK_FALLBACK]
+severity = "warning"
+summary = "A scene that plays (s.play, s.wait) and gives no frame_clock builds on Manim's frame clock, under which this build does not yet write updaters; it carries one, so it builds on the exact clock instead, where updaters step by the scene's true time and a play's first and last frames may differ from Manim's by one. Removed when updaters build under Manim's clock."
+fix = "Give Scene(frame_clock=\"exact\") to choose the exact clock and drop the warning; the message names the updater."
