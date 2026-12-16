@@ -45,7 +45,25 @@ namespace palladion::render::loop {
 using JobId = std::uint32_t;
 using AttemptId = std::uint32_t;  // never reused: an attempt's generation (S13); 0 is none
 using Key = std::uint64_t;        // a product key's dense id (the engine maps ir::Hash to it)
-using Req = std::uint64_t;        // the token of one request: every answered effect carries one, and its answer names it
+// The token of one request: every answered effect carries one, and its answer names it. Only the core issues one
+// (Core::next, each above every token issued before), and a token is read only by equality, by order and as a map key:
+// the model's digest hashes a token by its rank among the tokens present (tests/model.cpp's hashOf), which is sound only
+// while nothing reads a token's value. That is held by the type, not by reading: no arithmetic and no conversion to an
+// integer, but for the issue, the digest's rank and diagnostics (rawOf). A default token is none.
+class Req {
+ public:
+  constexpr Req() = default;
+  constexpr explicit operator bool() const { return v_ != 0; }  // not none
+  friend constexpr bool operator==(Req, Req) = default;
+  friend constexpr auto operator<=>(Req, Req) = default;
+  // The token's value: for the model's rank and for diagnostics, never for a decision.
+  friend constexpr std::uint64_t rawOf(Req r) { return r.v_; }
+
+ private:
+  friend class Core;  // next() issues
+  constexpr explicit Req(std::uint64_t v) : v_(v) {}
+  std::uint64_t v_ = 0;
+};
 using Serial = std::uint64_t;     // the layer's; 0 is none
 using FrameId = std::uint64_t;    // the world's name for one gpu::Frame
 using RangeId = std::uint64_t;    // a resident range's content id
@@ -313,7 +331,7 @@ struct Event {
   Kind kind = Kind::AddJob;
   JobId job = 0;
   AttemptId att = 0;
-  Req req = 0;
+  Req req;
   std::uint32_t stream = 0, pos = 0, unit = 0, round = 0;
   Serial serial = 0;
   Answer answer = Answer::Granted;
@@ -386,7 +404,7 @@ struct Effect {
   Lane lane = Lane::Scheduler;
   JobId job = 0;
   AttemptId att = 0;
-  Req req = 0;
+  Req req;
   std::uint32_t stream = 0, pos = 0, unit = 0, round = 0;
   FrameId frame = 0;
   RangeId range = 0;
@@ -491,7 +509,7 @@ struct LogLine {
   JobId job = 0;
   std::uint32_t stream = 0, pos = 0;
   AttemptId att = 0;  // its generation
-  Req req = 0;
+  Req req;
 };
 struct ReaderCount {
   Key key = 0;
@@ -642,8 +660,9 @@ class Core {
   std::vector<ReaderCount> readers() const;
   static PositionKey positionKey(JobId j, std::uint32_t stream, std::uint32_t pos) { return {j, stream, pos}; }
 
-  // A digest of the whole state (the model's visited set).
-  void digest(std::vector<std::uint64_t>& words) const;
+  // A digest of the whole state (the model's visited set). A request token's word is its value, and its index is
+  // appended to `reqAt`: the caller hashes it by its rank among the tokens present (Req).
+  void digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& reqAt) const;
   // The live attempts, their phases and their units' waits (a stuck run's report).
   std::string describe() const;
 
@@ -654,7 +673,7 @@ class Core {
     UnitSpec spec;
     FrameId frame = 0;
     bool admitted = false, grownOk = false;  // grownOk: a continuing unit's growth is granted (or none was needed)
-    Req req = 0;                               // the admission or growth request outstanding
+    Req req;                               // the admission or growth request outstanding
     enum class Wait : std::uint8_t { None, Admit, Room, Grow, GrowDone } wait = Wait::None;
     bool roomSeen = false;                     // its room waiter ran before the admission's answer
     bool onChild = false;                      // asked for on the master class's child budget (the edit reserve)
@@ -665,7 +684,7 @@ class Core {
     bool prepared = false, preparing = false, recording = false, recorded = false, recLive = false;
     bool submitting = false, submitted = false, done = false, dropped = false;
     Serial serial = 0;
-    Req grant = 0;
+    Req grant;
     std::uint32_t segsDone = 0;
     Outcome outcome = Outcome::Completed;
     std::uint64_t errors = 0;
@@ -673,7 +692,7 @@ class Core {
     std::uint64_t demand = 0;
     std::uint64_t countBefore = 0;
     bool trustAsked = false, trusted = false;
-    Req trustReq = 0;
+    Req trustReq;
   };
   struct Round {
     std::vector<Unit> units;
@@ -691,7 +710,7 @@ class Core {
     AttemptId coverLatch = 0;
     std::uint32_t leases = 0;     // effects in flight (S4)
     std::uint32_t retries = 0;
-    Req req = 0;                  // the Instantiate or Retry outstanding
+    Req req;                  // the Instantiate or Retry outstanding
     std::vector<Round> rounds;
     std::int32_t surface = -1;
     std::vector<RangeNeed> ranges;
@@ -705,7 +724,7 @@ class Core {
     std::set<Serial> outstanding; // its serials not yet final
     std::set<Serial> serials;     // every serial that carried its work
     bool holdsOutput = false;     // a completed output awaiting commit (a readback hold or a finished surface)
-    Req commitReq = 0;
+    Req commitReq;
     bool sourcesLost = false;
     std::map<std::uint32_t, std::uint64_t> demands;  // learned (unit index of the frame unit -> bytes) for cold
   };
@@ -750,7 +769,7 @@ class Core {
     std::vector<AttemptId> surfaceOwner;
     bool committing = false;
     bool draining = false;
-    Req drainReq = 0;
+    Req drainReq;
     bool finishing = false, finished = false;
     // The forecast bytes of the last round instantiated on it (the loop's forecast of the frame its stream makes: the
     // cover rule's estimate of a winner position not yet instantiated).
@@ -774,10 +793,10 @@ class Core {
     }
         state = State::Absent;
     AttemptId maker = 0;
-    Req req = 0;
+    Req req;
     bool waiting = false, roomSeen = false;
     Serial carrier = 0;
-    Req debt = 0;
+    Req debt;
     std::uint64_t countBefore = 0;
     bool trusted = false;
     std::uint64_t stagingHeld = 0;
@@ -787,7 +806,6 @@ class Core {
     bool final = false;
     Outcome outcome = Outcome::Completed;
     std::uint64_t errors = 0;
-    std::vector<Req> copies;
     std::set<JobId> jobs;
   };
   struct FrameRec {
@@ -907,7 +925,7 @@ class Core {
   void finishStreams();
 
   // Helpers.
-  Req next() { return ++reqs_; }
+  Req next() { return Req(++reqs_); }
   Attempt* attempt(AttemptId id);
   const Attempt* attempt(AttemptId id) const;
   Round& round(Attempt& a) { return a.rounds.back(); }
@@ -923,7 +941,7 @@ class Core {
 
   Config config_;
   std::uint64_t processed_ = 0;
-  Req reqs_ = 0;
+  std::uint64_t reqs_ = 0;  // the last token issued (next)
   AttemptId nextAttempt_ = 0;
   std::uint64_t jobOrder_ = 0;
   std::map<JobId, Job> jobs_;

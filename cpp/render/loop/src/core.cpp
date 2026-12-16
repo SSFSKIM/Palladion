@@ -607,7 +607,7 @@ void Core::kill(Attempt& a, Death d) {
         r.maker = 0;
         r.waiting = false;  // its old request's waiter, when it runs, is stale (onRoom drops it)
         r.roomSeen = false;
-        r.req = 0;
+        r.req = Req{};
       }
     }
   }
@@ -1038,7 +1038,7 @@ void Core::onInstantiated(const Event& e) {
   Attempt* a = attempt(e.att);
   if (!a) return;
   if (a->leases) --a->leases;
-  if (a->req == e.req) a->req = 0;
+  if (a->req == e.req) a->req = Req{};
   if (a->death != Death::None) {
     abandonClaims(*a);  // claims its resolve made while it was being revoked
     maybeGone(*a);
@@ -1692,7 +1692,7 @@ void Core::onRoom(const Event& e) {
     if (rit != ranges_.end() && rit->second.req == e.req) {
       if (rit->second.waiting) {
         rit->second.waiting = false;
-        rit->second.req = 0;
+        rit->second.req = Req{};
         pending_.erase(pit);
         if (rit->second.state == Range::State::Allocating) rit->second.state = Range::State::Absent;
         if (rit->second.state == Range::State::Staging) rit->second.state = Range::State::Allocated;
@@ -2042,7 +2042,7 @@ void Core::onSubmitted(const Event& e) {
     u.submitting = false;
     if (!e.serial) {
       if (u.grant) ledger_.refund(u.grant);  // unused: refunded
-      u.grant = 0;
+      u.grant = Req{};
       // Never submitted: its recording is dropped (nothing of it ran).
       if (a->death != Death::None && u.recorded && !u.dropped) dropUnit(*a, en.round, en.unit);
       continue;
@@ -2084,7 +2084,6 @@ void Core::onSubmitted(const Event& e) {
     Submission& s = submissions_[e.serial];
     s.entries.insert(s.entries.end(), pd.entries.begin(), pd.entries.end());
     s.jobs.insert(jobs.begin(), jobs.end());
-    s.copies.insert(s.copies.end(), e.copies.begin(), e.copies.end());
     for (Req c : e.copies) ledger_.bind(c, e.serial);
     for (auto& [rid, r] : ranges_)
       if (r.state == Range::State::Queued && std::find(e.copies.begin(), e.copies.end(), r.debt) != e.copies.end()) {
@@ -2564,7 +2563,7 @@ void Core::onCommitted(const Event& e) {
   Stream& st = streams_[pd.stream];
   st.committing = false;
   Attempt* a = attempt(pd.att);
-  if (a) a->commitReq = 0;
+  if (a) a->commitReq = Req{};
   Position& p = st.positions[a ? a->pos : e.pos];
   const std::uint32_t pos = a ? a->pos : e.pos;
   if (e.commit == CommitResult::Done && e.value == attributed_ && e.tag > attributedTag_)
@@ -2712,7 +2711,7 @@ void Core::onRangeAnswer(const Event& e) {
   Attempt* maker = attempt(r.maker);
   if (e.answer == Answer::Granted) {
     pending_.erase(pit);
-    r.req = 0;
+    r.req = Req{};
     r.state = Range::State::Allocated;
     if (!maker || maker->death != Death::None) {
       bool pinned = false;
@@ -2733,7 +2732,7 @@ void Core::onRangeAnswer(const Event& e) {
   if (e.answer == Answer::Never) {
     pending_.erase(pit);
     r.state = Range::State::Absent;
-    r.req = 0;
+    r.req = Req{};
     if (maker) failJob(jobs_.at(maker->job), Failure::Impossible, "a resident range larger than its budget's limit");
     return;
   }
@@ -2742,7 +2741,7 @@ void Core::onRangeAnswer(const Event& e) {
     r.roomSeen = false;
     earlyRoom_.erase(e.req);
     pending_.erase(pit);
-    r.req = 0;
+    r.req = Req{};
     r.state = Range::State::Absent;
     return;
   }
@@ -2791,7 +2790,7 @@ void Core::onStageAnswer(const Event& e) {
   Attempt* maker = attempt(r.maker);
   if (e.answer == Answer::Granted) {
     pending_.erase(pit);
-    r.req = 0;
+    r.req = Req{};
     r.state = Range::State::Staged;
     r.stagingHeld = r.need.bytes;
     return;
@@ -2806,7 +2805,7 @@ void Core::onStageAnswer(const Event& e) {
     r.roomSeen = false;
     earlyRoom_.erase(e.req);
     pending_.erase(pit);
-    r.req = 0;
+    r.req = Req{};
     r.state = Range::State::Allocated;
     return;
   }
@@ -2863,7 +2862,7 @@ void Core::onFlushed(const Event& e) {
     flushOut_ = false;
     return;
   }
-  submissions_[e.serial].copies = e.copies;
+  submissions_[e.serial];  // a flush carrying copies: its final completion settles them
   pendingNext_ = 0;  // a pending incident rides it: the copies it carries fail with it (no attempt has work in it)
   for (Req c : e.copies) ledger_.bind(c, e.serial);
   for (auto& [rid, r] : ranges_)
@@ -3942,13 +3941,19 @@ std::string Core::describe() const {
 namespace {
 struct Words {
   std::vector<std::uint64_t>& w;
+  std::vector<std::size_t>& reqAt;
   void operator()(std::uint64_t x) { w.push_back(x); }
+  // A request token: its value now, ranked among every token present by the caller (core.h's Req).
+  void operator()(Req r) {
+    if (r) reqAt.push_back(w.size());
+    w.push_back(rawOf(r));
+  }
 };
 }  // namespace
 
-void Core::digest(std::vector<std::uint64_t>& words) const {
-  Words h{words};
-  h(reqs_);
+void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& reqAt) const {
+  Words h{words, reqAt};
+  // reqs_ is not hashed: next() issues above every token present, which is all a successor can tell of it (Req).
   h(nextAttempt_);
   h(attributed_);
   // attributedTag_ is not hashed raw (a processed-event count: every path length to it would be a distinct state). Every
@@ -3970,6 +3975,7 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
     h(st.head);
     h(st.committing | st.draining << 1 | st.finishing << 2 | st.finished << 3);
     h(st.lastRound ^ 0x1a570000ull);
+    h(st.drainReq);
     for (const Position& p : st.positions)
       h(std::uint64_t(p.current) << 8 | p.described | p.describing << 1 | p.committed << 2 | p.stopped << 3 |
         std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.bindWait != 0) << 39 |
@@ -4001,6 +4007,8 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
       for (const Unit& u : r.units) {
         h(u.frame);
         h(u.req);
+        h(u.grant);
+        h(u.trustReq);
         h(std::uint64_t(u.wait) | u.admitted << 8 | u.grownOk << 9 | u.roomSeen << 10 | u.prepared << 11 |
           u.preparing << 12 | u.recording << 13 | u.recorded << 14 | u.recLive << 15 | u.submitting << 16 |
           u.submitted << 17 | u.done << 18 | u.dropped << 19 | u.retry << 20 | u.reject << 21 | u.trustAsked << 22 |

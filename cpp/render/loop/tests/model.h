@@ -224,7 +224,8 @@ class World {
   // Progress and no leak, at a final state (nothing left but injections).
   std::string checkFinal(const Core& core) const;
   bool final(const Core& core) const;
-  void digest(std::vector<std::uint64_t>& w, const Core& core) const;
+  // `reqAt` receives the index of every request token's word (Core::digest): hashOf ranks them.
+  void digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqAt, const Core& core) const;
   const Witness& witness() const { return witness_; }
   std::string describe(const Core& core) const;  // the state, for a violation's report
 
@@ -247,7 +248,7 @@ class World {
     std::uint64_t held = 0;  // a readback chunk held in it
     std::uint32_t liveRecs = 0;
     std::uint64_t order = 0;
-    Req growReq = 0;  // a growth waiting
+    Req growReq;  // a growth waiting
     std::uint64_t growBytes = 0;
     // The third form: the chunks it holds (what Frame::held() sums), and the bytes placed in them per kind.
     std::vector<Part> phys;
@@ -317,7 +318,7 @@ class World {
   struct Range {
     bool allocated = false, staged = false, published = false, failed = false, tainted = false;
     std::uint64_t bytes = 0, staging = 0;
-    Req copy = 0;
+    Req copy;
     Serial carrier = 0;
     bool queued = false;
   };
@@ -386,7 +387,6 @@ class World {
   std::map<RangeId, Range> ranges;
   std::uint64_t residentUsed = 0;
   std::vector<Req> queuedCopies;
-  std::map<Req, std::uint64_t> copyEstimates;
   std::uint64_t errorCount = 0, injected = 0;
   std::uint32_t idlePending = 0;  // idle errors the next non-mark submission carries
   std::vector<Incident> incidents;
@@ -423,6 +423,8 @@ class World {
   void memoryReturned();
   void serveReturned();  // what memoryReturned serves: under the third form, once the planner has run
   void creditBound(std::uint64_t work, const char* what);
+  // A committed copy's master estimate: its range's (r.copy names the copy, set once), 0 for an edit job's range.
+  std::uint64_t copyEstimate(Req c) const;
   void residentReturned();
   bool liveAnything() const;
   std::uint64_t idleBytes() const;

@@ -370,7 +370,7 @@ std::vector<Action> World::actions(const Core& core) const {
     const Effect& f = sched.front();
     if (usedEarly < cfg.earlyRooms && f.kind == Effect::Kind::Admit) {
       bool growWaiting = false;
-      for (const auto& [id, fr] : frames) growWaiting |= fr.growReq != 0;
+      for (const auto& [id, fr] : frames) growWaiting |= bool(fr.growReq);
       if (f.value <= cfg.core.frameLimit && (frameUsed + f.value > cfg.core.frameLimit || growWaiting))
         v.push_back({Action::Kind::SchedEarlyRoom, 0});
     }
@@ -526,7 +526,7 @@ void World::serveReturned() {
     e.req = f.growReq;
     e.frame = id;
     e.flag = true;
-    f.growReq = 0;
+    f.growReq = Req{};
     post(e);
   }
   // The layer's reclaim thread frees idle chunks at once while an admission waits for memory it could free.
@@ -538,7 +538,7 @@ void World::serveReturned() {
     if (pressure) idleChunks.clear();
   }
   bool growWaiting = false;
-  for (const auto& [id, f] : frames) growWaiting |= f.growReq != 0;
+  for (const auto& [id, f] : frames) growWaiting |= bool(f.growReq);
   if (third()) {
     // A waiter whose retry the pool now serves is called; the calls are actions of their own, in no order.
     for (auto it = roomWaiters.begin(); it != roomWaiters.end();) {
@@ -638,7 +638,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       a.req = e.req;
       a.att = e.att;
       bool growWaiting = false;
-      for (const auto& [id, f] : frames) growWaiting |= f.growReq != 0;
+      for (const auto& [id, f] : frames) growWaiting |= bool(f.growReq);
       if (third()) {
         const bool master = e.flag;
         const std::vector<Part> parts = partsOf(e.att, e.unit, e.value);
@@ -766,7 +766,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
             d.kind = Event::Kind::GrowDone;
             d.req = fr.growReq;
             d.flag = false;
-            fr.growReq = 0;
+            fr.growReq = Req{};
             post(d);
           }
           if (!fr.growReq) all = false;
@@ -782,7 +782,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
             d.kind = Event::Kind::GrowDone;
             d.req = y.growReq;
             d.flag = false;
-            y.growReq = 0;
+            y.growReq = Req{};
             post(d);
           }
         }
@@ -895,7 +895,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
         d.kind = Event::Kind::GrowDone;
         d.req = y.growReq;
         d.flag = false;
-        y.growReq = 0;
+        y.growReq = Req{};
         if (youngest == e.frame) {
           ++witness_.growBeforeReturn;  // refused inside grow, before it returns
           post(d);
@@ -920,7 +920,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           d.kind = Event::Kind::GrowDone;
           d.req = f.growReq;
           d.flag = false;
-          f.growReq = 0;
+          f.growReq = Req{};
           post(d);
         }
         Event r;
@@ -1027,11 +1027,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       } else {
         q.flag = true;
         r.copy = e.req;
-        for (const JobPlan& jp : cfg.jobs)
-          for (const PositionPlan& pp : jp.positions)
-            for (const RangeNeed& rn : pp.ranges)
-              if (rn.id == e.range && jp.spec.cls == Class::Master) copyEstimates[e.req] = rn.estimate;
-        creditBound(copyEstimates.count(e.req) ? copyEstimates[e.req] : 0, "a copy's commit");
+        creditBound(copyEstimate(e.req), "a copy's commit");
         if (cfg.core.transferQueue) {
           Sub s;
           s.serial = Serial(subs.size() + 1);
@@ -1044,7 +1040,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           subs.push_back(s);
           r.carrier = s.serial;
           q.serial = s.serial;
-          subs.back().estimate += copyEstimates.count(e.req) ? copyEstimates[e.req] : 0;
+          subs.back().estimate += copyEstimate(e.req);
           ++witness_.transferCopies;
         } else {
           r.queued = true;
@@ -1071,7 +1067,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
         Sub s;
         s.serial = Serial(subs.size() + 1);
         s.copies = queuedCopies;
-        for (Req c : queuedCopies) s.estimate += copyEstimates.count(c) ? copyEstimates[c] : 0;
+        for (Req c : queuedCopies) s.estimate += copyEstimate(c);
         s.errors += idlePending;
         if (idlePending)
           for (Incident& inc : incidents)
@@ -1423,7 +1419,7 @@ void World::execPool(Core& core, const Effect& e) {
         // allocBlock: refused when the pool has no room for the new chunk, when its frame's child cannot pay for it,
         // or while a growth waits on its chain (every frame's chain shares the root).
         bool growthWaits = false;
-        for (const auto& [fid, fr] : frames) growthWaits |= fr.growReq != 0;
+        for (const auto& [fid, fr] : frames) growthWaits |= bool(fr.growReq);
         const Part chunk{partsOf(e.att, e.unit, 0).front().first, extra};
         bool atBound = false;
         if (frameUsed + lentExtra() + idleBytes() + extra > cfg.core.frameLimit || growthWaits ||
@@ -1574,7 +1570,7 @@ void World::execPool(Core& core, const Effect& e) {
       if (atts.size() > 1) ++witness_.packs;
       creditBound(masterWork, "a submission's master work");  // against the backlog before it, queued debt included
       sub.copies = queuedCopies;
-      for (Req c : queuedCopies) sub.estimate += copyEstimates.count(c) ? copyEstimates[c] : 0;
+      for (Req c : queuedCopies) sub.estimate += copyEstimate(c);
       for (Req c : queuedCopies)
         for (auto& [id, rg] : ranges)
           if (rg.copy == c) {
@@ -2375,7 +2371,7 @@ std::string World::check(const Core& core) const {
   std::uint64_t outstanding = 0;
   for (const Sub& s : subs)
     if (!s.final) outstanding += s.estimate;
-  for (Req c : queuedCopies) outstanding += copyEstimates.count(c) ? copyEstimates.at(c) : 0;
+  for (Req c : queuedCopies) outstanding += copyEstimate(c);
   if (core.ledger().backlog < outstanding)
     return "credit: the backlog (" + std::to_string(core.ledger().backlog) + ") is below the master work on the queue (" +
            std::to_string(outstanding) + ")";
@@ -2438,7 +2434,12 @@ std::string World::checkFinal(const Core& core) const {
   return {};
 }
 
-void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
+void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqAt, const Core& core) const {
+  // A request token: its value now, ranked by hashOf among every token present in core and world (core.h's Req).
+  const auto R = [&](Req r) {
+    if (r) reqAt.push_back(w.size());
+    w.push_back(rawOf(r));
+  };
   if (cfg.digestTally) TallyView(core.tally()).words(w);
   // An event's tag (the processed count when it read the error count) matters only by its order against the core's
   // attribution marks and the other tags: hash its rank among them, not its value (which grows every step).
@@ -2459,7 +2460,7 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
     w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.answer) << 8 | std::uint64_t(e.refusal) << 12 |
                 std::uint64_t(e.outcome) << 16 | std::uint64_t(e.commit) << 20 | std::uint64_t(e.flag) << 24 |
                 std::uint64_t(e.retry) << 25 | std::uint64_t(e.reject) << 26);
-    w.push_back(e.req);
+    R(e.req);
     w.push_back(std::uint64_t(e.att) << 32 | e.unit << 16 | e.round);
     w.push_back(e.serial);
     w.push_back(e.value);
@@ -2470,7 +2471,7 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
     w.push_back(e.reserved);
     w.push_back(e.units.size());
     for (const UnitSpec& u : e.units) w.push_back(u.bytes << 8 ^ u.continues);
-    for (Req c : e.copies) w.push_back(c);
+    for (Req c : e.copies) R(c);
     if (e.kind == Event::Kind::CountRead || e.kind == Event::Kind::Committed) w.push_back(rank(e.tag) ^ 0x4400000000ull);
     for (const IncidentNote& n : e.incidents) {
       w.insert(w.end(), {0x6666, n.recording, std::uint64_t(n.pendingNext)});
@@ -2479,7 +2480,7 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   };
   auto ef = [&](const Effect& e) {
     w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.flag) << 8 | std::uint64_t(e.noLoan) << 9);
-    w.push_back(e.req);
+    R(e.req);
     w.push_back(std::uint64_t(e.att) << 32 | e.unit << 16 | e.round);
     w.push_back(e.frame ^ e.range << 20);
     w.push_back(e.value);
@@ -2492,16 +2493,24 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   for (const Effect& e : sched) ef(e);
   w.push_back(0x3333);
   {  // the pool is a multiset: order its digests
-    std::vector<std::vector<std::uint64_t>> ps;
+    // Sorted by their words with the tokens raw: the rank keeps every order between tokens (0 included), and a token
+    // sits at the same index in every effect's words, so the order is the one the ranked words would give.
+    std::vector<std::pair<std::vector<std::uint64_t>, std::vector<std::size_t>>> ps;
     for (const Effect& e : pool) {
       std::vector<std::uint64_t> one;
+      std::vector<std::size_t> at;
       std::swap(one, w);
+      std::swap(at, reqAt);
       ef(e);
       std::swap(one, w);
-      ps.push_back(std::move(one));
+      std::swap(at, reqAt);
+      ps.emplace_back(std::move(one), std::move(at));
     }
     std::sort(ps.begin(), ps.end());
-    for (const auto& p : ps) w.insert(w.end(), p.begin(), p.end());
+    for (const auto& [p, at] : ps) {
+      for (std::size_t k : at) reqAt.push_back(w.size() + k);
+      w.insert(w.end(), p.begin(), p.end());
+    }
   }
   w.push_back(0x4444);
   for (const Effect& e : preparing) ef(e);
@@ -2510,10 +2519,12 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
     for (const Effect& e : q) ef(e);
   }
   w.push_back(0x6666);
-  for (const auto& [id, f] : frames)
+  for (const auto& [id, f] : frames) {
     w.insert(w.end(), {id, f.att, f.bytes, std::uint64_t(f.released | f.fragmented << 1 | f.toppedUp << 2 | f.master << 3 | f.window << 4 | f.returned << 5 | f.windowShortfall << 6 |
                                     std::uint64_t(f.returnsUsed) << 8), f.liveRecs,
-                       f.growReq, f.growBytes, f.held, f.chunk, f.arenasCharged});
+                       f.growBytes, f.held, f.chunk, f.arenasCharged});
+    R(f.growReq);
+  }
   for (const auto& [id, f] : frames)
     for (std::uint64_t c : f.arenas) w.push_back(c ^ 0xa4e0000000ull ^ id << 40);
   w.push_back(nextFrame);
@@ -2534,22 +2545,24 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
       for (const Part& c : n.parts) w.push_back(part(c, 0x1d24000000000000ull));
     }
     for (const auto& [r, x] : waits3) {
-      w.insert(w.end(), {r ^ 0x1d25000000000000ull, std::uint64_t(x.noLoan) | std::uint64_t(x.master) << 1,
+      w.push_back(0x1d25000000000000ull);
+      R(r);
+      w.insert(w.end(), {std::uint64_t(x.noLoan) | std::uint64_t(x.master) << 1,
                          std::uint64_t(std::get<0>(x.owner)), hk(std::get<1>(x.owner)), std::get<2>(x.owner), x.att});
       for (const Part& c : x.parts) w.push_back(part(c, 0x1d26000000000000ull));
     }
-    for (Req r : ready) w.push_back(r ^ 0x1d27000000000000ull);
+    for (Req r : ready) w.push_back(0x1d27000000000000ull), R(r);
     for (const NeedKey& k : overtaken)
       w.insert(w.end(), {std::uint64_t(std::get<0>(k)) ^ 0x1d28000000000000ull, hk(std::get<1>(k)), std::get<2>(k)});
   }
   w.push_back(masterLimit);
   for (const auto& [f, o] : placing)
     w.insert(w.end(), {f ^ 0x91ac0000000ull, std::get<0>(o), std::uint64_t(std::get<1>(o)) << 32 | std::get<2>(o)});
-  for (Req r : masterWaiters) w.push_back(r ^ 0x3a5000000000ull);
+  for (Req r : masterWaiters) w.push_back(0x3a5000000000ull), R(r);
   w.push_back(lateAdded);
-  for (const auto& [r, b] : roomWaiters) w.insert(w.end(), {r, b});
+  for (const auto& [r, b] : roomWaiters) R(r), w.push_back(b);
   w.push_back(0x7777);
-  for (Req r : residentWaiters) w.push_back(r);
+  for (Req r : residentWaiters) R(r);
   for (const Rec& r : recs)
     w.insert(w.end(), {std::uint64_t(r.att) << 32 | r.unit << 16 | r.round, r.frame,
                        std::uint64_t(r.submitted) | std::uint64_t(r.delivered) << 8 | std::uint64_t(r.state) << 16 |
@@ -2559,16 +2572,20 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   for (const Sub& s : subs)
     w.insert(w.end(), {s.serial, s.errors, std::uint64_t(s.hooks | s.final << 1 | s.rejected << 2) | std::uint64_t(s.outcome) << 4,
                        s.copies.size()});
+  for (const Sub& s : subs)
+    for (Req c : s.copies) R(c);
   for (const auto& [k, p] : products) w.insert(w.end(), {k.first, k.second, std::uint64_t(p.state) | p.tainted << 4, p.by});
   w.push_back(0x9999);
   for (const auto& ss : surfaces)
     for (const Surface& s : ss) w.insert(w.end(), {std::uint64_t(s.state), s.att, s.by});
-  for (const auto& [id, r] : ranges)
+  for (const auto& [id, r] : ranges) {
     w.insert(w.end(), {id, std::uint64_t(r.allocated | r.staged << 1 | r.published << 2 | r.failed << 3 | r.tainted << 4 |
                                          r.queued << 5),
-                       r.bytes, r.staging, r.copy, r.carrier});
+                       r.bytes, r.staging, r.carrier});
+    R(r.copy);
+  }
   w.push_back(residentUsed);
-  for (Req c : queuedCopies) w.push_back(c);
+  for (Req c : queuedCopies) R(c);
   w.insert(w.end(), {errorCount, injected, idlePending, attributed});
   for (const Incident& i : incidents) {
     w.push_back(i.idle | i.carried << 1 | i.ownersKnown << 2);
@@ -2591,7 +2608,7 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   for (const auto& [a, r] : roundsOf) w.push_back(std::uint64_t(a) << 32 | r);
   for (const Core::PositionKey& p : refusedPositions) w.push_back(hk(p));
   for (AttemptId a : holdsDiscarded) w.push_back(a ^ 0xee00000000ull);
-  for (const auto& [r, s] : markTrusts) w.insert(w.end(), {r, s});
+  for (const auto& [r, s] : markTrusts) R(r), w.push_back(s);
   w.insert(w.end(), {usedSubmissionFaults, usedLateFaults, usedRecordingErrors, usedIdle, usedEarly, usedRevokes,
                      usedCancels, usedUncommittable, usedDone, doneWindow, usedJobCancels, usedLoadSpikes, usedSyncGrow,
                      std::uint64_t(loadHigh)});
@@ -2610,10 +2627,24 @@ void World::creditBound(std::uint64_t work, const char* what) {
   std::uint64_t outstanding = 0;
   for (const Sub& s : subs)
     if (!s.final) outstanding += s.estimate;
-  for (Req c : queuedCopies) outstanding += copyEstimates.count(c) ? copyEstimates.at(c) : 0;
+  for (Req c : queuedCopies) outstanding += copyEstimate(c);
   if (outstanding > 0 && outstanding + work > cfg.core.tq)
     violation = std::string("credit: ") + what + " of " + std::to_string(work) + " was granted over a backlog of " +
                 std::to_string(outstanding) + " (T_q " + std::to_string(cfg.core.tq) + ")";
+}
+
+std::uint64_t World::copyEstimate(Req c) const {
+  if (!c) return 0;
+  for (const auto& [id, r] : ranges) {
+    if (r.copy != c) continue;
+    std::uint64_t est = 0;
+    for (const JobPlan& jp : cfg.jobs)
+      for (const PositionPlan& pp : jp.positions)
+        for (const RangeNeed& rn : pp.ranges)
+          if (rn.id == id && jp.spec.cls == Class::Master) est = rn.estimate;
+    return est;
+  }
+  return 0;
 }
 
 std::string World::describe(const Core& core) const {
@@ -2674,12 +2705,27 @@ struct Hash2Hasher {
   std::size_t operator()(const Hash2& h) const { return std::size_t(h.a ^ (h.b * 0x9e3779b97f4a7c15ull)); }
 };
 
+// Request tokens by rank (core.h's Req): each token word becomes 1 + its index among the distinct tokens present in
+// core and world together; the none token (0) is not a token word and stays 0, below every rank. Two states equal but
+// for an order-preserving renaming of their tokens digest alike, and their successors do too: next() issues above every
+// token present, and no rule reads a token but by ==, < and as a key (the type holds it).
+void rankRequests(std::vector<std::uint64_t>& w, const std::vector<std::size_t>& at) {
+  std::vector<std::uint64_t> ids;
+  ids.reserve(at.size());
+  for (std::size_t k : at) ids.push_back(w[k]);
+  std::sort(ids.begin(), ids.end());
+  ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+  for (std::size_t k : at) w[k] = 1 + std::uint64_t(std::lower_bound(ids.begin(), ids.end(), w[k]) - ids.begin());
+}
+
 Hash2 hashOf(const Core& core, const World& world) {
   std::vector<std::uint64_t> w;
   w.reserve(1024);
-  core.digest(w);
+  std::vector<std::size_t> at;
+  core.digest(w, at);
   w.push_back(0xfeedfacecafebeefull);
-  world.digest(w, core);
+  world.digest(w, at, core);
+  rankRequests(w, at);
   Hash2 h{0xcbf29ce484222325ull, 0x84222325cbf29ce4ull};
   for (std::uint64_t x : w) {
     h.a = (h.a ^ x) * 0x100000001b3ull;
