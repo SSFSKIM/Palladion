@@ -166,3 +166,40 @@ does not suggest that nearby rasterized points are interchangeable.
   not elapsed costs. In particular the screen shortcut benefits both sides.
 
 Additional jobs at this pin: `omit` (exit 1), `revision` (exit 0).
+
+## Experiment C — can the mesh solve be cheap on unrelated shapes?
+
+**Not in general.** [Discovery control](discovery.txt), fadda14c7 jobs
+`anchor` (missing initial winding, exit 1) and `discover`; 095707836
+`cross` replaces an entirely dark control with one across a shadow edge.
+This time ask every receiver, including camera-hidden ones. No new quality
+comparison. [Topology and sweep](sparse.h): index equal positions in raw
+pre-BVH order, sort incidences once, then verify every positional weld on
+reuse. Splitting a former shared vertex triggered invalidation. With stable
+mesh indices that inference could be avoided, but authored seams still matter.
+Split edges at emitter boundaries. Accumulate the initial winding below the
+light as signed 1-D endpoint events; dropping it leaked area 5.30 on the
+first completely blocked site. Only the remaining segments participate in
+pairs and slab visits. Refuse above 48 such segments **before** pairs.
+
+- Washer, 180 sites: one setup of 22,874 weld + 33,046 edge comparisons;
+  39,168 B logical links, 22,198 exact position checks across later frames.
+  Per frame still scan 816 faces and 1,252 edge groups. 19.5 kB mean logical
+  packet per patch. At each site mean pairs 670→405, visits 1,432→1,010,
+  comparisons 1,431→1,289, but solver scratch vector capacity 5.4 kB mean.
+  184,320 independent visibility rays agreed; no point fallback.
+- Other cinematic cross-section geometry (1,168 triangles), offset changed
+  from 1.74 to −.63: **four** index builds in twelve frames. Exact positions
+  can separate again under deformation or floating-point translation.
+  156/180 sites admitted, all nonempty, 159,744 point checks. Remaining 24
+  paid the failed prefix *and* 43,760 boxes + 5,721 triangles per fallback.
+- Input screen as raw triangles: **all 180 refused**. Even the refusal took
+  257 candidates, 177 face signs and 107 projected edges per point. Following
+  with 1,024 full-mesh point samples paid 91,228 boxes + 24,647 triangles.
+  The family-aware route in B is a structural improvement here.
+
+On admitted points both views' analytic codes agreed with the unpruned
+sweep and the largest linear RMS discrepancy was below 1e−16 (not bit
+identity). Refused rows only check finite fallback energy and count its
+work. The cap is diagnostic, not a bound on overall memory or a reason
+to switch methods in motion: abrupt bias/noise changes would be visible.

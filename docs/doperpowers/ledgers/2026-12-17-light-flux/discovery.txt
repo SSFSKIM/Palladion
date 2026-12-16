@@ -1,0 +1,27 @@
+# CPU untimed. fadda14c7 check, deliberate missing anchor (exit 1), discover.
+open area 2.88983000000000 expected 2.88983000000000
+proxy err 0.00421500370514 corrected 0.00000022560347
+PASS 92160 point classifications; overlap, flux, residual
+PASS topology split invalidates weld
+FAIL aperture area track=0 frame=0 site=0 got=5.29757 expected=0
+PASS topology split invalidates weld
+washer builds 1 weldCmp 22874 sort 33046 linksB 39168 checkXYZ 22198 faces 9792 edges 15024 nonempty 114 rays 184320 denied 0 maxArea 8.882e-16 maxLinear 8.327e-17
+mean/p99 candidates faceSigns projections interior anchors pairs slabs visits comparisons scratchB packetB traps
+admitted n=180 197.08/287.00 176.50/218.00 46.78/51.00 28.61/38.00 13.34/26.00 404.72/703.00 32.07/44.00 1010.11/1720.00 1288.93/1897.00 5365.29/7456.00 19523.67/27284.00 6.07/21.00
+full sweep mean pairs 669.92 visits 1432.42 compares 1430.83
+cross-section builds 1 weldCmp 35041 sort 48290 linksB 55272 checkXYZ 31944 faces 14016 edges 20388 nonempty 0 rays 184320 denied 0 maxArea 0.000e+00 maxLinear 0.000e+00
+mean/p99 candidates faceSigns projections interior anchors pairs slabs visits comparisons scratchB packetB traps
+admitted n=180 125.83/174.00 146.17/172.00 56.45/60.00 31.97/38.00 25.29/36.00 499.48/703.00 23.20/34.00 799.53/1326.00 1117.43/1456.00 6071.60/7208.00 13290.33/17580.00 0.00/0.00
+full sweep mean pairs 984.84 visits 1482.31 compares 1364.61
+washer+screen-as-triangles builds 1 weldCmp 27751 sort 39692 linksB 45120 checkXYZ 23562 faces 11280 edges 18744 nonempty 0 rays 0 denied 180 maxArea 0.000e+00 maxLinear 0.000e+00
+mean/p99 candidates faceSigns projections interior anchors pairs slabs visits comparisons scratchB packetB traps
+refused-prefix n=180 257.46/358.00 176.50/218.00 107.15/122.00 49.00/49.00 94.67/120.00 0.00/0.00 0.00/0.00 0.00/0.00 0.00/0.00 7384.18/7680.00 24915.67/32660.00 0.00/0.00
+point1024 fallback mean boxes 91228.35 tris 24647.19
+# 095707836 cross: revised cross-section only.
+PASS topology split invalidates weld
+cross-section builds 4 weldCmp 140458 sort 192322 linksB 55272 checkXYZ 30697 faces 14016 edges 20708 nonempty 156 rays 159744 denied 24 maxArea 2.220e-16 maxLinear 8.067e-17
+mean/p99 candidates faceSigns projections interior anchors pairs slabs visits comparisons scratchB packetB traps
+admitted n=156 49.88/77.00 86.77/96.00 45.63/68.00 31.10/48.00 18.01/26.00 490.11/1128.00 25.28/32.00 858.95/1600.00 971.26/1557.00 5774.56/7056.00 6008.23/8084.00 11.72/15.00
+refused-prefix n=24 70.71/77.00 93.50/96.00 63.08/68.00 49.00/49.00 24.92/34.00 0.00/0.00 0.00/0.00 0.00/0.00 0.00/0.00 5653.33/6144.00 7749.00/8084.00 0.00/0.00
+point1024 fallback mean boxes 43760.12 tris 5721.33
+full sweep mean pairs 805.04 visits 1376.66 compares 1078.49
