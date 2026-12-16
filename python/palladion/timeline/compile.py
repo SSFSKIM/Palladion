@@ -2204,8 +2204,9 @@ class Compiler(PresenceMixin):
         rewrite (`_refuse_uncovered`)."""
         if self.current is not None and self._is_live(node, prop, self.current):
             return None  # the updater's value shows, not the animation's (`live`)
-        if self.current is None or prop == "z_index" or not _follows(node, prop):
-            return False
+        if self.current is None or prop == "z_index" or not (
+                _follows(node, prop) or (prop == "geometry" and _function_follows(node))):
+            return False  # a function's warp is released: Manim redraws it from its function at the play's end
         item = self.current
         suspenders = self._suspenders(node)
         # A clip on its lagged group's clock (`clock`) covers that group's whole window, and
@@ -2572,21 +2573,26 @@ class Compiler(PresenceMixin):
                     *_item_site(item))
 
     def _warp_holds(self, clip, item: Item, span) -> bool:
-        """Whether a warp `clip` of a function's node holds the node from `item`'s suspension
-        (`span`) on: its interval (on a lagged group's clock, the group's) starts by the
-        suspension's start, as the tree proves (the item's own, one ordered before it, or a
-        start at the same instant) or the solved frames do where the solve was read. A
-        function's warp is not released (`released`: its geometry is not a followed
-        property), so once started it holds what it captured."""
+        """Whether a warp `clip` of a function's node holds the node over `item`'s suspension
+        (`span`): the item's own, or one written over the suspension's interval (a lagged
+        group's clock); else one that starts by the suspension's start, as the tree proves
+        (ordered before it, or a start at the same instant) or the solved frames do where
+        the solve was read, and, where it is released (an animation's warp of a function,
+        `released`; or a core warp written so), that the solved frames show lasting to the
+        suspension's end: from its end the node follows its function again."""
         if clip.interval is span:  # written over the suspension's own interval (a lagged group's clock)
             return True
         w = self.item_of.get(id(clip.interval))
-        if w is not None and (w is item or (id(w) in self.places and self._before(w, item))):
+        if w is item:
+            return True
+        frames = self._solved_pair(clip.interval, span)
+        if getattr(clip, "release", False):  # it holds nothing from its end: it must last the suspension out
+            return frames is not None and frames[0][0] <= frames[1][0] and frames[0][1] >= frames[1][1]
+        if w is not None and id(w) in self.places and self._before(w, item):
             return True
         if w is not None and (self.canonical(_Event(1.0, clip.interval, "start", w, 0))
                               == self.canonical(_Event(1.0, span, "start", item, 0))):
             return True
-        frames = self._solved_pair(clip.interval, span)
         return frames is not None and frames[0][0] <= frames[1][0]
 
     def _clip_meets(self, clip, item: Item, span) -> bool:

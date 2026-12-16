@@ -150,6 +150,47 @@ def test_a_change_placed_apart_from_the_suspension_is_not_refused(case) -> None:
     assert _wire(_scene(make))
 
 
+class _RawHold(Animation):
+    """Holds a node's geometry by a released identity warp of its own, beside the compiler."""
+
+    def emit(self, compiler, interval) -> None:
+        self.mobject.node.warp(lambda p, x, y: (x, y), during=interval, release=True)
+
+
+@pytest.mark.parametrize("warp", ["ApplyMatrix", "ApplyWave", "ApplyPointwiseFunction"])
+def test_a_warp_of_a_following_plot_is_released_as_manims_redraw_drops_it(warp) -> None:
+    """Manim redraws the plot from its function when the play ends: the warp shows while it
+    plays and is gone after, so its clip is released (from its end the plot follows again)."""
+    from palladion import ApplyPointwiseFunction, ApplyWave
+    from palladion.ir import schema_fb as fb
+    from palladion.timeline.tests.wiremodel import Model
+
+    def make(s, ax, a):
+        g = ax.plot(lambda x: a.get_value() * x ** 2, key="g")
+        s.add(g)
+        play = {"ApplyMatrix": lambda: ApplyMatrix(np.array([[1.0, 0.5], [0.0, 1.0]]), g),
+                "ApplyWave": lambda: ApplyWave(g),
+                "ApplyPointwiseFunction": lambda: ApplyPointwiseFunction(lambda p: p + np.array([1.0, 0.0, 0.0]), g)}
+        return Sequential(play[warp](), a.animate(run_time=1.0).set_value(2.0))
+
+    m = Model(_wire(_scene(make, axes=False)))
+    clips = m.clips(m.node("g"), fb.PropertyId.Geometry)
+    assert clips and all(c.release for c in clips)
+
+
+def test_a_released_warp_that_ends_before_the_play_does_not_hold_it() -> None:
+    """A warp that holds nothing from its end, ordered before the play, leaves the plot
+    following what it reads during the play: refused."""
+
+    def make(s, ax, a):
+        g = ax.plot(lambda x: a.get_value() * x ** 2, key="g")
+        s.add(g)
+        return Sequential(_RawHold(g, run_time=0.5), Parallel(Indicate(g, run_time=1.0),
+                                                              a.animate(run_time=1.0).set_value(2.0)))
+
+    _refusal(_scene(make))
+
+
 def test_a_change_the_solve_puts_after_the_play_is_not_refused(pld_ir_build) -> None:
     """On the default clock a play suspends the plot over its own run: a change of what it
     reads on another branch, which the solved frames put after that run, is not refused."""
