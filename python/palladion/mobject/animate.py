@@ -814,6 +814,14 @@ class LiveFamilyBox(ReadTarget):
     The emitted read is still just the ordinary node box."""
     family: object = None
 
+    # Read leaves are interned by value. Do not lose the family to an
+    # already-interned box of the same node, or merge two distinct lists.
+    def __eq__(self, other):
+        return isinstance(other, LiveFamilyBox) and self.family is other.family and super().__eq__(other)
+
+    def __hash__(self):
+        return hash((super().__hash__(), id(self.family)))
+
 
 class _View:
     """A handle as it is when the animation starts, whose edits are recorded."""
