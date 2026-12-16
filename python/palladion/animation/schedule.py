@@ -535,7 +535,9 @@ class Call:
     updater's key as `Run.entries` gives it (a handle's two updaters are two calls); `seq`, the
     call's place among every call of its frame, across all runs (`Schedule.frame_calls`);
     `maker`, under Manim's frame clock, the root child index of the body item that makes the
-    call (`calls.Record.maker`)."""
+    call (`calls.Record.maker`); `event`, for a call the script makes before the first play, its
+    event's place in the script (`_Event.n`), by which the bake knows the call made at the line
+    (`updaters.made_at_the_line`) or left pending, None for every other call."""
 
     dt: float | None
     bound: object
@@ -544,6 +546,7 @@ class Call:
     key: object = None
     seq: int = 0
     maker: int | None = None
+    event: int | None = None
 
     def __post_init__(self):
         if self.phase not in PHASES:
@@ -713,7 +716,7 @@ class Schedule:
             if e.kind == "add":
                 fns.append(e.fn) if e.index is None else fns.insert(e.index, e.fn)
                 if e.call:
-                    self._line_call(out, starting, h, e.fn, CALL_UPDATER, _takes_dt)
+                    self._line_call(out, starting, h, e.fn, CALL_UPDATER, _takes_dt, n)
             elif e.kind == "remove":
                 attached[id(h)] = [f for f in fns if not f == e.fn]
             elif e.kind == "clear":
@@ -723,15 +726,15 @@ class Schedule:
                 top = e.top if e.top is not None else h
                 for x, fn in _resume_calls(top, e.recursive, lambda x: x.submobjects,
                                            lambda x: list(attached.get(id(x), ()))):
-                    self._line_call(out, starting, x, fn, BODY_RESUME, _takes_dt)
+                    self._line_call(out, starting, x, fn, BODY_RESUME, _takes_dt, n)
         return out
 
-    def _line_call(self, out: list, starting: list, h, fn, phase: str, takes_dt) -> None:
+    def _line_call(self, out: list, starting: list, h, fn, phase: str, takes_dt, n: int) -> None:
         for r in starting:
             if r.handle is h:
                 for key, f, _ in r.entries:
                     if f is fn:
-                        out.append((r, Call(0.0 if takes_dt(fn) else None, h, phase, "before", key, len(out))))
+                        out.append((r, Call(0.0 if takes_dt(fn) else None, h, phase, "before", key, len(out), event=n)))
                         return
 
     def calls(self, run: Run, frame: int) -> list:

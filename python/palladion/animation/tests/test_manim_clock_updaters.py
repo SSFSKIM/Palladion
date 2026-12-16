@@ -533,3 +533,46 @@ def test_a_removal_with_nothing_attached_is_a_no_op_on_manims_clock(pld_ir, tmp_
     assert len(ev.frames) == len(base.frames) > 1
     for f in range(len(base.frames)):
         assert ev.prop("d", "translation", f) == base.prop("d", "translation", f), f
+
+
+def _drift(m, dt):  # traces: one dt step a frame
+    m.shift(P.RIGHT * dt)
+
+
+def _bouncing(state):  # does not trace (a branch on a position, state kept in Python)
+    def bounce(m, dt):
+        if m.get_x() > 0.25:
+            state["v"] = -abs(state["v"])
+        m.shift(P.RIGHT * state["v"] * dt)
+
+    return bounce
+
+
+def _mixed(with_bounce: bool):
+    d, e = P.Dot(), P.Dot(P.UP)
+    d.node.key, e.node.key = "d", "e"
+    e.add_updater(_drift)
+    if with_bounce:
+        d.add_updater(_bouncing({"v": 1.0}))
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d, e)
+    s.timeline = Sequential(Wait(0.3))
+    return s
+
+
+def test_a_scene_the_tracer_does_not_admit_bakes_whole_and_one_it_admits_is_refused(pld_ir, tmp_path):
+    """The two routes on Manim's clock, with the bake on as an author has it. One updater that
+    does not trace (the bounce) sends the whole scene to the stepped bake, which runs every
+    updater in CE's loop, the traceable drift with it: both dots have baked samples over the same
+    frames. Without the bounce the drift traces, and its run is refused by name (`clock_only`,
+    with the exact clock as the remedy): no traced run is served on that clock."""
+    s = _mixed(with_bounce=True)
+    got = bake.record(s)
+    moves = [t for t in got.tracks if t.prop == "translation"]
+    assert len({t.node for t in moves}) == 2 and len({t.frames for t in moves}) == 1
+    bake.provide(s, got)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert ev.prop("e", "translation", 3)[0] > 0.0  # the drift, run by the bake
+    with pytest.raises(UpdaterRefused, match=r"_drift.*attached to <Dot key='e'>.*" + EXACT) as err:
+        _mixed(with_bounce=False).to_wire()
+    assert err.value.clock_only is True

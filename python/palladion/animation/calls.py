@@ -240,7 +240,9 @@ class Record:
     golden writes them; `maker`, the root child index of the body item that makes the call (an
     `AddUpdater` with `call_updater`, a `ResumeUpdating`), None for a call no body item makes;
     `occ`, which attachment of `fn` on the object it is, counting the equal functions before it in
-    Manim's list (a function attached twice is called twice, once as each)."""
+    Manim's list (a function attached twice is called twice, once as each); `event`, for a call
+    the script makes before the first play, its event's place in the script (`_Event.n`, the
+    `n` of `updaters.made_at_the_line` and `Pending`), None for every other call."""
 
     frame: int
     at: int
@@ -254,6 +256,7 @@ class Record:
     role: str
     maker: int | None = None
     occ: int = 0
+    event: int | None = None
 
 
 class _Trace:
@@ -280,7 +283,8 @@ class _Trace:
                 self.uncovered.append(rec)
                 continue
             out = self.frames.setdefault(rec.frame, [])
-            out.append((run, Call(rec.dt, rec.bound, rec.phase, rec.side, keys[rec.occ], len(out), rec.maker)))
+            out.append((run, Call(rec.dt, rec.bound, rec.phase, rec.side, keys[rec.occ], len(out), rec.maker,
+                                   rec.event)))
 
     def _range(self, run) -> tuple[int, int]:
         def index(pt) -> int:
@@ -372,6 +376,7 @@ class _Loop:
         self.at = 0
         self.item = -0.5
         self.maker = None  # the root child index of the body item being run (`body`)
+        self.line_event = None  # the script's event being applied before the first play (`start`)
         self.phase, self.side = None, None
         self.ups: dict = {}  # id(object) -> its updaters in Manim's list order
         self.susp: dict = {}  # id(object) -> Manim's `updating_suspended`
@@ -404,6 +409,7 @@ class _Loop:
         resumed: set = set()
         for n, _, h, e in evs:
             fns = self.ups[id(h)]
+            self.line_event = n
             if e.kind == "add":
                 fns.append(e.fn) if e.index is None else fns.insert(e.index, e.fn)
                 if e.call:
@@ -425,7 +431,7 @@ class _Loop:
                 else:  # `resume_updating(recursive=False)`: `update(dt=0, recursive=False)`
                     self.susp.pop(id(top), None)
                     self.update(top, 0.0, recursive=False)
-        self.phase, self.side = None, None
+        self.phase, self.side, self.line_event = None, None, None
 
     def members(self, obj) -> tuple:
         return tuple(self.sl.submobjects(obj))
@@ -434,7 +440,8 @@ class _Loop:
         from .updaters import _takes_dt
 
         self.records.append(Record(self.frame, self.at, self.phase, self.side, handle, fn, bound,
-                                   float(dt) if _takes_dt(fn) else None, self.item, role, self.maker, occ))
+                                   float(dt) if _takes_dt(fn) else None, self.item, role, self.maker, occ,
+                                   self.line_event))
 
     def update(self, obj, dt: float, recursive: bool = True) -> None:
         """Manim's `Mobject.update(dt, recursive)` on an object: its updaters in list order
