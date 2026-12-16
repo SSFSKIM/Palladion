@@ -92,8 +92,10 @@ fn environment(env: &str) -> Result<Env, TsError> {
 }
 
 /// The source as it is read: a space where a marker ends a control word, which the source
-/// would otherwise continue (`\quad` then a marker then `cofactors`). `ins` holds the
-/// source offsets of the spaces.
+/// would otherwise continue (`\quad` then a marker then `cofactors`), and where a marker
+/// parts two `$` (`Tex("$a$", "$b$")`), which would otherwise read as `$$`. `ins` holds
+/// the source offsets of the spaces; such a space is no glue (`inserted`), as TeX's
+/// `\special` is none.
 struct Prepared {
     text: String,
     ins: Vec<u32>,
@@ -127,6 +129,13 @@ impl Prepared {
                     continue;
                 }
                 b'\\' => i += 1,
+                // a marker between two dollars: each closes or opens its own formula, as
+                // the `\special` between them makes them in TeX, never one `$$`
+                b'$' if b.get(i + 1) == Some(&b'$') && markers.binary_search(&((i + 1) as u32)).is_ok() => {
+                    if ins.last() != Some(&((i + 1) as u32)) {
+                        ins.push((i + 1) as u32);
+                    }
+                }
                 _ => {}
             }
             i += 1;
@@ -152,6 +161,12 @@ impl Prepared {
     /// A source offset (a marker) as a read offset, before any space inserted there.
     fn read(&self, m: u32) -> u32 {
         m + self.ins.partition_point(|&q| q < m) as u32
+    }
+
+    /// Whether read range `r` is exactly one space this reading inserted: a marker's,
+    /// which sets no glue.
+    fn inserted(&self, r: (u32, u32)) -> bool {
+        r.1 == r.0 + 1 && self.ins.iter().enumerate().any(|(k, &m)| m + k as u32 == r.0)
     }
 }
 
@@ -741,7 +756,7 @@ impl Ctx<'_> {
             }
             match kind {
                 K::TokenWhiteSpace | K::TokenLineBreak => {
-                    if self.skip_next_space {
+                    if self.skip_next_space || self.read.inserted(self.range(&elem)) {
                         continue;
                     }
                     let had = c.newlines;

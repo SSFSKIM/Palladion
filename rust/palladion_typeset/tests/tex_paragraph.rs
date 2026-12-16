@@ -119,6 +119,22 @@ fn a_marker_ends_a_control_word() {
     assert!(typeset_batch(&[Request::Tex(TexRequest { source: src, environment: "center", markers: &[] })]).results[0].is_err());
 }
 
+/// A marker between two formulas parts their dollars, as Manim's `\special` does:
+/// `Tex("$\pi$", "$x$")` is two inline formulas with nothing between them, not `$$`
+/// (display mathematics, which a Tex paragraph refuses), and no space either.
+#[test]
+fn a_marker_parts_two_dollars() {
+    let src = r"$\pi$$x$";
+    assert!(typeset_batch(&[Request::Tex(TexRequest { source: src, environment: "center", markers: &[] })]).results[0].is_err());
+    let (c, _) = tex_in(src, "center", &[0, 5, 8]);
+    let (pi, _) = tex_in(r"$\pi$", "center", &[]);
+    let (x, _) = tex_in(r"$x$", "center", &[]);
+    assert_eq!(c.items.len(), 2);
+    assert_eq!((c.items[0].source, c.items[1].source), ((1, 4), (6, 7)));
+    assert!(close(c.items[1].transform[4], pi.width, 1e-6), "x at {} after pi's {}", c.items[1].transform[4], pi.width);
+    assert!(close(c.width, pi.width + x.width, 1e-6), "width {}", c.width);
+}
+
 /// A lone relation between runs of text is its own math list: no math space around it.
 /// LaTeX's `\hbox{2. exchange rows $\Rightarrow$ sign flips}` is 129.91685pt; the space
 /// after the full stop is the sentence's (4.44444pt), around the arrow the interword
