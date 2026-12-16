@@ -65,8 +65,10 @@ struct Cdf {
         return .5*sq(w)/(t*sqrt(t)*(f(R)-f(-R)));
     }
 };
+struct NoScreen {bool operator()(V)const{return false;}};
+template<class Screen=NoScreen>
 V sample(const Mesh& world,const Site& s,const vector<Trap>* visible,int n,
-         unsigned seed,Meter& m,bool residual) {
+         unsigned seed,Meter& m,bool residual,Screen blocked={}) {
     if(visible&&visible->empty())return {};
     V result,peak=mirror(s);
     Cdf x{peak.x,2*s.alpha*H};
@@ -82,6 +84,7 @@ V sample(const Mesh& world,const Site& s,const vector<Trap>* visible,int n,
             double a=j?x.inverse(u):R*(2*u-1);
             Cdf y=cond(a);
             V l{a,j?y.inverse(v):R*(2*v-1),H};
+            if(blocked(l))continue;
             if(visible) {
                 bool hit=false;
                 for(auto& r:*visible){++m.lookups;if(r.inside(l)){hit=true;break;}}
@@ -105,7 +108,7 @@ V reference(const Mesh& world,const Site& s,int n) {
     vector<Span> cuts;
     constexpr double node[]={.1834346424956498,.525532409916329,.7966664774136267,.9602898564975363};
     constexpr double weight[]={.362683783378362,.3137066458778873,.2223810344533745,.1012285362903763};
-    int axis=(n==512); // coarse check cuts along the other axis
+    int axis=(n==512||n==4096); // coarse check cuts along the other axis
     for(int i=0;i<n;i++) {
         double x=R*(2*(i+.5)/n-1);
         cuts.clear();
@@ -114,7 +117,7 @@ V reference(const Mesh& world,const Site& s,int n) {
         double cursor=-R;
         auto add=[&](double y){
             if(y<=cursor)return;
-            int parts=max(1,int(ceil((y-cursor)/((axis?2.5:1.25)*s.alpha*H))));
+            int parts=max(1,int(ceil((y-cursor)/((n==512?2.5:1.25)*s.alpha*H))));
             double h=(y-cursor)/(2*parts);
             for(int j=0;j<parts;j++) for(int k=0;k<4;k++) for(int sign:{-1,1}) {
                 V l{x,cursor+h*(2*j+1+sign*node[k]),H};

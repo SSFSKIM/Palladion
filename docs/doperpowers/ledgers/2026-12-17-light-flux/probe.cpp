@@ -4,7 +4,7 @@
 #include "integral.h"
 constexpr int frames=12,N=15,reps=32;
 V receiver(int i) {return {2.09+.25*(i%5),-.46+.46*(i/5),0};}
-Mesh frame(int f,bool grid) {
+Mesh frame(int f,bool grid,int shift=0) {
     Mesh world;
     double t=f/(frames-1.);
     for(auto face:mesh({true,180+55*t},true)) {
@@ -15,7 +15,7 @@ Mesh frame(int f,bool grid) {
         double angle=b?1.51:.043;
         V n{cos(angle),sin(angle),0},v{-n.y,n.x,0};
         for(int j=-15;j<=15;j++)
-            world.quad(V{1.6,0,1.65+.72*b}+n*(.148*j+.074*t)-v*3,n*.023,v*6);
+            world.quad(V{1.6,0,1.65+.72*b}+n*(.148*j+.074*(t+shift/(frames-1.)))-v*3,n*.023,v*6);
     }
     world.finish();
     return world;
@@ -165,10 +165,13 @@ void run(bool grid) {
     primary.print("primary");point.print("point64");resid.print("flux+16");
     cout<<setprecision(7)<<flush;
 }
+#include "outline.h"
+#include "revision.h"
 int main(int argc,char**argv) {
     if(argc!=2)return 2;
     string mode=argv[1];
     cout<<fixed<<setprecision(7);
+    if(mode=="revision"||mode=="omit")return revision(mode=="omit");
     if(mode=="check"||mode=="winding"||mode=="flux"||mode=="residual"){
         try{return checks(mode);}
         catch(const runtime_error& e){cerr<<e.what()<<"\n";return 1;}
