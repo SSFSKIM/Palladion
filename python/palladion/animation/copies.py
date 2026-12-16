@@ -209,6 +209,17 @@ def carries(name: str, kind: str):
 
 # -- the births --------------------------------------------------------------------------------
 
+def _given(model):
+    """The object Manim's target is, for a class given one: `TransformFromCopy(source, target)` is
+    `Transform(target, source)` (transform.py:310), so its target, the object `target_copy`
+    copies, is the source, where the SDK's item holds it as `mobject`."""
+    from palladion.timeline.animation import played
+
+    if model.item is not None and LC.manim_name(model.item) == "TransformFromCopy":
+        return played(model.item).mobject
+    return calls._Loop._target(model)
+
+
 @dataclass(frozen=True, eq=False)
 class CopyBirth:
     """One member of one copy a play makes (Manim's `Mobject.copy` of the object's family).
@@ -398,7 +409,7 @@ class _Replay(calls._Loop):
                                    "target", b.suspended, b.attached, reads, recorded)
                        for b in self._made.get((id(a), "target"), ())]
             elif how == "given":
-                target = self._target(a.model)
+                target = _given(a.model)
                 out = [] if target is None else self._walk(a, target, "given", kind, attribute, "target", reads,
                                                            recorded)
             else:
