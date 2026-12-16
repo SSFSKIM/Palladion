@@ -536,6 +536,7 @@ void test(const Case& scene) {
     cout<<flush;
 }
 #include "select.h"
+#include "guide.h"
 } // namespace
 
 int main(int argc,char** argv) {
@@ -545,6 +546,8 @@ int main(int argc,char** argv) {
     if(cmd=="bounded-check") return boundedControls();
     if(cmd=="select-check") return selectiveCheck();
     if(cmd=="select") return selectiveRun();
+    if(cmd=="guide-check") return guideCheck();
+    if(cmd=="guide") return guideRun();
     if(cmd=="compact") {
         auto reduced=makeCase("washer",false,true);
         auto original=makeCase("washer");

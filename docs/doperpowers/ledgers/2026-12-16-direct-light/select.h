@@ -99,6 +99,19 @@ struct Select {
             V at=p+(light-p)*(f.z/H);
             if(abs(dot(at,f.tangent()))>f.half) continue;
             double q=dot(at,f.normal());
+            // A lattice is a hint, not a contract. A checked bracket also
+            // handles nonperiodic positions and roundoff at the endpoints.
+            if(f.bars.size()>=3){
+                int n=f.bars.size();
+                double step=f.bars[1].first-f.bars[0].first;
+                int j=int(clamp(floor((q-f.bars[0].first)/step),0.,double(n-1)));
+                w.comparisons+=2;
+                if(q>=f.bars[j].first && (j==n-1 || q<f.bars[j+1].first)){
+                    w.comparisons++;
+                    if(q<=f.bars[j].second) return true;
+                    continue;
+                }
+            }
             auto it=lower_bound(f.bars.begin(),f.bars.end(),q,
                 [&](Span s,double x){w.comparisons++;return s.second<x;});
             if(it!=f.bars.end() && it->first<=q) return true;
