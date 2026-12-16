@@ -64,7 +64,7 @@ void print_calibration_fit(const std::string& name, std::size_t points, const ch
   for (const std::string& l : c.lines) std::printf("calibrate-expr fit %s %s\n", name.c_str(), l.c_str());
   std::string row, forms;
   for (const check::TermFit& t : c.fit) {
-    row += (row.empty() ? "" : " ") + t.name + "=" + std::to_string(t.envelope_ps) + (t.fitted ? "" : "(unfitted)") +
+    row += (row.empty() ? "" : " ") + t.name + "_fs=" + std::to_string(t.envelope_fs) + (t.fitted ? "" : "(unfitted)") +
            (t.calibrated ? "" : "(provisional" + (t.note.empty() ? std::string() : ": " + t.note) + ")");
     if (t.raised_from_ps)
       std::printf("calibrate-expr raise %s term=%s from_ps=%.3f to_ps=%.3f\n", name.c_str(), t.name.c_str(),

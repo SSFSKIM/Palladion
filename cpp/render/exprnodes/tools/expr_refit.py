@@ -11,9 +11,11 @@ every term. Columns, as N3's lowering charges a chunk of k units (min(total, k x
   every pass:   fixed x the declared dispatches (kDispatches: 1, 1, 1, fused), unit x k;
   evaluate:     kEvaluations, min(samples x steps x ops, k x 64 x ops); kDepth, 1 x ops (total = worst, per dispatch);
   flags:        kSeamScan, min(seam words x steps x 64 x seam words, k x 64 x seam words).
-A loop term (operations, depth, scan) that comes out at 0 leaves its pass Provisional. Every positive term is rounded up
-after the headroom; a term under a thousandth of a picosecond is dropped only where the row still covers every median.
-The integer row is then checked, through estimate() (cost.cpp's estimate_ps, the totals, mirrored with single_ps;
+A loop term (operations, depth, scan) that comes out at 0 leaves its pass Provisional. The row is in femtoseconds (N3's
+Cost::Fs): every positive term is rounded up to a whole femtosecond after the headroom, and a term the solver left under
+a thousandth of a picosecond is dropped only where the row still covers every median. The integer row is then checked,
+through estimate() (cost.cpp's estimate_ps, the totals summed in femtoseconds and rounded up once to picoseconds, mirrored
+with single_ps;
 estimate_cases.txt pins both,
 checked by cost_test.cpp and test_expr_refit.py), against every key's median; a row that misses one is refused.
 Every line names its form (`form`), and only a fused log is fitted: the separate form's rows price nothing (the table
@@ -22,7 +24,7 @@ rectangle to kSeparateDispatches, which no declared count matches.
 Refuses: a line of no form, or of a form other than fused; an ineligible line (a trace device's or a validated run's timings); a key on other than 7 samples, or whose
 logged median is not its samples' (the middle of the 7); fewer than two sweeps, sweeps whose (evaluator, point, pass,
 chunk) keys differ or repeat, or a key count other than the producer's sweep_manifest_keys. Prints one JSON row per
-evaluator, in cost.h's Coefficients fields, and per pass the keys that bind the envelope.
+evaluator, in cost.h's Coefficients fields (femtoseconds), and per pass the keys that bind the envelope.
 
 Not part of any gate job; its test is test_expr_refit.py beside it (python3 -m pytest cpp/render/exprnodes/tools).
 """
@@ -110,26 +112,31 @@ def columns(r):
 
 
 def charged(row, r, times):
-    """cost.cpp's charged(): the fixed term and the per-dispatch depth `times` times, the rest once."""
+    """cost.cpp's charged(), in femtoseconds: the fixed term and the per-dispatch depth `times` times, the rest once."""
     p, k, ops, s, st = r["pass"], r["k"], r["operations"], r["seam_words"], r["steps"]
     count = r["u"] * r["v"]
-    t = times * row["dispatch_ps"][p] + row["group_ps"][p] * k
+    t = times * row["dispatch_fs"][p] + row["group_fs"][p] * k
     if p == 0:
-        t += row["operation_ps"] * min(count * st * ops, k * GROUP * ops)
-        t += times * row["latency_ps"] * min(max(1, ops), k * max(1, ops))
+        t += row["operation_fs"] * min(count * st * ops, k * GROUP * ops)
+        t += times * row["latency_fs"] * min(max(1, ops), k * max(1, ops))
     if p == 2:
-        t += row["scan_ps"] * min(s * st * GROUP * s, k * GROUP * s)
+        t += row["scan_fs"] * min(s * st * GROUP * s, k * GROUP * s)
     return t
+
+
+def ps(fs):
+    """Femtoseconds rounded up once to whole picoseconds, as the lowering rounds a summed estimate."""
+    return -(-fs // 1000)
 
 
 def estimate(row, r):
     """cost.cpp's estimate_ps (PassCut::at, PassSite::estimate_ps): every dispatch of the chunk's record call."""
-    return charged(row, r, DISPATCHES[r["pass"]])
+    return ps(charged(row, r, DISPATCHES[r["pass"]]))
 
 
 def single(row, r):
     """cost.cpp's single_ps (PassCut::single): one dispatch, what the bound holds to dispatch_ns."""
-    return charged(row, r, 1)
+    return ps(charged(row, r, 1))
 
 
 def envelope(X, y):
@@ -141,12 +148,13 @@ def envelope(X, y):
     return res.x / scale
 
 
-FIELDS = {"dispatch": "dispatch_ps", "group": "group_ps", "operation": "operation_ps", "latency": "latency_ps",
-          "scan": "scan_ps"}
+FIELDS = {"dispatch": "dispatch_fs", "group": "group_fs", "operation": "operation_fs", "latency": "latency_fs",
+          "scan": "scan_fs"}
+PER_PASS = ("dispatch_fs", "group_fs")
 
 
 def put(row, p, t, v):
-    if FIELDS[t] in ("dispatch_ps", "group_ps"):
+    if FIELDS[t] in PER_PASS:
         row[FIELDS[t]][p] = v
     else:
         row[FIELDS[t]] = v
@@ -159,8 +167,8 @@ def covers(row, R):
 def refit(rows):
     out = {}
     for ev in sorted({r["evaluator"] for r in rows}):
-        row = {"evaluator": ev, "dispatch_ps": [0, 0, 0], "group_ps": [0, 0, 0], "operation_ps": 0, "latency_ps": 0,
-               "scan_ps": 0, "provenance": ["", "", ""], "headroom": HEADROOM, "keys": [0, 0, 0], "binding": [[], [], []]}
+        row = {"evaluator": ev, "dispatch_fs": [0, 0, 0], "group_fs": [0, 0, 0], "operation_fs": 0, "latency_fs": 0,
+               "scan_fs": 0, "provenance": ["", "", ""], "headroom": HEADROOM, "keys": [0, 0, 0], "binding": [[], [], []]}
         for p in (0, 1, 2):
             R = [r for r in rows if r["evaluator"] == ev and r["pass"] == p]
             if not R:
@@ -168,13 +176,13 @@ def refit(rows):
             X = np.array([columns(r) for r in R], float)
             y = np.array([float(r["median_ps"]) for r in R])
             env = envelope(X, y)
-            # Every positive term rounded up after the headroom.
+            # Every positive term (the envelope is in picoseconds) rounded up to a whole femtosecond after the headroom.
             for t, v in zip(TERMS[p], env):
-                put(row, p, t, int(math.ceil(v * HEADROOM)) if v > 0 else 0)
+                put(row, p, t, int(math.ceil(v * HEADROOM * 1000)) if v > 0 else 0)
             # A term the solver left under a thousandth of a picosecond is dropped only where coverage survives.
             for t, v in zip(TERMS[p], env):
                 if 0 < v < 1e-3:
-                    kept = row[FIELDS[t]][p] if FIELDS[t] in ("dispatch_ps", "group_ps") else row[FIELDS[t]]
+                    kept = row[FIELDS[t]][p] if FIELDS[t] in PER_PASS else row[FIELDS[t]]
                     put(row, p, t, 0)
                     if not covers(row, R):
                         put(row, p, t, kept)
@@ -185,7 +193,7 @@ def refit(rows):
                 raise Refused(f"{ev} {PASSES[p]}: the row estimates {estimate(row, r)} ps under the median "
                               f"{r['median_ps']} ps of {r['sweep_raw']} chunk {r['chunk']} ({len(short)} keys)")
             zero = [t for t in TERMS[p] if t in LOOP_TERMS
-                    and (row[FIELDS[t]] if FIELDS[t] not in ("dispatch_ps", "group_ps") else row[FIELDS[t]][p]) == 0]
+                    and (row[FIELDS[t]] if FIELDS[t] not in PER_PASS else row[FIELDS[t]][p]) == 0]
             row["provenance"][p] = "Provisional (zero-priced: " + ", ".join(zero) + ")" if zero else "eligible for Calibrated"
             row["keys"][p] = len(R)
             pred = X @ env

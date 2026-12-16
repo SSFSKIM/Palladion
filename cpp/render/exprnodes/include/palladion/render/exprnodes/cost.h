@@ -48,7 +48,7 @@ inline constexpr char kSeamScan[] = "expr.seam_scan";
 // The deepest thread's work (the evaluate pass): a dispatch lasts at least as long as its deepest thread, whatever its
 // unit count, so each dispatch is charged the surface's operations once at every chunk size (total = worst = the
 // evaluator's operations a sample, Count::per_dispatch: once where one dispatch is held to the bound, Cost::dispatches
-// times in totals). Priced at Coefficients::latency_ps.
+// times in totals). Priced at Coefficients::latency_fs.
 inline constexpr char kDepth[] = "expr.depth_operations";
 
 /// How fix-up and flags are recorded (the evaluate pass is fused in both): Fused, one dispatch a chunk (production);
@@ -65,16 +65,18 @@ constexpr std::uint32_t dispatches_of(Pass p, Form f) {
   return f == Form::Fused ? kDispatches[int(p)] : kSeparateDispatches[int(p)];
 }
 
-/// A row of coefficients, picoseconds.
+/// A row of coefficients, femtoseconds (graph::Cost::Fs, N3's terms): only a summed dispatch or chunk is ceiled to whole
+/// picoseconds (PassCut::at, single), so a fitted figure keeps its own value below a picosecond.
 struct Coefficients {
   using Provenance = graph::Cost::Provenance;
-  std::uint64_t dispatch_ps[3] = {0, 0, 0};  // fixed, per dispatch, by Pass
-  std::uint64_t group_ps[3] = {0, 0, 0};     // per unit (one workgroup of one step), by Pass
-  std::uint64_t operation_ps = 0;            // per sample-operation of the evaluate pass (kEvaluations)
-  std::uint64_t scan_ps = 0;                 // per seam word a copy thread reads, in the flags pass (kSeamScan)
-  std::uint64_t latency_ps = 0;              // per operation of the deepest thread, once a dispatch (kDepth)
+  using Fs = graph::Cost::Fs;
+  Fs dispatch_fs[3];  // fixed, per dispatch, by Pass
+  Fs group_fs[3];     // per unit (one workgroup of one step), by Pass
+  Fs operation_fs;    // per sample-operation of the evaluate pass (kEvaluations)
+  Fs scan_fs;         // per seam word a copy thread reads, in the flags pass (kSeamScan)
+  Fs latency_fs;      // per operation of the deepest thread, once a dispatch (kDepth)
   Provenance provenance[3] = {Provenance::Provisional, Provenance::Provisional, Provenance::Provisional};  // by Pass
-  const char* name = "";                     // a fixture row's name, printed where it is used ("" for the table's)
+  const char* name = "";  // a fixture row's name, printed where it is used ("" for the table's)
   bool operator==(const Coefficients&) const = default;
 };
 

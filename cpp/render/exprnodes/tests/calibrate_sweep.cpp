@@ -75,7 +75,7 @@ check::RunExecution execute_runs(FrameSetup& f, const std::string& name) {
 
 Coefficients design_rows(gpu::DeviceClass cls, Evaluator ev) {
   Coefficients c = provisional_coefficients(ev);
-  if (cls == gpu::DeviceClass::AppleTile) c.scan_ps = kDesignAppleScanPs;
+  if (cls == gpu::DeviceClass::AppleTile) c.scan_fs = Coefficients::Fs::fs(kDesignAppleScanPs * 1000);
   return c;
 }
 
@@ -88,7 +88,7 @@ namespace {
 Options calibration_options(Form form) {
   Coefficients unit_fixture;
   unit_fixture.name = "calibrate: one microsecond a unit";
-  for (int p = 0; p < 3; ++p) unit_fixture.group_ps[p] = 1'000'000;
+  for (int p = 0; p < 3; ++p) unit_fixture.group_fs[p] = Coefficients::Fs::fs(1'000'000'000);
   Options o;
   o.coefficients = unit_fixture;
   o.form = form;
@@ -147,7 +147,7 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
     // Whether a shape is tiny (kTinyRunPs): its K = 8 run, `units` and `dispatches` a chunk, by the table but the fixed
     // term, each dispatch at kNominalDispatchPs.
     Coefficients unfixed = table;
-    for (auto& f : unfixed.dispatch_ps) f = 0;
+    for (auto& f : unfixed.dispatch_fs) f = {};
     const auto tiny = [&](Pass p, const StreamsLayout& l8, std::uint64_t ops, std::uint64_t units, std::uint32_t dispatches) {
       const std::uint64_t K = 8;
       const std::uint64_t run =

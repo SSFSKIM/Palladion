@@ -289,7 +289,7 @@ TEST(ExprNode, EachChunkIsOneDispatchCoveringItsUnitsOnce) {
         unit.name = "one microsecond a unit";
         // Cut: one microsecond a unit, dispatch_ns the chunk's units in microseconds. Uncut: a picosecond a unit, so no
         // class's default bound cuts the axis.
-        for (int p = 0; p < 3; ++p) unit.group_ps[p] = k.chunk ? 1'000'000 : 1;
+        for (int p = 0; p < 3; ++p) unit.group_fs[p] = Coefficients::Fs::fs(k.chunk ? 1'000'000'000 : 1'000);
         o.coefficients = unit;
         std::mutex lock;  // the observer and N3's recorded count are told on the recording threads
         std::map<std::pair<int, std::uint32_t>, int> units;  // (pass, unit) -> times dispatched
@@ -545,7 +545,8 @@ TEST(ExprNode, ATapeUnderTheBoundInOneDispatchIsAdmitted) {
   const auto counts = counts_of(l, s->tape_operations);
   const std::uint64_t bound = graph::kAppleTileDispatchNs * 1000;
   const std::uint64_t one = single_ps(Pass::Evaluate, c, counts, l, 1);
-  const std::uint64_t former = one + 2 * c.dispatch_ps[int(Pass::Evaluate)];  // three fixed terms, one depth
+  // Three fixed terms, one depth (the fixed term in picoseconds, rounded up).
+  const std::uint64_t former = one + 2 * ((c.dispatch_fs[int(Pass::Evaluate)].value() + 999) / 1000);
   std::printf("{\"boundary_tape_operations\": %llu, \"single_ms\": %.3f, \"former_ms\": %.3f, \"totals_ms\": %.3f}\n",
               (unsigned long long)s->tape_operations, double(one) / 1e9, double(former) / 1e9,
               double(estimate_ps(Pass::Evaluate, c, counts, l, 1)) / 1e9);
@@ -574,7 +575,7 @@ TEST(ExprNode, TheLoweringReadsTheDeclaration) {
       Options o;
       Coefficients c;
       c.name = "over the bound whole";
-      for (int p = 0; p < 3; ++p) c.dispatch_ps[p] = 100'000, c.group_ps[p] = 150'000;
+      for (int p = 0; p < 3; ++p) c.dispatch_fs[p] = Coefficients::Fs::fs(100'000'000), c.group_fs[p] = Coefficients::Fs::fs(150'000'000);
       o.coefficients = c;
       std::map<int, std::uint64_t> units;
       o.observe = [&](Pass p, const Options::Dispatched& d) { units[int(p)] += d.push.unit_end - d.push.unit_base; };
@@ -592,7 +593,7 @@ TEST(ExprNode, TheLoweringReadsTheDeclaration) {
       Options o;
       Coefficients c;
       c.name = "over the bound at its finest chunk";
-      c.group_ps[0] = 2'000'000;
+      c.group_fs[0] = Coefficients::Fs::fs(2'000'000'000);
       o.coefficients = c;
       FrameSetup f(*dev, tape_registry(o), w.d, w.pkg, w.res, 1, Answer::Keep, {}, tuning);
       ASSERT_TRUE(f.error.empty()) << f.error;

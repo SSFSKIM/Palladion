@@ -102,9 +102,11 @@ TEST(ExprProvisional, TheTableBoundsTodaysRecordAndEveryFinestChunkFits) {
       const std::uint64_t evals = p == Pass::Evaluate ? std::uint64_t(l.count) * n : 0;
       const std::uint64_t scans = p == Pass::Flags ? 64ull * l.seam_words * l.seam_words : 0;
       const auto estimate = [&](const Coefficients& k, double* fixed_unit, double* depth) {
-        *fixed_unit = double(dispatches * k.dispatch_ps[int(p)] + k.group_ps[int(p)] * e);
-        *depth = p == Pass::Evaluate ? double(dispatches) * double(k.latency_ps) * double(n) : 0;
-        return *fixed_unit + *depth + double(k.operation_ps) * double(evals) + double(k.scan_ps) * double(scans);
+        // In picoseconds, from the rows' femtoseconds.
+        const auto ps = [](Coefficients::Fs f) { return double(f.value()) / 1000; };
+        *fixed_unit = double(dispatches) * ps(k.dispatch_fs[int(p)]) + ps(k.group_fs[int(p)]) * double(e);
+        *depth = p == Pass::Evaluate ? double(dispatches) * ps(k.latency_fs) * double(n) : 0;
+        return *fixed_unit + *depth + ps(k.operation_fs) * double(evals) + ps(k.scan_fs) * double(scans);
       };
       const double measured = r.ms[int(p)] * 1e9;
       double fixed_unit = 0, depth = 0;

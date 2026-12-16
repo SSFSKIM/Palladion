@@ -1,6 +1,7 @@
 #include "palladion/render/exprnodes/cost.h"
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -47,18 +48,20 @@ Coefficients provisional_coefficients(Evaluator ev) {
   //     dispatch_ns, Cost::dispatches (1, fused) depths in totals (plan cost, the time rule, PassSite::estimate_ps).
   // The record holds one step and no chunk; the mini's sweep (grid, steps, operations, two chunk sizes) replaces these.
   // vulkan_core holds no bound unless a test sets dispatch_ns; its rows are the same figures.
+  // The figures were set in whole picoseconds; held in femtoseconds (N3's Cost::Fs), each exactly 1,000 times.
+  using Fs = graph::Cost::Fs;
   Coefficients c;
-  c.dispatch_ps[int(Pass::Evaluate)] = ev == Evaluator::Tape ? 130'000'000 : 25'000'000;
+  c.dispatch_fs[int(Pass::Evaluate)] = Fs::fs(ev == Evaluator::Tape ? 130'000'000'000 : 25'000'000'000);
   // Fix-up's and flags' fixed figures are the separate form's two dispatches' (main and seam), charged once a fused
   // chunk: an upper bound on one dispatch until the fused re-sit measures it.
-  c.dispatch_ps[int(Pass::Fixup)] = 100'000'000;
-  c.dispatch_ps[int(Pass::Flags)] = 10'000'000;
-  c.group_ps[int(Pass::Evaluate)] = 24'000;
-  c.group_ps[int(Pass::Fixup)] = 16'000;
-  c.group_ps[int(Pass::Flags)] = 8'000;
-  c.operation_ps = ev == Evaluator::Tape ? 320 : 10;
-  c.scan_ps = 2'000;
-  c.latency_ps = ev == Evaluator::Tape ? 850'000 : 8'000;
+  c.dispatch_fs[int(Pass::Fixup)] = Fs::fs(100'000'000'000);
+  c.dispatch_fs[int(Pass::Flags)] = Fs::fs(10'000'000'000);
+  c.group_fs[int(Pass::Evaluate)] = Fs::fs(24'000'000);
+  c.group_fs[int(Pass::Fixup)] = Fs::fs(16'000'000);
+  c.group_fs[int(Pass::Flags)] = Fs::fs(8'000'000);
+  c.operation_fs = Fs::fs(ev == Evaluator::Tape ? 320'000 : 10'000);
+  c.scan_fs = Fs::fs(2'000'000);
+  c.latency_fs = Fs::fs(ev == Evaluator::Tape ? 850'000'000 : 8'000'000);
   // N3's Cost::provenance: no sweep has calibrated these (by Pass; the default).
   return c;
 }
@@ -88,23 +91,26 @@ Coefficients sitting_125436_rows(Evaluator ev) {
   // units a chunk (and for flags, expr.seam_scan 256 to 802,880 a chunk); nothing here enforces that yet: N3's
   // out-of-range line, its next row, lands before any consumer schedules on these rows. The evaluate rows stay
   // provisional: the sitting's evaluate terms carry the wake and are written nowhere. Withdrawn with the fused form.
+  // Measured and written in whole picoseconds (the refit then rounded each term up to one); held in femtoseconds, each
+  // exactly 1,000 times its picosecond figure, its record unchanged.
+  using Fs = graph::Cost::Fs;
   if (ev == Evaluator::Tape) {
     // tape.fixup: 0 of 28 pairs disagree; B 4375 ns from the tiny shapes' empty median, over-charge 0.
-    c.dispatch_ps[int(Pass::Fixup)] = 9'394'253;  // raised from 4,270,115 to 8,540,230 ps, + 10%
-    c.group_ps[int(Pass::Fixup)] = 14'991;
+    c.dispatch_fs[int(Pass::Fixup)] = Fs::fs(9'394'253'000);  // raised from 4,270,115 to 8,540,230 ps, + 10%
+    c.group_fs[int(Pass::Fixup)] = Fs::fs(14'991'000);
     // tape.flags: 5 of 28 pairs disagree, a sweep whose shapes sit near the timer's noise: each point at its larger
     // pass, judged by the sitting. B 4375 ns from the tiny shapes' empty median, over-charge 0.
-    c.dispatch_ps[int(Pass::Flags)] = 5'982'755;  // raised from 2,719,434 to 5,438,868 ps, + 10%
-    c.group_ps[int(Pass::Flags)] = 703;
-    c.scan_ps = 24;
+    c.dispatch_fs[int(Pass::Flags)] = Fs::fs(5'982'755'000);  // raised from 2,719,434 to 5,438,868 ps, + 10%
+    c.group_fs[int(Pass::Flags)] = Fs::fs(703'000);
+    c.scan_fs = Fs::fs(24'000);
   } else {
     // kernel.fixup: 1 of 28 pairs disagree; B 4017 ns from a qualifying intercept, over-charge 254 ns.
-    c.dispatch_ps[int(Pass::Fixup)] = 11'618'040;  // raised from 5,280,927 to 10,561,854 ps, + 10%
-    c.group_ps[int(Pass::Fixup)] = 9'697;
+    c.dispatch_fs[int(Pass::Fixup)] = Fs::fs(11'618'040'000);  // raised from 5,280,927 to 10,561,854 ps, + 10%
+    c.group_fs[int(Pass::Fixup)] = Fs::fs(9'697'000);
     // kernel.flags: 1 of 28 pairs disagree; B 3590 ns from a qualifying intercept, over-charge 681 ns.
-    c.dispatch_ps[int(Pass::Flags)] = 5'927'001;  // raised from 2,694,091 to 5,388,182 ps, + 10%
-    c.group_ps[int(Pass::Flags)] = 2'192;
-    c.scan_ps = 19;
+    c.dispatch_fs[int(Pass::Flags)] = Fs::fs(5'927'001'000);  // raised from 2,694,091 to 5,388,182 ps, + 10%
+    c.group_fs[int(Pass::Flags)] = Fs::fs(2'192'000);
+    c.scan_fs = Fs::fs(19'000);
   }
   c.provenance[int(Pass::Fixup)] = graph::Cost::Provenance::Calibrated;
   c.provenance[int(Pass::Flags)] = graph::Cost::Provenance::Calibrated;
@@ -113,7 +119,8 @@ Coefficients sitting_125436_rows(Evaluator ev) {
 
 Coefficients finest_fixture(std::uint64_t bound_ns) {
   Coefficients c;
-  for (int p = 0; p < 3; ++p) c.group_ps[p] = bound_ns * 1000 / 2 + 1;
+  // Just over half the bound, in picoseconds as it was set, held in femtoseconds exactly.
+  for (int p = 0; p < 3; ++p) c.group_fs[p] = graph::Cost::Fs::fs((bound_ns * 1000 / 2 + 1) * 1000);
   c.name = "finest-chunk fixture";
   return c;
 }
@@ -121,10 +128,10 @@ Coefficients finest_fixture(std::uint64_t bound_ns) {
 graph::Cost cost_of(Pass p, const Coefficients& c, Form f) {
   graph::Cost k;
   k.dispatches = dispatches_of(p, f);
-  k.fixed_ps = c.dispatch_ps[int(p)];
-  k.unit_ps = c.group_ps[int(p)];
-  if (p == Pass::Evaluate) k.counts = {{kEvaluations, c.operation_ps}, {kDepth, c.latency_ps}};
-  if (p == Pass::Flags) k.counts = {{kSeamScan, c.scan_ps}};
+  k.fixed = c.dispatch_fs[int(p)];
+  k.unit = c.group_fs[int(p)];
+  if (p == Pass::Evaluate) k.counts = {{kEvaluations, c.operation_fs}, {kDepth, c.latency_fs}};
+  if (p == Pass::Flags) k.counts = {{kSeamScan, c.scan_fs}};
   k.provenance = c.provenance[int(p)];
   return k;
 }
@@ -141,22 +148,29 @@ std::vector<graph::Count> counts_of(const StreamsLayout& l, std::uint64_t operat
 }
 
 namespace {
-/// PassCut's estimate (instance.cpp): the fixed term and each per-dispatch count `times` times, the rest once.
+/// PassCut's estimate (instance.cpp's price and estimate): in femtoseconds, the fixed term and each per-dispatch count
+/// `times` times, the rest once, every product saturating at the femtoseconds of the largest picosecond figure; the sum
+/// ceiled to whole picoseconds once.
 std::uint64_t charged(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts, const StreamsLayout& l,
                       std::uint64_t e, std::uint64_t times) {
+  using U = unsigned __int128;
+  constexpr U kMaxFs = U(std::numeric_limits<std::uint64_t>::max()) * 1000;
+  const auto cap = [&](U v) { return std::min(v, kMaxFs); };
   const graph::Cost k = cost_of(p, c, Form::Fused);
-  const std::uint64_t ext = extent(p, l);
-  std::uint64_t t = sat_add(sat_mul(times, k.fixed_ps), sat_mul(k.unit_ps, e));
-  for (const auto& [name, ps] : k.counts) {
+  const std::uint64_t ext = std::max<std::uint64_t>(extent(p, l), 1);
+  U t = cap(cap(U(times) * U(k.fixed.value())) + cap(U(k.unit.value()) * U(e)));
+  for (const auto& [name, price] : k.counts) {
     auto it = std::find_if(counts.begin(), counts.end(), [&](const graph::Count& n) { return n.name == name; });
     if (it == counts.end()) continue;
     const std::uint64_t per =
-        it->worst ? *it->worst : (ext ? sat_mul(it->total, graph::kCostMargin) / ext + 1 : it->total);
-    std::uint64_t term = sat_mul(ps, std::min(it->total, sat_mul(e, per)));
-    if (it->per_dispatch) term = sat_mul(term, times);
-    t = sat_add(t, term);
+        it->worst ? *it->worst
+                  : std::uint64_t(std::min<U>((U(it->total) * graph::kCostMargin + ext - 1) / ext,
+                                              U(std::numeric_limits<std::uint64_t>::max())));
+    U term = cap(U(price.value()) * std::min<U>(U(it->total), U(per) * U(e)));
+    if (it->per_dispatch) term = cap(term * U(times));
+    t = cap(t + term);
   }
-  return t;
+  return std::uint64_t((t + 999) / 1000);
 }
 }  // namespace
 

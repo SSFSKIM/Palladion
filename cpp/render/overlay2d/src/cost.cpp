@@ -102,7 +102,7 @@ std::span<const CostRow> cost_rows() {
   // 5 us = 1,560 groups under the class default, 8 ms.
   // Cost::provenance (Provisional) goes here once N3's field lands.
   // Cost::dispatches = 2 goes here once N3's field lands, and the fixed term goes back to 100 us a dispatch.
-  static const graph::Cost apple{200'000'000, 5'000'000, {}};
+  static const graph::Cost apple{graph::Cost::Fs::fs(200'000'000'000), graph::Cost::Fs::fs(5'000'000'000), {}};  // femtoseconds
   // vulkan_core holds no bound by default; a preset that sets dispatch_ns there takes a fixture's row in tests.
   static const CostRow rows[] = {{gpu::DeviceClass::AppleTile, apple}, {gpu::DeviceClass::VulkanCore, std::nullopt}};
   return rows;

@@ -57,11 +57,11 @@ def test_an_exact_log_gives_its_coefficients_plus_headroom():
     for ev, t in TRUE.items():
         r = rows[ev]
         for p in (0, 1, 2):
-            assert r["dispatch_ps"][p] == pytest.approx(math.ceil(t[p][0] * 1.1), rel=1e-3)
-            assert r["group_ps"][p] == pytest.approx(math.ceil(t[p][1] * 1.1), rel=1e-3)
-        assert r["operation_ps"] == pytest.approx(math.ceil(t[0][2] * 1.1), rel=1e-3)
-        assert r["latency_ps"] == pytest.approx(math.ceil(t[0][3] * 1.1), rel=1e-3)
-        assert r["scan_ps"] == pytest.approx(math.ceil(t[2][2] * 1.1), rel=1e-3)
+            assert r["dispatch_fs"][p] == pytest.approx(t[p][0] * 1.1 * 1000, rel=1e-3)
+            assert r["group_fs"][p] == pytest.approx(t[p][1] * 1.1 * 1000, rel=1e-3)
+        assert r["operation_fs"] == pytest.approx(t[0][2] * 1.1 * 1000, rel=1e-3)
+        assert r["latency_fs"] == pytest.approx(t[0][3] * 1.1 * 1000, rel=1e-3)
+        assert r["scan_fs"] == pytest.approx(t[2][2] * 1.1 * 1000, rel=1e-3)
         assert all(x == "eligible for Calibrated" for x in r["provenance"])
 
 
@@ -73,9 +73,9 @@ def test_the_envelope_is_at_or_above_every_median():
     for r in rows:
         row = out[r["evaluator"]]
         p = r["pass"]
-        c = [row["dispatch_ps"][p], row["group_ps"][p]] + (
-            [row["operation_ps"], row["latency_ps"]] if p == 0 else [row["scan_ps"]] if p == 2 else [])
-        assert sum(a * b for a, b in zip(c, refit_mod.columns(r))) >= r["median_ps"]
+        c = [row["dispatch_fs"][p], row["group_fs"][p]] + (
+            [row["operation_fs"], row["latency_fs"]] if p == 0 else [row["scan_fs"]] if p == 2 else [])
+        assert sum(a * b for a, b in zip(c, refit_mod.columns(r))) >= r["median_ps"] * 1000
 
 
 def test_a_loop_term_at_zero_leaves_its_pass_provisional():
@@ -85,7 +85,7 @@ def test_a_loop_term_at_zero_leaves_its_pass_provisional():
         row = refit_mod.refit(refit_mod.read(log()))["kernel"]
     finally:
         TRUE["kernel"][0][3] = saved
-    assert row["latency_ps"] == 0
+    assert row["latency_fs"] == 0
     assert row["provenance"][0].startswith("Provisional")
     assert row["provenance"][1] == "eligible for Calibrated"
 
@@ -113,7 +113,9 @@ def test_the_scripts_estimate_is_the_runtimes():
         if not c or c.startswith("#"):
             continue
         p, u, v, st, s, ops, d, g, op, lat, sc, k, expected, one = map(int, c.split())
-        row = {"dispatch_ps": [d] * 3, "group_ps": [g] * 3, "operation_ps": op, "latency_ps": lat, "scan_ps": sc}
+        # The cases' prices are in whole picoseconds; the row holds them in femtoseconds, exactly 1,000 times.
+        row = {"dispatch_fs": [d * 1000] * 3, "group_fs": [g * 1000] * 3, "operation_fs": op * 1000,
+               "latency_fs": lat * 1000, "scan_fs": sc * 1000}
         r = {"pass": p, "u": u, "v": v, "steps": st, "seam_words": s, "operations": ops, "k": k}
         assert refit_mod.estimate(row, r) == expected, c
         assert refit_mod.single(row, r) == one, c
@@ -150,7 +152,8 @@ def test_a_median_that_is_not_its_samples_is_refused():
 
 def test_a_small_price_on_a_large_count_is_kept(monkeypatch):
     # The solver's 0.000743 ps a sample-operation, over billions of operations, is milliseconds: the rounding keeps it
-    # (as 1 ps) because dropping it would leave medians uncovered; a tiny price that covers nothing is dropped.
+    # (as 1 fs: 0.000743 x 1.1 ps rounded up) because dropping it would leave medians uncovered; a tiny price that
+    # covers nothing is dropped.
     true = {"kernel": {0: [0, 0, 0.000743, 0], 1: [100_000, 16_000], 2: [10_000, 8_000, 2_000]}}
     points = [(128, 128, 1, 800_000, 4, [4, 9, 65, 100])]
     lines = log(true=true, points=points)
@@ -158,8 +161,8 @@ def test_a_small_price_on_a_large_count_is_kept(monkeypatch):
     monkeypatch.setattr(refit_mod, "envelope",
                         lambda X, y: np.array([0.0, 0.0, 0.000743, 0.0004]) if X.shape[1] == 4 else real(X, y))
     row = refit_mod.refit(refit_mod.read(lines))["kernel"]
-    assert row["operation_ps"] == 1
-    assert row["latency_ps"] == 0
+    assert row["operation_fs"] == 1
+    assert row["latency_fs"] == 0
 
 
 def test_a_row_that_misses_a_median_is_refused(monkeypatch):

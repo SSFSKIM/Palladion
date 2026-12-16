@@ -68,11 +68,11 @@ TEST(Overlay2dCost, TheCountsAreTheAxisExtentThenEachListsTotalsWithItsHeaviestG
 TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsTheClassDefault) {
   const auto apple = declared_cost(cost_rows(), gpu::DeviceClass::AppleTile);
   ASSERT_TRUE(apple) << "production declares apple_tile's estimate through the table";
-  EXPECT_GT(apple->fixed_ps, 0u);
-  EXPECT_GT(apple->unit_ps, 0u);
+  EXPECT_GT(apple->fixed.value(), 0u);
+  EXPECT_GT(apple->unit.value(), 0u);
   // A chunk of one group records up to two dispatches (one per list); until Cost::dispatches lands the row's one fixed
   // term covers both, and the lowering's estimate of the finest chunk is fixed + unit.
-  EXPECT_LE(apple->fixed_ps + apple->unit_ps, graph::kAppleTileDispatchNs * 1000);
+  EXPECT_LE(apple->fixed.value() + apple->unit.value(), graph::kAppleTileDispatchNs * 1'000'000);
   EXPECT_FALSE(declared_cost(cost_rows(), gpu::DeviceClass::VulkanCore)) << "vulkan_core holds no bound by default";
 }
 

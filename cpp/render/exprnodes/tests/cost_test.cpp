@@ -119,22 +119,24 @@ TEST(ExprCut, UncutIsTodaysTwoDispatchesAndFinestIsOneWorkgroupEach) {
 TEST(ExprCut, TheDeclarationIsTheEstimateN3Reads) {
   const StreamsLayout l = streams_layout(512, 512, 1);
   const auto counts = counts_of(l, 100);
+  using Fs = graph::Cost::Fs;
   Coefficients c;
-  c.dispatch_ps[0] = 1000;
-  c.group_ps[0] = 10;
-  c.operation_ps = 2;
+  c.dispatch_fs[0] = Fs::fs(1'000'000);
+  c.group_fs[0] = Fs::fs(10'000);
+  c.operation_fs = Fs::fs(2'000);
   const graph::Cost k = cost_of(Pass::Evaluate, c);
   EXPECT_EQ(k.dispatches, 1u);  // kDispatches: fused, a chunk's record call makes exactly one
-  EXPECT_EQ(k.fixed_ps, 1000u);
+  EXPECT_EQ(k.fixed, Fs::fs(1'000'000));
   EXPECT_EQ(cost_of(Pass::Fixup, c).dispatches, 1u);
   EXPECT_EQ(cost_of(Pass::Flags, c).dispatches, 1u);
   EXPECT_EQ(cost_of(Pass::Evaluate, c, Form::Separate).dispatches, 1u);  // evaluate is fused in both forms
   EXPECT_EQ(cost_of(Pass::Fixup, c, Form::Separate).dispatches, 6u);
   EXPECT_EQ(cost_of(Pass::Flags, c, Form::Separate).dispatches, 6u);
-  EXPECT_EQ(k.unit_ps, 10u);
+  EXPECT_EQ(k.unit, Fs::fs(10'000));
   ASSERT_EQ(k.counts.size(), 2u);
-  EXPECT_EQ(k.counts[0].first, kEvaluations);
-  EXPECT_EQ(k.counts[1].first, kDepth);
+  EXPECT_EQ(k.counts[0].name, kEvaluations);
+  EXPECT_EQ(k.counts[0].price, Fs::fs(2'000));
+  EXPECT_EQ(k.counts[1].name, kDepth);
   EXPECT_EQ(axis_of(Pass::Evaluate).extent, kGroups);
   EXPECT_EQ(axis_of(Pass::Fixup).extent, kGroupsSeam);
   // One workgroup: fixed + 10 + 2 x 64 x 100 ps (the count's worst unit is 64 samples' operations).
@@ -144,17 +146,23 @@ TEST(ExprCut, TheDeclarationIsTheEstimateN3Reads) {
   EXPECT_EQ(estimate_ps(Pass::Evaluate, c, counts, l, e), 1000u + 10u * e + 2u * 512u * 512u * 100u);
   // The separate form's fix-up totals charge the fixed term its 6 declared dispatches.
   Coefficients x;
-  x.dispatch_ps[1] = 1000;
+  x.dispatch_fs[1] = Fs::fs(1'000'000);
   EXPECT_EQ(estimate_ps(Pass::Fixup, x, counts, l, 1, Form::Separate), 6000u);
   EXPECT_EQ(estimate_ps(Pass::Fixup, x, counts, l, 1), 1000u);
   // The deepest thread's term (per_dispatch): one depth (the operations a sample) a dispatch at every chunk size, the
   // finest and the whole: once in what the bound holds, and once (kDispatches) in the totals.
   Coefficients d = c;
-  d.latency_ps = 5;
+  d.latency_fs = Fs::fs(5'000);
   EXPECT_EQ(estimate_ps(Pass::Evaluate, d, counts, l, 1), estimate_ps(Pass::Evaluate, c, counts, l, 1) + 500u);
   EXPECT_EQ(estimate_ps(Pass::Evaluate, d, counts, l, e), estimate_ps(Pass::Evaluate, c, counts, l, e) + 500u);
   EXPECT_EQ(single_ps(Pass::Evaluate, d, counts, l, 1), single_ps(Pass::Evaluate, c, counts, l, 1) + 500u);
   EXPECT_EQ(single_ps(Pass::Evaluate, c, counts, l, 1), 1000u + 10u + 12800u);
+  // A price under a picosecond keeps its own value: only the chunk's sum is ceiled to whole picoseconds (N3's
+  // PassCut::at). 1,262 fs an operation over one workgroup's 6,400 operations is 8,076.8 ps, ceiled once to 8,077.
+  Coefficients small;
+  small.operation_fs = Fs::fs(1'262);
+  EXPECT_EQ(estimate_ps(Pass::Evaluate, small, counts, l, 1), 8'077u);
+  EXPECT_EQ(single_ps(Pass::Evaluate, small, counts, l, 1), 8'077u);
   // The fixture forcing the finest chunk: one unit within the bound, two over it.
   const Coefficients f = finest_fixture(1000);
   for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
@@ -181,8 +189,11 @@ TEST(ExprCut, TheRefitsEstimateIsTheRuntimes) {
         << line;
     const StreamsLayout l = streams_layout(u, v, steps);
     ASSERT_EQ(l.seam_words, seam) << line;
+    // The cases' coefficients are written in whole picoseconds; the row holds them in femtoseconds, exactly.
+    using Fs = graph::Cost::Fs;
     Coefficients c;
-    c.dispatch_ps[p] = d, c.group_ps[p] = g, c.operation_ps = op, c.latency_ps = lat, c.scan_ps = scan;
+    c.dispatch_fs[p] = Fs::fs(d * 1000), c.group_fs[p] = Fs::fs(g * 1000), c.operation_fs = Fs::fs(op * 1000);
+    c.latency_fs = Fs::fs(lat * 1000), c.scan_fs = Fs::fs(scan * 1000);
     EXPECT_EQ(estimate_ps(Pass(p), c, counts_of(l, ops), l, k), expected) << line;
     EXPECT_EQ(single_ps(Pass(p), c, counts_of(l, ops), l, k), single) << line;
     ++cases;

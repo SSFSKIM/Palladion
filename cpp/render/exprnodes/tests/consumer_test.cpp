@@ -151,13 +151,13 @@ TEST(ExprConsumers, TheCalibrationDesignReadsItsOwnRows) {
 // in apple_tile's design, 2 ns in vulkan_core's, and production at the provisional 2 ns on both classes.
 TEST(ExprConsumers, OnlyTheDesignPricesAppleTilesSeamScanAt100ps) {
   for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
-    EXPECT_EQ(design_rows(gpu::DeviceClass::AppleTile, ev).scan_ps, 100u);
-    EXPECT_EQ(design_rows(gpu::DeviceClass::VulkanCore, ev).scan_ps, 2'000u);
-    EXPECT_EQ(provisional_coefficients(ev).scan_ps, 2'000u);
+    EXPECT_EQ(design_rows(gpu::DeviceClass::AppleTile, ev).scan_fs.value(), 100'000u);
+    EXPECT_EQ(design_rows(gpu::DeviceClass::VulkanCore, ev).scan_fs.value(), 2'000'000u);
+    EXPECT_EQ(provisional_coefficients(ev).scan_fs.value(), 2'000'000u);
     for (gpu::DeviceClass cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
-      EXPECT_EQ(coefficients(cls, ev).scan_ps, 2'000u);
+      EXPECT_EQ(coefficients(cls, ev).scan_fs.value(), 2'000'000u);
     Coefficients rest = design_rows(gpu::DeviceClass::AppleTile, ev);
-    rest.scan_ps = provisional_coefficients(ev).scan_ps;
+    rest.scan_fs = provisional_coefficients(ev).scan_fs;
     EXPECT_EQ(rest, provisional_coefficients(ev)) << "the design differs from the provisional rows in the scan alone";
   }
 }
@@ -249,7 +249,7 @@ TEST(ExprConsumers, TheLoweredPlanChargesTheSittingsTightPointsWithinTheirBound)
         // The same chunk charged at the dispatches it recorded (one dispatch's figure, the fixed term again for each
         // further one; these passes have no per-dispatch count): what an exact charge would give. Printed only.
         const std::uint32_t rec = k < q->chunk_dispatches.size() ? q->chunk_dispatches[k] : cut->dispatches;
-        at_recorded_ps += double(cut->single(u)) + double(rec > 0 ? rec - 1 : 0) * double(cut->fixed_ps);
+        at_recorded_ps += double(cut->single(u)) + double(rec > 0 ? rec - 1 : 0) * double(cut->fixed.value()) / 1000;
         units += (units.empty() ? "" : ",") + std::to_string(u);
       }
       const double ratio_declared = pt.target_ps > 0 ? charge_ps / pt.target_ps : 0;

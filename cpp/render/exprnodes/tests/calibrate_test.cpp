@@ -229,7 +229,7 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
         ASSERT_EQ(again.refusal, f.c.refusal) << name;
         ASSERT_EQ(again.fit.size(), f.c.fit.size()) << name;
         for (std::size_t i = 0; i < again.fit.size(); ++i)
-          EXPECT_EQ(again.fit[i].envelope_ps, f.c.fit[i].envelope_ps) << name << " " << again.fit[i].name;
+          EXPECT_EQ(again.fit[i].envelope_fs, f.c.fit[i].envelope_fs) << name << " " << again.fit[i].name;
         EXPECT_EQ(again.provenance, f.c.provenance) << name;
         EXPECT_EQ(again.bracket_ns, f.c.bracket_ns) << name;
         // A spec rebuilt otherwise is refused by name.
@@ -278,12 +278,12 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       for (const check::TermFit& t : f.c.fit) {
         const double stated = truth.noise ? noisy_factor(f.pass, t.name) : factor(f.pass, t.name);
         const double want = truth.at(f.ev, f.pass, t.name), fitted = t.fitted_ps / want,
-                     ratio = double(t.envelope_ps) / want;
+                     ratio = double(t.envelope_fs) / 1000 / want;
         std::printf("calibrate-expr recovery case=\"%s\" evaluator=%s pass=%s term=%s truth_ps=%.0f fitted_ps=%.3f "
-                    "fitted_ratio=%.7f raised_from_ratio=%s recovered_ps=%llu ratio=%.4f factor=%.2f\n",
+                    "fitted_ratio=%.7f raised_from_ratio=%s recovered_fs=%llu ratio=%.4f factor=%.2f\n",
                     label.c_str(), evaluator_name(f.ev), pass_name(f.pass), t.name.c_str(), want, t.fitted_ps, fitted,
                     t.raised_from_ps ? std::to_string(*t.raised_from_ps / want).c_str() : "na",
-                    (unsigned long long)t.envelope_ps, ratio, stated);
+                    (unsigned long long)t.envelope_fs, ratio, stated);
         if (truth.noise_free) {
           EXPECT_NEAR(fitted, 1.0, kExact) << t.name << ": not recovered exactly from noise-free targets";
           EXPECT_FALSE(t.raised_from_ps) << t.name << ": raised by the single check";

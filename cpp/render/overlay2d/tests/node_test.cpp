@@ -481,7 +481,7 @@ TEST(Overlay2dNode, TheLoweringReadsTheDeclaration) {
   {
     SCOPED_TRACE("(a) cut within the bound");
     graph::Cost three;  // a fixture: three groups' estimate is the bound, four are over
-    three.unit_ps = bound_ps / 3;
+    three.unit = graph::Cost::Fs::fs(bound_ps / 3 * 1000);
     auto [dev, reg] = setup(DeviceClass::VulkanCore, three);
     FrameSetup f(*dev, reg, d, std::cref(res), true, Answer::Keep, 1, 1920, 1080, {stand_in_bound()});
     ASSERT_TRUE(f.error.empty()) << f.error;
@@ -501,15 +501,15 @@ TEST(Overlay2dNode, TheLoweringReadsTheDeclaration) {
       EXPECT_EQ(site.chunk.index, k);
       EXPECT_EQ(site.chunk.count, ps.size());
       ASSERT_TRUE(site.estimated);
-      EXPECT_EQ(site.estimate_ps, three.unit_ps * (site.chunk.end - site.chunk.begin)) << k;
+      EXPECT_EQ(site.estimate_ps, three.unit.value() / 1000 * (site.chunk.end - site.chunk.begin)) << k;
       EXPECT_LE(site.estimate_ps, bound_ps) << k;
       next = site.chunk.end;
     }
     EXPECT_EQ(next, groups);
   }
   graph::Cost over;  // a fixture: over the bound at any chunk
-  over.fixed_ps = 2 * bound_ps;
-  over.unit_ps = 1000;
+  over.fixed = graph::Cost::Fs::fs(2 * bound_ps * 1000);
+  over.unit = graph::Cost::Fs::fs(1'000'000);
   {
     SCOPED_TRACE("(b) apple_tile refuses, typed");
     auto [dev, reg] = setup(DeviceClass::AppleTile, over);

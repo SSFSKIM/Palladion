@@ -598,7 +598,7 @@ TEST_F(Check, AStraddlingCutGivesTheSameBytes) {
   Options o;
   Coefficients unit;
   unit.name = "one microsecond a unit";
-  for (int p = 0; p < 3; ++p) unit.group_ps[p] = 1'000'000;
+  for (int p = 0; p < 3; ++p) unit.group_fs[p] = Coefficients::Fs::fs(1'000'000'000);
   o.coefficients = unit;
   o.observe = [&](Pass, const Options::Dispatched& d) {
     ++dispatched;
@@ -642,7 +642,7 @@ TEST_F(Check, AFoldedAxisGivesTheSameBytesAndItsPaddingWritesNothing) {
       // A picosecond a unit and nothing else: no class's default bound cuts the axis.
       Coefficients uncut;
       uncut.name = "fold: a picosecond a unit";
-      for (int p = 0; p < 3; ++p) uncut.group_ps[p] = 1;
+      for (int p = 0; p < 3; ++p) uncut.group_fs[p] = Coefficients::Fs::fs(1'000);
       o.coefficients = uncut;
       o.observe = [&](Pass p, const Options::Dispatched& d) {
         ++dispatched;
@@ -917,7 +917,7 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   o.form = Form::Separate;
   Coefficients unit_fixture;
   unit_fixture.name = "sweep: one microsecond a unit";
-  for (int p = 0; p < 3; ++p) unit_fixture.group_ps[p] = 1'000'000;
+  for (int p = 0; p < 3; ++p) unit_fixture.group_fs[p] = Coefficients::Fs::fs(1'000'000'000);
   if (fit) o.coefficients = unit_fixture;
   std::printf("{\"sweep\": \"%s\", \"eligible\": %s, \"executor\": \"%s\", \"class\": \"%s\", \"coefficients\": "
               "\"%s\", \"runs\": %u, \"discarded\": 1, \"sweeps\": %u, \"headroom\": %.2f}\n",
@@ -1049,7 +1049,7 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
           // sample-operation (Tape's provisional figure, for either evaluator) plus the table's fixed and unit terms
           // must be under it before the point runs.
           Coefficients at = table;
-          at.operation_ps = 320;
+          at.operation_fs = Coefficients::Fs::fs(320'000);
           const std::uint64_t k = b / 1000;
           const double longest_ms = double(single_ps(Pass::Evaluate, at, counts, l, k)) / 1e9;
           std::printf("{\"sweep_operations_point\": \"%s\", \"dispatch_ns\": %llu, \"units\": %llu, "
@@ -1286,10 +1286,12 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
       for (const Timed& x : t) scale = std::max(scale, x.ps / std::max(1.0, estimate(x, fitted)));
       std::array<double, 3> env = fitted;
       for (double& v : env) v *= scale * kHeadroom;
-      row.dispatch_ps[int(p)] = std::uint64_t(std::ceil(env[0]));
-      row.group_ps[int(p)] = std::uint64_t(std::ceil(env[1]));
-      if (p == Pass::Evaluate) row.operation_ps = std::uint64_t(std::ceil(env[2]));
-      if (p == Pass::Flags) row.scan_ps = std::uint64_t(std::ceil(env[2]));
+      // The envelope is in picoseconds; the row holds femtoseconds, each rounded up once.
+      const auto fs = [](double ps) { return Coefficients::Fs::fs(std::uint64_t(std::ceil(ps * 1000))); };
+      row.dispatch_fs[int(p)] = fs(env[0]);
+      row.group_fs[int(p)] = fs(env[1]);
+      if (p == Pass::Evaluate) row.operation_fs = fs(env[2]);
+      if (p == Pass::Flags) row.scan_fs = fs(env[2]);
       // Per point and sweep: the median furthest over its fitted value, and the largest single sample over the envelope.
       for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
         for (std::size_t pi = 0; pi < points.size(); ++pi) {
@@ -1314,15 +1316,15 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
     // tools/expr_refit.py over the raw record above; nothing printed here is a calibration.
     std::printf("{\"row\": \"%s %s\", \"eligible\": %s, \"provenance\": \"diagnostic (rows come from "
                 "tools/expr_refit.py)\", "
-                "\"dispatch_ps\": [%llu, %llu, %llu], \"group_ps\": [%llu, %llu, %llu], "
-                "\"operation_ps\": %llu, \"scan_ps\": %llu, \"headroom\": %.2f, \"largest_median_over_envelope\": %.3f, "
+                "\"dispatch_fs\": [%llu, %llu, %llu], \"group_fs\": [%llu, %llu, %llu], "
+                "\"operation_fs\": %llu, \"scan_fs\": %llu, \"headroom\": %.2f, \"largest_median_over_envelope\": %.3f, "
                 "\"largest_sample_over_envelope\": %.3f}\n",
                 gpu::className(cls), name(ev), eligible ? "true" : "false",
-                (unsigned long long)row.dispatch_ps[0],
-                (unsigned long long)row.dispatch_ps[1], (unsigned long long)row.dispatch_ps[2],
-                (unsigned long long)row.group_ps[0], (unsigned long long)row.group_ps[1],
-                (unsigned long long)row.group_ps[2], (unsigned long long)row.operation_ps,
-                (unsigned long long)row.scan_ps, kHeadroom, worst, worst_sample);
+                (unsigned long long)row.dispatch_fs[0].value(),
+                (unsigned long long)row.dispatch_fs[1].value(), (unsigned long long)row.dispatch_fs[2].value(),
+                (unsigned long long)row.group_fs[0].value(), (unsigned long long)row.group_fs[1].value(),
+                (unsigned long long)row.group_fs[2].value(), (unsigned long long)row.operation_fs.value(),
+                (unsigned long long)row.scan_fs.value(), kHeadroom, worst, worst_sample);
     std::fflush(stdout);
     EXPECT_LE(worst, 1.0 / kHeadroom + 1e-9) << name(ev) << ": a median over the envelope";
   }
