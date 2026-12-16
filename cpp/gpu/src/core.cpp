@@ -597,6 +597,10 @@ struct FramePool {
     uint64_t marks = 0;
     MemKind needKind = MemKind::Scratch;
     uint64_t needSize = 0;
+    // Chunks made outside the lock for a call's retry (makeChunk), counted in `held` and outside the idle set, so that
+    // no other call takes them and no reclaim step frees them: the retry takes its own (DeviceImpl::takeChunk), and a
+    // call that leaves one unused publishes it idle as it returns (ClaimScope).
+    std::vector<Chunk> claimed;
 };
 
 class BudgetImpl final : public Budget {
@@ -1486,6 +1490,63 @@ public:
         FramePool& p = root->pool;
         if (p.pressure && p.needSize && kind == p.needKind && size >= p.needSize) p.pressure = false;
     }
+    // The chunks this thread's call made for its retries (makeChunk), by root and id; null outside such a call.
+    struct Claim {
+        BudgetImpl* root;
+        uint64_t id;
+    };
+    static inline thread_local std::vector<Claim>* tlClaims = nullptr;
+    // Under the lock: this thread's own claimed chunk of `root` with this id (any id when `id` is 0) of this kind and
+    // size, taken out of the pool's claimed set and the thread's list.
+    bool takeClaimed(BudgetImpl* root, MemKind kind, uint64_t size, uint64_t id, FramePool::Chunk& out) {
+        if (!tlClaims) return false;
+        FramePool& p = root->pool;
+        for (size_t i = 0; i < tlClaims->size(); ++i) {
+            const Claim c = (*tlClaims)[i];
+            if (c.root != root || (id && c.id != id)) continue;
+            for (size_t j = 0; j < p.claimed.size(); ++j) {
+                const Allocation& a = p.claimed[j].alloc;
+                if (a.id != c.id || a.kind != kind || a.bytes != size) continue;
+                out = p.claimed[j];
+                p.claimed.erase(p.claimed.begin() + std::ptrdiff_t(j));
+                tlClaims->erase(tlClaims->begin() + std::ptrdiff_t(i));
+                return true;
+            }
+        }
+        return false;
+    }
+    // What a call's claims left unused goes idle as the call returns: room for whoever waits (decide()).
+    void unclaim(std::vector<Claim>& mine) {
+        DeviceLock l(m_);
+        for (const Claim& c : mine) {
+            FramePool& p = c.root->pool;
+            for (size_t j = 0; j < p.claimed.size(); ++j)
+                if (p.claimed[j].alloc.id == c.id) {
+                    const Allocation a = p.claimed[j].alloc;
+                    p.claimed.erase(p.claimed.begin() + std::ptrdiff_t(j));
+                    giveChunk(c.root, a, true);
+                    break;
+                }
+        }
+        mine.clear();
+        m_.changed();
+    }
+    // A call that may make chunks for its retries (admit, record, Frame::stream): its claims, published at its end.
+    class ClaimScope {
+    public:
+        explicit ClaimScope(DeviceImpl* d) : d_(d), prev_(tlClaims) { tlClaims = &mine_; }
+        ~ClaimScope() {
+            tlClaims = prev_;
+            if (!mine_.empty()) d_->unclaim(mine_);
+        }
+        ClaimScope(const ClaimScope&) = delete;
+        ClaimScope& operator=(const ClaimScope&) = delete;
+
+    private:
+        DeviceImpl* d_;
+        std::vector<Claim>* prev_;
+        std::vector<Claim> mine_;
+    };
     // Under the lock: a root's held mark with idle chunks under it (what the reclaim thread acts on at once).
     bool rootPressureWorkLocked() const {
         for (const BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
@@ -1719,7 +1780,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[11];  // by ParkPoint
+    Park parks_[12];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -2158,6 +2219,7 @@ void FrameImpl::maybeFinish(Deferred& d) {
 
 std::span<std::byte> FrameImpl::stream(uint32_t key, uint64_t bytes) {
     RoleScope role_(Role::Recording);
+    DeviceImpl::ClaimScope claims(dev_);
     for (int attempt = 0;; ++attempt) {
         Growth need;
         std::span<std::byte> out = streamOnce(key, bytes, attempt < DeviceImpl::kGrowthRetries ? &need : nullptr);
@@ -3701,6 +3763,7 @@ DeviceImpl::~DeviceImpl() {
     spare_.clear();
     for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
         for (const auto& c : b->pool.idle.takeAll()) all.push_back({c.alloc});
+        for (const auto& c : std::exchange(b->pool.claimed, {})) all.push_back({c.alloc});
     }
     freeNow(all);  // after wait(mark()): nothing is held by a submission any more
     (void)backend_->takeReleasedHere();  // published to no one: the core goes
@@ -3719,6 +3782,8 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
         if (!c.fresh) ++p.reused;
         return true;
     };
+    // The chunk this call made for this retry (makeChunk): its own, outside the idle set.
+    if (takeClaimed(root, kind, size, 0, c)) return take();
     // An idle chunk of the kind and size, the one used most recently (the older ones are the reclaim step's to trim).
     if (p.idle.takeExact(kind, size, c)) return take();
     // A new one, while the pool's bound allows.
@@ -3751,24 +3816,33 @@ bool DeviceImpl::makeChunk(Growth& g, uint64_t* made) {
     if (ok) made_ += a.bytes;
     g.live = std::max(g.live, liveNow());
     parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
-    DeviceLock l(m_);
-    FramePool& p = g.root->pool;
-    --p.growing;
-    if (!ok) {
-        // The room it held in the pool comes back: decide() answers an admission told to wait beside it (its dry run
-        // now fits), and not the grower, whose answer waits for the device (admit).
-        p.held -= g.size;
-        notePressure();
-        m_.changed();
-        return false;
+    {
+        DeviceLock l(m_);
+        FramePool& p = g.root->pool;
+        --p.growing;
+        if (!ok) {
+            // The room it held in the pool comes back: decide() answers an admission told to wait beside it (its dry
+            // run now fits), and not the grower, whose answer waits for the device (admit).
+            p.held -= g.size;
+            notePressure();
+            m_.changed();
+            return false;
+        }
+        // Made: its chunk is the grower's, whose retry takes it; no one else is answered by it (no change marked).
+        a.kind = g.kind;
+        ++p.chunks, ++p.made, p.textureMade += g.kind == MemKind::Textures;
+        relieved(g.root, g.kind, g.size);
+        // The retry's, outside the idle set: no other call takes it and no reclaim step frees it (ClaimScope).
+        if (tlClaims) {
+            p.claimed.push_back({a, true, 0});
+            tlClaims->push_back({g.root, a.id});
+        } else {
+            p.idle.push(a, true);
+        }
+        idleOverLimit(g.root);
+        if (made) *made = a.id;
     }
-    // Made: its chunk is the grower's, whose retry takes it; no one else is answered by it (no change marked).
-    a.kind = g.kind;
-    ++p.chunks, ++p.made, p.textureMade += g.kind == MemKind::Textures;
-    relieved(g.root, g.kind, g.size);
-    p.idle.push(a, true);
-    idleOverLimit(g.root);
-    if (made) *made = a.id;
+    parkAt(ParkPoint::Claimed);  // testing: published, its retry not yet begun
     return true;
 }
 
@@ -4200,6 +4274,7 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
         return a;
     };
     std::vector<OwnChunk> mine;
+    ClaimScope claims(this);  // what it makes for its retries is its own until it returns
     for (int attempt = 0;; ++attempt) {
         Growth need;
         Admission out = admitOnce(b, r, attempt < kGrowthRetries ? &need : nullptr, &mine);
@@ -4240,7 +4315,8 @@ uint64_t DeviceImpl::rollBackOwn(BudgetImpl* root, std::vector<OwnChunk>& mine, 
     size_t n = 0;
     for (const OwnChunk& o : mine) {
         FramePool::Chunk c;
-        if (!p.idle.takeId(o.kind, o.size, o.id, c)) continue;  // another's now (taken from idle): not this one's
+        // Its own, still claimed (outside the idle set); else published idle and taken by another since.
+        if (!takeClaimed(root, o.kind, o.size, o.id, c) && !p.idle.takeId(o.kind, o.size, o.id, c)) continue;
         // To the retire list, counted in its pool until the reclaim step frees it (the refusal marked pressure): no room
         // that comes back for it (counted out of its canComeBack and of its wait's live bytes), but for another.
         bytes += c.alloc.bytes, ++n;
@@ -4266,7 +4342,7 @@ bool DeviceImpl::canComeBack(BudgetImpl* b, bool device, size_t own) const {
     // What the reclaim step can free, and what the backend still holds until a submission ends.
     if (retired_.size() > own) return true;
     for (const BudgetImpl* x : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
-        if (!x->pool.idle.empty()) return true;
+        if (!x->pool.idle.empty() || !x->pool.claimed.empty()) return true;
     return false;
 }
 
@@ -4411,6 +4487,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
         InRecord() { tlInRecord = true; }
         ~InRecord() { tlInRecord = prev; }
     } inRecord;
+    ClaimScope claims(this);
     for (int attempt = 0;; ++attempt) {
         Growth need;
         auto r = recordOnce(frameIn, graph, bindings, labels, attempt < kGrowthRetries ? &need : nullptr);

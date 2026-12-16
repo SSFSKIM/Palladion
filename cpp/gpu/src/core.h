@@ -570,7 +570,11 @@ public:
     // Create: before a creation's driver call; Made: after it (refused or made), before the lock is taken again.
     // Freed: the reclaim step's frees made, before it takes the lock again. Driven: a creation's driver call returned,
     // before the core counts what it made.
-    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven };
+    // Claimed: a chunk made for a call's retry (makeChunk) published under the lock, the lock released, the retry not
+    // yet begun.
+    enum class ParkPoint : uint8_t {
+        Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven, Claimed,
+    };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
     virtual void releasePark(ParkPoint) = 0;              // it goes on, as does any later arrival

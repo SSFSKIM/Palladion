@@ -597,7 +597,8 @@ public:
 // release, nor a placement, nor an admission told to wait again clears the mark: the next reclaim step with idle chunks
 // under that root is a pressure step for it (Reclaimed::pressure), which frees them all, and the mark goes when it frees
 // one, unless the root was marked anew since. A chunk made fresh under the root clears it too, when it can serve the need the mark recorded (the
-// kind and size refused): a fresh chunk of another kind or a smaller size is no room for that need.
+// kind and size refused): a fresh chunk of another kind or a smaller size is no room for that need. A chunk made for a
+// call's retry is that retry's until the call returns, taken by no other call and freed by no reclaim step.
 // The device's own refusals (a chunk, a range, a product, a surface, a staged copy's memory) mark pressure on every
 // pool, which frees every pool's idle chunks and the idle staging and kept ranges, spent by the next step. A held mark
 // with nothing idle under its root runs no step; a chunk going idle under it wakes the reclaim thread. Its cost when

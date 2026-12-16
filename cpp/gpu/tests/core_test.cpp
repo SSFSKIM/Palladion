@@ -5174,6 +5174,39 @@ TEST(FramePool, AFreshChunkThatServesAnotherNeedLeavesTheMark) {
     EXPECT_TRUE(again.frame && beside.frame) << again.what << beside.what;
 }
 
+// A chunk made outside the lock for a call's retry is that retry's: a reclaim under a mark another call set meanwhile
+// does not free it, and the retry takes it (one chunk made, none freed).
+TEST(FramePool, AChunkMadeForARetryIsNotReclaimedBeforeTheRetryTakesIt) {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Claimed);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 1 * MiB;  // an empty pool with room: the chunk is made outside the lock
+        got = f.d().admit(f.d().frameBudget(), r);
+    });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Claimed, 5000);
+    Reclaimed r;
+    if (parked) {
+        Reservation big;
+        big.scratch = 3 * MiB + 512 * KiB;  // the budget has room; the pool's bound, with the made chunk, does not
+        const Admission refused = f.d().admit(f.d().frameBudget(), big);
+        EXPECT_FALSE(refused.frame || refused.never) << refused.what;
+        r = f.d().reclaim();
+    }
+    core.releasePark(detail::Core::ParkPoint::Claimed);
+    admitter.join();
+    ASSERT_TRUE(parked) << "the admission made no chunk";
+    EXPECT_EQ(r.freed(), 0u) << "the reclaim freed the chunk made for the retry";
+    ASSERT_TRUE(got.frame) << got.what;
+    EXPECT_EQ(f.t->framePool().made, 1u) << "the retry made its chunk again";
+    EXPECT_EQ(f.t->framePool().freed, 0u);
+    got.frame->release();
+}
+
 // The reclaim thread acts on a held mark only when something is idle under its root: a mark with nothing idle makes
 // no step (it does not spin), and a chunk going idle under the marked root wakes it, which frees that chunk under the
 // floor (the idle step's delay set far off, so only the pressure step can).
