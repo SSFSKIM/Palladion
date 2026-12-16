@@ -363,6 +363,10 @@ void trial(const char* path,unsigned steps) {
 #endif
 }
 }
+#ifdef PQ_WIDE
+#include "stock-encoder.h"
+#include "pq-wide.inc"
+#else
 #include "pq-price.inc"
 int main(int argc,char** argv) try {
   using namespace palladion::pq;
@@ -375,3 +379,4 @@ int main(int argc,char** argv) try {
   else check(arm=="stock","bad policy");
   palladion::pq::trial(argv[1],std::stoul(argv[2]));
 } catch (const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
+#endif

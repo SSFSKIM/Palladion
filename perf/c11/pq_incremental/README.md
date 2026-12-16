@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Encoder-wide allocation check](wide.md) and [site lifetimes](sites.md):
+  private M4 follow-up; include the cost outside Path32.
 - [Path32 allocation price](narrow.md): separate M4 engine pin, actual
   later-frame misses, hash buffering and conversion measured separately.
 - [Guarded camera translations](pan.md): exact device translation can
