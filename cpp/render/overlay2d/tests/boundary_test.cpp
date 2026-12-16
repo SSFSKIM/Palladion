@@ -365,24 +365,30 @@ TEST(Overlay2dBoundary, AnEmptyListsPassHasNoChunk) {
 
 namespace palladion::render::overlay2d::test {
 namespace {
-TEST(Overlay2dBoundary, ProbeARasterOfNoTile) {
+// A raster of no tile (no pixel on an axis), where both lists would be empty, never reaches the resolve: the frame is
+// refused before any node is sized (the motion composite's frame context requires a nonempty raster), so the node never
+// dispatches, and sizes never sees a section of no tile.
+TEST(Overlay2dBoundary, ARasterOfNoTileNeverReachesTheResolve) {
   for (const auto& [w, h] : {std::pair<std::uint32_t, std::uint32_t>{0, 0}, {0, 90}, {160, 0}}) {
+    SCOPED_TRACE(std::to_string(w) + "x" + std::to_string(h));
+    std::vector<Options::Dispatched> calls;
+    Options o = boundary();
+    o.observe = [&](const Options::Dispatched& x) { calls.push_back(x); };
     auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
-    FrameSetup f(*dev, registry(boundary()), pattern("solid", 1, 160, 90), kNone, true, Answer::Keep, 1, w, h);
-    std::string where = "setup";
-    std::string err = f.error;
-    if (err.empty()) {
-      const Instantiated in = instantiate(f.ic);
-      where = "instantiate";
-      err = in.instance ? "" : in.error;
-      if (in.instance) {
-        Recorded r = record_unit(f, *in.instance, 0);
-        where = "record";
-        err = r.error;
-        if (r.frame) dev->wait(dev->mark()), r.frame->release();
+    std::string refused;
+    try {
+      FrameSetup f(*dev, registry(o), pattern("solid", 1, 160, 90), kNone, true, Answer::Keep, 1, w, h);
+      refused = f.error;
+      if (refused.empty()) {
+        const Instantiated in = instantiate(f.ic);
+        refused = in.instance ? "" : in.error;
       }
+    } catch (const std::exception& e) {
+      refused = e.what();
     }
-    std::printf("{\"probe\": \"no-tile\", \"w\": %u, \"h\": %u, \"at\": \"%s\", \"error\": \"%s\"}\n", w, h, where.c_str(), err.c_str());
+    std::printf("{\"no_tile\": \"%ux%u\", \"refused\": \"%s\"}\n", w, h, refused.c_str());
+    EXPECT_NE(refused, "") << "a raster of no pixel is refused before the resolve";
+    EXPECT_TRUE(calls.empty());
   }
 }
 }  // namespace
