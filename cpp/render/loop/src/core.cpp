@@ -790,6 +790,7 @@ bool Core::winnerCover(Attempt& w, std::uint64_t need) {
       break;  // the mutant: the revocation that would cover the need is not made
     covered += heldBy(*a);
     coveredBackC += c;
+    if (effClass(w) == Class::Edit) ++counters_.revokedForEdit;
     cause(*a, Cause::Revoked);
     kill(*a, Death::Revoked);
   }

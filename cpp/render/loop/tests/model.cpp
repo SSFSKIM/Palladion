@@ -292,6 +292,9 @@ bool World::final(const Core& core) const {
 
 // ---- Memory ----------------------------------------------------------------------------------------------------
 
+// The pool's bound is approximate where a growth was granted and its arena not yet placed: the grant's bytes count as
+// physical from the grant, and a frame revoked before its record returns a chunk of its whole reservation (the #455
+// adoption change tracks physical chunks apart from charges, for every growth and charge kind, and fixes both).
 std::uint64_t World::lentExtra() const {
   std::uint64_t b = 0;
   for (const auto& [id, f] : frames) {
@@ -1898,6 +1901,7 @@ void World::apply(Core& core, const Action& a) {
     witness_.recordTooLarge = std::max(witness_.recordTooLarge, k.recordTooLarge);
     witness_.bindParks = std::max(witness_.bindParks, k.bindParks);
     witness_.parkUnwinds = std::max(witness_.parkUnwinds, k.parkUnwinds);
+    witness_.revokedForEdit = std::max(witness_.revokedForEdit, c.revokedForEdit);
   }
   witness_.maxLive = std::max<std::uint64_t>(witness_.maxLive, core.liveAttempts());
   for (const auto& [kg, p] : products)
@@ -2365,7 +2369,13 @@ void walks(const WorldConfig& config, const std::vector<Action>& prefix, const C
                         replay(config, trace);
         return;
       }
-      const Action a = acts[next() % acts.size()];
+      // Half the steps (by the seed) prefer an action of a transition kind no step has taken yet: rare kinds are what a
+      // budget misses.
+      std::vector<std::size_t> fresh;
+      for (std::size_t i = 0; i < acts.size(); ++i)
+        if (!res.kinds.count(transitionKind(world, acts[i]))) fresh.push_back(i);
+      const std::uint64_t r = next();
+      const Action a = !fresh.empty() && (r & 1) ? acts[fresh[(r >> 1) % fresh.size()]] : acts[(r >> 1) % acts.size()];
       res.kinds.insert(transitionKind(world, a));
       world.apply(core, a);
       trace.push_back(a);

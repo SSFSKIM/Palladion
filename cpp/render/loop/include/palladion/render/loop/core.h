@@ -547,6 +547,7 @@ class Core {
     // Parks that hold nothing (S4's winner's room): attempts parked behind a refused bind at admission and at growth;
     // those unwound cold for the frames they held; master rounds the edit reserve unwound cold.
     std::uint64_t bindParksAdmit = 0, bindParksGrow = 0, parkUnwinds = 0, reserveUnwinds = 0;
+    std::uint64_t revokedForEdit = 0;  // attempts the cover revoked for an edit winner's wait
     std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
     std::uint64_t conservativeYields = 0;  // a conservative master revoked for an edit's head (S5 under the baseline)
     std::uint64_t selfUnwinds = 0;         // the pool fallback's winner, its own partial set the only holder, unwound  // refused binds; those that waited; their wakes  // the edit reserve's limit changes

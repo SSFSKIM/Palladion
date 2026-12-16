@@ -1785,7 +1785,7 @@ TEST(Mutant, LoadGuardIgnored) {
 // edit-reserve (S5): a master of two positions of two bytes under a budget of four, the master class's child budget
 // lowered by one while an edit job is live (WhileLive, no linger) or always (Standing); an edit of one byte arrives at
 // any point. Under every form both finish and the reserving forms move the limit; with no reserve the master can hold
-// the whole budget when the edit comes (it is revoked), under a standing one never.
+// the whole budget when the edit comes (it is revoked for the edit), under a standing one never.
 WorldConfig editReserve(ReserveForm form, std::uint64_t masterBytes = 2) {
   WorldConfig w = world(std::string("edit-reserve/") + name(form) + "/" + std::to_string(masterBytes), 4);
   w.core.reserveForm = form;
@@ -1805,7 +1805,9 @@ TEST(Credit, EditReserveForms) {
     else EXPECT_GT(r.witness.limitChanges, 0u);
     if (f == ReserveForm::WhileLive) EXPECT_GT(r.witness.reserveLowers, 0u);
     if (f == ReserveForm::None) EXPECT_GT(r.witness.revocations, 0u);
-    if (f == ReserveForm::Standing) EXPECT_EQ(r.witness.revocations, 0u);
+    // A standing reserve keeps the edit's room: no cover revokes a master for an edit (a master winner may still revoke
+    // its own speculative position, which the child's lowered limit can make it need).
+    if (f == ReserveForm::Standing) EXPECT_EQ(r.witness.revokedForEdit, 0u);
   }
 }
 // A master frame of the whole budget: under a passing reserve it waits for the raise (asked for only once the limit
@@ -2161,19 +2163,21 @@ TEST(Review3, ParkedHolderUnwound) {
     EXPECT_GT(r.witness.parkUnwinds, 0u);
   }
 }
-// master-behind-edits-bind (the low read of the third read's fixes): a master position of two units (its frame and a
-// product of its own instance, one byte each) beside an edit, arriving at any point, whose frame of two meets a
-// record-time charge of two in a budget of four. Refused at its bind while the master holds its first unit, the edit
-// keeps master admission out (S5 across the cold gap); the master, gated there, holds nothing (it is unwound cold, its
-// park checked before the class gate), so the edit's next record fits. Both finish.
+// master-behind-edits-bind (the low read of the third read's fixes): a master position of two units (its frame of one
+// and a product of its own instance of two) whose second unit waits for room while an older master's frame of two
+// holds it, beside an edit arriving at any point whose frame of one meets a record-time charge of three in a budget of
+// four. Refused at its bind while the master holds its first unit, the edit keeps master admission out (S5 across the
+// cold gap); when the room comes, the master's second unit is asked again under that gate: parked there, it holds
+// nothing (it is unwound cold, its park checked before the class gate), so the edit's next record fits. All finish.
 WorldConfig masterBehindEditsBind() {
   WorldConfig w = world("master-behind-edits-bind", 4);
+  w.jobs.push_back(job(3, 1, 2));
   JobPlan m = job(1, 1, 1);
   m.positions[0].reads = {kK};
   w.jobs.push_back(m);
-  w.products[kK] = UnitPlan{1, 1, 1};
-  JobPlan e = editJob(2, 1, 2, true);
-  e.positions[0].frame.bindCharge = 2;
+  w.products[kK] = UnitPlan{2, 1, 1};
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].frame.bindCharge = 3;
   w.jobs.push_back(e);
   return w;
 }
@@ -2181,8 +2185,9 @@ TEST(Review3, MasterParkedBehindEditsBindHoldsNothing) {
   const Result r = run(masterBehindEditsBind());
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
-  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
   EXPECT_GT(r.witness.bindParks, 0u);
+  EXPECT_GT(r.witness.parkUnwinds, 0u) << "no run parked the master holding its first unit";
 }
 TEST(Mutant, ParkHoldingBehindEdit) { expectRed(masterBehindEditsBind(), Mutation::ParkHolding, "park"); }
 
