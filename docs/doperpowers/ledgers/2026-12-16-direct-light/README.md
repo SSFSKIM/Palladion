@@ -1,5 +1,7 @@
 # Which soft shadows merit a line search?
 
+[Follow-up: select whole strip families and test temporal error](selective.md).
+
 **Advance the sparse case. Reject an arbitrary traversal prefix as a universal shortcut.**
 This is a CPU experiment with prescribed primary points, GGX, a square emitter
 and opaque blockers. See [pilot](pilot.cpp) for the measure and [the original
