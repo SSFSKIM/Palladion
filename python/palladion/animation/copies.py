@@ -756,16 +756,20 @@ def _written_in(compiler, node, prop, kids) -> bool:
 
 
 def _write_hold(compiler, node, prop, s0, s1, site) -> None:
-    from .schedule import _Clock, _span
+    """The hold as a clip over `[s0, s1)`: released where a resume ends it, so the property
+    follows again from there; held past its end where nothing resumes it (`s1` the
+    timeline's end), so the last frame, at that end, shows the hold too."""
+    from .schedule import END, _Clock, _span
 
     iv = _span(compiler, _Clock(compiler), s0, s1, None)
+    release = s1 is not END
     enroll = getattr(compiler, "_enroll", None)
     if enroll is not None:
         enroll(node)
     if prop == "geometry":  # the points captured at the clip's start, mapped to themselves
-        clip = node.warp(lambda p, x, y: (x, y), during=iv, release=True, site=site)
+        clip = node.warp(lambda p, x, y: (x, y), during=iv, release=release, site=site)
     else:
-        clip = node.progress(prop, lambda p, *cur: cur, during=iv, release=True, site=site)
+        clip = node.progress(prop, lambda p, *cur: cur, during=iv, release=release, site=site)
     exprs = getattr(compiler, "_exprs", None)
     if exprs is not None:
         exprs(clip)
