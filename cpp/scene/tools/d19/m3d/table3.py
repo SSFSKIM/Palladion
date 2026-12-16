@@ -4,13 +4,23 @@ import json, re, statistics, sys
 from pathlib import Path
 out = Path(sys.argv[1])
 rows = {}
+rejected = 0
 for f in sorted(out.glob("*.json")):
     m = re.match(r"s(\d+)-(m3d|base)-(w_math-s8-production|w_math-s8|w_math-s1|deep_7143-s8)\.json$", f.name)
     if not m: continue
     seed, head, block = int(m.group(1)), m.group(2), m.group(3)
     for line in f.read_text().splitlines():
         if '"ms_per_frame"' in line:
-            j = json.loads(line); rows.setdefault(block, {}).setdefault(head, {})[seed] = j
+            j = json.loads(line)
+            # A refused frame is counted, not timed, and the row still prints a ms_per_frame (over the frames that were
+            # not refused, or 0): such a row is no timing. Production alone carries no "complete"; it is judged on its
+            # refusals alone.
+            pr = j.get("production_refused", {})
+            bad = [k for k in ("snapshot", "frame_key") if pr.get(k, 0)] + (["n1_refused"] if j.get("n1_refused", 0) else [])
+            if not j.get("production_alone") and j.get("complete") is not True: bad.append("complete is not true")
+            if bad:
+                print(f"rejected {f.name}: {', '.join(bad)}", file=sys.stderr); rejected += 1; continue
+            rows.setdefault(block, {}).setdefault(head, {})[seed] = j
 def q(v):
     v = sorted(v); n = len(v)
     return statistics.median(v), statistics.quantiles(v, n=4)[0] if n > 1 else v[0], statistics.quantiles(v, n=4)[2] if n > 1 else v[0]
@@ -38,3 +48,4 @@ for head in ("m3d", "base"):
     if w:
         j = next(iter(w.values()))
         print(f"{head}: W-math 8 steps n1_scene_copies {j.get('n1_scene_copies')}, n1_worker_state_bytes {j.get('n1_worker_state_bytes')}")
+if rejected: print(f"\n{rejected} rows rejected (named on stderr): their heads' figures are over the rows left", file=sys.stderr)
