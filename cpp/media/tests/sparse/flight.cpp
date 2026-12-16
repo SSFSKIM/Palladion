@@ -887,6 +887,10 @@ struct Film : FilmIO {
 };
 
 TEST(JoinedFile, Flight) {
+    if (std::getenv("PQ_LAG")) {
+        ASSERT_TRUE(std::getenv("PQ_WORKER") && std::getenv("PQ_BOUND"));
+        ASSERT_FALSE(std::getenv("PQ_BANK") || std::getenv("PQ_ATLAS") || std::getenv("PQ_WORKER_CUT"));
+    }
     if (std::getenv("PQ_BANK")) ASSERT_TRUE(std::getenv("PQ_WORKER") && std::getenv("PQ_BOUND"));
 #ifndef PLD_PRIVATE_WORKER
     ASSERT_FALSE(std::getenv("PQ_WORKER")) << "PQ_WORKER requires -DPLD_PRIVATE_WORKER=ON";
@@ -907,6 +911,11 @@ TEST(JoinedFile, Flight) {
     if (std::getenv("PQ_WORKER")) {
         WorkerFilm test(*d,clip,clip.start,18,std::getenv("PQ_WORKER_CUT")?12u:cut);
         ASSERT_NO_FATAL_FAILURE(test.run(dir));
+        if (std::getenv("PQ_LAG")) {
+            EXPECT_TRUE(test.original.empty() && test.seedKeys.empty()) << "second export or previous seed";
+            EXPECT_TRUE(test.staged.empty()) << "retained whole clip";
+            if (test.kernels) ASSERT_TRUE(std::filesystem::exists(test.root/"cold.mkv"));
+        }
         EXPECT_TRUE(tk::noErrors(*d));
         return;
     }
