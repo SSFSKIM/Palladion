@@ -26,9 +26,10 @@ typesets.
   Latin Modern Roman 10 with Computer Modern's kerns (`fonts/README-PalladionText.txt`),
   generated from GUST's archive pinned in `deps.d/k3.lock`. Every linked face is in one
   allowlist, `FACES` in `src/world.rs` (GUST or OFL only; no GPL face is linked, ledger
-  rule 028f9cb). The faces lay glyphs out; a glyph LaTeX sets as a Computer Modern
-  character is drawn with that character's own Type 1 outline, as dvisvgm traces it
-  (`src/cm.rs`, `fonts/cm-outlines.bin`, `fonts/README-CM.txt`).
+  rule 028f9cb). The faces lay glyphs out; in LaTeX content (Tex and MathTex, not Text,
+  whose outlines Manim takes from Pango) a glyph LaTeX sets as a Computer Modern character
+  is drawn with that character's own Type 1 outline, as dvisvgm traces it (`src/cm.rs`,
+  `fonts/cm-outlines.bin`, `fonts/README-CM.txt`).
 - `layout/outlines_manim.py` — every drawn glyph's outline against Manim's (its points as
   Manim's SVG import builds them, from Manim CE 0.20.1's own latex and dvisvgm).
 - `layout/score_manim.py` — equation layout against Manim's own output (`S2`'s

@@ -1,8 +1,9 @@
 Computer Modern's outlines (cm-outlines.bin)
 
 The library lays every glyph out with its face's metrics (Palladion Math, Palladion Text)
-and draws a glyph that LaTeX sets as a Computer Modern character with that character's own
-outline. The outline is taken from the Type 1 fonts TeX Live 2026 ships, the BlueSky
+and, in LaTeX content (Tex and MathTex; Text keeps its face's outlines, as Manim's Pango
+does), draws a glyph that LaTeX sets as a Computer Modern character with that character's
+own outline. The outline is taken from the Type 1 fonts TeX Live 2026 ships, the BlueSky
 Computer Modern of amsfonts with its AMS symbol and Euler fonts. Those are the fonts
 Manim's latex and dvisvgm draw with, so a glyph's contours (their order, starts, directions
 and points) are the ones Manim reads from its SVG.

@@ -102,6 +102,7 @@ fn table() -> &'static Table {
     })
 }
 
+#[cfg(test)]
 impl Outline {
     /// Its number of contours.
     pub(crate) fn contours(&self) -> usize {
