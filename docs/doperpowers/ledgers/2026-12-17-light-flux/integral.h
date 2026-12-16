@@ -71,9 +71,9 @@ V sample(const Mesh& world,const Site& s,const vector<Trap>* visible,int n,
     V result,peak=mirror(s);
     Cdf x{peak.x,2*s.alpha*H};
     auto cond=[&](double u){return Cdf{peak.y,numbers::pi/4*hypot(x.w,u-peak.x)};};
-    // Only residual estimates require a proxy, shared with edge integration.
+    // Only residual estimates require a proxy. Charge setup again here.
     optional<Approx> fit;
-    if(residual)fit.emplace(s);
+    if(residual){fit.emplace(s);++m.brdf;}
     n/=2;
     for(int j=0;j<2;j++) {
         auto sx=mix(seed+2*j),sy=mix(seed+2*j+1);
@@ -105,18 +105,20 @@ V reference(const Mesh& world,const Site& s,int n) {
     vector<Span> cuts;
     constexpr double node[]={.1834346424956498,.525532409916329,.7966664774136267,.9602898564975363};
     constexpr double weight[]={.362683783378362,.3137066458778873,.2223810344533745,.1012285362903763};
+    int axis=(n==512); // coarse check cuts along the other axis
     for(int i=0;i<n;i++) {
         double x=R*(2*(i+.5)/n-1);
         cuts.clear();
-        world.slice(s.p,0,x,cuts,discard);
+        world.slice(s.p,axis,x,cuts,discard);
         sort(cuts.begin(),cuts.end());
         double cursor=-R;
         auto add=[&](double y){
             if(y<=cursor)return;
-            int parts=max(1,int(ceil((y-cursor)/(2.5*s.alpha*H))));
+            int parts=max(1,int(ceil((y-cursor)/((axis?2.5:1.25)*s.alpha*H))));
             double h=(y-cursor)/(2*parts);
             for(int j=0;j<parts;j++) for(int k=0;k<4;k++) for(int sign:{-1,1}) {
                 V l{x,cursor+h*(2*j+1+sign*node[k]),H};
+                if(axis)swap(l.x,l.y);
                 result=result+s.density(l-s.p)*(h*weight[k]);
             }
         };

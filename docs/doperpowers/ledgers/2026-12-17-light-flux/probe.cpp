@@ -72,12 +72,12 @@ struct Cache {
 };
 void run(bool grid) {
     cout<<"\n"<<(grid?"mesh+grid":"mesh")<<" frames "<<frames<<" sites "<<N<<" reps "<<reps<<"\n";
-    Survey setup,find,point,resid,primary;
+    Survey setup,find,coldMiss,point,resid,primary;
     array<array<Scores,Count>,2> scores;
     array<Stat,2> energy,areas;
     Cache history[frames][N];
     long payload=0,allocated=0,hit=0,miss=0,verified=0,peak=0,partial=0;
-    int reveal[2]{},present[2]{};
+    int reveal[2]{},present[2]{},missFrames=0;
     for(int edit:{0,1}) {
         bool prev[N]{};
         for(int f=0;f<frames;f++) {
@@ -85,6 +85,7 @@ void run(bool grid) {
             Meter start;
             Patch patch(world,receiver(0),receiver(N-1),start);
             if(!edit)setup.add(start);
+            bool rebuild=false;
             for(int i=0;i<N;i++) {
                 V p=receiver(i);
                 double t=f/(frames-1.);
@@ -108,7 +109,7 @@ void run(bool grid) {
                     payload+=slot->size()*sizeof(Trap);
                     allocated+=slot->capacity()*sizeof(Trap);
                 } else if(slot) ++hit;
-                else ++miss;
+                else {++miss;rebuild=true;coldMiss.add(cost);}
                 auto& traps=slot?*slot:rebuilt;
                 peak=max(peak,long(traps.size()));
                 double a=0;
@@ -130,6 +131,8 @@ void run(bool grid) {
                     Meter q,b,lc=integ;
                     auto direct=sample(world,site,nullptr,64,seed,q,false);
                     auto small=sample(world,site,nullptr,16,seed,b,false);
+                    Meter checkCost;
+                    assert(same(small,sample(world,site,&traps,16,seed,checkCost,false)));
                     auto corrected=flux+sample(world,site,&traps,16,seed,lc,true);
                     point.add(q);resid.add(lc);
                     record(Point64,lit(direct,hue),r);
@@ -143,6 +146,7 @@ void run(bool grid) {
                     }
                 }
             }
+            missFrames+=rebuild;
         }
         cout<<"edit="<<edit<<" visible="<<present[edit]<<" newly_visible="<<reveal[edit]
             <<" mean_visible_light="<<areas[edit].avg()<<" ref_rms="<<energy[edit].rms()<<"\n";
@@ -152,11 +156,12 @@ void run(bool grid) {
         cout<<flush;
     }
     cout<<"partial="<<partial<<" peak_cells="<<peak<<" hit="<<hit<<" miss="<<miss
-        <<" fresh_pairs="<<verified<<" payload="<<payload<<" capacity="<<allocated
+        <<" miss_frames="<<missFrames<<" fresh_pairs="<<verified<<" payload="<<payload<<" capacity="<<allocated
         <<" directory="<<sizeof(history)<<"\n";
     cout<<"mean/p99 candidates varying projected pairs slabs lineVisits compares cells tests atan brdf boxes tris scratchB faces inserts keyCmp unculled\n";
     cout<<setprecision(2);
     setup.print("setup/frame");find.print("solve/base-visible");
+    if(miss)coldMiss.print("solve/miss");
     primary.print("primary");point.print("point64");resid.print("flux+16");
     cout<<setprecision(7)<<flush;
 }
