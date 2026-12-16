@@ -72,6 +72,14 @@ class ReplacementTransform(Morphing):
         refuse(compiler, self)
         super()._plan(compiler)
 
+    def _check(self, compiler) -> None:
+        # the uses the plan could not decide from the values as made, and the source still
+        # listed or read after the play, with every clip written (`reuse.py`)
+        from .reuse import check
+
+        check(compiler, self)
+        super()._check(compiler)
+
     def drawn_elsewhere(self) -> list:
         """`(handle, partner, span)` for each handle this draws through another node, which an
         updater's read of the handle does not see (`animation.updaters`): `partner` the

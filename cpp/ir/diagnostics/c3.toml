@@ -120,8 +120,8 @@ fix = "Write the form the message names for the animation and the subject's kind
 
 [REPLACED_SOURCE_REUSED]
 severity = "error"
-summary = "The source of a ReplacementTransform is used again after that play begins: morphed, morphed into, animated, put on screen or read as an argument, itself or through a group that holds it. Manim's ReplacementTransform turns the source's own points and style into the target's and leaves them so, so Manim draws the source in the target's shape from then on; this build would draw it as made. The message names the source, the target, the ReplacementTransform and the use."
-fix = "Apply the remedy the message gives: a copy of that ReplacementTransform's target, made before the timeline, given in place of the source in this use and every later one."
+summary = "The source of a ReplacementTransform is used again after that play begins (morphed, morphed into, animated, put on screen or read as an argument, itself or through a group that holds it), still drawn after the play through another entry on the scene (a member listed on its own, the foreground), or read live at a later frame. Manim's ReplacementTransform turns the source's own points and style into the target's and leaves them so, so Manim draws the source in the target's shape from then on; this build would draw it as made. It builds only where this build proves the morph leaves what the use reaches as it was. The message names the source, the target, the ReplacementTransform, the use, and what this build cannot prove."
+fix = "Where the message gives a form, write it: a copy of that ReplacementTransform's target, made before the timeline, given in place of the source in this use and every later one. Where it says no form of this builds yet, none does."
 
 # -- V5, the Python stepped bake (AD13): an updater the tracer cannot follow, run in Python at
 # build and played back from its recorded samples.
