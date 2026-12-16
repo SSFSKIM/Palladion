@@ -541,14 +541,17 @@ struct FramePool {
                 }
             return false;
         }
-        // Every idle chunk `call` holds, no longer held by it (its call ended): a walk of the idle chunks, only at the
-        // end of an admission that grew. Whether it found any.
-        bool settle(uint64_t call) {
-            bool any = false;
-            for (auto& [shape, v] : shapes_)
-                for (Chunk& c : v)
-                    if (c.call == call) c.call = 0, held_ -= c.alloc.bytes, any = true;
-            return any;
+        // The chunk with this allocation id, if still idle and held by `call`, no longer held by it (its call ended).
+        bool settle(MemKind kind, uint64_t size, uint64_t id, uint64_t call) {
+            auto it = shapes_.find({int(kind), size});
+            if (it == shapes_.end()) return false;
+            for (Chunk& c : it->second)
+                if (c.alloc.id == id && c.call == call) {
+                    c.call = 0;
+                    held_ -= c.alloc.bytes;
+                    return true;
+                }
+            return false;
         }
         // Whether takeExact and takeAtLeast would find one (decide()'s dry run).
         bool hasExact(MemKind kind, uint64_t size) const {
@@ -1521,11 +1524,27 @@ public:
         MemKind kind = MemKind::Scratch;
         uint64_t size = 0, id = 0;
     };
+    // The chunks an admission in progress holds idle for its retry (FramePool::Chunk::call is this record's address),
+    // so that it settles them as it ends touching only them. At most one made and three given back per growth attempt,
+    // kept without allocating: a throw between a growth's reservation (takeChunk) and its make would strand the room
+    // the growth counts.
+    struct HeldChunks {
+        std::array<OwnChunk, 4 * kGrowthRetries> at;
+        size_t n = 0;
+        uint64_t call() const { return uint64_t(reinterpret_cast<uintptr_t>(this)); }
+        bool add(const OwnChunk& o) {
+            assert(n < at.size() && "an admission held more chunks than its growth attempts can");
+            if (n == at.size()) return false;
+            at[n++] = o;
+            return true;
+        }
+    };
     // Its bytes given back; `entries`: how many it put on the retire list (its own refusal's canComeBack counts them out).
     uint64_t rollBackOwn(BudgetImpl* root, std::vector<OwnChunk>& mine, size_t* entries = nullptr);
-    // With `need` and `mine`, what it gives back idle for its retry is held for the call (Chunk::call, Growth::call)
+    // With `need` and `held`, what it gives back idle for its retry is held for the call (Chunk::call, Growth::call)
     // until admit settles it.
-    Admission admitOnce(BudgetImpl* b, const Reservation& r, Growth* need, std::vector<OwnChunk>* mine = nullptr);
+    Admission admitOnce(BudgetImpl* b, const Reservation& r, Growth* need, std::vector<OwnChunk>* mine = nullptr,
+                        HeldChunks* held = nullptr);
     Sample sampleLocked(BudgetImpl* b) const { return {liveNow(), b->creditsLocked()}; }
     // The device's memory the core holds: what it made (counted where it is made, on any thread), less what the
     // threads that released it have published (noteReleases), so a grant rests only on memory that is really free and
@@ -4129,28 +4148,27 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
         if (!a.frame && !a.never) inst.admissionsWaited.fetch_add(1, std::memory_order_relaxed);
         return a;
     };
-    // The chunks it made and gave back idle for its retry are held for it (FramePool::Chunk::call: the address of
-    // `mine` while the call runs) against the idle trim, until it ends by any route, a throw included. Then those still
-    // idle are no longer held, and the reclaim step is woken to trim them at an idle point. The guard allocates nothing
-    // (a throw between a growth's reservation, takeChunk, and its make would strand the room the growth counts).
+    // The chunks it made and gave back idle for its retry are held for it (HeldChunks) against the idle trim, until it
+    // ends by any route, a throw included. Then those still idle are no longer held, and the reclaim step is woken to
+    // trim them at an idle point.
     std::vector<OwnChunk> mine;
-    Growth need;  // this attempt's: its `call` is set before anything is held for the call (admitOnce)
+    HeldChunks held;
     struct Settle {
         DeviceImpl* d;
         BudgetImpl* root;
-        uint64_t call;
-        const Growth& need;
-        bool marked = false;  // whether an earlier attempt held any chunk
+        const HeldChunks& held;
         ~Settle() {
-            if (!marked && !need.call) return;
+            if (!held.n) return;
             DeviceLock l(d->m_);
-            if (root->pool.idle.settle(call) && d->idleLocked()) d->reclaimCv_.notify_all();
+            bool any = false;
+            for (size_t i = 0; i < held.n; ++i)
+                any |= root->pool.idle.settle(held.at[i].kind, held.at[i].size, held.at[i].id, held.call());
+            if (any && d->idleLocked()) d->reclaimCv_.notify_all();
         }
-    } settle{this, b->root(), uint64_t(reinterpret_cast<uintptr_t>(&mine)), need};
+    } settle{this, b->root(), held};
     for (int attempt = 0;; ++attempt) {
-        settle.marked |= need.call != 0;
-        need = {};
-        Admission out = admitOnce(b, r, attempt < kGrowthRetries ? &need : nullptr, &mine);
+        Growth need;
+        Admission out = admitOnce(b, r, attempt < kGrowthRetries ? &need : nullptr, &mine, &held);
         if (!need) {
             // A chunk it made for itself that its retry left unused (stopped at a busy surface, a growth or its
             // budget) is idle room: decide() answers whoever waits for it (D11).
@@ -4162,6 +4180,7 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
         }
         uint64_t made = 0;
         if (makeChunk(need, &made)) {
+            held.add({need.kind, need.size, made});  // made held for it (Growth::call); recorded before anything throws
             mine.push_back({need.kind, need.size, made});
         } else {
             DeviceLock l(m_);
@@ -4231,7 +4250,8 @@ DeviceImpl::Need DeviceImpl::admissionNeed(const Reservation& r, Why why, const 
     return n;
 }
 
-Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* need, std::vector<OwnChunk>* mine) {
+Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* need, std::vector<OwnChunk>* mine,
+                                 HeldChunks* held) {
     DeviceLock l(m_);
     Admission out;
     out.roomEpoch = b->epochLocked() << kTicketBits;
@@ -4286,9 +4306,13 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
             // waits (the device refused, or the pool is at its bound with no idle chunk that serves).
             const bool retry = need && *need;
             // Held for the call while it grows (Chunk::call), and its chunk once made: admit settles them as it ends.
-            const uint64_t call = retry && mine ? uint64_t(reinterpret_cast<uintptr_t>(mine)) : 0;
+            const uint64_t call = retry && held ? held->call() : 0;
             if (call) need->call = call;
-            for (Arena& x : f->arenas) giveChunk(b->root(), x.alloc, retry, call);
+            for (Arena& x : f->arenas) {
+                // Recorded before it is marked, so a throw leaves no mark its call cannot find.
+                const bool hold = call && x.alloc.id && held->add({x.alloc.kind, x.alloc.bytes, x.alloc.id});
+                giveChunk(b->root(), x.alloc, retry, hold ? call : 0);
+            }
             f->arenas.clear();
             if (retry) {
                 need->credits = at.credits, need->live = at.live;  // what a refusal of it waits from (admit)

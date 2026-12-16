@@ -7310,5 +7310,40 @@ TEST(FramePool, TheIdleTrimTakesNothingOfAnAdmissionBetweenItsMakes) {
     got.frame->release();
 }
 
+// What an admission held against the idle trim is no longer held once it ends: the same two makes under a child budget,
+// whose limit is lowered while the textures chunk is made, so the retry ends without a frame and leaves both chunks
+// idle (a child's limit marks no pressure). The idle step after it trims both beyond the floor.
+TEST(FramePool, AnAdmissionsHeldChunksAreTrimmedOnceItEnds) {
+    DeviceOptions o;
+    o.budgets.frame = 96 * MiB;
+    o.reclaimIdleMs = 0;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget* job = f.d().frameBudget().child("job", 96 * MiB);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Made);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 32 * MiB, r.textures = 64 * MiB;
+        got = f.d().admit(*job, r);
+    });
+    bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);  // the scratch chunk made
+    if (parked) {
+        core.armPark(detail::Core::ParkPoint::Growth);
+        core.releasePark(detail::Core::ParkPoint::Made);
+        parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);  // the textures chunk about to be made
+    }
+    if (parked) job->setLimit(32 * MiB);
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    core.releasePark(detail::Core::ParkPoint::Made);
+    admitter.join();
+    ASSERT_TRUE(parked) << "the admission did not make its two chunks outside the lock";
+    ASSERT_FALSE(got.frame) << "the lowered limit was to end the admission without a frame";
+    ASSERT_EQ(f.t->framePool().made, 2u);
+    EXPECT_EQ(f.t->framePool().idleChunks, 2u);
+    f.d().reclaim();
+    EXPECT_EQ(f.t->framePool().freed, 2u) << "an ended admission's chunks stayed held against the idle trim";
+}
+
 }  // namespace
 }  // namespace palladion::gpu
