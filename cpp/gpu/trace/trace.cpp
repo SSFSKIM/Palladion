@@ -99,6 +99,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     struct Mem {
         std::unique_ptr<std::byte[]> bytes;
         uint64_t size = 0;
+        detail::MemKind kind = detail::MemKind::Scratch;  // what the core asked for (TraceDevice::usageOf)
     };
     std::map<uint64_t, Mem> live;
     std::multimap<uint64_t, std::pair<uint64_t, std::unique_ptr<std::byte[]>>> freed;  // size -> id, bytes
@@ -187,6 +188,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::map<Serial, std::vector<TraceList*>> inFlight;
     uint64_t listsAlive = 0;  // native lists made and not yet destroyed
     uint64_t madeUnderLock[16] = {};  // allocations asked for by a thread holding a lock of the layer's, by MemKind
+    std::vector<TraceDevice::IndexedDraw> indexedDraws;  // every indexed draw recorded, in the order recorded
     uint64_t freedUnderLock = 0;      // frees made by a thread holding a lock of the layer's
     std::shared_ptr<TraceDevice::AtClose> atClose;  // raiseAtClose
     uint64_t violations = 0;
@@ -322,6 +324,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             mem.bytes = std::make_unique<std::byte[]>(size);
         }
         mem.size = size;
+        mem.kind = kind;
         ++made;
         detail::countDriver(detail::DriverOp::Made, detail::DriverClass::Memory);
         out.id = id;
@@ -463,7 +466,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
 // one of them is freed or unplaced while the list is still recorded or in flight: the lifetime rule of gpu.h
 // (Recording) broken.
 struct TraceList final : detail::NativeList {
-    explicit TraceList(TraceDevice::Backend* b) : b_(b) {}
+    TraceList(TraceDevice::Backend* b, uint64_t recording) : b_(b), recording_(recording) {}
     ~TraceList() override {
         std::lock_guard<std::mutex> l(b_->m);
         b_->activeLists.erase(this);
@@ -476,6 +479,7 @@ struct TraceList final : detail::NativeList {
             return;
         }
         if (b_->opensAllowed != ~uint64_t(0)) --b_->opensAllowed;
+        pass_ = po.pass;
         for (const detail::AttachmentView& a : po.attachments) note(a.slot);
         note(po.src), note(po.dst);
     }
@@ -492,6 +496,14 @@ struct TraceList final : detail::NativeList {
     void drawIndirect(Pipeline&, const void* push, uint32_t pushBytes, const detail::SlotView& args,
                       uint64_t) override {
         notePush(push, pushBytes, &args);
+    }
+    // The index buffer is one more object the list names (the lifetime rule), and the draw is recorded as given.
+    void drawIndexed(Pipeline&, const void* push, uint32_t pushBytes, const detail::SlotView& indices, uint64_t offset,
+                     uint32_t count, uint32_t instances) override {
+        notePush(push, pushBytes, &indices);
+        std::lock_guard<std::mutex> l(b_->m);
+        b_->indexedDraws.push_back({recording_, pass_, indices.buffer, indices.address, indices.bytes, offset, count,
+                                    instances});
     }
     void* native() override { return nullptr; }
     void close() override {}
@@ -517,11 +529,13 @@ struct TraceList final : detail::NativeList {
     }
 
     TraceDevice::Backend* b_;
+    uint64_t recording_ = 0;
+    uint32_t pass_ = 0;       // the pass open last
     std::set<uint64_t> refs;  // allocation ids and texture objects
 };
 
-std::unique_ptr<detail::NativeList> TraceDevice::Backend::list(const detail::ListContext&) {
-    auto l = std::make_unique<TraceList>(this);
+std::unique_ptr<detail::NativeList> TraceDevice::Backend::list(const detail::ListContext& ctx) {
+    auto l = std::make_unique<TraceList>(this, ctx.recording);
     std::lock_guard<std::mutex> g(m);
     activeLists.insert(l.get());
     ++listsAlive;
@@ -725,6 +739,20 @@ uint64_t TraceDevice::liveAllocations() const {
 uint64_t TraceDevice::allocationsUnderLock(detail::MemKind kind) const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->madeUnderLock[size_t(kind)];
+}
+
+std::vector<TraceDevice::IndexedDraw> TraceDevice::indexedDraws() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->indexedDraws;
+}
+
+std::optional<ResidentUsage> TraceDevice::usageOf(const ResidentRange& range) const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    auto it = backend_->live.find(range.location().buffer);  // the trace's buffer is its allocation id
+    if (it == backend_->live.end()) return std::nullopt;
+    if (it->second.kind == detail::MemKind::ResidentIndex) return ResidentUsage::Index;
+    if (it->second.kind == detail::MemKind::Resident) return ResidentUsage::Bytes;
+    return std::nullopt;
 }
 
 void TraceDevice::scriptFootprint(uint64_t bytes) { backend_->scriptedFootprint = bytes; }
