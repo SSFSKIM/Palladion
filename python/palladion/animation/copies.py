@@ -287,6 +287,24 @@ class Flowed:
 # object's updaters left running (`suspend_mobject_updating=False` by default)
 FLOWS = frozenset({"PhaseFlow"})
 
+# Manim's classes whose copies this build has no row for: `FadeTransform` draws
+# `Group(mobject, target_mobject.copy())` (transform.py:846), copied at its line, ghosted and
+# copied again at its begin, each running what it carries; `FadeTransformPieces` its subclass.
+# Refused by name where the object's family or its target's carries a live attachment
+# (`Unmodelled`), until a row of the release places them.
+UNMODELLED = frozenset({"FadeTransform", "FadeTransformPieces"})
+
+
+@dataclass(frozen=True, eq=False)
+class Unmodelled:
+    """A play of a class this build has no row for (`UNMODELLED`), whose object's or target's
+    family holds `member`, not suspended as the play begins, carrying `attachment`."""
+
+    child: int
+    play: object
+    member: object  # weakref.ref
+    attachment: object
+
 
 @dataclass(frozen=True, eq=False)
 class Stopped:
@@ -309,6 +327,7 @@ class Lifecycle:
     uncopied: list
     flowed: list = None
     stopped: list = None
+    unmodelled: list = None
     # the `.animate` plays whose object is suspended as they begin (by their group's begin): where
     # Manim's ApplyMethod form, which makes its target there, draws the play alone
     held_at_begin: frozenset = frozenset()
@@ -325,6 +344,7 @@ class _Replay(calls._Loop):
         self.uncopied: list = []
         self.flowed: list = []
         self.stopped: list = []
+        self.unmodelled: list = []
         self._item_held: set = set()  # ids a `SuspendUpdating` item suspends, until resumed
         self._stop_site: dict = {}  # id(carrier) -> the site of the clear or suspension that stops it
         self._order = itertools.count()
@@ -369,6 +389,8 @@ class _Replay(calls._Loop):
         return None
 
     def begin(self, a) -> None:
+        if isinstance(a, calls._Leaf):
+            self._check_unmodelled(a)  # before the begin suspends its object
         super().begin(a)
         if isinstance(a, calls._Leaf):
             self._check_flowed(a)
@@ -510,6 +532,26 @@ class _Replay(calls._Loop):
                     self.flowed.append(Flowed(self.at, a.item, _ref(x), f))
                     return
 
+    # a play of a class with no row, on a family that carries a follow
+    def _check_unmodelled(self, a) -> None:
+        from palladion.timeline.animation import played
+
+        from .updaters import _expr_form
+
+        if LC.manim_name(a.item) not in UNMODELLED:
+            return
+        it = played(a.item)
+        stack = [x for x in (getattr(it, "mobject", None), getattr(it, "target_mobject", None)) if x is not None]
+        while stack:
+            x = stack.pop(0)
+            stack.extend(self.members(x))
+            if self.susp.get(id(x)):
+                continue
+            f = next((f for f in self.ups.get(id(x), ()) if _expr_form(f)), None)
+            if f is not None:
+                self.unmodelled.append(Unmodelled(self.at, a.item, _ref(x), f))
+                return
+
     # a group holding the play's object, not copied by the play
     def _check_uncopied(self, a) -> None:
         from .updaters import _expr_form
@@ -583,7 +625,7 @@ def replay(compiler, handles=None) -> Lifecycle:
     loop = _Replay(compiler, calls.root_children(compiler), _handles(compiler, handles))
     loop.run()
     got = compiler.__dict__["_copies_lifecycle"] = Lifecycle(loop.births, loop.uncopied, loop.flowed, loop.stopped,
-                                                             frozenset(loop.held_at_begin))
+                                                             loop.unmodelled, frozenset(loop.held_at_begin))
     return got
 
 
@@ -664,6 +706,7 @@ def refuse(compiler, handles) -> None:
         if why is not None:
             found.append((u.child, 1, CopyRefused(_uncopied_text(u) + why, u.attached[0].site)))
     found += [(w.child, 2, CopyRefused(_flowed_text(w), w.attachment.site)) for w in life.flowed or ()]
+    found += [(w.child, 2, CopyRefused(_unmodelled_text(w), w.attachment.site)) for w in life.unmodelled or ()]
     found += [(w.child, 3, StoppedRefused(_stopped_text(w), w.site)) for w in life.stopped or ()]
     if found:
         raise min(found, key=lambda x: x[:2])[2]
@@ -993,6 +1036,17 @@ def _flowed_text(w: Flowed) -> str:
             f"updating running, and {member!r} carries {f.shown()}, attached at {_where(f.site)}, which writes its "
             f"{_written(hit)}: Manim runs that follow on {member!r} after each step of {play}, on what the step "
             "left. This build does not run a follow after a play's step.")
+
+
+def _unmodelled_text(w: Unmodelled) -> str:
+    from .updaters import _play, _where
+
+    item, member, f = w.play, w.member(), w.attachment
+    play = _play(item)
+    return (f"{play} at {_where(item.site)} draws {member!r} from copies Manim makes of it, which are not suspended "
+            f"then and carry {f.shown()}, attached at {_where(f.site)}: Manim runs it on those copies every frame of "
+            f"the play. This build has no record of which copies {LC.manim_name(item)} makes and draws from, and "
+            "does not run a follow on a play's copies.")
 
 
 def _stopped_text(w: Stopped) -> str:

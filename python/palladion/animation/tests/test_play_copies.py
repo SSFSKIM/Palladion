@@ -935,3 +935,35 @@ def test_a_group_member_s_refusal_says_what_the_remedy_changes_for_either_manim_
 
     assert GROUP_FORMS in text(AnimationGroup)
     assert "ApplyMethod" not in text(Parallel)
+
+
+# -- the fail-closed boundaries: main's silent wrong frames --------------------------------------
+
+def _fade_transform_scene(cls, carrier: str, remedy: bool = False):
+    import palladion
+
+    a = keyed(Square(0.5).shift(C.LEFT * 2), "a")
+    b = keyed(Circle(0.4).shift(C.RIGHT * 2), "b")
+    (b if carrier == "b" else a).always.set_opacity(0.8)
+    play = getattr(palladion, cls)(a, b, run_time=1)
+    held = b if carrier == "b" else a
+    return scene(a, timeline=Sequential(SuspendUpdating(held), play, ResumeUpdating(held)) if remedy else
+                 Sequential(play))
+
+
+@pytest.mark.parametrize("carrier", ["a", "b"])
+@pytest.mark.parametrize("cls", ["FadeTransform", "FadeTransformPieces"])
+def test_a_fade_transform_of_a_follower_is_refused_until_a_row_places_it(cls, carrier):
+    """FadeTransform draws `Group(mobject, target.copy())` (transform.py:846) from copies that
+    run what they carry; the release draws a target following a constant opacity opaque from
+    the play's first frame where its copies are born live, faded in where held
+    (`x_fade_transform_target_follows`, `x_fade_transform_pieces_target_follows`). No row
+    places these copies: refused by name wherever the object or its target carries a follow;
+    the remedy builds."""
+    row = release()[f"x_{'fade_transform' if cls == 'FadeTransform' else 'fade_transform_pieces'}_target_follows"]
+    assert apart(row) > 0.1
+    text = refused(_fade_transform_scene(cls, carrier))
+    assert f"{cls} at" in text
+    if carrier == "b" or cls == "FadeTransformPieces":  # (FadeTransform's source copy has its own row)
+        assert "has no record of which copies" in text
+    _fade_transform_scene(cls, carrier, remedy=True).to_wire()
