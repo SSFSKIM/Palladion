@@ -150,6 +150,40 @@ def test_a_change_placed_apart_from_the_suspension_is_not_refused(case) -> None:
     assert _wire(_scene(make))
 
 
+@pytest.mark.parametrize("shape", ["a tween to the value it holds", "a move of a coordinate it does not read"])
+def test_the_logged_false_refusals_name_forms_that_build_as_worded(shape) -> None:
+    """Two shapes are refused although they would draw Manim's frames (tech debt, issue #2: the
+    refusal asks whether a property is written during the play, not whether the component the
+    function reads changes); no owner scene reaches either. Each form the message names builds."""
+    from palladion import Dot
+
+    def make(form):
+        def scene(s, ax, a):
+            d = Dot(key="d")
+            s.add(d)
+            if shape == "a tween to the value it holds":
+                read, change = (lambda: a.get_value()), a.animate(run_time=1.0).set_value(1.0)
+            else:
+                read, change = (lambda: d.node.read("translation", 0)), d.animate(run_time=1.0).shift((0.0, 1.0, 0.0))
+            if form == "a plot of numbers in its place":
+                g = ax.plot(lambda x: 1.0 * x ** 2 if shape.startswith("a tween") else 0.0 * x ** 2, key="g")
+            else:
+                g = ax.plot(lambda x: read() * x ** 2, key="g")
+            s.add(g)
+            reveal = Create(g, run_time=1.0)
+            if form == "the change in a play of its own":
+                return Sequential(reveal, change)
+            return Sequential(Parallel(reveal, change))
+
+        return _scene(scene)
+
+    got = str(_refusal(make("as written")))
+    assert "Play Create on a plot of numbers in its place" in got
+    assert "or change what it reads in a play of its own, before or after Create, in a Sequential" in got
+    assert _wire(make("a plot of numbers in its place"))
+    assert _wire(make("the change in a play of its own"))
+
+
 class _RawHold(Animation):
     """Holds a node's geometry by a released identity warp of its own, beside the compiler."""
 
