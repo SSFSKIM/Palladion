@@ -3,7 +3,11 @@
 Run on the host, never in a test (it imports the SDK of the head under test, not this checkout's):
 
     <tools/env python3> adapter.py --head <tree>/python --adapter list|spans --cases c.jsonl --out s.jsonl \
-        [--pld-ir <exe>] [--workers 16]
+        [--pld-ir <exe>] [--workers 16] [--clock auto|manim|exact]
+
+The scene is spelled on the clock a translated owner scene builds on: Manim's frame clock, and the exact clock only
+where the case pins an item (`--clock auto`, the default, `resolve_clock`). Every record names the clock its scene was
+spelled on (`clock`); a reading taken on the exact clock does not stand for a translation's.
 
 Every case passes through three phases, each case in its own process:
 - `spell`: the script runs and builds the scene. A constructor that refuses an argument the release spelling
@@ -65,8 +69,26 @@ def setup(head: str, pld_ir: str | None) -> None:
     ST.update(head=head, pld_ir=pld_ir)
 
 
+# The clock a case is spelled on where no caller names one: the translation default, Manim's frame clock (a translated
+# owner scene builds on it), and the exact clock only where the case pins an item, which only the exact clock places
+# (`grammar.has_pin`). Every record states the clock its scene was built on (`clock`), whatever was asked.
+CLOCKS = ("exact", "manim", "auto")
+DEFAULT_CLOCK = "auto"
+
+
 def set_clock(clock: str) -> None:
+    if clock not in CLOCKS:
+        raise ValueError(f"set_clock({clock!r}): the clock is one of {', '.join(CLOCKS)}")
     ST["clock"] = clock
+
+
+def resolve_clock(case: dict) -> str:
+    """The `frame_clock` the case's scene is spelled with: the clock asked (`set_clock`, else `DEFAULT_CLOCK`), with
+    "auto" read as "exact" where the case pins an item and "manim" elsewhere."""
+    clock = ST.get("clock", DEFAULT_CLOCK)
+    if clock == "auto":
+        clock = "exact" if grammar.has_pin(case) else "manim"
+    return clock
 
 
 def declared():
@@ -100,9 +122,7 @@ def classify(e: BaseException, phase: str) -> dict:
 
 
 def spell(case: dict):
-    clock = ST.get("clock", "exact")
-    if clock == "auto":  # Manim's frame counts where the case pins nothing (only "exact" places a pin)
-        clock = "exact" if grammar.has_pin(case) else "manim"
+    clock = resolve_clock(case)
     text = grammar.sdk_text(case, clock)
     ns: dict = {}
     exec(compile(text, f"<{case['id']}>", "exec"), ns)  # noqa: S102  the grammar's own spelling
@@ -323,6 +343,11 @@ def _child(args):
     except BaseException as e:  # noqa: BLE001  a fault of the adapter, never the SDK's refusal
         r = {"sdk": "harness", "type": type(e).__name__, "msg": traceback.format_exc()[-800:]}
     r.update(id=case["id"])
+    if "clock" not in r:  # a refusal, failure or harness record: the clock its scene was (or would be) spelled on
+        try:
+            r["clock"] = resolve_clock(case)
+        except Exception:  # noqa: BLE001  a case the grammar cannot read: the clock asked
+            r["clock"] = ST.get("clock", DEFAULT_CLOCK)
     return r
 
 
@@ -359,7 +384,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--pld-ir")
     ap.add_argument("--workers", type=int, default=1)
-    ap.add_argument("--clock", choices=("exact", "manim", "auto"), default="exact")
+    ap.add_argument("--clock", choices=CLOCKS, default=DEFAULT_CLOCK,
+                    help="the scenes' frame clock; auto (the default): manim unless the case pins an item")
     a = ap.parse_args()
     setup(str(Path(a.head).resolve()), a.pld_ir)
     set_clock(a.clock)
