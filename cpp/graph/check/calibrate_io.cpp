@@ -3,6 +3,7 @@
 
 #include <zlib.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 #include <sstream>
 
 #include "calibrate_io_decision.h"
+#include "palladion/graph/check/calibration_checks.h"
 #include "palladion/gpu/device_class.h"
 #include "palladion/ir/hash.h"
 
@@ -316,6 +318,21 @@ std::string calibration_row_digest(const Cost& row) {
   return digest(text);
 }
 
+std::string calibration_range_digest(const Cost& row) {
+  if (!row.swept_run || !row.provisional) return {};
+  std::string text = "ranges-v1 " + std::to_string(row.swept_run->min) + " " + std::to_string(row.swept_run->max);
+  auto ranges = row.swept;
+  std::ranges::sort(ranges, {}, &Cost::Range::term);
+  for (const auto& r : ranges)
+    text += " " + esc(r.term) + ":" + std::to_string(r.min) + ":" + std::to_string(r.max);
+  Cost fallback;
+  fallback.fixed = row.provisional->fixed;
+  fallback.unit = row.provisional->unit;
+  fallback.counts = row.provisional->counts;
+  fallback.dispatches = row.dispatches;
+  return digest(text + " fallback=" + calibration_row_digest(fallback));
+}
+
 std::string CalibrationStatus::line() const {
   const char* name = "unreadable";
   switch (state) {
@@ -488,8 +505,8 @@ std::string chain_verdict(const std::string& binding, std::string_view why) {
 
 }  // namespace
 
-bool CalibrationChainWriter::open(const std::string& path, std::string_view fit, gpu::DeviceClass cls,
-                                   const Cost& lowered, std::string* error) {
+bool CalibrationChainWriter::open(const std::string& path, std::string_view fit, const CalibrationRegistration& declared,
+                                   std::string* error) {
   sweep_.reset();
   auto a = read_calibration_artifact(path, error);
   if (!a) return false;
@@ -501,8 +518,11 @@ bool CalibrationChainWriter::open(const std::string& path, std::string_view fit,
   if (a->status.state != CalibrationState::ChainOwed || a->inline_chain)
     return refuse("not a cleared sweep awaiting a separate chain");
   if (a->row_name != fit) return refuse("publishable fit mismatch: " + a->row_name);
-  if (a->device_class != cls) return refuse("device class mismatch");
-  if (a->row_digest != calibration_row_digest(lowered)) return refuse("lowered row digest differs from the fitted row digest");
+  if (a->device_class != declared.device_class) return refuse("device class mismatch");
+  if (a->run_id != declared.run_id) return refuse("registered run id mismatch");
+  if (a->row_digest != declared.row_digest || a->row_digest != calibration_row_digest(declared.row))
+    return refuse("lowered row digest differs from the fitted row digest");
+  if (const auto why = check_calibration_ranges(declared, *a); !why.empty()) return refuse(why);
   path_ = path;
   sweep_ = std::move(a);
   return true;
@@ -520,7 +540,25 @@ bool CalibrationChainWriter::verdict(std::string_view failure, std::string* erro
   return false;
 }
 
+bool CalibrationArtifactWriter::verdict(std::string_view fit, const MeasuredRowCheck& check,
+                                        std::optional<std::string_view> chain_failure, std::string* error) {
+  if (!check.errors_.empty() || !points_ || check.points_ != points_ || check.run_id_ != run_id_) {
+    if (error) *error = "no passing lowered-charge check for this sweep";
+    return false;
+  }
+  return finish(fit, check.row_, "", chain_failure, error);
+}
+
 bool CalibrationArtifactWriter::verdict(std::string_view fit, const Cost& row, std::string_view sweep_failure,
+                                        std::optional<std::string_view> chain_failure, std::string* error) {
+  if (sweep_failure.empty()) {
+    if (error) *error = "a passing verdict requires a lowered-charge check";
+    return false;
+  }
+  return finish(fit, row, sweep_failure, chain_failure, error);
+}
+
+bool CalibrationArtifactWriter::finish(std::string_view fit, const Cost& row, std::string_view sweep_failure,
                                         std::optional<std::string_view> chain_failure, std::string* error) {
   if (digest_.empty() || (sweep_failure.empty() && row.provenance != Cost::Provenance::Calibrated)) {
     if (error) *error = digest_.empty() ? "no sealed sweep awaiting a verdict" : "a provisional row cannot pass";

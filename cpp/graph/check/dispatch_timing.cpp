@@ -691,7 +691,7 @@ RunJudgement judge_runs(const gpu::Device& device, const std::string& n, const s
                  " dispatches, swept " + std::to_string(d.run.swept_run->min) + " to " +
                  std::to_string(d.run.swept_run->max);
     if (d.run.calibrated) {
-      if (!options.calibrated_bracket_ns) why_none = "a Calibrated run with no calibrated bracket: B not supplied";
+      if (!options.calibrated_bracket_ns) why_none = "no bracket constant: B not supplied";
       if (why_none.empty() && !past_run.empty()) why_none = "outside the row's swept range (dispatches a run)";
       if (d.empty_median_ps && options.calibrated_bracket_ns)
         d.subtracted_ps = std::min(*d.empty_median_ps, *options.calibrated_bracket_ns * 1000);
@@ -720,12 +720,12 @@ RunJudgement judge_runs(const gpu::Device& device, const std::string& n, const s
       line += out.judged ? ": no verdict: " + why_none : ": not judged (validation)";
     } else if (out.judged && options.print_only) {
       line += ": (a) print-only (" + *options.print_only + "): " +
-              (d.over_estimate ? "corrected median above its calibrated sum" : "within its calibrated sum");
+              (d.over_estimate ? "corrected median above its estimated sum" : "within its estimated sum");
       out.print_only.push_back(line);
     } else if (out.judged) {
       d.verdict = true;
       d.over_envelope = d.over_estimate;
-      if (d.over_envelope) out.envelope_failures.push_back(line + ": FAIL (a), corrected median above its calibrated sum");
+      if (d.over_envelope) out.envelope_failures.push_back(line + ": FAIL (a), corrected median above its estimated sum");
       line += d.over_envelope ? ": FAIL" : ": pass";
     } else {
       line += ": not judged (validation)";

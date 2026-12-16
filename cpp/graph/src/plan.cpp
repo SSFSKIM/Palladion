@@ -345,8 +345,9 @@ std::string check_cost(const Fragment& f, const Executable& exec, gpu::DeviceCla
       if (std::string e = check_swept(*pt.cost); !e.empty()) return where + e;
       if (pt.cost->provenance == Cost::Provenance::Calibrated) {
         const auto* proof = exec.calibration(*pt.cost, cls);
-        if (!proof || proof->name.empty() || proof->run_id.empty() || proof->artifact_path.empty() || proof->row_digest.empty())
-          return where + " is Calibrated without a matching calibration registration (run id, artifact path, row digest)";
+        if (!proof || proof->name.empty() || proof->run_id.empty() || proof->artifact_path.empty() ||
+            proof->row_digest.empty() || proof->range_digest.empty())
+          return where + " is Calibrated without a matching calibration registration (run id, artifact path, row and range digests)";
       }
     }
     if (cls == gpu::DeviceClass::AppleTile && dispatches(pt) && !pt.cost)

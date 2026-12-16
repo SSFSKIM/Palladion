@@ -1092,7 +1092,8 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
       const std::string id = "20261216-124225-c12-n3-gate-cal-2b2cd1a-30891";
       candidate = CalibrationRegistration{"g.run.filter", gpu::DeviceClass::AppleTile, row, id,
           "cpp/graph/check/calibration/g.run.filter." + id + ".points.txt.gz",
-          "blake3:e6d859e441b8308c708e7ec5db5c54678ea05e1c01289dbbe12db27fff4fa30a", "e4, 2026-12-16"};
+          "blake3:e6d859e441b8308c708e7ec5db5c54678ea05e1c01289dbbe12db27fff4fa30a", "e4, 2026-12-16",
+          "blake3:c2931bafccacec2c42bf568825f695d3a19c6b70cc2ccfb3439739ed1e622813"};
     }
     if (candidate) i.exec.calibrations.push_back(*candidate);
     i.exec.plan = [texel, costs, candidate = std::move(candidate)](std::span<const NodeShape> s, const PlanContext& ctx) {
@@ -1100,7 +1101,7 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
       for (PassTemplate& p : f.passes)
         if (p.cost) {
           if (candidate && ctx.device_class == candidate->device_class) {
-            p.cost = candidate->row;
+            p.cost = candidate->production_cost();
             continue;
           }
           p.cost->counts = {{costs == RunCosts::Reference ? std::string(kTexels) : std::string("taps"), texel}};

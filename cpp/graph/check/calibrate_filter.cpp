@@ -62,20 +62,26 @@ void finish_filter_checks(CalibrateFilterResult& out, CalibrationArtifactWriter*
   if (!out.measured) sweep_failure = "not measured";
   else if (!checked) sweep_failure = fit.refusal.empty() ? "no calibrated fit" : fit.refusal;
   std::optional<std::string> chain_failure;
+  std::optional<MeasuredRowCheck> proof;
   if (checked) {
     if (!out.checks.judged && out.checks.failures.empty()) out.checks.failures.emplace_back("no production filter judged");
     chain_failure = out.checks.failures.empty() ? "" : out.checks.failures.front();
-  }
-  for (const auto& failure : check_calibration_row(fit, out.checks.failures, checked ? &out.checks.planned : nullptr)) {
-    if (sweep_failure.empty()) sweep_failure = failure;
-    ADD_FAILURE() << failure;
-    out.checks.failures.push_back(failure);
+    proof = check_calibration_row(fit, out.checks.planned);
+    for (const auto& failure : out.checks.failures) withhold_calibration(fit, failure);
+    for (const auto& failure : proof->errors()) {
+      if (sweep_failure.empty()) sweep_failure = failure;
+      ADD_FAILURE() << failure;
+      out.checks.failures.push_back(failure);
+    }
+  } else {
+    replay_calibration_row(fit);
   }
   for (const auto& [label, result] : out.fits) print_filter_fit(label, result);
   if (record) {
     std::string error;
-    if (!record->verdict(name, candidate, sweep_failure, chain_failure, &error))
-      ADD_FAILURE() << "calibrate-filter: " << error;
+    const bool ok = sweep_failure.empty() ? record->verdict(name, *proof, chain_failure, &error)
+                                          : record->verdict(name, candidate, sweep_failure, chain_failure, &error);
+    if (!ok) ADD_FAILURE() << "calibrate-filter: " << error;
   }
   std::printf("calibrate-filter row verdict: %s\n",
               !out.measured ? "not measured" : fit.provenance == Cost::Provenance::Calibrated ? "passed" : "failed");

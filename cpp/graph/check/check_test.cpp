@@ -685,6 +685,10 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
     ::testing::internal::GetCapturedStdout();
     return checks;
   };
+  ::testing::internal::CaptureStdout();
+  const auto diagnostic = check_filter_candidate(ex_, row, points, cfg.split, awake ? &*awake : nullptr, "");
+  ::testing::internal::GetCapturedStdout();
+  ASSERT_TRUE(diagnostic.failures.empty()) << diagnostic.failures.front();
   const auto good = check(row);
   ASSERT_TRUE(good.failures.empty()) << good.failures.front();
   std::size_t filters = 0;
@@ -712,7 +716,7 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
   row.envelope.fixed = Cost::Fs::fs(row.envelope.fixed.value() - 1);
   const auto changed = check(row);
   auto rejected = row;
-  const auto errors = check_calibration_row(rejected, changed.failures, &changed.planned);
+  const auto errors = check_calibration_row(rejected, changed.planned).errors();
   ASSERT_FALSE(errors.empty());
   EXPECT_NE(errors.front().find("lowered plan differs"), std::string::npos) << errors.front();
   EXPECT_EQ(rejected.provenance, Cost::Provenance::Provisional);
@@ -724,7 +728,7 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
   ASSERT_FALSE(too_low.failures.empty());
   EXPECT_NE(too_low.failures.front().find("filter2.mad16"), std::string::npos) << too_low.failures.front();
   EXPECT_NE(too_low.failures.front().find("FAIL (a)"), std::string::npos) << too_low.failures.front();
-  check_calibration_row(row, too_low.failures);
+  for (const auto& error : too_low.failures) withhold_calibration(row, error);
   EXPECT_EQ(row.provenance, Cost::Provenance::Provisional);
   EXPECT_FALSE(row.refused);
 }

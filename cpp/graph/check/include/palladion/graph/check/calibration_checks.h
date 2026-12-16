@@ -13,10 +13,24 @@ std::string check_tight_charge(const std::string& name, const TightCharge& charg
                                std::optional<unsigned __int128> plan_fs, std::string& line);
 
 using PlanCharges = std::map<std::size_t, unsigned __int128>;  // sweep input index -> K x PassCut::at_fs
-/// Check every tight point; only the timed job supplies plan charges. A failure leaves the fit and all its numbers
-/// visible but withdraws its Calibrated claim. Returns the charge failures, separate from the chain verdicts.
-std::vector<std::string> check_calibration_row(CostCalibration& row, std::span<const std::string> failures,
-                                                const PlanCharges* planned = nullptr);
+/// Only a measured check of every tight price can authorize a passing sweep verdict. A replay
+/// prints the numerical factors but never yields this token. Errors withdraw the fit's claim.
+class MeasuredRowCheck {
+ public:
+  const std::vector<std::string>& errors() const { return errors_; }
+
+ private:
+  friend class CalibrationArtifactWriter;
+  friend MeasuredRowCheck check_calibration_row(CostCalibration&, const PlanCharges&);
+  MeasuredRowCheck() = default;
+  std::vector<std::string> errors_;
+  std::string run_id_;
+  std::size_t points_ = 0;
+  Cost row_;
+};
+
+MeasuredRowCheck check_calibration_row(CostCalibration& fit, const PlanCharges& lowered);
+void replay_calibration_row(CostCalibration& fit);
 
 /// Raw bracket ceiling; a multi-dispatch run is not a single dispatch.
 std::string single_dispatch_refusal(const RunTime& run, const std::string& kind,

@@ -30,10 +30,10 @@ inline CalibrationRegistration fixture_registration(const std::string& name, gpu
   spec.spec.dispatches = cost.dispatches;
   check::CalibrationArtifactWriter w;
   std::string error;
-  if (!w.open(path, {&spec, 1}, &error) || !w.close(&error) || !w.verdict(spec.name, cost, "", "", &error) ||
-      !check::clear_calibration_guard(path, false, &error))
+  // This private lowering-only registry has no measured prices. Never mint a passing verdict for a fixture.
+  if (!w.open(path, {&spec, 1}, &error) || !w.close(&error))
     throw std::runtime_error(error);
-  return {name, cls, cost, spec.spec.run_id, path, digest, {}};
+  return {name, cls, cost, spec.spec.run_id, path, digest, {}, check::calibration_range_digest(cost)};
 }
 
 }  // namespace palladion::graph::test

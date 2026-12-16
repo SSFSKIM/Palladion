@@ -534,7 +534,7 @@ TEST(RunTiming, ACalibratedRunWithoutBGivesNoVerdict) {
   const RunJudgement j = judge_runs(d.device(), "nob", run_series({60, 90, 90, 90, 90, 90, 90, 90}, empties(5), 20'000, true));
   EXPECT_FALSE(j.failed());
   ASSERT_EQ(j.no_verdicts.size(), 1u);
-  EXPECT_NE(j.no_verdicts[0].find("a Calibrated run with no calibrated bracket: B not supplied"), std::string::npos)
+  EXPECT_NE(j.no_verdicts[0].find("no bracket constant: B not supplied"), std::string::npos)
       << j.no_verdicts[0];
 }
 
@@ -728,7 +728,7 @@ TEST(RunTiming, UnderGraphCostAnUnvalidatedAIsPrintedAndFailsNothing) {
   EXPECT_TRUE(printed.envelope_failures.empty());
   ASSERT_EQ(printed.print_only.size(), 1u);
   EXPECT_NE(printed.print_only[0].find(
-                "(a) print-only (graph-cost: an unguarded job): corrected median above its calibrated sum"),
+                "(a) print-only (graph-cost: an unguarded job): corrected median above its estimated sum"),
             std::string::npos)
       << printed.print_only[0];
   EXPECT_FALSE(printed.runs[0].verdict);

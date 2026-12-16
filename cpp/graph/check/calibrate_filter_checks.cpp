@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
+#include <unistd.h>
 
 #include "arms.h"
 
@@ -51,12 +53,43 @@ std::string inspect_point(const Exec& ex, const SweepPoint& p, unsigned __int128
 
 FilterChecks check_filter_candidate(const Exec& base, const CostCalibration& candidate, std::span<const SweepPoint> points,
                                     std::span<const std::pair<std::uint32_t, std::uint32_t>> sizes,
-                                    const KeepAwake* awake, const std::string& artifact_path) {
+                                    const KeepAwake* awake, const std::string& artifact_path,
+                                    const CalibrationRegistration* declared) {
   FilterChecks out;
   std::string error;
-  // A private measurement registry points at the pending sweep; never install it as an adopted row.
-  const CalibrationRegistration trial{"g.run.filter", base.device->deviceClass(), candidate_row(candidate), candidate.run_id,
-                                      artifact_path, calibration_row_digest(candidate.envelope), {}};
+  // A diagnostic without an output directory needs real, private evidence for the lifetime
+  // of its measurement registry. Never publish or clear that sweep.
+  struct Scratch {
+    std::string path;
+    ~Scratch() { if (!path.empty()) std::remove(path.c_str()); }
+  } scratch;
+  const auto cls = base.device->deviceClass();
+  if (artifact_path.empty()) {
+    auto path = (std::filesystem::temp_directory_path() / "calibration-diagnostic-XXXXXX").string();
+    const int fd = ::mkstemp(path.data());
+    if (fd < 0) {
+      out.failures.emplace_back("could not create private calibration artifact");
+      return out;
+    }
+    ::close(fd);
+    scratch.path = path;
+    if (!write_calibration_artifact(path, calibrate_filter_specs(candidate.run_id, cls), points, &error)) {
+      out.failures.push_back(error);
+      return out;
+    }
+  }
+  CalibrationRegistration trial;
+  if (declared) {
+    // The separate job prices the exact registered terms, ranges and fallback checked before
+    // measurement. Only this private copy is enabled for the envelope judgement.
+    trial = *declared;
+    trial.row.provenance = Cost::Provenance::Calibrated;
+  } else {
+    trial = {"g.run.filter", cls, candidate_row(candidate), candidate.run_id, {},
+             calibration_row_digest(candidate.envelope), {}, {}};
+    trial.range_digest = calibration_range_digest(trial.row);
+  }
+  trial.artifact_path = artifact_path.empty() ? scratch.path : artifact_path;
   const Exec ex = runs_exec(base, &error, std::nullopt, RunCosts::Taps, trial);
   if (!ex.pipelines) {
     out.failures.push_back("production-chain pipelines: " + error);

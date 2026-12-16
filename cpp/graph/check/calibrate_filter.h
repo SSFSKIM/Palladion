@@ -90,7 +90,8 @@ struct FilterChecks : ChainChecks {
 /// in two passes. Sizes are the production rasters in the job; a trace test uses smaller stand-ins.
 FilterChecks check_filter_candidate(const Exec& base, const CostCalibration& candidate, std::span<const SweepPoint> points,
                                     std::span<const std::pair<std::uint32_t, std::uint32_t>> sizes,
-                                    const KeepAwake* awake, const std::string& artifact_path);
+                                    const KeepAwake* awake, const std::string& artifact_path,
+                                    const CalibrationRegistration* declared = nullptr);
 
 struct CalibrateFilterResult {
   FilterChecks checks;

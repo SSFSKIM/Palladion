@@ -622,6 +622,19 @@ struct CalibrationRegistration {
   Cost row;
   std::string run_id, artifact_path, row_digest;
   std::string ruling;  // only for the one historical adoption without typed verdicts
+  std::string range_digest;  // pinned separately: existing artifacts do not encode the production fallback
+
+  /// While a chain is owed, preserve its proposed bounds for the private judgement only. The
+  /// production callback uses this provisional price without claiming any swept coverage.
+  Cost production_cost() const {
+    if (row.provenance == Cost::Provenance::Calibrated) return row;
+    Cost result;
+    result.fixed = row.fixed;
+    result.unit = row.unit;
+    result.counts = row.counts;
+    result.dispatches = row.dispatches;
+    return result;
+  }
 };
 
 inline constexpr const char* kRuledCalibration = "accepted by ruling, legacy v2";

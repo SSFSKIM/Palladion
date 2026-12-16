@@ -226,12 +226,16 @@ TEST(GraphCost, CalibrateFilterChain) {
   register_runs(reg);
   const auto* impl = reg.implementation("g.run.filter", "g.run.filter");
   ASSERT_NE(impl, nullptr);
+  ASSERT_EQ(impl->exec.calibrations.size(), 1u);
+  const auto& declared = impl->exec.calibrations.front();
+  ASSERT_EQ(declared.device_class, cls);
   const auto fragment = impl->exec.plan(std::array<NodeShape, 1>{}, PlanContext{cls});
   ASSERT_EQ(fragment.passes.size(), 1u);
   ASSERT_TRUE(fragment.passes.front().cost);
+  ASSERT_EQ(*fragment.passes.front().cost, declared.production_cost()) << "registered and lowered costs differ";
   CalibrationChainWriter job;
   std::string error;
-  ASSERT_TRUE(job.open(path, kFilterRowFit, cls, *fragment.passes.front().cost, &error)) << error;
+  ASSERT_TRUE(job.open(path, kFilterRowFit, declared, &error)) << error;
   const auto& a = job.sweep();
   const auto spec = calibrate_filter_specs(a.run_id, cls).front().spec;
   ASSERT_EQ(calibration_spec_mismatch(a.specs.front().spec, spec), "");
@@ -248,7 +252,7 @@ TEST(GraphCost, CalibrateFilterChain) {
     ASSERT_TRUE(base) << error;
     KeepAwake awake(*d);
     constexpr std::pair<std::uint32_t, std::uint32_t> sizes[] = {{2560, 1440}, {3840, 2160}};
-    const auto result = check_filter_candidate(*base, fit, a.points, sizes, &awake, path);
+    const auto result = check_filter_candidate(*base, fit, a.points, sizes, &awake, path, &declared);
     std::string failure;
     if (!result.failures.empty()) failure = result.failures.front();
     else if (!result.judged) failure = "no production filter judged";

@@ -45,7 +45,7 @@ std::vector<std::pair<std::string, CostCalibration>> fit_filter_points(std::span
   for (const NamedSpec& n : calibrate_filter_specs(run_id, device_class)) {
     CostCalibration c = as_filter_fit(n.name, calibrate_cost(points, n.spec));
     if (!defer_checks) {
-      if (n.name == kFilterRowFit) check_calibration_row(c, {});
+      if (n.name == kFilterRowFit) replay_calibration_row(c);
       print_filter_fit(n.name, c);
     }
     out.emplace_back(n.name, std::move(c));
@@ -74,7 +74,7 @@ std::vector<std::pair<std::string, CostCalibration>> refit_filter_artifact(const
       continue;
     }
     CostCalibration c = as_filter_fit(n.name, refit_calibration(a, n.name, n.spec));  // refuses a name recorded twice or not at all
-    if (n.name == kFilterRowFit) check_calibration_row(c, {});
+    if (n.name == kFilterRowFit) replay_calibration_row(c);
     print_filter_fit(n.name, c);
     out.emplace_back(n.name, std::move(c));
   }

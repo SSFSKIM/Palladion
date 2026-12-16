@@ -70,6 +70,9 @@ CalibrationStatus calibration_status(const std::string& path);
 /// BLAKE3 of the ASCII decimal dispatch count, fixed and unit fs, then each percent-escaped name and
 /// price in fs in lowering order, separated by single spaces. The fit name is bound separately.
 std::string calibration_row_digest(const Cost& row);
+/// Evidence beside (not inside) the frozen row digest. Pin the effective bounds and fallback on
+/// registration. Both adoption and the chain job independently rebuild the bounds from the sweep.
+std::string calibration_range_digest(const Cost& row);
 
 /// Why a run is void: when ("after"), the rule (R1, R2 or preflight), what it found.
 struct ArtifactRefusal {
@@ -108,7 +111,7 @@ class CalibrationChainWriter {
   CalibrationChainWriter() = default;
   CalibrationChainWriter(const CalibrationChainWriter&) = delete;
   CalibrationChainWriter& operator=(const CalibrationChainWriter&) = delete;
-  bool open(const std::string& path, std::string_view fit, gpu::DeviceClass cls, const Cost& lowered,
+  bool open(const std::string& path, std::string_view fit, const CalibrationRegistration& declared,
             std::string* error = nullptr);
   const CalibrationArtifact& sweep() const { return sweep_.value(); }
   bool verdict(std::string_view failure, std::string* error = nullptr);
@@ -117,6 +120,9 @@ class CalibrationChainWriter {
   std::string path_;
   std::optional<CalibrationArtifact> sweep_;
 };
+
+/// Returns the first discrepancy, or empty on a matching sweep and pinned fallback.
+std::string check_calibration_ranges(const CalibrationRegistration& declared, const CalibrationArtifact& artifact);
 
 /// Audit committed evidence once in a CPU ctest at the repository root. The registry overload
 /// also checks the lowered declarations on each class and visits implementation and fusion rows.
@@ -155,6 +161,7 @@ std::string calibration_spec_mismatch(const CalibrationSpec& recorded, const Cal
 /// Writes an artifact as its points are measured: the head at open, each point at add (flushed), the end at close. The
 /// first spec names the publishable fit. All specs must share one run id and class, which every point line carries. A failed write is sticky: no later point is
 /// written and close leaves the artifact without its end line (incomplete, so it never reads).
+class MeasuredRowCheck;
 class CalibrationArtifactWriter {
  public:
   CalibrationArtifactWriter() = default;
@@ -168,7 +175,10 @@ class CalibrationArtifactWriter {
   bool note(const std::string& text, std::string* error = nullptr);
   bool close(std::string* error = nullptr, const std::optional<ArtifactRefusal>& refusal = std::nullopt);
   /// After a successful close, append the sweep verdict and, if checked in this job, the chain verdict
-  /// in one write. Empty failure means passed; nullopt means the chain check is owed.
+  /// in one write. Nullopt means the chain check is owed. Only a measured row check can pass;
+  /// the overload accepting a plain Cost is for a named refusal (including an ineligible fit).
+  bool verdict(std::string_view fit, const MeasuredRowCheck& check, std::optional<std::string_view> chain_failure,
+               std::string* error = nullptr);
   bool verdict(std::string_view fit, const Cost& row, std::string_view sweep_failure,
                std::optional<std::string_view> chain_failure, std::string* error = nullptr);
   /// Closes without the end line: the artifact is left incomplete (a sweep that missed a point).
@@ -179,6 +189,8 @@ class CalibrationArtifactWriter {
  private:
   std::FILE* f_ = nullptr;
   bool write(std::string_view line);
+  bool finish(std::string_view fit, const Cost& row, std::string_view sweep_failure,
+              std::optional<std::string_view> chain_failure, std::string* error);
   std::string run_id_, publish_, path_, sealed_bytes_, digest_;
   std::size_t points_ = 0;
   bool failed_ = false;

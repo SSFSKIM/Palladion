@@ -11,6 +11,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <bit>
 #include <csignal>
 #include <cmath>
@@ -149,6 +150,26 @@ struct TempFile {
   std::string path;
 };
 
+// These test shapes have equal chunks. Build their cuts from geometry, not from the fitted charge.
+MeasuredRowCheck check_fixture(CostCalibration fit, std::span<const SweepPoint> points) {
+  PlanCharges prices;
+  for (const auto& q : fit.charges) {
+    const auto& point = points[q.input];
+    PassCut cut;
+    cut.axis = PassCut::Axis::Rows;
+    cut.fixed = fit.envelope.fixed;
+    cut.unit = fit.envelope.unit;
+    cut.dispatches = fit.envelope.dispatches;
+    for (const auto& [count, price] : fit.envelope.counts) {
+      const auto col = std::ranges::find(point.columns, count, &decltype(point.columns)::value_type::first);
+      const auto value = point.chunk_columns.front().at(col - point.columns.begin());
+      cut.terms.push_back({price, value, value, count == "depth"});
+    }
+    prices[q.input] = point.chunks * cut.at_fs(point.chunk_units);
+  }
+  return check_calibration_row(fit, prices);
+}
+
 void checked_sweep(const TempFile& file, const std::vector<NamedSpec>& specs, const std::vector<SweepPoint>& points,
                    std::optional<std::string_view> chain = "", std::string_view sweep_error = "") {
   CalibrationArtifactWriter writer;
@@ -157,7 +178,11 @@ void checked_sweep(const TempFile& file, const std::vector<NamedSpec>& specs, co
   ASSERT_TRUE(writer.close());
   const auto fit = calibrate_cost(points, specs.front().spec);
   if (fit.provenance == Cost::Provenance::Calibrated) {
-    ASSERT_TRUE(writer.verdict(specs.front().name, fit.envelope, sweep_error, chain));
+    if (sweep_error.empty()) {
+      ASSERT_TRUE(writer.verdict(specs.front().name, check_fixture(fit, points), chain));
+    } else {
+      ASSERT_TRUE(writer.verdict(specs.front().name, fit.envelope, sweep_error, chain));
+    }
     ASSERT_TRUE(clear_calibration_guard(file.path));
   }
 }
@@ -244,15 +269,31 @@ void round_trip(const std::vector<SweepPoint>& points) {
   }
 }
 
+TEST(CalibrateIo, AReplayWithoutLoweredChargesCannotPassTheSweep) {
+  const auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  const auto points = filter_sweep();
+  const auto numerical = calibrate_cost(points, specs.front().spec);
+  ASSERT_EQ(numerical.provenance, Cost::Provenance::Calibrated);
+  const TempFile file;
+  CalibrationArtifactWriter writer;
+  ASSERT_TRUE(writer.open(file.path, specs));
+  for (const auto& point : points) ASSERT_TRUE(writer.add(point));
+  ASSERT_TRUE(writer.close());
+  std::string error;
+  EXPECT_FALSE(writer.verdict(specs.front().name, numerical.envelope, "", "", &error));
+  EXPECT_NE(error.find("lowered"), std::string::npos);
+  EXPECT_EQ(calibration_status(file.path).state, CalibrationState::Pending);
+}
+
 TEST(CalibrateIo, AMeasuredRowNeedsTheLoweredChargeOfEveryTightPoint) {
   const auto points = filter_sweep();
   auto row = calibrate_cost(points, calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile).front().spec);
   ASSERT_FALSE(row.charges.empty());
   PlanCharges lowered;
   for (const auto& charge : row.charges) lowered[charge.input] = charge.envelope_fs;
-  EXPECT_TRUE(check_calibration_row(row, {}, &lowered).empty());
+  EXPECT_TRUE(check_calibration_row(row, lowered).errors().empty());
   lowered.erase(row.charges.front().input);
-  const auto errors = check_calibration_row(row, {}, &lowered);
+  const auto errors = check_calibration_row(row, lowered).errors();
   ASSERT_FALSE(errors.empty());
   EXPECT_NE(errors.front().find("no lowered plan charge"), std::string::npos);
   EXPECT_EQ(row.provenance, Cost::Provenance::Provisional);
@@ -303,7 +344,7 @@ TEST(CalibrateIo, SealedSweepAwaitsItsIndependentRowVerdict) {
   EXPECT_NE(pending.refusal.find("pending"), std::string::npos);
   EXPECT_FALSE(pending.fit.empty());
   const auto fit = calibrate_cost(points, specs.front().spec);
-  ASSERT_TRUE(writer.verdict(specs.front().name, fit.envelope, "", ""));
+  ASSERT_TRUE(writer.verdict(specs.front().name, check_fixture(fit, points), ""));
   const auto whole = contents(file);  // the binary has finished but its wrapper has not read the guard
   expect_status(file, CalibrationState::Pending, 4, "pending");
   ASSERT_EQ(run_refit(file.path, "--guard-clear").first, 0);
@@ -355,7 +396,7 @@ TEST(CalibrateIo, SealedSweepAwaitsItsIndependentRowVerdict) {
   ASSERT_TRUE(writer.open(file.path, specs));
   for (const auto& p : points) ASSERT_TRUE(writer.add(p));
   ASSERT_TRUE(writer.close());
-  ASSERT_TRUE(writer.verdict(specs.front().name, fit.envelope, "", std::nullopt));
+  ASSERT_TRUE(writer.verdict(specs.front().name, check_fixture(fit, points), std::nullopt));
   expect_status(file, CalibrationState::Pending, 4, "pending");
   ASSERT_EQ(run_refit(file.path, "--guard-clear").first, 0);
   expect_status(file, CalibrationState::ChainOwed, 6, "chain-owed");
@@ -472,7 +513,7 @@ TEST(CalibrateIo, GuardClearIsBoundToTheSweepAndRefusesUnsealedDuplicateOrVoided
   for (const auto& point : points) ASSERT_TRUE(writer.add(point));
   ASSERT_TRUE(writer.close());
   const auto fit = calibrate_cost(points, specs.front().spec);
-  ASSERT_TRUE(writer.verdict(specs.front().name, fit.envelope, "", ""));
+  ASSERT_TRUE(writer.verdict(specs.front().name, check_fixture(fit, points), ""));
   const auto unchecked = contents(file);
   expect_status(file, CalibrationState::Pending, 4, "pending");
   EXPECT_NE(calibration_status(file.path).reason.find("guard"), std::string::npos);
@@ -508,21 +549,37 @@ TEST(CalibrateIo, SeparateJobBindsExactlyTheRegisteredTermsBeforeTheFirstMeasure
   checked_sweep(file, specs, points, std::nullopt);
   const auto pending = contents(file);
   const auto fit = calibrate_cost(points, specs.front().spec);
-  auto registered = fit.envelope;
-  registered.provenance = Cost::Provenance::Provisional;  // not adopted until the job's copy clears
+  Cost cost = fit.envelope;
+  cost.provenance = Cost::Provenance::Provisional;
+  for (const auto& r : fit.swept) cost.swept.push_back({r.name, r.min, r.max});
+  cost.swept_run = {fit.fit.front().run_min, fit.fit.front().run_max};
+  cost.provisional = Cost::Terms{Cost::Fs::fs(42), {}, cost.counts};
+  CalibrationRegistration registered{"row", gpu::DeviceClass::AppleTile, cost, kRun, file.path,
+                                     calibration_row_digest(cost), {}, calibration_range_digest(cost)};
   CalibrationChainWriter chain;
   std::string why;
   auto altered = registered;
-  altered.fixed = Cost::Fs::fs(registered.fixed.value() - 1);
-  EXPECT_FALSE(chain.open(file.path, specs.front().name, gpu::DeviceClass::AppleTile, altered, &why));
+  altered.row.fixed = Cost::Fs::fs(cost.fixed.value() - 1);
+  EXPECT_FALSE(chain.open(file.path, specs.front().name, altered, &why));
   EXPECT_NE(why.find("row digest"), std::string::npos) << why;
-  EXPECT_FALSE(chain.open(file.path, specs.back().name, gpu::DeviceClass::AppleTile, registered, &why));
-  EXPECT_FALSE(chain.open(file.path, specs.front().name, gpu::DeviceClass::VulkanCore, registered, &why));
+  altered = registered;
+  altered.row.swept[2].max++;
+  altered.range_digest = calibration_range_digest(altered.row);  // re-pinning must not extend the sweep
+  EXPECT_FALSE(chain.open(file.path, specs.front().name, altered, &why));
+  EXPECT_NE(why.find("range"), std::string::npos) << why;
+  altered = registered;
+  altered.row.provisional->fixed = Cost::Fs::fs(43);
+  EXPECT_FALSE(chain.open(file.path, specs.front().name, altered, &why));
+  EXPECT_NE(why.find("fallback"), std::string::npos) << why;
+  EXPECT_FALSE(chain.open(file.path, specs.back().name, registered, &why));
+  altered = registered;
+  altered.device_class = gpu::DeviceClass::VulkanCore;
+  EXPECT_FALSE(chain.open(file.path, specs.front().name, altered, &why));
   EXPECT_EQ(contents(file), pending);
   std::string previous;
   for (const std::string failure : {"underestimate", ""}) {
     std::ofstream(file.path) << pending;
-    ASSERT_TRUE(chain.open(file.path, specs.front().name, gpu::DeviceClass::AppleTile, registered, &why)) << why;
+    ASSERT_TRUE(chain.open(file.path, specs.front().name, registered, &why)) << why;
     EXPECT_EQ(contents(file), pending);
     ASSERT_TRUE(chain.verdict(failure, &why)) << why;
     EXPECT_FALSE(chain.verdict("", &why));
@@ -533,7 +590,7 @@ TEST(CalibrateIo, SeparateJobBindsExactlyTheRegisteredTermsBeforeTheFirstMeasure
     EXPECT_EQ(a->status.state, CalibrationState::Pending);
     ASSERT_EQ(run_refit(file.path, "--guard-clear-chain", !failure.empty()).first, 0);
     EXPECT_EQ(calibration_status(file.path).state, failure.empty() ? CalibrationState::Calibrated : CalibrationState::Refused);
-    EXPECT_FALSE(chain.open(file.path, specs.front().name, gpu::DeviceClass::AppleTile, registered, &why));
+    EXPECT_FALSE(chain.open(file.path, specs.front().name, registered, &why));
   }
 }
 
@@ -592,8 +649,11 @@ TEST(CalibrateIo, FailedJobCanClearOnlyARecordedRefusal) {
     for (const auto& point : points) ASSERT_TRUE(writer.add(point));
     ASSERT_TRUE(writer.close());
     const auto fit = calibrate_cost(points, specs.front().spec);
-    ASSERT_TRUE(writer.verdict(specs.front().name, fit.envelope, failure == "overcharge" ? "excess charge" : "",
-                               failure == "chain" ? "underestimate" : ""));
+    if (failure == "overcharge") {
+      ASSERT_TRUE(writer.verdict(specs.front().name, fit.envelope, "excess charge", ""));
+    } else {
+      ASSERT_TRUE(writer.verdict(specs.front().name, check_fixture(fit, points), failure == "chain" ? "underestimate" : ""));
+    }
     const auto before = contents(file);
     const auto [rc, result] = run_refit(file.path, "--guard-clear", true);
     if (failure.empty()) {
@@ -941,7 +1001,7 @@ TEST(CalibrateIo, TheRefitCommandPrintsTheSittingsFit) {
     for (const SweepPoint& p : points) ASSERT_TRUE(w.add(p));
     ASSERT_TRUE(w.close());
     const auto spec = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile).front();
-    ASSERT_TRUE(w.verdict(spec.name, calibrate_cost(points, spec.spec).envelope, "", ""));
+    ASSERT_TRUE(w.verdict(spec.name, check_fixture(calibrate_cost(points, spec.spec), points), ""));
     ASSERT_TRUE(clear_calibration_guard(f.path));
   }
   ASSERT_TRUE(append_calibration_note(f.path, "calibrate-filter cold first_ns=5"));

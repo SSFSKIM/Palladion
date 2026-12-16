@@ -47,8 +47,9 @@ std::string check_tight_charge(const std::string& name, const TightCharge& p,
   return error.empty() ? "" : line + ": " + error;
 }
 
-std::vector<std::string> check_calibration_row(CostCalibration& row, std::span<const std::string> failures,
-                                          const PlanCharges* planned) {
+namespace {
+
+std::vector<std::string> check_charges(CostCalibration& row, const PlanCharges* planned) {
   std::vector<std::string> errors;
   if (row.refused) return errors;
   for (std::size_t i = 0; i < row.charges.size(); ++i) {
@@ -63,9 +64,30 @@ std::vector<std::string> check_calibration_row(CostCalibration& row, std::span<c
     row.lines.push_back("calibrate " + row.run_id + ": " + line);
     if (!why.empty()) errors.push_back(why);
   }
-  for (const auto& why : failures) withhold_calibration(row, why);
   for (const auto& why : errors) withhold_calibration(row, why);
   return errors;
+}
+
+}  // namespace
+
+void replay_calibration_row(CostCalibration& fit) { check_charges(fit, nullptr); }
+
+MeasuredRowCheck check_calibration_row(CostCalibration& fit, const PlanCharges& lowered) {
+  MeasuredRowCheck checked;
+  if (fit.refused || fit.provenance != Cost::Provenance::Calibrated ||
+      fit.envelope.provenance != Cost::Provenance::Calibrated || !fit.points || fit.charges.empty() ||
+      fit.tight.size() != fit.charges.size()) {
+    checked.errors_.push_back("no eligible fit with tight charges");
+    withhold_calibration(fit, checked.errors_.front());
+    return checked;
+  }
+  checked.errors_ = check_charges(fit, &lowered);
+  if (checked.errors_.empty()) {
+    checked.points_ = fit.points;
+    checked.run_id_ = fit.run_id;
+    checked.row_ = fit.envelope;
+  }
+  return checked;
 }
 
 std::string single_dispatch_refusal(const RunTime& run, const std::string& kind, std::uint64_t ceiling_ns) {
