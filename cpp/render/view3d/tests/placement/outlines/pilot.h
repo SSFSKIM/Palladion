@@ -10,7 +10,7 @@ void pilot(const Topology& topo,int frame) {
     Stats stats;
     Counter base,extra;
     Pixel pixel;
-    I groups=0,hidden=0,maxCuts=0,maxCells=0;
+    I groups=0,hidden=0,maxCuts=0,maxCells=0,spills=0;
     vector<Change> changes(320*180);
     for(int i=0;i<8;++i) {
         Camera cam(topo.world,320,frame+.5*i/8);
@@ -21,7 +21,7 @@ void pilot(const Topology& topo,int frame) {
             ++groups;
             int x=p%320,y=p/320;
             cam.collect(x,y,pixel.faces);
-            auto pieces=partitionPixel(x,y,lines);
+            auto pieces=partitionPixel(x,y,lines,&spills);
             auto a=pixel.sample(cam,x,y,lanes,base);
             auto b=pixel.sample(cam,x,y,pieces,extra);
             maxCuts=max(maxCuts,I(lines.size()));
@@ -36,7 +36,7 @@ void pilot(const Topology& topo,int frame) {
         }
     }
     cout<<"frame="<<frame<<" ";stats.log();
-    cout<<"groups="<<groups<<" missedGroups="<<hidden<<" maxCuts="<<maxCuts<<" maxCells="<<maxCells
+    cout<<"groups="<<groups<<" missedGroups="<<hidden<<" maxCuts="<<maxCuts<<" maxCells="<<maxCells<<" spills="<<spills
         <<" base="<<base.rays<<","<<base.tests<<","<<base.lights
         <<" extra="<<extra.rays<<","<<extra.tests<<","<<extra.lights<<endl;
     Trace trace;

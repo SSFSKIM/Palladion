@@ -14,6 +14,11 @@ void check() {
     cout<<"missed sliver mass="<<a<<" moment="<<m<<" overlap="<<b<<" total="<<total<<endl;
     if(abs(a-.08)>1e-12 || abs(m-.0032)>1e-12 || abs(b-.0032)>1e-12 || abs(total-1)>1e-12)
         throw runtime_error("missed boundary mass");
+    I spills=0;
+    cuts.resize(9,cuts.front());
+    auto grid=partitionPixel(0,0,cuts,&spills);
+    if(spills!=1 || grid.size()!=16 || grid.front().centre.x!=.125)
+        throw runtime_error("partial fallback");
     if(contour(1,1,-1,false) || !contour(1,-1,-1,false) || contour(1,-1,1,false)
        || !contour(1,1,1,false) || !contour(-1,0,0,false) || contour(-1,0,0,true))
         throw runtime_error("projected incidence classification");

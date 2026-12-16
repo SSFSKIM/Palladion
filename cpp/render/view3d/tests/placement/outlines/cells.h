@@ -10,7 +10,17 @@ double det(Point a,Point b){return a.x*b.y-b.x*a.y;}
 struct Line { Point a,b; };
 using Poly=vector<Point>;
 struct Piece { Point centre; double weight; };
-vector<Piece> partitionPixel(int x,int y,const vector<Line>& lines) {
+vector<Piece> partitionPixel(int x,int y,const vector<Line>& lines,I* spills=nullptr) {
+    // Replace this entire pixel at this pose. Never keep a partly
+    // processed set of polygons alongside the fallback.
+    auto fallback=[&] {
+        if(spills) ++*spills;
+        vector<Piece> grid;
+        for(int j=0;j<4;++j) for(int i=0;i<4;++i)
+            grid.push_back({{(i+.5)/4,(j+.5)/4},1./16});
+        return grid;
+    };
+    if(lines.size()>8) return fallback();
     vector<Poly> cells={{{0,0},{1,0},{1,1},{0,1}}};
     Point origin{double(x),double(y)};
     for(auto [a,b]:lines) {
@@ -34,11 +44,11 @@ vector<Piece> partitionPixel(int x,int y,const vector<Line>& lines) {
                 v=p;f=g;
             }
             if(above && below && pos.size()>=3 && neg.size()>=3) {
+                if(cells.size()==16) return fallback();
                 cells[i]=std::move(pos);
                 cells.push_back(std::move(neg));
             }
         }
-        if(cells.size()>4096) throw runtime_error("unbounded partition");
     }
     vector<Piece> pieces;
     double total=0;
