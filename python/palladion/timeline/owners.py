@@ -371,6 +371,9 @@ def refuse(compiler) -> None:
     from .composition import AnimationGroup
 
     edited = set(owners._versions)
+    # Only a collection without a node can be viewed through a changed
+    # list. A node-owning ancestor still draws its authored children.
+    views = compiler.__dict__.setdefault("_owner_views", set())
     for item in compiler.items:
         named = _named(item, AnimationGroup)
         if not named:
@@ -390,7 +393,12 @@ def refuse(compiler) -> None:
                 if owners.unordered(item, h, kind) is not None:
                     return True
                 held = owners.held(item, h, kind)
-                return held is not None and held.changed
+                if held is None or not held.changed:
+                    return False
+                if h.node is None and (getattr(item, "_can_defer", False) or hasattr(item, "_replay_views")):
+                    views.add(id(item))
+                    return False
+                return True
 
             hit = _reach(operands, hits)
             if hit is None:

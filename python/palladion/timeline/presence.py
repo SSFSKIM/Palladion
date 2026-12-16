@@ -200,11 +200,12 @@ class PresenceMixin:
             stack.extend(n.children)
         return out
 
-    def _nodes_at(self, item, handle):
+    def _nodes_at(self, item, handle, *, cleanup=False):
         """Draw what the handle names at this item, never its future state."""
         lens = self.__dict__.get("lens")
         if lens is not None:
-            return lens.at(item, handle).nodes
+            kind = "cleanup" if cleanup and self.owners._mark(item, "cleanup") is not None else "start"
+            return lens.at(item, handle, kind=kind).nodes
         from palladion.mobject.handle import family_nodes
 
         return family_nodes([handle], type(item).__name__)
@@ -359,7 +360,7 @@ class PresenceMixin:
             return True
 
         def remove(h, item: Item, iv, order: int, which: str = "end") -> None:
-            for top in self._nodes_at(item, h):
+            for top in self._nodes_at(item, h, cleanup=which == "end"):
                 for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
                     add(n, _Event(0.0, iv, which, item, order))  # return of the owner brings none of it
                     removed.add(id(n))
@@ -385,7 +386,7 @@ class PresenceMixin:
                     ("in", "end", end_iv, end_order, [h for h, _ in of(item, "introduces_at_end")]),
                     ("out", "end", end_iv, end_order, of(item, "removes"))):
                 for h in hs:
-                    for n in self._nodes_at(item, h):
+                    for n in self._nodes_at(item, h, cleanup=kind == "out" and edge == "end"):
                         if n.parent is None or n.parent is self.core.root:
                             changes_of.setdefault(id(n), []).append((kind, self.item_of[id(iv)], edge, order))
                         elif kind == "in":  # a member brought on brings its top owner on as a frame

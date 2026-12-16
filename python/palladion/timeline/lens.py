@@ -254,8 +254,6 @@ class Lens:
         from palladion.mobject.handle import settling
 
         producer = getattr(item, "_result_source", None) is not None
-        if not producer and not item.__dict__.get("_deferred"):
-            return
         old = vars(item).copy()
         self._restore.append((item, old))
         if producer:

@@ -2806,7 +2806,9 @@ class Compiler(PresenceMixin):
         authored order, its hook `name` with this compiler."""
         for it in self.items:
             if isinstance(it, Animation):
-                if name == "_plan" and (it.__dict__.get("_deferred") or getattr(it, "_result_source", None) is not None):
+                if name == "_plan" and (it.__dict__.get("_deferred") or
+                                        id(it) in self.__dict__.get("_owner_views", ()) or
+                                        getattr(it, "_result_source", None) is not None):
                     self.lens.prepare(it)
                 getattr(it, name)(self)
 
