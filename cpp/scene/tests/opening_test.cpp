@@ -681,61 +681,82 @@ TEST(SceneOpening, AnEmptiedGenerationLivesOnlyAsLongAsItsDescriptions) {
 /// resident records they point into. Its positive half: a later frame's description held across
 /// the control that empties the slots, its worker then describing from the new generation and
 /// ending, reads every step's draws and list as made (hashes recomputed equal, the same snapshot
-/// bytes), at 1 and 8 shutter steps, on a package whose whole overlay is resident and on one of
-/// resident runs beside a varying node. Under the sanitizer, a read outside live memory fails here.
+/// bytes), at 1 and 8 shutter steps that differ: on a package whose whole overlay is resident (a
+/// group drawing nothing moves, so a frame has its steps, each a view of the one realization), and
+/// on one whose resident runs are drawn beside a node fading in. Its pin is the generation's only
+/// owner there: the steps kept alone do not keep it. Under the sanitizer, a read outside live memory
+/// fails here.
 TEST(SceneOpening, AHeldDescriptionsStepsStayReadableAfterTheSlotsAreEmptied) {
-  std::vector<std::pair<std::string, std::vector<std::uint8_t>>> packages;
+  struct Case {
+    std::string name;
+    std::vector<std::uint8_t> file;
+    std::int64_t held = 0;  // the frame held; the frame before warms the worker, the one after is made anew
+    bool overlay_resident = false;
+  };
+  std::vector<Case> cases;
   {
-    Package s;  // nothing varies: the resident-overlay path (one realization, a view per step)
+    Package s;
+    Spans span{s, {}};
     for (int k = 0; k < 8; ++k) {
       const auto n = s.path(0, unit_square());
       styled(s, n);
       s.base(n, P::Translation, constant({k * 0.5 - 2, 0, 0}));
       s.base(n, P::Scale, constant({0.2, 0.2, 1}));
     }
-    s.t().root = s.frames(12);
+    s.tween(s.group(), P::Translation, span(0, 12), constant({0, 0, 0}), constant({1, 0, 0}));
+    span.finish(12);
     auto b = build(s);
     ASSERT_TRUE(b);
-    packages.emplace_back("still squares", b->file);
+    cases.push_back({"still squares, a moving empty group", b->file, 4, true});
   }
   auto sheet = sheets();
-  packages.emplace_back(sheet[2].first, sheet[2].second->file);  // resident runs, one square fading in
-  bool resident_overlay = false;
-  for (const auto& [name, file] : packages)
+  cases.push_back({sheet[2].first, sheet[2].second->file, 30, false});  // inside its square's fade, frames 30 to 32
+  for (const Case& c : cases)
     for (std::uint32_t steps : {1u, 8u}) {
+      const std::string at = c.name + " at " + std::to_string(steps) + " steps";
       ir::Diagnostics d;
-      const auto o = OpenedScene::open(file, d);
+      const auto o = OpenedScene::open(c.file, d);
       ASSERT_TRUE(o) << messages(d);
-      resident_overlay = resident_overlay || o->impl().overlay_resident;
+      ASSERT_EQ(o->impl().overlay_resident, c.overlay_resident) << at;
       std::shared_ptr<const FrameDescription> held;
       std::vector<std::uint8_t> bytes;
       std::weak_ptr<detail::Resident> old;
       {
         Worker w(o);
         ir::Diagnostics x;
-        ASSERT_TRUE(w.describe(3, steps, x)) << name << ": " << messages(x);
-        held = w.describe(4, steps, x);
-        ASSERT_TRUE(held) << name << ": " << messages(x);
+        ASSERT_TRUE(w.describe(c.held - 1, steps, x)) << at << ": " << messages(x);
+        const std::uint64_t reads = w.counts().resident_reads;
+        held = w.describe(c.held, steps, x);
+        ASSERT_TRUE(held) << at << ": " << messages(x);
+        if (c.overlay_resident) {  // the one realization read once per shutter step, its one list
+          EXPECT_EQ(w.counts().resident_reads - reads, steps) << at;
+          EXPECT_EQ(held->overlay.size(), 1u) << at;
+        } else {  // a list per shutter step
+          EXPECT_EQ(held->overlay.size(), steps) << at;
+        }
         bytes = to_snapshot(*held);
         std::uint64_t epoch = 0;
         old = o->impl().generation(epoch);
         o->empty_slots();
-        ASSERT_TRUE(w.describe(5, steps, x)) << name << ": " << messages(x);  // realized again, in the new one
+        ASSERT_TRUE(w.describe(c.held + 3, steps, x)) << at << ": " << messages(x);  // realized again, in the new one
       }  // the worker ends: only the held description keeps the old generation
-      ASSERT_FALSE(old.expired()) << name << " at " << steps << " steps";
+      ASSERT_FALSE(old.expired()) << at;
+      ASSERT_EQ(held->pins.size(), 1u) << at;
       std::size_t draws = 0;
       for (const auto& step : held->overlay) {
-        ASSERT_TRUE(step) << name;
-        EXPECT_EQ(overlay_list_hash(step->draws), step->list) << name << " at " << steps << " steps";
-        EXPECT_EQ(overlay_step_hash(step->header, step->list), step->hash) << name << " at " << steps << " steps";
+        ASSERT_TRUE(step) << at;
+        EXPECT_EQ(overlay_list_hash(step->draws), step->list) << at;
+        EXPECT_EQ(overlay_step_hash(step->header, step->list), step->hash) << at;
         draws += step->draws.size();
       }
-      EXPECT_GT(draws, 0u) << name;
-      EXPECT_EQ(to_snapshot(*held), bytes) << name << " at " << steps << " steps";
+      EXPECT_GT(draws, 0u) << at;
+      EXPECT_EQ(to_snapshot(*held), bytes) << at;
+      // The steps kept alone own no generation: dropping the description frees it (they are not
+      // read after this).
+      const std::vector<std::shared_ptr<const OverlayStep>> kept = held->overlay;
       held.reset();
-      EXPECT_TRUE(old.expired()) << name << " at " << steps << " steps";
+      EXPECT_TRUE(old.expired()) << at << ": a step owns the generation";
     }
-  EXPECT_TRUE(resident_overlay) << "no package took the resident-overlay path";
 }
 
 /// D6: the resident scene is published once and never written; the view a worker and the writer
