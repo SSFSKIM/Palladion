@@ -35,8 +35,12 @@ bool ours(const std::string& implementation) {
 }
 
 constexpr const char* kRowsSurfaces[] = {"sqrt edge", "S5 E09", "S5 E15", "epicycles 200 (a loop)"};
-constexpr std::pair<std::uint32_t, std::uint32_t> kStepsGrids[] = {{64, 2},   {64, 8},    {64, 32},   {128, 128},
-                                                                   {256, 256}, {2, 1024}, {2, 4096}, {2, 8192}};
+// The re-sit's grids (the coordinator's design A, widened, 2026-12-16): the units axis to 16,416 a step (1024 x 1024: 16,384
+// main groups and 32 seam words) and the seam scan to 2 x 65,536 (1,025 seam words, about 67 million scanned words a
+// step), both inside the cap at the design's apple_tile scan price.
+constexpr std::pair<std::uint32_t, std::uint32_t> kStepsGrids[] = {
+    {64, 2},   {64, 8},     {64, 32},     {128, 128},   {256, 256},  {512, 512},
+    {1024, 1024}, {2, 1024}, {2, 4096}, {2, 8192}, {2, 16384}, {2, 32768}, {2, 65536}};
 constexpr char kStepsSurface[] = "sqrt edge";
 
 }  // namespace
@@ -115,12 +119,13 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
       SurfaceCase c;
     };
     std::vector<Candidate> made;
-    const auto chunks_fit = [&](const StreamsLayout& l, std::uint64_t ops, std::uint64_t units, std::string* why) {
+    const auto chunks_fit = [&](const StreamsLayout& l, std::uint64_t ops, std::uint64_t units, std::uint64_t cap,
+                                std::string* why) {
       const auto counts = counts_of(l, ops);
       for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
         const std::uint64_t e = std::min(units, extent(p, l));
         const std::uint64_t s = single_ps(p, table, counts, l, e);
-        if (s > kChunkCapPs) {
+        if (s > cap) {
           *why = std::string(pass_name(p)) + "'s chunk of " + std::to_string(e) + " units is " +
                  std::to_string(double(s) / 1e9) + " ms by the table";
           return false;
@@ -162,7 +167,7 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
         bool all = true;
         for (std::uint32_t K : kSweepK) {
           std::string why;
-          if (!chunks_fit(streams_layout(64, K * k, 1), *ops, k, &why)) {
+          if (!chunks_fit(streams_layout(64, K * k, 1), *ops, k, kRowsCapPs, &why)) {
             dropped += "k " + std::to_string(k) + " K " + std::to_string(K) + ": " + why + "; ";
             all = false;
             break;
@@ -210,7 +215,7 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
         for (std::uint32_t K : kSweepK) {
           const StreamsLayout l = streams_layout(u, v, K);
           std::string why;
-          if (!chunks_fit(l, *ops, extent(Pass::Fixup, l) / K, &why)) {
+          if (!chunks_fit(l, *ops, extent(Pass::Fixup, l) / K, kStepsCapPs, &why)) {
             dropped = "K " + std::to_string(K) + ": " + why;
             all = false;
             break;

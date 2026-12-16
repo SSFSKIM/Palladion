@@ -15,17 +15,17 @@
 //    unit, sample-operation and depth terms independently across surfaces and k. Its K = 1 runs record one dispatch:
 //    the single check's points.
 //  - steps (the fix-up and flags passes): K steps of one grid of the time-dependent sqrt edge, chunks of one step (its
-//    main and seam groups: one fused dispatch each chunk), over grids 64 x 2, 64 x 8, 64 x 32, 128 x 128,
-//    256 x 256 and 2 x 1,024 to 2 x 8,192 (seam words 2 to 129). Its columns vary the unit term against the fixed term,
-//    and the seam scan against both. The seam-scan column, min(the node's total, 64 x seam words x the chunk's units),
+//    main and seam groups: one fused dispatch each chunk), over grids 64 x 2, 64 x 8, 64 x 32, 128 x 128, 256 x 256,
+//    512 x 512, 1,024 x 1,024 and 2 x 1,024 to 2 x 65,536 (seam words 2 to 1,025). Its columns vary the unit term
+//    against the fixed term, and the seam scan against both. The seam-scan column, min(the node's total, 64 x seam words x the chunk's units),
 //    grows faster than K across a growing shape (main units are charged the scan once the total stops binding) while
 //    the work grows as K: without the large grids (many units, little scan) the envelope covers the long seams through
 //    the unit term at many times its worth and prices the scan at 0 (calibrate_test.cpp shows both). Fused, every
 //    chunk records one dispatch: their K = 1 runs are one-dispatch runs, which prove the row's single figure as N3's
 //    single check's first form (a run of one chunk of one dispatch is its own single row). The small grids (64 x 2: 4
 //    units a step) keep the fixed term priced.
-// The cap: no chunk of any pass of a run is over 6 ms by the table's single figure (single_ps), else the run is dropped
-// by name in the manifest.
+// The cap: no chunk of any pass of a run is over its design's cap (kRowsCapPs, kStepsCapPs) by the design rows' single
+// figure (single_ps), else the run is dropped by name in the manifest.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -43,7 +43,11 @@
 namespace palladion::render::exprnodes::test {
 
 inline constexpr std::uint32_t kSweepK[] = {1, 2, 4, 8};
-inline constexpr std::uint64_t kChunkCapPs = 6'000'000'000ull;  // 6 ms a chunk by the design rows' single figure
+/// The cap a chunk of each design's runs is held to, by the design rows' single figure: the rows design's 6 ms, the steps
+/// design's 8 ms (the coordinator's ruling, 2026-12-16 14:23Z: every steps chunk under 8 ms at the design's price; the
+/// rows design's cap unchanged, since raising it moves epicycles' k from 8 to 32, unruled).
+inline constexpr std::uint64_t kRowsCapPs = 6'000'000'000ull;
+inline constexpr std::uint64_t kStepsCapPs = 8'000'000'000ull;
 /// B is read only from tiny growing shapes (the coordinator's ruling): a shape's K = 8 run under about 200 us. Under
 /// per-pass noise of 1 to 2% on the work, a large chunk's intercept at K -> 0 spreads by tens of microseconds against
 /// a B of about 6 us. Estimated by the table's terms but the fixed one, which is a doubled upper bound (cost.cpp), in
