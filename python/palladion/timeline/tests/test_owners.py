@@ -140,7 +140,7 @@ def _facts(e) -> str:
 def _facts_only(e) -> None:
     """The refusal's facts are facts alone: no closing sentence, no rewrite, no claim about
     the picture or a later refusal. A later use of an owner (`ordered`, `restructure`) closes
-    on its remedy after them (`_as_worded`); every other kind states facts alone."""
+    on its remedy after them (`_worded_call`); every other kind states facts alone."""
     assert not hasattr(e, "closing") and not hasattr(e, "remedy"), e
     later = getattr(e, "kind", None) in ("ordered", "restructure") and not isinstance(e, O.ModelStopped)
     assert (O.REMEDY in str(e)) == later, (e.kind, str(e))
@@ -148,74 +148,68 @@ def _facts_only(e) -> None:
         assert bad not in _facts(e), (bad, str(e))
 
 
-_MEMBER = re.compile(r"(the \w+ made at \S+?:\d+)(?: \(the target of the (\S+) at (\S+?:\d+)\)"
-                     r"| \(its member (\d+) as authored\))?")
+_FORMS = (re.compile(r"in place of (?P<root>.+?), give the (?P<item>\S+) each object Manim holds there by then as an "
+                     r"argument of its own: (?P<list>.*)\.$"),
+          re.compile(r"in place of (?P<root>.+?), name a new (?P<cls>VGroup|Group) of the objects Manim holds there by "
+                     r"then: (?P<list>.*)\.$"))
+_LISTED = re.compile(r"(?P<desc>the \w+ made at \S+?:\d+)(?: \(the target of the (?P<cls>\S+) at (?P<at>\S+?:\d+)\))?$"
+                     r"|the new (?P<new>\w+) that step makes for (?P<for>the \w+ made at \S+?:\d+)$")
 
 
-def _parse(text: str, i: int = 0):
-    """A remedy's group, `a new VGroup of (...)`, as `("group", cls, [child])`, each child a
-    group or `("member", class and line, replacement's class, its line, place as authored)`;
-    and where it ends."""
-    m = re.compile(r"a new (VGroup|Group) of \(").match(text, i)
-    assert m, text[i:]
-    out, i = [], m.end()
-    while True:
-        if text.startswith("a new ", i):
-            child, i = _parse(text, i)
-        else:
-            mm = _MEMBER.match(text, i)
-            assert mm, text[i:]
-            child, i = ("member", mm.group(1), mm.group(2), mm.group(3), mm.group(4)), mm.end()
-        out.append(child)
-        if text.startswith(", ", i):
-            i += 2
+def _family_of(hs) -> list:
+    out, seen, stack = [], set(), list(hs)
+    while stack:
+        h = stack.pop()
+        if id(h) in seen or not hasattr(h, "_submobjects"):
             continue
-        assert text[i] == ")", text[i:]
-        return ("group", m.group(1), out), i + 1
-
-
-def _resolve(tree, node, items: dict) -> list:
-    """The handles a parsed group names, in place of `node`: a target by the replacement its
-    words name, a member by its place as authored where given, else the one member of
-    `node` as authored with that class and line; a group stays a parsed group."""
-    authored = list(O._members_now(node))
-    out = []
-    for c in tree[2]:
-        if c[0] == "group":
-            out.append(c)
-        elif c[2] is not None:  # the replacement of that class at that line whose target the words name
-            [item] = [x for x in items.values() if at(x) == c[3] and O._cls(x) == c[2]
-                      and getattr(x, "target_mobject", None) is not None and O._desc(x.target_mobject) == c[1]]
-            out.append(item.target_mobject)
-        elif c[4] is not None:
-            m = authored[int(c[4]) - 1]
-            assert O._desc(m) == c[1], (c, m)
-            out.append(m)
-        else:
-            [m] = [x for x in authored if O._desc(x) == c[1]]
-            out.append(m)
+        seen.add(id(h))
+        out.append(h)
+        stack.extend(O._members_now(h))
     return out
 
 
-def _worded_tree(err):
+def _worded_call(err, call: str, items: dict, ns: dict, new: dict = ()) -> str:
+    """`call` with the remedy applied as worded: what the item names (`root`, by its name in
+    `ns`, or the call's one argument where it has none) replaced by the objects the remedy
+    lists, each found by its words alone (a target by the replacement of that class at that
+    line whose target has that class and line; any other by the one handle of the case with
+    that class and line; a new shape by `new`, its maker's name to the new shape's), as
+    arguments of their own or a new group, as the remedy says."""
     fix = str(err).split(O.REMEDY, 1)[1]
-    nodes = O._path(err.root, err.path) if err.path else [err.root]
-    top = nodes[0] if nodes[-1] is not err.owner or len(nodes) > 1 else err.owner
-    lead = f"in place of {O._desc(top)} use "
-    assert lead in fix, fix
-    tree, end = _parse(fix, fix.index(lead) + len(lead))
-    assert fix[end:].startswith(f": what {O._desc(err.owner)} holds in Manim by then"), fix[end:]
-    return tree, nodes
+    if fix.startswith("first, "):
+        fix = fix.split("; then ", 1)[1]
+    m = next((f.match(fix) for f in _FORMS if f.match(fix)), None)
+    assert m, fix
+    by = {id(v): k for k, v in ns.items()}
+    world = _family_of(list(ns.values()) + [x.target_mobject for x in items.values()
+                                            if getattr(x, "target_mobject", None) is not None])
 
+    def name(h) -> str:  # an unnamed group (a replacement's target made inline) as it was written
+        return by[id(h)] if id(h) in by else f"{type(h).__name__}({', '.join(name(m) for m in O._members_now(h))})"
 
-def _as_worded(err, items: dict) -> list:
-    """The owner's members as the remedy's words name them (`_resolve`), down the path from
-    what the item names to the owner."""
-    tree, nodes = _worded_tree(err)
-    for k, i in enumerate(err.path if nodes[-1] is not err.owner or len(nodes) > 1 else ()):
-        tree = tree[2][i]
-        assert tree[0] == "group", tree
-    return _resolve(tree, err.owner, items)
+    names = []
+    for part in m["list"].split(", "):
+        mm = _LISTED.match(part)
+        assert mm, part
+        if mm["new"]:
+            [owner] = [h for h in world if O._desc(h) == mm["for"]]
+            names.append(dict(new)[by[id(owner)]])
+        elif mm["cls"]:
+            [item] = [x for x in items.values() if at(x) == mm["at"] and O._cls(x) == mm["cls"]
+                      and getattr(x, "target_mobject", None) is not None and O._desc(x.target_mobject) == mm["desc"]]
+            names.append(name(item.target_mobject))
+        else:
+            [h] = [x for x in world if O._desc(x) == mm["desc"]]
+            names.append(name(h))
+    assert m["root"] == O._desc(err.root), (m["root"], O._desc(err.root))
+    text = ", ".join(names) if m["item"] else f"{m['cls']}({', '.join(names)})"
+    if id(err.root) in by:
+        out, n = re.subn(rf"(?<![\w.]){re.escape(by[id(err.root)])}(?![\w\[])", text, call)
+        assert n == 1, (call, by[id(err.root)])
+        return out
+    head, inner = call.split("(", 1)  # the call's one argument, unnamed: `FadeOut(Group(a, g))`
+    assert inner.endswith(")"), call
+    return f"{head}({text})"
 
 
 def it(item) -> str:
@@ -591,9 +585,6 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
     assert _tree(err.structure, handles) == members
     _facts_only(err)
     _message_states_the_facts(err, items, handles, CALLS[name])
-    if not any(isinstance(x, list) for x in members):  # a member Manim wrote into too: `_as_worded`'s own level only
-        got = _as_worded(err, items)
-        assert len(got) == len(err.members) and all(a is b for a, b in zip(got, err.members)), (got, str(err))
     if name in MANIM["held"]:  # the owner's members, as the pinned Manim holds them after the replacements
         want = [_manim_named(k, handles) for k in MANIM["held"][name]]
         assert all(w is None or w is m for w, m in zip(want, err.members, strict=True))
@@ -612,18 +603,45 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
     assert call == final  # satisfied by hand, it builds
 
 
-def _named_by_remedy(err, items, ns) -> str:
-    """The owner as the remedy's words name it (`_as_worded`), written with the case's names."""
-    tree, _ = _worded_tree(err)
-    by = {id(v): k for k, v in ns.items()}
-    got = _as_worded(err, items)
-    return f"{tree[1]}({', '.join(by[id(m)] for m in got)})"
+WORDED = ["plain", "nested", "chain", "taken_out", "same_play", "row3", "row9", "row17", "variadic", "both"]
 
 
-def test_an_owner_that_draws_itself_made_a_group_as_the_remedy_words_it_then_builds():
-    """The restructure's remedy as worded: the owner that draws a shape of its own is made,
-    where it is made, a VGroup of a shape of its own and its members; that scene's refusal is
-    a later use, whose remedy as worded builds."""
+@pytest.mark.parametrize("name", WORDED)
+def test_a_later_uses_remedy_as_worded_ends_with_manims_objects_on_screen(name, pld_ir):
+    """The remedy applied as its words say (`_worded_call`: the objects found by class and
+    line alone) builds with no further refusal, and what is on screen at the end, per
+    object, is Manim's (as `test_a_remedied_scene_ends_with_manims_objects_on_screen`)."""
+    s, handles, items = MAKERS[name]()
+    err = refused(s)
+    call = CALLS[name]
+    if err.kind == "in_play":  # facts alone: played after the replacement, by hand, it is a later use
+        s, handles, items = MAKERS[name](call)
+        err = refused(s)
+    assert err.kind == "ordered", str(err)
+    call = _worded_call(err, call, items, handles)
+    s, handles, _ = MAKERS[name](call)
+    ev, last = _evaluated(pld_ir, s)
+    want = {k: v for k, v in MANIM[name].items() if not (name == "row9" and k == "p")}
+    assert {k: ev.visible(k, last) for k in want} == want, call
+
+
+def test_an_equation_whose_glyphs_share_a_line_gets_the_rule_and_no_object():
+    """Glyphs share their equation's class and line, so the remedy names no object: it
+    states which objects to name instead."""
+    with using_measure_provider(FakeStructures()):
+        s, handles, items = MAKERS["equation"]()
+        err = refused(s)
+    fix = str(err).split(O.REMEDY, 1)[1]
+    assert fix.startswith(f"in place of {made(handles['eq'])}, name the objects Manim's {made(handles['eq'])} holds "
+                          f"by then: each target of {it(items['rt'])} in its source's place (objects here share a class "
+                          "and line, so they are not listed)"), fix
+
+
+def test_an_owner_that_draws_itself_is_made_a_group_led_by_a_new_shape_and_the_remedy_keeps_that_shape(pld_ir):
+    """The restructure's remedy as worded: where the Square is made it becomes a VGroup led
+    by a new Square with no members, and the fade names that new Square beside Manim's
+    members, so the square fades with them as Manim's does (the facts-only text left it
+    on screen)."""
     p, r, t = Square(), Circle(), Triangle()
     g = Square().add(p, r)
     rt = ReplacementTransform(p, t)
@@ -632,42 +650,59 @@ def test_an_owner_that_draws_itself_made_a_group_as_the_remedy_words_it_then_bui
     fix = str(err).split(O.REMEDY, 1)[1]
     assert fix.startswith(f"first, where {made(g)} is made, make it a VGroup whose first member is a new Square "
                           "with no members, followed by its members (the Square draws a shape of its own, which no "
-                          f"group of its members holds); then in place of {made(g)} use a new VGroup of ("), fix
-    p, r, t = Square(), Circle(), Triangle()
-    sq = Square()
-    g = VGroup(sq, p, r)  # as the remedy words it
-    rt, out = ReplacementTransform(p, t), FadeOut(g)
-    err = refused(scene(g, timeline=Sequential(rt, out)))
-    assert err.kind == "ordered", str(err)
-    _facts_only(err)
-    call = _named_by_remedy(err, dict(rt=rt, out=out), dict(sq=sq, p=p, r=r, t=t))
-    assert call == "VGroup(sq, t, r)"
-    p, r, t = Square(), Circle(), Triangle()
-    sq = Square()
-    g = VGroup(sq, p, r)
-    scene(g, timeline=Sequential(ReplacementTransform(p, t), FadeOut(eval(call)))).to_wire()  # noqa: S307
+                          f"group of its members holds); then in place of {made(g)}, give the FadeOut each object "
+                          f"Manim holds there by then as an argument of its own: the new Square that step makes for "
+                          f"{made(g)}, {made(t)} (the target of {it(rt)}), {made(r)}."), fix
+    call = _worded_call(err, "FadeOut(g)", dict(rt=rt), dict(g=g, p=p, r=r, t=t), new={"g": "sq"})
+    assert call == "FadeOut(sq, t, r)", call
+    sq, p, r, t = Square(), Square(), Circle(), Triangle()
+    g = VGroup(sq, p, r)  # the first step, as worded
+    sq.node.key, t.node.key, r.node.key, p.node.key = "sq", "t", "r", "p"
+    s = scene(g, timeline=Sequential(ReplacementTransform(p, t), _ev(call)))
+    ev, last = _evaluated(pld_ir, s)
+    assert {k: ev.visible(k, last) for k in ("sq", "t", "r", "p")} == {"sq": False, "t": False, "r": False, "p": False}
 
 
-def test_the_fade_after_a_remove_of_a_wrapper_takes_the_remedy_as_worded_and_builds():
-    """V5's `Remove` reaches a later use (`remove_wrapper_of_member`): Manim's `self.remove(
-    VGroup(a))` changes nothing, ReplacementTransform's clean-up writes `t` into `g`, and the
-    fade of `g` is refused with the facts and the remedy, whose words make Manim's `g`: a new
-    VGroup of `t` and `b`. Named so, the scene builds."""
+def test_a_remove_after_a_replacement_names_the_objects_themselves_and_takes_them_off(pld_ir):
+    """`Remove` works by identity (Manim's `Scene.remove`), so the remedy gives it the objects
+    Manim's `g` holds as arguments of their own; a new group of them is on no list and would
+    remove nothing. Applied as worded, both are off the screen after it."""
     from palladion.animation import Remove
 
-    a, b, t = Square(), Dot(), Triangle()
+    a, b, t = keyed(a=Square(), b=Dot(), t=Triangle()).values()
+    g = VGroup(a, b)
+    rt, rm = ReplacementTransform(a, t), Remove(g)
+    err = refused(scene(g, timeline=Sequential(rt, rm, Wait(1))))
+    assert err.item is rm and err.kind == "ordered", str(err)
+    call = _worded_call(err, "Remove(g)", dict(rt=rt, rm=rm), dict(g=g, a=a, b=b, t=t))
+    assert call == "Remove(t, b)", call
+    a, b, t = keyed(a=Square(), b=Dot(), t=Triangle()).values()
+    g = VGroup(a, b)
+    ev, last = _evaluated(pld_ir, scene(g, timeline=Sequential(ReplacementTransform(a, t), _ev(call), Wait(1))))
+    assert {k: ev.visible(k, last) for k in ("a", "b", "t")} == {"a": False, "b": False, "t": False}
+
+
+def test_the_fade_after_a_remove_of_a_wrapper_takes_the_remedy_as_worded(pld_ir):
+    """V5's `Remove` reaches a later use (`remove_wrapper_of_member`): Manim's `self.remove(
+    VGroup(a))` changes nothing, ReplacementTransform's clean-up writes `t` into `g`, and the
+    fade of `g` is refused with the facts and the remedy. Applied as worded, the fade takes
+    `t` and `b` off, as Manim's does."""
+    from palladion.animation import Remove
+
+    a, b, t = keyed(a=Square(), b=Dot(), t=Triangle()).values()
     g = VGroup(a, b)
     rt, fade = ReplacementTransform(a, t), FadeOut(g)
     err = refused(scene(g, timeline=Sequential(Indicate(g), Remove(VGroup(a)), rt, fade)))
     assert err.item is fade and err.owner is g and err.kind == "ordered", str(err)
     _facts_only(err)
     assert "whose members Manim's clean-up changed before it starts" in _facts(err)
-    call = _named_by_remedy(err, dict(rt=rt, fade=fade), dict(a=a, b=b, t=t))
-    assert call == "VGroup(t, b)"
-    a, b, t = Square(), Dot(), Triangle()
+    call = _worded_call(err, "FadeOut(g)", dict(rt=rt, fade=fade), dict(g=g, a=a, b=b, t=t))
+    assert call == "FadeOut(t, b)", call
+    a, b, t = keyed(a=Square(), b=Dot(), t=Triangle()).values()
     g = VGroup(a, b)
-    scene(g, timeline=Sequential(Indicate(g), Remove(VGroup(a)), ReplacementTransform(a, t),
-                                 FadeOut(VGroup(t, b)))).to_wire()
+    s = scene(g, timeline=Sequential(Indicate(g), Remove(VGroup(a)), ReplacementTransform(a, t), _ev(call)))
+    ev, last = _evaluated(pld_ir, s)
+    assert {k: ev.visible(k, last) for k in ("b", "t")} == {"b": False, "t": False}
 
 
 # -- what the remedied scenes draw, against Manim's -----------------------------------------
