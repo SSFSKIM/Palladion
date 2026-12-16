@@ -2155,7 +2155,7 @@ These are untimed figures. eng1 has 16 vCPUs, and other lanes held its load at 8
 
 What the slices' 2.30× was is a block too short for its cold start, not a describe that stops scaling.
 
-The thread rows of `M4`'s batch keep the slices' form for comparison across heads. A 16- to 64-thread ceiling would need `--laps` on a quiet host with more cores than eng1, which is C12's writer's call.
+The slices' one-lap thread rows above are the whole block, each worker's cold start and the release's skew included, and not N1's scaling. Laps (`--laps 20`) are now the threads block's form (`batch.sh`, `M4_THREAD_LAPS`); its run on palladion-cpu follows.
 
 ### `scene-values` in premerge: wall time and placement
 
@@ -2194,3 +2194,90 @@ What `mac` uniquely proves is that the description's bytes equal production's on
 What moves to Linux only: the later frames of the workloads on arm64, that is, the kept-record and adoption paths over many frames. Those paths are the same logic on both architectures, and `cross` runs them in full on both hosts' packages.
 
 *The mac share, rehearsed* (palladion-eng1, untimed, 21:08–21:11Z, exit 0, every check passed): the SUPPORTED scenes 21 s, the workloads over their first frames 75 s (glyph 7,143 over frame 0 alone 46 s, nearly all of it its ten modes' opening; w_math 13 s; static_paths 10 s; glyph 715 5 s; the leaf packages 1 s), so about 1.6 minutes of checks, plus the build and the workloads' build.
+
+### The threads block in the laps form (palladion-cpu, the host alone, 2026-12-16 21:35:28–21:38:31Z)
+
+The block ran at `e33c0eebd` on links s1–s3, built by the 21:11Z prep (`M4_LINK_SEEDS="1 2 3"`, 9 s with the compile cached). The form was `M4_BLOCKS=threads M4_SEEDS_threads=1-3 M4_THREAD_LAPS=20`: 24 rows, exit 0, no failed row, stamps unmoved, under a 15-minute hold released at 21:38:44Z. The release's skew was about 1 µs at every thread count, so these are warm describes.
+
+
+#### threads (laps 20)
+
+N1's laps: 1 is the whole block, each worker's cold first frame and the release's skew included (M4's slices of 2026-12-16); more is warm describes, every lap counted (`pld-scene threads --laps`).
+
+| package | steps | N1 laps | threads | seeds | N1 / production (frames a second), median of seeds (each seed) | scaling from 1 thread, production | scaling, N1 | N1 frames/s (median) | memo hits / misses, all workers |
+|---|---|---|---|---|---|---|---|---|---|
+| camera_grid | 1 | 20 | 1 | 3 | 210.09 (213.67, 210.09, 209.82) | 1.00 | 1.00 | 403943 | 0 / 0 |
+| camera_grid | 1 | 20 | 2 | 3 | 201.22 (186.08, 202.72, 201.22) | 1.70 | 1.63 | 657469 | 0 / 0 |
+| camera_grid | 1 | 20 | 4 | 3 | 148.66 (144.99, 148.66, 149.59) | 3.37 | 2.38 | 962455 | 0 / 0 |
+| camera_grid | 1 | 20 | 8 | 3 | 126.63 (126.63, 113.01, 127.08) | 6.63 | 3.96 | 1617288 | 0 / 0 |
+| camera_grid | 1 | 20 | 16 | 3 | 95.12 (93.11, 95.12, 104.07) | 12.24 | 5.44 | 2197530 | 0 / 0 |
+| camera_grid | 1 | 20 | 32 | 3 | 76.89 (76.89, 70.83, 77.53) | 19.60 | 7.09 | 2866223 | 0 / 0 |
+| camera_grid | 1 | 20 | 64 | 3 | 90.67 (88.38, 90.67, 105.86) | 16.98 | 7.29 | 2947747 | 0 / 0 |
+| camera_grid | 8 | 20 | 1 | 3 | 337.93 (336.65, 337.93, 338.49) | 1.00 | 1.00 | 132907 | 0 / 0 |
+| camera_grid | 8 | 20 | 2 | 3 | 321.06 (328.79, 321.06, 319.93) | 1.71 | 1.62 | 215686 | 0 / 0 |
+| camera_grid | 8 | 20 | 4 | 3 | 295.45 (296.32, 277.21, 295.45) | 3.06 | 2.67 | 354690 | 0 / 0 |
+| camera_grid | 8 | 20 | 8 | 3 | 297.29 (272.69, 326.66, 297.29) | 4.54 | 3.99 | 530098 | 0 / 0 |
+| camera_grid | 8 | 20 | 16 | 3 | 259.55 (235.11, 259.55, 274.64) | 8.59 | 6.70 | 890728 | 0 / 0 |
+| camera_grid | 8 | 20 | 32 | 3 | 211.08 (226.61, 211.08, 200.60) | 13.30 | 8.43 | 1120079 | 0 / 0 |
+| camera_grid | 8 | 20 | 64 | 3 | 257.78 (257.78, 236.47, 259.49) | 13.23 | 10.01 | 1331092 | 0 / 0 |
+| morph_algebra | 1 | 20 | 1 | 3 | 5.00 (5.05, 5.00, 4.91) | 1.00 | 1.00 | 71989 | 221304 / 9276 |
+| morph_algebra | 1 | 20 | 2 | 3 | 4.50 (4.47, 4.54, 4.50) | 1.88 | 1.71 | 122770 | 221304 / 9477 |
+| morph_algebra | 1 | 20 | 4 | 3 | 3.91 (3.81, 3.92, 3.91) | 3.67 | 2.87 | 206609 | 221304 / 9822 |
+| morph_algebra | 1 | 20 | 8 | 3 | 3.58 (3.61, 3.57, 3.58) | 6.95 | 4.96 | 359109 | 221301 / 10596 |
+| morph_algebra | 1 | 20 | 16 | 3 | 3.13 (2.92, 3.13, 3.14) | 11.16 | 7.09 | 510463 | 221301 / 12150 |
+| morph_algebra | 1 | 20 | 32 | 3 | 3.35 (3.35, 3.36, 3.32) | 17.79 | 11.92 | 848686 | 220668 / 15252 |
+| morph_algebra | 1 | 20 | 64 | 3 | 9.27 (10.17, 9.27, 8.67) | 9.82 | 18.22 | 1325223 | 219942 / 21468 |
+| morph_algebra | 8 | 20 | 1 | 3 | 1.77 (1.77, 1.78, 1.77) | 1.00 | 1.00 | 11333 | 2008092 / 72156 |
+| morph_algebra | 8 | 20 | 2 | 3 | 1.61 (1.60, 1.62, 1.61) | 1.69 | 1.54 | 17428 | 1998060 / 72357 |
+| morph_algebra | 8 | 20 | 4 | 3 | 1.35 (1.35, 1.37, 1.35) | 3.11 | 2.38 | 26922 | 1999884 / 72702 |
+| morph_algebra | 8 | 20 | 8 | 3 | 1.03 (1.03, 1.05, 1.03) | 6.00 | 3.51 | 39956 | 1999881 / 73476 |
+| morph_algebra | 8 | 20 | 16 | 3 | 0.85 (0.84, 0.85, 0.85) | 8.38 | 4.00 | 45599 | 1990761 / 75030 |
+| morph_algebra | 8 | 20 | 32 | 3 | 1.06 (1.06, 1.07, 0.98) | 12.27 | 7.31 | 83550 | 1976199 / 78141 |
+| morph_algebra | 8 | 20 | 64 | 3 | 1.99 (1.72, 2.18, 1.99) | 10.22 | 11.97 | 135657 | 1948104 / 84366 |
+| vertex_form | 1 | 20 | 1 | 3 | 9.04 (9.18, 8.66, 9.04) | 1.00 | 1.00 | 148862 | 97608 / 5112 |
+| vertex_form | 1 | 20 | 2 | 3 | 8.58 (8.74, 8.09, 8.58) | 1.89 | 1.80 | 267296 | 97608 / 5112 |
+| vertex_form | 1 | 20 | 4 | 3 | 7.27 (7.34, 6.87, 7.27) | 3.70 | 2.96 | 440489 | 97596 / 5136 |
+| vertex_form | 1 | 20 | 8 | 3 | 6.46 (6.50, 6.27, 6.46) | 7.34 | 5.24 | 774163 | 97596 / 5148 |
+| vertex_form | 1 | 20 | 16 | 3 | 6.79 (7.34, 6.47, 6.79) | 12.62 | 9.74 | 1436152 | 97596 / 5196 |
+| vertex_form | 1 | 20 | 32 | 3 | 5.89 (6.42, 5.54, 5.89) | 22.03 | 14.29 | 2127455 | 97476 / 5280 |
+| vertex_form | 1 | 20 | 64 | 3 | 14.39 (13.49, 14.39, 15.15) | 13.28 | 22.08 | 3302510 | 97476 / 5442 |
+| vertex_form | 8 | 20 | 1 | 3 | 7.66 (7.66, 7.09, 7.72) | 1.00 | 1.00 | 22436 | 777504 / 40896 |
+| vertex_form | 8 | 20 | 2 | 3 | 7.33 (7.33, 6.93, 7.33) | 1.95 | 1.88 | 41726 | 777504 / 40896 |
+| vertex_form | 8 | 20 | 4 | 3 | 6.27 (6.35, 5.79, 6.27) | 3.73 | 3.05 | 69157 | 777492 / 40920 |
+| vertex_form | 8 | 20 | 8 | 3 | 5.42 (5.42, 5.28, 5.56) | 7.38 | 5.31 | 119125 | 777492 / 40932 |
+| vertex_form | 8 | 20 | 16 | 3 | 5.73 (5.80, 5.53, 5.73) | 13.86 | 10.79 | 240321 | 777492 / 40980 |
+| vertex_form | 8 | 20 | 32 | 3 | 5.57 (5.93, 5.31, 5.57) | 24.81 | 18.59 | 423944 | 777372 / 41064 |
+| vertex_form | 8 | 20 | 64 | 3 | 9.85 (9.85, 9.98, 9.19) | 21.93 | 27.27 | 618573 | 777372 / 41226 |
+| w_math | 1 | 20 | 1 | 3 | 9.89 (10.14, 9.73, 9.89) | 1.00 | 1.00 | 6866 | 0 / 0 |
+| w_math | 1 | 20 | 2 | 3 | 10.25 (10.43, 10.20, 10.25) | 1.78 | 1.83 | 12755 | 0 / 0 |
+| w_math | 1 | 20 | 4 | 3 | 9.57 (9.57, 9.79, 9.47) | 3.56 | 3.40 | 23658 | 0 / 0 |
+| w_math | 1 | 20 | 8 | 3 | 11.11 (11.11, 11.44, 11.02) | 6.40 | 7.13 | 49337 | 0 / 0 |
+| w_math | 1 | 20 | 16 | 3 | 14.08 (14.08, 14.25, 13.96) | 9.71 | 14.00 | 95956 | 0 / 0 |
+| w_math | 1 | 20 | 32 | 3 | 17.78 (17.78, 17.20, 17.97) | 13.67 | 24.50 | 168249 | 0 / 0 |
+| w_math | 1 | 20 | 64 | 3 | 22.65 (22.90, 22.65, 22.28) | 12.10 | 27.27 | 190819 | 0 / 0 |
+| w_math | 8 | 20 | 1 | 3 | 5.13 (5.13, 5.11, 5.18) | 1.00 | 1.00 | 877 | 0 / 0 |
+| w_math | 8 | 20 | 2 | 3 | 5.09 (4.95, 5.09, 5.09) | 1.90 | 1.85 | 1626 | 0 / 0 |
+| w_math | 8 | 20 | 4 | 3 | 5.06 (4.83, 5.06, 5.07) | 3.76 | 3.67 | 3228 | 0 / 0 |
+| w_math | 8 | 20 | 8 | 3 | 5.51 (5.44, 5.52, 5.51) | 6.83 | 7.26 | 6383 | 0 / 0 |
+| w_math | 8 | 20 | 16 | 3 | 6.02 (6.02, 6.10, 5.87) | 11.97 | 13.93 | 12237 | 0 / 0 |
+| w_math | 8 | 20 | 32 | 3 | 5.66 (6.07, 5.16, 5.66) | 19.73 | 22.30 | 19596 | 0 / 0 |
+| w_math | 8 | 20 | 64 | 3 | 5.72 (5.40, 5.74, 5.72) | 21.14 | 23.17 | 20188 | 0 / 0 |
+
+Allocator state: THP always [madvise] never, defrag always defer defer+madvise [madvise] never; glibc glibc-2.35; GLIBC_TUNABLES unset
+
+Each lane's warm cost per frame against 1 thread, at 2 / 4 / 8 / 16 / 32 / 64 threads (from the rows' per-lane times, no start skew in them):
+- **camera_grid:** 1.21 / 1.59 / 1.79 / 2.45 / 3.67 / 5.90× at 1 step; 1.89× at 16 and 4.34× at 64 at 8 steps.
+- **vertex_form:** 1.41× at 16 and 2.49× at 64 at 1 step.
+- **morph_algebra and w_math:** 1.02–1.09× up to 16 or 32 threads.
+
+eng1's flat camera_grid figure (1.09× at 16) came from a host whose 16 vCPUs share one small die.
+
+**The shared write (static count; sent to C12's writer for a ruling).** The resident generation is one `std::shared_ptr<detail::Resident>` per opened scene (`program.h:425`), and every worker shares it. A later-frame describe takes and drops references to its control block:
+- the weak lock (`worker.cpp:576`);
+- the context's pin (`worker.cpp:609`);
+- the resident overlay's aliasing list, once per shutter step (`writer.cpp:2202`);
+- the description's pin (`writer.cpp:239`).
+
+That comes to about 8 atomic read-modify-writes on one shared line a frame at 1 step, and about 22 at 8 steps. That is enough to matter for a 2.5–3 µs frame on a host with several dies, and invisible for morph_algebra's and w_math's longer frames.
+
+The proposed row is a worker-local pin that holds the generation, so the describe path's references stay on a worker-private line, and the worker drops the pin when it sees the epoch move.
