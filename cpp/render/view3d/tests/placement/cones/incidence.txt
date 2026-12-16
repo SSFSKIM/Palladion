@@ -1,0 +1,68 @@
+setup faces=993444 nodes=480287 normalBoxBytes=23053776
+verified core witnesses=7884
+f17 pilot 0.76516339 vs dense 0.76982473
+setup faces=993444 nodes=480287 normalBoxBytes=23053776
+setup faces=993444 nodes=35389 normalBoxBytes=424668
+compact f=17 r=0.1 extra=0 tree width=320 visits=2163 leaves=423 faceTests=15458 kept=2906 projects=17436 writes=32079 pixels=1313 drawPixels=1313
+compact f=17 r=0.065 extra=0 tree width=320 visits=2095 leaves=376 faceTests=13682 kept=2177 projects=13062 writes=24403 pixels=1141 drawPixels=1141
+compact f=51 r=0.1 extra=1 tree width=320 visits=1895 leaves=210 faceTests=10527 kept=2268 projects=13608 writes=12660 pixels=597 drawPixels=598
+compact f=51 r=0.065 extra=0 tree width=320 visits=1729 leaves=168 faceTests=8121 kept=1085 projects=6510 writes=7520 pixels=421 drawPixels=421
+setup faces=993444 nodes=480287 normalBoxBytes=23053776
+frame=17 rough=0 all width=320 visits=23785 leaves=9751 faceTests=42516 kept=39154 projects=234924 writes=420594 pixels=31500 drawPixels=41365
+frame=51 rough=0 all width=320 visits=68979 leaves=31066 faceTests=125721 kept=121031 projects=726186 writes=540303 pixels=31575 drawPixels=43660
+frame=17 rough=0.1 all width=320 visits=5807 leaves=1144 faceTests=5169 kept=2906 projects=17436 writes=32079 pixels=1313 drawPixels=1313
+frame=51 rough=0.1 all width=320 visits=4261 leaves=786 faceTests=3279 kept=2266 projects=13596 writes=12652 pixels=596 drawPixels=597
+frame=17 rough=0.065 all width=320 visits=5123 leaves=918 faceTests=4149 kept=2177 projects=13062 writes=24403 pixels=1141 drawPixels=1141
+frame=51 rough=0.065 all width=320 visits=3283 leaves=444 faceTests=1896 kept=1085 projects=6510 writes=7520 pixels=421 drawPixels=421
+frame=17 rough=0 all width=1920 visits=23785 leaves=9751 faceTests=42516 kept=39154 projects=234924 writes=8955245 pixels=1120994 drawPixels=1454758
+frame=51 rough=0 all width=1920 visits=68979 leaves=31066 faceTests=125721 kept=121031 projects=726186 writes=8324716 pixels=1128786 drawPixels=1531465
+frame=17 rough=0.1 all width=1920 visits=5807 leaves=1144 faceTests=5169 kept=2906 projects=17436 writes=633751 pixels=36777 drawPixels=36777
+frame=51 rough=0.1 all width=1920 visits=4261 leaves=786 faceTests=3279 kept=2266 projects=13596 writes=205141 pixels=15906 drawPixels=15906
+frame=17 rough=0.065 all width=1920 visits=5123 leaves=918 faceTests=4149 kept=2177 projects=13062 writes=484320 pixels=31164 drawPixels=31164
+frame=51 rough=0.065 all width=1920 visits=3283 leaves=444 faceTests=1896 kept=1085 projects=6510 writes=134828 pixels=11012 drawPixels=11012
+setup faces=993444 nodes=480287 normalBoxBytes=23053776
+screen 17 rough=0.1 candidates=1313 litCore=125 absent=35 change>1=81 worse>1=3
+left rays=42016 collect=10504 triangles=6063524 hits=189177 lit=184198 survey rays=1402284 collect=15756 triangles=202412166 hits=6312286 lit=6149293
+xy=134,61 delta=54.954504 core=0,0.79448517 W=0.75
+xy=177,104 delta=35.899461 core=0.0051038404,0.62259789 W=1
+xy=140,79 delta=30.86498 core=0.02487582,0.21573735 W=0.96535
+xy=141,78 delta=29.468945 core=0,0.15052022 W=0.96535
+xy=189,120 delta=23.824254 core=0.0011619256,0.13275619 W=1
+xy=139,80 delta=20.044355 core=0.03511746,0.13497166 W=0.96535
+screen 51 rough=0.065 candidates=421 litCore=47 absent=26 change>1=31 worse>1=2
+left rays=13472 collect=3368 triangles=2762060 hits=80591 lit=78823 survey rays=449628 collect=5052 triangles=92185399 hits=2690045 lit=2628609
+xy=172,93 delta=82.395139 core=0,2.3134713 W=1
+xy=149,82 delta=77.509724 core=0,0.89930007 W=1
+xy=172,94 delta=64.806812 core=0,0.47292637 W=1
+xy=171,94 delta=58.957878 core=0,2.9348043 W=1
+xy=148,83 delta=34.899872 core=0,0.10949682 W=1
+xy=163,67 delta=34.410386 core=0,3.1514099 W=0.75
+setup faces=993444 nodes=35389 normalBoxBytes=424668
+frame=17 r=0.1 incidence width=320 visits=2163 leaves=423 faceTests=15458 kept=2906 projects=17436 writes=32079 pixels=1313 drawPixels=1313
+base rays=1843200 collect=460800 triangles=62229832 hits=2481916 lit=2361798
+full candidates=1516170 cones=457143 clips=750247 polys=7897 fans=13720 samples=96040 rays=42122 tests=7534158 lights=42122
+anchor candidates=1516170 cones=457143 clips=750247 polys=7897 fans=13720 samples=96040 rays=7897 tests=1315024 lights=42122
+changed=84 noMass=16 emptyW=0 maxSamples=1351 anchorOver1=0 anchorRMS=0.0040252045
+highlight delta=53.797822 at=134,61
+anchor delta=0.6287823 at=138,82
+frame=51 r=0.065 incidence width=320 visits=1729 leaves=168 faceTests=8121 kept=1085 projects=6510 writes=7520 pixels=421 drawPixels=421
+base rays=1843200 collect=460800 triangles=65467140 hits=2556617 lit=2514782
+full candidates=690671 cones=200282 clips=359174 polys=4289 fans=7283 samples=50981 rays=12787 tests=2665639 lights=12787
+anchor candidates=690671 cones=200282 clips=359174 polys=4289 fans=7283 samples=50981 rays=4289 tests=817906 lights=12787
+changed=31 noMass=17 emptyW=0 maxSamples=2037 anchorOver1=0 anchorRMS=0.0002553467
+highlight delta=81.232936 at=172,93
+anchor delta=0.061283209 at=154,100
+frame=31 r=0.08 incidence width=320 visits=1665 leaves=151 faceTests=5775 kept=934 projects=5604 writes=6520 pixels=399 drawPixels=399
+base rays=1843200 collect=460800 triangles=63080972 hits=2542970 lit=2491259
+full candidates=488420 cones=104900 clips=218574 polys=2696 fans=4709 samples=32963 rays=13926 tests=1867188 lights=13926
+anchor candidates=488420 cones=104900 clips=218574 polys=2696 fans=4709 samples=32963 rays=2696 tests=337149 lights=13926
+changed=29 noMass=9 emptyW=0 maxSamples=1204 anchorOver1=0 anchorRMS=0
+highlight delta=33.955153 at=121,106
+anchor delta=0 at=241,111
+frame=83 r=0.08 incidence width=320 visits=2325 leaves=270 faceTests=14147 kept=2095 projects=12570 writes=10670 pixels=452 drawPixels=462
+base rays=1843200 collect=460800 triangles=65463976 hits=2589482 lit=2564153
+full candidates=1105367 cones=204267 clips=609395 polys=14657 fans=23336 samples=163352 rays=65107 tests=14122212 lights=65107
+anchor candidates=1105367 cones=204267 clips=609395 polys=14657 fans=23336 samples=163352 rays=14657 tests=2978068 lights=65107
+changed=69 noMass=10 emptyW=0 maxSamples=3066 anchorOver1=3 anchorRMS=0.0096353317
+highlight delta=39.176488 at=163,106
+anchor delta=1.5939064 at=167,78

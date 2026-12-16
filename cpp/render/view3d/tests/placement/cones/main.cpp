@@ -2,6 +2,7 @@
 #include "trace.h"
 #include "confirm.h"
 #include "incidence.h"
+#include "reuse.h"
 
 void check(const Index& index) {
     I checked=0;
@@ -62,11 +63,15 @@ int main(int argc,char** argv) {
     cout<<setprecision(8);
     World world;
     string cmd=argv[1];
-    Index index(world,cmd=="incidence"?64:6);
+    Index index(world,(cmd=="incidence" || cmd=="reuse")?64:6);
     try {
         if(cmd=="check") check(index);
         else if(cmd=="compact") compare(index);
         else if(cmd=="confirm") confirm(index);
+        else if(cmd=="reuse") {
+            reuse(index,true);
+            reuse(index,false);
+        }
         else if(cmd=="incidence") {
             for(int f:{17,51,31,83}) incidence(index,f,f==17?.1:f==51?.065:.08);
         }
