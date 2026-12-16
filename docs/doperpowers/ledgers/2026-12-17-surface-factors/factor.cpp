@@ -164,6 +164,7 @@ void check(Case a){
     w[Point].show("point"); w[Axis].show("axis"); w[Fuse2].show("two");
     w[Fuse8].show("eight"); w[Retain].show("resident");
 }
+#ifndef INDEX_ROW_STUDY
 int main(){
     check({"ripple",{64,96},Ripple});
     check({"reverse-open",{73,59,true,true},Ripple});
@@ -171,3 +172,4 @@ int main(){
     check({"twist",{64,96},Twist});
     cout<<"OK"<<endl;
 }
+#endif
