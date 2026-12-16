@@ -313,7 +313,12 @@ def test_a_write_of_a_following_number_is_refused_on_its_copies(fake) -> None:
     s.timeline = Sequential(palladion.Write(v))
     with pytest.raises(DiagnosticError) as got:
         s.to_wire()
-    assert got.value.code == "FOLLOW_ON_PLAY_COPY" and "outline" in str(got.value)
+    text = str(got.value)
+    assert got.value.code == "FOLLOW_ON_PLAY_COPY" and "outline" in text
+    assert "Manim's own frame draws the outline at width 0, and the remedy's at its stroke width" in text
+    # the remedy as the text words it, around the play, on the number it names as carrying the follow
+    s.timeline = Sequential(*_suspended(v.value, palladion.Write(v)))
+    s.to_wire()
 
 
 def test_a_reveal_after_any_write_of_the_value_tracker_is_refused(fake) -> None:
