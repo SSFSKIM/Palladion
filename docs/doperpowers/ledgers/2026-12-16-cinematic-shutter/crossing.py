@@ -4,7 +4,7 @@ Work in pivot coordinates. A diagnostic unit-red plane, black static layers,
 opaque black backing isolate order and coverage from lighting and styling.
 """
 from collections import Counter
-from math import acos, atan2, cos, pi, radians, sin, sqrt, tau
+from math import acos, atan2, cos, pi, radians, sin, sqrt, tau, ulp
 
 from shot import encode
 
@@ -132,9 +132,11 @@ def roots(fn):
     c, a = (p+n)/2, (p-n)/2
     b = fn(pi/2)-c
     r = sqrt(a*a+b*b)
-    if r == 0 or abs(c) > r:
+    # Coefficient reconstruction can put a double root just outside the
+    # unit circle. A conservative extra cut carries no visibility by itself.
+    if r == 0 or abs(c) > r + 16*ulp(max(r, abs(c))):
         return []
-    offset = acos(-c/r)
+    offset = acos(min(1., max(-1., -c/r)))
     return sorted({t for delta in (-offset, offset)
                    if 0 < (t := (atan2(b, a)+delta) % tau) < TURN})
 
