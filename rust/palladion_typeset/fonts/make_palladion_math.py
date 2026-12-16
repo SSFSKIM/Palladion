@@ -213,9 +213,9 @@ REWOUND = ("divides.ex", "parallel.ex", "parallel.tp", "uni2980.ex", "uni2980.tp
 # msbm10's two (amsfonts.sty's \widehat and \widetilde). TeX takes the widest of a chain
 # that is no wider than the base, Typst the first variant whose measurement reaches the
 # target, so a variant is measured at the last whole unit below its successor's TFM width
-# (TeX compares unrounded widths: a base within that unit may still go either way), and
-# cmex10's widest at the 2 em that hands over to msbm10 (the library asks for the base's
-# width without Typst's 0.5 em short fall). Each is placed where TeX sets it, its accent
+# (SLIVER; TeX compares unrounded widths, so a base within that unit may still go either
+# way), and cmex10's widest at the 2 em that hands over to msbm10 (the library asks for
+# the base's width without Typst's 0.5 em short fall). Each is placed where TeX sets it, its accent
 # attachment the centre of its width.
 OWN = {  # glyph: (New Computer Modern glyph drawn, TeX font, position, code point)
     "nleqq": ("uni2266_slash", "msbm10", 0o024, 0xEB00),
@@ -252,6 +252,11 @@ OWN_ACCENTS = {  # code point: chains of [(glyph, New Computer Modern glyph draw
              "msbm10": [("tildewide.ams", "tildecomb.h7", 0o135), ("tildewider.ams", "tildecomb.h7", 0o136)]},
 }
 AMS_WIDE = 2000  # amsfonts.sty: a base wider than 2 em takes msbm10's chain (1/1000 em)
+# TFM widths sit a sliver above their nominal value (a digit 0.500002 em, cmex10 '143
+# 1.000003 em), so in TeX two digits reach '143; a base whose rounded width is that
+# whole unit takes the successor (102 of the 104 two-character bases of letters and
+# digits that are 1.000 em in the face do in TeX). In 1/1000 em.
+SLIVER = 0.01
 # The Type 1 fonts change 9 reads ink boxes from, as TeX Live 2026 ships them.
 PFB_SHA256 = {
     "cmex10": "791b31aa1db8608d0144b3a40fc0fe53383a60f6b00d0e8fd9f06ac4a11df8cb",
@@ -689,9 +694,9 @@ def own_glyphs(font):
             widths = []
             for glyph, source, code in chain:
                 wd, _, _ = made(glyph, source, tex, code)
-                # the last unit below the TFM width: a base wider than this reaches it, to
-                # within the font's 1/1000 em (whose rounding of the base's advances stays)
-                widths.append(math.ceil(wd * 1000) - 1)
+                # the last unit below the TFM width, a width a sliver over a whole unit
+                # (SLIVER) counting as that unit (the note of 9)
+                widths.append(math.ceil(wd * 1000 - SLIVER) - 1)
                 record = copy.deepcopy(accents.TopAccentAttachment[0])
                 record.Value = round(wd * 500)
                 accents.TopAccentCoverage.glyphs.append(glyph)

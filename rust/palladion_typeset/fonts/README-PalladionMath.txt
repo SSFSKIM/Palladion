@@ -143,8 +143,10 @@ its METAFONT sources.
          others as its size variants. TeX takes the widest of a chain that
          is no wider than the base and Typst the first variant whose
          measurement reaches its target, so each is measured at the last
-         1/1000 em below the next one's TFM width, cmex10's widest at 2 em,
-         and the last at its own.
+         1/1000 em below the next one's TFM width (a width a sliver over a
+         whole unit, as 1.000003 em, counting as that unit, as two digits of
+         0.500002 em reach it in TeX), cmex10's widest at 2 em, and the last
+         at its own.
      The accents' attachments are the centre of their width.
  10. The font is renamed, as the GUST Font License requests: family
      "Palladion Math", PostScript name "PalladionMath-Regular", file name
