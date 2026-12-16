@@ -24,6 +24,7 @@ typedef struct {
     Pipe in, out;
     AVPacket *pkt;
     AVCodecContext *whole, *part;
+    AVCodecParameters *canonical;
     AVFrame *image;
     struct AVSHA *tight;
     int rgb;
@@ -99,6 +100,7 @@ int dispose(Session *s) {
     av_frame_free(&s->image);
     avcodec_free_context(&s->whole);
     avcodec_free_context(&s->part);
+    avcodec_parameters_free(&s->canonical);
     av_freep(&s->tight);
     free(s);
     CHECK(!a && !b);
@@ -200,23 +202,27 @@ int emit(Session *s, const uint8_t *data, int n, int i) {
     return 0;
 }
 
-static int decode(Session *s, AVCodecContext **slot, uint8_t *hash) {
+static int receive_image(Session *s, AVCodecContext **slot, AVFrame *f) {
     if (!*slot) {
         const AVCodec *decoder = avcodec_find_decoder(AV_CODEC_ID_FFV1);
         CHECK(decoder);
         *slot = avcodec_alloc_context3(decoder);
         CHECK(*slot);
-        OK(avcodec_parameters_to_context(*slot, s->in.fmt->streams[0]->codecpar));
+        OK(avcodec_parameters_to_context(*slot, s->canonical ? s->canonical : s->in.fmt->streams[0]->codecpar));
         (*slot)->thread_count = 1;
         (*slot)->err_recognition = AV_EF_EXPLODE | AV_EF_CRCCHECK;
         OK(avcodec_open2(*slot, decoder, NULL));
     }
-    AVFrame *f = s->image;
     OK(avcodec_send_packet(*slot, s->pkt));
     OK(avcodec_receive_frame(*slot, f));
     CHECK(f->width == 1920 && f->height == 1080 && !f->decode_error_flags);
     CHECK(f->format == (s->rgb ? AV_PIX_FMT_BGRA : AV_PIX_FMT_YUV420P));
     CHECK(f->pts == s->pkt->pts && !!(f->flags & AV_FRAME_FLAG_KEY) == !!(s->pkt->flags & AV_PKT_FLAG_KEY));
+    CHECK(!(f->flags & AV_FRAME_FLAG_CORRUPT));
+    return 0;
+}
+
+static int image_hash(Session *s, AVFrame *f, uint8_t *hash) {
     OK(av_sha_init(s->tight, 256));
     uint8_t row[1920*4];
     for (int y = 0; y < 1080; ++y) {
@@ -236,9 +242,20 @@ static int decode(Session *s, AVCodecContext **slot, uint8_t *hash) {
         av_sha_update(s->tight, row, 1920);
     }
     av_sha_final(s->tight, hash);
-    av_frame_unref(f);
-    CHECK(avcodec_receive_frame(*slot, f) == AVERROR(EAGAIN));
     return 0;
+}
+
+static int release_image(AVCodecContext *decoder, AVFrame *f) {
+    av_frame_unref(f);
+    CHECK(avcodec_receive_frame(decoder, f) == AVERROR(EAGAIN));
+    return 0;
+}
+
+static int decode(Session *s, AVCodecContext **slot, uint8_t *hash) {
+    int rc = receive_image(s, slot, s->image);
+    if (rc) return rc;
+    rc = image_hash(s, s->image, hash);
+    return rc ? rc : release_image(*slot, s->image);
 }
 
 static int flush(Session *s, AVCodecContext **slot) {
