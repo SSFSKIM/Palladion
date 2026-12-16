@@ -84,18 +84,31 @@ def test_a_faded_copy_whose_fill_and_stroke_keep_no_one_ratio_is_refused(pld_ir,
     assert ev.visible("m.morph.1", 15)
 
 
-def test_a_faded_copys_paint_changed_before_the_morph_is_refused() -> None:
-    from palladion import Circle, ReplacementTransform, Square, VGroup
-    from palladion.timeline import Scene, Sequential
+def test_a_faded_copys_paint_changed_before_the_morph_draws_the_morph_of_that_paint(pld_ir, tmp_path) -> None:
+    """The morph starts from the stroke opacity the `.animate` chain left (0.5), as Manim's
+    does: its frames are those of the morph of a square authored at that opacity."""
+    import numpy as np
 
-    s = Square()
-    a = VGroup(s)
-    scene = Scene(fps=30)
-    scene.add(a)
-    scene.timeline = Sequential(s.animate.set_stroke(opacity=0.5),
-                                ReplacementTransform(a, VGroup(Circle(), Circle())))
-    with pytest.raises(NotImplementedError, match="changes the stroke_opacity of .*faded copy"):
-        scene.to_wire()
+    from palladion import Circle, ReplacementTransform, Square, VGroup
+    from palladion.timeline import Scene, Sequential, Wait
+
+    def evaluated(animated: bool):
+        s = Square() if animated else Square().set_stroke(opacity=0.5)
+        a, b = VGroup(s), VGroup(Circle(), Circle())
+        scene = Scene(fps=30)
+        scene.add(a)
+        first = s.animate.set_stroke(opacity=0.5) if animated else Wait(1)
+        scene.timeline = Sequential(first, ReplacementTransform(a, b, key="m"), Wait(1 / 30))
+        return golden.Evaluated(pld_ir, scene, tmp_path, name=f"animated{animated}")
+
+    got, want = evaluated(True), evaluated(False)
+    keys = ["m.morph.0", "m.morph.1"]
+    for f in range(30, 60):  # the morph's frames
+        for k in keys:
+            assert got.visible(k, f) and want.visible(k, f), (k, f)
+            np.testing.assert_allclose(got.points(k, f), want.points(k, f), rtol=0, atol=golden.TOL, err_msg=f"{k} {f}")
+            np.testing.assert_allclose(got.style(k, f), want.style(k, f), rtol=0, atol=golden.TOL, err_msg=f"{k} {f}")
+    assert got.style("m.morph.1", 45)[7] > 0  # the faded copy comes in: its stroke is drawn
 
 
 @pytest.mark.parametrize("how", ["a Rotate before the morph", "a turn in its base state"])

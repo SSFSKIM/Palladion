@@ -499,3 +499,46 @@ def test_the_check_refuses_only_a_writer_beside_the_morph() -> None:
     with pytest.raises(NotImplementedError, match="before it and is written after it on the timeline"):
         morph._check(Faded(before))
     morph._check(Compiler(before))  # held back at its authored 1: what the morph read
+
+
+def test_the_check_admits_a_paint_writer_before_a_faded_copy_where_the_timeline_proves_its_value() -> None:
+    """`_check` against the compile's answers (a stand-in compiler) where the morph's opacity
+    reads the ends' paint (a faded copy): a `Write` of the source ordered before the morph
+    passes where the timeline holds the fill opacity the morph read (a `Write` ends at the
+    authored value), and one after it passes; one beside it, or one before it whose value
+    the timeline does not prove, is refused, each naming the remedy the other cases build."""
+    from palladion import Circle, ReplacementTransform, Square, VGroup, Write
+
+    s = Square(fill_opacity=0.5)
+    morph = ReplacementTransform(VGroup(s), VGroup(Circle(fill_opacity=0.5), Circle(fill_opacity=0.5)))
+    morph._prepare()
+    before, after, beside = Write(s), Write(s), Write(s)
+
+    class Compiler:
+        def __init__(self, w, fill=(0.5,)):
+            self.w, self.fill = w, fill
+
+        def writers(self, node, prop):
+            return [self.w] if node is s.node and prop == "fill_opacity" else []
+
+        def before(self, x, y):
+            return (x, y) in ((before, morph), (morph, after))
+
+        def held(self, node, prop, *, at):
+            return self.fill if prop == "fill_opacity" else (1.0,)
+
+    morph._check(Compiler(before))  # the Write ends at the authored 0.5, which the morph read
+    morph._check(Compiler(after))  # the remedy of the refusals below
+    with pytest.raises(NotImplementedError, match=r"Write changes the fill opacity of .* while the morph plays.*: "
+                                                  r"play the Write before the morph$"):
+        morph._check(Compiler(beside))
+    with pytest.raises(NotImplementedError, match=r"Write changes the fill opacity of .* before the morph, to a value "
+                                                  r"the build cannot read as a number .*: change the fill opacity "
+                                                  r"after the morph$"):
+        morph._check(Compiler(before, fill=None))
+    morph._read = {(id(s.node), "fill_opacity"): 0.5}  # its changes read 0.5; the timeline holds another number
+
+    with pytest.raises(NotImplementedError, match=r"is written after it on the timeline, so the morph took the fill "
+                                                  r"opacity to be 0\.5 where the timeline holds 0\.25.*: change the "
+                                                  r"fill opacity after the morph$"):
+        morph._check(Compiler(before, fill=(0.25,)))

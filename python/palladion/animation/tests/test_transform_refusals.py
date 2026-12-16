@@ -80,19 +80,27 @@ def test_a_target_whose_node_opacity_follows_an_expression_is_refused_and_a_numb
     built(ReplacementTransform(a, b), adds=[a])
 
 
-def test_a_paint_opacity_changed_before_a_faded_copy_is_refused_and_after_it_builds(built) -> None:
+def test_a_paint_opacity_changed_while_a_faded_copy_morphs_is_refused_and_before_or_after_it_builds(built) -> None:
+    """Across ends of different opacity (Manim's faded copy of a repeated member) the morph's
+    opacity reads each end's paint when it starts: a change of it beside the morph is
+    refused; played before the morph (the remedy the refusal names), or after it, it builds."""
     from palladion import Circle, ReplacementTransform, Square, VGroup
+    from palladion.timeline import Parallel
 
-    def scene(before: bool, make):
+    def scene(where: str, make):
         s = Square()
         a, b = VGroup(s), VGroup(Circle(), Circle())
-        edit = b[0].animate.set_fill(opacity=0.5) if not before else s.animate.set_fill(opacity=0.5)
-        items = (edit, ReplacementTransform(a, b)) if before else (ReplacementTransform(a, b), edit)
-        return make(*items, adds=[a])
+        morph = ReplacementTransform(a, b)
+        if where == "after":
+            return make(morph, b[0].animate.set_stroke(opacity=0.5), adds=[a])
+        edit = s.animate.set_stroke(opacity=0.5)
+        return make(*((Parallel(edit, morph),) if where == "beside" else (edit, morph)), adds=[a])
 
-    with pytest.raises(NotImplementedError, match="changes the fill_opacity of .*faded copy"):
-        scene(True, _wire)
-    scene(False, built)
+    with pytest.raises(NotImplementedError, match=r"the `\.animate` chain changes the stroke opacity of .* while "
+                                                  r"the morph plays.*: play the `\.animate` chain before the morph$"):
+        scene("beside", _wire)
+    scene("before", built)
+    scene("after", built)
 
 
 def test_two_families_without_points_are_refused_and_an_empty_one_facing_members_builds(built) -> None:
