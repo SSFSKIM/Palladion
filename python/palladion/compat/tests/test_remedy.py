@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 import palladion
-from palladion.compat.tests.remedy import AUTHOR, builds, refusal, remedy, rewrite, run, span
+from palladion.compat.tests.remedy import AUTHOR, builds, native, refusal, remedy, rewrite, run, span
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VMobject
 from palladion.timeline import Scene, Sequential, Wait
@@ -43,7 +43,7 @@ def test_the_code_is_the_messages_and_runs_as_an_author_runs_it() -> None:
     ns = _kept(text, frame)
     back = remedy(text, "frame.animate.", frame=frame, c=ns["c"], h=ns["h"])
     scene.timeline = Sequential(frame.animate(run_time=1).set(width=4).move_to((1, 1, 0)), back)
-    assert scene.to_wire()
+    assert native(scene.to_wire())
 
     a, b = palladion.Square(), palladion.Circle()
     text = refusal(lambda: palladion.Transform(a, b), "MANIM_IDIOM")
@@ -156,3 +156,25 @@ def test_runs_namespace_is_its_own_at_each_call() -> None:
     assert run("Square = None")["Square"] is None  # a name of `from palladion import *`, rebound
     assert run("Square") is palladion.Square  # and the next call has the package's again
     assert run("RIGHT") is palladion.RIGHT
+
+
+# -- builds ---------------------------------------------------------------------------------------
+
+def test_a_wire_the_writer_takes_and_the_engine_refuses_does_not_build() -> None:
+    # a run-time input in a flex gap (a sink baked at build): the writer writes it, and only the
+    # engine's validator refuses it, so `native` is what tells the two apart
+    from palladion.core import Flex
+    from palladion.core import Scene as CoreScene
+
+    s = CoreScene(fps=30)
+    k = s.runtime_input("k", 0.5)
+    s.add(Flex(gap=k * 0.5))
+    s.timeline = s.beat(1)
+    wire = s.to_wire()
+    assert wire
+    with pytest.raises(AssertionError, match="does not build"):
+        native(wire)
+    t = CoreScene(fps=30)
+    t.add(Flex(gap=0.25))
+    t.timeline = t.beat(1)
+    assert native(t.to_wire())

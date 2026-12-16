@@ -19,8 +19,12 @@ hand; the code it names comes from here.
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import tempfile
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
@@ -96,12 +100,32 @@ def rewrite(text: str, source: str) -> str:
 
 def builds(*mobjects, timeline=None) -> bytes:
     """The wire of a scene holding `mobjects`, its timeline `timeline` (a half-second wait by
-    default): what the remedy made builds."""
+    default), built by the engine (`native`): what the remedy made builds."""
     from palladion.timeline import Scene, Wait
 
     scene = Scene(fps=30)
     scene.add(*mobjects)
     scene.timeline = Wait(0.5) if timeline is None else timeline
-    wire = scene.to_wire()
+    return native(scene.to_wire())
+
+
+def native(wire: bytes) -> bytes:
+    """`wire`, built by `pld-ir build`, whose validator holds what the SDK's writer does not
+    (the binding-time sink checks, a read's frame among the node's ancestors): a remedy builds
+    only where that build passes. Without a `pld-ir` (PALLADION_PLD_IR, else this checkout's
+    release build) the build is unproved, and the test skips saying so, never passing on the
+    written wire alone; under PALLADION_REQUIRE_PLD_IR=1 it fails instead."""
     assert wire
+    exe = os.environ.get("PALLADION_PLD_IR") or str(
+        Path(__file__).resolve().parents[4] / "build" / "release" / "cpp" / "ir" / "pld-ir")
+    if not os.path.exists(exe):
+        if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
+            pytest.fail("PALLADION_REQUIRE_PLD_IR=1 and no pld-ir: build it or set PALLADION_PLD_IR")
+        pytest.skip("the remedy's wire is written, but its build is unproved: no pld-ir (build the release "
+                    "preset, or set PALLADION_PLD_IR)")
+    with tempfile.TemporaryDirectory() as d:
+        src, out = Path(d) / "scene.wire", Path(d) / "scene.pldn"
+        src.write_bytes(wire)
+        built = subprocess.run([exe, "build", str(src), "-o", str(out)], capture_output=True, text=True)
+    assert built.returncode == 0, f"the remedy's wire does not build: {built.stderr.strip()}"
     return wire
