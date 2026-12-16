@@ -297,6 +297,8 @@ struct InstanceContext {
   /// start of each unit (Unit::empty_bracket), so a run's bracket and the bracket constant are read in one execution.
   /// Its stamps count toward a submission's commits (kCalibrationMaxCommits). Off by default; in no key, hash or plan.
   bool empty_bracket = false;
+  /// With empty_bracket only: an unpriced hand-over pair before it. Off in production and in no key.
+  bool handover_bracket = false;
   /// Test-only: which works `timed`, time_each_dispatch and time_each_pass bracket (a run's stages together where its
   /// first pass's work is accepted); empty: every work. It keeps a calibration's run, and its empty pair, within a
   /// submission's commit cap (kCalibrationMaxCommits) beside neighbours it does not measure. In no key, hash or plan.
@@ -558,7 +560,7 @@ struct Unit {
   /// passes on the same attachments. Counts only: outside every hash and print.
   std::uint32_t moved_lists = 0, moved_judged = 0;
   /// With InstanceContext::empty_bracket: the opening one of the unit's empty Timestamp pair (the closing one follows
-  /// it); -1 without. Outside every hash and print.
+  /// it): 0, or 2 after the hand-over pair; -1 without. Outside every hash and print.
   std::int32_t empty_bracket = -1;
   /// Per graph slot, nonzero where the slot holds no bump pool's header, so a record callback's bump naming it is
   /// refused (record_list): 1, an own slot its fragment declares lifetime-local (SlotTemplate::lifetime_local), or one

@@ -13,7 +13,8 @@ pld_graph_test(pld_graph_dispatch_timing_test SOURCES dispatch_timing_test.cpp
 # per-term envelope fit. Test-support only, linking pld_graph and the timing rule alone (never graph-check's kinds or
 # shaders), so any lane can calibrate its own Costs with it. Its test runs on the CPU and the trace device. Its linear
 # program is exact (exact_lp.h over exact_int.h), with its own CPU test.
-pld_library(pld_graph_calibrate SOURCES calibrate.cpp exact_lp.cpp PUBLIC_DEPS pld_graph pld_graph_dispatch_timing)
+pld_library(pld_graph_calibrate SOURCES calibrate.cpp exact_lp.cpp keep_awake.cpp PUBLIC_DEPS pld_graph pld_graph_dispatch_timing)
+target_link_libraries(pld_graph_calibrate PRIVATE pld_graph_awake_shaders)
 target_compile_options(pld_graph_calibrate PRIVATE ${_pld_graph_prefix_map})
 pld_graph_test(pld_graph_calibrate_test SOURCES calibrate_test.cpp
   DEPS pld_graph_calibrate pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)

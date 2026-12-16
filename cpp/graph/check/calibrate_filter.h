@@ -1,12 +1,14 @@
 // GraphCost.CalibrateFilter's arm (test-only; cost_runs.cpp): the sweep that calibrates the test filter's Cost
 // (g.run.filter, kinds.cpp) on the stamp-free form (palladion/graph/check/calibrate.h), the first user of
 // measure_point and calibrate_cost. Run by the on-demand job graph-cost-calibrate-filter on the mini (run_calibrate_
-// filter.sh), unvalidated, under tools/measure.
+// filter.sh), validated first and then unvalidated under tools/measure. graph-cost-preflight runs the same
+// form without a sweep, cold arm or fit. The diagnostic reports even a failing verdict without failing its job.
 //
 // The sweep, two full passes within the one run, every point at Node granularity (the filter is one pass, so a
 // node's bracket is its pass's), its K chunks cut by the instance's own time rule (chunk_runs.h: dispatch_ns set so
 // the cut is exactly K full-width chunks), between g.source and g.encode, the filter alone bracketed beside the empty
-// pair (4 stamps, 5 commits a submission, within kCalibrationMaxCommits), its dispatches counted:
+// pair. On Apple a hand-over pair precedes both (6 stamps, 7 commits including g.encode, within
+// kCalibrationMaxCommits), the unit submitted behind a single unbracketed filler dispatch (keep_awake.h).
 //   tiny     at radius 0 to 4 (2, 10, 26, 50 and 82 taps a pixel: the kind's whole domain, kFilterMaxRadius), K equal
 //            chunks of 80 x 2 (160 pixels), K = 1, 2, 4, 8, 12: calibrate.h's tiny growing shape, under about
 //            200 us at its largest K. Its intercept reads B and its empty brackets are B's (i); it keeps the fixed
@@ -24,19 +26,18 @@
 //            one-dispatch run the single check needs (eleven a pass with the tiny shape's five)
 //   split    the sizes graph-cost renders, 2560 x 1440 and 3840 x 2160, each split K = 4, 12, 36 ways (360/120/40 and
 //            540/180/60 rows a chunk): the fixed term against the volume terms at a fixed total
-// 67 points a pass, 134 in all, each 1 warm-up and 7 judged executions (1,072 executions; the mini measured the earlier
-// 108 points in about 9 s). Before pass 0 a warm-up repeats the heaviest run (radius 4, 3840 x 2160 split 4 ways)
-// until two successive medians agree within kWarmupAgreement, bounded at warmup_ms (the earlier sitting's pass 0 timed
-// its radius-1 points 30 to 170% above pass 1: calibrate.h now refuses points further apart than 10%); after the last
-// pass a cold arm idles cold_idle_ms and times one mid-size run's first execution against its warm median (printed,
-// never fitted). The columns are fixed (the dispatches), taps (pixels x taps a pixel), texels (pixels) and depth (taps
+// 67 points a pass, 134 in all, each 1 warm-up and 7 judged executions. Before pass 0 the heaviest run
+// warms the device until two successive medians agree within kWarmupAgreement, bounded at warmup_ms. The
+// cold arm idles cold_idle_ms and times one mid-size run (reported against its later warm median). On Apple,
+// 50 executions of a tight point must then pass judge_preflight. Neither control arm enters the fit.
+// The columns are fixed (the dispatches), taps (pixels x taps a pixel), texels (pixels) and depth (taps
 // a pixel, charged per dispatch: a thread's serial loop), the last two the RunCosts::Sweep form's zero-priced counts,
 // so the volume terms separate through the radius and the shapes, and the fixed term through K at a fixed total. It
 // fits the one candidate row {fixed, taps, texels, depth} and, beside it as a comparison and not a Cost, {fixed, taps,
 // texels} (calibrate_filter_fit.h), each printed with (i) the tiny shapes' empty bracket against (ii) every growing
 // shape's intercept, the row's swept ranges, its tight points and its slack.
 // Its points go to an artifact (calibrate_io.h) as they are measured, the warm-up's lines as notes before them; the
-// artifact is ended right after the sweep, before the cold arm, whose line is appended after the end line as a note;
+// artifact is ended before fitting, with the cold comparison appended as a note;
 // graph-calibrate-refit prints both kinds of note and fits the points again from it
 // on the CPU through the same specs (calibrate_filter_fit.h). It writes no Cost: the coordinator names the run whose fit kinds.cpp takes (its CALIBRATION HOOK).
 #pragma once
@@ -55,6 +56,8 @@ namespace palladion::graph::check {
 inline constexpr double kWarmupAgreement = 0.02;
 
 struct CalibrateFilterConfig {
+  bool preflight_only = false;   // diagnostic job: print the verdict, no cold arm, sweep, artifact of points or fit
+  bool validate_only = false;    // exercise both forms under actual validation; no timing verdict or fit
   std::vector<std::uint32_t> radii{1, 2, 4};
   /// The tiny growing shape (a chunk's width x rows), its K and its radii (the kind's whole domain, 0 to
   /// kFilterMaxRadius); none: no tiny shape of its own. The other shapes take `radii`.
@@ -90,7 +93,7 @@ inline std::size_t planned_points(const CalibrateFilterConfig& cfg) {
 
 /// Measures the sweep and fits it, printing every point (its raw samples too) and both fits' lines. Every point must
 /// be measured (none refused): a refusal fails the arm by name. Under validation, or on a device that is not hardware,
-/// it runs the same sweep and prints that it is not a measurement.
+/// it prints that it is not a measurement. validate_only exercises the form and the submission pair alone.
 CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilterConfig& cfg);
 
 }  // namespace palladion::graph::check

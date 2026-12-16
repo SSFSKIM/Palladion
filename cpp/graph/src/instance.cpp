@@ -2520,7 +2520,7 @@ class Build {
     // dispatch (every pass but a Copy or a Fill) is bracketed on its own instead, so one interval is one estimate. With
     // time_each_pass (test-only), each pass template's dispatches within a node are bracketed together, nothing
     // inside, in the order above: refused where they are not consecutive in it, since bracketing them would reorder
-    // production. With empty_bracket (test-only), two timestamps with nothing between open the unit.
+    // production. With empty_bracket (test-only), the controls precede every pass of work.
     std::vector<Pending> seq;
     const bool each = ctx_.time_each_dispatch;
     const bool per_pass = ctx_.time_each_pass && !each;
@@ -2564,6 +2564,10 @@ class Build {
     };
     if (ctx_.empty_bracket) {
       const std::uint32_t w0 = order.empty() ? 0 : work_of_pass[order[0]];
+      if (ctx_.handover_bracket) {
+        stamp_for(w0, "timestamp (hand-over)");
+        stamp_for(w0, "timestamp (hand-over)");
+      }
       stamp_for(w0, "timestamp (empty)");
       stamp_for(w0, "timestamp (empty)");
     }
@@ -2725,7 +2729,10 @@ class Build {
       if (at != proposed) ++u.moved_lists;
       if (at > 0 && at < m) list_starts.insert(at);
     }
-    if (ctx_.empty_bracket) list_starts.erase(1);  // the empty pair's two stamps in one list
+    if (ctx_.empty_bracket) {
+      list_starts.erase(1);  // keep the opening controls together
+      if (ctx_.handover_bracket) list_starts.erase(2), list_starts.erase(3);
+    }
 
     // The graph.
     gpu::PassGraph& g = u.graph;
@@ -2757,7 +2764,7 @@ class Build {
       u.labels.passes.push_back(pd.label);
       u.passes.push_back(std::move(pd.site));
     }
-    u.empty_bracket = ctx_.empty_bracket ? 0 : -1;  // its two stamps open the sequence; nothing is inserted before them
+    u.empty_bracket = ctx_.empty_bracket ? (ctx_.handover_bracket ? 2 : 0) : -1;
     {
       std::size_t start = 0;
       for (std::size_t k = 1; k <= m; ++k)

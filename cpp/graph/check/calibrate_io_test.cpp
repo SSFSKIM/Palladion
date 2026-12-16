@@ -537,6 +537,18 @@ TEST(CalibrateIo, AVersionOneArtifactStillReadsAndRefitsIdentically) {
   EXPECT_EQ(text1, text2);
 }
 
+TEST(CalibrateIo, PreflightRefusesBeforeTheFirstPoint) {
+  const auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  std::string error;
+  const auto a = parse_calibration_artifact(format_calibration_artifact(specs, {}) +
+      "refused when=after rule=preflight found=work-spread\n", &error);
+  ASSERT_TRUE(a) << error;
+  ASSERT_TRUE(a->refused);
+  EXPECT_EQ(a->refused->found, "work-spread");
+  EXPECT_TRUE(a->points.empty());
+  EXPECT_TRUE(refit_calibration(*a, specs.front().name, specs.front().spec).refused);
+}
+
 // A run the GPU-quiet guard refused after it measured (cpp/graph/check/gpu_quiet.sh) carries one `refused` line after
 // its end line; it reads, with the refusal, only in version 2; no refit fits it, and the command exits 3 naming the
 // rule and what was found.

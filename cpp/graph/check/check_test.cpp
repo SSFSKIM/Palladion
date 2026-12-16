@@ -22,6 +22,8 @@
 #include <unistd.h>
 
 #include "arms.h"
+#include "../../gpu/src/core.h"
+#include "palladion/graph/check/keep_awake.h"
 #include "evidence.h"
 #include "palladion/graph/check/dispatch_timing.h"
 #include "exact.h"
@@ -422,6 +424,86 @@ TEST(GraphCheck, TheFilterRefusesARadiusAbove4) {
   EXPECT_NE(said.find("T12"), std::string::npos) << said;
   EXPECT_NE(said.find("parameter 'radius' holds 5, which is not a listed value"), std::string::npos) << said;
 }
+// Even-sample median, 48/50 vs 47/50 and the inclusive 20 us boundary. A hand-over of any size is
+// report-only; judging the empty pair against the work floor or subtracting the empty pair would change this verdict.
+TEST(KeepAwake, PreflightUsesOnlyTheWorkSpreadAndEmptyMedian) {
+  std::vector<AwakeSample> xs(50, {82'000, 10'001, 29'000});
+  for (int i = 0; i < 25; ++i) xs[i].empty_ns = 9'998;
+  xs[49].work_ns = 9'000;
+  xs[1].work_ns = xs[8].work_ns = 29'001;
+  auto v = judge_preflight(xs);
+  EXPECT_EQ(v.verdict, "pass");
+  EXPECT_EQ(v.floor_ns, 9'000u);
+  EXPECT_EQ(v.within, 48u);
+  EXPECT_EQ(v.empty_median_ns, 9'999.5);
+  xs[13].work_ns++;
+  EXPECT_EQ(judge_preflight(xs).verdict, "work-spread");
+  xs[13].work_ns--;
+  xs[0].empty_ns++;
+  EXPECT_EQ(judge_preflight(xs).verdict, "empty-median");
+  xs.pop_back();
+  EXPECT_EQ(judge_preflight(xs).verdict, "sample-count");
+}
+
+// The trace backend sees an uninterrupted pair of submissions before its first completion. The arm must
+// actually run all 50 trials, never use their samples in a fit, and report the wake and submission costs.
+TEST_P(Trace, CalibrateFilterQueuesBothBeforeWaitingAndReportsPreflight) {
+  if (GetParam() != gpu::DeviceClass::AppleTile) GTEST_SKIP();
+  CalibrateFilterConfig cfg;
+  cfg.tiny.reset();
+  cfg.growing = {{64, 2}};
+  cfg.growing_k = {1};
+  cfg.radii = {1};
+  cfg.split.clear();
+  std::vector<std::size_t> groups;
+  ex_.settle = [&] {
+    if (const auto pending = td_->pending(); !pending.empty()) {
+      groups.push_back(pending.size());
+      if (pending.size() == 2 && groups.size() == 1) {
+        const auto f = td_->submission(pending[0]), m = td_->submission(pending[1]);
+        EXPECT_EQ(pending[1], pending[0] + 1);
+        EXPECT_EQ(f->queue, m->queue);
+        const auto& filler = f->segments.at(0).graph->passes;
+        EXPECT_EQ(filler.size(), 1u);
+        EXPECT_EQ(filler.at(0).kind, gpu::PassKind::Compute);
+        const auto& measured = m->segments.at(0).graph->passes;
+        for (int i = 0; i != 4; ++i) EXPECT_EQ(measured.at(i).kind, gpu::PassKind::Timestamp);
+        EXPECT_EQ(std::count_if(measured.begin(), measured.end(), [](auto& p) { return p.kind == gpu::PassKind::Timestamp; }), 6);
+        EXPECT_NE(measured.back().kind, gpu::PassKind::Timestamp);
+      }
+    }
+    td_->completeAll();
+  };
+  ::testing::internal::CaptureStdout();
+  const auto r = calibrate_filter_arm(ex_, cfg);
+  const std::string output = ::testing::internal::GetCapturedStdout();
+  EXPECT_EQ(r.points.size(), 2u);
+  ASSERT_FALSE(groups.empty());
+  EXPECT_EQ(groups.front(), 2u);
+  EXPECT_GE(std::count(groups.begin(), groups.end(), 2u), 50 + 2 * 8);
+  EXPECT_NE(output.find("preflight verdict=pass"), std::string::npos);
+  EXPECT_NE(output.find("hand-over "), std::string::npos);
+  EXPECT_NE(output.find("submission-pair segments=2 submissions=2"), std::string::npos);
+  EXPECT_NE(output.find("submission-pair segments=2 submissions=1"), std::string::npos);
+  cfg.preflight_only = true;
+  ::testing::internal::CaptureStdout();
+  const auto probe = calibrate_filter_arm(ex_, cfg);
+  const auto log = ::testing::internal::GetCapturedStdout();
+  EXPECT_TRUE(probe.points.empty());
+  EXPECT_TRUE(probe.fits.empty());
+  EXPECT_NE(log.find("preflight sample=49 "), std::string::npos);
+  EXPECT_EQ(log.find("preflight sample=50 "), std::string::npos);
+  EXPECT_NE(log.find("preflight verdict=pass"), std::string::npos);
+  EXPECT_NE(log.find("handover_sum_ns=2 empty_sum_ns=2 work_sum_ns=4"), std::string::npos);
+  const auto serials = td_->submitted();
+  ASSERT_GE(serials.size(), 5u);
+  // Last five submissions: filler, A, B, filler, A+B.
+  const auto submitted = [&](std::size_t from_end) { return td_->submission(serials[serials.size() - from_end]); };
+  EXPECT_EQ(submitted(4)->segments.at(0).segment, 0u);
+  EXPECT_EQ(submitted(3)->segments.at(0).segment, 1u);
+  EXPECT_EQ(submitted(1)->segments.size(), 2u);
+}
+
 TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
   CalibrateFilterConfig cfg;
   cfg.radii = {1, 2};
@@ -514,6 +596,21 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   ASSERT_GE(a->notes.size(), 2u);
   EXPECT_EQ(a->notes.front().rfind("calibrate-filter warmup shape=", 0), 0u) << a->notes.front();
   EXPECT_EQ(a->notes.back().rfind("calibrate-filter cold shape=", 0), 0u) << a->notes.back();
+  if (GetParam() == gpu::DeviceClass::AppleTile) {
+    // No answer to a preflight stamp: not even a partial sweep or a fit. An explicit refusal, not a
+    // truncated artifact, reaches the refit.
+    td_->timestampChecks(false, true);
+    const auto refused = failures(cfg, &r);
+    td_->timestampChecks(false);
+    EXPECT_NE(refused.find("refused after preflight"), std::string::npos) << refused;
+    EXPECT_TRUE(r.points.empty());
+    EXPECT_TRUE(r.fits.empty());
+    const auto b = read_calibration_artifact(path, &e);
+    ASSERT_TRUE(b) << e;
+    ASSERT_TRUE(b->refused);
+    EXPECT_EQ(b->refused->rule, "preflight");
+    EXPECT_TRUE(b->points.empty());
+  }
   // A split that does not divide skips its point: the artifact is left incomplete, by name.
   cfg.split_k = {2, 5};
   std::string said = failures(cfg, &r);

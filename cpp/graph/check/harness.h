@@ -75,6 +75,8 @@ struct RecordRange {
 };
 std::vector<RecordRange> record_ranges(std::uint32_t n, std::uint32_t threads, std::uint32_t max_groups);
 
+class KeepAwake;
+
 struct Run {
   std::string name;
   std::function<BuildResult(const RegistrySnapshot&)> build;
@@ -90,6 +92,8 @@ struct Run {
   /// run_times).
   bool time_each_pass = false;
   bool empty_bracket = false;
+  /// Calibration: add the hand-over and empty controls and submit each unit behind the filler.
+  const KeepAwake* awake = nullptr;
   std::function<bool(const Work&)> bracket_only;
   /// InstanceContext::count_dispatches, with its counts kept per unit and per pass in `recorded` (resized and filled
   /// before `waited` runs; 0 where a pass was not counted) where it is set.

@@ -382,6 +382,13 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
     if (segment_of[a] != segment_of[z]) return fail(at + " spans two submissions");
     RunTime r;
     r.unit = unit_index;
+    if (u.empty_bracket == 2 && a == 0) {
+      if (z != 1) return fail(at + ": the hand-over bracket holds passes");
+      const auto start = read_stamp(recording, a), end = read_stamp(recording, z);
+      if (!start || !end || *end < *start) return fail(at + ": unanswered hand-over pair");
+      out.handover_ns = *end - *start;
+      continue;
+    }
     const bool empty = u.empty_bracket >= 0 && std::uint32_t(u.empty_bracket) == a;
     std::vector<std::uint32_t> held;
     for (std::uint32_t p = a + 1; p < z; ++p)

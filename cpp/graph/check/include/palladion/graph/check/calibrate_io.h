@@ -13,9 +13,8 @@
 //        min_passes=<n>                         one or more; hash is calibration_spec_hash of the spec
 //   point index=<i> run_id=<s> <every SweepPoint field by its own name>   indices 0, 1, ... in calibrate_cost's order
 //   end points=<n>                              the artifact is complete (one without it is refused)
-//   refused when=after rule=R1|R2 found=<s>   version 2 only, at most once, after the end line: the GPU-quiet guard
-//                                               (cpp/graph/check/gpu_quiet.sh) found another program on the GPU after
-//                                               the run measured, so its points are no measurement. It reads (the
+//   refused when=after rule=R1|R2|preflight found=<s>   version 2 only, at most once, after the end line: the GPU-quiet guard or
+//                                               the preflight refused the run, so its points are no measurement. It reads (the
 //                                               refusal on CalibrationArtifact::refused) and no refit fits it; a
 //                                               version-1 reader refuses version 2 at its first line, so no older binary
 //                                               fits it either. Version 2 is version 1 plus this line.
@@ -44,7 +43,7 @@ namespace palladion::graph::check {
 
 inline constexpr int kCalibrationArtifactVersion = 2;
 
-/// Why the GPU-quiet guard voided a run that measured: when ("after"), the rule (R1, R2), what it found.
+/// Why a run is void: when ("after"), the rule (R1, R2 or preflight), what it found.
 struct ArtifactRefusal {
   std::string when;
   std::string rule;
@@ -93,7 +92,7 @@ class CalibrationArtifactWriter {
   /// A `# note <text>` line (one line of text): read back as CalibrationArtifact::notes, never fitted. A failed write
   /// is sticky as a point's is.
   bool note(const std::string& text, std::string* error = nullptr);
-  bool close(std::string* error = nullptr);
+  bool close(std::string* error = nullptr, const std::optional<ArtifactRefusal>& refusal = std::nullopt);
   /// Closes without the end line: the artifact is left incomplete (a sweep that missed a point).
   void abandon();
   bool is_open() const { return f_ != nullptr; }

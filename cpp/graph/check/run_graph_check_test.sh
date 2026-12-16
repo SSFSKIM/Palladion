@@ -230,7 +230,7 @@ cost() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" cost
 
 # 1. N3's jobs are graph-check and graph-cost, and linux is a host of neither (graph-check's until the lock defines
 #    the extra; graph-cost's never, a CPU driver's cost being no GPU's).
-[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" name = "graph-cost-stamp-gaps" name = "graph-cost-calibrate-filter" ' ] || fail "n3.toml's jobs"
+[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" name = "graph-cost-stamp-gaps" name = "graph-cost-calibrate-filter" name = "graph-cost-preflight" ' ] || fail "n3.toml's jobs"
 for j in graph-check graph-cost; do
   hosts="$(awk -v j="name = \"$j\"" '$0==j{f=1} f&&/^hosts/{print; exit}' "$jobs")"
   [ "$hosts" = 'hosts = ["mac", "l4"]' ] || fail "$j's hosts: $hosts"
@@ -979,6 +979,7 @@ $self 800001 bash /bin/bash
       900011) printf '%s\n' "$TMPDIR/ck/build/release/bin/palladiond" --socket=/tmp/palladion-0/palladiond-ab.sock ;;
       *) echo palladiond ;;
     esac ;;
+  media-cpu) if [ "$after" = 1 ]; then echo 187.3; else echo 205.0; fi ;;
   ioreg-util)
     if [ "$after" = 1 ]; then u="${STUB_GQ_UTIL_AFTER:-0}"; else
       i=$(($(cat "$TMPDIR/gq-util" 2>/dev/null || echo 0) + 1)); echo "$i" > "$TMPDIR/gq-util"
@@ -1022,6 +1023,17 @@ cat > "$sgd/cbin" <<'R'
 #!/usr/bin/env bash
 echo "ran $* novalidation=${PALLADION_GPU_NO_VALIDATION-unset} cost=${PALLADION_GRAPH_COST-unset} require=${PALLADION_REQUIRE_GPU-unset} mtl=${MTL_DEBUG_LAYER-unset} gtest=${GTEST_FILTER-unset}"
 : > "$TMPDIR/gq-ran"
+if [ -z "${PALLADION_GPU_NO_VALIDATION-}" ]; then
+  echo "calibrate-filter device class=apple_tile validation=on timestamps=yes run=test"
+  if [ "${STUB_CF-}" = badvalidation ]; then exit 1; fi
+  echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"
+  exit 0
+fi
+if [ "${PLD_CALIBRATE_PREFLIGHT-}" = 1 ]; then
+  echo "calibrate-filter preflight verdict=work-spread"
+  echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"
+  exit 0
+fi
 [ "${STUB_CF-}" = notmeasured ] && echo "calibrate-filter: not a measurement (the device validates)"
 echo "calibrate-filter point shape=grow.1920x16.r1 growing=1 radius=1 width=1920 rows=16 chunks=4 pass=0 median_ps=9000"
 [ "${STUB_CF-}" = noartifact ] || printf 'palladion-calibration-artifact 2\npoint index=0\n%s\n' \
@@ -1040,6 +1052,13 @@ cfr() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util; "${clean[@]}" TMPDIR="$t
 o="$(cfr)" || fail "a quiet calibrate-filter run: $o"
 [[ "$o" == *"measure: locked"*"quiet: one-minute load 1.50"*"ran --gtest_filter=GraphCost.CalibrateFilter novalidation=1 cost=1 require=1 mtl=unset gtest=unset"*"artifact calibrate-filter-points.txt, 1 points, complete"*"1 calibrate-filter points"* ]] \
   || fail "a quiet calibrate-filter run: $o"; pass
+[[ "$o" == *"mediaanalysisd cpu 205.0 %"*"novalidation=unset"*"novalidation=1"*"mediaanalysisd cpu 187.3 %"* ]] ||
+  fail "high mediaanalysisd CPU is logged, validation precedes measurement: $o"; pass
+if o="$(cfr STUB_CF=badvalidation)"; then fail "failed validation passed: $o"; fi
+[[ "$o" == *"novalidation=unset"* && "$o" != *"novalidation=1"* ]] || fail "timed despite validation failure: $o"; pass
+o="$(cfr PLD_CALIBRATE_PREFLIGHT=1)" || fail "preflight-only failure on verdict: $o"
+[[ "$o" == *"novalidation=unset"*"novalidation=1"*"verdict=work-spread"* && "$o" != *"calibrate-filter point "* &&
+   ! -e "$sgd/out/calibrate-filter-points.txt" ]] || fail "preflight-only: $o"; pass
 for a in noartifact incomplete; do
   if o="$(cfr STUB_CF=$a)"; then fail "a CalibrateFilter run with an artifact $a passed: $o"; fi
   [[ "$o" == *"the artifact calibrate-filter-points.txt is "*"no complete artifact"* ]] || fail "an artifact $a: $o"; pass
