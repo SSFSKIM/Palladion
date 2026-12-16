@@ -29,8 +29,12 @@ std::string check_filter_charge(const std::string& name, const TightCharge& char
                                 std::optional<unsigned __int128> plan_fs, std::string& line);
 
 /// A failed chain is evidence against the row, not against the measurements. Preserve it as a one-line note
-/// for the CPU refit without rejecting or suppressing the sweep.
+/// for the CPU refit without rejecting or suppressing the sweep. The pending marker precedes the seal;
+/// a completed verdict is appended only after both checks.
 inline constexpr std::string_view kFilterFailureNote = "calibrate-filter row failed: ";
+inline constexpr char kFilterPending[] = "calibrate-filter row verdict: pending";
+inline constexpr char kFilterPassed[] = "calibrate-filter row verdict: passed";
+inline constexpr char kFilterFailed[] = "calibrate-filter row verdict: failed";
 using FilterPlanCharges = std::map<std::size_t, unsigned __int128>;  // sweep input index -> K x PassCut::at_fs
 /// Check every tight point; only the timed job supplies plan charges. A failure leaves the fit and all its numbers
 /// visible but withdraws its Calibrated claim. Returns the charge failures, separate from the chain verdicts.

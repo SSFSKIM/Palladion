@@ -41,8 +41,12 @@ std::string check_filter_charge(const std::string& name, const TightCharge& p,
     // ratio > bound, cross-multiplied after cancelling headroom. Group the right-hand product exactly
     // as in tight-point selection so the band edge is inclusive without a floating-point tolerance.
     if (charge * p.fitted_ps > p.envelope_fs * (p.target_ps * (1 + kTightWithin))) {
-      const auto factor = rounding > fit ? "rounding" : "fit/target";
-      error = "above the overcharge bound, largest excess factor=" + std::string(factor);
+      // Rounding is the row's allowance, not an independent limit. The plan/row multiplier must be one.
+      const bool plan_over = charge > p.envelope_fs;
+      const bool fit_over = p.fitted_ps > p.target_ps * (1 + kTightWithin);
+      error = "above the overcharge bound, factor=";
+      if (plan_over) error += "lowered plan/row";
+      if (fit_over) error += plan_over ? " and fit/target" : "fit/target";
     }
   } else {
     out << " zero-work point";
@@ -169,8 +173,19 @@ std::vector<std::pair<std::string, CostCalibration>> refit_filter_artifact(const
     CostCalibration c = as_filter_fit(n.name, refit_calibration(a, n.name, n.spec));  // refuses a name recorded twice or not at all
     if (n.name == kFilterRowFit) {
       std::vector<std::string> failures;
-      for (const std::string& note : a.notes)
+      // Version 1/2 artifacts without the pending note predate this check. Once the job has promised a
+      // verdict, only a completed pass can release the row; a partial append cannot look like success.
+      bool pending = false;
+      for (const std::string& note : a.notes) {
         if (note.starts_with(kFilterFailureNote)) failures.push_back(note.substr(kFilterFailureNote.size()));
+        if (note == kFilterPending) pending = true;
+        if (pending && note == kFilterPassed) pending = false;
+        if (pending && note == kFilterFailed) {
+          pending = false;
+          if (failures.empty()) failures.emplace_back("row verdict: failed");
+        }
+      }
+      if (pending) failures.emplace_back("row verdict: pending");
       check_filter_row(c, failures);
     }
     print_filter_fit(n.name, c);

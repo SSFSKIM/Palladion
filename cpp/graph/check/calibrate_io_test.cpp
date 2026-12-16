@@ -192,11 +192,39 @@ TEST(CalibrateIo, TightChargesIncludeTheBandEdgeAndRejectExcessByName) {
   // The plan overshoots the allowed product. Point rounding is computed from the row, never from the plan.
   auto error = check_filter_charge("above", p, 1'200'000'000, line);
   EXPECT_NE(error.find("above"), std::string::npos) << error;
-  EXPECT_NE(error.find("factor="), std::string::npos) << error;
+  EXPECT_NE(error.find("factor=lowered plan/row"), std::string::npos) << error;
+  EXPECT_EQ(error.find("factor=rounding"), std::string::npos) << error;
   // A cut a single fs cheaper could still round to the same ps, but fails the independent equality.
   error = check_filter_charge("wrong cut", p, p.envelope_fs - 1, line);
   EXPECT_NE(error.find("wrong cut"), std::string::npos) << error;
   EXPECT_NE(error.find("1116554999"), std::string::npos) << error;
+}
+
+// A stop after the seal always leaves enough to refit, never permission to publish an unchecked row.
+TEST(CalibrateIo, SealedSweepAwaitsItsIndependentRowVerdict) {
+  const TempFile file;
+  CalibrationArtifactWriter writer;
+  ASSERT_TRUE(writer.open(file.path, calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile)));
+  for (const auto& p : filter_sweep()) ASSERT_TRUE(writer.add(p));
+  ASSERT_TRUE(writer.note("calibrate-filter row verdict: pending"));
+  ASSERT_TRUE(writer.close());
+  const auto row = [&] {
+    auto artifact = read_calibration_artifact(file.path);
+    EXPECT_TRUE(artifact);
+    if (!artifact) return CostCalibration{};
+    return refit_filter_artifact(*artifact).front().second;
+  };
+  const auto pending = row();
+  ASSERT_FALSE(pending.refused);
+  EXPECT_EQ(pending.provenance, Cost::Provenance::Provisional);
+  EXPECT_NE(pending.refusal.find("pending"), std::string::npos);
+  EXPECT_FALSE(pending.fit.empty());
+  ASSERT_TRUE(append_calibration_note(file.path, "calibrate-filter row verdict: passed"));
+  EXPECT_EQ(row().provenance, Cost::Provenance::Calibrated);
+  ASSERT_TRUE(append_calibration_note(file.path, "calibrate-filter row verdict: pending"));
+  EXPECT_EQ(row().provenance, Cost::Provenance::Provisional);
+  ASSERT_TRUE(append_calibration_note(file.path, "calibrate-filter row verdict: failed"));
+  EXPECT_EQ(row().provenance, Cost::Provenance::Provisional);
 }
 
 TEST(CalibrateIo, AFailedProductionChainWithholdsTheRowButNotTheSitting) {
