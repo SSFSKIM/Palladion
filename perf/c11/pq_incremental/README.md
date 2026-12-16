@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Path32 allocation price](narrow.md): separate M4 engine pin, actual
+  later-frame misses, hash buffering and conversion measured separately.
 - [Guarded camera translations](pan.md): exact device translation can
   change colour; aligned and chronological multi-phase controls.
 - [Hidden motion](hidden.md): an opaque cover can hide paint without
