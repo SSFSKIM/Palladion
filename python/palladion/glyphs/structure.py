@@ -177,7 +177,10 @@ def differences_in(source: str) -> list[tuple[str, tuple[int, int]]]:
     for construct in GLYPH_DIFFERENCES:
         word = construct.encode()
         tail = rb"(?![A-Za-z])" if word[-1:].isalpha() else b""
-        out += [(construct, m.span()) for m in re.finditer(re.escape(word) + tail, src)]
+        for m in re.finditer(re.escape(word) + tail, src):
+            before = len(src[:m.start()]) - len(src[:m.start()].rstrip(b"\\"))
+            if before % 2 == 0:  # an odd run of backslashes before it escapes its own (`\\neq`: a line break)
+                out.append((construct, m.span()))
     return sorted(out, key=lambda c: c[1])
 
 

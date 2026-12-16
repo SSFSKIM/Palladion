@@ -467,3 +467,32 @@ def test_a_lagged_chain_over_a_named_difference_warns_once(clock) -> None:
                                            r"holds \neq")
     assert said[0].filename == __file__
 
+
+def test_a_construct_that_draws_no_glyph_is_found_by_the_whole_source() -> None:
+    """Negative space draws no glyph of its own, so no glyph's span overlaps it: walked
+    whole, an equation is read by its source (GLYPH_DIFFERENCES' golden case, typeset by
+    this build's typesetter); walked by one glyph beside other members, only that glyph's
+    span is read."""
+    from palladion.glyphs.structure import TypesetToolProvider, typeset_tool
+
+    if typeset_tool() is None:
+        pytest.skip("no pld-measure: build the release preset, or set PALLADION_TYPESET_TOOL")
+    with using_measure_provider(TypesetToolProvider()):
+        eq = P.MathTex(r"a\hspace{-.18em}B\hspace{-.76em}i")
+        eq.declare_glyphs()
+        said = _warned(_scene(P.FadeIn(eq, lag_ratio=0.5), None))
+        assert [w for w in said if r"which holds \hspace{-" in str(w.message)], [str(w.message) for w in said]
+        eq = P.MathTex(r"a\hspace{-.18em}B\hspace{-.76em}i")
+        eq.declare_glyphs()
+        sq = P.Square(side_length=0.3).next_to(eq, P.RIGHT)
+        scene = _scene(P.Homotopy(_homotopy, P.VGroup(eq[0][0], sq), lag_ratio=0.5), P.VGroup(eq, sq))
+        assert not _warned(scene)
+
+
+def test_an_escaped_backslash_is_no_command() -> None:
+    """`a\\\\neq`: TeX reads `\\\\` (a line break), then the letters `neq`."""
+    from palladion.glyphs.structure import differences_in
+
+    assert differences_in(r"a\\neq b") == []
+    assert [c for c, _ in differences_in(r"a\\\neq b")] == [r"\neq"]
+    assert [c for c, _ in differences_in(r"a \neq b")] == [r"\neq"]
