@@ -35,7 +35,7 @@ def generate(old, out):
     emit("palladion/msaa", (old / "../common/palladion/msaa.slang").read_text())
     emit("half16", (old / "half16.slang").read_text())
     for name in ("list", "depth", "card_map"):
-        emit("tier1_" + name, read(name))
+        emit("tier1_" + name, read(name).replace("gScene.draws[", "viewDraws()["))
 
     card = read("card")
     glyph = card[card.index("struct CardGlyph {"):card.index("struct CardParams {")]
@@ -47,7 +47,16 @@ import palladion.gpu.bump;
 #include "resolve.slang"
 #else
 """ + glyph + '#include "raster.slang"\n#endif\n'
-    emit("tier1_scene", section(read("scene"), "struct SceneParams {", "ParameterBlock<SceneParams> gScene;", bindings))
+    bindings += """
+DrawRec* viewDraws() {
+#ifdef VIEW_PAIRED
+    return (DrawRec*)(gScene.step + 1);
+#else
+    return gScene.draws;
+#endif
+}
+"""
+    emit("tier1_scene", section(read("scene").replace("gScene.draws[", "viewDraws()["), "struct SceneParams {", "ParameterBlock<SceneParams> gScene;", bindings))
     for name in ("raster", "resolve"):
         emit(name, (here / f"{name}.slang").read_text())
 
@@ -65,6 +74,7 @@ import palladion.gpu.bump;
     cards = read("card_build")
     def variants(name, text):
         emit(f"view_{name}", text)
+        emit(f"view_static_{name}", "#define VIEW_STATIC\n#define VIEW_REQUESTED_LINKS\n" + text)
         emit(f"view_count_{name}", "#define VIEW_COUNT_LINKS\n" + text)
 
         emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
@@ -83,12 +93,22 @@ import palladion.gpu.bump;
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
     emit("request_count", (here / "request_count.slang").read_text())
     abuf = '#ifdef VIEW_REQUESTED_LINKS\n#include "request_count.slang"\n#endif\n' + abuf
+    # Preserve geometric coverage, even behind the opening opaque layer.
+    abuf = replace(abuf, "    float zc = depthAt(dp, float2(p) + 0.5);", """#ifdef VIEW_STATIC
+    return coverage & 15u;
+#else
+    float zc = depthAt(dp, float2(p) + 0.5);""")
+    abuf = replace(abuf, "    return m;", "    return m;\n#endif")
     abuf = replace(abuf, "    uint idx = takeNode(gScene.step.size.z);", """#ifdef VIEW_REQUESTED_LINKS
     uint pixels = gScene.step.size.x * gScene.step.size.y;
     countRequest(gBuild.heads + pixels, uint(p.y) * gScene.step.size.x + uint(p.x));
 #endif
     uint idx = takeNode();""")
-    abuf = replace(abuf, "uint prev = gBuild.heads[cell].exchange(idx);", """uint prev = gBuild.heads[cell].exchange(idx);
+    abuf = replace(abuf, "uint prev = gBuild.heads[cell].exchange(idx);", """#ifdef VIEW_STATIC
+    uint prev = gBuild.heads[cell].exchange(idx | 0x80000000u);
+#else
+    uint prev = gBuild.heads[cell].exchange(idx);
+#endif
 #ifdef VIEW_COUNT_LINKS
     gBuild.heads[gScene.step.size.x * gScene.step.size.y + cell].add(1u);
 #endif""")
@@ -116,8 +136,17 @@ import palladion.gpu.bump;
     shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
     shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
     emit("view_shallow", "#define VIEW_RESOLVE\n" + shallow)
+    paired = replace(shallow, "bool readNode(uint n,", "bool readNode(int2 pixel, uint n,")
+    paired = replace(paired, "uint b = (n - 1u) * 8u;", "uint* src = nodeAt(n); uint b = 0;")
+    paired = paired.replace("gRes.nodes[", "src[")
+    paired = replace(paired, "return ((src[b + 7] >> s) & 1u) != 0;",
+                     "return ((src[b + 7] >> s) & 1u) != 0 && visibleAt(n, pixel, s, f.z, f.id);")
+    paired = replace(paired, "uint compositeList(uint head,", "uint compositeList(int2 pixel, uint head,")
+    paired = replace(paired, "readNode(cur,", "readNode(pixel, cur,")
+    emit("view_paired_shallow", "#define VIEW_PAIRED\n#define VIEW_RESOLVE\n" + paired)
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
+        emit(f"view_paired_tail_{limit}", f"#define VIEW_PAIRED\n#define TAIL_LIMIT {limit}u\n" + tail)
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
 
 

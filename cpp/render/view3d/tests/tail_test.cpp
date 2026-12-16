@@ -35,6 +35,8 @@ float sampleDepthAt(float centre, float2 slope, uint s) {
 }
 
 struct { std::vector<uint> nodes; } gRes;
+struct int2 { int x, y; };
+uint* nodeAt(uint n) { return &gRes.nodes.at((n - 1) * 8); }
 uint groupWords[4096];
 uint tailKeys[5 * 4096 * 2];
 #define TAIL_ACC Acc&
@@ -106,7 +108,7 @@ void check(uint n, uint limit, uint seed, bool coincident) {
       }
     }
     Acc acc;
-    const auto layers = tailFold(s, limit, acc);
+    const auto layers = tailFold(s, limit, acc, {});
     auto& want = ref[s];
     std::sort(want.begin(), want.end(), inFront);
     want.erase(std::unique(want.begin(), want.end(), sameKey), want.end());

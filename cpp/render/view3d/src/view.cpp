@@ -14,6 +14,7 @@
 #include "palladion/render/view3d/abi.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "tail_pages.h"
+#include "static.h"
 
 namespace palladion::render::view3d {
 
@@ -300,11 +301,16 @@ Sizes sizes(const SizeContext& c, bool apple) {
 }
 
 void prepare_step(const CpuContext& c) {
+  const auto& kind = c.nodes.front()->kind->id;
+  const bool capture = kind == trial::source, paired = kind == trial::paired;
   const auto& v = frame(c.frame).view3d;
   const U k = c.nodes.front()->params[2].u;
-  Report report{{0, U(c.sizes.slots[Nodes] / 4)}, {0, U(c.sizes.output_bytes[0][4] / 4)}, 0, 0, {}};
-  const auto q = pages(c.sizes);
-  for (U i = 0; i < 4; ++i) report.queues[i].capacity = 2 * q.tickets[i];
+  const auto capacity = capture ? c.sizes.output_bytes[0][1] : c.sizes.slots[Nodes];
+  Report report{{0, U(capacity / 4)}, {0, capture ? 16u : U(c.sizes.output_bytes[0][4] / 4)}, 0, 0, {}};
+  if (!capture) {
+    const auto q = pages(c.sizes);
+    for (U i = 0; i < 4; ++i) report.queues[i].capacity = 2 * q.tickets[i];
+  }
   std::uint64_t written = 0;
   auto put = [&](Slot slot, auto data) {
     if (data.empty() || c.stream[slot].empty()) return;
@@ -315,7 +321,7 @@ void prepare_step(const CpuContext& c) {
   // N2 keeps both capacities in bump headers, freeing size.z. Only
   // the strided entry reads it; ordinary step records stay byte-identical.
   const auto& step = v.steps[k];
-  const U limit = group_limit(c.sizes);
+  const U limit = capture ? UINT32_MAX : group_limit(c.sizes);
   if (limit < (step.size[0] + 7) / 8 || limit < step.size[1]) {
     auto limited = step;
     limited.size[2] = limit;
@@ -323,11 +329,18 @@ void prepare_step(const CpuContext& c) {
   } else {
     put(Step, std::span(&step, 1));
   }
-  put(Draws, std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
+  const auto draws = std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count);
+  if (paired) {
+    // Keep the resolve push at 128 bytes. Raster keeps its original ABI.
+    auto dst = c.stream[Draws];
+    std::memcpy(dst.data(), c.stream[Step].data(), sizeof step);
+    std::memcpy(dst.data() + sizeof step, draws.data(), draws.size_bytes());
+    written += sizeof step + draws.size_bytes();
+  } else put(Draws, draws);
   put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
   put(Words, std::span(v.words));
-  put(Entities, std::span(v.entities));
+  if (!capture) put(Entities, std::span(v.entities));
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += written;
 }
 
@@ -360,15 +373,22 @@ Judgement judge_pools(bool requested, U, std::span<const std::span<const std::by
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, LimitedResolve = FirstTail + 4 };
 
 void record(RecordContext& c, bool requested) {
-  switch (c.template_index) {
-    case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
+  const bool capture = c.nodes.front()->kind->id == trial::source;
+  const bool paired = c.nodes.front()->kind->id == trial::paired;
+  constexpr U capture_passes[] = {ClearHeads, InitCounters, Build, ReportPools};
+  const U pass = capture ? capture_passes[c.template_index] : c.template_index;
+  switch (pass) {
+    case ClearHeads:
+      if (paired) c.list.copy(c.pass, 0, 0, Bytes(c.width) * c.height * 8);
+      else c.list.fill(c.pass, 0, capture ? c.sizes.output_bytes[0][0] : c.sizes.slots[Heads], 0);
+      return;
     case InitCounters:
     case ReportPools: c.list.copy(c.pass, 0, 0, sizeof(Report)); return;
   }
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
-  const bool build = c.template_index == Build;
-  const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
+  const bool build = pass == Build;
+  const gpu::Attachment extent{.use = capture ? 8u : 10u, .discard = true, .store = false};
   auto* e = build ? c.list.render(c.pass, {&extent, 1}) : c.open();
   if (!e) return;
   auto addr = [&](U i) { return e->address(c.uses[i][0]); };
@@ -400,6 +420,10 @@ void record(RecordContext& c, bool requested) {
                             deep ? ticket : c.width,
                             tex(5), tex(6), tex(7), e->handle(y[0]), e->handle(y[1]), e->handle(y[2]),
                             ids ? tex(10) : 0, e->handle(y[3])};
+    if (paired) {
+      push.step = addr(1);
+      push.draws = addr(0);  // retained nodes in paired shaders
+    }
     if (deep)
       e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push,
                           c.uses.back().front(), Bytes(c.repetition) * 12);
@@ -415,8 +439,13 @@ void record(RecordContext& c, bool requested) {
   }
   abi::Raster push{};
   push.step = addr(0);
-  push.draws = addr(1);
-  if (build) {
+  push.draws = addr(1) + (paired ? sizeof(StepUniforms) : 0);
+  if (capture) {
+    push.heads = addr(5);
+    push.counter = addr(6);
+    push.nodes = addr(7);
+    e->bump({6, 0, U(c.sizes.output_bytes[0][1] / 4), 8, 0, gpu::BumpForm::Guarded});
+  } else if (build) {
     push.opaque_depth = tex(5);
     push.opaque_draw = tex(6);
     push.heads = addr(7);
@@ -433,6 +462,7 @@ void record(RecordContext& c, bool requested) {
     }
   };
   for (U draw : build ? v.translucent : v.opaque) {
+    if (build && (capture || paired) && capture != trial::fixed(v, draw)) continue;
     const auto& mesh = f.mesh(draw);
     const auto pin = mesh.entry->pin(c);
     if (!pin.ok()) return;
@@ -442,7 +472,7 @@ void record(RecordContext& c, bool requested) {
     push.double_sided = v.double_sided[draw];
     emit(build ? BuildMesh : OpaqueMesh, mesh.index_count);
   }
-  if (build && !v.glyphs.empty()) {
+  if (build && !v.glyphs.empty() && (!(capture || paired) || capture == trial::cards(v))) {
     push.glyphs = addr(2);
     push.curves = addr(3);
     push.words = addr(4);
@@ -454,10 +484,12 @@ void record(RecordContext& c, bool requested) {
 
 }  // namespace
 
-static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts) {
+static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts,
+                             std::string kind = "engine.view3d") {
+  const bool capture = kind == trial::source, paired = kind == trial::paired;
   const bool metal = cls == gpu::DeviceClass::AppleTile;
   graph::Implementation i;
-  i.kind = "engine.view3d";
+  i.kind = kind;
   i.id = view_implementation(cls, counts);
   i.classes = {cls};
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }}};
@@ -471,6 +503,18 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   if (requested) {
     x.modules[1] = metal ? shaders::view_requested_build_metal() : shaders::view_requested_build();
     x.modules[2] = metal ? shaders::view_requested_card_build_metal() : shaders::view_requested_card_build();
+  }
+  if (capture) {
+    i.forms = {trial::form, "", {}};
+    x.modules[1] = metal ? shaders::view_static_build_metal() : shaders::view_static_build();
+    x.modules[2] = metal ? shaders::view_static_card_build_metal() : shaders::view_static_card_build();
+  } else if (paired) {
+    i.forms.inputs = {{trial::form}};
+    x.modules[3] = shaders::view_paired_shallow();
+    x.modules[5] = shaders::view_paired_tail_32();
+    x.modules[6] = shaders::view_paired_tail_128();
+    x.modules[7] = shaders::view_paired_tail_512();
+    x.modules[8] = shaders::view_paired_tail_4096();
   }
   gpu::RenderPipelineDesc p;
   p.module = x.modules[0];
@@ -514,6 +558,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   x.judge = [requested](U point, std::span<const std::span<const std::byte>> words) {
     return judge_pools(requested, point, words);
   };
+  if (capture || paired) setup_pair(x, capture);
   std::string error;
   if (!r.add_implementation(i, &error)) throw std::logic_error(error);
   if (!r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);

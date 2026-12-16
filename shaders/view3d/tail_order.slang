@@ -5,7 +5,7 @@ uint tailGather(uint head, uint limit) {
     for (uint i = 0; i < limit; ++i) {
         if (cur == 0) return i;
         groupWords[i] = cur;
-        cur = gRes.nodes[(cur - 1) * 8];
+        cur = nodeAt(cur)[0];
     }
     return cur == 0 ? limit : 0;
 }
@@ -21,10 +21,10 @@ uint tailExtent(uint n) {
 // Materialize depth once per sample, before comparing pairs (issue #2).
 void tailDepths(uint i, uint start) {
     uint node = groupWords[i];
-    uint b = (node - 1) * 8;
+    uint* src = nodeAt(node);
     uint key = start + 5 * i;
-    float z = asfloat(gRes.nodes[b + 1]);
-    float2 slope = float2(asfloat(gRes.nodes[b + 2]), asfloat(gRes.nodes[b + 3]));
+    float z = asfloat(src[1]);
+    float2 slope = float2(asfloat(src[2]), asfloat(src[3]));
     tailKeys[key] = node;
     for (uint s = 0; s < 4; ++s)
         tailKeys[key + 1 + s] = asuint(sampleDepthAt(z, slope, s));
@@ -32,12 +32,12 @@ void tailDepths(uint i, uint start) {
 }
 
 Frag tailFrag(uint n, uint s) {
-    uint b = (tailKeys[n - 1] - 1) * 8;
+    uint* src = nodeAt(tailKeys[n - 1]);
     Frag f;
     f.z = asfloat(tailKeys[n + s]);
-    f.id = gRes.nodes[b + 4];
-    f.rg = gRes.nodes[b + 5];
-    f.ba = gRes.nodes[b + 6];
+    f.id = src[4];
+    f.rg = src[5];
+    f.ba = src[6];
     return f;
 }
 
@@ -61,7 +61,7 @@ void tailCompare(uint pair, uint span, uint step, uint s) {
 #ifndef TAIL_ACC
 #define TAIL_ACC inout Acc
 #endif
-uint tailFold(uint s, uint limit, TAIL_ACC acc) {
+uint tailFold(uint s, uint limit, TAIL_ACC acc, int2 pixel) {
     uint layers = 0;
     Frag prev;
     prev.z = 2.0;
@@ -69,8 +69,12 @@ uint tailFold(uint s, uint limit, TAIL_ACC acc) {
     for (uint i = 0; i < limit; ++i) {
         uint n = groupWords[i];
         if (n == 0) break;
-        if ((gRes.nodes[(tailKeys[n - 1] - 1) * 8 + 7] & (1u << s)) == 0) continue;
+        uint node = tailKeys[n - 1];
+        if ((nodeAt(node)[7] & (1u << s)) == 0) continue;
         Frag f = tailFrag(n, s);
+#ifdef VIEW_PAIRED
+        if (!visibleAt(node, pixel, s, f.z, f.id)) continue;
+#endif
         if (!sameKey(prev, f)) {
             under(acc, f);
             ++layers;

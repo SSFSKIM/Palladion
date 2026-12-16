@@ -43,7 +43,11 @@ void resolveGroup(uint2 gid, uint lane, uint width) {
     if (shallow) {
         Acc acc = emptyAcc();
         bool cut;
-        uint layers = compositeList(gRes.heads[uint(p.y) * width + uint(p.x)], s, acc, cut);
+        uint layers = compositeList(
+#ifdef VIEW_PAIRED
+            p,
+#endif
+            gRes.heads[uint(p.y) * width + uint(p.x)], s, acc, cut);
         if (cut) gRes.report->truncated.max(1u);
         front = finishSample(localPixel * 20, p, s, acc, layers);
     }

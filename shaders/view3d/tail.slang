@@ -58,7 +58,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
                 GroupMemoryBarrierWithGroupSync();
             }
         }
-        if (lane == sampleIndex) layers = tailFold(sampleIndex, extent, acc);
+        if (lane == sampleIndex) layers = tailFold(sampleIndex, extent, acc, p);
         GroupMemoryBarrierWithGroupSync();
     }
 

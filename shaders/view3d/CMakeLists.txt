@@ -7,6 +7,8 @@ set(_sources "")
 foreach(name opaque build card_build build_metal card_build_metal resolve
              count_build count_card_build count_build_metal count_card_build_metal shallow
              requested_build requested_card_build requested_build_metal requested_card_build_metal
+             static_build static_card_build static_build_metal static_card_build_metal paired_shallow
+             paired_tail_32 paired_tail_128 paired_tail_512 paired_tail_4096
              tail_32 tail_128 tail_512 tail_4096)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()

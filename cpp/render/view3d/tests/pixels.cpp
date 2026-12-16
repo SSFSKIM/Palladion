@@ -390,6 +390,7 @@ struct Cycle {
   bool early_test = false, requested = false;
   bool capture_large = false;
   U group_limit = 0;
+  bool share = false;
 };
 
 A node_capacity(const Work& w) {
@@ -1459,6 +1460,45 @@ void validated(Control check, bool intervals = false) {
   ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
   ASSERT_NO_FATAL_FAILURE(check(*d, nullptr));
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+void check_shared(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const perf::w3d::Workload workload;
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  ir::Diagnostics diagnostics;
+  const auto desc = scene::describe_snapshot(snapshot(workload, Shot::Movers), diagnostics);
+  ASSERT_TRUE(desc && !scene::validate_description(*desc, steps).has_errors());
+  Result fresh, shared;
+  for (bool recycle : {false, true}) {
+    for (bool share : {false, true}) {
+      auto& result = share ? shared : fresh;
+      const Cycle cycle{.enabled = recycle, .requested = true, .share = share};
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, result,
+                                        Fold::Whole, Arithmetic::Pinned, false, false, cycle));
+      ASSERT_EQ(result.attempts, 1u);
+    }
+    // All opaque meshes remain live. Only the fixed transparent meshes
+    // (height field, sphere, dish and coplanar pair) and glyphs leave.
+    const A common = 524288 + 65024 + 65280 + 64 + 2 * workload.summary().glyphs;
+    EXPECT_EQ(fresh.work.view_triangles - shared.work.view_triangles, (steps - 1) * common);
+    EXPECT_EQ(fresh.work.view_draws - shared.work.view_draws, (steps - 1) * 6);
+    if (trace) continue;
+    compare_pixels(fresh, shared);
+    ASSERT_EQ(fresh.linear, shared.linear);
+    ASSERT_TRUE(std::ranges::any_of(shared.entity, [](U i) { return i > 13; })) << "no opening card picked";
+  }
+}
+
+TEST(ViewControlTrace, ShareStatic) { traced(check_shared); }
+TEST(ViewControl, ShareStatic) { validated(check_shared); }
+TEST(ViewSoftware, ShareStatic) {
+  ASSERT_EQ(tk::executor(), "lavapipe");
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  ASSERT_NO_FATAL_FAILURE(check_shared(*d, nullptr));
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
