@@ -1,0 +1,69 @@
+# Private C11 package replay — policy A
+
+Base af966fac2. Opt-in offline CPU study; not part of a build, gate or cache contract.
+Production preparation, Hybrid64, standard four samples, tolerance .05, one step, transparent
+overlay only, 1920×1080 or 3840×2160. No Tier 1, picks or mixed effects. The goal is to
+avoid work **before** strip building or resolve; the oracle only runs after the decision.
+
+## Frozen protocol
+
+* One package: play in order from cold, only the immediately previous equal frame key is
+  free for **both** arms (colour, not IDs). A hold keeps the last view, including its
+  override. No historical key cache. Two packages: at each position reset, cold original
+  then corresponding revision. Report seeds and revisions separately and charge seeds
+  in cold totals. Independent external C11 development challenge committed before
+  disclosure: selection+edit SHA256 1900e2de34058aaa636bea2129772d4f3c604ea3b149ae2a57641347eb82a531.
+  Both **pairs and ordered revision** from its specified start, 64 positions, 1080 pixels mode.
+  No selection by outcomes. No tuning on project anchors.
+* Identical plan.h to a702f5cde. One immutable dense base plus at most one current patch;
+  compare to the base even after many local moves. A global frame-width change refuses;
+  actual camera motion already folded into geometry gets no shortcut. A mismatch of
+  count, entity, rule or activity, all-draw movement, all-selected, probe or area exhaustion
+  or >4096 packed 64×4 tiles refuses. On refusal discard and rebase dense immediately.
+  Retain at most 64 MiB of variable base recipe payload (paths, lists, CPU strips);
+  above that don't retain the recipe. At most one dense Y5 plus 16 MiB override payload
+  plus rank at these extents in a serial producer. This is **not** an allocator or RSS bound.
+* Repaint scans pinned command incidence and remaps current active paints. Local uses
+  old+new whole-draw support, builds all current overlaps in order, then compacts including
+  empty replacements. The stock local builder still materializes a full CPU header grid.
+  No knowledge of fresh strips, C11 visibility status, position, labels or output pixels
+  in selection. No extrapolation to partial contour deletion or an arbitrary renderer.
+* Every position gets an independent fresh build. Compare commands including complex bits,
+  order, paint values, masks and data after slot/offset indirection, plus IDs except on holds.
+  Cold and rebase check full strip equality. Pixels mode also resolves and compares every
+  channel and point alpha bit and non-hold entity on every reuse; equal-key holds check
+  colour and sample alpha only against the previous fresh output. Stop on first mismatch.
+  Key equality never licenses serving a pick. Prior A→B→A, subpixel, boundary, clear,
+  full-change and pan controls: a702f5cde and 308c633e4. Pilot: complete vertex_form,
+  camera_pixels, illustration, recap and vertex_form paired edit. Additional development
+  shots only following pilot. No throughput inference from this test.
+
+## Replay
+
+In an isolated checkout under tools/env, with a dedicated release cache:
+```sh
+cmake --preset release -DCMAKE_PROJECT_Palladion_INCLUDE="$PWD/perf/c11/pq_incremental/attach.cmake"
+cmake --build --preset release --target pq-corpus -j4 -- -l "$PALLADION_BUILD_LOAD"
+exe=build/release/bin/pq-corpus
+"$exe" 1080 pixels "$start" 64 "$original" "$revision" > "$out/pairs.csv"
+"$exe" 1080 pixels "$start" 64 "$revision" > "$out/sequence.csv"
+python3 -I perf/c11/pq_incremental/sum.py "$out/pairs.csv" "$start" 64 --pairs
+python3 -I perf/c11/pq_incremental/sum.py "$out/sequence.csv" "$start" 64
+```
+Use commands instead of pixels for wide sweeps, 0 0 for whole timeline, and
+`--keys NAME.jsonl.gz` on reduction to verify against the independently produced
+original package stream. Require exit zero before reducing. With tools/measure only,
+record diagnostic process ns (pool size 1). Snapshot+key common; expansion includes
+list extraction, path decoding and stroking, common to both non-hold arms. Proof includes
+dropping previous override, plan includes compact/rank and recipe accounting, dense_ns
+is a separate stock build reusing output vectors. Excludes verifier, counters, final
+destructors, package setup, device work, consumer and I/O. Same process, candidate first;
+not a timing row. Raw hold expand/dense fields are verifier only; reducer excludes them.
+seg=flattened segments; grid=CPU headers; tiles=resolve output cells including blanks,
+occ=nonempty; cmd=resolved commands, complex=wide tiles with complex bits;
+wire=logical strip+paint+index+rank bytes excluding push constants, alignment and padding.
+d prefix=dense skipping same holds. Multiply tiles by 4096 for Y5 bytes written; a full
+consumer still reads 4096 per destination. clear counts occupied base to empty override.
+Host variable capacity bytes omit allocator/deque overhead, builder scratch and oracle.
+temp covers selected/dirty vectors and local strips, not proof scratch. CPU base strips
+for repaint are charged; no persistent device recipe. No residency or timing claim on GPU.

@@ -1,0 +1,229 @@
+// Private offline paired replay. Not a production caller or a timing row.
+#include <ctime>
+#include <iostream>
+#include <memory>
+#include "palladion/eval/scene.h"
+#include "palladion/ir/container.h"
+#include "palladion/ir/keys.h"
+#include "palladion/render/tier0/overlay.h"
+#include "oracle.h"
+
+namespace palladion::pq {
+constexpr size_t max_recipe = 64 << 20;  // host variable payload per pinned base
+constexpr unsigned max_strip = 16384;
+bool timed = false;
+long long now() {
+  if (!timed) return 0;
+  timespec t{};
+  if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t)) throw std::runtime_error("clock");
+  return t.tv_sec*1000000000LL + t.tv_nsec;
+}
+struct Scene {
+  ir::Diagnostics diag;
+  std::vector<uint8_t> bytes;
+  std::optional<ir::Container> file;
+  std::optional<eval::SceneEvaluator> scene;
+  explicit Scene(const char* path) {
+    std::string err;
+    auto data = ir::read_file(path, err);
+    require(bool(data), err);
+    bytes = std::move(*data);
+    file.emplace(ir::parse_container(bytes, ir::Verify::Full, diag).value());
+    scene.emplace(eval::SceneEvaluator::create(*file, diag).value());
+  }
+};
+
+struct Input {
+  OverlayLists lists;
+  Frame frame;
+  void expand(Scene& src, const schema::FrameSnapshot& s, int height) {
+    auto t = s.tier1();
+    require(!t || ((!t->draws() || !t->draws()->size()) && (!t->cards() || !t->cards()->size())), "Tier1");
+    overlay_lists(s, height*16/9, height, [&](const schema::Hash256& hash) {
+      ir::Hash h;
+      for (int j = 0; j < 32; ++j) h.bytes[j] = hash.bytes()->Get(j);
+      return src.scene->resource(h).value();
+    }, kFlattenTolerance, lists);
+    require(lists.steps.size() == 1, "multi-step");
+    frame.list = std::move(lists.steps.front());
+    frame.camera = Affine::scale(s.view()->frame_size()->x());
+  }
+};
+
+template<class T> size_t cap(const std::vector<T>& v) { return v.capacity()*sizeof(T); }
+size_t memory(const Input& in) {
+  size_t n = cap(in.frame.list.draws) + cap(in.lists.steps);
+  for (auto& p : in.lists.paths) n += sizeof(p)+cap(p.points())+cap(p.verbs());
+  return n;
+}
+size_t memory(const StripBuffer& b) {
+  return cap(b.tiles)+cap(b.commands)+cap(b.data)+cap(b.paints)+cap(b.simple)+cap(b.complex)+cap(b.positions);
+}
+struct Work {
+  size_t segments{}, grid{}, tiles{}, occupied{}, commands{}, wire{}, complex{};
+  void count(const StripBuffer& b, const StripBuffer* built) {
+    if (built) {
+      segments = built->stats.segments;
+      grid = built->tiles.size()/4;
+    }
+    tiles = b.tiles.size()/4;
+    complex = b.complex.size();
+    commands = b.commands.size()/2;
+    for (size_t i = 1; i < b.tiles.size(); i += 4) occupied += b.tiles[i] != 0;
+    wire = 4*(5*tiles + 2*commands + b.data.size()) + 48*b.paints.size();
+  }
+  void print() const {
+    std::cout << ',' << segments << ',' << grid << ',' << tiles << ',' << occupied << ','
+              << commands << ',' << wire << ',' << complex;
+  }
+};
+
+struct Study {
+  ThreadPool pool{1};
+  StripBuilder builder{pool}, reference{pool};
+  StripBuffer base, patch, oracle, prior;
+  std::optional<Rank> rank;
+  std::unique_ptr<Input> pinned;
+  size_t recipe{}, retained{};
+  std::string last;
+  int age{};
+  int height;
+  bool pixels;
+  Study(int h, bool check) : height(h), pixels(check) {}
+
+  void reset() {
+    last.clear();
+    pinned.reset();
+    base = {};
+    patch = {};
+    rank.reset();
+    age = 0;
+    recipe = retained = 0;
+  }
+
+  void step(Scene& src, int pos, const char* arm) {
+    auto t = now();
+    auto bytes = src.scene->snapshot(pos, 1, src.diag).value();
+    const auto& s = *flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data());
+    auto key = ir::frame_key(s).hex();
+    bool hold = last == key;
+    auto e = now();
+    auto current = std::make_unique<Input>();
+    current->expand(src, s, height);  // on holds, for verification only
+    auto a = now();
+    auto& list = current->frame.list;
+    auto draws = list.draws.size();
+    auto input = memory(*current);
+    Work candidate, dense;
+    std::string route;
+    long long proof = 0, build = 0;
+    size_t cleared = 0, local_temp = 0;
+    int from = age;
+    bool valid = true;
+    if (hold) {
+      route = "hold";
+    } else {
+      auto start = now();
+      rank.reset();
+      patch = {};
+      auto plan = pinned ? decide(pinned->frame, base, current->frame, max_strip) : std::nullopt;
+      auto decision = now();
+      proof = decision-start;
+      if (!plan) {
+        route = last.empty() ? "cold" : pinned ? "rebase" : "uncached";
+        pinned.reset();
+        builder.build(list, {}, base);
+        pinned = std::move(current);
+        recipe = memory(base)+memory(*pinned);
+        valid = recipe <= max_recipe;
+        retained = 0;
+        age = 0;
+        build = now()-decision;
+        candidate.count(base, &base);
+      } else {
+        StripBuffer local;
+        if (plan->route == Route::Same) {
+          route = "same";
+        } else {
+          rank.emplace(base.tiles.size()/4, plan->dirty);
+          if (plan->route == Route::Local) {
+            route = "local";
+            builder.build(plan->selected, {}, local);
+            patch = compact(local, plan->dirty);
+          } else {
+            route = "repaint";
+            patch = override_tiles(builder, *plan, base, list);
+          }
+        }
+        retained = memory(patch) + (rank ? cap(rank->blocks) : 0);
+        local_temp = memory(local)+cap(plan->selected.draws)+cap(plan->dirty);
+        build = now()-decision;
+        if (rank) {
+          candidate.count(patch, route == "local" ? &local : nullptr);
+          candidate.wire += 8*rank->blocks.size();
+          for (size_t k = 0; k < plan->dirty.size(); ++k)
+            cleared += !patch.tiles[4*k+1] && base.tiles[4*plan->dirty[k]+1] != 0;
+        }
+      }
+    }
+
+    // Dense reference: reuse its output vectors, charge one build per
+    // non-hold. On a hold only, preserve the previous oracle to test the key.
+    if (hold) std::swap(prior, oracle);
+    auto d = now();
+    reference.build(list, {}, oracle);
+    auto end = now();
+    dense.count(oracle, &oracle);
+    if (hold) {
+      verify(oracle, prior, {}, nullptr, false, pool, pixels);
+    } else if (rank || route == "same") {
+      verify(oracle, base, patch, rank ? &*rank : nullptr, true, pool, pixels);
+    } else {
+      require(oracle.same_content(base), "different fresh builds");
+    }
+
+    std::cout << arm << ',' << pos << ',' << key << ',' << route << ',' << from << ',' << draws
+              << ',' << e-t << ',' << a-e << ',' << proof << ',' << build << ',' << end-d
+              << ',' << input << ',' << recipe << ',' << retained << ',' << local_temp << ',' << cleared;
+    dense.print();
+    candidate.print();
+    std::cout << '\n';
+    if (!valid) {
+      pinned.reset();
+      base = {};
+      recipe = 0;
+    }
+    last = key;
+    ++age;
+  }
+};
+}  // namespace palladion::pq
+
+int main(int argc, char** argv) try {
+  using namespace palladion::pq;
+  require(argc == 6 || argc == 7, "pq-corpus 1080|2160 commands|pixels START COUNT PACKAGE [REVISION]");
+  int h = std::stoi(argv[1]), first = std::stoi(argv[3]), n = std::stoi(argv[4]);
+  std::string mode = argv[2];
+  require((h == 1080 || h == 2160) && (mode == "commands" || mode == "pixels"), "extent/mode");
+  timed = std::getenv("PALLADION_MEASURE_LOCK_FILE") != nullptr;
+  Scene original(argv[5]);
+  std::unique_ptr<Scene> edit;
+  if (argc == 7) edit = std::make_unique<Scene>(argv[6]);
+  if (!n) n = original.scene->duration()-first;
+  require(first >= 0 && n > 0 && first+int64_t(n) <= original.scene->duration() &&
+          (!edit || first+int64_t(n) <= edit->scene->duration()), "range");
+  Study trial(h, mode == "pixels");
+  std::cout << "arm,pos,key,route,age,draws,eval_ns,expand_ns,proof_ns,plan_ns,dense_ns,input,recipe,retained,temp,clear"
+               ",dseg,dgrid,dtiles,docc,dcmd,dwire,dcomplex,seg,grid,tiles,occ,cmd,wire,complex\n";
+  for (int i = first; i < first+n; ++i) try {
+    if (edit) trial.reset();
+    trial.step(original, i, edit ? "seed" : "sequence");
+    if (edit) trial.step(*edit, i, "edit");
+  } catch (const std::exception& ex) {
+    std::cerr << "position " << i << ": ";
+    throw;
+  }
+} catch (const std::exception& ex) {
+  std::cerr << ex.what() << '\n';
+  return 1;
+}
