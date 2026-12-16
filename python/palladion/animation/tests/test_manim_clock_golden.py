@@ -1,7 +1,7 @@
 """The updater-calls golden traced under `Scene(frame_clock="manim")`: each case of
 `tests/parity/goldens/updater_calls.json` (the pinned release's loop) built with its updaters
 traced (`animation.manimsteps`), evaluated at every frame and compared with the release's state
-of every watched object at every frame it wrote, as `test_bake_parity.py` compares the bake's;
+of every watched object at every frame it wrote, the first calls' frames among them, as `test_bake_parity.py` compares the bake's;
 or refused by name. Where a case also bakes, the traced and the baked frames are the same bits
 (B6: the same calls, `dt` and first call)."""
 
@@ -52,14 +52,6 @@ REFUSED: dict = {
     "member of a suspended holder: ResumeUpdating(C, recursive=False) with P suspended": BESIDE,
     "member of a suspended holder: SuspendUpdating(P, recursive=False), a wait": TWO,
 }
-# The named difference (form 3, `animation.manimsteps`): the first call, at a play's end where
-# that play writes the property, shows on the frame after; that frame shows the value before it.
-LATE = {
-    "attach set_x where the ending play shifts x: dt": 6,
-    **{f"body op: d.add_updater, {k} the keeper, then a {nxt}": 3 for k in ("with", "without") for nxt in ("wait", "FadeIn")},
-}
-
-
 def _builds():
     return [(n, b) for n, b, _ in BUILDS]
 
@@ -90,8 +82,6 @@ def test_a_golden_case_traced_draws_the_releases_frames_or_is_refused_by_name(pl
         for i, (phase, f) in enumerate(zip(phases, frames, strict=True)):
             if phase != "frame":
                 continue
-            if LATE.get(name) == int(f):  # the frame before's value; the frame after shows both calls
-                continue
             want, got = want_rows[i], _state(ev, keys[n], int(f))
             drawn = want[14] == 1.0
             close = np.isclose(got, want, atol=TOL, equal_nan=True) if drawn else np.array([got[14] == 0.0])
@@ -120,7 +110,5 @@ def test_a_golden_case_traced_and_baked_gives_the_same_bits(pld_ir, tmp_path, na
     assert len(traced.frames) == len(baked_ev.frames)
     for n, ks in keys.items():
         for f in range(len(traced.frames)):
-            if LATE.get(name) == f:  # the named difference: the bake draws the call on time
-                continue
             a, b = _state(traced, ks, f), _state(baked_ev, ks, f)
             assert np.array_equal(a, b, equal_nan=True), (n, f, a.tolist(), b.tolist())

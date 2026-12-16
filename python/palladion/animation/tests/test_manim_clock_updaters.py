@@ -119,8 +119,9 @@ def _value(ev, key: str, f: int) -> float:
 
 def _follows_the_calls(ev, key: str, calls: list, name: str, step, *, other=None, skip=()) -> int:
     """Every frame at which Manim calls `name` shows the calls applied in order, in Python on
-    doubles, to what the frame before shows (`step(v, dt, f)`); frames in `skip` are the named
-    first-call difference. Returns how many frames were checked."""
+    doubles, to what the frame before shows (`step(v, dt, f)`); frames in `skip` are where a
+    play writing the property ends, whose calls Manim applies to the play's end, not to the frame
+    before: the caller checks them. Returns how many frames were checked."""
     by_frame: dict = {}
     for f, n, dt, _ in calls:
         if n == name:
@@ -130,9 +131,6 @@ def _follows_the_calls(ev, key: str, calls: list, name: str, step, *, other=None
         if f == 0 or f >= len(ev.frames) or f in skip:
             continue
         v = _value(ev, key, f - 1)
-        if f - 1 in skip:  # the calls the named difference left for the next frame
-            for dt in by_frame.get(f - 1, ()):
-                v = step(v, 0.0, f - 1)
         for dt in by_frame[f]:
             v = step(v, dt, f)
         got = _value(ev, key, f)
@@ -188,8 +186,8 @@ def test_windows_of_an_updater_item_carry_the_value_across_the_plays_between(pld
                             P.ClearUpdaters(tau), d.animate(run_time=0.2).shift(P.LEFT))
     ev = golden.Evaluated(pld_ir, s, tmp_path)
     calls = seen["calls"][-1]
-    # a window's first frame shows the play's end and the window's first call (dt 0), which the
-    # frame before does not hold: checked from the next frame on, the call carried as at form 3
+    # a window's first frame shows the window's first call (dt 0) applied to the play's end, not to
+    # the frame before: the clamp at dt 0 leaves the play's end
     first = {f for f, n, dt, _ in calls if n == "replay" and not any(g == f - 1 for g, m, _, _ in calls if m == n)}
     assert _follows_the_calls(ev, "tau", calls, "replay", lambda v, dt, f: min(t_end, v + dt / 4), skip=first) > 50
     assert all(_value(ev, "tau", f) in (0.25, 0.0) for f in first), sorted(first)
@@ -375,8 +373,8 @@ def test_a_step_reading_where_its_own_object_is_while_called_twice_a_frame_draws
     before; at the boundaries Manim calls it two or three times, each call reading where the call
     before put it, and each later call's read is moved by what the calls before it moved. The
     calls and every frame are the pinned release's (`tests/parity/goldens/manim_clock_reads.json`),
-    but frame 0, whose calls show on frame 1 (the named first-call difference where the base is
-    not a number)."""
+    frame 0's two calls among them (a clip of no length at the start, as they give no number for
+    the base)."""
     import base64
     import json
     from pathlib import Path
@@ -401,12 +399,82 @@ def test_a_step_reading_where_its_own_object_is_while_called_twice_a_frame_draws
     assert [(f, dt) for f, _, dt, _ in seen["calls"][-1]] == [(int(f), float(dt)) for f, dt in zip(frames, dts)]
     drawn = {int(f): x for f, x in zip(frames, xs)}  # the x a frame shows: its last call's
     assert sum(1 for f in frames if f == 6) == 2 and sum(1 for f in frames if f == 12) == 3
-    # frame 0's calls read where the dot is, so they give no number for the base: the frame shows
-    # the dot before them (the release draws 1.5 there), and frame 1 composes them with its own
-    assert ev.prop("d", "translation", 0)[0] == 0.0 and drawn[0] == 1.5
-    for f in range(1, len(ev.frames)):
+    assert drawn[0] == 1.5
+    for f in range(len(ev.frames)):
         got = ev.prop("d", "translation", f)[0]
         assert abs(got - drawn[f]) < 1e-12, (f, got, drawn[f])
+
+
+def _holder(**clock):
+    """A square holding two dots, `a` and `b`, listed at the start: the square's updater halves `a`'s x
+    toward 2 from where `a` is, and `a`'s own sets its opacity from where it is. Manim calls the
+    holder before its members, twice at frame 0, so `a`'s calls read `a` where the holder's call
+    of that pass put it."""
+    a, b, g = P.Dot(), P.Dot(), P.Square(2.0)
+    g.add(a, b)
+
+    def halve_a(m, dt):
+        m.submobjects[0].set_x(m.submobjects[0].get_x() * 0.5 + 1.0 + dt)
+
+    def fade(m, dt):
+        m.set_opacity(m.get_x() / 4)
+
+    g.add_updater(halve_a)
+    a.add_updater(fade)
+    s = Scene(fps=FPS, **clock)
+    s.add(g)
+    a.node.key = "a"
+    s.timeline = Sequential(Wait(0.2))
+    return s
+
+
+def test_at_frame_0_a_member_called_after_its_holder_reads_where_the_holders_calls_put_it(pld_ir, tmp_path, seen):
+    """Frame 0's calls of both updaters are clips of no length (each reads where `a` is). The
+    engine applies the holder's before `a`'s, which reads `a` where they leave it, as Manim's last
+    pass does: frame 0 shows a at 1.5 (0 → 1 → 1.5) at opacity 1.5 / 4, and every frame shows
+    the producer's calls of that frame applied in Manim's order."""
+    ev = golden.Evaluated(pld_ir, _holder(frame_clock="manim"), tmp_path)
+    x, drawn = 0.0, {}
+    for f, name, dt, _ in seen["calls"][-1]:
+        if name == "halve_a":
+            x = x * 0.5 + 1.0 + dt
+        drawn[f] = x
+    assert drawn[0] == 1.5 and set(drawn) == set(range(len(ev.frames)))
+    for f, x in drawn.items():
+        assert abs(ev.prop("a", "translation", f)[0] - x) < 1e-12, f
+        assert abs(ev.prop("a", "fill_opacity", f)[0] - x / 4) < 1e-12, f
+
+
+def test_at_frame_0_a_holder_reading_its_member_before_the_members_calls_is_refused():
+    """The holder's updater sets `b` from where `a` is, and `a`'s own moves `a`: Manim calls the
+    holder first, so each of its calls reads `a` before `a`'s call of that pass, which the
+    engine's clips of no length, applied in the order of their reads, would not give. Refused by
+    name; the default clock builds it."""
+    def make(**clock):
+        a, b, g = P.Dot(), P.Dot(), P.Square(2.0)
+        g.add(a, b)
+
+        def place_b(m, dt):
+            m.submobjects[1].set_x(m.submobjects[0].get_x() + 1.0)
+
+        def halve_x(m, dt):
+            m.set_x(m.get_x() * 0.5 + 1.0 + dt)
+
+        g.add_updater(place_b)
+        a.add_updater(halve_x)
+        s = Scene(fps=FPS, **clock)
+        s.add(g)
+        s.timeline = Sequential(Wait(0.2))
+        return s
+
+    with pytest.raises(UpdaterRefused, match=r"^the updater place_b, attached to <Square> at "
+                                             r"test_manim_clock_updaters\.py:\d+, reads \S+ translation, which an "
+                                             r"updater of <Dot> writes, and Manim calls both at frame 0 \(the scene's "
+                                             r"start\) more than once, .* Build the scene with "
+                                             r"Scene\(frame_clock=\"exact\"\)") as err:
+        make(frame_clock="manim").to_wire()
+    assert err.value.clock_only is True
+    make(frame_clock="exact").to_wire()
 
 
 def test_a_step_reading_where_its_object_is_while_the_run_scales_it_is_refused():
@@ -449,13 +517,13 @@ def test_a_play_inside_the_window_of_a_stateful_updater_still_holds_clause_5():
         s.to_wire()
 
 
-# -- the first call where another clip takes the frame before (form 3): the named difference ---------
+# -- the first call where another clip takes the frame before (form 3) -------------------------------
 
-def test_the_first_call_after_a_play_that_writes_the_property_shows_a_frame_late(pld_ir, tmp_path, seen):
-    """An `AddUpdater` right after a play that writes the tracker: Manim's first call (dt 0) is
-    drawn on the next play's first frame; here that frame shows the value before it, and the
-    frame after shows both calls (the named difference). For a step linear in dt with no
-    constant term the call at dt 0 changes nothing, and no frame differs."""
+def test_the_first_call_after_a_play_that_writes_the_property_shows_on_the_frame_manim_draws_it(
+        pld_ir, tmp_path, seen):
+    """An `AddUpdater` right after a play that writes the tracker: Manim's first call (dt 0),
+    from the play's end, is drawn on the next play's first frame, and so it is here (a clip of
+    no length at that instant); each frame after steps from it."""
     x, d = P.ValueTracker(0.0), P.Dot()
 
     def halve(m, dt):
@@ -468,7 +536,7 @@ def test_the_first_call_after_a_play_that_writes_the_property_shows_a_frame_late
                             d.animate(run_time=0.3).shift(P.RIGHT))
     ev = golden.Evaluated(pld_ir, s, tmp_path)
     F = 9
-    assert _value(ev, "x", F) == 1.0  # Manim draws 0.5 here
+    assert _value(ev, "x", F) == 0.5  # 1.0 * 0.5 + 0, as Manim draws it
     calls = seen["calls"][-1]
     assert _follows_the_calls(ev, "x", calls, "halve", lambda v, dt, f: v * 0.5 + dt, skip={F}) >= 8
 
