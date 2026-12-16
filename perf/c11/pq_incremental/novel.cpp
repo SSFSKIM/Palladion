@@ -2,7 +2,9 @@
 #include "worker_input.h"
 #include "realization.h"
 #include "histories.h"
-#ifdef PQ_PIECE
+#ifdef PQ_DRAIN
+#include "drain.h"
+#elif defined(PQ_PIECE)
 #include "piece.h"
 #endif
 
@@ -63,11 +65,14 @@ struct Observed : Consumer {
         s->key_bytes+=bytes;
         if (d.geometry.kind==scene::GeometryRef::Kind::Resource) ++s->loads;
         if (d.stroke) {
-#ifdef PQ_PIECE
+#if defined(PQ_PIECE) || defined(PQ_DRAIN)
           auto r=s->strokes.recent.calls, b=s->strokes.bounded.made.calls, c=s->strokes.compulsory.calls;
 #endif
           s->strokes.access(i,key,key,path,draw.path->points().size());
-#ifdef PQ_PIECE
+#ifdef PQ_DRAIN
+          curve::single::survey.index=i;
+#endif
+#if defined(PQ_PIECE) || defined(PQ_DRAIN)
           if (s==on[0]) curve::single::survey.consume(draw.path->points().size(),
               s->strokes.recent.calls!=r,s->strokes.bounded.made.calls!=b,s->strokes.compulsory.calls!=c);
 #endif
@@ -75,7 +80,7 @@ struct Observed : Consumer {
         }
       }
     }
-#ifdef PQ_PIECE
+#if defined(PQ_PIECE) || defined(PQ_DRAIN)
     curve::single::survey.end_list();
 #endif
   }
@@ -104,6 +109,9 @@ struct Observed : Consumer {
       std::vector<curve::Segment> segments;
       std::vector<uint32_t> contours;
       curve::flatten(*draw.path,draw.transform,kFlattenTolerance,segments,{&box,&view,&contours});
+#ifdef PQ_DRAIN
+      curve::single::survey.visit(i,segments.size());
+#endif
       Blob v;
       put(v,box); sequence(v,segments); sequence(v,contours);
       for (auto s:on) if (s) {
@@ -144,6 +152,9 @@ void trial(const char* original,const char* edit,int first,int n,unsigned block=
       direct.worker_edges=std::make_unique<Histories>();
     }
     for (int i=0;i<n;++i) {
+#ifdef PQ_DRAIN
+      curve::single::survey.begin(i);
+#endif
       auto f=src->describe(first+i);
       bool hit=revision && f->digest==keys[i];
       bool hold=!hit && previous==f->digest;
@@ -191,7 +202,7 @@ void trial(const char* original,const char* edit,int first,int n,unsigned block=
     }
     auto phase=revision?"revision":"cold";
     direct.print(phase,"direct");
-#ifdef PQ_PIECE
+#if defined(PQ_PIECE) || defined(PQ_DRAIN)
     curve::single::survey.finish(phase);
 #endif
     pruned.print(phase,"unique");
@@ -205,7 +216,7 @@ void trial(const char* original,const char* edit,int first,int n,unsigned block=
 }
 
 void novelty_controls() {
-#ifdef PQ_PIECE
+#if defined(PQ_PIECE) || defined(PQ_DRAIN)
   curve::single::controls();
 #endif
   scene::Draw2 d;
