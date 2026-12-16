@@ -8,6 +8,7 @@
 #include <map>
 #include <sstream>
 
+#include "calibrate_io_decision.h"
 #include "palladion/gpu/device_class.h"
 #include "palladion/ir/hash.h"
 
@@ -219,7 +220,8 @@ std::string head_of(std::span<const NamedSpec> specs) {
   s += "# A calibration sitting's specs and sweep points (palladion/graph/check/calibrate_io.h): a 'point' line each, in "
        "the order calibrate_cost read them; fields key=value, strings percent-escaped, lists ',' (chunk_columns ';' "
        "between chunks), na absent; complete only with its 'end' line.\n";
-  s += "run run_id=" + esc(run_id) + " device_class=" + class_of(dc) + "\n";
+  s += "run run_id=" + esc(run_id) + " device_class=" + class_of(dc) +
+       " publish=" + (specs.empty() ? "" : esc(specs.front().name)) + "\n";
   for (const NamedSpec& n : specs) {
     char h[24];
     std::snprintf(h, sizeof h, "%016llx", (unsigned long long)calibration_spec_hash(n.spec));
@@ -324,10 +326,47 @@ std::string CalibrationStatus::line() const {
   return std::string("status=") + name + " reason=" + esc(reason);
 }
 
-CalibrationStatus calibration_status(const std::string& path) {
-  std::string error;
-  const auto a = read_calibration_artifact(path, &error);
-  return a ? a->status : CalibrationStatus{CalibrationState::Unreadable, error};
+// Ordered decision table. Syntax, ordering and decoding belong to the parser; only this table
+// grants standing to the records, including permission for the historical numerical refit.
+CalibrationStatus verdict::decide(const Key& key, const Reasons& why) {
+  using S = CalibrationState;
+  const auto [version, seal, sweep, covers, chain, fit, digests, guard] = key;
+  const bool legacy = version != Version::V3;
+  const bool guarded = guard == Guard::Refused;
+  const bool sealed = seal == Seal::Sealed;
+  const bool recorded = sweep == Sweep::Pass || sweep == Sweep::Fail;
+  const bool paired = chain == Chain::Pass || chain == Chain::Fail;
+  struct Rule {
+    bool matches;
+    CalibrationStatus result;
+  };
+  const Rule rules[] = {
+      {seal == Seal::Malformed, {S::Unreadable, why.syntax}},
+      {digests == Digests::SweepMismatch, {S::Unreadable, "verdict sweep digest mismatch"}},
+      {digests == Digests::RowMismatch, {S::Unreadable, "chain-verdict row digest mismatch"}},
+      {fit != Fit::Publishable, {S::Unreadable, "verdict does not name the publishable fit"}},
+      {chain == Chain::Mismatch, {S::Unreadable, "chain-verdict names another fit"}},
+      // Old files never have typed verdicts. Their notes can veto a numerical claim, never authorize publication.
+      {legacy && (!sealed || covers != Coverage::None || chain != Chain::Absent || (version == Version::V1 && guarded)),
+       {S::Unreadable, "invalid or incomplete legacy artifact"}},
+      {legacy && guarded, {S::Legacy, why.guard}},
+      {legacy && (sweep == Sweep::LegacyPending || sweep == Sweep::Fail), {S::Legacy, why.sweep}},
+      {legacy, {S::Legacy, "no typed verdict in version " + std::to_string(int(version) + 1), true}},
+      // V3. A chain supplied after a sweep must have extended its effective coverage to Both.
+      {sweep == Sweep::LegacyPending || recorded != (covers != Coverage::None) ||
+           (paired && covers != Coverage::Both) || (!sealed && (recorded || guarded)),
+       {S::Unreadable, "inconsistent verdict coverage or seal"}},
+      {!sealed, {S::Pending, "sweep not sealed"}},
+      {guarded, {S::Refused, why.guard}},
+      {!recorded, {S::Pending, "sweep verdict pending"}},
+      {sweep == Sweep::Fail, {S::Refused, why.sweep}},
+      {chain == Chain::Fail, {S::Refused, why.chain}},
+      {chain == Chain::Absent, {S::ChainOwed, "chain verdict owed"}},
+      {sweep == Sweep::Pass && covers == Coverage::Both && chain == Chain::Pass, {S::Calibrated, "", true}},
+  };
+  for (const auto& rule : rules)
+    if (rule.matches) return rule.result;
+  return {S::Unreadable, "unsupported verdict combination"};
 }
 
 bool CalibrationArtifactWriter::write(std::string_view line) {
@@ -354,6 +393,7 @@ bool CalibrationArtifactWriter::open(const std::string& path, std::span<const Na
   if (!f_) return fail("the artifact does not open for writing");
   failed_ = false;  // a new artifact: an earlier artifact's failed write is not this one's (a refused open keeps it)
   run_id_ = specs.front().spec.run_id;
+  publish_ = specs.front().name;
   points_ = 0;
   if (!write(head_of(specs))) {
     failed_ = true;
@@ -421,6 +461,10 @@ bool CalibrationArtifactWriter::verdict(std::string_view fit, const Cost& row, s
     if (error) *error = digest_.empty() ? "no sealed sweep awaiting a verdict" : "a provisional row cannot pass";
     return false;
   }
+  if (fit != publish_) {
+    if (error) *error = "the verdict is not for the publishable fit " + publish_;
+    return false;
+  }
   const std::string binding = " run_id=" + esc(run_id_) + " digest=" + digest_ + " fit=" + esc(fit) +
                               " row=" + calibration_row_digest(row);
   const auto result = [](std::string_view why) {
@@ -461,10 +505,40 @@ std::string format_calibration_artifact(std::span<const NamedSpec> specs, std::s
   return s + end_line(run_id, points.size());
 }
 
-std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view text, std::string* error) {
+namespace {
+
+// Before version 3 a failure note survived any subsequent pass, while a pending marker was
+// cleared by a completed verdict. Preserve that veto only for historical numerical refits.
+void legacy_notes(const CalibrationArtifact& a, verdict::Key& key, verdict::Reasons& why) {
+  using namespace verdict;
+  constexpr std::string_view prefix = "calibrate-filter row failed: ";
+  bool pending = false, passed = false, failed = false;
+  const auto failure = [&](const std::string& message) {
+    if (failed) why.sweep += "; ";
+    why.sweep += message;
+    failed = true;
+  };
+  for (const auto& note : a.notes) {
+    if (note.starts_with(prefix)) failure(note.substr(prefix.size()));
+    if (note == "calibrate-filter row verdict: pending") pending = true;
+    if (pending && note == "calibrate-filter row verdict: passed") {
+      pending = false;
+      passed = true;
+    }
+    if (pending && note == "calibrate-filter row verdict: failed") {
+      pending = false;
+      if (!failed) failure("row verdict: failed");
+    }
+  }
+  if (pending) why.sweep += failed ? "; row verdict: pending" : "row verdict: pending";
+  std::get<Sweep>(key) = failed ? Sweep::Fail : pending ? Sweep::LegacyPending : passed ? Sweep::Pass : Sweep::Absent;
+}
+
+std::optional<CalibrationArtifact> parse_records(std::string_view text, verdict::Key& key, verdict::Reasons& reasons) {
+  using namespace verdict;
   CalibrationArtifact r;
   bool versioned = false, run = false, ended = false, refused = false;
-  bool pending = false, verdict = false, chain = false;
+  bool pending = false, sweep_seen = false, chain = false;
   std::size_t line_no = 0;
   std::string why;
   const auto str = [](std::string* out) { return [out](std::string_view v) { return unesc(v, out); }; };
@@ -472,7 +546,7 @@ std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view t
     ++line_no;
     if (line.empty() && line_no > 1) continue;  // the newline after the last line
     const auto fail = [&](const std::string& w) {
-      if (error) *error = "line " + std::to_string(line_no) + ": " + w;
+      reasons.syntax = "line " + std::to_string(line_no) + ": " + w;
       return std::nullopt;
     };
     if (!versioned) {
@@ -482,7 +556,8 @@ std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view t
       else
         return fail("not a version-1, version-2 or version-3 calibration artifact (its first line is '" + std::string(line.substr(0, 60)) +
                     "')");
-      if (r.version < 3) r.status = {CalibrationState::Legacy, "no verdict in version " + std::to_string(r.version)};
+      static_assert(int(Version::Count) == kCalibrationArtifactVersion);
+      std::get<Version>(key) = Version(r.version - 1);
       versioned = true;
       continue;
     }
@@ -507,8 +582,8 @@ std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view t
     } else if (is_verdict) {
       if (!ended) return fail("a verdict before the end line");
       if (next > text.size()) return fail("an unterminated " + std::string(kind));
-      if (is_chain && !verdict) return fail("a chain-verdict before the sweep verdict");
-      if (is_chain ? chain : verdict) return fail("a second " + std::string(kind));
+      if (is_chain && !sweep_seen) return fail("a chain-verdict before the sweep verdict");
+      if (is_chain ? chain : sweep_seen) return fail("a second " + std::string(kind));
     } else if (ended) {
       return fail("a line after the end line");
     } else if (pending && kind != "end") {
@@ -531,33 +606,37 @@ std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view t
       const auto sweep = f.take("digest").value_or("");
       const auto row = f.take("row").value_or("");
       if (!is_chain)
-        f.get("covers", [](std::string_view v) { return v == "overcharge" || v == "overcharge,chain"; });
+        f.get("covers", [&](std::string_view v) {
+          if (v == "overcharge") std::get<Coverage>(key) = Coverage::Overcharge;
+          else if (v == "overcharge,chain") std::get<Coverage>(key) = Coverage::Both;
+          else return false;
+          return true;
+        });
       const auto status = f.take("status").value_or("");
       f.get("reason", str(&reason));
       if (const std::string e = f.finish(); !e.empty()) return fail(e);
       if (run_id != r.run_id) return fail("verdict run id mismatch");
       if (!sweep.starts_with("blake3:") || !row.starts_with("blake3:")) return fail("unknown digest algorithm");
-      if (sweep != r.sweep_digest) return fail("verdict sweep digest mismatch");
+      if (sweep != r.sweep_digest) std::get<Digests>(key) = Digests::SweepMismatch;
       if (row.size() != 71 || row.substr(7).find_first_not_of("0123456789abcdef") != std::string_view::npos)
         return fail("malformed row digest");
       const bool passed = status == "passed";
       if ((!passed && status != "refused") || passed != reason.empty()) return fail("invalid verdict status or reason");
       if (is_chain) {
-        if (row != r.row_digest || fit != r.row_name) return fail("chain-verdict row digest or fit mismatch");
         chain = true;
-        if (r.status.state != CalibrationState::Refused)
-          r.status = passed ? CalibrationStatus{CalibrationState::Calibrated, ""}
-                            : CalibrationStatus{CalibrationState::Refused, "chain: " + reason};
+        std::get<Coverage>(key) = Coverage::Both;
+        std::get<Chain>(key) = fit != r.row_name ? Chain::Mismatch : passed ? Chain::Pass : Chain::Fail;
+        if (row != r.row_digest) std::get<Digests>(key) = Digests::RowMismatch;
+        if (!passed) reasons.chain = "chain: " + reason;
       } else {
         std::size_t matches = 0;
         for (const auto& spec : r.specs)
           if (spec.name == fit) ++matches;
-        if (matches != 1) return fail("verdict must name exactly one recorded fit");
-        verdict = true;
-        r.row_name = fit;
+        if (matches != 1 || fit != r.row_name) std::get<Fit>(key) = Fit::Other;
+        sweep_seen = true;
         r.row_digest = row;
-        r.status = passed ? CalibrationStatus{CalibrationState::ChainOwed, "chain verdict owed"}
-                          : CalibrationStatus{CalibrationState::Refused, "sweep: " + reason};
+        std::get<Sweep>(key) = passed ? Sweep::Pass : Sweep::Fail;
+        if (!passed) reasons.sweep = "sweep: " + reason;
       }
       continue;
     } else if (kind == "refused") {
@@ -566,13 +645,15 @@ std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view t
       f.get("rule", [&](std::string_view v) { return parse_rule(v) && (x.rule = std::string(v), true); });
       f.get("found", str(&x.found));
       if (const std::string e = f.finish(); !e.empty()) return fail(e);
-      r.status = {CalibrationState::Refused, x.rule + ": " + x.found};
+      std::get<Guard>(key) = Guard::Refused;
+      reasons.guard = x.rule + ": " + x.found;
       r.refused = std::move(x);
       refused = true;
       continue;
     } else if (kind == "run") {
       if (run) return fail("a second run line");
       f.get("run_id", str(&r.run_id));
+      if (r.version == 3) f.get("publish", str(&r.row_name));
       f.get("device_class", [&](std::string_view v) { return parse_class(v, &r.device_class); });
       run = true;
     } else if (kind == "spec") {
@@ -676,24 +757,60 @@ std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view t
     if (const std::string e = f.finish(); !e.empty()) return fail(e);
   }
   const auto fail = [&](const std::string& w) {
-    if (error) *error = w;
+    reasons.syntax = w;
     return std::nullopt;
   };
   if (!versioned) return fail("an empty artifact");
-  if (!ended) return fail("no end line after " + std::to_string(r.points.size()) + " points: the artifact is incomplete");
+  if (!ended) reasons.syntax = "no end line after " + std::to_string(r.points.size()) + " points: the artifact is incomplete";
+  if (!ended && (r.version < 3 || r.specs.empty())) return std::nullopt;
   if (r.specs.empty()) return fail("no spec line");
+  if (r.version == 3 && r.row_name != r.specs.front().name) return fail("publishable fit must be the first spec");
+  if (r.version < 3) legacy_notes(r, key, reasons);
+  std::get<Seal>(key) = ended ? Seal::Sealed : Seal::Prefix;
   return r;
 }
 
-std::optional<CalibrationArtifact> read_calibration_artifact(const std::string& path, std::string* error) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) {
-    if (error) *error = "the artifact does not open";
-    return std::nullopt;
+struct Reading {
+  std::optional<CalibrationArtifact> artifact;
+  CalibrationStatus status;
+  std::string error;
+
+  std::optional<CalibrationArtifact> take(std::string* why) && {
+    if (why && !artifact) *why = error;
+    return std::move(artifact);
   }
+};
+
+Reading read_records(std::string_view text, std::string io_error = {}) {
+  verdict::Key key{};
+  verdict::Reasons reasons;
+  reasons.syntax = std::move(io_error);
+  auto a = reasons.syntax.empty() ? parse_records(text, key, reasons) : std::nullopt;
+  auto status = verdict::decide(key, reasons);
+  if (status.state == CalibrationState::Unreadable) return {std::nullopt, status, status.reason};
+  if (std::get<verdict::Seal>(key) != verdict::Seal::Sealed) return {std::nullopt, status, reasons.syntax};
+  a->status = status;
+  return {std::move(a), status, {}};
+}
+
+Reading read_file(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return read_records({}, "the artifact does not open");
   std::ostringstream text;
   text << in.rdbuf();
-  return parse_calibration_artifact(text.str(), error);
+  return read_records(text.str());
+}
+
+}  // namespace
+
+CalibrationStatus calibration_status(const std::string& path) { return read_file(path).status; }
+
+std::optional<CalibrationArtifact> read_calibration_artifact(const std::string& path, std::string* error) {
+  return read_file(path).take(error);
+}
+
+std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view text, std::string* error) {
+  return read_records(text).take(error);
 }
 
 namespace {
@@ -756,11 +873,11 @@ CostCalibration refit_calibration(const CalibrationArtifact& a, const std::strin
       why = "point " + std::to_string(i) + " (" + a.points[i].shape + ") " + c;
   if (!why.empty()) return refused_refit(rebuilt.run_id, a.points.size(), why);
   auto fit = calibrate_cost(a.points, rebuilt);
-  if (a.version < 3 || fit.refused) return fit;
-  if (!a.row_digest.empty() && name != a.row_name) return as_comparison(std::move(fit));
-  if (a.status.state != CalibrationState::Calibrated)
+  if (fit.refused) return fit;
+  if (a.version == 3 && name != a.row_name) return as_comparison(std::move(fit));
+  if (!a.status.allow_numerical_claim)
     withhold_calibration(fit, a.status.reason);
-  else if (a.row_digest != calibration_row_digest(fit.envelope))
+  else if (a.version == 3 && a.row_digest != calibration_row_digest(fit.envelope))
     withhold_calibration(fit, "refitted row digest differs from the checked row");
   return fit;
 }

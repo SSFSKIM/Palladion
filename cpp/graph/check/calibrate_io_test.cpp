@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "calibrate_filter_fit.h"
+#include "calibrate_io_decision.h"
 
 namespace palladion::graph::check {
 namespace {
@@ -176,6 +177,8 @@ void expect_status(const TempFile& f, CalibrationState expected, int code, const
 
 std::string legacy(std::string s, int version) {
   s.replace(0, s.find('\n'), "palladion-calibration-artifact " + std::to_string(version));
+  if (const auto publish = s.find(" publish="); publish != std::string::npos)
+    s.erase(publish, s.find('\n', publish) - publish);
   const auto at = s.find("pending run_id=");
   s.erase(at, s.find('\n', at) + 1 - at);
   return s;
@@ -283,6 +286,12 @@ TEST(CalibrateIo, SealedSweepAwaitsItsIndependentRowVerdict) {
     return s;
   };
   const auto sweep = whole.substr(0, c + 1);
+  auto comparison_pair = pair;
+  for (auto at = comparison_pair.find(" fit="); at != std::string::npos; at = comparison_pair.find(" fit=", at + 1))
+    comparison_pair.replace(at + 5, specs.front().name.size(), specs.back().name);
+  bad(seal + comparison_pair, "publishable fit");
+  std::ofstream(file.path) << seal + comparison_pair;
+  expect_status(file, CalibrationState::Unreadable, 2, "unreadable");
   bad(sweep + edit(chain, "digest=blake3:"), "sweep digest");
   bad(sweep + edit(chain, "row=blake3:"), "row digest");
   bad(sweep + edit(chain, "run_id="), "run id");
@@ -319,6 +328,104 @@ TEST(CalibrateIo, SealedSweepAwaitsItsIndependentRowVerdict) {
   }
   std::ofstream(file.path) << whole.substr(0, whole.size() - 2);
   expect_status(file, CalibrationState::Unreadable, 2, "unreadable");
+}
+
+// The reader's key is the single source of dimensions; adding a type or a value before Count
+// grows the product. The structured bindings also force a decision about each new dimension.
+template <std::size_t I = 0, class Visit>
+void each_key(verdict::Key& key, const Visit& visit) {
+  if constexpr (I == std::tuple_size_v<verdict::Key>) {
+    visit(key);
+  } else {
+    using T = std::tuple_element_t<I, verdict::Key>;
+    for (int n = 0; n < int(T::Count); ++n) {
+      std::get<I>(key) = T(n);
+      each_key<I + 1>(key, visit);
+    }
+  }
+}
+
+TEST(CalibrateIo, OnlyOneCellOfTheDecisionMatrixReleasesACheckedRow) {
+  using namespace verdict;
+  using S = CalibrationState;
+  Key key{};
+  std::size_t tested = 0, accepted = 0;
+  each_key(key, [&](const Key& input) {
+    const auto [version, seal, sweep, coverage, chain, fit, digests, guard] = input;
+    const auto actual = decide(input, {});
+    ++tested;
+    accepted += actual.state == S::Calibrated;
+    // Generate the legal record histories independently. Every other combination is unreadable.
+    S expected = S::Unreadable;
+    bool numerical = false;
+    const bool none = coverage == Coverage::None && chain == Chain::Absent;
+    const bool guarded = guard == Guard::Refused;
+    if (digests == Digests::Match && fit == Fit::Publishable && chain != Chain::Mismatch) {
+      if (version != Version::V3 && seal == Seal::Sealed && none && (!guarded || version == Version::V2)) {
+        expected = S::Legacy;
+        numerical = !guarded && (sweep == Sweep::Absent || sweep == Sweep::Pass);
+      }
+      if (version == Version::V3 && sweep == Sweep::Absent && none) {
+        if (seal == Seal::Prefix && !guarded) expected = S::Pending;
+        if (seal == Seal::Sealed) expected = guarded ? S::Refused : S::Pending;
+      }
+      if (version == Version::V3 && seal == Seal::Sealed && (sweep == Sweep::Pass || sweep == Sweep::Fail) &&
+          (coverage == Coverage::Both || (coverage == Coverage::Overcharge && chain == Chain::Absent))) {
+        if (guarded || sweep == Sweep::Fail || chain == Chain::Fail) expected = S::Refused;
+        else if (chain == Chain::Absent) expected = S::ChainOwed;
+        else if (chain == Chain::Pass) expected = S::Calibrated;
+        numerical = expected == S::Calibrated;
+      }
+    }
+    EXPECT_EQ(actual.state, expected) << ::testing::PrintToString(input);
+    EXPECT_EQ(actual.allow_numerical_claim, numerical) << ::testing::PrintToString(input);
+  });
+  EXPECT_EQ(accepted, 1u);
+  std::printf("verdict decision table: %zu combinations, %zu calibrated\n", tested, accepted);
+}
+
+TEST(CalibrateIo, OnlyAValidUnsealedPrefixIsPendingAndItCannotRefit) {
+  const auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  const auto whole = format_calibration_artifact(specs, filter_sweep());
+  const TempFile f;
+  for (const auto stop : {"point index=0 ", "point index=1 ", "pending run_id=", "end points="}) {
+    std::ofstream(f.path) << whole.substr(0, whole.find(stop));
+    expect_status(f, CalibrationState::Pending, 4, "pending");
+    EXPECT_FALSE(read_calibration_artifact(f.path));
+  }
+  std::ofstream(f.path) << whole.substr(0, whole.find("point index=1 ")) << "point index=wrong\n";
+  expect_status(f, CalibrationState::Unreadable, 2, "unreadable");
+}
+
+TEST(CalibrateIo, LegacyStatusKeepsTheGuardAndLegacyNotesCanOnlyWithholdNumericalRefits) {
+  const auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  const auto whole = format_calibration_artifact(specs, filter_sweep());
+  const TempFile file;
+  for (int version : {1, 2}) {
+    const auto old = legacy(whole, version);
+    const std::string pending = "# note calibrate-filter row verdict: pending\n";
+    const std::string passed = "# note calibrate-filter row verdict: passed\n";
+    const std::string failed = "# note calibrate-filter row verdict: failed\n";
+    const std::string failure = "# note calibrate-filter row failed: pass 1 FAIL (a)\n";
+    for (const auto& notes : {pending, pending + failed, failure, pending + failure + passed, pending + passed}) {
+      std::ofstream(file.path) << old << notes;
+      expect_status(file, CalibrationState::Legacy, 5, "legacy");
+      const auto a = read_calibration_artifact(file.path);
+      ASSERT_TRUE(a);
+      const auto expected = notes == pending + passed ? Cost::Provenance::Calibrated : Cost::Provenance::Provisional;
+      EXPECT_EQ(refit_calibration(*a, specs.front().name, specs.front().spec).provenance, expected) << notes;
+      ::testing::internal::CaptureStdout();
+      const auto fits = refit_filter_artifact(*a);
+      ::testing::internal::GetCapturedStdout();
+      EXPECT_EQ(fits.front().second.provenance, expected) << notes;
+    }
+  }
+  std::ofstream(file.path) << legacy(whole, 2) << "refused when=after rule=R2 found=second%20job\n";
+  expect_status(file, CalibrationState::Legacy, 5, "legacy");
+  EXPECT_NE(calibration_status(file.path).reason.find("R2: second job"), std::string::npos);
+  const auto a = read_calibration_artifact(file.path);
+  ASSERT_TRUE(a && a->refused);
+  EXPECT_TRUE(refit_calibration(*a, specs.front().name, specs.front().spec).refused);
 }
 
 TEST(CalibrateIo, AFailedProductionChainWithholdsTheRowButNotTheSitting) {
