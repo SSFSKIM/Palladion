@@ -348,8 +348,9 @@ inline constexpr std::string_view kTexels = "texels";
 /// what an earlier chunk wrote is kept. Chunks never change a byte: a pass that writes partials per chunk declares its
 /// combine, a later template of the fragment that reads them (handed the chunk count). An extent of 0 is no chunk: the
 /// pass is not emitted and charged nothing. It may have none only where every slot it writes is covered by a
-/// complementary set (Fragment::complements) with a member that has chunks this frame; any other pass at an extent of
-/// 0, one with a combine included, is refused by name when lowered (L5.chunks). An axis whose combine would
+/// complementary set (Fragment::complements) with a member emitted this frame (it has chunks and its repeat axis at
+/// least one repetition); any other pass at an extent of 0, one with a combine included, is refused by name when
+/// lowered (L5.chunks). An axis whose combine would
 /// depend on the number of chunks (a tree of floating-point partials) writes its partials per `finest` units, taking
 /// `finest` from a shape parameter so it is in the node's key, and then no cut changes a byte. Phase 2's cut by sample
 /// count is this declaration with samples as the axis.

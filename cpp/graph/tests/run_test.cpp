@@ -454,6 +454,41 @@ void register_run_kinds(Registry& r) {
     add(r, std::move(i));
     line(r, "t.zc.fused", {"t.zc.fused"});
   }
+  // t.zc.steps: a composite (it spans the preset's shutter steps) with no input, `a`, `b`: "a" and "b", repeated per
+  // step and cut on their own axes (finest 1; 1 us and 10 us a unit), a complementary set over own scratch; "out",
+  // uncut, writes the output, independently of them.
+  {
+    NodeKind k;
+    k.id = "t.zc.steps";
+    k.stage = Stage::Frame;
+    k.conversion = Conversion::Composite;
+    k.output = fixed(display());
+    k.params = {u32("a"), u32("b")};
+    r.add_kind(k);
+    Implementation i = impl("t.zc.steps", "t.zc.steps", "", rgba, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("scratch")};
+      f.passes = {pass("a", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC)}, Axis::Step),
+                  pass("b", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC)}, Axis::Step),
+                  pass("out", gpu::PassKind::Compute, {use(SlotRef::output(), W, kC)})};
+      for (std::size_t t = 0; t < 2; ++t) {
+        f.passes[t].cost = Cost{Cost::Fs::fs(1'000'000'000), Cost::Fs::fs(10'000'000'000), {}};
+        f.passes[t].cut = CutAxis{t ? "b" : "a", 1, std::nullopt};
+      }
+      f.passes[2].cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+      f.complements = {{{0, 1}, {SlotRef::own(0)}, false}};
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.slots = {64};
+      z.counts = {{"a", c.nodes[0]->params[0].u, std::nullopt}, {"b", c.nodes[0]->params[1].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.zc.steps", {"t.zc.steps"});
+  }
   // t.pairids: `in`, `simple`, `complex`, with ids: two passes, cut on their own axes (finest 1; 1 us and 10 us a
   // unit), declared a complementary set over the output and, where demanded, the ids: a list of tiles split between
   // two kinds of work that together write the picture and its ids whole (as C12 N4's separate 2D overlay would).
@@ -1923,6 +1958,33 @@ TEST(ZeroChunks, AComplementarySetWhoseMembersAllHaveNoChunksIsRefusedByName) {
     EXPECT_EQ(some->instance().units.size(), answer == Answer::Publish ? 2u : 1u) << some->instance().print();
     for (const Unit& u : some->instance().units) EXPECT_EQ(check_unit(u, w.cls), "");
   }
+}
+
+// The member that has chunks must also be emitted: a set repeated per step, at 0 shutter steps (a composite spans the
+// preset's), emits no member, so its member with chunks writes nothing and the one with none is refused by name
+// (t.zc.steps at 0 and 1 units). At one step it lowers, the other member's chunk writing the scratch.
+TEST(ZeroChunks, AMemberWithChunksButNoRepetitionAuthorizesNoEmptyMember) {
+  Runs w;
+  const auto graph = [&] {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef x = b.add("t.zc.steps", {Value::u32(0), Value::u32(1)});
+    b.picture(x);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(x)}}));
+    return built(b.build());
+  };
+  const auto instantiate_at = [&](std::uint32_t steps) {
+    const Graph g = graph();
+    const ResolvedPreset pr = w.preset({{"dispatch_ns", 330'000}}, steps);
+    const Planned p = plan_of(g, pr, w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    return p.plan ? instantiate(w.context(g, p.canonical, *p.plan, pr, res)) : Instantiated{};
+  };
+  named(instantiate_at(0), {"L5.chunks", "t.zc.steps", "'a'", "own slot 0 'scratch'", "repeat 0 times"});
+  const Instantiated one = instantiate_at(1);
+  ASSERT_TRUE(one.instance) << one.error;
+  EXPECT_EQ(accesses_of(one.instance->units.back(), "t.zc.steps", 1, "scratch"), std::vector<gpu::Access>{gpu::Access::Write});
+  EXPECT_EQ(check_unit(one.instance->units.back(), w.cls), "");
 }
 
 // Charged nothing: a member with no chunks emits no site, so no fixed term and no run is charged for it, and the

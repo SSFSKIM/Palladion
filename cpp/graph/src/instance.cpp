@@ -1934,7 +1934,8 @@ class Build {
   /// before any pass of the work is emitted, from the fragment's declarations and this frame's extents alone, never
   /// from what the unit emits or holds (no slot's state, use order or carry is consulted): a pass
   /// with no chunks writes nothing, so it may have none only where every slot it writes is a slot of a complementary
-  /// set (Fragment::complements) it is a member of, and another member of that set has chunks this frame. The set is
+  /// set (Fragment::complements) it is a member of, and another member of that set is emitted this frame: has chunks and
+  /// is repeated at least once, by the counts the emission uses (`chunks_of`, `count_of`). The set is
   /// one full writer by its declaration, product and root slots included; the graph does not verify that the members
   /// cover the slots (the node's sizes asserts it, per frame). Everything else is refused, failing closed:
   ///   - a cut with a combine: a combine at a count of 0 is not built, because no kind has one;
@@ -1942,8 +1943,8 @@ class Build {
   ///     of it by an initializer or another pass with no chunks, or carried in. Modelling those exactly is left out,
   ///     because no kind needs them at an extent of 0.
   /// A later consumer that needs one extends this deliberately.
-  template <class ChunksOf>
-  std::string zero_chunks(std::uint32_t w, const ChunksOf& chunks_of) const {
+  template <class ChunksOf, class CountOf>
+  std::string zero_chunks(std::uint32_t w, const ChunksOf& chunks_of, const CountOf& count_of) const {
     const Work& work = I_.works[w];
     const Fragment& f = *work.fragment;
     for (std::size_t t = 0; t < f.passes.size() && t < work.cuts.size(); ++t) {
@@ -1953,7 +1954,8 @@ class Build {
                                std::to_string(t) + " '" + pt.name + "' is cut on '" + pt.cut->extent +
                                "', whose extent is 0 this frame, so it has no chunks";
       const std::string tail = "; a pass lowers to no chunk only where every slot it writes is a slot of a "
-                               "complementary set (Fragment::complements) with a member that has chunks";
+                               "complementary set (Fragment::complements) with a member that is emitted (has chunks "
+                               "and repeats)";
       // The slots it declares it writes, by name, for each refusal.
       std::string declared;
       for (const UseTemplate& ut : pt.uses)
@@ -1982,11 +1984,19 @@ class Build {
                  ", so with no chunks it is unwritten" + tail;
       }
       if (set) {
-        bool other = false;
-        for (std::uint32_t m : f.complements[*set].members) other = other || (m != t && chunks_of(m) != 0);
-        if (!other)
+        bool chunked = false, emitted = false;
+        for (std::uint32_t m : f.complements[*set].members) {
+          if (m == t || chunks_of(m) == 0) continue;
+          chunked = true;
+          emitted = emitted || count_of(f.passes[m].repeat) != 0;
+        }
+        if (!chunked)
           return head + ": every member of complementary set " + std::to_string(*set) +
                  " has no chunks this frame, so its slots, " + declared + ", are unwritten" + tail;
+        if (!emitted)
+          return head + ": the members of complementary set " + std::to_string(*set) +
+                 " that have chunks repeat 0 times this frame (their axis has no repetition), so none is emitted and "
+                 "its slots, " + declared + ", are unwritten" + tail;
       }
     }
     return {};
@@ -2147,7 +2157,7 @@ class Build {
         const PassCut& c = work.cuts[t];
         return c.extent / c.most + (c.extent % c.most != 0);  // no wrap near 2^64
       };
-      if (std::string e = zero_chunks(w, chunks_of); !e.empty()) {
+      if (std::string e = zero_chunks(w, chunks_of, count_of); !e.empty()) {
         a.error = std::move(e);
         a.refusal = Refusal{Refusal::Kind::Defect, work.node};
         return;
