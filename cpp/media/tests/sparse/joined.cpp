@@ -1,7 +1,7 @@
 // PDL -> Hybrid64 -> one-step composite -> RGBA8Unorm -> NV12 buffer.
 // No dense Y5, linear or RGBA allocation on an edit. Test-only, no daemon.
 #include "output.h"
-#include "file.h"
+#include "chunks.h"
 #include "source.h"
 #include "palladion/perf/pdl.h"
 #include "palladion/shaders/pld_overlay2d_shaders.h"
@@ -168,41 +168,53 @@ void file_pair(Device& d,U height) {
     const std::array<const pq::Frame*,5> original{&a,&b,&moved,&off,&a};
     const std::array<const pq::Frame*,5> revision{&a,&b,&b,&off,&a};
     Bytes previousMiddle;
+    const auto root = std::filesystem::path(tk::artifacts());
+    if (kernels) ASSERT_FALSE(root.empty());
+    Parts parts;
     for (bool revised : {false,true}) {
         SCOPED_TRACE(::testing::Message() << height << " revised=" << revised);
         const auto& sequence = revised ? revision : original;
-        std::string path;
-        std::unique_ptr<media::ChildProcess> pipe;
-        if (kernels) {
-            auto root = tk::artifacts();
-            ASSERT_FALSE(root.empty());
-            path = root+"/mvt-"+std::to_string(height)+(revised ? "-revision.mkv" : "-original.mkv");
-            std::string error;
-            pipe = encoder(path,w,height,error);
-            ASSERT_TRUE(pipe) << error;
-        }
+        auto name = "mvt-"+std::to_string(height)+(revised ? "-revision" : "-original");
+        auto path = (root/(name+".mkv")).string();
         B readback = revised ? 0 : bytes;
-        for (U i=0; i<sequence.size(); ++i) {
-            const auto& frame = *sequence[i];
-            auto p = pq::decide(a,pinned,frame,d.facts().limits.maxTextureExtent);
-            ASSERT_TRUE(p);
-            ASSERT_EQ(p->dirty.empty(),i==0 || i==4);
-            Held patch;
-            if (!p->dirty.empty()) {
-                auto strip = pq::override_tiles(builder,*p,pinned,frame.list);
-                ASSERT_NO_FATAL_FAILURE(read_picture(d,strip,patch));
-                ASSERT_EQ(patch->bytes().size(),384*p->dirty.size());
-                readback += patch->bytes().size();
-            }
+        U written = 0;
+        for (U j=0;j<parts.size();++j) {
+            // Same live immutable inputs at every position of this cut,
+            // same fixed conversion and codec. Never persist pointers as
+            // keys: this is a controlled edit, not cross-job key discovery.
+            if (revised && std::equal(original.begin()+cuts[j],original.begin()+cuts[j+1],
+                                      revision.begin()+cuts[j])) continue;
+            parts[j] = name+"-part-"+std::to_string(j)+".mkv";
+            std::unique_ptr<media::ChildProcess> pipe;
             if (kernels) {
-                auto data = stage(w,height,base->bytes(),p->dirty,patch ? patch->bytes() : PlaneBytes{});
-                patch.reset(); // only the pipe's own contiguous vector goes into the queue
-                ASSERT_TRUE(pipe->write(std::move(data))) << pipe->diagnostics();
+                std::string error;
+                pipe = encoder((root/parts[j]).string(),w,height,error);
+                ASSERT_TRUE(pipe) << error;
             }
+            for (U i=cuts[j]; i<cuts[j+1]; ++i) {
+                const auto& frame = *sequence[i];
+                auto p = pq::decide(a,pinned,frame,d.facts().limits.maxTextureExtent);
+                ASSERT_TRUE(p);
+                ASSERT_EQ(p->dirty.empty(),i==0 || i==4);
+                Held patch;
+                if (!p->dirty.empty()) {
+                    auto strip = pq::override_tiles(builder,*p,pinned,frame.list);
+                    ASSERT_NO_FATAL_FAILURE(read_picture(d,strip,patch));
+                    ASSERT_EQ(patch->bytes().size(),384*p->dirty.size());
+                    readback += patch->bytes().size();
+                }
+                if (kernels) {
+                    auto data = stage(w,height,base->bytes(),p->dirty,patch ? patch->bytes() : PlaneBytes{});
+                    patch.reset(); // only the pipe's own contiguous vector goes into the queue
+                    ASSERT_TRUE(pipe->write(std::move(data))) << pipe->diagnostics();
+                }
+                ++written;
+            }
+            if (kernels) ASSERT_TRUE(pipe->close()) << pipe->diagnostics();
         }
+        ASSERT_EQ(written,revised ? 2u : 5u);
         if (!kernels) continue;
-        ASSERT_TRUE(pipe->close()) << pipe->diagnostics();
-        pipe.reset();
+        ASSERT_NO_FATAL_FAILURE(assemble(root,parts,name));
 
         // No verification raster or decoder inside the candidate's delivery.
         Bytes expected;
@@ -223,7 +235,7 @@ void file_pair(Device& d,U height) {
         }
         ASSERT_NO_FATAL_FAILURE(verify_file(path,w,height,expected));
         std::cout << "FFV1 " << height << " revised=" << revised << " held=" << baseCharge
-                  << " readback=" << readback << " pipe=" << expected.size()
+                  << " readback=" << readback << " pipe=" << written*bytes
                   << " file=" << std::filesystem::file_size(path) << '\n';
     }
     base.reset();
