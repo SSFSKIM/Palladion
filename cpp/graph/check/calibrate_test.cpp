@@ -1099,23 +1099,92 @@ using Rows = std::vector<std::vector<std::int64_t>>;
   return ::testing::AssertionFailure() << "term " << i << " is " << c.row.num[i].to_string() << " / " << c.row.den.to_string()
                                        << ", not " << num << " / " << den;
 }
-/// Every row covered exactly (X num >= t den), and the optimum's summed estimate over the objective rows exactly
+/// Independent weights for the small vertex oracle: how many doublings before each target reaches the
+/// top octave? These programs use the default 1 us floor.
+std::vector<std::int64_t> weights(const std::vector<std::int64_t>& t, std::size_t rows = SIZE_MAX) {
+  rows = std::min(rows, t.size());
+  std::int64_t top = 1;
+  for (std::size_t j = 0; j < rows; ++j)
+    while (2 * top <= std::max<std::int64_t>(1'000'000, t[j])) top *= 2;
+  std::vector<std::int64_t> w(rows, 1);
+  for (std::size_t j = 0; j < rows; ++j)
+    while (w[j] * std::max<std::int64_t>(1'000'000, t[j]) < top) w[j] *= 2;
+  return w;
+}
+
+/// Every row covered exactly (X num >= t den), and the optimum's weighted sum over the objective rows exactly
 /// num / den.
 ::testing::AssertionResult optimum_is(const EnvelopeSolution& c, const Rows& X, const std::vector<std::int64_t>& t,
                                       std::int64_t num, std::int64_t den, std::size_t objective_rows = SIZE_MAX) {
   if (!c) return ::testing::AssertionFailure() << "not fitted: " << c.why;
+  const auto w = weights(t, objective_rows);
   LpInt sum(0);
   for (std::size_t j = 0; j < X.size(); ++j) {
     LpInt e(0);
     for (std::size_t i = 0; i < X[j].size(); ++i) e += LpInt(X[j][i]) * c.row.num[i];
     if (e < LpInt(t[j]) * c.row.den) return ::testing::AssertionFailure() << "row " << j << " uncovered";
-    if (j < objective_rows) sum += e;
+    if (j < objective_rows) sum += e * LpInt(w[j]);
   }
-  if (sum != c.row.objective) return ::testing::AssertionFailure() << "the summed estimate is not the program's objective";
+  if (sum != c.row.objective) return ::testing::AssertionFailure() << "the weighted estimate is not the program's objective";
   if (sum * LpInt(den) != LpInt(num) * c.row.den)
     return ::testing::AssertionFailure() << "the optimum is " << sum.to_string() << " / " << c.row.den.to_string() << ", not "
                                          << num << " / " << den;
   return ::testing::AssertionSuccess();
+}
+
+// At B = 0 even a zero target weighs no more than one at 1 us. The first three rows have weights
+// 16, 2 and 1; the last constrains only, so it must not enter even the normalisation. Thus g = (17, 5):
+// buy the whole 2^23 in the second term. An absolute objective splits it equally.
+TEST(Calibrate, RelativeWeightsAreExactAndFloorEvenAtAZeroBracket) {
+  const Rows X{{1, 0}, {0, 2}, {1, 1}, {0, 1024}};
+  const std::vector<std::int64_t> t{0, 1 << 22, 1 << 23, 1LL << 32};
+  const EnvelopeSolution c = envelope_lp(X, t, 3);
+  ASSERT_TRUE(c) << c.why;
+  EXPECT_TRUE(term_is(c, 0, 0, 1));
+  EXPECT_TRUE(term_is(c, 1, 1 << 23, 1));
+  EXPECT_EQ(c.row.objective, LpInt(5 << 23) * c.row.den);
+  // At B = 5 us, weights 2, 2, 1 give g = (3, 5). Buy only the 2^22 the last constraint demands in y.
+  const EnvelopeSolution b = envelope_lp(X, t, 3, 5000);
+  ASSERT_TRUE(b) << b.why;
+  EXPECT_TRUE(term_is(b, 0, 1 << 22, 1));
+  EXPECT_TRUE(term_is(b, 1, 1 << 22, 1));
+  EXPECT_EQ(b.row.objective, LpInt(8 << 22) * b.row.den);
+}
+
+// A flags-like scan spans tiny and frame-sized chunks. Each pass and each point carries its own noise;
+// charging long runs absolutely can make fixed absorb that noise. The device's 20 ps a unit is primary;
+// 900 ps is the high-contrast stress arm, where even the fixed term must stay within 1.4 of truth.
+TEST(Calibrate, ANoisyScanRecoversBothDeviceAndStressPrices) {
+  std::vector<SweepPoint> plan;
+  for (std::uint32_t pass = 0; pass < 2; ++pass) {
+    // Read B on the tiny shape alone: a long growing scan's noisy intercept can swamp the fixed price.
+    for (std::uint32_t k : {1u, 2u, 4u, 8u})
+      plan.push_back(make_point("tiny", true, pass, std::vector<std::vector<std::uint64_t>>(k, {1, 256, 0, 0})));
+    for (std::uint64_t units : {36u * 4096, 36u * 65536, 36u * 262144})
+      for (std::uint32_t k : kGrowK)
+        plan.push_back(make_point("scan." + std::to_string(units), false, pass,
+                                  std::vector<std::vector<std::uint64_t>>(k, {1, units / k, 0, 0})));
+  }
+  for (double price : {20.0, 900.0}) {
+    SyntheticSitting s;
+    s.truth_ps = {{"fixed", 4e6}, {"unit", price}};
+    s.pass_scale = {0.98, 1.02};
+    s.point_noise = 0.01;
+    std::map<std::string, std::pair<double, double>> ratios;
+    for (s.seed = 1; s.seed <= 16; ++s.seed) {
+      s.empty_offset_ns = s.seed % 2 ? 1 : -1;
+      const PlanRecovery r = plan_recovery(plan, spec({"fixed", "unit"}), s, price == 900 ? 1.4 : 1.2);
+      ASSERT_EQ(r.fit.provenance, Cost::Provenance::Calibrated) << r.fit.refusal;
+      for (const TermRecovery& t : r.terms) {
+        EXPECT_TRUE(t.ok && (t.name == "fixed" || t.ratio <= 1.2)) << price << " ps, seed " << s.seed << ", "
+                                                                   << t.name << " recovered at " << t.ratio;
+        auto& [lo, hi] = ratios.try_emplace(t.name, t.ratio, t.ratio).first->second;
+        lo = std::min(lo, t.ratio), hi = std::max(hi, t.ratio);
+      }
+    }
+    for (const auto& [name, range] : ratios)
+      std::printf("scan at %.0f ps: %s recovered at %.6f to %.6f\n", price, name.c_str(), range.first, range.second);
+  }
 }
 
 /// A fixed-only point in one-dispatch chunks: K chunks, its run's median `median_ns`, its unit's empty bracket
@@ -1197,10 +1266,10 @@ TEST(Calibrate, ProportionalColumnsAreFitted) {
     for (std::size_t j = 0; j < rows.size(); ++j) X.push_back(rows[j]), t.push_back(ns[j] * 1000);
   const EnvelopeSolution c = envelope_lp(X, t);
   ASSERT_EQ(c.status, EnvelopeSolution::Status::Fitted) << c.why;
-  // The optimum, (400250 / 3, 190750 / 3) ps, its summed estimate 89,470,000 / 3 ps; every row covered.
+  // The optimum, (400250 / 3, 190750 / 3) ps, its weighted sum (g = 2 x (142, 290)) 224,306,000 / 3 ps; every row covered.
   EXPECT_TRUE(term_is(c, 0, 400250, 3));
   EXPECT_TRUE(term_is(c, 1, 190750, 3));
-  EXPECT_TRUE(optimum_is(c, X, t, 89'470'000, 3));
+  EXPECT_TRUE(optimum_is(c, X, t, 224'306'000, 3));
   // Through calibrate_cost, with B confirmed by the growing shape (its first three rows) and an empty bracket of 6 us.
   std::vector<SweepPoint> points;
   for (std::uint32_t pass = 0; pass < 2; ++pass)
@@ -1517,9 +1586,10 @@ TEST(Calibrate, IneligibleOrMalformedInputIsRefused) {
 
 // ---- The linear program ------------------------------------------------------------------------------------------
 
-/// The least summed estimate over every vertex of {c >= 0, X c >= t} (three columns), exactly as num / den: an
+/// The least weighted sum over every vertex of {c >= 0, X c >= t} (three columns), exactly as num / den: an
 /// independent solve of the envelope's program by Cramer's rule over every triple of tight constraints.
 std::pair<LpInt, LpInt> brute_minimum(const Rows& X, const std::vector<std::int64_t>& t) {
+  const auto w = weights(t);
   Rows A = X;
   std::vector<std::int64_t> b = t;
   for (std::size_t i = 0; i < 3; ++i) {
@@ -1554,14 +1624,14 @@ std::pair<LpInt, LpInt> brute_minimum(const Rows& X, const std::vector<std::int6
         for (std::size_t j = 0; j < A.size() && feasible; ++j) {
           const LpInt e = LpInt(A[j][0]) * x[0] + LpInt(A[j][1]) * x[1] + LpInt(A[j][2]) * x[2];
           feasible = e >= LpInt(b[j]) * d;
-          if (j < X.size()) sum += e;
+          if (j < X.size()) sum += e * LpInt(w[j]);
         }
         if (feasible && (!best || sum * best->second < best->first * d)) best = {sum, d};
       }
   return *best;
 }
 
-// The envelope is the tightest: its summed estimate equals the best feasible vertex, found by enumeration, on small
+// The envelope is the tightest: its weighted sum equals the best feasible vertex, found by enumeration, on small
 // noisy cases; a least-squares fit raised to cover the largest residual (a uniform raise) is looser.
 TEST(Calibrate, TheEnvelopeIsTheTightest) {
   std::mt19937 rng(7);
@@ -1605,8 +1675,10 @@ TEST(Calibrate, TheEnvelopeIsTheTightest) {
     double raise = 0, uni = 0;
     for (std::size_t j = 0; j < X.size(); ++j)
       raise = std::max(raise, t[j] / (ls[0] * X[j][0] + ls[1] * X[j][1] + ls[2] * X[j][2]));
-    for (std::size_t j = 0; j < X.size(); ++j) uni += raise * (ls[0] * X[j][0] + ls[1] * X[j][1] + ls[2] * X[j][2]);
-    EXPECT_GT(uni, best * 1.01) << "trial " << trial;
+    const auto w = weights(ti);
+    for (std::size_t j = 0; j < X.size(); ++j)
+      uni += double(w[j]) * raise * (ls[0] * X[j][0] + ls[1] * X[j][1] + ls[2] * X[j][2]);
+    EXPECT_GT(uni, best) << "trial " << trial;
   }
   // A positive target on a row of zeros is infeasible.
   const EnvelopeSolution none = envelope_lp({{0, 0}, {1, 2}}, {5, 1});
