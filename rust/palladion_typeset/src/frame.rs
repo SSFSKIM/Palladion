@@ -414,14 +414,28 @@ mod tests {
         p.winding(at) != 0
     }
 
+    /// The parts' contours in the layout's order, relative to the first part: what an
+    /// assembly is drawn with unless TeX builds it from a recipe.
+    fn parts_merged(parts: &[RawItem]) -> Path {
+        let [_, _, _, _, e0, f0] = parts[0].transform;
+        Path::concat(parts.iter().map(|p| {
+            let [a, b, c, d, e, f] = p.transform;
+            (path(&p.ink), [a, b, c, d, e - e0, f - f0])
+        }))
+    }
+
     #[test]
     fn an_assembly_fills_the_union_of_its_parts() {
         // the merged outline, sampled on a grid over its bounds (offset so that no sample
-        // lies on an edge the parts share), against the union of the parts' own fills
+        // lies on an edge the parts share), against the union of the parts' own fills; a
+        // delimiter TeX builds from a recipe is drawn from TeX's pieces instead (below)
         for tex in CONSTRUCTS {
             let found = assemblies(tex);
             assert!(!found.is_empty(), "{tex}: no assembly");
             for (merged, parts) in found {
+                if *path(&merged.ink) != parts_merged(&parts) {
+                    continue;
+                }
                 let one = bez(path(&merged.ink), merged.transform);
                 let each: Vec<BezPath> = parts.iter().map(|p| bez(path(&p.ink), p.transform)).collect();
                 for p in &each {
@@ -453,15 +467,47 @@ mod tests {
             let again = assemblies(tex);
             for ((merged, parts), (merged2, _)) in first.iter().zip(&again) {
                 let [_, _, _, _, e0, f0] = parts[0].transform;
-                let want = Path::concat(parts.iter().map(|p| {
-                    let [a, b, c, d, e, f] = p.transform;
-                    (path(&p.ink), [a, b, c, d, e - e0, f - f0])
-                }));
-                assert_eq!(path(&merged.ink), &want, "{tex}");
+                let recipe = parts[0].run_text.chars().next().and_then(crate::cm::recipe);
+                if recipe.is_none() {
+                    assert_eq!(path(&merged.ink), &parts_merged(parts), "{tex}");
+                }
                 assert_eq!(path(&merged.ink), path(&merged2.ink), "{tex}");
                 assert_eq!(merged.transform, [1.0, 0.0, 0.0, 1.0, e0, f0], "{tex}");
             }
         }
+    }
+
+    #[test]
+    fn a_tex_delimiter_is_drawn_from_its_recipe_top_first() {
+        // a stretched delimiter that TeX builds from cmex10's recipe is TeX's pieces: whole
+        // repeats, the top piece first (as the DVI sets them), spanning what the face's
+        // parts span
+        let mut drawn = 0;
+        for tex in CONSTRUCTS {
+            for (merged, parts) in assemblies(tex) {
+                let Some(ch) = parts[0].run_text.chars().next() else { continue };
+                let Some(r) = crate::cm::recipe(ch) else { continue };
+                let p = path(&merged.ink);
+                if ch == '√' && *p == parts_merged(&parts) {
+                    continue; // the layout grows a radical to any height, not in whole repeats
+                }
+                drawn += 1;
+                let scale = parts[0].transform[0];
+                let o = crate::cm::outline;
+                let contours = p.verbs.iter().filter(|&&v| v == outline::MOVE).count();
+                let fixed: usize = [r.top, r.mid, r.bot].into_iter().flatten().map(|i| o(i).contours()).sum();
+                let per = o(r.rep).contours() * if r.mid.is_some() { 2 } else { 1 };
+                assert!(contours >= fixed && (contours - fixed) % per == 0, "{tex}: {contours} contours");
+                let (x, _) = o(r.top.unwrap_or(r.rep)).first_point();
+                let dx = parts[0].transform[4] - merged.transform[4];
+                assert!((f64::from(p.points[0]) - (x * scale + dx)).abs() < 1e-5, "{tex}: starts elsewhere");
+                let ink = |p: &Path, t: [f64; 6]| p.bounds_through(t).expect(tex);
+                let [_, y0, _, y1] = ink(p, merged.transform);
+                let union = parts.iter().map(|q| ink(path(&q.ink), q.transform)).fold([f64::MAX, f64::MIN], |u, b| [u[0].min(b[1]), u[1].max(b[3])]);
+                assert!((y0 - union[0]).abs() < 0.03 && (y1 - union[1]).abs() < 0.03, "{tex}: spans {y0}..{y1}, parts {union:?}");
+            }
+        }
+        assert!(drawn >= 10, "{drawn} delimiters drawn from recipes");
     }
 
     #[test]

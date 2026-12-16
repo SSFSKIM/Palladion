@@ -102,6 +102,18 @@ fn table() -> &'static Table {
     })
 }
 
+impl Outline {
+    /// Its number of contours.
+    pub(crate) fn contours(&self) -> usize {
+        self.verbs.iter().filter(|&&v| v == MOVE).count()
+    }
+
+    /// Its first point, in em.
+    pub(crate) fn first_point(&self) -> (f64, f64) {
+        (f64::from(self.points[0]) / 1000.0, f64::from(self.points[1]) / 1000.0)
+    }
+}
+
 pub(crate) fn outline(i: usize) -> &'static Outline {
     &table().outlines[i]
 }
