@@ -38,16 +38,21 @@ timeout = 90
 # node's artifacts (so a job that times out keeps it) and printed after pytest's. pytest runs on
 # pytest-xdist's workers (-n auto: one per CPU, or the machine's test_workers in ci/hosts.toml),
 # each with a daemon runtime directory of its own (the root conftest.py).
+#
+# The hosted check runs it in shards (ci/hosts.toml ci_lanes): ctest through tools/lib/shard.py and
+# pytest's --shard take the shard's slice of each suite ($PALLADION_GATE_SHARD of _SHARDS, which only
+# the gate sets), and every other run is the whole suite.
 name = "unit"
 hosts = ["mac", "linux"]
 needs = ["build"]
 run = '''l="$PALLADION_ARTIFACTS/ctest.log"; ct=""; c=0
 if [ "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)" -ge 8 ]; then
-  ctest --preset release -LE gpu > "$l" 2>&1 & ct=$!
+  tools/lib/py tools/lib/shard.py ctest --preset release -LE gpu > "$l" 2>&1 & ct=$!
 else
-  ctest --preset release -LE gpu > "$l" 2>&1 || c=$?
+  tools/lib/py tools/lib/shard.py ctest --preset release -LE gpu > "$l" 2>&1 || c=$?
 fi
-p=0; PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q -n auto || p=$?
+p=0; PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q -n auto \
+  ${PALLADION_GATE_SHARDS:+--shard "$PALLADION_GATE_SHARD/$PALLADION_GATE_SHARDS"} || p=$?
 if [ -n "$ct" ]; then wait "$ct" || c=$?; fi
 echo "--- ctest:"; cat "$l"
 w=0; test "$p" != 0 || tools/gate ci-workflow --check || w=$?
@@ -58,7 +63,7 @@ groups = ["premerge"]
 name = "unit-sanitize"
 hosts = ["mac", "linux"]
 needs = ["build-sanitize"]
-run = "ctest --preset sanitize -LE gpu"
+run = "tools/lib/py tools/lib/shard.py ctest --preset sanitize -LE gpu"  # a hosted shard's slice, as `unit`'s
 groups = ["premerge"]
 
 [[job]]

@@ -200,6 +200,15 @@ class PresenceMixin:
             stack.extend(n.children)
         return out
 
+    def _nodes_at(self, item, handle):
+        """Draw what the handle names at this item, never its future state."""
+        lens = self.__dict__.get("lens")
+        if lens is not None:
+            return lens.at(item, handle).nodes
+        from palladion.mobject.handle import family_nodes
+
+        return family_nodes([handle], type(item).__name__)
+
     def presence(self) -> None:
         """AD5's presence and paint slots (see the module's docstring). The scene-list
         model's verdicts are computed for every scene (`listpresence.verdicts`, C3 AD17)
@@ -294,7 +303,7 @@ class PresenceMixin:
             took an owner's slot takes the same. Named difference: Manim's clean-up
             `scene.add` draws the target again on top of everything, while here a target
             drawn inside an owner keeps its owner's place in the paint order."""
-            src = family_nodes([source], type(item).__name__) if source is not None else []
+            src = self._nodes_at(item, source) if source is not None else []
             if not src:
                 return None, None
             n = src[0]
@@ -304,7 +313,7 @@ class PresenceMixin:
 
         def introduce(h, item: Item, iv, which: str, order: int, source=None) -> None:
             slot, band = slot_of(source, item)
-            for top in family_nodes([h], type(item).__name__):
+            for top in self._nodes_at(item, h):
                 if top.parent is None or top.parent is self.core.root:
                     if slot is not None:  # a morph's target takes its source's rank, as Manim's `Scene.replace`
                         place(top, slot, item, iv, which, order)
@@ -350,7 +359,7 @@ class PresenceMixin:
             return True
 
         def remove(h, item: Item, iv, order: int, which: str = "end") -> None:
-            for top in family_nodes([h], type(item).__name__):
+            for top in self._nodes_at(item, h):
                 for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
                     add(n, _Event(0.0, iv, which, item, order))  # return of the owner brings none of it
                     removed.add(id(n))
@@ -376,7 +385,7 @@ class PresenceMixin:
                     ("in", "end", end_iv, end_order, [h for h, _ in of(item, "introduces_at_end")]),
                     ("out", "end", end_iv, end_order, of(item, "removes"))):
                 for h in hs:
-                    for n in family_nodes([h], type(item).__name__):
+                    for n in self._nodes_at(item, h):
                         if n.parent is None or n.parent is self.core.root:
                             changes_of.setdefault(id(n), []).append((kind, self.item_of[id(iv)], edge, order))
                         elif kind == "in":  # a member brought on brings its top owner on as a frame
@@ -412,7 +421,7 @@ class PresenceMixin:
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
             for h, source in of(item, "replaces"):  # the source leaves as the handle takes its slot
                 # a source drawn inside an owner leaves alone; the handle takes the owner's slot
-                src = family_nodes([source], type(item).__name__)
+                src = self._nodes_at(item, source)
                 ids = {id(n) for n in src}
                 for n in src:
                     if n.parent is not None and n.parent is not self.core.root and id(n.parent) not in ids:
@@ -440,13 +449,13 @@ class PresenceMixin:
             for h, source in of(item, "introduces_at_end"):
                 group = self.item_of.get(id(end_iv))
                 if end_iv is not self.intervals.get(id(item)) and group is not None:  # a cleanup deferred
-                    for n in family_nodes([h], type(item).__name__):
+                    for n in self._nodes_at(item, h):
                         deferred.setdefault(id(n), []).append((item, group))
                 introduce(h, item, end_iv, "end", end_order, source)
             for h in of(item, "removes"):
                 remove(h, item, end_iv, end_order)
             for h, how in of(item, "places"):
-                for n in family_nodes([h], type(item).__name__):
+                for n in self._nodes_at(item, h):
                     while n.parent is not None and n.parent is not self.core.root:
                         n = n.parent
                     place_again(n, "top" if how == "front" else "back", item, start_iv, "start", start_order)
@@ -454,8 +463,8 @@ class PresenceMixin:
             for h, how in of(item, "places_at_end"):  # a clean-up's `scene.add` of a node on screen
                 if at_end is None:  # what the item brings on at its end
                     at_end = {id(n) for h2, _ in of(item, "introduces_at_end")
-                              for n in family_nodes([h2], type(item).__name__)}
-                for n in family_nodes([h], type(item).__name__):
+                              for n in self._nodes_at(item, h2)}
+                for n in self._nodes_at(item, h):
                     if n.parent is not None and n.parent is not self.core.root:
                         continue  # drawn inside an owner: it keeps the owner's place (a named difference)
                     if id(n) not in at_end and not on_screen_at(n, end_iv, end_order):
@@ -540,8 +549,6 @@ class PresenceMixin:
         The order at each boundary is the model's, with each node the model does not name
         that a play brings on put after the node whose slot it takes (`after`: a morph's
         source, a part's outermost owner), else on top; `arm.write_order` writes it."""
-        from palladion.mobject.handle import family_nodes
-
         from .listpresence import _leaves as leaves
 
         root = self.core.root
@@ -558,7 +565,7 @@ class PresenceMixin:
             got = set()
             for it in items:
                 for _, source in self.replacements.of(it):
-                    for n in family_nodes([source], type(it).__name__):
+                    for n in self._nodes_at(it, source):
                         if n.parent is root:
                             got.add(id(n))
             return got
@@ -629,9 +636,9 @@ class PresenceMixin:
             for stand, source in self.replacements.of(it):  # the compile's one frozen answer (`replacements`)
                 if stand is None or source is None:
                     continue
-                for top in family_nodes([stand], type(it).__name__):
+                for top in self._nodes_at(it, stand):
                     if top.parent is root and id(top) not in after:
-                        stood.setdefault(id(top), [n for n in family_nodes([source], type(it).__name__)
+                        stood.setdefault(id(top), [n for n in self._nodes_at(it, source)
                                                    if n.parent is root])
         at_step: dict = {}  # (id(item), edge) -> the first step on that edge
         for k, s in enumerate(model.steps):

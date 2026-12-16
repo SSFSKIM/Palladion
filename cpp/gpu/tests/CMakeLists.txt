@@ -13,7 +13,7 @@ target_compile_options(pld_gpu_core_test PRIVATE ${_pld_gpu_prefix_map})
 # The symbolic checker: a model of what each API's dependencies mean (sync_model.*, ported from cpp/rhi's, not linked),
 # judging what each lowering records over seeded random scenarios.
 # It also judges the battery's mutation arm's generated graphs (battery/differential.cpp), hence the battery's library.
-pld_test(pld_gpu_symcheck_test SOURCES symcheck_test.cpp sync_model.cpp battery/differential.cpp
+pld_test(pld_gpu_symcheck_test SOURCES symcheck_test.cpp symcheck_witness.cpp sync_model.cpp battery/differential.cpp
   DEPS pld_gpu_testkit pld_gpu_battery_shaders)
 target_compile_options(pld_gpu_symcheck_test PRIVATE ${_pld_gpu_prefix_map})
 
@@ -37,7 +37,8 @@ set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp batter
 add_executable(pld_gpu_battery
   battery/basics_test.cpp battery/differential.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp
   battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp battery/hang_test.cpp battery/sched_test.cpp
-  battery/vk_copy_order_test.cpp ${_pld_gpu_battery_m3} "${_classic_h}")
+  battery/vk_copy_order_test.cpp battery/verdicts.cpp symcheck_witness.cpp sync_model.cpp ${_pld_gpu_battery_m3}
+  "${_classic_h}")
 target_include_directories(pld_gpu_battery PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/battery/include")
 # Vulkan structures are initialised as {sType} with the rest zeroed.
 set_source_files_properties(battery/validation_test.cpp battery/vk_copy_order_test.cpp
@@ -88,10 +89,11 @@ target_compile_options(pld_gpu_battery_graphs_test PRIVATE ${_pld_gpu_prefix_map
 # The battery's flows on the CPU (no GPU; ctests in unit and unit-sanitize): M3's cases and the differential
 # generator's run on a trace device of each class whose submissions complete on their own (testkit's executors
 # trace-apple and trace-vulkan), so their recordings, submissions, refusals, outcomes, hooks and memory are exercised
-# before a GPU's time is spent; nothing a kernel would compute is checked there. flow_main.cpp forces a trace executor:
+# before a GPU's time is spent; nothing a kernel would compute is checked there; and the battery's verdicts
+# (battery/verdicts.h) on figures devices gave. flow_main.cpp forces a trace executor:
 # this binary never opens a GPU.
 add_executable(pld_gpu_battery_flow battery/flow_main.cpp battery/differential.cpp battery/differential_test.cpp
-  battery/testkit_test.cpp ${_pld_gpu_battery_m3})
+  battery/testkit_test.cpp battery/verdicts.cpp battery/verdicts_test.cpp ${_pld_gpu_battery_m3})
 target_compile_options(pld_gpu_battery_flow PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
 target_link_libraries(pld_gpu_battery_flow PRIVATE pld_gpu_testkit pld_gpu_battery_shaders GTest::gtest)
 foreach(_cls apple vulkan)

@@ -1,0 +1,55 @@
+{
+  "project": "calcab-u5c05-curve-sketching",
+  "scene": "S11_FourShapes",
+  "scope": "Full visual shot from the owner's AP Calculus AB chapter: the C11 math panel's development shot for the plot slot (perf/c11/panel/manifest.json). Not a clip of the concatenated film.",
+  "origin": {
+    "directory_in_reference_set": "calcab-u5c05-curve-sketching/source/",
+    "chapter": "https://media.opencognita.org/videos/calc-ab/calcab-u5c05-curve-sketching.mp4",
+    "producer_revision": "9f70e02",
+    "manim_ce_image_pin": "0.20.1",
+    "entry": "scenes.py:805-888",
+    "dependencies": "style.py:20-22,29,35-36,61-69,232-307; storyboard.md:115-123; audio/durations.json:12",
+    "sha256": {
+      "scenes.py": "9947303b4945ef36045d833c8af1ec377e4d52ea299daf0b411777b6cd0cacdd",
+      "style.py": "18035c20f86f060a62c3af77136bd49acdc175ecc86b0ff2c42483b6666874be",
+      "storyboard.md": "c437e7513f24485d78e0f9f803ec87417c88643fcbe62532a17343ed2aa4dccf",
+      "audio/durations.json": "67f07799302da3847329b25735dd237c4f9289928234a37f392dd2f88c07ee9b",
+      "media/videos/scenes/1080p30/S11_FourShapes.mp4": "7dab7b49bf398450f76711520881d2f02c53426d9f6311c79e7ea20d721cb014"
+    }
+  },
+  "fps": 30,
+  "frames": 1584,
+  "size": [1920, 1080],
+  "nominal_seconds": 52.8,
+  "reference_stream_seconds": 52.799674,
+  "features": [
+    "Axes drawn by Create at Manim's lag ratio of 1 (axis lines, then ticks one by one); the y axis at 0.28 opacity, no origin ticks",
+    "The cubic and its typeset formula draw together; two sign lines Write glyph by glyph, then fade",
+    "Four cards (a smooth 40-point arc over two typeset sign lines) fade in with a downward shift, one per sentence, then pulse in a lagged Indicate",
+    "Four translucent highlights under the curve (z -1), each with a rounded box drawn around its card in the narration's order (cards 1, 2, 3, 0)",
+    "Three cuts in a lagged Create, lagged box pulses, one fade of all 18 handles, then a black hold",
+    "Twelve narration-cue holds of 4 to 144 frames, and the 9-frame closing hold"
+  ],
+  "edit": {
+    "change": "HIGHLIGHT_OPACITY = 0.55 to HIGHLIGHT_OPACITY = 0.8 in scene.py",
+    "intent": "Make the four stretch highlights read more strongly against the curve, without retiming or moving anything.",
+    "measured": "Frames 1006-1574 change (569 positions; the edit keeps 456 of the 814 distinct frame keys and adds 358). Frames 0-1005 and the closing hold 1575-1583 keep their keys. Frame 1006 is the first highlight's zero-length first frame: its frame key changes. At 1080p pld-exact and pld-tier0 hybrid64 each give identical float images across versions at 1006, different images at 1007."
+  },
+  "alignment": {
+    "reference_method": "CPU decode of the reference movie with FFmpeg, zero-based frame numbers. The port is rendered on the CPU only: pld-overlay-pdl, then pld-exact (exact area coverage), at 1920x1080 for full frames and 480x270 for every frame. The movie's I-frames mark Manim's partial movie files, one per play or wait. Changes: luma area-averaged to 480x270, frames with more than 3 cells changing by more than 12 levels (test_four_shapes.py).",
+    "checks": [
+      "The narration clock (style.schedule, 15 sentences over 51.04 s, plus Manim CE's frame accounting) puts all 31 plays and waits at the movie's 31 I-frames, and the shot at 1584 frames.",
+      "Every one of the 1584 frames at 480x270: mean absolute luma error 0.090 levels, largest 0.226 (frame 1354, during the box pulses). Of the 611 frames where the reference moves, none matches a reference frame one or two away better by more than 0.05 levels.",
+      "Every sixth frame at 1080p (264 frames): PSNR 35.4 dB at worst (frame 1356), mean 40.8 dB; the inked area (any channel above 40) overlaps the reference's at 0.908 or more (intersection over union) on every frame with more than 100 inked pixels. The fade's tail at frame 1566 has 35 such pixels against the port's 9. Most of the residual is edge antialiasing and the movie's 4:2:0 chroma.",
+      "Frame 1450 at 1080p: the four box centrelines lie within 0.05 px of the reference horizontally and 0.55 px inside it vertically; the three cuts within 0.02 px; the formula, f' > 0 and f'' > 0 ink boxes equal the reference's within one pixel (255x59, 103x40, 112-113x40).",
+      "The highlights lie under the x axis, the axis under the curve and the curve under the cuts, as in the reference.",
+      "perf/c11/render_quality.py on positions 250, 942, 1030 and 1450 at 1080p: the tier-0 CPU modes against exact area give 66.3-68.8 dB (hybrid64), 62.1-64.9 dB (mask64) and 66.8-68.6 dB (analytic)."
+    ]
+  },
+  "limitations": [
+    "Silent. Narration drives the source timing; the cue times are the producer's word-count schedule, computed in the script. No audio or external media is required.",
+    "While a typeset glyph's border is being written its partial outline differs from the reference's (another outline start and segmentation); the filled glyphs match. Card boxes are 1.1 px shorter at 1080p.",
+    "The producer's clearance checks (guard_fades, assert_scene_clear) draw nothing and are not ported.",
+    "Validation compared CPU exact-area renders with the decoded H.264 movie. It is not pixel parity, and it does not exercise the GPU path, the encoder or the frame cache."
+  ]
+}
