@@ -45,6 +45,12 @@ void overcharge_check(const CalibrateFilterConfig&, CalibrateFilterResult&) {}
 
 }  // namespace
 
+std::string filter_dispatch_refusal(const RunTime& t) {
+  if (t.dispatches != 1 || !t.measured_ns || *t.measured_ns <= kDispatchNsCeiling) return {};
+  return "one filter dispatch measured " + std::to_string(*t.measured_ns) + " ns, above dispatch_ns's ceiling of " +
+         std::to_string(kDispatchNsCeiling / 1'000'000) + " ms";
+}
+
 CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilterConfig& cfg) {
   CalibrateFilterResult out;
   gpu::Device& dev = *base.device;
@@ -99,6 +105,8 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   std::optional<KeepAwake> awake;
   if (dev.deviceClass() == gpu::DeviceClass::AppleTile) awake.emplace(dev, base.settle);
   std::vector<std::uint64_t> handovers;
+  // Never retry a dispatch over the ceiling, not even in warm-up. Leave an interrupted sweep incomplete.
+  std::string ceiling;
   const auto report_handovers = [&] {
     if (handovers.empty()) {
       if (awake) note("calibrate-filter hand-over samples=0 median_ns=na min_ns=na max_ns=na");
@@ -159,6 +167,14 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
             x.error = name + ": expected the hand-over and seven commits in one measured submission";
           else if (t.handover_ns) handovers.push_back(*t.handover_ns);
           else if (arm != Arm::Preflight) x.error = name + ": unanswered hand-over pair";
+          if (!out.measured) return;
+          for (const auto& interval : t.runs) {
+            if (!select(interval)) continue;
+            if (const auto why = filter_dispatch_refusal(interval); !why.empty()) {
+              x.error = ceiling = name + ": " + why;
+              ADD_FAILURE() << "calibrate-filter: refused: " << ceiling;
+            }
+          }
         }
       };
       const Outcome o = execute(k->exec, r);
@@ -252,6 +268,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
                     cfg.warmup_ms));
     }
   }
+  if (!ceiling.empty()) return out;
   // Truly cold (reported only): no filler. Compare to its matching warm point once pass 1 exists.
   std::function<void()> cold_report;
   if (!cfg.preflight_only && !cfg.split.empty() && !cfg.split_k.empty() && !cfg.radii.empty()) {
@@ -344,6 +361,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     }
   }
   const auto measure = [&](const std::string& shape, bool growing, std::uint32_t radius, const ChunkRun& c, std::uint32_t pass) {
+    if (!ceiling.empty()) return;
     const ChunkKernels* k = kernels_for(radius, c.chunks);
     if (!k) return;
     SweepPoint p = measure_point(dev, once_for(k, c, name_of(shape, c.chunks, "pass" + std::to_string(pass))),
@@ -386,6 +404,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
           measure(split_name(width, height, radius), false, radius, ChunkRun{k, width, height / k}, pass);
         }
     }
+  if (!ceiling.empty()) return out;
   production_chain_check(base, cfg, out);
   report_handovers();
   // Seal the sweep before the report-only pair submits any GPU work. Even a hang there must leave a

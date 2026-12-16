@@ -29,6 +29,7 @@
 #include "exact.h"
 #include "salt.h"
 #include "calibrate_filter.h"
+#include "chunk_runs.h"
 #include "calibrate_filter_fit.h"
 #include "palladion/graph/check/calibrate_io.h"
 #include "stamp_gaps.h"
@@ -665,7 +666,27 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   EXPECT_TRUE(r.fits.empty());
 }
 
-// The filter's sitting plan passes the plan check (calibrate.h, plan_recovery) before it meets a device: its 134 points
+TEST(CalibrateFilter, DispatchCeilingIsNotARunCeiling) {
+  RunTime t;
+  t.chunks = t.dispatches = 1;
+  t.measured_ns = 25'000'000;
+  EXPECT_TRUE(filter_dispatch_refusal(t).empty());
+  t.measured_ns = 25'000'001;
+  EXPECT_NE(filter_dispatch_refusal(t).find("25 ms"), std::string::npos);
+  t.chunks = t.dispatches = 2;
+  EXPECT_TRUE(filter_dispatch_refusal(t).empty());
+}
+
+TEST_P(Trace, CalibrationRefusesTheDispatchCeilingByName) {
+  std::string error;
+  const auto k = chunk_kernels(ex_, {"g.run.filter", 4}, 1, &error, RunCosts::Sweep);
+  ASSERT_TRUE(k.exec.pipelines) << error;
+  const auto too_high = chunk_rows_ceiling(k, 3840) + 1;
+  EXPECT_FALSE(chunk_run(k, {1, 3840, too_high}, "over", ChunkBrackets::Once, &error).build);
+  EXPECT_NE(error.find("25 ms"), std::string::npos) << error;
+}
+
+// The filter's sitting plan passes the plan check (calibrate.h, plan_recovery) before it meets a device: its 158 points
 // built by the arm itself (shapes, K, radii, declared D, recorded counts, brackets), given times from a known row
 // (fixed 8 us, taps 0.05 ns, texels 0.2 ns, depth 0.14 us; B 6 us). Noise-free, the final row is exactly the truth x 1.10, rounded
 // up. Perturbed as a sitting is (each pass's work within +-2%, the empty bracket 1 ns off B, whole-ns medians, fixed
@@ -678,7 +699,22 @@ TEST_P(Trace, CalibrateFilterPlanRecoversAKnownRow) {
   ::testing::internal::CaptureStdout();
   const CalibrateFilterResult r = calibrate_filter_arm(ex_, CalibrateFilterConfig{});
   ::testing::internal::GetCapturedStdout();
-  ASSERT_EQ(r.points.size(), 134u);
+  ASSERT_EQ(r.points.size(), 158u);
+  for (std::uint32_t pass : {0u, 1u}) {
+    bool whole = false, deep = false;
+    for (const auto& pt : r.points) {
+      if (pt.pass != pass) continue;
+      if (pt.shape == "split.3840x2160.r4" && pt.chunks == 1) {
+        ASSERT_EQ(pt.chunk_columns.size(), 1u);
+        EXPECT_EQ(pt.columns.at(2).second, 680'140'800u);
+        EXPECT_EQ(pt.columns.at(3).second, 8'294'400u);
+        whole = true;
+      }
+      if (pt.chunks == 128 && pt.chunk_dispatches == std::vector<std::uint32_t>(128, 1)) deep = true;
+    }
+    EXPECT_TRUE(whole) << pass;
+    EXPECT_TRUE(deep) << pass;
+  }
   std::vector<SweepPoint> plan = r.points;
   for (SweepPoint& p : plan) {
     ASSERT_EQ(p.refusal, "") << p.shape;

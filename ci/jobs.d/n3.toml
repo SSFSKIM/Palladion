@@ -193,7 +193,7 @@ timeout = 30
 [[job]]
 # On demand, timed (no group: `tools/gate run graph-cost-calibrate-filter`): GraphCost.CalibrateFilter alone
 # (cpp/graph/check/calibrate_filter.h). Inside tools/measure: validate both submission forms, then warm up,
-# cold arm, keep-awake preflight (50 samples), then two passes of 67 points each, seven judged executions
+# cold arm, keep-awake preflight (50 samples), then two passes of 79 points each, seven judged executions
 # per point after one warm-up. An unbracketed filler precedes each measured submission, whose hand-over,
 # empty and filter pairs plus g.encode take seven commits. The two-segment submission pair is report only.
 # The points and diagnostic notes go to calibrate-filter-points.txt before fitting. Through run_calibrate_filter.sh,

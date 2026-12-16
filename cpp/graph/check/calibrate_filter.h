@@ -21,12 +21,12 @@
 //            were 151 to 214, 240 and 522 us. At radius 3 and 0, from the same slopes (about 2.5 us + 0.145 us a tap
 //            a pixel, a chunk), about 120 us (9.7 us a chunk) and about 38 us (2.8).
 //   and at radius 1, 2 and 4 (10, 26 and 82 taps a pixel)
-//   growing  K equal chunks of 1920 x 16 and 2560 x 8 (30,720 and 20,480 pixels), K = 1, 4, 12, 36: ordinary points
+//   growing  K equal chunks of 1920 x 16 and 2560 x 8 (30,720 and 20,480 pixels), K = 1, 4, 12, 36, 128: ordinary points
 //            whose slope across K carries every term (their intercepts spread too wide to read B); K = 1 is the
-//            one-dispatch run the single check needs (eleven a pass with the tiny shape's five)
-//   split    the sizes graph-cost renders, 2560 x 1440 and 3840 x 2160, each split K = 4, 12, 36 ways (360/120/40 and
+//            one-dispatch run the single check needs (seventeen a pass with the tiny and whole shapes)
+//   split    the sizes graph-cost renders, 2560 x 1440 and 3840 x 2160, each whole and split K = 4, 12, 36 ways (360/120/40 and
 //            540/180/60 rows a chunk): the fixed term against the volume terms at a fixed total
-// 67 points a pass, 134 in all, each 1 warm-up and 7 judged executions. Before pass 0 the heaviest run
+// 79 points a pass, 158 in all, each 1 warm-up and 7 judged executions. Before pass 0 the heaviest run
 // warms the device until two successive medians agree within kWarmupAgreement, bounded at warmup_ms. The
 // cold arm idles cold_idle_ms and times one mid-size run (reported against its later warm median). On Apple,
 // 50 executions of a tight point must then pass judge_preflight. Neither control arm enters the fit.
@@ -65,9 +65,9 @@ struct CalibrateFilterConfig {
   std::vector<std::uint32_t> tiny_k{1, 2, 4, 8, 12};
   std::vector<std::uint32_t> tiny_radii{0, 1, 2, 3, 4};
   std::vector<std::pair<std::uint32_t, std::uint32_t>> growing{{1920, 16}, {2560, 8}};  // a chunk's width x rows
-  std::vector<std::uint32_t> growing_k{1, 4, 12, 36};
+  std::vector<std::uint32_t> growing_k{1, 4, 12, 36, 128};
   std::vector<std::pair<std::uint32_t, std::uint32_t>> split{{2560, 1440}, {3840, 2160}};  // the raster
-  std::vector<std::uint32_t> split_k{4, 12, 36};
+  std::vector<std::uint32_t> split_k{1, 4, 12, 36};
   std::uint32_t passes = 2;
   std::uint32_t warmup_ms = 2000;     // the warm-up's bound
   std::uint32_t cold_idle_ms = 5000;  // the cold arm's idle (where the device measures; else none)
@@ -90,6 +90,9 @@ inline std::size_t planned_points(const CalibrateFilterConfig& cfg) {
          ((cfg.tiny ? cfg.tiny_radii.size() * cfg.tiny_k.size() : 0) +
           cfg.radii.size() * (cfg.growing.size() * cfg.growing_k.size() + cfg.split.size() * cfg.split_k.size()));
 }
+
+/// Single-dispatch ceiling on the raw filter bracket; a K-chunk run is not a single dispatch.
+std::string filter_dispatch_refusal(const RunTime& t);
 
 /// Measures the sweep and fits it, printing every point (its raw samples too) and both fits' lines. Every point must
 /// be measured (none refused): a refusal fails the arm by name. Under validation, or on a device that is not hardware,
