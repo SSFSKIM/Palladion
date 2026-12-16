@@ -10,7 +10,8 @@ counts of the two parts, and `pairs_at`, for each aligned pair in Manim's order,
 of its source end among the source part's glyphs and of its target end among the target
 part's (matched by centre after `begin()`: a repeated copy stands where its original
 does), and whether each end is a faded copy (fill alpha 0 after `begin()`). Its glyph
-outlines are LaTeX's, not the typesetting library's: a test compares the paint.
+outlines are LaTeX's, not the typesetting library's, so the points are not kept (`style`
+and `after_style` are): a test compares the paint.
 
     ~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/v5_transform_after_write_typeset.py
 
@@ -57,6 +58,10 @@ def _index(m, glyphs) -> int:
 
 
 def pairing(case: dict) -> dict:
+    """CE's `TransformFromCopy(p, q)` is `Transform(q, p)` run from its end: the drawn
+    mobject is the target part `q`, whose glyphs (the recorded units, in order) stand where
+    `p`'s padded copy (`target_copy`, faded repeats added) puts them at the start. A pair's
+    target end is its own glyph of `q`; its source end is the glyph of `p` its copy repeats."""
     objs = run_program(case["steps"], Namespace(), manim.ManimColor, lambda step, v: None)
     sa, sb = objs["p"].family_members_with_points(), objs["q"].family_members_with_points()
     anim = objs["f"]
@@ -64,10 +69,13 @@ def pairing(case: dict) -> dict:
     scene.add(objs["l1"])
     anim._setup_scene(scene)
     anim.begin()
+    if anim.mobject is not objs["q"]:
+        sys.exit("TransformFromCopy no longer draws its target part: the pairing below reads the wrong ends")
     pairs = []
-    for z in anim.get_all_families_zipped():
-        s, t = z[0], z[-1]
-        pairs.append([_index(s, sa), bool(s.get_fill_opacity() == 0), _index(t, sb), bool(t.get_fill_opacity() == 0)])
+    for m, c in zip(anim.mobject.family_members_with_points(), anim.target_copy.family_members_with_points(),
+                    strict=True):
+        target = next(k for k, g in enumerate(sb) if g is m)
+        pairs.append([_index(c, sa), bool(c.get_fill_opacity() == 0), target, False])
     return {"glyphs": [len(sa), len(sb)], "pairs_at": pairs}
 
 
@@ -76,7 +84,8 @@ if __name__ == "__main__":
 
     with tempfile.TemporaryDirectory() as media:
         manim.config.media_dir = media
-        rows = [{**record(**c), **pairing(c)} for c in CASES]
+        rows = [{**{k: v for k, v in record(**c).items() if k not in ("points", "after_points")}, **pairing(c)}
+                for c in CASES]
         if any(r["glyphs"] != [3, 5] for r in rows):
             sys.exit(f"the parts are not three glyphs and five: {[r['glyphs'] for r in rows]}")
         out = write("v5_transform_after_write_typeset", rows, __file__)

@@ -13,12 +13,15 @@ import os
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from palladion.ir import schema_fb as fb
 from palladion.mobject import using_measure_provider
 from palladion.timeline import Scene, Sequential, Wait
 from palladion.timeline.tests.wiremodel import Model
+
+from . import golden
 
 
 @pytest.fixture(scope="module")
@@ -138,24 +141,55 @@ def test_a_typeset_morph_builds_through_the_daemon(case, release, tmp_path) -> N
             assert source[:3] == pytest.approx(red) and target[:3] == pytest.approx((1.0, 1.0, 1.0))
 
 
-@pytest.mark.parametrize("arc", [1.5707963267948966, -1.0471975511965976], ids=["pi / 2", "-pi / 3"])
-def test_a_copy_of_a_written_equations_part_into_more_glyphs_along_an_arc_builds(arc, release, tmp_path) -> None:
-    """The owner's S10 and S13 shape: `Write(l1)`, then `TransformFromCopy(l1[4], l2[2],
-    path_arc=...)`, three glyphs into five. Manim repeats source glyphs as faded copies, so
-    the morph's opacity reads each end's paint, which the `Write` changed on the way to its
-    authored value; the morph takes the value the `Write` leaves (it was refused: "Write
-    changes the fill_opacity of <TexGlyph ...>"), and the package morphs glyphs into
-    glyphs, one morph per target glyph. Manim's frames of the shape are
-    `v5_transform_after_write_typeset`'s (C3 V5)."""
-    from palladion import DOWN, MathTex, TransformFromCopy, Write, runner
+_AFTER_WRITE = golden.load("v5_transform_after_write_typeset")
+
+
+def _copy_after_write(arc: float) -> Scene:
+    """The owner's S10 and S13 shape (`v5_transform_after_write_typeset`'s steps): `Write(l1)`,
+    then `TransformFromCopy(l1[4], l2[2], path_arc=arc)`, three glyphs into five."""
+    from palladion import DOWN, MathTex, TransformFromCopy, Write
 
     l1 = MathTex("a", "+", "b", "=", "xyz")
     l2 = MathTex("y", "=", "abcde").shift(2 * DOWN)
     assert (len(l1[4].family_members_with_points()), len(l2[2].family_members_with_points())) == (3, 5)
     scene = Scene(fps=30)
-    scene.timeline = Sequential(Write(l1), TransformFromCopy(l1[4], l2[2], path_arc=arc), Wait(1 / 30))
+    scene.timeline = Sequential(Write(l1, key="w"), TransformFromCopy(l1[4], l2[2], path_arc=arc, key="m"),
+                                Wait(1 / 30))
+    return scene
+
+
+@pytest.mark.parametrize("case", _AFTER_WRITE, ids=lambda c: c["name"])
+def test_a_copy_of_a_written_equations_part_into_more_glyphs_along_an_arc_builds_and_draws_manims_alpha(
+        case, release, tmp_path) -> None:
+    """Manim repeats two source glyphs as faded copies, so the morph's opacity reads each
+    end's paint, which the `Write` changed on the way to its authored value; the morph takes
+    the value the `Write` leaves (it was refused: "Write changes the fill_opacity of
+    <TexGlyph ...>"). The package the run built morphs glyphs into glyphs, one morph per
+    target glyph, each end's fill baked at the authored 1; and the alpha drawn, the morph
+    node's opacity times the baked fill between its ends, is Manim's for each pair at each
+    frame (two faded copies coming on as the rate, three glyphs at 1), compared as a set
+    per frame (the glyph outlines, LaTeX's in Manim, are not)."""
+    from palladion import runner
+    from palladion.rate import smooth
+
+    arc = case["steps"][-1][-1]["path_arc"]
+    assert case["before_frames"] == [30] and case["frames"] == 30 and case["rate_func"] == "smooth"
     out = tmp_path / "out"
-    status = runner.run(scene, ["--build", "--out", str(out)], script=tmp_path / "cell.py")
+    status = runner.run(_copy_after_write(arc), ["--build", "--out", str(out)], script=tmp_path / "cell.py")
     assert status == runner.EXIT_OK, json.loads((out / "report.json").read_text())
     morphs = _built(out / "cell.pldn")
-    assert len(morphs) == 5 and {(s, t) for s, t, _, _ in morphs} == {(fb.NodeKind.Glyph, fb.NodeKind.Glyph)}
+    assert len(morphs) == case["pairs"] and {(s, t) for s, t, _, _ in morphs} == {(fb.NodeKind.Glyph,) * 2}
+    for _, _, source, target in morphs:  # fill opacity at the morph's start and end: the authored 1
+        assert source[3] == 1.0 and target[3] == 1.0, (source, target)
+    model = Model(_copy_after_write(arc).to_wire())
+    want = golden.decode(case["style"])  # frames x pairs x 9: fill RGBA, stroke RGBA, width
+    for k in range(case["frames"]):
+        a = float(smooth(k / case["frames"]))
+        drawn = []
+        for i in range(case["pairs"]):
+            node = model.node(f"m.morph.{i}")
+            opacity = model.base.get((node, fb.PropertyId.Opacity), (1.0,))
+            for clip in model.clips(node, fb.PropertyId.Opacity):
+                opacity = model.clip_value(clip, k / case["frames"], opacity)
+            drawn.append(min(max(opacity[0], 0.0), 1.0) * ((1 - a) * 1.0 + a * 1.0))
+        np.testing.assert_allclose(sorted(drawn), sorted(want[k, :, 3]), rtol=0, atol=1e-9, err_msg=f"frame {k}")
