@@ -438,6 +438,8 @@ public:
         uint64_t hitBuilds = 0, hitBuildNs = 0, missBuilds = 0, missBuildNs = 0;
         uint64_t archiveLookups = 0, archiveLookupNs = 0;
         uint64_t driverNs = 0;
+        bool initialReported = false, initialAccepted = false;  // testkit::CacheStats' initial fields
+        uint64_t initialBytes = 0, initialHeldBytes = 0;
     };
     virtual CacheStats cacheStats() const { return {}; }
     virtual const void* nativeHandles() const { return nullptr; }  // Vulkan: a VulkanHandles (testkit.h)
