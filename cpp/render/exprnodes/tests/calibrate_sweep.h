@@ -106,6 +106,7 @@ using TableOf = Coefficients (*)(gpu::DeviceClass, Evaluator);
 /// would admit chunks the provisional row caps; a design read from the table would also move with every sitting it
 /// calibrates.
 Coefficients design_rows(gpu::DeviceClass cls, Evaluator ev);
+Coefficients max_rows(gpu::DeviceClass cls, Evaluator ev);  // SIZING (scratch)
 /// The design on `dev` for `evaluators`; the cap and the tiny shapes are read from `table_of`'s rows for the device's
 /// class (design_rows: the provisional rows).
 CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& evaluators, TableOf table_of = design_rows);

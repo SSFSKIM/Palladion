@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -35,8 +36,22 @@ bool ours(const std::string& implementation) {
 }
 
 constexpr const char* kRowsSurfaces[] = {"sqrt edge", "S5 E09", "S5 E15", "epicycles 200 (a loop)"};
-constexpr std::pair<std::uint32_t, std::uint32_t> kStepsGrids[] = {{64, 2},   {64, 8},    {64, 32},   {128, 128},
-                                                                   {256, 256}, {2, 1024}, {2, 4096}, {2, 8192}};
+// SIZING (scratch): PLD_EXPRNODES_WIDE adds the widened grids; PLD_EXPRNODES_CAP_PS sets the cap (0: none).
+std::vector<std::pair<std::uint32_t, std::uint32_t>> steps_grids() {
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> g = {{64, 2},   {64, 8},    {64, 32},   {128, 128},
+                                                            {256, 256}, {2, 1024}, {2, 4096}, {2, 8192}};
+  if (const char* w = std::getenv("PLD_EXPRNODES_WIDE"); w && *w)
+    for (auto x : std::vector<std::pair<std::uint32_t, std::uint32_t>>{{2, 16384}, {2, 32768}, {2, 65536}, {512, 512}, {1024, 1024}})
+      g.push_back(x);
+  return g;
+}
+std::uint64_t cap_ps() {
+  if (const char* c = std::getenv("PLD_EXPRNODES_CAP_PS"); c && *c) {
+    const std::uint64_t v = std::stoull(c);
+    return v ? v : UINT64_MAX;
+  }
+  return kChunkCapPs;
+}
 constexpr char kStepsSurface[] = "sqrt edge";
 
 }  // namespace
@@ -67,7 +82,18 @@ check::RunExecution execute_runs(FrameSetup& f, const std::string& name) {
   return x;
 }
 
-Coefficients design_rows(gpu::DeviceClass, Evaluator ev) { return provisional_coefficients(ev); }
+Coefficients max_rows(gpu::DeviceClass cls, Evaluator ev) {
+  Coefficients a = provisional_coefficients(ev);
+  const Coefficients b = coefficients(cls, ev);
+  for (int p = 0; p < 3; ++p) a.dispatch_ps[p] = std::max(a.dispatch_ps[p], b.dispatch_ps[p]), a.group_ps[p] = std::max(a.group_ps[p], b.group_ps[p]);
+  a.operation_ps = std::max(a.operation_ps, b.operation_ps), a.scan_ps = std::max(a.scan_ps, b.scan_ps);
+  a.latency_ps = std::max(a.latency_ps, b.latency_ps);
+  return a;
+}
+Coefficients design_rows(gpu::DeviceClass cls, Evaluator ev) {
+  if (const char* m = std::getenv("PLD_EXPRNODES_DESIGN_ROWS"); m && std::string(m) == "max") return max_rows(cls, ev);
+  return provisional_coefficients(ev);
+}
 
 CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& evaluators, TableOf table_of) {
   CalDesign d;
@@ -112,7 +138,7 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
       for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
         const std::uint64_t e = std::min(units, extent(p, l));
         const std::uint64_t s = single_ps(p, table, counts, l, e);
-        if (s > kChunkCapPs) {
+        if (s > cap_ps()) {
           *why = std::string(pass_name(p)) + "'s chunk of " + std::to_string(e) + " units is " +
                  std::to_string(double(s) / 1e9) + " ms by the table";
           return false;
@@ -195,7 +221,7 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
       const Pick& pk = picks[kStepsSurface];
       const auto ops = operations(pk.c, pk.lc);
       if (!ops) d.error += std::string(kStepsSurface) + ": no package; ";
-      for (const auto [u, v] : kStepsGrids) {
+      for (const auto [u, v] : steps_grids()) {
         if (!ops) break;
         std::string dropped;
         bool all = true;
