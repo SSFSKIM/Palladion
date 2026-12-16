@@ -80,6 +80,8 @@ _SEQ = itertools.count()
 FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "shuffle", "submobjects",
                   "add_background_rectangle")
 ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key", "suspend_mobject_updating")
+# Manim's `.animate(...)` keywords that are its Transform's (`_MethodAnimation`): the refusal names that form.
+_MORPH_ARGS = ("path_arc", "path_func", "path_arc_axis", "path_arc_centers")
 # A handle's own bookkeeping, which a view sets itself or shares as it is (every other attribute
 # has its handles rebound to the chain's views, `_Views._make`). A typeset's own paint (`_own_paint`)
 # is copied once: the chain's own record, whose later edits the real one's does not follow.
@@ -284,6 +286,12 @@ class AnimationBuilder(Animation):
         self._sealed = True
         for k in kwargs:
             if k not in ANIMATION_ARGS:
+                if k in _MORPH_ARGS:  # Manim's `.animate` is a Transform to the changed copy, which takes these
+                    h = self.mobjects[0]
+                    raise TypeError(f".animate({k}=...): `.animate(...)` takes {', '.join(ANIMATION_ARGS)}; {k} is "
+                                    f"Transform's: write Transform({h!r}, {h!r}.copy().<method>(...), {k}=...) "
+                                    "instead, the chain's methods on the copy in the order written, which morphs to "
+                                    "the changed copy as Manim's `.animate` does")
                 raise TypeError(f".animate({k}=...): `.animate(...)` takes {', '.join(ANIMATION_ARGS)}; {k} belongs to "
                                 "another animation: write that animation instead")
         if "run_time" in kwargs:
@@ -1203,9 +1211,12 @@ class _View:
 
         a, axis_ = _linear_number(angle, "rotate"), _direction(axis)
         if abs(axis_[0]) > _TOL or abs(axis_[1]) > _TOL or axis_[2] == 0:
-            raise NotImplementedError(f"`.animate.{_caller_name()}` of {self._real!r} about an axis other than OUT turns "
+            h = self._real
+            raise NotImplementedError(f"`.animate.{_caller_name()}` of {h!r} about an axis other than OUT turns "
                                       "it out of the plane, which Manim interpolates along chords: write "
-                                      f"Rotate({self._real!r}, angle, axis) instead")
+                                      f"Transform({h!r}, {h!r}.copy().{_caller_name()}(angle, axis)) instead, the "
+                                      "chain's other methods on the copy in the order written, which moves each point "
+                                      "along its chord as Manim's `.animate` does")
         self._vs.turning.append(a if axis_[2] > 0 else -a)
         try:
             return super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
