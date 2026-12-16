@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstring>
+#include <string>
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/graph/forms.h"
@@ -56,10 +57,18 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
   impl.exec.modules = {mod};
   impl.exec.pipelines = {gpu::ComputePipelineDesc{mod, entry, entry}};
   impl.exec.regional = what == Capture;
-  impl.exec.plan = [what](std::span<const NodeShape> nodes, const PlanContext&) {
+  impl.exec.plan = [what](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment f;
     PassTemplate p;
     p.name = "fixture";
+    // Tiny synthetic passes. Charge each byte read or written (IDs
+    // included) twice the ~5 ps/B slope of the 64 vs 32 B run sweep.
+    // L4's direct RGBA32F readback reached 156.66 ms / 4K including
+    // composition; use that envelope instead for a readback on Vulkan.
+    const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
+    const U bytes = what == View ? 92 : what == Overlay ? 20 : 32;
+    const U texel_ps = !apple && what == Capture ? 19'000 : 10 * bytes;
+    p.cost = Cost{apple ? 6'500'000u : 8'000'000u, 0, {{std::string(kTexels), texel_ps}}};
     if (what == Capture) p.uses.push_back({SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute});
     p.uses.push_back({SlotRef::output(), gpu::Access::Write, gpu::kStageCompute});
     if (nodes[0].ids) p.uses.push_back({SlotRef::output(Port::Ids), gpu::Access::Write, gpu::kStageCompute});

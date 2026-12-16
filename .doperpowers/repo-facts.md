@@ -150,6 +150,14 @@ requirements and never relaxes a plan.
     checkouts of landed or dropped heads, by name. The rule
     against stopping processes or deleting files by a pattern holds here as on every machine
     (`CLAUDE.md`, Traps).
+  - Hosts are booked in slots by the coordinating session: ask it for one before timed or heavy
+    work. A timed block takes a host hold: `tools/on <host> --hold --for 90m --holder <session>
+    --reason '<block>'` (at most 6 h) prints a token, `tools/on <host> --hold-release <token>` ends
+    it and `--hold-status` shows it. While one is live, `tools/on` refuses to sync or run there
+    (exit 77) and `tools/gate` waits for it as for a busy slot, unless `PALLADION_HOST_HOLD=<token>`
+    is in the environment. A hold stops only work that starts after it. A hold file that cannot be
+    read refuses too: `--ignore-unreadable-hold` goes on, `--hold-release --force` clears it, both
+    logged there.
   - The engineering machines `palladion-eng1`, `palladion-eng2` and `palladion-eng3` (16 vCPUs and
     64 GB each, no GPU, lavapipe installed) each belong to a named group of
     sessions, listed in `~/OWNERS` on the machine (`ssh palladion-eng1 cat OWNERS`), so that two
@@ -205,6 +213,14 @@ requirements and never relaxes a plan.
     (`gpu = false`), so the gate has ctest leave out every test labelled `gpu` there through the
     test presets (`$PALLADION_CTEST_LABEL_EXCLUDE`); a job line on `linux` may not add another
     `-LE`, which would weaken that.
+  - The hosted check `premerge (linux)` runs the role's premerge on parallel runners, its lanes
+    (`ci_lanes` in `ci/hosts.toml`), and its last job passes only when the lanes together ran all
+    of it (`tools/gate ci-verify`). A new premerge job on `linux` joins the lane without `jobs`.
+    Rerun one lane locally with `tools/gate run premerge --host linux --as linux --skip-consumers
+    --no-remote --lane <lane> [--shard K/N]`. `unit` and `unit-sanitize` run there in shards:
+    their ctest goes through `tools/lib/shard.py` and their pytest takes `--shard`, which run the
+    shard's slice and record it for the check; anything else on their lines runs whole in every
+    shard.
   - The mini is shared with other projects' CI, and Palladion's jobs come first there (the
     owner's ruling of 2026-12-08). The gate's jobs run at normal priority and wait for no line
     of the mini's quiet file (`~/.local/state/ci-quiet`).
@@ -346,8 +362,12 @@ landing is admitted on.
    If `tools/land` stops at `ci/hosts.toml: bad host … or keys ['announce_file']`,
    the checkout predates the gate's announcement on the mini. Merge `main`, which landing needs
    anyway.
-4. When the L4 is down, `--owe l4` lands without that context. The debt is written on the
-   pull request and must be cleared before the child closes.
+4. When palladion-l4 cannot be brought up (no capacity), the pick hands the `l4` and `cross` roles
+   to their standby, palladion-l4-spot2 (`ci/hosts.toml`), and that run posts both contexts: nothing
+   is owed. Only when neither can be brought up does `--owe l4` land without those contexts; the
+   debt is written on the pull request and must be cleared before the child closes. A timed node
+   never falls back to the standby on its own: timings are kept on palladion-l4, and a series on the
+   standby is one named with `--machine`.
 5. Documents go to `main` directly under the same lock, always with `-k` (without it the
    lock file is unlinked on exit and the next two writers lock different files):
    `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`.
@@ -383,6 +403,14 @@ landing is admitted on.
   `tools/l4 release <id>` ends it early, and whoever took it releases it when the work ends.
   `tools/l4 status` shows what keeps it up, the holds, and any failed pause. `tools/l4 pause` lets
   it pause as soon as nothing is in use.
+- palladion-l4-spot2 stands by for it: a second L4 (Spot) from the same disk image, which the
+  gate's pick uses for the `l4` and `cross` roles only when palladion-l4 cannot be brought up
+  (`standby` in `ci/hosts.toml`). Any ssh starts it, and it stops after 30 idle minutes; holds and
+  the idle agent work as here (its own `ssh palladion-l4-spot2 python3 /opt/palladion-l4/l4agent.py
+  hold add ...`; `tools/l4` drives palladion-l4 only). A preemption stops it at any moment: its
+  run's nodes come back lost and the run is run again. Its frames equal palladion-l4's, but its
+  timings are another machine's and never compared with them; a timed job runs there only when named
+  (`tools/gate run <job> --host l4 --machine l4=palladion-l4-spot2`), as a series of its own.
 - A resume may land on other hardware, so a timing comparison never spans one:
   - `tools/l4 token` prints the uptime token (the kernel's boot id).
   - A timed run records the token beside its figures.

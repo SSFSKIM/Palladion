@@ -1,0 +1,3 @@
+case hF-bare row equal frames rel 23 sdk 23 segs [((0, 23), (0, 23))]
+steps [['add', 0, 0], ['play', 0, 13], ['wait', 13, 23]]
+clock manim
