@@ -281,6 +281,7 @@ class DecimalNumber(SingleStringMathTex):
                 self._place(start, shown, None)
                 self._become_following(ValueTracker(number), ())
                 self.number = number
+                _attach_following(self, number)
                 return
             # A start Python cannot evaluate (a run-time input, another node's geometry): laid out
             # about the origin at every frame, Manim's constructor at each value.
