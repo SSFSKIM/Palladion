@@ -107,7 +107,9 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   msbm, eufm, cmbx, cmmib, cmss, cmtt, cmti and the text fonts): each glyph's contours,
   their order, starts, directions and points, are the ones Manim reads from dvisvgm. A
   stretched delimiter TeX builds from cmex10's recipe is TeX's pieces, top first; a rule
-  runs as Manim's rectangle. What still differs from LaTeX's glyphs is issue #467.
+  runs as Manim's rectangle. A character that does not fit its glyph's box keeps the
+  face's outline (`fonts/README-CM.txt`, Fit). What still differs from LaTeX's glyphs is
+  issue #467.
 - Not built: `\binom`'s delimiters keep Typst's fixed size (Typst 0.15 gives them no size
   parameter).
 

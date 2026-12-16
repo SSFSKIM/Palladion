@@ -159,6 +159,37 @@ mod tests {
         }
     }
 
+    /// Every radical sign the table draws fills its glyph's size and meets the rule, which
+    /// the layout starts at the glyph's advance: the face glyph's top and bottom, and ink
+    /// reaching the advance. The face's 1.4 em variant, a size TeX does not have, keeps the
+    /// face's outline.
+    #[test]
+    fn a_radical_sign_fills_its_size_and_meets_its_rule() {
+        let face = ttf_parser::Face::parse(crate::world::FACES[0].bytes, 0).unwrap();
+        let upem = f64::from(face.units_per_em());
+        let mut drawn = Vec::new();
+        for id in 0..face.number_of_glyphs() {
+            let g = ttf_parser::GlyphId(id);
+            let Some(name) = face.glyph_name(g) else { continue };
+            if name != "radical" && !name.starts_with("radical.v") && !name.starts_with("radical.s") {
+                continue;
+            }
+            let Some(p) = glyph("PalladionMath-Regular", id) else {
+                assert_eq!(name, "radical.v2", "only the 1.4 em sign keeps the face's outline");
+                continue;
+            };
+            let b = face.glyph_bounding_box(g).unwrap();
+            let advance = f64::from(face.glyph_hor_advance(g).unwrap()) / upem;
+            let [_, y0, x1, y1] = p.bounds_through([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]).unwrap();
+            assert!((y1 - f64::from(b.y_max) / upem).abs() < 5e-3, "{name}: top {y1}");
+            assert!((y0 - f64::from(b.y_min) / upem).abs() < 0.02, "{name}: bottom {y0}");
+            assert!(x1 >= advance - 5e-3, "{name}: ends at {x1}, the rule starts at {advance}");
+            drawn.push(name);
+        }
+        drawn.sort_unstable();
+        assert_eq!(drawn, ["radical", "radical.st", "radical.sts", "radical.v1", "radical.v3", "radical.v4", "radical.v5"]);
+    }
+
     /// The math face's 9 is cmr10's: FreeType's (and dvisvgm 3.6's) decomposition of
     /// cmr10.pfb's '071 has two contours, 20 segments, and starts at (367, 318) units.
     #[test]

@@ -554,6 +554,26 @@ mod tests {
     }
 
     #[test]
+    fn a_drawn_glyph_stays_clear_of_its_neighbours() {
+        // the layout keeps the face's advances, so a Computer Modern character wider than
+        // its glyph's box (msbm's arrows in \mathbb's lowercase slots, \diagup's 0.889 em
+        // in a 0.5 em box) keeps the face's outline rather than cross the next glyph
+        for tex in [r"\mathbb{xx}", r"\mathbb{yy}", r"\mathbb{99}", r"\mathcal{jj}", r"\diagup\diagup", r"xx", r"\mathbb{RR}"] {
+            let conv = emitter::convert(tex).ok().expect(tex);
+            let (doc, _) = math::equation_doc(&conv.typst);
+            let w = world::shared().world(doc);
+            let doc = math::compile(&w).expect(tex);
+            let to_out = Output { origin: Point::zero(), em: 10.0, tex: true }.affine();
+            let mut items = Vec::new();
+            walk(&doc.pages()[0].frame, Affine::IDENTITY, &to_out, true, &mut items, &mut 0, &mut Vec::new());
+            let mut inks: Vec<[f64; 4]> = items.iter().map(|it| path(&it.ink).bounds_through(it.transform).expect(tex)).collect();
+            assert_eq!(inks.len(), 2, "{tex}");
+            inks.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            assert!(inks[0][2] <= inks[1][0] + 0.01, "{tex}: the first glyph's ink ends at {}, the second's starts at {}", inks[0][2], inks[1][0]);
+        }
+    }
+
+    #[test]
     fn an_assembly_takes_the_provenance_its_parts_share() {
         for tex in CONSTRUCTS {
             for (merged, parts) in assemblies(tex) {

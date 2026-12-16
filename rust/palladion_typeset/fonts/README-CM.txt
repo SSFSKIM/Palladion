@@ -29,3 +29,11 @@ License 1.1 (OFL-AMSFonts.txt). It is no font, and no Reserved Font Name is used
 Not covered: characters LaTeX takes from other fonts (TS1's text symbols, which TeX Live
 draws with cm-super) keep the face's outline; glyphs that differ from LaTeX's in kind or
 count are issue #467.
+
+Fit: the layout keeps the face's metrics, so a character that does not fit its glyph keeps
+the face's outline (make_cm_outlines.py's docstring). That covers three kinds:
+- a character whose ink overhangs the glyph's box by more than 0.05 em, which is some AMS
+  symbols, such as \therefore and \diagup, that are wider in TeX than in the face;
+- a radical size TeX lacks (the face's 1.4 em sign);
+- \mathbb's and \mathcal's slots beyond A-Z, where LaTeX sets unrelated symbols.
+They take LaTeX's character once the layout takes its TeX metrics (#467).

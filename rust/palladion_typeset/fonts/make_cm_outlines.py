@@ -25,6 +25,16 @@ relative to that layout):
   top, moves up by the ink's top less the box's;
 - a math accent keeps the ink centre of the face's accent glyph.
 
+Fit: the layout keeps the face's metrics, so a character is drawn only where it fits the
+box the layout reserves for its glyph, and the glyph keeps the face's outline otherwise:
+- its ink overhangs that box (the advance, or the face's own ink where wider) by at most
+  FIT on either side, so it meets no neighbour the face's glyph would not;
+- a radical sign has the face glyph's height, so it fills the layout's size and its top
+  meets the rule; the face's variants are drawn with TeX's sign of the same height
+  (cmex10's '160-'163), whichever probe paired them, and a size TeX lacks keeps the face;
+- \\mathbb and \\mathcal reach letters only for A-Z: msbm's and cmsy's other slots are
+  unrelated symbols LaTeX sets in their place.
+
 Needs fontTools and freetype-py, and TeX Live's kpsewhich and tftopl (latex and dvisvgm for
 --check). The output is reproducible.
 """
@@ -63,6 +73,13 @@ RECIPES = {
 # repeats of cmex10's '014 and '015 stacked (VARCHAR REP alone), which Palladion Math draws as
 # one variant (make_palladion_math.py, change 4). Pieces top first, as TeX ships them.
 COMPOSITES = {"divides.v1": ("cmex10", (0o014, 0o014)), "parallel.v1": ("cmex10", (0o015, 0o015))}
+# The fit (module docstring): the most a character's ink may overhang its glyph's box, in em
+# (about a sidebearing), and how near a radical's height must be to the face glyph's.
+FIT = 0.05
+RADICAL_FIT = 0.02
+RADICAL_VARIANT = re.compile(r"radical\.v\d+")
+TEX_RADICALS = ("cmex10", (0o160, 0o161, 0o162, 0o163))
+LETTERS_ONLY_UPPER = re.compile(r"\\math(?:bb|cal)\{(?![A-Z]\})")
 
 
 def kpse(name):
@@ -122,18 +139,19 @@ def ink(points):
 
 
 def face_boxes():
-    """{face: (glyph order, {gid: ink box in em})}."""
+    """{face: (glyph order, {gid: ink box in em}, {gid: advance in em})}."""
     out = {}
     for face in FACES:
         font = TTFont(os.path.join(HERE, face + ".otf"))
         gs, order, upem = font.getGlyphSet(), font.getGlyphOrder(), font["head"].unitsPerEm
-        boxes = {}
+        boxes, hmtx = {}, font["hmtx"]
+        advances = {gid: hmtx[name][0] / upem for gid, name in enumerate(order)}
         for gid, name in enumerate(order):
             pen = BoundsPen(gs)
             gs[name].draw(pen)
             if pen.bounds:
                 boxes[gid] = tuple(v / upem for v in pen.bounds)
-        out[face] = (order, boxes)
+        out[face] = (order, boxes, advances)
     return out
 
 
@@ -170,9 +188,23 @@ def read_pairs():
     for line in open(os.path.join(HERE, "cm-glyphs.tsv")):
         if line.startswith("#"):
             continue
-        face, gid, font, code, _ = line.rstrip("\n").split("\t", 4)
-        rows.append((face, int(gid), font, int(code, 8)))
+        face, gid, font, code, probe = line.rstrip("\n").split("\t", 4)
+        rows.append((face, int(gid), font, int(code, 8), probe))
     return rows
+
+
+def misfit(rule, ncm, advance, char_ink, dims, dx, probe):
+    """Why the character does not fit the glyph (module docstring, Fit), or None."""
+    if LETTERS_ONLY_UPPER.search(probe):
+        return "\\mathbb and \\mathcal have letters for A-Z alone"
+    if rule == "accent" or ncm is None or char_ink is None:
+        return None
+    if rule == "top" and abs(dims[1] + dims[2] - (ncm[3] - ncm[1])) > RADICAL_FIT:
+        return f"a radical {dims[1] + dims[2]:.3f} em tall for one {ncm[3] - ncm[1]:.3f} em"
+    over = max(min(ncm[0], 0.0) - (char_ink[0] / 1000 + dx), char_ink[2] / 1000 + dx - max(ncm[2], advance))
+    if over > FIT:
+        return f"its ink overhangs the glyph's box by {over:.3f} em"
+    return None
 
 
 def build():
@@ -190,17 +222,42 @@ def build():
         return index[(font, code)]
 
     glyphs, skipped, found = [], [], {}
-    for face, gid, font, code in pairs:
+    order = boxes["PalladionMath-Regular"][0]
+
+    def add(face, gid, font, code, probe):
         if font not in found:
             found[font] = bool(subprocess.run(["kpsewhich", font + ".pfb"], capture_output=True, text=True).stdout.strip())
         if not found[font]:
             skipped.append(f"{face} {gid}: {font} has no Type 1 font in TeX Live")
-            continue
-        i = outline_of(font, code)
-        rule = policy(face, font, code)
-        dx, dy = offset(rule, boxes[face][1].get(gid), ink(outlines[i][3]), fonts[font].metrics.get(code, (0, 0, 0)))
-        glyphs.append((FACES.index(face), gid, [(i, dx, dy)]))
-    order = boxes["PalladionMath-Regular"][0]
+            return
+        if font not in fonts:
+            fonts[font] = Type1(font)
+        char_ink, dims = ink(fonts[font].outline(code)[1]), fonts[font].metrics.get(code, (0, 0, 0))
+        rule, ncm = policy(face, font, code), boxes[face][1].get(gid)
+        dx, dy = offset(rule, ncm, char_ink, dims)
+        why = misfit(rule, ncm, boxes[face][2][gid], char_ink, dims, dx, probe)
+        if why:
+            skipped.append(f"{face} {gid} ({boxes[face][0][gid]}) keeps the face's outline for {font} {code:03o}: {why}")
+            return
+        glyphs.append((FACES.index(face), gid, [(outline_of(font, code), dx, dy)]))
+
+    for face, gid, font, code, probe in pairs:
+        if face == "PalladionMath-Regular" and RADICAL_VARIANT.fullmatch(order[gid]):
+            continue  # drawn by height, below
+        add(face, gid, font, code, probe)
+    # the face's radical variants: TeX's sign of the same height, if TeX has one
+    font, codes = TEX_RADICALS
+    if font not in fonts:
+        fonts[font] = Type1(font)
+    for gid, name in enumerate(order):
+        if RADICAL_VARIANT.fullmatch(name):
+            box = boxes["PalladionMath-Regular"][1][gid]
+            sized = [c for c in codes if abs(sum(fonts[font].metrics[c][1:]) - (box[3] - box[1])) <= RADICAL_FIT]
+            if sized:
+                add("PalladionMath-Regular", gid, font, sized[0], "")
+            else:
+                skipped.append(f"PalladionMath-Regular {gid} ({name}) keeps the face's outline: TeX has no radical "
+                               f"{box[3] - box[1]:.3f} em tall")
     for name, (font, codes) in COMPOSITES.items():
         gid = order.index(name)
         pieces = [outline_of(font, c) for c in codes]
