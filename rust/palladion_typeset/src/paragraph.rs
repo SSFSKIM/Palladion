@@ -12,7 +12,6 @@
 //! only where the first could), `\looseness`, `\parshape` and `\hangindent`.
 use typst::layout::Abs;
 
-use crate::world::EM_PT;
 
 /// A piece's box: its width, height above its baseline and depth below it, in pt.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -51,8 +50,8 @@ pub(crate) enum Item {
     Piece(usize),
     /// Glue; a break may follow the box before it when `breakable`.
     Glue { w: f64, stretch: Flex, shrink: f64, breakable: bool },
-    /// A break with a penalty (after an explicit hyphen: `\exhyphenpenalty`).
-    Penalty(i32),
+    /// A break after an explicit hyphen or dash, at the paragraph's `\exhyphenpenalty`.
+    ExHyphen,
     /// A forced break, then `skip` more vertical space: the end of a paragraph (`\par`, and
     /// `\\` where LaTeX's `\raggedright` and `\centering` make it one) when `par`, or a line
     /// break inside one (`\\`, `\newline`, `\linebreak`). The line it ends is set at its
@@ -85,6 +84,11 @@ pub(crate) struct Params {
     pub baselineskip: f64,
     pub lineskip: f64,
     pub lineskiplimit: f64,
+    pub ex_hyphen_penalty: i32,
+    /// glue before a paragraph that follows another in the box (its natural width)
+    pub parskip: f64,
+    /// the indent that begins a paragraph
+    pub parindent: f64,
 }
 
 impl Default for Params {
@@ -99,6 +103,9 @@ impl Default for Params {
             baselineskip: 12.0,
             lineskip: 1.0,
             lineskiplimit: 0.0,
+            ex_hyphen_penalty: 50,
+            parskip: 0.0,
+            parindent: 0.0,
         }
     }
 }
@@ -212,7 +219,7 @@ impl<'a> Segment<'a> {
     /// penalties that follow a break.
     fn after(&self, b: usize) -> usize {
         let mut s = b + 1;
-        while s < self.items.len() && matches!(self.items[s], Item::Glue { .. } | Item::Penalty(_)) {
+        while s < self.items.len() && matches!(self.items[s], Item::Glue { .. } | Item::ExHyphen) {
             s += 1;
         }
         s
@@ -243,7 +250,7 @@ fn break_segment(seg: &Segment, hsize: f64, p: &Params, last_fil: bool, pass: (i
     for (i, it) in seg.items.iter().enumerate() {
         match it {
             Item::Glue { breakable: true, .. } if i > 0 && matches!(seg.items[i - 1], Item::Piece(_)) => candidates.push((i, 0)),
-            Item::Penalty(pi) if *pi < 10000 => candidates.push((i, *pi)),
+            Item::ExHyphen if p.ex_hyphen_penalty < 10000 => candidates.push((i, p.ex_hyphen_penalty)),
             _ => {}
         }
     }
@@ -360,9 +367,9 @@ fn break_segment(seg: &Segment, hsize: f64, p: &Params, last_fil: bool, pass: (i
 }
 
 /// Breaks, sets and stacks a paragraph list in a box `hsize` wide, as TeX's `\vbox`
-/// (`\parbox[pos]`, `minipage`) would hold it. `aligns` gives each segment's alignment (the
-/// one in force at its end, as TeX reads `\leftskip` and `\rightskip` at `\par`).
-pub(crate) fn set(items: &[Item], m: &[Metrics], hsize: f64, p: &Params, aligns: &[Align], pos: Pos) -> SetBox {
+/// (`\parbox[pos]`, `minipage`) would hold it. `params` gives each segment the parameters
+/// of its paragraph (those in force at the paragraph's end, as TeX reads them at `\par`).
+pub(crate) fn set(items: &[Item], m: &[Metrics], hsize: f64, params: &[Params], pos: Pos) -> SetBox {
     // segments end at forced breaks, paragraphs at the breaks that end them
     struct Seg {
         start: usize,
@@ -385,16 +392,16 @@ pub(crate) fn set(items: &[Item], m: &[Metrics], hsize: f64, p: &Params, aligns:
         // its start indents it), and removes a last glue before a break (`\unskip`)
         if n > 0 && !segs[n - 1].par {
             let s = &mut segs[n];
-            while s.start < s.end && matches!(items[s.start], Item::Glue { .. } | Item::Penalty(_)) {
+            while s.start < s.end && matches!(items[s.start], Item::Glue { .. } | Item::ExHyphen) {
                 s.start += 1;
             }
         }
         let s = &mut segs[n];
-        while s.end > s.start && matches!(items[s.end - 1], Item::Glue { .. } | Item::Penalty(_)) {
+        while s.end > s.start && matches!(items[s.end - 1], Item::Glue { .. } | Item::ExHyphen) {
             s.end -= 1;
         }
     }
-    let mut lines: Vec<(Line, Align, bool, f64)> = Vec::new(); // line, align, natural-width end, skip after
+    let mut lines: Vec<(Line, Params, bool, f64)> = Vec::new(); // line, its paragraph's parameters, natural-width end, skip after
     let mut k = 0;
     while k < segs.len() {
         let mut j = k;
@@ -402,7 +409,14 @@ pub(crate) fn set(items: &[Item], m: &[Metrics], hsize: f64, p: &Params, aligns:
             j += 1;
         }
         let para = &segs[k..=j];
-        let align_of = |n: usize| aligns.get(k + n).copied().unwrap_or(p.align);
+        let params_of = |n: usize| params.get(k + n).or(params.last()).copied().unwrap_or_default();
+        let p = &params_of(0);
+        // \parskip before a paragraph that follows another's lines
+        if let Some(l) = lines.last_mut() {
+            if para.iter().any(|s| s.end > s.start) {
+                l.3 += p.parskip;
+            }
+        }
         let built: Vec<Segment> = para.iter().map(|s| Segment::new(&items[s.start..s.end], m)).collect();
         // TeX breaks a paragraph in its passes as a whole: every segment in the same pass
         let mut breaks: Vec<Vec<usize>> = Vec::new();
@@ -413,7 +427,7 @@ pub(crate) fn set(items: &[Item], m: &[Metrics], hsize: f64, p: &Params, aligns:
                     breaks.push(vec![]);
                     continue;
                 }
-                let pp = Params { align: align_of(n), ..*p };
+                let pp = params_of(n);
                 match break_segment(seg, hsize, &pp, !s.justify, pass) {
                     Some(b) => breaks.push(b),
                     None => break,
@@ -428,14 +442,14 @@ pub(crate) fn set(items: &[Item], m: &[Metrics], hsize: f64, p: &Params, aligns:
                 // nothing to set: an empty line after a line break inside the paragraph
                 // (`text\\` ends with one), no line at its start
                 if n > 0 {
-                    lines.push((Line { start: s.start, end: s.start }, align_of(n), true, 0.0));
+                    lines.push((Line { start: s.start, end: s.start }, params_of(n), true, 0.0));
                 }
             }
             let mut from = 0;
             let count = b.len();
             for (i, e) in b.into_iter().enumerate() {
                 let last = i + 1 == count;
-                lines.push((Line { start: s.start + from, end: s.start + e }, align_of(n), last && !s.justify, 0.0));
+                lines.push((Line { start: s.start + from, end: s.start + e }, params_of(n), last && !s.justify, 0.0));
                 from = if e < seg.items.len() { seg.after(e) } else { e };
             }
             if let Some(l) = lines.last_mut() {
@@ -451,7 +465,8 @@ pub(crate) fn set(items: &[Item], m: &[Metrics], hsize: f64, p: &Params, aligns:
     let mut extra = 0.0;
     let mut last_depth = 0.0;
     let mut first_height = 0.0;
-    for (line, align, natural_end, skip) in &lines {
+    for (line, p, natural_end, skip) in &lines {
+        let align = &p.align;
         let li = &items[line.start..line.end];
         let (mut w, mut st, mut sh) = (0.0, Flex::default(), 0.0);
         let (mut h, mut d) = (0.0f64, 0.0f64);
@@ -576,8 +591,6 @@ pub(crate) fn measure(pieces: &[String]) -> Result<Vec<Metrics>, crate::TsError>
         .collect())
 }
 
-/// One em of the text font in pt.
-pub(crate) const EM: f64 = EM_PT;
 
 #[cfg(test)]
 mod tests {
@@ -633,7 +646,7 @@ mod tests {
         // greedy (first-fit) breaking
         let (items, m) = list(&[30.0, 30.0, 30.0, 30.0, 30.0]);
         let p = Params { align: Align::RaggedRight, ..Params::default() };
-        let b = set(&items, &m, 100.0, &p, &[Align::RaggedRight], Pos::Top);
+        let b = set(&items, &m, 100.0, &[Params { align: Align::RaggedRight, ..p }], Pos::Top);
         assert_eq!(lines(&b), [vec![0, 1, 2], vec![3, 4]]);
         // lines start at the left edge, words at their natural spacing
         assert_eq!(b.at[1].1, 30.0 + 3.33334);
@@ -647,18 +660,18 @@ mod tests {
         // spaces by 0.25pt each (badness 1) saves a line, which TeX takes
         let (items, m) = list(&[31.0, 31.0, 31.83332]);
         let p = Params { align: Align::RaggedRight, ..Params::default() };
-        let b = set(&items, &m, 100.0, &p, &[Align::RaggedRight], Pos::Top);
+        let b = set(&items, &m, 100.0, &[Params { align: Align::RaggedRight, ..p }], Pos::Top);
         assert_eq!(lines(&b), [vec![0, 1, 2]]);
         // overflowing by more than the shrink allows a badness-0 alternative to win
         let (items, m) = list(&[31.0, 31.0, 34.0, 10.0]);
-        let b = set(&items, &m, 100.0, &p, &[Align::RaggedRight], Pos::Top);
+        let b = set(&items, &m, 100.0, &[Params { align: Align::RaggedRight, ..p }], Pos::Top);
         assert_eq!(lines(&b), [vec![0, 1], vec![2, 3]]);
     }
 
     #[test]
     fn justified_lines_fill_the_width_and_the_last_is_natural() {
         let (items, m) = list(&[30.0, 30.0, 30.0, 30.0, 30.0]);
-        let b = set(&items, &m, 100.0, &Params::default(), &[Align::Justified], Pos::Top);
+        let b = set(&items, &m, 100.0, &[Params { align: Align::Justified, ..Params::default() }], Pos::Top);
         assert_eq!(lines(&b), [vec![0, 1, 2], vec![3, 4]]);
         // the first line's two spaces stretch to fill 100pt; the last keeps its spaces
         assert!((b.at[2].1 + 30.0 - 100.0).abs() < 1e-9, "{:?}", b.at);
@@ -669,7 +682,7 @@ mod tests {
     fn centred_lines_split_their_shortfall() {
         let (items, m) = list(&[30.0, 30.0]);
         let p = Params { align: Align::Centering, ..Params::default() };
-        let b = set(&items, &m, 100.0, &p, &[Align::Centering], Pos::Top);
+        let b = set(&items, &m, 100.0, &[Params { align: Align::Centering, ..p }], Pos::Top);
         assert!((b.at[0].1 - (100.0 - 63.33334) / 2.0).abs() < 1e-9);
     }
 
@@ -678,7 +691,7 @@ mod tests {
         let (mut items, m) = list(&[30.0, 30.0]);
         items.insert(1, Item::Break { skip: 2.0, justify: false, par: false });
         let p = Params { align: Align::RaggedRight, ..Params::default() };
-        let b = set(&items, &m, 100.0, &p, &[Align::RaggedRight; 2], Pos::Top);
+        let b = set(&items, &m, 100.0, &[Params { align: Align::RaggedRight, ..p }; 2], Pos::Top);
         assert_eq!(lines(&b), [vec![0], vec![1]]);
         // the glue after the break is discarded: the second line starts at the left edge
         assert_eq!(b.at[1].1, 0.0);
@@ -686,11 +699,11 @@ mod tests {
         // a line break at the end leaves an empty line, a paragraph's end none
         let (mut items, m) = list(&[30.0]);
         items.push(Item::Break { skip: 0.0, justify: false, par: false });
-        let b = set(&items, &m, 100.0, &p, &[Align::RaggedRight; 2], Pos::Bottom);
+        let b = set(&items, &m, 100.0, &[Params { align: Align::RaggedRight, ..p }; 2], Pos::Bottom);
         assert_eq!((b.height, b.depth), (6.94 + 12.0, 0.0));
         items.pop();
         items.push(Item::Break { skip: 0.0, justify: false, par: true });
-        let b = set(&items, &m, 100.0, &p, &[Align::RaggedRight; 2], Pos::Bottom);
+        let b = set(&items, &m, 100.0, &[Params { align: Align::RaggedRight, ..p }; 2], Pos::Bottom);
         assert_eq!((b.height, b.depth), (6.94, 0.0));
     }
 
@@ -700,23 +713,23 @@ mod tests {
         m[0].d = 3.0;
         m[1].h = 13.0;
         let p = Params { align: Align::RaggedRight, ..Params::default() };
-        let b = set(&items, &m, 100.0, &p, &[Align::RaggedRight], Pos::Top);
+        let b = set(&items, &m, 100.0, &[Params { align: Align::RaggedRight, ..p }], Pos::Top);
         assert_eq!(b.at[1].2 - b.at[0].2, 3.0 + 13.0 + 1.0);
     }
 
     #[test]
     fn a_word_wider_than_the_box_overflows_its_line() {
         let (items, m) = list(&[150.0, 10.0]);
-        let b = set(&items, &m, 100.0, &Params::default(), &[Align::Justified], Pos::Top);
+        let b = set(&items, &m, 100.0, &[Params { align: Align::Justified, ..Params::default() }], Pos::Top);
         assert_eq!(lines(&b), [vec![0], vec![1]]);
     }
 
     #[test]
     fn the_reference_line_follows_the_position() {
         let (items, m) = list(&[30.0]);
-        let top = set(&items, &m, 100.0, &Params::default(), &[Align::Justified], Pos::Top);
+        let top = set(&items, &m, 100.0, &[Params { align: Align::Justified, ..Params::default() }], Pos::Top);
         assert_eq!((top.height, top.depth), (6.94, 0.0));
-        let c = set(&items, &m, 100.0, &Params::default(), &[Align::Justified], Pos::Center);
+        let c = set(&items, &m, 100.0, &[Params { align: Align::Justified, ..Params::default() }], Pos::Center);
         assert!((c.height - (3.47 + 2.5)).abs() < 1e-9 && (c.depth - (3.47 - 2.5)).abs() < 1e-9);
     }
 

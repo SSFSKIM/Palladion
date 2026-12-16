@@ -381,6 +381,10 @@ impl Converter {
             }
             TokenLineBreak => {
                 write!(f, "{}", elem.as_token().unwrap().text())?;
+                if matches!(self.mode, LaTeXMode::Text) && self.sf >= 2000 {
+                    // a line's end is a space: after a sentence's end, the wider one
+                    write!(f, "#h({:.6}em);", EXTRA_SPACE)?;
+                }
                 // indent for itemize and enumerate
                 for _ in 0..self.indent {
                     f.write_char(' ')?;
@@ -649,6 +653,11 @@ impl Converter {
                 }
             }
             self.convert(f, child, spec)?;
+        }
+        // `{}` in a run of text, not a command's empty argument (`\~{}`)
+        let argument = elem.as_node().unwrap().parent().is_some_and(|p| p.kind() == ClauseArgument);
+        if matches!(self.mode, LaTeXMode::Text) && zws && !argument {
+            f.write_str(GROUP_BOUNDARY)?;
         }
         if matches!(self.mode, LaTeXMode::Math) {
             if zws {
@@ -2604,7 +2613,8 @@ pub(crate) fn convert(input: &str) -> Result<Converted, ConvertFailure> {
 struct Para {
     pieces: Vec<Out>,
     items: Vec<crate::paragraph::Item>,
-    aligns: Vec<crate::paragraph::Align>,
+    /// each finished segment's paragraph parameters (`paragraph::set`)
+    seg_params: Vec<crate::paragraph::Params>,
     params: crate::paragraph::Params,
     /// TeX's space factor after the last character
     sf: u32,
@@ -2621,11 +2631,17 @@ struct Para {
     opened: usize,
     /// the segments (runs between forced breaks) of the current paragraph so far
     segments: usize,
+    /// the last item is the interword glue of white space (a second space adds none)
+    spaced: bool,
+    /// `\noindent` before the paragraph began
+    noindent: bool,
 }
 
 struct RunStyle {
     open: String,
     close: &'static str,
+    /// the font size it selects, in pt
+    size: Option<f64>,
     bold: Option<bool>,
     italic: Option<bool>,
 }
@@ -2633,7 +2649,42 @@ struct RunStyle {
 impl Para {
     fn new() -> Self {
         let params = crate::paragraph::Params::default();
-        Para { pieces: vec![], items: vec![], aligns: vec![], params, sf: 1000, open: false, started: false, newlines: 0, styles: vec![], opened: 0, segments: 0 }
+        Para {
+            pieces: vec![],
+            items: vec![],
+            seg_params: vec![],
+            params,
+            sf: 1000,
+            open: false,
+            started: false,
+            newlines: 0,
+            styles: vec![],
+            opened: 0,
+            segments: 0,
+            spaced: false,
+            noindent: false,
+        }
+    }
+
+    /// The font size in force, in pt.
+    fn size(&self) -> f64 {
+        self.styles.iter().rev().find_map(|s| s.size).unwrap_or(10.0)
+    }
+
+    /// Begins a paragraph (TeX's horizontal mode) where it has not begun: its indent first.
+    fn begin(&mut self) {
+        if !self.started {
+            self.started = true;
+            if self.params.parindent != 0.0 && !self.noindent {
+                self.items.push(crate::paragraph::Item::Glue {
+                    w: self.params.parindent,
+                    stretch: crate::paragraph::Flex::default(),
+                    shrink: 0.0,
+                    breakable: false,
+                });
+            }
+            self.noindent = false;
+        }
     }
 
     /// Closes the open piece's font changes; the next material starts a new piece.
@@ -2651,10 +2702,11 @@ impl Para {
     /// The piece material goes into, opened with the font changes in force.
     fn piece(&mut self) -> &mut Out {
         if !self.open {
+            self.begin();
             self.pieces.push(Out::default());
             self.items.push(crate::paragraph::Item::Piece(self.pieces.len() - 1));
             self.open = true;
-            self.started = true;
+            self.spaced = false;
         }
         let f = self.pieces.last_mut().unwrap();
         while self.opened < self.styles.len() {
@@ -2688,16 +2740,21 @@ impl Para {
         let bold = self.styles.iter().rev().find_map(|s| s.bold).unwrap_or(false);
         let italic = self.styles.iter().rev().find_map(|s| s.italic).unwrap_or(false);
         let (w, st, sh, extra) = crate::textmode::interword(bold, italic);
+        // cmr10's spaces scaled to the size in force
+        let k = self.size() / 10.0;
+        let (w, st, sh, extra) = (w * k, st * k, sh * k, extra * k);
         let f = f64::from(sf) / 1000.0;
         let w = if sf >= 2000 { w + extra } else { w };
         let stretch = crate::paragraph::Flex::finite(st * f);
         self.items.push(crate::paragraph::Item::Glue { w, stretch, shrink: sh / f, breakable });
+        self.spaced = breakable;
     }
 
     fn glue(&mut self, w: f64, stretch: crate::paragraph::Flex) {
         self.close();
-        self.started = true;
+        self.begin();
         self.items.push(crate::paragraph::Item::Glue { w, stretch, shrink: 0.0, breakable: true });
+        self.spaced = false;
     }
 
     /// A forced break: the end of a paragraph (`par`), whose lines take the alignment in
@@ -2720,8 +2777,8 @@ impl Para {
 
     /// Ends the paragraph: each of its segments takes the alignment in force.
     fn end_paragraph(&mut self) {
-        let align = self.params.align;
-        self.aligns.extend(std::iter::repeat_n(align, self.segments));
+        let params = self.params;
+        self.seg_params.extend(std::iter::repeat_n(params, self.segments));
         self.segments = 0;
     }
 
@@ -2810,7 +2867,7 @@ impl Converter {
         } else {
             crate::paragraph::measure(&markup).map_err(|e| ConvertError::Compile(e.message))?
         };
-        let set = crate::paragraph::set(&par.items, &m, hsize, &par.params, &par.aligns, pos);
+        let set = crate::paragraph::set(&par.items, &m, hsize, &par.seg_params, pos);
         if matches!(mode, LaTeXMode::Math) {
             trim_end(f);
         }
@@ -2859,7 +2916,7 @@ impl Converter {
                         }
                         let (v, used) = crate::textmode::parameter_value(&text, dimen).ok_or_else(|| format!("\\{name} needs a value"))?;
                         self.pending_param = None;
-                        set_parameter(&mut par.params, name, v);
+                        set_parameter(&mut par.params, name, v)?;
                         self.skip_next_space = true;
                         if used < text.len() {
                             self.skip_next_space = false;
@@ -2889,7 +2946,7 @@ impl Converter {
                             }
                             par.brk(0.0, false, true);
                         }
-                    } else if !matches!(par.items.last(), Some(crate::paragraph::Item::Glue { .. })) || par.open {
+                    } else if !par.spaced || par.open {
                         par.space(par.sf, true);
                     }
                 }
@@ -2898,6 +2955,12 @@ impl Converter {
                 ItemText | ItemParen | ItemBracket | ItemAttachComponent | ClauseArgument => {
                     let children = elem.as_node().unwrap().children_with_tokens().collect();
                     self.collect(par, children, spec)?;
+                }
+                ItemCurly if empty_group(&elem) => {
+                    // `{}`: TeX's group boundary ends a ligature and a kern, as in `f{}i`
+                    if par.open {
+                        par.piece().write_str(GROUP_BOUNDARY)?;
+                    }
                 }
                 ItemCurly => {
                     // a group: font changes and paragraph parameters set inside it end with it
@@ -2915,7 +2978,7 @@ impl Converter {
                 }
                 TokenTilde => {
                     self.skip_next_space = false;
-                    par.started = true;
+                    par.begin();
                     par.space(1000, false);
                 }
                 ItemNewLine => {
@@ -2931,9 +2994,27 @@ impl Converter {
                             LatexSyntaxElem::Token(t) => t.text().to_string(),
                             LatexSyntaxElem::Node(n) => n.text().to_string(),
                         };
+                        let mut next = next.clone();
+                        let mut t = t;
                         if t == "*" {
+                            // `\\*`, then its optional skip as after `\\`
                             i = j + 1;
-                        } else if matches!(next.kind(), ItemBracket | TokenLBracket) {
+                            j = i;
+                            while j < elems.len() && elems[j].kind().is_trivia() {
+                                j += 1;
+                            }
+                            match elems.get(j) {
+                                Some(n) => {
+                                    next = n.clone();
+                                    t = match n {
+                                        LatexSyntaxElem::Token(t) => t.text().to_string(),
+                                        LatexSyntaxElem::Node(n) => n.text().to_string(),
+                                    };
+                                }
+                                None => t = String::new(),
+                            }
+                        }
+                        if !t.is_empty() && matches!(next.kind(), ItemBracket | TokenLBracket) {
                             // `[skip]`: a node, or its tokens when the parser leaves them
                             let (arg, end) = if next.kind() == ItemBracket {
                                 (t.clone(), j)
@@ -3004,7 +3085,8 @@ impl Converter {
                 if k < b.len() {
                     self.write_word(par, &text[start..k], base + start as u32)?;
                     par.close();
-                    par.items.push(crate::paragraph::Item::Penalty(50));
+                    par.items.push(crate::paragraph::Item::ExHyphen);
+                    par.spaced = false;
                     start = k;
                 }
                 continue;
@@ -3047,7 +3129,8 @@ impl Converter {
             "raggedleft" => par.params.align = Align::RaggedLeft,
             "sloppy" => (par.params.tolerance, par.params.emergency_stretch) = (9999, 30.0),
             "fussy" => (par.params.tolerance, par.params.emergency_stretch) = (200, 0.0),
-            "noindent" | "indent" | "relax" | "leavevmode" => {}
+            "noindent" => par.noindent = !par.started,
+            "indent" | "relax" | "leavevmode" => {}
             "" => {
                 // `\ `: an interword space at the normal space factor
                 par.space(1000, true);
@@ -3059,7 +3142,8 @@ impl Converter {
                     "qquad" => 2.0,
                     _ => 0.5,
                 };
-                par.glue(em * crate::paragraph::EM, Flex::default());
+                // an em of the font in force
+                par.glue(em * par.size(), Flex::default());
             }
             "hfil" | "hfill" if args.is_empty() => {
                 let fil = if name == "hfil" { Flex { fil: 1.0, ..Flex::default() } } else { Flex { fill: 1.0, ..Flex::default() } };
@@ -3070,7 +3154,7 @@ impl Converter {
                 let text = arg.text().to_string();
                 let w = match crate::textmode::dimen(unbrace(text.trim())) {
                     Some(crate::textmode::Dimen::Pt(v)) => v,
-                    Some(crate::textmode::Dimen::Em(v)) => v * crate::paragraph::EM,
+                    Some(crate::textmode::Dimen::Em(v)) => v * par.size(),
                     None => return Err(format!("\\hspace: {text} is not a length the library reads").into()),
                 };
                 par.glue(w, Flex::default());
@@ -3084,7 +3168,12 @@ impl Converter {
             n if crate::textmode::declaration(n).is_some() => {
                 let decl = crate::textmode::declaration(n).unwrap();
                 let (bold, italic) = style_of(decl);
-                par.push_style(RunStyle { open: format!("#[#set text({decl});"), close: "]", bold, italic });
+                let size = size_of(n);
+                if let Some((_, skip)) = size {
+                    // LaTeX's size commands set \baselineskip with the size (size10.clo)
+                    par.params.baselineskip = skip;
+                }
+                par.push_style(RunStyle { open: format!("#[#set text({decl});"), close: "]", size: size.map(|s| s.0), bold, italic });
                 // a greedy form (`\bf`) holds the rest of its group as its argument
                 for arg in &args {
                     self.skip_next_space = true;
@@ -3097,7 +3186,7 @@ impl Converter {
                 let (bold, italic) = style_of(call);
                 let open = if call.starts_with('#') { format!("{call}[") } else { format!("#text({call})[") };
                 let depth = par.styles.len();
-                par.push_style(RunStyle { open, close: "]", bold, italic });
+                par.push_style(RunStyle { open, close: "]", size: None, bold, italic });
                 let children = args[0].children_with_tokens().collect();
                 self.collect(par, children, spec)?;
                 par.pop_styles(depth);
@@ -3138,9 +3227,46 @@ fn style_of(args: &str) -> (Option<bool>, Option<bool>) {
     (bold, italic)
 }
 
-/// Sets a parameter the paragraph builder reads; the others are read and have no effect.
-fn set_parameter(p: &mut crate::paragraph::Params, name: &str, v: f64) {
+/// LaTeX's size command `name` at the 10pt class (size10.clo): its font size and
+/// `\baselineskip`, in pt.
+fn size_of(name: &str) -> Option<(f64, f64)> {
+    Some(match name {
+        "tiny" => (5.0, 6.0),
+        "scriptsize" => (7.0, 8.0),
+        "footnotesize" => (8.0, 9.5),
+        "small" => (9.0, 11.0),
+        "normalsize" => (10.0, 12.0),
+        "large" => (12.0, 14.0),
+        "Large" => (14.4, 18.0),
+        "LARGE" => (17.28, 22.0),
+        "huge" => (20.74, 25.0),
+        "Huge" => (24.88, 30.0),
+        _ => return None,
+    })
+}
+
+/// The Typst markup of TeX's group boundary in a run of text (`f{}i`): an empty box, which
+/// ends Typst's shaping run, so no ligature or kern joins the letters on either side.
+const GROUP_BOUNDARY: &str = "#box[];";
+
+/// A brace group with nothing in it but white space (`{}`), not a command's argument.
+fn empty_group(elem: &LatexSyntaxElem) -> bool {
+    use LatexSyntaxKind::*;
+    elem.as_node().is_some_and(|n| {
+        n.parent().is_none_or(|p| p.kind() != ClauseArgument)
+            && n.children_with_tokens().all(|c| matches!(c.kind(), TokenLBrace | TokenRBrace | TokenWhiteSpace | TokenLineBreak))
+    })
+}
+
+/// Sets a parameter the paragraph builder reads; those that act only where it never does
+/// (hyphenation, page breaking, warnings, breaks inside mathematics) are read and have no
+/// effect. `\looseness` other than 0 is refused.
+fn set_parameter(p: &mut crate::paragraph::Params, name: &str, v: f64) -> Result<(), ConvertError> {
     match name {
+        "exhyphenpenalty" => p.ex_hyphen_penalty = v as i32,
+        "parskip" => p.parskip = v,
+        "parindent" => p.parindent = v,
+        "looseness" if v != 0.0 => return Err("\\looseness other than 0 is not supported in a paragraph box".into()),
         "tolerance" => p.tolerance = v as i32,
         "pretolerance" => p.pretolerance = v as i32,
         "linepenalty" => p.line_penalty = v as i32,
@@ -3151,4 +3277,5 @@ fn set_parameter(p: &mut crate::paragraph::Params, name: &str, v: f64) {
         "lineskiplimit" => p.lineskiplimit = v,
         _ => {}
     }
+    Ok(())
 }

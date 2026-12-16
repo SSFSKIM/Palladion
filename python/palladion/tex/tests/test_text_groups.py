@@ -75,8 +75,16 @@ def test_every_other_owner_tex_keeps_its_source_byte_for_byte() -> None:
     ([r"\text{a {b $x$ c} d} and $y$"], r"\text{\text{a {b $x$ c} d} and }y"),
     ([r"\mbox{cost \$5 for $n$ items}"], r"\text{\mbox{cost \$5 for $n$ items}}"),
     ([r"\textbf{\(x\)} then $y$"], r"\text{\textbf{\(x\)} then }y"),
-    # a part may end inside a group: the run stays open across the seam
+    # a part may end inside a group: the run stays open across the seam, and a `{}` no
+    # author byte maps to ends a word there, as Manim's group marker does
     ([r"\parbox{3cm}{a ", "$x$", " b}"], r"\text{\parbox{3cm}{a $x$ b}}"),
+    ([r"\parbox{3cm}{f", "i}"], r"\text{\parbox{3cm}{f{}i}}"),
+    ([r"\parbox{3cm}{\bf", "x}"], r"\text{\parbox{3cm}{\bf x}}"),
+    # a comment's braces and delimiters do nothing; a space may precede an environment's
+    # name; mathematics in a group may hold text with its own mathematics
+    (["\\parbox{3cm}{a % }\n $x$ b}"], "\\text{\\parbox{3cm}{a % }\n $x$ b}}"),
+    ([r"\begin {minipage}{3cm}a $x$ b\end {minipage}"], r"\text{\begin {minipage}{3cm}a $x$ b\end {minipage}}"),
+    ([r"\parbox{3cm}{a $x+\text{for $y$}$ b}"], r"\text{\parbox{3cm}{a $x+\text{for $y$}$ b}}"),
     # outside any group, as before
     (["Hello ", r"world $x^2$"], r"\text{Hello }\text{world }x^2"),
     ([r"a\\b"], r"\text{a}\\\text{b}"),
@@ -126,6 +134,9 @@ def test_selections_inside_a_group_name_the_glyphs_they_do_outside_one(tool) -> 
     # select_tex, across the mathematics' delimiters too
     for tex in ("x^2", "$x^2$", "a number and $y$"):
         assert chars(a, a.select_tex(tex)) == chars(b, b.select_tex(tex)), tex
-    # parts split inside the group: each holds its own glyphs
+    # parts split inside the group: each holds its own glyphs, a word split between two
+    # parts too (no ligature joins them: Manim's group marker ends the word in TeX)
     parts = Tex(r"\parbox{8cm}{Let ", "$x^2$", r" be}")
     assert [chars(parts, p) for p in parts] == [["L", "e", "t"], ["2", "x"], ["b", "e"]]
+    fi = Tex(r"\parbox{3cm}{f", "i}")
+    assert [chars(fi, p) for p in fi] == [["f"], ["i"]]

@@ -131,3 +131,60 @@ fn a_box_in_mathematics_sits_on_the_axis() {
     assert!(c.width > 8.5358, "{}", c.width);
     assert!(close(c.height - c.depth, 0.5, 0.02), "{}+{}", c.height, c.depth);
 }
+
+/// Each glyph's x (em) by the characters it sets, in source order.
+fn xs(tex: &str) -> Vec<(String, f32)> {
+    let c = content(tex);
+    let mut v: Vec<_> = c.items.iter().map(|i| (i.source.0, tex[i.source.0 as usize..i.source.1 as usize].to_string(), i.transform[4])).collect();
+    v.sort_by_key(|k| k.0);
+    v.into_iter().map(|(_, s, x)| (s, x)).collect()
+}
+
+#[test]
+fn glyphs_sit_where_their_pieces_are_placed() {
+    // a piece's trailing punctuation does not hang: `a` starts the line, and `b` follows
+    // `a.` by the space after a sentence's end (3.33pt + 1.11pt)
+    let v = xs(r"\text{\parbox{4cm}{a. b}}");
+    assert!(close(v[0].1, 0.0, 1e-4) && close(v[2].1, 0.5 + 0.2778 + 0.4444, 1e-3), "{v:?}");
+    let v = xs(r"\text{\parbox{4cm}{a-a}}");
+    assert!(close(v[0].1, 0.0, 1e-4), "{v:?}");
+}
+
+#[test]
+fn spaces_and_skips_are_texs() {
+    // a space after explicit glue is a space of its own
+    let gap = |tex: &str| {
+        let v = xs(tex);
+        v.last().unwrap().1 - v[0].1
+    };
+    assert!(close(gap(r"\text{\parbox{4cm}{a\hspace{1em} b}}") - gap(r"\text{\parbox{4cm}{a\hspace{1em}b}}"), 0.3333, 1e-3));
+    // `\\*[3pt]`: the star, then the skip
+    let tex = r"\text{\parbox{4cm}{a\\*[3pt]b}}";
+    let ys = baselines(&content(tex), tex);
+    assert!(close(ys[1] - ys[0], 1.5, 1e-3), "{ys:?}");
+    // `{}` ends a ligature and a kern, in a paragraph box as in running text
+    for tex in [r"\text{\parbox{3cm}{f{}i}}", r"\text{f{}i}"] {
+        let v = xs(tex);
+        assert_eq!(v.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), ["f", "i"], "{tex}");
+    }
+}
+
+#[test]
+fn parameters_hold_for_the_paragraph_they_end() {
+    // \baselineskip read at each \par: 12pt in the first paragraph, 20pt in the second
+    let tex = r"\text{\parbox{4cm}{a\\b\par\baselineskip=20pt c\\d}}";
+    let ys = baselines(&content(tex), tex);
+    let gaps: Vec<f32> = ys.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(close(gaps[0], 1.2, 1e-3) && close(gaps[1], 2.0, 1e-3) && close(gaps[2], 2.0, 1e-3), "{gaps:?}");
+    // a size command scales the spaces and sets LaTeX's \baselineskip for it (\Large: 18pt)
+    let tex = r"\text{\parbox{4cm}{\Large a b\\c d}}";
+    let ys = baselines(&content(tex), tex);
+    assert!(close(ys[1] - ys[0], 1.8, 1e-3), "{ys:?}");
+    let v = xs(tex);
+    assert!(close(v[1].1 - v[0].1, 1.44 * (0.5 + 0.3333), 2e-3), "{v:?}");
+    // \exhyphenpenalty=10000 forbids the break after a hyphen
+    let tex = r"\text{\parbox{3em}{\raggedright\exhyphenpenalty=10000 aaaa-bbbb}}";
+    assert_eq!(baselines(&content(tex), tex).len(), 1);
+    // \looseness is not modelled, and says so
+    assert!(typeset(r"\text{\parbox{4cm}{\looseness=1 a}}").unwrap_err().contains("looseness"));
+}

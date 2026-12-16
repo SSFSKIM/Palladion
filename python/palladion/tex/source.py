@@ -90,6 +90,8 @@ class Span:
 
 
 _CONTROL_WORD = re.compile(rb"\\[A-Za-z]+$")
+_BEGIN = re.compile(rb"\\begin\s*\{")
+_END = re.compile(rb"\\end\s*\{")
 
 
 class _Writer:
@@ -102,7 +104,10 @@ class _Writer:
     Inside a brace group or an environment the text opened (`\\parbox{...}`,
     `\\textbf{...}`, `\\begin{minipage}...\\end{minipage}`) the run stays open: `$...$`,
     `\\(...\\)` and `\\\\` are copied into it as written, as LaTeX reads them there, so the
-    group reaches the typesetter whole, and a part may end inside it. What cannot be
+    group reaches the typesetter whole, and a part may end inside it: there a `{}` no
+    author byte maps to ends the part's last word, as Manim's group marker does in TeX (no
+    ligature or kern joins two parts' letters). A comment (`%` to the line's end) is copied
+    as text, its braces and delimiters without effect. What cannot be
     kept whole is refused by name (`ValueError`): display mathematics in such a group,
     mathematics opened in it that the group or the string ends before closing, a part
     ending inside that mathematics, and a prefix (a list's bullet) inside a group."""
@@ -143,6 +148,8 @@ class _Writer:
             if self.inner is not None:
                 raise ValueError("Tex: mathematics opened inside a brace group or environment of the text is "
                                  "not closed by the end of its part; close it in the same part")
+            if self.out[-1:] not in (b"", b" ", b"\t", b"\n", b"{", b"}", b"$") and not _CONTROL_WORD.search(self.out):
+                self.out += b"{}"
             return len(self.out), len(self.out)
         self._close()
         self._join(b[:1])
@@ -180,8 +187,16 @@ class _Writer:
                     self._copy(a, i, 1)
                     i += 1
                 continue
+            if a[i:i + 1] == b"%":  # a comment: text to the line's end, without effect
+                nl = a.find(b"\n", i)
+                n = (nl + 1 if nl >= 0 else len(a)) - i
+                if self.inner is None:
+                    self._open()
+                self._copy(a, i, n)
+                i += n
+                continue
             if self.inner is not None:  # mathematics inside a group the text opened: copied
-                if a.startswith(self.inner, i):
+                if a.startswith(self.inner, i) and self.depth == self.inner_depth:
                     n = len(self.inner)
                     self.inner = None
                 elif two[:1] == b"\\" and len(two) == 2:
@@ -219,9 +234,9 @@ class _Writer:
                 i += 2
             else:
                 self._open()
-                if a.startswith(b"\\begin{", i):
+                if _BEGIN.match(a, i):
                     self.envs += 1
-                elif a.startswith(b"\\end{", i) and self.envs > 0:
+                elif _END.match(a, i) and self.envs > 0:
                     self.envs -= 1
                 n = 2 if two[:1] == b"\\" and len(two) == 2 else 1
                 if n == 1 and two[:1] == b"{":
