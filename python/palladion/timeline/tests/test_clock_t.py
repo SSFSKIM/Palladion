@@ -315,12 +315,15 @@ def test_later_fade_must_cover_an_unchanged_start(pld_ir, tmp_path, pair, window
         # This sampling happens to agree; the later window does not
         # cover the earlier window, so there is no structural proof.
         np.testing.assert_allclose(alpha, prefix + fade, atol=1e-8)
+        assert len(warnings_here) == 1
     else:
         assert len(warnings_here) == 1
         if pair == "in-out" and window not in ("short", "offset"):
             # CE stays transparent once FadeOut starts. Exact, drawing
             # FadeOut from the group's start value, is opaque there.
             assert alpha[len(prefix)] == pytest.approx(1)
+            if not prefix:
+                assert "alpha 0" in str(warnings_here[0].message) and "1 to 0" in str(warnings_here[0].message)
         if window == "short":
             assert alpha[6] > .25  # CE still has the second FadeOut's 0
 
@@ -329,6 +332,6 @@ def test_later_fade_must_cover_an_unchanged_start(pld_ir, tmp_path, pair, window
 def test_two_replacements_of_the_same_source_name_the_release_error(pld_ir, tmp_path, window):
     # On CE 0.20.1 the second replace raises "Could not find Dot in
     # scene" on cleanup. The exact build keeps both targets.
-    with pytest.warns(UserWarning, match="PLAY_COWRITE_COMPOSED.*raises.*cleanup"):
+    with pytest.warns(UserWarning, match="PLAY_COWRITE_COMPOSED.*raises.*cleanup.*two morph.*both targets"):
         ev = Evaluated(pld_ir.exe, _group_pair("replace", window), tmp_path)
     assert sorted(ev.drawn(len(ev.frames) - 2)) == ["a", "b"]
