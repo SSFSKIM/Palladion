@@ -285,7 +285,7 @@ class AnimationBuilder(Animation):
         for k in kwargs:
             if k not in ANIMATION_ARGS:
                 raise TypeError(f".animate({k}=...): `.animate(...)` takes {', '.join(ANIMATION_ARGS)}; {k} belongs to "
-                                "another animation (V5's vocabulary): write that animation instead")
+                                "another animation: write that animation instead")
         if "run_time" in kwargs:
             self.length = _length(kwargs["run_time"], ".animate.run_time")
         if "rate_func" in kwargs:
@@ -1204,8 +1204,8 @@ class _View:
         a, axis_ = _linear_number(angle, "rotate"), _direction(axis)
         if abs(axis_[0]) > _TOL or abs(axis_[1]) > _TOL or axis_[2] == 0:
             raise NotImplementedError(f"`.animate.{_caller_name()}` of {self._real!r} about an axis other than OUT turns "
-                                      "it out of the plane, which Manim interpolates along chords: write Rotate "
-                                      "(V5's vocabulary)")
+                                      "it out of the plane, which Manim interpolates along chords: write "
+                                      f"Rotate({self._real!r}, angle, axis) instead")
         self._vs.turning.append(a if axis_[2] > 0 else -a)
         try:
             return super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
