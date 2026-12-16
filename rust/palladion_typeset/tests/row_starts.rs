@@ -68,8 +68,14 @@ const CASES: &[Case] = &[
     (r"a & b \\ a &\times b", &[(("a", 0), ("a", 1), 0.0), (("a", 1), (r"\times", 0), 0.7508)]),
     (r"a\, & -b", &[(("a", 0), ("-", 0), 0.9175), (("-", 0), ("b", 0), 1.0)]),
     (r"a &\,\pm b", &[(("a", 0), (r"\pm", 0), 0.9175), ((r"\pm", 0), ("b", 0), 1.0)]),
-    // a class command's atom is spaced from the `{}` by its class
+    // a relation last in the first column takes no space after it (its column is a list)
+    (r"a = & b", &[(("=", 0), ("b", 0), 0.7778)]),
+    // a class command's atom, or one that takes its base's class, is spaced from the `{}`
+    // by its class
     (r"a &\mathrel{=} b", &[(("a", 0), ("=", 0), 0.8064), (("=", 0), ("b", 0), 1.0556)]),
+    (r"a &\overset{!}{=} b", &[(("a", 0), ("=", 0), 0.8064), (("=", 0), ("b", 0), 1.0556)]),
+    (r"a &\underset{x}{+} b", &[(("a", 0), ("+", 0), 0.7508)]),
+    (r"a &\operatorname*{argmax} b", &[(("a", 0), ("r", 0), 1.1953)]),
     // the third column starts a pair: ordinary again
     (r"a &= b & -c &= d", &[(("-", 0), ("c", 0), 0.7778)]),
     // a sign first in a list that is not a row
