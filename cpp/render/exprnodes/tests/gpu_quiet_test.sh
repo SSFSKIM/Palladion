@@ -20,6 +20,8 @@ fail() { echo "gpu_quiet_test: FAIL: $*" >&2; exit 1; }
 # "fail").
 cat > "$t/ps" <<'S'
 #!/usr/bin/env bash
+# The CPU-share read (`-axo %cpu=,comm=`): $GQ_T/media's "cpu comm" lines, none where it is absent.
+[[ " $* " == *"%cpu"* ]] && { cat "$GQ_T/media" 2> /dev/null; exit 0; }
 [[ -e $GQ_T/noself ]] || echo "$PPID 200 /bin/bash"
 # With $GQ_T/order set, read before the fifth sample: a foreign daemon appears, which R1 refuses.
 [[ -e $GQ_T/order ]] && { (( $(cat "$GQ_T/reads" 2> /dev/null | wc -l) >= 5 )) || echo "999 1 /early/palladiond"; }
@@ -68,7 +70,7 @@ quiet_world() {
   printf '%s\n' "1 0 /sbin/launchd" "200 1 /bin/bash" "210 200 /x/build/release/bin/pld-exprnodes-check" \
     "300 1 /x/build/release/bin/palladiond" "400 1 /usr/bin/python3" > "$t/procs"
   : > "$t/exes"
-  rm -f "$t/reads" "$t/noself" "$t/nvidia0" "$t/order" "$t/lsof_empty"
+  rm -f "$t/reads" "$t/noself" "$t/nvidia0" "$t/order" "$t/lsof_empty" "$t/media"
   echo 2 > "$t/util"
   printf '100 WindowServer\n101 replayd\n' > "$t/clients"
   : > "$t/apps"
@@ -101,6 +103,15 @@ run after 0 "gpu-quiet after: quiet" --own-daemon 300 --artifacts "$t/art"
 [[ $out == *"gpu-quiet after: GPU client removed since before: pid 101 replayd"* ]] || fail "removed client not logged: $out"
 [[ $out == *"gpu-quiet after: Device Utilization % sample 1 of 1: 90"* ]] || fail "after utilization not logged: $out"
 [[ ! -e $t/art/REFUSED ]] || fail "a quiet AFTER read marked the artifacts refused"
+
+# M1: mediaanalysisd's CPU share, summed over its processes, logged in both reads, never refusing; none running is 0.0.
+quiet_world
+run before 0 "gpu-quiet before: mediaanalysisd cpu 0.0 %" --own-daemon 300
+printf '%s\n' "12.5 /System/Library/PrivateFrameworks/MediaAnalysis.framework/Versions/A/mediaanalysisd" \
+  "3.0 mediaanalysisd" "40.0 /usr/libexec/photoanalysisd" > "$t/media"
+run before 0 "gpu-quiet before: mediaanalysisd cpu 15.5 %" --own-daemon 300
+[[ $out == *"gpu-quiet before: quiet"* ]] || fail "a busy mediaanalysisd refused: $out"
+run after 0 "gpu-quiet after: mediaanalysisd cpu 15.5 %" --own-daemon 300
 
 # R1 before: a palladiond not the job's own (checked before R2), judged by R1 alone.
 quiet_world

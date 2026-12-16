@@ -23,7 +23,8 @@ echo "expr_surface examples/expr_surface/scene.py --size 64x36" > "$root/example
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$1"; chmod +x "$1"; }
 stub "$root/build/release/bin/pld-exprnodes-check" '
 if [[ ${1-} == --gtest_list_tests ]]; then
-  printf "Check.\n"; for c in IdentityWithTodaysPrepass AForcedCutGivesTheSameBytes TwoOrdersAndReuseAcrossFrames \
+  printf "Check.\n"; for c in IdentityWithTodaysPrepass AForcedCutGivesTheSameBytes AStraddlingCutGivesTheSameBytes \
+    AFoldedAxisGivesTheSameBytesAndItsPaddingWritesNothing TwoOrdersAndReuseAcrossFrames \
     EachNegativeControlFailsItsOwnRegionOnly WarmCostPerStructure SweepFitsAnUpperEnvelope CalibrateStampFree; do echo "  $c"; done
 fi'
 stub "$root/build/release/bin/palladiond" ':'

@@ -17,6 +17,7 @@
 #    app of `nvidia-smi --query-compute-apps` that is not the job's own (its daemon, ancestors or descendants); an app
 #    list that does not read refuses; no NVIDIA device is logged and never refuses. BEFORE samples first and reads R1
 #    and R2 at the end of the sampling. AFTER reads once, logs it and never refuses on R3.
+# M1 mediaanalysisd's CPU share (macOS, logged only, both reads): the sum of `ps -axo %cpu=,comm=` over its processes.
 # L1 GPU clients (macOS, logged only): the "IOUserClientCreator" = "pid N, name" set of
 #    `ioreg -r -c IOAccelerator -l -w 0` in both reads, and AFTER, what was added and removed since BEFORE.
 # Every read is logged in full, one item per line, `gpu-quiet before:` or `gpu-quiet after:`, mark.sh's line with it.
@@ -82,6 +83,11 @@ if [[ $os == Darwin ]]; then
     util=$(printf '%s\n' "${samples[@]}" | sort -n | awk '{ v[NR] = $1 } END { print v[int((NR + 1) / 2)] }')
   fi
   (( n > 1 )) && log "Device Utilization % median of ${#samples[@]} reported samples: ${util:-none}"
+  # mediaanalysisd's CPU share, summed over its processes (every user's), in both reads: evidence beside the samples,
+  # never a veto. None running is 0.0; a table that does not read is unknown.
+  media=$("$ps_cmd" -axo %cpu=,comm= 2> /dev/null |
+    LC_ALL=C awk '$NF ~ /(^|\/)mediaanalysisd$/ { cpu += $1 } END { printf "%.1f\n", cpu }') || media=
+  log "mediaanalysisd cpu ${media:-unknown} %"
   if [[ $phase == before ]]; then
     if [[ -z $util ]]; then r3="R3: the GPU's utilization did not read"
     elif (( util > 5 )); then r3="R3: the GPU is ${util}% utilized (the median of ${#samples[@]} samples), above 5"; fi
