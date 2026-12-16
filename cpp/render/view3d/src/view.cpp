@@ -82,10 +82,12 @@ struct alignas(16) TailArgs {
   tail::Counts quantum;
   U first_page, count;
   Bytes nodes;
+  U stride, padding[3];
 };
 static_assert(gpu::kBumpInFlight < UINT32_MAX - 4097u);
 using ArgsBlock = shaders::push::tail_args::gArgs;
 static_assert(sizeof(TailArgs) == ArgsBlock::size && offsetof(TailArgs, queues) == ArgsBlock::offset::queues);
+static_assert(offsetof(TailArgs, stride) == ArgsBlock::offset::stride);
 static_assert(offsetof(TailArgs, nodes) == ArgsBlock::offset::nodes);
 static_assert(offsetof(TailArgs, args) == ArgsBlock::offset::args && offsetof(TailArgs, quantum) == ArgsBlock::offset::quantum);
 static_assert(offsetof(TailArgs, first_page) == ArgsBlock::offset::firstPage && offsetof(TailArgs, count) == ArgsBlock::offset::count);
@@ -210,6 +212,10 @@ tail::Reservation pages(const Sizes& s) {
   return r;
 }
 
+// Store the resolved group bound beside the queue quanta: both CPU
+// upload and recording must see the same value on every replay.
+U group_limit(const Sizes& s) { return U(s.counts.at(4).total); }
+
 Sizes sizes(const SizeContext& c, bool apple) {
   Sizes s;
   const FrameData* data;
@@ -280,7 +286,7 @@ Sizes sizes(const SizeContext& c, bool apple) {
     for (auto draw : draws) n += f.mesh(draw).index_count / 3;
     return n;
   };
-  s.counts.insert(s.counts.end(), {{"rows", c.height, 1}, {"pixels", pixels, c.width},
+  s.counts.insert(s.counts.end(), {{"group limit", limit, std::nullopt}, {"rows", c.height, 1}, {"pixels", pixels, c.width},
               {"pages", s.bands, 1},
               {"peak page work ps", std::max<Bytes>({1, impossible, q.max_ps - cost.fixed}), std::nullopt},
               {"opaque", triangles(v.opaque), std::nullopt},
@@ -306,7 +312,17 @@ void prepare_step(const CpuContext& c) {
     written += data.size_bytes();
   };
   put(Initial, std::span(&report, 1));
-  put(Step, std::span(&v.steps[k], 1));
+  // N2 keeps both capacities in bump headers, freeing size.z. Only
+  // the strided entry reads it; ordinary step records stay byte-identical.
+  const auto& step = v.steps[k];
+  const U limit = group_limit(c.sizes);
+  if (limit < (step.size[0] + 7) / 8 || limit < step.size[1]) {
+    auto limited = step;
+    limited.size[2] = limit;
+    put(Step, std::span(&limited, 1));
+  } else {
+    put(Step, std::span(&step, 1));
+  }
   put(Draws, std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
   put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
@@ -341,7 +357,7 @@ Judgement judge_pools(bool requested, U, std::span<const std::span<const std::by
   return j;
 }
 
-enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail };
+enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, LimitedResolve = FirstTail + 4 };
 
 void record(RecordContext& c, bool requested) {
   switch (c.template_index) {
@@ -358,9 +374,11 @@ void record(RecordContext& c, bool requested) {
   auto addr = [&](U i) { return e->address(c.uses[i][0]); };
   auto tex = [&](U i) { return e->handle(c.uses[i][0]); };
   if (c.template_index == Arguments) {
+    const U count = U(c.chunk.end - c.chunk.begin);
+    const U groups = std::min((count + 31) / 32, group_limit(c.sizes));
     const TailArgs push{addr(0) + offsetof(Report, queues), addr(1), pages(c.sizes).quantum,
-                        U(c.chunk.begin), U(c.chunk.end - c.chunk.begin), requested ? addr(0) : 0};
-    e->dispatch(c.pipelines[MakeArguments], &push, sizeof push, (push.count + 31) / 32);
+                        U(c.chunk.begin), count, requested ? addr(0) : 0, groups * 32, {}};
+    e->dispatch(c.pipelines[MakeArguments], &push, sizeof push, groups);
     e->end();
     return;
   }
@@ -377,7 +395,7 @@ void record(RecordContext& c, bool requested) {
     }
     e->bump({4, offsetof(Report, samples), U(c.sizes.output_bytes[0][4] / 4), 16, 0, gpu::BumpForm::Guarded});
     const U ticket = deep && page.count ? U(tail::scratch_words(Bytes(c.width) * c.height) + 2 * page.first) : 0;
-    const abi::Resolve push{addr(0), addr(1), addr(2), addr(3), ids ? addr(9) : 0,
+    abi::Resolve push{addr(0), addr(1), addr(2), addr(3), ids ? addr(9) : 0,
                             addr(4) + offsetof(Report, samples), e->address(y[4]), deep ? page.count : U(c.chunk.begin),
                             deep ? ticket : c.width,
                             tex(5), tex(6), tex(7), e->handle(y[0]), e->handle(y[1]), e->handle(y[2]),
@@ -385,8 +403,13 @@ void record(RecordContext& c, bool requested) {
     if (deep)
       e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push,
                           c.uses.back().front(), Bytes(c.repetition) * 12);
-    else
-      e->dispatch(c.pipelines[ResolveLists], &push, sizeof push, (c.width + 7) / 8, U(c.chunk.end - c.chunk.begin));
+    else {
+      const U x = (c.width + 7) / 8, y = U(c.chunk.end - c.chunk.begin), limit = group_limit(c.sizes);
+      const bool limited = x > limit || y > limit;
+      if (limited) push.width = U(c.chunk.end);  // the entry reads width from the step
+      e->dispatch(c.pipelines[limited ? LimitedResolve : ResolveLists], &push, sizeof push,
+                  std::min(x, limit), std::min(y, limit));
+    }
     e->end();
     return;
   }
@@ -474,6 +497,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[4], "csTailArgs", "view3d.arguments"});
   for (U k = 0; k < 4; ++k)
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[5 + k], "csTail", "view3d.tail" + std::to_string(k)});
+  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csLimited", "view3d.resolve.limited"});
   x.plan = [storage](std::span<const NodeShape> nodes, const PlanContext& pc) {
     auto f = plan(nodes, pc);
     // Each view writes the full raster before its tail corrections.
