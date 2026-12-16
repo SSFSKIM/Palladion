@@ -24,6 +24,7 @@ case "${3-pixels}" in
   capacity) cases=(CapacityViews) ;;
   policy) cases=(PolicyViews) ;;
   requested) cases=(RequestedViews) ;;
+  static) cases=(ShareStatic) ;;
   colour) cases=(LargeColour) ;;
   cycle) cases=(RecycledViews) ;;
   learn) cases=(LearnedViews) ;;

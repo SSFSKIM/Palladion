@@ -78,3 +78,12 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" colour'
 timeout = 15
+
+# Private trial: the N3 graph captures a transparent list once, the
+# eight views re-test opaque visibility as they consume it.
+[[job]]
+name = "n4-view3d-static"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" static'
+timeout = 10

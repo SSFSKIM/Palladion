@@ -34,7 +34,7 @@ export expected mode PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels cycle learn forecast capacity policy requested colour; do
+  for job in pixels cycle learn forecast capacity policy requested colour static; do
     for mode in good fail skip other; do
       : > calls
       rc=0
@@ -48,6 +48,10 @@ CASES
         elif [[ $job == cycle ]]; then
           diff -u - calls <<'CASES'
 ViewControl.RecycledViews
+CASES
+        elif [[ $job == static ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.ShareStatic
 CASES
         elif [[ $job == colour ]]; then
           diff -u - calls <<'CASES'

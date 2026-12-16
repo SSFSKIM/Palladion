@@ -317,7 +317,10 @@ void prepare_step(const CpuContext& c) {
   }
   std::uint64_t written = 0;
   auto put = [&](Slot slot, auto data) {
-    if (data.empty() || c.stream[slot].empty()) return;
+    // N3 pads zero-length byte slots to four bytes. Those placeholders
+    // must not receive any of the card batch retained by the other pass.
+    if (data.empty() || !c.sizes.slots[slot] || c.stream[slot].empty()) return;
+    if (data.size_bytes() > c.stream[slot].size()) throw std::logic_error("undersized raster upload");
     std::memcpy(c.stream[slot].data(), data.data(), data.size_bytes());
     written += data.size_bytes();
   };
@@ -337,6 +340,8 @@ void prepare_step(const CpuContext& c) {
   if (paired) {
     // Keep the resolve push at 128 bytes. Raster keeps its original ABI.
     auto dst = c.stream[Draws];
+    if (c.stream[Step].size() < sizeof step || dst.size() < sizeof step + draws.size_bytes())
+      throw std::logic_error("undersized paired uniforms");
     std::memcpy(dst.data(), c.stream[Step].data(), sizeof step);
     std::memcpy(dst.data() + sizeof step, draws.data(), draws.size_bytes());
     written += sizeof step + draws.size_bytes();

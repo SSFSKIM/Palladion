@@ -61,6 +61,7 @@ struct Result : frame::CpuFrame {
   Intervals gpu;
   regions::ProducerCounts work;
   U attempts = 0, fitted = 0, views = 0;
+  A retained_nodes = 0, view_nodes = 0, peak_nodes = 0, tail_tickets = 0;
   A initial_bytes = 0, charge = 0;
   A pages = 0, active_pages = 0;
   U readmissions = 0, early_mask = 0;
@@ -392,6 +393,8 @@ struct Cycle {
   bool capture_large = false;
   U group_limit = 0;
   bool share = false;
+  bool short_capture = false;
+  A per_view = count * 16, retained = count * 16;
 };
 
 A node_capacity(const Work& w) {
@@ -407,6 +410,14 @@ void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
   for (const auto& j : inst.units.front().judged) {
     const auto& w = inst.works[j.work];
     const U step = w.nodes.front()->params[2].u;
+    if (cycle.short_capture && w.nodes.front()->kind->id == trial::source) {
+      const U avail = U(w.sizes.output_bytes[0][1] / 4);
+      std::array<U, 26> words{avail, avail, avail < 808 ? 808 - avail : 0, 0};
+      auto b = trace.bytes(rec, j.readbacks.at(0));
+      ASSERT_EQ(b.size(), sizeof words);
+      std::memcpy(b.data(), words.data(), sizeof words);
+      continue;
+    }
     const bool prefix = cycle.position != UINT32_MAX && step == 0;
     if (!prefix && step != (cycle.history ? 3 : cycle.fail)) continue;
     const U nodes = U(node_capacity(w)), need = cycle.history ? count + 100 : 101;
@@ -549,6 +560,22 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
     out[k] = {true, event.completion().outcome, {}};
     if (out[k].outcome != gpu::Outcome::Completed) return;
     out[k].verdict = judge(inst, 0, k, *rec);
+    if (!trace) {
+      for (const auto& j : u.judged) {
+        if (j.segment != k) continue;
+        auto bytes = rec->readback(j.readbacks.front());
+        if (bytes.size() != sizeof(U) * 26) continue;
+        U words[26];
+        std::memcpy(words, bytes.data(), sizeof words);
+        const auto n = A(words[0]) / 8;
+        if (inst.works[j.work].nodes.front()->kind->id == trial::source) result.retained_nodes += n;
+        else {
+          result.view_nodes += n;
+          result.peak_nodes = std::max(result.peak_nodes, n);
+          for (U q = 0; q < 4; ++q) result.tail_tickets += words[10 + q * 4] / 2;
+        }
+      }
+    }
     if (cycle.position != UINT32_MAX) {
       for (const auto& j : u.judged) {
         if (j.segment != k) continue;
@@ -653,7 +680,10 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
     const U step = w.nodes.front()->params[2].u;
     if (j.segment == failed) first = step;
     if (cycle.history) continue;
-    ASSERT_EQ(step, cycle.fail);
+    if (cycle.short_capture) {
+      ASSERT_EQ(w.nodes.front()->kind->id, trial::source);
+      ASSERT_EQ(step, 0u);
+    } else ASSERT_EQ(step, cycle.fail);
     ASSERT_EQ(verdict.count, 1u);
     ASSERT_EQ(verdict.demands[0].first, w.capacities.front());
     ASSERT_GT(verdict.demands[0].second, 1u);
@@ -666,11 +696,15 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
   const auto& next = retrying.instance->units.front();
   ASSERT_EQ(next.continues, 0u);
   const U prefix = cycle.enabled ? 0 : first;
-  ASSERT_EQ(next.judged.size(), steps - prefix);
+  ASSERT_EQ(next.judged.size(), steps - prefix + cycle.short_capture);
   std::array<bool, steps> seen{};
   for (const auto& j : next.judged) {
     const auto& w = retrying.instance->works.at(j.work);
     const U k = w.nodes.front()->params[2].u;
+    if (cycle.short_capture && w.nodes.front()->kind->id == trial::source) {
+      ASSERT_EQ(w.sizes.output_bytes[0][1] / 32, out.at(failed).verdict.demands[0].second);
+      continue;
+    }
     ASSERT_GE(k, prefix);
     ASSERT_FALSE(seen.at(k));
     seen[k] = true;
@@ -821,8 +855,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   // A wiring test, not the overflow test. A non-fitting report fails this control.
   const auto impl = view_implementation(d.deviceClass(), counts);
   const char* view_kind = cycle.share ? trial::paired : "engine.view3d";
-  if (cycle.share) capacities.learn({trial::source, impl, "nodes", resolved->key}, count * 16);
-  capacities.learn({view_kind, impl, "nodes", resolved->key}, count * 16);
+  if (cycle.share) capacities.learn({trial::source, impl, "nodes", resolved->key}, cycle.short_capture ? 1 : cycle.retained);
+  capacities.learn({view_kind, impl, "nodes", resolved->key}, cycle.per_view);
   capacities.learn({view_kind, impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
   // are separate tests. No more than one ticket per pixel.
@@ -915,7 +949,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     ASSERT_NO_FATAL_FAILURE(submit_attempt(d, trace, ctx, *inst.instance, a.frame, !y.records.empty(),
                                           cycle, result, out, id_segment));
     if (!cutoff(out)) break;
-    ASSERT_TRUE(cycle.history || cycle.fail != UINT32_MAX) << "pre-sized control overflowed";
+    ASSERT_TRUE(cycle.history || cycle.fail != UINT32_MAX || cycle.short_capture) << "pre-sized control overflowed";
     ASSERT_LT(result.attempts, cycle.history ? 8u : 2u) << "unexpected repeated overflow";
     ASSERT_NO_FATAL_FAILURE(replay(ctx, inst, a.frame, out, cycle, result, id_segment));
   }
@@ -1569,7 +1603,33 @@ void check_shared(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     const A common = 524288 + 65024 + 65280 + 64 + 2 * workload.summary().glyphs;
     EXPECT_EQ(fresh.work.view_triangles - shared.work.view_triangles, (steps - 1) * common);
     EXPECT_EQ(fresh.work.view_draws - shared.work.view_draws, (steps - 1) * 6);
+    EXPECT_LT(shared.work.view_stream_bytes, fresh.work.view_stream_bytes)
+        << "card payload reached the mover-only uploads";
+    Result retried;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, retried, Fold::Whole,
+                                      Arithmetic::Pinned, false, false,
+                                      {.enabled = recycle, .requested = true, .share = true, .short_capture = true}));
+    ASSERT_EQ(retried.attempts, 2u);
+    ASSERT_EQ(retried.work.view_triangles, 2 * shared.work.view_triangles);
     if (trace) continue;
+    ASSERT_NO_FATAL_FAILURE(exact(fresh, retried));
+    ASSERT_GT(shared.retained_nodes, 0u);
+    ASSERT_GT(shared.peak_nodes, 0u);
+    ASSERT_LT(shared.retained_nodes + shared.view_nodes, fresh.view_nodes);
+    for (bool share : {false, true}) {
+      const auto& observed = share ? shared : fresh;
+      Result fitted;
+      const Cycle sized{.enabled = recycle, .requested = true, .share = share,
+                        .per_view = observed.peak_nodes, .retained = observed.retained_nodes};
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, fitted, Fold::Whole,
+                                        Arithmetic::Pinned, false, false, sized));
+      ASSERT_NO_FATAL_FAILURE(exact(fresh, fitted));
+      ASSERT_EQ(fitted.retained_nodes, observed.retained_nodes);
+      ASSERT_EQ(fitted.view_nodes, observed.view_nodes);
+      std::cout << "fitted recycle=" << recycle << " shared=" << share << " base=" << fitted.retained_nodes
+                << " nodes=" << fitted.view_nodes << " peak=" << fitted.peak_nodes << " tails=" << fitted.tail_tickets
+                << " reservation=" << fitted.initial_bytes << " stream=" << fitted.work.view_stream_bytes << "\n";
+    }
     compare_pixels(fresh, shared);
     ASSERT_EQ(fresh.linear, shared.linear);
     ASSERT_TRUE(std::ranges::any_of(shared.entity, [](U i) { return i > 13; })) << "no opening card picked";
