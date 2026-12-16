@@ -258,7 +258,10 @@ struct Cost {
   Provenance provenance = Provenance::Provisional;
 
   /// A term's swept range: "fixed" in dispatches a chunk, "unit" in axis units a chunk, a count's name in that count a
-  /// chunk (a Count::per_dispatch count: a dispatch). Bounds inclusive.
+  /// chunk (a Count::per_dispatch count: a dispatch). Bounds inclusive. "fixed" counts the Cost's declared dispatches
+  /// a chunk (`dispatches`, the most one record call makes), not the dispatches a sweep recorded: a row fills it with
+  /// its own declaration, so a Cost declaring 6 a chunk writes 6-6 even where the sitting recorded 2 (the filter's 1-1
+  /// is its declaration of 1, not a general value).
   struct Range {
     std::string term;
     std::uint64_t min = 0, max = 0;
@@ -272,7 +275,9 @@ struct Cost {
   /// never decreases as any counted term grows.
   std::vector<Range> swept;
   /// The dispatches a run of this pass the calibration swept (its chunks' dispatches summed in one bracket), Calibrated
-  /// only; it moves no pricing: judge_runs gives a run above it no (a) verdict, by name.
+  /// only; it moves no pricing: judge_runs gives a run above it no (a) verdict, by name. It counts recorded dispatches
+  /// a run (what the run's chunks actually recorded, summed in one bracket), a different unit from the fixed range's
+  /// declared dispatches a chunk.
   struct RunRange {
     std::uint64_t min = 0, max = 0;
     bool operator==(const RunRange&) const = default;
