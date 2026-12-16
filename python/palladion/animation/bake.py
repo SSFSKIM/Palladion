@@ -352,7 +352,7 @@ def _attached(handles, items) -> bool:
     """Whether an updater is attached anywhere in the scene: an `AddUpdater` item, or a
     handle whose calls before the timeline leave one attached (its additions, removals and
     clears replayed in order; a suspension or an item that only suspends attaches nothing)."""
-    from .updaters import _events
+    from .updaters import _events, _expr_form
 
     if any(it.kind == "add" for it in items):
         return True
@@ -372,7 +372,7 @@ def _attached(handles, items) -> bool:
                     fns = [f for f in fns if not f == e.fn]
                 elif e.kind == "clear":
                     fns = []
-            if fns:
+            if any(not _expr_form(f) for f in fns):  # an `.always` follows as its live expression
                 return True
     return False
 

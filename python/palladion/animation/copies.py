@@ -1,0 +1,634 @@
+"""The copies a play draws from, and what runs on them (C3 V5's copies class).
+
+Manim draws most plays from copies of their object: `Animation.begin` copies the object
+(and a transform its target), then suspends the object, and each frame
+`update_mobjects` runs the copies' updaters before `interpolate` draws the object from
+them (CE 0.20.1, animation.py and transform.py). A copy carries its object's updaters and
+its `updating_suspended` flag as they stood when it was made, so an `.always` follower (or
+a number that follows a value) keeps following during its own play wherever its copy is
+born live. This build lowers such a follow to a live expression (`updaters.Attachment`) and
+draws the play from the object's values, with what follows held by the play's freeze: that
+is Manim's frame exactly where no copy the play reads carries a running attachment on a
+channel it reads.
+
+**The replay** (`replay`): one run of the release's lifecycle per compile, the producer's
+own executor (`calls._Loop`) over every handle the log reaches, making no calls. It records
+each copy's birth (`CopyBirth`), one per member of the copied family, in the real order of
+the births, the targets no interpolation reads among them: the construction-time copies at
+the play's line (before anything of it begins), each begin's copies in Manim's order (a
+transform's target and its copy, `Write`'s outline, then the starting copy) before the
+begin suspends its object, after the suspension of the group it is in (an introducer
+excepted, as the scene-list model reads it). Each birth's snapshot is the member's updater
+list and flag as the lifecycle then leaves them: the handles' calls in the script's order,
+the timeline's items, the resumes of finished plays (`calls.finish_resumed`'s), recursive.
+
+**The consumption** (`CONSUMES`): which channels each class's interpolation reads from
+which copy, by Manim's class: a transform reads every channel from its starting copy and
+its target's copy; `Create` and the other partial reveals read points (place and shape)
+from the starting copy alone, the paint being the object's own; a homotopy and `Wiggle`
+read the starting copy's points and map them; `Write` interpolates outline and starting
+copy whole; `Rotating` becomes its starting copy, every channel, before it turns; a class
+with no row here is read as reading every channel of its starting copy. Pinned by a
+golden of the release per class (`tests/parity/generators/copy_consumption.py`).
+
+**The boundary** (`refuse`, strict, both clocks): refused by name (`FOLLOW_ON_PLAY_COPY`)
+where a copy that is not suspended at its birth holds an attachment whose writes meet a
+channel the play reads from that copy, and where a carrier the play does not copy (a group
+holding its object) is not suspended while the play draws a member it writes. Everything
+else builds, and is Manim's frame. The remedy, `SuspendUpdating(obj)` before the play and
+`ResumeUpdating(obj)` after it, builds on both clocks: the copies are then born suspended,
+and the suspension holds what the attachments write (`hold`).
+"""
+
+from __future__ import annotations
+
+import itertools
+import weakref
+from dataclasses import dataclass
+
+from palladion.ir.diagnostics import DiagnosticError
+
+from . import calls
+from . import live_copies as LC
+from .updaters import UpdaterRefused
+
+# -- channels ---------------------------------------------------------------------------------
+
+# Manim's mobject holds a shape (its points: place, shape, a number's digits, a tracker's
+# value) and paint. A node's properties, by the channel they are in Manim; what Manim's
+# interpolation does not carry is in none.
+PAINT = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "stroke_scale",
+                   "opacity", "base_color", "metalness", "roughness", "emission", "color", "illuminance"})
+NOT_DRAWN = frozenset({"visible", "z_index", "paint_rank"})
+POINTS = frozenset({"points"})
+ALL = frozenset({"points", "paint"})
+
+
+def channel(prop: str) -> str | None:
+    """The channel a node property is in Manim ("points" or "paint"), None for one no
+    interpolation carries."""
+    if prop in NOT_DRAWN:
+        return None
+    return "paint" if prop in PAINT else "points"
+
+
+# -- the copies of the classes the table does not bind ----------------------------------------
+
+_START = LC._START
+_TARGET_AT_BEGIN = LC._TARGET_AT_BEGIN
+_TARGET_COPY = LC._TARGET_COPY
+_TARGET_GIVEN = LC._TARGET_GIVEN
+_TARGET_COPY_GIVEN = LC._TARGET_COPY_GIVEN
+_TRANSFORM_AT_BEGIN = LC.Row(True, (_START, _TARGET_AT_BEGIN, _TARGET_COPY))
+_SELF_TARGET = LC.Row(True, (_START, _TARGET_COPY))  # a Transform whose target is its object (left out)
+_ANIMATION = LC.Row(True, (_START,))
+
+# Manim 0.20.1's class -> its row, the table's (`live_copies.TABLE`) first; for the classes the
+# producer does not place, what the release's class makes (each a subclass of `Animation`,
+# whose `begin` makes the starting copy, or of `Transform`, whose `begin` makes its target and
+# its copy first).
+ROWS: dict[str, LC.Row] = {
+    # `ApplyMethod` and its subclasses make their target in `Transform.begin` (`create_target`)
+    "ApplyMethod": _TRANSFORM_AT_BEGIN, "ApplyPointwiseFunction": _TRANSFORM_AT_BEGIN,
+    "ApplyComplexFunction": _TRANSFORM_AT_BEGIN, "ApplyMatrix": _TRANSFORM_AT_BEGIN,
+    "ApplyPointwiseFunctionToCenter": _TRANSFORM_AT_BEGIN, "FadeToColor": _TRANSFORM_AT_BEGIN,
+    "ScaleInPlace": _TRANSFORM_AT_BEGIN, "ShrinkToCenter": _TRANSFORM_AT_BEGIN, "Restore": _TRANSFORM_AT_BEGIN,
+    "ApplyFunction": _TRANSFORM_AT_BEGIN, "CyclicReplace": _TRANSFORM_AT_BEGIN, "Swap": _TRANSFORM_AT_BEGIN,
+    "SpinInFromNothing": _SELF_TARGET,
+    "ClockwiseTransform": LC.TABLE["Transform"], "CounterclockwiseTransform": LC.TABLE["Transform"],
+    "TransformFromCopy": LC.Row(True, (_START, _TARGET_GIVEN, _TARGET_COPY_GIVEN)),
+    "Uncreate": LC.TABLE["Create"], "ShowPartial": LC.TABLE["Create"], "ShowPassingFlash": LC.TABLE["Create"],
+    "DrawBorderThenFill": LC.TABLE["Write"], "Unwrite": LC.TABLE["Write"],
+    "SpiralIn": _ANIMATION, "ShowIncreasingSubsets": _ANIMATION, "ShowSubmobjectsOneByOne": _ANIMATION,
+    "Homotopy": _ANIMATION, "ComplexHomotopy": _ANIMATION, "SmoothedVectorizedHomotopy": _ANIMATION,
+    "ApplyWave": _ANIMATION, "MoveAlongPath": _ANIMATION, "PhaseFlow": _ANIMATION, "Wiggle": _ANIMATION,
+    "Rotating": _ANIMATION,
+    **LC.TABLE,
+}
+
+_TRANSFORM_READS = {"start": ALL, "target_copy": ALL}
+
+# Manim 0.20.1's class -> {copy kind: the channels its interpolation reads from that copy}. A
+# class not here reads every channel of its starting copy (`consumes`).
+CONSUMES: dict[str, dict[str, frozenset]] = {
+    **{name: _TRANSFORM_READS for name, row in ROWS.items() if any(k == "target_copy" for _, k, _ in row.copies)},
+    "FadeTransform": {"start": ALL, "ending": ALL},
+    # `ShowPartial.interpolate_submobject`: `pointwise_become_partial(starting_submobject, ...)`
+    **{name: {"start": POINTS} for name in ("Create", "Uncreate", "ShowPartial", "ShowPassingFlash")},
+    # `DrawBorderThenFill.interpolate_submobject`: partial outline, its style, then outline to start
+    **{name: {"start": ALL, "outline": ALL} for name in ("Write", "Unwrite", "DrawBorderThenFill")},
+    # `Homotopy.interpolate_submobject`, `Wiggle.interpolate_submobject`: the start's points, mapped
+    **{name: {"start": POINTS} for name in ("Homotopy", "ComplexHomotopy", "SmoothedVectorizedHomotopy",
+                                            "ApplyWave", "Wiggle")},
+    # `Rotating.interpolate_mobject`: `become(starting_mobject)`, then the turn
+    "Rotating": {"start": ALL},
+    # these read no copy: the object itself (`MoveAlongPath`, `PhaseFlow`), its own members
+    # (`ShowIncreasingSubsets`), a function (`UpdateFromFunc`), a Dot of its own (`FocusOn`)
+    **{name: {} for name in ("MoveAlongPath", "PhaseFlow", "ShowIncreasingSubsets", "ShowSubmobjectsOneByOne",
+                             "UpdateFromFunc", "UpdateFromAlphaFunc", "FocusOn", "Wait")},
+}
+
+
+def consumes(name: str) -> tuple[dict, bool]:
+    """`({copy kind: channels}, recorded)`: what Manim's class `name` reads from each copy,
+    and whether that is this table's record (else every channel of its starting copy)."""
+    got = CONSUMES.get(name)
+    return ({"start": ALL}, False) if got is None else (got, True)
+
+
+# -- the births --------------------------------------------------------------------------------
+
+@dataclass(frozen=True, eq=False)
+class CopyBirth:
+    """One member of one copy a play makes (Manim's `Mobject.copy` of the object's family).
+
+    - `order`: its place among the scene's births, in the release's order.
+    - `child`: the index of the root child (`calls.root_children`) it is born in.
+    - `play`: the SDK leaf item (as played) that makes it.
+    - `made`: "construction" (the play's line), "begin", or "given" (a copy of the author's
+      target, made at the begin).
+    - `role`: the copy's kind ("start", "target", "target_copy", "outline", "ending").
+    - `attribute`: Manim's attribute holding the copy.
+    - `source`: a weak reference to the object this member copies.
+    - `path`: the member's path inside the play's copy (indices down the members), `()` the
+      copy itself.
+    - `parent`: the role of the copy it is copied from (a target's copy from "target"), None
+      where it is copied from the object.
+    - `suspended`: Manim's `updating_suspended` it inherits.
+    - `attached`: the member's updater list at its birth, in Manim's order, duplicates kept:
+      `Attachment`s and functions alike.
+    - `reads`: the channels the play's interpolation reads from this copy (`CONSUMES`),
+      empty where none.
+    - `recorded`: whether `reads` is the table's record of the class."""
+
+    order: int
+    child: int
+    play: object
+    made: str
+    role: str
+    attribute: str
+    source: object
+    path: tuple
+    parent: str | None
+    suspended: bool
+    attached: tuple
+    reads: frozenset
+    recorded: bool = True
+
+
+@dataclass(frozen=True, eq=False)
+class Uncopied:
+    """A carrier the play does not copy, holding the object it draws: a group whose updaters
+    Manim's scene pass runs on it each frame after the play's `interpolate`. `path` is the
+    play's object inside the carrier's family."""
+
+    child: int
+    play: object
+    carrier: object  # weakref.ref
+    path: tuple
+    attached: tuple
+
+
+@dataclass
+class Lifecycle:
+    births: list
+    uncopied: list
+
+
+class _Replay(calls._Loop):
+    """The producer's executor (`calls._Loop`) run for the births: every attached function
+    counts (an `.always` included), no call is made or placed, no class is refused for its
+    calls, and a play's frames drive only the groups' control (a `Succession`'s hand-offs)."""
+
+    def __init__(self, compiler, kids, handles: dict):
+        super().__init__(compiler, None, kids, handles)
+        self.births: list = []
+        self.uncopied: list = []
+        self._order = itertools.count()
+        self._made: dict = {}  # (id(leaf), kind) -> the births of that copy, for its copy's (`recopy`)
+        self._playing: list = []  # the leaves begun in the current root child
+
+    # the producer's seams
+    def counts(self, fn) -> bool:
+        return True
+
+    def row(self, name: str):
+        return ROWS.get(name)
+
+    def _unbound(self, model, name: str, what: str, objs=None) -> None:
+        return None
+
+    def stop(self) -> None:
+        self.lists_stopped = True
+
+    def call(self, handle, fn, bound, dt: float, role: str) -> None:
+        return None
+
+    def count(self, child):
+        from palladion.timeline.animation import Wait
+
+        if isinstance(child, Wait):
+            return 0
+        try:
+            return self.c.frames(child)
+        except ValueError:  # an elastic length: the solve's; the hand-offs are sampled instead
+            return None
+
+    def static(self, child) -> bool:
+        return True
+
+    def update(self, obj, dt: float) -> None:
+        return None
+
+    def update_copy(self, cp, dt: float) -> None:
+        return None
+
+    def begin(self, a) -> None:
+        super().begin(a)
+        if isinstance(a, calls._Leaf):
+            self._playing.append(a)
+            if self._in_frames:
+                self._check_uncopied(a)
+
+    _in_frames = False
+
+    def frames(self, child, anims: list, n) -> None:
+        for a in self._playing:
+            self._check_uncopied(a)
+        self._in_frames = True
+        steps = n if n is not None else 1024
+        for j in range(steps):
+            for a in anims:
+                if n is None:
+                    alpha = j / steps
+                else:
+                    alpha = j * self.T / a.run_time if a.run_time else 1.0
+                self.interpolate(a, alpha, j)
+        self._in_frames = False
+        self._playing = []
+        self.frame += steps
+
+    def end(self, anims: list) -> None:
+        super().end(anims)
+        self._playing = []
+
+    # the births
+    def born(self, a, made: str) -> None:
+        name = LC.manim_name(a.item)
+        reads, recorded = consumes(name)
+        copies = [c for c in a.row.copies if c[2] == made or (made == "begin" and c[2] == "given")]
+        if made == "begin":  # Manim's order: `Transform.begin` and `DrawBorderThenFill.begin` copy first
+            copies.sort(key=lambda c: c[1] == "start")
+        for attribute, kind, how in copies:
+            if how == "given" and kind == "target":
+                continue  # the author's target itself, not a copy
+            if kind == "target_copy" and how != "given":
+                out = [self._birth(b.source(), a, how if how != "construction" else "begin", kind, attribute, b.path,
+                                   "target", b.suspended, b.attached, reads, recorded)
+                       for b in self._made.get((id(a), "target"), ())]
+            elif how == "given":
+                target = self._target(a.model)
+                out = [] if target is None else self._walk(a, target, "given", kind, attribute, "target", reads,
+                                                           recorded)
+            else:
+                out = self._walk(a, a.subject, how, kind, attribute, None, reads, recorded)
+            self._made[(id(a), kind)] = out
+            self.births.extend(out)
+
+    def _walk(self, a, obj, made, kind, attribute, parent, reads, recorded) -> list:
+        out = []
+
+        def walk(x, path) -> None:
+            out.append(self._birth(x, a, made, kind, attribute, path, parent, bool(self.susp.get(id(x))),
+                                   tuple(self.ups.get(id(x), ())), reads, recorded))
+            for i, m in enumerate(self.members(x)):
+                walk(m, path + (i,))
+
+        if obj is not None:
+            walk(obj, ())
+        return out
+
+    def _birth(self, x, a, made, kind, attribute, path, parent, suspended, attached, reads, recorded) -> CopyBirth:
+        return CopyBirth(next(self._order), self.at, a.item, made, kind, attribute, _ref(x), tuple(path), parent,
+                         suspended, tuple(attached), frozenset(reads.get(kind, ())), recorded)
+
+    # a group holding the play's object, not copied by the play
+    def _check_uncopied(self, a) -> None:
+        from .updaters import _expr_form
+
+        subject = a.subject
+        if subject is None or not reads_any(a):
+            return
+        on = self.sl.get_mobject_family_members()
+        for cid, carrier in self.handles.items():
+            if carrier is subject or self.susp.get(cid) or cid not in on:
+                continue
+            fns = tuple(f for f in self.ups.get(cid, ()) if _expr_form(f))
+            if not fns:
+                continue
+            path = self._path(carrier, subject)
+            if not path:
+                continue
+            if any(q[:len(path)] == path or path[:len(q)] == q for f in fns for q, _, _ in f.writes):
+                self.uncopied.append(Uncopied(self.at, a.item, weakref.ref(carrier), path, fns))
+
+    def _path(self, top, x):
+        """`x`'s path inside `top`'s family as the lists hold it, None where it is not in it."""
+        stack = [(top, ())]
+        seen = set()
+        while stack:
+            y, p = stack.pop()
+            if y is x:
+                return p
+            if id(y) in seen:
+                continue
+            seen.add(id(y))
+            stack.extend((m, p + (i,)) for i, m in enumerate(self.members(y)))
+        return None
+
+
+def reads_any(a) -> bool:
+    """Whether leaf `a`'s class draws its object (a play the object's family is drawn by)."""
+    reads, _ = consumes(LC.manim_name(a.item))
+    return bool(reads) and a.suspends
+
+
+def _ref(x):
+    try:
+        return weakref.ref(x)
+    except TypeError:
+        return lambda: x
+
+
+def _handles(compiler, handles) -> dict:
+    """Every handle whose log the lifecycle reads: the scene's handles and their families,
+    and the objects of the timeline's updater items."""
+    from .updaters import _LOG, _UpdaterItem
+
+    out: dict = {}
+    tops = [*handles, *(it.mobject for it in compiler.items if isinstance(it, _UpdaterItem))]
+    for h in tops:
+        for x in h.get_family():
+            if id(x) not in out and (x.__dict__.get(_LOG) or x is h):
+                out[id(x)] = x
+    return out
+
+
+def replay(compiler, handles=None) -> Lifecycle:
+    """The scene's copies' births in the release's order (`CopyBirth`), and the carriers its
+    plays do not copy (`Uncopied`): one run per compile, of the producer's executor."""
+    got = compiler.__dict__.get("_copies_lifecycle")
+    if got is not None:
+        return got
+    if handles is None:  # the plan's (`refuse`, asked first)
+        handles = compiler.__dict__.get("_copies_handles", ())
+    loop = _Replay(compiler, calls.root_children(compiler), _handles(compiler, handles))
+    loop.run()
+    got = compiler.__dict__["_copies_lifecycle"] = Lifecycle(loop.births, loop.uncopied)
+    return got
+
+
+def resolve(compiler, item) -> list:
+    """The births of `item`'s leaves whose copy the member's interpolation reads (`reads`
+    not empty), in the release's order."""
+    leaves = _leaves(item)
+    return [b for b in replay(compiler).births if id(b.play) in leaves and b.reads]
+
+
+def _leaves(item) -> set:
+    from palladion.timeline.animation import played
+
+    out, stack = set(), [item]
+    while stack:
+        x = played(stack.pop())
+        out.add(id(x))
+        stack.extend((*getattr(x, "items", ()), *getattr(x, "animations", ())))
+    return out
+
+
+# -- the boundary ------------------------------------------------------------------------------
+
+def _carriers(compiler, handles) -> bool:
+    from .updaters import _events, _expr_form
+
+    return any(e.kind == "add" and _expr_form(e.fn) for x in _handles(compiler, handles).values()
+               for e in _events(x))
+
+
+def refuse(compiler, handles) -> None:
+    """Refuses, by name, the first play (in the release's order of births) that draws from a
+    copy running an attachment on a channel it reads from that copy, or whose object's
+    uncopied holder runs one that writes it (this module's docstring). Nothing where no
+    handle carries an attachment."""
+    compiler.__dict__["_copies_handles"] = list(handles)
+    if not _carriers(compiler, handles):
+        return
+    from .updaters import _expr_form
+
+    life = replay(compiler, handles)
+    for b in life.births:
+        if b.suspended or not b.reads:
+            continue
+        for f in b.attached:
+            if not _expr_form(f):
+                continue
+            hit = [(q, prop, k) for q, prop, k in f.writes if channel(prop) in b.reads]
+            if hit:
+                raise CopyRefused(_birth_text(b, f, hit), f.site)
+    for u in life.uncopied:
+        raise CopyRefused(_uncopied_text(u), u.attached[0].site)
+
+
+# -- the texts ---------------------------------------------------------------------------------
+
+class CopyRefused(UpdaterRefused, DiagnosticError):
+    """`FOLLOW_ON_PLAY_COPY` (cpp/ir/diagnostics/c3.toml): a play drawn from copies that run a
+    follow this build does not run on them; the registry's diagnostic, its fix appended."""
+
+    def __init__(self, message: str, site):
+        file, line = site if site is not None else (None, None)
+        DiagnosticError.__init__(self, "FOLLOW_ON_PLAY_COPY", message, file, line)
+
+
+_ROLE = {"start": "starting copy", "target": "target", "target_copy": "copy of its target", "outline": "outline",
+         "ending": "ending copy"}
+_MADE = {"begin": "made as the play begins", "construction": "made at the play's line, before it begins",
+         "given": "made as the play begins, of the target it is given"}
+_AXES = "xyz"
+
+
+def _written(hit) -> str:
+    """The properties written, each with its components where it is a part of one."""
+    by: dict = {}
+    for _, prop, k in hit:
+        by.setdefault(prop, set()).add(k)
+    out = []
+    for prop, ks in by.items():
+        n = _components().get(prop, 1)
+        if None in ks or len(ks) >= n:
+            out.append("points" if prop == "geometry" else prop)
+        elif prop in ("translation", "scale"):
+            out.append(f"{prop} ({', '.join(_AXES[k] for k in sorted(ks))})")
+        else:
+            out.append(f"{prop} (component {', '.join(str(k) for k in sorted(ks))})")
+    return ", ".join(out)
+
+
+def _components() -> dict:
+    """Each node property's number of components, by name, over the core's node classes."""
+    from palladion.core import nodes
+
+    out: dict = {}
+    for cls in vars(nodes).values():
+        if isinstance(cls, type):
+            for k, v in vars(cls).items():
+                if isinstance(v, nodes.Prop):
+                    out.setdefault(k, v.components)
+    return out
+
+
+def _channels(reads) -> str:
+    return " and ".join({"points": "place and shape", "paint": "paint"}[c] for c in sorted(reads, reverse=True))
+
+
+def _birth_text(b: CopyBirth, f, hit) -> str:
+    from .updaters import _play, _where
+
+    item = b.play
+    member = b.source()
+    play = _play(item)
+    whose = f"{member!r}" if member is not None else "its object"
+    reads = (f"which {play} reads from that copy (its {_channels(b.reads)})" if b.recorded else
+             f"and this build has no record of which channels {play} reads from that copy")
+    return (f"{play} at {_where(item.site)} draws {whose} from its {_ROLE[b.role]}, {_MADE[b.made]}, which is not "
+            f"suspended then and carries {f.shown()}, attached at {_where(f.site)}: Manim runs it on that copy every "
+            f"frame of the play, and it writes the copy's {_written(hit)}, {reads}. This build does not run a "
+            "follow on a play's copies.")
+
+
+def _uncopied_text(u: Uncopied) -> str:
+    from .updaters import _play, _where
+
+    item, carrier, f = u.play, u.carrier(), u.attached[0]
+    play = _play(item)
+    subject = getattr(item, "mobject", None)
+    hit = [w for w in f.writes if w[0][:len(u.path)] == u.path or u.path[:len(w[0])] == w[0]]
+    return (f"{play} at {_where(item.site)} draws {subject!r}, which {carrier!r} holds, and {carrier!r} carries "
+            f"{f.shown()}, attached at {_where(f.site)}, and is not suspended by the play: Manim copies only "
+            f"{subject!r} for the play and runs that follow on {carrier!r} itself each frame, after the play draws "
+            f"{subject!r}, writing {carrier!r}'s {_written(hit)} (the path {list(u.path)} inside it is {subject!r}). "
+            "This build does not run a follow on what a play draws.")
+
+
+# -- the remedy's hold ------------------------------------------------------------------------
+
+def hold(compiler, handles) -> None:
+    """What a `SuspendUpdating` of an attachment's carrier holds, from the item to the next
+    `ResumeUpdating` of it or the finish of a play that resumes it: every property its
+    attachments write that follows an expression, points included, at its value at the
+    suspension, where no animation in the span writes it. Where the span is a play that
+    suspends the carrier itself, the compile's freeze holds what the play does not write,
+    points excepted, which are held here. A span holding both such a play and other time is
+    refused: the freeze holds over the play alone."""
+    if not _carriers(compiler, handles):
+        return
+    for node, prop, s0, s1, site in _held(compiler, handles):
+        _write_hold(compiler, node, prop, s0, s1, site)
+
+
+def _held(compiler, handles) -> list:
+    """`(node, prop, start point, end point, site)` for each hold."""
+    from palladion.timeline.compile import _follows
+
+    from .schedule import END, _Clock, _Pt
+    from .updaters import _events, _expr_form, _family, _UpdaterItem
+
+    kids = calls.root_children(compiler)
+    if not any(isinstance(k, _UpdaterItem) and k.kind == "suspend" for k in kids):
+        return []
+    clock = _Clock(compiler)
+    positive = [not isinstance(k, _UpdaterItem) and clock.length(k) != 0 for k in kids]
+    resumes = {i: {id(h) for h in calls.finish_resumed(k)} for i, k in enumerate(kids) if positive[i]}
+    out = []
+    for x in _handles(compiler, handles).values():
+        fns = [e.fn for e in _events(x) if e.kind == "add" and _expr_form(e.fn)]
+        if not fns:
+            continue
+        spans, open_at = [], None  # (first child index, end child index or None, the item's site)
+        for i, k in enumerate(kids):
+            if isinstance(k, _UpdaterItem):
+                if k.kind in ("suspend", "resume") and any(m is x for m in _family(k.mobject, k.recursive)):
+                    if k.kind == "suspend" and open_at is None:
+                        open_at = (i, k.site)
+                    elif k.kind == "resume" and open_at is not None:
+                        spans.append((open_at[0], i, open_at[1]))
+                        open_at = None
+            elif open_at is not None and id(x) in resumes.get(i, ()):  # its finish resumes the family
+                spans.append((open_at[0], i + 1, open_at[1]))
+                open_at = None
+        if open_at is not None:
+            spans.append((open_at[0], None, open_at[1]))
+        nodes = {p: n for n, p in _paths(x).values()}
+        for first, end, site in spans:
+            inside = [k for i, k in enumerate(kids[first:end], first) if positive[i]]
+            if not inside:
+                continue
+            playing = [k for k in inside if id(x) in resumes.get(kids.index(k), ())]  # plays that suspend x
+            s0, s1 = _Pt(inside[0], "start"), END if end is None else _Pt(inside[-1], "end")
+            done = set()
+            for f in fns:
+                for q, prop, _ in f.writes:
+                    node = nodes.get(q)
+                    if node is None or (id(node), prop) in done or not _follows(node, prop):
+                        continue
+                    done.add((id(node), prop))
+                    if _written_in(compiler, node, prop, inside):
+                        continue  # the play's own clip shows, from the value at its start
+                    if prop != "geometry" and playing:
+                        if len(playing) < len(inside):
+                            _refuse_mixed(x, playing[0], next(k for k in inside if k not in playing))
+                        continue  # the freeze holds it over the play
+                    out.append((node, prop, s0, s1, site))
+    return out
+
+
+def _paths(handle) -> dict:
+    from .updaters import _paths as paths
+
+    return paths(handle)
+
+
+def _written_in(compiler, node, prop, kids) -> bool:
+    """Whether a leaf of `kids` writes `node.prop` (`Compiler.leaf_writers`)."""
+    ids = set().union(*(_leaves(k) for k in kids))
+    return any(id(w) in ids for w in getattr(compiler, "leaf_writers", {}).get((id(node), prop), ()))
+
+
+def _refuse_mixed(x, play, other) -> None:
+    from .updaters import UpdaterRefused, _play, _where
+
+    raise UpdaterRefused(
+        f"SuspendUpdating({x!r}) holds what {x!r} follows over {_play(play)} at {_where(play.site)}, which "
+        f"suspends {x!r} itself, and over {_play(other)} at {_where(other.site)} as well: this build holds a "
+        f"follow over a suspension that is one play on {x!r}, or that has none. Put SuspendUpdating({x!r}) just "
+        f"before {_play(play)} and ResumeUpdating({x!r}) just after it.")
+
+
+def _write_hold(compiler, node, prop, s0, s1, site) -> None:
+    from .schedule import _Clock, _span
+
+    iv = _span(compiler, _Clock(compiler), s0, s1, None)
+    enroll = getattr(compiler, "_enroll", None)
+    if enroll is not None:
+        enroll(node)
+    if prop == "geometry":  # the points captured at the clip's start, mapped to themselves
+        clip = node.warp(lambda p, x, y: (x, y), during=iv, release=True, site=site)
+    else:
+        clip = node.progress(prop, lambda p, *cur: cur, during=iv, release=True, site=site)
+    exprs = getattr(compiler, "_exprs", None)
+    if exprs is not None:
+        exprs(clip)
+
+
+__all__ = ["ALL", "CONSUMES", "CopyBirth", "CopyRefused", "Lifecycle", "POINTS", "ROWS", "Uncopied", "channel",
+           "consumes", "hold", "refuse", "replay", "resolve"]

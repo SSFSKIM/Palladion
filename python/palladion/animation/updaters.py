@@ -509,6 +509,188 @@ def _events(handle) -> list:
     return out
 
 
+# -- the attachments a live expression stands for ----------------------------------------
+# Manim's `m.always.<name>(*args, **kwargs)` is `m.add_updater(lambda x: getattr(x, name)(*args,
+# **kwargs), call_updater=True)` (CE 0.20.1's `_UpdaterBuilder`), and a number that follows a
+# value is `add_updater(lambda m: m.set_value(tracker.get_value()))`. The SDK lowers both to a
+# live expression written as a base edit (`mobject.animate.Always`, `tex.numbers`), which is
+# unchanged; each such call is also recorded in its carrier's log as an `add` event whose
+# function is an `Attachment`, so the log's order against the handle's other calls and the
+# timeline's items is the script's. Every reader of the log that writes or calls updaters skips
+# it (`_expr_form`); readers that order or resolve the lifecycle keep it (`copies`).
+
+
+@dataclass(frozen=True, eq=False)
+class Attachment:
+    """One `.always` call, or a following number's attachment, as Manim's updater: callable
+    on a receiver exactly as Manim's lambda is (`getattr(receiver, name)(*args, **kwargs)`,
+    the method looked up by name on whatever runs it, `args` and `kwargs` held by identity).
+
+    - `carrier`: a weak reference to the handle it was attached on.
+    - `writes`: `(member path, property, component)` of each write the call made, read by
+      the node's setattr during the call (`_watch`), the path down the carrier's members
+      (`()` the carrier itself); a write of the same value counts, and a write that changes
+      some components of a property names those (`component` None: the whole property, as
+      for points).
+    - `reads_self`: whether the call read the carrier's family's own state (its authored
+      values, its points, its box).
+    - `pre`: `(member path, property, stored value)` of each written property before the
+      call (None where the node stated none), so the lowered expression can be dropped
+      without losing what it replaced.
+    - `form`: "expr", lowered to the live expression the base edit wrote; no step clip is
+      written for it."""
+
+    name: str
+    args: tuple
+    kwargs: dict
+    carrier: object  # weakref.ref to the handle
+    writes: frozenset
+    reads_self: bool
+    pre: tuple
+    site: tuple = ("<unknown>", 0)
+    form: str = "expr"
+
+    def __call__(self, receiver):
+        return getattr(receiver, self.name)(*self.args, **self.kwargs)
+
+    def shown(self) -> str:
+        """The call as the author wrote it."""
+        h = self.carrier()
+        who = repr(h) if h is not None else "its object"
+        return f"{who}.always.{self.name}(...)" if self.name != "set_value" or not self.args else \
+            f"{who} following {self.args[0]!r}"
+
+
+def _expr_form(fn) -> bool:
+    """Whether an attached function is an `Attachment` lowered to a live expression: the
+    readers that write step clips or make Manim's calls skip it."""
+    return isinstance(fn, Attachment) and fn.form == "expr"
+
+
+_GEOMETRY_ATTRS = frozenset({"points", "verbs"})  # a path node's points, written as attributes
+
+
+def _paths(handle) -> dict:
+    """`id(node) -> (node, member path)` over `handle`'s family, top down, first path kept."""
+    out: dict = {}
+
+    def walk(h, path) -> None:
+        n = getattr(h, "node", None)
+        if n is not None and id(n) not in out:
+            out[id(n)] = (n, path)
+        for i, m in enumerate(getattr(h, "_submobjects", None) or ()):
+            walk(m, path + (i,))
+
+    walk(handle, ())
+    return out
+
+
+@contextlib.contextmanager
+def _watch(handle):
+    """Records, while the body runs, the writes to `handle`'s family's nodes (each property
+    set, by the node's setattr; points as "geometry") and whether the body read their state.
+    Yields `(writes, pre, reads)`: a set of `(path, prop, component)`, a dict of
+    `(path, prop) -> stored value before the first write`, and a one-element list of the
+    read flag. Chains to whatever hooks are installed (a call at the line's, `_call_now`)."""
+    from palladion.core.nodes import Node, Prop
+
+    family = _paths(handle)
+    writes: set = set()
+    pre: dict = {}
+    reads = [False]
+    had_set = "__setattr__" in Node.__dict__
+    prev_set = Node.__setattr__
+    prev_read, prev_base, prev_stored = Node.read, Node.base, Node.stored
+    busy = [False]  # this hook's own reads are not the body's
+
+    def setter(node, name, value):
+        got = family.get(id(node))
+        if got is not None and not busy[0]:
+            busy[0] = True
+            try:
+                path = got[1]
+                p = getattr(type(node), name, None)
+                if isinstance(p, Prop):
+                    old = prev_stored(node, name)
+                    pre.setdefault((path, name), old)
+                    for k in _components_written(old, value, p.components):
+                        writes.add((path, name, k))
+                elif name in _GEOMETRY_ATTRS:
+                    pre.setdefault((path, "geometry"), node.__dict__.get(name))
+                    writes.add((path, "geometry", None))
+            finally:
+                busy[0] = False
+        prev_set(node, name, value)
+
+    def reading(prev):
+        def read(node, *a, **k):
+            if not busy[0] and id(node) in family:
+                reads[0] = True
+            return prev(node, *a, **k)
+        return read
+
+    Node.__setattr__ = setter
+    Node.read, Node.base, Node.stored = reading(prev_read), reading(prev_base), reading(prev_stored)
+    try:
+        yield writes, pre, reads
+    finally:
+        Node.read, Node.base, Node.stored = prev_read, prev_base, prev_stored
+        if had_set:
+            Node.__setattr__ = prev_set
+        else:
+            del Node.__setattr__
+
+
+def _components_written(old, new, n: int) -> list:
+    """The components a write of `new` over `old` sets: those that are not the same object
+    as before and not an equal plain number; where none differs, every component (a write of
+    the value it had is a write). `None` for a property of no components (points)."""
+    if n == 0:
+        return [None]
+    olds = old if isinstance(old, (tuple, list)) else (old,)
+    news = new if isinstance(new, (tuple, list)) else (new,)
+    if old is None or len(olds) != n or len(news) != n:
+        return list(range(n))
+    changed = [k for k in range(n) if not _same(olds[k], news[k])]
+    return changed or list(range(n))
+
+
+def _same(a, b) -> bool:
+    if a is b:
+        return True
+    plain = (int, float, np.floating, np.integer)
+    return isinstance(a, plain) and isinstance(b, plain) and not isinstance(a, bool) and float(a) == float(b)
+
+
+def attach(handle, name: str, args: tuple, kwargs: dict, lowering) -> None:
+    """Records `handle.always.<name>(*args, **kwargs)` (`Attachment`) around `lowering()`,
+    the base edit that writes its live expression, at the author's line."""
+    site, n = call_site(), next(_CALLS)
+    with _watch(handle) as (writes, pre, reads):
+        lowering()
+    _record(handle, _Event("add", Attachment(name, tuple(args), dict(kwargs), weakref.ref(handle), frozenset(writes),
+                                             reads[0], tuple((p, k, v) for (p, k), v in pre.items()), site),
+                           site=site, n=n, call=True))
+
+
+def attach_following(handle, value) -> None:
+    """Records a number's following of `value` (Manim's `add_updater(lambda m:
+    m.set_value(tracker.get_value()))`), made already: each `set_value` rebuilds the digits
+    and matches their style, keeping the edge it is fixed by, so every property of every
+    member is written and its own state read."""
+    from palladion.core.nodes import Prop
+
+    site, n = call_site(), next(_CALLS)
+    writes = set()
+    for node, path in _paths(handle).values():
+        for cls in type(node).__mro__:
+            for k, p in vars(cls).items():
+                if isinstance(p, Prop) and k not in ("visible", "z_index", "paint_rank"):
+                    writes.add((path, k, None))
+    _record(handle, _Event("add", Attachment("set_value", (value,), {}, weakref.ref(handle), frozenset(writes), True,
+                                             (), site), site=site, n=n, call=True))
+
+
 def _takes_dt(fn) -> bool:
     """Manim 0.20.1's test, exactly (`Mobject.update`, `add_updater`): the step goes to a
     parameter named `dt` of `inspect.signature(fn)`, so a `functools.partial` is read with
@@ -800,7 +982,7 @@ def _attached_now(handle) -> list:
             fns = []
         else:
             suspended = e.kind == "suspend"
-    return [] if suspended else fns
+    return [] if suspended else [f for f in fns if not _expr_form(f)]  # an `.always` follows as its expression
 
 
 # -- the timeline's items: attachment and removal during the scene -----------------------
@@ -2467,10 +2649,23 @@ def _refuse_frame_clock(compiler, items, handles) -> None:
         f"{sites(held)}, which frozen_frame=True holds them over in Manim" if held else "") + "."
     for h in handles:
         for e in _events(h):
-            if e.kind == "add":
+            if e.kind == "add" and not _expr_form(e.fn):  # an `.always` builds as its live expression
                 raise UpdaterRefused(f"{_updater_name(e.fn)} on {h!r} would run under {remedy}")
     for it in items:
+        if _suspends_expressions_only(it):  # the copies refusal's remedy (`copies`) builds on this clock too
+            continue
         raise UpdaterRefused(f"{it._text()} at {_where(it.site)} changes {it.mobject!r}'s updaters under {remedy}")
+
+
+def _suspends_expressions_only(it) -> bool:
+    """Whether `it` is a `SuspendUpdating` or `ResumeUpdating` whose object's family (with
+    `recursive`, else the object) carries attachments, every one an `Attachment` lowered to its
+    live expression: the hold it places is the suspension's (`copies.hold`), and it calls no
+    updater of its own."""
+    if it.kind not in ("suspend", "resume"):
+        return False
+    fns = [e.fn for x in _family(it.mobject, it.recursive) for e in _events(x) if e.kind == "add"]
+    return bool(fns) and all(_expr_form(f) for f in fns)
 
 
 # -- the frame clock's declarations (`Scene(frame_clock="manim")`; the frame-clock plan's B3) --
@@ -2700,7 +2895,7 @@ def _attached(compiler, handles) -> list:
     out = []
     for h in handles:
         mine: list = []
-        for fn, site in ([(e.fn, e.site) for e in _events(h) if e.kind == "add"]
+        for fn, site in ([(e.fn, e.site) for e in _events(h) if e.kind == "add" and not _expr_form(e.fn)]
                          + [(it.update_function, it.site) for it in items if it.mobject is h]):
             if not any(f == fn for f, _ in mine):  # Manim matches an updater by `==`
                 mine.append((fn, site))
@@ -3398,13 +3593,14 @@ def plan(compiler, handles) -> None:
     scene's reached handles, in Manim's update order. A refusal here waits for `emit`, so that
     clause 4's second read, over the animations' clips, comes before it; the declarations
     made before it are taken back."""
-    from . import bake
+    from . import bake, copies
 
     _PLANS.pop(compiler, None)
+    copies.refuse(compiler, handles)  # a play Manim draws from copies that run an `.always` (`Attachment`)
     if bake.plan(compiler, handles):  # a `Do` beside an updater: the bake takes every updater, untraced
         return
     items = [it for it in compiler.items if isinstance(it, _UpdaterItem)]
-    if not items and not any(h.__dict__.get(_LOG) for h in handles):
+    if not items and not any(not _expr_form(e.fn) for h in handles for e, _ in h.__dict__.get(_LOG, ())):
         return
     try:
         admission = _admit(compiler, handles)
@@ -3639,8 +3835,9 @@ def emit(compiler, handles) -> None:
     order."""
     from palladion.core import Updater
 
-    from . import bake
+    from . import bake, copies
 
+    copies.hold(compiler, handles)  # what `SuspendUpdating` holds of an `.always` (`Attachment`) it reaches
     if bake.emit(compiler, handles):  # a bake scene: its loop, or its samples played back
         return
     planned = _PLANS.pop(compiler, None)
@@ -3729,6 +3926,7 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         else:
             _refuse_stranded(lists, w, fn, site, s0, s1)
         _refuse_after_replacement(compiler, clock, h, p0, fn, site)
+        _refuse_copy_geometry(compiler, h, w, fn, site)
         through, _, dropped, splits = classify(w, live, frozen, animated)  # the path rule, per live play
         if _follows(w.node, w.prop):
             _refuse_followed(w, _updater_name(fn), site)
@@ -3785,6 +3983,68 @@ def _refuse_passed(item, w: Write, fn, site) -> None:
             f"unchanged, which {_play(item)} at {_where(item.site)} changes while it plays: Manim's copies carry "
             f"that change under the updater, and this build drops the play's change of {w.prop} where the updater "
             "writes it.")
+
+
+def _copy_drawn(item) -> str | None:
+    """How a leaf draws its object other than as Manim's copies hold it, where Manim's
+    interpolation reads the play's starting copy whole: "partly drawn" for a reveal (Manim's
+    `ShowPartial.interpolate_submobject`, `DrawBorderThenFill`'s), "warped" for a homotopy
+    (Manim's `Homotopy.interpolate_submobject` maps the starting copy's points afresh each
+    frame), None for every other play. The engine draws a reveal by trimming the node and a
+    homotopy by mapping its points, so a box read of the node during the play reads what is
+    drawn so far, where Manim's copy's box is its whole, unmapped shape."""
+    from palladion.timeline.animation import played
+
+    from .creation import DrawBorderThenFill, ShowPartial
+    from .movement_warp import Homotopy
+
+    x = played(item)
+    if isinstance(x, (ShowPartial, DrawBorderThenFill)):
+        return "partly drawn"
+    if isinstance(x, Homotopy):
+        return "warped"
+    return None
+
+
+_BOX_CHANNELS = ("anchor_box", "points_box")
+
+
+def _refuse_copy_geometry(compiler, h, w: Write, fn, site) -> None:
+    """A step of `h`'s updater `fn` that reads the box of a node a reveal or a homotopy draws,
+    while that play's copy of `h` is born live carrying `fn` (`copies.replay`, member by member,
+    a group's suspension and its introducer read as Manim reads them): Manim runs the updater
+    on that copy, whose box is the whole shape, and this build's step reads the box of what is
+    drawn so far (measured against the release: a `next_to` follower under `Create`, `Write` or
+    `Uncreate` is off by up to 0.5 units, 67.5 px at 1080p, under a homotopy by 13 px). Under a
+    play that keeps the shape whole (a transform, a recolour) the box read is the copy's, at
+    most a frame late, and builds."""
+    from palladion.timeline.animation import played
+
+    from . import copies
+
+    reads = [n for n, channel, _ in _reads(w) if channel in _BOX_CHANNELS]
+    if not reads:
+        return
+    for b in copies.replay(compiler).births:
+        if b.suspended or b.source() is not h or not any(f == fn for f in b.attached):
+            continue
+        how = _copy_drawn(b.play)
+        if how is None:
+            continue
+        subject = getattr(played(b.play), "mobject", None)
+        drawn = {id(x.node) for x in subject.get_family() if getattr(x, "node", None) is not None} \
+            if subject is not None else set()
+        read = next((n for n in reads if id(n) in drawn), None)
+        if read is None:
+            continue
+        item = b.play
+        what = "what is drawn so far" if how == "partly drawn" else "the warped shape"
+        raise copies.CopyRefused(
+            f"{_updater_name(fn)}, attached to {h!r} at {_where(site)}, reads the box of {_node_name(read)} (at "
+            f"{_lines(w.lines)}) to set its {w.prop}, while {_play(item)} at {_where(item.site)} draws {h!r} {how}. "
+            f"Manim runs the updater on the play's {copies._ROLE[b.role]} of {h!r}, made as the play begins and "
+            f"not suspended then, which keeps its whole shape, and draws the play from that copy; this build reads "
+            f"the box of {what}.", site)
 
 
 def _play_moves(item, node, prop):

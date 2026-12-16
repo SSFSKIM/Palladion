@@ -1057,7 +1057,9 @@ def _windows(clock: _Clock, timed: list) -> list:
     for entry in attached:
         if entry[2] is not None:
             out.append((entry[0], entry[1], entry[2], END, entry[3], entry[4]))
-    return out
+    from .updaters import _expr_form
+
+    return [w for w in out if not _expr_form(w[1])]  # an `.always` holds its place in the list and steps nothing
 
 
 # -- suspensions: the pieces of a run around them ---------------------------------------------

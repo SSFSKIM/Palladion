@@ -346,7 +346,11 @@ class _Group:
 
 
 class _Loop:
-    def __init__(self, compiler, schedule, kids):
+    """The release's lifecycle and calls, executed. The producer runs it over the handles of
+    the schedule's runs; `copies.replay` runs a subclass of it over every handle the scene's
+    log reaches, for the copies' births, making no calls (`handles` given, `schedule` None)."""
+
+    def __init__(self, compiler, schedule, kids, handles=None):
         self.model = _Model()
         self.c, self.schedule, self.kids = compiler, schedule, kids
         self.T = 1.0 / float(compiler.s.frame_rate)  # Manim's 1 / fps over its float frame rate
@@ -360,7 +364,7 @@ class _Loop:
         self.ups: dict = {}  # id(object) -> its updaters in Manim's list order
         self.susp: dict = {}  # id(object) -> Manim's `updating_suspended`
         self.keep: dict = {}
-        self.handles = {id(r.handle): r.handle for r in schedule.runs()}
+        self.handles = {id(r.handle): r.handle for r in schedule.runs()} if handles is None else handles
         self.sl = self.model.lists(compiler.s)
         self.lists_stopped = False
         self.ever_on: set = set(self.sl.get_mobject_family_members())  # every object listed so far, by id
@@ -410,8 +414,10 @@ class _Loop:
         return tuple(self.sl.submobjects(obj))
 
     def call(self, handle, fn, bound, dt: float, role: str) -> None:
-        from .updaters import _takes_dt
+        from .updaters import _expr_form, _takes_dt
 
+        if _expr_form(fn):  # an `.always` follows as its live expression: no call of it is placed
+            return
         self.records.append(Record(self.frame, self.at, self.phase, self.side, handle, fn, bound,
                                    float(dt) if _takes_dt(fn) else None, self.item, role, self.maker))
 
@@ -449,8 +455,32 @@ class _Loop:
         self.update(obj, 0.0)
 
     def carries(self, obj) -> bool:
-        """Whether an updater is attached anywhere in `obj`'s family now."""
-        return any(self.ups.get(i) for i in self.sl.family(obj))
+        """Whether an updater is attached anywhere in `obj`'s family now: one whose calls the
+        producer places (`counts`)."""
+        return any(any(self.counts(f) for f in self.ups.get(i, ())) for i in self.sl.family(obj))
+
+    def counts(self, fn) -> bool:
+        """Whether an attached function is one this loop places calls of: not an `.always`,
+        which follows as its live expression (`updaters.Attachment`)."""
+        from .updaters import _expr_form
+
+        return not _expr_form(fn)
+
+    def row(self, name: str):
+        """The table's row of a Manim class (`live_copies.TABLE`), None where it has none."""
+        return LC.TABLE.get(name)
+
+    def count(self, child) -> int:
+        """Manim's frames of a root child of positive length (`Compiler.frames`)."""
+        return self.c.frames(child)
+
+    def static(self, child) -> bool:
+        """Whether a root child that is a wait is Manim's static wait (`Compiler.static`)."""
+        return self.c.static(child)
+
+    def born(self, a, made: str) -> None:
+        """Called once `a`'s copies made at `made` ("construction" or "begin") are made,
+        before its object is suspended. The producer records nothing here."""
 
     def copy(self, leaf: _Leaf, obj, kind: str, attribute: str, path=()):
         from .schedule import CopyRef
@@ -497,7 +527,7 @@ class _Loop:
             members = [self.build(m) for m in model.animations]
             return _Group(model, item, members, isinstance(model, SL.Succession), _suspends(item, None))
         name = LC.manim_name(item) if item is not None else "Wait"
-        row = LC.TABLE.get(name)
+        row = self.row(name)
         subject = model.mobject
         if row is None:
             what = LC.UNBOUND.get(name, "copies of its object this build has no record of")
@@ -541,6 +571,7 @@ class _Loop:
         for attribute, kind, made in a.row.copies:
             if made == "construction":
                 a.copies[attribute] = self.copy(a, a.subject, kind, attribute)
+        self.born(a, "construction")
 
     def begin(self, a) -> None:
         if isinstance(a, _Group):
@@ -560,6 +591,7 @@ class _Loop:
                 a.copies[attribute] = self.recopy(a, a.copies["target_mobject"], kind, attribute)
             else:
                 a.copies[attribute] = self.copy(a, a.subject, kind, attribute)
+        self.born(a, "begin")
         if a.suspends and a.subject is not None:
             self.suspend(a.subject)
 
@@ -715,13 +747,13 @@ class _Loop:
                 continue
             self.at, self.item = i, float(n_item)
             self.child_frames[i] = self.frame
-            n = self.c.frames(child)
+            n = self.count(child)
             if not self.lists_stopped and not self._reached(child):
                 self.stop()
             if isinstance(child, Wait):
                 self.play = SL.Play(SL.Wait(float(child.run_time), item=child), item=child)
                 self.lists("begin")
-                if not self.c.static(child):
+                if not self.static(child):
                     self.phase, self.side = "wait_entry", "after"
                     self.scene_pass(0.0)
                     self.frames(child, [], n)
