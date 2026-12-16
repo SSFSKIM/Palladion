@@ -615,6 +615,66 @@ TEST(SceneOpening, AnIdleWorkerHoldsNoEmptiedGeneration) {
   EXPECT_FALSE(o->realized().draws.empty());
 }
 
+/// C12's rule for a later frame (D7): its description takes one reference, on its worker's own hold
+/// (detail::ResidentHold), and none on what every worker shares: the opened scene's count and the
+/// generation's are what they were before it was made, at 1 and 8 shutter steps. A worker that
+/// ends leaves no hold behind.
+TEST(SceneOpening, ALaterFramesDescriptionTakesNoSharedReference) {
+  for (auto& [name, b] : sheets()) {
+    ASSERT_TRUE(b) << name;
+    for (std::uint32_t steps : {1u, 8u}) {
+      ir::Diagnostics d;
+      const auto o = OpenedScene::open(b->file, d);
+      ASSERT_TRUE(o) << messages(d);
+      {
+        Worker w(o);
+        ir::Diagnostics x;
+        ASSERT_TRUE(w.describe(3, steps, x)) << name << ": " << messages(x);
+        std::uint64_t epoch = 0;
+        const std::weak_ptr<detail::Resident> generation = o->impl().generation(epoch);
+        const long scene_refs = o.use_count(), generation_refs = generation.use_count();
+        const auto later = w.describe(4, steps, x);
+        ASSERT_TRUE(later) << name << ": " << messages(x);
+        EXPECT_EQ(o.use_count(), scene_refs) << name << " at " << steps << " steps";
+        EXPECT_EQ(generation.use_count(), generation_refs) << name << " at " << steps << " steps";
+        ASSERT_EQ(later->pins.size(), 1u) << name;
+        EXPECT_EQ(later->pins[0].use_count(), 2) << name << ": the hold, kept by the opened scene and the description";
+      }
+      EXPECT_TRUE(o->impl().resident_holds.empty()) << name << ": a worker that ended left its hold";
+      EXPECT_EQ(o.use_count(), 1) << name;
+    }
+  }
+}
+
+/// D7's bound on a worker's hold: past the control that empties the slots, workers that do not
+/// describe again keep no generation alive; a description made from the old one keeps it exactly
+/// until it is dropped. On kept records under a moving view group and on resident records, at 1
+/// and 8 shutter steps.
+TEST(SceneOpening, AnEmptiedGenerationLivesOnlyAsLongAsItsDescriptions) {
+  auto sheet = sheets();
+  for (const std::size_t at : {std::size_t(1), std::size_t(2)}) {
+    const std::string& name = sheet[at].first;
+    for (std::uint32_t steps : {1u, 8u}) {
+      ir::Diagnostics d;
+      const auto o = OpenedScene::open(sheet[at].second->file, d);
+      ASSERT_TRUE(o) << messages(d);
+      Worker idle(o), holding(o);
+      ir::Diagnostics x;
+      ASSERT_TRUE(idle.describe(3, steps, x)) << name << ": " << messages(x);
+      auto held = holding.describe(4, steps, x);
+      ASSERT_TRUE(held) << name << ": " << messages(x);
+      std::uint64_t epoch = 0;
+      const std::weak_ptr<detail::Resident> old = o->impl().generation(epoch);
+      o->empty_slots();
+      EXPECT_FALSE(old.expired()) << name << " at " << steps << " steps: a held description's generation was freed";
+      held.reset();
+      EXPECT_TRUE(old.expired()) << name << " at " << steps << " steps: kept alive by workers that do not describe";
+      ASSERT_TRUE(holding.describe(5, steps, x)) << name << ": " << messages(x);  // from the new generation
+      EXPECT_EQ(o->impl().resident_holds.size(), 1u) << name;
+    }
+  }
+}
+
 /// D6: the resident scene is published once and never written; the view a worker and the writer
 /// read it through owns no node, so a write through it aborts in every build (entry 15's rule).
 TEST(SceneOpeningDeathTest, AWriteThroughTheResidentViewAborts) {
