@@ -197,6 +197,9 @@ fn groups_comments_and_relative_skips_are_texs() {
     // `%` takes its line's end and the next line's indent with it: the words join
     let v = xs("\\text{\\parbox{3cm}{a%\n  $x$b}}");
     assert!(close(v[1].1, 0.5, 1e-3), "{v:?}");
+    // a blank line after a comment's line is still a paragraph's end
+    let tex = "\\text{\\parbox{4cm}{a%\n \nb}}";
+    assert_eq!(baselines(&content(tex), tex).len(), 2);
     // a skip in em is the em of the font in force: \Large's 14.4pt over its 18pt baselines
     let tex = r"\text{\parbox{4cm}{\Large a\\[1em]b}}";
     let ys = baselines(&content(tex), tex);
@@ -205,6 +208,10 @@ fn groups_comments_and_relative_skips_are_texs() {
     let tex = r"\text{\parbox{4cm}{a\par b\parskip=10pt\par c}}";
     let ys = baselines(&content(tex), tex);
     assert!(close(ys[1] - ys[0], 1.2, 1e-3) && close(ys[2] - ys[1], 2.2, 1e-3), "{ys:?}");
+    // \noindent begins the paragraph: a \parskip set after it waits for the next one
+    let tex = r"\text{\parbox{4cm}{a\par\noindent\parskip=10pt b\parskip=0pt\par c}}";
+    let ys = baselines(&content(tex), tex);
+    assert!(close(ys[1] - ys[0], 1.2, 1e-3) && close(ys[2] - ys[1], 1.2, 1e-3), "{ys:?}");
     // a penalty below -10000 forces its break as -10000 does
     let tex = r"\text{\parbox{8cm}{\exhyphenpenalty=-10001 a-b}}";
     assert_eq!(baselines(&content(tex), tex).len(), 2);

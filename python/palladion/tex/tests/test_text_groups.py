@@ -78,11 +78,9 @@ def test_every_other_owner_tex_keeps_its_source_byte_for_byte() -> None:
     # a part may end inside a group at a space or at mathematics: the run stays open
     ([r"\parbox{3cm}{a ", "$x$", " b}"], r"\text{\parbox{3cm}{a $x$ b}}"),
     ([r"\parbox{3cm}{\bf", "x}"], r"\text{\parbox{3cm}{\bf x}}"),
-    # a comment opens and closes no group, across parts too; inside a group its delimiters
-    # do nothing; a space may precede an environment's name; mathematics in a group may
+    # a comment opens and closes no group; inside a group its delimiters do nothing; a space may precede an environment's name; mathematics in a group may
     # hold text with its own mathematics
     (["\\parbox{3cm}{a % }\n $x$ b}"], "\\text{\\parbox{3cm}{a % }\n $x$ b}}"),
-    (["\\parbox{3cm}{a% ", "}\n$x$b}"], "\\text{\\parbox{3cm}{a% }\n$x$b}}"),
     (["a % {\n$x$ b"], "\\text{a % {\n}x\\text{ b}"),
     ([r"\begin {minipage}{3cm}a $x$ b\end {minipage}"], r"\text{\begin {minipage}{3cm}a $x$ b\end {minipage}}"),
     ([r"\parbox{3cm}{a $x+\text{for $y$}$ b}"], r"\text{\parbox{3cm}{a $x+\text{for $y$}$ b}}"),
@@ -105,6 +103,9 @@ def test_a_group_opened_in_text_reaches_the_typesetter_whole(parts, source) -> N
     ([r"\parbox{3cm}{{f}", "i}"], "inside a word"),
     ([r"\parbox{3cm}{a\~", "{n}b}"], "inside a word"),
     ([r"\parbox{3cm}{a\\", "[3pt]b}"], "inside a word"),
+    ([r"\parbox{4cm}{a\\foo", "bar}"], "inside a word"),  # `\\` then letters: no control word
+    (["\\parbox{4cm}{f%\n", "i}"], "comment"),  # the comment swallows the line's end: one word
+    (["\\parbox{3cm}{a% ", "}\n$x$b}"], "comment"),
 ])
 def test_what_cannot_be_kept_whole_is_refused_by_name(parts, says) -> None:
     with pytest.raises(ValueError, match=says):
@@ -143,5 +144,8 @@ def test_selections_inside_a_group_name_the_glyphs_they_do_outside_one(tool) -> 
     # parts split inside the group: each holds its own glyphs
     parts = Tex(r"\parbox{8cm}{Let ", "$x^2$", r" be}")
     assert [chars(parts, p) for p in parts] == [["L", "e", "t"], ["2", "x"], ["b", "e"]]
+    # a comment ends at its line's end even after a backslash
+    assert Source(["a % hi\\\n\\parbox{4cm}{a $x$ b}"], "", text_mode=True).source == \
+        "\\text{a % hi\\\n\\parbox{4cm}{a $x$ b}}"
     # a commented delimiter outside any group keeps the source it had before
     assert Source(["a % $x$\nb"], "", text_mode=True).source == "\\text{a % }x\\text{\nb}"

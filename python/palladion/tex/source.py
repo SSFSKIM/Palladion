@@ -91,6 +91,14 @@ class Span:
 
 _CONTROL_WORD = re.compile(rb"\\[A-Za-z]+$")
 _CONTROL_WORD_START = re.compile(rb"\\[A-Za-z]")
+_ODD_CONTROL_WORD = re.compile(rb"(?<!\\)(\\+)[A-Za-z]+$")
+
+
+def _ends_in_control_word(out: bytes) -> bool:
+    """Whether `out` ends in a control word: a run of letters after an odd number of
+    backslashes (`\\\\foo` is a line break, then letters)."""
+    m = _ODD_CONTROL_WORD.search(out)
+    return bool(m) and len(m.group(1)) % 2 == 1
 _BEGIN = re.compile(rb"\\begin\s*\{")
 _END = re.compile(rb"\\end\s*\{")
 
@@ -127,6 +135,7 @@ class _Writer:
         self.inner_depth = 0  # the group depth that mathematics opened at
         self.comment = False  # inside a comment, until the line's end
         self.seam_prev: bytes | None = None  # the byte before a part seam inside a group, to check
+        self.after_comment = False  # a comment in a group just ended, its line's end swallowed
 
     @property
     def grouped(self) -> bool:
@@ -152,7 +161,10 @@ class _Writer:
             if self.inner is not None:
                 raise ValueError("Tex: mathematics opened inside a brace group or environment of the text is "
                                  "not closed by the end of its part; close it in the same part")
-            if not _CONTROL_WORD.search(self.out):  # a control word is ended by `_join`
+            if self.comment or self.after_comment:
+                raise ValueError("Tex: a part ends inside or just after a comment in a brace group or environment "
+                                 "its text opened; end the part before the comment")
+            if not _ends_in_control_word(bytes(self.out)):  # a control word is ended by `_join`
                 self.seam_prev = bytes(self.out[-1:])
             return len(self.out), len(self.out)
         self._close()
@@ -180,8 +192,10 @@ class _Writer:
             two = a[i:i + 2]
             if self.seam_prev is not None:
                 self._check_seam(a, i)
+            if self.after_comment and a[i:i + 1] not in (b" ", b"\t"):
+                self.after_comment = False
             if self.closer is not None:  # mathematics
-                if a[i:i + 1] == b"\n":
+                if b"\n" in a[i:i + 2 if two[:1] == b"\\" else i + 1]:
                     self.comment = False
                 if a.startswith(self.closer, i):
                     self.pos.extend([-1] * len(self.closer))
@@ -200,6 +214,7 @@ class _Writer:
             if self.comment and (self.grouped or self.inner is not None):
                 # a comment in a group: copied as text, to the line's end
                 self.comment = a[i:i + 1] != b"\n"
+                self.after_comment = not self.comment
                 self._copy(a, i, 1)
                 i += 1
                 continue
@@ -244,7 +259,7 @@ class _Writer:
                 self._open()
                 n = 2 if two[:1] == b"\\" and len(two) == 2 else 1
                 if self.comment:  # a comment opens and closes no group
-                    self.comment = two[:1] != b"\n"
+                    self.comment = b"\n" not in a[i:i + n]
                 elif _BEGIN.match(a, i):
                     self.envs += 1
                 elif _END.match(a, i) and self.envs > 0:

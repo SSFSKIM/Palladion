@@ -2986,6 +2986,8 @@ impl Converter {
                         while elems.get(i).is_some_and(|e| e.kind() == TokenWhiteSpace) {
                             i += 1;
                         }
+                        // the next line begins: a line end now is a blank line's, a \par
+                        par.newlines = 1;
                     }
                 }
                 TokenLBrace | TokenRBrace | ItemBlockComment => {}
@@ -3151,8 +3153,13 @@ impl Converter {
             "raggedleft" => par.params.align = Align::RaggedLeft,
             "sloppy" => (par.params.tolerance, par.params.emergency_stretch) = (9999, 30.0),
             "fussy" => (par.params.tolerance, par.params.emergency_stretch) = (200, 0.0),
-            "noindent" => par.noindent = !par.started,
-            "indent" | "relax" | "leavevmode" => {}
+            // each begins the paragraph (TeX's horizontal mode), \noindent with no indent
+            "noindent" => {
+                par.noindent = !par.started;
+                par.begin();
+            }
+            "indent" | "leavevmode" => par.begin(),
+            "relax" => {}
             "" => {
                 // `\ `: an interword space at the normal space factor
                 par.space(1000, true);
