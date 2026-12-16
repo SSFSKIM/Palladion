@@ -9,6 +9,7 @@
 #include <sstream>
 
 #include "palladion/gpu/device_class.h"
+#include "palladion/ir/hash.h"
 
 namespace palladion::graph::check {
 
@@ -227,7 +228,21 @@ std::string head_of(std::span<const NamedSpec> specs) {
   return s;
 }
 
-std::string end_line(std::size_t points) { return "end points=" + std::to_string(points) + "\n"; }
+std::string end_line(std::string_view run, std::size_t points) {
+  return "pending run_id=" + esc(run) + "\nend points=" + std::to_string(points) + "\n";
+}
+
+std::string digest(std::string_view bytes) {
+  return "blake3:" + ir::blake3({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}).hex();
+}
+
+bool append(const std::string& path, std::string_view bytes) {
+  std::FILE* f = std::fopen(path.c_str(), "ab");
+  if (!f) return false;
+  const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+  return std::fclose(f) == 0 && ok;
+}
+
 
 /// The rules an AFTER read voids a run on (cpp/graph/check/gpu_quiet.sh): R1 and R2; or the preflight itself after its samples.
 bool parse_rule(std::string_view v) { return v == "R1" || v == "R2" || v == "preflight"; }
@@ -289,6 +304,38 @@ std::string calibration_spec_mismatch(const CalibrationSpec& a, const Calibratio
   return out;
 }
 
+std::string calibration_row_digest(const Cost& row) {
+  std::string text = std::to_string(row.dispatches) + " " + std::to_string(row.fixed.value()) + " " +
+                     std::to_string(row.unit.value());
+  for (const auto& count : row.counts) text += " " + esc(count.name) + " " + std::to_string(count.price.value());
+  return digest(text);
+}
+
+std::string CalibrationStatus::line() const {
+  const char* name = "unreadable";
+  switch (state) {
+    case CalibrationState::Unreadable: break;
+    case CalibrationState::Refused: name = "refused"; break;
+    case CalibrationState::Calibrated: name = "calibrated"; break;
+    case CalibrationState::Pending: name = "pending"; break;
+    case CalibrationState::Legacy: name = "legacy"; break;
+    case CalibrationState::ChainOwed: name = "chain-owed"; break;
+  }
+  return std::string("status=") + name + " reason=" + esc(reason);
+}
+
+CalibrationStatus calibration_status(const std::string& path) {
+  std::string error;
+  const auto a = read_calibration_artifact(path, &error);
+  return a ? a->status : CalibrationStatus{CalibrationState::Unreadable, error};
+}
+
+bool CalibrationArtifactWriter::write(std::string_view line) {
+  if (!f_ || std::fwrite(line.data(), 1, line.size(), f_) != line.size() || std::fflush(f_) != 0) return false;
+  sealed_bytes_.append(line);  // bind the writer's own bytes, not a later read of a possibly replaced path
+  return true;
+}
+
 CalibrationArtifactWriter::~CalibrationArtifactWriter() {
   if (f_) std::fclose(f_);
 }
@@ -300,13 +347,15 @@ bool CalibrationArtifactWriter::open(const std::string& path, std::span<const Na
   };
   if (f_) return fail("the writer is already open");
   if (const std::string d = specs_disagree(specs); !d.empty()) return fail(d);
-  f_ = std::fopen(path.c_str(), "w");
+  digest_.clear();
+  sealed_bytes_.clear();
+  path_ = path;
+  f_ = std::fopen(path.c_str(), "wb");
   if (!f_) return fail("the artifact does not open for writing");
   failed_ = false;  // a new artifact: an earlier artifact's failed write is not this one's (a refused open keeps it)
   run_id_ = specs.front().spec.run_id;
   points_ = 0;
-  const std::string h = head_of(specs);
-  if (std::fputs(h.c_str(), f_) < 0 || std::fflush(f_) != 0) {
+  if (!write(head_of(specs))) {
     failed_ = true;
     return fail("the artifact's head does not write");
   }
@@ -318,7 +367,7 @@ bool CalibrationArtifactWriter::add(const SweepPoint& p, std::string* error) {
     if (error) *error = "point " + std::to_string(points_) + " is not written: an earlier write failed";
     return false;
   }
-  if (!f_ || std::fputs(point_line(p, points_, run_id_).c_str(), f_) < 0 || std::fflush(f_) != 0) {
+  if (!write(point_line(p, points_, run_id_))) {
     failed_ = true;
     if (error) *error = "point " + std::to_string(points_) + " does not write";
     return false;
@@ -329,7 +378,7 @@ bool CalibrationArtifactWriter::add(const SweepPoint& p, std::string* error) {
 
 bool CalibrationArtifactWriter::note(const std::string& text, std::string* error) {
   if (failed_ || !f_ || text.find('\n') != std::string::npos ||
-      std::fputs(("# note " + text + "\n").c_str(), f_) < 0 || std::fflush(f_) != 0) {
+      !write("# note " + text + "\n")) {
     if (error) *error = failed_ || !f_ ? "the writer is not writing" : "a note does not write";
     if (f_ && text.find('\n') == std::string::npos) failed_ = true;
     return false;
@@ -342,11 +391,9 @@ bool append_calibration_note(const std::string& path, const std::string& text, s
     if (error) *error = "a note is one line";
     return false;
   }
-  std::FILE* f = std::fopen(path.c_str(), "a");
-  const bool ok = f && std::fputs(("# note " + text + "\n").c_str(), f) >= 0;
-  const bool closed = f && std::fclose(f) == 0;
-  if (!(ok && closed) && error) *error = "a note does not append";
-  return ok && closed;
+  const bool ok = append(path, "# note " + text + "\n");
+  if (!ok && error) *error = "a note does not append";
+  return ok;
 }
 
 bool CalibrationArtifactWriter::close(std::string* error, const std::optional<ArtifactRefusal>& refusal) {
@@ -359,12 +406,32 @@ bool CalibrationArtifactWriter::close(std::string* error, const std::optional<Ar
     if (error) *error = "an earlier write failed: the artifact is left without its end line";
     return false;
   }
-  const std::string end = end_line(points_) + (refusal ? calibration_refused_line(*refusal) : "");
-  const bool ok = std::fputs(end.c_str(), f_) >= 0;
+  const bool ok = write(end_line(run_id_, points_)) && (!refusal || write(calibration_refused_line(*refusal)));
   const bool closed = std::fclose(f_) == 0;
   f_ = nullptr;
+  if (ok && closed && !refusal) digest_ = digest(sealed_bytes_);
+  sealed_bytes_.clear();
   if (!(ok && closed) && error) *error = "the artifact's end does not write";
   return ok && closed;
+}
+
+bool CalibrationArtifactWriter::verdict(std::string_view fit, const Cost& row, std::string_view sweep_failure,
+                                        std::optional<std::string_view> chain_failure, std::string* error) {
+  if (digest_.empty() || (sweep_failure.empty() && row.provenance != Cost::Provenance::Calibrated)) {
+    if (error) *error = digest_.empty() ? "no sealed sweep awaiting a verdict" : "a provisional row cannot pass";
+    return false;
+  }
+  const std::string binding = " run_id=" + esc(run_id_) + " digest=" + digest_ + " fit=" + esc(fit) +
+                              " row=" + calibration_row_digest(row);
+  const auto result = [](std::string_view why) {
+    return std::string(why.empty() ? " status=passed reason=" : " status=refused reason=") + esc(why) + "\n";
+  };
+  std::string lines = "verdict" + binding + " covers=overcharge" + (chain_failure ? ",chain" : "") + result(sweep_failure);
+  if (chain_failure) lines += "chain-verdict" + binding + result(*chain_failure);
+  digest_.clear();  // a short write may have appended one verdict; do not append a second
+  const bool ok = append(path_, lines);
+  if (!ok && error) *error = "the verdict does not append";
+  return ok;
 }
 
 void CalibrationArtifactWriter::abandon() {
@@ -391,12 +458,13 @@ std::string format_calibration_artifact(std::span<const NamedSpec> specs, std::s
   std::string s = head_of(specs);
   const std::string run_id = specs.empty() ? "" : specs.front().spec.run_id;
   for (std::size_t i = 0; i < points.size(); ++i) s += point_line(points[i], i, run_id);
-  return s + end_line(points.size());
+  return s + end_line(run_id, points.size());
 }
 
 std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view text, std::string* error) {
   CalibrationArtifact r;
   bool versioned = false, run = false, ended = false, refused = false;
+  bool pending = false, verdict = false, chain = false;
   std::size_t line_no = 0;
   std::string why;
   const auto str = [](std::string* out) { return [out](std::string_view v) { return unesc(v, out); }; };
@@ -410,9 +478,11 @@ std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view t
     if (!versioned) {
       if (line == std::string(kMagic) + " 1") r.version = 1;
       else if (line == std::string(kMagic) + " 2") r.version = 2;
+      else if (line == std::string(kMagic) + " 3") r.version = 3;
       else
-        return fail("not a version-1 or version-2 calibration artifact (its first line is '" + std::string(line.substr(0, 60)) +
+        return fail("not a version-1, version-2 or version-3 calibration artifact (its first line is '" + std::string(line.substr(0, 60)) +
                     "')");
+      if (r.version < 3) r.status = {CalibrationState::Legacy, "no verdict in version " + std::to_string(r.version)};
       versioned = true;
       continue;
     }
@@ -422,6 +492,11 @@ std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view t
     }
     const std::size_t sp = line.find(' ');
     const std::string_view kind = line.substr(0, sp);
+    const bool is_chain = kind == "chain-verdict";
+    const bool is_verdict = kind == "verdict" || is_chain;
+    const auto next = static_cast<std::size_t>(line.data() - text.data()) + line.size() + 1;
+    if (kind == kMagic) return fail("concatenated calibration artifacts");
+    if ((is_verdict || kind == "pending") && r.version < 3) return fail(std::string(kind) + " requires version 3");
     if (kind == "refused") {
       // Version 2's one line after the end: the guard voided the run after it measured.
       if (r.version < 2) return fail("a refused line in a version-1 artifact (refused is version 2's)");
@@ -429,17 +504,69 @@ std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view t
       if (refused) return fail("a second refused line");
     } else if (refused) {
       return fail("a line after the refused line");
+    } else if (is_verdict) {
+      if (!ended) return fail("a verdict before the end line");
+      if (next > text.size()) return fail("an unterminated " + std::string(kind));
+      if (is_chain && !verdict) return fail("a chain-verdict before the sweep verdict");
+      if (is_chain ? chain : verdict) return fail("a second " + std::string(kind));
     } else if (ended) {
       return fail("a line after the end line");
+    } else if (pending && kind != "end") {
+      return fail("the pending record must be followed by the end line");
     }
     Fields f;
     if (!f.read(sp == std::string_view::npos ? std::string_view() : line.substr(sp + 1), &why)) return fail(why);
-    if (kind == "refused") {
+    if (kind == "pending") {
+      if (r.specs.empty()) return fail("pending before any spec line");
+      std::string run_id;
+      f.get("run_id", str(&run_id));
+      if (const std::string e = f.finish(); !e.empty()) return fail(e);
+      if (run_id != r.run_id) return fail("pending run id mismatch");
+      pending = true;
+      continue;
+    } else if (is_verdict) {
+      std::string run_id, fit, reason;
+      f.get("run_id", str(&run_id));
+      f.get("fit", str(&fit));
+      const auto sweep = f.take("digest").value_or("");
+      const auto row = f.take("row").value_or("");
+      if (!is_chain)
+        f.get("covers", [](std::string_view v) { return v == "overcharge" || v == "overcharge,chain"; });
+      const auto status = f.take("status").value_or("");
+      f.get("reason", str(&reason));
+      if (const std::string e = f.finish(); !e.empty()) return fail(e);
+      if (run_id != r.run_id) return fail("verdict run id mismatch");
+      if (!sweep.starts_with("blake3:") || !row.starts_with("blake3:")) return fail("unknown digest algorithm");
+      if (sweep != r.sweep_digest) return fail("verdict sweep digest mismatch");
+      if (row.size() != 71 || row.substr(7).find_first_not_of("0123456789abcdef") != std::string_view::npos)
+        return fail("malformed row digest");
+      const bool passed = status == "passed";
+      if ((!passed && status != "refused") || passed != reason.empty()) return fail("invalid verdict status or reason");
+      if (is_chain) {
+        if (row != r.row_digest || fit != r.row_name) return fail("chain-verdict row digest or fit mismatch");
+        chain = true;
+        if (r.status.state != CalibrationState::Refused)
+          r.status = passed ? CalibrationStatus{CalibrationState::Calibrated, ""}
+                            : CalibrationStatus{CalibrationState::Refused, "chain: " + reason};
+      } else {
+        std::size_t matches = 0;
+        for (const auto& spec : r.specs)
+          if (spec.name == fit) ++matches;
+        if (matches != 1) return fail("verdict must name exactly one recorded fit");
+        verdict = true;
+        r.row_name = fit;
+        r.row_digest = row;
+        r.status = passed ? CalibrationStatus{CalibrationState::ChainOwed, "chain verdict owed"}
+                          : CalibrationStatus{CalibrationState::Refused, "sweep: " + reason};
+      }
+      continue;
+    } else if (kind == "refused") {
       ArtifactRefusal x;
       f.get("when", [&](std::string_view v) { return (x.when = std::string(v)) == "after"; });
       f.get("rule", [&](std::string_view v) { return parse_rule(v) && (x.rule = std::string(v), true); });
       f.get("found", str(&x.found));
       if (const std::string e = f.finish(); !e.empty()) return fail(e);
+      r.status = {CalibrationState::Refused, x.rule + ": " + x.found};
       r.refused = std::move(x);
       refused = true;
       continue;
@@ -536,6 +663,11 @@ std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view t
       if (const std::string e = f.finish(); !e.empty()) return fail(e);
       if (n != r.points.size())
         return fail("the end line counts " + std::to_string(n) + " points, the artifact holds " + std::to_string(r.points.size()));
+      if (r.version == 3) {
+        if (!pending) return fail("no pending record before the end line");
+        if (next > text.size()) return fail("unterminated end line");
+        r.sweep_digest = digest(text.substr(0, next));
+      }
       ended = true;
       continue;
     } else {
@@ -564,6 +696,46 @@ std::optional<CalibrationArtifact> read_calibration_artifact(const std::string& 
   return parse_calibration_artifact(text.str(), error);
 }
 
+namespace {
+
+void replace_all(std::string& s, const std::string& from, const std::string& to) {
+  for (std::size_t at = s.find(from); at != std::string::npos; at = s.find(from, at + to.size())) s.replace(at, from.size(), to);
+}
+
+}  // namespace
+
+void withhold_calibration(CostCalibration& row, const std::string& why) {
+  if (row.refused) return;
+  for (auto& line : row.lines) {
+    replace_all(line, ": Calibrated:", ": Provisional:");
+    replace_all(line, ": Calibrated inside", ": Provisional inside");
+  }
+  row.refusal += (row.refusal.empty() ? "" : "; ") + why;
+  row.lines.push_back("calibrate " + row.run_id + ": not Calibrated from this sitting: " + why);
+  row.provenance = row.envelope.provenance = Cost::Provenance::Provisional;
+  row.varied.clear();
+  for (auto& f : row.fit) f.calibrated = false;
+}
+
+CostCalibration as_comparison(CostCalibration c) {
+  // Anything else (the comparison) shares the numerical fit and never yields a Cost: no envelope, never Calibrated,
+  // and its lines name no Cost or provenance.
+  const bool was = c.provenance == Cost::Provenance::Calibrated;
+  c.envelope = Cost{};
+  c.envelope.provenance = Cost::Provenance::Provisional;
+  c.provenance = Cost::Provenance::Provisional;
+  c.varied.clear();
+  for (TermFit& f : c.fit) f.calibrated = false;
+  if (c.refusal.empty()) c.refusal = "a comparison, not a Cost";
+  for (std::string& l : c.lines) {
+    replace_all(l, ": the Cost's comment: fitted", ": not a Cost: fitted");
+    if (was) replace_all(l, ": Calibrated: not a Cost", ": comparison: not a Cost");
+    replace_all(l, ": Calibrated inside the swept ranges", ": a comparison inside the swept ranges");
+    replace_all(l, ": Provisional inside the swept ranges", ": a comparison inside the swept ranges");
+  }
+  return c;
+}
+
 CostCalibration refit_calibration(const CalibrationArtifact& a, const std::string& name, const CalibrationSpec& rebuilt) {
   std::string why;
   const NamedSpec* recorded = nullptr;
@@ -582,8 +754,15 @@ CostCalibration refit_calibration(const CalibrationArtifact& a, const std::strin
   for (std::size_t i = 0; why.empty() && i < a.points.size(); ++i)
     if (const std::string c = eligibility_contradiction(a.points[i]); !c.empty())
       why = "point " + std::to_string(i) + " (" + a.points[i].shape + ") " + c;
-  if (why.empty()) return calibrate_cost(a.points, rebuilt);
-  return refused_refit(rebuilt.run_id, a.points.size(), why);
+  if (!why.empty()) return refused_refit(rebuilt.run_id, a.points.size(), why);
+  auto fit = calibrate_cost(a.points, rebuilt);
+  if (a.version < 3 || fit.refused) return fit;
+  if (!a.row_digest.empty() && name != a.row_name) return as_comparison(std::move(fit));
+  if (a.status.state != CalibrationState::Calibrated)
+    withhold_calibration(fit, a.status.reason);
+  else if (a.row_digest != calibration_row_digest(fit.envelope))
+    withhold_calibration(fit, "refitted row digest differs from the checked row");
+  return fit;
 }
 
 CostCalibration refit_calibration(const CalibrationArtifact& a, const CalibrationSpec& rebuilt) {
