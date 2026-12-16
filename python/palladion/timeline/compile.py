@@ -634,6 +634,9 @@ class Compiler(PresenceMixin):
         if self.frame_clock == "manim":
             self._f1_cowrites()  # every root play, read on its own (not through `_f1_items`)
             self._f1_counts()
+        from palladion.animation.speedmodifier import check_released
+
+        check_released(self)  # after Manim's clock has refused its own: a remap the release truncates
         self._emit_base_warps()
         for wid, stand in self.stood.items():  # a pin to a wrapper is one to its stand-in
             if id(stand) in self.intervals:

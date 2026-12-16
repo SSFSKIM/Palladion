@@ -38,6 +38,16 @@ remap composes with an inner one's. What changed:
   `suspend_mobject_updating`, ...) reach nothing it plays, since it hands `begin`,
   `interpolate`, `finish` and the scene's set-up and clean-up to the held animation:
   the same here, where presence and suspension are the held animation's.
+- Manim's `func` runs `numpy.piecewise` on the rate function's value (speedmodifier.py:
+  197-201), and piecewise keeps that value's type: where the rate gives an integer (every
+  `unit_interval` rate outside [0, 1], linear included, rate_functions.py:124-132;
+  `smooth` from its `min(..., 1)`; `there_and_back_with_pause` over its pause), the
+  remapped progress is truncated toward 0, and a profile whose last segment gives
+  0.9999999999999999 at 1 draws the held animation back at its start. This build's
+  remap does not truncate. `executed` runs Manim's chain beside this build's remap, and
+  the compile refuses a ChangeSpeed wherever the two differ on a frame Manim draws or
+  at its finish (CHANGE_SPEED_TRUNCATED), and one whose chain no release record places
+  (CHANGE_SPEED_UNPLACED): `check_released`.
 """
 
 from __future__ import annotations
@@ -180,4 +190,294 @@ class ChangeSpeed(ManimAnimation):
             "mobject.add_updater(update_function), which steps it by the scene's frame time.")
 
 
-__all__ = ["ChangeSpeed"]
+# -- The release's chain (`executed`) and the refusal of what this build draws otherwise ---------
+
+# Manim CE 0.20.1's leaves whose frames call the rate function at the animation's own alpha,
+# not at `get_sub_alpha`'s (animation.py:384-391): creation.py:474 (SpiralIn), :530
+# (ShowIncreasingSubsets and its subclasses), movement.py:167 (PhaseFlow), :201
+# (MoveAlongPath), numbers.py:71 (ChangingDecimal), rotation.py:108 (Rotating),
+# updaters/update.py:43 (UpdateFromAlphaFunc). A class whose method resolution names one
+# of these is read so.
+_AT_ALPHA = frozenset({"SpiralIn", "ShowIncreasingSubsets", "AddTextLetterByLetter", "RemoveTextLetterByLetter",
+                       "ShowSubmobjectsOneByOne", "TypeWithCursor", "UntypeWithCursor", "PhaseFlow", "MoveAlongPath",
+                       "ChangingDecimal", "ChangeDecimalToValue", "Rotating", "UpdateFromAlphaFunc"})
+# Leaves whose frames reach the rate function another way, which no release record places
+# under a ChangeSpeed: transform.py:312 (TransformFromCopy interpolates at `1 - alpha`),
+# :788 (TransformAnimations interpolates two animations of its own).
+_UNPLACED_LEAVES = frozenset({"TransformFromCopy", "TransformAnimations"})
+_TOL = 1e-9  # a difference of progress below this draws nothing a frame shows
+
+
+def _groups() -> tuple:
+    """The groups whose chain the release record places under a ChangeSpeed, by class
+    identity: composition.py's AnimationGroup (`interpolate` gives the group's rate function
+    its alpha, :168; `finish` finishes each member, :102-104), Succession (`interpolate`,
+    :287; `finish` finishes each member in turn, its `next_animation`) and LaggedStart (an
+    AnimationGroup), and this build's LaggedStartMap (a LaggedStart of one class)."""
+    from palladion.timeline.composition import AnimationGroup as Group
+    from palladion.timeline.composition import LaggedStart, LaggedStartMap, Succession
+
+    return (Group, Succession, LaggedStart, LaggedStartMap)
+
+
+def _unplaced(cs, what: str):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    file, line = getattr(cs, "site", None) or (None, None)
+    return DiagnosticError(
+        "CHANGE_SPEED_UNPLACED",
+        f"ChangeSpeed {what}. Manim CE 0.20.1's ChangeSpeed remaps through numpy.piecewise, which keeps the type "
+        "of the rate function's value and can truncate the remapped progress; this build checks each ChangeSpeed "
+        "by running that chain as the release does, and cannot run it here.", file, line)
+
+
+def _chain(cs) -> tuple[list, object]:
+    """`cs` and the ChangeSpeeds it holds, outermost first, and the animation the innermost
+    holds: an outer ChangeSpeed's `func` replaces an inner one's rate function
+    (`set_rate_func`, speedmodifier.py:207), so an inner one remaps the outer's value."""
+    chain, held = [cs], cs.anim
+    while isinstance(held, ChangeSpeed):
+        chain.append(held)
+        held = held.anim
+    return chain, held
+
+
+def _kind(cs, held) -> str:
+    """How the release's frames reach the remap in `held`: "group" (its rate function at
+    the alpha, its finish each member's), "alpha" (`_AT_ALPHA`), "sub" (`get_sub_alpha`)."""
+    if type(held) in _groups():
+        return "group"
+    if isinstance(held, AnimationGroup):
+        raise _unplaced(cs, f"holds a {type(held).__name__}, a group whose frames and finish no release record "
+                            "places under a ChangeSpeed (AnimationGroup, Succession, LaggedStart and LaggedStartMap are "
+                            "placed)")
+    names = {c.__name__ for c in type(held).__mro__}
+    if names & _UNPLACED_LEAVES:
+        raise _unplaced(cs, f"holds a {type(held).__name__}, whose frames reach the rate function by a path no "
+                            "release record places under a ChangeSpeed")
+    return "alpha" if names & _AT_ALPHA else "sub"
+
+
+def _value(cs, rate, arg):
+    """`rate(arg)` with the type the call gives (a Python or NumPy number); a constant
+    expression's value as a float. Refused where the rate cannot be called with a number
+    or gives one that varies."""
+    from palladion import expr as X
+
+    try:
+        v = rate(arg)
+    except Exception as e:  # noqa: BLE001 - a rate this cannot call with a number: not placed
+        raise _unplaced(cs, f"plays under the rate function {getattr(rate, '__name__', repr(rate))}, which raised "
+                            f"{type(e).__name__} when called with the number {arg!r}") from e
+    if isinstance(v, X.Expr):
+        k = known_number(v)
+        if k is None:
+            raise _unplaced(cs, f"plays under the rate function {getattr(rate, '__name__', repr(rate))}, which gives "
+                                "a value that varies (a tracker or the time) when called with a number")
+        v = k
+    return v
+
+
+def _released_piece(cs, x):
+    """The release's `func` of one ChangeSpeed on the value `x` (speedmodifier.py:197-201):
+    `numpy.piecewise` of it, each segment's condition and function as Manim's constructor
+    builds them (:155-196), so the result keeps `x`'s type (an integer `x` truncates)."""
+    import numpy as np
+
+    total = cs.scaled_total_time
+    conds, funcs = [], []
+    for curr_time, init_speed, final_speed, dur, prevnode in cs._segments:
+        lower = curr_time / total
+        upper = (curr_time + _f_inv_1(init_speed, final_speed) * dur) / total
+        conds.append(lower <= x <= upper)
+
+        def function(t, curr_time=curr_time, init_speed=init_speed, final_speed=final_speed, dur=dur,
+                     prevnode=prevnode):
+            x = (total * t - curr_time) / dur
+            return ((final_speed**2 - init_speed**2) * x**2 / 4 + init_speed * x) * dur + prevnode
+
+        funcs.append(function)
+    return np.piecewise(x, conds, funcs)
+
+
+def _is_finish(alpha) -> bool:
+    return isinstance(alpha, int) and not isinstance(alpha, bool) and alpha == 1
+
+
+def _pair(cs, alpha, index: int, count: int, rate=None, lag=None) -> tuple[float, float, object]:
+    """`executed`'s pair and the rate function's value the release remapped; `rate` and
+    `lag` replace the outermost rate function and the held animation's lag_ratio (a
+    remedy's form)."""
+    import copy
+
+    chain, held = _chain(cs)
+    kind = _kind(cs, held)
+    rate = cs.rate_func if rate is None else rate
+    lag = getattr(held, "lag_ratio", 0.0) if lag is None else lag
+    # this build's: the remap the compile gives the stand-in (`_stand_in_rate`, composed as
+    # `played` composes it), at the held animation's own progress of the member
+    ordinary = rate
+    for c in chain:
+        ordinary = c._stand_in_rate(ordinary)
+    p = float(alpha)
+    if kind == "group":
+        built = float(_value(cs, ordinary, p))
+    else:
+        stand = copy.copy(held)
+        stand.rate_func, stand.lag_ratio = ordinary, lag
+        try:
+            built = stand.alpha(p, index, count) if kind == "sub" else stand.rate_func(p)
+        except Exception as e:  # noqa: BLE001 - as `_value`
+            raise _unplaced(cs, f"plays under a rate function that raised {type(e).__name__} when called with the "
+                                f"number {p!r}") from e
+        k = known_number(built)
+        if k is None:
+            raise _unplaced(cs, "plays under a rate function whose value at a number varies (a tracker or the time)")
+        built = k
+    # the release's
+    if kind == "group" and _is_finish(alpha):
+        return 1.0, float(built), None  # its finish finishes each member (composition.py:102-104)
+    if kind == "sub":
+        full = (count - 1) * lag + 1
+        value = alpha * full
+        lower = index * lag
+        arg = 1 - (value - lower) if getattr(held, "reverse_rate_function", False) else value - lower
+    else:
+        arg = alpha
+    r = v = _value(cs, rate, arg)
+    for c in chain:
+        v = _released_piece(c, v)
+    return float(v), float(built), r
+
+
+def executed(cs, alpha, index: int = 0, count: int = 1) -> tuple[float, float]:
+    """`(the release's value, this build's)` at progress `alpha` of the outermost ChangeSpeed
+    `cs` (the int 1: its finish, Manim's `interpolate(1)`; a float: a frame's alpha), for
+    member `index` of `count` of the animation it holds, or for a held group the group's
+    progress. The release's runs Manim CE 0.20.1's chain: the held animation's
+    `get_sub_alpha` with its lag_ratio as given (value and type: an int keeps
+    `get_sub_alpha`'s value an int), unclipped, then the rate function called with that,
+    keeping the type it returns (this build's rate functions are Manim's, operation for
+    operation, `palladion.rate`; an author's is called as given), then each ChangeSpeed's
+    `numpy.piecewise`, outermost first. This build's is the remap the compile plays
+    (`_stand_in_rate`). Raises CHANGE_SPEED_UNPLACED where no release record places the
+    chain (`_kind`, `_value`)."""
+    ce, built, _ = _pair(cs, alpha, index, count)
+    return ce, built
+
+
+def _samples(cs, fps: float, grouped: bool) -> tuple[list, float]:
+    """The alphas the release draws `cs` at, as a play of its own (`np.arange(0, run_time,
+    1 / fps)` over its run time; a group's member is also interpolated at 1.0 once its
+    window has passed), and the alpha step of one frame."""
+    import numpy as np
+
+    run = float(cs.run_time)
+    alphas = [t / run for t in np.arange(0, run, 1 / fps)]
+    if grouped:
+        alphas.append(np.float64(1.0))
+    return alphas, (1 / fps) / run
+
+
+def _differs(cs, fps: float, grouped: bool, count: int, rate=None, lag=None):
+    """The first sample where the release's value and this build's differ, as `(alpha,
+    member, release, build, rate value)`, or None: its finish, each frame it draws as a
+    play of its own (`_samples`), and any stretch of a frame or longer (a play that starts
+    off the frame grid draws one there too)."""
+    import numpy as np
+
+    _, held = _chain(cs)
+    lag_ = getattr(held, "lag_ratio", 0.0) if lag is None else lag
+    members = range(count) if lag_ != 0 and _kind(cs, held) == "sub" else range(1)
+    alphas, step = _samples(cs, fps, grouped)
+
+    def at(a, i):
+        ce, built, r = _pair(cs, a, i, count, rate, lag)
+        return (a, i, ce, built, r) if abs(ce - built) > _TOL else None
+
+    for i in members:
+        if (got := at(1, i)) is not None:
+            return got
+        for a in alphas:
+            if (got := at(a, i)) is not None:
+                return got
+        n = int(np.ceil(8 / step)) if step > 0 else 0
+        run, first = 0, None
+        for k in range(n):
+            got = at(np.float64(k / n), i)
+            if got is None:
+                run, first = 0, None
+                continue
+            first = first or got
+            run += 1
+            if run / n >= step:
+                return first
+    return None
+
+
+def _shown(v) -> str:
+    return f"{float(v):.6g}"
+
+
+def check_released(compiler) -> None:
+    """CHANGE_SPEED_TRUNCATED and CHANGE_SPEED_UNPLACED, once the timeline's tree is built:
+    every outermost ChangeSpeed (a group's member included) is run through `executed` at
+    its finish and at each frame the release draws (`_differs`), for each member of a
+    lagged leaf, and refused where the release's value differs from this build's, which is
+    then where this build draws otherwise than Manim. Nothing that draws as the release
+    does is refused. The refusal names the form that lands where this build does, where
+    `executed` proves one (rate_func=linear on the ChangeSpeed, and the held animation's
+    lag_ratio as a float), and says no form builds yet where none does."""
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.rate import linear
+    from palladion.timeline.animation import Hold, Wait
+    from palladion.timeline.compile import _parts
+
+    fps = float(compiler.s.frame_rate)
+    stack = [(compiler.root_item, False)] if compiler.root_item is not None else []
+    while stack:
+        it, grouped = stack.pop()
+        if isinstance(it, ChangeSpeed):
+            chain, held = _chain(it)
+            if isinstance(held, AnimationGroup):
+                stack.extend((m, True) for m in held.animations)
+            if isinstance(held, (Wait, Hold)):  # draws nothing at any progress
+                continue
+            count = max(_parts(held), 1) if not isinstance(held, AnimationGroup) else 1
+            got = _differs(it, fps, grouped, count)
+            if got is None:
+                continue
+            a, i, ce, built, r = got
+            lag = getattr(held, "lag_ratio", 0.0)
+            float_lag = float(lag) if isinstance(lag, int) else lag
+            remedy = None
+            if _differs(it, fps, grouped, count, rate=linear, lag=float_lag) is None:
+                parts = []
+                if it.rate_func is not linear:
+                    parts.append("pass rate_func=linear to this ChangeSpeed")
+                if float_lag is not lag and _kind(it, held) == "sub":
+                    parts.append(f"give the animation it holds lag_ratio={float_lag!r} (a float)")
+                if parts:
+                    said = " and ".join(parts)
+                    remedy = (said[0].upper() + said[1:] + ": Manim then draws the held animation where this build "
+                              "does, at its end; this changes what Manim draws, which snaps back as written and lands "
+                              "at the end in this form, and the play then runs at an even pace within each speed "
+                              "segment.")
+            if remedy is None:
+                remedy = ("No form builds yet: no rate function or lag_ratio on this ChangeSpeed lands where Manim's "
+                          "truncated remap draws it (an emulation of that remap is on the backlog).")
+            where = ("at its finish, which every frame after the play shows" if _is_finish(a)
+                     else f"at {_shown(a)} of its run")
+            member = f" member {i + 1} of {count} of" if count > 1 and _kind(it, held) == "sub" else ""
+            file, line = getattr(it, "site", None) or (None, None)
+            raise DiagnosticError(
+                "CHANGE_SPEED_TRUNCATED",
+                f"ChangeSpeed {where}: Manim CE 0.20.1 draws{member} the {type(held).__name__} it holds at progress "
+                f"{_shown(ce)}, where this build draws {_shown(built)}. Manim's remap runs numpy.piecewise on the rate "
+                f"function's value, {r!r} ({type(r).__name__}) here, and piecewise keeps that type, so the remapped "
+                f"progress {_shown(built)} is truncated to {_shown(ce)}. {remedy}", file, line)
+        inside = grouped or isinstance(it, AnimationGroup)
+        stack.extend((c, inside) for c in reversed([*getattr(it, "items", ()), *getattr(it, "animations", ())]))
+
+
+__all__ = ["ChangeSpeed", "check_released", "executed"]

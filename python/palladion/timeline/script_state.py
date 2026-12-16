@@ -356,32 +356,38 @@ class ScriptState:
                 self._leaves(a, out, sequential=inner, end=None)
             return
         if isinstance(item, ChangeSpeed):
-            held = item.anim
-            if isinstance(held, AnimationGroup):  # its members finish at their own ends ("speed_group")
+            # Manim's ChangeSpeed remaps through numpy.piecewise, which keeps the type of the
+            # rate function's value, and its finish reads the remap at the int 1: the end is
+            # answered where the release's chain, run as the release runs it
+            # (`speedmodifier.executed`), gives this build's remap for every member at the
+            # finish, and is not known elsewhere (test_change_speed_truncated.py, its rows in
+            # change_speed_truncated_manim.json).
+            from palladion.animation.speedmodifier import _chain, executed
+            from palladion.ir.diagnostics import DiagnosticError
+            from palladion.timeline.compile import _parts
+
+            held = _chain(item)[1]
+            count = 1 if isinstance(held, AnimationGroup) else max(_parts(held), 1)
+            try:
+                pairs = [executed(item, 1, i, count) for i in range(count)]
+            except DiagnosticError as e:
+                out.append(_Leaf(held, sequential, _Decision.unknown(
+                    f"is held by a ChangeSpeed whose remap this build cannot run as the release does ({e.code})")))
+                return
+            if any(abs(a - b) > 1e-9 for a, b in pairs):
+                out.append(_Leaf(held, sequential, _Decision.unknown(
+                    "is held by a ChangeSpeed whose remap the release truncates at its finish (numpy.piecewise keeps "
+                    "the integer type of the rate function's value), so Manim draws it where this build does not")))
+                return
+            if isinstance(held, AnimationGroup):  # its members finish at their own ends (composition.py:102-104)
                 self._leaves(held, out, sequential=sequential, end=None)
                 return
-            # Manim's ChangeSpeed gives the held animation its own rate function remapped
-            # (`set_rate_func`), which `finish` reads at 1. Where the rate ends at 0 the remap
-            # gives 0; where it ends at 1, the release's remap may find no piece holding 1 in
-            # floating point and give 0 (play_ends_manim.json["speed_animate"] ends where it
-            # began): proved only at 0, play_ends_manim.json["speed_there_and_back"].
-            if getattr(held, "reverse_rate_function", False) or getattr(held, "lag_ratio", 0):
+            ends = {_snap(b) for _, b in pairs}
+            if len(ends) != 1:
                 out.append(_Leaf(held, sequential, _Decision.unknown(
-                    "is held by a ChangeSpeed and is reversed or lagged, whose end is not proved here")))
+                    "is held by a ChangeSpeed whose members end at different progress, which is not proved here")))
                 return
-            try:
-                r = _number(item._stand_in_rate(item.rate_func)(1.0))
-            except Exception:  # noqa: BLE001 - a rate that cannot be read here: not known
-                r = None
-            if r is None:
-                out.append(_Leaf(held, sequential, _Decision.unknown(_NO_NUMBER)))
-                return
-            if _snap(r) != 0.0:
-                out.append(_Leaf(held, sequential, _Decision.unknown(
-                    "is held by a ChangeSpeed whose remapped rate ends short of 0, where the release's end is not "
-                    "proved here (its remap can give 0 at the end)")))
-                return
-            self._leaves(held, out, sequential=sequential, end=0.0)
+            self._leaves(held, out, sequential=sequential, end=ends.pop())
             return
         if isinstance(item, _updaters._UpdaterItem):
             if isinstance(item, _updaters._AddUpdater):

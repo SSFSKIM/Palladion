@@ -118,6 +118,19 @@ severity = "error"
 summary = "An animation needs its subject's points or its box, and they are not there to use. Points: a warp maps a subject's own points and a morph interpolates them, and a layout container (its items are the shapes), a surface (the build samples its function), an in-world card (its node draws its members) or a value tracker holds none. Box: a fade that fits one box onto the other reads a box the build makes (a surface's) or one a layout places, which Python reads only where the run's measure answers the layout."
 fix = "Write the form the message names for the animation and the subject's kind (it differs between them): the shapes the subject holds in its place, the map written into a surface's function, a tracker's value animated, or a fade by a shift given as numbers."
 
+# -- V5's ChangeSpeed (written by V3 with V5's leave): Manim's remap keeps the type of the rate
+# function's value, which this build runs as the release does (speedmodifier.executed).
+
+[CHANGE_SPEED_TRUNCATED]
+severity = "error"
+summary = "A ChangeSpeed that Manim CE 0.20.1 draws otherwise than this build: Manim's remap runs numpy.piecewise on the rate function's value and keeps its type, so where the rate gives an integer (every unit_interval rate outside [0, 1], linear included, smooth at its end, there_and_back_with_pause over its pause) the remapped progress is truncated toward 0 and Manim draws the held animation back at its start there. The message names where (the finish, which every frame after the play shows, or a frame of the play), the member, both values and the rate's value."
+fix = "Write the form the message names, which lands where this build draws (rate_func=linear on the ChangeSpeed, the held animation's lag_ratio as a float); it changes what Manim draws, which snaps back as written. Where the message says no form builds yet, play the animation without ChangeSpeed, which changes its timing."
+
+[CHANGE_SPEED_UNPLACED]
+severity = "error"
+summary = "A ChangeSpeed whose remap this build cannot run as Manim CE 0.20.1 runs it: it holds a group or an animation whose frames reach the rate function by a path no release record places (a group other than AnimationGroup, Succession, LaggedStart and LaggedStartMap; TransformFromCopy; TransformAnimations), or plays under a rate function that cannot be called with a number. Manim's remap can truncate the progress, which this build checks by running that chain."
+fix = "Play the animation without ChangeSpeed, which changes its timing, or hold a single animation or an AnimationGroup, Succession, LaggedStart or LaggedStartMap under a rate function that can be called with a number."
+
 # -- V5, the Python stepped bake (AD13): an updater the tracer cannot follow, run in Python at
 # build and played back from its recorded samples.
 
