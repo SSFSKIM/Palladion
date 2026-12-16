@@ -112,3 +112,33 @@ target_compile_options(pq-drain PRIVATE -Wall -Wextra)
 target_link_libraries(pq-drain PRIVATE pq-worker)
 set_target_properties(pq-drain PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 include("${CMAKE_CURRENT_LIST_DIR}/address.cmake")
+
+# Private stock pass-one control and injected complexity field.
+part(hidden src "namespace {" "StripBuilder::StripBuilder(")
+string(REPLACE "struct StripBuilder::Impl {" "struct Shadow {
+  unsigned erased=0;
+  const Field* hidden=nullptr;
+  mutable N prefix_pieces=0, prefix_tiles=0, prefix_rows=0; // serial test pool
+" hidden "${hidden}")
+string(REPLACE "explicit Impl(" "explicit Shadow(" hidden "${hidden}")
+string(REPLACE "    }\n    // pass 2: sweep and emit, in paint order" [=[
+      if (unsigned(i)<erased) {
+        ++prefix_rows;
+        prefix_pieces+=s.pieces.size()-size_t(b);
+        prefix_tiles+=s.tiles.size();
+      }
+    }
+    if (hidden)
+      for (int j=0;j<nt4;++j) {
+        auto& v=s.counts[size_t(j)];
+        v=uint8_t(std::min(255u,unsigned(v)+(*hidden)[R*nt4+j]));
+      }
+    // pass 2: sweep and emit, in paint order]=] hidden "${hidden}")
+string(REPLACE "      const Item& it = items[size_t(list[k])];"
+  "      if (unsigned(list[k])<erased) continue;\n      const Item& it = items[size_t(list[k])];" hidden "${hidden}")
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/pq-hidden.inc" CONTENT "@hidden@" @ONLY)
+add_executable(pq-hidden EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/hidden.cpp")
+target_compile_options(pq-hidden PRIVATE -Wall -Wextra -ffp-contract=off)
+target_include_directories(pq-hidden PRIVATE "${CMAKE_BINARY_DIR}" "${t0}")
+target_link_libraries(pq-hidden PRIVATE pld_render_tier0)
+set_target_properties(pq-hidden PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

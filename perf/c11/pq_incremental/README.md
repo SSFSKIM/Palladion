@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Hidden motion](hidden.md): an opaque cover can hide paint without
+  hiding its effect on the next edge. Exact temporal class certificates.
 - [Playback](bounded.md): 16 complete 2D timelines, 1080p and a 4K pilot,
   proof/fallback counts, operator costs, original revision controls.
 - [Revision baseline](book.md): keep 4 bytes of support per draw instead

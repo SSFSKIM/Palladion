@@ -1,0 +1,6 @@
+case	tracks	frontier	track_tests	planes	divisions	ranges	plan_bytes	class_holds	proved_holds	true_holds	changed	full_commands	issued_commands	issued
+cross	1	70	70	519	109	20	2600	94	94	94	1	27764	472	2
+slow	192	70	9745	63598	24839	236	2600	1	82	82	13	180943	3304	14
+seek	192	70	9745	63598	24839	236	2600	0	0	0	95	180943	22656	96
+fast	192	70	13440	138915	88143	3769	2600	0	86	86	9	163043	2360	10
+shield	193	70	70	605	150	74	2600	1	95	95	0	189775	236	1
