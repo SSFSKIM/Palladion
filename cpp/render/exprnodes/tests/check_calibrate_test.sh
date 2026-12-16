@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # check.sh's calibrate mode, its own wiring (timed(), the GPU-quiet guard's reads, the artifacts and the refit), run in a
-# stand-in checkout: the real check.sh and gpu_quiet.sh beside stubs of the harness binary, the refit, the package
-# build, run_battery.sh, tools/measure, ioreg, ps and mark.sh. Shows:
+# stand-in checkout: the real check.sh and N3's gpu_quiet.sh (cpp/graph/check, sourced) beside stubs of the harness
+# binary, the refit, the package build, run_battery.sh, tools/measure and the guard's host (N3's PLD_GPU_QUIET_HOST
+# form: its reads of the process table, lsof, ioreg, a process's arguments and mark.sh). Shows:
 #   - a BEFORE refusal skips CalibrateStampFree and the refit, and fails the run by name;
 #   - an AFTER refusal writes REFUSED, the refit exits 3, and the run fails by name; the battery's log ends with the
 #     refusal after a newline, or is quarantined (.refused.log) where it will not take it;
 #   - a quiet run runs CalibrateStampFree, then the refit, and exits 0;
+#   - a palladiond lingering in the job's own runtime directory (its --socket's) is the job's own, never refused;
 #   - a failed validated cover skips everything after it;
 #   - the artifacts' run id is the gate's (its env, else runs/<id>/ in the path), else local;
 #   - a measure lock not taken (tools/measure's 75) fails the run by name, never a 75 the gate could read as a skip.
@@ -13,11 +15,14 @@ set -euo pipefail
 src=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 t=$(mktemp -d "${TMPDIR:-/tmp}/pld-n4-check-test.XXXXXX")
 trap 'rm -rf "$t"' EXIT
+# N3's guard honours PLD_GPU_QUIET_HOST only inside the run's TMPDIR.
+export TMPDIR=$t
 fail() { echo "check_calibrate_test: FAIL: $*" >&2; exit 1; }
 root=$t/root
-mkdir -p "$root/cpp/render/exprnodes" "$root/build/release/bin" "$root/build/release/cpp/ir" "$root/cpp/gpu/testkit" \
+mkdir -p "$root/cpp/render/exprnodes" "$root/cpp/graph/check" "$root/build/release/bin" "$root/build/release/cpp/ir" "$root/cpp/gpu/testkit" \
   "$root/examples/expr_surface" "$root/tools" "$t/stubs"
-cp "$src/check.sh" "$src/gpu_quiet.sh" "$root/cpp/render/exprnodes/"
+cp "$src/check.sh" "$root/cpp/render/exprnodes/"
+cp "$src/../../graph/check/gpu_quiet.sh" "$root/cpp/graph/check/"
 echo "expr_surface examples/expr_surface/scene.py --size 64x36" > "$root/examples/SUPPORTED"
 # Every stub notes its call in $T/calls.
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$1"; chmod +x "$1"; }
@@ -44,7 +49,8 @@ echo "measure" >> "$T/calls"
 [[ -e $T/lock_busy ]] && { echo "lockf: busy" >&2; exit 75; }
 exec "$@"'
 # run_battery.sh: each case of GTEST_FILTER passes, but the cover where $T/cover_fails; CalibrateStampFree writes an
-# artifact, and starts a foreign palladiond (a render begun mid-run) where $T/render_mid_run.
+# artifact, and starts a foreign palladiond (a render begun mid-run) where $T/render_mid_run, or one in the job's own
+# runtime directory where $T/own_lingers.
 stub "$root/cpp/gpu/testkit/run_battery.sh" '
 echo "battery ${GTEST_FILTER}${PLD_EXPRNODES_RUN_ID:+ run_id=$PLD_EXPRNODES_RUN_ID}" >> "$T/calls"
 echo "== $PALLADION_BATTERY_EXECUTORS"
@@ -53,19 +59,29 @@ for c in ${GTEST_FILTER//:/ }; do
   if [[ $c == Check.CalibrateStampFree ]]; then
     : > "$PLD_EXPRNODES_ARTIFACT_DIR/calibrate-expr-tape.evaluate.txt"
     [[ -e $T/render_mid_run ]] && echo "900 1 /elsewhere/build/release/bin/palladiond" >> "$T/procs"
+    [[ -e $T/own_lingers ]] && echo "901 1 /x/build/release/bin/palladiond" >> "$T/procs"
     [[ -e $T/log_readonly ]] && chmod a-w "$(cat "$T/log_readonly")"
   fi
   echo "[       OK ] $c (1 ms)"
 done
 echo "[==========] 1 tests ran. (1 ms total)"'
-stub "$t/stubs/ps" 'echo "$PPID 1 /bin/bash"; cat "$T/procs"'
-stub "$t/stubs/lsof" 'printf "p%s\nftxt\nn/bin/bash\n" "$PPID"'
-stub "$t/stubs/ioreg" '
-if [[ " $* " == *" -l "* ]]; then echo "    | \"IOUserClientCreator\" = \"pid 100, WindowServer\""
-else echo "  | \"PerformanceStatistics\" = {\"Device Utilization %\"=$(cat "$T/util")}"; fi'
-stub "$t/stubs/mark" 'echo "mark stub"'
+# The guard's host (gpu_quiet.sh's gpu_quiet_host subcommands): the caller's own line, then $T/procs; 901's --socket in
+# the job's runtime directory (the guard is given it as PALLADION_RUNTIME_DIR), 900's elsewhere.
+stub "$t/stubs/host" '
+case $1 in
+  os) echo Darwin ;;
+  procs) echo "$2 1 /bin/bash"; cat "$T/procs" ;;
+  exes) printf "p%s\nftxt\nn/bin/bash\n" "$2" ;;
+  args) case $2 in 901) printf "%s\n" /x/build/release/bin/palladiond --socket "$PALLADION_RUNTIME_DIR/palladiond-x.sock" ;;
+          900) printf "%s\n" /elsewhere/build/release/bin/palladiond --socket /tmp/palladion-0/palladiond-y.sock ;; esac ;;
+  media-cpu) echo 0.0 ;;
+  ioreg-util) echo "  | \"PerformanceStatistics\" = {\"Device Utilization %\"=$(cat "$T/util")}" ;;
+  ioreg-clients) echo "    | \"IOUserClientCreator\" = \"pid 100, WindowServer\"" ;;
+  mark) echo "mark stub" ;;
+  nvidia-device) exit 1 ;;
+esac'
 unset PALLADION_GATE_RUN_ID
-export T=$t GQ_PS=$t/stubs/ps GQ_IOREG=$t/stubs/ioreg GQ_MARK=$t/stubs/mark GQ_LSOF=$t/stubs/lsof GQ_OS=Darwin GQ_SAMPLE_GAP=0 PALLADION_GATE_HOST=mac
+export T=$t PLD_GPU_QUIET_HOST=$t/stubs/host PLD_GPU_QUIET_SAMPLE_GAP=0 PALLADION_GATE_HOST=mac
 
 # check <name> <expect rc>: one run of check.sh calibrate in the stand-in checkout.
 check() {
@@ -78,7 +94,7 @@ check() {
   cp "$t/calls" "$t/calls.$name" 2> /dev/null || true
   [[ -n ${CHECK_TEST_SHOW-} ]] && printf "== %s\n%s\n-- calls\n%s\n" "$name" "$out" "$calls"; true
 }
-reset() { rm -f "$t/cover_fails" "$t/render_mid_run" "$t/lock_busy" "$t/log_readonly"; echo 1 > "$t/util"; }
+reset() { rm -f "$t/cover_fails" "$t/render_mid_run" "$t/own_lingers" "$t/lock_busy" "$t/log_readonly"; echo 1 > "$t/util"; }
 
 # Quiet: the cover, then CalibrateStampFree, then the refit; exit 0.
 reset
@@ -88,6 +104,14 @@ check quiet 0
 grep -q "^gpu-quiet before: quiet" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: no before read logged"
 grep -q "^gpu-quiet after: quiet" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: no after read logged"
 [[ ! -e $t/out-quiet/calibrate-artifacts/REFUSED ]] || fail "quiet: REFUSED written"
+grep -q "^gpu-quiet before: mediaanalysisd cpu 0.0 %" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: mediaanalysisd not logged"
+
+# The job's own palladiond lingering in its runtime directory: the job's own, quiet.
+reset
+: > "$t/own_lingers"
+check own 0
+grep -q "^gpu-quiet after: palladiond pid 901 the job's own" "$t/out-own/n4-expr-gpu-quiet.log" ||
+  fail "own: $(grep palladiond "$t/out-own/n4-expr-gpu-quiet.log")"
 
 # BEFORE refused (the GPU busy): CalibrateStampFree and the refit skipped, the run failed by name.
 reset
@@ -95,7 +119,7 @@ echo 40 > "$t/util"
 check before 1
 [[ $calls == *"battery Check.IdentityWithTodaysPrepass"* ]] || fail "before: the cover did not run: $calls"
 [[ $calls != *"CalibrateStampFree"* && $calls != *"refit"* ]] || fail "before: measured or refitted anyway: $calls"
-[[ $out == *"refused: gpu-quiet before: R3: the GPU is 40% utilized (the median of 5 samples), above 5"* ]] || fail "before: the guard's line: $out"
+[[ $out == *"refused: gpu-quiet before: R3: Device Utilization % 40, above 5"* ]] || fail "before: the guard's line: $out"
 [[ $out == *"n4-expr: metal calibrate: refused: gpu-quiet before (exit 75"* ]] || fail "before: the run's line: $out"
 
 # AFTER refused (a render started mid-run): REFUSED written, the refit exits 3, the run failed by name.
@@ -103,14 +127,14 @@ reset
 : > "$t/render_mid_run"
 check after 1
 [[ $calls == *"CalibrateStampFree"*"refit "* ]] || fail "after: $calls"
-grep -q "^refused: gpu-quiet after: R1: a palladiond that is not the job's own, pid 900" \
+grep -q "^refused: gpu-quiet after: R1: palladiond pid 900 (/elsewhere/build/release/bin/palladiond" \
   "$t/out-after/calibrate-artifacts/REFUSED" || fail "after: REFUSED: $(cat "$t/out-after/calibrate-artifacts/REFUSED" 2>&1)"
 [[ $out == *"refused: gpu-quiet after (exit 1"*"its artifacts marked REFUSED"* ]] || fail "after: the run's line: $out"
 [[ $out == *"the sitting's artifacts do not refit (exit 3"* ]] || fail "after: the refit's exit: $out"
 
 # The battery's log (the measurement) ends with the refusal, after a newline.
 log=$t/out-after/n4-expr-metal-calibrate.log
-[[ $(tail -2 "$log" | head -1) == "" && $(tail -1 "$log") == "refused: gpu-quiet after: R1: a palladiond that is not the job's own, pid 900"* ]] ||
+[[ $(tail -2 "$log" | head -1) == "" && $(tail -1 "$log") == "refused: gpu-quiet after: R1: palladiond pid 900 (/elsewhere/"* ]] ||
   fail "after: the log's end: $(tail -3 "$log")"
 # One that will not take the refusal is quarantined (renamed .refused.log).
 reset

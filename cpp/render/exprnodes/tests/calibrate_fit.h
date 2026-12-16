@@ -38,7 +38,7 @@ graph::check::NamedSpec calibration_spec(Evaluator ev, Pass p, const std::string
                                          std::optional<gpu::DeviceClass> cls,
                                          std::optional<std::uint32_t> dispatches = std::nullopt);
 
-/// Where the sitting was refused after its measurement (check.sh's GPU-quiet guard, gpu_quiet.sh, writes REFUSED beside
+/// Where the sitting was refused after its measurement (check.sh's quiet(), over N3's GPU-quiet guard, writes REFUSED beside
 /// the artifacts): its first line, the reason; none where the directory of `path` (an artifact, or the directory
 /// itself) holds no REFUSED.
 std::optional<std::string> calibration_sitting_refused(const std::string& path);

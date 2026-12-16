@@ -42,8 +42,6 @@ target_include_directories(pld_exprnodes_test PRIVATE "${CMAKE_CURRENT_SOURCE_DI
 target_compile_definitions(pld_exprnodes_test PRIVATE "PLD_SPIRV_VAL=\"${PLD_SPIRV_VAL}\""
                                                       "PLD_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 
-# The GPU-quiet guard of check.sh's timed modes (gpu_quiet.sh), with stubs for ioreg, ps and mark.sh.
-add_test(NAME pld_exprnodes_gpu_quiet_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/gpu_quiet_test.sh")
 # check.sh's calibrate wiring (timed(), the guard's two reads, REFUSED and the refit) in a stand-in checkout of stubs.
 add_test(NAME pld_exprnodes_check_calibrate_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_calibrate_test.sh")
 

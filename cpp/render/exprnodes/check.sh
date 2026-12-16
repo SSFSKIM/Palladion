@@ -26,9 +26,11 @@
 #       (n4-expr-refit.log); a Calibrated row comes only from that refit, offline. The run id is the gate's
 #       ($PALLADION_GATE_RUN_ID, else runs/<id>/ in the output path), else "local".
 #   The timed modes (sweep, judge, calibrate) run whole under the measure lock (tools/measure) and the GPU-quiet guard
-#       (gpu_quiet.sh; below): refused by name before the measurement and after it while the GPU is not quiet.
+#       (N3's cpp/graph/check/gpu_quiet.sh, sourced; below): refused by name before the measurement and after it while
+#       the GPU is not quiet.
 # Executors: mac metal, kosmickrisp; l4 vulkan; linux the lock's lavapipe.
 set -euo pipefail
+. cpp/graph/check/gpu_quiet.sh
 out=${1:?missing artifact directory}
 mode=${2:-gpu}
 case $mode in gpu|cover|identity|sweep|judge|calibrate) ;; *) echo "n4-expr: unknown mode $mode" >&2; exit 2 ;; esac
@@ -143,13 +145,13 @@ battery() {
   [[ ${s[0]} -eq 0 && ${s[1]} -eq 0 ]]
 }
 
-# The GPU-quiet guard of the timed modes (calibrate, sweep, judge; gpu_quiet.sh, N3's settled rule text): R1 a foreign
-# palladiond and R2 a foreign Palladion binary, both reads; R3 the GPU over 5% utilized, the BEFORE read only; L1 the
-# GPU's clients, logged. A BEFORE refusal (the guard's 75) skips the battery and fails the run by name, nothing
-# measured; an AFTER refusal (its 1) fails the run by name, calibrate's artifacts marked REFUSED (pld-exprnodes-refit
-# then exits 3). Both reads, with mark.sh's line, in n4-expr-gpu-quiet.log. The job's own palladiond (the package
-# build's, its runtime directory $rt) is stopped by its pid first, and named to the guard as own where it lingers.
-# quiet() is the guard's one call site: tools/measure --quiet-gpu (C11's form of the same reads) takes its place here.
+# The GPU-quiet guard of the timed modes (calibrate, sweep, judge): N3's, sourced (cpp/graph/check/gpu_quiet.sh, its
+# gpu_quiet_read; no copy here): R1 a foreign palladiond and R2 a foreign Palladion binary, both reads; R3 the GPU over 5%
+# utilized, the BEFORE read only; L1 the GPU's clients and mediaanalysisd's CPU share, logged. A BEFORE refusal (75
+# here) skips the battery and fails the run by name, nothing measured; an AFTER refusal (1) fails the run by name,
+# calibrate's artifacts marked REFUSED (pld-exprnodes-refit then exits 3). Both reads in n4-expr-gpu-quiet.log. The
+# job's own palladiond (the package build's, its runtime directory $rt) is stopped by its pid first; one that lingers
+# is the job's own to the guard by its --socket's directory, $rt, and by its pid.
 own_daemon() {
   local p
   for p in $(lsof -t +D "$rt" 2> /dev/null | sort -u); do
@@ -164,17 +166,37 @@ stop_own_daemon() {
   echo "n4-expr: the job's own palladiond did not stop; it is excluded from the guard" >&2
 }
 quiet() {  # quiet before|after [--artifacts <dir>]
-  local phase=$1
-  shift
+  local phase=$1 artifacts= s=0 f
+  [[ ${2-} == --artifacts ]] && artifacts=${3:?}
   set +e
-  local own=() p
-  for p in $(own_daemon); do own+=(--own-daemon "$p"); done
   mkdir -p "$out/gpu-quiet"
-  GQ_JOB=$$ cpp/render/exprnodes/gpu_quiet.sh "$phase" "$out/gpu-quiet" ${own[@]+"${own[@]}"} "$@" \
-    > "$out/gpu-quiet/guard.$phase.out" 2>&1
-  local s=$?
-  cat "$out/gpu-quiet/guard.$phase.out" >> "$out/n4-expr-gpu-quiet.log"
-  cat "$out/gpu-quiet/guard.$phase.out"
+  f="$out/gpu-quiet/guard.$phase.out"
+  local PALLADION_RUNTIME_DIR=$rt
+  export PALLADION_RUNTIME_DIR
+  gpu_quiet_daemon_pid=$(own_daemon | head -1)
+  gpu_quiet_read "$phase" > "$f" 2>&1 || s=$?
+  if [[ $s != 0 ]]; then
+    local line="refused: gpu-quiet $phase: $gpu_quiet_rule: $gpu_quiet_found"
+    echo "$line" >> "$f"
+    if [[ $phase == before ]]; then
+      s=75
+    else
+      s=1
+      # The measurement is void. A REFUSED that will not write (a full disk) must leave nothing a refit can fit: every
+      # file of the directory is removed.
+      if [[ -n $artifacts ]]; then
+        if mkdir -p "$artifacts" 2> /dev/null && echo "$line" 2> /dev/null > "$artifacts/REFUSED"; then
+          :
+        elif rm -f "$artifacts"/* 2> /dev/null && [[ -z $(ls -A "$artifacts" 2> /dev/null) ]]; then
+          echo "gpu-quiet $phase: REFUSED did not write: the artifacts were removed" >> "$f"
+        else
+          echo "gpu-quiet $phase: REFUSED did not write and the artifacts could not be removed: they are no measurement" >> "$f"
+        fi
+      fi
+    fi
+  fi
+  cat "$f" >> "$out/n4-expr-gpu-quiet.log"
+  cat "$f"
   set -e
   return "$s"
 }
