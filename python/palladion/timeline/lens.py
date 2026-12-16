@@ -392,7 +392,8 @@ class Lens:
                 raise NotImplementedError(
                     f"LIVE_OWNER: {_site(edge.item)} changes a member of {_desc(edge.owner)}. "
                     "Manim morphs the member's paint during the play. This live read keeps the original paint. "
-                    "To use the final paint from the start instead, read the replacement target directly.")
+                    "To use the final paint from the start, read the replacement target directly, "
+                    "giving up the in-flight colour change.")
             raise NotImplementedError(
                 f"LIVE_OWNER: {_site(edge.item)} changes the members of {_desc(edge.owner)}. "
                 "In Manim a live follower tracks the moving member through the hand-over, "

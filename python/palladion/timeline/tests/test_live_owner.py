@@ -102,7 +102,7 @@ def test_a_live_paint_read_uses_the_replaced_member_not_the_owners_paint(pld_ir)
         scene.timeline = P.Sequential(P.ReplacementTransform(p, t), P.Wait(1))
         return scene
 
-    with pytest.raises(NotImplementedError, match="LIVE_OWNER.*paint.*read the replacement target"):
+    with pytest.raises(NotImplementedError, match="LIVE_OWNER.*paint.*read the replacement target.*in-flight"):
         make(False).to_wire()
     ev = Evaluated(pld_ir.exe, make(True), pld_ir.tmp)
     for frame in (0, 5, 10):
