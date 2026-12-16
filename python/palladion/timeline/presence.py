@@ -1273,13 +1273,20 @@ class PresenceMixin:
     def _end_key(self, iv) -> tuple:
         """The end of `iv` named by the outermost Sequential or Succession whose last child
         ends there: a sequence's end is its last part's unless its own `until` holds it
-        after that part (the solve puts an end no constraint holds at its earliest)."""
+        after that part (the solve puts an end no constraint holds at its earliest); and by
+        the Parallel it ends, where it is a child of the longest fixed length among children
+        that all have one (`_ends_parallel`)."""
         item = self.item_of.get(id(iv))
         while item is not None:
             place = self.places.get(id(item))
             if place is None or place.parent is None:
                 break
             parent = place.parent
+            if isinstance(parent, Parallel):
+                if not self._ends_parallel(item, parent):
+                    break
+                item, iv = parent, self.intervals[id(parent)]
+                continue
             parts = parent.items if isinstance(parent, Sequential) else \
                 parent.animations if isinstance(parent, Succession) else None
             if parts is None or place.index != len(parts) - 1 or id(parent) not in self.intervals \
@@ -1287,6 +1294,27 @@ class PresenceMixin:
                 break
             item, iv = parent, self.intervals[id(parent)]
         return ("end", id(iv))
+
+    def _ends_parallel(self, item: Item, parent: Parallel) -> bool:
+        """Whether `item`, a child of `parent`, ends where the Parallel does, as the tree
+        states it: every child is a leaf of a fixed length (none pinned, none held by an
+        `until`), the Parallel has no `until` of its own, and `item`'s length is the
+        longest. A Parallel ends with its latest child, so the longest child's end is its
+        end (a play's morph ending where the zero-length removal after the play begins)."""
+        if id(parent) not in self.intervals or parent._until is not None:
+            return False
+        fixed = self.__dict__.get("fixed_flicks", {})
+        lengths = []
+        for c in parent.items:
+            if c._at is not None or c._until is not None:
+                return False
+            civ = self.intervals.get(id(played(c)))
+            f = None if civ is None else fixed.get(id(civ))
+            if f is None:
+                return False
+            lengths.append(f)
+        own = self.intervals.get(id(item))
+        return own is not None and fixed.get(id(own)) == max(lengths)
 
     def paint_order(self, slots: dict, after: dict) -> None:
         root = self.core.root
