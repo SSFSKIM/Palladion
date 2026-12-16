@@ -415,40 +415,72 @@ def test_a_remover_whose_object_a_later_member_plays_still_builds(pld_ir) -> Non
     assert pld_ir.build(s).returncode == 0
 
 
-@pytest.mark.parametrize("inner,first", [("indicate", "fade_out"), ("fade_transform", "indicate")])
+@pytest.mark.parametrize("inner,first", [("indicate", "fade_out"), ("fade_transform", "indicate"),
+                                         ("fade_transform", "fade_out")])
 def test_a_never_shown_object_played_in_a_nested_succession_draws_as_manims(pld_ir, inner, first) -> None:
     """V5's own0060, reduced, and its variants: `x0`, never shown, faded out (or indicated)
     with a shown object, then played inside a nested Succession. Manim adds what a play
-    names, so `x0` shows through the first play, and its Succession's group brings it on
-    again from the second play's begin; each frame draws what the pinned release's does."""
+    names, so `x0` shows through the first play; the second play's begin adds the
+    Succession's group, which holds `x0` and a later FadeTransform's copy of its target, so
+    both draw from that begin; each frame draws what the pinned release's does."""
     runs, samples = _CE_NESTED[(inner, first)]
     shown = _shown(pld_ir, _nested(inner, first))[:90]
-    if (inner, first) == ("fade_transform", "indicate"):  # frames 30 to 59: the xfail below
-        shown, runs = shown[:30] + shown[60:], runs[:1] + [[r[0], r[1]] for r in runs[3:]]
-        samples = {k if k < 30 else k - 30: v for k, v in samples.items() if not 30 <= k < 60}
     assert _runs(shown) == runs
     for k, want in samples.items():
         assert shown[k] == want, k
 
 
-def test_a_never_shown_object_faded_out_then_transformed_in_a_nested_succession_draws_as_manims(pld_ir) -> None:
-    """own0060's own shape: the first play and the nested FadeTransform's frames are Manim's
-    (the frames in between are the xfail below)."""
-    runs, samples = _CE_NESTED[("fade_transform", "fade_out")]
-    shown = _shown(pld_ir, _nested("fade_transform"))[:90]
-    assert _runs(shown[:30]) == [[2, 30]] and _runs(shown[60:]) == [[2, 1], [3, 29]]
-    for k, want in samples.items():
-        assert shown[k] == want, k
+def test_a_later_fade_transforms_copy_of_its_target_draws_from_the_plays_begin(pld_ir) -> None:
+    """No nesting (V5's shape A row `flat`): Manim's play adds the Succession's group at
+    its begin, `Group(x0, copy of t4)` of its later FadeTransform among it, so the copy
+    draws as made, whole, from frame 30, before that member's set-up at 60."""
+    s = TL.Scene(fps=30)
+    x0, x3, x1, t4 = P.Dot(), P.Triangle(), P.Dot(), P.Dot()
+    s.add(x3)
+    s.timeline = TL.Sequential(P.FadeOut(x0, x3), P.Succession(P.FadeIn(x1), P.FadeTransform(x0, t4)))
+    shown = _shown(pld_ir, s)[:90]
+    assert _runs(shown) == [[2, 31], [3, 29], [2, 1], [3, 29]]
+    assert shown[45] == [(0.5, 0.5), (1.0, 1.0), (1.0, 1.0)]  # x1 fading in beside x0 and the copy
+    assert shown[75] == [(0.5, 0.5), (0.5, 0.5), (1.0, 1.0)]
 
 
-@pytest.mark.xfail(strict=True, reason="Manim's Succession adds its group at its begin, which holds a later "
-                   "FadeTransform's copy of its target, drawn at full until that member's set-up; here the "
-                   "copy is drawn from the set-up alone (as with no nesting)")
-@pytest.mark.parametrize("first", ["fade_out", "indicate"])
-def test_a_later_fade_transforms_copy_of_its_target_is_drawn_from_the_successions_begin(pld_ir, first) -> None:
-    runs, _ = _CE_NESTED[("fade_transform", first)]
-    shown = _shown(pld_ir, _nested("fade_transform", first))[:90]
-    assert _runs(shown) == runs
+def _paint_order(pld_ir, scene, names: dict) -> list:
+    """Per frame, `names` of the top nodes drawn, bottom first: `z_index`, then the model's
+    `paint_rank` (`write_model_order`), then the scene's order."""
+    from pathlib import Path
+
+    from palladion.animation.tests import golden
+
+    ev = golden.Evaluated(pld_ir.exe, scene, Path(pld_ir.tmp))
+    keys = {n["id"]: names.get(n.get("key")) for n in ev.nodes if n["parent"] == 0}
+    out = []
+    for at in ev.frames:
+        top = [(i, at[str(i)]) for i in keys if keys[i] is not None and at[str(i)]["visible"]]
+
+        def rank(x):
+            props = x[1].get("properties", {})
+            return tuple(float.fromhex(props[k][0]) if k in props else 0.0 for k in ("z_index", "paint_rank"))
+
+        out.append([keys[i] for i, _ in sorted(top, key=rank)])
+    return out
+
+
+@pytest.mark.parametrize("group", ["AnimationGroup", "Succession"])
+def test_a_groups_play_draws_its_member_above_what_was_added_after_it(pld_ir, group) -> None:
+    """Two overlapping squares added in order, then a group's play of the lower one (V5's
+    shape A rows `order_group` and `order_succ`): Manim's play appends the group, so the
+    blue square draws above the red one from the play's begin and after it."""
+    s = TL.Scene(fps=30)
+    s1 = P.Square(fill_opacity=1, color=P.BLUE)
+    s2 = P.Square(fill_opacity=1, color=P.RED).shift(P.RIGHT * 0.5)
+    s1.node.key, s2.node.key = "s1", "s2"  # found by key in the package
+    s.add(s1, s2)
+    play = getattr(P, group)(P.Indicate(s1), TL.Wait(1))
+    s.timeline = TL.Sequential(play, TL.Wait(0.5))
+    order = _paint_order(pld_ir, s, {"s1": "blue", "s2": "red"})
+    end = 30 if group == "AnimationGroup" else 60
+    for k in (0, 29, end - 1, end, end + 14):
+        assert order[k] == ["red", "blue"], k
 
 
 def test_a_member_a_succession_sets_up_only_in_its_finish_leaves_its_source_drawn(pld_ir) -> None:
