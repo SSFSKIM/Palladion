@@ -119,7 +119,7 @@ void findSpans(Track track,vector<Span>& spans,Counts& w) {
     }
 }
 Film events(const vector<Motion>& faces,double x,double y,V view,Counts& w,bool order,
-            vector<double>* collect=nullptr,bool alsoShade=false) {
+            vector<double>* collect=nullptr,bool alsoShade=false,Mass* weights=nullptr) {
     vector<Span> spans;
     for(auto &face:faces) {
         w.edges++;
@@ -167,7 +167,7 @@ Film events(const vector<Motion>& faces,double x,double y,V view,Counts& w,bool 
             w.tests++;
             if(a.lo<=t && t<a.hi) stack.push_back(a.track.m->stationary?a.held:a.track.hit(t,view,w));
         }
-        sum.add(resolve(stack,w).film,dt);
+        sum.add(resolve(stack,w,weights,dt).film,dt);
     }
     return sum;
 }
@@ -183,6 +183,7 @@ struct Spatial {
     bool valid[extent*extent]={};
     Film cache[extent*extent]={};
     vector<double>* corners=nullptr;
+    Mass* contributions=nullptr;
     vector<double>* knots(int x,int y) {
         return corners && !(x%pitch) && !(y%pitch) ? corners+(y/pitch)*(side+1)+x/pitch : nullptr;
     }
@@ -191,7 +192,9 @@ struct Spatial {
         w.lookups++;
         if(!valid[i]){
             double u=c.x+x/double(pitch),v=c.y+y/double(pitch);
-            cache[i]=events(faces,u,v,camera.view(u,v),w,true,knots(x,y),true);
+            auto k=knots(x,y);
+            cache[i]=events(faces,u,v,camera.view(u,v),w,true,k,true,
+                            k && contributions ? contributions+(k-corners) : nullptr);
             valid[i]=true;
         }
         return cache[i];
@@ -219,7 +222,7 @@ struct Spatial {
 
 using Footprint=Film(*)(Spatial&,Scene,double,int,int);
 Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1,int levels=-1,
-            Policy policy=Policy::direct,Footprint refineCell=nullptr) {
+            Policy policy=Policy::direct,Footprint refineCell=nullptr,bool layered=false) {
     // Negative grid selects adaptive quadrature: pilot at standard 4x,
     // then replace just high-contrast pixels by a full grid.
     auto points=pattern(grid<0?2:grid);
@@ -259,7 +262,9 @@ Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1,i
         }
         Spatial spatial{c,faces,cm,w};
         array<vector<double>,(side+1)*(side+1)> corners;
+        array<Mass,(side+1)*(side+1)> contributions{};
         if(refineCell) spatial.corners=corners.data();
+        if(layered) spatial.contributions=contributions.data();
         for(int i=0;i<side*side;i++) {
             auto start=w.total();
             int x=c.x+i%side,y=c.y+i/side;

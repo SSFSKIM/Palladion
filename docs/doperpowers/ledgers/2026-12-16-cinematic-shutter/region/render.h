@@ -15,7 +15,7 @@ struct Counts {
     long long lit=0, builds=0, proxies=0, slots=0;
     long long visits[side*side]={};
     long long byPixel[side*side]={}, lamp[side*side]={}, mark=0,markLit=0,peakShade=0,peakLit=0;
-    long long maxCells=0,areaPixels=0,panels=0;
+    long long maxCells=0,areaPixels=0,panels=0,masses=0;
     void frame() {
         fill(begin(visits),end(visits),0);
         fill(begin(byPixel),end(byPixel),0);
@@ -32,7 +32,7 @@ struct Counts {
         markLit=lit;
     }
     long long total() const {
-        return times+triangles+edges+tests+hulls+roots+pairs+cuts+sort+shades+layers+samples+lookups+views+builds+proxies;
+        return times+triangles+edges+tests+hulls+roots+pairs+cuts+sort+shades+layers+samples+lookups+views+builds+proxies+masses;
     }
     void sorted(int n) {
         for(int i=1;i<n;i*=2) sort+=n;
@@ -45,7 +45,8 @@ struct Hit {
 };
 using Stack = vector<Hit>;
 struct FilmSample { Film film; int first; };
-FilmSample resolve(Stack& s,Counts& work) {
+using Mass=array<double,size(mat)>;
+FilmSample resolve(Stack& s,Counts& work,Mass* distribution=nullptr,double dt=0) {
     work.sorted(int(s.size()));
     work.samples++;
     sort(s.begin(),s.end(),[](auto a,auto b){
@@ -57,6 +58,10 @@ FilmSample resolve(Stack& s,Counts& work) {
         auto &h=s[i];
         if(i && h.id==s[i-1].id && abs(h.depth-s[i-1].depth)<1e-10) continue;
         double a=t*mat[h.id].alpha;
+        if(distribution){
+            (*distribution)[h.id]+=a*dt;
+            work.masses++;
+        }
         acc.signal=acc.signal+h.radiance*a;
         acc.weight+=a;
         t-=a;

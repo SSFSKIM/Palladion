@@ -63,7 +63,7 @@ void compare(string label,const Result& row,const Result& ref,const Result& open
         <<" "<<double(w.total())/count<<" "<<w.maxPixel<<" "<<w.refined
         <<" "<<double(w.lit)/count<<" "<<double(w.builds)/count<<" "<<double(w.proxies)/count
         <<" "<<w.slots*sizeof(Response)<<" "<<w.peakShade<<" "<<w.peakLit<<" "<<w.maxCells
-        <<" "<<w.areaPixels<<" "<<w.panels<<" "<<worst<<endl;
+        <<" "<<w.areaPixels<<" "<<w.panels<<" "<<worst<<" "<<double(w.masses)/count<<endl;
     if(ids && mismatch) throw runtime_error("opening picks disagree");
 }
 
@@ -79,7 +79,7 @@ void study(Crop c,int space,int time) {
     auto opening=uniform(1,2);
     auto ref=uniform(time,space,true,false);
     cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
-          "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells areaPixels panels worstIndex"<<endl;
+          "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells areaPixels panels worstIndex massOps"<<endl;
     compare("halfS",uniform(time,space/2,true,false),ref,opening,false);
     compare("halfT",uniform(time/2,space,true,false),ref,opening,false);
     if(primitiveSide){
@@ -108,6 +108,9 @@ void study(Crop c,int space,int time) {
         });
         compare(policy==Policy::direct?"H":"HT",h,ref,opening);
     }
+    compare("layers",run(c,[&](int i,Counts& w){
+        return swept(c,i,2,w,true,1,1,Policy::tangent,silhouette,true);
+    }),ref,opening);
     for(int panels:{1,2,4,8}) compare("P"+to_string(2*panels),run(c,[&](int i,Counts& w){
         return integrateArea(c,i,panels,w);
     }),ref,opening);
@@ -151,7 +154,7 @@ int main(int argc,char**argv){
     }
     if(string(argv[1])=="light"){
         cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
-              "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells areaPixels panels worstIndex"<<endl;
+              "sort shades layers resolves hulls lookups extraViews total pixelPeak refined lit builds proxies bytes peakShades peakLit peakCells areaPixels panels worstIndex massOps"<<endl;
         for(string s:{"flash","depth","grazing","blade","closing"}) lighting(crop(s));
         return 0;
     }

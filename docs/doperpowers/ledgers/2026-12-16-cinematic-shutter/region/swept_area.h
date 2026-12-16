@@ -82,14 +82,27 @@ Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,
 Film silhouette(Spatial& s,Scene scene,double duration,int x,int y) {
     int i=(x-s.c.x)*s.pitch,j=(y-s.c.y)*s.pitch;
     double low=1,high=0;
+    Mass lo,hi{};
+    lo.fill(1.);
     for(int a:{0,s.pitch}) for(int b:{0,s.pitch}){
         double weight=s.fetch(i+a,j+b).weight;
         low=min(low,weight);
         high=max(high,weight);
+        if(s.contributions){
+            const auto& weights=s.contributions[s.knots(i+a,j+b)-s.corners];
+            for(size_t k=1;k<weights.size();k++){
+                lo[k]=min(lo[k],weights[k]);
+                hi[k]=max(hi[k],weights[k]);
+                s.w.masses++;
+            }
+        }
     }
     // Tiny coverage still carries visible encoded contrast against black.
     // Relative variation detects a thin silhouette missed by a fixed delta.
-    if(high-low>.25*high){
+    double delta=high-low;
+    if(s.contributions) for(size_t k=1;k<hi.size();k++)
+        delta=max(delta,hi[k]-lo[k]);
+    if(delta>.25*high){
         int count=0;
         for(auto& face:s.faces){
             s.w.edges++;
