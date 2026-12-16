@@ -150,15 +150,36 @@ def private_build(shot):
                                cwd=ROOT, capture_output=True, timeout=60, check=True)
 
 
-def check(shot, *, edits):
+def check(shot, *, edits, retention=False):
     with private_build(shot) as (root, dest, env):
         first, a = _build(shot, dest, root/"first", env)
         result = dict(first=first)
-        if edits:
+        if edits or retention:
             edit(shot, dest)
             result["edit"], b = _build(shot, dest, root/"edit", env)
             changes = [i for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y]
             evidence.require(changes, "edit changed no picture keys")
+            if retention:
+                if __package__:
+                    from .retention import study
+                else:
+                    from retention import study
+                result["retention"] = study(a, b)
+                if shot["name"] == "vertex_form":
+                    # The main late edit protects the prefix by construction.
+                    # Retiming only the opening reveal preserves a long suffix.
+                    early = stage(shot, root/"early-src")
+                    old = 'drawn.animate(run_time=1.4, key="draw")'
+                    new = 'drawn.animate(run_time=1.4, key="draw", rate_func=palladion.linear)'
+                    source = early.read_text()
+                    evidence.require(source.count(old) == 1, "stale early edit")
+                    early.write_text(source.replace(old, new))
+                    info, c = _build(shot, early, root/"early", env)
+                    diff = [i for i, (x, y) in enumerate(zip(a, c, strict=True)) if x != y]
+                    evidence.require(diff, "early edit changed no picture keys")
+                    result["early_draw"] = dict(edit=info, first=diff[0], last=diff[-1], changed=len(diff),
+                                                edit_sha256=evidence.digest([shot["inputs"], old, new]),
+                                                retention=study(a, c))
             result["revision"] = dict(changed=len(changes), first=changes[0], last=changes[-1],
                                       shared_distinct=len(set(a) & set(b)), new_distinct=len(set(b)-set(a)))
         return result
@@ -169,13 +190,14 @@ if __name__ == "__main__":
     parser.add_argument("names", nargs="*", help="shot names (default: all)")
     parser.add_argument("--check", action="store_true", help="build and verify packages and evaluate every frame")
     parser.add_argument("--edits", action="store_true", help="also build revisions (implies --check)")
+    parser.add_argument("--retention", action="store_true", help="simulate whole-picture budgets (implies --edits)")
     args = parser.parse_args()
     data = catalog(args.names or list(SHOTS))
     data.update(provenance="CPU inputs only; no rendering, visual match or delivery timing")
-    if args.check or args.edits:
+    if args.check or args.edits or args.retention:
         for shot in data["shots"]:
             try:
-                shot["cpu"] = check(shot, edits=args.edits)
+                shot["cpu"] = check(shot, edits=args.edits, retention=args.retention)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 data["gaps"][shot["name"]] = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
     print(json.dumps(data, indent=2))

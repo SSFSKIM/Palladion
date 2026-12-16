@@ -74,6 +74,35 @@ the PDL, exact reference and each candidate SHA-256 to the trial before
 linking them to these times. Neither CPU cost nor a single position
 predicts a film's GPU or delivery rate.
 
+### Results on palladion-cpu
+
+[Raw rows](raster-8d6c06e18.jsonl), 2026-12-15, release at
+`8d6c06e18`. Host-alone booking, nice 10, lock held from before
+the first list through the final comparison. First and last samples
+14:58:04–14:58:51 UTC, one-minute load 0.10–0.61, zero stolen ticks.
+Exit 0; all 108 measured images had the corresponding local candidate
+hash, and all six independent reference images also matched across
+hosts. Each cell below is **milliseconds / peak CIEDE2000 error**
+for one frame. These are not video rates.
+
+| Frame | Size | Hybrid64 | Mask64 | Analytic |
+|---|---:|---:|---:|---:|
+| physics : 532 | 720p | 24.16 / 5.07 | 22.63 / 5.81 | 22.33 / 13.47 |
+| physics : 532 | 1080p | 44.65 / 5.55 | 43.00 / 6.48 | 42.59 / 13.05 |
+| physics : 532 | 2160p | 146.64 / 5.81 | 142.51 / 6.75 | 138.98 / 13.53 |
+| illustration : 138 | 720p | 60.64 / 7.48 | 57.05 / 7.48 | 54.47 / 21.55 |
+| illustration : 138 | 1080p | 98.12 / 7.08 | 91.17 / 7.08 | 86.45 / 21.44 |
+| illustration : 138 | 2160p | 256.70 / 7.27 | 229.02 / 7.27 | 223.35 / 21.36 |
+
+On the 4K illustration, Mask64 used **10.8% less time** than Hybrid64
+with the same peak error to two decimals, but 3,166 rather than 2,247
+pixels differed by more than eight codes. Analytic used **13.0% less
+time** than Hybrid64, but 7,099 pixels exceeded eight codes. Its typical
+time was lowest on all six lists, though it lost one of three mirrored
+comparisons with Mask64 on the 4K illustration. All three modes remained
+on the observed frontier at every point. This does not select an engine
+default or establish that the differences matter in motion.
+
 ## Existing evidence: the five preview scenes
 
 `bench.py quality GATE_RUN --host mac` (or `l4`) reads the completed

@@ -85,6 +85,74 @@ refusals and the clock adaptations. Neither is a new holdout.
   The late opacity edit changes a key before the first highlight has
   visible length; a changed frame key need not imply changed pixels.
 
+## How much would a retained picture help?
+
+Run `tools/env python3 -B perf/c11/suite.py --retention`. This is a
+**key replay**, not a renderer or measured cache speed. Only the first
+use of each distinct edit key can count as a hit from the original.
+Assume one size and setting within a replay, with no sharing below a
+whole picture. Payloads are tight, excluding pitch, alignment, placement,
+metadata, IDs and scratch. Pre-transform linear RGBA32F, packed sRGB8
+with alpha and video-only NV12 are different products, not interchangeable
+ways of serving one consumer.
+
+At 1080p the 391 common keys of the vertex_form late edit would occupy
+12.97 GB, 3.24 GB and 1.22 GB respectively. Even enough space to keep
+the common keys need not suffice. Compare three policies on the actual
+ordered keys. Read/write LRU admits misses while replaying from the
+start. The other two keep only the most recently used or first distinct
+originals, without replacing them on edit misses. The upper bound allows
+advance knowledge of the edit.
+
+| Edit and slots | LRU | Keep recent | Keep first | Upper bound |
+|---|---:|---:|---:|---:|
+| Late rider, 129 | 0 | 34 | 129 | 129 |
+| Late rider, 391 | 1 | 296 | 391 | 391 |
+| Late rider, 485 | 1 | 390 | 391 | 391 |
+| Late rider, 486 | 391 | 391 | 391 | 391 |
+| Early reveal, 129 | 0 | 129 | 50 | 129 |
+
+**A development-set bias:** 1 GiB fits 129 packed 1080p pictures.
+For the eight library edits with shared keys, keeping the first 129
+matches the upper bound on all eight. Read/write LRU gets no prior hits
+on seven. But just changing the original curve reveal to constant speed
+instead of changing the late rider reverses which end is worth keeping.
+That control changes 82 positions between 49 and 131, preserving 404
+distinct keys. It is another edit of one shot, not another project.
+Do not tune a retention policy to this panel without early changes and
+different replay orders.
+
+### Can looking ahead fix eviction?
+
+The simulation also evicts the picture whose next use is farthest,
+including the newcomer as a candidate. Beyond the window (64, 512 or
+all subsequent **positions**), the next use is unknown. On an absent
+tie, either evict the least recently used entry, or bypass a tied new
+arrival. Without advance notice, looking ahead during the original
+stops at its end. Only the explicitly pre-announced queue can look
+through that boundary. This is not a forecast of a future human edit.
+
+At 1 GiB for packed 1080p, the cells below are **late / early** prior
+hits out of 129 possible. The immediate repeat is supplied separately
+within each job (`free_holds_hits`); those positions still consume
+lookahead distance. `hits` also charges repeats to this store.
+
+| Visible future | Evict oldest tie | Bypass tied arrival |
+|---|---:|---:|
+| Unannounced edit, 64 | 0 / 0 | 129 / 50 |
+| Unannounced edit, 512 or whole job | 34 / 129 | 129 / 50 |
+| Announced together, 512 | 121 / 129 | 129 / 51 |
+| Announced together, whole queue | 129 / 129 | 129 / 129 |
+
+The last row becomes 128 / 129 if the same store must serve immediate
+repeats. Farthest-next targets misses in general, not only edit hits.
+For an unknown edit, another control freezes the smallest distinct
+frame-key hashes of the original. It gets 110 / 107, near the expected
+104 / 107 of a uniform sample without replacement. At the same byte
+budget, bottom-k gets 27 / 28 in linear RGBA32F (32 slots) and 279 /
+285 in video-only NV12 (345 slots). The hash choice is deterministic;
+the expectation describes a sampling model, not independent trials.
+
 The missing families matter. A butterfly with animated wings is not
 character acting, a lit math surface is not a cinematic environment, and
 a narrated example is not a continuous production. Keep a separate
