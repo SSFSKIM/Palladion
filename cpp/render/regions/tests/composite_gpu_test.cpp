@@ -12,6 +12,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/shaders/pld_regions_check_shaders.h"
+#include "palladion/shaders/pld_pixel_check_shaders.h"
 
 namespace palladion::render::regions {
 namespace {
@@ -197,7 +198,8 @@ struct Runner {
   }
 };
 
-std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool split, U id) {
+std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool split, U id,
+                                                         bool under = true, bool over = true) {
   scene::DescriptionBuilder builder;
   scene::View v;
   v.frame_size = {width, height};
@@ -213,8 +215,8 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
     pose[12] = float(k == 6 ? width - 3 : 3 + k * 2);
     m.model.push_back(pose);
   }
-  builder.draw3(m);
-  for (U k = 0; k < (split ? n : 1); ++k) {
+  if (under) builder.draw3(m);
+  for (U k = 0; over && k < (split ? n : 1); ++k) {
     scene::Draw2 draw;
     draw.entity = id + 1;
     draw.opacity = split && k >= n / 2 ? 1.f : .25f;
@@ -225,11 +227,7 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
   return builder.finish();
 }
 
-TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
-  PLD_GPU_OPEN(d, tk::options());
-  ASSERT_TRUE(tk::options().validation && d->validationState().api);
-  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
-  Registry r;
+void configure(Registry& r) {
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
@@ -243,6 +241,81 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   fixture(r, View, "engine.view3d", {kY10, kIds, {}}, "csView");
   fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
   fixture(r, Capture, "engine.out.rgba8", {"check.out", "", {{kPicture}}}, "csCapture");
+}
+
+// Test-only caller, separate module and binding order. No registration in
+// the engine, no picker, no implicit multi-step implementation.
+void pair_caller(Registry& r) {
+  auto impl = *r.implementation("engine.composite", "motion.composite");
+  impl.id = "check.pair";
+  impl.group.clear();
+  const auto mod = check::pixel_check();
+  impl.exec.modules = {mod};
+  impl.exec.pipelines = {gpu::ComputePipelineDesc{mod, "csPair", impl.id}};
+  impl.exec.regional = false;
+  impl.exec.plan = [plan = impl.exec.plan](std::span<const NodeShape> nodes, const PlanContext& pc) {
+    auto f = plan(nodes, pc);
+    // Make a six-use range starting at 1. The ordinary composite uses
+    // table then tile map, and the test caller uses tile map then table.
+    auto& uses = f.passes.at(0).uses;
+    std::swap(uses.at(0), uses.at(1));
+    return f;
+  };
+  impl.exec.record = [](RecordContext& c) {
+    ASSERT_EQ(c.uses.size(), 8u);
+    auto* e = c.open();
+    if (!e) return;
+    struct Push {
+      U w, h;
+      alignas(kCompositeInputAlignment) std::byte inputs[kCompositeInputBytes];
+      A dst;
+    };
+    using P = check::push::pixel_check::p;
+    static_assert(sizeof(Push) == P::size && offsetof(Push, inputs) == P::offset::tables &&
+                  offsetof(Push, dst) == P::offset::outputImage);
+    Push push{c.width, c.height, {}, e->handle(c.uses.back()[0])};
+    write_composite_inputs(c, *e, 1, push.inputs);
+    e->dispatch(c.pipelines[0], &push, sizeof push, (c.width + 15) / 16, (c.height + 7) / 8);
+    e->end();
+  };
+  std::string error;
+  ASSERT_TRUE(r.add_implementation(impl, &error)) << error;
+  for (auto cls : impl.classes) ASSERT_TRUE(r.prefer(impl.kind, cls, {impl.id}, &error)) << error;
+}
+
+TEST(RegionsGpu, OutputCallerMatchesStandaloneAtEveryPixel) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::options().validation && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  Registry source, other;
+  ASSERT_NO_FATAL_FAILURE(configure(source));
+  ASSERT_NO_FATAL_FAILURE(configure(other));
+  ASSERT_NO_FATAL_FAILURE(pair_caller(other));
+  Runner standalone{*d, source.freeze(), {}}, pairs{*d, other.freeze(), {}};
+  for (auto* runner : {&standalone, &pairs}) {
+    std::string why;
+    runner->pipelines = Pipelines::warm(*runner->registry, *d, nullptr, &why);
+    ASSERT_TRUE(runner->pipelines) << why;
+  }
+  for (bool under : {false, true}) for (bool over : {false, true}) {
+    const auto scene = scene_for(1, false, false, 42, under, over);
+    for (auto view : {"test:reinhard-w4", "AgX", "ACES 2.1"}) {
+      SCOPED_TRACE(::testing::Message() << view << " view=" << under << " overlay=" << over);
+      Output expected, actual;
+      ASSERT_NO_FATAL_FAILURE(standalone.run(*scene, 1, view, false, false, false, expected));
+      ASSERT_NO_FATAL_FAILURE(pairs.run(*scene, 1, view, false, false, false, actual));
+      EXPECT_EQ(std::memcmp(expected.picture.data(), actual.picture.data(), width * height * 16), 0);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::options().validation && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  Registry r;
+  ASSERT_NO_FATAL_FAILURE(configure(r));
   Runner runner{*d, r.freeze(), {}};
   std::string why;
   runner.pipelines = Pipelines::warm(*runner.registry, *d, nullptr, &why);
