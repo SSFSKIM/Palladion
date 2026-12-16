@@ -1141,21 +1141,24 @@ class ExpressionEditRefused(DiagnosticError, TypeError):
 def _reads_tracker(values) -> bool:
     """Whether `tracker.base` in place of each `tracker.get_value()` in the expressions
     `values` gives numbers: every leaf of each that is not a constant is a read of a value
-    tracker's value (a Read leaf of a core `Tracker`), and every tracker read starts from a
-    number (its base). A leaf of time, a runtime input or another node's state stays an
+    tracker's value (a Read leaf of a core `Tracker`'s `Value` property, what `get_value()`
+    reads), and every tracker read starts from a number (its base). A leaf of time, a runtime
+    input, another node's state or another property of a tracker (its opacity) stays an
     expression after the substitution, and so does a tracker's base that varies: an edit by
     either is refused again."""
     from palladion.core import Tracker
+    from palladion.ir.schema_fb import PropertyId
 
     trackers = []
     for v in values:
         for leaf in X.leaves(v):
             if leaf.op == X.Op.Const:
                 continue
-            node = getattr(leaf.owner, "node", None) if leaf.op == X.Op.Read else None
-            if not isinstance(node, Tracker):
+            target = leaf.owner if leaf.op == X.Op.Read else None
+            if not (isinstance(getattr(target, "node", None), Tracker) and target.channel == "property"
+                    and target.property == PropertyId.Value):
                 return False
-            trackers.append(node)
+            trackers.append(target.node)
     return bool(trackers) and all(not is_expr(fold(c)) for t in trackers for c in t.base("value"))
 
 
@@ -1175,30 +1178,39 @@ def _expression_carriers(handle, what: str, by, reads=()) -> None:
     naming the forms that build. `by` is what the edit is by: words, or the expression
     (shown bounded, on refusal only); `reads`, where `by` is words, the expressions they
     stand for."""
-    for m in handle._carriers():
-        if not getattr(m, "_expression_path", False):
-            shown = f"an expression ({by._shown()})" if is_expr(by) else by
-            base = _tracker_number([by] if is_expr(by) else list(reads), what)
-            # the timeline's form: a shear has no `.animate` form (its recorder takes no off-diagonal matrix)
-            timeline = "`ApplyMatrix(matrix, mob)`" if what == "apply_matrix" else f"`mob.animate.{what}(...)`"
-            if _made_as_expression_path(m):
-                form = (f"a constant path, chosen when it was made. For a {what} that follows the value, make it an "
-                        f"expression path when it is made, `{type(m).__name__}(..., expression_points=True)`, whose "
-                        f"{what} takes expressions; or apply the {what} on the timeline with numbers ({timeline}).")
-            else:
-                from .vmobject import VMobject
+    from .vmobject import VMobject
 
-                # one placed by its node's transform holds a turn and a scale (`frame._decompose`), never a shear
-                held = (", a matrix that turns and scales it (its node's transform holds no shear)"
-                        if what == "apply_matrix" and not isinstance(m, VMobject) else "")
-                form = (f"a {type(m).__name__} is not made as an expression path (it takes no `expression_points`), "
-                        f"so it takes a {what} by numbers only: give the {what} numbers{held}, or apply it on the "
-                        f"timeline with numbers ({timeline}).")
-            file, line = X.call_site()
-            raise ExpressionEditRefused(
-                "MANIM_FORM_UNSUPPORTED",
-                f"{what} by {shown} makes the points of {m!r} vary, and its points are numbers: {form}{base}",
-                file, line)
+    constant = [m for m in handle._carriers() if not getattr(m, "_expression_path", False)]
+    if not constant:
+        return
+    shown = f"an expression ({by._shown()})" if is_expr(by) else by
+    base = _tracker_number([by] if is_expr(by) else list(reads), what)
+    # the timeline's form: a shear has no `.animate` form (its recorder takes no off-diagonal matrix)
+    timeline = "`ApplyMatrix(matrix, mob)`" if what == "apply_matrix" else f"`mob.animate.{what}(...)`"
+    one = len(constant) == 1
+    whose = ", ".join(repr(m) for m in constant[:3]) + (f" and {len(constant) - 3} more" if len(constant) > 3 else "")
+    if all(_made_as_expression_path(m) for m in constant):
+        # every one of them can be made an expression path: each class is named, so the whole family follows
+        made = ", ".join(f"`{n}(..., expression_points=True)`" for n in dict.fromkeys(type(m).__name__
+                                                                                     for m in constant))
+        form = (f"{'a constant path' if one else 'constant paths'}, chosen when made. For a {what} that follows "
+                f"the value, make {'it an expression path' if one else 'each an expression path'} when it is made, "
+                f"{made}, whose {what} takes expressions; or apply the {what} on the timeline with numbers "
+                f"({timeline}).")
+    else:
+        # one that cannot (a typeset, placed by its node's transform) leaves numbers only, and such a node holds a
+        # turn and a scale (`frame._decompose`), never a shear
+        m = next(m for m in constant if not _made_as_expression_path(m))
+        held = (", a matrix that turns and scales it (its node's transform holds no shear)"
+                if what == "apply_matrix" and any(not isinstance(c, VMobject) for c in constant) else "")
+        form = (f"a {type(m).__name__} is not made as an expression path (it takes no `expression_points`), so "
+                f"{'it takes' if one else 'the edit takes'} a {what} by numbers only: give the {what} numbers{held}, "
+                f"or apply it on the timeline with numbers ({timeline}).")
+    file, line = X.call_site()
+    raise ExpressionEditRefused(
+        "MANIM_FORM_UNSUPPORTED",
+        f"{what} by {shown} makes the points of {whose} vary, and {'its' if one else 'their'} points are numbers: "
+        f"{form}{base}", file, line)
 
 
 def _made_as_expression_path(m) -> bool:

@@ -53,6 +53,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.compat import idioms
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme import constants as C
 from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
@@ -99,6 +100,11 @@ NODE_ONLY = frozenset((
 _TOL = 1e-12
 # A surface's fill is its material's (`StyleMixin._set_material`): the paint's name -> the node's property.
 MATERIAL_PAINT = {"fill_color": "base_color", "fill_opacity": "opacity"}
+
+
+class TurnOutOfPlaneRefused(DiagnosticError, NotImplementedError):
+    """`.animate`'s turn about an axis other than OUT: MANIM_FORM_UNSUPPORTED, naming the play
+    that makes it, and a NotImplementedError as the refusal of a form not built."""
 
 
 class AnimationBuilder(Animation):
@@ -1242,13 +1248,28 @@ class _View:
             self._affine_own(None, L, about)
 
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None):
-        from .placement import _direction, _linear_number
+        from .placement import _direction, _linear_number, _tracker_number
 
-        a, axis_ = _linear_number(angle, "rotate", animated=True), _direction(axis)
-        if abs(axis_[0]) > _TOL or abs(axis_[1]) > _TOL or axis_[2] == 0:
-            raise NotImplementedError(f"`.animate.{_caller_name()}` of {self._real!r} about an axis other than OUT turns "
-                                      "it out of the plane, which Manim interpolates along chords: write Rotate "
-                                      "(V5's vocabulary)")
+        axis_ = _direction(axis)
+        if abs(axis_[0]) > _TOL or abs(axis_[1]) > _TOL or axis_[2] == 0:  # before the angle: its form differs
+            if not isinstance(self._vs.builder, AnimationBuilder):
+                # a view of no `.animate` chain (an updater's trace, `always`): its caller words the refusal
+                # (`updaters._as_written`), naming the updater's call
+                raise NotImplementedError(
+                    f"`.animate.{_caller_name()}` of {self._real!r} about an axis other than OUT turns it out of the "
+                    "plane, which Manim interpolates along chords: write the turn as a play, `Rotate`, or "
+                    "`Rotating` for a steady turn")
+            v = fold(angle)
+            number = (" Its angle is a number: give the angle a number." + _tracker_number([v], "angle")
+                      if is_expr(v) else "")
+            file, line = X.call_site()
+            raise TurnOutOfPlaneRefused(
+                "MANIM_FORM_UNSUPPORTED",
+                f"`.animate.{_caller_name()}` of {self._real!r} about an axis other than OUT turns it out of the "
+                "plane, which Manim's `.animate` interpolates along chords, and this does not. Write the turn as a "
+                "play, `Rotate(mob, angle, axis=axis)`, which turns it on arcs about that axis to the same end."
+                + number, file, line)
+        a = _linear_number(angle, "rotate", animated=True)
         self._vs.turning.append(a if axis_[2] > 0 else -a)
         try:
             return super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)

@@ -13,10 +13,12 @@ Python callable is never stored: trace it into an Expr, or sample it at build ti
 
 from __future__ import annotations
 
+import decimal
 import functools
 import inspect
 import itertools
 import math
+import numbers
 import operator
 import re
 from collections.abc import Callable, Mapping
@@ -906,13 +908,16 @@ class TextStyle:
 def line_gap_em(gap):
     """`TextStyle.line_gap` as the package and a measure request take it: None for unset and
     for a zero of any kind (the face's own gap, so the bytes are a text's without one); a
-    float for a number (a NumPy scalar, a 0-d array's number, a constant expression's); an
-    expression that varies as it is, refused where it is read as a number. A gap that is no
-    number (a Boolean, a Boolean expression, anything else) is refused by name: its 1 or 0
-    is no distance."""
+    float for a real number (Python's, NumPy's, a `Fraction` or a `Decimal`, a 0-d array's,
+    a constant expression's); an expression that varies as it is, refused where it is read
+    as a number. A gap that is no real number (a Boolean, a Boolean expression, a complex
+    number, a string, anything else) is refused by name: a Boolean's 1 or 0 is no distance."""
     if gap is None:
         return None
-    v = lift(gap) if isinstance(gap, np.ndarray) and gap.ndim == 0 else gap  # a 0-d array: what it holds
+    v, seen = gap, set()
+    while isinstance(v, np.ndarray) and v.ndim == 0 and id(v) not in seen:  # a 0-d array: what it holds
+        seen.add(id(v))
+        v = v.item()
     if isinstance(v, Expr):
         if v.type == fb.ExprType.F64:
             if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
@@ -920,7 +925,7 @@ def line_gap_em(gap):
             v = float(v)
             return v if v != 0 else None
         what = f"a {'Boolean' if v.type == fb.ExprType.Bool else 'tuple'} expression ({v._shown()})"
-    elif isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, (bool, np.bool_)):
+    elif isinstance(v, (numbers.Real, decimal.Decimal)) and not isinstance(v, (bool, np.bool_)):
         v = float(v)
         return v if v != 0 else None
     else:
@@ -929,7 +934,7 @@ def line_gap_em(gap):
     raise LineGapRefused(
         "TYPESET_INVALID",
         f"TextStyle(line_gap={gap!r}) is {what}, and a line gap is a distance in em from one baseline to the "
-        "next: give `line_gap` a number (None, or 0, for the face's own gap).", file, line)
+        "next: give `line_gap` a real number (None, or 0, for the face's own gap).", file, line)
 
 
 class LineGapRefused(DiagnosticError, TypeError):
