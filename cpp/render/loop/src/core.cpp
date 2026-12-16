@@ -59,6 +59,7 @@ const char* name(Mutation m) {
     case Mutation::ReplayMayBorrow: return "replay-may-borrow";
     case Mutation::EligibleHeld: return "eligible-held";
     case Mutation::CoverWaitLatched: return "cover-wait-latched";
+    case Mutation::CoverReadsHeldOnly: return "cover-reads-held-only";
     case Mutation::DisplacedGrowerWaits: return "displaced-grower-waits";
     case Mutation::ResidentWaitStrandsDebt: return "resident-wait-strands-debt";
   }
@@ -795,6 +796,7 @@ bool Core::winnerCover(Attempt& w, std::uint64_t need) {
     covered += heldBy(*a);
     coveredBackC += c;
     if (effClass(w) == Class::Edit) tally_.add(&CoreCounters::revokedForEdit);
+    tally_.coverRevoked(a->id);
     lostToWinner(*a);
     cause(*a, Cause::Revoked);
     kill(*a, Death::Revoked);
@@ -1474,12 +1476,28 @@ bool Core::coverMet(const Attempt& a) const {
       const auto ln = p.lostNeeds.find(i);
       own += std::max(u.spec.bytes, ln == p.lostNeeds.end() ? 0 : ln->second);
     }
-  const std::uint64_t held = heldBytes();
+  // The room is what the layer may still place: the frames held, and every other attempt's admission or growth asked
+  // and not yet answered (the layer may already have placed it), as the learned need reads the winner's asks. Not the
+  // asks the winner's forecast counts (its head's attempt, and the attempt at the position the forecast is of).
+  std::uint64_t asked = 0, askedC = 0;
+  if (config_.mutation != Mutation::CoverReadsHeldOnly) {
+    const auto wh = winnerHead();
+    for (const auto& [id, o] : attempts_) {
+      if (id == a.id || o.rounds.empty()) continue;
+      if ((wh && o.stream == wh->first && o.pos == wh->second) || (o.stream == at.first && o.pos == at.second)) continue;
+      for (const Unit& x : o.rounds.back().units)
+        if (x.wait == Unit::Wait::Admit || x.wait == Unit::Wait::Grow) {
+          asked += x.spec.bytes;
+          if (x.onChild) askedC += x.spec.bytes;
+        }
+    }
+  }
+  const std::uint64_t held = heldBytes() + asked;
   const std::uint64_t free = config_.frameLimit > held ? config_.frameLimit - held : 0;
   if (free < (same ? std::max(own, *wn) : own + *wn)) return false;
   if (effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None) {
     // Both on the master class's child: its room must cover both there too (a winner off it needs none there).
-    std::uint64_t childHeld = 0;
+    std::uint64_t childHeld = askedC;
     for (const auto& [id, f] : frames_)
       if (f.child) childHeld += f.bytes;
     const Attempt* w = attempt(winnerAttempt());
@@ -1609,6 +1627,10 @@ void Tally::coverPassed(AttemptId a, bool isWinner, AttemptId winner, std::uint6
   if (isWinner || c.latch != winner) ++c_.coverEndsWinner;
   else if (needSeen != c.needSeen) ++c_.coverEndsNeed;
   else ++c_.coverEndsRoom;
+}
+
+void Tally::coverRevoked(AttemptId a) {
+  if (const auto it = cover_.find(a); it != cover_.end() && it->second.asked) ++c_.coverGrantsRevoked;
 }
 
 void Tally::coverAsked(AttemptId a, std::uint64_t needSeen) {

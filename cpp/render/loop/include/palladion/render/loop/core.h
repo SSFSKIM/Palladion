@@ -137,6 +137,7 @@ enum class Mutation : std::uint8_t {
   DisplacedGrowerWaits,      // a growth wait outlives its attempt's place as the winner             -> wait-hold (i)
   ReadmitWithoutCover,       // a position that lost to the winner is readmitted without the cover   -> progress
   CoverWaitLatched,          // ... its deferral judged again only when the winner's attempt changes -> cover-wait
+  CoverReadsHeldOnly,        // ... its room read from frames held only, asks the layer may have placed not counted
   // The medium read's fixes to the rule, reverted (worlds cover-same-stream, cover-child-limited):
   LostOnOwnStream,           // any frame of the winner's stream (its own, a later sibling's) is lost-evidence -> witness
   LearnRootRoom,             // a refused bind's need learned from the root's room, not the limiting budget -> cover-need
@@ -211,6 +212,9 @@ struct CoreCounters {
   // rise before the wake): reported by the long stage, not asserted (cover-same-stream's comment says why).
   std::uint64_t coverReasksNeed = 0;
   std::uint64_t coverNeedsAbove = 0;  // a refused bind's learned need above its budget's limit: stays zero
+  // A lost position's readmission granted and then revoked by the winner's cover before it recorded (S4's cover rule
+  // judged on room an ask in flight had taken).
+  std::uint64_t coverGrantsRevoked = 0;
   std::uint64_t displacedUnwinds = 0;  // a grower the winner's place passed from, unwound cold (S4)
   std::uint64_t lossesAtBind = 0;  // a refused bind taken for a loss to the winner (S4's cover rule)
   std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
@@ -235,6 +239,7 @@ class Tally {
   void coverDeferred(AttemptId a, JobId j, AttemptId winner, std::uint64_t needSeen);
   void coverPassed(AttemptId a, bool isWinner, AttemptId winner, std::uint64_t needSeen);
   void coverAsked(AttemptId a, std::uint64_t needSeen);
+  void coverRevoked(AttemptId a);  // revoked by the winner's cover: counted when its readmission was asked while lost
 
  private:
   friend class TallyView;
