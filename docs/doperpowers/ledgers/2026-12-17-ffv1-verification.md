@@ -114,6 +114,10 @@ including 2,909 uninterrupted. Tight hashes fall from 5,818 to 2,909;
 old-file check remain. This is **not** an observed hit rate, timing or
 a reduction in rendering. The 18-position physics witness changes all
 three parts, so it predicts zero reset skips under that assumption.
+Illustration's 360 positions run at **60 Hz**, outside this 30 Hz
+verifier. The three-shot projection presumes a corresponding 60 Hz
+profile and separate commitments. At 30 Hz alone, physics plus recap
+would be 2,549 continuous and 1,703 reset positions (4,252 vs 5,098).
 
 ## Moving work before close
 
