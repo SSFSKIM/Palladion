@@ -1,0 +1,70 @@
+witness 110.77292 estimate=110.62199 u8=55.324844
+time reversed 0.15729847 0.15729847
+subdivision 4 scans=512 residual=0.0001639564 admitted=0
+subdivision 8 scans=2048 residual=4.1339724e-05 admitted=0
+subdivision 16 scans=8192 residual=1.037622e-05 admitted=1
+subdivision 32 scans=32768 residual=2.5990596e-06 admitted=1
+subdivision 64 scans=131072 residual=6.5038077e-07 admitted=1
+crawl scans=32768 residual=2.400237e-06 accepted=1
+positive=328 U8hits=9784 U8dim=7 areaDelta=1.0226083e-07 peakRatio=0.79414401 coldPeak=0.00034564415
+coarse 5.1694251e-06 8.0893519e-05 7.6636328e-06 8.0893519e-05
+U8 15.610686 111.1191 15.652127 103.15554
+all 0.053783304 0.58425344 0.087911838 0.84927409
+selected 0.053783232 0.58425344 0.087911848 0.84927409
+four 0.018273665 0.18609554 0.029526428 0.27500426
+all boxes=328 cold=0 hot=328 blend=0 pieces=340 light=680 faces=1700 edges=6800 atan=6768 invalid=0
+selected boxes=328 cold=139 hot=132 blend=57 pieces=340 light=538 faces=990 edges=3960 atan=3960 invalid=0
+four boxes=328 cold=139 hot=132 blend=57 pieces=1308 light=2073 faces=3825 edges=15300 atan=15300 invalid=0
+wall scans=32768 residual=2.0929954e-06 accepted=1
+positive=232 U8hits=6452 U8dim=3 areaDelta=3.3484499e-07 peakRatio=0.57217587 coldPeak=0.00027915143
+coarse 2.0756913e-06 2.6273642e-05 2.7980739e-06 3.1295718e-05
+U8 11.415496 135.42659 12.763473 125.94681
+all 0.037745507 0.59505598 0.057570609 0.59505598
+selected 0.037745414 0.59505598 0.057570639 0.59505598
+four 0.0093603221 0.15481548 0.013558908 0.15481548
+all boxes=232 cold=0 hot=232 blend=0 pieces=252 light=504 faces=1260 edges=5040 atan=4976 invalid=0
+selected boxes=232 cold=117 hot=85 blend=30 pieces=252 light=387 faces=675 edges=2700 atan=2636 invalid=0
+four boxes=232 cold=117 hot=85 blend=30 pieces=920 light=1372 faces=2260 edges=9040 atan=8976 invalid=0
+flash scans=32768 residual=2.5990596e-06 accepted=1
+positive=96 U8hits=2712 U8dim=2 areaDelta=7.8414379e-07 peakRatio=0.39239025 coldPeak=0.0015340415
+coarse 1.9993086e-06 2.8432239e-05 2.9531738e-06 2.8432239e-05
+U8 5.7453721 79.745794 8.4863555 79.745794
+all 0.053304516 0.67550576 0.078777953 0.67711207
+selected 0.053304475 0.67550576 0.078775362 0.67701046
+four 0.0090259155 0.13056417 0.013344314 0.13088828
+all boxes=96 cold=0 hot=96 blend=0 pieces=112 light=224 faces=560 edges=2240 atan=2176 invalid=0
+selected boxes=96 cold=60 hot=27 blend=9 pieces=112 light=162 faces=250 edges=1000 atan=940 invalid=0
+four boxes=96 cold=60 hot=27 blend=9 pieces=392 light=543 faces=755 edges=3020 atan=2960 invalid=0
+reverse scans=32768 residual=6.8661457e-07 accepted=1
+positive=224 U8hits=6236 U8dim=1 areaDelta=1.4249903e-07 peakRatio=0.6391119 coldPeak=0.00013108183
+coarse 6.1077886e-06 7.4152392e-05 9.3943474e-06 0.0001011169
+U8 8.5302716 86.585153 11.663439 124.06843
+all 0.034403739 0.30170586 0.051007034 0.39849496
+selected 0.034403739 0.30170586 0.051007034 0.39849496
+four 0.023287181 0.25025758 0.034799908 0.31932042
+all boxes=224 cold=0 hot=224 blend=0 pieces=232 light=464 faces=1160 edges=4640 atan=4624 invalid=0
+selected boxes=224 cold=42 hot=154 blend=28 pieces=232 light=422 faces=950 edges=3800 atan=3784 invalid=0
+four boxes=224 cold=42 hot=154 blend=28 pieces=892 light=1616 faces=3620 edges=14480 atan=14464 invalid=0
+smooth scans=32768 residual=1.2452593e-14 accepted=1
+positive=312 U8hits=9152 U8dim=0 areaDelta=2.9976022e-15 peakRatio=0.99999953 coldPeak=4.044676e-05
+coarse 5.7164956e-14 7.8159701e-14 1.7454977e-14 8.5265128e-14
+U8 0.43956455 2.4571979 0.61134815 2.4571979
+all 1.1840244e-05 4.0446759e-05 1.2301108e-05 4.0446759e-05
+selected 1.2941116e-05 4.044676e-05 1.273903e-05 4.0446759e-05
+four 1.2359134e-05 4.044676e-05 1.2400356e-05 4.0446759e-05
+all boxes=312 cold=0 hot=312 blend=0 pieces=320 light=640 faces=1600 edges=6400 atan=6368 invalid=0
+selected boxes=312 cold=312 hot=0 blend=0 pieces=320 light=320 faces=0 edges=0 atan=0 invalid=0
+four boxes=312 cold=312 hot=0 blend=0 pieces=1224 light=1224 faces=0 edges=0 atan=0 invalid=0
+bent scans=32768 residual=0.080005481 accepted=0
+refused witness ref=76.439225 coarse=76.439225 U8=1.1597304
+whole patch fallback, exact U8 hits=9784
+held scans=32768 residual=2.7981179e-06 accepted=1
+positive=312 U8hits=9356 U8dim=8 areaDelta=3.7704991e-07 peakRatio=0.49914414 coldPeak=0.00075467513
+coarse 0.0001067745 0.0019720463 0.00016602887 0.0022437023
+U8 10.650345 100.23814 15.101443 100.23827
+all 0.044984617 0.75989174 0.065549828 0.77256515
+selected 0.044984558 0.75989174 0.065549906 0.77256515
+four 0.012141439 0.19019414 0.014477931 0.19002222
+all boxes=312 cold=0 hot=312 blend=0 pieces=332 light=664 faces=1660 edges=6640 atan=6608 invalid=0
+selected boxes=312 cold=254 hot=41 blend=17 pieces=332 light=405 faces=365 edges=1460 atan=1436 invalid=0
+four boxes=312 cold=254 hot=41 blend=17 pieces=1244 light=1474 faces=1150 edges=4600 atan=4576 invalid=0
