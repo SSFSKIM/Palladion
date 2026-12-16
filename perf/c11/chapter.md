@@ -3,7 +3,11 @@
 One chapter through one production job, including its actual assembly
 and narration. A list of independent encodes does not measure the
 lifetime of retained resources or the cost of crossing cuts. The three
-A1 projects are anchors; they do not train a forecast.
+A1 projects are anchors; they do not train a forecast. The plan's `split` is
+`anchor` for those three, `holdout` for every AMC 10 chapter (the
+classification of `panel/sample.py`, plus any `amc10` name outside its
+chapter pattern), and `development` otherwise; AMC 10 results may not guide
+tuning.
 
 ```sh
 tools/env python3 -B -m perf.c11.chapter "$MANIFEST" --ledger "$LEDGER"
@@ -34,12 +38,18 @@ tools/env python3 -B -m perf.c11.chapter "$MANIFEST" --ledger "$LEDGER" \
   second endpoint. Metadata memory scales with frames and audio blocks,
   not frame area.
 - `max_video_grid_error_s` removes the first video offset; the cut
-  timestamps do not. Audio overlap and gap sum the positive and negative
-  differences between decoded block extents and the next start, at the
-  reported clock precision. They are not audible error or evidence of
-  dropped words. Check codec priming, padding and presentation edits.
-  The expected video end is the first video timestamp plus the nominal
-  duration, not a measured last sample duration.
+  timestamps do not. Audio blocks must start in non-decreasing order
+  (a repeated start is accepted: coarse clocks round neighbours together;
+  a start that goes back is rejected). `audio_end_s` is the furthest end
+  of any block so far, so a short block nested in a longer one does not
+  pull it back or open a gap. A gap is a block starting after that end;
+  `audio_overlap_s` sums, per block, the part of the block's own extent
+  already covered by earlier blocks, so it never exceeds the block lengths.
+  Block lengths minus overlap plus gap equals `audio_end_s` minus
+  `audio_start_s`. These are at the reported clock precision, not audible
+  error or evidence of dropped words. Check codec priming, padding and
+  presentation edits. The expected video end is the first video timestamp
+  plus the nominal duration, not a measured last sample duration.
 
 ## Reference check, not engine throughput
 
@@ -59,6 +69,15 @@ gaps. Adding the block lengths alone would overstate elapsed audio by
 0.469 s; the last decoded block actually ends only 1.60 ms after the
 expected video end. Treat frame counts, sample counts and presentation
 time as different observations.
+
+How to read those audio figures: that decode predates the start-order
+check and the maximum-end rule. It summed `previous block end - start`
+between neighbours and did not record regressing or nested blocks. The
+numbers satisfy the union identity above (30,949,101 - 20,687 samples at
+44,100 Hz is 701.3246 s, the expected video end of about 701.323 s plus
+1.60 ms), which is consistent with ordinary adjacent overlap, but it does
+not prove no block regressed or nested. The chapter was not decoded again;
+treat the overlap and "no gaps" as measured under the old accounting.
 
 The same authored duration (701.3 s) would require **42,078 positions**
 at 60 Hz. At 3840×2160 that is 523,517,644,800 bytes of NV12 per stream.

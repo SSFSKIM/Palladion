@@ -1,5 +1,6 @@
 """Do not confuse a source edit list, a target grid and verified presentation."""
 import copy
+from fractions import Fraction
 import json
 import subprocess
 
@@ -35,6 +36,15 @@ def test_target_grid_does_not_manufacture_a_render_or_retime_the_edit():
     assert chapter.schedule(dict(d, chapter="precalc-unit-circle"))["split"] == "anchor"
     with pytest.raises(ValueError):
         chapter.schedule(d, fps=24)  # no exact cut on this grid
+
+
+def test_amc10_chapters_stay_holdout_but_the_a1_anchors_stay_anchors():
+    d = chapter_input()
+    for name, split in [("amc10-u01c03-ratios", "holdout"), ("amc10-u12c01-counting", "holdout"),
+                        ("amc10", "holdout"), ("calcab-u8c05-disc-method", "anchor"),
+                        ("precalc-unit-circle", "anchor"), ("ap2-u15c01-blackbody-photoelectric", "anchor"),
+                        ("calcab-u1c01-limits", "development"), ("linear", "development")]:
+        assert chapter.schedule(dict(d, chapter=name))["split"] == split, name
 
 
 def ledger():
@@ -91,6 +101,48 @@ def test_every_decoded_position_and_audio_sample_is_charged_even_between_cuts():
     frames[4]["pts"] = frames[3]["pts"]
     with pytest.raises(ValueError):
         chapter.timeline(plan, decoded)
+
+
+def audio_decoded(plan, blocks, hz=12000):
+    frames = [dict(media_type="video", pts=100*i+60, width=1920, height=1080)
+              for i in range(plan["target_positions"])]
+    frames += [dict(media_type="audio", pts=t, nb_samples=n) for t, n in blocks]
+    return dict(streams=[dict(codec_type="video", time_base="1/3000", codec_name="ffv1"),
+                         dict(codec_type="audio", time_base=f"1/{hz}", sample_rate=str(hz),
+                              channels=2, codec_name="pcm_s16le")], frames=frames)
+
+
+def test_audio_starts_may_not_regress():
+    plan = chapter.schedule(chapter_input())
+    with pytest.raises(ValueError):
+        chapter.timeline(plan, audio_decoded(plan, [(0, 900), (900, 900), (895, 900)]))
+    with pytest.raises(ValueError):
+        chapter.timeline(plan, audio_decoded(plan, [(0, 900), (1800, 900), (900, 900)]))
+
+
+def test_a_short_nested_block_does_not_hide_the_covered_end_or_invent_a_gap():
+    plan = chapter.schedule(chapter_input())
+    # [0,900) covers [100,200); the next block starts exactly at the covered end.
+    r = chapter.timeline(plan, audio_decoded(plan, [(0, 900), (100, 100), (900, 900)]))
+    assert r["audio_gap_s"] == "0" and r["audio_end_s"] == "3/20"
+    assert r["audio_samples_per_channel"] == 1900
+    assert r["audio_overlap_s"] == "1/120"  # the nested block's own 100 samples, not 800
+    # Covered union identity: block lengths minus overlap plus gap is the span.
+    span = Fraction(r["audio_end_s"]) - Fraction(r["audio_start_s"])
+    assert Fraction(1900, 12000) - Fraction(r["audio_overlap_s"]) + Fraction(r["audio_gap_s"]) == span
+    # A real gap after the longer block is still a gap measured from the maximum end.
+    r = chapter.timeline(plan, audio_decoded(plan, [(0, 900), (100, 100), (905, 900)]))
+    assert r["audio_gap_s"] == "1/2400"
+
+
+def test_ordinary_adjacent_overlap_and_a_duplicate_coarse_timestamp_are_reported_not_rejected():
+    plan = chapter.schedule(chapter_input())
+    r = chapter.timeline(plan, audio_decoded(plan, [(0, 900), (895, 900)]))
+    assert r["audio_overlap_s"] == "1/2400" and r["audio_gap_s"] == "0"
+    assert r["audio_end_s"] == "359/2400"
+    r = chapter.timeline(plan, audio_decoded(plan, [(0, 900), (0, 900), (900, 900)]))
+    assert r["audio_overlap_s"] == "3/40" and r["audio_gap_s"] == "0"  # the repeat is fully covered
+    assert r["audio_end_s"] == "3/20"
 
 
 def test_probe_reads_a_real_muxed_clock_without_exporting_images(tmp_path):

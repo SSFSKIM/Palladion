@@ -7,8 +7,19 @@ import re
 import subprocess
 
 from . import delivery, evidence, suite
+from .panel import sample
 
 require = evidence.require
+
+
+def _split(project):
+    """A1 anchors first; then the panel's own classification, with every AMC 10 name held out."""
+    if project in evidence.ANCHORS:
+        return "anchor"
+    # The panel's cohort() reserves AMC 10 only for names of its chapter pattern; a looser name stays out too.
+    if sample.cohort(project) == "holdout" or re.match(r"amc10(-|$)", project):
+        return "holdout"
+    return "development"
 
 
 def _bind_cues(plan, ledger, version):
@@ -105,7 +116,7 @@ def schedule(manifest, *, height=None, fps=None, ledger=None):
             and cues == checks["cues"] and cues > 0 and checks["cuts_match_final"] is True
             and checks["scenes_missing_render"] == [], "incomplete chapter")
     plan = dict(format="palladion.c11.chapter/1", project=project,
-                split="anchor" if project in evidence.ANCHORS else "development",
+                split=_split(project),
                 reference_sha256=final["sha256"], reference_audio=final["audio"],
                 source_extent=final["size"], source_rate=str(rate), source_positions=offset,
                 target_extent=extent, target_rate=str(target), target_positions=position(offset),
@@ -129,6 +140,7 @@ def timeline(plan, decoded):
     samples = 0
     first = end = None
     gap = overlap = Fraction(0)
+    begin = None  # start of the previous audio block
     for frame in decoded["frames"]:
         kind = frame["media_type"]
         if kind == "video":
@@ -140,13 +152,18 @@ def timeline(plan, decoded):
             t = frame["pts"]*at
             count = frame["nb_samples"]
             require(evidence._positive(count), "empty audio block")
+            stop = t+Fraction(count, hz)
             if first is None:
                 first = t
             else:
+                # Starts may repeat at a coarse clock but not go back; `end` is the furthest coverage so far,
+                # so a short block nested inside a longer one neither shortens it nor opens a gap.
+                require(t >= begin, "audio block starts regress")
                 gap += max(0, t-end)
-                overlap += max(0, end-t)
+                overlap += max(0, min(end, stop)-t)
             samples += count
-            end = t+Fraction(count, hz)
+            begin = t
+            end = stop if end is None else max(end, stop)
     require(len(pictures) == plan["target_positions"] and samples, "missing video or audio")
     error = [abs(t-pictures[0]-i/fps) for i, t in enumerate(pictures)]
     return dict(decoded_positions=len(pictures), video_start_s=str(pictures[0]),
