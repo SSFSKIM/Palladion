@@ -142,7 +142,7 @@ def _facts_only(e) -> None:
     the picture or a later refusal. A later use of an owner (`ordered`, `restructure`) closes
     on its remedy after them (`_as_worded`); every other kind states facts alone."""
     assert not hasattr(e, "closing") and not hasattr(e, "remedy"), e
-    later = e.kind in ("ordered", "restructure") and not isinstance(e, O.ModelStopped)
+    later = getattr(e, "kind", None) in ("ordered", "restructure") and not isinstance(e, O.ModelStopped)
     assert (O.REMEDY in str(e)) == later, (e.kind, str(e))
     for bad in _NOT_FACTS:
         assert bad not in _facts(e), (bad, str(e))
@@ -178,15 +178,14 @@ def _resolve(tree, node, items: dict) -> list:
     """The handles a parsed group names, in place of `node`: a target by the replacement its
     words name, a member by its place as authored where given, else the one member of
     `node` as authored with that class and line; a group stays a parsed group."""
-    by_site = {at(x): x for x in items.values()}
     authored = list(O._members_now(node))
     out = []
     for c in tree[2]:
         if c[0] == "group":
             out.append(c)
-        elif c[2] is not None:
-            item = by_site[c[3]]
-            assert O._cls(item) == c[2] and made(item.target_mobject) == c[1], (c, item)
+        elif c[2] is not None:  # the replacement of that class at that line whose target the words name
+            [item] = [x for x in items.values() if at(x) == c[3] and O._cls(x) == c[2]
+                      and made(getattr(x, "target_mobject", None) or x) == c[1]]
             out.append(item.target_mobject)
         elif c[4] is not None:
             m = authored[int(c[4]) - 1]
