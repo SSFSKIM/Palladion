@@ -211,3 +211,48 @@ coordinates at the light centre and a regular pentagon of radius √(2/3)
 in [−1,1]². Discrete harmonics separate constant, linear and quadratic
 terms. Integrate this polynomial against the weighted moments. These
 are separate biased estimators; none is a choice made at replay time.
+
+[Observed](weighted.txt), 1f1f49799. Initial 60b09c313 compile missed the
+optional header and reused a projection name with reversed arguments,
+fixed before the run. Jobs `sheets-build`, `product` (must fail) and
+`weighted`. The crossing and coincident controls passed; product of
+independent averages gave .5625 instead of .625. All 6,144 revised moment
+vectors replayed in reverse matched fresh sweeps from the same segments
+bit for bit. Across both moment conservation checks the maximum absolute
+difference was 2.0e−15 or less. The BVH quality check is independent.
+
+**Six evaluations work on the actual rough floor but fail spectacularly
+for sharp highlights.** [Angular alternative](weighted.h): on each cell
+instead integrate the asymmetric GGX flux from experiment E. Sum diffuse
+and specular separately into bins before multiplying by transmission.
+Unlike polynomial moments these weights depend on the view and roughness.
+No sharing across changed directions assumed.
+
+| Packed RMS / adjacent RMS | Floor | Opacity + intensity edit | α=.012 stress |
+|---|---:|---:|---:|
+| 4,181 vs 17,711 reference | 0/0 | .088/.144 | .108/.177 |
+| Centre | .534/.331 | .619/.421 | 43.31/65.65 |
+| Transmitted centroid | .331/.289 | .446/.361 | 41.88/62.95 |
+| Quadratic | 0/0 | 0/0 | 42.89/52.62 |
+| Angular | 1.205/.339 | 1.820/.451 | .108/.161 |
+
+The quadratic arm matches all measured packed codes of the denser
+reference for both rough versions, **not** an exact integral: linear RMS
+.0000020/.0000043 vs reference change .0000068/.0000146. On the stress,
+move the mirror point through the lamp by changing view direction with
+the same occlusion. Peak error 165 codes and 11 negative estimates for
+quadratic vs one code and no negative values for angular. Never use the
+polynomial as a universal prefilter. Angular costs 207 angle integrals
+on average and 1,536 at p99 (on the quality subset), as well as extra
+edge arithmetic. It evaluates all four sides of every cell even at
+internal seams, so this is a quality control rather than an efficient
+implementation.
+
+All sites: 11,481 bins at 6,144 site/poses, 2,971 singletons. 918,480
+logical bytes for full count vectors and double moments before directory
+and spare capacity. The diagnostic also materializes 3,315,480 bytes of
+expanded edge records and keeps them for fresh audits. Per point 9.64
+segments, 4.61 overlapping pairs, .23 crossings, 180 sort comparisons,
+25.76 cells and 49.20 bin probes. p99 182 cells, 1,376 comparisons,
+493 bin probes and 6,288 bytes of scratch vector capacities, **on top**
+of profile discovery. No general bound on joint tuples or crossings.
