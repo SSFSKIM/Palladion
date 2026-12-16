@@ -146,10 +146,15 @@ Pixel resolve(const Scene& sc,const Sample& a,const Sample& b,Costs& cost){
     }
     return p;
 }
+#include "route.h"
+
 void check(int width,int frame,bool frozen=false){
     Scene sc(width,frame,frozen);
     Plan plan(sc);
     Stats w;
+    Routes coarse(sc,frame,frozen,1024),fine(sc,frame,frozen,16);
+    Costs tiled;
+    I rawTiles=0;
     const Sample empty{};
     for(int start=0;start<sc.height;start+=band){
         int end=min(sc.height,start+band),n=(end-start)*width;
@@ -157,6 +162,8 @@ void check(int width,int frame,bool frozen=false){
         raster(sc,plan,start,end,K,all,w);
         fixed=all;
         vector<State> direct(n),deferred(n);
+        vector<State> tileState(n);
+        array<vector<State>,2> routed{vector<State>(n),vector<State>(n)};
         vector<array<Pixel,K>> truth(n);
         vector<bool> ever(n);
         for(auto& px:fixed) for(auto& a:px){
@@ -185,6 +192,7 @@ void check(int width,int frame,bool frozen=false){
             w.groups+=bits.size();
             vector<U> queue;
             vector<bool> tiles(((end-start+7)/8)*((width+7)/8));
+            vector<bool> rawMap(tiles.size());
             for(int i=0;i<n;i++){
                 auto& pixel=live[i];
                 auto& ref=truth[i][t];
@@ -204,12 +212,47 @@ void check(int width,int frame,bool frozen=false){
                 }
                 w.before+=raw;
                 w.beforeByStep[t]+=raw;
+                int b=(i/width/8)*sc.cols+(i%width)/8;
+                int key=start/8*sc.cols+b;
+                if(raw) rawMap[b]=true;
+                int arm=0;
+                for(Routes* r:{&coarse,&fine}){
+                    bool active=r->tiles[key];
+                    assert(!raw || active);
+                    auto& state=routed[arm++][i];
+                    if(active){
+                        if(!t){
+                            for(auto& l:fixed[i]) r->slots+=l.size();
+                            r->stored++;
+                        }
+                        state.add(resolve(sc,fixed[i],pixel,r->work));
+                    } else if(!t){
+                        auto p=resolve(sc,fixed[i],empty,r->work);
+                        for(int j=0;j<K;j++) state.add(p);
+                    }
+                    if(!active) assert(ref==truth[i][0]);
+                }
                 assert(resolve(sc,fixed[i],pixel,w.merge)==ref);
                 assert(dirty==bool(bits[i/32]&(1u<<(i%32))));
                 if(dirty){
                     ever[i]=true;
                     tiles[(i/width/8)*((width+7)/8)+(i%width)/8]=true;
                 } else if(t && truth[i][t-1]!=ref) ++w.wrongSticky;
+            }
+            rawTiles+=count(rawMap.begin(),rawMap.end(),true);
+            for(int i=0;i<n;i++){
+                auto& state=tileState[i];
+                bool wake=rawMap[(i/width/8)*sc.cols+(i%width)/8];
+                if(!wake && t+1!=K) continue;
+                int until=wake?t:K;
+                if(state.step<until){
+                    auto p=resolve(sc,fixed[i],empty,tiled);
+                    do {
+                        assert(p==truth[i][state.step]);
+                        state.add(p);
+                    } while(state.step<until);
+                }
+                if(wake) state.add(resolve(sc,fixed[i],live[i],tiled));
             }
             for(U j=0;j<bits.size();j++)
                 for(U b=bits[j];b;b&=b-1) queue.push_back(32*j+countr_zero(b));
@@ -226,6 +269,7 @@ void check(int width,int frame,bool frozen=false){
         for(int i=0;i<n;i++){
             close(i,K);
             assert(deferred[i]==direct[i]);
+            assert(tileState[i]==direct[i] && routed[0][i]==direct[i] && routed[1][i]==direct[i]);
             w.onlyStatic+=!ever[i];
             w.wrongLast+=direct[i].opening!=truth[i][K-1][0].front;
         }
@@ -233,6 +277,12 @@ void check(int width,int frame,bool frozen=false){
     cout<<"width "<<width<<" frame "<<frame<<" frozen "<<frozen<<" faces "<<sc.faces.size()
         <<" moving "<<sc.moving<<" clipped "<<sc.clipped<<endl;
     w.show();
+    cout<<"rawTileSteps "<<rawTiles<<endl;
+    tiled.show("tileGap");
+    coarse.show("drawBounds");
+    fine.show("patchBounds");
+    assert(fine.work.calls==I(width)*sc.height+7*fine.stored);
+    assert(fine.work.compares==w.merge.compares && tiled.compares==w.merge.compares);
     assert(w.lazy.calls==w.tickets+w.gaps && w.lazy.calls<=w.merge.calls);
     assert(w.lazy.compares==w.merge.compares);
     if(frozen) assert(!w.tickets && w.lazy.calls*K==w.merge.calls);
