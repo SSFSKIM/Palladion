@@ -184,7 +184,8 @@ def test_a_read_the_source_cannot_give_stays_traced_and_raises_where_used():
     msg = str(e.value)
     # the updater and its line, the value as it is read, and what it reads
     assert "the updater step at test_bake.py:" in msg and "as a number (bool()) while it steps, which reads " in msg
-    assert "of Dot['d'], a value another clip animates before or within the bake's window" in msg
+    assert "of Dot['d'], a box or position of an object an animation moves; the bake records numbers each frame. " \
+        "Read a ValueTracker that the same animation moves" in msg
 
 
 def test_a_concrete_read_inside_an_sdk_method_the_step_calls_is_the_bakes_refusal():
@@ -203,7 +204,8 @@ def test_a_concrete_read_inside_an_sdk_method_the_step_calls_is_the_bakes_refusa
         bake.Builder(_Fixed({})).call(d, [(tint, None)], 0)
     msg = str(e.value)
     assert "the updater tint at test_bake.py:" in msg and ", in code it calls, while it steps, which reads " in msg
-    assert "of Dot['d'], a value another clip animates before or within the bake's window" in msg
+    assert "of Dot['d'], a box or position of an object an animation moves; the bake records numbers each frame. " \
+        "Read a ValueTracker that the same animation moves" in msg
     assert isinstance(e.value.__cause__, DiagnosticError) and e.value.__cause__.code == "TIME_VARYING_READ"
 
 
@@ -411,7 +413,8 @@ def test_a_sequential_scene_with_a_bake_asks_the_solve(pld_ir, monkeypatch):
     s = scene(d, timeline=Sequential(Wait(0.3)))
     baked(s)
     s.to_wire()
-    assert len({id(c) for c in asked}) == 2  # each compile reads the solver's frames
+    assert len({id(c) for c in asked}) == 3  # each compile reads the solver's frames: record's two (the one
+    # without the bakes, M1b's, and the loop's) and the build's
 
 
 # -- the refusals ----------------------------------------------------------------------------------
@@ -751,19 +754,23 @@ def _varying(d):
     return d
 
 
-def test_a_call_the_line_cannot_serve_is_left_pending_and_made_by_the_bake_at_frame_0(pld_ir):
+def test_a_call_the_line_cannot_serve_is_left_pending_and_made_by_the_bake_at_frame_0(pld_ir, tmp_path):
     """The call at the line meets a read only the scene's run could give: it is left pending
-    and the bake's loop makes it at frame 0, before the first frame's own call. The loop's
-    reads give numbers only where a property's base is a number or the bake wrote it, so
-    this read is refused there too, by name: no pending call builds yet."""
+    and the bake's loop makes it at frame 0, before the first frame's own call, served the
+    value as the scene evaluates it there (M1b: a base that follows the scene's time)."""
     log = []
     d = _varying(dot("d"))
     d.add_updater(_reads_varying(log), call_updater=True)
     assert log == [0] and [p.verb for p in updaters.pending_calls(d)] == ["add_updater(..., call_updater=True)"]
     s = scene(d, timeline=Sequential(Wait(0.3)))
-    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
-        bake.record(s)
-    assert log == [0, 1]  # the line's attempt, then the loop's call at frame 0, before the first frame's
+    with bake.forced(s):
+        got = bake.record(s)
+        bake.provide(s, got)
+        ev = golden.Evaluated(pld_ir, s, tmp_path)  # the served values verified against the package
+    assert log[:2] == [0, 1]  # the line's attempt, then the loop's call at frame 0, before the first frame's
+    first = next(v for v in got.served if v.frame == 0 and v.phase == "call_updater")
+    assert first.prop == "fill_opacity" and first.value == (0.5,) and (first.side, first.at) == ("left", 0)
+    assert [x(ev, "d", k) for k in range(len(ev.frames))] == [1.0] * len(ev.frames)  # 0.5 > 0.4 at every call
 
 
 def test_a_call_left_pending_undoes_what_it_wrote_before_the_read(pld_ir):

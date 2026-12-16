@@ -916,6 +916,9 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         if not runner.build(wire, package):
             status = EXIT_ERROR
         else:
+            from palladion.animation import bake
+
+            bake.accept(scene, package)  # a compile that played a bake's samples: what it served, checked
             runner.report["generated"] = _generated_keys(wire)
             if want_lint and not runner.lint(package, out / f"{stem}.lint.json"):
                 status = EXIT_ERROR
