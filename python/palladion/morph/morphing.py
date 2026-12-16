@@ -689,19 +689,24 @@ class Morphing(ManimAnimation):
                         self._check_paint(compiler, item, end, node, prop, at_end)
             dropped = self._read.get(("dropped", id(pr.node)), dropped)  # what the changes' factor took
             if dropped:
+                failing = []  # every end whose width is not proved 0: each is named, with all its writers
                 for at_end, end in ((False, pr.source), (True, pr.target)):
                     node = _drawn_node(end)
                     if node is None or not node.clips("stroke_width"):
                         continue
                     held, updater = _sample_proof(compiler, node, "stroke_width", item, at_end)
                     if held is None or not _no_width(float(held[0])):
-                        who, remedy = _width_blame(compiler, node, item, updater)
-                        raise NotImplementedError(
-                            f"{what} at {site[0]}:{site[1]}: the stroke of {end.handle!r} has no width as authored, "
-                            f"and {who} it a width the build cannot prove back to 0 where the morph samples it; "
-                            "across ends of different opacity (Manim's faded copy of a repeated member, or a fade) "
-                            "the morph draws Manim's opacity from the fill alone only where neither end's stroke has "
-                            f"a width: {remedy}")
+                        failing.append((end, node, updater))
+                if failing:
+                    who, remedy = _width_blame(compiler, [(n, u) for _, n, u in failing], item)
+                    whose = (f"the stroke of {failing[0][0].handle!r} has" if len(failing) == 1 else
+                             f"the strokes of {failing[0][0].handle!r} and {failing[1][0].handle!r} have")
+                    raise NotImplementedError(
+                        f"{what} at {site[0]}:{site[1]}: {whose} no width as authored, and {who} "
+                        f"{'it' if len(failing) == 1 else 'them'} a width the build cannot prove back to 0 where the "
+                        "morph samples it; across ends of different opacity (Manim's faded copy of a repeated member, "
+                        "or a fade) the morph draws Manim's opacity from the fill alone only where neither end's "
+                        f"stroke has a width: {remedy}")
             if proof:
                 S, T = self._paint_alphas(pr.source), self._paint_alphas(pr.target)
                 raise NotImplementedError(
@@ -925,29 +930,35 @@ def _blame(earlier: list, updater: bool) -> tuple[str, str]:
     return _named(earlier[-1]), f"play {_named(earlier[-1], the=True)} after the morph"
 
 
-def _width_blame(compiler, node, item, updater: bool) -> tuple[str, str]:
-    """`(who gives, remedy)` for a stroke width the morph cannot prove 0 where it samples an
-    end: every animation before or beside the morph whose writes of the width do not end
-    at 0 whatever they start from (a `Write` ends at the authored 0: not named), and the
-    updater where its clips reach the sample (`_sample_proof`), each moved after the
-    morph. Moving them all leaves the width the authored 0 there; Manim then draws the
-    stroke of no width during the morph and the width from those animations on, as here."""
-    recs = getattr(compiler, "written", {}).get((id(node), "stroke_width"), [])
+def _width_blame(compiler, ends: list, item) -> tuple[str, str]:
+    """`(who gives, remedy)` for the stroke widths the morph cannot prove 0 where it samples
+    its ends (`ends`, each `(node, updater)`: every failing end at once): every animation
+    before or beside the morph whose writes of an end's width do not end at 0 whatever they
+    start from (a `Write` ends at the authored 0: not named), and the updater where its
+    clips reach a sample (`_sample_proof`), each moved after the morph. Moving them all
+    leaves each width the authored 0 there; Manim then draws the strokes of no width during
+    the morph and the widths from those animations on, as here."""
+    updater = any(u for _, u in ends)
+    earlier, seen = [], set()
+    for node, node_updater in ends:
+        recs = getattr(compiler, "written", {}).get((id(node), "stroke_width"), [])
 
-    def to_zero(w) -> bool:
-        ends = [end for leaf, by, end, _ in recs if leaf is w or w in by]
-        try:
-            return bool(ends) and all(end is not None and all(_no_width(float(v)) for probe in ((0.0,), (1.0,))
-                                                              for v in end(probe)) for end in ends)
-        except (TypeError, ValueError, ArithmeticError, AttributeError):
-            return False
-    earlier = [w for w in compiler.writers(node, "stroke_width") if w is not item and not compiler.before(item, w)]
-    if not updater and all(to_zero(w) for w in earlier):
-        to_zero = None  # none proved at fault (writers the order leaves unproved): every one is moved
+        def to_zero(w, recs=recs) -> bool:
+            got = [end for leaf, by, end, _ in recs if leaf is w or w in by]
+            try:
+                return bool(got) and all(end is not None and all(_no_width(float(v)) for probe in ((0.0,), (1.0,))
+                                                                 for v in end(probe)) for end in got)
+            except (TypeError, ValueError, ArithmeticError, AttributeError):
+                return False
+        mine = [w for w in compiler.writers(node, "stroke_width") if w is not item and not compiler.before(item, w)]
+        if not node_updater and all(to_zero(w) for w in mine):
+            to_zero = None  # none proved at fault on this end (writers the order leaves unproved): every one moved
+        for w in mine:
+            if id(w) not in seen and (to_zero is None or not to_zero(w)):
+                seen.add(id(w))
+                earlier.append(w)
     named: dict[str, int] = {}
     for w in earlier:
-        if to_zero is not None and to_zero(w):
-            continue
         place = f"{_named(w, the=True)} at {os.path.basename(str(w.site[0]))}:{w.site[1]}"
         named[place] = named.get(place, 0) + 1
     plays = [p if k == 1 else p.replace("the ", f"the {k} ", 1).replace(" at ", "s at ", 1) for p, k in named.items()]

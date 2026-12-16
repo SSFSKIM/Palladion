@@ -226,6 +226,41 @@ def test_an_updater_and_an_animation_that_widen_the_stroke_are_both_named_and_mo
         assert all(d[8] == 0.0 for d in drawn), (k, drawn)
 
 
+def test_widths_given_to_both_ends_before_the_morph_are_all_named_and_moving_them_draws_as_manim(
+        pld_ir, tmp_path) -> None:
+    """A square at half fill with no stroke width into two circles with none (the square
+    repeated as a faded copy), the square given a width of 2 and the circles one of 4 by
+    `.animate` chains before the morph: the refusal names both ends and both chains, and
+    the edit it words (both chains after the morph) builds and draws Manim's morph of the
+    strokes of no width: fill alphas (1 - a)·0.5 + a and a, and no stroke."""
+    from palladion import Circle, ReplacementTransform, Square, VGroup
+    from palladion.rate import smooth
+
+    def scene(after: bool):
+        s = Square(stroke_width=0, fill_opacity=0.5)
+        t = VGroup(*[Circle(fill_opacity=1.0, stroke_width=0) for _ in range(2)])
+        sc = Scene(fps=30)
+        sc.add(s)
+        widen = [s.animate.set_stroke(width=2),
+                 t.animate.set_stroke(width=4)]
+        morph = [ReplacementTransform(VGroup(s), t, key="m")]
+        sc.timeline = Sequential(*(morph + widen if after else widen + morph))
+        return sc
+
+    chains = (r"the `\.animate` chain at test_transform_after_write\.py:\d+ and the `\.animate` chain at "
+              r"test_transform_after_write\.py:\d+")
+    with pytest.raises(NotImplementedError, match=r"the strokes of <Square> and <Circle> have no width as authored, "
+                                                  rf"and {chains} give them a width .*: play {chains} after the morph$"):
+        scene(False).to_wire()
+    ev = golden.Evaluated(pld_ir, scene(True), tmp_path)
+    for k in range(30):
+        a = float(smooth(k / 30))
+        drawn = [ev.style(f"m.morph.{i}", k) for i in range(2)]
+        alphas = sorted(min(max(d[3], 0.0), 1.0) for d in drawn)
+        assert np.allclose(alphas, sorted([(1 - a) * 0.5 + a, a]), rtol=0, atol=1e-9), (k, alphas)
+        assert all(d[8] == 0.0 for d in drawn), (k, drawn)
+
+
 @pytest.mark.parametrize("solve", ["early", "lazy"])
 def test_an_updater_after_the_morph_does_not_unsettle_the_paint_it_read(solve, pld_ir) -> None:
     """An updater of the target's stroke opacity that starts after the morph: its steps start
