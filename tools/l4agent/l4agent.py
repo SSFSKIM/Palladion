@@ -285,10 +285,10 @@ class Conns:
     so a pid reused meanwhile is never signalled. Tests replace CONNS (their pids are staged, not real)."""
 
     def open(self, pid: int, start: int):
-        """A handle on that process, or None when it is gone, is another, or cannot be had."""
+        """A handle on that process, or None when it is gone or is another. Raises OSError when it cannot be had."""
         try:
             fd = os.pidfd_open(pid)
-        except OSError:
+        except ProcessLookupError:
             return None
         if (_stat(pid) or ("", -1))[1] != start:
             os.close(fd)
@@ -336,9 +336,9 @@ class Freeze:
         """Stops each connection and waits until all show as stopped, so a fork under way has finished and its
         child is in /proc. Returns why the pause cannot go on, or ""."""
         for c in conns:
-            h = CONNS.open(c.pid, c.start)
+            h = CONNS.open(c.pid, c.start)  # an OSError calls the pause off (release() lets the held ones go)
             if h is None:
-                continue  # gone, or not to be had: then the recheck finds it loose
+                continue  # gone
             self.held[f"{c.pid}:{c.start}"] = (c.pid, c.start, h)
             self._record(self.held)
             if not CONNS.send(h, signal.SIGSTOP):
@@ -380,7 +380,11 @@ def thaw_leftovers(paths: Paths, now: float) -> None:
             pid, start = (int(x) for x in str(k).split(":"))
         except ValueError:
             continue
-        h = CONNS.open(pid, start)
+        try:
+            h = CONNS.open(pid, start)
+        except OSError:
+            kept.append(k)  # not known to be gone: the next tick tries again
+            continue
         if h is None:
             continue  # gone
         if CONNS.send(h, signal.SIGCONT):

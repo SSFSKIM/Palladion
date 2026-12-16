@@ -41,7 +41,7 @@ class Box:
         self.pause_rc(0)
         # What FakeConns did and is told: (pid, signal) sent; a hook run on each; and the failures to act out.
         self.signals, self.on_signal = [], None
-        self.refused, self.unopenable, self.unstoppable = set(), set(), set()
+        self.refused, self.unopenable, self.unstoppable, self.open_errors = set(), set(), set(), set()
 
     def proc(self, pid, comm, cmdline, *, ppid=1, uid=1000, cpu=0, start=100, nvidia=False, cwd=None, reaped=0):
         d = self.tmp / "proc" / str(pid)
@@ -99,6 +99,8 @@ class FakeConns:
         self.box = box
 
     def open(self, pid, start):
+        if pid in self.box.open_errors:
+            raise OSError(24, "Too many open files")
         return None if pid in self.box.unopenable else pid
 
     def send(self, h, sig):
@@ -270,7 +272,10 @@ def test_connections_a_cut_off_tick_left_frozen_are_let_go(box):
     box.refused = {(21, signal.SIGCONT)}
     assert tick(box, T0)[0].startswith("busy")
     assert box.signals == [(21, signal.SIGCONT)] and json.loads(box.paths.frozen.read_text()) == ["21:100"]
-    box.refused = set()
+    box.refused, box.open_errors = set(), {21}  # not known to be gone: kept
+    tick(box, T0 + 30)
+    assert json.loads(box.paths.frozen.read_text()) == ["21:100"]
+    box.open_errors = set()
     tick(box, T0 + 60)
     assert box.signals[-1] == (21, signal.SIGCONT) and not box.paths.frozen.exists()
     assert "let go 1 ssh connection(s) a cut-off tick had frozen" in box.paths.events.read_text()
