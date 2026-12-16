@@ -952,10 +952,11 @@ TEST(TraceLoop, ParkCountsUnderSaturatedMaster) {
       const auto per = [&](std::uint64_t n) { return 1000.0 * double(n) / double(kUnits); };
       std::printf("[trace] ParkCounts/%-9s per 1000 master units: refused-bind waits %.1f, bind parks at admission %.1f, "
                   "at growth %.1f, park unwinds %.1f, credit waits %.1f, reserve unwinds %.1f (cold %.1f, revocations "
-                  "%.1f; the edit arrived after %zu master commits, edit admissions %llu, reserve lowers %llu)\n",
+                  "%.1f, cover deferrals %.1f; the edit arrived after %zu master commits, edit admissions %llu, reserve "
+                  "lowers %llu)\n",
                   withEdit ? "edit-live" : "no-edit", per(k.bindWaits), per(k.bindParksAdmit), per(k.bindParksGrow),
                   per(k.parkUnwinds), per(k.creditWaits), per(k.reserveUnwinds), per(k.cold), per(k.revocations),
-                  masterAtEdit, (unsigned long long)k.editAdmits, (unsigned long long)k.reserveLowers);
+                  per(k.coverDeferrals), masterAtEdit, (unsigned long long)k.editAdmits, (unsigned long long)k.reserveLowers);
       if (withEdit) EXPECT_LT(masterAtEdit, std::size_t(kUnits)) << "the edit arrived after the master finished";
     });
   }

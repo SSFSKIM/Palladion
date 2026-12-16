@@ -100,6 +100,8 @@ enum class Mutation : std::uint8_t {
   StagingKeptAfterCarrier,   // a carried copy's staging is still counted after its carrier ends    -> progress
   CoverOwnRangesOnly,        // the winner's resident wait is covered only for ranges it makes       -> progress
   DisplacedGrowerWaits,      // a growth wait outlives its attempt's place as the winner             -> progress
+  ReadmitWithoutCover,       // a position that lost to the winner is readmitted without the cover   -> progress
+  CoverWaitLatched,          // ... its deferral judged again only when the winner's attempt changes -> cover-wait
 };
 const char* name(Mutation);
 
@@ -123,6 +125,11 @@ struct JobCounts {
   std::uint64_t budgetRefusals = 0;   // record-time refusals of the budget kind (Refusal::BindBudget, with a shortfall)
   std::uint64_t recordTooLarge = 0;   // positions failed by name as record-too-large (0 or 1: the job then ends)
   std::uint64_t regrows = 0;          // budget-kind refusals after a grant answered by growing at their shortfall
+  // Readmissions the cover rule deferred (S4): a position that lost to the winner (revoked by it, or refused at bind
+  // while the winner held frames) readmitted only into room that covers the winner's next need as well as its own.
+  // Counted once per attempt deferred. Beside revoked, bindRefusals, droppedUnits and droppedEstimate: the waste the
+  // rule avoids and the waits it costs.
+  std::uint64_t coverDeferrals = 0;
   // An edit's: positions refused at bind that kept master admission out until they recorded (S5 across the cold gap),
   // and the core events processed while each did (summed over its blocks: the duration, in events).
   std::uint64_t bindBlocks = 0, bindBlockEvents = 0;
@@ -523,6 +530,14 @@ class Core {
   std::vector<AttemptId> parkedHolders() const;
   // What the progress winner waits for, in bytes of the frame budget: each unit's room wait or growth wait (S4).
   std::vector<std::uint64_t> winnerRoomNeeds() const;
+  // The progress winner's next need in bytes of the frame budget, the loop's own forecast: what its current round has
+  // still to take (units not admitted at their instantiated size, growths not granted); with no round yet, its capacity
+  // table entry, else its stream's last round. None only when neither exists (a first frame of a new shape); 0 with no
+  // winner.
+  std::optional<std::uint64_t> winnerNextNeed() const;
+  // Attempts the cover rule defers whose deferral no longer holds (the room covers both, it is the winner, or its
+  // position no longer lost): none, ever, after a step (the model's cover-wait check: no waiter sleeps past its end).
+  std::vector<AttemptId> staleCoverDeferrals() const;
   std::uint64_t frameCharged(FrameId) const;  // what the core counts a frame as charged (0: no such frame)
   JobCounts jobCounts(JobId) const;
   // The progress winner's position, if any open stream has a head.
@@ -548,6 +563,7 @@ class Core {
     // those unwound cold for the frames they held; master rounds the edit reserve unwound cold.
     std::uint64_t bindParksAdmit = 0, bindParksGrow = 0, parkUnwinds = 0, reserveUnwinds = 0;
     std::uint64_t revokedForEdit = 0;  // attempts the cover revoked for an edit winner's wait
+    std::uint64_t coverDeferrals = 0;  // readmissions the cover rule deferred (JobCounts::coverDeferrals, all jobs)
     std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
     std::uint64_t conservativeYields = 0;  // a conservative master revoked for an edit's head (S5 under the baseline)
     std::uint64_t selfUnwinds = 0;         // the pool fallback's winner, its own partial set the only holder, unwound  // refused binds; those that waited; their wakes  // the edit reserve's limit changes
@@ -608,6 +624,9 @@ class Core {
     Death death = Death::None;
     bool cold = false;            // instantiated with its demands first (S4's cold route)
     bool bindParked = false;      // parked behind a refused bind ahead of it (counted once)
+    bool coverDeferred = false;   // the cover rule defers its readmission now (judged again at every pump)
+    bool coverCounted = false;    // its deferral counted (once an attempt)
+    AttemptId coverLatch = 0;     // the winner's attempt when it was deferred (the CoverWaitLatched mutant's latch)
     std::uint32_t leases = 0;     // effects in flight (S4)
     std::uint32_t retries = 0;
     Req req = 0;                  // the Instantiate or Retry outstanding
@@ -648,6 +667,13 @@ class Core {
     // have freed only its own returned chunk, so this wait ends on another holder's return, not on a reclaim
     // (reclaimDeaf); a reclaim that frees nothing still reaches the pool fallback.
     bool reclaimWoke = false, reclaimDeaf = false;
+    // S4's cover rule: it lost to the winner (an attempt revoked by the winner's cover or the pool fallback, or refused
+    // at bind while the winner held frames); its next readmission waits for room that covers the winner's next need as
+    // well as its own, unless it becomes the winner. Cleared when it is readmitted.
+    bool lostToWinner = false;
+    // What its units needed, learned when it lost (unit index -> bytes): a revoked attempt's charges, or a refused
+    // bind's lower bound (its frame's charge and all the room free then, and one more). The cover rule's own need.
+    std::map<std::uint32_t, std::uint64_t> lostNeeds;
   };
   struct Stream {
     JobId job = 0;
@@ -662,6 +688,9 @@ class Core {
     bool draining = false;
     Req drainReq = 0;
     bool finishing = false, finished = false;
+    // The forecast bytes of the last round instantiated on it (the loop's forecast of the frame its stream makes: the
+    // cover rule's estimate of a winner position not yet instantiated).
+    std::uint64_t lastRound = 0;
   };
   struct Job {
     JobSpec spec;
@@ -742,7 +771,9 @@ class Core {
   Class effClass(const Attempt& a) const;          // its class, or the edit's it is lent (Inherit)
   std::set<AttemptId> lentEdit() const;             // masters an edit depends on through a claim (Inherit)
   std::uint32_t editUnsubmitted() const;           // edit attempts whose current round is not yet submitted
-  bool editAdmissible() const;                     // an edit attempt with a unit not yet admitted or grown
+  bool editAdmissible() const;
+  bool coverMet(const Attempt& a) const;
+  void lostToWinner(Attempt& a);                   // S4's cover rule: its position lost to the winner           // the cover rule's room: the winner's next need and its own                     // an edit attempt with a unit not yet admitted or grown
   bool unitSubmittedOrSubmitting(const Attempt& p, Key key) const;
   void editClaims();                               // Takeover: an edit takes over a master's unsubmitted claim
   void takeOver(Attempt& w, AttemptId victim);     // the generation of every claim `w` reads from `victim` moves to `w`

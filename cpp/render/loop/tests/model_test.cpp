@@ -184,7 +184,9 @@ WorldConfig world(std::string name, std::uint64_t frameLimit) {
 // 100 thousand, 300 thousand, a million transitions; 300 or 3,000 walks) under which the world takes every transition
 // kind its release run takes; the kinds these worlds miss below it come late in a run (room, reclaim, a dropped or
 // discarded hold), which the depth-first budget reaches only past its early branchings and the walks rarely.
-// edit-parks-behind-master's budget is its whole space (3.33 million transitions): it takes a discarded hold only there.
+// edit-parks-behind-master's budget is its whole space (3.33 million transitions): it takes a discarded hold only there;
+// so is empty-after-refusal's (354 thousand), and edit-reserve/none/2's is its release run's bound (a million): below
+// those, walks included, they miss a dropped schedule (empty-after-refusal) or a discarded hold (edit-reserve/none/2).
 // Keyed by the world's name up to its first " (".
 void coverageBudget(WorldConfig& w) {
   static const std::map<std::string, std::pair<std::uint64_t, std::uint32_t>> budgets = {
@@ -194,7 +196,8 @@ void coverageBudget(WorldConfig& w) {
       {"cross-instance-reader/after-bind", {300'000, 0}},
       {"cross-instance-reader/after-submit", {300'000, 0}},
       {"edit-parks-behind-master", {3'400'000, 0}},
-      {"empty-after-refusal", {100'000, 0}},
+      {"edit-reserve/none/2", {1'000'000, 0}},
+      {"empty-after-refusal", {360'000, 0}},
       {"lent-master-over-backlog", {300'000, 0}},
       {"pack-quarantine-retry", {300'000, 0}},
       {"parked-holder/pooled", {100'000, 0}},
@@ -1957,16 +1960,15 @@ TEST(Mutant, ForecastCharges) { expectRed(bindPastPart(false), Mutation::Forecas
 WorldConfig bindRefusedWaits(bool readbackHold) {
   WorldConfig w = world(readbackHold ? "bind-refused-waits-for-room/readback-hold" : "bind-refused-waits-for-room", 4);
   w.core.retryLimit = 1;
-  // The older job is the winner (S4's age order), and the younger position's attempts are bounded by its remaining
-  // work: two thrown away per winner frame, then the one that records. Per winner frame: the younger records first in
-  // room that frame then needs (frame and bind, three of four), and S4 revokes it before it submits (cause Revoked);
-  // its cold retry records while the winner holds the frame and is refused at bind (cause BindRefused), and waits for
-  // room; the room the winner's release gives admits the winner's next frame beside it, and the pair repeats. Three
-  // frames, two each, plus the one that succeeds: 7, the bound exactly (no slack: a path past it is a finding). The
-  // coverage run's walks reach it (30,000 walks on palladion-eng1 at 954ae3be8: none past 7); the bounded exhaustive run
-  // does not. Each thrown-away attempt is a whole CPU record (JobCounts::revoked and ::bindRefusals count them apart,
-  // ::droppedUnits counts the records).
-  w.attemptBound = 7;
+  // The older job is the winner (S4's age order). The younger frame (one, with a record-time charge of two: three of
+  // four) loses to it once: revoked after recording in room the winner's frame then needs, or refused at bind while the
+  // winner holds its frame. From then S4's cover rule readmits it only into room that covers the winner's next need
+  // (its next frame of two, once instantiated) as well as its own three, which four never holds while the winner has a
+  // frame to take; so it waits for the winner to end and records then. One attempt lost, one that records: 2, the bound
+  // exactly (no slack: a path past it is a finding). Before the rule (5c7511fa5) the pair repeated for each of the
+  // winner's three frames, a revocation and a bind refusal each, 7 attempts (30,000 walks on palladion-eng1); the
+  // mutant without the rule (readmit-without-cover) turns progress red here.
+  w.attemptBound = 2;
   w.jobs.push_back(job(1, 3, 2, 0, 1));
   JobPlan e = job(2, 1, 1);
   e.positions[0].frame.bindCharge = 2;
@@ -1984,12 +1986,26 @@ TEST(Credit, BindRefusedWaitsForRoom) {
     ASSERT_TRUE(r.ok) << r.violation;
     expectClosed(r, true);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
-    EXPECT_GT(r.witness.bindRefusals, 1u) << "no run refused the bind more than once";
+    EXPECT_GT(r.witness.bindRefusals, 0u);
     EXPECT_GT(r.witness.bindWaits, 0u);
+    EXPECT_GT(r.witness.coverDeferrals, 0u) << "no run deferred a readmission under the cover rule";
   }
 }
+TEST(Mutant, ReadmitWithoutCover) {
+  expectRed(bindRefusedWaits(false), Mutation::ReadmitWithoutCover, "progress");
+}
+TEST(Mutant, CoverWaitLatched) { expectRed(bindRefusedWaits(false), Mutation::CoverWaitLatched, "cover-wait"); }
 TEST(Mutant, BindCountsTowardRetry) {
-  expectRed(bindRefusedWaits(false), Mutation::BindCountsTowardRetry, "progress");
+  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's: they check the checker, not memory";
+  // Under the cover rule a position is refused at bind at most once here, inside a retry bound of one: with no retries
+  // left, the one refusal the mutant counts fails the job, where the core (a refused bind never counts) finishes.
+  WorldConfig w = bindRefusedWaits(false);
+  w.core.retryLimit = 0;
+  w.name += "/no-retries";
+  const Result r = explore(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_GT(r.witness.bindRefusals, 0u);
+  expectRed(w, Mutation::BindCountsTowardRetry, "progress");
 }
 
 // bind-refused-alone (the dispatcher's ruling on point 2): a refused bind with no other attempt holding a frame. Only

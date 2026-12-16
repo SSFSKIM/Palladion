@@ -1903,6 +1903,7 @@ void World::apply(Core& core, const Action& a) {
     witness_.parkUnwinds = std::max(witness_.parkUnwinds, k.parkUnwinds);
     witness_.revokedForEdit = std::max(witness_.revokedForEdit, c.revokedForEdit);
   }
+  witness_.coverDeferrals = std::max(witness_.coverDeferrals, c.coverDeferrals);
   witness_.maxLive = std::max<std::uint64_t>(witness_.maxLive, core.liveAttempts());
   for (const auto& [kg, p] : products)
     if (doneFaulted.count(p.by) && !p.tainted)
@@ -1995,6 +1996,10 @@ std::string World::check(const Core& core) const {
   // record may need that frame, and that position cannot take it).
   if (const std::vector<AttemptId> h = core.parkedHolders(); !h.empty())
     return "park: attempt " + std::to_string(h.front()) + " is parked behind a refused bind holding a frame";
+  // S4's cover rule: a readmission it defers is judged again at every step, so none sleeps past the room covering both
+  // needs, its becoming the winner, or the winner ending or its need changing.
+  if (const std::vector<AttemptId> d = core.staleCoverDeferrals(); !d.empty())
+    return "cover-wait: attempt " + std::to_string(d.front()) + " is deferred by the cover rule past its end";
   // Progress inside a run: every attempt id is new, so a cycle of attempts that makes no progress never revisits a
   // state; it shows here as a position that keeps taking attempts.
   {
