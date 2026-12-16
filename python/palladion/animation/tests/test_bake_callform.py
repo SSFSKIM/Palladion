@@ -1358,6 +1358,5 @@ def test_with_no_call_active_an_expression_factor_and_the_cameras_frame_read_onl
     p = VMobject(expression_points=True)
     p.set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
     p.scale(X.cos(X.time()) * 0.0 + 1.0)
-    with pytest.raises(TypeError, match="rotate by an expression"):
-        p.rotate(X.time())
+    p.rotate(X.time())  # a turn by an expression of an expression path, Manim's matrix of expressions
     assert view._stepping is stepping

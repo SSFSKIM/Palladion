@@ -3,11 +3,14 @@ the form that builds today, and that form, applied as the message words it, buil
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 import palladion
+import palladion.expr
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import using_measure_provider
+from palladion.theme import LEFT, ORIGIN, RIGHT
 from palladion.timeline import Scene, Sequential, Wait
 
 
@@ -34,3 +37,89 @@ def test_transform_matching_tex_is_refused_naming_transform_matching_shapes_whic
         scene.add(a)
         scene.timeline = Sequential(palladion.TransformMatchingShapes(a, b), Wait(1 / 30))
         assert scene.to_wire()
+
+
+# -- shapes edited by a value that varies ------------------------------------------------------
+
+class _At:
+    """An expression's value with every read, runtime input and time bound to `x`."""
+
+    def __init__(self, x: float):
+        from palladion import expr as X
+
+        class Bound(X._Eval):
+            def value(self, e, frame):
+                if e.op in (X.Op.Read, X.Op.RuntimeInput, X.Op.Time):
+                    return np.float64(x)
+                return super().value(e, frame)
+
+        self.ev = Bound()
+
+    def __call__(self, a) -> np.ndarray:
+        from palladion import expr as X
+
+        flat = [float(c) if not isinstance(c, X.Expr) else float(self.ev.value(c, None))
+                for c in np.asarray(a, dtype=object).reshape(-1)]
+        return np.array(flat).reshape(np.shape(a))
+
+
+def _builds(*mobjects) -> None:
+    scene = Scene()
+    scene.add(*mobjects)
+    scene.timeline = Wait(0.5)
+    assert scene.to_wire()
+
+
+def test_a_turn_by_an_expression_turns_an_expression_path_by_manims_matrix() -> None:
+    t = palladion.ValueTracker(0.4)
+    turned = palladion.Ellipse(width=2, height=1, expression_points=True).rotate(t.get_value(), about_point=ORIGIN)
+    for a in (0.4, -1.3, 2.9):
+        want = palladion.Ellipse(width=2, height=1).rotate(a, about_point=ORIGIN).points
+        assert np.allclose(_At(a)(turned.points), want, atol=1e-12)
+    in_place = palladion.Ellipse(width=2, height=1, expression_points=True).shift(RIGHT).rotate(t.get_value())
+    assert np.allclose(_At(0.7)(in_place.points),
+                       palladion.Ellipse(width=2, height=1).shift(RIGHT).rotate(0.7).points, atol=1e-12)
+    assert all(not isinstance(z, palladion.expr.Expr) for z in np.asarray(turned.points)[:, 2])  # depth stays numbers
+    _builds(turned, in_place)
+
+
+def test_a_turn_by_an_expression_of_a_constant_path_is_refused_naming_the_expression_path_which_builds() -> None:
+    t = palladion.ValueTracker(0.4)
+    text = _refused(lambda: palladion.Ellipse(width=2, height=1).rotate(t.get_value()))
+    assert "`Ellipse(..., expression_points=True)`" in text and "`tracker.base`" in text, text
+    with pytest.raises(TypeError):  # still the refusal of a value of the wrong kind
+        palladion.Circle().rotate(t.get_value())
+    # the remedies, as worded
+    _builds(palladion.Ellipse(width=2, height=1, expression_points=True).rotate(t.get_value()),
+            palladion.Ellipse(width=2, height=1).rotate(t.base))
+
+
+def test_a_scale_by_a_trackers_value_at_construction_names_the_trackers_number_and_the_expression_path() -> None:
+    t = palladion.ValueTracker(1.5)
+    text = _refused(lambda: palladion.Square().scale(t.get_value()))
+    assert "`Square(..., expression_points=True)`" in text and "scale by `tracker.base`" in text, text
+    group = palladion.VGroup(palladion.Square(), palladion.Circle())
+    text = _refused(lambda: group.scale(t.get_value()))
+    assert "`Square(..., expression_points=True)`" in text, text
+    # the remedies, as worded: Manim's number now, or a scale that follows the tracker
+    now = palladion.Square().scale(t.base)
+    assert np.allclose(now.points, palladion.Square().scale(1.5).points)
+    follows = palladion.Square(expression_points=True).scale(t.get_value())
+    assert np.allclose(_At(2.0)(follows.points), palladion.Square().scale(2.0).points)
+    _builds(now, follows)
+    # a scale by an expression of time alone names no tracker
+    text = _refused(lambda: palladion.Square().scale(1 + palladion.expr.time()))
+    assert "tracker.base" not in text and "`Square(..., expression_points=True)`" in text, text
+
+
+def test_a_rectangle_whose_width_and_height_are_expressions_builds_and_follows_them() -> None:
+    t = palladion.ValueTracker(1.0)
+    w = np.maximum(1e-3, 0.8 * t.get_value())
+    bar = palladion.Rectangle(width=w, height=0.5 * t.get_value() + 0.1)
+    for x in (1.0, 2.5):
+        want = palladion.Rectangle(width=max(1e-3, 0.8 * x), height=0.5 * x + 0.1).points
+        assert np.allclose(_At(x)(bar.points), want)
+    # placed by its left edge, as the photoelectric scene's bar is
+    left = palladion.Rectangle(width=w, height=0.3).move_to(np.array((1.0, -0.5, 0.0)), aligned_edge=LEFT)
+    assert np.allclose(_At(2.0)(left.get_left()), (1.0, -0.5, 0.0))
+    _builds(bar, left)
