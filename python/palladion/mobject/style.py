@@ -405,17 +405,27 @@ class StyleMixin:
             raise NotImplementedError(f"a gradient across {glyphs!r} colours each of its glyphs, which are its parts "
                                       "in Manim and one node here until V2's glyph nodes: colour it with one colour, "
                                       "or give the gradient to the other members and colour it apart")
-        faced = next((m for m in mobs if getattr(m, "_manim_faces", 1) > 1), None)
-        if faced is not None:  # Manim's Surface is a VGroup of faces: before any paint changes
-            file, line = X.call_site()
-            raise DiagnosticError(
-                "MANIM_FORM_UNSUPPORTED",
-                f"a gradient of {len(colors)} colours over {faced!r}: Manim's Surface is a group of its "
-                f"{faced._manim_faces} faces and spreads the colours over them, and the surface here is one node "
-                f"drawn in one colour. Colour it with one colour, `s.set_color({_color(colors[0]).to_hex()!r})` (or "
-                "`s.animate.set_color(...)` on the timeline), and give the gradient to the other members apart",
-                file, line)
-        new_colors = mm.color_gradient([_color(c) for c in colors], len(mobs))
+        # Manim's Surface is a VGroup of its faces, each a member with points: the gradient is
+        # spread over the family with each surface counted as its faces, and a surface whose
+        # faces it gives one colour takes that colour; one whose faces it gives several is
+        # refused, before any paint changes
+        counts = [max(1, getattr(m, "_manim_faces", 1)) for m in mobs]
+        spread = mm.color_gradient([_color(c) for c in colors], sum(counts))
+        new_colors, at = [], 0
+        for mob, n in zip(mobs, counts, strict=True):
+            span = spread[at:at + n]
+            at += n
+            if any(not np.allclose(c, span[0], rtol=0.0, atol=1e-9) for c in span[1:]):
+                one = _computed(span[0]).to_hex()
+                file, line = X.call_site()
+                raise DiagnosticError(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"a gradient of {len(colors)} colours over {mob!r}: Manim's Surface is a group of its {n} faces "
+                    "and the gradient gives them different colours, and the surface here is one node drawn in one "
+                    f"colour. Colour it with one colour, `s.set_color({one!r})` (or `s.animate.set_color({one!r})` on "
+                    "the timeline; its first face's colour), and give the gradient to the other members apart",
+                    file, line)
+            new_colors.append(span[0])
         for mob, c in zip(mobs, new_colors, strict=True):
             mob.set_color(_computed(c), family=False)
         return self

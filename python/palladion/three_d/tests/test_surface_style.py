@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 
+import numpy as np
 import pytest
 
 import palladion
@@ -95,12 +96,33 @@ def test_a_checkerboard_of_one_colour_is_that_colour():
     assert _colour(Surface(f, checkerboard_colors=[], stroke_width=0)) == srgb_to_linear(BLUE_D)
 
 
+def test_only_the_checkerboard_entries_its_faces_reach_are_drawn():
+    # Manim's face (i, j) takes entry (i + j) % n: one face draws only the first entry
+    s = Surface(f, resolution=1, stroke_width=0)  # Manim's default checkerboard: BLUE_D alone
+    assert _built(s) and _colour(s) == srgb_to_linear(BLUE_D)
+    s = Surface(f, resolution=1, checkerboard_colors=[(1, 0, 0), (1.0, 0.0, 0.0)], stroke_width=0)
+    assert _colour(s) == srgb_to_linear(ManimColor((1, 0, 0)))
+    s = Surface(f, resolution=(1, 2), checkerboard_colors=[RED, RED, BLUE], stroke_width=0)  # reaches two
+    assert _colour(s) == srgb_to_linear(RED)
+    e = _refused(lambda: Surface(f, resolution=(1, 2), stroke_width=0))  # both entries drawn
+    assert _built(eval(_printed(e)))
+
+
 def test_the_fill_is_fill_color_else_the_colour_manim_leaves():
     s = Surface(f, fill_opacity=0.4, color=RED, checkerboard_colors=False, stroke_width=0)
     assert s.node.base("opacity") == 0.4 and _colour(s) == srgb_to_linear(BLUE_D)  # fill_color's default wins
     assert _colour(Surface(f, fill_color=None, color=RED, checkerboard_colors=False, stroke_width=0)) == \
         srgb_to_linear(RED)
     assert _colour(Surface(f, fill_color=None, checkerboard_colors=False, stroke_width=0)) == srgb_to_linear(WHITE)
+
+
+@pytest.mark.parametrize("rgb, srgb", [(np.array([1, 0, 0]), (1 / 255, 0.0, 0.0)),
+                                       (np.array([255, 0, 0]), (1.0, 0.0, 0.0))])
+def test_the_colours_are_read_as_manim_parses_them(rgb, srgb):
+    # Mobject's and VMobject's ManimColor.parse: an array of integers is in 0-255
+    s = Surface(f, fill_color=None, color=rgb, checkerboard_colors=False, stroke_width=0)
+    assert _built(s) and _colour(s) == srgb_to_linear(srgb)
+    assert _colour(Surface(f, fill_color=rgb, checkerboard_colors=False, stroke_width=0)) == srgb_to_linear(srgb)
 
 
 def test_a_stroke_that_draws_nothing_builds():
@@ -169,18 +191,49 @@ def test_a_stroke_set_on_a_surface_is_refused_naming_the_setters_calls():
     assert scene.to_wire()
 
 
-def test_a_gradient_across_a_surfaces_faces_is_refused_naming_one_colour():
+def _two():
+    return Surface(f, resolution=(1, 2), checkerboard_colors=False, stroke_width=0)
+
+
+def test_a_gradient_that_gives_a_surfaces_faces_different_colours_is_refused_naming_one_colour():
     s = Surface(f, resolution=4, checkerboard_colors=False, stroke_width=0)
     e = _refused(lambda: s.set_color_by_gradient(RED, BLUE))
     assert f"`s.set_color('{RED.to_hex()}')`" in str(e) and "16 faces" in str(e)
-    def two():
-        return Surface(f, resolution=2, checkerboard_colors=False, stroke_width=0)
-
-    _refused(lambda: Group(two(), Square()).set_color_by_gradient(RED, BLUE))
-    _refused(lambda: two().animate.set_color_by_gradient(RED, BLUE))
+    assert f"`s.animate.set_color('{RED.to_hex()}')`" in str(e)
+    _refused(lambda: Group(_two(), Square()).set_color_by_gradient(RED, BLUE))
+    _refused(lambda: _two().animate.set_color_by_gradient(RED, BLUE))
     _refused(lambda: s.set_submobject_colors_by_gradient(RED, BLUE))
     s.set_color(RED.to_hex())  # the remedy, as named
     assert _built(s) and _colour(s) == srgb_to_linear(RED)
-    one = Surface(f, resolution=1, checkerboard_colors=False, stroke_width=0)  # one face: Manim's one colour
-    one.set_color_by_gradient(RED, BLUE)
-    assert _built(one)
+    s = Surface(f, resolution=4, checkerboard_colors=False, stroke_width=0)
+    (animated,) = re.findall(r"`(s\.animate\.set_color\('#[0-9A-Fa-f]{6}'\))`", str(e))
+    scene = _scene(s)
+    scene.timeline = eval(animated)  # the timeline's remedy, as printed
+    assert scene.to_wire()
+
+
+def test_a_gradient_that_gives_a_surfaces_faces_one_colour_paints_it():
+    # Manim spreads the gradient over the faces: where they all take one colour, so does the surface
+    s = Surface(f, resolution=4, checkerboard_colors=False, stroke_width=0)
+    s.set_color_by_gradient(RED, RED)
+    assert _built(s) and np.allclose(_colour(s), srgb_to_linear(RED))
+    s = _two()
+    s.set_color_by_gradient(RED, BLUE, RED)  # the two faces take the two red ends
+    assert _colour(s) == srgb_to_linear(RED)
+    one = Surface(f, resolution=1, checkerboard_colors=False, stroke_width=0)  # one face: Manim's one colour,
+    one.set_color_by_gradient(RED, BLUE)  # a gradient of one colour takes the last stop (`color_gradient`)
+    assert _built(one) and _colour(one) == srgb_to_linear(BLUE)
+    for stops in [(RED, RED), (RED, BLUE, RED)]:
+        s = _two()
+        scene = _scene(s)
+        scene.timeline = s.animate.set_color_by_gradient(*stops)
+        assert scene.to_wire()
+
+
+def test_a_gradient_spreads_over_a_surfaces_faces_as_manim_does():
+    # Manim's family counts the two faces: four members take RED, RED, GREEN, BLUE in turn
+    a, b = Square(), Square()
+    s = _two()
+    Group(s, a, b).set_color_by_gradient(RED, RED, GREEN, BLUE)
+    assert _colour(s) == srgb_to_linear(RED)
+    assert np.allclose(a.get_color(), GREEN) and np.allclose(b.get_color(), BLUE)
