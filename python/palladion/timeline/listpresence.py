@@ -65,7 +65,6 @@ presence's tree logic, `presence.py`, as before the model ran):
   stop, whatever the coverage table files it under (`FrameAnimation`'s one persisting
   frame is not a fresh empty `Mobject` at every move); a declaration (`introduces`, `removes`,
   `replaces`, `introduces_at_end`, `places`, `places_at_end`) written outside the SDK; a
-  Succession holding a Succession under a member; a
   layout call or a structural pose (an `.animate` that moves a member between
   containers); an item the model plays as Manim's base `Animation` that declares more
   than its subject on and off by its two flags; one the SDK draws as a replacement of its
@@ -880,9 +879,6 @@ def _unported(item) -> str | None:
     if isinstance(it, AnimationGroup):
         # its row's model class is `animation_of`'s branch by name (an empty group plays
         # `EmptyGroup`, at whose begin the model stops, as Manim raises)
-        if isinstance(it, Succession) and _holds_succession(it):
-            return ("a Succession holds a Succession under a member: the arm's port of nested set-ups waits for "
-                    "a recorded case")
         own = _own_presence(it, Succession if isinstance(it, Succession) else AnimationGroup)
         return f"{name} has presence of its own ({', '.join(sorted(own))})" if own else None
     model = SL.animation_of(it)
@@ -954,20 +950,6 @@ def _native_class(cls) -> bool:
 
     base = set(Animation.__mro__)
     return not any(sdk(c) for c in cls.__mro__ if c not in base)
-
-
-def _holds_succession(group) -> bool:
-    """Whether a Succession lies under any of `group`'s members."""
-    from .animation import played
-    from .composition import Succession
-
-    stack = [played(a) for a in group.animations]
-    while stack:
-        x = stack.pop()
-        if isinstance(x, Succession):
-            return True
-        stack.extend(played(a) for a in getattr(x, "animations", ()))
-    return False
 
 
 __all__ = ["MODEL", "TREE", "TREE_ONLY", "Step", "Verdicts", "table", "verdicts"]

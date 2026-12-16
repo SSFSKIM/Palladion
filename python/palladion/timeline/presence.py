@@ -574,9 +574,25 @@ class PresenceMixin:
             return id(s.play[0]) if s.play else id(s.item)
 
         later: dict = {}  # play -> the leaves a lagged group sets up at a frame of their own
+        framed: dict = {}  # play -> {id(the member a frame step sets up): its leaves}
         for s in model.steps:
             if s.kind == "frame":
-                later.setdefault(key_of(s), set()).update(id(x) for x in leaves([s.item]))
+                got = {id(x) for x in leaves([s.item])}
+                later.setdefault(key_of(s), set()).update(got)
+                framed.setdefault(key_of(s), {})[id(played(s.item))] = got
+
+        def set_up_at(s) -> list:
+            """The leaves a frame step sets up: those under its member, less what a Succession
+            under that member sets up at a frame of its own (a nested Succession's later
+            member) or leaves to its finish (`model.finish`)."""
+            own, below = framed.get(key_of(s), {}), set()
+            stack = [played(a) for a in getattr(played(s.item), "animations", ())]
+            while stack:
+                x = stack.pop()
+                below |= own.get(id(x), set())
+                stack.extend(played(a) for a in getattr(x, "animations", ()))
+            return [x for x in leaves([s.item]) if id(x) not in below and id(x) not in model.finish]
+
         replaced: list = []  # per step, the top nodes an open play draws through a node of its own
         current: dict = {}  # play -> the top nodes it replaces so far
         for s in model.steps:
@@ -584,11 +600,8 @@ class PresenceMixin:
             if s.kind == "begin":  # from each leaf's own set-up: the play's start, its frame, or its finish
                 current[key] = sources(x for x in leaves(s.play)
                                        if id(x) not in later.get(key, ()) and id(x) not in model.finish)
-            elif s.kind == "frame":
-                # every leaf under the member set up here: right only because a Succession
-                # holding a Succession is a stop (`listpresence._unported`), so no leaf under
-                # it has a set-up, or a finish, of its own
-                current.setdefault(key, set()).update(sources(leaves([s.item])))
+            elif s.kind == "frame":  # the leaves set up here, a nested Succession's later ones at their own
+                current.setdefault(key, set()).update(sources(set_up_at(s)))
             elif s.kind == "end":
                 current.pop(key, None)
                 # a leaf set up only in the finish draws through its morph from the end alone
