@@ -814,15 +814,25 @@ WHOLE_CHANGES = {
 }
 
 
+# changes the number's glyph slots do not serve (`tex/changing.py`), refused there before the copies are asked
+GLYPH_REFUSED = {"FadeToColor", "fade", "set_fill", "set_stroke"}
+
+
 @pytest.mark.parametrize("change", sorted(WHOLE_CHANGES))
 def test_a_still_following_number_changed_as_a_whole_builds(change):
     """The release's `set_value` restates the copy's own place, height-read size and style
     (numbers.py:296, :140, :308): each family of change made to the number as a whole draws
-    as the freeze (`c_number_<change>`: live and held agree)."""
+    as the freeze (`c_number_<change>`: live and held agree), so the copies refuse none of
+    them; those the number's glyph slots do not serve stay refused there."""
     assert apart(release()[f"c_number_{change}"]) <= 1e-9
     with _numbers():
         d, top, t = _following("DecimalNumber")
-        scene(top, t, timeline=Sequential(WHOLE_CHANGES[change](d))).to_wire()
+        s = scene(top, t, timeline=Sequential(WHOLE_CHANGES[change](d)))
+        if change in GLYPH_REFUSED:
+            with pytest.raises(NotImplementedError, match="animates the glyphs of <DecimalNumber>"):
+                s.to_wire()
+        else:
+            s.to_wire()
 
 
 def test_a_still_following_number_rotated_is_refused():
@@ -852,8 +862,8 @@ def _s06(cleared: bool, moving: bool = False, clock=None):
                  timeline=Sequential(c.animate(run_time=1).set_value(3.0), *before, Parallel(*play), Wait(1)))
 
 
-@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
-@pytest.mark.parametrize("cleared", [True, False], ids=["cleared", "running"])
+@pytest.mark.parametrize("cleared,clock", [(True, None), (False, None), (False, "manim")],
+                         ids=["cleared", "running", "running-manim"])  # no updater item on Manim's clock
 def test_a_still_following_number_morphed_builds(cleared, clock):
     """As the owner's scene writes it (its numbers' updaters cleared before the morph), the
     release draws the play as the freeze does (`c_number_*_s06_cleared`: live and held agree,
