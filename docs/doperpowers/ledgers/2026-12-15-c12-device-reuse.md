@@ -595,3 +595,54 @@ scatter work and raises group storage from 768 to 1,676 bytes. The
 diagnostic adds eight atomics per ticket and 32 bytes per view per
 report copy; strip it before considering timing. Compare on fresh
 raster as well before deciding whether to couple this to reuse.
+
+### Reuse compressed slices even when every picture changes
+
+**Advance a spatial lossless comparison, not a default.** At private
+`752c8def5`, the same 18 physics-order positions, all changed. Use
+`cpp/media/tests/sparse/SCREEN.md` there for the two required stages.
+The verified seed is FFV1 v3, 10×10 slices, CRCs, keyframes every six.
+For each six-frame part, replace all pictures of any slice touched by
+the Worker's original 64×4-cell proof. This keeps entropy history on
+the same side of the join until a keyframe. 17, 18 and 17 slices
+selected respectively; common 18-slice input layout for one encoder.
+Keep all other compressed slices including their headers and checksums.
+
+On validated software Vulkan the edited scene renders those **whole**
+slices directly. Stack the 192×108 slices vertically, then encode the
+result with stock ffmpeg after placing them back on black. The decoder
+probe at the prior pin needed 149,299,200 raw RGBA bytes; the edited
+job here consumes no prior raw pictures. The verifier still decodes
+everything. The first old-only join failed the decoded check at 0.
+With the replacements, both layouts passed: all packets unchanged
+across remux, tags, size, PTS and count checked, decoded hashes equal
+to the independent legacy dense redraw at every position, including
+when each of the three parts was decoded independently. Review clean.
+
+| Bytes | RGBA8 | NV12 |
+|---|---:|---:|
+| Seed file | 2,601,535 | 2,224,068 |
+| Full-frame edit input at the previous pin | 149,299,200 | 55,987,200 |
+| Actual new readback and atlas file, each | 26,873,856 | 10,077,696 |
+| Black-padded replacement file | 762,082 | 628,405 |
+| Copied packet payload | 1,972,334 | 1,744,101 |
+| Replaced packet payload | 598,523 | 467,558 |
+| Verified edit file | 2,571,671 | 2,212,481 |
+
+Trade: the edit's raw encoder input falls 82%, **but** new readback
+grows from 10,016 to 26,244 cells. The witness already gathered
+150,044 bytes; a second describe pass expands another 301,588 bytes
+of current snapshots and builds 413,341 segments instead of 299,543.
+This proof stages the atlas in a file, reads the compressed seed
+multiple times and holds whole packet streams. Stock ffmpeg still
+encodes a full-size picture including the black padding. The small
+intermediate muxer is specific to these trusted one-track test files.
+No inference about latency or delivery outside this comparison.
+
+Separate oracle-crop screen, same verified RGBA input: 2×2 touches
+every quadrant, **no** reuse. 6×6 needs 41,472,000 raw bytes; 10×10
+needs 26,873,856. Full edited re-encodes at these grids are 2,476,542,
+2,503,949 and 2,571,706 bytes respectively (ordinary segmented edit
+2,472,744). Joined payloads equal all 18 re-encoded packets at each
+grid. The comparison needs the same grid on both arms and the full
+cold job; the control with no spatial reuse must remain competitive.
