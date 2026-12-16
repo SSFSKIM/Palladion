@@ -2946,7 +2946,7 @@ class Compiler(PresenceMixin):
         p = getattr(type(node), prop)
         if len(node.clips(prop)) != len(recs):  # a clip this compile did not write
             return None
-        components = _values if exprs else _numbers
+        components = _components if exprs else _numbers
         value = components(node.base(prop), p.components)
         if value is None:
             return None
@@ -3623,7 +3623,7 @@ def _numbers(v, components: int) -> tuple[float, ...] | None:
     return tuple(out) if len(out) == components else None
 
 
-def _values(v, components: int) -> tuple | None:
+def _components(v, components: int) -> tuple | None:
     """A property's value as its components when each is a number or an expression (kept
     as it is; a constant one as its number), else None."""
     from palladion.expr import Expr

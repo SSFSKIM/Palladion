@@ -34,7 +34,7 @@ MECHANISMS = {
     "bake": "build-time bake: a Python function that cannot be traced is sampled once at build into a resource of the package (root I2, closure)",
     "tween": "property tweens: `mob.animate.<method>(...)`, a leaf of the timeline that takes a node from its value at that time to the state the method describes",
     "timeline": "the timeline: a tree of sequential and parallel groups anchored to narration cues, whose leaves are animations with Manim's default run times (root I1, I3)",
-    "morph": "the morph: `ReplacementTransform` and its kin with Manim's point correspondence, computed at build from static geometry; presence passes from the source node to the target",
+    "morph": "the morph: `ReplacementTransform` and its kin, their points aligned by Manim's rule, computed at build from static geometry (a morph of glyphs differs from Manim's between its ends: the `ReplacementTransform` row); presence passes from the source node to the target",
     "warp": "the pointwise map: a function of a point (and of progress) traced into an expression and applied to a path's control points as Manim applies it",
     "trim": "the path range: the visible stretch of a path by Manim's proportion of curves (arc length is opt-in)",
     "path": "the path API: Manim's point-building methods on a path node, which keep its curve segmentation; points may be expressions",

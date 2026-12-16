@@ -346,9 +346,9 @@ def _end_of(compiler, w, node, prop, exprs: bool = False):
     """The components `node.prop` holds once `w` ends, from those it finds (`held`) through
     `w`'s own clips, with those it finds; None for either where not known at compile. With
     `exprs`, a component may be an expression (`held`'s)."""
-    from palladion.timeline.compile import _numbers, _values
+    from palladion.timeline.compile import _components, _numbers
 
-    components = _values if exprs else _numbers
+    components = _components if exprs else _numbers
     k = getattr(type(node), prop).components
     found = compiler.held(node, prop, at=w, exprs=exprs)
     recs = [r for r in compiler.written.get((id(node), prop), ()) if r[0] is w or w in r[1]]
