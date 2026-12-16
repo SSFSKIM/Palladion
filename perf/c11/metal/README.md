@@ -6,7 +6,12 @@ on the edit, too little to recover its first-file cost of 142.05 ms.
 Do not extrapolate a break-even number of edits: there was exactly one.
 
 The [forecast](forecast.json) transferred the write-cache/redraw ratio
-from [the L4](../delivery.md) before the completed mini run. SHA-256
+from [the L4](../delivery.md). The project coordination log recorded
+the three ratios and digest at 15:19 UTC on 2026-12-16, **after** the
+aborted sitting below but before the 16:46 validation and 16:47 timing
+jobs. That chronology is operator-reported here: the forecast and
+results entered git together. The test verifies the contents, not the
+date, against SHA-256
 `ca8732e86236e426546bac99b2986648341f35b9b006a4009ae96c5b12fdad17`.
 The [compact record](transfer.json) retains both sets of takes and
 the original observation digests. Compare mirrored estimates through
