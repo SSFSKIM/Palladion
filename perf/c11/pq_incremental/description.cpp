@@ -95,7 +95,9 @@ struct Result {
               << ',' << c.gathered << ',' << c.full_prep
               << ',' << rows.strips << ',' << rows.sweeps << ',' << rows.total_sweeps
               << ',' << rows.emitted << ',' << packed_commands << ',' << workspace
-              << ',' << rows.temp << ',' << rank_bytes << '\n';
+              << ',' << rows.temp << ',' << rank_bytes
+              << ',' << c.outline_work << ',' << c.masks << ',' << c.mask_bytes
+              << ',' << c.mask_reads << ',' << c.mask_rows << ',' << c.mask_lost << ',' << c.refined << '\n';
   }
 };
 struct Manifest {
@@ -112,8 +114,8 @@ struct Trial {
   SupportBook automatic, prior;
   std::vector<Manifest> keys;
   std::optional<ir::Hash> previous;
-  Trial(unsigned height,unsigned n,size_t budget,bool check)
-      : w(height*16/9), h(height), pixels(check), direct(w,h,n,budget,16,true),
+  Trial(unsigned height,unsigned n,size_t budget,bool check,bool detail=false)
+      : w(height*16/9), h(height), pixels(check), direct(w,h,n,budget,16,true,1,false,detail),
         automatic(w,h,n,budget,16,true), prior(w,h,n,budget), keys(n) {}
 
   OverlayLists full(const Snapshot& s,const PathResource& get) const {
@@ -238,7 +240,8 @@ void heading() {
   std::cout << "pass,pos,description,ir,kind,variant,route,used,inspected,encoded,bytes,pointers,full,prior,"
                "draws,segments,grid,tiles,clears,boxes,seed_points,rehash,fingerprints,groups,comparisons,"
                "reads,probes,changed,overlaps,points,gathered,full_prep,"
-               "rows,sweeps,all_sweeps,emitted,packed,max_workspace,max_temp,max_rank\n";
+               "rows,sweeps,all_sweeps,emitted,packed,max_workspace,max_temp,max_rank,"
+               "outline_work,masks,mask_bytes,mask_reads,mask_rows,mask_lost,refined\n";
 }
 void controls(bool report) {
   auto a=fixture(0,1,false), pan=fixture(.001,1,false), stroke=fixture(0,2,false);
@@ -322,6 +325,39 @@ void controls(bool report) {
     for (auto& r:shifted_result) if (&r!=&shifted_result[Fresh])
       require(r.tiles && r.grid==r.tiles && r.clears && r.c.overlaps &&
               r.c.changed==3 && r.tiles<shifted_result[Fresh].tiles,"shift/clear assembly");
+    // A thin hollow panel shifts past a stationary interior paint.
+    // Neither the edge-free interior nor the interior paint is dirty.
+    auto ring=[](float dx) {
+      scene::DescriptionBuilder b;
+      scene::View v; v.frame_size={16,9}; b.view(v);
+      scene::Draw2 panel;
+      panel.geometry=scene::GeometryRef::generated(scene::make_path32(
+          {0,1,1,1,4,0,1,1,1,4},{{-7,-4},{7,-4},{7,4},{-7,4},
+                                  {-6.94f,-3.94f},{-6.94f,3.94f},{6.94f,3.94f},{6.94f,-3.94f}}));
+      panel.transform={1,0,0,1,dx,0};
+      panel.entity=49;
+      panel.color={1,0,0,1};
+      panel.opacity=1;
+      auto marker=panel;
+      marker.transform={.05f,0,0,.05f,0,0};
+      marker.entity=50;
+      b.overlay_step({panel,marker});
+      return b.finish();
+    };
+    auto before=ring(0), after=ring(.01f);
+    Trial hollow(1080,1,4096,true,true);
+    hollow.step(false,0,0,*before,get,{},get,false);
+    auto local=hollow.step(true,0,0,*after,get,[&]{return before;},get,false);
+    require(local[Direct].tiles && local[Direct].tiles<2000 && !local[Direct].c.overlaps,
+            "old box repainted hollow interior");
+    // The second base entry overwrites the first optional directory
+    // but neither primary witness. Fall back to the complete old box.
+    Trial tiny(1080,2,1248,false,true);
+    auto first_slot=tiny.step(false,0,0,*before,get,{},get,false);
+    auto second_slot=tiny.step(false,1,1,*after,get,{},get,false);
+    require(first_slot[Direct].c.masks && second_slot[Direct].c.stores,"mask pressure control");
+    auto evicted=tiny.step(true,0,0,*after,get,[&]{return before;},get,false);
+    require(evicted[Direct].c.mask_lost && evicted[Direct].tiles==8100,"overwritten masks used");
     std::cout << "description controls passed\n";
   }
 }
@@ -337,7 +373,8 @@ void run(int argc,char** argv) {
   auto original=std::make_unique<Source>(argv[5]);
   if (!count) count=int(original->opened->duration())-first;
   require(first>=0 && count>0 && int64_t(first)+count<=original->opened->duration(),"original range");
-  Trial trial(h,count,4194304,mode=="pixels");
+  auto option=std::getenv("PQ_ROW_SUPPORT");
+  Trial trial(h,count,4194304,mode=="pixels",option && !std::strcmp(option,"1"));
   heading();
   for (int i=0;i<count;++i) {
     auto f=original->describe(first+i);

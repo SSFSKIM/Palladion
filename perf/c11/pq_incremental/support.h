@@ -10,6 +10,7 @@ struct Charges {
            probes{}, changed{}, overlaps{}, points{}, gathered{}, attempted{};
   uint64_t extra{}, tests{}, details{}, rescued{};
   uint64_t full_prep{}, fingerprints{}, groups{}, old_expanded{}, outline_work{};
+  uint64_t masks{}, mask_bytes{}, mask_reads{}, mask_rows{}, mask_lost{}, refined{};
   const char* reason = "none";
 };
 
@@ -45,6 +46,8 @@ template<class Source> class BasicBook {
   unsigned floor;
   Box view;
   size_t capacity = 0, cursor = 0;
+  bool detailed;
+  size_t tail = 0;
   std::unique_ptr<Slot[]> slots;
   std::unique_ptr<uint32_t[]> slab;
 
@@ -184,11 +187,53 @@ template<class Source> class BasicBook {
     require(lists.steps.at(0).draws.size() == ids.size(), "subset expansion");
   }
 
+  // Base metadata grows forward exactly as before. Optional row masks
+  // grow backward and can be overwritten. A directory precedes ALL its
+  // rows, so checking its address against cursor protects the whole set.
+  void save_masks(unsigned begin,const DisplayList& list,Charges& c) {
+    const size_t n=list.draws.size(), grid=size_t(view.r)*view.b;
+    if (!n || tail<=cursor+n) return;
+    size_t remaining=tail-cursor-n;
+    const size_t stride=view.r<=32 ? 1 : 2;
+    std::vector<uint32_t> directory;
+    Outline outline;
+    const size_t start=tail;
+    size_t work=0;
+    for (size_t j=0;j<n;++j) {
+      auto q=unpack(slab[begin+j]);
+      size_t cells=size_t(q.r-q.l)*(q.b-q.t), words=stride*(q.b-q.t);
+      if (cells<grid/16 || words>remaining) continue;
+      auto kind=outline.scan(list.draws[j],q,view,work,8*grid);
+      if (kind==Outline::Exhausted) break;
+      if (kind!=Outline::Refine) continue;
+      size_t covered=0;
+      for (auto mask:outline.edges) covered+=std::popcount(mask);
+      if (covered+words>=cells) continue;
+      if (directory.empty()) directory.resize(n);
+      tail-=words;
+      remaining-=words;
+      directory[j]=uint32_t(tail);
+      size_t k=tail;
+      for (auto mask:outline.edges) {
+        slab[k++]=uint32_t(mask);
+        if (stride==2) slab[k++]=uint32_t(mask>>32);
+      }
+      ++c.masks;
+    }
+    c.outline_work+=work;
+    if (directory.empty()) return;
+    tail-=n;
+    std::copy(directory.begin(),directory.end(),slab.get()+tail);
+    slab[begin+n]|=uint32_t(tail)<<8;
+    c.mask_bytes=(start-tail)*4;
+  }
+
  public:
   BasicBook(unsigned w, unsigned h, unsigned n, size_t budget, unsigned block_size=0, bool fit=false, unsigned minimum=1,
-              bool secondary=false)
+              bool secondary=false, bool detail=false)
       : width(w), height(h), count(n), block_limit(block_size), adaptive(fit), exceptions(secondary), floor(minimum),
-        view{0,0,int(w/64),int(h/4)} {
+        view{0,0,int(w/64),int(h/4)}, detailed(detail) {
+    require(!detail || (!ir_source && budget <= (1u<<26)), "consumer mask capacity");
     require(!exceptions || floor==4, "supplement requires quartets");
     require(ir_source || (adaptive && floor==1 && !exceptions), "description requires adaptive groups");
     require(block_limit<=16 && (!adaptive || block_limit == 16) &&
@@ -196,11 +241,12 @@ template<class Source> class BasicBook {
     require(w && h && w%64 == 0 && h%4 == 0 && w <= 3840 && h <= 2160, "support extent");
     if (!n || budget/sizeof(Slot) < n) { count = 0; return; }
     capacity = std::min<size_t>((budget-size_t(n)*sizeof(Slot))/4,missing-1);
+    tail = capacity;
     slots = std::make_unique<Slot[]>(n);
     slab = std::make_unique_for_overwrite<uint32_t[]>(capacity);
   }
   size_t bytes() const { return size_t(count)*sizeof(Slot)+4*capacity; }
-  size_t used() const { return size_t(count)*sizeof(Slot)+4*cursor; }
+  size_t used() const { return bytes()-4*(tail>cursor ? tail-cursor : 0); }
   unsigned stride(unsigned i) const {
     if (!adaptive || i>=count || slots[i].begin == missing) return block_limit;
     return slab[slots[i].begin+slots[i].size] & 255u;
@@ -233,6 +279,7 @@ template<class Source> class BasicBook {
       put(header.view);
       put(header.tier1);
       for (unsigned j=0; j<size(s); j+=group) put(block(s,j,group,c));
+      if (detailed && group==1) save_masks(begin,list,c);
       if constexpr (ir_source) {
         if (exceptions && group==4 && words(group)<share)
           save_exceptions(s,begin,group,std::min(nblocks(size(s),4),(share-words(group))/10),c);
@@ -397,16 +444,31 @@ template<class Source> class BasicBook {
     Outline outline;
     bool refine = false;
     size_t work = 0;
-    auto mark = [&](Box q, const Draw* d=nullptr) {
+    const size_t directory=detailed ? slab[slot.begin+na]>>8 : 0;
+    if (directory && directory<cursor) ++c.mask_lost;
+    auto address = [&](unsigned j) -> size_t {
+      if (!directory || directory<cursor) return 0;
+      ++c.mask_reads;
+      return slab[directory+j];
+    };
+    auto load_row = [&](size_t pos,int r) -> uint64_t {
+      ++c.mask_rows;
+      if (view.r<=32) return slab[pos+r];
+      return slab[pos+2*r] | (uint64_t(slab[pos+2*r+1])<<32);
+    };
+    auto mark = [&](Box q, const Draw* d=nullptr,size_t pos=0) {
       if (d) {
-        auto result = outline.scan(*d,q,view,work,32*grid);
+        auto result = outline.scan(*d,q,view,work,detailed ? 8*grid : 32*grid);
         c.outline_work = work;
-        if (result != Outline::Refine) return false;
+        if (result != Outline::Refine) {
+          if (!detailed) return false;
+          d=nullptr;
+        } else ++c.refined;
       }
       for (int r=q.t; r<q.b; ++r) {
-        auto mask = d ? outline.edges[r-q.t] : bits(q);
         if (!budget) return false;
         --budget; ++c.probes;
+        auto mask = pos ? load_row(pos,r-q.t) : d ? outline.edges[r-q.t] : bits(q);
         cells += std::popcount(mask & ~rows[r]);
         if (cells > max_extent/4 || cells >= grid) return false;
         rows[r] |= mask;
@@ -424,13 +486,15 @@ template<class Source> class BasicBook {
         c.points += draw.path->points().size();
         if (pack(bounds(draw,view,64)) != pack(q) || !mark(q,&draw)) return refuse("old_budget");
         refine = true;
-      } else if (!mark(q)) return refuse("old_budget");
+      } else if (!mark(q,nullptr,address(j))) return refuse("old_budget");
     }
     c.changed += moved.size();
     expand(b,get,moved,out.moved,c);
     if (!moved.empty()) for (const auto& d : out.moved.steps.front().draws) {
       c.points += d.path->points().size();
-      if (!mark(bounds(d,view,64),refine ? &d : nullptr)) return refuse("new_budget");
+      auto q=bounds(d,view,64);
+      bool large=detailed && size_t(q.r-q.l)*(q.b-q.t)>=grid/16;
+      if (!mark(q,refine || large ? &d : nullptr)) return refuse("new_budget");
     }
     if (!cells) { c.reason = "same"; return out; }
     std::vector<unsigned> still;
@@ -440,11 +504,12 @@ template<class Source> class BasicBook {
       Box q = read(origin[j]);
       auto mask = bits(q);
       if (!mask || q.t == q.b) continue;
+      size_t pos=address(origin[j]);
       bool hit = false;
       for (int r=q.t; r<q.b; ++r) {
         if (!budget) return refuse("overlap_budget");
         --budget; ++c.probes;
-        if (rows[r] & mask) { hit = true; break; }
+        if ((rows[r] & mask) && (!pos || (rows[r] & load_row(pos,r-q.t)))) { hit = true; break; }
       }
       if (hit) still.push_back(j);
       else spared = true;

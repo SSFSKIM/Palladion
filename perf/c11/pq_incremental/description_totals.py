@@ -17,6 +17,7 @@ columns = ("shot pass variant positions legacy_differences ir_only ir_only_draws
            "ir_only_tiles used max_pointers").split() + routes + metrics
 assembly = "rows sweeps all_sweeps emitted packed".split()
 peaks = "max_workspace max_temp max_rank".split()
+detail = "outline_work masks mask_bytes mask_reads mask_rows mask_lost refined".split()
 
 
 def inputs(root, name):
@@ -81,6 +82,16 @@ def reduce_shot(root, label, name, first, count, grid, out, direct):
             check(route in routes)
             v = Counter({k:int(row[k]) for k in metrics+["used","pointers"]+(peaks if direct else [])})
             check(direct == ("rows" in row))
+            if "mask_bytes" in metrics:
+                check(v["outline_work"] <= 8*grid and v["mask_lost"] <= 1)
+                check(arm == "consumer" or not sum(v[k] for k in detail))
+                if cold:
+                    check(not v["mask_rows"] and not v["refined"])
+                    check(v["masks"] <= v["boxes"] and v["mask_bytes"] <= v["used"])
+                else:
+                    check(not v["mask_bytes"] and not v["masks"] and v["mask_rows"] <= v["probes"])
+            elif "mask_bytes" in row:
+                check(not any(int(row[k]) for k in detail))
             if direct:
                 check(v["grid"] == v["tiles"])
                 if route == "local":
@@ -157,10 +168,14 @@ if __name__ == "__main__":
     p.add_argument("--height", type=int, choices=(1080,2160), default=1080)
     p.add_argument("--positions", type=Path, help="new private gzip CSV for independent comparison")
     p.add_argument("--direct", action="store_true", help="check direct assembly; do not accept a dense local grid")
+    p.add_argument("--masks", action="store_true", help="include optional old row witnesses and charge outline work")
     args = p.parse_args()
     if args.direct:
         metrics.extend(assembly)
         columns.extend(assembly+peaks)
+    if args.masks:
+        metrics.extend(detail)
+        columns.extend(detail)
     print(*columns, sep="\t")
     with gzip.open(args.positions,"xt",newline="") if args.positions else nullcontext() as f:
         out = csv.writer(f) if f else None
