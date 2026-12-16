@@ -28,7 +28,9 @@ for the same reuse:
   than independent pictures. Reuse colour evaluations locally; building
   a persistent dictionary of joint tuples loses on the dense case.
   A [bounded channel table](channel.md) helps only with opaque states;
-  [whole-path streaming](front.md) loses on producer memory.
+  [whole-path streaming](front.md) loses on producer memory. A different
+  [source-curve order](cursor.md) recovers much of that cost at 1080p,
+  but concurrent fronts are still expensive at 320 wide.
 * [Actual strip observer](observe.md) — zero spills on six real positions.
   The [finite-slot experiment](finite.md) and [exact continuation](peel.md)
   characterize a risk under stress, not grounds for a production fork.
