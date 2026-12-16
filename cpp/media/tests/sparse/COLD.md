@@ -71,3 +71,38 @@ with one digest per draw describe the entire last interval independently
 of its own input source, so changing the capacity does not change the
 following comparison. The aligned coarser-grid result for a revision
 does not set a sufficient capacity for a first render.
+
+## Three original sequences
+
+The CPU study sources at `404522cf7` (actual build `15d7b3a65`) passed
+all 2,909 ordered keys and all support, clean-complement and selected
+program checks. Counts are positions, not intervals. The first six of
+each sequence are included. No external input data is committed.
+
+| Input | Full | Sparse | Clean | Holds | Recoveries / cells | Dense staged cells | Lag staged cells | Lag codec input cells |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Physics | 1,110 | 0 | 0 | 7 | 0 / 0 | 8,934,300 | 8,934,300 | 8,991,000 |
+| Illustration | 252 | 48 | 60 | 74 | 1 / 8,100 | 2,316,600 | 2,028,492 | 2,074,464 |
+| Recap | 150 | 756 | 533 | 663 | 13 / 9,468 | 6,285,600 | 1,182,996 | 1,350,432 |
+| All | 1,512 | 804 | 593 | 744 | 14 / 17,568 | 17,536,500 | 12,145,788 | 12,415,896 |
+
+Codec input would fall from 23,562,900 cells: 5,738,724 held cells
+and 5,408,280 nonhold cells removed. Only the latter count towards
+incremental readback savings; subtract 17,568 cells for lost staging.
+Modeled encoder submissions instead **rise** from 2,909 to 3,444.
+Staged segment charge falls from 78,585,730 to 65,982,375. The witness
+and support builds charged 1,317,476 group hashes, 2,564,441 points
+on the changed side, 56,467,562 for dense seeding, and 5,929,960
+gathered snapshot bytes. Matched boxes and measured changed boxes
+are carried without a second path walk. Peak used per book: 34,812 /
+479,520 / 68,544 bytes (not the two-book reservation or process peak).
+
+**Advance on the recap; always keep a cheap way out for motion.**
+At cap 46 the recap charges 22 full intervals solely for capacity.
+Cap 79 would change nothing, cap 96 or 113 projects 11,771,784
+total input cells. Physics is a real negative: 179 intervals exhausted
+the old-support budget, five changed every current draw, and one was
+the initial interval. More codec slots cannot address those refusals.
+Illustration fell back for all-changed on 41 intervals. Motion may
+still have repeatable pixels; this witness doesn't prove them. A
+blind always-on trial spends work even on every failed proof.
