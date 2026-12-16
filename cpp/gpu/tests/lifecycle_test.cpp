@@ -2058,6 +2058,7 @@ struct Return {
     uint64_t liveAfter = 0;  // device memory freed (a reclaim's, a release's): the device's live bytes after it
     bool device = false;     // returned only below the waiter's live bytes when it sampled (any root)
     bool rollback = false;   // a refused attempt's own memory given back (held and rolled back, or freed in one operation)
+    bool mark = false;       // a marked change under the root (gpu.h, "Release", "Room"): it calls admission tickets only
 };
 
 struct PShared {
@@ -2247,10 +2248,10 @@ public:
             };
             for (int i = 0; i < int(st_.size()); ++i)
                 if (st_[i].held) step({P::Resume, i});
-            // A waiter called and still holding its need retries, as its owner does (gpu.h, Admission::need): what its
-            // need keeps idle for it is its to take, and goes back when its frame is released.
+            // A waiter called retries, as its owner does (gpu.h, Budget::whenRoom): its retry may schedule the batch
+            // its room needs (gpu.h, "Release", "Room").
             for (int i = 0; i < int(st_.size()); ++i)
-                if (admits(i) && st_[i].need && st_[i].wait == Wait::None && (!st_[i].frame || st_[i].released) &&
+                if (admits(i) && st_[i].called && st_[i].wait == Wait::None && (!st_[i].frame || st_[i].released) &&
                     !st_[i].held)
                     step({P::Admit, i});
             for (int i = 0; i < int(st_.size()); ++i)
@@ -2373,7 +2374,7 @@ private:
         int heldOp = -1;
         std::thread th;
         Admission heldAnswer;
-        NeedHandle need;  // its waiting admission's need (Admission::need), presented by its next attempt
+        bool called = false;  // its waiting admission was called and has not retried since
         std::shared_ptr<std::atomic<bool>> heldDone = std::make_shared<std::atomic<bool>>(false);
         std::shared_ptr<ResidentRange> range;
         std::unique_ptr<ReadbackHold> hold;  // its readback chunk, held by its last submission's hook
@@ -2452,7 +2453,6 @@ private:
 
     void answer(int i, Admission a, int since) {
         St& s = st_[i];
-        s.need = std::move(a.need);  // held while it waits, as an owner does; empty once served or answered never
         if (a.frame) {
             s.frame = a.frame, s.released = false, s.finished = false, s.pending = 0;
             reached("an admission granted");
@@ -2475,7 +2475,8 @@ private:
     void admit(int i, bool hold, detail::Core::ParkPoint at = detail::Core::ParkPoint::Growth) {
         St& s = st_[i];
         s.neverOp = -1;
-        if (!hold) return answer(i, d().admit(budgetOf(i), reservation(i), std::move(s.need)), op_);
+        s.called = false;
+        if (!hold) return answer(i, d().admit(budgetOf(i), reservation(i)), op_);
         detail::Core& core = detail::coreOf(d());
         core.armPark(at);
         s.heldDone->store(false);
@@ -2484,8 +2485,8 @@ private:
         Admission* out = &s.heldAnswer;
         Budget* budget = &budgetOf(i);
         Device* dev = &d();
-        s.th = std::thread([dev, budget, r, out, done, need = std::move(s.need)]() mutable {
-            *out = dev->admit(*budget, r, std::move(need));
+        s.th = std::thread([dev, budget, r, out, done]() mutable {
+            *out = dev->admit(*budget, r);
             done->store(true);
         });
         bool parked = false;
@@ -2755,6 +2756,17 @@ private:
 
     // The calls made during the operation, judged by invariant (2).
     void settle() {
+        // The marked changes under each root since the last settle (gpu.h, "Release", "Room"): returns to the
+        // admission tickets under it, which are called by scope.
+        {
+            Budget* roots[] = {&d().frameBudget(), &d().residentBudget(), &d().derivedBudget(), &d().surfaceBudget()};
+            const Root names[] = {Root::Frame, Root::Resident, Root::Derived, Root::Surface};
+            for (int r = 0; r < 4; ++r) {
+                const uint64_t m = detail::roomMarks(d(), *roots[r]);
+                if (m != marks_[r]) returns_.push_back({op_, names[r], -1, 0, false, false, true});
+                marks_[r] = m;
+            }
+        }
         std::vector<std::pair<int, Call>> calls;
         {
             std::lock_guard<std::mutex> l(callsM_);
@@ -2767,9 +2779,10 @@ private:
                 return fail(who + "'s waiter was called with nothing waiting (a second call)", "(2) a waiter called twice");
             if (c != Call::Refused) {
                 const Root root = rootOf(i);
+                const bool admission = admits(i);
                 auto returned = [&](int after) {  // a return to it at an operation past `after`
                     for (const Return& r : returns_)
-                        if ((r.root == root || r.root == Root::All) && r.op > after &&
+                        if ((r.root == root || r.root == Root::All) && r.op > after && (!r.mark || admission) &&
                             (r.heldSince < 0 || r.heldSince < s.since) && (!r.device || r.liveAfter < s.liveAtSince))
                             return true;
                     return false;
@@ -2782,7 +2795,9 @@ private:
                 // most one call per actor with only rollbacks between real returns.
                 auto realReturn = [&](int after) {
                     for (const Return& r : returns_)
-                        if ((r.root == root || r.root == Root::All) && r.op > after && !r.rollback) return true;
+                        if ((r.root == root || r.root == Root::All) && r.op > after && !r.rollback &&
+                            (!r.mark || admission))
+                            return true;
                     return false;
                 };
                 if (s.lastCall < 0 || realReturn(s.lastCall)) s.byRollbacks = 0;
@@ -2800,6 +2815,7 @@ private:
             }
             if (c == Call::Refused) reached("a waiting growth refused");
             else if (op_ == dropOp_) reached("a waiter answered by a held chunk's drop");
+            if (c == Call::Room && admits(i)) s.called = true;
             s.wait = Wait::None;
         }
         circles();
@@ -2826,6 +2842,10 @@ private:
                     if (b < 0 && a.root != 0) continue;     // not under the frame root
                     // A finished frame's held chunk is memory held on the budget that its drop brings back: no circle.
                     if (st_[j].finished && st_[j].hold) any = true, all = false;
+                    // An admission held between its commit and its makes holds its reservation and progresses on its
+                    // own (gpu.h, "Release", "Room"): a holder that waits for no growth, so no circle.
+                    if (st_[j].held && st_[j].heldKind == St::Held::Admit && a.scratch + a.readback != 0)
+                        any = true, all = false;
                     if (!st_[j].frame || st_[j].finished || a.scratch + a.readback == 0) continue;
                     any = true;
                     all &= st_[j].wait == Wait::Growth && !st_[j].released;
@@ -2848,6 +2868,7 @@ private:
     int dropOp_ = -1;  // the operation that last dropped a hold after its frame's finish  // the finishing frame's budget's used bytes before its release or its delivery
     std::deque<int> pending_;
     std::vector<Return> returns_;
+    uint64_t marks_[4] = {};  // each root's marked changes at the last settle
     std::map<int, uint64_t> liveAt_;  // the device's live bytes as each operation began
     std::mutex callsM_;
     std::vector<std::pair<int, Call>> calls_;
@@ -3449,9 +3470,10 @@ TEST(Pressure, D3AnotherDevicesSurfaceAfterABusyOneIsNever) {
     holder.frame->release();
 }
 
-// D11: a chunk an admission made for itself and its retry left unused (it stopped at a busy surface) is room another
-// admission waits for at the pool's bound: that one is called.
-TEST(Pressure, D11AChunkItsMakerLeftUnusedAnswersAnotherWaiter) {
+// D11: an admission secures its surfaces at its commit, with its chunks (gpu.h, "Release", "Room"), so it cannot stop
+// at a busy surface after making a chunk and leave it unused: a call for that surface while A's chunk is being made
+// waits, A gets its frame, and B, waiting at the bound beside A's growing chunk, is called as A's frame goes.
+TEST(Pressure, D11AnAdmissionHoldsItsSurfaceWhileItsChunkIsMade) {
     DeviceOptions o;
     o.reclaimThread = false;
     o.budgets.frame = 64 * KiB;
@@ -3472,15 +3494,16 @@ TEST(Pressure, D11AChunkItsMakerLeftUnusedAnswersAnotherWaiter) {
     if (!b.frame && !b.never) d.frameBudget().whenRoom(b.roomEpoch, [&] { ++calls; });
     Reservation onlyX;
     onlyX.surfaces = {x[0]};
-    const Admission c = d.admit(d.frameBudget(), onlyX);  // X taken
+    const Admission c = d.admit(d.frameBudget(), onlyX);  // X is A's already
     core.releasePark(detail::Core::ParkPoint::Growth);
     th.join();
     ASSERT_TRUE(parked);
     ASSERT_FALSE(b.frame);
-    ASSERT_TRUE(c.frame);
-    EXPECT_FALSE(a.frame) << "A stops at busy X";
-    EXPECT_EQ(calls.load(), 1) << "B's retry takes the chunk A left idle, but B was not called";
-    c.frame->release();
+    EXPECT_FALSE(c.frame || c.never) << "X was A's from its commit: " << c.what;
+    ASSERT_TRUE(a.frame) << a.what;
+    EXPECT_EQ(calls.load(), 0) << "B was called with nothing back";
+    a.frame->release();
+    EXPECT_EQ(calls.load(), 1) << "A's frame went, and B was not called";
 }
 
 // D12's correction: another admission's rollback on the retire list is room that can come back. B (16 KiB of scratch,

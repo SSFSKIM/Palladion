@@ -176,6 +176,10 @@ struct Instruments {
     uint64_t heldBehindEarlierNs = 0, heldBehindEarlierMaxNs = 0;  // how long, summed and at most
     uint64_t hooks = 0, hookNs = 0, hookMaxNs = 0;
     uint64_t admissions = 0, admissionsWaited = 0;
+    // The frame pool's room (gpu.h, "Release", "Room"): admission tickets called; of the admissions that retried on
+    // such a call, those that waited again with no batch scheduled (the calls a targeted filter could spare); and the
+    // batches scheduled.
+    uint64_t ticketCalls = 0, waitsNothingScheduled = 0, batches = 0;
     // Entries of the device's lists walked over under its lock (waiting frames, a frame's recordings, budgets woken):
     // what a hold's work grows with, beyond what its call touches.
     uint64_t walkVisits = 0;
@@ -208,129 +212,102 @@ struct ResidencyStats {
 enum class MemKind : uint8_t { Scratch, Stream, Readback, Textures, Resident, Staging, Product, Surface };
 const char* memKindName(MemKind);
 
-// The frame pool's demand planner and its admission's decision (gpu.h, "Release", "Needs"): pure functions of one
-// root's state and its open needs, which the device runs (DeviceImpl::plan, takeChunk, admitOnce, admissionAnswer) and
-// the exhaustive model (tests/core_test.cpp) runs on its own states; neither decides anywhere else. H: the root's held
-// bytes less those whose free has started; I: its unclaimed idle bytes; L: its limit; a need's T: its whole rounded
-// demand. Nothing is protected: a need's matches decide only what it does not itself retire.
+// The frame pool's one decision (gpu.h, "Release", "Room"): a pure function of one root's pool and one whole request,
+// which the device runs for every admission and every placement (DeviceImpl::admitOnce, takeChunk) and the exhaustive
+// model (tests/core_test.cpp) runs on its own states; nothing else decides. It has no kind-specific branch: a kind is
+// only where the per-kind idle lookups (an exact chunk, the chunk a loan takes) look. Held: the root's physical bytes,
+// every chunk it holds (lent, idle, claimed by a call, reserved for a make, on its way to its free); retiring: of
+// those, the frees started; L: its limit.
 namespace needplan {
 // One unclaimed idle chunk: its shape and its age (larger: used more recently).
 struct Idle {
     MemKind kind = MemKind::Scratch;
     uint64_t bytes = 0, age = 0;
 };
-// One open need under the root.
-struct Demand {
-    uint64_t room = 0;       // bytes of room of any kind (a waiting growth's)
-    uint64_t parts[4] = {};  // chunks by kind (scratch, stream, readback, textures): their size class; 0: none
-    bool credit = true;      // its budget chain has credit for its incremental charge (a placement's is charged)
-    bool drives = false;     // armed by a real refusal until its projected fit first holds, or its owner's ticket sleeps
-};
-
-// ---- The planner's inputs: one builder, from the pool's state.
-// A chunk of the pool that no frame holds: idle, or claimed by a call that is out (made or taken for its retry).
-// `fresh`: idle, published unused by a call that made or took it for a retry; it is idle like any other.
-struct PoolChunk {
-    MemKind kind = MemKind::Scratch;
-    uint64_t bytes = 0, age = 0;
-    bool claimed = false, fresh = false;
-};
-// An open need's state: its demand, whether its chain has credit, and what makes it drive.
-struct NeedState {
-    uint64_t room = 0;
-    uint64_t parts[4] = {};
-    bool credit = true;
-    bool armed = false;     // a real refusal's batch, until its projected fit first holds
-    bool always = false;    // a waiting growth
-    bool sleeping = false;  // a registered ticket of its owner sleeps
-};
-struct Inputs {
-    std::vector<Demand> needs;  // in the order they opened
-    std::vector<Idle> idle;     // the unclaimed idle chunks; a need's matches are matches(need, idle)
-    std::vector<size_t> at;     // idle[i] is chunks[at[i]]
-    uint64_t H = 0, I = 0, L = 0;
-};
-Inputs inputs(uint64_t held, uint64_t retiring, uint64_t limit, const std::vector<PoolChunk>& chunks,
-              const std::vector<NeedState>& needs);
-
-uint64_t total(const Demand&);  // T
-// Its matches among `idle`: one exact chunk per part, the most recently used of that shape.
-std::vector<bool> matches(const Demand&, const std::vector<Idle>& idle);
-uint64_t missing(const Demand&, const std::vector<Idle>& idle);  // M: T less its matches
-// Eligible: credit, and (H - I) + T <= L. An ineligible need drives nothing.
-bool eligible(const Demand&, uint64_t H, uint64_t I, uint64_t L);
-bool fits(const Demand&, const std::vector<Idle>& idle, uint64_t H, uint64_t L);  // its projected fit: H + M <= L
-// The chunk need `d` retires next while it does not fit: not one of its matches; one that matches no other open need's
-// part first, then the least recently used. -1: none.
-long victim(size_t d, const std::vector<Demand>& needs, const std::vector<Idle>& idle);
-// The plan: each eligible driving need on its own, in order, retires victims while H + M > L, recomputing after each.
-// `victims`: indices into `in.idle`, in order; `fit[i]`: need i's projected fit holds in the plan's final state (all
-// victims gone), which disarms it.
-struct Plan {
-    std::vector<size_t> victims;
-    std::vector<bool> fit;
-};
-Plan plan(const Inputs& in);
-
-// ---- An admission's decision, real or dry: one function.
-// Per part, in kind order: an exact chunk of its shape (the call's own claim, else the most recent idle one); else
-// fresh memory under the bound (held + part <= L, held the real held bytes, each fresh part counted on); else, `loan`,
-// a chunk of its kind at least as large (the smallest); else the bound stops it. A fresh part the device does not give
-// (`deviceGives` clear: a dry answer to a wait the device refused, the device not having returned memory) stops it
-// too. The first obstacle in kind order is the answer's: Device or Bound. A real admission passes deviceGives set and
-// learns the device's answer by asking (a growth made outside the lock, or an allocation under it).
 enum class Step : uint8_t { None, Exact, Fresh, Loan };
-enum class Obstacle : uint8_t { None, Device, Bound };
-struct Decision {
-    Step step[4] = {};
-    Obstacle obstacle = Obstacle::None;
-    int at = -1;  // the part the obstacle stops at
+enum class Outcome : uint8_t {
+    Commit,  // every part has its step: exact idle chunks and loans are taken, fresh bytes reserved, all at once
+    Batch,   // no combination fits now; retiring `shortfall` idle bytes the request keeps none of would make one fit
+    Wait,    // neither: frees already started make the room, or what holds the room is not idle (a release's to free)
 };
-// `View`: hasExact(MemKind, bytes) and hasAtLeast(MemKind, bytes) over the chunks the admission may take.
+struct Plan {
+    Outcome outcome = Outcome::Wait;
+    Step step[4] = {};     // Commit and Batch: each part's step in the chosen combination
+    uint64_t keep[4] = {};  // its idle chunk's bytes, for an exact part or a loan (never a victim); 0: none
+    uint64_t fresh = 0;     // the combination's fresh bytes
+    uint64_t shortfall = 0;  // Batch: the idle bytes to send to their free (frees started counted as room)
+};
+// The whole request. Per part, in any combination: an exact idle chunk of its shape when there is one, else fresh
+// memory or (`loan`) the smallest idle chunk of its kind that holds it. A loan adds no physical bytes (the chunk is
+// held already) and keeps its whole chunk. Commit: some combination fits, held + fresh <= L, or makes nothing (a
+// limit lowered below the pool stops new chunks, not the reuse of held ones); of those, the fewest loans. Else, the
+// combinations whose fit retiring idle could make (eligible: the bytes not idle or kept, plus fresh, at most L:
+// reservable room counts lent, claimed and reserved chunks by their bytes and leaves idle and started frees out), each
+// with shortfall (held - retiring) + fresh - L: Wait when frees started cover one (shortfall <= 0); else Batch with
+// the least shortfall (then the fewest loans); Wait when none is eligible. `View`: hasExact(kind, bytes);
+// loanBytes(kind, bytes), the bytes of the chunk a loan would take (0: none); idleBytes().
 template <class View>
-Decision admission(const uint64_t parts[4], const View& v, uint64_t held, uint64_t L, bool loan, bool deviceGives) {
-    Decision d;
+Plan decide(const uint64_t parts[4], const View& v, uint64_t held, uint64_t retiring, uint64_t L, bool loan) {
+    bool exact[4] = {};
+    uint64_t loanB[4] = {}, kept = 0;
+    int opt[4], nopt = 0;  // the parts with a choice (fresh or loan)
     for (int k = 0; k < 4; ++k) {
         if (!parts[k]) continue;
-        const MemKind kind = MemKind(k);
-        if (v.hasExact(kind, parts[k])) {
-            d.step[k] = Step::Exact;
+        if (v.hasExact(MemKind(k), parts[k])) {
+            exact[k] = true, kept += parts[k];
             continue;
         }
-        if (held + parts[k] <= L) {
-            if (!deviceGives) return d.obstacle = Obstacle::Device, d.at = k, d;
-            d.step[k] = Step::Fresh;
-            held += parts[k];
-            continue;
-        }
-        if (loan && v.hasAtLeast(kind, parts[k])) {
-            d.step[k] = Step::Loan;
-            continue;
-        }
-        return d.obstacle = Obstacle::Bound, d.at = k, d;
+        if (loan) loanB[k] = v.loanBytes(MemKind(k), parts[k]);
+        if (loanB[k]) opt[nopt++] = k;
     }
-    return d;
-}
-// Every registration is answered. A sleeping admission ticket that stays (a ticket that does not stay is called) is
-// called anyway when the pool's bound stops it (`o`), whatever it registered under, unless the need it was registered
-// with is still open and states this request (`holdsNeed`; not so: none opened, its handle dropped, restated for
-// another request, or a later retry's other need, which this ticket does not drive) and the need
-// its retry would state would drive the plan now: eligible (credit, and (H - I) + T <= L) and its projected fit not
-// holding (H + M > L, M over `v`'s exact chunks). Its real retry opens that need, which drives. A projected fit that
-// holds already (started frees, or a growth in flight that the device may refuse) or an ineligible need is answered by
-// the room that comes back, not by a call; so a caller that drops its handle on every wait is called once per batch,
-// never in a loop.
-template <class View>
-bool callsAtBound(Obstacle o, bool holdsNeed, const uint64_t parts[4], bool credit, const View& v, uint64_t H,
-                  uint64_t I, uint64_t L) {
-    if (o != Obstacle::Bound || holdsNeed || !credit) return false;
-    uint64_t T = 0, M = 0;
-    for (int k = 0; k < 4; ++k) {
-        T += parts[k];
-        if (parts[k] && !v.hasExact(MemKind(k), parts[k])) M += parts[k];
+    auto build = [&](unsigned mask, Outcome o) {
+        Plan p;
+        p.outcome = o;
+        for (int k = 0; k < 4; ++k) {
+            if (!parts[k]) continue;
+            if (exact[k]) p.step[k] = Step::Exact, p.keep[k] = parts[k];
+            else p.step[k] = Step::Fresh;
+        }
+        for (int i = 0; i < nopt; ++i)
+            if (mask & (1u << i)) p.step[opt[i]] = Step::Loan, p.keep[opt[i]] = loanB[opt[i]];
+        for (int k = 0; k < 4; ++k) p.fresh += p.step[k] == Step::Fresh ? parts[k] : 0;
+        return p;
+    };
+    const uint64_t projected = held - std::min(held, retiring);
+    const uint64_t idle = v.idleBytes();
+    long commit = -1, batch = -1;
+    uint64_t best = 0;
+    bool covered = false;
+    for (unsigned mask = 0; mask < (1u << nopt); ++mask) {
+        uint64_t fresh = 0, keep = kept;
+        for (int k = 0; k < 4; ++k)
+            if (parts[k] && !exact[k]) fresh += parts[k];
+        for (int i = 0; i < nopt; ++i)
+            if (mask & (1u << i)) fresh -= parts[opt[i]], keep += loanB[opt[i]];
+        const int loans = __builtin_popcount(mask);
+        if (!fresh || held + fresh <= L) {  // nothing new: what it takes is held already, whatever the bound
+            if (commit < 0 || loans < __builtin_popcount(unsigned(commit))) commit = long(mask);
+            continue;
+        }
+        if (projected + fresh <= L) {
+            covered = true;
+            continue;
+        }
+        const uint64_t evictable = idle > keep ? idle - keep : 0;
+        if (projected - std::min(projected, evictable) + fresh > L) continue;  // not eligible
+        const uint64_t s = projected + fresh - L;
+        if (batch < 0 || s < best || (s == best && loans < __builtin_popcount(unsigned(batch))))
+            batch = long(mask), best = s;
     }
-    return (H > I ? H - I : 0) + T <= L && H + M > L;
+    if (commit >= 0) return build(unsigned(commit), Outcome::Commit);
+    if (covered || batch < 0) return build(0, Outcome::Wait);
+    Plan p = build(unsigned(batch), Outcome::Batch);
+    p.shortfall = best;
+    return p;
 }
+// A batch's victims: idle chunks, the least recently used first, until their bytes reach the plan's shortfall; never a
+// chunk the plan keeps (per kept part, the most recent idle chunk of the kept shape). Indices into `idle`.
+std::vector<size_t> victims(const Plan& p, const std::vector<Idle>& idle);
 // A View over a list of idle chunks (the model's).
 struct IdleView {
     const std::vector<Idle>& idle;
@@ -339,10 +316,16 @@ struct IdleView {
             if (c.kind == k && c.bytes == b) return true;
         return false;
     }
-    bool hasAtLeast(MemKind k, uint64_t b) const {
+    uint64_t loanBytes(MemKind k, uint64_t b) const {
+        uint64_t best = 0;
         for (const Idle& c : idle)
-            if (c.kind == k && c.bytes >= b) return true;
-        return false;
+            if (c.kind == k && c.bytes > b && (!best || c.bytes < best)) best = c.bytes;
+        return best;
+    }
+    uint64_t idleBytes() const {
+        uint64_t t = 0;
+        for (const Idle& c : idle) t += c.bytes;
+        return t;
     }
 };
 }  // namespace needplan
@@ -734,30 +717,21 @@ void noteRefusal(std::string why, bool memory = false);
 std::string takeRefusal(bool* memory = nullptr);
 // Testing: the readers of carried slots a frame retains (its kept slots' and its live recordings' bindings').
 size_t retainedReaders(Frame&);
-// Testing (the frame pool's need cases and the interleaving check, tests/core_test.cpp): a root's frame pool as the
-// layer sees it under its lock. `retiring`: its chunks whose free has started (the reclaim step frees them; counted as
-// returned). A need: its owner's id (0: one the layer keeps without an owner), and either a chunk of `kind` and
-// `bytes` or, `room`, that many bytes of room under the bound.
+// Testing (the frame pool's room cases, tests/core_test.cpp): a root's frame pool as the layer sees it under its
+// lock. `retiring`: its chunks whose free has started (the reclaim step frees them; counted as returned room by the
+// decision). `growing`: chunks reserved and not yet made.
 struct PoolChunkView {
     MemKind kind = MemKind::Scratch;
     uint64_t bytes = 0, id = 0;
 };
-struct PoolNeedView {
-    uint64_t owner = 0;
-    bool room = false;
-    MemKind kind = MemKind::Scratch;
-    uint64_t bytes = 0;
-};
 struct PoolView {
-    uint64_t limit = 0, held = 0, retiring = 0;
+    uint64_t limit = 0, held = 0, retiring = 0, growing = 0;
     std::vector<PoolChunkView> idle, claimed, retiringChunks;
-    std::vector<PoolNeedView> needs;
 };
 PoolView poolView(Device&, Budget& root);
-// Testing: the owner id of a refused admission's need (0: none), as poolView names it.
-uint64_t needOwner(const Admission&);
-// Testing: an admission that presents what `previous` returned (its need), as the frame loop's retry does.
-Admission admitPresenting(Device&, Budget&, const Reservation&, Admission& previous);
+// Testing: the marked changes under a budget's root so far (gpu.h, "Release", "Room"), which call its admission
+// tickets.
+uint64_t roomMarks(Device&, Budget&);
 // Testing: how many credits that made room this thread has made, on any device.
 uint64_t creditsOnThisThread();
 // Testing: whether any thread holds the device's lock (no callback of the layer runs under it), asked from another

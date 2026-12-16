@@ -388,33 +388,39 @@ public:
     // Changes the limit, under the device's lock, from any thread (an owner's call). Raising it is a real return: every
     // waiter under the root whose retry now gets further is answered, as a release answers it. Lowering it revokes
     // nothing held: what is charged stays charged, and new charges are refused, or wait, until the use under it is
-    // within the new limit; an admission waiting under it whose reservation is larger than the new limit can never fit
-    // and is answered never, as a growth waiting under it that is larger is refused, as Frame::grow refuses one at once.
-    // A root's frame pool is bounded by its root's limit: lowered below what the pool holds, its idle chunks beyond are
-    // freed by the reclaim step (pressure), and no new chunk is made until the pool is within it. No priority among
-    // sibling budgets follows from it: whoever retries first after a return is served first, as before.
+    // within the new limit; it is a marked change all the same, so an admission waiting under it is called, and its
+    // retry, if its reservation is larger than the new limit can ever hold, is answered never, as a growth waiting under
+    // it that is larger is refused, as Frame::grow refuses one at once. A root's frame pool is bounded by its root's
+    // limit: lowered below what the pool holds, its idle chunks beyond are freed by the reclaim step (pressure), and no
+    // new chunk is made until the pool is within it, an admission's chunk not yet begun included (the admission is
+    // undone and waits). No priority among sibling budgets follows from it: whoever retries first after a return is
+    // served first, as before.
     virtual void setLimit(uint64_t bytes) = 0;
     // A child whose use also counts against this budget, of at most `limit` bytes.
     virtual Budget* child(std::string name, uint64_t limit) = 0;
     // Counts the real returns under this budget's root: memory returned to it or to any budget under the same root,
-    // device memory the backend released, a surface freed. A rollback of a caller's own reservation is none. It only
-    // grows. Opaque: a caller only passes it back to whenRoom.
+    // device memory the backend released (a frame-pool free completing among it), a surface freed, a limit raised, and
+    // a reservation released without a commit (a call refused by the device, or undone by a lowered limit) that some
+    // call under the root was refused beside while it was held. A rollback no other call was refused beside, a
+    // caller's own among them, is none. It only grows. Opaque: a caller only passes it back to whenRoom.
     virtual uint64_t roomEpoch() const = 0;
     // Waiting after a refusal. `since` is the refusal's ticket: Admission::roomEpoch, or the refused range's, product's
-    // or staged copy's roomEpoch(), or the surface creation's ticket. With it, `fn` is called once, when what refused
-    // the call has changed so that its retry gets further (its budget has room, its surface is free, the pool or the
-    // device has the memory its parts need), or when nothing outstanding can change its answer (an admission's retry
-    // then answers never); not on a rollback, the caller's own refusal or another root's change. Every
-    // registration is answered. An admission's ticket that the pool's bound stops, whatever it was refused for, is
-    // called at exactly the moments a live need for its request would begin driving the pool (Release, "Needs": it is
-    // eligible, and its projected fit fails with the frees already started counted out), unless the need it was
-    // registered with is still open and states this request, compared by identity (that need drives for it; another
-    // need of the owner's for the same request, such as a later retry's, is dormant for this ticket); otherwise the
-    // room that comes back answers it. The retry states the need. A call means "retry now" and consumes the ticket; a
-    // spurious one is allowed: a retry refused again waits again with a new ticket. A bare roomEpoch()
-    // read before the attempt is called on any real return under the root since it was read. A ticket the layer no
-    // longer keeps a record of (many refusals came since), or passed to another root's budget, is called at once: its
-    // retry leaves a fresh one. Each wait registered with one ticket is answered. Either way: before this
+    // or staged copy's roomEpoch(), or the surface creation's ticket. With it, `fn` is called once. An admission's
+    // ticket is called by scope, not by judgement (Release, "Room"): on the first marked change under its root since
+    // its refusal (a real return, or a reservation released, a chunk going idle, a free completed, the limit lowered, a
+    // growth that stops waiting), whatever its request, so no ticket is missed whoever holds what. A ticket the device
+    // refused is called only when the device holds less than when it refused (a completed free included), when memory
+    // comes back to the root (a credit), or when nothing under the root can come back (its retry then answers never):
+    // never on another call's rollback or its own. A creation's ticket is
+    // called when its retry gets further (its budget has room, its surface is free, the device has given memory back).
+    // Neither is called on another root's change. A call means "retry now" and consumes the ticket; a spurious one is
+    // allowed: a retry refused again waits again with a new ticket. A bare roomEpoch() read before the attempt is
+    // called on any real return under the root since it was read. A ticket the layer no longer keeps a record of
+    // (many refusals came since), or passed to another root's budget, is called at once: its retry leaves a fresh one.
+    // Each wait registered with one ticket is answered. A wait the device refused is the one exception to "every
+    // registration is answered": memory the device gets back from outside the layer (another process's, the driver's
+    // own) is no marked change, so its retry comes on the next marked change or at the owner's pace, never on that
+    // lift alone. Either way: before this
     // call returns, on the calling thread, when that is so already (so a release between the refusal and this call is
     // never missed); else on the thread whose call made it so (the completer's, or an owner's whose list end, drop,
     // resize or release gave it back), before that call returns. Never under the layer's lock, so never under a mutex
@@ -589,31 +595,48 @@ public:
 // device's reclaim thread, once no frame has been in flight for DeviceOptions::reclaimIdleMs (an idle point, judged by
 // time, never by a count of submissions), it frees what is retired and trims the pools to a floor of 16 MiB of idle
 // memory each (the most recently used stays), so a burst's surplus is not released into the frames that follow it.
-// At the bound an admission takes an idle chunk of its kind that is larger, else it waits for room as for any budget.
-// A refusal frees nothing on the refused thread: the reclaim step frees idle memory, each such free counted, and the
-// room it makes wakes every waiter. A device with no reclaim thread makes progress by Device::reclaim, which its owner
-// calls when an admission says "wait" and none of its frames is in flight.
-// Needs. What a refused request asks of a frame pool is a need, open while its owner holds it and closed only through
-// it: an admission that waits (for any cause; an initial refusal by the device opens none, and a retry that carries a
-// need and is refused by the device restates it, never included), owned by the handle it returns (Admission::need),
-// restated in place by a differing retry (a ticket stopped at the pool's bound whose own need is no longer open, or
-// states another request, is called when a need for its request would drive: Budget::whenRoom; its retry opens it); a
-// record-time placement refused at the pool's bound, owned by the refused recording; a stream region refused there,
-// owned by its frame until a later region is placed; and a waiting growth's room, owned by its frame while it waits. A staged copy asks no pool for anything, so its refusal opens none.
-// Nothing is protected, assigned or earmarked: no chunk belongs to a need, and the pool keeps no order among siblings
-// (who may overtake whom is the caller's to gate). At every change under a root (held bytes, idle chunks, its limit, a
-// budget's credit, its needs, a ticket registered), before any callback, the device plans: with H its held bytes less
-// those whose free has started, I its unclaimed idle bytes, L its limit and T a need's whole rounded demand, a need is
-// eligible when its budget chain has credit for its incremental charge and (H - I) + T <= L; each eligible need that
-// drives, on its own, while H + M > L (M: T less one exact idle match per part), sends to its free an idle chunk that
-// is not one of its matches, one that matches no other need's part first, then the least recently used. A need drives
-// from a real refusal until its projected fit first holds (one batch per refusal), and beyond that only while a
-// registered ticket of its owner sleeps (Budget::whenRoom, late registration included); a waiting growth drives while
-// it waits. No free makes any need's H + M rise, so the plan cannot cycle; a grant rests on real held bytes only, so a
-// started free's room is the pool's once the reclaim step completes it (the room it makes wakes the waiters). Other
-// reasons to free are separate: a lowered limit's excess (Budget::setLimit), the device's own refusals (a chunk, a
-// range, a product, a surface, a staged copy's memory: pressure on every pool, spent by the next step, which frees
-// every pool's idle chunks and the idle staging and kept ranges), and the idle point's trim past the floor.
+// A refusal frees nothing on the refused thread, but for the batch it schedules (Room): the reclaim step frees, each
+// free counted, and the room it makes wakes the waiters. A device with no reclaim thread makes progress by
+// Device::reclaim, which its owner calls when an admission says "wait" and none of its frames is in flight.
+// Room. One rule decides a frame pool's room, for a whole request (an admission's parts, or a placement's one chunk),
+// under the device's lock. With `held` the pool's physical bytes (every chunk lent to a frame, idle, taken by a call,
+// reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit:
+// each part takes an exact idle chunk of its shape when there is one, else fresh memory, else (Reservation::noLoan
+// clear) the smallest larger idle chunk of its kind, lent. Commit when some combination fits, held + fresh <= L (the
+// fewest loans first). Else Batch when retiring idle chunks it keeps none of could make one fit (its bytes neither
+// idle nor kept, plus its fresh bytes, within L) and the frees already started do not: it sends exactly the
+// shortfall to their free, the least recently used first, and returns holding nothing. Else Wait.
+// A commit is atomic: under the hold that decided it, the call takes its exact chunks and loans, counts all its fresh
+// bytes in `held` (one reservation, for one call), charges its budget chain and holds its surfaces; only the makes
+// are left, outside the lock, no room returned between them. Only the device refusing a make, or a limit lowered
+// below the pool before a make begins, undoes it: what it took goes back idle, what it made goes to its free once,
+// its charge and surfaces go back, and the change is marked for others; its own wait on the device counts its own
+// rollback out. Nothing is protected, assigned or earmarked, and no waiter holds or frees anything. Chunks go to
+// their free for four reasons only: a batch's shortfall; a lowered limit's excess (Budget::setLimit); the device's
+// refusals (pressure on every pool, spent by the next step, which frees every pool's idle chunks and the idle
+// staging and kept ranges); and the idle point's trim past the floor.
+// Tickets are called by scope: each marked change under a root (a credit; a reservation released without a commit;
+// a chunk lent, taken or being made going idle or back; a free completed; device memory released; the limit changed; a
+// surface freed; a growth that stops waiting) calls every admission ticket under it (Budget::whenRoom). What takes
+// room is not marked (a commit, a placement's reservation, a growth granted, a free started): it returns none.
+// A call the device refuses (a make after its commit) is rolled back, and then:
+//  - it is refused for good (never) when no live memory fell and no credit moved during the call (from its commit to
+//    its refusal; its own made bytes counted out, and a reservation released without a commit is no credit), and
+//    nothing held, idle or being made in its scope can come back;
+//  - otherwise it waits on a device ticket, which is called on the complement's three triggers only: the device holds
+//    less than at the refusal (a completed free included), memory comes back to the root (a credit), or nothing under
+//    the root can come back (its retry then answers never). Never on another call's rollback, so calls that a device
+//    giving nothing more refuses end in never rather than calling each other.
+// Memory the device gets back from outside the layer (another process's, the driver's own) is none of these: such a
+// wait retries on those changes or at its owner's pace, never on that lift alone (a signal for it is L2's follow-up).
+// Progress: with finitely many arrivals, retries made when called, makes that complete and reclaim steps that run, a
+// retry that neither commits nor meets an external change (an arrival, a frame's release, a device refusal's
+// rollback, a limit or credit change) either schedules a batch, which strictly consumes idle chunks and leaves the
+// request's bytes that are not idle as they were, or waits with nothing scheduled, which spends only its call; so the
+// pool cannot cycle without a commit. What can still block a request is a closed list: its chain's credit, physical
+// bytes that are not idle (lent, taken, reserved), a busy surface, a waiting growth that comes first, the device's
+// refusal. First retry wins: the pool keeps no order among waiters, and who may overtake whom, and starvation under
+// endless arrivals, are the caller's policy to gate.
 // This is what bounds depth in flight on a slow GPU: a frame that does not fit waits.
 //
 // Inside a frame, a recording's slots take the frame's memory, each its own: the layer never puts two slots of a graph
@@ -638,10 +661,10 @@ constexpr size_t kFrameKinds = 4;
 struct Reservation {
     uint64_t scratch = 0, stream = 0, readback = 0, textures = 0;
     std::vector<std::shared_ptr<Surface>> surfaces;  // the surfaces the frame ends in
-    // An admission that takes an exact idle chunk or fresh memory for each part, never a larger idle chunk lent at the
-    // pool's bound (its wait's dry answer keeps the same rule). For a replay after an unwind a sibling's refusal caused:
-    // a unit replayed first that borrowed the chunk its sibling's room needs would borrow it again (gpu.h, "Release",
-    // "Needs"). The pool keeps no state for it.
+    // An admission that takes an exact idle chunk or fresh memory for each part, never a larger idle chunk lent (its
+    // batch's shortfall keeps the same rule: Release, "Room"). For a replay after an unwind a sibling's refusal caused:
+    // a unit replayed first that borrowed the chunk its sibling's room needs would borrow it again. The pool keeps no
+    // state for it.
     bool noLoan = false;
     uint64_t total() const { return scratch + stream + readback + textures; }
 };
@@ -702,31 +725,6 @@ public:
     virtual void release() = 0;
 };
 
-namespace detail {
-struct NeedRec;
-struct NeedAccess;
-}  // namespace detail
-
-// The open need of a refused admission's owner under one budget (Release, "Needs"): opaque and move-only. While it
-// lives the need is open; dropping it withdraws the need. The owner presents it to its retry's admission (Device::admit)
-// on the same budget, with any reservation: served, the admission consumes it; refused by the pool's bound or by the
-// device, a wait or never, the need now states that refusal's kinds and sizes, in place, and comes back in the answer;
-// refused otherwise, it comes back as it was. Presented on another budget, the admission is refused for good by name
-// and gives it back unchanged. A truthy handle always means an open need.
-class NeedHandle {
-public:
-    NeedHandle() = default;
-    NeedHandle(NeedHandle&&) noexcept = default;
-    NeedHandle& operator=(NeedHandle&&) noexcept = default;
-    NeedHandle(const NeedHandle&) = delete;
-    NeedHandle& operator=(const NeedHandle&) = delete;
-    explicit operator bool() const { return rec_ != nullptr; }
-
-private:
-    friend struct detail::NeedAccess;
-    std::shared_ptr<detail::NeedRec> rec_;
-};
-
 struct Admission {
     // Null: wait (Budget::whenRoom), or never (`never`, with `what`). A wait with a non-empty `what` is the device
     // refusing memory the budget had room for: `what` names the refusal, and whenRoom calls back when memory under the
@@ -735,9 +733,6 @@ struct Admission {
     bool never = false;
     std::string what;
     uint64_t roomEpoch = 0;  // a wait's ticket: what it passes to whenRoom
-    // A refusal that opens or keeps the owner's need (Release, "Needs"): the one presented if any, which every refusal
-    // gives back. Empty on a served admission and on a refusal that opens none. Truthy: an open need.
-    NeedHandle need;
 };
 
 // The reservation one graph needs where it is the whole frame: each slot as a frame places it, rounded up to 256 bytes
@@ -1304,7 +1299,7 @@ struct SegmentRef {
 //    the call (a staging, kept or retired free the device holds is counted by no figure).
 struct Reclaimed {
     bool allowed = false;   // false: refused on a frame-path thread (an incident counted), nothing done
-    bool pressure = false;  // it newly started a qualifying free: a driving need's, a lowered limit's, the device's
+    bool pressure = false;  // it newly started a qualifying free: a batch's, a lowered limit's, the device's
     uint64_t frameBytes[kFrameKinds] = {};     // frame-pool chunks released, every root's, by FrameKind
     uint64_t frameChunks = 0;                  // how many
     uint64_t deferredBytes[kFrameKinds] = {};  // frame-pool chunks whose release waits for a serial, by FrameKind
@@ -1343,9 +1338,8 @@ public:
     virtual Budget& frameBudget() = 0;
     virtual Budget& surfaceBudget() = 0;
 
-    // Admission (above). Never blocks. `need`: the handle a refused admission of the same owner returned
-    // (Admission::need), presented by its retry.
-    virtual Admission admit(Budget&, const Reservation&, NeedHandle need = {}) = 0;
+    // Admission (above). Never blocks.
+    virtual Admission admit(Budget&, const Reservation&) = 0;
     // What the layer charges, as figures computed before asking, so that an owner judges fit, victims and waits by the
     // layer's own rule. Each is pure: it takes no lock, reads no budget, and may be called from any thread. Each
     // saturates at UINT64_MAX rather than wrapping, and admission and growth refuse such a figure as larger than the
@@ -1459,8 +1453,8 @@ public:
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) = 0;
 
     // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, and idle memory beyond the
-    // pools' floors is freed when no frame is in flight; what the plan sent to its free (Release, "Needs"), whatever
-    // the floor; and on a device's refusal every pool's idle chunks, and staging memory too. For an owner whose device has no reclaim thread
+    // pools' floors is freed when no frame is in flight; what a batch or a lowered limit sent to its free (Release,
+    // "Room"), whatever the floor; and on a device's refusal every pool's idle chunks, and staging memory too. For an owner whose device has no reclaim thread
     // (DeviceOptions::reclaimThread false): it calls this when an admission says "wait" and none of its frames is in
     // flight. Called on a thread that is recording, committing, submitting or delivering (inside a hook), it is
     // refused: not allowed, nothing done, and an error counted. What it answers is Reclaimed.
