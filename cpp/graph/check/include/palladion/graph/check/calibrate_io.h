@@ -8,7 +8,7 @@
 // Format (version 3), one record a line, fields `key=value` between single spaces:
 //   palladion-calibration-artifact 3             first (writers write 3; 1, 2 and 3 read)
 //   # ...                                       comments (ignored)
-//   run run_id=<s> device_class=<class|na>      once, before any spec or point: every spec's and every point's
+//   run run_id=<s> device_class=<class|na> publish=<s>   v3 binds the publishable fit (the first named spec)
 //   spec name=<s> hash=<16 hex> terms=<s,...> dispatches=<n> headroom=<%.17g> run_id=<s> device_class=<class|na>
 //        min_passes=<n>                         one or more; hash is calibration_spec_hash of the spec
 //   point index=<i> run_id=<s> <every SweepPoint field by its own name>   indices 0, 1, ... in calibrate_cost's order
@@ -23,7 +23,7 @@
 // owes that check. The chain verdict may arrive from another job. Both carry digest=blake3:<64 lowercase hex>
 // over all original bytes through the end newline (including comments) and row=blake3:<64 lowercase hex> over
 // the lowered prices and dispatch count (calibration_row_digest). This detects accidental edits and mix-ups,
-// not forgery. Only typed records count. Post-seal notes are informational even if they say a check passed.
+// not forgery. Only typed records count in v3. Post-seal notes are informational even if they say a check passed.
 // A string is percent-escaped (%XX for a byte at or below a space, at or above 0x7f, or one of `%=,:;`); a list is
 // comma-separated; `columns` is `name:value,...`; `chunk_columns` is a chunk's columns comma-separated, `;` between
 // chunks; an absent optional is `na`; booleans 0 and 1; granularity `node` or `pass`; a class gpu::className's. Every
@@ -52,11 +52,14 @@ inline constexpr int kCalibrationArtifactVersion = 3;
 /// graph-calibrate-refit --status <artifact> prints one line: status=<lowercase-state> reason=<percent-escaped>.
 /// Its exit code is the state: 0 calibrated, 2 unreadable, 3 refused, 4 pending, 5 legacy (v1/v2 carry no
 /// verdict and never read as calibrated; the accepted v2 filter row was accepted by ruling), 6 chain-owed.
-/// Require 0 to consume a checked row. The normal numerical refit retains v1/v2 behaviour; 1 is spec mismatch.
+/// A valid v3 prefix is pending even before end; only sealed sweeps can refit. Legacy includes guard refusals
+/// (with the reason); v1/v2 numerical refits retain the historical pending/failed note veto. Require 0 to
+/// consume a checked row. In a normal refit 1 is spec mismatch and 3 is a guard or preflight refusal.
 enum class CalibrationState { Calibrated = 0, Unreadable = 2, Refused = 3, Pending = 4, Legacy = 5, ChainOwed = 6 };
 struct CalibrationStatus {
   CalibrationState state = CalibrationState::Pending;
   std::string reason = "sweep verdict pending";
+  bool allow_numerical_claim = false;  // not a publication gate: historical refits can reproduce an old calibration
   std::string line() const;
 };
 CalibrationStatus calibration_status(const std::string& path);
@@ -102,7 +105,7 @@ std::uint64_t calibration_spec_hash(const CalibrationSpec& spec);
 std::string calibration_spec_mismatch(const CalibrationSpec& recorded, const CalibrationSpec& rebuilt);
 
 /// Writes an artifact as its points are measured: the head at open, each point at add (flushed), the end at close. The
-/// specs must share one run id and class, which every point line carries. A failed write is sticky: no later point is
+/// first spec names the publishable fit. All specs must share one run id and class, which every point line carries. A failed write is sticky: no later point is
 /// written and close leaves the artifact without its end line (incomplete, so it never reads).
 class CalibrationArtifactWriter {
  public:
@@ -128,7 +131,7 @@ class CalibrationArtifactWriter {
  private:
   std::FILE* f_ = nullptr;
   bool write(std::string_view line);
-  std::string run_id_, path_, sealed_bytes_, digest_;
+  std::string run_id_, publish_, path_, sealed_bytes_, digest_;
   std::size_t points_ = 0;
   bool failed_ = false;
 };
