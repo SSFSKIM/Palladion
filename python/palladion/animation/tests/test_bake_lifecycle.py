@@ -47,7 +47,11 @@ def _actors(p, c, name):
 
     def measure(m, dt):
         x = a.get_x() + 0.5
-        m.set_x(x if name == "direct" else p.Dot(c.RIGHT * x).get_x())
+        # A Dot's bounding-box centre can lose one ulp. Use a binary
+        # grid for the wire identity check only, not the CE comparisons.
+        if name.startswith("wire_"):
+            x = round(x * 8) / 8
+        m.set_x(x if name == "wire_direct" else p.Dot(c.RIGHT * x).get_x())
 
     def follow(m, dt):
         m.set_x(float(a.get_x()))
@@ -80,7 +84,7 @@ def _actors(p, c, name):
         g = p.VGroup(b, d)
         g.add_updater(advance)
         actors = [a, g]
-    if name in ("scratch", "direct", "mixture"):
+    if name in ("scratch", "wire_scratch", "wire_direct", "mixture"):
         d.add_updater(measure)
     if name == "read":
         b.add_updater(follow)
@@ -209,7 +213,7 @@ else:
     def test_scratch_stays_out_of_the_package(pld_ir):
         """A detached Dot helps find x; no node or resource from it crosses compiles."""
         wires = []
-        for name in ("scratch", "direct"):
+        for name in ("wire_scratch", "wire_direct"):
             sc, _ = _scene(name, {"frame_clock": "manim"})
             with bake.forced(sc):
                 samples = bake.record(sc)
