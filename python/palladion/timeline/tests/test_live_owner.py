@@ -13,7 +13,7 @@ def _follow(which):
     r = P.Circle().shift(3 * P.RIGHT)
     t = P.Triangle().shift(P.LEFT + 2 * P.UP)
     owner = P.VGroup(p, r)
-    dot = P.Line() if which == "ends" else P.Dot(2 * P.DOWN, key="dot")
+    dot = P.Line(expression_points=True) if which == "ends" else P.Dot(2 * P.DOWN, key="dot")
     scene = P.Scene(fps=10)
     scene.add(owner, dot)
     before = []
@@ -40,7 +40,8 @@ def _follow(which):
     elif which == "box":
         dot.shift(owner.live.width * P.UP)
     elif which == "ends":
-        dot.put_start_and_end_on(P.DOWN, owner.live.get_center())
+        x, y, _ = owner.live.get_center()
+        dot.put_start_and_end_on(P.DOWN, (x, y, 0))
     elif which == "sibling":
         dot.always.next_to(r, P.UP)
     else:
@@ -49,7 +50,8 @@ def _follow(which):
     return scene
 
 
-@pytest.mark.parametrize("which", ["always", "nested", "wrapped", "alias", "move", "align", "centre", "box", "still_read"])
+@pytest.mark.parametrize("which", ["always", "nested", "wrapped", "alias", "move", "align", "centre", "box",
+                                   "ends", "still_read"])
 def test_a_live_follower_cannot_keep_reading_the_original_list(which):
     with pytest.raises(NotImplementedError, match="LIVE_OWNER.*ReplacementTransform.*moving member.*fresh Group"):
         _follow(which).to_wire()
@@ -71,11 +73,6 @@ def test_reading_the_final_members_from_the_start_builds_and_follows_the_target(
         np.testing.assert_allclose(centre, expected, atol=1e-6)
 
 
-def test_a_live_line_endpoint_cannot_keep_reading_the_original_list():
-    with pytest.raises(NotImplementedError, match="LIVE_OWNER"):
-        _follow("ends").to_wire()
-
-
 @pytest.mark.parametrize("which", ["gone", "sibling"])
 def test_a_follower_gone_before_the_edit_or_reading_only_a_sibling_builds(which):
     assert _follow(which).to_wire()
@@ -86,7 +83,7 @@ def test_an_equation_read_before_its_parts_are_declared_also_refuses():
     from palladion.tex.tests.conftest import FakeStructures
 
     with using_measure_provider(FakeStructures()):
-        eq, dot = P.MathTex("xy"), P.Dot()
+        eq, dot = P.MathTex("a", "+", "b"), P.Dot()
         dot.always.next_to(eq, P.UP)
         s = P.Scene(fps=10)
         s.add(eq, dot)
