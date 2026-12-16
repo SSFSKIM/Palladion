@@ -35,3 +35,8 @@ add_executable(pq-description EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/descri
 target_compile_options(pq-description PRIVATE -Wall -Wextra)
 target_link_libraries(pq-description PRIVATE pq-worker)
 set_target_properties(pq-description PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+add_executable(pq-novel EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/novel.cpp")
+target_compile_options(pq-novel PRIVATE -Wall -Wextra)
+target_link_libraries(pq-novel PRIVATE pq-worker)
+set_target_properties(pq-novel PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
