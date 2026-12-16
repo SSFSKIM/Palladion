@@ -1,0 +1,9 @@
+3D count: a shape match over the class sources of the core scenes (not a run, not an SDK build)
+population 432 [557] (distinct [files with copies]); unreadable 0 []
+  ThreeDScene (base)           0 [0]
+  ThreeDAxes                   0 [0]
+  Surface                      0 [0]
+  set_camera_orientation       1 [2]
+  move_camera                  1 [2]
+  union                        1 [2]
+  union without ThreeDScene    1 [2]
