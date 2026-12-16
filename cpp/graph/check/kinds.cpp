@@ -1057,9 +1057,11 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
     // carry depth at 0 ps, Provisional. The kind's domain is radius 0 to 4 (kFilterMaxRadius, refused above), and the
     // sweep takes every radius in it.
     //
-    // THE ROW (apple_tile only, the declared table under RunCosts::Taps): fixed 8,655,797 ps, taps 22 ps, texels 129
-    // ps, depth 107,229 ps a dispatch, Calibrated; B (kinds.h, filter_bracket_ns) 3,083 ns. Run
-    // 20261216-124225-c12-n3-gate-cal-2b2cd1a-30891 on the mini (Apple M2 Pro), refit at d0b7275d7; slack 1.1865.
+    // THE ROW (apple_tile only, the declared table under RunCosts::Taps): relative envelope, fixed 4,489,641 ps,
+    // taps 21 ps, texels 166 ps, depth 190,508 ps a dispatch, Calibrated; B (kinds.h, filter_bracket_ns) 3,083 ns.
+    // Same sitting 20261216-124225-c12-n3-gate-cal-2b2cd1a-30891 on the mini (Apple M2 Pro), slack 1.1769. The
+    // absolute envelope (8,655,797, 22, 129, 107,229 ps; slack 1.1865) let long runs put their noise into fixed.
+    // Weighting by inverse target (calibrate.h) gives the short runs a say without relaxing any constraint.
     // Swept: taps 320 to 170,035,200 a chunk, texels 160 to 2,073,600 a chunk, depth 2 to 82 a dispatch, 1 to 36
     // dispatches a run; Calibrated only inside the swept ranges, which the Cost carries (Cost::swept, swept_run): a
     // chunk past one is priced at the larger of the row and today's Taps placeholder (Cost::provisional), Provisional
@@ -1067,11 +1069,9 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
     // production-chain (a) check did not exist at its sitting and is owed at the quiet re-sit. Taken under post-boot
     // load (mediaanalysisd running, launch load 3.86; the after-read logged 68% device utilization). It prices the
     // awake device: the cold arm (2.495x after 5 s idle) and any wake cost are reported and never fitted. A quiet
-    // re-sit is owed and replaces this row if it passes. Planned over measured at the six tight points (the lowered
-    // plan's estimate over the corrected target at the larger pass) is 1.100 to 1.135, past the 10% headroom from two
-    // sources: the coefficients ceiled to whole picoseconds (taps 21.374 to 22 ps, +2.93%; texels 128.09 to 129 ps,
-    // +0.71%), and at split.2560x1440.r4 K=4 and split.3840x2160.r4 K=12 the fit standing 0.3% to 0.4% above target,
-    // inside its tight band. Every other class (vulkan_core, on hardware or the trace device) keeps the Taps
+    // re-sit is owed and replaces this row if it passes. At the six tight points the fit is within 0.49%
+    // of target before headroom; whole-ps rounding adds at most 0.46% to any term after headroom. Every other class
+    // (vulkan_core, on hardware or the trace device) keeps the Taps
     // placeholder, Provisional, and has no B; on every class the raised arms and the chunk runs (an explicit texel_ps),
     // the Sweep form and the Reference fixture are never the row.
     const bool row = declared && costs == RunCosts::Taps;
@@ -1086,9 +1086,9 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
                 Cost::Terms{p.cost->fixed_ps,
                             p.cost->unit_ps,
                             {{std::string("taps"), texel_ps}, {std::string(kTexels), 0}, {std::string("depth"), 0}}};
-            p.cost->fixed_ps = 8'655'797;
+            p.cost->fixed_ps = 4'489'641;
             p.cost->unit_ps = 0;
-            p.cost->counts = {{std::string("taps"), 22}, {std::string(kTexels), 129}, {std::string("depth"), 107'229}};
+            p.cost->counts = {{std::string("taps"), 21}, {std::string(kTexels), 166}, {std::string("depth"), 190'508}};
             p.cost->swept = {{"fixed", 1, 1},
                              {"taps", 320, 170'035'200},
                              {std::string(kTexels), 160, 2'073'600},

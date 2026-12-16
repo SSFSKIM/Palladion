@@ -60,11 +60,11 @@ class Trace : public ::testing::TestWithParam<gpu::DeviceClass> {
 };
 
 // g.run.filter's declared estimate of one whole dispatch of `pixels` at `radius` (kinds.cpp, the row): on apple_tile
-// the Calibrated row, fixed 8,655,797 ps, 22 ps a tap, 129 ps a texel and 107,229 ps a dispatch for each tap of its
+// the Calibrated row, fixed 4,489,641 ps, 21 ps a tap, 166 ps a texel and 190,508 ps a dispatch for each tap of its
 // depth; elsewhere the placeholder's 10 us and 500 ps a tap.
 std::uint64_t declared_filter_ps(gpu::DeviceClass c, std::uint32_t radius, std::uint64_t pixels) {
   const std::uint64_t taps = filter_taps(radius);
-  if (c == gpu::DeviceClass::AppleTile) return 8'655'797 + 22 * taps * pixels + 129 * pixels + 107'229 * taps;
+  if (c == gpu::DeviceClass::AppleTile) return 4'489'641 + 21 * taps * pixels + 166 * pixels + 190'508 * taps;
   return 10'000'000 + 500 * taps * pixels;
 }
 
@@ -263,8 +263,7 @@ TEST_P(Trace, TheFiltersEstimateIsItsClasssRow) {
     const std::uint64_t taps = (2 * radius + 1) * (2 * radius + 1) + 1;
     EXPECT_EQ(filter_taps(radius), taps);
     const bool apple = GetParam() == gpu::DeviceClass::AppleTile;
-    const std::uint64_t row = 8'655'797 + 22 * taps * 200 * 150 + 129 * 200 * 150 + 107'229 * taps;
-    EXPECT_EQ(estimates["g.run.filter"], std::vector<std::uint64_t>{apple ? row : 10'000'000 + 500 * taps * 200 * 150})
+    EXPECT_EQ(estimates["g.run.filter"], std::vector<std::uint64_t>{declared_filter_ps(GetParam(), radius, 200 * 150)})
         << r.name;
     EXPECT_EQ(estimates["g.run.mad.h16"], std::vector<std::uint64_t>{10'000'000 + 500 * 200 * 150}) << r.name;
     EXPECT_EQ(provenance["g.run.filter"], apple ? Cost::Provenance::Calibrated : Cost::Provenance::Provisional)
