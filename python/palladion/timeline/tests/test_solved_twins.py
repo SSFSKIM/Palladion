@@ -275,7 +275,12 @@ NEWLY_DECIDED = {"gen0079", "gen0352", "own0120", "own0348", "own0577", "own0863
 # Decided cases whose model's-arm wire the engine rejects on the solved route (as
 # `PROVISIONAL`): none since stage B' writes one rank step per solved frame (own0120's two rank
 # steps of one node solve to one frame: `test_rank_steps_of_one_node_on_one_solved_frame_are_one_step`).
-PROVISIONAL_SOLVED: dict = {}
+PROVISIONAL_SOLVED: dict = {
+    # built since its TransformFromCopy of a source never on screen no longer refuses: the engine
+    # rejects the model's arm with PROPERTY_CONFLICT, `Indicate(x2)` beside an Indicate of a group
+    # holding x2 (base_outcomes' note), a conflict taken up on its own
+    "own0065": (("scale",), "two Indicates of one node at once, its own and its group's"),
+}
 
 
 @pytest.fixture(scope="module")
