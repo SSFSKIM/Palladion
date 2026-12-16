@@ -186,6 +186,10 @@ b revision-collect "$TIME/$ROLE/c11-revision-time/artifacts" "$RESULT" \
 b report "$RESULT" --strict
 ```
 
+Within one deferred collection only, files with the same full-file SHA-256,
+extent, rate and position count share a decode. Every report and manifest is
+checked separately. The timed verification probe always decodes its own file.
+
 The timed pilot also makes **one separate original through verification**.
 After all eight two-file takes, launch a ninth fresh private daemon via
 the original script with no frame cache. No later timing can be perturbed

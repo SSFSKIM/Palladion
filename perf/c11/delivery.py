@@ -65,7 +65,12 @@ def _decoded(path, size, rate, count):
     return stream["codec_name"], match[1].decode("ascii")
 
 
-def verify(directory):
+def _clip_digest(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def verify(directory, *, decodes=None):
     """Read only the expected files under this output root, not paths from a producer."""
     report = json.loads((directory / "report.json").read_text())
     jobs = report["jobs"]
@@ -101,12 +106,20 @@ def verify(directory):
     if not all(re.fullmatch(r"[0-9a-f]{64}", k) for k in keys):
         raise ValueError("invalid render key")
     transitions = 1 + sum(a != b for a, b in zip(keys, keys[1:]))
-    codec, sha = _decoded(path, size, rate, count)
+    if decodes is None:
+        # Keep the immediate verification probe independent, including its I/O order.
+        codec, sha = _decoded(path, size, rate, count)
+        clip_digest = _clip_digest(path)
+    else:
+        # Only deferred, immutable outputs within one collection. The manifests
+        # and all per-invocation counters above are always checked independently.
+        clip_digest = _clip_digest(path)
+        key = clip_digest, tuple(size), rate, count
+        if key not in decodes:
+            decodes[key] = _decoded(path, size, rate, count)
+        codec, sha = decodes[key]
     if (sink == "hardware" and codec != "hevc") or (sink == "readback" and codec != "ffv1"):
         raise ValueError("unexpected codec")
-    # File identity for a later quality record; not the decoded-picture parity test.
-    with path.open("rb") as file:
-        clip_digest = hashlib.file_digest(file, "sha256").hexdigest()
     return dict(device=enc["device"], sink=sink, committed=count, drained=True, review_clip_sha256=clip_digest,
                 preset=report["preset"], extent=size, rate=enc["rate"], cache=report["cache"],
                 package_hash=build["package_hash"], preset_key=manifest["preset_key"],
