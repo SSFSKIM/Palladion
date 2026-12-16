@@ -98,3 +98,25 @@ into the single-strip limit during marking of **old** support 595 times;
 it writes 20,788,118 / 37,584,000 cells plus 45,846,000 original. Recap
 360,802 / 10,562,400 plus 25,142,400, vertex_form 71,596 / 3,110,400
 plus 15,778,800. No extrapolation from 1080 or request for a new wire.
+
+### One old outline on refusal, not a wider strip
+
+5018237ed, same 4K standing_wave, same 4 MiB support cap, plus
+`PQ_RESCUE=1`, reducer --rescue. This arm still requires the old evaluator.
+If there's exactly one old and one new unmatched slot and the old box
+**alone** exceeds strip capacity, re-expand just that old draw, verify its
+box and apply [D's edge and gap proof](outline.md) to both outlines.
+Decline on unsupported curves, out-of-range coordinates, exhaustion or too
+many cells. No other old geometry is prepared. A thin rectangular frame
+failed the capacity control before this change and passed against fresh
+pixels after it. The original f48b0849e headers used by the delivery probe
+remain frozen; the later rescue variant also needs the survey's Outline.
+
+[Complete result](rescue.tsv): all 595 extent refusals recovered, one
+all-changed refusal remains. 2,092,274 writes instead of 20,788,118 of
+37,584,000 dense. Keep the 45,846,000 cold cells in both denominators.
+Charge 595 additional old expansions **on top of** 14,615 current draw
+expansions (vs 16,682 current without rescue), 21,071,326 outline units
+and 63,693,556 bytes of gathered FlatBuffers. This is predominantly an
+output saving: 11,198,298 / 11,720,004 segments remain and 675 admitted
+positions select every potentially active draw.

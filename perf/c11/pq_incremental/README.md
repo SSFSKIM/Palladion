@@ -8,21 +8,24 @@
   of original paths or strips. This is metadata, not the old image.
 - [Ordered matching](order.md): two separated edits need not invalidate
   the slots in between. Includes the full-vs-compact preparation distinction.
+- [Block witnesses](witness.md): dropping the old evaluator trades hash
+  work and memory pressure against larger dirty regions.
 - [Expansion](expansion.md): complementary case where an expanded base
   is still available. Different memory assumptions.
 - [Header and row preparation](rows.md), [hollow outlines](outline.md)
   and the [initial pilot](results.md) explain what the earlier policies missed.
 
+- [Raw overlay fixture](native.md): validated native Vulkan and Metal on the reviewed pin.
+- [Single CPU diagnostic](diagnostic.md): compare proof and preparation
+  inclusive of cold starts, and the cost of admitting full-selection work.
+
 Portable reproduction and individual pins are in each study. The GPU trial
 lives on the separate unmodified a702f5cde pin. A kernel fixture pass there
 does not validate these later policies or their throughput.
 
-- [Single CPU diagnostic](diagnostic.md): compare proof and preparation
-  inclusive of cold starts, and the cost of admitting full-selection work.
-
 ## Which version?
 
-This is an experiment log with reproducible local pins, **not a recommended
+This is a private experiment log with reproducible local pins, **not a recommended
 production policy**. The [initial results](results.md) compare A–C, including
 an independent challenge (A) and full 1080 development sweep (C). The
 [outline test](outline.md) (D, 9d20fa4a6) and [direct assembly](rows.md)

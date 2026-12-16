@@ -53,3 +53,43 @@ after only 82 Flight positions, missing all changes, and miss 57 probes on
 recap. Each arm excludes both the old evaluator and all old geometry from
 the decision. Neither fixed granularity dominates. A smaller hash is not an
 acceptable remedy; vary block width only as a capacity decision.
+
+### Capacity-aware width
+
+e401aefbd fixes the choice **before** seeing a revision. At position i with
+n positions in the shot, assign the remaining arena divided by (n−i) as a
+soft byte budget. Use the smallest group in 1, 2, 4, 8, 16 that fits it;
+if none fits, try 16. Never exceed actual remaining capacity. Reserve one
+additional word per materialized position for the choice; an immediate hold
+shares its predecessor and leaves more room later. The comparison reads
+the **stored** group, never recomputes it from the revision, and refuses on
+a missing slot. This is a chronological policy; order affects hit rate,
+not a valid hit's pixels.
+
+Use `PQ_GROUP=auto`, label wa; otherwise same commands and checks as fixed
+groups. The reducer verifies each stride against the remaining budget and
+both key streams, including holds, group counts, and that revision decisions
+generated zero bytes of old snapshots. An initial reducer checked the
+share **after** adding the current boxes. The assertion caught that accounting
+error on recap at 1,004; it now checks against the available capacity before
+the position, as the producer does. All raw replays are unchanged.
+
+On the four pressure pairs, all 4,427 original positions fit. 2,988,769
+cells vs f48b0849e's 2,977,014 of 20,250,000. 75,732 vs 72,765 new draw
+expansions; 29,393,669 vs 29,091,593 segments. Extra cold work: 880,600
+canonical draw hashes and 208,882 block hashes. On the edit: 390,413 draw
+hashes and 143,618 block hashes. These are operation counts, not a reason to
+assume the witness wins on CPU.
+
+[All sixteen pairs](auto.tsv): 21,407 / 21,407 stored, maximum used
+4,163,736 bytes on flask, in 4,194,304 reserved per shot. Adjacent holds
+and unchanged keys identical to f48b0849e. 8,128 local, two zero-damage and
+194 fresh. 5,377,904 / 67,424,400 cells vs 4,960,878 with old snapshots.
+37,999,441 vs 36,561,025 of 105,714,935 segments. 150,687 vs 131,687
+current expansions of 957,244. Eliminates the 182,908,056 bytes of old
+snapshots regenerated for admission. Additional work: 1,745,571 draw
+and 668,590 block hashes cold; 957,244 draw and 408,588 block hashes on
+revision. 8,324 frame hashes and lookup probes on revision vs 16,648
+each for the old-snapshot control. Same 117,352,800 cold cells both.
+**Projectile** accounts for 398,489 of the 417,026 extra writes. Similar
+aggregate hit rates can conceal much larger dirty regions.
