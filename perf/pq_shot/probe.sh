@@ -12,17 +12,20 @@ guard() {
 }
 guard
 mkdir -m 700 "$PALLADION_RUNTIME_DIR"
-tar -x -C "$TMPDIR" spikes/s1/data/W-math.pdl spikes/s1/data/W-illus.pdl
-files=("$TMPDIR/spikes/s1/data/W-math.pdl" "$TMPDIR/spikes/s1/data/W-illus.pdl")
-[[ $(wc -c < "${files[0]}") == 3807260 && $(wc -c < "${files[1]}") == 4878292 ]]
-sha256sum "${files[@]}"
+files=()
+if [[ ${1:-shot} != observe_check ]]; then
+  tar -x -C "$TMPDIR" spikes/s1/data/W-math.pdl spikes/s1/data/W-illus.pdl
+  files=("$TMPDIR/spikes/s1/data/W-math.pdl" "$TMPDIR/spikes/s1/data/W-illus.pdl")
+  [[ $(wc -c < "${files[0]}") == 3807260 && $(wc -c < "${files[1]}") == 4878292 ]]
+  sha256sum "${files[@]}"
+fi
 ulimit -c 0
 ulimit -v 1048576
 ulimit -t 240
 c++ --version | head -1
 guard
 case ${1:-shot} in
-  shot|finite|peel|actors|lattice|winding) source=${1:-shot} ;;
+  shot|finite|peel|actors|lattice|winding|observe_check) source=${1:-shot} ;;
   *) exit 2 ;;
 esac
 c++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra "perf/pq_shot/$source.cpp" -o "$TMPDIR/probe"
