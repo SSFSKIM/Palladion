@@ -67,14 +67,18 @@ echo "$e $PLD_OVERLAY2D_FRAMES skipped=${PLD_OVERLAY2D_SKIPPED-}${PLD_OVERLAY2D_
 [[ $PLD_OVERLAY2D_FRAMES != all ]] || { : > "$PHASE"; rm -f "$PHASE.n"; }  # the quiet stubs answer the read after from here on
 echo "== $e"
 if [[ $PLD_OVERLAY2D_FRAMES == all && -n ${STUB_SITTING-} && -n ${PLD_OVERLAY2D_SWEEP_ARTIFACT-} ]]; then
-  printf 'palladion-calibration-artifact 1\nend points=0\n' > "$PLD_OVERLAY2D_SWEEP_ARTIFACT"
-  # STUB_SITTING=readonly: an artifact the guard's refused line cannot append to (a full disk's stand-in)
-  [[ $STUB_SITTING != readonly ]] || chmod 444 "$PLD_OVERLAY2D_SWEEP_ARTIFACT"
+  # The boundary cut's sitting: an artifact a row, -simple and -complex before the base path's extension.
+  for row in simple complex; do
+    a=${PLD_OVERLAY2D_SWEEP_ARTIFACT%.txt}-$row.txt
+    printf 'palladion-calibration-artifact 1\nend points=0\n' > "$a"
+    # STUB_SITTING=readonly: an artifact the guard's refused line cannot append to (a full disk's stand-in)
+    [[ $STUB_SITTING != readonly ]] || chmod 444 "$a"
+    # STUB_SITTING=refused: a sealed artifact whose sweep verdict refused, and the battery fails on it (as the sweep
+    # does); refused0: the same verdict under a battery that passed
+    [[ $STUB_SITTING != refused* ]] || echo 'verdict failure=not%20measured' >> "$a"
+  done
   echo '{"calibrate": "fit"}'
   echo '{"calibrate": "timed-summary"}'
-  # STUB_SITTING=refused: a sealed artifact whose sweep verdict refused, and the battery fails on it (as the sweep does);
-  # refused0: the same verdict under a battery that passed
-  [[ $STUB_SITTING != refused* ]] || echo 'verdict failure=not%20measured' >> "$PLD_OVERLAY2D_SWEEP_ARTIFACT"
   [[ $STUB_SITTING != refused ]] || { echo "[  FAILED  ] Overlay2dSweep.Timed (1 ms)"; exit 1; }
   # STUB_SITTING=fail: the timed battery fails after the artifact is sealed (a comparison arm's failure)
   [[ $STUB_SITTING != fail ]] || { echo "[  FAILED  ] Overlay2dSweep.Timed (1 ms)"; exit 1; }
@@ -177,8 +181,10 @@ esac
 STUB
 cat > "$tmp/build/release/bin/pld-overlay2d-refit" <<'STUB'
 #!/usr/bin/env bash
-if r=$(grep '^refused when=' "$1"); then echo "refit refused: the sitting was refused ($r); no fit is run"; exit 3; fi
-echo "refit run=stub"
+for a in "$@"; do
+  if r=$(grep '^refused when=' "$a"); then echo "refit refused: the sitting was refused ($r); no fit is run"; exit 3; fi
+done
+echo "refit run=stub artifacts=$#"
 exit "$("$(dirname "$0")/graph-calibrate-refit" --standing "$1")"
 STUB
 chmod +x "$tmp"/build/release/bin/* "$tmp/build/release/cpp/ir/pld-ir" "$tmp/cpp/gpu/testkit/run_battery.sh" "$tmp"/qbin/* \
@@ -287,7 +293,8 @@ q=(PATH="$tmp/qbin:$PATH" PLD_GPU_QUIET_HOST="$tmp/qhost" PLD_GPU_QUIET_SAMPLE_G
 part=gpu scope=scenes harness=sweep expect 1 mac ok "${q[@]}"
 [[ $(calls) == "metal cover skipped=|metal all skipped=" ]] || { echo "FAIL: mac sweep runs: $(calls)"; exit 1; }
 grep -q "the sweep's timed log holds no fit" "$tmp/log" || { echo "FAIL: the sweep's fit was not looked for"; cat "$tmp/log"; exit 1; }
-grep -q "the sitting wrote no complete artifact at .*/sweep/n4-2d-sweep-points.txt" "$tmp/log" ||
+grep -q "the sitting wrote no complete artifact at .*/sweep/n4-2d-sweep-points-simple.txt" "$tmp/log" &&
+  grep -q "the sitting wrote no complete artifact at .*/sweep/n4-2d-sweep-points-complex.txt" "$tmp/log" ||
   { echo "FAIL: the sweep's artifact was not looked for"; cat "$tmp/log"; exit 1; }
 [[ -f $tmp/out-mac-ok/sweep/n4-2d-sweep-fit.txt ]] || { echo "FAIL: the sweep's fit is not under sweep/"; exit 1; }
 part=gpu scope=scenes harness=sweep expect 2 l4 ok
@@ -295,11 +302,13 @@ part=gpu scope=scenes harness=judge expect 0 mac ok "${q[@]}"
 [[ $(calls) == "metal cover skipped=|metal all skipped=" ]] || { echo "FAIL: mac judge runs: $(calls)"; exit 1; }
 
 # gpu-quiet around a timed run, end to end through check.sh's sweep (and the judge's) path under the measure lock.
-art=$tmp/out-mac-ok/sweep/n4-2d-sweep-points.txt
-sweep_run() {  # sweep_run <exit> [VAR=value...]: the sweep job on mac with a sitting that writes its fit and artifact
+# The boundary cut's sitting writes an artifact a row: $art the simple row's, $art2 the complex row's.
+art=$tmp/out-mac-ok/sweep/n4-2d-sweep-points-simple.txt
+art2=$tmp/out-mac-ok/sweep/n4-2d-sweep-points-complex.txt
+sweep_run() {  # sweep_run <exit> [VAR=value...]: the sweep job on mac with a sitting that writes its fit and artifacts
   local want=$1
   shift
-  rm -f "$art" "$tmp/gc"
+  rm -f "$art" "$art2" "$tmp/gc"
   part=gpu scope=scenes harness=sweep expect "$want" mac "${smode:-ok}" "${q[@]}" STUB_SITTING=1 GC_LOG="$tmp/gc" "$@"
 }
 # BEFORE: refused with exit 75 by name (R1, then R2 by name and by a build tree's bin/, R3), nothing measured: the
@@ -308,9 +317,9 @@ sweep_run() {  # sweep_run <exit> [VAR=value...]: the sweep job on mac with a si
 refused_before() {  # refused_before <harness> <line> [VAR=value...]
   local h=$1 line=$2
   shift 2
-  rm -f "$art"
+  rm -f "$art" "$art2"
   part=gpu scope=scenes harness=$h expect 75 mac ok "${q[@]}" STUB_SITTING=1 "$@"
-  [[ $(calls) == "metal cover skipped=" && ! -e $art ]] && grep -qxF "$line" "$tmp/log" &&
+  [[ $(calls) == "metal cover skipped=" && ! -e $art && ! -e $art2 ]] && grep -qxF "$line" "$tmp/log" &&
     grep -q "the timed run is refused before it starts (gpu-quiet); nothing was measured" "$tmp/log" &&
     ! grep -q "refit" "$tmp/log" || { echo "FAIL: $h refused before ($line): $(calls)"; cat "$tmp/log"; exit 1; }
 }
@@ -346,8 +355,10 @@ refused_after() {  # refused_after <line> <artifact's last line> [VAR=value...]
   shift 2
   sweep_run 1 "$@"
   [[ $(calls) == "metal cover skipped=|metal all skipped=" && $(tail -1 "$art") == "$marked" ]] &&
+    [[ $(tail -1 "$art2") == "$marked" ]] &&
     [[ $(tail -3 "$art" | head -2) == "end points=0" ]] &&
-    grep -qxF "$line" "$tmp/log" && grep -q "the sitting's artifact is marked refused" "$tmp/log" &&
+    grep -qxF "$line" "$tmp/log" && grep -q "the sitting's artifact $art is marked refused" "$tmp/log" &&
+    grep -q "the sitting's artifact $art2 is marked refused" "$tmp/log" &&
     grep -q "n4-2d: refit (.*): exit 3; refit refused: the sitting was refused" "$tmp/log" &&
     grep -q "the timed run is refused after it (gpu-quiet)" "$tmp/log" &&
     ! grep -q "the refit of .* exited\|guard-cleared" "$tmp/log" && [[ ! -s $tmp/gc ]] ||
@@ -362,36 +373,39 @@ refused_after "refused: gpu-quiet after: R2: pid 82 /z/graph-calibrate-refit" \
 # A timed battery that fails after sealing its artifact still gets the AFTER read: refused, the artifact is marked and
 # the job fails; quiet, the job fails on the battery alone, the artifact unmarked and unfitted.
 sweep_run 1 STUB_SITTING=fail QPS_AFTER="81 1 /z/palladiond"
-[[ $(tail -1 "$art") == "refused when=after rule=R1 found="* ]] && [[ ! -s $tmp/gc ]] &&
-  grep -q "the sitting's artifact is marked refused" "$tmp/log" &&
+[[ $(tail -1 "$art") == "refused when=after rule=R1 found="* ]] && [[ $(tail -1 "$art2") == "refused when=after rule=R1 found="* ]] &&
+  [[ ! -s $tmp/gc ]] && grep -q "the sitting's artifact .* is marked refused" "$tmp/log" &&
   grep -q "the timed run is refused after it (gpu-quiet)" "$tmp/log" ||
   { echo "FAIL: a failed timed battery must still be read after"; cat "$tmp/log"; exit 1; }
 sweep_run 1 STUB_SITTING=fail
-[[ $(tail -1 "$art") == "end points=0" ]] && grep -q "gpu-quiet after:" "$tmp/log" &&
+[[ $(tail -1 "$art") == "end points=0" && $(tail -1 "$art2") == "end points=0" ]] && grep -q "gpu-quiet after:" "$tmp/log" &&
   ! grep -q "marked refused\|the sitting's fit\|guard-cleared" "$tmp/log" && [[ ! -s $tmp/gc ]] &&
-  grep -q "the sitting's artifact stays uncleared (pending): the timed battery exited 1" "$tmp/log" &&
+  [[ $(grep -c "the sitting's artifact stays uncleared (pending): the timed battery exited 1" "$tmp/log") == 2 ]] &&
   grep -q "standing (graph-calibrate-refit --status): exit 4" "$tmp/log" &&
-  { "$tmp/build/release/bin/graph-calibrate-refit" --status "$art" > /dev/null; [[ $? == 4 ]]; } ||
+  { "$tmp/build/release/bin/graph-calibrate-refit" --status "$art" > /dev/null; [[ $? == 4 ]]; } &&
+  { "$tmp/build/release/bin/graph-calibrate-refit" --status "$art2" > /dev/null; [[ $? == 4 ]]; } ||
   { echo "FAIL: a failed timed battery, quiet after: no clearance, pending (4)"; cat "$tmp/log"; exit 1; }
 # A battery that passed with a refused sweep verdict: cleared, but the artifact reads refused (3) and the refit exits 3,
 # so the job fails by name.
 sweep_run 1 STUB_SITTING=refused0
-[[ $(cat "$tmp/gc") == "plain $art" ]] && grep -q "n4-2d: refit (.*): exit 3; refit run=stub" "$tmp/log" &&
-  grep -q "standing (graph-calibrate-refit --status): exit 3" "$tmp/log" &&
-  grep -q "the sitting's artifact reads exit 3, not chain owed (6): the sitting did not pass" "$tmp/log" ||
+[[ $(cat "$tmp/gc") == "plain $art"$'\n'"plain $art2" ]] && grep -q "n4-2d: refit (.*): exit 3; refit run=stub artifacts=2" "$tmp/log" &&
+  grep -q "standing (graph-calibrate-refit --status $art): exit 3" "$tmp/log" &&
+  grep -q "$art reads exit 3, not chain owed (6): the sitting did not pass" "$tmp/log" &&
+  grep -q "$art2 reads exit 3, not chain owed (6): the sitting did not pass" "$tmp/log" ||
   { echo "FAIL: a refused sweep verdict must fail the job"; cat "$tmp/log"; exit 1; }
 # A refused verdict whose battery failed on it, the after-read quiet: the refusal-only clearance alone (never a plain
 # one) exposes it as refused (3), and the job fails.
 sweep_run 1 STUB_SITTING=refused
-[[ $(cat "$tmp/gc") == "refusal-only $art" ]] && grep -q "its refused verdict is exposed" "$tmp/log" &&
+[[ $(cat "$tmp/gc") == "refusal-only $art"$'\n'"refusal-only $art2" ]] && grep -q "its refused verdict is exposed" "$tmp/log" &&
   grep -q "standing (graph-calibrate-refit --status): exit 3" "$tmp/log" && ! grep -q "guard-cleared" "$tmp/log" ||
   { echo "FAIL: a refused verdict under a failed battery: refusal-only, refused (3)"; cat "$tmp/log"; exit 1; }
 # AFTER, with an artifact the refused line does not append to: it is removed, never left complete and unmarked; no
 # refit runs.
 smode=ok sweep_run 1 STUB_SITTING=readonly QPS_AFTER="81 1 /z/palladiond"
-[[ ! -e $art ]] && grep -q "the sitting's artifact was removed: it could not be marked refused" "$tmp/log" &&
+[[ ! -e $art && ! -e $art2 ]] && grep -q "the sitting's artifact $art was removed: it could not be marked refused" "$tmp/log" &&
+  grep -q "the sitting's artifact $art2 was removed: it could not be marked refused" "$tmp/log" &&
   ! grep -q "refit" "$tmp/log" && grep -q "the timed run is refused after it (gpu-quiet)" "$tmp/log" ||
-  { echo "FAIL: an unmarkable refused artifact"; ls -l "$art" 2>&1; cat "$tmp/log"; exit 1; }
+  { echo "FAIL: an unmarkable refused artifact"; ls -l "$art" "$art2" 2>&1; cat "$tmp/log"; exit 1; }
 # Quiet: under the measure lock, the validated run, then the timed run, then the fit and the artifact, then the refit
 # (exit 0), and the job passes; the job's own daemon (its --socket under the job's runtime directory) is excluded, a high
 # utilization AFTER and a changed client set are logged and never refuse.
@@ -399,7 +413,7 @@ sweep_run 0 QPS_BEFORE="83 1 $tmp/build/release/bin/palladiond\n84 1 $tmp/other/
   QPS_AFTER="83 1 $tmp/build/release/bin/palladiond" QOWN_PID=83 QUTIL_BEFORE="71 0 0 0 0" QUTIL_AFTER=90 \
   QCLI_AFTER='pid 1, WindowServer\npid 2, Safari'
 [[ $(calls) == "metal cover skipped=|metal all skipped=" && $(tail -1 "$art") == "end points=0" ]] &&
-  grep -qx "measure: 900" "$tmp/log" &&
+  [[ $(tail -1 "$art2") == "end points=0" ]] && grep -qx "measure: 900" "$tmp/log" &&
   grep -qF "gpu-quiet before: palladiond pid 83 the job's own: $tmp/build/release/bin/palladiond" "$tmp/log" &&
   grep -qx "gpu-quiet before: device utilization sample 1: 71" "$tmp/log" &&
   grep -qx "gpu-quiet before: device utilization sample 5: 0" "$tmp/log" &&
@@ -408,15 +422,17 @@ sweep_run 0 QPS_BEFORE="83 1 $tmp/build/release/bin/palladiond\n84 1 $tmp/other/
   grep -qx "gpu-quiet before: mediaanalysisd cpu 0.0 %" "$tmp/log" &&
   grep -qx "gpu-quiet after: mediaanalysisd cpu 0.0 %" "$tmp/log" &&
   grep -qx "gpu-quiet after: gpu client added pid 2, Safari" "$tmp/log" &&
-  grep -q "the sitting's artifact: .*n4-2d-sweep-points.txt (0 points)" "$tmp/log" &&
-  grep -q "n4-2d: refit (.*): exit 6; refit run=stub" "$tmp/log" && ! grep -q "^refused\|marked refused" "$tmp/log" &&
-  [[ $(cat "$tmp/gc") == "plain $art" ]] && grep -q "the sitting's artifact is guard-cleared" "$tmp/log" &&
-  grep -q "the sitting's artifact standing (graph-calibrate-refit --status): exit 6" "$tmp/log" &&
-  (($(grep -n "gpu-quiet after:" "$tmp/log" | tail -1 | cut -d: -f1) < $(grep -n "guard-cleared" "$tmp/log" | cut -d: -f1))) ||
+  grep -q "the sitting's artifact: .*n4-2d-sweep-points-simple.txt (0 points)" "$tmp/log" &&
+  grep -q "the sitting's artifact: .*n4-2d-sweep-points-complex.txt (0 points)" "$tmp/log" &&
+  grep -q "n4-2d: refit (.*): exit 6; refit run=stub artifacts=2" "$tmp/log" && ! grep -q "^refused\|marked refused" "$tmp/log" &&
+  [[ $(cat "$tmp/gc") == "plain $art"$'\n'"plain $art2" ]] && grep -q "the sitting's artifact is guard-cleared" "$tmp/log" &&
+  grep -q "the sitting's artifact standing (graph-calibrate-refit --status $art): exit 6" "$tmp/log" &&
+  grep -q "the sitting's artifact standing (graph-calibrate-refit --status $art2): exit 6" "$tmp/log" &&
+  (($(grep -n "gpu-quiet after:" "$tmp/log" | tail -1 | cut -d: -f1) < $(grep -n "guard-cleared" "$tmp/log" | head -1 | cut -d: -f1))) ||
   { echo "FAIL: a quiet sitting"; cat "$tmp/log"; exit 1; }
 # A validated run that fails: the timed run never starts (no gpu-quiet read, no artifact) and the job fails.
 smode=failcover sweep_run 1
-[[ $(calls) == "metal cover skipped=" && ! -e $tmp/out-mac-failcover/sweep/n4-2d-sweep-points.txt ]] && ! grep -q "gpu-quiet" "$tmp/log" &&
+[[ $(calls) == "metal cover skipped=" && ! -e $tmp/out-mac-failcover/sweep/n4-2d-sweep-points-simple.txt ]] && ! grep -q "gpu-quiet" "$tmp/log" &&
   grep -q "the validated covering battery failed" "$tmp/log" || { echo "FAIL: a failed validated sweep"; cat "$tmp/log"; exit 1; }
 
 # The real launcher (cpp/gpu/testkit/run_battery.sh, taking its macOS branch under a uname that says Darwin) with a

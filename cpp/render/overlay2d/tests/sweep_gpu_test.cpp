@@ -3,29 +3,35 @@
 // judge harnesses), Metal only on the mini; on the trace devices it lowers, records and reads its brackets (answered by
 // the trace device), so nothing there is a measurement and every fit is refused by name.
 //
-// Overlay2dSweep: the plan of tests/calibrate_plan.h (its header and pld_overlay2d_test's Overlay2dCalibratePlan say what
-// each shape varies and check its rank), each point one run: the frame's resolve chunks cut by the instance's own time
-// rule (a fixture Cost, a STAND-IN never taken by production: 1 ns a group, so dispatch_ns = g cuts chunks of g groups;
-// production's counts at 0 ps, so a run's columns carry them), bracketed once around the K chunks (InstanceContext::
-// time_each_pass, nothing stamped inside), beside the unit's empty pair (empty_bracket), the resolve alone bracketed
-// (bracket_only: 4 stamps, 5 commits a submission, within kCalibrationMaxCommits), its dispatches counted per chunk
-// (recorded_dispatches). Each point's frame is set up and instantiated once and serves every execution of every
-// pass (1 + 7 a pass, measure_point); a timed line says what its setup and its executions took on the host.
-// - Validated: every point executed twice, validated: its run read whole (one run of the plan's K chunks over the
-//   frame's groups, within the commit cap), its recorded counts equal across the two and to the CPU's (each chunk one
-//   dispatch a list it reaches, never above the declared 2), its run-sum columns equal to the CPU's.
+// Overlay2dSweep: the boundary cut's sitting (ResolveForm::Boundary: a pass a list, a row a list), over the plan of
+// tests/calibrate_plan.h (its header and pld_overlay2d_test's Overlay2dCalibratePlan say what each shape varies and
+// check each row's rank). Each plan point gives a point a list it holds groups of (sitting_points; the list's name in
+// its shape), each point one run: its list's chunks cut by the instance's own time rule (a fixture Cost a row, a
+// STAND-IN never taken by production: 1 ns a group, so dispatch_ns = g cuts each list's chunks of g groups;
+// production's counts at 0 ps, so a run's columns carry them), each template's chunks bracketed once as a run
+// (InstanceContext::time_each_pass, nothing stamped inside), beside the unit's empty pair (empty_bracket), the resolve
+// alone bracketed (bracket_only: commits_of's commits a submission, within kCalibrationMaxCommits), its dispatches
+// counted per chunk (recorded_dispatches). Each plan point's frame is set up and instantiated once and serves every
+// execution of every pass and both its rows (1 + 7 a point and pass, measure_point); a timed line says what its setup
+// and its executions took on the host.
+// - Validated: every point executed twice, validated: its run read whole (one run of its K chunks over its list's
+//   groups, within the commit cap), its recorded counts equal across the two and to the CPU's (each chunk one
+//   dispatch), its run-sum columns equal to the CPU's.
 // - Timed: PLD_OVERLAY2D_SWEEP_PASSES passes (2) over the plan, unvalidated (PALLADION_GPU_NO_VALIDATION; refused under
 //   validation). No chunk is timed above 6 ms: a tiled shape's and a split frame's chunks share one content, so the mean
 //   chunk of a run (less the empty bracket) decides, and where it reads above the cap in the first pass the shape is
 //   dropped from that K up in every pass; any other point's whole run decides. Only the tiny-chunk shapes are growing (their
-//   intercept reads B). Every point prints one line with all an offline check needs (its columns, per-chunk dispatches
-//   and columns, samples and empty samples, medians, its brackets and the empty brackets read beside them, the device),
-//   then calibrate_cost fits the specs of overlay_calibration_specs (apple_tile's terms, and the same without the depth
-//   terms) and prints each fit (calibrate_fit.h: B with each intercept's standard error, the single check's form, the
-//   slack). Every point handed to the fit is also written, as it is measured, to the sitting's artifact
-//   (graph/check/calibrate_io.h; PLD_OVERLAY2D_SWEEP_ARTIFACT, else $PALLADION_GPU_ARTIFACTS/n4-2d-sweep-points.txt). It
-//   commits no row: cost.cpp's is committed only from pld-overlay2d-refit over the artifact, after the coordinator's
-//   read.
+//   intercept reads B). Every point prints one line with all an offline check needs (its row, columns, per-chunk
+//   dispatches and columns, samples and empty samples, medians, its brackets and the empty brackets read beside them,
+//   the device). Every point handed to a fit is also written, as it is measured, to its row's artifact
+//   (graph/check/calibrate_io.h; PLD_OVERLAY2D_SWEEP_ARTIFACT, else $PALLADION_GPU_ARTIFACTS/n4-2d-sweep-points.txt,
+//   with -simple and -complex before the extension). Then, a row at a time, calibrate_cost fits the specs of
+//   overlay_calibration_specs (the row's terms, and its no-depth comparison) and prints each fit (calibrate_fit.h: B
+//   with each intercept's standard error, the single check's form, the swept ranges, the rounding report, the slack),
+//   the plan's charge at the row's tight points against its own template (plan_charge.h), and the commands line with
+//   the with-commands fit. Report only, never fitted: the comparison pair (fused, separate and boundary on five
+//   frames, each node bracketed whole). It commits no row: cost.cpp's are committed only from pld-overlay2d-refit over
+//   the artifacts, after the coordinator's read.
 //
 // Overlay2dJudge: production's rows over the corpus (check_corpus.h: the fixtures, PLD_OVERLAY2D_PACKAGES, the W-math
 // capture; PLD_OVERLAY2D_FRAMES picks every frame or the covering subset), at the production width (64), each frame set
@@ -67,12 +73,16 @@ std::uint32_t env_count(const char* name, std::uint32_t fallback) {
   return v && *v ? std::uint32_t(std::stoul(v)) : fallback;
 }
 
-/// The sweep's fixture rows: both classes (calibrate_plan.h's sweep_cost).
-Options sweep_costs() {
+/// The sweep's fixture rows on both classes (calibrate_plan.h's sweep_cost per row), under `form`: the boundary cut is
+/// the sitting's; the fused form and the separate arm are the pair's.
+Options sweep_costs(ResolveForm form = ResolveForm::Boundary) {
   Options o;
-  o.costs = {{gpu::DeviceClass::AppleTile, sweep_cost()}, {gpu::DeviceClass::VulkanCore, sweep_cost()}};
+  o.form = form;
+  for (gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    o.costs.push_back({c, sweep_cost(Row::Fused), sweep_cost(Row::Simple), sweep_cost(Row::Complex)});
   return o;
 }
+
 
 /// Per layer of `crossing` at n layers, on one interior pixel of the standard sample pattern: the fragments it cuts
 /// that find a free slot (splits) and that find none (merges), following Fragments::applyMask's non-opaque path
@@ -121,36 +131,57 @@ std::vector<Cuts> crossing_cuts(std::uint32_t n) {
 bool is_resolve_work(const graph::Work& w) {
   if (!w.fragment) return false;
   for (const PassTemplate& p : w.fragment->passes)
-    if (p.name == kResolvePass) return true;
+    if (is_resolve_pass(p.name)) return true;
   return false;
 }
 
-/// One frame set up and instantiated once for all its executions: the resolve's chunks bracketed as one run beside the
-/// unit's empty pair (on apple_tile behind N3's hand-over pair: InstanceContext::handover_bracket, keep_awake.h), each
-/// record call's dispatches counted.
+/// One resolve template's cut in a rig: its index in the work's fragment (RunTime::pass), its groups, chunks, and its
+/// largest chunk's site estimate and single figure.
+struct TemplateCut {
+  std::uint32_t tmpl = 0;
+  std::uint64_t extent = 0, most = 0;
+  std::uint32_t chunks = 0;  // its sites in the unit (today's lowering gives an empty list one)
+  std::uint64_t largest_estimate_ps = 0, largest_single_ps = 0;
+};
+
+/// One frame set up and instantiated once for all its executions: the resolve's chunks bracketed beside the unit's
+/// empty pair (on apple_tile behind N3's hand-over pair: InstanceContext::handover_bracket, keep_awake.h), each record
+/// call's dispatches counted. A sitting's rig brackets each resolve template's chunks as one run (time_each_pass:
+/// RunGranularity::Pass), so the boundary cut's two lists are two runs, a run a row; a pair's rig brackets the whole
+/// node once (the `timed` tuning: RunGranularity::Node), so its three forms are measured alike.
 struct Rig {
   std::unique_ptr<FrameSetup> f;
   Instantiated in;
   std::shared_ptr<std::vector<std::uint32_t>> recorded = std::make_shared<std::vector<std::uint32_t>>();
   std::string error;
-  std::uint64_t extent = 0;  // the resolve's groups
-  std::uint32_t chunks = 0;  // its chunks
-  std::uint64_t most = 0;    // its chunk's groups
-  std::uint64_t largest_estimate_ps = 0, largest_single_ps = 0;  // the largest chunk's site estimate and single figure
+  check::RunGranularity granularity = check::RunGranularity::Pass;
+  std::map<std::string, TemplateCut> cuts;  // by template name
+  std::uint32_t brackets = 0;               // the run brackets one execution takes (the empty pair apart)
+  std::uint64_t extent = 0;  // the resolve's groups, every template's
+  std::uint32_t chunks = 0;  // its chunks, every template's
+  std::uint64_t largest_estimate_ps = 0, largest_single_ps = 0;  // over every template
   const Instance& inst() const { return *in.instance; }
+  const TemplateCut* cut(Row r) const {
+    const auto it = cuts.find(row_pass(r));
+    return it == cuts.end() ? nullptr : &it->second;
+  }
 };
 
 std::unique_ptr<Rig> rig(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
                          const std::shared_ptr<const graph::Pipelines>& warmed,
                          const std::shared_ptr<const scene::FrameDescription>& d, const Resources& resources,
                          std::uint32_t steps, std::uint32_t width, std::uint32_t height, int wide_w,
-                         std::vector<std::pair<std::string, std::uint64_t>> tuning, bool handover = false) {
+                         std::vector<std::pair<std::string, std::uint64_t>> tuning, bool handover = false,
+                         check::RunGranularity granularity = check::RunGranularity::Pass) {
   auto r = std::make_unique<Rig>();
+  r->granularity = granularity;
+  const bool per_pass = granularity == check::RunGranularity::Pass;
+  if (!per_pass) tuning.push_back({"timed", 1});  // a bracket around the node (`timed`), the resolve's alone
   r->f = std::make_unique<FrameSetup>(dev, reg, d, resources, true, Answer::Keep, steps, width, height, std::move(tuning),
                                       warmed, wide_w);
   if (!r->f->error.empty()) return r->error = r->f->error, std::move(r);
   InstanceContext& ic = r->f->ic;
-  ic.time_each_pass = true;
+  ic.time_each_pass = per_pass;
   ic.empty_bracket = true;
   ic.handover_bracket = handover;
   ic.bracket_only = is_resolve_work;
@@ -165,29 +196,46 @@ std::unique_ptr<Rig> rig(gpu::Device& dev, const std::shared_ptr<const RegistryS
   if (inst.units.size() != 1) return r->error = "expected one unit", std::move(r);
   if (handover && inst.units[0].graph.segments.size() != 1)
     return r->error = "keep-awake requires one measured submission per unit", std::move(r);
-  counts->assign(inst.units[0].passes.size(), 0);
+  const Unit& u = inst.units[0];
+  counts->assign(u.passes.size(), 0);
   for (const graph::Work& w : inst.works) {
     if (!is_resolve_work(w)) continue;
     for (std::size_t t = 0; t < w.fragment->passes.size(); ++t) {
-      if (w.fragment->passes[t].name != kResolvePass || t >= w.cuts.size()) continue;
+      if (!is_resolve_pass(w.fragment->passes[t].name) || t >= w.cuts.size()) continue;
       const PassCut& c = w.cuts[t];
-      r->extent += c.extent;
-      r->most = c.most;
-      r->chunks += std::uint32_t(c.extent ? (c.extent + c.most - 1) / c.most : 1);
+      TemplateCut& tc = r->cuts[w.fragment->passes[t].name];
+      tc.tmpl = std::uint32_t(t);
+      tc.extent = c.extent;
+      tc.most = c.most;
       if (c.estimated) {
-        r->largest_estimate_ps = std::max(r->largest_estimate_ps, c.at(std::min(c.most, c.extent)));
-        r->largest_single_ps = std::max(r->largest_single_ps, c.single(std::min(c.most, c.extent)));
+        tc.largest_estimate_ps = c.at(std::min(c.most, c.extent));
+        tc.largest_single_ps = c.single(std::min(c.most, c.extent));
       }
+      r->extent += c.extent;
+      r->largest_estimate_ps = std::max(r->largest_estimate_ps, tc.largest_estimate_ps);
+      r->largest_single_ps = std::max(r->largest_single_ps, tc.largest_single_ps);
     }
   }
+  // Each template's chunks as the unit holds them (its sites), so a lowering that gives an empty list none counts none.
+  for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+    const PassSite& s = u.passes[p];
+    if (s.kind != PassSite::Kind::Work || !inst.works[s.work].fragment) continue;
+    const std::string& name = inst.works[s.work].fragment->passes[s.tmpl].name;
+    if (!is_resolve_pass(name) || !is_resolve_work(inst.works[s.work])) continue;
+    ++r->cuts[name].chunks;
+    ++r->chunks;
+  }
+  for (const auto& [name, tc] : r->cuts) r->brackets += per_pass && tc.chunks > 0;
+  if (!per_pass) r->brackets = 1;
   if (!r->chunks) return r->error = "no resolve chunk", std::move(r);
   return r;
 }
 
-/// The commits one measured submission makes: the empty pair and the resolve's run bracket (4 stamps, 5 commits), and
-/// behind N3's filler the hand-over pair before them (6 stamps, 7), within kCalibrationMaxCommits.
-constexpr std::uint32_t kCommits = 5, kAwakeCommits = 7;
-static_assert(kAwakeCommits <= check::kCalibrationMaxCommits);
+/// The commits one measured submission makes: one more than its stamps, the empty pair's and each run bracket's (one
+/// run: 4 stamps, 5 commits; the boundary cut's two runs: 6 stamps, 7), and behind N3's filler the hand-over pair before
+/// them too (7 and 9), within kCalibrationMaxCommits.
+constexpr std::uint32_t commits_of(std::uint32_t brackets, bool awake) { return 1 + 2 + 2 * brackets + (awake ? 2 : 0); }
+static_assert(commits_of(2, true) <= check::kCalibrationMaxCommits);
 
 /// One execution of the rig's instance: admitted, prepared, recorded, submitted and waited on, then its runs read. With
 /// `awake` (apple_tile), the one measured segment is submitted behind N3's unbracketed filler on the same queue
@@ -226,22 +274,30 @@ check::RunExecution execute(gpu::Device& dev, Rig& r, const std::string& name, c
     }
   }
   if (x.error.empty())
-    x.units.push_back(check::run_times(dev, inst, 0, *rec, name, check::RunGranularity::Pass, r.recorded.get()));
+    x.units.push_back(check::run_times(dev, inst, 0, *rec, name, r.granularity, r.recorded.get()));
   if (committed && x.error.empty() && tk::executor() == "metal") *committed = tk::commitTimes(dev, last).size();
   a.frame->release();
   return x;
 }
 
-/// The one run of an execution that is not the empty pair; null where there is not exactly one.
-const check::RunTime* the_run(const check::RunExecution& x) {
+/// The one run of an execution that `select` takes (never the empty pair); null where there is not exactly one.
+const check::RunTime* the_run(const check::RunExecution& x, const std::function<bool(const check::RunTime&)>& select) {
   const check::RunTime* out = nullptr;
   for (const check::RunTimes& u : x.units)
     for (const check::RunTime& r : u.runs)
-      if (!r.empty) {
+      if (!r.empty && select(r)) {
         if (out) return nullptr;
         out = &r;
       }
   return out;
+}
+/// Any run but the empty pair: a node bracket, or the only run.
+bool any_run(const check::RunTime& r) { return !r.empty; }
+/// A row's run in a sitting's rig: its template's bracket (RunTime::pass is the template's index in its fragment).
+std::function<bool(const check::RunTime&)> row_run(const Rig& r, Row row) {
+  const TemplateCut* c = r.cut(row);
+  const std::uint32_t t = c ? c->tmpl : check::RunTime::kNone;
+  return [t](const check::RunTime& x) { return !x.empty && x.pass == t; };
 }
 
 std::string joined(const std::vector<std::uint64_t>& v) {
@@ -262,10 +318,22 @@ std::string run_id() {
   return v && *v ? v : "local";
 }
 
-/// The sitting: every point validated twice, or `timed` over its passes with the fit. On apple_tile every measured
-/// execution goes behind N3's keep-awake filler with the hand-over pair (keep_awake.h): 7 commits a submission, the
+/// A row's artifact: the sitting's path (PLD_OVERLAY2D_SWEEP_ARTIFACT, else $PALLADION_GPU_ARTIFACTS/n4-2d-sweep-points.txt)
+/// with the row's name before its extension (n4-2d-sweep-points-simple.txt, -complex.txt).
+std::string row_artifact(const std::string& base, Row row) {
+  const std::size_t slash = base.rfind('/'), dot = base.rfind('.');
+  const bool ext = dot != std::string::npos && (slash == std::string::npos || dot > slash);
+  return (ext ? base.substr(0, dot) : base) + "-" + row_name(row) + (ext ? base.substr(dot) : "");
+}
+constexpr std::size_t row_index(Row r) { return r == Row::Complex ? 1 : 0; }  // kListRows' order
+
+/// The sitting, of the boundary cut (ResolveForm::Boundary): every point validated twice, or `timed` over its passes with
+/// a fit a row. Each plan point gives one point a list it holds groups of (sitting_points: a mixed frame two, both
+/// read from one rig whose templates are bracketed apart, a list's run its point, the list's name in its shape). On
+/// apple_tile every measured execution goes behind N3's keep-awake filler with the hand-over pair (keep_awake.h), the
 /// hand-over read apart and never fitted; before the first pass N3's preflight judges 50 executions of the tight point
-/// depth.solid.n1.w64.g64 K1, and a failed verdict ends the sitting with its artifact marked refused (`preflight`).
+/// depth.solid.n1.w64.g64 K1 (its simple run), and a failed verdict ends the sitting with both artifacts marked
+/// refused (`preflight`).
 void sweep(bool timed) {
   PLD_GPU_OPEN(d, tk::options());
   say_validation(*d);
@@ -281,23 +349,23 @@ void sweep(bool timed) {
   if (timed) ASSERT_FALSE(validation.on()) << "the timed sweep runs unvalidated (PALLADION_GPU_NO_VALIDATION): "
                                            << validation.detail;
   const std::vector<CalPoint> plan = calibration_plan();
-  std::vector<CpuPoint> cpu;
-  for (const CalPoint& p : plan) {
-    cpu.push_back(cpu_point(p));
-    ASSERT_EQ(cpu.back().error, "") << p.shape;
-  }
+  const std::vector<SitPoint> sits = sitting_points(plan, ResolveForm::Boundary, &error);
+  ASSERT_EQ(error, "") << "the sitting's points";
+  ASSERT_FALSE(sits.empty());
   // N3's queue form on apple_tile (trace-apple too: its structure, nothing measured): the filler ahead of each measured
   // submission on the same queue, the hand-over pair before the empty pair.
   std::optional<check::KeepAwake> keep_awake;
   if (d->deviceClass() == gpu::DeviceClass::AppleTile) keep_awake.emplace(*d);
   const check::KeepAwake* awake = keep_awake ? &*keep_awake : nullptr;
-  std::uint64_t one_dispatch_k1 = 0, mixed_k1 = 0, max_commits = 0;
+  // Per row (kListRows' order): its K = 1 points recording one dispatch (the single check's reading), and those of a
+  // frame holding both lists.
+  std::uint64_t one_dispatch_k1[2] = {}, mixed_k1[2] = {}, max_commits = 0;
   // The commits Metal reported for each completed measured submission (testkit::commitTimes): their least and most, and
   // how many submissions reported (none off Metal).
   std::uint64_t device_commits_min = ~0ull, device_commits_max = 0, device_reports = 0;
   std::vector<std::uint64_t> handovers;
-  // One execution as measure_point calls it: exactly one measured submission of the expected commits (7 behind the
-  // filler, 5 without), its hand-over pair answered (the preflight's may not be: it judges what it reads).
+  // One execution as measure_point calls it: exactly one measured submission of the commits its brackets make
+  // (commits_of), its hand-over pair answered (the preflight's may not be: it judges what it reads).
   const auto run_once = [&](Rig& rr, const std::string& name, bool preflight = false) {
     std::optional<std::size_t> committed;
     check::RunExecution x = execute(*d, rr, name, awake, &committed);
@@ -310,7 +378,7 @@ void sweep(bool timed) {
       device_commits_max = std::max<std::uint64_t>(device_commits_max, *committed);
       ++device_reports;
     }
-    const std::uint32_t want = awake ? kAwakeCommits : kCommits;
+    const std::uint32_t want = commits_of(rr.brackets, awake != nullptr);
     // The plan's topology (segment_commits, every executor, trace included) and, on Metal, what the completed
     // submission committed.
     if (t.commits != std::vector<std::uint32_t>{want} || (awake && rr.inst().units[0].empty_bracket != 2))
@@ -325,58 +393,64 @@ void sweep(bool timed) {
   };
   // The 6 ms cap, decided in the first pass and kept in every later one, so every pass holds the same points: a tiled
   // shape from the K whose mean chunk passed it (its larger K too; its smaller ones stay), any other point alone.
-  std::map<std::string, std::uint32_t> capped_from;  // tiled shape -> its least capped K
+  std::map<std::string, std::uint32_t> capped_from;  // tiled shape (a row's) -> its least capped K
   std::set<std::string> capped;                      // other points, by key
-  std::vector<check::SweepPoint> points;
-  // The sitting's artifact (graph/check/calibrate_io.h): every point handed to the fit, written as it is measured
-  // (flushed), under the specs the fit and pld-overlay2d-refit share (overlay_calibration_specs), so a fit refused or
-  // wrong here costs a CPU refit, never a second sitting. What the sitting says beside its points (the warm-up, the
-  // preflight, the hand-over, the largest single dispatch, the comparison arms) goes in as notes, never fitted.
+  std::vector<check::SweepPoint> points[2];           // per row
+  // The sitting's artifacts (graph/check/calibrate_io.h), one a row: every point handed to its row's fit, written as it
+  // is measured (flushed), under the specs the fit and pld-overlay2d-refit share (overlay_calibration_specs), so a fit
+  // refused or wrong here costs a CPU refit, never a second sitting. What the sitting says beside its points (the
+  // warm-up, the preflight, the hand-over, the largest single dispatch, the comparison arms) goes into both as notes,
+  // never fitted.
   const std::string run = run_id();
-  const std::vector<check::NamedSpec> specs = overlay_calibration_specs(run, d->deviceClass());
-  check::CalibrationArtifactWriter artifact;
-  std::string artifact_path;
+  std::vector<check::NamedSpec> specs[2];
+  for (Row r : kListRows) specs[row_index(r)] = overlay_calibration_specs(run, d->deviceClass(), ResolveForm::Boundary, r);
+  check::CalibrationArtifactWriter artifact[2];
+  std::string artifact_path[2];
   bool ended = false;
   const auto note = [&](const std::string& line) {
     std::printf("%s\n", line.c_str());
     std::fflush(stdout);
-    std::string e;
-    if ((artifact.is_open() && !artifact.failed() && !artifact.note(line, &e)) ||
-        (ended && !check::append_calibration_note(artifact_path, line, &e)))
-      ADD_FAILURE() << "the artifact: " << e;
+    for (std::size_t a = 0; a < 2; ++a) {
+      std::string e;
+      if ((artifact[a].is_open() && !artifact[a].failed() && !artifact[a].note(line, &e)) ||
+          (ended && !check::append_calibration_note(artifact_path[a], line, &e)))
+        ADD_FAILURE() << "the artifact " << artifact_path[a] << ": " << e;
+    }
   };
   if (timed) {
     const char* a = std::getenv("PLD_OVERLAY2D_SWEEP_ARTIFACT");
     const char* dir = std::getenv("PALLADION_GPU_ARTIFACTS");
-    const std::string path = a && *a ? a : dir && *dir ? std::string(dir) + "/n4-2d-sweep-points.txt" : "";
-    artifact_path = path;
-    ASSERT_FALSE(path.empty()) << "the timed sitting writes its artifact: set PLD_OVERLAY2D_SWEEP_ARTIFACT";
-    std::string e;
-    ASSERT_TRUE(artifact.open(path, specs, &e)) << path << ": " << e;
-    std::printf("{\"calibrate\": \"artifact\", \"path\": \"%s\", \"run_id\": \"%s\"}\n", path.c_str(), run.c_str());
+    const std::string base = a && *a ? a : dir && *dir ? std::string(dir) + "/n4-2d-sweep-points.txt" : "";
+    ASSERT_FALSE(base.empty()) << "the timed sitting writes its artifacts: set PLD_OVERLAY2D_SWEEP_ARTIFACT";
+    for (Row r : kListRows) {
+      const std::size_t ri = row_index(r);
+      artifact_path[ri] = row_artifact(base, r);
+      std::string e;
+      ASSERT_TRUE(artifact[ri].open(artifact_path[ri], specs[ri], &e)) << artifact_path[ri] << ": " << e;
+      std::printf("{\"calibrate\": \"artifact\", \"row\": \"%s\", \"path\": \"%s\", \"run_id\": \"%s\"}\n", row_name(r),
+                  artifact_path[ri].c_str(), run.c_str());
+    }
   }
-  // Each point's frame (its strips, uploads' sources and lowering, and its instance) is set up once and serves every
-  // execution of every pass: the brackets time GPU work only, so no measured figure moves, and the per-execution
-  // consistency measure_point checks holds by construction.
+  // Each plan point's frame (its strips, uploads' sources and lowering, and its instance) is set up once and serves
+  // every execution of every pass and both its rows: the brackets time GPU work only, so no measured figure moves, and
+  // the per-execution consistency measure_point checks holds by construction.
   std::vector<std::unique_ptr<Rig>> rigs(plan.size());
   double setup_s = 0, executions_s = 0;
-  const auto set_up = [&](std::size_t i) {  // point i's rig, once; its setup's milliseconds (0 when already set up)
+  const auto set_up = [&](std::size_t i) {  // plan point i's rig, once; its setup's milliseconds (0 when already set up)
     if (rigs[i]) return 0.0;
     const CalPoint& pt = plan[i];
     const auto t0 = Clock::now();
-    const auto desc = pattern(pt.pattern, pt.n, pt.width, pt.height);
-    rigs[i] = rig(*d, reg, warmed, desc, kNoResources, 1, pt.width, pt.height, pt.wide_w,
+    rigs[i] = rig(*d, reg, warmed, point_frame(pt), kNoResources, 1, pt.width, pt.height, pt.wide_w,
                   {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}}, awake != nullptr);
     const double ms = since(t0) * 1000;
     setup_s += ms / 1000;
     return ms;
   };
-  const auto index_of = [&](const std::string& shape, std::uint32_t k) {
-    for (std::size_t i = 0; i < plan.size(); ++i)
-      if (plan[i].shape == shape && cpu[i].chunks == k) return i;
-    return plan.size();
+  const auto index_of = [&](const std::string& shape, std::uint32_t k) {  // a sitting point by its (row's) shape and K
+    for (std::size_t j = 0; j < sits.size(); ++j)
+      if (sits[j].shape == shape && sits[j].cpu.chunks == k) return j;
+    return sits.size();
   };
-  const auto selected = [](const check::RunTime& x) { return !x.empty; };
   // The report-only submission pair (N3's KeepAwake::submission_arm): two tiny bracketed segments queued separately and
   // together behind the filler. Never fitted.
   const auto pairs = [&] {
@@ -407,19 +481,20 @@ void sweep(bool timed) {
   bool warm_settled = false;
   if (timed) {
     std::size_t h = 0;
-    for (std::size_t i = 1; i < plan.size(); ++i)
-      if (std::tie(cpu[i].extent, cpu[i].chunks) > std::tie(cpu[h].extent, cpu[h].chunks)) h = i;
+    for (std::size_t j = 1; j < sits.size(); ++j)
+      if (std::tie(sits[j].cpu.extent, sits[j].cpu.chunks) > std::tie(sits[h].cpu.extent, sits[h].cpu.chunks)) h = j;
+    const SitPoint& hs = sits[h];
     const auto t_warm = Clock::now();
-    set_up(h);
-    ASSERT_EQ(rigs[h]->error, "") << plan[h].shape << ": the warm-up's rig";
-    Rig& wr = *rigs[h];
-    const std::string wname = plan[h].shape + " warm-up";
+    set_up(hs.plan);
+    ASSERT_EQ(rigs[hs.plan]->error, "") << hs.shape << ": the warm-up's rig";
+    Rig& wr = *rigs[hs.plan];
+    const std::string wname = hs.shape + " warm-up";
     const std::function<check::RunExecution()> once = [&]() { return run_once(wr, wname); };
     const WarmUp w = warm_up(
         [&]() -> std::optional<double> {
           const check::SweepPoint p = check::measure_point(
-              *d, once, cpu[h].extent, cpu[h].chunks, 0,
-              check::PointShape{plan[h].shape, false, check::RunGranularity::Pass, selected});
+              *d, once, hs.cpu.extent, hs.cpu.chunks, 0,
+              check::PointShape{hs.shape, false, check::RunGranularity::Pass, row_run(wr, hs.row)});
           if (!p.median_ps) return std::nullopt;
           return double(*p.median_ps);
         },
@@ -428,7 +503,7 @@ void sweep(bool timed) {
           char line[512];
           std::snprintf(line, sizeof line, "{\"calibrate\": \"warm_up\", \"round\": %u, \"shape\": \"%s\", \"k\": %u, "
                         "\"groups\": %llu, \"median_ps\": %s, \"settled\": %s, \"seconds\": %.2f}",
-                        r, plan[h].shape.c_str(), cpu[h].chunks, (unsigned long long)cpu[h].extent,
+                        r, hs.shape.c_str(), hs.cpu.chunks, (unsigned long long)hs.cpu.extent,
                         m ? std::to_string((unsigned long long)*m).c_str() : "null", s.settled ? "true" : "false",
                         since(t_warm));
           note(line);
@@ -459,7 +534,7 @@ void sweep(bool timed) {
   };
   // N3's preflight (keep_awake.h's judge_preflight), timed on apple_tile alone: the filler's own wall time, then 50
   // executions of the tight point, each its hand-over, empty and work brackets; a verdict other than pass ends the
-  // sitting, its artifact closed with the refusal (no refit fits it), nothing more measured.
+  // sitting, both artifacts closed with the refusal (no refit fits them), nothing more measured.
   if (timed && awake) {
     std::vector<std::uint64_t> costs;
     std::string e;
@@ -470,23 +545,24 @@ void sweep(bool timed) {
     note("{\"calibrate\": \"preflight_filler\", \"rounds\": " + std::to_string(awake->rounds()) + ", \"wall_median_ns\": " +
          std::to_string(cost) + ", \"wall_samples_ns\": [" + joined(costs) + "], \"finding\": \"" +
          (cost < 3'000'000 || cost > 4'000'000 ? "filler-outside-3-4-ms" : "none") + "\"}");
-    const std::string tight = "depth.solid.n1.w64.g64";
+    const std::string tight = row_shape("depth.solid.n1.w64.g64", Row::Simple);
     const std::size_t at = index_of(tight, 1);
-    ASSERT_LT(at, plan.size()) << "the preflight's point " << tight << " K1 is not in the plan";
-    set_up(at);
-    ASSERT_EQ(rigs[at]->error, "") << tight << ": the preflight's rig";
+    ASSERT_LT(at, sits.size()) << "the preflight's point " << tight << " K1 is not in the sitting";
+    set_up(sits[at].plan);
+    Rig& pr = *rigs[sits[at].plan];
+    ASSERT_EQ(pr.error, "") << tight << ": the preflight's rig";
     std::vector<check::AwakeSample> samples;
     std::string why;
     for (std::size_t i = 0; i < check::kPreflightExecutions; ++i) {
-      const check::RunExecution x = run_once(*rigs[at], tight + " preflight", true);
+      const check::RunExecution x = run_once(pr, tight + " preflight", true);
       if (!x.error.empty() || x.units.size() != 1) {
         why = x.error.empty() ? "expected one unit" : x.error;
         break;
       }
       const check::RunTimes& t = x.units[0];
-      const check::RunTime* work = the_run(x);
+      const check::RunTime* work = the_run(x, row_run(pr, Row::Simple));
       if (t.runs.empty() || !t.runs[0].empty || !work) {
-        why = "missing the empty or the resolve bracket";
+        why = "missing the empty or the simple list's bracket";
         break;
       }
       const auto& h = t.handover_ns;
@@ -506,9 +582,11 @@ void sweep(bool timed) {
     note(line);
     if (!why.empty() || v.verdict != "pass") {
       report_handovers();
-      std::string ce;
-      EXPECT_TRUE(artifact.close(&ce, check::ArtifactRefusal{"after", "preflight", why.empty() ? v.verdict : why}))
-          << "the artifact: " << ce;
+      for (std::size_t a = 0; a < 2; ++a) {
+        std::string ce;
+        EXPECT_TRUE(artifact[a].close(&ce, check::ArtifactRefusal{"after", "preflight", why.empty() ? v.verdict : why}))
+            << "the artifact " << artifact_path[a] << ": " << ce;
+      }
       ADD_FAILURE() << "the sitting is refused after its preflight: " << (why.empty() ? v.verdict : why)
                     << "; nothing is measured or fitted";
       return;
@@ -518,19 +596,25 @@ void sweep(bool timed) {
   std::string largest_name;
   std::uint64_t largest_median_ps = 0, largest_max_ns = 0;
   for (std::uint32_t pass = 0; pass < passes; ++pass)
-    for (std::size_t i = 0; i < plan.size(); ++i) {
-      const CalPoint& pt = plan[i];
-      const CpuPoint& want = cpu[i];
-      const std::string key = pt.shape + " " + pt.kind + " K" + std::to_string(want.chunks) + " g" +
+    for (std::size_t j = 0; j < sits.size(); ++j) {
+      const SitPoint& sp = sits[j];
+      const std::size_t ri = row_index(sp.row);
+      const CalPoint& pt = plan[sp.plan];
+      const CpuPoint& want = sp.cpu;
+      const bool last_of_frame = j + 1 == sits.size() || sits[j + 1].plan != sp.plan;
+      const std::string key = sp.shape + " " + pt.kind + " K" + std::to_string(want.chunks) + " g" +
                               std::to_string(pt.chunk_groups);
-      if (pt.k ? capped_from.count(pt.shape) && pt.k >= capped_from.at(pt.shape) : capped.count(key) > 0) continue;
+      if (pt.k ? capped_from.count(sp.shape) && pt.k >= capped_from.at(sp.shape) : capped.count(key) > 0) continue;
       const std::string name = key + " pass " + std::to_string(pass);
-      const double setup_ms = set_up(i);
-      const std::unique_ptr<Rig>& r = rigs[i];
+      const double setup_ms = set_up(sp.plan);
+      const std::unique_ptr<Rig>& r = rigs[sp.plan];
       ASSERT_EQ(r->error, "") << name;
-      ASSERT_EQ(r->extent, want.extent) << name << ": the instance's groups";
-      ASSERT_EQ(r->chunks, want.chunks) << name << ": the instance's chunks";
-      if (pt.k) ASSERT_EQ(r->chunks, pt.k) << name;
+      const TemplateCut* tc = r->cut(sp.row);
+      ASSERT_TRUE(tc) << name << ": no " << row_pass(sp.row) << " template in the instance";
+      ASSERT_EQ(tc->extent, want.extent) << name << ": the template's groups";
+      ASSERT_EQ(tc->chunks, want.chunks) << name << ": the template's chunks";
+      if (pt.k) ASSERT_EQ(want.chunks, pt.k) << name;
+      const bool both_lists = want.work.simple.groups && want.work.complex.groups;
       if (!timed) {
         // Twice, so the recorded counts are seen equal across executions; each against the CPU's.
         std::vector<std::uint32_t> first;
@@ -539,12 +623,12 @@ void sweep(bool timed) {
           ASSERT_EQ(x.error, "") << name;
           ASSERT_EQ(x.units.size(), 1u) << name;
           ASSERT_EQ(x.units[0].error, "") << name;
-          const check::RunTime* run = the_run(x);
-          ASSERT_TRUE(run) << name << ": not one run beside the empty pair";
+          const check::RunTime* run = the_run(x, row_run(*r, sp.row));
+          ASSERT_TRUE(run) << name << ": not one run of " << row_pass(sp.row) << " beside the empty pair";
           EXPECT_EQ(run->chunks, want.chunks) << name;
           EXPECT_EQ(run->units, want.extent) << name;
           ASSERT_TRUE(run->recorded) << name << ": a chunk's dispatches not counted";
-          EXPECT_EQ(run->declared_dispatches, form_dispatches(ResolveForm::Fused)) << name;
+          EXPECT_EQ(run->declared_dispatches, 1u) << name;
           EXPECT_EQ(run->chunk_dispatches, want.chunk_dispatches) << name << ": recorded against the CPU's";
           for (std::uint32_t n : run->chunk_dispatches) EXPECT_EQ(n, run->declared_dispatches) << name << ": recorded != declared";
           EXPECT_EQ(column_values(run->columns), want.run) << name << ": run-sum columns against the CPU's";
@@ -552,24 +636,25 @@ void sweep(bool timed) {
           else EXPECT_EQ(run->chunk_dispatches, first) << name << ": recorded counts differ across executions";
         }
         if (want.chunks == 1) {
-          one_dispatch_k1 += want.chunk_dispatches[0] == 1;
-          mixed_k1 += want.work.simple.groups && want.work.complex.groups;
+          one_dispatch_k1[ri] += want.chunk_dispatches[0] == 1;
+          mixed_k1[ri] += both_lists;
         }
-        rigs[i].reset();  // validated: one pass, nothing to reuse
+        if (last_of_frame) rigs[sp.plan].reset();  // validated: one pass, nothing to reuse
         continue;
       }
       Rig& rr = *r;
       const std::function<check::RunExecution()> once = [&]() { return run_once(rr, name); };
       const auto t_exec = Clock::now();
-      check::SweepPoint p = check::measure_point(*d, once, want.extent, want.chunks, pass,
-                                                 check::PointShape{pt.shape, pt.growing, check::RunGranularity::Pass, selected});
+      check::SweepPoint p = check::measure_point(
+          *d, once, want.extent, want.chunks, pass,
+          check::PointShape{sp.shape, pt.growing, check::RunGranularity::Pass, row_run(rr, sp.row)});
       const double executions_ms = since(t_exec) * 1000;
       executions_s += executions_ms / 1000;
       EXPECT_EQ(p.refusal, "") << name << ": a point not measured";
       EXPECT_EQ(column_values(p.columns), want.run) << name << ": run-sum columns against the CPU's";
       EXPECT_EQ(p.chunk_dispatches, want.chunk_dispatches) << name;
       if (want.chunks == 1 && !p.chunk_dispatches.empty())
-        one_dispatch_k1 += p.chunk_dispatches[0] == 1, mixed_k1 += want.work.simple.groups && want.work.complex.groups;
+        one_dispatch_k1[ri] += p.chunk_dispatches[0] == 1, mixed_k1[ri] += both_lists;
       if (want.chunks == 1 && p.median_ps && *p.median_ps > largest_median_ps) {
         largest_median_ps = *p.median_ps;
         largest_name = name;
@@ -581,16 +666,18 @@ void sweep(bool timed) {
       // Tiled and split frames repeat one content a chunk: their mean chunk is each chunk's.
       const bool uniform = pt.k || pt.kind == "split";
       const std::uint64_t chunk_ps = uniform ? net / std::max<std::uint32_t>(want.chunks, 1) : net;
+      const ListWork& lw = row_complex(sp.row) ? want.work.complex : want.work.simple;
       std::printf("{\"calibrate\": \"point\", \"pass\": %u, \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", "
-                  "\"diagnostic\": %s, \"eligible\": %s, \"device\": \"%s\", \"shape\": \"%s\", \"kind\": \"%s\", "
-                  "\"pattern\": \"%s\", \"n\": %u, \"width\": %d, \"size\": \"%ux%u\", \"chunk_groups\": %llu, "
-                  "\"growing\": %s, \"extent\": %llu, \"chunks\": %u, \"declared_dispatches\": %u, "
-                  "\"chunk_dispatches\": [%s], \"depth\": [%llu, %llu], \"columns\": {",
+                  "\"diagnostic\": %s, \"eligible\": %s, \"device\": \"%s\", \"row\": \"%s\", \"shape\": \"%s\", "
+                  "\"kind\": \"%s\", \"pattern\": \"%s\", \"n\": %u, \"n_complex\": %u, \"width\": %d, \"size\": \"%ux%u\", "
+                  "\"chunk_groups\": %llu, \"growing\": %s, \"extent\": %llu, \"chunks\": %u, \"declared_dispatches\": %u, "
+                  "\"chunk_dispatches\": [%s], \"list_depth\": [%llu, %llu], \"columns\": {",
                   pass, cls, tk::executor().c_str(), validation.on() ? "on" : "off", diagnostic ? "true" : "false",
-                  p.eligible ? "true" : "false", p.device.c_str(), pt.shape.c_str(), pt.kind.c_str(), pt.pattern.c_str(),
-                  pt.n, pt.wide_w, pt.width, pt.height, (unsigned long long)pt.chunk_groups, pt.growing ? "true" : "false",
-                  (unsigned long long)p.extent, p.chunks, p.declared_dispatches, joined32(p.chunk_dispatches).c_str(),
-                  (unsigned long long)want.work.thread_commands, (unsigned long long)want.work.thread_data_words);
+                  p.eligible ? "true" : "false", p.device.c_str(), row_name(sp.row), sp.shape.c_str(), pt.kind.c_str(),
+                  pt.pattern.c_str(), pt.n, pt.n_complex, pt.wide_w, pt.width, pt.height,
+                  (unsigned long long)pt.chunk_groups, pt.growing ? "true" : "false", (unsigned long long)p.extent,
+                  p.chunks, p.declared_dispatches, joined32(p.chunk_dispatches).c_str(),
+                  (unsigned long long)lw.worst_tile_commands, (unsigned long long)lw.worst_thread_data_words);
       for (std::size_t c = 0; c < p.columns.size(); ++c)
         std::printf("%s\"%s\": %llu", c ? ", " : "", p.columns[c].first.c_str(), (unsigned long long)p.columns[c].second);
       std::printf("}, \"chunk_columns\": [");
@@ -600,40 +687,48 @@ void sweep(bool timed) {
                   "\"setup_ms\": %.1f, \"executions_ms\": %.1f}\n",
                   p.brackets, p.empty_samples_ns.size(), (unsigned long long)p.estimate_ps, opt(p.median_ps).c_str(), opt(p.empty_median_ps).c_str(),
                   (unsigned long long)chunk_ps, joined(p.samples_ns).c_str(), joined(p.empty_samples_ns).c_str(),
-                  awake ? kAwakeCommits : kCommits, p.refusal.c_str(), setup_ms, executions_ms);
+                  commits_of(rr.brackets, awake != nullptr), p.refusal.c_str(), setup_ms, executions_ms);
       std::fflush(stdout);
       if (chunk_ps > kChunkCapPs) {
         EXPECT_EQ(pass, 0u) << name << ": over the cap in a later pass than the first, which kept it";
-        if (pt.k) capped_from[pt.shape] = pt.k;
+        if (pt.k) capped_from[sp.shape] = pt.k;
         else capped.insert(key);
         std::printf("{\"calibrate\": \"over_cap\", \"pass\": %u, \"shape\": \"%s\", \"k\": %u, \"chunk_ps\": %llu}\n",
-                    pass, (pt.k ? pt.shape : key).c_str(), pt.k, (unsigned long long)chunk_ps);
+                    pass, (pt.k ? sp.shape : key).c_str(), pt.k, (unsigned long long)chunk_ps);
         continue;
       }
-      if (artifact.is_open()) {
+      if (artifact[ri].is_open()) {
         std::string e;
-        EXPECT_TRUE(artifact.add(p, &e)) << name << ": the artifact: " << e;
+        EXPECT_TRUE(artifact[ri].add(p, &e)) << name << ": the artifact: " << e;
       }
-      points.push_back(std::move(p));
+      points[ri].push_back(std::move(p));
     }
-  // The seal: no GPU work between the last sweep point and the artifact's end line; everything after it appends.
-  if (artifact.is_open()) {
-    std::string e;
-    EXPECT_TRUE(artifact.close(&e)) << "the artifact: " << e;
+  // The seal: no GPU work between the last sweep point and the artifacts' end lines; everything after appends.
+  if (artifact[0].is_open() || artifact[1].is_open()) {
+    for (Row row : kListRows) {
+      const std::size_t ri = row_index(row);
+      std::string e;
+      EXPECT_TRUE(artifact[ri].close(&e)) << "the artifact " << artifact_path[ri] << ": " << e;
+      // It holds its row's judged points alone, as measured, in order: none of the warm-up's or the preflight's.
+      const std::optional<check::CalibrationArtifact> back = check::read_calibration_artifact(artifact_path[ri], &e);
+      ASSERT_TRUE(back) << artifact_path[ri] << ": " << e;
+      ASSERT_EQ(back->points.size(), points[ri].size()) << artifact_path[ri] << " holds a point that is not a judged one";
+      for (std::size_t j = 0; j < points[ri].size(); ++j)
+        EXPECT_TRUE(back->points[j].shape == points[ri][j].shape && back->points[j].pass == points[ri][j].pass &&
+                    back->points[j].chunks == points[ri][j].chunks &&
+                    back->points[j].samples_ns == points[ri][j].samples_ns)
+            << artifact_path[ri] << " point " << j << " (" << back->points[j].shape << ") is not judged point " << j;
+      std::printf("{\"calibrate\": \"artifact_points\", \"row\": \"%s\", \"points\": %zu, \"judged\": %zu, "
+                  "\"warm_up_rounds\": %zu}\n",
+                  row_name(row), back->points.size(), points[ri].size(), warm_rounds);
+    }
     ended = true;
-    // It holds the judged points alone, as measured, in order: none of the warm-up's or the preflight's executions.
-    const std::optional<check::CalibrationArtifact> back = check::read_calibration_artifact(artifact_path, &e);
-    ASSERT_TRUE(back) << artifact_path << ": " << e;
-    ASSERT_EQ(back->points.size(), points.size()) << "the artifact holds a point that is not a judged one (a warm-up round?)";
-    for (std::size_t j = 0; j < points.size(); ++j)
-      EXPECT_TRUE(back->points[j].shape == points[j].shape && back->points[j].pass == points[j].pass &&
-                  back->points[j].chunks == points[j].chunks && back->points[j].samples_ns == points[j].samples_ns)
-          << "artifact point " << j << " (" << back->points[j].shape << ") is not judged point " << j;
-    std::printf("{\"calibrate\": \"artifact_points\", \"points\": %zu, \"judged\": %zu, \"warm_up_rounds\": %zu}\n",
-                back->points.size(), points.size(), warm_rounds);
   }
-  ASSERT_GT(one_dispatch_k1, 0u) << "no K = 1 run recording one dispatch: the single check has nothing to read";
-  ASSERT_GT(mixed_k1, 0u) << "no mixed frame whole (K = 1, both lists in its one dispatch)";
+  for (Row row : kListRows) {
+    ASSERT_GT(one_dispatch_k1[row_index(row)], 0u)
+        << row_name(row) << ": no K = 1 run recording one dispatch: the single check has nothing to read";
+    ASSERT_GT(mixed_k1[row_index(row)], 0u) << row_name(row) << ": no K = 1 point of a frame holding both lists";
+  }
   if (timed) {
     report_handovers();
     char line[512];
@@ -641,53 +736,76 @@ void sweep(bool timed) {
                   "\"max_ns\": %llu, \"judged\": false}",
                   largest_name.c_str(), double(largest_median_ps) / 1000, (unsigned long long)largest_max_ns);
     note(line);
-    // The comparison arm (the coordinator's condition, report only, never fitted): the fused form against the separate
-    // form's two pipelines (ResolveForm::Separate) at a simple-only chunk, a complex-only chunk and a straddling one (a mixed
-    // frame whole), interleaved round by round, each round one measured point of each form (1 + 7 executions behind
-    // the filler) under the same stand-in cut.
+    // The comparison pair (the coordinator's condition, report only, never fitted): the fused form, the separate form's
+    // straddling dispatches (ResolveForm::Separate, today's, kept as the pair's third arm) and the boundary cut, each
+    // its own rig of the same frame and stand-in cut with the whole node bracketed once (the `timed` tuning:
+    // RunGranularity::Node, so the boundary cut's two passes are one run, as the other forms' one), on five frames: a
+    // simple-only one, a complex-only one, a mixed one whole and the fused grid's row boundary either side. Interleaved
+    // round by round, each round one measured point of each arm (1 + 7 executions behind the filler).
     {
-      Options so = sweep_costs();
-      so.form = ResolveForm::Separate;
-      const auto sreg = harness_registry(so);
-      std::string we;
-      const auto swarmed = graph::Pipelines::warm(*sreg, *d, nullptr, &we);
-      ASSERT_TRUE(swarmed) << we;
-      constexpr std::uint32_t kRounds = 3;
-      // One pair: the fused rig against a separate rig of the same frame and cut, interleaved over kRounds rounds.
-      // Each measured round must be what the pair claims: its chunks and each chunk's recorded dispatches as the CPU
-      // expects them under that form (cpu_point), and a boundary frame one chunk over both lists, 1 dispatch fused and 2
-      // separate.
-      const auto run_pair = [&](const std::string& shape, const CalPoint& pt, const CpuPoint& want, Rig& fused,
-                                bool boundary = false) {
-        const char* lists = want.work.simple.groups && want.work.complex.groups ? "straddling"
-                            : want.work.complex.groups                           ? "complex-only"
-                                                                                 : "simple-only";
-        const CpuPoint want_separate = cpu_point(pt, ResolveForm::Separate);
-        ASSERT_EQ(want_separate.error, "") << shape << " (separate)";
-        if (boundary) {
-          EXPECT_STREQ(lists, "straddling") << shape;
-          EXPECT_EQ(want.chunks, 1u) << shape;
-          EXPECT_EQ(want.chunk_dispatches, std::vector<std::uint32_t>{1}) << shape;
-          EXPECT_EQ(want_separate.chunk_dispatches, std::vector<std::uint32_t>{2}) << shape;
+      struct Arm {
+        ResolveForm form;
+        decltype(reg) registry;
+        decltype(warmed) pipes;
+      };
+      std::vector<Arm> arms;
+      for (ResolveForm f : {ResolveForm::Fused, ResolveForm::Separate, ResolveForm::Boundary}) {
+        if (f == ResolveForm::Boundary) {
+          arms.push_back({f, reg, warmed});
+          continue;
         }
-        const auto separate = rig(*d, sreg, swarmed, pattern(pt.pattern, pt.n, pt.width, pt.height), kNoResources, 1,
-                                  pt.width, pt.height, pt.wide_w, {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}},
-                                  awake != nullptr);
-        ASSERT_EQ(separate->error, "") << shape << " (separate)";
-        std::vector<double> medians[2];
+        const auto areg = harness_registry(sweep_costs(f));
+        std::string we;
+        const auto awarmed = graph::Pipelines::warm(*areg, *d, nullptr, &we);
+        ASSERT_TRUE(awarmed) << form_name(f) << ": " << we;
+        arms.push_back({f, areg, awarmed});
+      }
+      constexpr std::uint32_t kRounds = 3;
+      // Each measured round must be what the pair claims: its chunks and each chunk's recorded dispatches as the CPU
+      // expects them under that form (cpu_point: the boundary cut's simple chunks, then its complex ones), and a
+      // row-boundary frame one chunk over both lists: 1 dispatch fused, 2 separate, one a list cut.
+      const auto run_pair = [&](const CalPoint& pt, bool row_boundary) {
+        const CpuPoint fused = cpu_point(pt), separate = cpu_point(pt, ResolveForm::Separate),
+                       simple = cpu_point(pt, ResolveForm::Boundary, Row::Simple),
+                       complex = cpu_point(pt, ResolveForm::Boundary, Row::Complex);
+        for (const CpuPoint* c : {&fused, &separate, &simple, &complex}) ASSERT_EQ(c->error, "") << pt.shape;
+        CpuPoint boundary;
+        boundary.extent = fused.extent;
+        boundary.chunks = simple.chunks + complex.chunks;
+        boundary.chunk_dispatches = simple.chunk_dispatches;
+        boundary.chunk_dispatches.insert(boundary.chunk_dispatches.end(), complex.chunk_dispatches.begin(),
+                                         complex.chunk_dispatches.end());
+        const char* lists = fused.work.simple.groups && fused.work.complex.groups ? "straddling"
+                            : fused.work.complex.groups                           ? "complex-only"
+                                                                                  : "simple-only";
+        if (row_boundary) {
+          EXPECT_STREQ(lists, "straddling") << pt.shape;
+          EXPECT_EQ(fused.chunk_dispatches, std::vector<std::uint32_t>{1}) << pt.shape;
+          EXPECT_EQ(separate.chunk_dispatches, std::vector<std::uint32_t>{2}) << pt.shape;
+          EXPECT_EQ(boundary.chunk_dispatches, (std::vector<std::uint32_t>{1, 1})) << pt.shape;
+        }
+        std::vector<std::unique_ptr<Rig>> arm_rigs;
+        for (const Arm& a : arms) {
+          arm_rigs.push_back(rig(*d, a.registry, a.pipes, point_frame(pt), kNoResources, 1, pt.width, pt.height,
+                                 pt.wide_w, {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}}, awake != nullptr,
+                                 check::RunGranularity::Node));
+          ASSERT_EQ(arm_rigs.back()->error, "") << pt.shape << " (" << form_name(a.form) << ")";
+        }
+        std::vector<double> medians[3];
         for (std::uint32_t round = 0; round < kRounds; ++round)
-          for (int f = 0; f < 2; ++f) {
-            Rig& rr = f == 0 ? fused : *separate;
-            const std::string name = shape + (f == 0 ? " fused" : " separate") + " round " + std::to_string(round);
+          for (std::size_t f = 0; f < arms.size(); ++f) {
+            const CpuPoint& want = f == 0 ? fused : f == 1 ? separate : boundary;
+            Rig& rr = *arm_rigs[f];
+            const std::string name = pt.shape + " " + form_name(arms[f].form) + " round " + std::to_string(round);
             const std::function<check::RunExecution()> once = [&]() { return run_once(rr, name); };
-            const check::SweepPoint p = check::measure_point(*d, once, want.extent, want.chunks, 0,
-                                                             check::PointShape{pt.shape, false, check::RunGranularity::Pass, selected});
+            const check::SweepPoint p = check::measure_point(
+                *d, once, want.extent, want.chunks, 0, check::PointShape{pt.shape, false, check::RunGranularity::Node, any_run});
             EXPECT_EQ(p.refusal, "") << name;
-            EXPECT_EQ(p.chunks, (f == 0 ? want : want_separate).chunks) << name;
-            EXPECT_EQ(p.chunk_dispatches, (f == 0 ? want : want_separate).chunk_dispatches) << name << ": recorded dispatches";
+            EXPECT_EQ(p.chunks, want.chunks) << name;
+            EXPECT_EQ(p.chunk_dispatches, want.chunk_dispatches) << name << ": recorded dispatches";
             if (p.median_ps) medians[f].push_back(double(*p.median_ps));
-            note("{\"calibrate\": \"form_pair\", \"shape\": \"" + shape + "\", \"lists\": \"" + lists +
-                 "\", \"form\": \"" + (f == 0 ? "fused" : "separate") + "\", \"round\": " + std::to_string(round) +
+            note("{\"calibrate\": \"form_pair\", \"shape\": \"" + pt.shape + "\", \"lists\": \"" + lists +
+                 "\", \"form\": \"" + form_name(arms[f].form) + "\", \"round\": " + std::to_string(round) +
                  ", \"chunks\": " + std::to_string(p.chunks) + ", \"dispatches\": [" + joined32(p.chunk_dispatches) +
                  "], \"median_ps\": " + opt(p.median_ps) + ", \"empty_median_ps\": " + opt(p.empty_median_ps) +
                  ", \"samples_ns\": [" + joined(p.samples_ns) + "], \"fitted\": false}");
@@ -696,12 +814,14 @@ void sweep(bool timed) {
           std::sort(v.begin(), v.end());
           return v.empty() ? 0.0 : v[v.size() / 2];
         };
-        char line[512];
+        const double mf = mid(medians[0]), ms = mid(medians[1]), mb = mid(medians[2]);
+        char line[640];
         std::snprintf(line, sizeof line, "{\"calibrate\": \"form_pair_summary\", \"shape\": \"%s\", \"lists\": \"%s\", "
                       "\"groups\": %llu, \"rounds\": %u, \"fused_median_ns\": %.3f, \"separate_median_ns\": %.3f, "
-                      "\"fused_over_separate\": %.4f, \"fitted\": false}",
-                      shape.c_str(), lists, (unsigned long long)want.extent, kRounds, mid(medians[0]) / 1000,
-                      mid(medians[1]) / 1000, mid(medians[1]) > 0 ? mid(medians[0]) / mid(medians[1]) : 0.0);
+                      "\"boundary_median_ns\": %.3f, \"fused_over_separate\": %.4f, \"boundary_over_fused\": %.4f, "
+                      "\"boundary_over_separate\": %.4f, \"fitted\": false}",
+                      pt.shape.c_str(), lists, (unsigned long long)fused.extent, kRounds, mf / 1000, ms / 1000, mb / 1000,
+                      ms > 0 ? mf / ms : 0.0, mf > 0 ? mb / mf : 0.0, ms > 0 ? mb / ms : 0.0);
         note(line);
       };
       for (const auto& [kind, shape] : {std::pair<std::string, std::string>{"depth", "depth.solid.n16.w64.g64"},
@@ -710,12 +830,10 @@ void sweep(bool timed) {
         std::size_t i = 0;
         while (i < plan.size() && !(plan[i].shape == shape && plan[i].kind == kind)) ++i;
         ASSERT_LT(i, plan.size()) << kind << " " << shape << ": not in the plan";
-        set_up(i);
-        ASSERT_EQ(rigs[i]->error, "") << shape;
-        run_pair(shape, plan[i], cpu[i], *rigs[i]);
+        run_pair(plan[i], false);
       }
       // The fused grid's row boundary (the coordinator's condition): a mixed frame, uncut, of exactly 65,535 groups (one
-      // full row) and one just past it (two rows, compact), each fused against separate. Pair-only frames, never fitted.
+      // full row) and one just past it (two rows, compact). Pair-only frames, never fitted.
       for (const std::uint32_t height : {3084u, 3088u}) {  // 85 x 771 = 65,535 and 85 x 772 = 65,620 wide tiles
         CalPoint pt;
         pt.kind = "mixed-boundary";
@@ -729,65 +847,82 @@ void sweep(bool timed) {
         ASSERT_EQ(want.error, "") << pt.shape;
         const std::uint64_t groups = std::uint64_t(want.work.simple.groups) + want.work.complex.groups;
         EXPECT_EQ(groups, height == 3084u ? 65535u : 65620u) << pt.shape << ": the frame's groups";
-        const auto fused = rig(*d, reg, warmed, pattern(pt.pattern, pt.n, pt.width, pt.height), kNoResources, 1, pt.width,
-                               pt.height, pt.wide_w, {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}},
-                               awake != nullptr);
-        ASSERT_EQ(fused->error, "") << pt.shape;
-        run_pair(pt.shape, pt, want, *fused, true);
+        run_pair(pt, true);
       }
     }
-    // The sitting's own fit is printed for the read; a row is committed only from pld-overlay2d-refit over the artifact,
-    // and only where the artifact reads Calibrated (N3's typed verdicts, calibrate_io.h). The sweep verdict for "row" is
-    // the sitting's: not measured (a trace or validated device, nothing eligible), the fit's own refusal, or the plan's
-    // charge at the tight points (plan_charge.h); passed where none, the chain verdict owed (its job is N3's to export),
-    // so a measured sitting that passes reads pending (4) here and ChainOwed (6) once check.sh's guard clearance follows
-    // its quiet after-read, never Calibrated.
+    // The sitting's own fits are printed for the read, a row at a time; a row is committed only from
+    // pld-overlay2d-refit over the artifacts, and only where they read Calibrated (N3's typed verdicts, calibrate_io.h).
+    // Each row's sweep verdict is the sitting's: not measured (a trace or validated device, nothing eligible), the fit's
+    // own refusal, or the plan's charge at its tight points against its own template (plan_charge.h: rule 16 (ii)'s
+    // bound and exact charge); passed where none, the chain verdict owed (its job is N3's to export), so a measured
+    // sitting that passes reads pending (4) here and ChainOwed (6) once check.sh's guard clearance follows its quiet
+    // after-read, never Calibrated.
     const bool measured = !diagnostic && !validation.on() && d->facts().timestamps;
     // A recorded GTest failure before the verdict (::testing::Test::HasFailure) refuses it too; a failure after it fails
-    // the battery, so check.sh never clears the artifact (pending). Each fit is printed held to the standing its
+    // the battery, so check.sh never clears the artifacts (pending). Each fit is printed held to the standing its
     // artifact will read (the sitting's own: chain owed at best), so no Calibrated initializer is ever printed here.
-    for (const check::NamedSpec& n : specs) {
-      const check::CostCalibration c = check::calibrate_cost(points, n.spec);
-      check::CostCalibration shown = c;
-      if (n.name != "row") {
-        hold_to_status(shown, {check::CalibrationState::Refused, "a comparison fit, not the artifact's publishable fit"});
-        print_overlay_fit("calibrate", n.name, shown);
-        continue;
+    for (Row row : kListRows) {
+      const std::size_t ri = row_index(row);
+      const std::string rn = row_name(row);
+      for (const check::NamedSpec& n : specs[ri]) {
+        const check::CostCalibration c = check::calibrate_cost(points[ri], n.spec);
+        check::CostCalibration shown = c;
+        if (n.name != "row") {
+          hold_to_status(shown, {check::CalibrationState::Refused, "a comparison fit, not the artifact's publishable fit"});
+          print_overlay_fit("calibrate", rn + "." + n.name, shown);
+          continue;
+        }
+        std::string sweep_failure;
+        if (!measured) sweep_failure = "not measured";
+        else if (::testing::Test::HasFailure()) sweep_failure = "a test failure was recorded before the verdict";
+        else if (c.provenance != graph::Cost::Provenance::Calibrated) sweep_failure = c.refusal.empty() ? "no calibrated fit" : c.refusal;
+        else
+          sweep_failure = plan_charge_failure(
+              print_plan_charges("calibrate", rn + ".row", *d, c, points[ri], plan, sits, row), c.charges.size());
+        if (sweep_failure.empty()) hold_to_status(shown, {check::CalibrationState::ChainOwed, ""});
+        else hold_to_status(shown, {check::CalibrationState::Refused, "sweep: " + sweep_failure});
+        print_overlay_fit("calibrate", rn + ".row", shown);
+        std::printf("{\"calibrate\": \"sweep_verdict\", \"row\": \"%s\", \"fit\": \"row\", \"status\": \"%s\", "
+                    "\"reason\": \"%s\", \"chain\": \"owed\"}\n",
+                    rn.c_str(), sweep_failure.empty() ? "passed" : "refused", sweep_failure.c_str());
+        if (ended) {
+          std::string e;
+          EXPECT_TRUE(artifact[ri].verdict(n.name, c.envelope, sweep_failure, std::nullopt, &e))
+              << "the artifact's verdict (" << rn << "): " << e;
+          const check::CalibrationStatus s = check::calibration_status(artifact_path[ri]);
+          std::printf("{\"calibrate\": \"artifact_status\", \"row\": \"%s\", \"line\": \"%s\"}\n", rn.c_str(),
+                      s.line().c_str());
+          EXPECT_NE(s.state, check::CalibrationState::Calibrated)
+              << rn << ": a sitting's own artifact never reads Calibrated: the chain is owed";
+        }
+        // A measured sitting whose verdict refused fails (its battery exits non-zero, so check.sh's quiet after-read
+        // takes N3's refusal-only clearance, exposing the refusal as refused, 3).
+        if (measured) EXPECT_EQ(sweep_failure, "") << rn << ": the sitting's sweep verdict refused";
       }
-      std::string sweep_failure;
-      if (!measured) sweep_failure = "not measured";
-      else if (::testing::Test::HasFailure()) sweep_failure = "a test failure was recorded before the verdict";
-      else if (c.provenance != graph::Cost::Provenance::Calibrated) sweep_failure = c.refusal.empty() ? "no calibrated fit" : c.refusal;
-      else sweep_failure = plan_charge_failure(print_plan_charges("calibrate", *d, c, points, plan, cpu), c.charges.size());
-      if (sweep_failure.empty()) hold_to_status(shown, {check::CalibrationState::ChainOwed, ""});
-      else hold_to_status(shown, {check::CalibrationState::Refused, "sweep: " + sweep_failure});
-      print_overlay_fit("calibrate", n.name, shown);
-      std::printf("{\"calibrate\": \"sweep_verdict\", \"fit\": \"row\", \"status\": \"%s\", \"reason\": \"%s\", "
-                  "\"chain\": \"owed\"}\n", sweep_failure.empty() ? "passed" : "refused", sweep_failure.c_str());
-      if (ended) {
-        std::string e;
-        EXPECT_TRUE(artifact.verdict(n.name, c.envelope, sweep_failure, std::nullopt, &e)) << "the artifact's verdict: " << e;
-        const check::CalibrationStatus s = check::calibration_status(artifact_path);
-        std::printf("{\"calibrate\": \"artifact_status\", \"line\": \"%s\"}\n", s.line().c_str());
-        EXPECT_NE(s.state, check::CalibrationState::Calibrated) << "a sitting's own artifact never reads Calibrated: the chain is owed";
-      }
-      // A measured sitting whose verdict refused fails (its battery exits non-zero, so check.sh's quiet after-read takes
-      // N3's refusal-only clearance, exposing the refusal as refused, 3).
-      if (measured) EXPECT_EQ(sweep_failure, "") << "the sitting's sweep verdict refused";
+      // The commands line (the ruling that dropped the term from the published row) and the with-commands fit whole
+      // beside it: a comparison, in no artifact's specs, never Calibrated.
+      check::CalibrationSpec wspec =
+          overlay_calibration_spec(run, d->deviceClass(), with_commands_terms(row), ResolveForm::Boundary);
+      check::CostCalibration wc = check::calibrate_cost(points[ri], wspec);
+      hold_to_status(wc, {check::CalibrationState::Refused, "the with-commands comparison, in no artifact's specs"});
+      print_commands_line("calibrate", rn, commands_count(row), wc);
+      print_overlay_fit("calibrate", rn + ".with-commands", wc);
     }
   }
   pairs();
   std::printf("{\"calibrate\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", \"diagnostic\": %s, "
-              "\"passes\": %u, \"plan_points\": %zu, \"points\": %zu, \"capped\": %zu, \"one_dispatch_k1\": %llu, "
-              "\"mixed_k1\": %llu, \"max_commits\": %llu, \"device_commits\": [%llu, %llu], \"device_reports\": %llu, "
-              "\"keep_awake\": %s, \"timestamps\": %s, \"setup_seconds\": %.1f, "
-              "\"execution_seconds\": %.1f, \"warm_up_rounds\": %zu, \"warm_up_settled\": %s, \"warm_up_seconds\": %.1f, "
-              "\"seconds\": %.1f}\n",
+              "\"passes\": %u, \"plan_points\": %zu, \"sitting_points\": %zu, \"points\": [%zu, %zu], \"capped\": %zu, "
+              "\"one_dispatch_k1\": [%llu, %llu], \"mixed_k1\": [%llu, %llu], \"max_commits\": %llu, "
+              "\"device_commits\": [%llu, %llu], \"device_reports\": %llu, \"keep_awake\": %s, \"timestamps\": %s, "
+              "\"setup_seconds\": %.1f, \"execution_seconds\": %.1f, \"warm_up_rounds\": %zu, \"warm_up_settled\": %s, "
+              "\"warm_up_seconds\": %.1f, \"seconds\": %.1f}\n",
               timed ? "timed-summary" : "validated-summary", cls, tk::executor().c_str(), validation.on() ? "on" : "off",
-              diagnostic ? "true" : "false", passes, plan.size(), points.size(), capped.size() + capped_from.size(),
-              (unsigned long long)one_dispatch_k1, (unsigned long long)mixed_k1, (unsigned long long)max_commits,
-              (unsigned long long)(device_reports ? device_commits_min : 0), (unsigned long long)device_commits_max,
-              (unsigned long long)device_reports, awake ? "true" : "false", d->facts().timestamps ? "true" : "false", setup_s, executions_s, warm_rounds,
+              diagnostic ? "true" : "false", passes, plan.size(), sits.size(), points[0].size(), points[1].size(),
+              capped.size() + capped_from.size(), (unsigned long long)one_dispatch_k1[0],
+              (unsigned long long)one_dispatch_k1[1], (unsigned long long)mixed_k1[0], (unsigned long long)mixed_k1[1],
+              (unsigned long long)max_commits, (unsigned long long)(device_reports ? device_commits_min : 0),
+              (unsigned long long)device_commits_max, (unsigned long long)device_reports, awake ? "true" : "false",
+              d->facts().timestamps ? "true" : "false", setup_s, executions_s, warm_rounds,
               warm_settled ? "true" : "false", warm_up_s, since(start));
   std::fflush(stdout);
   EXPECT_TRUE(tk::noErrors(*d));
@@ -854,11 +989,15 @@ void judge(bool timed) {
         ASSERT_EQ(x.error, "") << name;
         ASSERT_EQ(x.units.size(), 1u) << name;
         ASSERT_EQ(x.units[0].error, "") << name;
-        EXPECT_EQ(x.units[0].commits, std::vector<std::uint32_t>{awake ? kAwakeCommits : kCommits}) << name;
-        if (committed) EXPECT_EQ(*committed, awake ? kAwakeCommits : kCommits) << name << ": Metal's own count";
+        const std::uint32_t want = commits_of(r->brackets, awake != nullptr);
+        EXPECT_EQ(x.units[0].commits, std::vector<std::uint32_t>{want}) << name;
+        if (committed) EXPECT_EQ(*committed, want) << name << ": Metal's own count";
         for (std::uint32_t c : x.units[0].commits) max_commits = std::max<std::uint64_t>(max_commits, c);
         if (committed) max_commits = std::max<std::uint64_t>(max_commits, *committed);
-        ASSERT_TRUE(the_run(x)) << name << ": not one resolve run beside the empty pair";
+        // A run a resolve template that has a chunk (production's default form: one), beside the empty pair.
+        std::uint32_t resolve_runs = 0;
+        for (const check::RunTime& t : x.units[0].runs) resolve_runs += !t.empty;
+        ASSERT_EQ(resolve_runs, r->brackets) << name << ": not a resolve run a template beside the empty pair";
         EXPECT_EQ(x.units[0].unanswered, 0u) << name << ": the device did not answer a bracket";
         executions.push_back(std::move(x.units[0].runs));
       }

@@ -22,8 +22,11 @@ inline std::uint32_t crossing_shift(std::uint32_t i) { return i < 2 ? 0 : 1 + (i
 /// `sparse`: one pixel-sized square every 8 columns and 4 rows, in one path (a command in every tile of every width,
 /// almost no coverage work: groups nearly alone, identical in every tile). `crossing_full`: `crossing` over the whole
 /// frame, every tile alike.
+/// `mixed` with `n_complex` (non-zero): the stripes over the top two fifths `n_complex` layers deep, the fills below `n`
+/// deep, so the two lists' depths are set apart; 0, both `n` (and the frame is the one it always was).
 inline std::shared_ptr<const scene::FrameDescription> pattern(const std::string& kind, std::uint32_t n,
-                                                              std::uint32_t width, std::uint32_t height) {
+                                                              std::uint32_t width, std::uint32_t height,
+                                                              std::uint32_t n_complex = 0) {
   const float fw = 8.f, fh = fw * float(height) / float(width), px = fh / float(height), pxw = fw / float(width);
   // Half-pixel stripes on pixel rows [r0, r1) (or columns, `vertical`, over the top `rows` pixel rows), each shifted by
   // `shift` of a pixel.
@@ -62,9 +65,17 @@ inline std::shared_ptr<const scene::FrameDescription> pattern(const std::string&
     const auto stripes = stripes_of(0, split, false, 0.f);
     const float y = fh / 2 - float(split) * px;
     const auto rest = scene::make_path32({M, L, L, L, Z}, {{-fw, -fh}, {fw, -fh}, {fw, y}, {-fw, y}});
-    for (std::uint32_t i = 0; i < n; ++i) {
-      draws.push_back(fill(stripes, id, {0.8f, 0.4f, 0.2f, 0.3f}, 1, 10 + 2 * i));
-      draws.push_back(fill(rest, id, {0.2f, 0.5f, 0.8f, 0.3f}, 1, 11 + 2 * i));
+    if (n_complex == 0) {
+      for (std::uint32_t i = 0; i < n; ++i) {
+        draws.push_back(fill(stripes, id, {0.8f, 0.4f, 0.2f, 0.3f}, 1, 10 + 2 * i));
+        draws.push_back(fill(rest, id, {0.2f, 0.5f, 0.8f, 0.3f}, 1, 11 + 2 * i));
+      }
+    } else {
+      // Each part at its own depth, interleaved while both have layers (as above), then the deeper part's rest.
+      for (std::uint32_t i = 0; i < std::max(n, n_complex); ++i) {
+        if (i < n_complex) draws.push_back(fill(stripes, id, {0.8f, 0.4f, 0.2f, 0.3f}, 1, 10 + 2 * i));
+        if (i < n) draws.push_back(fill(rest, id, {0.2f, 0.5f, 0.8f, 0.3f}, 1, 11 + 2 * i));
+      }
     }
   } else if (kind == "sparse") {
     std::vector<std::uint8_t> verbs;

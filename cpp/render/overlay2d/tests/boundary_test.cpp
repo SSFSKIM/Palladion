@@ -360,6 +360,48 @@ TEST(Overlay2dBoundary, AnEmptyListsPassHasNoChunk) {
   }
 }
 
+// N3's zero-cut merge, named (its commit: a zero-extent cut emits no chunk; the fragment declares
+// Complement{members{simple, complex}, slots{Main, Ids where demanded}, disjoint = true}; both passes declare Write and
+// the lowering makes the set's first emitted chunk the Write, promoting every later one to ReadWrite). On each frame of
+// the partition (simple-only, complex-only, mixed), uncut and at the finest chunk, both classes, with ids: the first
+// emitted resolve chunk's outputs are Write and every later one's ReadWrite. Skipped, by name, while the lowering still
+// gives an empty list's pass a chunk (today's world, where node.cpp's output_access declares the complex pass
+// ReadWrite and every simple chunk keeps its template's Write). AT THE MERGE: add the fragment's declaration checks here
+// (its members, slots and disjoint flag; both templates' uses Write), and flip node.cpp's output_access.
+TEST(Overlay2dBoundary, AtN3sZeroCutMergeTheFirstEmittedChunkWritesAndEveryLaterOneKeeps) {
+  {
+    const FrameRun probe = run_frame(DeviceClass::AppleTile, rows(boundary(), k_row(1)), frames()[0], true, false);
+    ASSERT_EQ(probe.error, "");
+    if (probe.complex_passes.size() == 1)
+      GTEST_SKIP() << "awaiting N3's zero-cut commit: an empty list's pass still lowers to one chunk, and the outputs' "
+                      "access is node.cpp's output_access (simple Write, complex ReadWrite) until the merge";
+  }
+  for (const Frame& fr : frames())
+    for (std::uint64_t k : {std::uint64_t(1), std::uint64_t(1) << 40})  // the finest chunk; uncut
+      for (DeviceClass cls : kBoth) {
+        SCOPED_TRACE(std::string(fr.name) + " k " + std::to_string(k) + " " + gpu::className(cls));
+        auto dev = gpu::trace::TraceDevice::running(cls);
+        FrameSetup f(*dev, registry(rows(boundary(), k_row(k))), fr.d, kNone, true, Answer::Keep, 1, 640, 360,
+                     {stand_in_bound()});
+        ASSERT_TRUE(f.error.empty()) << f.error;
+        const Instantiated in = instantiate(f.ic);
+        ASSERT_TRUE(in.instance) << in.error;
+        const Unit& u = in.instance->units[0];
+        std::uint32_t chunks = 0;
+        for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+          const PassSite& s = u.passes[p];
+          if (s.kind != PassSite::Kind::Work || !in.instance->works[s.work].fragment) continue;
+          if (!is_resolve_pass(in.instance->works[s.work].fragment->passes[s.tmpl].name)) continue;
+          const gpu::PassDecl& pd = u.graph.passes[p];
+          for (std::uint32_t q = 2; q < pd.useCount; ++q)
+            EXPECT_EQ(u.graph.uses[pd.firstUse + q].access, chunks == 0 ? gpu::Access::Write : gpu::Access::ReadWrite)
+                << "chunk " << chunks << " (graph pass " << p << ")";
+          ++chunks;
+        }
+        EXPECT_GT(chunks, 0u);
+      }
+}
+
 }  // namespace
 }  // namespace palladion::render::overlay2d::test
 

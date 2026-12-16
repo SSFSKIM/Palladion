@@ -120,13 +120,13 @@ blobs = "ci/blobs/k5.json"
 run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" identity wmath frames'
 timeout = 45
 
-# The calibration sitting (D21; on the coordinator's word, Metal on the mini alone): N3's stamp-free form over the
-# synthetic frames of tests/calibrate_plan.h, each point one run of K chunks bracketed once beside the empty pair,
-# validated once, then timed unvalidated (a warm-up and 7 repeats a point, two passes); calibrate_cost fits apple_tile's
-# terms in the binary and prints the fit, B's readings and the single check's form, naming the gate's run id
-# (artifacts: sweep/n4-2d-sweep-fit.txt), and writes every point to sweep/n4-2d-sweep-points.txt (calibrate_io.h). It
-# writes no row: cost.cpp's is committed only from pld-overlay2d-refit over that artifact, after the coordinator's
-# read. No packages and no blobs.
+# The calibration sitting (D21; on the coordinator's word, Metal on the mini alone): the boundary cut's, N3's stamp-free
+# form over the synthetic frames of tests/calibrate_plan.h, each point one list's run of K chunks bracketed once beside
+# the empty pair, validated once, then timed unvalidated (a warm-up and 7 repeats a point, two passes); calibrate_cost
+# fits apple_tile's two list rows in the binary and prints each fit, B's readings and the single check's form, naming
+# the gate's run id (artifacts: sweep/n4-2d-sweep-fit.txt), and writes every point to its row's artifact,
+# sweep/n4-2d-sweep-points-simple.txt or -complex.txt (calibrate_io.h). It writes no row: cost.cpp's are committed only
+# from pld-overlay2d-refit over both artifacts, after the coordinator's read. No packages and no blobs.
 [[job]]
 name = "n4-2d-sweep"
 hosts = ["mac"]

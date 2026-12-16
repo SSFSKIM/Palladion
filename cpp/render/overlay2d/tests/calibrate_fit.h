@@ -76,24 +76,60 @@ inline void print_overlay_fit(const std::string& prefix, const std::string& fit,
               c.empty_median_ns ? std::to_string(*c.empty_median_ns).c_str() : "null",
               (unsigned long long)c.pooled_empty_median_ns, intercepts.c_str(), terms.c_str(), swept.c_str(), tight.c_str(),
               forms.c_str(), c.slack, c.refused ? "true" : "false", c.refusal.c_str());
-  // A Calibrated row, or one fitted whose chain verdict is owed (not Calibrated, not offered: written as such).
+  // The rounding report (the coordinator's rule 16 (i)): each term's rounding factor, the rounded coefficient over the
+  // fit times the headroom; a term rounded up by more than kRoundingFindingAbove is a finding for the coordinator
+  // before the row is offered.
+  for (const check::TermFit& t : c.fit)
+    if (t.rounding)
+      std::printf("{\"%s\": \"rounding\", \"fit\": \"%s\", \"term\": \"%s\", \"factor\": %.9f, \"finding\": %s}\n",
+                  prefix.c_str(), fit.c_str(), t.name.c_str(), *t.rounding,
+                  *t.rounding > 1 + check::kRoundingFindingAbove ? "true" : "false");
+  // A Calibrated row, or one fitted whose chain verdict is owed (not Calibrated, not offered: written as such): the
+  // fused row's "row", a list row's "simple.row" or "complex.row".
   const bool owed = !c.refused && c.refusal.find(kChainOwed) != std::string::npos;
-  if (fit == "row" && (c.provenance == graph::Cost::Provenance::Calibrated || owed)) {
+  const bool publishable = fit == "row" || fit == "simple.row" || fit == "complex.row";
+  const std::string var = fit == "simple.row" ? "apple_simple" : fit == "complex.row" ? "apple_complex" : "apple";
+  if (publishable && (c.provenance == graph::Cost::Provenance::Calibrated || owed)) {
     const graph::Cost& e = c.envelope;
     std::printf("%s row (for the coordinator's read; committed only from a refit%s): run %s, B %llu ns\n", prefix.c_str(),
                 owed ? "; fitted, chain verdict owed: not Calibrated, not offered" : "", c.run_id.c_str(),
                 (unsigned long long)c.bracket_ns);
     // The factory form, in femtoseconds as fitted (graph::Cost::Fs): no term rounded to a whole picosecond.
-    std::printf("  static const graph::Cost apple{graph::Cost::Fs::fs(%lluull), graph::Cost::Fs::fs(%lluull), {",
+    std::printf("  static const graph::Cost %s{graph::Cost::Fs::fs(%lluull), graph::Cost::Fs::fs(%lluull), {", var.c_str(),
                 (unsigned long long)e.fixed.value(), (unsigned long long)e.unit.value());
     for (std::size_t i = 0; i < e.counts.size(); ++i)
       std::printf("%s{\"%s\", graph::Cost::Fs::fs(%lluull)}", i ? ", " : "", e.counts[i].name.c_str(),
                   (unsigned long long)e.counts[i].price.value());
     std::printf("}, %u, graph::Cost::Provenance::%s};%s\n", e.dispatches, owed ? "Provisional" : "Calibrated",
                 owed ? "  // fitted, chain verdict owed" : "");
-    std::printf("  inline constexpr std::optional<std::uint64_t> kOverlay2dBracketNs = %lluull;\n",
-                (unsigned long long)c.bracket_ns);
+    std::printf("  inline constexpr std::optional<std::uint64_t> kOverlay2dBracketNs = %lluull;  // %s's B\n",
+                (unsigned long long)c.bracket_ns, fit.c_str());
   }
+  std::fflush(stdout);
+}
+
+/// A list row's commands line (the coordinator's ruling of 2026-12-16, which dropped the term from the published row):
+/// the commands count's range over the row's points, a chunk and a run, and its price in `with_commands` (the row's
+/// terms with the commands term beside them) with the depth terms present: zero is what the ruling stood on; a
+/// non-zero price is a finding for the coordinator before the row is offered (on a class first fitted, the L4 next).
+inline void print_commands_line(const std::string& prefix, const std::string& row, const std::string& count,
+                                const graph::check::CostCalibration& with_commands) {
+  const graph::check::TermFit* t = nullptr;
+  for (const graph::check::TermFit& f : with_commands.fit)
+    if (f.name == count) t = &f;
+  if (!t) {
+    std::printf("{\"%s\": \"commands\", \"row\": \"%s\", \"count\": \"%s\", \"error\": \"no commands term fitted: %s\"}\n",
+                prefix.c_str(), row.c_str(), count.c_str(), with_commands.refusal.c_str());
+    std::fflush(stdout);
+    return;
+  }
+  std::printf("{\"%s\": \"commands\", \"row\": \"%s\", \"count\": \"%s\", \"swept_chunk\": [%.0f, %.0f], "
+              "\"swept_run\": [%llu, %llu], \"fitted_ps\": %.6g, \"envelope_fs\": %llu, \"with_depth_terms\": true, "
+              "\"zero_priced\": %s, \"finding\": %s, \"note\": \"%s\", \"dropped_from_the_row\": "
+              "\"the coordinator's ruling of 2026-12-16\"}\n",
+              prefix.c_str(), row.c_str(), count.c_str(), t->chunk_min, t->chunk_max, (unsigned long long)t->run_min,
+              (unsigned long long)t->run_max, t->fitted_ps, (unsigned long long)t->envelope_fs,
+              t->envelope_fs == 0 ? "true" : "false", t->envelope_fs == 0 ? "false" : "true", t->note.c_str());
   std::fflush(stdout);
 }
 

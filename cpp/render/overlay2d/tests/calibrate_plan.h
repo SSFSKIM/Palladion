@@ -33,15 +33,51 @@
 
 namespace palladion::render::overlay2d::test {
 
-/// The terms the sitting fits: apple_tile's row (cost.cpp), the fixed term and the group term with its four counts.
-inline const std::vector<std::string>& calibration_terms() {
-  static const std::vector<std::string> t{"fixed", "unit", kCommands, kDataWords, kDepthThreadCommands,
-                                          kDepthThreadDataWords};
+/// Which row a calibration fits: the boundary cut's two (ResolveForm::Boundary; the sitting's, a row a list, each fitted
+/// from its own template's runs into an artifact of its own), or the fused form's one (an earlier sitting's, which the
+/// refit still reads: the rehearsal's and 130048's).
+enum class Row : std::uint8_t { Fused, Simple, Complex };
+inline const char* row_name(Row r) { return r == Row::Fused ? "fused" : r == Row::Simple ? "simple" : "complex"; }
+inline bool row_complex(Row r) { return r == Row::Complex; }
+inline const char* row_pass(Row r) {
+  return r == Row::Fused ? kResolvePass : r == Row::Simple ? kResolveSimplePass : kResolveComplexPass;
+}
+inline constexpr Row kListRows[] = {Row::Simple, Row::Complex};
+
+/// The terms each row fits ("row"): the fixed term, the group term and its counts. A list row's are its own list's
+/// data words and depths, and no commands term (the coordinator's ruling of 2026-12-16: with the depth terms present
+/// its price was zero; the no-depth comparison keeps it). The fused row's are an earlier sitting's (cost.cpp's).
+inline std::vector<std::string> calibration_terms(Row r = Row::Fused) {
+  switch (r) {
+    case Row::Fused: return {"fixed", "unit", kCommands, kDataWords, kDepthThreadCommands, kDepthThreadDataWords};
+    case Row::Simple: return {"fixed", "unit", kSimpleDataWords, kSimpleDepthThreadCommands, kSimpleDepthThreadDataWords};
+    case Row::Complex:
+      return {"fixed", "unit", kComplexDataWords, kComplexDepthThreadCommands, kComplexDepthThreadDataWords};
+  }
+  return {};
+}
+/// The row's commands count: the list's, or both lists' for the fused row.
+inline const char* commands_count(Row r) {
+  return r == Row::Fused ? kCommands : r == Row::Simple ? kSimpleCommands : kComplexCommands;
+}
+/// The no-depth comparison ("no-depth", printed beside the row, never offered): the fixed and group terms, the commands
+/// and the data words, so that commands stand in for depth there (the ruling keeps the term in it).
+inline std::vector<std::string> no_depth_terms(Row r = Row::Fused) {
+  std::vector<std::string> t = calibration_terms(r);
+  return {t[0], t[1], commands_count(r), t[2]};
+}
+/// The row's terms with the commands term beside them: the with-commands fit the ruling asks for whenever a row is
+/// first fitted on another device class (a non-zero commands price there with the depth terms present goes to the
+/// coordinator before that class's row is offered). Fitted on request (pld-overlay2d-refit --with-commands) and printed
+/// at the sitting; in no artifact's specs.
+inline std::vector<std::string> with_commands_terms(Row r) {
+  std::vector<std::string> t = calibration_terms(r);
+  if (r != Row::Fused) t.insert(t.begin() + 2, commands_count(r));
   return t;
 }
-/// The overlay's one calibration spec, shared by the sitting (pld-overlay2d-sweep), the plan's synthetic recovery and
-/// any refit of a sitting's points: apple_tile's terms (or `terms`), the resolve's declared dispatches under `form` (the
-/// fused form's one; a sitting of the two-dispatch form, as 130048 was, refits under Separate's two), the run id.
+/// One calibration spec, shared by the sitting (pld-overlay2d-sweep), the plan's synthetic recovery and any refit of a
+/// sitting's points: `terms`, the resolve's declared dispatches under `form` (one for the fused form and the boundary
+/// cut; a sitting of the two-dispatch form, as 130048 was, refits under Separate's two), the run id.
 inline graph::check::CalibrationSpec overlay_calibration_spec(const std::string& run_id, gpu::DeviceClass device_class,
                                                               std::vector<std::string> terms = calibration_terms(),
                                                               ResolveForm form = ResolveForm::Fused) {
@@ -53,31 +89,56 @@ inline graph::check::CalibrationSpec overlay_calibration_spec(const std::string&
   return spec;
 }
 
-/// Every fit of the overlay's sitting, by name, for the run and the class: "row" (apple_tile's terms) and "no-depth"
-/// (the same without the depth terms, printed beside it). The sitting writes them into its artifact and the refit
-/// (pld-overlay2d-refit) rebuilds them through this one function, so a refit refuses a spec the sitting did not use.
+/// Every fit of one row's artifact, by name, for the run and the class: "row" (the row's terms) and "no-depth" (its
+/// comparison). The sitting writes them into the row's artifact and the refit (pld-overlay2d-refit) rebuilds them
+/// through this one function, so a refit refuses a spec the sitting did not use. `form` and `row` go together: the
+/// boundary cut's sitting writes a Simple and a Complex artifact; an earlier sitting's (Fused or Separate) the Fused one.
 inline std::vector<graph::check::NamedSpec> overlay_calibration_specs(const std::string& run_id,
                                                                       gpu::DeviceClass device_class,
-                                                                      ResolveForm form = ResolveForm::Fused) {
-  return {{"row", overlay_calibration_spec(run_id, device_class, calibration_terms(), form)},
-          {"no-depth", overlay_calibration_spec(run_id, device_class, {"fixed", "unit", kCommands, kDataWords}, form)}};
+                                                                      ResolveForm form = ResolveForm::Fused,
+                                                                      Row row = Row::Fused) {
+  return {{"row", overlay_calibration_spec(run_id, device_class, calibration_terms(row), form)},
+          {"no-depth", overlay_calibration_spec(run_id, device_class, no_depth_terms(row), form)}};
+}
+/// The row a set of specs fits, by its "row" spec's terms (an artifact names no row of its own): none where they are
+/// no row's.
+inline std::optional<Row> row_of_specs(const std::vector<graph::check::NamedSpec>& specs) {
+  for (const graph::check::NamedSpec& n : specs)
+    if (n.name == "row")
+      for (Row r : {Row::Fused, Row::Simple, Row::Complex})
+        if (n.spec.terms == calibration_terms(r)) return r;
+  return std::nullopt;
 }
 
-/// The counts the fixture Cost names at 0 ps (the terms past "fixed" and "unit"), so a run's columns carry them.
-inline std::vector<std::string> calibration_counts() {
-  const auto& t = calibration_terms();
+/// The counts a row's sweep fixture names at 0 ps (every count any of its fits reads), so a run's columns carry them.
+inline std::vector<std::string> calibration_counts(Row r = Row::Fused) {
+  if (r == Row::Fused) {
+    const auto t = calibration_terms(r);
+    return {t.begin() + 2, t.end()};
+  }
+  const auto t = with_commands_terms(r);
   return {t.begin() + 2, t.end()};
 }
+/// The columns a row's CPU point sums, in order: "fixed", "unit", then calibration_counts.
+inline std::vector<std::string> column_names(Row r = Row::Fused) {
+  std::vector<std::string> c{"fixed", "unit"};
+  for (const std::string& n : calibration_counts(r)) c.push_back(n);
+  return c;
+}
+/// The per-dispatch columns of a row's points: the fixed term and its depths.
+inline std::vector<std::string> per_dispatch_columns(Row r = Row::Fused) {
+  const auto t = calibration_terms(r);
+  return {"fixed", t[t.size() - 2], t[t.size() - 1]};
+}
 
-/// The sweep's fixture Cost (both classes, a STAND-IN never taken by production): 1 ns a group, so dispatch_ns = g
-/// cuts chunks of g groups; production's counts at 0 ps, so they are charged columns and price nothing; the form's
-/// dispatches (the node sets them whatever the row says).
+/// A row's sweep fixture Cost (a STAND-IN never taken by production): 1 ns a group, so dispatch_ns = g cuts chunks of g
+/// groups; the row's counts at 0 ps, so they are charged columns and price nothing; one dispatch (the form sets it).
 inline constexpr std::uint64_t kSweepUnitPs = 1000;
-inline graph::Cost sweep_cost() {
+inline graph::Cost sweep_cost(Row r = Row::Fused) {
   graph::Cost c;
   c.unit = graph::Cost::Fs::fs(kSweepUnitPs * 1000);
-  c.dispatches = form_dispatches(ResolveForm::Fused);
-  for (const std::string& n : calibration_counts()) c.counts.push_back({n, graph::Cost::Fs::fs(0)});
+  c.dispatches = 1;
+  for (const std::string& n : calibration_counts(r)) c.counts.push_back({n, graph::Cost::Fs::fs(0)});
   return c;
 }
 
@@ -86,6 +147,7 @@ struct CalPoint {
   std::string kind;     // grow, split, mixed, mixed-whole, dot
   std::string pattern;  // sweep_patterns.h
   std::uint32_t n = 1;
+  std::uint32_t n_complex = 0;  // mixed only: the complex part's layers where they differ from `n` (0: n)
   int wide_w = 64;
   std::uint32_t width = 0, height = 0;  // pixels
   std::uint64_t chunk_groups = 0;       // the cut: dispatch_ns at the fixture's 1 ns a group
@@ -206,14 +268,31 @@ inline std::vector<CalPoint> calibration_plan() {
     fixed_frame("split", "solid", 1, 64, 1920, 1024, 7680 / k, shape_name("split", "solid", 1, 64, "1920x1024"));
     fixed_frame("split", "stripes", 8, 64, 640, 384, 960 / k, shape_name("split", "stripes", 8, 64, "640x384"));
   }
-  // Both lists: stripes over the top two fifths, fills below, cut so a chunk crosses the boundary (two dispatches in
-  // its record call), and whole (K = 1, one chunk of two dispatches: single's whole-chunk form).
+  // Both lists: stripes over the top two fifths, fills below, cut at 300 groups, and whole (K = 1). Under the boundary
+  // cut each list is its own pass and its own point (the cut at 300 is each list's own); under the fused form a chunk
+  // crossed the boundary.
   for (std::uint32_t n : {8u, 32u})
     for (int wide_w : {64, 8}) {
       const std::string shape = shape_name("mixed", "mixed", n, wide_w, "640x360");
       fixed_frame("mixed", "mixed", n, wide_w, 640, 360, 300, shape);
       fixed_frame("mixed-whole", "mixed", n, wide_w, 640, 360, 1u << 20, shape);
     }
+  // Both lists at depths set apart (the coordinator's condition on the boundary cut's sitting: each list's depth counts
+  // swept over their own range, independently of the other's, so a mixed frame's two points do not always move
+  // together): fills n_s deep below stripes n_c deep (n_c >= 8 keeps the band complex), whole.
+  for (const auto& [ns, nc] : {std::pair<std::uint32_t, std::uint32_t>{1, 8}, {8, 32}, {32, 8}, {48, 8}, {2, 48}}) {
+    CalPoint p;
+    p.kind = "mixed-whole";
+    p.pattern = "mixed";
+    p.n = ns;
+    p.n_complex = nc;
+    p.wide_w = 64;
+    p.shape = shape_name("mixed", "mixed", ns, 64, "c" + std::to_string(nc) + ".640x360");
+    p.width = 640;
+    p.height = 360;
+    p.chunk_groups = 1u << 20;
+    out.push_back(p);
+  }
   // One pixel in a corner: every other group empty.
   for (int wide_w : {64, 8})
     for (std::uint64_t g : {100u, 900u})  // nine chunks, and the frame whole
@@ -225,22 +304,29 @@ inline std::vector<CalPoint> calibration_plan() {
 struct CpuPoint {
   std::string error;
   Work work;
-  std::uint64_t extent = 0;  // groups
+  std::uint64_t extent = 0;  // groups (of the row's list, for a list row)
   std::uint32_t chunks = 0;
-  std::vector<std::uint32_t> chunk_dispatches;            // per chunk, the list ranges its record call dispatches
+  std::vector<std::uint32_t> chunk_dispatches;            // per chunk, the dispatches its record call makes
   std::vector<std::vector<std::uint64_t>> chunk_columns;  // per chunk, its charged columns at its dispatches
   std::vector<std::vector<std::uint64_t>> chunk_single;   // per chunk, at one dispatch (what PassCut::single charges)
-  std::vector<std::uint64_t> run;                         // the run's sums, in calibration_terms' order
+  std::vector<std::uint64_t> run;                         // the run's sums, in column_names(row)'s order
 };
 
-/// The point's frame built as the node builds its section (its display list, then its strips), cut at chunk_groups, and charged as PassCut does
-/// with the fixture's counts (per unit the worst group's, every count here having one), each chunk at the dispatches it
-/// records under `form` (fused: one; separate: one per list it reaches).
-inline CpuPoint cpu_point(const CalPoint& p, ResolveForm form = ResolveForm::Fused) {
+/// A point's frame (the sweep's pattern at its size), as the sweep and the plan charge build it.
+inline std::shared_ptr<const scene::FrameDescription> point_frame(const CalPoint& p) {
+  return pattern(p.pattern, p.n, p.width, p.height, p.n_complex);
+}
+
+/// The point's frame built as the node builds its section (its display list, then its strips), cut at chunk_groups, and
+/// charged as PassCut does with the row's fixture counts (per unit the worst group's, every count here having one). The
+/// fused row: the fused pass over both lists, each chunk at the dispatches it records under `form` (fused: one;
+/// separate: one per list it reaches). A list row: that list's own pass (the boundary cut), each chunk one dispatch; a
+/// list with no group gives today's lowering's one chunk of nothing, recording none.
+inline CpuPoint cpu_point(const CalPoint& p, ResolveForm form = ResolveForm::Fused, Row row = Row::Fused) {
   CpuPoint out;
   try {
     // As pld-overlay2d-strips builds a section: the step's display list, then its strips at the point's width.
-    const auto d = pattern(p.pattern, p.n, p.width, p.height);
+    const auto d = point_frame(p);
     static tier0::ThreadPool pool(0);
     static tier0::StripBuilder builder(pool);
     StepList list;
@@ -255,29 +341,79 @@ inline CpuPoint cpu_point(const CalPoint& p, ResolveForm form = ResolveForm::Fus
   } catch (const std::exception& e) {
     return out.error = e.what(), out;
   }
-  out.extent = std::uint64_t(out.work.simple.groups) + out.work.complex.groups;
+  const bool fused_axis = row == Row::Fused;
+  out.extent = fused_axis ? std::uint64_t(out.work.simple.groups) + out.work.complex.groups
+                          : (row_complex(row) ? out.work.complex.groups : out.work.simple.groups);
   const std::vector<graph::Count> counts = overlay2d::counts(out.work);
   graph::PassCut c;
   c.axis = graph::PassCut::Axis::Own;
   c.extent = out.extent;
   c.estimated = true;
-  c.dispatches = form_dispatches(form);
-  for (const std::string& name : calibration_counts()) {
+  c.dispatches = fused_axis ? form_dispatches(form) : 1;
+  for (const std::string& name : calibration_counts(row)) {
     const auto it = std::find_if(counts.begin(), counts.end(), [&](const graph::Count& x) { return x.name == name; });
     if (it == counts.end() || !it->worst) return out.error = "no count " + name + " with a worst unit", out;
     c.terms.push_back({graph::Cost::Fs::fs(0), it->total, *it->worst, it->per_dispatch});
   }
   const std::uint64_t g = std::min<std::uint64_t>(std::max<std::uint64_t>(p.chunk_groups, 1), std::max<std::uint64_t>(out.extent, 1));
-  out.run.assign(calibration_terms().size(), 0);
-  for (std::uint64_t b = 0; b < out.extent; b += g) {
-    const std::uint64_t e = std::min(out.extent, b + g);
-    const auto ranges = chunk_ranges(out.work, b, e);
-    const std::uint32_t n = form == ResolveForm::Fused ? (ranges.empty() ? 0u : 1u) : std::uint32_t(ranges.size());
+  out.run.assign(column_names(row).size(), 0);
+  const auto add = [&](std::uint64_t units, std::uint32_t n) {
     out.chunk_dispatches.push_back(n);
-    out.chunk_columns.push_back(c.charged(e - b, n));
-    out.chunk_single.push_back(c.charged(e - b, 1));
+    out.chunk_columns.push_back(c.charged(units, n));
+    out.chunk_single.push_back(c.charged(units, 1));
     for (std::size_t i = 0; i < out.run.size(); ++i) out.run[i] += out.chunk_columns.back()[i];
     ++out.chunks;
+  };
+  if (!fused_axis && out.extent == 0) {
+    add(0, 0);  // today's lowering: one chunk of nothing (N3's zero-cut commit gives none)
+    return out;
+  }
+  for (std::uint64_t b = 0; b < out.extent; b += g) {
+    const std::uint64_t e = std::min(out.extent, b + g);
+    if (!fused_axis) {
+      add(e - b, 1);
+      continue;
+    }
+    const auto ranges = chunk_ranges(out.work, b, e);
+    add(e - b, form == ResolveForm::Fused ? (ranges.empty() ? 0u : 1u) : std::uint32_t(ranges.size()));
+  }
+  return out;
+}
+
+/// The rows a plan point gives a sitting of `form`: the boundary cut's list rows whose list holds groups in its frame
+/// (each a point of its own), or the fused row.
+inline std::vector<Row> point_rows(const CpuPoint& c, ResolveForm form) {
+  if (form != ResolveForm::Boundary) return {Row::Fused};
+  std::vector<Row> out;
+  if (c.work.simple.groups) out.push_back(Row::Simple);
+  if (c.work.complex.groups) out.push_back(Row::Complex);
+  return out;
+}
+
+/// A sitting's point: a plan point under one row, its shape the plan's qualified by a list row's name (row_shape: the
+/// sitting's pairing keys points by shape and K across both artifacts, where a mixed frame's two points share both).
+struct SitPoint {
+  std::size_t plan = 0;  // the plan point's index
+  Row row = Row::Fused;
+  std::string shape;
+  CpuPoint cpu;
+};
+inline std::string row_shape(const std::string& shape, Row row) {
+  return row == Row::Fused ? shape : shape + "/" + row_name(row);
+}
+
+/// Every point a sitting of `form` measures, in the plan's order (a mixed frame's simple point before its complex
+/// one); `error` names the first plan point the CPU could not build.
+inline std::vector<SitPoint> sitting_points(const std::vector<CalPoint>& plan, ResolveForm form, std::string* error) {
+  std::vector<SitPoint> out;
+  for (std::size_t i = 0; i < plan.size(); ++i) {
+    const CpuPoint base = cpu_point(plan[i], form == ResolveForm::Boundary ? ResolveForm::Fused : form);
+    if (!base.error.empty()) return *error = plan[i].shape + ": " + base.error, std::vector<SitPoint>{};
+    for (Row r : point_rows(base, form)) {
+      SitPoint s{i, r, row_shape(plan[i].shape, r), r == Row::Fused ? base : cpu_point(plan[i], form, r)};
+      if (!s.cpu.error.empty()) return *error = s.shape + ": " + s.cpu.error, std::vector<SitPoint>{};
+      out.push_back(std::move(s));
+    }
   }
   return out;
 }

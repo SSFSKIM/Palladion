@@ -28,8 +28,9 @@
 #   calibration sitting on N3's stamp-free form over synthetic frames (no packages, no CPU part; the corpus argument is
 #   not read): its validated covering run (Overlay2dSweep.Validated), then, only if that passed, its timed run
 #   unvalidated (Overlay2dSweep.Timed), whose points calibrate_cost fits in the binary, naming the gate's run id
-#   (artifacts: n4-2d-sweep-fit.txt, the fit's lines; n4-2d-sweep-points.txt, the artifact every point is written to,
-#   from which pld-overlay2d-refit refits on the CPU; no row is written). The judge runs production's rows over the
+#   (artifacts: n4-2d-sweep-fit.txt, the fits' lines; n4-2d-sweep-points-simple.txt and -complex.txt, the boundary
+#   cut's artifacts a row, every point written to its row's, from which pld-overlay2d-refit refits on the CPU; no row
+#   is written). The judge runs production's rows over the
 #   corpus: validated over the covering subset (Overlay2dJudge.Validated), then timed over every frame unvalidated
 #   (Overlay2dJudge.Timed), each frame's resolve run judged by graph-check's judge_runs and the bound at run level.
 set -euo pipefail
@@ -256,10 +257,12 @@ battery() {
 run_id=local
 [[ $out =~ /runs/([^/]+)/ ]] && run_id=${BASH_REMATCH[1]}
 sweep_env=()
-# The sitting's artifact (graph/check/calibrate_io.h), every point as the fit received it, under the gate's artifacts:
-# cost.cpp's row is committed only from pld-overlay2d-refit over it.
-artifact=$out/n4-2d-sweep-points.txt
-[[ $harness == sweep ]] && sweep_env=(PLD_OVERLAY2D_RUN_ID="$run_id" PLD_OVERLAY2D_SWEEP_ARTIFACT="$artifact")
+# The sitting's artifacts (graph/check/calibrate_io.h), one a row of the boundary cut, every point as its row's fit
+# received it, under the gate's artifacts: the binary is given the base path and writes -simple and -complex beside its
+# extension; cost.cpp's rows are committed only from pld-overlay2d-refit over both.
+artifact_base=$out/n4-2d-sweep-points.txt
+artifacts=("$out/n4-2d-sweep-points-simple.txt" "$out/n4-2d-sweep-points-complex.txt")
+[[ $harness == sweep ]] && sweep_env=(PLD_OVERLAY2D_RUN_ID="$run_id" PLD_OVERLAY2D_SWEEP_ARTIFACT="$artifact_base")
 # gpu-quiet (the coordinator's rule for every timed measuring script): N3's guard, cpp/graph/check/gpu_quiet.sh, whose
 # header states its rules (R1 a foreign palladiond, R2 another Palladion binary, R3 a busy GPU before the run; L1 and
 # mediaanalysisd's CPU logged), read twice under the measure lock (the timed jobs re-exec under tools/measure above):
@@ -306,15 +309,17 @@ guard_clear() {
   fi
 }
 
-# refit_check <exit wanted>: pld-overlay2d-refit over the sitting's artifact on the CPU, its output kept as
-# n4-2d-sweep-refit.txt (the coordinator's read); the job fails by name unless it exits as wanted (its exit is the
-# artifact's standing: 6 a measured sitting's chain owed, the fits run as a record; 3 refused, never fitted).
+# refit_check <exit wanted>: pld-overlay2d-refit over the sitting's artifacts (both rows, one sitting) on the CPU, its
+# output kept as n4-2d-sweep-refit.txt (the coordinator's read); the job fails by name unless it exits as wanted (its
+# exit is the sitting's standing: 6 a measured sitting's chain owed, the fits run as a record; 3 refused, never fitted).
 refit_check() {
-  local want=$1 got=0
-  "$bin/pld-overlay2d-refit" "$artifact" > "$out/n4-2d-sweep-refit.txt" 2>&1 || got=$?
+  local want=$1 got=0 present=() a
+  for a in "${artifacts[@]}"; do [[ -f $a ]] && present+=("$a"); done
+  ((${#present[@]})) || { echo "n4-2d: no artifact of the sitting is left to refit"; rc=1; return; }
+  "$bin/pld-overlay2d-refit" "${present[@]}" > "$out/n4-2d-sweep-refit.txt" 2>&1 || got=$?
   echo "n4-2d: refit ($out/n4-2d-sweep-refit.txt): exit $got; $(tail -1 "$out/n4-2d-sweep-refit.txt")"
   if [[ $got != "$want" ]]; then
-    echo "n4-2d: the refit of $artifact exited $got, not $want"
+    echo "n4-2d: the refit of ${present[*]} exited $got, not $want"
     rc=1
   fi
 }
@@ -355,50 +360,66 @@ for executor in ${executors//,/ }; do
   # refuse by name: never fitted. The line follows a newline (a last line cut short never swallows it; readers skip
   # the blank line). An artifact the line does not append to (a full disk) is removed: none is left that can be fitted.
   if [[ $timed == timed ]] && ! gpu_quiet after; then
-    if [[ $harness == sweep && -f $artifact ]]; then
-      if printf '\nrefused when=after rule=%s found=%s\n' "$gpu_quiet_rule" "$(gpu_quiet_pct "$gpu_quiet_what")" \
-           2>/dev/null >> "$artifact"; then
-        echo "n4-2d: $executor: the sitting's artifact is marked refused and is never fitted"
-        refit_check 3
-      elif rm -f "$artifact" 2>/dev/null && [[ ! -e $artifact ]]; then
-        echo "n4-2d: $executor: the sitting's artifact was removed: it could not be marked refused"
-      else
-        echo "n4-2d: $executor: the sitting's artifact $artifact could not be marked refused or removed: it is no measurement"
-      fi
+    if [[ $harness == sweep ]]; then
+      marked=0
+      for artifact in "${artifacts[@]}"; do
+        [[ -f $artifact ]] || continue
+        if printf '\nrefused when=after rule=%s found=%s\n' "$gpu_quiet_rule" "$(gpu_quiet_pct "$gpu_quiet_what")" \
+             2>/dev/null >> "$artifact"; then
+          echo "n4-2d: $executor: the sitting's artifact $artifact is marked refused and is never fitted"
+          marked=1
+        elif rm -f "$artifact" 2>/dev/null && [[ ! -e $artifact ]]; then
+          echo "n4-2d: $executor: the sitting's artifact $artifact was removed: it could not be marked refused"
+        else
+          echo "n4-2d: $executor: the sitting's artifact $artifact could not be marked refused or removed: it is no measurement"
+        fi
+      done
+      ((marked == 0)) || refit_check 3
     fi
     echo "n4-2d: $executor: the timed run is refused after it (gpu-quiet)"
     rc=1
     continue
   fi
-  [[ $harness != sweep ]] || guard_clear "$artifact" "$timed_rc" || rc=1
+  if [[ $harness == sweep ]]; then
+    for artifact in "${artifacts[@]}"; do guard_clear "$artifact" "$timed_rc" || rc=1; done
+  fi
   ((timed_rc == 0)) || { rc=1; continue; }
   if [[ $harness == sweep ]]; then
     # The fit's lines, apart: calibrate_cost's, printed by the binary (no row is written; the coordinator reads them),
     # and the artifact the refit reads, complete (its end line written).
     log="$out/n4-2d-$executor-$timed.log"
     if grep -q '"calibrate": "timed-summary"' "$log" && grep -q '"calibrate": "fit"' "$log"; then
-      grep -E '^calibrate fit=|^calibrate row|^  (static const|inline constexpr)|"calibrate": "(fit|over_cap|timed-summary)"' \
+      grep -E '^calibrate fit=|^calibrate row|^  (static const|inline constexpr)|"calibrate": "(fit|over_cap|timed-summary|rounding|commands|plan_charge|sweep_verdict)"' \
         "$log" > "$out/n4-2d-sweep-fit.txt"
       echo "n4-2d: the sitting's fit ($run_id): $out/n4-2d-sweep-fit.txt"
     else
       echo "n4-2d: $executor: the sweep's timed log holds no fit and no summary" | tee "$out/n4-2d-sweep-fit.txt"
       rc=1
     fi
-    if [[ -s $artifact ]] && grep -q '^end points=' "$artifact"; then
-      echo "n4-2d: the sitting's artifact: $artifact ($(grep -c '^point ' "$artifact") points); refit: $bin/pld-overlay2d-refit $artifact"
-      refit_check 6
-      # A measured sitting passes only where its artifact reads chain owed (6) through N3's reader, apart from the
-      # refit's own exit: a refused sweep verdict (3), an uncleared or failed clearance (4) fail the run by name.
-      standing=0
-      status=$("$bin/graph-calibrate-refit" --status "$artifact" 2>&1) || standing=$?
-      echo "n4-2d: the sitting's artifact standing (graph-calibrate-refit --status): exit $standing; $status"
-      if [[ $standing != 6 ]]; then
-        echo "n4-2d: $executor: the sitting's artifact reads exit $standing, not chain owed (6): the sitting did not pass"
+    complete=1
+    for artifact in "${artifacts[@]}"; do
+      if [[ -s $artifact ]] && grep -q '^end points=' "$artifact"; then
+        echo "n4-2d: the sitting's artifact: $artifact ($(grep -c '^point ' "$artifact") points)"
+      else
+        echo "n4-2d: $executor: the sitting wrote no complete artifact at $artifact"
+        complete=0
         rc=1
       fi
-    else
-      echo "n4-2d: $executor: the sitting wrote no complete artifact at $artifact"
-      rc=1
+    done
+    if ((complete)); then
+      echo "n4-2d: refit: $bin/pld-overlay2d-refit ${artifacts[*]}"
+      refit_check 6
+      # A measured sitting passes only where each artifact reads chain owed (6) through N3's reader, apart from the
+      # refit's own exit: a refused sweep verdict (3), an uncleared or failed clearance (4) fail the run by name.
+      for artifact in "${artifacts[@]}"; do
+        standing=0
+        status=$("$bin/graph-calibrate-refit" --status "$artifact" 2>&1) || standing=$?
+        echo "n4-2d: the sitting's artifact standing (graph-calibrate-refit --status $artifact): exit $standing; $status"
+        if [[ $standing != 6 ]]; then
+          echo "n4-2d: $executor: $artifact reads exit $standing, not chain owed (6): the sitting did not pass"
+          rc=1
+        fi
+      done
     fi
   fi
 done
