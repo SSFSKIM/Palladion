@@ -2795,6 +2795,18 @@ std::vector<std::uint64_t> successorWords(const Core& core, const World& world, 
 // A mismatch's detail: the two states' actions paired by kind, and where each pair's words first differ.
 std::string rankDetail(const Core& ca, const World& wa, const Core& cb, const World& wb) {
   std::ostringstream o;
+  const auto clocks = [](const Core& c, const World& w) {
+    std::ostringstream m;
+    m << "marks";
+    for (std::uint64_t x : c.attributionMarks()) m << " " << x;
+    m << " processed " << c.processed() << " tags";
+    for (const Event& e : w.events)
+      if (e.kind == Event::Kind::CountRead || e.kind == Event::Kind::Committed) m << " " << e.tag;
+    m << " events";
+    for (const Event& e : w.events) m << " " << name(e.kind);
+    return m.str();
+  };
+  o << "first: " << clocks(ca, wa) << "\nlater: " << clocks(cb, wb) << "\n";
   const auto words = [](const Core& c, const World& w, bool rank) {
     std::vector<std::uint64_t> v;
     std::vector<std::size_t> at;
@@ -2842,6 +2854,7 @@ std::string rankDetail(const Core& ca, const World& wa, const Core& cb, const Wo
     World w1 = wa, w2 = wb;
     w1.apply(c1, x);
     w2.apply(c2, ab[best]);
+    o << "  first's successor: " << clocks(c1, w1) << "\n  later's successor: " << clocks(c2, w2) << "\n";
     o << "  first's successor:\n" << w1.describe(c1) << "  later's successor:\n" << w2.describe(c2);
   }
   for (std::size_t j = 0; j < ab.size(); ++j)
