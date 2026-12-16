@@ -1660,5 +1660,129 @@ TEST(StaticPathDeathTest, ALaterStepThatWouldWriteANodeItDoesNotOwnAborts) {
   impl.run_step(steps.step(1), steps.rerun.front(), times[1], {});  // an owned node's: no abort
 }
 
+/// Whether `a` holds `b`'s steps bit for bit (node by node through FrameSteps::node).
+void expect_same_steps(const FrameSteps& a, const FrameSteps& b, const std::string& at) {
+  ASSERT_EQ(a.size(), b.size()) << at;
+  EXPECT_EQ(a.place, b.place) << at;
+  EXPECT_EQ(a.rerun, b.rerun) << at;
+  for (std::size_t k = 0; k < a.size(); ++k) {
+    EXPECT_EQ(a.scenes[k].time, b.scenes[k].time) << at << " step " << k;
+    EXPECT_EQ(a.scenes[k].nodes.size(), b.scenes[k].nodes.size()) << at << " step " << k;
+    EXPECT_EQ(a.scenes[k].reads.size(), b.scenes[k].reads.size()) << at << " step " << k;
+    EXPECT_EQ(std::memcmp(a.scenes[k].reads.data(), b.scenes[k].reads.data(), sizeof(double) * a.scenes[k].reads.size()),
+              0)
+        << at << " step " << k;
+    EXPECT_EQ(a.scenes[k].has_read, b.scenes[k].has_read) << at << " step " << k;
+    for (std::uint32_t i = 0; i < a.scenes[0].nodes.size(); ++i) {
+      const EvaluatedNode& x = a.node(k, i);
+      const EvaluatedNode& y = b.node(k, i);
+      EXPECT_EQ(std::memcmp(&x.world, &y.world, sizeof y.world), 0) << at << " step " << k << " node " << i;
+      EXPECT_EQ(std::memcmp(&x.properties, &y.properties, sizeof y.properties), 0) << at << " step " << k << " node " << i;
+      EXPECT_EQ(x.visible, y.visible) << at << " step " << k << " node " << i;
+      EXPECT_EQ(x.geometry.kind, y.geometry.kind) << at << " step " << k << " node " << i;
+      EXPECT_EQ(std::memcmp(&x.bounds, &y.bounds, sizeof y.bounds), 0) << at << " step " << k << " node " << i;
+    }
+  }
+}
+
+// (C3, the steps' scratch) A FrameSteps evaluated again keeps its scenes' storage, step k's node
+// vector included, through frames of any step count and released between them as a snapshot
+// gives it back (Impl::give_steps), and holds what a fresh one would.
+TEST(StaticPath, AFrameStepsEvaluatedAgainReusesItsStorageAndHoldsAFreshOnesSteps) {
+  Package s;
+  std::uint32_t mover = 0;
+  auto built = one_mover_among_still(s, mover);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  FrameSteps reused;
+  impl.evaluate_steps(e->step_times(5, 8), reused);
+  ASSERT_EQ(reused.size(), 8u);
+  std::vector<const EvaluatedNode*> storage;
+  for (const EvaluatedScene& sc : reused.scenes) storage.push_back(sc.nodes.data());
+  // Moving (8 steps), held (one scene), one step, then moving again, each after a release.
+  for (const auto& [frame, steps] : std::vector<std::pair<std::int64_t, std::uint32_t>>{
+           {6, 8}, {0, 8}, {5, 1}, {7, 8}, {3, 2}, {5, 8}}) {
+    const std::string at = "frame " + std::to_string(frame) + " at " + std::to_string(steps) + " steps";
+    reused.release();
+    for (const EvaluatedScene& sc : reused.scenes) {
+      EXPECT_TRUE(sc.nodes.empty()) << at;
+      EXPECT_TRUE(sc.in_frame.empty()) << at;
+    }
+    const auto times = e->step_times(frame, steps);
+    impl.evaluate_steps(times, reused);
+    FrameSteps fresh;
+    impl.evaluate_steps(times, fresh);
+    expect_same_steps(reused, fresh, at);
+    // Step k's storage is the one step k had at the first frame: nothing was allocated again.
+    for (std::size_t k = 0; k < reused.size(); ++k) EXPECT_EQ(reused.scenes[k].nodes.data(), storage[k]) << at << " step " << k;
+  }
+}
+
+// (C3, the steps' scratch) Snapshots of one evaluator taken at once each evaluate into a
+// FrameSteps of their own (Impl::take_steps): a snapshot never takes one another caller holds,
+// and every frame is the bytes a lone snapshot gives.
+TEST(StaticPath, ConcurrentSnapshotsNeverShareAFrameSteps) {
+  Package s;
+  std::uint32_t mover = 0;
+  auto built = one_mover_among_still(s, mover);
+  ASSERT_TRUE(built);
+  auto lone = evaluator(*built), shared = evaluator(*built);
+  ASSERT_TRUE(lone && shared);
+  const SceneEvaluator::Impl& impl = impl_of(*shared);
+  const auto free_count = [&] {
+    const std::lock_guard lock(impl.step_scratch.mutex);
+    return impl.step_scratch.free.size();
+  };
+  const auto free_holds = [&](const FrameSteps* p) {
+    const std::lock_guard lock(impl.step_scratch.mutex);
+    return std::any_of(impl.step_scratch.free.begin(), impl.step_scratch.free.end(),
+                       [&](const auto& f) { return f.get() == p; });
+  };
+  const std::int64_t frames = shared->duration();
+  constexpr std::uint32_t kSteps = 8;
+  std::vector<std::vector<std::uint8_t>> want(std::size_t(frames));
+  for (std::int64_t f = 0; f < frames; ++f) want[std::size_t(f)] = snapshot_of(*lone, f, kSteps);
+
+  // A caller mid-snapshot holds one: a snapshot taken meanwhile evaluates into another, which it
+  // gives back released; the one held is never in the free list while it is held.
+  ASSERT_EQ(free_count(), 0u);
+  std::unique_ptr<FrameSteps> held = impl.take_steps();
+  impl.evaluate_steps(shared->step_times(5, kSteps), *held);
+  const std::vector<std::uint8_t> during = snapshot_of(*shared, 5, kSteps);
+  EXPECT_EQ(during, want[5]);
+  EXPECT_EQ(free_count(), 1u);
+  EXPECT_FALSE(free_holds(held.get()));
+  ASSERT_EQ(held->size(), std::size_t(kSteps));  // untouched by the snapshot taken meanwhile
+  FrameSteps fresh;
+  impl.evaluate_steps(shared->step_times(5, kSteps), fresh);
+  expect_same_steps(*held, fresh, "the held steps");
+  const FrameSteps* const held_at = held.get();
+  impl.give_steps(std::move(held));
+  EXPECT_EQ(free_count(), 2u);
+  EXPECT_TRUE(free_holds(held_at));
+
+  // Two threads, started together, snapshotting every frame each: every frame is the lone one's.
+  std::vector<std::vector<std::uint8_t>> got[2];
+  for (auto& g : got) g.resize(std::size_t(frames));
+  std::atomic<int> ready{0};
+  std::vector<std::thread> threads;
+  for (int w = 0; w < 2; ++w)
+    threads.emplace_back([&, w] {
+      ready.fetch_add(1);
+      while (ready.load() < 2) std::this_thread::yield();
+      for (int round = 0; round < 4; ++round)
+        for (std::int64_t f = w ? frames - 1 : 0; w ? f >= 0 : f < frames; f += w ? -1 : 1) {
+          ir::Diagnostics d;
+          if (auto bytes = shared->snapshot(f, kSteps, d)) got[w][std::size_t(f)] = std::move(*bytes);
+        }
+    });
+  for (std::thread& t : threads) t.join();
+  for (int w = 0; w < 2; ++w)
+    for (std::int64_t f = 0; f < frames; ++f) EXPECT_EQ(got[w][std::size_t(f)], want[std::size_t(f)]) << w << " " << f;
+  EXPECT_EQ(free_count(), 2u);  // at most one a caller at once: the two already kept serve them
+}
+
 }  // namespace
 }  // namespace palladion::eval::test
