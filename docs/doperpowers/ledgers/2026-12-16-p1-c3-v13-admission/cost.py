@@ -41,9 +41,10 @@ def measure(name, active, out):
         s = scene(name, active)
         bake.provide(s, samples)
     recorded = perf_counter()
-    w.write_bytes(s.to_wire())
+    wire, check = bake.compiled(s)
+    w.write_bytes(wire)
     subprocess.run([os.environ["PALLADION_PLD_IR"], "build", str(w), "-o", str(package)], check=True)
-    bake.accept(s, package)
+    bake.accept(check, package)
     end = perf_counter()
     return np.array([(end - start) * 1e3, (recorded - start) * 1e3, package.stat().st_size])
 

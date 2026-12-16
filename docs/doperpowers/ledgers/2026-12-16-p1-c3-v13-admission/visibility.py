@@ -15,17 +15,29 @@ import admit  # noqa: E402
 
 
 def actual(make, sites, qualnames, fam, notes):
-    scene, wire = admit.common.wire_of(make, notes)
-    actual.scene = scene
-    return scene, wire
+    from palladion.animation import bake
+    from palladion.ir.diagnostics import DiagnosticError
+
+    scene = make()
+    try:
+        wire, check = bake.compiled(scene, for_build=True)
+    except DiagnosticError as exc:
+        if exc.code != "BAKE_NEEDS_RUNNER":
+            raise
+        samples = bake.record(make())
+        scene = make()
+        bake.provide(scene, samples)
+        wire, check = bake.compiled(scene, for_build=True)
+    return scene, (wire, check)
 
 
-def checked(wire, tmp):
+def checked(compilation, tmp):
     from palladion.animation import bake
 
+    wire, check = compilation
     ok, result = engine_build(wire, tmp)
     if ok:
-        bake.accept(actual.scene, result)
+        bake.accept(check, result)
     return ok, result
 
 
