@@ -981,7 +981,8 @@ $self 800001 bash /bin/bash
     esac ;;
   media-cpu) if [ "$after" = 1 ]; then echo 187.3; else echo 205.0; fi ;;
   ioreg-util)
-    if [ "$after" = 1 ]; then u="${STUB_GQ_UTIL_AFTER:-0}"; else
+    if [ "$after" = 1 ]; then u="${STUB_GQ_UTIL_AFTER:-0}";
+    elif [ -e "$TMPDIR/gq-validated" ]; then u="${STUB_GQ_UTIL_LAUNCH:-0}"; else
       i=$(($(cat "$TMPDIR/gq-util" 2>/dev/null || echo 0) + 1)); echo "$i" > "$TMPDIR/gq-util"
       set -- ${STUB_GQ_UTIL:-0 0 0 0 0}; u="${!i}"; fi
     if [ "$u" = - ]; then echo '  | "PerformanceStatistics" = {"Tiler Utilization %"=2,"Alloc system memory"=9}'; exit 0; fi
@@ -998,7 +999,7 @@ esac
 R
 chmod +x "$sgd/path/sysctl" "$sgd/path/pgrep" "$tmp/measure" "$sgd/bin" "$tmp/gq-host"
 gq=(PLD_GPU_QUIET_HOST="$tmp/gq-host" PLD_GPU_QUIET_SAMPLE_GAP=0)
-sg() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
+sg() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util "$tmp"/gq-validated; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
        MTL_DEBUG_LAYER=1 GTEST_FILTER='*' "${gq[@]}" "$@" bash "$here/run_stamp_gaps.sh" "$sgd/bin" "$sgd/out" 2>&1; }
 o="$(sg)" || fail "a quiet stamp-gaps run: $o"
 [[ "$o" == *"measure: locked"*"quiet: one-minute load 1.50"*"ran --gtest_filter=GraphCost.StampGaps novalidation=1 cost=1 require=1 mtl=unset gtest=unset"*"1 stampgaps lines"* ]] \
@@ -1022,13 +1023,14 @@ if o="$(sg STUB_SG=notmeasured)"; then fail "a validated StampGaps passed: $o"; 
 cat > "$sgd/cbin" <<'R'
 #!/usr/bin/env bash
 echo "ran $* novalidation=${PALLADION_GPU_NO_VALIDATION-unset} cost=${PALLADION_GRAPH_COST-unset} require=${PALLADION_REQUIRE_GPU-unset} mtl=${MTL_DEBUG_LAYER-unset} gtest=${GTEST_FILTER-unset}"
-: > "$TMPDIR/gq-ran"
 if [ -z "${PALLADION_GPU_NO_VALIDATION-}" ]; then
+  : > "$TMPDIR/gq-validated"
   echo "calibrate-filter device class=apple_tile validation=on timestamps=yes run=test"
   if [ "${STUB_CF-}" = badvalidation ]; then exit 1; fi
   echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"
   exit 0
 fi
+: > "$TMPDIR/gq-ran"
 if [ "${PLD_CALIBRATE_PREFLIGHT-}" = 1 ]; then
   echo "calibrate-filter preflight verdict=work-spread"
   echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"
@@ -1047,7 +1049,7 @@ fi
 if [ "${STUB_CF-}" = skip ]; then echo "[  SKIPPED ] GraphCost.CalibrateFilter (0 ms)"; else echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"; fi
 R
 chmod +x "$sgd/cbin"
-cfr() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
+cfr() { rm -rf "$sgd/out" "$tmp"/gq-ran "$tmp"/gq-util "$tmp"/gq-validated; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" \
         MTL_DEBUG_LAYER=1 GTEST_FILTER='*' "${gq[@]}" "$@" bash "$here/run_calibrate_filter.sh" "$sgd/cbin" "$sgd/out" 2>&1; }
 o="$(cfr)" || fail "a quiet calibrate-filter run: $o"
 [[ "$o" == *"measure: locked"*"quiet: one-minute load 1.50"*"ran --gtest_filter=GraphCost.CalibrateFilter novalidation=1 cost=1 require=1 mtl=unset gtest=unset"*"artifact calibrate-filter-points.txt, 1 points, complete"*"1 calibrate-filter points"* ]] \
@@ -1056,6 +1058,11 @@ o="$(cfr)" || fail "a quiet calibrate-filter run: $o"
   fail "high mediaanalysisd CPU is logged, validation precedes measurement: $o"; pass
 if o="$(cfr STUB_CF=badvalidation)"; then fail "failed validation passed: $o"; fi
 [[ "$o" == *"novalidation=unset"* && "$o" != *"novalidation=1"* ]] || fail "timed despite validation failure: $o"; pass
+for probe in 0 1; do
+  rc=0; o="$(cfr PLD_CALIBRATE_PREFLIGHT=$probe STUB_GQ_UTIL_LAUNCH=92)" || rc=$?
+  [[ "$rc" = 75 && "$o" == *"novalidation=unset"*"gpu-quiet before: device utilization sample 5: 92"* &&
+     "$o" != *"novalidation=1"* ]] || fail "GPU became busy during validation, probe=$probe: $rc $o"; pass
+done
 o="$(cfr PLD_CALIBRATE_PREFLIGHT=1)" || fail "preflight-only failure on verdict: $o"
 [[ "$o" == *"novalidation=unset"*"novalidation=1"*"verdict=work-spread"* && "$o" != *"calibrate-filter point "* &&
    ! -e "$sgd/out/calibrate-filter-points.txt" ]] || fail "preflight-only: $o"; pass
