@@ -178,6 +178,14 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
     for (std::uint32_t r : j.readbacks) o += " own" + std::to_string(r);
     o += "\n";
   }
+  for (const Complement& c : f.complements) {
+    o += indent + "complement";
+    for (std::uint32_t m : c.members) o += " " + std::to_string(m);
+    o += " slots";
+    for (const SlotRef& r : c.slots) o += " " + fmt_ref(r);
+    if (c.disjoint) o += " disjoint";
+    o += "\n";
+  }
   if (!f.capacities.empty()) {
     o += indent + "capacities:";
     for (const std::string& c : f.capacities) o += " " + c;
@@ -365,6 +373,32 @@ std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
       if (const auto [it, fresh] = combined_by.emplace(c, p); !fresh)
         return where + "'s combine, template " + std::to_string(c) + " '" + f.passes[c].name + "', is also the combine of " +
                "pass " + std::to_string(it->second) + " '" + f.passes[it->second].name + "': a combine combines one pass";
+    }
+  }
+  // Complementary sets (Fragment::complements): the lowering takes each as one writer of its slots.
+  std::map<std::uint32_t, std::size_t> in_set;  // a member -> its set
+  for (std::size_t k = 0; k < f.complements.size(); ++k) {
+    const Complement& c = f.complements[k];
+    const std::string where = "complementary set " + std::to_string(k);
+    if (c.members.size() < 2) return where + " has " + std::to_string(c.members.size()) + " member(s): a set has two or more";
+    if (c.slots.empty()) return where + " names no slot";
+    for (std::uint32_t m : c.members)
+      if (m >= f.passes.size()) return where + " names member " + std::to_string(m) + ", no template of the fragment";
+    for (std::uint32_t m : c.members) {
+      const PassTemplate& pt = f.passes[m];
+      const std::string who = where + "'s member " + std::to_string(m) + " '" + pt.name + "'";
+      if (std::count(c.members.begin(), c.members.end(), m) > 1) return where + " names member " + std::to_string(m) + " twice";
+      if (const auto [it, fresh] = in_set.emplace(m, k); !fresh)
+        return who + " is also a member of complementary set " + std::to_string(it->second) + ": a template is in two sets";
+      if (combined_by.count(m)) return who + " is a combine, which is handed a count, not cut";
+      if (!pt.cut) return who + " is not cut on an axis of its own";
+      if (pt.repeat != f.passes[c.members.front()].repeat) return who + " repeats on another axis than the set's first";
+      for (const SlotRef& r : c.slots) {
+        const bool writes = std::any_of(pt.uses.begin(), pt.uses.end(), [&](const UseTemplate& u) {
+          return u.slot == r && u.access == gpu::Access::Write && !u.parts && !u.accumulate;
+        });
+        if (!writes) return who + " declares no Write of " + fmt_ref(r) + ", one of the set's slots";
+      }
     }
   }
   return {};
