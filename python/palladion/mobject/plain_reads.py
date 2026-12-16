@@ -22,8 +22,9 @@ the making order items and reads share, an item's taken when its construction en
 an item with none by its line in the read's file, and one written in another file is
 taken as made before), whose clip ends other
 than where it starts or not on a number. An `.animate` chain that has a view of the
-handle answers the read itself, as its chain leaves it: named where that differs from
-the base by more than `TOLERANCE`. Any other writer may move it, and is named as such.
+handle answers the read itself, as its chain leaves it (the view's answer, in the boxes it
+captured at the chain's start, taken at the base where the chain starts from it,
+`_at_base`): named where that differs from the base by more than `TOLERANCE`. Any other writer may move it, and is named as such.
 A chain never played writes no clip, and names nothing.
 
 The check names a read and does not refuse: a read beside the animation in one play
@@ -109,12 +110,10 @@ def _holds_expr(value) -> bool:
     return False
 
 
-def _number(value, *, view: bool = False) -> np.ndarray | None:
-    """The read's value as floats, or None where it is not numbers: an author's read of an
-    expression that varies, which converting would refuse as a concrete read. A chain's
-    view (`view`) answers in reads of the state it captured, which convert to where the
-    chain leaves the object."""
-    if not view and _holds_expr(value):
+def _number(value) -> np.ndarray | None:
+    """The read's value as floats, or None where it is not numbers (an expression that
+    varies, which converting would refuse as a concrete read)."""
+    if _holds_expr(value):
         return None
     try:
         if isinstance(value, tuple):
@@ -234,6 +233,81 @@ def _moves(compiler, node, prop: str, leaf, end) -> bool:
     return any(abs(a - b) > 1e-12 for a, b in zip(e, start, strict=True))
 
 
+class _NotNumbers(Exception):
+    pass
+
+
+def _elements(v) -> list:
+    from palladion.expr import Expr
+
+    if isinstance(v, (Expr, int, float, np.floating, np.integer)):
+        return [v]
+    if isinstance(v, np.ndarray) and v.dtype != object:
+        return list(v.ravel())
+    try:
+        return [x for e in v for x in _elements(e)]
+    except TypeError:
+        raise _NotNumbers from None
+
+
+def _base_box(h, channel: str, component: int) -> float:
+    """Component (0-2 min x, y, z; 3-5 max) of the box placement reads reduce for handle `h`
+    at its base, over its anchors ("anchor_box") or every point ("points_box"): what the
+    engine's box read of its node, captured where a clip starts from the base, answers."""
+    from .placement import _end
+    from .values import lin_reduce
+
+    groups = [g for g in h._placed_groups(channel == "anchor_box") if len(g[0])]
+    if not groups:
+        raise _NotNumbers
+    d, low = component % 3, component < 3
+    v = lin_reduce([_end(a, off, d, low) for a, off in groups], low).value()
+    if isinstance(v, (int, float, np.floating, np.integer)):
+        return float(v)
+    raise _NotNumbers
+
+
+def _at_base(compiler, h, w, answer) -> np.ndarray | None:
+    """A chain's view's answer in numbers: the view answers in the boxes it captured at the
+    chain's start, each taken here at its handle's base, which is what the engine reads
+    there where every clip of the chain starts from the base (a clip before it of what the
+    read answers, or one the tree does not order against it, leaves None: it may move it)."""
+    from palladion import expr as X
+    from palladion.timeline.compile import _numbers
+
+    for node, props in _nodes(h):
+        for prop in props:
+            for leaf, by, _end, _begin in compiler.written.get((id(node), prop), ()):
+                if not any(a is w for a in by):
+                    continue
+                start = compiler.held(node, prop, at=leaf)
+                base = _numbers(node.base(prop), getattr(type(node), prop).components)
+                if start is None or base is None or any(abs(a - b) > 1e-12 for a, b in zip(start, base, strict=True)):
+                    return None
+    handles = {id(v._real.node): v._real for v in w._views.views.values() if getattr(v._real, "node", None) is not None}
+
+    class Base(X._Eval):
+        def value(self, e, frame):
+            if e.op != X.Op.Read:
+                return super().value(e, frame)
+            t = e.owner
+            h = handles.get(id(t.node))
+            if not t.captured or t.frame is not None or t.channel not in ("anchor_box", "points_box") or h is None:
+                raise _NotNumbers
+            v = self.memo.get(id(e))
+            if v is None:
+                v = self.memo[id(e)] = np.float64(_base_box(h, t.channel, t.component))
+            return v
+
+    ev = Base()
+    try:
+        with np.errstate(all="ignore"):
+            return np.array([float(ev.value(x, None)) if isinstance(x, X.Expr) else float(x)
+                             for x in _elements(answer)])
+    except (_NotNumbers, TypeError, ValueError, KeyError, AttributeError):
+        return None
+
+
 def _made_before(w, read: Read) -> bool:
     made = getattr(w, "_made_seq", None)
     if made is not None:
@@ -320,8 +394,8 @@ def check(compiler) -> None:
                     continue
                 try:
                     with Off():
-                        there = _number(getattr(view, read.name)(*read.args, **read.kwargs)
-                                        if read.name not in PROPERTIES else getattr(view, read.name), view=True)
+                        there = _at_base(compiler, h, w, getattr(view, read.name)(*read.args, **read.kwargs)
+                                         if read.name not in PROPERTIES else getattr(view, read.name))
                 except Exception:  # noqa: BLE001 - a view that cannot answer: the chain may move it
                     there = None
                 if there is None or there.shape != read.value.shape:
