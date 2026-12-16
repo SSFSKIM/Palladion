@@ -414,7 +414,8 @@ def _begin(compiler, handles, items, dos, cause) -> None:
     samples = None if recording else _SAMPLES.pop(scene, None)
     if not recording and samples is None:
         raise _diagnostic("BAKE_NEEDS_RUNNER", f"the scene {_stem(scene)} has a Python stepped bake ({_why(cause, dos)}), "
-                          "which needs two builder runs, and this compile was given no samples.") from cause
+                          f"which needs two builder runs, and this compile was given no samples.{_camera_form(handles, items)}"
+                          ) from cause
     if not manim:  # the solver's frames, whatever the order route; never a windows answer (none is read
         compiler.require_solve()  # under Manim's clock, whose frames are its arithmetic: `_frames`)
     p = _Plan(sched, runs, dos, list(handles), samples, recording, cause, cuts=cuts)
@@ -563,6 +564,84 @@ def _refuse_unkeyed(sched, items) -> None:
         raise UpdaterRefused(
             f"Manim calls {_updater_name(rec.fn)} on {rec.handle!r} at frame {rec.frame}, where no run of its "
             "updaters covers that call, so a bake has no samples to hold what the call writes.")
+
+
+def _reads_camera(fn) -> bool:
+    """Whether updater `fn` reads the camera's frame: its code names `camera` and the frame
+    (`self.camera.frame.width`, `camera.frame_width`), or it holds the camera, its frame or
+    the frame's live sizes (a closure, a default, a `functools.partial`'s arguments). Read
+    from the function only: nothing is called."""
+    import functools
+
+    from palladion.plot.camera import Camera, CameraFrame, _Live
+
+    def held(values) -> bool:
+        return any(isinstance(v, (Camera, CameraFrame, _Live)) for v in values)
+
+    stack, seen = [fn], set()
+    while stack:
+        f = stack.pop()
+        if id(f) in seen:
+            continue
+        seen.add(id(f))
+        if isinstance(f, functools.partial):
+            if held([*f.args, *f.keywords.values()]):
+                return True
+            stack.append(f.func)
+            continue
+        f = getattr(f, "__func__", f)
+        code = getattr(f, "__code__", None)
+        if not isinstance(code, types.CodeType):
+            continue
+        names, codes = set(), [code]
+        while codes:
+            c = codes.pop()
+            names.update(c.co_names)
+            codes.extend(k for k in c.co_consts if isinstance(k, types.CodeType))
+        if "camera" in names and names & {"frame", "frame_width", "frame_height", "frame_center"}:
+            return True
+        cells = []
+        for cell in getattr(f, "__closure__", None) or ():
+            try:
+                cells.append(cell.cell_contents)
+            except ValueError:  # a cell not yet bound
+                continue
+        if held([*cells, *(getattr(f, "__defaults__", None) or ()), *(getattr(f, "__kwdefaults__", None) or {}).values()]):
+            return True
+    return False
+
+
+def _camera_form(handles, items=()) -> str:
+    """For a scene whose updater reads the camera's frame (Manim's stroke or size held on screen
+    as the camera zooms, `base * camera.frame.width / config.frame_width`), the form that needs
+    no updater and builds in one process, naming the updater: else nothing."""
+    from .updaters import _events
+
+    seen: set = set()
+    for h in handles:
+        for x in h.get_family():
+            if id(x) in seen:
+                continue
+            seen.add(id(x))
+            for e in _events(x):
+                if e.kind == "add" and _reads_camera(e.fn):
+                    at = f", attached at {_where(e.site)}," if e.site is not None else ""
+                    return (f" {_named(e.fn)[0].upper()}{_named(e.fn)[1:]} on {x!r}{at} reads the camera's frame: what it sets "
+                            "follows the zoom with no updater when it is written where the object is made, from the "
+                            "frame's live width, and that builds in one process. For a stroke of width `base`, "
+                            "`m.set_stroke(width=base * scene.camera.frame.live.width / config.frame_width)`; for a "
+                            "dot of radius `r`, `Dot(point, radius=r * scene.camera.frame.live.width / "
+                            "config.frame_width)`; and drop the updater.")
+    for it in items:  # an AddUpdater during the scene
+        if getattr(it, "kind", "") == "add" and _reads_camera(getattr(it, "update_function", None)):
+            at = f" at {_where(it.site)}" if it.site is not None else ""
+            return (f" {it._text()}{at} attaches an updater that reads the camera's frame: what it "
+                    "sets follows the zoom with no updater when it is written where the object is made, from the "
+                    "frame's live width, and that builds in one process. For a stroke of width `base`, "
+                    "`m.set_stroke(width=base * scene.camera.frame.live.width / config.frame_width)`; for a dot of "
+                    "radius `r`, `Dot(point, radius=r * scene.camera.frame.live.width / config.frame_width)`; and drop "
+                    "the AddUpdater.")
+    return ""
 
 
 def _why(cause, dos) -> str:

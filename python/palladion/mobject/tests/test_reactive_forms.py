@@ -98,3 +98,25 @@ def test_a_trackers_value_read_as_a_number_names_its_base() -> None:
     assert float(t.base) == 2.5  # the remedy, as worded: a number
     for op in (lambda: float(X.time()), lambda: float(t.get_value() + X.time())):  # time is not a tracker's
         assert "tracker.base" not in _refused(op)
+
+
+@pytest.mark.parametrize("cls, form", [("Dot", "`Dot(point, radius=w / 2)`"), ("Circle", "`Circle(radius=w / 2)`")])
+def test_a_circles_size_by_an_expression_names_its_radius_and_that_form_builds(cls, form) -> None:
+    import palladion
+
+    t = ValueTracker(0.0)
+    w = 0.1 + t.get_value()
+    shape = getattr(palladion, cls)
+    with pytest.raises(DiagnosticError) as info:
+        shape().set(width=w)
+    e = info.value
+    assert e.code == "MANIM_FORM_UNSUPPORTED" and isinstance(e, TypeError) and form in str(e), str(e)
+    assert e.file == __file__, e.file
+    made = palladion.Dot(RIGHT, radius=w / 2) if cls == "Dot" else palladion.Circle(radius=w / 2)  # as worded
+    read = next(leaf for leaf in X.leaves(w) if leaf.op == X.Op.Read)
+    width, = X.replace_leaves([made.width], lambda leaf: 0.3 if leaf is read else None)
+    assert float(width) == pytest.approx(0.4)  # the width `set(width=w)` asked for
+    s = Scene(fps=30)
+    s.add(made)
+    s.timeline = Sequential(t.animate.set_value(1.0))
+    s.to_wire()

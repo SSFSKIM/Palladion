@@ -24,6 +24,7 @@ from functools import reduce
 import numpy as np
 
 from palladion import expr as X
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 
@@ -1040,7 +1041,7 @@ def _numbers(p, what: str) -> np.ndarray:
     return np.array([constant(c, what) for c in p])
 
 
-_EXPRESSION_PATH = ("build the path from expressions on an expression path (C3 AD6), constructed with "
+_EXPRESSION_PATH = ("build the path from expressions on an expression path, constructed with "
                     "`expression_points=True` (or a class whose `expression_points` is True), where scale, stretch "
                     "and apply_matrix take expressions; or animate the change on the timeline")
 
@@ -1068,6 +1069,28 @@ def _linear_number(v, what: str) -> float:
     raise TypeError(f"{what}: a number, not {type(v).__name__}")
 
 
+class ExpressionEditRefused(DiagnosticError, TypeError):
+    """An edit by an expression of a path whose points are numbers (MANIM_FORM_UNSUPPORTED):
+    a named diagnostic, and a TypeError as the refusal always was."""
+
+
+def _sized_where_made(m, what: str) -> str:
+    """For a circle or a dot scaled by an expression (Manim's `set(width=w)`, `scale(k)`), the
+    form that builds: its radius given as the expression where it is made."""
+    if what != "scale":
+        return ""
+    from palladion.geometry.arc import Circle, Dot
+
+    if isinstance(m, Dot):
+        made = "`Dot(point, radius=w / 2)`"
+    elif type(m) is Circle:
+        made = "`Circle(radius=w / 2)`"
+    else:
+        return ""
+    return (f". A {type(m).__name__} whose size follows a value takes it where it is made, as its radius: "
+            f"{made} for `set(width=w)`, and `radius=k * r` for `scale(k)` of radius `r`")
+
+
 def _expression_carriers(handle, what: str, by) -> None:
     """Refuses, before anything changes, an edit by an expression of a family whose points
     are not all an expression path's (AD6: the node class is chosen at construction).
@@ -1075,8 +1098,11 @@ def _expression_carriers(handle, what: str, by) -> None:
     for m in handle._carriers():
         if not getattr(m, "_expression_path", False):
             by = f"an expression ({by._shown()})" if is_expr(by) else by
-            raise TypeError(f"{what} by {by} makes the points of {m!r} vary, and its points are numbers (a constant "
-                            f"path, chosen when it was made): {_EXPRESSION_PATH}")
+            file, line = X.call_site()
+            raise ExpressionEditRefused(
+                "MANIM_FORM_UNSUPPORTED", f"{what} by {by} makes the points of {m!r} vary, and its points are numbers "
+                f"(a constant path, chosen when it was made): {_EXPRESSION_PATH}{_sized_where_made(m, what)}.",
+                file, line)
 
 
 def _linear_factor(handle, v, what: str):

@@ -124,7 +124,7 @@ fix = "Write the form the message names for the animation and the subject's kind
 [BAKE_NEEDS_RUNNER]
 severity = "error"
 summary = "A scene with Python stepped bakes was compiled to a package in one process. A bake runs the author's step functions on the author's own objects, so the package is built by a second, fresh run of the script that reads no Python state the bake touched, and one process cannot do both."
-fix = "No form builds in one process: a scene with a Python stepped bake builds only from two runs of the script, the first recording the bake's samples and the second reading them."
+fix = "Build the scene from two runs of the script, the first recording the bake's samples and the second reading them; one process cannot. Where the message names a form without the bake, write that form instead: it builds in one process."
 
 [BAKE_EDITS_UPDATERS]
 severity = "error"
