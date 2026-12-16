@@ -148,8 +148,10 @@ DrawRec* viewDraws() {
     paired = replace(paired, "readNode(cur,", "readNode(pixel, cur,")
     emit("view_paired_shallow", "#define VIEW_PAIRED\n#define VIEW_RESOLVE\n" + paired)
     tail = (here / "tail.slang").read_text()
+    packed = (here / "packed_tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
-        emit(f"view_paired_tail_{limit}", f"#define VIEW_PAIRED\n#define TAIL_LIMIT {limit}u\n" + tail)
+        paired_tail = packed if limit == 32 else tail
+        emit(f"view_paired_tail_{limit}", f"#define VIEW_PAIRED\n#define TAIL_LIMIT {limit}u\n" + paired_tail)
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
 
 

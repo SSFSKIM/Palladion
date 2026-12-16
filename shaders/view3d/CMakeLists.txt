@@ -18,7 +18,7 @@ endforeach()
 list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang")
 add_custom_command(OUTPUT ${_modules}
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
-  DEPENDS ${_sources} bind.py raster.slang resolve.slang tail.slang tail_order.slang shallow.slang
+  DEPENDS ${_sources} bind.py raster.slang resolve.slang tail.slang packed_tail.slang tail_order.slang shallow.slang
           tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang VERBATIM)
 # Match the production compiler's contraction policy; no graph fusion of these modules.
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders SOURCES ${_modules} tail_args.slang)
