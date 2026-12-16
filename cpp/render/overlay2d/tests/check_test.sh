@@ -349,6 +349,7 @@ sweep_run 1 STUB_SITTING=fail QPS_AFTER="81 1 /z/palladiond"
 sweep_run 1 STUB_SITTING=fail
 [[ $(tail -1 "$art") == "end points=0" ]] && grep -q "gpu-quiet after:" "$tmp/log" &&
   ! grep -q "marked refused\|the sitting's fit\|guard-cleared" "$tmp/log" && [[ ! -s $tmp/gc ]] &&
+  grep -q "the sitting's artifact stays uncleared (pending): the timed battery exited 1" "$tmp/log" &&
   { "$tmp/build/release/bin/graph-calibrate-refit" --status "$art" > /dev/null; [[ $? == 4 ]]; } ||
   { echo "FAIL: a failed timed battery, quiet after: no clearance, pending (4)"; cat "$tmp/log"; exit 1; }
 # AFTER, with an artifact the refused line does not append to: it is removed, never left complete and unmarked; no

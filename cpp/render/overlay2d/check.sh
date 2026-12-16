@@ -278,6 +278,27 @@ gpu_quiet() {
   return 1
 }
 
+# guard_clear <artifact> <the timed battery's exit>: N3's guard clearance (calibrate_io.h's clear_calibration_guard),
+# every call to graph-calibrate-refit's --guard-clear family in this one place. Called only after a quiet after-read,
+# still under the measure lock; a sealed sweep without it reads pending (4) whatever its verdict, so a refused after-read
+# or an interrupted run never leaves a passing artifact. Returns 1 on a clearance that failed (named).
+guard_clear() {
+  local art=$1 battery=$2 gc
+  if [[ ! -s $art ]] || ! grep -q '^end points=' "$art"; then return 0; fi  # nothing sealed; the job names it below
+  if ((battery != 0)); then
+    # A failed battery: a passing verdict it wrote stays uncleared (pending). N3's refusal-only clearance of a verified
+    # negative verdict, when it lands, is called here.
+    echo "n4-2d: the sitting's artifact stays uncleared (pending): the timed battery exited $battery"
+    return 0
+  fi
+  if gc=$("$bin/graph-calibrate-refit" --guard-clear "$art" 2>&1); then
+    echo "n4-2d: the sitting's artifact is guard-cleared (the timed battery exited 0 and the after-read passed)"
+  else
+    echo "n4-2d: the guard clearance of $art failed: $gc"
+    return 1
+  fi
+}
+
 # refit_check <exit wanted>: pld-overlay2d-refit over the sitting's artifact on the CPU, its output kept as
 # n4-2d-sweep-refit.txt (the coordinator's read); the job fails by name unless it exits as wanted (0: the fits ran;
 # 4: a refused sitting, never fitted).
@@ -342,6 +363,7 @@ for executor in ${executors//,/ }; do
     rc=1
     continue
   fi
+  [[ $harness != sweep ]] || guard_clear "$artifact" "$timed_rc" || rc=1
   ((timed_rc == 0)) || { rc=1; continue; }
   if [[ $harness == sweep ]]; then
     # The fit's lines, apart: calibrate_cost's, printed by the binary (no row is written; the coordinator reads them),
@@ -357,15 +379,6 @@ for executor in ${executors//,/ }; do
     fi
     if [[ -s $artifact ]] && grep -q '^end points=' "$artifact"; then
       echo "n4-2d: the sitting's artifact: $artifact ($(grep -c '^point ' "$artifact") points); refit: $bin/pld-overlay2d-refit $artifact"
-      # N3's guard clearance (calibrate_io.h's clear_calibration_guard), still under the measure lock and only here: the
-      # timed battery exited 0 and the after-read passed. Without it the sealed sweep reads pending (4) whatever its
-      # verdict, so a failed battery, a refused after-read or an interrupted run never leaves a passing artifact.
-      if gc=$("$bin/graph-calibrate-refit" --guard-clear "$artifact" 2>&1); then
-        echo "n4-2d: the sitting's artifact is guard-cleared (the timed battery exited 0 and the after-read passed)"
-      else
-        echo "n4-2d: $executor: the guard clearance of $artifact failed: $gc"
-        rc=1
-      fi
       refit_check 0
       standing=0
       status=$("$bin/graph-calibrate-refit" --status "$artifact" 2>&1) || standing=$?
