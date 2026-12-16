@@ -342,9 +342,9 @@ pub(crate) fn big_delimiter(name: &str) -> bool {
 }
 
 /// Arguments the emitted Typst reads as source text (a length, a label), not as a math
-/// list: a decision there would wrap their characters (`\hspace{-.2em}`).
+/// list: a decision there would wrap their characters (`\hspace{-.2em}`, `\mathscr{-A}`).
 fn raw_argument(name: &str, index: usize) -> bool {
-    index == 0 && matches!(name.trim_end_matches('*'), "hspace" | "vspace" | "raisebox" | "cite" | "ref")
+    index == 0 && matches!(name.trim_end_matches('*'), "hspace" | "vspace" | "raisebox" | "cite" | "ref" | "mathscr")
 }
 
 /// The class TeX gives a command atom.
@@ -358,6 +358,16 @@ fn cmd_class(name: &str, emitted: Option<char>) -> TC {
         // braket.sty: \bra, \ket, \braket are \mathinner; \Bra, \Ket, \Braket are
         // \left…\right groups, so Inner as well.
         "bra" | "ket" | "braket" | "Bra" | "Ket" | "Braket" => return TC::Inner,
+        // the class commands, and the relations amsmath and LaTeX build (`\stackrel` is
+        // `\mathrel`, amsmath's extensible arrows too)
+        "mathord" => return TC::Ord,
+        "mathop" => return TC::Op,
+        "mathbin" => return TC::Bin,
+        "mathrel" | "stackrel" => return TC::Rel,
+        "mathopen" => return TC::Open,
+        "mathclose" => return TC::Close,
+        "mathpunct" => return TC::Punct,
+        _ if crate::spec::X_ARROWS.contains(&name) => return TC::Rel,
         _ => {}
     }
     if OPERATORS.contains(&name) {

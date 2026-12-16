@@ -69,6 +69,8 @@ const CASES: &[Case] = &[
     (r"a\, & -b", &[(("a", 0), ("-", 0), 0.9175), (("-", 0), ("b", 0), 1.0)]),
     (r"a &\,\pm b", &[(("a", 0), (r"\pm", 0), 0.9175), ((r"\pm", 0), ("b", 0), 1.0)]),
     (r"a = & b", &[(("=", 0), ("b", 0), 0.7778)]),
+    // a class command's atom is spaced from the `{}` by its class
+    (r"a &\mathrel{=} b", &[(("a", 0), ("=", 0), 0.8064), (("=", 0), ("b", 0), 1.0556)]),
     // the third column starts a pair: ordinary again
     (r"a &= b & -c &= d", &[(("-", 0), ("c", 0), 0.7778)]),
     // a sign first in a list that is not a row
@@ -108,4 +110,13 @@ fn a_sign_first_in_a_row_or_cell_takes_texs_class() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn an_argument_read_as_text_takes_no_class() {
+    // the emitted Typst reads these arguments back as source text
+    for tex in [r"a\hspace{-.18em}B", r"\mathscr{-A}", r"\raisebox{-0.2em}{x}"] {
+        let b = typeset_batch(&[Request::Math(tex)]);
+        assert!(matches!(&b.results[0], Ok(Output::Content(_))), "{tex}: {:?}", b.results[0]);
+    }
 }
