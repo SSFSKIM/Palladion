@@ -8,27 +8,30 @@ namespace {
 constexpr unsigned cut=6, grid=225, cap=46;
 using Book = std::unique_ptr<ConsumerBook>;
 
-void scan(const char* path) {
+void scan(const char* path, unsigned lag) {
   Input src(path);
   auto get=src.resource();
   unsigned count=src.scene->duration();
   ThreadPool pool(1);
   StripBuilder builder(pool);
   LocalRows assembler(pool);
-  Book prior;
-  std::array<ir::Hash,cut> keys{};
-  std::array<StripBuffer,cut> reference; // oracle only
+  std::vector<Book> books(lag/cut);
+  std::vector<ir::Hash> digests(lag);
+  std::vector<StripBuffer> oracle(lag); // oracle only
   std::vector<unsigned> all(8100);
   std::iota(all.begin(),all.end(),0);
   std::cout << "pos,key,digest,reason,slots,cells,normal,patch,gathered,groups,damage_points,seed_points,book,attempted_slots,shape\n";
   for (unsigned base=0;base<count;base+=cut) {
+    auto& prior=books[base%lag/cut];
+    auto keys=std::span(digests).subspan(base%lag,cut);
+    auto reference=std::span(oracle).subspan(base%lag,cut);
     const unsigned len=std::min(cut,count-base);
     Book next=std::make_unique<ConsumerBook>(1920,1080,len,1u<<20,16,true);
     std::array<FramePtr,cut> frames;
     std::array<std::optional<Revision>,cut> batch;
     std::array<Charges,cut> costs{};
     HistoryGrid mask(grid);
-    std::string reason=base?"proved":"start";
+    std::string reason=prior?"proved":"start";
     for (unsigned k=0;k<len;++k) {
       auto& f=frames[k];
       f=src.describe(base+k);
@@ -40,7 +43,7 @@ void scan(const char* path) {
     }
     auto order=mask.order();
     if (reason=="proved" && order.ids.size()>cap) reason="capacity";
-    if (base && reason!="proved") {
+    if (prior && reason!="proved") {
       next.reset(); // discard any earlier tentative entries, never mix epochs
       next=std::make_unique<ConsumerBook>(1920,1080,len,1u<<20,16,true);
     }
@@ -94,8 +97,8 @@ void scan(const char* path) {
 }
 }
 int main(int argc,char** argv) try {
-  if (argc!=2) return 2;
-  palladion::direct_rows::scan(argv[1]);
+  if (argc!=2 && (argc!=3 || std::string_view(argv[2])!="24")) return 2;
+  palladion::direct_rows::scan(argv[1],argc==3?24:6);
 } catch (const std::exception& e) {
   std::cerr << e.what() << '\n';
   return 1;
