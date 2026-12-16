@@ -249,8 +249,10 @@ class Record:
     golden writes them; `maker`, the root child index of the body item that makes the call (an
     `AddUpdater` with `call_updater`, a `ResumeUpdating`), None for a call no body item makes;
     `occ`, which attachment of `fn` on the object it is, counting the equal functions before it in
-    Manim's list (a function attached twice is called twice, once as each); `serial`, the call's
-    event in the stream (`Event.serial`); `visit`, the serial of its visit (`VISIT`: the one
+    Manim's list (a function attached twice is called twice, once as each); `event`, for a call
+    the script makes before the first play, its event's place in the script (`_Event.n`, the
+    `n` of `updaters.made_at_the_line` and `Pending`), None for every other call; `serial`, the
+    call's event in the stream (`Event.serial`); `visit`, the serial of its visit (`VISIT`: the one
     `Mobject.update` of one object or copy that makes it, with the visit's other calls)."""
 
     frame: int
@@ -265,6 +267,7 @@ class Record:
     role: str
     maker: int | None = None
     occ: int = 0
+    event: int | None = None
     serial: int = -1
     visit: int = -1
 
@@ -357,7 +360,7 @@ class _Trace:
                 continue
             out = self.frames.setdefault(rec.frame, [])
             out.append((run, Call(rec.dt, rec.bound, rec.phase, rec.side, keys[rec.occ], len(out), rec.maker,
-                                   rec.serial, rec.visit)))
+                                   rec.event, rec.serial, rec.visit)))
 
     def _range(self, run) -> tuple[int, int]:
         def index(pt) -> int:
@@ -486,6 +489,7 @@ class _Loop:
         self.at = 0
         self.item = -0.5
         self.maker = None  # the root child index of the body item being run (`body`)
+        self.line_event = None  # the script's event being applied before the first play (`start`)
         self.phase, self.side = None, None
         self.ups: dict = {}  # id(object) -> its updaters in Manim's list order
         self.susp: dict = {}  # id(object) -> Manim's `updating_suspended`
@@ -518,6 +522,7 @@ class _Loop:
         resumed: set = set()
         for n, _, h, e in evs:
             fns = self.ups[id(h)]
+            self.line_event = n
             if e.kind != "resume" or n not in resumed:  # a recursive resume is one script call, made once
                 self.event(LINE, subject=h, phase=e.kind)
             if e.kind == "add":
@@ -541,7 +546,7 @@ class _Loop:
                 else:  # `resume_updating(recursive=False)`: `update(dt=0, recursive=False)`
                     self.susp.pop(id(top), None)
                     self.update(top, 0.0, recursive=False)
-        self.phase, self.side = None, None
+        self.phase, self.side, self.line_event = None, None, None
 
     def event(self, kind: str, **fields) -> Event:
         """Appends one event to the stream at the loop's place (its frame, root child and item)."""
@@ -561,7 +566,8 @@ class _Loop:
 
         serial = len(self.events)
         rec = Record(self.frame, self.at, self.phase, self.side, handle, fn, bound,
-                     float(dt) if _takes_dt(fn) else None, self.item, role, self.maker, occ, serial, self.visit)
+                     float(dt) if _takes_dt(fn) else None, self.item, role, self.maker, occ, self.line_event,
+                     serial, self.visit)
         self.records.append(rec)
         self.event(CALL, phase=self.phase, side=self.side, subject=bound, j=self.j, dt=rec.dt, record=rec,
                    visit=self.visit, maker=self.maker)

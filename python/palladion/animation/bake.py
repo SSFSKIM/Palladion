@@ -1221,14 +1221,16 @@ def _refuse_unkeyed(sched, items) -> None:
     leave out): Manim makes it, and the bake would have no samples to hold what it writes
     (an `AddUpdater(..., call_updater=True)` whose updater is removed or suspended before its
     next frame). Refused by name. A call at the line made there (`updaters._call_now`) or left
-    pending (refused by the loop) is not this refusal's."""
+    pending (refused by the loop) is not this refusal's: known by its event in the script
+    (`calls.Record.event`), never by its function, which a later call can share."""
     from . import calls
     from .updaters import _UpdaterItem
 
     t = calls._trace(sched)
     for rec in t.uncovered:  # by attachment: a second attachment of a function no run holds is one
-        if rec.side == "before" and (any(f == rec.fn for _, f in made_at_the_line(rec.handle))
-                                     or any(p.fn == rec.fn for p in pending_calls(rec.handle))):
+        if rec.event is not None and (any(n == rec.event and f == rec.fn for n, f in made_at_the_line(rec.handle))
+                                      or any(p.n == rec.event and p.fn == rec.fn
+                                             for p in pending_calls(rec.handle))):
             continue
         it = next((i for i in items if isinstance(i, _UpdaterItem) and i.kind == "add"
                    and getattr(i, "call_updater", False) and i.mobject is rec.handle and i.update_function == rec.fn),
@@ -3153,7 +3155,7 @@ class _Loop:
         last = max([w[1] for w in self.frames if w is not None] + list(dos), default=0)
         fam = [x for h in p.handles for x in h.get_family()]
         self.pending = {id(x): list(pending_calls(x)) for x in fam if pending_calls(x)}
-        self.made_at_line = {id(x): [fn for _, fn in made_at_the_line(x)] for x in fam if made_at_the_line(x)}
+        self.made_at_line = {id(x): list(made_at_the_line(x)) for x in fam if made_at_the_line(x)}
         for k in range(last + 1):
             self.working.frame = k
             calls = [rc for rc in sched.frame_calls(k, windows) if self._due(rc[1])]
@@ -3200,19 +3202,23 @@ class _Loop:
         """Whether the loop makes call `c`: every call but one of the script's at the line
         (CALL_UPDATER, BODY_RESUME at frame 0) that was made there (`updaters._call_now`); one
         left pending there is made here, once, in the script's order, as is a timeline item's
-        (an `AddUpdater` with `call_updater`, a `ResumeUpdating`), which nothing made before."""
-        if c.phase not in (CALL_UPDATER, BODY_RESUME):
+        (an `AddUpdater` with `call_updater`, a `ResumeUpdating`), which nothing made before.
+        A script call is matched to what its line did by its event (`Call.event`) and its
+        updater, never by the updater alone: an entry a call left uncovered
+        (`calls._Trace.uncovered`) leaves never consumes another call, a timeline item's least."""
+        if c.phase not in (CALL_UPDATER, BODY_RESUME) or c.event is None:
             return True
         fn = self._fn_of(c)
         made = self.made_at_line.get(id(c.bound), [])
-        for j, f in enumerate(made):
-            if f is fn:
+        for j, (n, f) in enumerate(made):
+            if n == c.event and f is fn:
                 del made[j]
                 return False
         left = self.pending.get(id(c.bound), [])
         for j, pc in enumerate(left):
-            if pc.fn is fn:
+            if pc.n == c.event and pc.fn is fn:
                 del left[j]
+                break
         return True
 
     def _fn_of(self, c):

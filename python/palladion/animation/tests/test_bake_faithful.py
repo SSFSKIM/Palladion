@@ -27,7 +27,7 @@ from palladion.theme import constants as C
 from palladion.timeline import Scene, Sequential, Wait
 
 from . import golden
-from .test_bake import _Fixed, baked, dot, scene
+from .test_bake import _Fixed, baked, bounce_updater, dot, scene
 
 FPS = 10
 # the code of the bake's refusal of a read that varies with time
@@ -403,6 +403,38 @@ def test_a_second_attachment_called_at_the_join_and_then_cleared_is_refused(pld_
                                                              r"call_updater=True\) at test_bake_faithful\.py:\d+: "
                                                              r"Manim calls the updater count once there, at frame 2"):
         bake.record(s)
+
+
+def _one_right(m):
+    m.shift(C.RIGHT)
+
+
+_one_right.__name__ = "one_right"
+
+
+def test_a_call_made_at_the_line_and_left_uncovered_does_not_cancel_a_later_resumes_call(pld_ir, tmp_path):
+    """Before the timeline, a function attached, attached again with its call, cleared and
+    attached once more: the call is made at the line, and no run holds it (the run holds one
+    attachment). The timeline's later `ResumeUpdating(d)` calls the same function, and the bake
+    makes that call: the line's call is known by its event, so it cancels no other call. The
+    bounce dot does not trace, so the scene bakes, with the bake on as an author has it.
+
+    CE 0.20.1 at 10 fps on the same script: 10 calls of the updater, at t = 0 (the call at the
+    line), 0, 0, 0.1, 0.2, 0.2 (the resume), 0.2, 0.2, 0.3 and 0.4; its four frames draw d at
+    x = 3, 4, 8 and 9 (without the resume's call: 3, 4, 7, 8)."""
+    d, e = dot("d"), dot("e", 1.0)
+    d.add_updater(_one_right)
+    d.add_updater(_one_right, call_updater=True)
+    d.clear_updaters()
+    d.add_updater(_one_right)
+    e.add_updater(bounce_updater(SimpleNamespace(v=1.0)))
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d, e)
+    s.timeline = Sequential(Wait(0.2), ResumeUpdating(d), Wait(0.2))
+    line = d.get_x()  # the call at the line moved d's points; the bake's calls move its translation
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert [line + ev.prop("d", "translation", k)[0] for k in range(4)] == pytest.approx([3.0, 4.0, 8.0, 9.0])
 
 
 def test_call_updater_while_suspended_on_the_frame_clock_is_refused(pld_ir):
