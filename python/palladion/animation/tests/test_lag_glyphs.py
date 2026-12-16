@@ -121,3 +121,23 @@ def test_a_space_is_no_glyph_so_a_text_of_one_letter_and_spaces_builds() -> None
     _build(LAGGED[0][1], False, "text", source=" a ")
     with pytest.raises(NotImplementedError, match="each of the 2 letters of <Text>"):
         _build(LAGGED[0][1], False, "text", source="a b")
+
+
+@pytest.mark.parametrize("kind", ["text", "tex"])
+def test_a_typeset_whose_glyphs_are_declared_is_walked_by_its_glyphs_and_admitted(kind) -> None:
+    """Declared (here by indexing it, which declares, as `Write` does at the hand-over), a
+    typeset has no points of its own and its glyphs are the members, in its family's order:
+    the count and order the release's `family_members_with_points` gives, as the golden
+    `v5_typeset_reveals` shows for a text ("Write a text of 21 letters: 2 s, lag 4/21") and an
+    equation ("Create an equation: one glyph after another"), each glyph matched by the order
+    of its centre (`test_typeset_reveals._compare`). The lag is not refused."""
+    from palladion.glyphs.parts import TypesetGlyph
+
+    def make(g, t, s, lag):
+        t[0]
+        return P.FadeIn(g, lag_ratio=lag)
+
+    t, g = _build(make, False, kind)
+    members = g.family_members_with_points()
+    assert [type(m) for m in members[:2]] == [type(t[0])] * 2 and all(isinstance(m, TypesetGlyph) for m in members[:2])
+    assert len(members) == 3 and members[0].get_center()[0] < members[1].get_center()[0]
