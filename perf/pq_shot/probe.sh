@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Remote side only. Expects the two PDLs in a git archive on stdin.
+set -euo pipefail
+[[ $PWD == "$HOME/c1/pq-render-research" ]]
+export PALLADION_RUNTIME_DIR="$PWD/.probe-runtime"
+export TMPDIR="$PALLADION_RUNTIME_DIR"
+guard() {
+  cat /proc/loadavg
+  df -Pk .
+  awk '$1>=12{exit 75}' /proc/loadavg
+  df -Pk . | awk 'NR==2 && $4<2097152{exit 75}'
+}
+guard
+mkdir -m 700 "$PALLADION_RUNTIME_DIR"
+tar -x -C "$TMPDIR" spikes/s1/data/W-math.pdl spikes/s1/data/W-illus.pdl
+files=("$TMPDIR/spikes/s1/data/W-math.pdl" "$TMPDIR/spikes/s1/data/W-illus.pdl")
+[[ $(wc -c < "${files[0]}") == 3807260 && $(wc -c < "${files[1]}") == 4878292 ]]
+sha256sum "${files[@]}"
+ulimit -c 0
+ulimit -v 1048576
+ulimit -t 240
+c++ --version | head -1
+guard
+c++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra perf/pq_shot/shot.cpp -o "$TMPDIR/probe"
+guard
+exec "$TMPDIR/probe" "${files[@]}"
