@@ -31,9 +31,12 @@ A scene whose traced compile already bakes (the tracer refuses one of its update
 `pld-ir evaluate`: the same frame count, and every keyed node (every node, when the two node lists
 have the same shape) at every frame with the same world matrix, inherited visibility and opacity,
 geometry and properties (a node's own `visible` and `opacity` properties are compared apart from the
-inherited values), bit for bit as the hex floats come out. A node is identified by its key path from
-the root, so one key under two parents is two nodes; two siblings with one key cannot be told apart,
-and the scene is a build failure. A difference outside the scene's declared
+inherited values), bit for bit as the hex floats come out. A keyed node is identified by its IR id (which hashes
+the parent's id and the key), so one key under two parents is two nodes and a keyed child of an
+unkeyed group is compared; two siblings with one key cannot be told apart, and the scene is a build
+failure. Reports and declarations name a node by its key path from the root, an unkeyed ancestor
+as `{"index": i}`; a bare key in a declaration must name one compared node, else it is refused and
+the path is required. A difference outside the scene's declared
 `NAMED_DIFFERENCES` makes the scene a parity failure, reported by node, property and frames; a
 declared difference that does not occur on a frame it names is reported as stale. Timing a bake
 that draws something else would compare two different scenes.
@@ -78,10 +81,11 @@ and times `--runs` runs (default 5; medians), traced and forced alternating with
 load average before and after. Inside the lock it first waits for the one-minute load to fall below
 `--quiet-load` (default 4), up to `--quiet-wait` seconds (default 900; past that it exits 3 and times
 nothing), and records the seconds waited. No pass or fail number on the timings; the exit status is
-1 when a scene fails parity, fails to build or raises, and 2 when the `pld-ir` executable is
+1 when a scene fails parity, fails to build or raises, or a timed recompile fails (the timed rows
+are then withheld and the failure is in `summary.timed_failures`), and 2 when the `pld-ir` executable is
 missing, with the full JSON printed either way. A refusal by the bake and a scene that already
 bakes are findings, not failures. `test_measure.py` checks the parity function and the exit status on
-synthetic `evaluate` output, with no `pld-ir`.
+synthetic `evaluate` output, with no `pld-ir`; it imports the SDK, so it runs under `tools/env`.
 
 Each row also carries `calls_traced` and `calls_baked`: the author-Python calls a build makes (every
 call into the scene's own file but `make`), counted once in the untimed pass under a profile hook,

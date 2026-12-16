@@ -77,8 +77,8 @@ CLASSES = ("a", "b-served", "b-refused", "c")
 
 
 def declared(where: str, d) -> dict:
-    """A named difference: {"key", "property", "frames", "named"}. `key` is a node's own key, or
-    its key path from the root as a list when one key sits under several parents; `property` is
+    """A named difference: {"key", "property", "frames", "named"}. `key` is a node's own key (it must name one node of the compared scene), or its key
+    path from the root as a list when one key sits under several parents; `property` is
     a schema name or one of the record's own fields (`world`, `geometry`, `inherited_visible`,
     `inherited_opacity`); `frames` a list of frame indices or "a:b" (half-open); `named` which
     documented named difference it is (the document and section)."""
@@ -178,39 +178,37 @@ def evaluated(pld_ir: str, package: Path) -> tuple[list, list]:
     return dump["composition"]["nodes"], [json.loads(line)["nodes"] for line in out.stdout.splitlines()]
 
 
-def labels(nodes: list) -> dict:
-    """A node's identity: its path from the root, a tuple of segments, each `("key", k)` for a
-    keyed node or `("index", i)` (its index among the composition's nodes) for an unkeyed one.
-    The IR allows one key under different parents, so the key alone does not name a node; the same
-    path twice (siblings under one parent with one key) cannot be told apart and is refused. A
-    label is tagged, not spelled, so a real key of any spelling stays a key."""
-    by_id = {n["id"]: (i, n) for i, n in enumerate(nodes)}
-    paths: dict = {}
+class Ident:
+    """The nodes of one package under their identities. A keyed node is identified by its IR id
+    (`("id", id)`), which hashes the parent's id with the node's key, so it names the same node in
+    both packages whatever else differs, and one key under two parents is two nodes. An unkeyed
+    node is `("index", i)`, its index among the composition's nodes, meaningful across the two
+    packages only when their node lists have the same shape. `path[label]` is the node's key path
+    from the root as tuples `("key", k)` / `("index", i)`, for reports and declarations only;
+    `parent` in the dump is a composition index (-1 for a root), lower than the node's own."""
 
-    def path(i: int, n: dict) -> tuple:
-        if i not in paths:
+    def __init__(self, nodes: list):
+        self.rec: dict = {}   # label -> the node's id as the evaluate output keys it
+        self.path: dict = {}  # label -> key path
+        paths: list = []
+        for i, n in enumerate(nodes):
             seg = ("key", n["key"]) if "key" in n else ("index", i)
-            parent = by_id.get(n["parent"])
-            paths[i] = (path(*parent) if parent else ()) + (seg,)
-        return paths[i]
+            paths.append((paths[n["parent"]] if n["parent"] >= 0 else ()) + (seg,))
+            lab = ("id", str(n["id"])) if "key" in n else ("index", i)
+            if lab in self.rec:
+                raise BuildFailed(f"ambiguous node identity: {shown(paths[i])} names two nodes (siblings "
+                                  f"under one parent share a key), so a difference on one cannot be told "
+                                  f"from the other")
+            self.rec[lab], self.path[lab] = str(n["id"]), paths[i]
 
-    out: dict = {}
-    for i, n in enumerate(nodes):
-        lab = path(i, n)
-        if lab in out:
-            raise BuildFailed(f"ambiguous node identity: {shown(lab)} names two nodes (siblings under one "
-                              f"parent share a key), so a difference on one cannot be told from the other")
-        out[lab] = str(n["id"])
-    return out
+    def keyed(self) -> set:
+        return {k for k in self.rec if k[0] == "id"}
 
 
-def is_keyed(label: tuple) -> bool:
-    return all(tag == "key" for tag, _ in label)
-
-
-def shown(label: tuple) -> list:
-    """The label as the report prints it: the key path, an unkeyed node's segment as {"index": i}."""
-    return [v if tag == "key" else {"index": v} for tag, v in label]
+def shown(path: tuple) -> list:
+    """A key path as the report prints it, and a declaration names it: a keyed segment as its key,
+    an unkeyed one as {"index": i}."""
+    return [v if tag == "key" else {"index": v} for tag, v in path]
 
 
 # The evaluate record's own fields, named in a declared difference and in the report: `visible`
@@ -233,15 +231,21 @@ def field_name(f: tuple) -> str:
     return f[1]
 
 
-def declared_hit(d: dict, label: tuple, f: tuple) -> bool:
-    """A declared difference names a node by its own key (a string: any node with that key) or by
-    its key path from the root (a list of keys), and a property by schema name or by one of the
-    RECORD_NAMES (`world`, `geometry`, `inherited_visible`, `inherited_opacity`)."""
-    if f[1] != d["property"] or (f[0] == "record") != (d["property"] in RECORD_NAMES):
-        return False
-    if isinstance(d["key"], list):
-        return is_keyed(label) and [v for _, v in label] == d["key"]
-    return label[-1] == ("key", d["key"])
+def resolve_declared(declared: list, ident: Ident, compared: list) -> list:
+    """Each declaration's node: a list is a key path (`shown`'s form) and names the one node with
+    that path; a string is a bare key and must name exactly one compared node, else it is refused
+    by name, to be given as a path. Returns, per declaration, the label it names (None if it names
+    no compared node, which then shows as stale)."""
+    out = []
+    for d in declared:
+        key = d["key"]
+        hits = [lab for lab in compared if (shown(ident.path[lab]) == key if isinstance(key, list)
+                                            else ident.path[lab][-1] == ("key", key))]
+        if len(hits) > 1:
+            raise BuildFailed(f"declared key {key!r} names {len(hits)} nodes "
+                              f"({[shown(ident.path[h]) for h in hits]}): declare it by its key path, a list")
+        out.append(hits[0] if hits else None)
+    return out
 
 
 def parity(pld_ir: str, tp: Path, bp: Path, declared: list) -> dict:
@@ -252,41 +256,44 @@ def compare(tn: list, tf: list, bn: list, bf: list, declared: list) -> dict:
     """Traced and baked evaluated equal, bit for bit as the hex floats come out: same frame
     count, and every compared node at every frame the same world matrix, inherited visibility
     and opacity, geometry and properties (a node's own `visible` and `opacity` properties are
-    compared apart from the inherited values). Keyed nodes (every ancestor keyed too) are always
-    compared, each under its key path from the root; the others by their index when the two
-    composition node lists have the same shape. `tn`/`bn` are the composition nodes, `tf`/`bf`
-    the per-frame node records of `evaluated`."""
+    compared apart from the inherited values). Keyed nodes are always compared, each under its
+    IR id (so under its parent's identity, and whatever its ancestors' keys); the unkeyed ones by
+    their index when the two composition node lists have the same shape. `tn`/`bn` are the
+    composition nodes, `tf`/`bf` the per-frame node records of `evaluated`."""
     report: dict = {"frames": [len(tf), len(bf)]}
     if len(tf) != len(bf):
         report["failures"] = [{"what": "frame count", "traced": len(tf), "baked": len(bf)}]
         return report
     shape = [(n.get("key"), n["parent"]) for n in tn] == [(n.get("key"), n["parent"]) for n in bn]
-    tl, bl = labels(tn), labels(bn)
-    keyed = lambda d: {k for k in d if is_keyed(k)}  # noqa: E731
-    compared = sorted(tl.keys() & bl.keys()) if shape else sorted(keyed(tl) & keyed(bl))
-    failures = [{"what": "node missing", "node": shown(k), "in": "baked" if k in tl else "traced"}
-                for k in sorted(keyed(tl) ^ keyed(bl))]
+    ti, bi = Ident(tn), Ident(bn)
+    compared = sorted(ti.rec.keys() & bi.rec.keys() if shape else ti.keyed() & bi.keyed())
+    failures = [{"what": "node missing", "node": shown((ti if k in ti.rec else bi).path[k]),
+                 "in": "baked" if k in ti.rec else "traced"}
+                for k in sorted(ti.keyed() ^ bi.keyed())]
     if not shape:
         report["note"] = "the composition node lists differ in shape: only keyed nodes compared"
+    named = resolve_declared(declared, ti, compared)
     diffs: dict = {}  # (node, field) -> frames, first values
     for k in range(len(tf)):
-        for name in compared:
-            a, b = fields(tf[k][tl[name]]), fields(bf[k][bl[name]])
+        for lab in compared:
+            a, b = fields(tf[k][ti.rec[lab]]), fields(bf[k][bi.rec[lab]])
             for f in sorted(a.keys() | b.keys()):
                 if a.get(f) != b.get(f):
-                    d = diffs.setdefault((name, f), {"frames": [], "traced": a.get(f), "baked": b.get(f)})
+                    d = diffs.setdefault((lab, f), {"frames": [], "traced": a.get(f), "baked": b.get(f)})
                     d["frames"].append(k)
     used = [set() for _ in declared]
-    for (name, f), d in sorted(diffs.items()):
+    for (lab, f), d in sorted(diffs.items()):
         loose = []
         for k in d["frames"]:
-            hits = [i for i, n in enumerate(declared) if declared_hit(n, name, f) and k in n["frames"]]
+            hits = [i for i, n in enumerate(declared) if named[i] == lab and n["property"] == f[1]
+                    and (f[0] == "record") == (n["property"] in RECORD_NAMES) and k in n["frames"]]
             for i in hits:
                 used[i].add(k)
             if not hits:
                 loose.append(k)
         if loose:
-            failures.append({"what": "differs", "node": shown(name), "property": field_name(f), "frames": loose,
+            failures.append({"what": "differs", "node": shown(ti.path[lab]), "property": field_name(f),
+                             "frames": loose,
                              "first": {"frame": loose[0], **({"traced": d["traced"], "baked": d["baked"]}
                                                              if loose[0] == d["frames"][0] else {})}})
     report["declared_seen"] = [{"key": n["key"], "property": n["property"], "named": n["named"],
@@ -394,13 +401,14 @@ def quiet(below: float, wait_s: int) -> float:
 def exit_code(sm: dict, pld_ir: str) -> int:
     """0 when every scene built both ways and passed parity (`bake_refused` and `already_bake` are
     findings of the workload, not failures); 1 on a parity failure, a failed build or an unexpected
-    exception; 2 when the pld-ir executable is missing. The JSON is printed first either way."""
+    exception, also in a timed recompile (no timing row is printed then); 2 when the pld-ir executable is missing. The JSON is printed first either way."""
     if shutil.which(pld_ir) is None:
         print(f"updater_bake: --pld-ir {pld_ir} is not an executable", file=sys.stderr)
         return 2
-    if sm["parity_failures"] or sm["other_failures"]:
+    if sm["parity_failures"] or sm["other_failures"] or sm.get("timed_failures"):
         print(f"updater_bake: parity failures {sm['parity_failures']}, other failures "
-              f"{[f['scene'] for f in sm['other_failures']]}", file=sys.stderr)
+              f"{[f['scene'] for f in sm['other_failures']]}, timed failures "
+              f"{[f['scene'] for f in sm.get('timed_failures', [])]}", file=sys.stderr)
         return 1
     return 0
 
@@ -431,20 +439,26 @@ def main() -> int:
         waited = quiet(a.quiet_load, a.quiet_wait) if ok else 0.0  # nothing to time: no wait for a quiet machine
         load_before = os.getloadavg()
         t = {m.STEM: {k: [] for k in ("tc", "tb", "fc", "fr", "fb")} for m, _ in ok}
-        for _ in range(a.runs):
-            for m, _r in ok:
-                x = t[m.STEM]
-                wire, c = traced(m)
-                x["tc"].append(c)
-                x["tb"].append(build(a.pld_ir, wire, out / f"{m.STEM}.traced.pldn"))
-                wire, c, rec, _n = forced(m)
-                x["fc"].append(c)
-                x["fr"].append(rec)
-                x["fb"].append(build(a.pld_ir, wire, out / f"{m.STEM}.baked.pldn"))
+        failed = None
+        try:
+            for _ in range(a.runs):
+                for m, _r in ok:
+                    x = t[m.STEM]
+                    cur = m.STEM
+                    wire, c = traced(m)
+                    x["tc"].append(c)
+                    x["tb"].append(build(a.pld_ir, wire, out / f"{m.STEM}.traced.pldn"))
+                    wire, c, rec, _n = forced(m)
+                    x["fc"].append(c)
+                    x["fr"].append(rec)
+                    x["fb"].append(build(a.pld_ir, wire, out / f"{m.STEM}.baked.pldn"))
+        except Exception as e:  # noqa: BLE001: a timed recompile that fails voids the timing, not the report
+            failed = {"scene": cur, "error": "".join(traceback.format_exception_only(type(e), e)).strip(),
+                      "trace": traceback.format_exc().splitlines()[-6:]}
         load_after = os.getloadavg()
         med = statistics.median
         rows = []
-        for m, r in ok:
+        for m, r in ([] if failed else ok):
             x = t[m.STEM]
             tc, tb, fc, fr, fb = (med(x[k]) for k in ("tc", "tb", "fc", "fr", "fb"))
             tt = med(c + b for c, b in zip(x["tc"], x["tb"]))
@@ -456,7 +470,8 @@ def main() -> int:
                          "forced_minus_traced_s": ft - tt, "ratio": ft / tt if tt else None,
                          "traced_bytes": r["traced_bytes"], "baked_bytes": r["baked_bytes"],
                          "declared_differences": r["parity"].get("declared_seen", [])})
-        sm = summary(results, rows)
+        sm = summary(results, rows if not failed else None)
+        sm["timed_failures"] = [failed] if failed else []  # no timing row is taken from a run that failed
         print(json.dumps({"quiet_load": a.quiet_load, "waited_s": waited, "loadavg_before": load_before, "loadavg_after": load_after, "cpus": os.cpu_count(),
                           "runs": a.runs, "rows": rows, "results": results, "summary": sm},
                          indent=1))
