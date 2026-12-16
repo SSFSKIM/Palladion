@@ -28,7 +28,7 @@ from palladion.mobject import at_start
 from palladion.mobject.style import STROKE_WIDTH_UNIT, _paint_color
 from palladion.rate import double_smooth, linear, smooth
 from palladion.theme import constants as C
-from palladion.timeline.animation import Change, _handles_only
+from palladion.timeline.animation import _STAND_INS, Change, _handles_only
 
 from . import dashed_reveal
 from ._base import ManimAnimation
@@ -490,21 +490,34 @@ class Write(DrawBorderThenFill):
     def _defaults_for(length):
         return (1 if length < 15 else 2), min(4.0 / max(1.0, length), 0.2)
 
+    def _held_write(self):
+        """The Write whose settings are the author's: itself, or, where this is the stand-in a
+        wrapper plays (a `ChangeSpeed`'s, which always carries the wrapper's length), the held
+        Write it was copied from, whose run time and lag ratio are not scaled."""
+        for held, stand in (_STAND_INS.get() or {}).values():
+            if stand is self and isinstance(self.__dict__.get("_copy_of"), Write):
+                return self.__dict__["_copy_of"]
+        return self
+
     def _check_view_defaults(self, view):
         """Intervals already use the default read on the original family.
         A change of count alone is harmless if both defaults are unchanged."""
-        if view is self.mobject or ("_length" in vars(self) and "_lag_ratio" in vars(self)):
+        held = self._held_write()
+        if view is self.mobject or ("_length" in vars(held) and "_lag_ratio" in vars(held)):
             return
         run, lag = self._defaults_for(_drawn_count(view))
-        if "_length" in vars(self):
-            run = self.run_time
-        if "_lag_ratio" in vars(self):
-            lag = self.lag_ratio
-        if (self.run_time, self.lag_ratio) != (run, lag):
+        if "_length" in vars(held):
+            run = held.run_time
+        if "_lag_ratio" in vars(held):
+            lag = held.lag_ratio
+        if (held.run_time, held.lag_ratio) != (run, lag):
+            where = ""
+            if held is not self:  # a ChangeSpeed's stand-in: the wrapper scales the held Write's own run time
+                where = " to the Write the ChangeSpeed holds (the ChangeSpeed scales its run time)"
             raise NotImplementedError(
                 f"TRANSFORM_DEFAULT: {type(self).__name__} counted the authored family, but its "
-                "aligned members give different defaults. Supply both explicitly: "
-                f"run_time={run}, lag_ratio={lag}.")
+                "aligned members give different defaults. Supply both explicitly"
+                f"{where}: run_time={run}, lag_ratio={lag}.")
 
     def _from_length(self) -> tuple:
         """Manim's `_set_default_config_from_length`, `(run_time, lag_ratio)`: counted at

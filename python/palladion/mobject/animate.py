@@ -330,6 +330,7 @@ class AnimationBuilder(Animation):
         if layout is not None and layout(name):
             def pose(*args, **kwargs):
                 self._pose_members(name, args, kwargs)  # asks presence first: a refusal records nothing
+                args, kwargs = _recorded(args), _recorded(kwargs)  # the values of this call, not the author's objects
                 self._layout_calls.append((name, args, kwargs))
                 self._calls.append((name, args, kwargs))
                 return self
@@ -354,6 +355,7 @@ class AnimationBuilder(Animation):
             strokes = name == "scale" and (kwargs.get("scale_stroke") or (len(args) > 1 and args[1]))
             if (name not in NODE_ONLY or strokes) and kwargs.get("family", True):
                 self._edits_family = True
+            args, kwargs = _recorded(args), _recorded(kwargs)  # the values of this call, for a replay (`_replay_views`)
             method(*[self._views.viewed(a) for a in args], **{k: self._views.viewed(v) for k, v in kwargs.items()})
             self._calls.append((name, args, kwargs))
             return self
@@ -567,6 +569,26 @@ class AnimationBuilder(Animation):
     def __repr__(self) -> str:
         chain = ".".join(f"{n}(...)" for n, _, _ in self._calls) or "(nothing)"
         return f"<{self.mobjects[0]!r}.animate.{chain}>"
+
+
+def _recorded(x):
+    """A call's argument as it is when the call is made: lists, tuples, dicts, sets and arrays
+    copied (the author may change them later, as Manim's own methods copy what they are
+    given), a handle and an expression kept as themselves (a replay finds a handle by
+    identity, and an expression is the value it traces)."""
+    from .handle import Mobject
+
+    if isinstance(x, (Mobject, X.Expr, Lin)):
+        return x
+    if isinstance(x, np.ndarray):
+        return x.copy()
+    if type(x) in (list, tuple, set, frozenset):
+        return type(x)(_recorded(y) for y in x)
+    if type(x) is dict:
+        return {k: _recorded(y) for k, y in x.items()}
+    if isinstance(x, tuple) and hasattr(x, "_make"):  # a named tuple
+        return type(x)._make(_recorded(y) for y in x)
+    return x
 
 
 def _members_as_they_stand(h) -> list:
