@@ -397,10 +397,13 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
       return out;
     }
   }
-  const auto measure = [&](const std::string& shape, bool growing, std::uint32_t radius, const ChunkRun& c, std::uint32_t pass) {
+  const auto measure = [&](const std::string& shape, bool equal_chunks, std::uint32_t radius, const ChunkRun& c, std::uint32_t pass) {
     if (!ceiling.empty()) return;
     const ChunkKernels* k = kernels_for(radius, c.chunks);
     if (!k) return;
+    // Persist this choice on every shape, including tiny ones: K=128 extends the range but neither
+    // its empty bracket nor its work median may influence B, at this sitting or in a CPU refit.
+    const bool growing = equal_chunks && c.chunks != 128;
     SweepPoint p = measure_point(dev, once_for(k, c, name_of(shape, c.chunks, "pass" + std::to_string(pass))),
                                  std::uint64_t(c.chunks) * c.rows, c.chunks, pass,
                                  PointShape{shape, growing, RunGranularity::Node, select});
@@ -432,6 +435,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     if (ks.empty() || has(ks, 1)) return true;
     const auto* k = kernels_for(radius, 1);
     if (!k) return false;
+    // A split chunk uses a raster of its own height: identical taps per pixel, only clamped-halo locality differs.
     const auto x = once_for(k, {1, width, rows}, name_of(shape, 1, "ceiling"))();
     if (x.error.empty() && x.units.size() == 1)
       for (const auto& t : x.units.front().runs)
@@ -467,10 +471,8 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
                   pass);
       if (!has(cfg.radii, radius)) continue;
       for (const auto [width, rows] : cfg.growing)
-        // The K=128 endpoint extends the run range, not the intercept regression. Persist growing=false
-        // there so the CPU refit, too, reads (ii) on the original K={1,4,12,36} and the tiny shapes alone.
         for (std::uint32_t k : cfg.growing_k)
-          measure(grow_name(width, rows, radius), k != 128, radius, ChunkRun{k, width, rows}, pass);
+          measure(grow_name(width, rows, radius), true, radius, ChunkRun{k, width, rows}, pass);
       for (const auto [width, height] : cfg.split)
         for (std::uint32_t k : cfg.split_k) {
           if (height % k) {

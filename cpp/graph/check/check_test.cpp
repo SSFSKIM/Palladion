@@ -833,6 +833,7 @@ TEST_P(Trace, FilterCeilingCoversEveryShapeEvenWithoutASinglePoint) {
 TEST_P(Trace, LongFilterEndpointsExtendThePriceRangeWithoutMovingB) {
   CalibrateFilterConfig cfg;
   cfg.growing = {{160, 8}, {320, 8}};
+  cfg.tiny_k.push_back(128);  // a custom tiny plan must not leak the endpoint into either reading of B
   cfg.split.clear();
   ::testing::internal::CaptureStdout();
   auto points = calibrate_filter_arm(ex_, cfg).points;
@@ -846,9 +847,10 @@ TEST_P(Trace, LongFilterEndpointsExtendThePriceRangeWithoutMovingB) {
     const auto ns = 6000 + 4000 * p.chunks + p.columns.at(2).second / 20 + p.columns.at(3).second / 5 +
                     140 * p.columns.at(4).second + (p.chunks == 128 ? 4000 : 0);
     p.samples_ns.assign(kTimingRepeats, ns);
-    p.empty_samples_ns.assign(kTimingRepeats, 6000);
+    const auto empty_ns = p.chunks == 128 ? 20'000 : 6000;
+    p.empty_samples_ns.assign(kTimingRepeats, empty_ns);
     p.median_ps = ns * 1000;
-    p.empty_median_ps = 6'000'000;
+    p.empty_median_ps = empty_ns * 1000;
   }
   auto shorter = points;
   std::erase_if(shorter, [](const auto& p) { return p.chunks == 128; });
@@ -864,6 +866,7 @@ TEST_P(Trace, LongFilterEndpointsExtendThePriceRangeWithoutMovingB) {
   for (const auto& fit : {calibrate_cost(points, specs.front().spec), replay.front().second}) {
     ASSERT_FALSE(fit.refused) << fit.refusal;
     EXPECT_EQ(fit.bracket_ns, before.bracket_ns);
+    EXPECT_EQ(fit.empty_median_ns, before.empty_median_ns);
     ASSERT_EQ(fit.intercepts.size(), before.intercepts.size());
     for (std::size_t i = 0; i < fit.intercepts.size(); ++i)
       EXPECT_EQ(fit.intercepts[i].ks, before.intercepts[i].ks) << fit.intercepts[i].shape;
