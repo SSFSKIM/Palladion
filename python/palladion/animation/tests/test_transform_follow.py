@@ -248,8 +248,10 @@ def test_both_named_differences_in_one_case(pld_ir, tmp_path) -> None:
     dot.always.next_to(a, UP)
     scene = Scene(fps=30)
     scene.add(a, dot)
+    # nothing after the morph: a frame after its clean-up would show the follower reading the
+    # source, which Manim draws in the target's shape there (refused: `REPLACED_SOURCE_REUSED`)
     scene.timeline = Sequential(Wait(1 / 30), Parallel(ReplacementTransform(a, b, run_time=0.5, key="m"),
-                                                       b.animate(run_time=0.5).shift(RIGHT)), Wait(1 / 30))
+                                                       b.animate(run_time=0.5).shift(RIGHT)))
     ev = golden.Evaluated(pld_ir, scene, tmp_path)
     manim_a, manim_dot = (golden.decode(p) for p in case["points"])
     still = ev.points("dot", 0)

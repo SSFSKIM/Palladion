@@ -69,7 +69,7 @@ def refuse(compiler, r) -> None:
     for x, h, role, order in _uses(compiler, r):
         if order in ("during", "unordered"):
             raise _error(compiler, r, x, h, role, order, None)
-        why = _identity(compiler, r, h, held=False)
+        why = _identity(compiler, r, h, held=False, use=x)
         if why is not None:
             raise _error(compiler, r, x, h, role, order, why)
         kept.append((x, h, role, order))
@@ -79,20 +79,22 @@ def check(compiler, r) -> None:
     """At `r`'s check, every clip written: the uses `refuse` kept, read with the values the
     clips leave when the play begins; then `r`'s source on Manim's lists after its clean-up,
     and the live reads of it at later frames."""
-    for x, h, role, order in r.__dict__.get("_reuse_kept", ()):
-        why = _identity(compiler, r, h, held=True)
+    if "_reuse_kept" not in r.__dict__:
+        return  # no plan of this compile began it
+    for x, h, role, order in r.__dict__["_reuse_kept"]:
+        why = _identity(compiler, r, h, held=True, use=x)
         if why is not None:
             raise _error(compiler, r, x, h, role, order, why)
     play = _play(compiler, r)
     if not _observed_after(compiler, play):
         return  # no frame follows the clean-up: nothing draws or reads the source there
     for h, entry in _listed_after(compiler, r, play):
-        why = _identity(compiler, r, h, held=True) if entry is not None else None
+        why = _identity(compiler, r, h, held=True, use="listed") if entry is not None else None
         if entry is None or why is not None:
             raise _listed_error(compiler, r, h, why, entry)
     for node, read, x in _live_reads(compiler, r, play):
         h = _handle_of(r, read.node)
-        why = _identity(compiler, r, h, held=True)
+        why = _identity(compiler, r, h, held=True, use=read)
         if why is not None:
             raise _read_error(compiler, r, h, node, read, x, why)
 
@@ -259,16 +261,46 @@ def _play(compiler, r):
 
 
 def _observed_after(compiler, play) -> bool:
-    """Whether a frame follows `play`'s clean-up: an item with a duration that is not over
-    by then (later, or a longer branch beside it)."""
+    """Whether a frame follows `play`'s clean-up: an item with a duration that runs past
+    it (a later one, or a branch beside it that ends later)."""
     for x in compiler.items:
         if x is play or not isinstance(x, Animation) or isinstance(x, AnimationGroup):
             continue
-        if compiler._holds(play, x) or compiler._holds(x, play) or compiler.before(x, play):
-            continue
-        if (x.run_time or 0) > 0:
+        if (x.run_time or 0) > 0 and _past(compiler, play, x, "end"):
             return True
     return False
+
+
+def _root_child(compiler, item):
+    """Under Manim's frame clock, the play `item` belongs to: the child of the timeline's
+    root `Sequential` that holds it (`item` itself where it is one), else the root."""
+    path = [item]
+    while (parent := compiler.places[id(path[-1])].parent) is not None:
+        path.append(parent)
+    root = path[-1]
+    return path[-2] if isinstance(root, Sequential) and len(path) > 1 else root
+
+
+def _past(compiler, play, x, at: str) -> bool:
+    """Whether item `x`'s `at` ("start": at or after; "end": after) falls past `play`'s
+    clean-up: `x` begins once the play has ended; a branch beside it, by the solved frames
+    (under Manim's frame clock a branch of the same play ends with it, as Manim cleans a play
+    up at its end); where neither can say, it counts (the use is then refused)."""
+    from palladion.timeline import solve
+
+    if x is play or compiler._holds(play, x) or compiler._holds(x, play) or compiler.before(x, play):
+        return False
+    if compiler.before(play, x):
+        return True
+    if compiler._manim_clock():
+        return _root_child(compiler, x) is not _root_child(compiler, play)
+    try:
+        end = compiler.solved_frame(play, "end")
+        return compiler.solved_frame(x, at) >= end if at == "start" else compiler.solved_frame(x, at) > end
+    except solve.NoSolverAnswered:
+        raise
+    except (solve.SolverMissing, NotImplementedError, ValueError, KeyError):
+        return True
 
 
 # -- the identity ---------------------------------------------------------------------------
@@ -299,6 +331,101 @@ def _shape(a, b) -> str | None:
         got = _shape(x, y)
         if got is not None:
             return got
+    return None
+
+
+def _leaf(m):
+    """The member with points a chain of one-member groups ends in (`m` itself where it has
+    points and no members), else None."""
+    while not m.points and len(m.kids) == 1:
+        m = m.kids[0]
+    return m if m.points and not m.kids else None
+
+
+def _push_text(r) -> str:
+    return (f"Manim's alignment moves the own points of a member of {_handle(r.mobject)} or "
+            f"{_handle(r.target_mobject)} into a new member of it (one end draws points where the other is a group), "
+            "which this build does not draw")
+
+
+def _kept_paint(h) -> tuple:
+    """The paint a handle keeps in Python and no clip writes (its background stroke, its
+    sheen), which Manim's morph interpolates with the rest."""
+    import numpy as np
+
+    bg = getattr(h, "_background", None)
+    return (tuple(sorted((k, repr(v)) for k, v in bg.items())) if isinstance(bg, dict) else None,
+            repr(h.get_sheen_factor()) if hasattr(h, "get_sheen_factor") else None,
+            repr(np.asarray(getattr(h, "sheen_direction", ())).tolist()))
+
+
+def _updated(compiler, s):
+    """A member of `s`'s family that an updater moves (an expression it states, a step clip,
+    or an updater item that names it), else None: Manim's push copies a member with its
+    updaters, and its update then runs them on the copy as well."""
+    from palladion.timeline.presence import _stated_exprs
+    from palladion.timeline.scenelist import _no_play
+
+    family = _family_list(s)
+    ids = {id(m) for m in family}
+    for m in family:
+        node = getattr(m, "node", None)
+        if node is not None and (_stated_exprs(node) or any(c.kind == "step" for c in node.clips())):
+            return m
+    for x in compiler.items:
+        if isinstance(x, Animation) and _no_play(x):
+            for h, _ in _named(x):
+                if _family_ids(h) & ids:
+                    return h
+    return None
+
+
+_BOX = ("anchor_box", "points_box")  # a read of the family's points (its centre, size, edges)
+
+
+def _pushed(compiler, r, a, b, use, held: bool) -> _Why | None:
+    """A push (`align_data`'s `push_self_into_submobjects`: a member with points facing a
+    group gives its points to a new member of its own) that pairs member `a` of the source
+    with member `b` of the target through one-member groups. Manim's new member takes `b`'s
+    points and paint, so the picture stands where the two are exactly equal when the play
+    begins; but the pushed member keeps no points of its own, its family has one member more,
+    a container's own paint moves toward the other end's, and the copy carries its updaters.
+    So it is admitted only with no updater on the source's family, and for a use that reads
+    the family's points alone: a fade-out (of the source, a group holding it or a member of
+    it), its drawing (as the group that replaces it holds it) or a read of its box."""
+    import numpy as np
+
+    push = _push_text(r)
+    for e in (a, b):
+        owner = _owner_node(e.node)
+        if owner is not None:
+            return _Why(False, f"{_handle(e)} is drawn inside {owner.type_name}, an owner with a node of its own, "
+                        "whose place this build does not compare")
+    moved = _updated(compiler, r.mobject)
+    if moved is not None:
+        return _Why(False, f"{push}, and {_handle(moved)} carries an updater, which Manim's push copies into that new "
+                    "member, so Manim's update runs it there too")
+    try:
+        pa, pb = np.asarray(a.points), np.asarray(b.points)
+    except Exception:  # noqa: BLE001  a value the compile cannot read now (a layout, a provider)
+        return _Why(False, f"the points of {_handle(a)} or {_handle(b)}")
+    if pa.dtype == object or pb.dtype == object:
+        return _Why(False, f"the points of {_handle(a)} or {_handle(b)}")
+    same = pa.shape == pb.shape and np.array_equal(pa, pb) and _kept_paint(a) == _kept_paint(b)
+    va, vb = _values(compiler, r, a.node, held), _values(compiler, r, b.node, held)
+    for p in dict.fromkeys([*va, *vb]):
+        x, y = va.get(p), vb.get(p)
+        if x is None and p in va or y is None and p in vb:
+            if not held and (_touched_before(compiler, r, r.mobject) or _touched_before(compiler, r, r.target_mobject)):
+                return None  # the check reads the values the clips leave
+            return _Why(False, f"{push}, and the {p} of {_handle(a if x is None and p in va else b)} when that play "
+                        "begins")
+        same = same and x == y
+    if not same:
+        return _Why(True) if _terminal(r) == 1.0 else _Why(False, push)
+    if not (use == "listed" or type(use).__name__ == "FadeOut" or getattr(use, "channel", None) in _BOX):
+        return _Why(False, f"{push}, and this use may read the points, members or paint that the push changes "
+                    "(only drawing it, a fade-out or a read of its box is proved alike)")
     return None
 
 
@@ -369,11 +496,12 @@ def _values(compiler, r, node, held: bool) -> dict | None:
     return out
 
 
-def _identity(compiler, r, h, *, held: bool) -> _Why | None:
+def _identity(compiler, r, h, *, held: bool, use=None) -> _Why | None:
     """None where Manim's morph `r` provably leaves what the use's handle `h` reaches of the
     source as it was; else why not. At the plan (`held` False) it reads values as made and
     leaves to the check what a clip before the play may change; at the check it reads the
-    values the clips leave when the play begins (`Compiler.held`)."""
+    values the clips leave when the play begins (`Compiler.held`). `use`: the later item, "listed"
+    (on the lists after the clean-up) or the `ReadTarget` read, which a push admits only some of."""
     import numpy as np
 
     from .family import tree
@@ -381,18 +509,20 @@ def _identity(compiler, r, h, *, held: bool) -> _Why | None:
     s, t = r.mobject, r.target_mobject
     what = type(r).__name__
     try:
-        shape = _shape(tree(s, what), tree(t, what))
+        ts, tt = tree(s, what), tree(t, what)
+        shape = _shape(ts, tt)
     except ValueError:
         return _Why(False, f"how Manim's alignment pairs {_handle(s)} with {_handle(t)}")
-    if shape == "push":
-        return _Why(False, f"Manim's alignment moves the own points of a member of {_handle(s)} or {_handle(t)} into "
-                    "a new member of it (one end draws points where the other is a group), which this build does "
-                    "not draw")
+    leaves = (_leaf(ts), _leaf(tt)) if shape == "push" else None
+    if leaves is not None and None in leaves:
+        return _Why(False, _push_text(r))
     early = _aligned_before(compiler, r)
     if early is not None:
         x, e = early
         return _Why(False, f"{_item(x)} aligns {_handle(e)} with another family before that play, and Manim keeps "
                     "that alignment, which this build does not track")
+    if leaves is not None:
+        return _pushed(compiler, r, leaves[0].handle, leaves[1].handle, use, held)
     if shape == "pad":
         return _Why(True)
     pairs = r._families()
@@ -438,6 +568,8 @@ def _identity(compiler, r, h, *, held: bool) -> _Why | None:
                 return _Why(False, f"the {p} of {_handle(who)}, which is not a number this build knows")
             if x is not None and y is not None and x != y:
                 same = False
+        if _kept_paint(a.handle) != _kept_paint(b.handle):
+            same = False
     if alpha == 0.0 or same:
         return None
     if touched and not held:
@@ -572,11 +704,13 @@ def _live_reads(compiler, r, play):
                     out.append((node, read, None))
             for clip in node.clips():
                 item = compiler.item_of.get(id(clip.interval))
-                if item is not None and (compiler.before(item, play) or item is r or compiler._holds(play, item)):
+                if item is r:
                     continue
                 fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
                 for read in _read_targets(_exprs(fields, [])):
-                    if id(read.node) in nodes:
+                    # a captured read is taken when its clip begins, a live one at each frame it runs
+                    if id(read.node) in nodes and (item is None or _past(compiler, play, item,
+                                                                          "start" if read.captured else "end")):
                         out.append((node, read, item))
     return out
 

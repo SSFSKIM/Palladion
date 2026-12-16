@@ -16,8 +16,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from palladion import (PI, RED, RIGHT, UP, WHITE, Circle, Dot, FadeIn, FadeOut, Indicate, ReplacementTransform,
-                       Square, Triangle, VGroup)
+from palladion import (BLUE, DOWN, GREEN, LEFT, PI, RED, RIGHT, UP, UR, WHITE, Circle, Dot, FadeIn, FadeOut, Indicate,
+                       ReplacementTransform, Square, Triangle, VGroup)
 from palladion.animation import Add
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import ease_in_quad
@@ -173,26 +173,25 @@ def test_the_s13_message_names_the_copy_of_the_target_and_the_literal_remedy_dra
     frame draws what Manim 0.20.1 draws of the scene as written, read by read."""
     e = _refused(_s13("manim")[0])
     remedy = _remedy_of(e)
-    assert re.fullmatch(rf"Make a copy of the VGroup made at {FILE}:\d+ with \.copy\(\) before the timeline, and "
-                        rf"give the copy in place of the Triangle made at {FILE}:\d+ in this use and every later "
-                        r"one\.", remedy), remedy
+    # the one-member icon faces a group of two: Manim pushes its points (named as unproved), and at
+    # the terminal alpha 1 the copy of the target draws what Manim leaves
+    assert re.search(rf"(^|\. )Make a copy of the VGroup made at {FILE}:\d+ with \.copy\(\) before the timeline, and "
+                     rf"give the copy in place of the Triangle made at {FILE}:\d+ in this use and every later "
+                     r"one\.$", remedy), remedy
     scene = _s13("manim", remedy=True)[0]
     ev = golden.Evaluated(pld_ir, scene, tmp_path)
     want = _case("S13_Rewind shape, as written")
     _same_frames(ev, want)
 
 
-def test_a_target_moved_before_the_replacement_gives_the_rule_and_names_no_copy() -> None:
+def test_a_target_moved_before_the_replacement_names_no_copy() -> None:
     """A copy made before the timeline is the target as made, not as it stands when the
-    replacement begins: the message states the property and names no concrete copy."""
+    replacement begins: no form is offered."""
     a, b = Square(), Circle().move_to([2.0, 0.0, 0.0])
     s = Scene(fps=30)
     s.add(a, b)
     s.timeline = Sequential(b.animate.shift(UP), ReplacementTransform(a, b), FadeOut(a))
-    remedy = _remedy_of(_refused(s))
-    assert ".copy()" not in remedy and "made before the timeline" not in remedy, remedy
-    assert remedy.startswith("In place of the Square made at") and "use a copy of the Circle made at" in remedy, remedy
-    assert "as it stands when the ReplacementTransform at" in remedy and ".animate.shift(...)" in remedy, remedy
+    assert _remedy_of(_refused(s)) == "No form of this builds yet."
 
 
 def test_the_remedy_keeps_the_sources_z_index_where_the_two_differ() -> None:
@@ -269,8 +268,9 @@ def test_two_alike_but_one_unreadable_is_refused_naming_the_read() -> None:
     s.add(a)
     s.timeline = Sequential(ReplacementTransform(a, b), FadeOut(a))
     text = str(_refused(s))
-    assert "This build cannot tell whether the two are drawn alike when that play begins: the fill_opacity of " \
-           "the Square made at" in text, text
+    assert re.search(rf" This build cannot prove that Manim's morph leaves it as it was: the fill_opacity of the "
+                     rf"Square made at {FILE}:\d+, which is not a number this build knows\. Make a copy of the "
+                     rf"Square made at {FILE}:\d+ with \.copy\(\)", text), text  # alpha 1: the copy stands
 
 
 # -- frames against the golden -------------------------------------------------------------------
@@ -318,3 +318,498 @@ def _same_frames(ev, case: dict) -> None:
             checked += 1
         first += run["frames"]
     assert checked == sum(r["frames"] for r in case["runs"]) + 1 <= len(ev.frames)
+
+
+# -- the boundary: what is admitted, what is refused and why (`goldens/replaced_source_rows.json`) --
+ROWS = {c["name"]: c for c in json.loads((PARITY / "goldens" / "replaced_source_rows.json").read_text())["cases"]}
+PX = 1920 / (8 * 16 / 9)  # px a unit at 1920 wide: Manim's frame is 14.2222 units wide
+
+
+def _polyline(points) -> tuple:
+    """A path's curves as a polyline, each Bézier at 33 points: (vertices, segment starts,
+    segment ends). A straight edge is exact; a curve's chord error is far below a pixel."""
+    c = np.asarray(points, dtype=float).reshape(-1, 4, 3)
+    t = np.linspace(0.0, 1.0, 33)[:, None]
+    b = np.stack([(1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t ** 2, t ** 3], axis=1)[..., 0]
+    pts = np.einsum("nk,ckd->cnd", b, c)
+    return pts.reshape(-1, 3), pts[:, :-1].reshape(-1, 3), pts[:, 1:].reshape(-1, 3)
+
+
+def _to(v, s0, s1) -> np.ndarray:
+    """Each vertex's distance to the nearest segment."""
+    d = s1 - s0
+    dd = np.einsum("md,md->m", d, d)
+    w = v[:, None, :] - s0[None, :, :]
+    t = np.clip(np.einsum("nmd,md->nm", w, d) / np.where(dd > 0, dd, 1.0), 0.0, 1.0)
+    return np.linalg.norm(w - t[..., None] * d[None], axis=-1).min(axis=1)
+
+
+def _apart(a, b) -> float:
+    """The largest distance, in px, from either path's polyline vertices to the other's
+    polyline: one curve held as more or fewer Béziers (Manim's alignment subdivides) is the
+    same curve. Vertices against the other's polyline, not samples against samples, which
+    read a subdivided edge's samples as off by up to half a sample's spacing."""
+    pa, pb = _polyline(a), _polyline(b)
+    return float(max(_to(pa[0], pb[1], pb[2]).max(), _to(pb[0], pa[1], pa[2]).max())) * PX
+
+
+def _paint_off(got, want) -> list:
+    """The paint components off by more than 1/255 where Manim's paint shows (fill RGBA,
+    stroke RGBA, stroke width)."""
+    shown = [k for k in range(9) if not ((k < 4 and want[3] == 0) or (4 <= k < 9 and want[7] == 0))]
+    return [k for k in shown if abs(got[k] - want[k]) > 1 / 255]
+
+
+def _painted(ev, frame: int) -> list:
+    """`(points, style)` of each path the build draws at `frame` whose paint shows, in paint
+    order: siblings by their evaluated z_index (ranks folded in), a node before its members."""
+    at = ev.frames[frame]
+    kids: dict = {}
+    for n in ev.nodes:
+        kids.setdefault(n["parent"], []).append(n)
+
+    def z(n):
+        v = at[str(n["id"])]["properties"].get("z_index")
+        return float.fromhex(v[0]) if v else 0.0
+
+    out = []
+
+    def walk(parent):
+        for n in sorted(kids.get(parent, ()), key=z):
+            f = at[str(n["id"])]
+            if not f["visible"]:
+                continue
+            g = f.get("geometry")
+            if g and g["kind"] in ("PathResource", "Path"):
+                key = f"#{n['id']}"
+                ev.ids.setdefault(key, str(n["id"]))
+                s = ev.style(key, frame)
+                if s[3] > 0 or (s[7] > 0 and s[8] > 0):
+                    out.append((ev.points(key, frame), s))
+            walk(n["id"])
+
+    by_id = {n["id"] for n in ev.nodes}
+    for root in sorted({n["parent"] for n in ev.nodes if n["parent"] not in by_id}):
+        walk(root)
+    return out
+
+
+def _like_manim(ev, case: dict, *, ordered: bool = False) -> None:
+    """Every picture the golden keeps of `case` (each play's first, middle and last frame,
+    and the scene after the last play) against the build's frame there: as many paths, each
+    within 1 px of its pair and its paint within 1/255. Paired in paint order where `ordered`,
+    else as the one assignment that puts the fewest paint differences first, then the least
+    summed distance (paths drawn at one centre are not mispaired)."""
+    from scipy.optimize import linear_sum_assignment
+
+    first = np.cumsum([0, *case["plays"]])
+    assert len(ev.frames) > first[-1], f"{len(ev.frames)} frames, Manim's plays {case['plays']}"
+    for kept in case["kept"]:
+        frame = int(first[kept["play"]] + kept["read"])
+        where = f"{case['name']}: play {kept['play']}, read {kept['read']} (frame {frame})"
+        want = [(READS.decode(m["points"]), READS.decode(m["style"])) for m in kept["members"]]
+        got = _painted(ev, frame)
+        assert len(got) == len(want), f"{where}: {len(got)} paths drawn, Manim {len(want)}"
+        if not want:
+            continue
+        geo = np.array([[_apart(g[0], w[0]) for g in got] for w in want])
+        off = [[_paint_off(g[1], w[1]) for g in got] for w in want]
+        if ordered:
+            pairs = [(i, i) for i in range(len(want))]
+        else:
+            cost = np.array([[1000.0 * len(off[i][j]) + geo[i, j] for j in range(len(got))] for i in range(len(want))])
+            pairs = list(zip(*linear_sum_assignment(np.minimum(cost, 1e12)), strict=True))
+        for i, j in pairs:
+            assert geo[i, j] <= 1.0 and not off[i][j], \
+                f"{where}, Manim's member {i}: {geo[i, j]:.2f} px apart, paint components {off[i][j]} off"
+
+
+def _corpus(name: str, clock: str):
+    """A recorded case of the scene-list corpus, as the corpus writes it, on `clock`."""
+    from palladion.timeline.tests import base_outcomes as B
+
+    row = B.sources()[name]
+    src = row["source"].replace("TL.Scene(fps=30)", f"TL.Scene(fps=30, frame_clock={clock!r})")
+    src += "\nfor _n in _leaves:\n    globals()[_n].node.key = _n\n"  # keyed as base_outcomes keys them
+    ns: dict = {"_leaves": row["leaves"]}
+    exec(compile(src, f"<{name}>", "exec"), ns)  # noqa: S102  the corpus's own source
+    return ns["s"]
+
+
+def _scene(clock: str, *on, foreground=()) -> Scene:
+    s = Scene(fps=30, frame_clock=clock)
+    s.add(*on)
+    for m in foreground:
+        s.add_foreground_mobject(m)
+    return s
+
+
+def _u2(clock, *, alike: bool, wait: bool = True):
+    """A member of the source listed on its own (`add(g, x0)`), the source replaced, then a wait."""
+    x0, x1 = Square(), Triangle().shift(RIGHT * 2)
+    g = VGroup(x0, x1)
+    t = VGroup(Square() if alike else Circle(), Triangle().shift(RIGHT * 2))
+    s = _scene(clock, g, x0)
+    s.timeline = Sequential(ReplacementTransform(g, t), *([Wait(1)] if wait else []))
+    return s
+
+
+def _foreground(clock):
+    a, b = Square(), Circle()
+    s = _scene(clock, a, foreground=[a])
+    s.timeline = Sequential(ReplacementTransform(a, b), Wait(1))
+    return s
+
+
+def _follower(clock, *, wait: bool = True):
+    a, b, dot = Square(), Circle(radius=2), Dot()
+    dot.always.next_to(a, UP)
+    s = _scene(clock, a, dot)
+    s.timeline = Sequential(ReplacementTransform(a, b), *([Wait(1)] if wait else []))
+    return s
+
+
+def _captured(clock, *, copy: bool):
+    """A value read from the source after the play (Manim reads it when the next play is
+    made: here a `.live` value, captured when the move begins), or from a copy made before."""
+    a, b, dot = Square(), Circle(radius=2), Dot()
+    kept = a.copy()
+    s = _scene(clock, a, dot)
+    s.timeline = Sequential(ReplacementTransform(a, b),
+                            dot.animate.move_to(kept.get_top() if copy else a.live.get_top()))
+    return s
+
+
+def _there_and_back(clock, *, fewer: bool):
+    from palladion.rate import there_and_back
+
+    a, b = (Circle(), Square()) if fewer else (Square(), Circle())
+    s = _scene(clock, a)
+    s.timeline = Sequential(ReplacementTransform(a, b, rate_func=there_and_back), FadeOut(a))
+    return s
+
+
+def _push(clock, *, remedy: bool = False):
+    a = Square()
+    t = VGroup(a.copy())
+    later = t.copy() if remedy else a
+    s = _scene(clock, a)
+    s.timeline = Sequential(ReplacementTransform(a, t), later.animate.set_stroke(color=RED, family=False))
+    return s
+
+
+def _tfc_then_tms(clock):
+    from palladion.morph import TransformFromCopy, TransformMatchingShapes
+
+    x, t = Circle(), Square()
+    src = Square()
+    u = VGroup(Square(), Triangle().shift(RIGHT * 2))
+    s = _scene(clock, x, src)
+    s.timeline = Sequential(TransformFromCopy(x, t), ReplacementTransform(src, t), TransformMatchingShapes(src, u))
+    return s
+
+
+def _paint(clock, *, remedy: bool = False):
+    a = Square(color=RED)
+    b = Square(color=BLUE)
+    later = b.copy() if remedy else a
+    s = _scene(clock, a)
+    s.timeline = Sequential(ReplacementTransform(a, b), FadeOut(later))
+    return s
+
+
+def _pad(clock, *, remedy: bool = False):
+    g = VGroup(Square(), Circle().shift(RIGHT * 2))
+    t = VGroup(Square())
+    later = t.copy() if remedy else g
+    s = _scene(clock, g)
+    s.timeline = Sequential(ReplacementTransform(g, t), FadeIn(later))
+    return s
+
+
+def _order(clock, *, remedy: bool = False):
+    """Overlapping paints: a red square replaced by a blue circle, a green square over both,
+    then the source indicated (Manim adds it back last, over the green)."""
+    sq = Square(fill_opacity=1, color=RED)
+    t = Circle(fill_opacity=1, color=BLUE)
+    green = Square(fill_opacity=1, color=GREEN).shift(RIGHT * 0.8)
+    later = t.copy() if remedy else sq
+    s = _scene(clock, sq, green)
+    s.timeline = Sequential(ReplacementTransform(sq, t), Indicate(later))
+    return s
+
+
+def _cannot(text: str) -> str:
+    """What the message says this build cannot prove, else ''."""
+    m = re.search(r" This build cannot prove that Manim's morph leaves it as it was: (.*?)\. (No form|Make a copy)",
+                  text)
+    return m.group(1) if m else ""
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+def test_a_member_listed_on_its_own_is_refused_unless_its_pair_is_alike(clock) -> None:
+    """U2: Manim's clean-up swaps the group alone, so a member listed on its own stays drawn,
+    in its pair's shape. Not alike: refused, naming the member and how it is listed."""
+    e = _refused(_u2(clock, alike=False))
+    assert re.search(rf"the Square made at {FILE}:\d+, a member of the VGroup made at {FILE}:\d+, is still drawn after "
+                     r"that play, on the lists on its own or in another group: Manim's clean-up swaps", str(e)), str(e)
+    assert _remedy_of(e) == "No form of this builds yet.", str(e)
+    _u2(clock, alike=True).to_wire()
+
+
+def test_a_member_listed_on_its_own_and_alike_draws_manims_frames(pld_ir, tmp_path) -> None:
+    _like_manim(golden.Evaluated(pld_ir, _u2("manim", alike=True), tmp_path), ROWS["u2 alike"])
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+def test_the_source_on_the_foreground_too_is_refused(clock) -> None:
+    """U2: the foreground lists the source again; the replace takes its first entry only."""
+    e = _refused(_foreground(clock))
+    assert "is still drawn after that play, listed twice (the foreground too)" in str(e), str(e)
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+def test_only_a_frame_after_the_clean_up_makes_a_listing_or_a_live_read_a_use(clock) -> None:
+    """I3: with nothing played after the replacement, no frame shows what the clean-up left."""
+    _u2(clock, alike=False, wait=False).to_wire()
+    _follower(clock, wait=False).to_wire()
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+def test_a_follower_of_the_source_after_the_play_is_refused(clock) -> None:
+    """U4: an `always` placement reads the source at every later frame; Manim's updater reads
+    it in the target's shape."""
+    e = _refused(_follower(clock))
+    assert re.search(rf"an expression Dot holds reads the Square made at {FILE}:\d+ \(a live read of its anchor_box\) "
+                     r"at frames after that play", str(e)), str(e)
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+def test_a_value_captured_from_the_source_after_the_play_is_refused(clock) -> None:
+    e = _refused(_captured(clock, copy=False))
+    assert re.search(rf"'s clip on Dot reads the Square made at {FILE}:\d+ \(.*\) at frames after that play",
+                     str(e)), str(e)
+
+
+def test_a_value_read_from_a_copy_made_before_the_plays_draws_manims_frames(pld_ir, tmp_path) -> None:
+    """U4 tells a copy made before the timeline from the source: the copy is never replaced."""
+    _like_manim(golden.Evaluated(pld_ir, _captured("manim", copy=True), tmp_path), ROWS["captured copy"])
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+def test_a_push_of_the_sources_points_is_refused_as_unproved(clock) -> None:
+    """C1: a member with points facing a group: Manim pushes the source's points into a new
+    member, so its own stroke then strokes nothing."""
+    e = _refused(_push(clock))
+    assert "Manim's alignment moves the own points of a member" in _cannot(str(e)), str(e)
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+def test_an_end_aligned_by_an_earlier_morph_is_refused_as_unproved(clock) -> None:
+    """C2: TransformFromCopy leaves its target subdivided; the replacement passes that on to
+    a source drawn alike, whose points TransformMatchingShapes keys on."""
+    e = _refused(_tfc_then_tms(clock))
+    assert re.fullmatch(rf"the TransformFromCopy at {FILE}:\d+ aligns the Square made at {FILE}:\d+ with another "
+                        r"family before that play, and Manim keeps that alignment, which this build does not track",
+                        _cannot(str(e))), str(e)
+    assert _remedy_of(e).endswith("No form of this builds yet."), str(e)
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+def test_a_transform_from_copy_of_the_source_aligns_only_its_copy(clock) -> None:
+    """TransformFromCopy morphs a copy of its source: the source keeps its points, so an
+    identity replacement after it is admitted."""
+    from palladion.morph import TransformFromCopy
+
+    a, x = Square(), Circle().shift(RIGHT * 2)
+    b = a.copy()
+    s = _scene(clock, a)
+    s.timeline = Sequential(TransformFromCopy(a, x), ReplacementTransform(a, b), FadeOut(a))
+    s.to_wire()
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+@pytest.mark.parametrize("build", [_paint, _pad], ids=["paint", "pad"])
+def test_paint_or_member_counts_that_differ_are_refused_with_the_copy(build, clock) -> None:
+    e = _refused(build(clock))
+    assert not _cannot(str(e)) and _remedy_of(e).startswith("Make a copy of the "), str(e)
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+def test_a_morph_whose_rate_ends_at_0_is_admitted_unless_it_adds_curves(clock) -> None:
+    """I6: Manim's morph ends where it began, but its alignment subdivides the side with fewer
+    curves: a circle into a square leaves the circle as it was; a square into a circle leaves
+    the square subdivided, which a later morph of it reads."""
+    _there_and_back(clock, fewer=True).to_wire()
+    e = _refused(_there_and_back(clock, fewer=False))
+    assert "Manim's alignment adds curves to the Square made at" in _cannot(str(e)), str(e)
+    assert _remedy_of(e).endswith("No form of this builds yet."), str(e)
+
+
+def test_a_morph_whose_rate_ends_at_0_draws_manims_frames(pld_ir, tmp_path) -> None:
+    _like_manim(golden.Evaluated(pld_ir, _there_and_back("manim", fewer=True), tmp_path),
+                ROWS["there and back, fewer points"])
+
+
+@pytest.mark.parametrize("build, case, ordered", [
+    (_order, "order as written", True), (_paint, "paint", False), (_pad, "pad", False), (_push, "push", False)],
+    ids=["order", "paint", "pad", "push"])
+def test_the_copy_the_message_names_draws_manims_frames(build, case, ordered, pld_ir, tmp_path) -> None:
+    """The remedy as worded (a copy of the target made before the timeline, given in place of
+    the source) draws what Manim draws of the scene as written: with overlapping paints, in
+    Manim's paint order."""
+    remedy = _remedy_of(_refused(build("manim")))
+    assert re.search(rf"(^|\. )Make a copy of the \w+ made at {FILE}:\d+ with \.copy\(\) before the timeline, and "
+                     rf"give the copy in place of the \w+ made at {FILE}:\d+ in this use and every later one\.$",
+                     remedy), remedy
+    _like_manim(golden.Evaluated(pld_ir, build("manim", remedy=True), tmp_path), ROWS[case], ordered=ordered)
+
+
+@pytest.mark.parametrize("name", ["own0408", "own0710", "own0748"])
+def test_recorded_identity_replacements_draw_manims_frames(name, pld_ir, tmp_path) -> None:
+    _like_manim(golden.Evaluated(pld_ir, _corpus(name, "manim"), tmp_path), ROWS[name])
+
+
+@pytest.mark.parametrize("name, why", [
+    ("own0774", "is still drawn after that play, on the lists on its own"),
+    ("gen0076", "this build would draw it as made."),
+    ("own0281", "Manim's alignment moves the own points of a member")])
+def test_recorded_cases_refused_name_what_refuses_them(name, why) -> None:
+    for clock in CLOCKS:
+        e = _refused(_corpus(name, clock))
+        assert why in str(e), str(e)
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+def test_the_source_put_on_screen_at_its_replacements_clean_up_is_refused(clock) -> None:
+    """The scene of M1b's CE row add_at_replacement_end (`generators/m1b_served_release.py`):
+    a on the scene at -2, replaced by b at 2, then put on screen at the clean-up's instant.
+    Manim draws [b, a] with a in b's shape from frame 20; this build would draw a as made."""
+    from palladion.rate import linear
+
+    a, b = Dot([-2.0, 0.0, 0.0]), Dot([2.0, 0.0, 0.0])
+    s = _scene(clock, a)
+    s.fps = 10
+    add = Add(a)
+    s.timeline = Sequential(Wait(1), ReplacementTransform(a, b, run_time=1, rate_func=linear), add, Wait(1))
+    e = _refused(s)
+    assert (e.file, e.line) == add.site and "after that play, as what it puts on screen" in str(e), str(e)
+
+
+# I3 and the live reads at the play's own frames (a branch beside it, a read its clip captures).
+def test_a_branch_that_ends_with_the_play_shows_no_frame_after_its_clean_up() -> None:
+    """A member listed on its own, the replacement beside a wait of its own length: no frame
+    follows the clean-up (admitted); one frame longer, one does (refused)."""
+    for extra, refused in ((0, False), (1 / 30, True)):
+        x0, x1 = Square(), Triangle().shift(RIGHT * 2)
+        g = VGroup(x0, x1)
+        s = _scene("exact", g, x0)
+        s.timeline = Parallel(ReplacementTransform(g, VGroup(Circle(), Triangle().shift(RIGHT * 2))), Wait(1 + extra))
+        if refused:
+            assert "is still drawn after that play" in str(_refused(s))
+        else:
+            s.to_wire()
+
+
+def test_a_read_beside_the_play_counts_only_once_past_its_clean_up() -> None:
+    """A value an Indicate of a group holding the source captures when it begins beside the
+    replacement is read before the clean-up (admitted); a move beside it that reads the source
+    from the play's end on reads it after (refused)."""
+    a, b, c, dot = Square(), Circle(radius=2), Triangle().shift(RIGHT * 3), Dot().shift(DOWN * 3)
+    s = _scene("exact", a, c)
+    s.timeline = Sequential(Parallel(Indicate(VGroup(a, c)), ReplacementTransform(a, b)), Wait(1))
+    s.to_wire()
+    a, b, dot = Square(), Circle(radius=2), Dot().shift(DOWN * 3)
+    s = _scene("exact", a, dot)
+    s.timeline = Parallel(ReplacementTransform(a, b), Sequential(Wait(1), dot.animate.move_to(a.live.get_top())))
+    assert " at frames after that play" in str(_refused(s))
+
+
+# A push onto an equal member (C-push): what draws as Manim does, and what does not.
+def _push_alike(clock):
+    x, dot, mark = Square(), Dot(), Dot(color=RED).shift(LEFT * 4)
+    dot.always.next_to(x, UP)
+    s = _scene(clock, x, dot, mark)
+    s.timeline = Sequential(ReplacementTransform(x, VGroup(x)),
+                            mark.animate.move_to(x.get_center() + x.width * RIGHT + x.height * UP),
+                            mark.animate.move_to(x.get_corner(UR) + x.get_critical_point(LEFT)), FadeOut(x))
+    return s
+
+
+def _push_alike_group(clock):
+    x = Square()
+    g = VGroup(x)
+    s = _scene(clock, x)
+    s.timeline = Sequential(ReplacementTransform(x, g), FadeOut(g))
+    return s
+
+
+def _push_alike_member(clock):
+    y = Square()
+    h = VGroup(y)
+    s = _scene(clock, h)
+    s.timeline = Sequential(ReplacementTransform(h, y), FadeOut(y))
+    return s
+
+
+@pytest.mark.parametrize("build, case", [
+    (_push_alike, "push alike"), (_push_alike_group, "push alike, its group faded"),
+    (_push_alike_member, "push alike from the group, a member faded")], ids=["read", "group", "member"])
+def test_a_push_onto_an_equal_member_drawn_read_by_its_box_or_faded_draws_manims_frames(build, case, pld_ir,
+                                                                                        tmp_path) -> None:
+    _like_manim(golden.Evaluated(pld_ir, build("manim"), tmp_path), ROWS[case])
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+def test_a_push_of_a_source_with_an_updater_is_refused(clock) -> None:
+    """Manim's push copies the source with its updaters, and its update runs them on the copy too
+    (`push of a source with an updater`: with a dt updater, the drawn member moves twice as fast;
+    this build refuses a dt updater on a replaced source for its own reasons, so the placement here
+    is the kind it traces). Any updater refuses, whether or not running it twice shows."""
+    x, anchor = Square(), Dot().shift(LEFT * 3)
+    x.always.next_to(anchor, UP)
+    s = _scene(clock, x, anchor)
+    s.timeline = Sequential(ReplacementTransform(x, VGroup(x)), Wait(1))
+    assert "carries an updater, which Manim's push copies into that new member" in _cannot(str(_refused(s)))
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+def test_a_push_read_otherwise_than_by_its_box_is_refused(clock) -> None:
+    """After the push the source keeps no points of its own (Manim raises on its start: `push,
+    then its start read`): a move along it reads them."""
+    from palladion import MoveAlongPath
+
+    x, dot = Square(), Dot()
+    s = _scene(clock, x, dot)
+    s.timeline = Sequential(ReplacementTransform(x, VGroup(x)), MoveAlongPath(dot, x))
+    assert "only drawing it, a fade-out or a read of its box is proved alike" in _cannot(str(_refused(s)))
+
+
+# The six recorded cases refused though main draws them as Manim does (the measured exposure):
+# each refused by name at its use, naming the use and what this build cannot prove or the
+# difference, with the copy only where it stands.
+_PUSH_USE = ("Manim's alignment moves the own points of a member", "this use may read the points, members or paint")
+
+
+@pytest.mark.parametrize("name, clock, use, facts, ending", [
+    ("own0330", "exact", "the TransformMatchingShapes at <own0330>:14 uses the Star 'x1' made at <own0330>:5 after "
+     "that play, as its source", ("the fill_color of the Star 'x1' made at <own0330>:5 when that play begins",),
+     "Make a copy of the Star 't1' made at <own0330>:7 with .copy() before the timeline, and give the copy in place "
+     "of the Star 'x1' made at <own0330>:5 in this use and every later one."),
+    ("own0569", "manim", "the FadeOut at <own0569>:18 uses the Group made at <own0569>:18, which holds the VGroup "
+     "made at <own0569>:11, a member of the VGroup made at <own0569>:12, after that play, as what it animates", (),
+     "No form of this builds yet."),
+    ("gen0096", "manim", "the FadeTransform at <gen0096>:17 uses the VGroup made at <gen0096>:8", _PUSH_USE,
+     "No form of this builds yet."),
+    ("own0281", "manim", "the ReplacementTransform at <own0281>:20 uses the Square 'x2' made at <own0281>:6 after "
+     "that play, as its target", _PUSH_USE, "No form of this builds yet."),
+    ("own0453", "exact", "the FadeIn at <own0453>:15 uses the VGroup made at <own0453>:8 after that play, as what it "
+     "animates", _PUSH_USE, "No form of this builds yet."),
+    ("own0510", "manim", "the ReplacementTransform at <own0510>:14 uses the Circle 'x2' made at <own0510>:6, a member "
+     "of the VGroup made at <own0510>:9, after that play, as its source", _PUSH_USE, "No form of this builds yet.")])
+def test_a_recorded_case_main_draws_alike_is_refused_by_name(name, clock, use, facts, ending) -> None:
+    e = _refused(_corpus(name, clock))
+    text = str(e)
+    assert e.file == f"<{name}>" and use in text, text
+    assert all(f in _cannot(text) for f in facts) and (facts or not _cannot(text)), text
+    assert _remedy_of(e).endswith(ending), text
