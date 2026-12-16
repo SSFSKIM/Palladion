@@ -151,10 +151,24 @@ std::uint64_t World::idleBytes() const {
 }
 
 // The reclaim step frees the pool's idle chunks; the room it makes wakes every waiter.
-void World::freeIdle() {
-  if (idleChunks.empty()) return;
-  idleChunks.clear();
+bool World::freeIdle() {
+  if (idleChunks.empty()) return false;
+  // At an idle point (no admission waiting: no pressure) the layer keeps idle chunks up to its floor.
+  if (cfg.idleFloor && roomWaiters.empty()) {
+    std::multiset<std::uint64_t> kept;
+    std::uint64_t total = 0;
+    for (std::uint64_t c : idleChunks)
+      if (total + c <= cfg.idleFloor) {
+        kept.insert(c);
+        total += c;
+      }
+    if (kept.size() == idleChunks.size()) return false;
+    idleChunks = kept;
+  } else {
+    idleChunks.clear();
+  }
   memoryReturned();
+  return true;
 }
 
 bool World::liveAnything() const {
@@ -315,7 +329,13 @@ void World::memoryReturned() {
     post(e);
   }
   // The layer's reclaim thread frees idle chunks at once while an admission waits for memory it could free.
-  if (cfg.core.reclaimThread && !roomWaiters.empty()) idleChunks.clear();
+  if (cfg.core.reclaimThread && !roomWaiters.empty()) {
+    // With the layer's idle floor modelled, pressure is a waiter no idle chunk serves (one an idle chunk serves is
+    // answered with it, marking none: gpu/src/core.cpp's admissionAnswer); without it, any waiter.
+    bool pressure = !cfg.idleFloor;
+    for (const auto& [rq, b] : roomWaiters) pressure |= idleChunks.lower_bound(b) == idleChunks.end();
+    if (pressure) idleChunks.clear();
+  }
   bool growWaiting = false;
   for (const auto& [id, f] : frames) growWaiting |= f.growReq != 0;
   for (auto it = roomWaiters.begin(); it != roomWaiters.end();) {
@@ -510,8 +530,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       Event r;
       r.kind = Event::Kind::Reclaimed;
       r.req = e.req;
-      r.flag = !idleChunks.empty();
-      freeIdle();
+      r.flag = freeIdle();
       post(r);
       break;
     }
@@ -1025,6 +1044,22 @@ void World::execPool(Core& core, const Effect& e) {
           post(d);
           break;
         }
+      }
+      // A carried retry's growth was granted on the budget's room; its new arena is placed now, from the pool: with the
+      // pool at its bound (idle chunks of other sizes and lent chunks counted), the placement is refused, uncounted, of
+      // the physical kind (allocBlock's takeChunk).
+      if (carried && cfg.poolChunks && e.unit < inst.plans.size() && inst.plans[e.unit].bytes &&
+          frameUsed + lentExtra() + idleBytes() > cfg.core.frameLimit) {
+        ++witness_.bindRefusals;
+        r.refusal = Refusal::Bind;
+        post(r);
+        Event d;
+        d.kind = Event::Kind::RecordingDone;
+        d.att = e.att;
+        d.unit = e.unit;
+        d.round = e.round;
+        post(d);
+        break;
       }
       // A carried retry's readback on a frame holding an earlier chunk: refused at record, uncounted, unless the
       // reservation has room for its need beside the held chunk.

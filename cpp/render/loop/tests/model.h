@@ -104,6 +104,9 @@ struct WorldConfig {
   // it asked (reserved() is the request): the pool holds more than the budget, and the core's view of free bytes is
   // above what the pool can give (the second review's pre-existing finding; point 2's fallback).
   bool lendsLargerChunk = false;
+  // The layer's idle floor (framepool::kFloorBytes, 16 MiB): a reclaim at an idle point (no admission waiting) keeps
+  // idle chunks up to it; under pressure it frees them all. 0: every reclaim frees every idle chunk.
+  std::uint64_t idleFloor = 0;
   bool effectsReadMark = true;         // effects skip a revoked attempt's work (an economy: safety must not need it)
   bool impossibleAllowed = false;      // a job may fail by name as impossible
   bool drainFailAllowed = false;       // a job may fail by name when its consumer never releases
@@ -340,7 +343,7 @@ class World {
   std::uint64_t lentExtra() const;  // what lent chunks hold beyond their frames' charges
   std::uint64_t masterUsed() const;
   std::uint64_t masterLim() const { return masterLimited ? masterLimit : cfg.core.frameLimit; }
-  void freeIdle();
+  bool freeIdle();  // the reclaim step's idle trim: whether it freed anything
   bool final_() const { return cfg.core.settlement == Settlement::Final; }
   void fireMarks();
   const JobPlan& jobPlan(JobId j) const;

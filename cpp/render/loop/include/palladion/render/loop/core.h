@@ -89,6 +89,7 @@ enum class Mutation : std::uint8_t {
   RegrowNever,               // a budget-kind refusal after a grant goes cold at once               -> regrow
   RegrowUnbounded,           // ... regrown at its shortfall without a bound                        -> progress
   BindBlockOutlivesJob,      // an edit position's bind block is kept after its job ends            -> progress
+  WinnerRoomTaken,           // an attempt behind a refused bind is admitted into its room            -> progress
   ReserveNotPrechecked,      // a master frame above the lowered limit is asked for (answered never) -> progress
   CoverAtAnswerOnly,         // the winner's waits are covered only when answered (no pool fallback) -> progress
   ReclaimForLiveOnly,        // a reclaim is asked only for a live attempt's wait                   -> no leak
@@ -111,6 +112,8 @@ struct JobCounts {
   std::uint64_t revoked = 0;          // its attempts revoked (S4)
   std::uint64_t poolFallbacks = 0;    // its winner's waits the pool-bound fallback ended by revoking other holders
   std::uint64_t selfUnwinds = 0;      // its winner's partial set the pool-bound fallback unwound (the only holder)
+  std::uint64_t poolLoanCycles = 0;   // positions failed by name as pool-loan-cycle (0 or 1: the job then ends)
+  std::uint64_t bindParks = 0;        // its attempts parked behind a refused bind ahead of them (S4's winner's room)
   std::uint64_t bindRefusals = 0;     // record-time refusals of the physical kind (Refusal::Bind: a room condition)
   std::uint64_t budgetRefusals = 0;   // record-time refusals of the budget kind (Refusal::BindBudget, with a shortfall)
   std::uint64_t recordTooLarge = 0;   // positions failed by name as record-too-large (0 or 1: the job then ends)
@@ -359,7 +362,8 @@ enum class End : std::uint8_t { None, Committed, Delivered, Abandoned };
 enum class Cause : std::uint8_t {
   None, OverflowGrowth, OverflowCapacity, BackendFault, MetalTimeout, PackRejection, LostSource, Revoked, Cancelled,
   Stopped, RefusedBeforeRecord, BindRefused, Superseded,
-  RecordTooLarge,  // a recording refused at record with no other holder, again after a reclaim that freed nothing
+  RecordTooLarge,  // a recording refused at record with no other holder, again after its reclaim and readmission
+  PoolLoanCycle,   // the winner's own frames kept from fitting by a larger pool chunk lent to one of them, again
 };
 const char* name(Source);
 const char* name(End);
@@ -590,6 +594,7 @@ class Core {
     Phase phase = Phase::Candidate;
     Death death = Death::None;
     bool cold = false;            // instantiated with its demands first (S4's cold route)
+    bool bindParked = false;      // parked behind a refused bind ahead of it (counted once)
     std::uint32_t leases = 0;     // effects in flight (S4)
     std::uint32_t retries = 0;
     Req req = 0;                  // the Instantiate or Retry outstanding
@@ -624,6 +629,8 @@ class Core {
     // so again with nothing freed, the request is impossible (S4). `bindAlone`: that reclaim and readmission are under
     // way; `aloneFreed`: the reclaim freed something (the next such refusal starts over).
     bool bindAlone = false, aloneFreed = false;
+    bool unwindWait = false;      // the wait is the pool fallback's self-unwind's (its reclaim), not a refused bind's
+    std::uint8_t selfUnwinds = 0;  // self-unwinds since it last recorded a round (bounded: the layer's loan cycle)
   };
   struct Stream {
     JobId job = 0;
@@ -759,6 +766,7 @@ class Core {
   void reserveStep();
   void bindWake(AttemptId except);
   bool aloneBindWaiting() const;
+  bool parkedBehindBind(const Attempt& a) const;  // a refused bind ahead of `a` waits for the room `a` would take
   void selfUnwind(Attempt& w);  // a position waits for the reclaim its refused bind with no other holder asked  // memory another attempt held may be back: the bind waits not of `except` end
   std::set<std::pair<std::uint32_t, std::uint32_t>> bindWaiting_;  // (stream, pos) of positions with a bind wait
   // (stream, pos) of positions refused at bind and not yet recorded since: an edit's keeps master admission out (S5).

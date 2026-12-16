@@ -536,6 +536,8 @@ Estimates::Key Engine::estimateKey(const std::shared_ptr<const graph::Plan>& pla
     for (const graph::PassSite& p : u.passes) extent += p.count;
   std::lock_guard l(estM_);
   // Memoised by address while the plan the address names is alive (a freed plan's address may name another).
+  if (!planHash_.count(plan.get()))  // a new plan: the entries of plans gone are dropped (each holds its allocation)
+    for (auto it = planHash_.begin(); it != planHash_.end();) it = it->second.first.expired() ? planHash_.erase(it) : std::next(it);
   auto& [owner, hash] = planHash_[plan.get()];
   if (owner.lock() != plan) {
     const ir::Hash h = plan->hash();

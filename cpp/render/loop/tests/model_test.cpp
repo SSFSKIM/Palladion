@@ -1978,6 +1978,74 @@ TEST(Review2, LentChunkOwnPartialSet) {
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
   }
 }
+// The second read's worlds. bind-refused-alone/pooled: the impossible world with a frame pool, whose reclaim frees the
+// refused attempt's own returned chunk every time: the one readmission is spent whatever the reclaim freed, and the
+// job ends by name. bind-refused-alone/producer: a producer of one records before the two-byte frame that meets the
+// record-time charge of two: the position's marker holds until the whole round records, so the job still ends by name.
+TEST(Review2, LoneBindBoundedWhateverTheReclaimFrees) {
+  WorldConfig w = bindRefusedAlone(false);
+  w.name += "/pooled";
+  w.poolChunks = true;
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"impossible;"});
+  WorldConfig p = world("bind-refused-alone/producer", 4);
+  JobPlan j = job(1, 1, 2);
+  j.positions[0].frame.bindCharge = 3;
+  j.positions[0].reads = {kK};
+  p.jobs.push_back(j);
+  p.products[kK] = UnitPlan{1, 1, 1};
+  p.impossibleAllowed = true;
+  const Result rp = run(p);
+  ASSERT_TRUE(rp.ok) << rp.violation;
+  EXPECT_TRUE(rp.complete);
+  EXPECT_EQ(rp.witness.ends, std::set<std::string>{"impossible;"});
+}
+
+// two-refused-binds (the dispatcher's ruling on the second read, S4): two positions of one job each admit two of a
+// budget of four and each meets a record-time charge of one. While the winner waits to record again, the other is
+// parked, not admitted into its room; both finish.
+WorldConfig twoRefusedBinds() {
+  WorldConfig w = world("two-refused-binds", 4);
+  JobPlan j = job(1, 2, 2);
+  for (PositionPlan& pp : j.positions) pp.frame.bindCharge = 1;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Review2, TwoRefusedBindsBothFinish) {
+  const Result r = run(twoRefusedBinds());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+TEST(Mutant, WinnerRoomTaken) { expectRed(twoRefusedBinds(), Mutation::WinnerRoomTaken, "progress"); }
+
+// pool-loan-cycle (the coordinator's ruling on point 2: M2's interim, a named cap): lent-chunk-own-partial-set with
+// the layer's idle floor. The pool keeps the returned four-byte chunk at an idle point (no admission waits when the
+// reclaim runs), so the readmitted producer borrows it again and its sibling waits again: after two unwinds the job
+// ends by name. N2's row (a reclaim after a refused placement counted as pressure, or an exact-size retry) is to make
+// this world finish instead.
+TEST(Review2, PoolLoanCycleEndsByName) {
+  for (bool thread : {false, true}) {
+    WorldConfig w = world(thread ? "pool-loan-cycle/reclaim-thread" : "pool-loan-cycle", 4);
+    w.poolChunks = true;
+    w.lendsLargerChunk = true;
+    w.idleFloor = 4;
+    w.core.reclaimThread = thread;
+    JobPlan j = job(1, 2, 1, 0, 1);
+    j.positions[0].frame.bytes = 4;
+    j.positions[1].reads = {kK};
+    w.jobs.push_back(j);
+    w.products[kK] = UnitPlan{1, 1, 1};
+    w.impossibleAllowed = true;
+    const Result r = run(w);
+    ASSERT_TRUE(r.ok) << r.violation;
+    EXPECT_TRUE(r.complete);
+    EXPECT_TRUE(r.witness.ends.count("impossible;")) << "the cycle did not show";
+  }
+}
+
 TEST(Mutant, BindAloneNoReclaim) {
   expectRed(bindRefusedAlone(true), Mutation::BindAloneNoReclaim, "progress");
 }
