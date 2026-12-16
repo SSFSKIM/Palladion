@@ -213,9 +213,9 @@ struct Plan {
 /// axes (a Calibrated Cost lacking its swept ranges or provisional figure, say). One line per refusal, naming the
 /// implementation; a fragment callback that throws is one too. It is the check a suite that owns a registry runs over
 /// that registry on both trace classes, so a declaration lowering would refuse fails a test before any production
-/// lowering meets it; the graph plan suite (the test kinds) and graph-check (the check world, runs and shutter) run it
-/// today, and a registry no suite runs it over is not covered. A fragment that varies its Costs with parameter values
-/// other than the first is checked at the first alone.
+/// lowering meets it. The known cases are the graph plan suite (plan_test: the test kinds) and graph-check (the check
+/// world, runs and shutter); a registry neither runs is uncovered until the suite that composes it runs the check. A
+/// fragment that varies its Costs with parameter values other than the first is checked at the first alone.
 std::vector<std::string> check_declared_costs(const RegistrySnapshot& registry, gpu::DeviceClass cls);
 
 /// H over the resolved tuning's names and values (outside the preset key, and an input of the plan).
