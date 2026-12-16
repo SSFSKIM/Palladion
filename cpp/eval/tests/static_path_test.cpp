@@ -1749,7 +1749,7 @@ TEST(StaticPath, ConcurrentSnapshotsNeverShareAFrameSteps) {
   };
   const std::int64_t frames = shared->duration();
   constexpr std::uint32_t kSteps = 8;
-  std::vector<std::vector<std::uint8_t>> want(std::size_t(frames));
+  std::vector<std::vector<std::uint8_t>> want(static_cast<std::size_t>(frames));
   for (std::int64_t f = 0; f < frames; ++f) want[std::size_t(f)] = snapshot_of(*lone, f, kSteps);
 
   // A caller mid-snapshot holds one: a snapshot taken meanwhile evaluates into another, which it
