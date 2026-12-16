@@ -1,4 +1,5 @@
 // Y10 and overlay producers for the N4 motion slice, not an implementation of either rasterizer.
+#include "../tier1/half16.slang"
 struct ViewPush {
     uint4* store;
     uint2 extent;
@@ -18,6 +19,17 @@ void csView(uint3 t : SV_DispatchThreadID) {
     uint2 p = t.xy;
     if (any(p >= v.extent)) return;
     uint i = p.y * v.extent.x + p.x;
+    if (v.x == 0xffffffffu) {
+        float red = float(1u + i % 32u) * 0.125;
+        v.ow[p] = float4(0, 0, 0, 1);
+        v.s[p] = float4(red, .5, 0, 0);
+        v.edge[p] = i + 1u;
+        v.depth[p] = .5;
+        for (uint j = 0; j < 4u; ++j)
+            v.store[i * 4u + j] = uint4(0u, 0x3c000000u, packHalf2(red, j == 0 ? 2.0 : 0.0), 0u);
+        if (v.id != 0u) v.entity[p] = v.id;
+        return;
+    }
     bool mover = p.x >= v.x && p.x < v.x + 6 && p.y >= 9 && p.y < 19;
     bool edge = p.y == 1u || p.y == 9u;
     float light = mover ? 2.0 : 0.0;
@@ -52,6 +64,11 @@ void csOverlay(uint3 t : SV_DispatchThreadID) {
     uint2 p = t.xy;
     if (any(p >= o.extent)) return;
     bool edge = p.y == 1u || p.y == 9u;
+    if (o.opaque == 2u) {
+        o.records[p.y * o.extent.x + p.x] = uint4(0u, 0x34000000u, 0x3c00u, 0u);
+        if (o.id != 0u) o.entity[p] = o.id;
+        return;
+    }
     bool blue = p.x == 4u || o.opaque != 0u;
     uint4 packed = blue ? uint4(0, 0x3c003c00u, 0x3c003c00u, 0x3c003c00u) :
                    edge ? uint4(0, 0x34000000u, 0x3c00u, 0u) : uint4(0u);

@@ -5,6 +5,7 @@ struct Case {
   U width, height, chunks, mask;
   bool ids, growing;
   std::string transform;
+  bool dense = false;
 };
 
 void point(Runner& runner, gpu::trace::TraceDevice& trace, const Case& c,
@@ -49,6 +50,7 @@ void point(Runner& runner, gpu::trace::TraceDevice& trace, const Case& c,
   else b.overlay_step({});
   auto d = b.finish();
   Inputs inputs(*d, s, false, false);
+  inputs.dense = c.dense;
   const auto built = build_today(*d, r, {{}, false, c.ids});
   ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
   auto canon = canonical(*built.graph);
@@ -109,7 +111,7 @@ void point(Runner& runner, gpu::trace::TraceDevice& trace, const Case& c,
   // Only plan_recovery supplies samples; this is never a device artifact.
   result.shape = std::string(c.growing ? "grow." : "split.") + std::to_string(c.width) + "x" +
       std::to_string(c.growing ? rows : c.height) + "." + std::to_string(c.mask) +
-      "." + std::to_string(c.ids) + "." + c.transform;
+      "." + std::to_string(c.ids) + "." + c.transform + (c.dense ? ".dense" : ".ordinary");
   result.growing = c.growing;
   result.extent = c.height;
   result.chunk_units = c.growing ? rows : 0;
@@ -136,6 +138,15 @@ std::vector<Case> sweep() {
   for (U k : {1u,2u}) {
     cases.push_back({1920,1080,k,3,true,false,"AgX"});
     cases.push_back({3840,2160,k,3,true,false,"ACES 2.1"});
+  }
+  // A separate worst-path control for the expensive input-dependent
+  // work: not just two rows of edge samples and a few moving pixels.
+  for (auto transform : {"AgX", "ACES 2.1"}) {
+    for (U k : {1u,2u}) {
+      cases.push_back({320,180,k,3,true,false,transform,true});
+      cases.push_back({1920,1080,k,3,true,false,transform,true});
+      cases.push_back({3840,2160,k,3,true,false,transform,true});
+    }
   }
   return cases;
 }
