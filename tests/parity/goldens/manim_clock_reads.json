@@ -195,6 +195,1002 @@
      2
     ]
    }
+  },
+  {
+   "calls": {
+    "dt": {
+     "f64le": "AAAAAAAAAAARERERERGhPxEREREREaE/EhERERERoT8QERERERGhPxAREREREaE/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAERERERERoT8RERERERGhPxIREREREaE/EBERERERoT8QERERERGhPwAAAAAAAAAA",
+     "shape": [
+      15
+     ]
+    },
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEAAAAAAAAAQQAAAAAAAABRAAAAAAAAAGEAAAAAAAAAYQAAAAAAAABhAAAAAAAAAHEAAAAAAAAAgQAAAAAAAACJAAAAAAAAAJEAAAAAAAAAmQAAAAAAAAChA",
+     "shape": [
+      15
+     ]
+    },
+    "handle": [
+     "rate_inc",
+     "rate_inc",
+     "rate_inc",
+     "rate_inc",
+     "rate_inc",
+     "rate_inc",
+     "rate_inc",
+     "rate_inc",
+     "rate_inc",
+     "rate_inc",
+     "rate_inc",
+     "rate_inc",
+     "rate_inc",
+     "rate_inc",
+     "rate_inc"
+    ],
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+     "shape": [
+      15
+     ]
+    },
+    "place": [
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal",
+     "compile_animation_data",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal"
+    ],
+    "role": [
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original"
+    ],
+    "value": {
+     "f64le": "AAAAAAAA8D9WVVVVVVUBQAEAAAAAAAxAAAAAAAAAFECqqqqqqqoaQAAAAAAAACFAAAAAAAAAJUAAAAAAAAApQAAAAAAAAC1AAAAAAACAMEAAAAAAAIAyQAAAAAAAgDRAAAAAAACANkAAAAAAAIA4QAAAAAAAgDpA",
+     "shape": [
+      15
+     ]
+    }
+   },
+   "frames": 12,
+   "items": [
+    [
+     "play",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ],
+    [
+     "wait",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ]
+   ],
+   "name": "rate_inc: increment_value(rate.get_value()) under a linear play of rate from 1 to 2, then a wait",
+   "state": {
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEAAAAAAAAAQQAAAAAAAABRAAAAAAAAAGEAAAAAAAAAYQAAAAAAAABxAAAAAAAAAIEAAAAAAAAAiQAAAAAAAACRAAAAAAAAAJkAAAAAAAAAoQA==",
+     "shape": [
+      14
+     ]
+    },
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPw==",
+     "shape": [
+      14
+     ]
+    },
+    "objects": {},
+    "phase": [
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after"
+    ]
+   },
+   "writes": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAQAAAAAAAAPA/AAAAAAAACEAAAAAAAADwPwAAAAAAABBAAAAAAAAA8D8AAAAAAAAUQAAAAAAAAPA/AAAAAAAAGEAAAAAAAADwPwAAAAAAABxAAAAAAAAA8D8AAAAAAAAgQAAAAAAAAPA/AAAAAAAAIkAAAAAAAADwPwAAAAAAACRAAAAAAAAA8D8AAAAAAAAmQAAAAAAAAPA/",
+    "shape": [
+     12,
+     2
+    ]
+   }
+  },
+  {
+   "calls": {
+    "dt": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAERERERERoT8RERERERGhPxIREREREaE/EBERERERoT8QERERERGhPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABEREREREaE/ERERERERoT8SERERERGhPxAREREREaE/EBERERERoT8AAAAAAAAAAA==",
+     "shape": [
+      17
+     ]
+    },
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D8AAAAAAAAAQAAAAAAAAAhAAAAAAAAAEEAAAAAAAAAUQAAAAAAAABhAAAAAAAAAGEAAAAAAAAAYQAAAAAAAABxAAAAAAAAAIEAAAAAAAAAiQAAAAAAAACRAAAAAAAAAJkAAAAAAAAAoQA==",
+     "shape": [
+      17
+     ]
+    },
+    "handle": [
+     "count",
+     "count",
+     "count",
+     "count",
+     "count",
+     "count",
+     "count",
+     "count",
+     "count",
+     "count",
+     "count",
+     "count",
+     "count",
+     "count",
+     "count",
+     "count",
+     "count"
+    ],
+    "item": {
+     "f64le": "AAAAAAAA4L8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPw==",
+     "shape": [
+      17
+     ]
+    },
+    "place": [
+     "add_updater",
+     "compile_animation_data",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal",
+     "compile_animation_data",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal"
+    ],
+    "role": [
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original"
+    ],
+    "value": {
+     "f64le": "AAAAAAAA8D8AAAAAAAAAQAAAAAAAAAhAAAAAAAAAEEAAAAAAAAAUQAAAAAAAABhAAAAAAAAAHEAAAAAAAAAgQAAAAAAAACJAAAAAAAAAJEAAAAAAAAAmQAAAAAAAAChAAAAAAAAAKkAAAAAAAAAsQAAAAAAAAC5AAAAAAAAAMEAAAAAAAAAxQA==",
+     "shape": [
+      17
+     ]
+    }
+   },
+   "frames": 12,
+   "items": [
+    [
+     "wait",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ],
+    [
+     "wait",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ]
+   ],
+   "name": "count: increment_value(1) attached with call_updater=True, then two waits",
+   "state": {
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEAAAAAAAAAQQAAAAAAAABRAAAAAAAAAGEAAAAAAAAAYQAAAAAAAABxAAAAAAAAAIEAAAAAAAAAiQAAAAAAAACRAAAAAAAAAJkAAAAAAAAAoQA==",
+     "shape": [
+      14
+     ]
+    },
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPw==",
+     "shape": [
+      14
+     ]
+    },
+    "objects": {},
+    "phase": [
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after"
+    ]
+   },
+   "writes": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAQAAAAAAAAPA/AAAAAAAACEAAAAAAAADwPwAAAAAAABBAAAAAAAAA8D8AAAAAAAAUQAAAAAAAAPA/AAAAAAAAGEAAAAAAAADwPwAAAAAAABxAAAAAAAAA8D8AAAAAAAAgQAAAAAAAAPA/AAAAAAAAIkAAAAAAAADwPwAAAAAAACRAAAAAAAAA8D8AAAAAAAAmQAAAAAAAAPA/",
+    "shape": [
+     12,
+     2
+    ]
+   }
+  },
+  {
+   "calls": {
+    "dt": {
+     "f64le": "AAAAAAAA+H8=",
+     "shape": [
+      1
+     ]
+    },
+    "frame": {
+     "f64le": "AAAAAAAAGEA=",
+     "shape": [
+      1
+     ]
+    },
+    "handle": [
+     "shift_right"
+    ],
+    "item": {
+     "f64le": "AAAAAAAA4D8=",
+     "shape": [
+      1
+     ]
+    },
+    "place": [
+     "add_updater"
+    ],
+    "role": [
+     "original"
+    ],
+    "value": {
+     "f64le": "AAAAAAAA8D8=",
+     "shape": [
+      1
+     ]
+    }
+   },
+   "frames": 12,
+   "items": [
+    [
+     "wait",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ],
+    [
+     "wait",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ]
+   ],
+   "name": "shift_right: attached with call_updater=True and cleared at one instant between two waits",
+   "state": {
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEAAAAAAAAAQQAAAAAAAABRAAAAAAAAAGEAAAAAAAAAYQAAAAAAAABxAAAAAAAAAIEAAAAAAAAAiQAAAAAAAACRAAAAAAAAAJkAAAAAAAAAoQA==",
+     "shape": [
+      14
+     ]
+    },
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPw==",
+     "shape": [
+      14
+     ]
+    },
+    "objects": {
+     "d": {
+      "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAexSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAexSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAexSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAexSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAexSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAexSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAexSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAAAAfBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAAAAfBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAAAAfBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAAAAfBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAAAAfBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAAAAfBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAAAAfBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/",
+      "shape": [
+       14,
+       15
+      ]
+     }
+    },
+    "phase": [
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after"
+    ]
+   },
+   "writes": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAYQAAAAAAAABhAAAAAAAAAGEA=",
+    "shape": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "calls": {
+    "dt": {
+     "f64le": "AAAAAAAA+H8AAAAAAAD4fwAAAAAAAPh/AAAAAAAA+H8AAAAAAAD4fwAAAAAAAPh/AAAAAAAA+H8AAAAAAAD4fwAAAAAAAPh/AAAAAAAA+H8AAAAAAAD4fwAAAAAAAPh/AAAAAAAA+H8AAAAAAAD4fw==",
+     "shape": [
+      14
+     ]
+    },
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEAAAAAAAAAQQAAAAAAAABRAAAAAAAAAGEAAAAAAAAAYQAAAAAAAABxAAAAAAAAAIEAAAAAAAAAiQAAAAAAAACRAAAAAAAAAJkAAAAAAAAAoQA==",
+     "shape": [
+      14
+     ]
+    },
+    "handle": [
+     "shift",
+     "shift",
+     "shift",
+     "shift",
+     "shift",
+     "shift",
+     "shift",
+     "fade",
+     "fade",
+     "fade",
+     "fade",
+     "fade",
+     "fade",
+     "fade"
+    ],
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPw==",
+     "shape": [
+      14
+     ]
+    },
+    "place": [
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal"
+    ],
+    "role": [
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original"
+    ],
+    "value": {
+     "f64le": "mpmZmZmZuT+amZmZmZnJPzQzMzMzM9M/mpmZmZmZ2T8AAAAAAADgPzMzMzMzM+M/ZmZmZmZm5j9mZmZmZmbmP2ZmZmZmZuY/ZmZmZmZm5j9mZmZmZmbmP2ZmZmZmZuY/ZmZmZmZm5j9mZmZmZmbmPw==",
+     "shape": [
+      14
+     ]
+    }
+   },
+   "frames": 12,
+   "items": [
+    [
+     "play",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ],
+    [
+     "play",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ]
+   ],
+   "name": "shift then fade: ClearUpdaters and AddUpdater of an opacity read of x between two plays",
+   "state": {
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEAAAAAAAAAQQAAAAAAAABRAAAAAAAAAGEAAAAAAAAAYQAAAAAAAABxAAAAAAAAAIEAAAAAAAAAiQAAAAAAAACRAAAAAAAAAJkAAAAAAAAAoQA==",
+     "shape": [
+      14
+     ]
+    },
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPw==",
+     "shape": [
+      14
+     ]
+    },
+    "objects": {
+     "d": {
+      "f64le": "mpmZmZmZuT8AAAAAAAAAAAAAAAAAAAAAehSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/mpmZmZmZyT8AAAAAAAAAAAAAAAAAAAAAfBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/NDMzMzMz0z8AAAAAAAAAAAAAAAAAAAAAehSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/mpmZmZmZ2T8AAAAAAAAAAAAAAAAAAAAAeBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/AAAAAAAA4D8AAAAAAAAAAAAAAAAAAAAAeBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/MzMzMzMz4z8AAAAAAAAAAAAAAAAAAAAAeBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/ZmZmZmZm5j8AAAAAAAAAAAAAAAAAAAAAeBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/ZmZmZmZm5j8AAAAAAAAAAAAAAAAAAAAAeBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwP+tRuB6F67E/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/61G4HoXrsT8AAAAAAAAAAAAAAAAAAPA/ZmZmZmZm5j8AAAAAAAAAAAAAAAAAAAAAeBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwP+tRuB6F67E/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/61G4HoXrsT8AAAAAAAAAAAAAAAAAAPA/ZmZmZmZm5j8AAAAAAAAAAAAAAAAAAAAAeBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwP+tRuB6F67E/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/61G4HoXrsT8AAAAAAAAAAAAAAAAAAPA/ZmZmZmZm5j8AAAAAAAAAAAAAAAAAAAAAeBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwP+tRuB6F67E/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/61G4HoXrsT8AAAAAAAAAAAAAAAAAAPA/ZmZmZmZm5j8AAAAAAAAAAAAAAAAAAAAAeBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwP+tRuB6F67E/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/61G4HoXrsT8AAAAAAAAAAAAAAAAAAPA/ZmZmZmZm5j8AAAAAAAAAAAAAAAAAAAAAeBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwP+tRuB6F67E/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/61G4HoXrsT8AAAAAAAAAAAAAAAAAAPA/ZmZmZmZm5j8AAAAAAAAAAAAAAAAAAAAAeBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwP+tRuB6F67E/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/61G4HoXrsT8AAAAAAAAAAAAAAAAAAPA/",
+      "shape": [
+       14,
+       15
+      ]
+     },
+     "o": {
+      "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4D8AAAAAAADgPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/AAAAAAAAAADsqJp40M2cPwAAAAAAAAAAAAAAAAAA4D8AAAAAAADgPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/AAAAAAAAAAD2Mcs/Kr7DPwAAAAAAAAAAAAAAAAAA4D8AAAAAAADgPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/AAAAAAAAAAAAAAAAAADgPwAAAAAAAAAAAAAAAAAA4D8AAAAAAADgPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/AAAAAAAAAACCMw1wdRDrPwAAAAAAAAAAAAAAAAAA4D8AAAAAAADgPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/AAAAAAAAAAC2Kjt8kRnvPwAAAAAAAAAAAAAAAAAA4D/+///////fPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/AAAAAAAAAAAAAAAAAADwPwAAAAAAAAAAAAAAAAAA4D8AAAAAAADgPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/AAAAAAAAAAAAAAAAAADwPwAAAAAAAAAAAAAAAAAA4D8AAAAAAADgPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/AAAAAAAAAAC6Kjt8kRnvPwAAAAAAAAAAAAAAAAAA4D8BAAAAAADgPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/AAAAAAAAAACCMw1wdRDrPwAAAAAAAAAAAAAAAAAA4D/+///////fPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/AAAAAAAAAAAAAAAAAADgPwAAAAAAAAAAAAAAAAAA4D8AAAAAAADgPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/AAAAAAAAAAD4Mcs/Kr7DPwAAAAAAAAAAAAAAAAAA4D8AAAAAAADgPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/AAAAAAAAAAAgqZp40M2cPwAAAAAAAAAAAAAAAAAA4D8AAAAAAADgPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4D8AAAAAAADgPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/",
+      "shape": [
+       14,
+       15
+      ]
+     }
+    },
+    "phase": [
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after"
+    ]
+   },
+   "writes": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAQAAAAAAAAPA/AAAAAAAACEAAAAAAAADwPwAAAAAAABBAAAAAAAAA8D8AAAAAAAAUQAAAAAAAAPA/AAAAAAAAGEAAAAAAAADwPwAAAAAAABxAAAAAAAAA8D8AAAAAAAAgQAAAAAAAAPA/AAAAAAAAIkAAAAAAAADwPwAAAAAAACRAAAAAAAAA8D8AAAAAAAAmQAAAAAAAAPA/",
+    "shape": [
+     12,
+     2
+    ]
+   }
+  },
+  {
+   "calls": {
+    "dt": {
+     "f64le": "AAAAAAAAAAARERERERGhPxEREREREaE/EhERERERoT8QERERERGhPxAREREREaE/FBERERERoT8QERERERGhPxAREREREaE/AAAAAAAAAAA=",
+     "shape": [
+      10
+     ]
+    },
+    "frame": {
+     "f64le": "AAAAAAAAIkAAAAAAAAAkQAAAAAAAACZAAAAAAAAAKEAAAAAAAAAqQAAAAAAAACxAAAAAAAAALkAAAAAAAAAwQAAAAAAAADFAAAAAAAAAMkA=",
+     "shape": [
+      10
+     ]
+    },
+    "handle": [
+     "step64",
+     "step64",
+     "step64",
+     "step64",
+     "step64",
+     "step64",
+     "step64",
+     "step64",
+     "step64",
+     "step64"
+    ],
+    "item": {
+     "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8=",
+     "shape": [
+      10
+     ]
+    },
+    "place": [
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal"
+    ],
+    "role": [
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original"
+    ],
+    "value": {
+     "f64le": "AAAAAABA8D+JiIiIiAjxPxIRERER0fE/m5mZmZmZ8j8kIiIiImLzP6yqqqqqKvQ/NTMzMzPz9D++u7u7u7v1P0ZEREREhPY/RkRERETE9j8=",
+     "shape": [
+      10
+     ]
+    }
+   },
+   "frames": 18,
+   "items": [
+    [
+     "play",
+     {
+      "f64le": "MzMzMzMz0z8=",
+      "shape": [
+       1
+      ]
+     }
+    ],
+    [
+     "play",
+     {
+      "f64le": "MzMzMzMz0z8=",
+      "shape": [
+       1
+      ]
+     }
+    ]
+   ],
+   "name": "step64: increment_value(dt + 1/64) attached after a play that writes the tracker",
+   "state": {
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEAAAAAAAAAQQAAAAAAAABRAAAAAAAAAGEAAAAAAAAAcQAAAAAAAACBAAAAAAAAAIkAAAAAAAAAiQAAAAAAAACRAAAAAAAAAJkAAAAAAAAAoQAAAAAAAACpAAAAAAAAALEAAAAAAAAAuQAAAAAAAADBAAAAAAAAAMUAAAAAAAAAyQA==",
+     "shape": [
+      20
+     ]
+    },
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPw==",
+     "shape": [
+      20
+     ]
+    },
+    "objects": {},
+    "phase": [
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after"
+    ]
+   },
+   "writes": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAQAAAAAAAAPA/AAAAAAAACEAAAAAAAADwPwAAAAAAABBAAAAAAAAA8D8AAAAAAAAUQAAAAAAAAPA/AAAAAAAAGEAAAAAAAADwPwAAAAAAABxAAAAAAAAA8D8AAAAAAAAgQAAAAAAAAPA/AAAAAAAAIkAAAAAAAADwPwAAAAAAACRAAAAAAAAA8D8AAAAAAAAmQAAAAAAAAPA/AAAAAAAAKEAAAAAAAADwPwAAAAAAACpAAAAAAAAA8D8AAAAAAAAsQAAAAAAAAPA/AAAAAAAALkAAAAAAAADwPwAAAAAAADBAAAAAAAAA8D8AAAAAAAAxQAAAAAAAAPA/",
+    "shape": [
+     18,
+     2
+    ]
+   }
+  },
+  {
+   "calls": {
+    "dt": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARERERERGhPxEREREREaE/ERERERERoT8RERERERGhPxIREREREaE/EhERERERoT8QERERERGhPxAREREREaE/EBERERERoT8QERERERGhPwAAAAAAAAAAAAAAAAAAAAA=",
+     "shape": [
+      16
+     ]
+    },
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAAAEAAAAAAAAAAQAAAAAAAAAhAAAAAAAAACEAAAAAAAAAQQAAAAAAAABBAAAAAAAAAFEAAAAAAAAAUQAAAAAAAABhAAAAAAAAAGEA=",
+     "shape": [
+      16
+     ]
+    },
+    "handle": [
+     "halve_a",
+     "fade_a",
+     "halve_a",
+     "fade_a",
+     "halve_a",
+     "fade_a",
+     "halve_a",
+     "fade_a",
+     "halve_a",
+     "fade_a",
+     "halve_a",
+     "fade_a",
+     "halve_a",
+     "fade_a",
+     "halve_a",
+     "fade_a"
+    ],
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+     "shape": [
+      16
+     ]
+    },
+    "place": [
+     "compile_animation_data",
+     "compile_animation_data",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal",
+     "play_internal"
+    ],
+    "role": [
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original"
+    ],
+    "value": {
+     "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPg/AAAAAAAA+D+JiIiIiIj8P4mIiIiIiPw/zMzMzMzM/j/MzMzMzMz+P/Du7u7u7v8/8O7u7u7u/z8AAAAAAEAAQAAAAAAAQABARERERERkAEBERERERGQAQCIiIiIiMgBAIiIiIiIyAEA=",
+     "shape": [
+      16
+     ]
+    }
+   },
+   "frames": 6,
+   "items": [
+    [
+     "wait",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ]
+   ],
+   "name": "holder: halve_a on the holder, fade_a on the member, over a wait",
+   "state": {
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEAAAAAAAAAQQAAAAAAAABRAAAAAAAAAGEA=",
+     "shape": [
+      7
+     ]
+    },
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+     "shape": [
+      7
+     ]
+    },
+    "objects": {
+     "a": {
+      "f64le": "AAAAAAAA+D8AAAAAAAAAAAAAAAAAAAAAgBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAANg/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA2D8AAAAAAAAAAAAAAAAAAPA/iYiIiIiI/D8AAAAAAAAAAAAAAAAAAAAAgBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwP4mIiIiIiNw/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/iYiIiIiI3D8AAAAAAAAAAAAAAAAAAPA/zMzMzMzM/j8AAAAAAAAAAAAAAAAAAAAAeBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwP8zMzMzMzN4/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/zMzMzMzM3j8AAAAAAAAAAAAAAAAAAPA/8O7u7u7u/z8AAAAAAAAAAAAAAAAAAAAAgBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwP/Du7u7u7t8/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/8O7u7u7u3z8AAAAAAAAAAAAAAAAAAPA/AAAAAABAAEAAAAAAAAAAAAAAAAAAAAAAgBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAQOA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAABA4D8AAAAAAAAAAAAAAAAAAPA/RERERERkAEAAAAAAAAAAAAAAAAAAAAAAgBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwP0REREREZOA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/RERERERk4D8AAAAAAAAAAAAAAAAAAPA/IiIiIiIyAEAAAAAAAAAAAAAAAAAAAAAAgBSuR+F6xD97FK5H4XrEPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPyIiIiIiMuA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/IiIiIiIy4D8AAAAAAAAAAAAAAAAAAPA/",
+      "shape": [
+       7,
+       15
+      ]
+     }
+    },
+    "phase": [
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after"
+    ]
+   },
+   "writes": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAQAAAAAAAAPA/AAAAAAAACEAAAAAAAADwPwAAAAAAABBAAAAAAAAA8D8AAAAAAAAUQAAAAAAAAPA/",
+    "shape": [
+     6,
+     2
+    ]
+   }
+  },
+  {
+   "calls": {
+    "dt": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARERERERGhPxEREREREaE/ERERERERoT8RERERERGhPxIREREREaE/EhERERERoT8QERERERGhPxAREREREaE/EBERERERoT8QERERERGhPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAERERERERoT8RERERERGhPxEREREREaE/ERERERERoT8SERERERGhPxIREREREaE/EBERERERoT8QERERERGhPxAREREREaE/EBERERERoT8AAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      30
+     ]
+    },
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAAAEAAAAAAAAAAQAAAAAAAAAhAAAAAAAAACEAAAAAAAAAQQAAAAAAAABBAAAAAAAAAFEAAAAAAAAAUQAAAAAAAABhAAAAAAAAAGEAAAAAAAAAYQAAAAAAAABhAAAAAAAAAHEAAAAAAAAAcQAAAAAAAACBAAAAAAAAAIEAAAAAAAAAiQAAAAAAAACJAAAAAAAAAJEAAAAAAAAAkQAAAAAAAACZAAAAAAAAAJkAAAAAAAAAoQAAAAAAAAChA",
+     "shape": [
+      30
+     ]
+    },
+    "handle": [
+     "place_a",
+     "fade_a",
+     "place_a",
+     "fade_a",
+     "place_a",
+     "fade_a",
+     "place_a",
+     "fade_a",
+     "place_a",
+     "fade_a",
+     "place_a",
+     "fade_a",
+     "place_a",
+     "fade_a",
+     "place_a",
+     "fade_a",
+     "place_a",
+     "fade_a",
+     "place_a",
+     "fade_a",
+     "place_a",
+     "fade_a",
+     "place_a",
+     "fade_a",
+     "place_a",
+     "fade_a",
+     "place_a",
+     "fade_a",
+     "place_a",
+     "fade_a"
+    ],
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+     "shape": [
+      30
+     ]
+    },
+    "place": [
+     "compile_animation_data",
+     "compile_animation_data",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal",
+     "play_internal",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal",
+     "play_internal"
+    ],
+    "role": [
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original"
+    ],
+    "value": {
+     "f64le": "AAAAAAAA8D8AAAAAAADwPwEAAAAAANA/AQAAAAAA0D+KiIiIiIi4P4qIiIiIiLg/V1VVVVVVrT9XVVVVVVWtP2hmZmZmZqg/aGZmZmZmqD+oqqqqqiqnP6iqqqqqKqc/uru7u7vbpj+6u7u7u9umP7y7u7u724Y/vLu7u7vbhj+wu7u7u9tmP7C7u7u722Y/AAAAAIBsoT8AAAAAgGyhPxERERExbKU/ERERETFspT9WVVVVHWymP1ZVVVUdbKY/ZmZmZhispj9mZmZmGKymP6qqqioXvKY/qqqqKhe8pj+oqqoqF7yGP6iqqioXvIY/",
+     "shape": [
+      30
+     ]
+    }
+   },
+   "frames": 12,
+   "items": [
+    [
+     "wait",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ],
+    [
+     "play",
+     {
+      "f64le": "mpmZmZmZyT8=",
+      "shape": [
+       1
+      ]
+     }
+    ]
+   ],
+   "name": "mutual: place_a from the member's opacity, fade_a from its x, over a wait and a play of another object",
+   "state": {
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEAAAAAAAAAQQAAAAAAAABRAAAAAAAAAGEAAAAAAAAAYQAAAAAAAABxAAAAAAAAAIEAAAAAAAAAiQAAAAAAAACRAAAAAAAAAJkAAAAAAAAAoQA==",
+     "shape": [
+      14
+     ]
+    },
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPw==",
+     "shape": [
+      14
+     ]
+    },
+    "objects": {
+     "a": {
+      "f64le": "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",
+      "shape": [
+       14,
+       15
+      ]
+     }
+    },
+    "phase": [
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "frame",
+     "after"
+    ]
+   },
+   "writes": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAQAAAAAAAAPA/AAAAAAAACEAAAAAAAADwPwAAAAAAABBAAAAAAAAA8D8AAAAAAAAUQAAAAAAAAPA/AAAAAAAAGEAAAAAAAADwPwAAAAAAABxAAAAAAAAA8D8AAAAAAAAgQAAAAAAAAPA/AAAAAAAAIkAAAAAAAADwPwAAAAAAACRAAAAAAAAA8D8AAAAAAAAmQAAAAAAAAPA/",
+    "shape": [
+     12,
+     2
+    ]
+   }
   }
  ],
  "columns": [
