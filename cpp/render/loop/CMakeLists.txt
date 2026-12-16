@@ -29,7 +29,7 @@ set(_pld_loop_model_shards 16)
 # budget, then seeded walks to the end, the seeds printed), reported bounded, asserting coverage in place of closure:
 # every transition kind its release run takes (tests/model_kinds.txt), every named witness, every class of end. ASan is
 # there for memory errors in the code a world executes, not for depth. The exhaustive ASan run stays a hand run on
-# palladion-eng1 (the binary per shard without PLD_LOOP_MODEL_COVERAGE), required at a head offered for landing that
+# palladion-eng3 (the binary per shard without PLD_LOOP_MODEL_COVERAGE), required at a head offered for landing that
 # changes the core or the model. Each shard's cap, from times measured on palladion-eng1 (16 vCPUs, unloaded, the
 # preset's 8 ctest jobs) at 3c547b5a6 with 12 shards: release 84 s whole, the slowest shard 58 s; exhaustive ASan 872 s
 # whole, the slowest shard 595 s. COVERAGE_TIMES_NOTE
@@ -46,6 +46,9 @@ foreach(i RANGE ${_pld_loop_last_shard})
   set(_pld_loop_env GTEST_TOTAL_SHARDS=${_pld_loop_model_shards} GTEST_SHARD_INDEX=${i} ${_pld_loop_shard_env})
   set_tests_properties(pld_loop_model_test_shard_${i} PROPERTIES
     ENVIRONMENT "${_pld_loop_env}"
+    # The shards run the selection the cover check proves: the whole suite, and the model itself (no inherited filter,
+    # no manifest-only run, no leftover bound or manifest write from a hand run).
+    ENVIRONMENT_MODIFICATION "GTEST_FILTER=unset:;PLD_LOOP_SHARD_MANIFEST=unset:;PLD_LOOP_MODEL_STATES=unset:;PLD_LOOP_MODEL_LONG=unset:;PLD_LOOP_MODEL_KINDS_WRITE=unset:"
     TIMEOUT ${_pld_loop_shard_timeout})
 endforeach()
 add_test(NAME pld_loop_model_shards_cover

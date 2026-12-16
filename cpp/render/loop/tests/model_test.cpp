@@ -86,28 +86,44 @@ void expectClosed(const Result& r, bool closesOnlyLong) {
 void expectComplete(const Result& r) { expectClosed(r, false); }
 
 // The kinds manifest (tests/model_kinds.txt: a world's name, a tab, the transition kinds its exhaustive release run
-// takes). The release unit run checks each world's kinds equal its line (a change that moves them regenerates the
-// manifest: PLD_LOOP_MODEL_KINDS_WRITE=<file> appends every world's line there instead); the coverage run checks it
-// took every one of them. Mutants and runs at another bound (PLD_LOOP_MODEL_STATES, the long job) are not checked.
-std::map<std::string, std::set<std::uint32_t>>& kindsManifest() {
-  static std::map<std::string, std::set<std::uint32_t>> m = [] {
-    std::map<std::string, std::set<std::uint32_t>> out;
+// takes, a tab, the classes of end it reaches, '|'-separated). The release unit run checks each world's kinds and ends
+// equal its line (a change that moves them regenerates the manifest: PLD_LOOP_MODEL_KINDS_WRITE=<file> appends every
+// world's line there instead); the coverage run checks it took every kind and reached every end. Mutants and release
+// runs at another bound (PLD_LOOP_MODEL_STATES, the long job) are not checked; the coverage run always is.
+struct Coverage {
+  std::set<std::uint32_t> kinds;
+  std::set<std::string> ends;
+};
+std::map<std::string, Coverage>& kindsManifest() {
+  static std::map<std::string, Coverage> m = [] {
+    std::map<std::string, Coverage> out;
     std::FILE* f = std::fopen(PLD_LOOP_MODEL_KINDS, "r");
     if (!f) return out;
-    char line[4096];
+    char line[8192];
     while (std::fgets(line, sizeof line, f)) {
-      const std::string l(line);
-      const std::size_t tab = l.find('\t');
-      if (tab == std::string::npos) continue;
-      std::set<std::uint32_t>& k = out[l.substr(0, tab)];
-      const char* c = l.c_str() + tab + 1;
-      while (*c) {
-        char* end = nullptr;
-        const unsigned long v = std::strtoul(c, &end, 10);
-        if (end == c) break;
-        k.insert(std::uint32_t(v));
-        c = *end ? end + 1 : end;
+      std::string l(line);
+      while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+      if (l.empty()) continue;
+      // A malformed line (no kinds, no ends, a token that is not a number) is no line: its world then fails as missing.
+      const std::size_t tab = l.find('\t'), tab2 = l.find('\t', tab == std::string::npos ? tab : tab + 1);
+      if (tab == std::string::npos || tab2 == std::string::npos) continue;
+      Coverage c;
+      bool good = true;
+      std::size_t at = tab + 1;
+      while (at < tab2) {
+        const std::size_t comma = std::min(l.find(',', at), tab2);
+        const std::string tok = l.substr(at, comma - at);
+        if (tok.empty() || tok.find_first_not_of("0123456789") != std::string::npos) good = false;
+        else c.kinds.insert(std::uint32_t(std::stoul(tok)));
+        at = comma + 1;
+        if (comma < tab2 && at == tab2) break;  // the trailing comma
       }
+      for (std::size_t e = tab2 + 1; e <= l.size();) {
+        const std::size_t bar = std::min(l.find('|', e), l.size());
+        if (bar > e) c.ends.insert(l.substr(e, bar - e));
+        e = bar + 1;
+      }
+      if (good && !c.kinds.empty() && !c.ends.empty()) out[l.substr(0, tab)] = std::move(c);
     }
     std::fclose(f);
     return out;
@@ -115,30 +131,40 @@ std::map<std::string, std::set<std::uint32_t>>& kindsManifest() {
   return m;
 }
 void checkKinds(const WorldConfig& w, const Result& r) {
-  if (w.core.mutation != Mutation::None || longRun() || std::getenv("PLD_LOOP_MODEL_STATES") || !r.ok) return;
-  if (const char* out = std::getenv("PLD_LOOP_MODEL_KINDS_WRITE")) {
-    if (coverageRun()) return;
-    std::FILE* f = std::fopen(out, "a");
-    ASSERT_NE(f, nullptr) << out;
-    std::string l = w.name + "\t";
-    for (std::uint32_t k : r.kinds) l += std::to_string(k) + ",";
-    l += "\n";
-    std::fputs(l.c_str(), f);
-    std::fclose(f);
-    return;
+  if (w.core.mutation != Mutation::None || !r.ok) return;
+  if (!coverageRun()) {
+    if (longRun() || std::getenv("PLD_LOOP_MODEL_STATES")) return;
+    if (const char* out = std::getenv("PLD_LOOP_MODEL_KINDS_WRITE")) {
+      std::FILE* f = std::fopen(out, "a");
+      ASSERT_NE(f, nullptr) << out;
+      std::string l = w.name + "\t";
+      for (std::uint32_t k : r.kinds) l += std::to_string(k) + ",";
+      l += "\t";
+      bool first = true;
+      for (const std::string& e : r.witness.ends) l += (first ? "" : "|") + e, first = false;
+      l += "\n";
+      std::fputs(l.c_str(), f);
+      std::fclose(f);
+      return;
+    }
   }
   const auto it = kindsManifest().find(w.name);
-  ASSERT_NE(it, kindsManifest().end()) << w.name << " has no line in the kinds manifest (" << PLD_LOOP_MODEL_KINDS
+  ASSERT_NE(it, kindsManifest().end()) << w.name << " has no well-formed line in the kinds manifest ("
+                                        << PLD_LOOP_MODEL_KINDS
                                         << "): regenerate it with PLD_LOOP_MODEL_KINDS_WRITE from a release unit run";
   if (coverageRun()) {
     std::string missed;
-    for (std::uint32_t k : it->second)
+    for (std::uint32_t k : it->second.kinds)
       if (!r.kinds.count(k)) missed += " " + std::to_string(k);
-    EXPECT_TRUE(missed.empty()) << w.name << ": the coverage run's budget missed transition kinds its release run "
-                                << "takes:" << missed << " (raise its coverageStates or coverageWalks)";
+    for (const std::string& e : it->second.ends)
+      if (!r.witness.ends.count(e)) missed += " end{" + e + "}";
+    EXPECT_TRUE(missed.empty()) << w.name << ": the coverage run's budget missed transition kinds or ends its release "
+                                << "run takes:" << missed << " (raise its coverageStates or coverageWalks)";
   } else {
-    EXPECT_EQ(r.kinds, it->second) << w.name << ": its release run's transition kinds moved: regenerate the manifest "
-                                   << "with PLD_LOOP_MODEL_KINDS_WRITE";
+    EXPECT_EQ(r.kinds, it->second.kinds) << w.name << ": its release run's transition kinds moved: regenerate the "
+                                         << "manifest with PLD_LOOP_MODEL_KINDS_WRITE";
+    EXPECT_EQ(r.witness.ends, it->second.ends) << w.name << ": its release run's ends moved: regenerate the manifest "
+                                               << "with PLD_LOOP_MODEL_KINDS_WRITE";
   }
 }
 
@@ -187,16 +213,19 @@ void coverageBudget(WorldConfig& w) {
   if (!w.coverageWalks) w.coverageWalks = it->second.second;
 }
 
-// Runs a world and reports it: its states, depth, whether the space closed, its end states.
-Result run(const WorldConfig& world) {
+// Runs a world (from the end of a walk, when given one) and reports it: its states, depth, whether the space closed,
+// its end states. Every world goes through here: the coverage budget is looked up and the manifest checked.
+Result run(const WorldConfig& world, const std::vector<Action>& prefix = {}) {
   WorldConfig w = world;
   coverageBudget(w);
-  Result r = explore(w);
+  Result r = explore(w, prefix);
   checkKinds(w, r);
-  std::printf("[model] %-34s states %8llu transitions %9llu finals %6llu depth %4llu %s  ends:", w.name.c_str(),
+  std::printf("[model] %-34s states %8llu transitions %9llu finals %6llu depth %4llu %s", w.name.c_str(),
               static_cast<unsigned long long>(r.unique), static_cast<unsigned long long>(r.states),
               static_cast<unsigned long long>(r.finals), static_cast<unsigned long long>(r.maxDepth),
               r.complete ? "closed" : "BOUNDED");
+  if (!prefix.empty()) std::printf(" (after a walk of %zu)", prefix.size());
+  std::printf("  ends:");
   for (const std::string& e : r.witness.ends) std::printf(" {%s}", e.c_str());
   if (r.walks) std::printf("  (coverage: walks seeded 1..%u)", r.walks);
   std::printf("\n");
@@ -1369,12 +1398,7 @@ TEST(NamedCase, MasterCreditWaitUnderEdit) {
     ASSERT_TRUE(prefix) << "the walk did not reach a producer in credit wait under a waiting winner";
     w.name += "/from-credit-wait";
     longWorld(w);
-    const Result r = explore(w, *prefix);
-    checkKinds(w, r);
-    std::printf("[model] %-34s states %8llu transitions %9llu finals %6llu depth %4llu %s (after a walk of %zu)\n",
-                w.name.c_str(), static_cast<unsigned long long>(r.unique), static_cast<unsigned long long>(r.states),
-                static_cast<unsigned long long>(r.finals), static_cast<unsigned long long>(r.maxDepth),
-                r.complete ? "closed" : "BOUNDED", prefix->size());
+    const Result r = run(w, *prefix);
     ASSERT_TRUE(r.ok) << r.violation;
     expectClosed(r, true);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
@@ -1498,12 +1522,7 @@ TEST(NamedCase, WinnerReadsSubmittedSiblingKeepClean) {
   // From the window, every interleaving to a bound (bounded by design: three jobs do not close in minutes).
   w.name += "/from-window (bounded by design)";
   w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
-  const Result r = explore(w, *prefix);
-    checkKinds(w, r);
-  std::printf("[model] %-34s states %8llu transitions %9llu finals %6llu depth %4llu %s (after a walk of %zu)\n",
-              w.name.c_str(), static_cast<unsigned long long>(r.unique), static_cast<unsigned long long>(r.states),
-              static_cast<unsigned long long>(r.finals), static_cast<unsigned long long>(r.maxDepth),
-              r.complete ? "closed" : "BOUNDED", prefix->size());
+  const Result r = run(w, *prefix);
   ASSERT_TRUE(r.ok) << r.violation;
   EXPECT_GT(r.witness.siblingWaits, 0u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});

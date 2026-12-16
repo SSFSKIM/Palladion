@@ -2421,7 +2421,7 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
     if (coverage) rootCore.emplace(n->core), rootWorld.emplace(n->world);
     stack.push_back(std::move(n));
   }
-  res.complete = true;
+  bool closed = true;  // set on the result only when the traversal ends: a failed run is never reported closed
   const auto traceOf = [&](const Action& last) {
     std::vector<Action> t = prefix;  // a run from a walk replays the walk first
     for (std::size_t i = 1; i < stack.size(); ++i) t.push_back(stack[i]->via);
@@ -2470,13 +2470,13 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
       return res;
     }
     if (depth >= config.maxDepth || res.states >= maxStates) {
-      if (!child->acts.empty()) res.complete = false;
+      if (!child->acts.empty()) closed = false;
       continue;
     }
     if (!child->acts.empty()) stack.push_back(std::move(child));
   }
+  res.complete = closed && !coverage;  // under coverage a budget, never a closure
   if (coverage) {
-    res.complete = false;  // a budget, never a closure
     walks(config, prefix, *rootCore, *rootWorld, config.coverageWalks ? config.coverageWalks : coverageWalks(), res);
   }
   return res;
