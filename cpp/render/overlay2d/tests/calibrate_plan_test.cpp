@@ -473,6 +473,21 @@ TEST(Overlay2dCalibratePlan, TheArtifactsStandingIsReadAlikeAndOnlyCalibratedOff
     EXPECT_NE(held.provenance, graph::Cost::Provenance::Calibrated) << c.name;
     std::remove(path.c_str());
   }
+  {  // a failed battery's clearance (N3's refusal-only, after a quiet after-read): a refused verdict the job recorded is
+     // pending (4) until it is exposed as refused (3); a passing one is never released by it and stays pending (4)
+    std::string e;
+    const std::string refused = write_sitting("refusal-only-refused", specs, points, &row.envelope, "not measured");
+    EXPECT_EQ(check::calibration_status(refused).state, S::Pending) << check::calibration_status(refused).line();
+    EXPECT_TRUE(check::clear_calibration_guard(refused, false, &e, true)) << e;
+    EXPECT_EQ(check::calibration_status(refused).state, S::Refused) << check::calibration_status(refused).line();
+    EXPECT_EQ(run_status(refused).exit, int(S::Refused));
+    const std::string passed = write_sitting("refusal-only-passed", specs, points, &row.envelope, "");
+    EXPECT_FALSE(check::clear_calibration_guard(passed, false, &e, true)) << "a passing verdict is never released";
+    EXPECT_EQ(check::calibration_status(passed).state, S::Pending) << check::calibration_status(passed).line();
+    EXPECT_EQ(run_status(passed).exit, int(S::Pending));
+    std::remove(refused.c_str());
+    std::remove(passed.c_str());
+  }
   {  // check.sh's AFTER refusal, appended past the verdict (the guard reads after the timed battery, even a failed
      // one): refused (3) through both readers, and the refit never fits it (exit 3)
     const std::string path = write_sitting("owed-then-refused", specs, points, &row.envelope, "");

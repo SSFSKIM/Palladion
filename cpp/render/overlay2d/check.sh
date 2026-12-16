@@ -286,9 +286,16 @@ guard_clear() {
   local art=$1 battery=$2 gc
   if [[ ! -s $art ]] || ! grep -q '^end points=' "$art"; then return 0; fi  # nothing sealed; the job names it below
   if ((battery != 0)); then
-    # A failed battery: a passing verdict it wrote stays uncleared (pending). N3's refusal-only clearance of a verified
-    # negative verdict, when it lands, is called here.
-    echo "n4-2d: the sitting's artifact stays uncleared (pending): the timed battery exited $battery"
+    # A failed battery: N3's refusal-only clearance (never a plain one) exposes a refused verdict this job recorded, and
+    # never releases a passing one, which stays uncleared (pending); the job fails either way.
+    local standing=0 status
+    if "$bin/graph-calibrate-refit" --guard-clear --refusal-only "$art" > /dev/null 2>&1; then
+      echo "n4-2d: the timed battery exited $battery; its refused verdict is exposed (refused-only clearance)"
+    else
+      echo "n4-2d: the sitting's artifact stays uncleared (pending): the timed battery exited $battery"
+    fi
+    status=$("$bin/graph-calibrate-refit" --status "$art" 2>&1) || standing=$?
+    echo "n4-2d: the sitting's artifact standing (graph-calibrate-refit --status): exit $standing; $status"
     return 0
   fi
   if gc=$("$bin/graph-calibrate-refit" --guard-clear "$art" 2>&1); then

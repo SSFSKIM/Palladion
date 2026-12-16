@@ -771,6 +771,9 @@ void sweep(bool timed) {
         std::printf("{\"calibrate\": \"artifact_status\", \"line\": \"%s\"}\n", s.line().c_str());
         EXPECT_NE(s.state, check::CalibrationState::Calibrated) << "a sitting's own artifact never reads Calibrated: the chain is owed";
       }
+      // A measured sitting whose verdict refused fails (its battery exits non-zero, so check.sh's quiet after-read takes
+      // N3's refusal-only clearance, exposing the refusal as refused, 3).
+      if (measured) EXPECT_EQ(sweep_failure, "") << "the sitting's sweep verdict refused";
     }
   }
   pairs();
