@@ -1061,7 +1061,9 @@ TEST(Overlay2dCalibratePlan, TheBoundarySittingRefitsARowFromEachArtifact) {
     }
     EXPECT_EQ(t.out.find("static const graph::Cost apple{"), std::string::npos) << "no fused row from this sitting";
     // The bracket line: each row's own B and the pooled one (the synthetic sitting's B, 6 us, read alike by both).
-    EXPECT_NE(t.out.find("{\"refit\": \"bracket\", \"simple_B_ns\": 6000, \"complex_B_ns\": 6000, \"pooled_B_ns\": 6000"),
+    EXPECT_NE(t.out.find("{\"refit\": \"bracket\", \"empty_bracket_ns\": 6000,"), std::string::npos) << t.out;
+    EXPECT_NE(t.out.find("\"pooled_B_ns\": 6000, \"pooled_source\": \"(i) the empty-bracket median\", \"simple_B_ns\": 6000, "
+                         "\"simple_off_pooled_ns\": 0, \"complex_B_ns\": 6000, \"complex_off_pooled_ns\": 0"),
               std::string::npos)
         << t.out;
   }

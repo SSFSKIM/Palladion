@@ -227,7 +227,9 @@ inline std::vector<CalPoint> calibration_plan() {
       // The complex list's groups against its words: shallow complex groups (crossing at n 2, few words a group), at
       // both widths; and its depth commands against its depth words (stripes under translucent fills).
       {"crossing_full", 2, 64, 1024, 32, k3},
+      {"crossing_full", 2, 16, 1024, 32, k3},
       {"crossing_full", 2, 8, 1024, 32, k3},
+      {"crossing_full", 2, 64, 4096, 64, big},
       {"stripes", 4, 64, 256, 16, k3, false, 28},
       {"stripes", 16, 8, 128, 16, k3, false, 32},
       // Groups nearly alone with a command in every tile: few words a group (a covered column's 2 a tile).

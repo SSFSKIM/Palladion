@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -138,61 +139,93 @@ inline void print_commands_line(const std::string& prefix, const std::string& ro
   std::fflush(stdout);
 }
 
-/// The sitting's B pooled over both list rows, as N3's rule reads it over one fit's points (calibrate.h: B =
-/// min((i), every qualifying (ii)), floored at 0), here over both rows' together: (i) the empty-bracket median of the
+/// The sitting's B pooled over both list rows by N3's rule (calibrate.h: B = min((i), every qualifying (ii)), floored at
+/// 0; pooled by the same min, never an average), over both rows' points together: (i) the empty-bracket median of the
 /// growing points of the fewest units a chunk across both rows, their samples together; (ii) every intercept either fit
-/// read, qualifying where its standard error is under a quarter of the pooled (i). A lane-side diagnostic until N3's
-/// CalibrationSpec takes a given B (the coordinator's ask): each row is still fitted against its own B.
+/// read, qualifying where its standard error is under a quarter of the pooled (i). A lane-side diagnostic until N3's v4
+/// takes a given B (whose B reads (i) alone, an intercept being B plus its template's run cost): each row is still
+/// fitted against its own B.
 struct PooledBracket {
-  std::optional<std::uint64_t> pooled_ns;  // none where no growing point holds an empty sample
+  std::optional<std::uint64_t> empty_ns;  // (i), none where no growing point holds an empty sample
+  std::string empty_shapes;               // the growing shapes (i) is read from, each with its row
+  std::size_t empty_samples = 0;
+  std::optional<std::uint64_t> pooled_ns;
   std::string source;
+  std::string intercepts;  // every (ii) as a JSON array: row, shape, pass, ns, se, qualified against the pooled (i)
 };
 inline PooledBracket pooled_bracket(std::span<const graph::check::SweepPoint> simple,
                                     std::span<const graph::check::SweepPoint> complex,
                                     const graph::check::CostCalibration& simple_fit,
                                     const graph::check::CostCalibration& complex_fit) {
   PooledBracket out;
+  const std::pair<const char*, std::span<const graph::check::SweepPoint>> rows[] = {{"simple", simple}, {"complex", complex}};
   std::uint64_t fewest = ~0ull;
-  for (const auto* pts : {&simple, &complex})
-    for (const graph::check::SweepPoint& p : *pts)
+  for (const auto& [_, pts] : rows)
+    for (const graph::check::SweepPoint& p : pts)
       if (p.growing && p.chunk_units) fewest = std::min(fewest, p.chunk_units);
   std::vector<std::uint64_t> empty;
-  for (const auto* pts : {&simple, &complex})
-    for (const graph::check::SweepPoint& p : *pts)
-      if (p.growing && p.chunk_units == fewest) empty.insert(empty.end(), p.empty_samples_ns.begin(), p.empty_samples_ns.end());
-  const std::optional<std::uint64_t> i_ps =
-      empty.empty() ? std::nullopt : std::optional<std::uint64_t>(graph::check::median_of_ns(empty));  // ps
-  if (!i_ps) return out;
-  const double i_ns = double(*i_ps) / 1000;
-  double b = i_ns;
-  out.source = "(i) the tiny shapes' empty-bracket median over both rows";
-  for (const graph::check::CostCalibration* f : {&simple_fit, &complex_fit})
-    for (const graph::check::BracketReading& r : f->intercepts)
-      if (r.se_ns >= 0 && r.se_ns < i_ns / 4 && r.intercept_ns < b)
-        b = r.intercept_ns, out.source = "(ii) the intercept of " + r.shape + " (sweep pass " + std::to_string(r.pass) + ")";
-  out.pooled_ns = std::uint64_t(std::max(0.0, b));
+  std::set<std::string> shapes;
+  for (const auto& [name, pts] : rows)
+    for (const graph::check::SweepPoint& p : pts)
+      if (p.growing && p.chunk_units == fewest && !p.empty_samples_ns.empty()) {
+        empty.insert(empty.end(), p.empty_samples_ns.begin(), p.empty_samples_ns.end());
+        shapes.insert(std::string(name) + ":" + p.shape);
+      }
+  for (const std::string& x : shapes) out.empty_shapes += (out.empty_shapes.empty() ? "" : ", ") + x;
+  out.empty_samples = empty.size();
+  if (empty.empty()) return out;
+  out.empty_ns = (graph::check::median_of_ns(empty) + 500) / 1000;  // ps to ns
+  const double i_ns = double(*out.empty_ns);
+  std::int64_t b = std::int64_t(*out.empty_ns);
+  out.source = "(i) the empty-bracket median";
+  const std::pair<const char*, const graph::check::CostCalibration*> fits[] = {{"simple", &simple_fit},
+                                                                               {"complex", &complex_fit}};
+  for (const auto& [name, f] : fits)
+    for (const graph::check::BracketReading& r : f->intercepts) {
+      const bool qualified = r.se_ns >= 0 && r.se_ns < i_ns / 4;
+      char item[384];
+      std::snprintf(item, sizeof item, "{\"row\": \"%s\", \"shape\": \"%s\", \"pass\": %u, \"ns\": %.1f, \"se_ns\": %.2f, "
+                    "\"qualified\": %s}", name, r.shape.c_str(), r.pass, r.intercept_ns, r.se_ns, qualified ? "true" : "false");
+      out.intercepts += (out.intercepts.empty() ? "" : ", ") + std::string(item);
+      if (qualified && std::llround(r.intercept_ns) < b)
+        b = std::llround(r.intercept_ns),
+        out.source = std::string("(ii) the intercept of ") + name + ":" + r.shape + " (sweep pass " + std::to_string(r.pass) + ")";
+    }
+  out.pooled_ns = std::uint64_t(std::max<std::int64_t>(0, b));
   return out;
 }
 
-/// The sitting's bracket line (the tending session's interim, 2026-12-16): each row's own B, the pooled B, their
-/// difference, and the preflight's empty-bracket spread (max less min of its samples; none where no preflight ran). A
-/// difference between the rows' B above that spread is a finding for N3 (one published B, two fitted).
+/// The sitting's bracket line (the coordinator's interim, 2026-12-16): the empty-bracket reading (i) on its own, every
+/// intercept (ii) by row and shape, the pooled B, and each row's own B against it; a row's B apart from the pooled B
+/// by more than the preflight's empty-bracket spread (max less min of its empty brackets; none where no preflight ran)
+/// is a printed finding, most likely the row's run cost showing through (ii).
 inline void print_bracket_line(const std::string& prefix, std::span<const graph::check::SweepPoint> simple,
                                std::span<const graph::check::SweepPoint> complex,
                                const graph::check::CostCalibration& simple_fit,
                                const graph::check::CostCalibration& complex_fit,
                                std::optional<std::uint64_t> preflight_empty_spread_ns) {
   const PooledBracket p = pooled_bracket(simple, complex, simple_fit, complex_fit);
-  const std::uint64_t bs = simple_fit.bracket_ns, bc = complex_fit.bracket_ns;
-  const std::uint64_t diff = bs > bc ? bs - bc : bc - bs;
-  const bool finding = preflight_empty_spread_ns && diff > *preflight_empty_spread_ns;
-  std::printf("{\"%s\": \"bracket\", \"simple_B_ns\": %llu, \"complex_B_ns\": %llu, \"pooled_B_ns\": %s, "
-              "\"pooled_source\": \"%s\", \"difference_ns\": %llu, \"preflight_empty_spread_ns\": %s, "
-              "\"finding\": %s, \"fitted_against\": \"each row's own B (N3's CalibrationSpec takes no given B yet)\"}\n",
-              prefix.c_str(), (unsigned long long)bs, (unsigned long long)bc,
-              p.pooled_ns ? std::to_string(*p.pooled_ns).c_str() : "null", p.source.c_str(), (unsigned long long)diff,
-              preflight_empty_spread_ns ? std::to_string(*preflight_empty_spread_ns).c_str() : "null",
-              finding ? "true" : "false");
+  const auto off = [&](std::uint64_t own) -> std::optional<std::uint64_t> {
+    if (!p.pooled_ns) return std::nullopt;
+    return own > *p.pooled_ns ? own - *p.pooled_ns : *p.pooled_ns - own;
+  };
+  const auto finding = [&](std::optional<std::uint64_t> d) {
+    return d && preflight_empty_spread_ns && *d > *preflight_empty_spread_ns;
+  };
+  const auto num = [](std::optional<std::uint64_t> v) { return v ? std::to_string(*v) : std::string("null"); };
+  const std::optional<std::uint64_t> ds = off(simple_fit.bracket_ns), dc = off(complex_fit.bracket_ns);
+  const bool any = finding(ds) || finding(dc);
+  std::printf("{\"%s\": \"bracket\", \"empty_bracket_ns\": %s, \"empty_bracket_samples\": %zu, "
+              "\"empty_bracket_shapes\": \"%s\", \"intercepts\": [%s], \"pooled_B_ns\": %s, \"pooled_source\": \"%s\", "
+              "\"simple_B_ns\": %llu, \"simple_off_pooled_ns\": %s, \"complex_B_ns\": %llu, \"complex_off_pooled_ns\": %s, "
+              "\"preflight_empty_spread_ns\": %s, \"finding\": %s%s, \"fitted_against\": \"each row's own B (a given B "
+              "lands with N3's v4)\"}\n",
+              prefix.c_str(), num(p.empty_ns).c_str(), p.empty_samples, p.empty_shapes.c_str(), p.intercepts.c_str(),
+              num(p.pooled_ns).c_str(), p.source.c_str(), (unsigned long long)simple_fit.bracket_ns, num(ds).c_str(),
+              (unsigned long long)complex_fit.bracket_ns, num(dc).c_str(), num(preflight_empty_spread_ns).c_str(),
+              any ? "true" : "false",
+              any ? ", \"finding_reads\": \"a row's B apart from the pooled B past the empty-bracket spread: most likely "
+                    "run cost showing through (ii)\"" : "");
   std::fflush(stdout);
 }
 
