@@ -124,8 +124,10 @@ class Samples:
 
 # scene -> its samples, until the compile that plays them takes them (the interim hand-over)
 _SAMPLES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
-_RECORDING = threading.local()  # .scene: the scene `record` compiles, whose bakes run; .evaluation: what serves
-_PLAIN = threading.local()  # .scene: the scene compiled with its bakes emitting nothing (`_without_bakes`)
+_RECORDING = threading.local()  # .scene: the scene `record` compiles, whose bakes run; .evaluation: what serves;
+# .compiled: the compile without the bakes, completed (`_Compiled`), whose facts every read of the loop is judged by
+_PLAIN = threading.local()  # .scene: the scene compiled with its bakes emitting nothing (`_without_bakes`);
+# .compiler: that compile's compiler, from its emit phase (`emit`)
 _PLAYED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # scene -> the samples its last compile played
 _FORCED = threading.local()  # .scenes: scenes a test makes bake scenes whatever traces (`forced`)
 
@@ -149,26 +151,27 @@ def record(scene) -> Samples:
     evaluated (`_Evaluation`), once, and the loop serves the value from it (`_Working.serve`).
     This is the interim form of the root `I1` exception for the bake ("as the finished package
     evaluates it, verified at build": `verify`); the stage's read table, under Y, replaces it."""
-    wire, nodes = _without_bakes(scene)
-    evaluation = _Evaluation(wire, _stem(scene), nodes)
-    _RECORDING.scene, _RECORDING.evaluation = scene, evaluation
+    compiled = _without_bakes(scene)
+    evaluation = _Evaluation(compiled.wire, _stem(scene), compiled.order)
+    _RECORDING.scene, _RECORDING.evaluation, _RECORDING.compiled = scene, evaluation, compiled
     try:
         scene.to_wire()
     except _Recorded as r:
         return r.samples
     finally:
-        _RECORDING.scene = _RECORDING.evaluation = None
+        _RECORDING.scene = _RECORDING.evaluation = _RECORDING.compiled = None
         evaluation.close()
     raise UpdaterRefused(f"the scene {_stem(scene)} has no Python stepped bake: every updater traces, or it has none")
 
 
-def _without_bakes(scene) -> tuple[bytes, list]:
-    """The scene's wire with every bake emitting nothing (its properties get no clips from
-    it), compiled before any step or `Do` runs: the package `record` serves animated values
-    from; and the nodes it emits, in the package's order (the tree as the compile emits it,
-    after what the compile adds at its end: the trackers its reads need, the camera's view
-    group, which takes the root's children under it). A scene that does not bake compiles as
-    it always does.
+def _without_bakes(scene) -> "_Compiled":
+    """The scene compiled with every bake emitting nothing (its properties get no clips from
+    it), before any step or `Do` runs: the package `record` serves animated values from, as
+    the completed compile (`_Compiled`): its wire; the nodes it emits, in the package's order
+    (the tree as the compile emits it, after what the compile adds at its end: the trackers
+    its reads need, the camera's view group, which takes the root's children under it); and
+    the facts of every property it emits, taken before the compile rolls back. A scene that
+    does not bake compiles as it always does.
 
     The compile is a transaction at the hand-over, as a failed one is: what its hand-over
     adopted fresh (a layout container taking the members a posed call names) is let go once
@@ -177,30 +180,191 @@ def _without_bakes(scene) -> tuple[bytes, list]:
     the adoptions of a compile that returns)."""
     from palladion.core import scene as core_scene
 
-    order: list = []
+    got: list = []
     fresh = [it for it in scene._timeline_items()
              if getattr(it, "_adopt", None) is not None and getattr(it, "_adopted", None) is None]
     undo: list = []  # (item, its undo state) of each fresh adoption, read before the hand-over drops it
 
     def emitted(core, wire, node_index) -> None:
         if getattr(_PLAIN, "scene", None) is scene and core is getattr(scene, "core", None):
-            order[:] = _preorder(core.root)
+            got[:] = [_Compiled(wire, core, getattr(_PLAIN, "compiler", None))]
             undo[:] = [(it, {k: it.__dict__[k] for k in ("_members_before", "_layout_undo") if k in it.__dict__})
                        for it in fresh if getattr(it, "_adopted", None) is not None]
 
-    _PLAIN.scene = scene
+    _PLAIN.scene, _PLAIN.compiler = scene, None
     core_scene.WRITTEN_CHECKS.append(emitted)
     try:
         wire = scene.to_wire()
     finally:
-        _PLAIN.scene = None
+        _PLAIN.scene = _PLAIN.compiler = None
         core_scene.WRITTEN_CHECKS.remove(emitted)
     for it, state in undo:
         it.__dict__.update(state)
     errors = scene._let_go([it for it, _ in undo])
     if errors:
         raise RuntimeError(f"internal: letting go of what the compile without the bakes adopted raised {errors[0]!r}")
-    return wire, order
+    if not got or got[0].wire != wire:
+        raise RuntimeError("internal: the compile without the bakes returned a wire its emit did not write")
+    return got[0]
+
+
+class _Compiled:
+    """The compile without the bakes, completed (`_without_bakes`), as the package built from
+    its wire depends on it: taken as its wire is written, before the compile rolls back, so
+    after everything the compile adds at its end (presence's trackers and their steps, and a
+    `visible` that reads them; the freeze's holds; the camera's view group). `wire`; `order`,
+    the nodes it emits in the package's order; and of each node it emits, its parent there
+    (`parent`) and each property's clips and base (`fact`): what a step's read of that
+    property is judged by (`_Working`). Each clip is placed on the frames as the bake places
+    one (`_frames`), or, made by the compile after the solve, by the point its start is pinned
+    to (`_anchored`); one placed by neither is kept as the refusal that names it."""
+
+    def __init__(self, wire: bytes, core, compiler):
+        self.wire = wire
+        self.order = _preorder(core.root)
+        self._nodes = {id(n): n for n in self.order}
+        self._parents = {id(n): n.parent for n in self.order}
+        self._bases = {id(n): dict(n._props) for n in self.order}
+        self._clips: dict = {}  # (id(node), prop) -> [(frames, or the refusal of a clip not placed, clip)]
+        self._facts: dict = {}
+        self._animated: set = set()
+        self.placed = compiler is not None  # a compile that never reached the bake's emit (no bake) places none
+        if compiler is None:
+            return
+        for n in self.order:
+            for c in n.clips():
+                self._clips.setdefault((id(n), c.prop.name), []).append((_placed(compiler, core, c, n), c))
+        self._animated = {nid for nid, _ in self._clips}
+
+    def _holds(self, node) -> bool:
+        return self._nodes.get(id(node)) is node
+
+    def fact(self, node, prop: str):
+        """`prop` of `node` as the completed compile has it (`_Fact`); None for a node it does not
+        emit, or where it placed nothing."""
+        if not self.placed or not self._holds(node):
+            return None
+        key = (id(node), prop)
+        got = self._facts.get(key)
+        if got is None:
+            from palladion.core.nodes import UNSET
+
+            pid = node._prop(prop).pid
+            got = self._facts[key] = _fact_of(self._bases[id(node)].get(pid, UNSET[pid]),
+                                              tuple(self._clips.get(key, ())))
+        return got
+
+    def parent(self, node):
+        """`node`'s parent in the tree the compile emits (presence and the camera's view group may
+        put a node under another than the author's)."""
+        return self._parents[id(node)] if self._holds(node) else node.parent
+
+    def varies(self, node) -> bool:
+        """Whether a property of `node` has a clip, or a base that is an expression, in the compile."""
+        return id(node) in self._animated or any(_varies(v) for v in self._bases[id(node)].values())
+
+
+def _placed(compiler, core, c, node):
+    """Clip `c`'s first and last frame (`_frames`), else, for an interval the compile made after the
+    solve, by the point its start is pinned to (`_anchored`); else the refusal that names it."""
+    text = _clip_text(c, node)
+    try:
+        return _frames(compiler, c.interval, text)
+    except UpdaterRefused as e:
+        got = _anchored(compiler, core, c.interval, text)
+        if got is None:
+            return e
+        if _held_constant(c):  # presence's step: one value from its instant on, a set at once there
+            return got[0], got[0]
+        return got
+
+
+def _held_constant(c) -> bool:
+    """Whether clip `c` is a tween from a number to the same number (one value over its span)."""
+    if c.kind != "tween" or _varies(c.start) or _varies(c.end) or c.expr:
+        return False
+    try:
+        return tuple(np.ravel(np.asarray(c.start, dtype=float))) == tuple(np.ravel(np.asarray(c.end, dtype=float)))
+    except (TypeError, ValueError):
+        return False
+
+
+def _anchored(compiler, core, iv, text):
+    """The first and last frame of `iv`, an interval of a fixed whole number of frames whose start
+    the compile pins at a fixed offset of whole frames to the start or end of an interval the
+    bake places (presence's steps, at their item's edge); None for any other."""
+    from palladion.core import timing as T
+
+    f = core.frame
+    if not iv.min == iv.preferred == iv.max or iv.preferred % f:
+        return None
+    for k in core._constraints:
+        if k.b.target is not iv or k.b.kind != 1 or k.lo != k.hi or k.lo % f:
+            continue
+        a = k.a.target
+        if not isinstance(a, T.Interval) or a is iv or k.a.kind not in (1, 2):
+            continue
+        try:
+            span = _frames(compiler, a, text)
+        except UpdaterRefused:
+            return None
+        at = (span[0] if k.a.kind == 1 else span[1]) + k.lo // f
+        return at, at + iv.preferred // f
+    return None
+
+
+@dataclass(frozen=True)
+class _Fact:
+    """One property as a build depends on it (`_Compiled.fact`, else the live node's for a node
+    the compile without the bakes does not emit): `clips`, `(frames, clip)` of each clip that
+    writes it, `frames` its first and last frame or the refusal of a clip the bake cannot place;
+    `base`, its stored base; `reads`, `(node, prop)` of each node property the clips' and the
+    base's expressions read; `blocker`, the first thing they read that is not a node property
+    (a box, a world transform, a runtime input), or None; `timed`, whether they read the
+    scene's time; `step`, a step clip among the clips, or None."""
+
+    clips: tuple
+    base: object
+    reads: tuple
+    blocker: str | None
+    timed: bool
+    step: object = None
+
+
+def _fact_of(base, clips: tuple) -> _Fact:
+    from palladion.expr import Expr, leaves
+    from palladion.ir.schema_fb import ExprOp as Op
+
+    values: list = []
+    step = None
+    for _, c in clips:
+        if c.kind == "step" and step is None:
+            step = c
+        values += [c.start, c.end, c.rate, *c.expr]
+    values.append(base)
+    exprs = []
+    while values:
+        v = values.pop()
+        if isinstance(v, Expr):
+            exprs.append(v)
+        elif isinstance(v, (tuple, list)):
+            values.extend(v)
+    reads: list = []
+    blocker, timed = None, False
+    for e in exprs:
+        for leaf in leaves(e):
+            if leaf.op == Op.Time:
+                timed = True
+            elif leaf.op == Op.RuntimeInput:
+                blocker = blocker or "a runtime input"
+            elif leaf.op == Op.Read:
+                t = leaf.owner
+                if getattr(t, "channel", None) == "property" and t.node is not None:
+                    reads.append((t.node, _prop_name(t.node, t.property)))
+                elif blocker is None:
+                    where = _node_text(t.node) if getattr(t, "node", None) is not None else "a node"
+                    blocker = f"the {str(t.channel).replace('_', ' ')} of {where}"
+    return _Fact(tuple(clips), base, tuple(reads), blocker, timed, step)
 
 
 def _preorder(root) -> list:
@@ -929,6 +1093,7 @@ def emit(compiler, handles) -> bool:
     if p is None:
         return False
     if p.plain:  # no step runs and no clip is written: the bakes' properties keep what the timeline writes
+        _PLAIN.compiler = compiler  # for the completed compile's facts (`_Compiled`)
         return True
     if p.recording:
         raise _Recorded(_Loop(compiler, p).run())
@@ -2125,14 +2290,17 @@ class _Reach:
     """A property's reach (`_Working._reach`): `keys`, `(id(node), prop) -> (node, prop)` of
     every property it is a function of, its own included; `clips`, `((first frame, last
     frame), clip, node)` of each of their clips; `blocker`, the first thing it reads that is
-    not a node property (a box, a world transform, a runtime input), or None."""
+    not a node property (a box, a world transform, a runtime input), or None; `timed`, whether it
+    reads the scene's time."""
 
     keys: dict
     clips: list
     blocker: str | None
+    timed: bool = False  # it reads the scene's time, which runs on between two frames
 
 
 DO = "do"  # the phase of a `Do`'s call, beside the schedule's (`schedule.PHASES`)
+_PAINT_OPACITY = ("fill_opacity", "stroke_opacity")  # a paint Manim's fade writes, which a node's opacity multiplies
 _BODY = (CALL_UPDATER, BODY_RESUME, DO)
 
 
@@ -2154,13 +2322,25 @@ class _Working:
     before the boundary's body (a finish's resume, the after-loop call) and the body's (a
     `Do`, an item's call) read the value just before the frame's instant ("left"), which is
     the frame's where nothing in the reach starts or is set at once there, else the frame
-    before's where nothing in the reach moves between the two. Every served read is logged
-    (`log`), for `verify` and for the loop's check that no bake writes into a served reach
-    (`_Loop.run`). Its successor is the stage's read table under Y, whose rows these are a
-    subset of."""
+    before's where nothing in the reach moves between the two, and the reach does not read
+    the scene's time, which runs on between them. Every served read is logged (`log`), for
+    `verify` and for the loop's check that no bake writes into a served reach (`_Loop.run`).
+    Its successor is the stage's read table under Y, whose rows these are a subset of.
 
-    def __init__(self, compiler):
+    **What a read is judged by** (`_fact`): a property no bake writes, by the completed
+    compile without the bakes (`_Compiled`): the clips the package has (presence's and the
+    freeze's among them) and the base it holds, so a reach is what the package's value of the
+    property depends on; a node that compile does not emit, by the live node. **Paint**: a
+    fill or stroke opacity is read as Manim's faded copy reports it: the node's own times the
+    opacity of the node and of each node above it in the tree the package draws (`_opacities`;
+    a fade writes the node's opacity, which multiplies what the node draws, where Manim's fade
+    writes the paint itself). Only a paint a bake writes under an opacity that varies is not
+    given (Manim's fade rewrites that paint in the frame, so the step's own value is not what
+    it reads)."""
+
+    def __init__(self, compiler, compiled=None):
         self.compiler = compiler
+        self.compiled = compiled  # the completed compile without the bakes (`_Compiled`), or None
         self.values: dict = {}  # (id(node), prop) -> components
         self.last: dict = {}  # (id(node), prop) -> the frame of the bake's last write of it
         self.after: dict = {}  # (id(node), prop) -> where that write stood among its frame's instants
@@ -2170,7 +2350,6 @@ class _Working:
         # at the instant (`AddUpdater(..., call_updater=True)`, `ResumeUpdating`) under Manim's clock
         self.side = BEFORE
         self.reader = None  # what the call running is, for a refusal of an order not known
-        self._first: dict = {}  # (id(node), prop) -> the first frame a clip other than the bake writes it
         self._spans: dict = {}  # (id(node), prop) -> the frames of each clip other than the bake's
         self._instants: dict = {}  # (id(node), prop) -> those frames, each clip's root child and the clip
         self.phase = FRAME  # the release's call site of the call running (`schedule.PHASES`, or `DO`)
@@ -2181,6 +2360,7 @@ class _Working:
         self.log: dict = {}  # (node position, prop, frame, phase, side) -> `Served`
         self.reads: dict = {}  # (id(node), prop) -> (node, prop, first frame served, reader, reach keys)
         self._reaches: dict = {}
+        self._live: dict = {}  # (id(node), prop) -> its `_Fact` from the live node
         self._asked = None
         self._sized = False
 
@@ -2189,6 +2369,22 @@ class _Working:
         self.values[key], self.last[key], self.after[key] = value, frame, self.side
 
     def read(self, node, prop: str):
+        got = self._read(node, prop)
+        if got is None or prop not in _PAINT_OPACITY:
+            return got
+        for n in self._opacities(node):
+            o = self._read(n, "opacity")
+            if o is None:
+                key = (id(node), prop)
+                if key in self.values:
+                    self.why[key] = (f"a fade changes the opacity of {_node_text(n)}, which multiplies the {prop} "
+                                     "an updater's step writes there, and Manim's fade rewrites that paint itself in "
+                                     "the frame, so the step's own value is not the one Manim reads")
+                return None
+            got = (got[0] * o[0], *got[1:])
+        return got
+
+    def _read(self, node, prop: str, live: bool = False):
         key = (id(node), prop)
         got = self.values.get(key)
         if got is not None:
@@ -2197,9 +2393,13 @@ class _Working:
                     self._instant_between(node, prop, last, self.after[key], self.frame, self.side):
                 return None
             return got
-        if self._first_clip(node, prop) <= self.frame:
-            return None
-        b = node.base(prop)
+        f = self._fact(node, prop, live)
+        for fr, _ in f.clips:
+            if isinstance(fr, Exception):  # a check that cannot read its frames does not pass
+                raise fr
+        if any(fr[0] <= self.frame for fr, _ in f.clips):
+            return None  # a clip writes it by this frame: it varies
+        b = f.base
         if type(b).__name__ == "FromCurrent":
             from palladion.core.nodes import UNSET
 
@@ -2214,9 +2414,64 @@ class _Working:
             out.append(float(c))
         return tuple(out)
 
+    def _opacities(self, node) -> list:
+        """`node` and each node above it in the tree the package draws that has an opacity: the
+        factors of what `node` paints, as Manim's faded copy reports them in its paint."""
+        from palladion.core.nodes import Prop
+
+        out, n = [], node
+        while n is not None:
+            if isinstance(getattr(type(n), "opacity", None), Prop):
+                out.append(n)
+            n = self.compiled.parent(n) if self.compiled is not None else n.parent
+        return out
+
+    def _fact(self, node, prop: str, live: bool = False) -> _Fact:
+        """`prop` of `node` as the completed compile without the bakes has it, else (or with
+        `live`) as the live node has it (the class's docstring). A property a bake writes is
+        `live`'s where its own clips are asked: the compile without the bakes may hold it with a
+        freeze the package, where the bake's clip is stepped, does not."""
+        got = None if self.compiled is None or live else self.compiled.fact(node, prop)
+        if got is not None:
+            return got
+        key = (id(node), prop)
+        got = self._live.get(key)
+        if got is None:
+            from palladion.core.nodes import UNSET
+
+            clips = []
+            for c in node.clips(prop):
+                try:
+                    fr = _frames(self.compiler, c.interval, _clip_text(c, node))
+                except UpdaterRefused as e:
+                    fr = e
+                clips.append((fr, c))
+            pid = node._prop(prop).pid
+            got = self._live[key] = _fact_of(node._props.get(pid, UNSET[pid]), tuple(clips))
+        return got
+
     def serve(self, node, prop: str):
         """`prop` of `node` as the package without the bakes evaluates it for the running call
-        (the class's docstring), or None, with the reason in `why`."""
+        (the class's docstring), or None, with the reason in `why`; a paint composed with the
+        opacities above it."""
+        if prop not in _PAINT_OPACITY:
+            return self._serve(node, prop)
+        key = (id(node), prop)
+        if key in self.values or key in self.written:
+            return None  # a bake writes it: `read`'s, or nothing
+        got = self._read(node, prop) or self._serve(node, prop)
+        if got is None:
+            return None
+        for n in self._opacities(node):
+            o = self._read(n, "opacity") or self._serve(n, "opacity")
+            if o is None:
+                why = self.why.get((id(n), "opacity"))
+                self.why[key] = f"it is drawn times the opacity of {_node_text(n)}" + (f", and {why}" if why else "")
+                return None
+            got = (got[0] * o[0], *got[1:])
+        return got
+
+    def _serve(self, node, prop: str):
         if self.evaluation is None:
             return None
         key = (id(node), prop)
@@ -2241,7 +2496,7 @@ class _Working:
             self.why[key] = f"its value follows {p} of {_node_text(n)}, which an updater's step writes"
             return None
         self._asked = key
-        at = self._at(reach.clips)
+        at = self._at(reach)
         if at is None:
             return None
         if not self._sized:  # the build, at the first value it gives
@@ -2260,9 +2515,11 @@ class _Working:
         self.reads.setdefault(key, (node, prop, self.frame, self.reader, reach.keys))
         return got
 
-    def _at(self, clips):
-        """The frame whose value at its start the running call reads, given the reach's clips
-        (`((first, last), clip, node)`), or None with the reason (the class's docstring)."""
+    def _at(self, reach: _Reach):
+        """The frame whose value at its start the running call reads, given the reach (its clips,
+        `((first, last), clip, node)`, and whether it reads the scene's time), or None with the
+        reason (the class's docstring)."""
+        clips = reach.clips
         k, phase = self.frame, self.phase
         starts = [(c, n) for (a, b), c, n in clips if a == k < b]
         instants = [(c, n) for (a, b), c, n in clips if a == b == k]
@@ -2290,6 +2547,10 @@ class _Working:
             return self._unserved(f"at frame {k} {_change_text(*moving[0])} ends and "
                                   f"{_change_text(*first, not starts)} changes it, and this call stands between "
                                   "the two")
+        if reach.timed:  # the time runs on from frame k - 1 to the instant: the value just before it is neither's
+            return self._unserved(f"it follows the scene's time, which runs on from frame {k - 1} to frame {k}, and "
+                                  f"{_change_text(*first, not starts)} changes it at frame {k}, so the value just "
+                                  "before that change is the value at neither frame")
         return k - 1
 
     def _unserved(self, why: str):
@@ -2297,53 +2558,35 @@ class _Working:
         return None
 
     def _reach(self, node, prop: str):
-        """What `prop` of `node` is a function of: its clips and base and, transitively, every
-        node property their expressions read (`_Reach`). A step clip is never in it: in a
-        scene with a Python stepped bake every updater bakes, and its clips are not written
-        while the loop runs."""
-        from palladion.expr import Expr, leaves
-        from palladion.ir.schema_fb import ExprOp as Op
-
+        """What `prop` of `node` is a function of, as the package depends on it (`_fact`): its
+        clips and base and, transitively, every node property their expressions read (`_Reach`).
+        A step clip is never in it: in a scene with a Python stepped bake every updater bakes,
+        and its clips are not written while the loop runs."""
         key = (id(node), prop)
         got = self._reaches.get(key)
         if got is not None:
             return got
         keys: dict = {}
         clips: list = []
-        blocker = None
+        blocker, timed = None, False
         stack = [(node, prop)]
         while stack:
             n, p = stack.pop()
             if (id(n), p) in keys:
                 continue
             keys[(id(n), p)] = (n, p)
-            values = []
-            for c in n.clips(p):
-                if c.kind == "step":
-                    raise RuntimeError(f"internal: {_clip_text(c, n)} is a step clip in the reach of a read the bake "
-                                       "serves, in a scene whose updaters all bake")
-                clips.append((_frames(self.compiler, c.interval, _clip_text(c, n)), c, n))
-                values += [c.start, c.end, c.rate, *c.expr]
-            values.append(n._props.get(n._prop(p).pid))
-            exprs = []
-            while values:
-                v = values.pop()
-                if isinstance(v, Expr):
-                    exprs.append(v)
-                elif isinstance(v, (tuple, list)):
-                    values.extend(v)
-            for e in exprs:
-                for leaf in leaves(e):
-                    if leaf.op == Op.RuntimeInput:
-                        blocker = blocker or "a runtime input"
-                    elif leaf.op == Op.Read:
-                        t = leaf.owner
-                        if getattr(t, "channel", None) == "property" and t.node is not None:
-                            stack.append((t.node, _prop_name(t.node, t.property)))
-                        elif blocker is None:
-                            where = _node_text(t.node) if getattr(t, "node", None) is not None else "a node"
-                            blocker = f"the {str(t.channel).replace('_', ' ')} of {where}"
-        got = self._reaches[key] = _Reach(keys, clips, blocker)
+            f = self._fact(n, p)
+            if f.step is not None:
+                raise RuntimeError(f"internal: {_clip_text(f.step, n)} is a step clip in the reach of a read the bake "
+                                   "serves, in a scene whose updaters all bake")
+            for fr, c in f.clips:
+                if isinstance(fr, Exception):  # a clip the bake cannot place on the frames
+                    raise fr
+                clips.append((fr, c, n))
+            blocker = blocker or f.blocker
+            timed = timed or f.timed
+            stack.extend(f.reads)
+        got = self._reaches[key] = _Reach(keys, clips, blocker, timed)
         return got
 
     def _written_between(self, node, prop: str, last: int, frame: int) -> bool:
@@ -2399,16 +2642,6 @@ class _Working:
             spans = self._spans[key] = [_frames(self.compiler, c.interval, _clip_text(c, node))
                                         for c in node.clips(prop)]
         return spans
-
-    def _first_clip(self, node, prop: str) -> float:
-        key = (id(node), prop)
-        got = self._first.get(key)
-        if got is None:
-            got = math.inf
-            for c in node.clips(prop):
-                got = min(got, _frames(self.compiler, c.interval, _clip_text(c, node))[0])
-            self._first[key] = got
-        return got
 
 
 def _run_frames(p: _Plan, i: int):
@@ -2481,7 +2714,7 @@ class _Loop:
 
     def __init__(self, compiler, p: _Plan):
         self.compiler, self.p = compiler, p
-        self.working = _Working(compiler)
+        self.working = _Working(compiler, getattr(_RECORDING, "compiled", None))
         self.builder = Builder(self.working, self._targets, p.handles)
         self.builder.per_frame = True
         self.plays: list = []
@@ -2497,8 +2730,10 @@ class _Loop:
         if w.evaluation is not None:
             order = w.evaluation.order
             w.positions = {id(n): (n, i) for i, n in enumerate(order)}
+            c = w.compiled
             w.evaluation.wanted = {i for i, n in enumerate(order)
-                                   if n.clips() or any(_varies(v) for v in n._props.values())}
+                                   if (c.varies(n) if c is not None else
+                                       n.clips() or any(_varies(v) for v in n._props.values()))}
 
     def run(self) -> Samples:
         p, sched = self.p, self.p.sched
@@ -2690,7 +2925,7 @@ class _Loop:
             break
         if k == f0:
             return
-        before = self.working.read(node, key[1])
+        before = self.working._read(node, key[1], live=True)  # its own value: not composed, its clips the package's
         if before is None:
             raise UpdaterRefused(f"{_updater_name(fn)} first writes {key[1]} of {_node_text(node)} at frame {k}, after "
                                  f"its window opens at frame {f0}, and a clip other than the bake writes the property "

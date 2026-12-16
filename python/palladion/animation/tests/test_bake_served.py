@@ -490,6 +490,174 @@ def test_the_remedy_for_a_call_on_a_plays_copy_builds(pld_ir, tmp_path):
     assert reads and all(r == 0.5 for r in reads)
 
 
+# -- the reach is the completed compile's, against the release ------------------------------------------------------
+#
+# The release's values: tests/parity/generators/m1b_served_release.py under Manim CE 0.20.1 at 10 fps, each call
+# Manim makes to the reading object's updater, in order (a wait or a play: the entry call (dt 0), the first frame's
+# (dt 0), one a frame, the after-loop call (dt 0)).
+
+RELEASE_PRESENCE = [False] * 12 + [True] * 12  # the dot on the scene's list: Wait(1), add(dot), Wait(1)
+RELEASE_TIME_LEFT_DO = 0.9999999999999999  # time + t in the code between the one-second wait and the play
+RELEASE_TIME_LEFT_AFTER_LOOP = 0.9999999999999999  # the wait's after-loop call, at the frame the play starts
+RELEASE_FADE = [  # (fill, stroke) of the square: set_fill(opacity=0.5), FadeOut, Wait(0.5); all linear, 1 s
+    (1.0, 1.0), (0.9500000000000001, 1.0), (0.9, 1.0), (0.85, 1.0), (0.8, 1.0), (0.75, 1.0), (0.7, 1.0),
+    (0.6499999999999999, 1.0), (0.6, 1.0), (0.55, 1.0), (0.5, 1.0),
+    (0.5, 1.0), (0.45, 0.9), (0.4, 0.8), (0.35, 0.7), (0.3, 0.6), (0.25, 0.5), (0.19999999999999996, 0.3999999999999999),
+    (0.14999999999999997, 0.29999999999999993), (0.09999999999999998, 0.19999999999999996),
+    (0.04999999999999999, 0.09999999999999998), (0.5, 1.0),
+    (0.5, 1.0), (0.5, 1.0), (0.5, 1.0), (0.5, 1.0), (0.5, 1.0), (0.5, 1.0), (0.5, 1.0),
+]
+
+
+def _presence_scene():
+    """A dot whose `visible` is an expression (true throughout), added between two waits; another object's
+    dt-updater reads whether it shows."""
+    from palladion import Add
+
+    k = ValueTracker(1.0, key="k")
+    dot, m = Dot(), Dot()
+    dot.node.key, m.node.key = "dot", "m"
+    dot.visible = k.get_value() > 0.5
+    seen = []
+
+    def look(mob, dt):
+        on = bool(dot.visible)
+        seen.append(on)
+        mob.set_x(1.0 if on else 0.0)
+
+    m.add_updater(look)
+    return _scene(m, k, timeline=Sequential(Wait(1.0), Add(dot), Wait(1.0))), seen
+
+
+def test_a_read_of_presence_follows_what_the_compile_generates_and_matches_the_release(pld_ir, tmp_path):
+    """The dot's presence is a tracker the compile generates at its end (presence), with its own steps: the read's
+    reach holds them, so the first wait's after-loop call, before the dot's introduction at that frame, sees it
+    absent, as the release does; the second wait's entry sees it."""
+    s, seen = _presence_scene()
+    got, _ = _built(pld_ir, s, tmp_path)
+    assert seen == RELEASE_PRESENCE
+    after = next(v for v in got.served if v.phase == AFTER_LOOP and v.frame == 10)
+    assert (after.side, after.at, after.value[0]) == ("left", 9, 0.0)
+
+
+def _time_left(clock: str, apart: bool = False):
+    """u = time() + t, t a tracker at 0 that a play starts to move right after a one-second wait; read by the code
+    between the wait and the play (a `Do`, on the default clock), or by a dt-updater (Manim's clock)."""
+    from palladion.expr import time
+
+    t = ValueTracker(0.0, key="t")
+    u = ValueTracker(time() + t.get_value(), key="u")
+    d = Dot()
+    d.node.key = "d"
+    seen = []
+    if clock == "exact":
+        d.add_updater(lambda m, dt: m.set_x(0.0))
+        between = [Do(lambda: seen.append(float(u.get_value())))] + ([Wait(0.1)] if apart else [])
+    else:
+        def look(m, dt):
+            seen.append(float(u.get_value()))
+            m.set_x(0.0)
+
+        d.add_updater(look)
+        between = [Wait(0.1)] if apart else []
+    tl = [Wait(1.0), *between, t.animate(run_time=1.0).set_value(1.0), Wait(0.5)]
+    return _scene(d, u, t, timeline=Sequential(*tl), clock=clock), seen
+
+
+@pytest.mark.parametrize("clock", ["exact", "manim"], ids=["a Do", "an after-loop call"])
+def test_a_read_of_time_where_a_change_starts_is_refused_not_taken_from_the_frame_before(pld_ir, clock):
+    """The time runs on between two frames, so the value just before a change at frame 10 is not frame 9's (0.9)
+    but time 1.0 with t before the change (the release: 0.9999999999999999). That value is no frame's, and the
+    read is refused by name."""
+    s, seen = _time_left(clock)
+    with bake.forced(s), pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .*reads value of "
+                                                              r"Tracker\['u'\], .*it follows the scene's time, "
+                                                              r"which runs on from frame 9 to frame 10, and the "
+                                                              r"animation of value of Tracker\['t'\] at .* changes "
+                                                              r"it at frame 10"):
+        bake.record(s)
+    assert 0.9 not in seen  # nothing read frame 9's value
+
+
+def test_the_remedy_for_a_read_of_time_at_a_change_builds_and_reads_the_releases_value(pld_ir, tmp_path):
+    """A frame between the read and the change: the code between the wait and the play reads time 1.0 and t 0,
+    the release's value (Manim's time is the sum of its frames' dt, so the last bit differs)."""
+    s, seen = _time_left("exact", apart=True)
+    got, _ = _built(pld_ir, s, tmp_path)
+    assert seen == [pytest.approx(RELEASE_TIME_LEFT_DO, abs=1e-12)]
+    s, seen = _time_left("manim", apart=True)
+    _built(pld_ir, s, tmp_path, "manim")
+    assert seen[11] == pytest.approx(RELEASE_TIME_LEFT_AFTER_LOOP, abs=1e-12)  # the first wait's after-loop call
+
+
+def _fade(group: bool):
+    """A square whose fill is set to 0.5 and which then fades out (alone, or as the member of an object that holds
+    it and that the fade takes), while another object's updater reads its fill and stroke opacity."""
+    from palladion import FadeOut, Square, VMobject
+    from palladion.rate import linear
+
+    a = Square().set_fill(opacity=1.0)
+    a.node.key = "a"
+    subject = a
+    if group:
+        subject = VMobject()
+        subject.add(a)
+        subject.node.key = "holder"
+    m = Dot()
+    m.node.key = "m"
+    seen = []
+
+    def look(mob, dt):
+        seen.append((float(a.get_fill_opacity()), float(a.get_stroke_opacity())))
+        mob.set_x(0.0)
+
+    m.add_updater(look)
+    tl = [a.animate(run_time=1.0, rate_func=linear).set_fill(opacity=0.5),
+          FadeOut(subject, run_time=1.0, rate_func=linear), Wait(0.5)]
+    return _scene(subject, m, timeline=Sequential(*tl)), seen
+
+
+@pytest.mark.parametrize("group", [False, True], ids=["the square faded", "the object holding it faded"])
+def test_a_paint_read_under_a_fade_composes_the_opacity_and_matches_the_release(pld_ir, tmp_path, group):
+    """A fade writes the node's opacity (or its holder's), which multiplies what the square paints; Manim's fade
+    writes the paint itself. A paint read composes the two, so halfway through the fade the fill reads 0.25 and
+    the stroke 0.5, as the release reads them, call by call."""
+    s, seen = _fade(group)
+    got, _ = _built(pld_ir, s, tmp_path)
+    assert len(seen) == len(RELEASE_FADE)
+    for k, (ours, theirs) in enumerate(zip(seen, RELEASE_FADE, strict=True)):
+        assert ours == pytest.approx(theirs, abs=1e-12), (k, ours, theirs)
+    assert seen[16] == (0.25, 0.5)  # halfway: the fade's fifth frame
+    assert {"opacity", "fill_opacity"} <= {v.prop for v in got.served}  # each factor served, and verified
+
+
+def test_a_paint_a_bake_writes_under_a_fade_is_not_given(frames):
+    """Where a bake writes the paint and an opacity above it varies, Manim's fade rewrites the paint itself in the
+    frame: the step's own value is not the one Manim reads, so the read is not given, and why is named."""
+    from palladion import Square
+
+    a = Square()
+    a.node.tween("opacity", to=(0.0,), during=_span(0, 10))
+    w = working(a.node, frame=5)
+    w.values[(id(a.node), "fill_opacity")], w.last[(id(a.node), "fill_opacity")] = (0.5,), 5
+    w.after[(id(a.node), "fill_opacity")] = bake.BEFORE
+    assert w.read(a.node, "fill_opacity") is None and w.serve(a.node, "fill_opacity") is None
+    assert "a fade changes the opacity of" in w.why[(id(a.node), "fill_opacity")]
+    assert w._read(a.node, "fill_opacity") == (0.5,)
+
+
+def test_the_reach_is_the_completed_compiles(pld_ir):
+    """What the loop judges a read by is the compile without the bakes as it ends: the dot's `visible` reads the
+    presence tracker the compile made (with its steps), which the loop's own compile has not made yet."""
+    s, _ = _presence_scene()
+    with bake.forced(s):
+        c = bake._without_bakes(s)
+    dot = next(n for n in c.order if getattr(n, "key", None) == "dot")
+    f = c.fact(dot, "visible")
+    steps = [fr for n, p in f.reads for fr, _ in c.fact(n, p).clips]
+    assert (10, 10) in steps  # the introduction, at the first wait's end
+
+
 # -- verify: the finished package against what was served ---------------------------------------------------------
 
 def test_a_package_that_evaluates_a_served_value_otherwise_fails_by_name(pld_ir, tmp_path):
@@ -666,8 +834,8 @@ def test_the_compile_without_the_bakes_runs_no_step_and_no_do(pld_ir, monkeypatc
     monkeypatch.setattr(bake.Builder, "call", lambda *a, **k: calls.append(a))
     monkeypatch.setattr(bake.Builder, "run_do", lambda *a, **k: calls.append(a))
     with bake.forced(s):
-        wire, nodes = bake._without_bakes(s)
-    assert isinstance(wire, bytes) and nodes and calls == [] and seen == []
+        c = bake._without_bakes(s)
+    assert isinstance(c.wire, bytes) and c.order and calls == [] and seen == []
 
 
 @pytest.mark.parametrize("clock", ["manim", "exact"])
@@ -697,7 +865,8 @@ def test_the_evaluations_nodes_are_the_nodes_the_compile_emitted_by_key(pld_ir, 
     """The package's nodes, in order, are the nodes the compile without the bakes emitted (the loop's
     `_Working.positions`): checked by key, and the evaluation's lines name them in that order."""
     s = cloud_sdk.make("manim")
-    wire, order = bake._without_bakes(s)
+    c = bake._without_bakes(s)
+    wire, order = c.wire, c.order
     (tmp_path / "plain.wire").write_bytes(wire)
     pkg = tmp_path / "plain.pldn"
     subprocess.run([pld_ir, "build", str(tmp_path / "plain.wire"), "-o", str(pkg)], check=True, capture_output=True)
