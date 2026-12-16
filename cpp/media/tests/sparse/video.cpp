@@ -422,9 +422,9 @@ TEST(SparseVideo, OnlyPitchedNv12SurvivesAcrossBufferEdits) {
     if (oracle) EXPECT_EQ(oracle->errorCount(),0u);
     oracle.reset();
     EXPECT_EQ(errors.load(),0u);
+    EXPECT_TRUE(tk::noErrors(*d));
     if (kernels) EXPECT_EQ(compared,11u);
     if (kernels && !HasFailure()) std::cout << (tk::executor() == "lavapipe" ? "dense N2" : "production RHI")
         << ": NV12 scatter equal fresh on " << compared << " requests after 3 cold starts, validated\n";
-    EXPECT_TRUE(tk::noErrors(*d));
 }
 }
