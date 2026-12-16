@@ -104,10 +104,18 @@ fn a_kern_is_a_space_of_its_length() {
         &[("B", 0.0, 0.0), (r"\lor", 0.6806, 0.0), ("E", 1.3194, 0.0)],
         0.003,
     );
-    // a kern in text
-    let t = drawn(r"\text{a\kern1em b}");
-    assert_eq!(t.len(), 2, "a and b");
-    assert!(near(t[1].x - t[0].x, 1.5, 0.003), "{} {}", t[0].x, t[1].x);
+    // a length that ends inside a run of text that is a script's nucleus
+    assert_glyphs(r"a\kern1em b^2", &[("a", 0.0, 0.0), ("b", 1.5286, 0.0), ("2", 1.9578, 0.4129)], 0.003);
+    // a kern in text: em is the font's in force, pt absolute; and in a paragraph box
+    let gap = |tex: &str| {
+        let t = drawn(tex);
+        assert_eq!(t.len(), 2, "{tex}: a and b");
+        t[1].x - t[0].x
+    };
+    assert!(near(gap(r"\text{a\kern1em b}"), 1.5, 0.003));
+    assert!(near(gap(r"\text{\Large a\kern1em b}"), 2.115, 0.003));
+    assert!(near(gap(r"\text{\Large a\kern10pt b}"), 1.705, 0.003));
+    assert!(near(gap(r"\text{\parbox{3cm}{a\kern1em b}}"), 1.5, 0.003));
     // a kern with no length the library reads is refused, not drawn as text
     let b = typeset_batch(&[Request::Math(r"a\kern x b")]);
     assert!(b.results[0].is_err(), "{:?}", b.results[0]);
@@ -183,6 +191,10 @@ fn a_braced_nucleus_is_one_box() {
     assert_glyphs(r"{p'}^2", &[("p", 0.0, 0.0), ("'", 0.5031, 0.4129), ("2", 0.7837, 0.5546)], 0.005);
     // the superscript after the subscript's box, not over it (owner strings: {p_e}^2)
     assert_glyphs(r"{p_e}^2", &[("p", 0.0, 0.0), ("e", 0.5031, -0.15), ("2", 0.9325, 0.4129)], 0.004);
+    // through a group that holds only a group
+    assert_glyphs(r"{{p'}}^2", &[("p", 0.0, 0.0), ("'", 0.5031, 0.4129), ("2", 0.7837, 0.5546)], 0.005);
+    // a lone relation in braces is an ordinary box: no relation spacing, its script beside it
+    assert_glyphs(r"a{=}^2b", &[("a", 0.0, 0.0), ("=", 0.5286, 0.0), ("2", 1.3064, 0.4129), ("b", 1.755, 0.0)], 0.003);
     // guards: a lone atom in braces is the atom
     assert_glyphs(r"{p}^2", &[("p", 0.0, 0.0), ("2", 0.5031, 0.4129)], 0.003);
     assert_glyphs(r"p^2", &[("p", 0.0, 0.0), ("2", 0.5031, 0.4129)], 0.003);
@@ -205,6 +217,8 @@ fn a_script_on_a_relation_is_set_to_its_right() {
     assert_glyphs(r"a=^* b", &[("a", 0.0, 0.0), ("=", 0.8064, 0.0), ("*", 1.5841, 0.4129), ("b", 2.3216, 0.0)], 0.004);
     assert_glyphs(r"a\le^* b", &[("a", 0.0, 0.0), (r"\le", 0.8064, 0.0), ("*", 1.5841, 0.4129), ("b", 2.3216, 0.0)], 0.004);
     assert_glyphs(r"x=^*_y", &[("x", 0.0, 0.0), ("=", 0.8493, 0.0), ("*", 1.6271, 0.4129), ("y", 1.6271, -0.2472)], 0.004);
+    // a relation made with a command that takes an argument
+    assert_glyphs(r"\mathrel{x}^2", &[("x", 0.0, 0.0), ("2", 0.5715, 0.4129)], 0.003);
     // guard: a large operator keeps its limits in display style
     let g = glyphs(r"\sum^n");
     assert_eq!(g.len(), 2);

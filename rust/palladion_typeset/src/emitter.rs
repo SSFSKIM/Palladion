@@ -613,8 +613,9 @@ impl Converter {
                         self.convert_normal_command(f, elem, spec)?;
                         if zero_arg {
                             self.wrap_class(f, at, ext_key);
-                            self.wrap_scripts(f, at, ext_key);
                         }
+                        // (a relation with arguments too: `\mathrel{…}`, `\bigm|`)
+                        self.wrap_scripts(f, at, ext_key);
                         self.pad_after(f, pad)?;
                     }
                 }
@@ -821,36 +822,18 @@ impl Converter {
         Ok(())
     }
 
-    /// A script's nucleus (the base argument of an attach component). A braced group of
-    /// more than one atom, or of one that carries a script, is one box in TeX: an ordinary
-    /// atom whose scripts sit on the box (TeX unpacks a group only when it is a lone
-    /// ordinary atom, §1186). Typst would attach the script to the group's last atom, or,
-    /// after a script inside it (`{p'}^2`), to that script's argument, drawing its
-    /// parentheses; `class` makes the group one item.
+    /// A script's nucleus (the base argument of an attach component). A braced group that
+    /// is not a lone ordinary atom is one box in TeX (texspace's `boxed_nucleus`): an
+    /// ordinary atom whose scripts sit on the box. Typst would attach the script to the
+    /// group's last atom, set a relation's as limits (`{=}^2`), or, after a script inside
+    /// the group (`{p'}^2`), attach it to that script's argument, drawing its parentheses;
+    /// `class` makes the group one ordinary item.
     fn convert_nucleus(&mut self, f: &mut Out, arg: LatexSyntaxElem, spec: &CommandSpec) -> Result<(), ConvertError> {
-        use LatexSyntaxKind::*;
+        // (the group itself: a nested script's base starts at the same offset)
         let boxed = arg.as_node().is_some_and(|n| {
             let mut kids = n.children_with_tokens().filter(|c| !c.kind().is_trivia());
             match (kids.next(), kids.next()) {
-                (Some(rowan::NodeOrToken::Node(g)), None) if g.kind() == ItemCurly => {
-                    let inner: Vec<_> = g
-                        .children_with_tokens()
-                        .filter(|c| !c.kind().is_trivia() && !matches!(c.kind(), TokenLBrace | TokenRBrace))
-                        .collect();
-                    let chars = |e: &LatexSyntaxElem| match e {
-                        rowan::NodeOrToken::Token(t) => t.text().chars().filter(|c| !c.is_whitespace()).count(),
-                        rowan::NodeOrToken::Node(n) => n.text().to_string().chars().filter(|c| !c.is_whitespace()).count(),
-                    };
-                    match &inner[..] {
-                        [] => false,
-                        [one] => match one.kind() {
-                            ItemAttachComponent => true,
-                            TokenWord | ItemText => chars(one) > 1,
-                            _ => false,
-                        },
-                        _ => true,
-                    }
-                }
+                (Some(g), None) => g.kind() == LatexSyntaxKind::ItemCurly && self.tex.boxed_nucleus.contains(&g.text_range().start().into()),
                 _ => false,
             }
         });
@@ -1607,8 +1590,13 @@ impl Converter {
             // command (`space`); in text, a kern of its length (em at the text size)
             let at: u32 = elem.text_range().start().into();
             return match self.tex.kern.get(&at) {
-                Some(&w) if matches!(self.mode, LaTeXMode::Text) => {
-                    write!(f, "#h({w:.6}em);")?;
+                // em and ex are the current font's; every other unit is absolute (as \hspace)
+                Some(&(w, relative)) if matches!(self.mode, LaTeXMode::Text) => {
+                    if relative {
+                        write!(f, "#h({:.6}em);", w / 10.0)?;
+                    } else {
+                        write!(f, "#h({w:.6}pt);")?;
+                    }
                     self.skip_next_space = false;
                     Ok(())
                 }
@@ -3035,6 +3023,11 @@ impl Converter {
             let elem = elems[i].clone();
             i += 1;
             let kind = elem.kind();
+            // a kern's length (texspace's `consumed`), read by the kern
+            let range = elem.text_range();
+            if self.tex.consumed_at(range.start().into()).is_some_and(|end| u32::from(range.end()) <= end) {
+                continue;
+            }
             if !matches!(kind, TokenWhiteSpace | TokenLineBreak) {
                 par.newlines = 0;
             }
@@ -3121,8 +3114,10 @@ impl Converter {
                 TokenLBrace | TokenRBrace | ItemBlockComment => {}
                 TokenWord => {
                     let text = elem.as_token().unwrap().text().to_string();
+                    let base: u32 = elem.text_range().start().into();
+                    let cut = self.tex.consumed_at(base).map_or(0, |end| (end - base) as usize);
                     self.skip_next_space = false;
-                    self.word(par, &text, elem.text_range().start().into())?;
+                    self.word(par, &text[cut..], base + cut as u32)?;
                 }
                 TokenTilde => {
                     self.skip_next_space = false;

@@ -105,8 +105,8 @@ impl Style {
 /// chapter 24): signs, a decimal number (`.` or `,` its point), optional spaces, a unit
 /// (`mu` for `\mkern`, else TeX's units with em and ex of cmr10), and the one optional
 /// space after a unit, which in the source is a run of white space. The value, in points
-/// (mu for `mu`), and the bytes read.
-pub(crate) fn scan_length(s: &str, mu: bool) -> Option<(f64, usize)> {
+/// (mu for `mu`), the bytes read, and whether the unit is the font's (em, ex).
+pub(crate) fn scan_length(s: &str, mu: bool) -> Option<(f64, usize, bool)> {
     let b = s.as_bytes();
     let space = |i: usize| i < b.len() && b[i].is_ascii_whitespace();
     let mut i = 0;
@@ -149,7 +149,7 @@ pub(crate) fn scan_length(s: &str, mu: bool) -> Option<(f64, usize)> {
     while space(i) {
         i += 1;
     }
-    Some((if neg { -v } else { v } * per, i))
+    Some((if neg { -v } else { v } * per, i, matches!(unit.as_str(), "em" | "ex")))
 }
 
 /// The text after `el` that a command may read as its value: the white space, words and
@@ -159,9 +159,18 @@ fn text_after(el: &El) -> (String, u32) {
     let mut s = String::new();
     let mut sib = el.next_sibling_or_token();
     'outer: while let Some(e) = sib {
+        let mut last = false;
         let leaves: Vec<mitex_parser::syntax::SyntaxToken> = match &e {
             El::Token(t) => vec![t.clone()],
             El::Node(n) if n.kind() == K::ItemText => n.descendants_with_tokens().filter_map(|x| x.into_token()).collect(),
+            // a run of text that is a script's nucleus (`\kern1em b^2`): its base, then stop
+            El::Node(n) if n.kind() == K::ItemAttachComponent => {
+                last = true;
+                match n.first_child().filter(|a| a.kind() == K::ClauseArgument) {
+                    Some(a) => a.descendants_with_tokens().filter_map(|x| x.into_token()).collect(),
+                    None => break,
+                }
+            }
             El::Node(_) => break,
         };
         for t in leaves {
@@ -169,6 +178,9 @@ fn text_after(el: &El) -> (String, u32) {
                 break 'outer;
             }
             s.push_str(t.text());
+        }
+        if last {
+            break;
         }
         sib = e.next_sibling_or_token();
     }
@@ -207,6 +219,51 @@ fn row_skip(el: &El) -> Option<((u32, u32), f64)> {
     from.filter(|_| !open).map(|a| ((a, a + 1), 0.0))
 }
 
+/// Whether a script's base argument is a braced group that TeX sets as one box: a group
+/// (through groups that hold only a group) that is not empty and not a lone ordinary atom
+/// (TeX unpacks only that, §1186). A lone command with arguments is one item for Typst
+/// already and is left as it is.
+fn boxed_nucleus(base: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
+    let solid = |n: &SyntaxNode| -> Vec<El> {
+        n.children_with_tokens()
+            .filter(|c| !c.kind().is_trivia() && !matches!(c.kind(), K::TokenLBrace | K::TokenRBrace))
+            .collect()
+    };
+    let [El::Node(g)] = &solid(base)[..] else { return false };
+    if g.kind() != K::ItemCurly {
+        return false;
+    }
+    let mut inner = solid(g);
+    while let [El::Node(n)] = &inner[..] {
+        if n.kind() != K::ItemCurly {
+            break;
+        }
+        inner = solid(&n.clone());
+    }
+    match &inner[..] {
+        [] => false,
+        [one] => {
+            let chars: Vec<char> = one.to_string().chars().filter(|c| !c.is_whitespace()).collect();
+            match one.kind() {
+                K::TokenWord | K::ItemText => chars.len() != 1 || char_class(chars[0]) != TC::Ord,
+                K::ItemCmd => {
+                    let Some(n) = one.as_node() else { return false };
+                    let has_args = n.children().any(|x| x.kind() == K::ClauseArgument);
+                    let name = cmd_name(n).unwrap_or_default();
+                    !has_args && cmd_class(&name, sym_char(&name)) != TC::Ord
+                }
+                K::ItemAttachComponent => true,
+                K::TokenCommandSym => {
+                    let name = one.to_string().trim_start_matches('\\').to_string();
+                    cmd_class(&name, sym_char(&name)) != TC::Ord
+                }
+                _ => one.as_token().is_some(),
+            }
+        }
+        _ => true,
+    }
+}
+
 fn length_em(s: &str) -> f64 {
     crate::textmode::dimen_pt(s.trim()).map_or(f64::NAN, |pt| pt / 10.0)
 }
@@ -236,8 +293,12 @@ pub(crate) struct Decisions {
     /// CST offset of a `\\` -> the extra skip `[len]` puts below its row, in em; NaN when
     /// the brackets hold no length the library reads.
     pub rowskip: HashMap<u32, f64>,
-    /// CST offset of a `\kern` -> its length in em at the text size, for text mode.
-    pub kern: HashMap<u32, f64>,
+    /// CST offset of a `\kern` -> its length in points and whether its unit is the font's
+    /// (em, ex), for text mode.
+    pub kern: HashMap<u32, (f64, bool)>,
+    /// CST offsets of braced groups that are a script's nucleus and are one box in TeX:
+    /// not a lone ordinary atom (TeX unpacks only that, §1186).
+    pub boxed_nucleus: HashSet<u32>,
     /// CST offsets of relations that carry a script: TeX sets it to their right (it gives
     /// limits only to `\mathop` atoms), where Typst would set it above.
     pub script_rel: HashSet<u32>,
@@ -247,7 +308,14 @@ impl Decisions {
     /// Whether the source at `off` is read as a command's value (`consumed`), and the end
     /// of the range holding it.
     pub(crate) fn consumed_at(&self, off: u32) -> Option<u32> {
-        self.consumed.iter().find(|&&(a, b)| a <= off && off < b).map(|&(_, b)| b)
+        // the ranges are disjoint and kept in order (`consume`)
+        let i = self.consumed.partition_point(|&(a, _)| a <= off);
+        self.consumed[..i].last().filter(|&&(_, b)| off < b).map(|&(_, b)| b)
+    }
+
+    fn consume(&mut self, range: (u32, u32)) {
+        let i = self.consumed.partition_point(|&(a, _)| a < range.0);
+        self.consumed.insert(i, range);
     }
 }
 
@@ -637,7 +705,7 @@ fn collect(
             K::ItemNewLine => {
                 segs.push(atoms.len());
                 if let Some((range, em)) = row_skip(&c) {
-                    d.consumed.push(range);
+                    d.consume(range);
                     d.rowskip.insert(start, em);
                 }
             }
@@ -695,11 +763,11 @@ fn collect(
                     // refuses a kern with none it reads). \kern's em and pt are the text
                     // font's at every style; \mkern's mu the style's.
                     let (text, at) = text_after(&c);
-                    if let Some((v, used)) = scan_length(&text, name == "mkern") {
-                        d.consumed.push((at, at + used as u32));
+                    if let Some((v, used, relative)) = scan_length(&text, name == "mkern") {
+                        d.consume((at, at + used as u32));
                         let w = if name == "mkern" { v / 18.0 * style.mu() } else { v / 10.0 / style.size() };
                         if name == "kern" {
-                            d.kern.insert(start, v / 10.0);
+                            d.kern.insert(start, (v, relative));
                         }
                         atoms.push(Atom::space(start, w, None));
                     }
@@ -747,6 +815,11 @@ fn collect(
                             if seen_script {
                                 list(p, style.sup(), d, sym_char);
                             } else {
+                                if boxed_nucleus(p, sym_char) {
+                                    if let Some(g) = p.children().find(|g| g.kind() == K::ItemCurly) {
+                                        d.boxed_nucleus.insert(g.text_range().start().into());
+                                    }
+                                }
                                 let from = atoms.len();
                                 collect(p, style, atoms, segs, d, sym_char);
                                 // the script's nucleus: the base's last atom
