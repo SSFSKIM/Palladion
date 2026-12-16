@@ -191,3 +191,14 @@ needs = ["build"]
 run = 'cpp/render/exprnodes/check.sh "$PALLADION_ARTIFACTS" calibrate'
 timeout = 40
 timed = true
+
+# The calibration's rehearsal: exists only so a rehearsal's first line can say so (PLD_REHEARSAL=1: printed by check.sh
+# and noted in every artifact, never offered or refit into a row; tools/gate forwards no environment). It measures
+# exactly what n4-expr-calibrate measures: the same hosts, build, timeout and run line.
+[[job]]
+name = "n4-expr-calibrate-rehearsal"
+hosts = ["mac"]
+needs = ["build"]
+run = 'PLD_REHEARSAL=1 cpp/render/exprnodes/check.sh "$PALLADION_ARTIFACTS" calibrate'
+timeout = 40
+timed = true
