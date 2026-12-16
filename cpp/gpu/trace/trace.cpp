@@ -653,8 +653,9 @@ std::vector<std::shared_ptr<Surface>> TraceDevice::surfaces(Format format, uint3
     return out;
 }
 
-std::shared_ptr<Surface> TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket) {
-    return backend_->core->makeSurface(std::move(planes), std::move(label), ticket);
+std::shared_ptr<Surface> TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket,
+                                              std::string* refusal) {
+    return backend_->core->makeSurface(std::move(planes), std::move(label), ticket, refusal);
 }
 
 std::vector<Serial> TraceDevice::submitted() const {

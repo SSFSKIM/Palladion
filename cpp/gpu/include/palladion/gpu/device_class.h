@@ -53,8 +53,9 @@ struct DeviceLimits {
 
 // Multisampling by format and use, for exactly the textures the 3D view makes (not a table of every format). Each mask
 // is one fact, in sampleCounts' form (bit n: 2^n samples), and each states one creation: a 2D texture of that format,
-// one level, optimal tiling, no flags, with exactly that use. A multisampled texture of any other format or use is
-// refused by name where it is made (msaaRefusal, gpu.h); a format or use no mask states is never a default.
+// one level and one layer, optimal tiling, no flags, with exactly that use. A multisampled texture of any other format,
+// use, level count or layer count is refused by name where it is made (msaaRefusal, gpu.h); nothing a mask does not
+// state is a default.
 //  - Vulkan: one vkGetPhysicalDeviceImageFormatProperties each, for the combined usage the layer creates (a target that
 //    is also sampled is one query with both usages; separate queries intersected do not state the combined image).
 //  - Metal has no per-format query (supportsTextureSampleCount: is format-blind): a count is stated where

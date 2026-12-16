@@ -682,9 +682,11 @@ uint64_t textureBytes(const TextureDesc&);
 //  - Depth32Float, kTexDepthTarget, with or without kTexTransient: msaa.targetDepth32Float;
 //  - RGBA16Float or R32Uint, kTexColorTarget | kTexSampled: msaa.sampledTargetRGBA16Float, msaa.sampledTargetR32Uint;
 //  - Depth32Float, kTexDepthTarget | kTexSampled: msaa.sampledTargetDepth32Float.
-// Any other multisampled texture reads "no fact states it". Standard sample locations are no part of it (MsaaFacts).
-// The device refuses with it wherever a texture is made (a recording's texture slots, a resident texture, a product's
-// component, a surface's plane); a pass states its need with it, or with the masks, when its preset is resolved.
+// Any other multisampled texture reads "no fact states it", and one of a stated use with more than one level or layer
+// names the fact, which states one of each. Standard sample locations are no part of it (MsaaFacts).
+// The device refuses with it wherever a texture is made: a recording's frame-local texture slots, a resident texture, a
+// product's component, a surface's plane (a slot bound to a component or plane is not checked again: a slot may bind a
+// plane for part of its usage). A pass states its need with it, or with the masks, when its preset is resolved.
 std::string msaaRefusal(const DeviceFacts&, const TextureDesc&);
 
 // ---------------------------------------------------------------------------------------------------------------------

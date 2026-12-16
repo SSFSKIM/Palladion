@@ -196,6 +196,11 @@ std::string msaaRefusal(const DeviceFacts& f, const TextureDesc& d) {
     else if (d.format == Format::R32Uint && d.usage == sampledColor)
         mask = &f.msaa.sampledTargetR32Uint, fact = "sampledTargetR32Uint";
     if (!mask) return asked + ": no fact of DeviceFacts::msaa states it";
+    // Each fact states one level of one layer (Vulkan forbids a multisampled mip chain; no fact queried an array).
+    if (std::max(1u, d.levels) > 1 || std::max(1u, d.layers) > 1)
+        return asked + ", of " + std::to_string(std::max(1u, d.levels)) + " levels and " +
+               std::to_string(std::max(1u, d.layers)) + " layers: DeviceFacts::msaa." + fact +
+               " states one level of one layer";
     // Bit n is 2^n samples, so a power of two is its own bit; any other count is in no mask.
     if ((d.samples & (d.samples - 1)) == 0 && (*mask & d.samples)) return {};
     return asked + ": DeviceFacts::msaa." + fact + " lacks " + std::to_string(d.samples) + "x";

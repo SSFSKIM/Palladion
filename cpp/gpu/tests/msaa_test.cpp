@@ -254,13 +254,13 @@ TEST_P(Msaa, AResidentTextureAProductAndASurfaceAreRefusedByNameWhereMade) {
 
         PlaneDesc plane;
         plane.kind = SlotKind::Texture, plane.texture = desc(f);
-        uint64_t ticket = 0;
+        uint64_t ticket = 7;
+        std::string why;
         const uint64_t before = dev.d().errorCount();
-        EXPECT_EQ(dev.t->surface({plane}, "surface", &ticket), nullptr) << f.name;
+        EXPECT_EQ(dev.t->surface({plane}, "surface", &ticket, &why), nullptr) << f.name;
         EXPECT_EQ(ticket, 0u) << "nothing to wait for";
-        ASSERT_EQ(dev.d().errorCount(), before + 1);
-        const std::string text = dev.d().errors(before).incidents.back().text;
-        EXPECT_TRUE(has(text, "surface 'surface' plane 0: a 4x ") && has(text, fact)) << text;
+        EXPECT_TRUE(has(why, "surface 'surface' plane 0: a 4x ") && has(why, fact)) << why;
+        EXPECT_EQ(dev.d().errorCount(), before) << "told to its caller, raised against nothing";
 
         // What the facts state is made: the other three.
         for (const Fact& o : kFacts)
@@ -269,6 +269,94 @@ TEST_P(Msaa, AResidentTextureAProductAndASurfaceAreRefusedByNameWhereMade) {
                           RangeState::Allocated)
                     << o.name << " with " << f.name << " cleared";
     }
+}
+
+// Each fact states one level of one layer: a stated use with a mip chain or an array is refused by name, before any
+// driver sees it (Vulkan has no multisampled mip chain).
+TEST_P(Msaa, AMultisampledMipChainOrArrayIsRefusedByName) {
+    const DeviceFacts facts = trace::factsFor(GetParam());
+    for (const Fact& f : kFacts) {
+        TextureDesc levels = desc(f), layers = desc(f);
+        levels.levels = 2, layers.layers = 3;
+        const std::string a = msaaRefusal(facts, levels), b = msaaRefusal(facts, layers);
+        EXPECT_TRUE(has(a, "of 2 levels and 1 layers: DeviceFacts::msaa." + std::string(f.name) +
+                               " states one level of one layer"))
+            << a;
+        EXPECT_TRUE(has(b, "of 1 levels and 3 layers: DeviceFacts::msaa." + std::string(f.name))) << b;
+        levels.samples = layers.samples = 1;
+        EXPECT_EQ(msaaRefusal(facts, levels), "") << "one sample: no fact's";
+        EXPECT_EQ(msaaRefusal(facts, layers), "");
+    }
+    // At record, a frame-local slot of one.
+    Device1 dev(GetParam(), facts);
+    ViewGraph v = viewGraph(GetParam());
+    v.g.slots[1].texture.levels = 2;  // "color"
+    auto r = recordView(dev, v);
+    ASSERT_TRUE(r);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_TRUE(has(r->refusal(), "slot 'color': a 4x RGBA16Float") && has(r->refusal(), "of 2 levels"))
+        << r->refusal();
+}
+
+// A surface refused for its plane is told to its caller and raises nothing: work in flight is no part of it.
+TEST_P(Msaa, ASurfaceRefusedForItsPlaneLeavesWorkInFlightAlone) {
+    Device1 dev(GetParam(), without(GetParam(), kFacts[1]));
+    Builder b;
+    const uint32_t s = b.scratch();
+    b.compute({{s, W, kStageCompute}});
+    const PassGraph g = b.build();
+    Admission a = dev.d().admit(dev.d().frameBudget(), dev.d().need(g));
+    ASSERT_TRUE(a.frame) << a.what;
+    auto r = dev.d().record(a.frame, g);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    PassEncoder* e = r->list(0)->compute(0);
+    ASSERT_TRUE(e);
+    e->end();
+    ASSERT_TRUE(r->list(0)->end());
+    const SegmentRef ref{r, 0};
+    const Serial serial = dev.d().submit({&ref, 1});
+    ASSERT_NE(serial, 0u);
+    a.frame->release();
+
+    PlaneDesc plane;
+    plane.kind = SlotKind::Texture, plane.texture = desc(kFacts[1]);
+    std::string why;
+    EXPECT_EQ(dev.t->surface({plane}, "unstated", nullptr, &why), nullptr);
+    EXPECT_TRUE(has(why, "sampledTargetRGBA16Float lacks 4x")) << why;
+
+    ASSERT_TRUE(dev.t->complete(serial));
+    const Completion c = dev.d().wait(serial);
+    EXPECT_EQ(c.outcome, Outcome::Completed);
+    EXPECT_TRUE(c.incidents.empty());
+    EXPECT_EQ(dev.d().errorCount(), 0u);
+}
+
+// A slot may bind a surface's plane for part of the plane's usage: the plane was checked as it was made, with its own
+// usage, and the slot's narrower one is no creation.
+TEST_P(Msaa, ASlotBindsAStatedPlaneForPartOfItsUsage) {
+    Device1 dev(GetParam(), trace::factsFor(GetParam()));
+    PlaneDesc plane;
+    plane.kind = SlotKind::Texture, plane.texture = desc(kFacts[1]);  // 4x RGBA16Float, colour target and sampled
+    std::string why;
+    auto surface = dev.t->surface({plane}, "planes", nullptr, &why);
+    ASSERT_TRUE(surface) << why;
+    Builder b;
+    SlotDecl sd;
+    sd.own = Ownership::EncoderSurface, sd.kind = SlotKind::Texture, sd.texture = plane.texture;
+    sd.texture.usage = kTexColorTarget;  // a part of the plane's usage, which msaaRefusal alone does not state
+    ASSERT_NE(msaaRefusal(dev.d().facts(), sd.texture), "");
+    const uint32_t slot = b.add(sd);
+    b.render({{slot, W, kStageColorTarget}});
+    b.handOff({slot});
+    const PassGraph g = b.build();
+    ASSERT_EQ(validate(g), "");
+    Reservation need = dev.d().need(g);
+    need.surfaces = {surface};
+    Admission a = dev.d().admit(dev.d().frameBudget(), need);
+    ASSERT_TRUE(a.frame) << a.what;
+    auto r = dev.d().record(a.frame, g, Bindings{{{nullptr, 0, surface, 0}}});
+    EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    a.frame->release();
 }
 
 }  // namespace
