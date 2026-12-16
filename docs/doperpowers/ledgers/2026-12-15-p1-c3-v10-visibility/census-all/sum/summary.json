@@ -1,0 +1,125 @@
+{
+ "by_verdict": {
+  "default": {
+   "builds": [
+    792,
+    1031
+   ],
+   "refused": [
+    3365,
+    4551
+   ],
+   "release-error": [
+    0,
+    0
+   ],
+   "release-error?": [
+    73,
+    90
+   ],
+   "crash": [
+    2,
+    2
+   ],
+   "not-a-scene": [
+    0,
+    0
+   ],
+   "not-run": [
+    0,
+    0
+   ]
+  },
+  "manim": {
+   "builds": [
+    783,
+    1017
+   ],
+   "refused": [
+    3374,
+    4565
+   ],
+   "release-error": [
+    0,
+    0
+   ],
+   "release-error?": [
+    73,
+    90
+   ],
+   "crash": [
+    2,
+    2
+   ],
+   "not-a-scene": [
+    0,
+    0
+   ],
+   "not-run": [
+    0,
+    0
+   ]
+  },
+  "a2": {
+   "builds": [
+    792,
+    1031
+   ],
+   "refused": [
+    3365,
+    4551
+   ],
+   "release-error": [
+    0,
+    0
+   ],
+   "release-error?": [
+    73,
+    90
+   ],
+   "crash": [
+    2,
+    2
+   ],
+   "not-a-scene": [
+    0,
+    0
+   ],
+   "not-run": [
+    0,
+    0
+   ]
+  }
+ },
+ "differ_from_p1": [
+  [
+   "default",
+   "apchem-u5c01-rates-rate-law|scenes.py|S07_TempCatalyst",
+   [
+    "release-error",
+    null
+   ],
+   [
+    "crash",
+    null
+   ]
+  ],
+  [
+   "manim",
+   "apchem-u5c01-rates-rate-law|scenes.py|S07_TempCatalyst",
+   [
+    "release-error",
+    null
+   ],
+   [
+    "crash",
+    null
+   ]
+  ]
+ ],
+ "glyph": {
+  "whole": 1356,
+  "either": 1531,
+  "indexed": 287
+ }
+}
