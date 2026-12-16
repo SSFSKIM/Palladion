@@ -347,6 +347,48 @@ fn raw_argument(name: &str, index: usize) -> bool {
     index == 0 && matches!(name.trim_end_matches('*'), "hspace" | "vspace" | "raisebox" | "cite" | "ref" | "mathscr")
 }
 
+/// Whether `\overset` or `\underset` decorates a single relation (amsmath's `\binrel@` makes
+/// the whole a relation): the glue after an aligned column's `{}` then puts it where the
+/// column's other relations are (`&= …` beside `&\overset{A}{\le} …`). Other bases keep the
+/// fallback class.
+fn relation_base(n: &SyntaxNode, name: &str, sym_char: &dyn Fn(&str) -> Option<char>) -> bool {
+    if !matches!(name, "overset" | "underset") {
+        return false;
+    }
+    let Some(arg) = n.children().filter(|x| x.kind() == K::ClauseArgument).nth(1) else { return false };
+    let parts = |n: &SyntaxNode| -> Vec<El> {
+        n.children_with_tokens()
+            .filter(|c| !matches!(c.kind(), K::TokenWhiteSpace | K::TokenLineBreak | K::TokenComment | K::TokenLBrace | K::TokenRBrace))
+            .collect()
+    };
+    // the argument's own braces may be a group node; a group inside them is an ordinary atom
+    let mut inner = parts(&arg);
+    if let [El::Node(g)] = inner.as_slice() {
+        if g.kind() == K::ItemCurly {
+            inner = parts(&g.clone());
+        }
+    }
+    // (the parser gives a braced run of characters a text node of its own)
+    if let [El::Node(t)] = inner.as_slice() {
+        if t.kind() == K::ItemText {
+            inner = parts(&t.clone());
+        }
+    }
+    let tc = match inner.as_slice() {
+        [El::Token(t)] if t.kind() == K::TokenWord && t.text().chars().count() == 1 => char_class(t.text().chars().next().unwrap()),
+        [El::Token(t)] if t.kind() == K::TokenCommandSym => {
+            let c = t.text().trim_start_matches('\\');
+            cmd_class(c, sym_char(c))
+        }
+        [El::Node(c)] if c.kind() == K::ItemCmd && !c.children().any(|x| x.kind() == K::ClauseArgument) => {
+            let c = cmd_name(c).unwrap_or_default();
+            cmd_class(&c, sym_char(&c))
+        }
+        _ => return false,
+    };
+    tc == TC::Rel
+}
+
 /// The class TeX gives a command atom.
 fn cmd_class(name: &str, emitted: Option<char>) -> TC {
     match name {
@@ -610,6 +652,11 @@ fn collect(
                     d.style.insert(start, style);
                 }
                 push_command(atoms, start, &name, has_args, pad, style, sym_char);
+                if relation_base(n, &name, sym_char) {
+                    if let Some(a) = atoms.iter_mut().rev().find(|a| a.key == start && a.space.is_none()) {
+                        a.tc = TC::Rel;
+                    }
+                }
                 // The argument of the \big family is the delimiter itself, which must keep
                 // the class Typst scales; every other argument is a list of its own. (A style
                 // command after other atoms, `a=\scriptstyle b`, is residue: TeX spaces the

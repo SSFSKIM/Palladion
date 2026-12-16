@@ -70,6 +70,9 @@ const CASES: &[Case] = &[
     (r"a &\,\pm b", &[(("a", 0), (r"\pm", 0), 0.9175), ((r"\pm", 0), ("b", 0), 1.0)]),
     // a class command's atom is spaced from the `{}` by its class
     (r"a &\mathrel{=} b", &[(("a", 0), ("=", 0), 0.8064), (("=", 0), ("b", 0), 1.0556)]),
+    // a decorated relation sits where the column's other relations do (LaTeX: both at 0.8493)
+    (r"x &= a \\ &\overset{A}{\le} b", &[(("=", 0), (r"\le", 0), 0.0)]),
+    (r"x &= a \\ &\overset{A}{=} b", &[(("=", 0), ("=", 1), 0.0)]),
     // the third column starts a pair: ordinary again
     (r"a &= b & -c &= d", &[(("-", 0), ("c", 0), 0.7778)]),
     // a sign first in a list that is not a row
