@@ -64,26 +64,42 @@ _REMEDY = ("remove or change what gives the width (named above), or read the let
 
 # Manim's `Text(line_spacing=s)` (`mobject/text/text_mobject.py` of Manim CE 0.20.1): Pango sets line k at
 # `START_Y + k * (font_size + font_size * s) / 4.8`, the font at `font_size / 4.8` points (96 dpi), so its
-# baselines are (1 + s) · 0.75 em apart; `-1`, the default, is s = 0.3 (`DEFAULT_LINE_SPACING_SCALE`).
-# The typesetter sets a text's lines at that default gap and takes no other.
+# baselines are (1 + s) · 0.75 em apart; `-1`, the default, is s = 0.3 (`DEFAULT_LINE_SPACING_SCALE`), 0.975 em.
+# The typesetter takes no other spacing, and sets a text's lines near that default, not at it: Typst's paragraph
+# leading of 0.3 em (`rust/palladion_typeset/src/math.rs`, `page_setup`) runs from one line's baseline to the
+# next line's cap height, so the baselines are 0.3 em plus the face's cap height apart: about 0.983 em in the
+# bundled regular face (cap height 683/1000) and 0.986 em in the bold (686/1000).
 _MANIM_DEFAULT_LINE_SPACING = 0.3
 
 
 def _refuse_line_spacing(text: str, line_spacing) -> None:
     """`line_spacing` other than Manim's default, on a text of more than one line, is refused by
-    name: the typesetter sets lines at the default gap only. On one line it moves nothing."""
-    if line_spacing in (-1, _MANIM_DEFAULT_LINE_SPACING) or "\n" not in text:
+    name: the typesetter sets lines near the default gap only. On one line it moves nothing,
+    whatever it is, a value that varies included."""
+    if "\n" not in text:
         return
     from palladion.ir.diagnostics import DiagnosticError
+    from palladion.mobject.values import fold, is_expr
 
-    s = float(line_spacing)
+    lines = text.count("\n") + 1
+    s = fold(line_spacing)  # a constant expression is the number it is
     file, line = call_site()
+    if is_expr(s):
+        raise DiagnosticError(
+            "MANIM_FORM_UNSUPPORTED",
+            f"Text(..., line_spacing=<an expression: {s._shown()}>) of a text of {lines} lines: a spacing that varies "
+            "would move its lines at each frame, and the typesetter sets a text's lines once, near Manim's default "
+            "gap, line_spacing 0.3, and at no other. Write the text without `line_spacing`, which sets its lines "
+            "about that default gap apart", file, line)
+    if s in (-1, _MANIM_DEFAULT_LINE_SPACING):
+        return
+    s = float(s)
     raise DiagnosticError(
         "MANIM_FORM_UNSUPPORTED",
-        f"Text(..., line_spacing={line_spacing!r}) of a text of {text.count(chr(10)) + 1} lines: Manim sets its lines "
+        f"Text(..., line_spacing={line_spacing!r}) of a text of {lines} lines: Manim sets its lines "
         f"(1 + line_spacing) x 0.75 em apart, baseline to baseline ({(1 + s) * 0.75:.4g} em here), and the typesetter "
-        "sets a text's lines only at Manim's default gap, line_spacing 0.3 (0.975 em). Write the text without "
-        "`line_spacing`, which sets its lines that default gap apart", file, line)
+        "sets a text's lines only near Manim's default gap, line_spacing 0.3 (0.975 em in Manim; about 0.98 em "
+        "here). Write the text without `line_spacing`, which sets its lines about that default gap apart", file, line)
 
 def _where(site) -> str:
     return f"{site[0]}:{site[1]}"

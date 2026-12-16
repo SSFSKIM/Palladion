@@ -221,9 +221,15 @@ def test_text_line_spacing_other_than_manims_default_is_refused_on_several_lines
     with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
         text = _refused(lambda: palladion.Text("a\nb", line_spacing=0.8))
         assert "1.35 em" in text and "without `line_spacing`" in text, text
-        # one line: the spacing moves nothing, so it builds; Manim's default, given or not, builds
-        made = [palladion.Text("ab", line_spacing=0.8), palladion.Text("a\nb", line_spacing=-1),
-                palladion.Text("a\nb", line_spacing=0.3)]
+        assert "about 0.98 em" in text, text  # the typesetter's own gap, near Manim's default
+        t = palladion.ValueTracker(0.5)
+        text = _refused(lambda: palladion.Text("a\nb", line_spacing=t.get_value()))
+        assert "varies" in text and "without `line_spacing`" in text, text  # refused by name, never read
+        assert "1.35 em" in _refused(lambda: palladion.Text("a\nb", line_spacing=palladion.expr.const(0.8)))
+        # one line: the spacing moves nothing, whatever it is, so it builds; Manim's default, given or not, builds
+        made = [palladion.Text("ab", line_spacing=0.8), palladion.Text("ab", line_spacing=t.get_value()),
+                palladion.Text("a\nb", line_spacing=-1), palladion.Text("a\nb", line_spacing=0.3),
+                palladion.Text("a\nb", line_spacing=palladion.expr.const(0.3))]
         # the remedy, as worded
         made.append(palladion.Text("a\nb"))
         _builds(*made)
