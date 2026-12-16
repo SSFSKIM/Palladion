@@ -212,7 +212,7 @@ def test_what_an_item_only_reads_is_named_too() -> None:
         (w,) = warned(s)
         assert w.lineno == here
         e = str(w.message)  # it references `d`, and does not animate it
-        assert "that references it was made" in e and "before the first item that references <" in e, e
+        assert "that references it was made" in e and f"before the first item that references {d!r} is made" in e, e
         assert "made to animate it" not in e
 
 
