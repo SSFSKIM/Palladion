@@ -153,7 +153,7 @@ VectorField | better | C3 | VectorField | root I1's name for the field of arrows
 ArrowVectorField | same | C3 | ArrowVectorField | also under root I1's name `VectorField`; the function is traced, so the arrows follow a field that changes
 StreamLines | same | C3 | StreamLines | integrated once at build; `start_animation` becomes a looping reveal on the timeline
 # -- things that change with time
-TracedPath | same | C3 | TracedPath | the path of a point up to the frame's time, computed from the package for any frame, so a frame does not depend on the frames before it
+TracedPath | same | C3 | TracedPath | the path of a point up to the frame's time, computed from the package for any frame, so a frame does not depend on the frames before it. Its updater is carried as every updater is, so it is refused under `Scene(frame_clock="manim")` as they are; `TracedPath.trail` is the native form
 AnimatedBoundary | same | C3 | AnimatedBoundary |
 # -- 3D (drawn through Tier 1, with Manim's colours and defaults; root I1's second deliberate difference)
 ThreeDVMobject | general | C5 | embed | a 2D path placed in the world: any path node with a world embedding

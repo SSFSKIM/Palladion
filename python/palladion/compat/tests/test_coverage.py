@@ -154,6 +154,7 @@ SAMPLES = {
     "FunctionGraph": lambda cls: cls(lambda x: x * x),
     "ParametricFunction": lambda cls: cls(lambda t: (t, t * t, 0.0)),
     "ImplicitFunction": lambda cls: cls(lambda x, y: x * x + y * y - 4, max_quads=200),
+    "TracedPath": lambda cls: cls(lambda: (0.0, 0.0, 0.0)),
     "squish_rate_func": lambda f: f(palladion.smooth)(0.5),
     "not_quite_there": lambda f: f(palladion.smooth)(0.5),
 }

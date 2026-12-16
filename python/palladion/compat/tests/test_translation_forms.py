@@ -173,3 +173,36 @@ def test_text_line_spacing_other_than_manims_default_is_refused_on_several_lines
         # the remedy, as worded
         made.append(palladion.Text("a\nb"))
         _builds(*made)
+
+
+# -- a traced path ----------------------------------------------------------------------------
+
+def test_a_traced_path_is_manims_traced_path_over_the_native_trail() -> None:
+    from palladion.ir import schema_fb as fb
+    from palladion.timeline.tests.wiremodel import Model
+
+    from palladion.plot.trail import trail
+
+    assert palladion.TracedPath.trail is trail  # the native form, reachable from the vocabulary
+    dot = palladion.Dot()
+    path = palladion.TracedPath(dot.get_center, stroke_width=3, stroke_color=palladion.YELLOW, dissipating_time=0.5)
+    assert isinstance(path, palladion.Mobject) and isinstance(palladion.VGroup(path), palladion.VGroup)
+    assert path.node.stroke_width == pytest.approx(0.03)
+    scene = Scene(fps=30)
+    scene.add(dot, path)
+    scene.timeline = Sequential(dot.animate.shift(2 * RIGHT), Wait(0.5))
+    m = Model(scene.to_wire())
+    trail = m.types.index("TracedPath")
+    holder = next(i for i, p in enumerate(m.parents) if p == trail)
+    assert m.clips(holder, fb.PropertyId.Value), "the holder's value is stepped to the point"
+
+
+def test_a_traced_path_under_manims_frame_clock_is_refused_as_every_updater_is() -> None:
+    from palladion.animation.updaters import UpdaterRefused
+
+    dot = palladion.Dot()
+    scene = Scene(fps=30, frame_clock="manim")
+    scene.add(dot, palladion.TracedPath(dot.get_center))
+    scene.timeline = Sequential(dot.animate.shift(RIGHT), Wait(0.5))
+    with pytest.raises(UpdaterRefused, match="frame_clock"):
+        scene.to_wire()
