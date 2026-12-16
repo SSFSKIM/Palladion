@@ -1,6 +1,7 @@
 """Exact prefix-class screen on an already verified 1920x1080 FFV1 file."""
 from argparse import ArgumentParser
 from collections import Counter
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,7 @@ class Counts:
         self.t = 0
         self.work = Counter()
         self.parts = []
+        self.previous = None
 
     def visit(self, raw):
         i = self.t%self.cut
@@ -46,9 +48,11 @@ class Counts:
             self.multiplicity = {0:self.n}
             self.uniform = [None]*self.n
             self.widths = []
+            self.trajectory = [[] for _ in range(self.n)]
         # Python hashes only locate candidates: bytes equality decides.
         classes, labels = {}, []
         for j,piece in enumerate(pieces(raw,self.rgb,self.n)):
+            self.trajectory[j].append(sha256(piece).digest())
             old = self.labels[j]
             if self.multiplicity[old] > 1:
                 self.work['inspect'] += 1
@@ -75,9 +79,22 @@ class Counts:
         if i+1 == length:
             copies = Counter(v for v in self.uniform if v is not None)
             histogram = Counter(self.multiplicity.values())
+            # Temporal controls use digests, not retained pictures. For a
+            # short final part compare only the matching prefix of the prior.
+            current = [tuple(row) for row in self.trajectory]
+            prior = [row[:length] for row in self.previous] if self.previous else []
+            same = sum(a == b for a,b in zip(prior,current))
+            known = set(prior)
+            any_slot = sum(row in known for row in current)
+            cold = len(set(current)-known)
+            self.work['lag_saved'] += length*same
+            self.work['prior_any_saved'] += length*any_slot
+            self.work['ideal_new'] += length*cold
+            self.previous = current
             self.parts.append(dict(widths=self.widths,multiplicity=dict(sorted(histogram.items())),
                                    solid=sum(copies.values()),solid_colours=len(copies),
-                                   max_solid=max(copies.values(),default=0)))
+                                   max_solid=max(copies.values(),default=0),
+                                   lag=same,prior_any=any_slot,new=cold))
             self.work['encoded'] += length*active
             self.work['solid_saved'] += length*(sum(copies.values())-len(copies))
         self.t += 1
