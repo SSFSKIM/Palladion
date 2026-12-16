@@ -118,27 +118,32 @@ def test_write_then_morph_draws_the_frames_of_the_owners_workaround(morph, clock
 
 
 def _owners(kind: str):
-    """The owner's three morphs after a `Write`, reduced: an equation step whose new member
-    repeats a glyph, one glyph into four, and a label into a longer one."""
-    from palladion import MathTex, ReplacementTransform, Tex, TransformMatchingShapes
+    """The owner's three shapes of a morph after a `Write`, on subjects whose structures are
+    recorded (`signed.py`, no daemon): an equation step in which one glyph goes into two
+    (the owner's dV = pi r^2 dx into dV = pi [f(x)]^2 dx), one glyph into three (r into
+    f(x)), and a text into a shorter one."""
+    from palladion import MathTex, ReplacementTransform, Text, TransformMatchingShapes
 
     if kind == "equation":
-        a = MathTex("dV", "=", r"\pi", "r^{2}", r"\,dx")
-        b = MathTex("dV", "=", r"\pi", r"\left[f(x)\right]^{2}", r"\,dx")
-        return a, TransformMatchingShapes(a, b, run_time=2)
+        a = MathTex("x^x + a")
+        return a, TransformMatchingShapes(a, MathTex("x - x"), run_time=2)
     if kind == "label":
-        a = MathTex("r")
-        return a, ReplacementTransform(a, MathTex("f(x)"), run_time=1.4)
-    a = Tex("axis of revolution")
-    return a, ReplacementTransform(a, Tex("region flush against the axis"), run_time=1.8)
+        a = MathTex("x")
+        return a, ReplacementTransform(a, MathTex("x - x"), run_time=1.4)
+    a = Text("hello")
+    return a, TransformMatchingShapes(a, Text("hole"), run_time=1.8)
 
 
 @pytest.mark.parametrize("clock", [None, "manim"])
 @pytest.mark.parametrize("kind", ["equation", "label", "text"])
 def test_the_owners_write_then_morph_builds(kind, clock) -> None:
     from palladion import Write
+    from palladion.mobject import using_measure_provider
 
-    a, morph = _owners(kind)
-    scene = Scene(fps=30) if clock is None else Scene(fps=30, frame_clock=clock)
-    scene.timeline = Sequential(Write(a), morph)
-    assert scene.to_wire()
+    from .signed import signed
+
+    with using_measure_provider(signed()):
+        a, morph = _owners(kind)
+        scene = Scene(fps=30) if clock is None else Scene(fps=30, frame_clock=clock)
+        scene.timeline = Sequential(Write(a), morph)
+        assert scene.to_wire()
