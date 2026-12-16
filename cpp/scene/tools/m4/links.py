@@ -8,6 +8,8 @@ production, `snapshot_and_frame_key`), the seeds ranked by the figure (a seed's 
   2. Which links are slow and fast? Each seed's mean rank over the rows, per figure: the fastest and slowest seed.
   3. Where do they differ? For N1, per row, the judged describe's phases (n1_frame_split_ms: advance, varies,
      sections, walk, list_hash, rest) of the slowest seed against the fastest: each phase's share of the gap.
+Ties take their average rank. The logs print 0.1 us, so a row whose seeds' figures take fewer than RESOLVED distinct
+values (some N1 rows sit at 1.2-1.3 us) is listed but kept out of the correlations, the mean ranks and the phase gap.
 """
 import itertools
 import json
@@ -64,9 +66,20 @@ def figure(row, which):
     return out
 
 
+RESOLVED = 10  # of 12 seeds: distinct figures a row needs to enter the aggregates
+
+
 def ranks(values):
     order = sorted(values, key=values.get)
-    return {s: i + 1 for i, s in enumerate(order)}
+    out, i = {}, 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        for s in order[i:j + 1]:
+            out[s] = (i + j) / 2 + 1
+        i = j + 1
+    return out
 
 
 def spearman(a, b):
@@ -74,14 +87,21 @@ def spearman(a, b):
     if len(common) < 4:
         return None
     ra, rb = ranks({s: a[s] for s in common}), ranks({s: b[s] for s in common})
-    n = len(common)
-    return 1 - 6 * sum((ra[s] - rb[s]) ** 2 for s in common) / (n * (n * n - 1))
+    ma, mb = statistics.mean(ra.values()), statistics.mean(rb.values())
+    num = sum((ra[s] - ma) * (rb[s] - mb) for s in common)
+    den = (sum((ra[s] - ma) ** 2 for s in common) * sum((rb[s] - mb) ** 2 for s in common)) ** 0.5
+    return num / den if den else None
 
 
-keys = sorted(r for r in rows if len(rows[r]) >= 4)
+all_keys = sorted(r for r in rows if len(rows[r]) >= 4)
 for which in ("n1", "production"):
     print(f"\n### {which}: {'N1 later frames' if which == 'n1' else 'production (snapshot with frame_key)'}\n")
-    figs = {r: figure(r, which) for r in keys}
+    figs = {r: figure(r, which) for r in all_keys}
+    keys = [r for r in all_keys if len(set(figs[r].values())) >= min(RESOLVED, len(figs[r]))]
+    unresolved = [r for r in all_keys if r not in keys]
+    if unresolved:
+        print(f"Unresolved at the logs' 0.1 us (fewer than {RESOLVED} distinct figures), kept out: "
+              + ", ".join(f"{r[0]} {r[1]} s{r[2]} ({len(set(figs[r].values()))})" for r in unresolved) + "\n")
     pairs = [(a, b, spearman(figs[a], figs[b])) for a, b in itertools.combinations(keys, 2)]
     vals = [p for _, _, p in pairs if p is not None]
     if vals:
