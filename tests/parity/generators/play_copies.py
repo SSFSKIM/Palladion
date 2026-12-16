@@ -332,7 +332,7 @@ def _next_to(scene):
 def _number(scene, shown: bool):
     """A number that follows a still tracker (the SDK's `DecimalNumber(t.live.get_value())`)."""
     t = manim.ValueTracker(2.5)
-    d = manim.DecimalNumber(2.5, num_decimal_places=1)
+    d = manim.DecimalNumber(2.5, num_decimal_places=1, mob_class=manim.Text)  # no TeX on the host: Pango's glyphs
     d.add_updater(lambda m: m.set_value(t.get_value()), call_updater=True)
     scene.add(t)
     if shown:
@@ -352,28 +352,45 @@ def _target_follower(scene):
 
 NARROWING = {
     # (i): the play writes paint, the follow place: admitted; the play writes place too: refused
-    "n_i_admit_set_color": (_next_to, lambda o: [(None, lambda: [o["sq"].animate.set_color(RED)], None)], ["sq"]),
-    "n_i_refuse_shift": (_next_to, lambda o: [(None, lambda: [o["sq"].animate.shift(RIGHT)], None)], ["sq"]),
+    "n_i_admit_set_color": (_next_to, lambda o: [(None, lambda: [o["sq"].animate.set_color(RED)], None)], ["sq"], "sq"),
+    "n_i_refuse_shift": (_next_to, lambda o: [(None, lambda: [o["sq"].animate.shift(RIGHT)], None)], ["sq"], "sq"),
     # (ii): what the follow reads is still over the play: admitted; it moves in the same play: refused
-    "n_ii_admit_still": (_mover, lambda o: [(None, lambda: [o["sq"].animate.set_color(RED)], None)], ["sq"]),
+    "n_ii_admit_still": (_mover, lambda o: [(None, lambda: [o["sq"].animate.set_color(RED)], None)], ["sq"], "sq"),
     "n_ii_refuse_moving": (_mover, lambda o: [(None, lambda: [o["sq"].animate.set_color(RED),
-                                                              o["dot"].animate.shift(RIGHT * 2)], None)], ["sq"]),
+                                                              o["dot"].animate.shift(RIGHT * 2)], None)], ["sq"],
+                           "sq"),
     # (i) where the play's change is not in the copy the follow runs on: a reveal draws the
     # object from its starting copy, unchanged; a fade without a shift changes only paint;
     # Indicate's target carries its scale, which the follow places anew
-    "n_i_create_still": (_next_to, lambda o: [(None, lambda: [manim.Create(o["sq"])], None)], ["sq"]),
-    "n_i_fadeout_still": (_next_to, lambda o: [(None, lambda: [manim.FadeOut(o["sq"])], None)], ["sq"]),
-    "n_i_indicate_still": (_next_to, lambda o: [(None, lambda: [manim.Indicate(o["sq"])], None)], ["sq"]),
+    "n_i_create_still": (_next_to, lambda o: [(None, lambda: [manim.Create(o["sq"])], None)], ["sq"], "sq"),
+    "n_i_fadeout_still": (_next_to, lambda o: [(None, lambda: [manim.FadeOut(o["sq"])], None)], ["sq"], "sq"),
+    "n_i_indicate_still": (_next_to, lambda o: [(None, lambda: [manim.Indicate(o["sq"])], None)], ["sq"], "sq"),
     # a transform to the author's own target: its copies are the object's and that target's as they are
     "n_i_replace_given_still": (_next_to, lambda o: [(None, lambda: [manim.ReplacementTransform(
-        o["sq"], manim.Circle(0.4).move_to(RIGHT * 2))], None)], ["sq"]),
+        o["sq"], manim.Circle(0.4).move_to(RIGHT * 2))], None)], ["sq"], "sq"),
     "n_i_replace_target_follows_still": (_target_follower, lambda o: [(None, lambda: [manim.ReplacementTransform(
-        o["sq"], o["circ"])], None)], ["sq"]),
+        o["sq"], o["circ"])], None)], ["sq"], "circ"),
     # a number that follows a still value, under its own reveal or fade
-    "n_num_fadein": (lambda s: _number(s, False), lambda o: [(None, lambda: [manim.FadeIn(o["d"])], None)], ["d"]),
-    "n_num_write": (lambda s: _number(s, False), lambda o: [(None, lambda: [manim.Write(o["d"])], None)], ["d"]),
-    "n_num_fadeout": (lambda s: _number(s, True), lambda o: [(None, lambda: [manim.FadeOut(o["d"])], None)], ["d"]),
+    "n_num_fadein": (lambda s: _number(s, False), lambda o: [(None, lambda: [manim.FadeIn(o["d"])], None)], ["d"], "d"),
+    "n_num_write": (lambda s: _number(s, False), lambda o: [(None, lambda: [manim.Write(o["d"])], None)], ["d"], "d"),
+    "n_num_fadeout": (lambda s: _number(s, True), lambda o: [(None, lambda: [manim.FadeOut(o["d"])], None)], ["d"],
+                      "d"),
 }
+
+
+def _held(plays, carrier: str):
+    """`plays`, the follow's carrier suspended before the first (`suspend_updating()`): its
+    copies are born suspended, so the release draws the play alone, as the freeze does."""
+    def held(o):
+        steps = plays(o)
+        before = steps[0][0]
+
+        def first():
+            o[carrier].suspend_updating()
+            if before is not None:
+                before()
+        return [(first, *steps[0][1:]), *steps[1:]]
+    return held
 
 
 def main() -> None:
@@ -382,14 +399,19 @@ def main() -> None:
         rows = [consumption(name, make) for name, make in CLASSES.items()]
         cases = [{"case": name, "mid": run(*spec)} for name, spec in CASES.items()]
         cases += [{"case": name, "each": run_each(*spec)} for name, spec in EACH.items()]
-        cases += [{"case": name, "watch": spec[2], "frames": run_frames(*spec)} for name, spec in NARROWING.items()]
+        cases += [{"case": name, "watch": watch, "carrier": carrier, "frames": run_frames(setup, plays, watch),
+                   "held": run_frames(setup, _held(plays, carrier), watch)}
+                  for name, (setup, plays, watch, carrier) in NARROWING.items()]
     if "--check" in sys.argv:
         for r in rows:
             print(r["class"], np.round(r["live"], 4), np.round(r["held"], 4))
         for c in cases:
             if "frames" in c:
-                print(c["case"], [[np.round(r[0], 4).tolist(), np.round(r[1], 3).tolist(), r[2], r[3]]
-                                  for r in (c["frames"][0][0], c["frames"][15][0], c["frames"][-1][0])])
+                apart = max(float(np.max(np.abs(np.r_[a[0][0], a[0][1]] - np.r_[b[0][0], b[0][1]])))
+                            for a, b in zip(c["frames"], c["held"], strict=True))
+                print(c["case"], f"live vs held: {apart:.5f}",
+                      [[np.round(r[0], 4).tolist(), np.round(r[1], 3).tolist(), r[2], r[3]]
+                       for r in (c["frames"][0][0], c["frames"][15][0], c["frames"][-1][0])])
             else:
                 print(c["case"], np.round(c["mid"] if "mid" in c else c["each"], 4))
         return

@@ -1007,5 +1007,6 @@ def _write_hold(compiler, node, prop, s0, s1, site) -> None:
         exprs(clip)
 
 
-__all__ = ["ALL", "CARRIES", "CONSUMES", "CopyBirth", "CopyRefused", "FLOWS", "Flowed", "Lifecycle", "POINTS", "ROWS",
+__all__ = ["ALL", "CARRIES", "CONSUMES", "CopyBirth", "CopyRefused", "FLOWS", "Flowed", "Lifecycle", "POINTS",
+           "ROWS",
            "Stopped", "StoppedRefused", "Uncopied", "carries", "channel", "consumes", "hold", "refuse", "replay", "resolve"]
