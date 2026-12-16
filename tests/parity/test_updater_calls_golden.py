@@ -471,6 +471,18 @@ GRAMMAR = [
         6-8 2 update_to_time: C@original
         9 2 play_internal: C@original
     """),
+    Case(12, 'member of a suspended holder: SuspendUpdating(P, recursive=False), a wait, ResumeUpdating(P, recursive=False), a wait: C never suspended',
+         (P(0.1), W(0.1), W(0.1),), (), """
+        0-2 0 update_to_time: P@original, C@original
+        3 0 play_internal: P@original, C@original
+        3 1 compile_animation_data: C@original
+        3-5 1 update_to_time: C@original
+        6 1 play_internal: C@original
+        6 1.5 resume_updating: P@original
+        6 2 compile_animation_data: P@original, C@original
+        6-8 2 update_to_time: P@original, C@original
+        9 2 play_internal: P@original, C@original
+    """),
 ]
 NAMES = [c.name for c in GRAMMAR]
 VALUES = {  # per case, the sha256 of its calls' `value` vector as little-endian float64 bytes
@@ -520,6 +532,7 @@ VALUES = {  # per case, the sha256 of its calls' `value` vector as little-endian
     'forked number: n += dt under .animate.shift': "a39e272ce41d3d172edb5199ea7aaed9a0a9951871970705abee0e50c376f862",
     "member of a suspended holder: AnimationGroup(Indicate(P), Succession(Indicate(C), Wait)), 0.3, 0.1 and 0.1 s: C resumed by its Indicate's finish while P's Indicate runs": "6a32b9c3c7826989f8268e513e271aa07645ed0ef714367a23782838f2b446d9",
     'member of a suspended holder: ResumeUpdating(C, recursive=False) with P suspended, then a play of P with suspend_mobject_updating=False and a wait': "45e16c21442f40b8e45eefe4029ed2e893ddfd0b8d0f57d65f8361ea3e883d4d",
+    'member of a suspended holder: SuspendUpdating(P, recursive=False), a wait, ResumeUpdating(P, recursive=False), a wait: C never suspended': "2c76ff3a08c57e2ca6ff959ff5282538602aa516a3febf59d1396fc9f861283c",
 }
 CASES = {c["name"]: c for c in GOLDEN["cases"]}
 
