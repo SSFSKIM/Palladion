@@ -2,6 +2,9 @@
 #include "worker_input.h"
 #include "realization.h"
 #include "histories.h"
+#ifdef PQ_PIECE
+#include "piece.h"
+#endif
 
 namespace palladion::pq {
 struct Stats {
@@ -60,11 +63,21 @@ struct Observed : Consumer {
         s->key_bytes+=bytes;
         if (d.geometry.kind==scene::GeometryRef::Kind::Resource) ++s->loads;
         if (d.stroke) {
+#ifdef PQ_PIECE
+          auto r=s->strokes.recent.calls, b=s->strokes.bounded.made.calls, c=s->strokes.compulsory.calls;
+#endif
           s->strokes.access(i,key,key,path,draw.path->points().size());
+#ifdef PQ_PIECE
+          if (s==on[0]) curve::single::survey.consume(draw.path->points().size(),
+              s->strokes.recent.calls!=r,s->strokes.bounded.made.calls!=b,s->strokes.compulsory.calls!=c);
+#endif
           if (s->worker_strokes) s->worker_strokes->observe(i,key,key,path,draw.path->points().size());
         }
       }
     }
+#ifdef PQ_PIECE
+    curve::single::survey.end_list();
+#endif
   }
   // Runs on every expanded list, even if gather subsequently refuses it.
   void expand(const PathResource& get,const std::vector<unsigned>& ids,OverlayLists& lists,
@@ -178,6 +191,9 @@ void trial(const char* original,const char* edit,int first,int n,unsigned block=
     }
     auto phase=revision?"revision":"cold";
     direct.print(phase,"direct");
+#ifdef PQ_PIECE
+    curve::single::survey.finish(phase);
+#endif
     pruned.print(phase,"unique");
     if (block) {
       direct.worker_strokes->print(phase,"stroke",block);
@@ -189,6 +205,9 @@ void trial(const char* original,const char* edit,int first,int n,unsigned block=
 }
 
 void novelty_controls() {
+#ifdef PQ_PIECE
+  curve::single::controls();
+#endif
   scene::Draw2 d;
   d.transform={1,0,0,1,0,0};
   d.stroke.emplace();

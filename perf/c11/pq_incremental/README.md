@@ -8,6 +8,8 @@
   of original paths or strips. This is metadata, not the old image.
 - [Ordered matching](order.md): two separated edits need not invalidate
   the slots in between. Includes the full-vs-compact preparation distinction.
+- [Single-sample stroke proof](piece.md): exact cuts on new cubic controls
+  after credit for whole placed-stroke reuse.
 - [Moving expression fields](driver.md): cut shared block work inside
   actual per-instant path calls, after the Worker's own memo decisions.
 - [Placed geometry novelty](novel.md): cost above existing reuse, before
