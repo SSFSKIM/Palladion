@@ -21,6 +21,7 @@ dest = root/"input"/(args.name+("-edit" if args.revision else ""))
 if dest.with_suffix(".pldn").exists() or dest.with_suffix(".json").exists():
     raise ValueError("already staged")
 with suite.private_build(shot) as (tmp, script, env):
+    env["PALLADION_PLD_IR"] = str(suite.IR)
     if args.revision:
         suite.edit(shot, script)
     info, keys = suite._build(shot, script, tmp/"first", env)

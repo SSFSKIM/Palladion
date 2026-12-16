@@ -87,6 +87,7 @@ struct Study {
   size_t recipe{}, retained{};
   std::string last;
   int age{};
+  uint64_t debt{};
   int height;
   bool pixels;
   Study(int h, bool check) : height(h), pixels(check) {}
@@ -99,6 +100,7 @@ struct Study {
     rank.reset();
     age = 0;
     recipe = retained = 0;
+    debt = 0;
   }
 
   void step(Scene& src, int pos, const char* arm) {
@@ -128,6 +130,12 @@ struct Study {
       rank.reset();
       patch = {};
       auto plan = pinned ? decide(pinned->frame, base, current->frame, max_strip, false, &change) : std::nullopt;
+      // Only prior actual geometry work can bring a refresh forward.
+      // Never inspect a fresh build or a rendered sample for this decision.
+      if (plan && plan->route == Route::Local && debt >= 8*std::max<uint64_t>(1, base.stats.segments)) {
+        plan.reset();
+        change.reason = "debt";
+      }
       auto decision = now();
       proof = decision-start;
       if (!plan) {
@@ -139,6 +147,7 @@ struct Study {
         valid = recipe <= max_recipe;
         retained = 0;
         age = 0;
+        debt = 0;
         build = now()-decision;
         candidate.count(base, &base);
       } else {
@@ -150,6 +159,7 @@ struct Study {
           if (plan->route == Route::Local) {
             route = "local";
             builder.build(plan->selected, {}, local);
+            debt += local.stats.segments;
             patch = compact(local, plan->dirty);
           } else {
             route = "repaint";

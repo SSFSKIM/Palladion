@@ -1,6 +1,16 @@
 # Private C11 package replay
 
-## Policy B (follow-on, not the original unseen test)
+## Policy C (bounded refresh)
+
+Keep B, but count the actual segments built for local patches against this base.
+When the total reaches eight times max(1, base segments), rebase on the **next**
+otherwise local plan, before any new build. Holds, repaint and same don't trigger it.
+Every dense build resets debt. This is work accounting, not image comparison.
+A cold empty scene followed by a substantial introduction refreshes quickly; a
+small stable moving foreground stays on its base longer. If the same complex
+geometry keeps moving, refreshing can be wasted; count these losses too.
+
+## Policy B (40eb83a29, follow-on, not the original unseen test)
 
 Use the same protocol as policy A below. Replace pairwise overlap tests with
 one bit per wide tile in a 64-bit word per row (30/60 columns). Mark old and new
