@@ -186,7 +186,9 @@ def _covered(first, last, node, writes):
 
 
 def _difference(play, leaves, compiler, writes):
+    from palladion.animation.fading import FadeIn, FadeOut
     from palladion.morph.transform import ReplacementTransform
+    from palladion.rate import linear, smooth
 
     from .compile import _line
 
@@ -215,6 +217,14 @@ def _difference(play, leaves, compiler, writes):
                 if replaces:
                     reason = ("Manim draws the last listed replacement during the overlap, then raises at cleanup "
                               "when the second replacement cannot find the original.")
+                    if first.target_mobject is not last.target_mobject:
+                        reason += " The exact clock draws two morph nodes and keeps both targets."
+                elif (type(play) is AnimationGroup and len(play.animations) == 2 and play.rate_func is linear
+                      and type(first) is FadeIn and type(last) is FadeOut and first.mobject is last.mobject
+                      and lo == start and hi <= end and all(f.rate_func is smooth and not f.reverse_rate_function
+                      and not f.lag_ratio for f in (first, last))):
+                    reason = ("Manim's FadeOut copies FadeIn's transparent start. For an initially opaque object "
+                              "Manim keeps alpha 0 throughout the play; the exact clock fades it from 1 to 0.")
                 elif kind == "whole":
                     reason = "Manim shows the last listed animation on that object during the overlap."
                 elif kind == "points":
