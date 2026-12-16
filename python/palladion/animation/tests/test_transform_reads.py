@@ -96,3 +96,21 @@ def test_a_following_replacement_keeps_no_transient_result_buffers(failed):
         assert s.to_wire() == s.to_wire()
     assert not later._nodes and not later._marked and not later._ghosts
     assert later._single is None
+
+
+def test_a_prepared_replacement_can_be_reused_after_a_persistent_transform():
+    from palladion.timeline.tests.wiremodel import Model
+
+    a, b, c = P.Circle(), P.Triangle(), P.Square()
+    replacement = P.ReplacementTransform(a, c, key="again")
+    shell = replacement.morph.node
+    s = scene(a, timeline=P.Sequential(replacement))
+    original = s.to_wire()
+    prior, = shell.children
+    s.timeline = P.Sequential(Transform(a, b), replacement)
+    for _ in range(2):
+        model = Model(s.to_wire())
+        assert model.node("again.morph.0") is not None
+        assert shell.children == [prior] and prior.parent is shell
+    s.timeline = P.Sequential(replacement)
+    assert s.to_wire() == original
