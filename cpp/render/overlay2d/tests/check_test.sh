@@ -165,7 +165,9 @@ expect() {
   : > "$tmp/calls"
   rm -f "$tmp/phase" "$tmp/phase.n"
   local got=0
-  (cd "$tmp" && env "$@" PALLADION_GATE_HOST="$host" MODE="$mode" CALLS="$tmp/calls" PHASE="$tmp/phase" \
+  # TMPDIR defaults to the test's own: run_battery.sh's per-user lock lives under it, and a real battery of another
+  # checkout on this host holds the one under /tmp.
+  (cd "$tmp" && env TMPDIR="$tmp" "$@" PALLADION_GATE_HOST="$host" MODE="$mode" CALLS="$tmp/calls" PHASE="$tmp/phase" \
     bash cpp/render/overlay2d/check.sh "$tmp/out-$host-$mode" ${part-} ${scope-} ${harness-} > "$tmp/log" 2>&1) || got=$?
   if [[ $got != "$want" ]]; then
     echo "FAIL: $host $mode $*: exit $got, wanted $want"; cat "$tmp/log"; exit 1
