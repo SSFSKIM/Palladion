@@ -482,15 +482,13 @@ class Build {
         c.fixed_ps = pt.cost->fixed_ps;
         c.dispatches = pt.cost->dispatches;
         c.unit_ps = c.axis == PassCut::Axis::None ? 0 : pt.cost->unit_ps;
-        for (const auto& [name, ps] : pt.cost->counts) {
-          Count texels{std::string(kTexels), std::uint64_t(w.width) * w.height, std::nullopt};
-          if (c.axis == PassCut::Axis::Rows) texels.worst = w.width;
+        Count texels{std::string(kTexels), std::uint64_t(w.width) * w.height, std::nullopt};
+        if (c.axis == PassCut::Axis::Rows) texels.worst = w.width;
+        // A count's term: per unit of the axis, the worst unit where it is counted, else the average with a margin;
+        // with no axis the one unit is the whole.
+        const auto term = [&](const std::string& name, std::uint64_t ps) -> std::optional<PassCut::Term> {
           const Count* n = name == kTexels ? &texels : count(name);
-          if (!n)
-            return refuse(Refusal::Kind::Defect, w.node,
-                          pass + ": its estimate names work count '" + name + "', which its sizes do not give");
-          // Per unit of the axis: the worst unit where it is counted, else the average with a margin; with no axis the
-          // one unit is the whole.
+          if (!n) return std::nullopt;
           std::uint64_t per_unit = n->total;
           if (c.axis != PassCut::Axis::None)
             per_unit = n->worst ? *n->worst
@@ -498,7 +496,41 @@ class Build {
                                       ((unsigned __int128)(n->total) * kCostMargin + std::max<std::uint64_t>(c.extent, 1) - 1) /
                                           std::max<std::uint64_t>(c.extent, 1),
                                       std::numeric_limits<std::uint64_t>::max()));
-          c.terms.push_back({ps, n->total, per_unit, n->per_dispatch});
+          return PassCut::Term{ps, n->total, per_unit, n->per_dispatch};
+        };
+        for (const auto& [name, ps] : pt.cost->counts) {
+          const std::optional<PassCut::Term> x = term(name, ps);
+          if (!x)
+            return refuse(Refusal::Kind::Defect, w.node,
+                          pass + ": its estimate names work count '" + name + "', which its sizes do not give");
+          c.terms.push_back(*x);
+        }
+        // A Calibrated Cost's swept ranges by term index (the lowering checked every name: check_swept), its run range,
+        // and its provisional figure resolved against the same counts.
+        if (!pt.cost->swept.empty()) {
+          c.swept.assign(2 + c.terms.size(), {});
+          for (const Cost::Range& r : pt.cost->swept) {
+            std::size_t k = r.term == "fixed" ? 0 : r.term == "unit" ? 1 : c.swept.size();
+            for (std::size_t i = 0; k == c.swept.size() && i < pt.cost->counts.size(); ++i)
+              if (pt.cost->counts[i].first == r.term) k = 2 + i;
+            if (k == c.swept.size())
+              return refuse(Refusal::Kind::Defect, w.node, pass + ": its swept range names term '" + r.term + "', which its estimate does not have");
+            c.swept[k] = {true, r.min, r.max};
+          }
+        }
+        c.swept_run = pt.cost->swept_run;
+        if (pt.cost->provisional) {
+          PassCut::Provisional pv;
+          pv.fixed_ps = pt.cost->provisional->fixed_ps;
+          pv.unit_ps = c.axis == PassCut::Axis::None ? 0 : pt.cost->provisional->unit_ps;
+          for (const auto& [name, ps] : pt.cost->provisional->counts) {
+            const std::optional<PassCut::Term> x = term(name, ps);
+            if (!x)
+              return refuse(Refusal::Kind::Defect, w.node,
+                            pass + ": its provisional figure names work count '" + name + "', which its sizes do not give");
+            pv.terms.push_back(*x);
+          }
+          c.provisional = std::move(pv);
         }
       }
       // The most units one chunk may hold: the extent with no bound or no estimate; else the largest multiple of the
@@ -1595,6 +1627,26 @@ class Build {
         pd.site.estimate_ps = c.at(units);
         pd.site.units = units;
         pd.site.provenance = pt.cost->provenance;
+        if (!c.swept.empty()) {
+          const PassCut::Fit fit = c.fit(units);
+          const auto name = [&](std::uint32_t k) {
+            return k == 0 ? std::string("fixed") : k == 1 ? std::string("unit") : pt.cost->counts[k - 2].first;
+          };
+          const auto per = [&](std::uint32_t k) {
+            return std::string(k == 0 ? " dispatches a chunk" : k == 1 ? " units a chunk"
+                                       : c.terms[k - 2].per_dispatch ? " a dispatch" : " a chunk");
+          };
+          if (fit.outside) {
+            pd.site.provenance = Cost::Provenance::Provisional;
+            pd.site.cost_note = "outside the row's swept range: " + name(fit.term) + " " + std::to_string(fit.value) +
+                                per(fit.term) + ", swept " + std::to_string(c.swept[fit.term].min) + " to " +
+                                std::to_string(c.swept[fit.term].max);
+          } else if (!fit.clamped.empty()) {
+            pd.site.cost_note = "clamped:";
+            for (const auto& [k, v] : fit.clamped)
+              pd.site.cost_note += " " + name(k) + " " + std::to_string(v) + per(k) + " up to " + std::to_string(c.swept[k].min);
+          }
+        }
       }
       pd.label = P.nodes[work.node].shape.kind + "#" + std::to_string(work.node) + (work.shadow ? ".shadow." : ".") +
                  pt.name + (count > 1 ? "[" + std::to_string(rep) + "]" : "") +
@@ -2233,26 +2285,73 @@ std::string pass_name(const Unit& u, std::uint32_t p) {
 
 namespace {
 
-/// PassCut's estimate of a chunk of `units` units, its fixed term and per-dispatch counts charged `times` times.
-std::uint64_t estimate(const PassCut& c, std::uint64_t units, std::uint64_t times) {
-  // Every product is of two values at most 2^64 and every sum of two at most `cap`, so saturating after each step
-  // keeps the 128-bit arithmetic exact up to the cap.
-  using U = unsigned __int128;
-  const U cap = U(std::numeric_limits<std::uint64_t>::max());
-  const auto sat = [&](U v) { return std::min(v, cap); };
-  U t = sat(sat(U(times) * U(c.fixed_ps)) + sat(U(c.unit_ps) * units));
-  for (const PassCut::Term& x : c.terms) {
-    U term = sat(U(x.coefficient) * std::min<U>(U(x.total), sat(U(x.per_unit) * units)));
-    if (x.per_dispatch) term = sat(term * U(times));
-    t = sat(t + term);
+// Every product is of two values at most 2^64 and every sum of two at most the cap, so saturating after each step keeps
+// the 128-bit arithmetic exact up to the cap.
+using U = unsigned __int128;
+constexpr U kCap = U(std::numeric_limits<std::uint64_t>::max());
+U sat128(U v) { return std::min(v, kCap); }
+
+/// A count term's column for a chunk of `units` units: min(total, per unit x units), saturating (a per-dispatch
+/// count's, one dispatch's).
+U count_column(const PassCut::Term& x, std::uint64_t units) { return std::min<U>(U(x.total), sat128(U(x.per_unit) * units)); }
+
+/// Whether a chunk of `units` units is outside the swept ranges: some ranged term's column, at the declared dispatches,
+/// above its maximum. With `fit`, the first such term and its column, or each ranged term below its minimum.
+bool outside(const PassCut& c, std::uint64_t units, PassCut::Fit* fit) {
+  for (std::size_t k = 0; k < c.swept.size(); ++k) {
+    const PassCut::Swept& r = c.swept[k];
+    if (!r.ranged) continue;
+    const U v = k == 0 ? U(c.dispatches) : k == 1 ? U(c.axis == PassCut::Axis::None ? 0 : units) : count_column(c.terms[k - 2], units);
+    if (v > r.max) {
+      if (fit) fit->outside = true, fit->term = std::uint32_t(k), fit->value = std::uint64_t(v), fit->clamped.clear();
+      return true;
+    }
+    if (fit && v < r.min) fit->clamped.push_back({std::uint32_t(k), std::uint64_t(v)});
   }
+  return false;
+}
+
+/// A figure's price of a chunk of `units` units, its fixed term and per-dispatch counts charged `times` times; with
+/// `swept`, each ranged term below its minimum taken at its minimum (the row's clamp). The fixed term's range is in
+/// dispatches a chunk, so it clamps the chunk's total alone (`total`): one dispatch (PassCut::single) is charged the
+/// fixed term exactly once.
+U price(std::uint64_t fixed_ps, std::uint64_t unit_ps, const std::vector<PassCut::Term>& terms,
+        const std::vector<PassCut::Swept>* swept, std::uint64_t units, std::uint64_t times, bool total) {
+  const auto lift = [&](std::size_t k, U v) {
+    return swept && k < swept->size() && (*swept)[k].ranged ? std::max<U>(v, U((*swept)[k].min)) : v;
+  };
+  const U fixed_times = total ? lift(0, U(times)) : U(times);
+  U t = sat128(sat128(fixed_times * U(fixed_ps)) + sat128(U(unit_ps) * lift(1, U(units))));
+  for (std::size_t i = 0; i < terms.size(); ++i) {
+    const PassCut::Term& x = terms[i];
+    U term = sat128(U(x.coefficient) * lift(2 + i, count_column(x, units)));
+    if (x.per_dispatch) term = sat128(term * U(times));
+    t = sat128(t + term);
+  }
+  return t;
+}
+
+/// PassCut's estimate of a chunk of `units` units, its fixed term and per-dispatch counts charged `times` times (the
+/// chunk's total, or with `total` false one dispatch of it): the row (clamped up to its ranges' minimums), and outside
+/// its ranges the larger of that and the provisional figure.
+std::uint64_t estimate(const PassCut& c, std::uint64_t units, std::uint64_t times, bool total) {
+  U t = price(c.fixed_ps, c.unit_ps, c.terms, c.swept.empty() ? nullptr : &c.swept, units, times, total);
+  if (c.provisional && outside(c, units, nullptr))
+    t = std::max(t, price(c.provisional->fixed_ps, c.provisional->unit_ps, c.provisional->terms, nullptr, units, times,
+                          total));
   return std::uint64_t(t);
 }
 
 }  // namespace
 
-std::uint64_t PassCut::at(std::uint64_t units) const { return estimate(*this, units, dispatches); }
-std::uint64_t PassCut::single(std::uint64_t units) const { return estimate(*this, units, 1); }
+PassCut::Fit PassCut::fit(std::uint64_t units) const {
+  Fit f;
+  outside(*this, units, &f);
+  return f;
+}
+
+std::uint64_t PassCut::at(std::uint64_t units) const { return estimate(*this, units, dispatches, true); }
+std::uint64_t PassCut::single(std::uint64_t units) const { return estimate(*this, units, 1, false); }
 
 std::vector<std::uint64_t> PassCut::charged(std::uint64_t units, std::optional<std::uint32_t> times) const {
   // As estimate() charges them, saturating after every product.
@@ -2871,6 +2970,15 @@ std::string Instance::print() const {
             for (const auto& [k, n] : u.parts[ui2].more) o += "(" + std::to_string(k) + "/" + std::to_string(n) + ")";
             if (u.parts[ui2].rows)
               o += "[" + std::to_string(u.parts[ui2].row0) + "," + std::to_string(u.parts[ui2].row1) + ")";
+          }
+          // A chunk of a Cost with swept ranges: its status at its dimensions, and why (a clamp, or outside).
+          if (p < u.passes.size()) {
+            const PassSite& s = u.passes[p];
+            if (s.kind == PassSite::Kind::Work && s.estimated && s.work < works.size() &&
+                s.tmpl < works[s.work].cuts.size() && !works[s.work].cuts[s.tmpl].swept.empty())
+              o += std::string(" cost{") +
+                   (s.provenance == Cost::Provenance::Calibrated ? "calibrated" : "provisional") + ", " +
+                   std::to_string(s.units) + " units" + (s.cost_note.empty() ? "" : ", " + s.cost_note) + "}";
           }
           o += "\n";
         }

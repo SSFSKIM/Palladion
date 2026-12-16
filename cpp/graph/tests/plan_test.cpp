@@ -1476,7 +1476,36 @@ struct Costed {
 Cost tint_cost(Cost::Provenance prov) {
   Cost c{1'000'000, 1'000'000, {}};  // 1 us and 1 us a row
   c.provenance = prov;
+  // A Calibrated Cost carries its swept ranges, run range and provisional figure (check_swept): here every chunk of
+  // the 64 rows is inside them, and the provisional figure is the row's own.
+  if (prov == Cost::Provenance::Calibrated) {
+    c.swept = {{"fixed", 1, 1}, {"unit", 1, 64}};
+    c.swept_run = Cost::RunRange{1, 64};
+    c.provisional = Cost::Terms{1'000'000, 1'000'000, {}};
+  }
   return c;
+}
+
+/// t.tint's Calibrated row at 1 us and 1 ns a row, swept over `unit` rows a chunk, its provisional figure 1 us and
+/// 1 us a row.
+Cost ranged_tint(std::uint64_t unit_min, std::uint64_t unit_max) {
+  Cost c{1'000'000, 1'000, {}};
+  c.provenance = Cost::Provenance::Calibrated;
+  c.swept = {{"fixed", 1, 1}, {"unit", unit_min, unit_max}};
+  c.swept_run = Cost::RunRange{1, 36};
+  c.provisional = Cost::Terms{1'000'000, 1'000'000, {}};
+  return c;
+}
+
+/// t.tint's work sites in `in`, in pass order: (rows, estimate, status, note).
+std::vector<std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::string>> tint_sites(const Instantiated& in) {
+  std::vector<std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::string>> out;
+  if (!in.instance) return out;
+  for (const Unit& u : in.instance->units)
+    for (const PassSite& s : u.passes)
+      if (s.kind == PassSite::Kind::Work && s.estimated && in.instance->works[s.work].implementation == "t.tint")
+        out.push_back({s.units, s.estimate_ps, s.provenance, s.cost_note});
+  return out;
 }
 
 // The guard lists each (node, implementation, pass) whose lowered Cost is provisional, on a class that holds the bound:
@@ -1501,16 +1530,27 @@ TEST(CostProvenance, AProvisionalPassIsListedAndACalibratedOneIsNot) {
   EXPECT_EQ(bounded.tint_entries().size(), 1u);
 }
 
-// Lowering treats the two alike: provenance is in no print or hash, and cuts nothing differently (here t.tint, 1 us
-// and 1 us a row over 64 rows, cut by rows under 20 us on apple_tile).
+// Lowering treats the two alike: provenance itself is in no print or hash, and cuts nothing differently (here t.tint,
+// 1 us and 1 us a row over 64 rows, cut by rows under 20 us on apple_tile). The Calibrated declaration's print is the
+// Provisional one's with its swept ranges, run range and provisional figure after the cost, so its hash moves.
 TEST(CostProvenance, ProvenanceMovesNoPrintHashOrCut) {
   const Costed provisional(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Provisional), {{"dispatch_ns", 20'000}});
   const Costed calibrated(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated), {{"dispatch_ns", 20'000}});
-  ASSERT_TRUE(provisional.p.plan && calibrated.p.plan);
-  EXPECT_EQ(provisional.p.plan->print(), calibrated.p.plan->print());
-  EXPECT_EQ(provisional.p.plan->hash(), calibrated.p.plan->hash());
+  ASSERT_TRUE(provisional.p.plan && calibrated.p.plan) << provisional.p.error << calibrated.p.error;
+  std::string want = provisional.p.plan->print();
+  const std::string cost = " cost 1000000+1000000/unit";
+  const std::size_t at = want.find(cost);
+  ASSERT_NE(at, std::string::npos) << want;
+  want.insert(at + cost.size(), " swept fixed[1,1] swept unit[1,64] swept run[1,64] provisional 1000000+1000000/unit");
+  EXPECT_EQ(calibrated.p.plan->print(), want);
+  EXPECT_NE(provisional.p.plan->hash(), calibrated.p.plan->hash()) << "the ranges and the provisional figure enter it";
   ASSERT_TRUE(provisional.in.instance && calibrated.in.instance) << provisional.in.error << calibrated.in.error;
-  EXPECT_EQ(provisional.in.instance->print(), calibrated.in.instance->print());
+  // The instance print shows each chunk of a ranged Cost's status at its rows; less that, the two are the same.
+  std::string ranged = calibrated.in.instance->print();
+  EXPECT_NE(ranged.find(" cost{calibrated, 19 units}"), std::string::npos) << ranged;
+  for (std::size_t at = ranged.find(" cost{"); at != std::string::npos; at = ranged.find(" cost{"))
+    ranged.erase(at, ranged.find('}', at) - at + 1);
+  EXPECT_EQ(provisional.in.instance->print(), ranged);
   EXPECT_FALSE(provisional.in.instance->units.back().runs.empty()) << "t.tint is cut by rows";
 }
 
@@ -1544,6 +1584,199 @@ TEST(CostProvenance, TheGuardSkipsCopyAndFillPasses) {
   });
   ASSERT_TRUE(filled.p.plan) << filled.p.error;
   EXPECT_TRUE(filled.tint_entries().empty()) << filled.tint_entries()[0].name;
+}
+
+// Past its swept maximum a chunk is priced at the larger of the row and the provisional figure, Provisional, and cut on
+// it, with the reason: t.tint's row (1 us and 1 ns a row) swept 1 to 16 rows would hold its 64 rows whole under 20 us,
+// but a chunk of 17 rows or more is priced at the provisional 1 us and 1 us a row, so the cut holds chunks of 19 rows
+// (20 us). The remainder (7 rows) is inside and stays Calibrated, with no special case. The instance's guard lists the
+// pass once, with the reason.
+TEST(CostRanges, PastTheSweptMaximumTheProvisionalFigurePricesAndCuts) {
+  const Costed c(DeviceClass::AppleTile, ranged_tint(1, 16), {{"dispatch_ns", 20'000}});
+  ASSERT_TRUE(c.p.plan) << c.p.error;
+  ASSERT_TRUE(c.in.instance) << c.in.error;
+  const std::string why = "outside the row's swept range: unit 19 units a chunk, swept 1 to 16";
+  using Site = std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::string>;
+  EXPECT_EQ(tint_sites(c.in), (std::vector<Site>{{19, 20'000'000, Cost::Provenance::Provisional, why},
+                                                 {19, 20'000'000, Cost::Provenance::Provisional, why},
+                                                 {19, 20'000'000, Cost::Provenance::Provisional, why},
+                                                 {7, 1'007'000, Cost::Provenance::Calibrated, ""}}));
+  const std::string print = c.in.instance->print();
+  EXPECT_NE(print.find(" cost{provisional, 19 units, " + why + "}"), std::string::npos) << print;
+  EXPECT_NE(print.find(" cost{calibrated, 7 units}"), std::string::npos) << print;
+  const std::vector<ProvisionalCost> plan_only = c.p.plan->provisional_costs();
+  const std::vector<ProvisionalCost> listed = c.p.plan->provisional_costs(*c.in.instance);
+  ASSERT_EQ(listed.size(), plan_only.size() + 1);
+  ProvisionalCost want{c.tint_node(), "t.tint", false, 0, "tint"};
+  want.outside = why;
+  EXPECT_EQ(listed.back(), want);
+}
+
+// Inside every range the row prices the chunk and it stays Calibrated: swept 1 to 64 rows, the 64 rows whole (1.064 us).
+TEST(CostRanges, InsideTheRangesTheRowStaysCalibrated) {
+  const Costed c(DeviceClass::AppleTile, ranged_tint(1, 64), {{"dispatch_ns", 20'000}});
+  ASSERT_TRUE(c.in.instance) << c.p.error << c.in.error;
+  using Site = std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::string>;
+  EXPECT_EQ(tint_sites(c.in), (std::vector<Site>{{64, 1'064'000, Cost::Provenance::Calibrated, ""}}));
+  EXPECT_EQ(c.p.plan->provisional_costs(*c.in.instance).size(), c.p.plan->provisional_costs().size());
+}
+
+// Below a term's minimum the term is taken at the minimum and the chunk stays Calibrated, the clamp named: swept 100 to
+// 200 rows, the 64 rows priced as 100 (1.1 us).
+TEST(CostRanges, BelowTheMinimumTheTermIsClampedAndStaysCalibrated) {
+  const Costed c(DeviceClass::AppleTile, ranged_tint(100, 200), {{"dispatch_ns", 20'000}});
+  ASSERT_TRUE(c.in.instance) << c.p.error << c.in.error;
+  using Site = std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::string>;
+  EXPECT_EQ(tint_sites(c.in),
+            (std::vector<Site>{{64, 1'100'000, Cost::Provenance::Calibrated, "clamped: unit 64 units a chunk up to 100"}}));
+  // The instantiated print names the status and the clamp at the chunk's rows.
+  const std::string print = c.in.instance->print();
+  EXPECT_NE(print.find(" cost{calibrated, 64 units, clamped: unit 64 units a chunk up to 100}"), std::string::npos)
+      << print;
+}
+
+// The fixed term's range is in dispatches a chunk, so its minimum clamps the chunk's total alone: one dispatch is
+// charged the fixed term exactly once. A Calibrated pass of two dispatches a chunk, swept at exactly 2, with a 5 ms
+// fixed term: its chunk is 10 ms and its single dispatch 5 ms, so apple_tile's default 8 ms bound holds it whole.
+TEST(CostRanges, AFixedMinimumAboveOneClampsTheChunkNotTheDispatch) {
+  PassCut c;
+  c.axis = PassCut::Axis::Rows;
+  c.extent = 64;
+  c.fixed_ps = 5'000'000'000;
+  c.unit_ps = 1'000;
+  c.dispatches = 2;
+  c.swept = {{true, 2, 2}, {true, 1, 64}};
+  c.provisional = PassCut::Provisional{5'000'000'000, 1'000, {}};
+  EXPECT_EQ(c.at(64), 10'000'064'000u);
+  EXPECT_EQ(c.single(64), 5'000'064'000u);
+  EXPECT_EQ(c.single(1), 5'000'001'000u);
+  Cost x = ranged_tint(1, 64);
+  x.fixed_ps = 5'000'000'000;
+  x.dispatches = 2;
+  x.swept = {{"fixed", 2, 2}, {"unit", 1, 64}};
+  const Costed costed(DeviceClass::AppleTile, x);
+  ASSERT_TRUE(costed.in.instance) << costed.p.error << costed.in.error;
+  using Site = std::tuple<std::uint64_t, std::uint64_t, Cost::Provenance, std::string>;
+  EXPECT_EQ(tint_sites(costed.in), (std::vector<Site>{{64, 10'000'064'000, Cost::Provenance::Calibrated, ""}}));
+}
+
+// An instance's outside sites are listed on a class that holds no bound too (vulkan_core with no dispatch_ns), where
+// the declarations' list is empty: t.tint swept 1 to 16 rows, its 64 rows whole and outside.
+TEST(CostRanges, AnUnboundedClassStillListsItsOutsideSites) {
+  const Costed c(DeviceClass::VulkanCore, ranged_tint(1, 16));
+  ASSERT_TRUE(c.in.instance) << c.p.error << c.in.error;
+  EXPECT_TRUE(c.p.plan->provisional_costs().empty());
+  ProvisionalCost want{c.tint_node(), "t.tint", false, 0, "tint"};
+  want.outside = "outside the row's swept range: unit 64 units a chunk, swept 1 to 16";
+  EXPECT_EQ(c.p.plan->provisional_costs(*c.in.instance), std::vector<ProvisionalCost>{want});
+}
+
+// Every declaration of the test kinds' registry lowers on both trace classes (check_declared_costs); a Calibrated
+// Cost lacking its swept ranges, planted on t.tint, is named.
+TEST(CostRanges, EveryTestKindDeclarationLowersOnEveryTraceClass) {
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    World w(false, cls);
+    EXPECT_EQ(check_declared_costs(*w.snapshot(), cls), std::vector<std::string>{});
+  }
+  Cost bare = ranged_tint(1, 16);
+  bare.swept.clear();
+  const Costed planted(DeviceClass::AppleTile, bare);
+  const std::vector<std::string> found = check_declared_costs(*planted.w->snapshot(), DeviceClass::AppleTile);
+  ASSERT_EQ(found.size(), 1u);
+  EXPECT_NE(found[0].find("implementation 't.tint' of 't.tint'"), std::string::npos) << found[0];
+  EXPECT_NE(found[0].find("is Calibrated with no swept ranges (Cost::swept)"), std::string::npos) << found[0];
+}
+
+// The estimate never decreases as any counted term grows, across both edges of every range: the fixed term (dispatches
+// a chunk), the unit term (rows) and two counts (one per dispatch), each swept past its minimum and its maximum with
+// the others held; and in the units, which move every column at once (the cut's halving search relies on it).
+TEST(CostRanges, TheEstimateNeverDecreasesAcrossARangesEdges) {
+  PassCut c;
+  c.axis = PassCut::Axis::Rows;
+  c.extent = 1'000;
+  c.fixed_ps = 100;
+  c.unit_ps = 10;
+  c.terms = {{7, 1'000'000, 50, false}, {3, 40, 40, true}};
+  c.swept = {{true, 1, 2}, {true, 5, 20}, {true, 300, 600}, {true, 10, 30}};
+  c.provisional = PassCut::Provisional{1'000, 100, {{50, 1'000'000, 50, false}, {0, 40, 40, true}}};
+  // Inside (depth at 20): the row, each term below its minimum taken at it.
+  PassCut in = c;
+  in.terms[1] = {3, 20, 20, true};
+  EXPECT_FALSE(in.fit(6).outside);
+  EXPECT_EQ(in.at(6), 100 + 10 * 6 + 7 * 300 + 3 * 20);
+  EXPECT_EQ(in.at(1), 100 + 10 * 5 + 7 * 300 + 3 * 20) << "unit 1 and the count's 50 taken at 5 and 300";
+  EXPECT_EQ(in.fit(1).clamped, (std::vector<std::pair<std::uint32_t, std::uint64_t>>{{1, 1}, {2, 50}}));
+  // Outside (depth 40 above 30): the larger of the row and the provisional figure.
+  EXPECT_TRUE(c.fit(6).outside);
+  EXPECT_EQ(c.fit(6).term, 3u);
+  EXPECT_EQ(c.at(6), std::max<std::uint64_t>(100 + 10 * 6 + 7 * 300 + 3 * 40, 1'000 + 100 * 6 + 50 * 300));
+  const auto non_decreasing = [](PassCut x, auto set, std::uint64_t from, std::uint64_t to, std::uint64_t units,
+                                 const char* what) {
+    std::uint64_t last = 0;
+    for (std::uint64_t v = from; v <= to; ++v) {
+      set(x, v);
+      const std::uint64_t at = x.at(units), single = x.single(units);
+      EXPECT_GE(at, last) << what << " " << v;
+      EXPECT_LE(single, at) << what << " " << v;
+      last = at;
+    }
+  };
+  non_decreasing(in, [](PassCut& x, std::uint64_t v) { x.dispatches = std::uint32_t(v); }, 1, 4, 6, "dispatches");
+  std::uint64_t last = 0;
+  for (std::uint64_t units = 1; units <= 40; ++units) {
+    EXPECT_GE(in.at(units), last) << "units " << units;
+    EXPECT_GE(in.single(units), last) << "units " << units << " (one dispatch)";
+    last = in.at(units);
+  }
+  non_decreasing(in, [](PassCut& x, std::uint64_t v) { x.terms[0].per_unit = v; }, 290, 610, 1, "count");
+  non_decreasing(in, [](PassCut& x, std::uint64_t v) { x.terms[1].total = x.terms[1].per_unit = v; }, 7, 33, 6, "depth");
+}
+
+// A Calibrated Cost lacking its ranges, run range or provisional figure, a range naming a term the Cost does not have,
+// a charged term with no range, a provisional figure whose counts are not the Cost's, and a Provisional Cost carrying
+// any of the three are each refused by name when lowered. The provisional figure's values are never checked.
+TEST(CostRanges, EachRegistrationDefectIsRefusedByName) {
+  const auto refused = [](Cost cost, const std::string& why) {
+    const Costed c(DeviceClass::AppleTile, cost);
+    EXPECT_FALSE(c.p.plan) << why;
+    ASSERT_TRUE(c.p.refusal) << why;
+    EXPECT_EQ(c.p.refusal->kind, Refusal::Kind::Defect) << why;
+    EXPECT_NE(c.p.error.find(why), std::string::npos) << c.p.error;
+  };
+  Cost x = ranged_tint(1, 16);
+  x.swept.clear();
+  refused(x, "is Calibrated with no swept ranges (Cost::swept)");
+  x = ranged_tint(1, 16);
+  x.swept_run.reset();
+  refused(x, "is Calibrated with no swept run range (Cost::swept_run)");
+  x = ranged_tint(1, 16);
+  x.provisional.reset();
+  refused(x, "is Calibrated with no provisional figure (Cost::provisional)");
+  x = ranged_tint(1, 16);
+  x.swept.push_back({"taps", 1, 2});
+  refused(x, "has a swept range for term 'taps', which its Cost does not have");
+  x = ranged_tint(1, 16);
+  x.swept = {{"fixed", 1, 1}};
+  refused(x, "is Calibrated and charges term 'unit', which has no swept range");
+  x = ranged_tint(1, 16);
+  x.swept = {{"unit", 1, 16}};
+  refused(x, "is Calibrated and charges term 'fixed', which has no swept range");
+  x = ranged_tint(1, 16);
+  x.provisional->counts = {{"taps", 1}};
+  refused(x, "names work count 'taps' in its provisional figure, which its Cost does not count");
+  x = ranged_tint(1, 16);
+  x.counts = {{"texels", 1}};
+  x.swept.push_back({"texels", 1, 1'000'000});
+  refused(x, "leaves work count 'texels' out of its provisional figure");
+  Cost p = tint_cost(Cost::Provenance::Provisional);
+  p.swept = {{"fixed", 1, 1}};
+  refused(p, "is Provisional and carries swept ranges (Cost::swept)");
+  p = tint_cost(Cost::Provenance::Provisional);
+  p.swept_run = Cost::RunRange{1, 36};
+  refused(p, "is Provisional and carries a swept run range (Cost::swept_run)");
+  p = tint_cost(Cost::Provenance::Provisional);
+  p.provisional = Cost::Terms{1, 1, {}};
+  refused(p, "is Provisional and carries a provisional figure (Cost::provisional)");
 }
 
 // A missing Cost is still refused by name on a class that holds the bound; provenance is no way around it.

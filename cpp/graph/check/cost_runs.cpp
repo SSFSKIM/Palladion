@@ -149,8 +149,9 @@ TEST_P(GraphCostRuns, BandedAgainstWhole) {
 }
 
 // Case (f)'s judged form (dispatch_timing.h, judge_dispatches): the timestamps arm on an unvalidated device, where a
-// dispatch fails on its median, above its estimate where its Cost is calibrated, or above the bound in force.
-// graph-check's TimestampsAgainstEstimates runs the same arm under validation, where it only records.
+// dispatch fails on its median above the bound in force ((b)); (a), each run against its summed calibrated estimates,
+// is print-only here and says so by name (TimingPlacement::GraphCost: this job is unguarded). graph-check's
+// TimestampsAgainstEstimates runs the same arm under validation, where it only records.
 TEST(GraphCost, TimestampsAgainstEstimates) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
   PLD_GPU_OPEN(d, testkit::options());
@@ -159,7 +160,7 @@ TEST(GraphCost, TimestampsAgainstEstimates) {
     std::string e;
     const std::optional<Exec> base = make_exec(*d, true, {}, &e);
     ASSERT_TRUE(base) << e;
-    timestamps_arm(*base, {{2560, 1440}, {3840, 2160}});
+    timestamps_arm(*base, {{2560, 1440}, {3840, 2160}}, TimingPlacement::GraphCost);
   }
 }
 

@@ -292,6 +292,8 @@ SweepPoint measure_point(const gpu::Device& device, const std::function<RunExecu
   return p;
 }
 
+// The envelope it returns is test support, never lowered: a Calibrated row written from it must add Cost::swept,
+// Cost::swept_run and Cost::provisional, or lowering refuses it (plan.cpp, check_swept).
 CostCalibration calibrate_cost(std::span<const SweepPoint> points, const CalibrationSpec& spec) {
   CostCalibration out;
   out.run_id = spec.run_id;
@@ -812,6 +814,10 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       if (!covers_all()) f.envelope_ps = kept;
     }
   }
+  // The rounding factor, from the final row (a dropped term's is 0: the row carries 0 ps).
+  for (std::size_t i : fitted)
+    if (out.fit[i].fitted_ps > 0)
+      out.fit[i].rounding = double(out.fit[i].envelope_ps) / (out.fit[i].fitted_ps * (1 + spec.headroom));
   for (std::size_t j = 0; j < m; ++j)
     if (!covers(run_rows[j], points[j]))
       return refuse(point_name(points[j]) + ": the final row estimates " + fmt("%.0f", double(estimate(run_rows[j]))) +
@@ -908,7 +914,17 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
                                   : std::string("unfitted")) +
                         ", over " + std::to_string(f.run_min) + " to " + std::to_string(f.run_max) + " a run, " +
                         fmt("%.6g", f.chunk_min) + " to " + fmt("%.6g", f.chunk_max) + " a chunk" +
+                        (f.rounding ? fmt(", rounding x%.4f", *f.rounding) : std::string()) +
                         (f.note.empty() ? "" : " (" + f.note + ")"));
+  // The rounding finding: a term the whole-picosecond ceiling raises by more than kRoundingFindingAbove past its fit
+  // times the headroom, by name. Printed, not refused: the coordinator sees it before the row is offered.
+  for (const TermFit& f : out.fit)
+    if (f.rounding && *f.rounding > 1 + kRoundingFindingAbove)
+      out.lines.push_back("calibrate " + spec.run_id + ": finding: term " + f.name + " rounded up by " +
+                          fmt("%.2f%%", (*f.rounding - 1) * 100) + " to a whole picosecond (" +
+                          std::to_string(f.envelope_ps) + " ps over " + fmt("%.6g", f.fitted_ps * (1 + spec.headroom)) +
+                          " ps, its fit with the headroom), above " + fmt("%.0f%%", kRoundingFindingAbove * 100) +
+                          "; printed, not refused");
   std::string passes;
   for (std::uint32_t p : out.passes) passes += (passes.empty() ? "" : " and ") + std::to_string(p);
   std::string varied;

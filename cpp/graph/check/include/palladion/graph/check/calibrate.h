@@ -112,6 +112,9 @@ inline constexpr std::uint64_t kMaxDisagreeingPercent = 5;
 inline constexpr std::uint64_t kDisagreeingMedianCeilingPs = 1'000'000'000;
 /// A point is printed as tight where the fitted row (before the headroom) is within this of its target.
 inline constexpr double kTightWithin = 0.005;
+/// A term whose rounding up to a whole picosecond (TermFit::rounding) adds more than this to its fit times the headroom
+/// is a finding, printed by name for the coordinator before the row is offered; printed, never refused.
+inline constexpr double kRoundingFindingAbove = 0.05;
 
 /// One measured run of a sweep, and what the fit reads of it.
 struct SweepPoint {
@@ -247,6 +250,10 @@ struct TermFit {
   std::string name;
   double fitted_ps = 0;        // the envelope's optimum, before the headroom
   std::uint64_t envelope_ps = 0;  // with the headroom, rounded up
+  /// The rounding factor: envelope_ps over fitted_ps x (1 + headroom), what the rounding up to a whole picosecond adds
+  /// on top of the headroom, from the final row (0 for a term dropped as negligible); none where the term is unfitted or
+  /// fits at 0. Printed on its term line, and above 1 + kRoundingFindingAbove as a finding.
+  std::optional<double> rounding;
   bool fitted = false;         // its column varied independently of the others over the points
   bool calibrated = false;     // fitted, and priced above 0
   /// Its stage-1 figure where the single check raised it (fitted_ps is then the raised figure).

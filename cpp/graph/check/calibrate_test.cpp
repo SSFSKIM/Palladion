@@ -202,6 +202,54 @@ TEST(Calibrate, EveryTermIsRoundedUpAfterTheHeadroom) {
   EXPECT_NEAR(double(term(c, "fixed").envelope_ps), 1'358'024.0, 1'358'024.0 * 2e-3);
 }
 
+// The rounding factor (TermFit::rounding): each term's whole-picosecond ceiling over its fit times the headroom, on its
+// term line; a term raised more than 5% (taps at 2.5 ps: 2.75 to 3, x1.09) is a finding by name, one under it (texels
+// at 19.45 ps: 21.395 to 22, x1.03) is not, and neither refuses.
+TEST(Calibrate, ARoundingAbove5PercentIsAFindingByName) {
+  Truth t = kTruth;
+  t["taps"] = 2.5;
+  t["texels"] = 19.45;
+  const CostCalibration c = calibrate_cost(split_sweep(2, t), spec());
+  ASSERT_FALSE(c.refused) << c.refusal;
+  EXPECT_EQ(c.provenance, Cost::Provenance::Calibrated) << c.refusal;
+  const std::string lines = all_lines(c);
+  for (const TermFit& f : c.fit) {
+    ASSERT_TRUE(f.rounding) << f.name;
+    EXPECT_DOUBLE_EQ(*f.rounding, double(f.envelope_ps) / (f.fitted_ps * 1.1)) << f.name;
+    EXPECT_NE(lines.find("term " + f.name + ": "), std::string::npos) << lines;
+  }
+  EXPECT_GT(*term(c, "taps").rounding, 1.05);
+  EXPECT_LT(*term(c, "texels").rounding, 1.05);
+  EXPECT_GT(*term(c, "texels").rounding, 1.0);
+  EXPECT_NE(lines.find(", rounding x1."), std::string::npos) << lines;
+  EXPECT_NE(lines.find("finding: term taps rounded up by"), std::string::npos) << lines;
+  EXPECT_EQ(lines.find("finding: term texels"), std::string::npos) << lines;
+  EXPECT_EQ(lines.find("finding: term fixed"), std::string::npos) << lines;
+}
+
+// The rounding factor is the final row's: a term under a thousandth of a picosecond after the headroom (texels at
+// 0.0005 ps, its 1 ps ceiling x1818) is dropped to 0 where every target stays covered, so its factor is 0 and it is
+// no finding. Chunks of 2,000,000 and 4,000,000 pixels keep every median a whole nanosecond, so the fit is exact.
+TEST(Calibrate, ADroppedTermIsNoRoundingFinding) {
+  Truth t = kTruth;
+  t["texels"] = 0.0005;
+  std::vector<SweepPoint> points;
+  for (std::uint32_t pass = 0; pass < 2; ++pass)
+    for (std::uint32_t r : kRadii)
+      for (std::uint32_t k : kGrowK) {
+        points.push_back(growing(2000, 1000, r, k, pass, t));
+        points.push_back(growing(2000, 2000, r, k, pass, t));
+      }
+  const CostCalibration c = calibrate_cost(points, spec());
+  ASSERT_FALSE(c.refused) << c.refusal;
+  const TermFit& x = term(c, "texels");
+  EXPECT_GT(x.fitted_ps, 0.0) << all_lines(c);
+  EXPECT_EQ(x.envelope_ps, 0u) << all_lines(c);
+  ASSERT_TRUE(x.rounding);
+  EXPECT_EQ(*x.rounding, 0.0);
+  EXPECT_EQ(all_lines(c).find("finding: term texels"), std::string::npos) << all_lines(c);
+}
+
 // Medians scattered below the generating form (up to 9%): the envelope covers every target of every pass with the
 // headroom.
 TEST(Calibrate, TheEnvelopeCoversEveryTargetWithItsHeadroom) {
