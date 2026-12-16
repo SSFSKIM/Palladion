@@ -289,12 +289,19 @@ def _node_setter(h, node, prop: str) -> str | None:
 def _animates(item, h) -> bool:
     """Whether `item` acts on `h` (its node among the item's subjects), else it only
     references it (a spotlight's focus, a fade's `target_position`)."""
+    subjects = getattr(item, "mobjects", None)
+    if subjects is not None:
+        try:
+            if any(x is h for x in _family(_flat(list(subjects)))):
+                return True
+        except Exception:  # noqa: BLE001 - its subjects not walked: asked by node below
+            pass
     node = h.__dict__.get("node")
     try:
         nodes = item.subjects()
     except Exception:  # noqa: BLE001 - an item that answers no subjects: said as acting on it
-        return True
-    return node is None or any(n is node for n in nodes)
+        return subjects is None
+    return node is not None and any(n is node for n in nodes)
 
 
 def _paints(h) -> bool:

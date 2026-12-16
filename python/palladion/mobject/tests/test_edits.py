@@ -201,8 +201,9 @@ def test_a_write_of_a_shapes_own_opacity_names_a_supported_alternative_that_buil
 def test_what_an_item_only_reads_is_named_too() -> None:
     """A spotlight's focus and a fade's target_position are among what the item names: an edit of
     one after the item is made shows from the first frame, before it."""
-    for make in (lambda sq, d: P.FocusOn(d), lambda sq, d: P.FadeIn(sq, target_position=d)):
-        sq, d = P.Square(), P.Dot()
+    for make, focus in ((lambda sq, d: P.FocusOn(d), P.Dot), (lambda sq, d: P.FadeIn(sq, target_position=d), P.Dot),
+                        (lambda sq, d: P.FocusOn(d), lambda: P.VGroup(P.Dot()))):  # a group: a handle with no node
+        sq, d = P.Square(), focus()
         s = TL.Scene(fps=10, frame_clock="manim")
         s.add(sq, d)
         item = make(sq, d)
