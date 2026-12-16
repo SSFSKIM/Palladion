@@ -17,6 +17,7 @@ instant alike.
 from __future__ import annotations
 
 import itertools
+import math
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -27,11 +28,11 @@ MAX_WRITES = 6  # the writes to a read's keys `check` enumerates at one instant;
 class Write:
     """One write Manim makes at the instant: `keys`, every key it may change; `apply`, given the
     state before it (key -> value, the read's keys only), the value it leaves in each key it
-    changes (a key it does not name keeps its value), or None where what it writes is not known;
-    `label`, what it is, for a refusal."""
+    changes (a key it does not name keeps its value), or None where what it writes is not known
+    (`apply` itself None, or returning None); `label`, what it is, for a refusal."""
 
     keys: frozenset
-    apply: Callable[[Mapping], Mapping] | None
+    apply: Callable[[Mapping], Mapping | None] | None
     label: str = ""
 
 
@@ -55,8 +56,10 @@ class Served:
 class Refused:
     """The read is not given: `reason` is "differs" (`key` holds `first` before the writes and
     `then` after `write`, or after them all where `write` is None), "unknown" (`write` changes
-    `key`, a key the read depends on, to a value not known) or "too-many" (`count` writes, more
-    than `MAX_WRITES`, change its keys)."""
+    `key`, a key the read depends on, to a value not known), "value" (`key` holds `then`, before
+    the writes, after them or after `write`, a value the check does not compare: not a number, a
+    string or a tuple of those) or "too-many" (`count` writes, more than `MAX_WRITES`, change its
+    keys)."""
 
     reason: str
     key: Hashable = None
@@ -70,12 +73,20 @@ def check(groups: Sequence[Group], deps: Iterable[Hashable], before: Mapping, af
           evaluate: Callable[[Mapping], object]) -> Served | Refused:
     """Whether a read of keys `deps` is invariant across the writes of `groups` (the module's
     docstring); `before` and `after` hold each key's value before the writes and after them.
+    `deps` is the read's whole dependency closure, every key its value follows transitively: the
+    check sees no key it is not given. Values are compared as they are written (`_same`: a float
+    by its sign as well, so -0.0 is not 0.0, and NaN is never equal), and only immutable ones
+    (numbers, strings, tuples of those) are taken: a write cannot change a value another holds.
 
     The fast path: where no write may change a key of `deps`, the read is invariant where each
     key holds one value before and after (a key nothing writes there, the scene's time, may still
     differ between the two frames). Else each order Manim may make the writes that may change
     those keys in is played from `before`, and every prefix, and `after`, is compared with it."""
     deps = tuple(dict.fromkeys(deps))
+    for k in deps:
+        for v in (before[k], after[k]):
+            if not _comparable(v):
+                return Refused("value", key=k, then=v)
     want = {k: before[k] for k in deps}
     relevant = [(ws, g.ordered) for g in groups
                 if (ws := tuple(w for w in g.writes if not w.keys.isdisjoint(deps)))]
@@ -90,9 +101,14 @@ def check(groups: Sequence[Group], deps: Iterable[Hashable], before: Mapping, af
     for picked in itertools.product(*orders):
         state = dict(want)
         for w in itertools.chain.from_iterable(picked):
-            for k, v in w.apply(dict(state)).items():
+            got = w.apply(dict(state))
+            if got is None:
+                return Refused("unknown", key=next(k for k in deps if k in w.keys), write=w)
+            for k, v in got.items():
                 if k not in state:
                     continue
+                if not _comparable(v):
+                    return Refused("value", key=k, then=v, write=w)
                 if not _same(v, want[k]):
                     return Refused("differs", key=k, first=want[k], then=v, write=w)
                 state[k] = v
@@ -102,11 +118,22 @@ def check(groups: Sequence[Group], deps: Iterable[Hashable], before: Mapping, af
     return Served(evaluate(want))
 
 
+def _comparable(v) -> bool:
+    """Whether `v` is a value `_same` compares: a number (a bool, an int, a float), a string, or a
+    tuple of those, recursively; all immutable."""
+    if isinstance(v, tuple):
+        return all(_comparable(x) for x in v)
+    return isinstance(v, (int, float, str))
+
+
 def _same(a, b) -> bool:
-    """Equal as values are compared: exactly, a tuple component by component."""
-    if isinstance(a, tuple) and isinstance(b, tuple):
-        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
-    try:
-        return bool(a == b)
-    except (TypeError, ValueError):
-        return a is b
+    """Equal as values are written (both `_comparable`): a float by its sign as well (-0.0 is not
+    0.0; NaN equals nothing), a tuple component by component."""
+    if isinstance(a, tuple) or isinstance(b, tuple):
+        return isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b) and \
+            all(_same(x, y) for x, y in zip(a, b))
+    if isinstance(a, str) or isinstance(b, str):
+        return isinstance(a, str) and isinstance(b, str) and a == b
+    if isinstance(a, float) or isinstance(b, float):
+        return a == b and math.copysign(1.0, a) == math.copysign(1.0, b)
+    return a == b

@@ -132,3 +132,43 @@ def test_tuples_compare_component_by_component():
     assert inv.check(ws, ["p"], {"p": (1.0, 2.0)}, {"p": (1.0, 2.0)}, joint) == inv.Served((("p", (1.0, 2.0)),))
     got = inv.check(ws, ["p"], {"p": (1.0, 2.5)}, {"p": (1.0, 2.0)}, joint)
     assert got.reason == "differs" and got.then == (1.0, 2.0)
+
+
+def test_a_signed_zero_is_not_the_other_zero():
+    """-0.0 then +0.0 from +0.0: the first prefix reads -pi through atan2 where the frames read pi."""
+    import math
+
+    ws = [inv.Group((setter("x", -0.0, "neg"), setter("x", 0.0, "pos")))]
+    got = inv.check(ws, ["x"], {"x": 0.0}, {"x": 0.0}, lambda s: math.atan2(s["x"], -1.0))
+    assert got.reason == "differs" and got.write.label == "neg"
+    assert inv.check([], ["x"], {"x": 0.0}, {"x": -0.0}, joint).reason == "differs"
+    assert inv.check([], ["x"], {"x": (1.0, -0.0)}, {"x": (1.0, 0.0)}, joint).reason == "differs"
+
+
+def test_nan_is_never_one_value():
+    nan = float("nan")
+    assert inv.check([], ["x"], {"x": nan}, {"x": nan}, joint).reason == "differs"
+    got = inv.check([inv.Group((setter("x", nan),))], ["x"], {"x": nan}, {"x": nan}, joint)
+    assert got.reason == "differs"
+
+
+def test_a_value_that_is_not_immutable_is_refused():
+    """A write that mutates a list the frames hold would change the state the check started from: refused at the
+    boundary, before any write is played."""
+
+    def mutate(s):
+        s["x"][0] = 1
+        return {}
+
+    before = {"x": [0]}
+    got = inv.check([inv.Group((inv.Write(frozenset({"x"}), mutate, "mutate"),))], ["x"], before, {"x": [1]},
+                    lambda s: s["x"][0])
+    assert got == inv.Refused("value", key="x", then=[0]) and before == {"x": [0]}
+    got = inv.check([inv.Group((setter("x", [1.0]),))], ["x"], {"x": 1.0}, {"x": 1.0}, joint)
+    assert got.reason == "value" and got.then == [1.0]
+
+
+def test_a_write_whose_apply_gives_none_is_unknown():
+    w = inv.Write(frozenset({"x"}), lambda s: None, "opaque")
+    assert inv.check([inv.Group((w,))], ["x"], {"x": 1.0}, {"x": 1.0}, joint) == inv.Refused("unknown", key="x",
+                                                                                             write=w)
