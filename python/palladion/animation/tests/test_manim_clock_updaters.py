@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 import palladion as P
+from palladion import rate as R
 from palladion.animation import bake, calls
 from palladion.timeline import Scene, Sequential, Wait
 from palladion.timeline import compile as CM
@@ -805,3 +806,154 @@ def test_the_trace_does_not_hold_its_schedule():
     s.to_wire()
     gc.collect()
     assert len(calls._TRACES) == 0
+
+
+# -- the pinned release's frames for the high read's cases (`manim_clock_reads.json`) ---------------
+
+def _release(name: str) -> dict:
+    """The reads golden's case whose name starts with `name`."""
+    import json
+    from pathlib import Path
+
+    cases = json.loads((Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens"
+                        / "manim_clock_reads.json").read_text())["cases"]
+    return next(c for c in cases if c["name"].startswith(name))
+
+
+def _release_frames(case: dict, obj: str, column: str) -> dict:
+    """frame -> the release's `column` of watched object `obj` at every frame it wrote."""
+    import base64
+
+    def decode(v):
+        return np.frombuffer(base64.b64decode(v["f64le"]), "<f8").reshape(v["shape"])
+
+    cols = list(U_COLUMNS) + list(case.get("extra_columns", ()))
+    rows = decode(case["state"]["objects"][obj])
+    frames = decode(case["state"]["frame"])
+    return {int(f): float(r[cols.index(column)]) for p, f, r in zip(case["state"]["phase"], frames, rows,
+                                                                     strict=True) if p == "frame"}
+
+
+U_COLUMNS = ("cx", "cy", "cz", "width", "height", "fill_r", "fill_g", "fill_b", "fill_a", "stroke_r", "stroke_g",
+             "stroke_b", "stroke_a", "stroke_width", "in_family")
+
+
+def _release_calls(case: dict) -> dict:
+    """frame -> the value the release's last call of that frame left (a tracker's, which the
+    golden reads through its calls)."""
+    import base64
+
+    def decode(v):
+        return np.frombuffer(base64.b64decode(v["f64le"]), "<f8").reshape(v["shape"])
+
+    return {int(f): float(v) for f, v in zip(decode(case["calls"]["frame"]), decode(case["calls"]["value"]),
+                                               strict=True)}
+
+
+def _matches(ev, want: dict, got) -> None:
+    assert want and set(want) <= set(range(len(ev.frames))), sorted(want)
+    for f, w in want.items():
+        g = got(f)
+        assert abs(g - w) < 1e-12, (f, g, w)
+
+
+def test_a_step_reading_an_animated_tracker_is_the_releases_on_every_frame(pld_ir, tmp_path):
+    """`x.increment_value(rate.get_value())` while a play takes `rate` from 1 to 2: each call
+    reads `rate` at its own frame (frame 0's at frame 0), as the release's do."""
+    x, rate = P.ValueTracker(0.0), P.ValueTracker(1.0)
+    x.add_updater(lambda m, dt: m.increment_value(rate.get_value()))
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(x, rate)
+    _keys(x=x)
+    s.timeline = Sequential(rate.animate(run_time=0.2, rate_func=R.linear).set_value(2.0), Wait(0.2))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    _matches(ev, _release_calls(_release("rate_inc")), lambda f: _value(ev, "x", f))
+
+
+def test_a_counter_with_its_line_call_over_two_waits_is_the_releases_on_every_frame(pld_ir, tmp_path):
+    def count(m, dt):
+        m.increment_value(1.0)
+
+    x = P.ValueTracker(0.0)
+    x.add_updater(count, call_updater=True)
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(x)
+    _keys(x=x)
+    s.timeline = Sequential(Wait(0.2), Wait(0.2))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    _matches(ev, _release_calls(_release("count")), lambda f: _value(ev, "x", f))
+
+
+def test_an_opacity_read_after_a_clear_and_attach_at_the_join_is_the_releases_on_every_frame(pld_ir, tmp_path):
+    def shift(m):
+        m.shift(0.1 * P.RIGHT)
+
+    def fade(m):
+        m.set_opacity(m.get_x() / 10)
+
+    d, o = P.Dot(), P.Square(0.5)
+    d.add_updater(shift)
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d, o)
+    d.node.key = "d"
+    s.timeline = Sequential(o.animate(run_time=0.2).shift(P.UP), P.ClearUpdaters(d), P.AddUpdater(d, fade),
+                            o.animate(run_time=0.2).shift(P.DOWN))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    case = _release("shift then fade")
+    _matches(ev, _release_frames(case, "d", "cx"), lambda f: ev.prop("d", "translation", f)[0])
+    _matches(ev, _release_frames(case, "d", "fill_a"), lambda f: ev.prop("d", "fill_opacity", f)[0])
+
+
+def test_a_constant_step_attached_after_a_play_of_its_tracker_is_the_releases_on_every_frame(pld_ir, tmp_path):
+    """The boundary the one-frame-late form drew 1/64 short: now the release's frame for frame."""
+    x, d = P.ValueTracker(0.0), P.Dot()
+
+    def step64(m, dt):
+        m.increment_value(dt + 1 / 64)
+
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(x, d)
+    _keys(x=x)
+    s.timeline = Sequential(x.animate(run_time=0.3).set_value(1.0), P.AddUpdater(x, step64),
+                            d.animate(run_time=0.3).shift(P.RIGHT))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    _matches(ev, _release_calls(_release("step64")), lambda f: _value(ev, "x", f))
+
+
+def test_a_member_read_after_its_holders_calls_is_the_releases_on_every_frame(pld_ir, tmp_path):
+    ev = golden.Evaluated(pld_ir, _holder(frame_clock="manim"), tmp_path)
+    case = _release("holder")
+    _matches(ev, _release_frames(case, "a", "cx"), lambda f: ev.prop("a", "translation", f)[0])
+    _matches(ev, _release_frames(case, "a", "fill_a"), lambda f: ev.prop("a", "fill_opacity", f)[0])
+
+
+def test_two_updaters_reading_each_other_at_one_frame_are_refused_by_name():
+    """The holder sets its member's x from the member's opacity, the member its opacity from its
+    x: each pass reads what the other's call before it left (`manim_clock_reads.json`,
+    "mutual"), which no order of the engine's steps gives. Refused by name; the default clock
+    builds it."""
+    def make(**clock):
+        a, b, p = P.Dot(), P.Dot(), P.Square(2.0)
+        p.add(a, b)
+
+        def place_a(m, dt):
+            m.submobjects[0].set_x(m.submobjects[0].get_fill_opacity() + dt)
+
+        def fade_a(m, dt):
+            m.set_opacity(m.get_x() / 4)
+
+        p.add_updater(place_a)
+        a.add_updater(fade_a)
+        o = P.Square(0.5)
+        s = Scene(fps=FPS, **clock)
+        s.add(p, o)
+        s.timeline = Sequential(Wait(0.2), o.animate(run_time=0.2).shift(P.UP))
+        return s
+
+    with pytest.raises(UpdaterRefused, match=r"^the updater (place_a|fade_a), attached to <\w+> at "
+                                             r"test_manim_clock_updaters\.py:\d+, reads \S+ (fill_opacity|translation), "
+                                             r"which the updater (fade_a|place_a), .* writes, and Manim calls both at "
+                                             r"frame 0 \(0 s\) more than once, each in its turn: .* " + EXACT) as err:
+        make(frame_clock="manim").to_wire()
+    assert err.value.clock_only is True
+    make(frame_clock="exact").to_wire()
