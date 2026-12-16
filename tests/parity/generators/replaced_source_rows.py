@@ -186,6 +186,47 @@ def pad(sc):
     sc.play(M.FadeIn(g))
 
 
+def push_alike(sc):
+    """C-push, admitted: a square replaced by a group of itself (Manim pushes its points into a
+    new member, which takes them back), then read through its family's points only (a dot kept
+    next to it, a move to its centre, width, corner and critical point) and faded out."""
+    x, dot, mark = M.Square(), M.Dot(), M.Dot(color=M.RED).shift(M.LEFT * 4)
+    dot.add_updater(lambda d: d.next_to(x, M.UP))
+    sc.add(x, dot, mark)
+    sc.play(M.ReplacementTransform(x, M.VGroup(x)))
+    sc.play(mark.animate.move_to(x.get_center() + x.width * M.RIGHT + x.height * M.UP))
+    sc.play(mark.animate.move_to(x.get_corner(M.UR) + x.get_critical_point(M.LEFT)))
+    sc.play(M.FadeOut(x))
+
+
+def push_alike_group(sc):
+    """C-push, admitted: the group the source was replaced by, which holds it, faded out."""
+    x = M.Square()
+    g = M.VGroup(x)
+    sc.add(x)
+    sc.play(M.ReplacementTransform(x, g))
+    sc.play(M.FadeOut(g))
+
+
+def push_alike_member(sc):
+    """C-push from the group side, admitted: a group of one square replaced by that square (the
+    target's copy is pushed), then the square faded out."""
+    y = M.Square()
+    h = M.VGroup(y)
+    sc.add(h)
+    sc.play(M.ReplacementTransform(h, y))
+    sc.play(M.FadeOut(y))
+
+
+def push_get_start(sc):
+    """C-push, refused: after the push the source has no points of its own, so reading its start
+    raises in Manim (this build would read the square's)."""
+    x, dot = M.Square(), M.Dot()
+    sc.add(x, dot)
+    sc.play(M.ReplacementTransform(x, M.VGroup(x)))
+    sc.play(dot.animate.move_to(x.get_start()))
+
+
 def order(sc, remedy: bool):
     """Overlapping paints: a red square replaced by a blue circle, a green square over both,
     then the source indicated (Manim adds it back last, over the green); with the remedy, a
@@ -212,6 +253,10 @@ SCENES = {
     "tfc then tms": tfc_then_tms,
     "paint": paint,
     "pad": pad,
+    "push alike": push_alike,
+    "push alike, its group faded": push_alike_group,
+    "push alike from the group, a member faded": push_alike_member,
+    "push, then its start read": push_get_start,
     "order as written": lambda sc: order(sc, False),
     "order with the remedy": lambda sc: order(sc, True),
 }
@@ -250,7 +295,10 @@ def record_scene(name: str) -> dict:
     class S(M.Scene):
         def construct(self):
             SCENES[name](self)
-    S().render()
+    try:
+        S().render()
+    except Exception as e:  # noqa: BLE001  a scene Manim refuses: its frames up to the refusal, and why
+        return {**_case(name, *_frames()), "error": f"{type(e).__name__}: {e}"}
     return _case(name, *_frames())
 
 
