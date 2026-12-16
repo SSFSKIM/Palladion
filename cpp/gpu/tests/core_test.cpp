@@ -6053,7 +6053,7 @@ const char* formName(Form f) { return f == Form::Fourth ? "fourth" : f == Form::
 // The fourth form's mutations (PALLADION_ROOM_MODEL_MUT), each red: 1 a speculative acknowledgement moves the return
 // generation; 2 a gated call's device refusal starts a recovery too (the drain end calls it again); 3 the gate opens
 // with speculative frees pending; 4 a speculative acknowledgement marks no root; 5 a limit cut's undo waits on the marks
-// after the cut; 6 a placement's extra credit or top-up refused with a frame token; 7 a frame token called on the
+// after the cut, and a root token is not called when a cut makes its request impossible; 6 a placement's extra credit or top-up refused with a frame token; 7 a frame token called on the
 // recording's own unwind; 8 a Normal-cohort loser judged never as a gated one is; 9 a Device token samples at its
 // refusal, not at its commit; 10 the never-judgement counts the call's own rollback as able to come back; 11 a Gate
 // token is not called when the gate becomes available.
@@ -6079,7 +6079,8 @@ struct World {
     uint8_t cap = 0;                       // the device's physical bytes
     uint8_t holder = 0, holderRoot = kR;   // a persistent holder's bytes (a range under that root)
     uint8_t L[3] = {};                     // the roots' limits (the frame root's is its pool's bound too)
-    uint8_t cut = 0;                       // 0 none; 1 the frame root's limit cut by one for good; 2 cut and restorable
+    uint8_t cut = 0;                       // 0 none; 1 a root's limit cut by one for good; 2 cut and restorable
+    uint8_t cutRoot = kF;                  // the root whose limit is cut
     uint8_t idle0 = 0;                     // an idle chunk in the pool at the start: kind << 4 | size (0: none)
     uint8_t abandon = 0;                   // an owner may leave a refusal unregistered
     int contenders() const { return (o[0].kind != KNone) + (o[1].kind != KNone); }
@@ -6153,6 +6154,9 @@ np::Pressure pressureOf(const State& s) {
     p.gated = s.phase == 1, p.recovering = s.recovering, p.makers = uint64_t(makers(s)), p.pendingSpec = pendSpec(s);
     p.gate = gateHeld(s);
     return p;
+}
+void setPressure(State& s, const np::Pressure& p) {
+    s.phase = p.gated ? 1 : 0, s.recovering = p.recovering;
 }
 bool available(const State& s) {
     if (gForm == Form::Today) return true;
@@ -6264,7 +6268,7 @@ void returned(State& s) {
         if (hasTok(o)) o.t.ret = 1;
         if (o.ph == InCall) o.e2 = 1;
     }
-    if (gForm == Form::Fourth || gForm == Form::First) s.phase = 0;
+    if (gForm == Form::First) s.phase = 0;
     s.entries = 0;
 }
 // A credit under root r (memory back to it; a raised limit): a marked change, and E3.
@@ -6279,7 +6283,7 @@ void creditRoot(State& s, const World& w, int r) {
     if (gForm == Form::Fourth) {
         np::Pressure p = pressureOf(s);
         np::credited(p);
-        s.phase = p.gated ? 1 : 0;
+        setPressure(s, p);
     }
     s.entries = 0;
 }
@@ -6309,7 +6313,9 @@ void ackAll(State& s, const World& w) {
     }
     if (gMut != 4 || bytes > spec) markAll(s, w);  // every pool acknowledgement is physical room
     np::Pressure p = pressureOf(s);
-    if (np::acknowledged(p, uint64_t(bytes), uint64_t(spec)) || (gMut == 1 && bytes)) returned(s);
+    const bool e2 = np::acknowledged(p, uint64_t(bytes), uint64_t(spec));
+    setPressure(s, p);
+    if (e2 || (gMut == 1 && bytes)) returned(s);
 }
 
 // ---- Tokens and answers.
@@ -6370,15 +6376,23 @@ bool wakesNow(const State& s, const World& w, int i) {
     n.available = available(s);
     if (gMut == 11 && x == np::Obstacle::Gate) n.available = false;
     n.nothingBack = nothingBack(s);
-    n.fits = everFits(s, w, i);
+    n.fits = everFits(s, w, i) || (gMut == 5 && sampleMarks(t.ob));
     return np::wakes(k, n);
 }
 
 // ---- The decision pass (DeviceImpl::decide), after every hold.
 void decidePass(State& s, const World& w) {
-    // Growths first: a placement's growth served when its chain has room; the frame's token is called by the grant.
+    // Growths first: a placement's growth served when its chain has room; the frame's token is called by the grant. One
+    // its chain can no longer ever hold (a lowered limit) is refused, and its owner told (Frame::grow's done(false)): it
+    // retries, and is answered never.
     for (int i = 0; i < 2; ++i) {
         Own& o = s.o[i];
+        if (o.growth && !everFits(s, w, i)) {
+            o.growth = 0;
+            if (hasTok(o)) o.t.frame = 1;
+            mark(s, w, kF);  // a growth that stops waiting
+            continue;
+        }
         if (!o.growth || s.used[kF] + w.o[i].sz[0] > s.L[kF]) continue;
         s.used[kF] = uint8_t(s.used[kF] + w.o[i].sz[0]);
         o.charged = uint8_t(o.charged + w.o[i].sz[0]), o.grown = 1, o.growth = 0;
@@ -6393,7 +6407,7 @@ void decidePass(State& s, const World& w) {
     if (gForm == Form::Fourth) {
         np::Pressure p = pressureOf(s);
         if (np::recover(p)) {
-            s.recovering = 0;
+            setPressure(s, p);
             for (Own& o : s.o)
                 if (o.ph == Waiting && o.t.cohort == 1) o.t.cohort = 2;
         }
@@ -6566,8 +6580,7 @@ void leaveCall(State& s, const World& w, int i, np::Exit x, int spec) {
     p.pendingSpec = 0;  // the model counts pending speculative bytes from its frees: `spec` is retired by the caller
     const np::Entry e{bool(o.gated), o.cohort ? 0 : np::kNoCohort};
     np::leave(p, e, x, uint64_t(spec), gateWaiters(s));
-    s.phase = p.gated ? 1 : 0;
-    s.recovering = p.recovering;
+    setPressure(s, p);
     if (gMut == 2 && x == np::Exit::Refused && o.gated) s.recovering = 1, o.cohort = 1;
 }
 int makeSize(const Spec& sp, int mk) { return sp.kind == KPlc ? sp.sz[0] : sp.sz[mk]; }
@@ -6708,7 +6721,9 @@ std::vector<Next> successors(const State& s0, const World& w) {
                     o.t.st != SNone) {
                     State s = s0;
                     Own& x = s.o[i];
-                    if (s.used[kF] + sp.sz[0] <= s.L[kF]) {
+                    if (!everFits(s, w, i)) {
+                        x.t.frame = 1;  // refused at once (Grow::Refused): its owner retries, and is answered never
+                    } else if (s.used[kF] + sp.sz[0] <= s.L[kF]) {
                         s.used[kF] = uint8_t(s.used[kF] + sp.sz[0]);
                         x.charged = uint8_t(x.charged + sp.sz[0]), x.grown = 1, x.t.frame = 1;
                     } else {
@@ -6776,7 +6791,8 @@ std::vector<Next> successors(const State& s0, const World& w) {
                 }
                 if (gForm == Form::Today && o.sub == 2) {
                     State s = s0;
-                    s.o[i].later = std::max(s.o[i].later, s.live);
+                    // An admission's refusal reads its refusing make's sample; a creation's raises one sample.
+                    s.o[i].later = sp.kind == KAdm ? s.live : std::max(s.o[i].later, s.live);
                     s.o[i].sub = 3;
                     emit(s, T::Sample, i, false);
                     break;
@@ -6873,14 +6889,14 @@ std::vector<Next> successors(const State& s0, const World& w) {
     // The limit.
     if (w.cut && s0.cut == 0) {
         State s = s0;
-        s.L[kF] = uint8_t(s.L[kF] - 1), s.cut = 1;
-        mark(s, w, kF);
+        s.L[w.cutRoot] = uint8_t(s.L[w.cutRoot] - 1), s.cut = 1;
+        mark(s, w, w.cutRoot);
         emit(s, T::Cut, -1, false);
     }
     if (w.cut == 2 && s0.cut == 1) {
         State s = s0;
-        s.L[kF] = uint8_t(s.L[kF] + 1), s.cut = 2;
-        creditRoot(s, w, kF);  // raised: a real return
+        s.L[w.cutRoot] = uint8_t(s.L[w.cutRoot] + 1), s.cut = 2;
+        creditRoot(s, w, w.cutRoot);  // raised: a real return
         emit(s, T::Restore, -1, false);
     }
     return out;
@@ -6959,9 +6975,9 @@ std::string describe(const World& w) {
         return std::string(b);
     };
     char b[256];
-    std::snprintf(b, sizeof b, "%s%sA %s; B %s; cap %d holder %d%c L %d/%d/%d cut %d idle %d abandon %d",
+    std::snprintf(b, sizeof b, "%s%sA %s; B %s; cap %d holder %d%c L %d/%d/%d cut %d%c idle %d abandon %d",
                   w.name.c_str(), w.name.empty() ? "" : ": ", sp(w.o[0]).c_str(), sp(w.o[1]).c_str(), w.cap, w.holder,
-                  "FRD"[w.holderRoot], w.L[0], w.L[1], w.L[2], w.cut, w.idle0, w.abandon);
+                  "FRD"[w.holderRoot], w.L[0], w.L[1], w.L[2], w.cut, "FRD"[w.cutRoot], w.idle0, w.abandon);
     return b;
 }
 Counts explore(const World& w) {
@@ -7132,6 +7148,13 @@ std::vector<Named> namedWorlds() {
         w.cut = 1;
         v.push_back({w, Form::Today, KTerminal});
     }
+    // M5: a persistent unit and another root's unit; parts 1 + 2; the second refused; the other root's unit released
+    // between the refusal and its sample. Today's bound took the call's own bytes out of the commit's sample too.
+    {
+        World w = world("M5 the commit's sample", adm(1, 2), cre(kD, 1), 4, 4);
+        w.holder = 1, w.holderRoot = kR;
+        v.push_back({w, Form::Today, KStrand});
+    }
     // Placements. A competitor admission holds the frame root's last credit or pool room, and is undone by a limit cut
     // for good (its rollback) before the placement registers.
     {
@@ -7157,8 +7180,9 @@ std::vector<Named> namedWorlds() {
 // The family: every unordered pair of the programs (and each alone), each class's worlds over the device's capacity,
 // a persistent holder, the frame root's limit, the other roots' limits, a limit cut, an idle chunk and optional tickets.
 std::vector<Spec> programs() {
-    return {adm(1, 0), adm(2, 0), adm(1, 1), adm(2, 1), cre(kR, 1), cre(kD, 1), cre(kR, 1, 1), cre(kD, 2),
-            plc(1, 1), plc(1, 1, 1), plc(1, 0, 1), plc(1, 1, 0, 1, 1)};
+    return {adm(1, 0), adm(2, 0), adm(1, 1), adm(2, 1), adm(1, 2), cre(kR, 1), cre(kD, 1), cre(kR, 1, 1),
+            cre(kD, 2), cre(kD, 1, 1), plc(1, 1), plc(1, 1, 1), plc(1, 0, 1), plc(1, 1, 0, 1, 1), plc(2, 1),
+            plc(1, 2, 1)};
 }
 std::string specName(const Spec& x) {
     char b[48];
@@ -7194,40 +7218,49 @@ std::vector<World> worlds(const Class& c) {
     const Spec& a = c.a;
     const Spec& b = c.b;
     const int big = std::max(devNeed(a), devNeed(b)), sum = devNeed(a) + devNeed(b);
+    const bool pool = a.kind == KAdm || a.kind == KPlc || b.kind == KAdm || b.kind == KPlc;
+    // The roots a cut may lower: each owner's own.
+    std::set<int> cutRoots;
+    for (const Spec* x : {&a, &b})
+        if (x->kind != KNone) cutRoots.insert(x->kind == KCre ? x->root : kF);
     for (int holder = 0; holder < 3; ++holder) {
         const int h = holder ? 1 : 0;
         std::set<int> caps;
         for (int cap : {big - 1, big, sum - 1, sum})
             if (cap >= 0) caps.insert(cap + h);
-        // The frame root: both its credit and its pool's bound.
+        // The frame root: both its credit and its pool's bound (2 when no owner uses it).
         const int fBig = std::max({creditOn(a, kF), creditOn(b, kF), poolOn(a), poolOn(b)});
         const int fSum = std::max(creditOn(a, kF) + creditOn(b, kF), poolOn(a) + poolOn(b));
         std::set<int> lfs;
         for (int l : {fBig, fSum - 1, fSum})
             if (l >= std::max(1, fBig)) lfs.insert(l);
+        if (lfs.empty()) lfs.insert(2);
         for (int cap : caps)
             for (int lf : lfs)
                 for (int tight = 0; tight < 2; ++tight)
                     for (int cut = 0; cut < 3; ++cut)
-                        for (int idle = 0; idle < 2; ++idle)
-                            for (int abandon = 0; abandon < 2; ++abandon) {
-                                if (cut && lf < 2) continue;
-                                const bool pool = a.kind == KAdm || a.kind == KPlc || b.kind == KAdm || b.kind == KPlc;
-                                if (idle && !pool) continue;
-                                if (tight && creditOn(a, kR) + creditOn(b, kR) + creditOn(a, kD) + creditOn(b, kD) == 0)
-                                    continue;
-                                World w;
-                                w.o[0] = a, w.o[1] = b, w.cap = uint8_t(cap), w.holder = uint8_t(h);
-                                w.holderRoot = uint8_t(holder == 2 ? kD : kR);
-                                w.L[kF] = uint8_t(lf);
-                                for (int r : {kR, kD}) {
-                                    const int need = creditOn(a, r) + creditOn(b, r) + (h && w.holderRoot == r ? h : 0);
-                                    const int one = std::max(creditOn(a, r), creditOn(b, r)) + (h && w.holderRoot == r ? h : 0);
-                                    w.L[r] = uint8_t(std::max(1, tight ? one : need));
+                        for (int cr : cutRoots)
+                            for (int idle = 0; idle < 2; ++idle)
+                                for (int abandon = 0; abandon < 2; ++abandon) {
+                                    if (!cut && cr != *cutRoots.begin()) continue;
+                                    if (idle && !pool) continue;
+                                    if (tight && creditOn(a, kR) + creditOn(b, kR) + creditOn(a, kD) + creditOn(b, kD) == 0)
+                                        continue;
+                                    World w;
+                                    w.o[0] = a, w.o[1] = b, w.cap = uint8_t(cap), w.holder = uint8_t(h);
+                                    w.holderRoot = uint8_t(holder == 2 ? kD : kR);
+                                    w.L[kF] = uint8_t(lf);
+                                    for (int r : {kR, kD}) {
+                                        const int mine = h && w.holderRoot == r ? h : 0;
+                                        const int need = creditOn(a, r) + creditOn(b, r) + mine;
+                                        const int one = std::max(creditOn(a, r), creditOn(b, r)) + mine;
+                                        w.L[r] = uint8_t(std::max(2, tight ? one : need));
+                                    }
+                                    if (cut && w.L[cr] < 2) continue;
+                                    w.cut = uint8_t(cut), w.cutRoot = uint8_t(cr);
+                                    w.idle0 = uint8_t(idle ? (0 << 4 | 1) : 0), w.abandon = uint8_t(abandon);
+                                    out.push_back(w);
                                 }
-                                w.cut = uint8_t(cut), w.idle0 = uint8_t(idle ? (0 << 4 | 1) : 0), w.abandon = uint8_t(abandon);
-                                out.push_back(w);
-                            }
     }
     return out;
 }
