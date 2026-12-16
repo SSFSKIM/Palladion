@@ -235,12 +235,27 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       const SittingVerdicts verdicts = record_verdicts(artifacts, dir.string(), gpu::DeviceClass::AppleTile, true);
       for (const std::string& l : verdicts.lines) std::printf("%s\n", l.c_str());
       ASSERT_EQ(verdicts.error, "");
+      // The guard's clearance (N3's clear_calibration_guard; the wrapper's graph-calibrate-refit --guard-clear, once
+      // its battery passed and its after-read was quiet). Before it no verdict reads passed: a passing one reads
+      // pending (4). After it, 6; a second clearance is refused by name.
+      std::map<std::string, check::CalibrationState> uncleared;
+      for (const std::string& path : paths) {
+        const check::CalibrationStatus st = check::calibration_status(path);
+        uncleared[path] = st.state;
+        EXPECT_NE(st.state, check::CalibrationState::ChainOwed) << "uncleared: " << path << " " << st.line();
+        std::string ce;
+        ASSERT_TRUE(check::clear_calibration_guard(path, false, &ce)) << path << ": " << ce;
+        EXPECT_FALSE(check::clear_calibration_guard(path, false, &ce)) << path << ": cleared twice";
+      }
       std::map<std::string, check::CalibrationState> states;
       std::vector<std::string> owed;
       for (const std::string& path : paths) {
         const check::CalibrationStatus st = check::calibration_status(path);
         states[path] = st.state;
-        if (st.state == check::CalibrationState::ChainOwed) owed.push_back(path);
+        if (st.state == check::CalibrationState::ChainOwed) {
+          owed.push_back(path);
+          EXPECT_EQ(uncleared[path], check::CalibrationState::Pending) << "a passing verdict before its clearance: " << path;
+        }
         EXPECT_TRUE(st.state == check::CalibrationState::ChainOwed ||
                     (st.state == check::CalibrationState::Refused && !st.reason.empty()))
             << path << " " << st.line();
@@ -299,6 +314,7 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
         for (const std::string& l : v.lines) std::printf("%s\n", l.c_str());
         ASSERT_EQ(v.error, "");
         const std::vector<std::string> bent_paths = calibration_artifact_paths(bent.string());
+        for (const std::string& path : bent_paths) ASSERT_TRUE(check::clear_calibration_guard(path, false, &e)) << e;
         for (std::size_t i = 0; i < bent_paths.size(); ++i) {
           const std::string& path = bent_paths[i];
           const check::CalibrationStatus st = check::calibration_status(path);
