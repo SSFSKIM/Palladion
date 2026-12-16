@@ -75,89 +75,150 @@ struct Direct {
         for(auto& a:lanes) sort(a.begin(),a.end());
     }
 };
-struct Masked { Hit h; U mask; };
-struct Consumer {
-    vector<vector<Masked>> lanes;
-    I packets=0, rows=0, nonempty=0, events=0, segments=0, depth=0, maxLocal=0, clipped=0;
-    I writes=0, deadPackets=0, sortMoves=0, liveRuns=0;
-    Consumer(const Scene& s,const Bins& b):lanes(s.width*s.height*4) {
-        // One invocation per packed row interval, not per tile or hit.
-        // For a fixed y and lane, XOR start/end events into an 8-bit
-        // coverage mask. No materialized per-step endpoint streams.
-        for(int row=0;row<s.rows;row++) for(U word:b.stream[row]) {
-            U id=word&0xfffff;
-            int l=((word>>20)&511)*tile,r=l+tile*(1+(word>>29));
-            bool moving=s.materials[s.faces[id].draw].dynamic;
-            int n=moving?8:1;
-            Tri t[8];
-            int first[8],last[8];
-            int lo=row*tile,hi=min(s.height,lo+tile);
-            int ymin=hi,ymax=lo;
-            for(int j=0;j<n;j++) {
-                t[j]=s.triangle(id,j);
-                auto a=t[j];
-                first[j]=max(I(lo),down(min({a[0].y,a[1].y,a[2].y}),unit));
-                last[j]=min(I(hi),down(max({a[0].y,a[1].y,a[2].y}),unit)+1);
-                ymin=min(ymin,first[j]); ymax=max(ymax,last[j]);
-            }
-            packets++;
-            I before=writes;
-            for(int y=ymin;y<ymax;y++) for(int k=0;k<4;k++){
-                struct Event { int x; U mask; };
-                Event e[16];
-                int size=0;
-                auto insert=[&](int x,U m) {
-                    int j=size++;
-                    for(; j>0 && e[j-1].x>x; j--) { e[j]=e[j-1]; sortMoves++; }
-                    e[j]={x,m};
-                };
-                for(int j=0;j<n;j++){
-                    if(y<first[j] || y>=last[j]) continue;
-                    rows++;
-                    auto run=scan(t[j],y,k,s.width);
-                    int a=max(l,run.l),z=min(r,run.r);
-                    if(a>=z) continue;
-                    nonempty++;
-                    U m=moving?1u<<j:255;
-                    insert(a,m); insert(z,m);
-                }
-                events+=size;
-                U mask=0;
-                for(int j=0;j<size;) {
-                    int x=e[j].x;
-                    do mask^=e[j++].mask; while(j<size && e[j].x==x);
-                    if(!mask) continue;
-                    assert(j<size);
-                    segments++;
-                    bool any=false;
-                    for(;x<e[j].x;x++) {
-                        if(b.fan[row*s.cols+x/tile]<0) continue;
-                        any=true;
-                        P q{x*unit+dx[k],y*unit+dy[k],0};
-                        auto& a=lanes[4*(y*s.width+x)+k];
-                        for(U bits=moving?mask:1;bits;bits&=bits-1) {
-                            int step=countr_zero(bits);
-                            a.push_back({hit(t[step],q,id),moving?1u<<step:255u});
-                            depth++; writes++;
-                        }
-                        maxLocal=max(maxLocal,I(a.size()));
-                    }
-                    liveRuns+=any;
-                }
-                assert(!mask);
-            }
-            deadPackets+=before==writes;
-        }
-        assert(packets==b.packets);
+// One word per (sample lane, primitive) with a bit per covered time.
+// Never reuse a depth or tint merely because coverage is stable.
+using Words=vector<vector<U>>;
+constexpr U faceMask=(1u<<20)-1;
+struct Work {
+    I packets=0, rows=0, nonempty=0, events=0, segments=0, poses=0;
+    I visits=0, dead=0, shifts=0, dynamicPackets=0, dynamicRows=0;
+    void report(string mode,int w,int f) const {
+        cout<<mode<<" "<<f<<" "<<w<<" packets="<<packets<<" dynamic="<<dynamicPackets
+            <<" dead="<<dead<<" poses="<<poses<<" laneRows="<<rows<<" dynamicRows="<<dynamicRows
+            <<" nonempty="<<nonempty<<" events="<<events<<" shifts="<<shifts
+            <<" intervals="<<segments<<" visits="<<visits<<endl;
     }
 };
-void compare(const Scene& s,const Bins& bins,int frame) {
-    Consumer c(s,bins);
+// Same scan conversion and per-lane consumer for all three. 'fresh'
+// immediately deposits each mask, 'events' first groups overlaps along x.
+void consume(const Scene& s,const Bins& b,int row,U id,int l,int r,
+             Words& lanes,Work& w,bool events) {
+    bool moving=s.materials[s.faces[id].draw].dynamic;
+    int n=moving?8:1;
+    Tri t[8];
+    int first[8],last[8];
+    int lo=row*tile,hi=min(s.height,lo+tile);
+    int ymin=hi,ymax=lo;
+    for(int j=0;j<n;j++) {
+        t[j]=s.triangle(id,j);
+        auto a=t[j];
+        first[j]=max(I(lo),down(min({a[0].y,a[1].y,a[2].y}),unit));
+        last[j]=min(I(hi),down(max({a[0].y,a[1].y,a[2].y}),unit)+1);
+        ymin=min(ymin,first[j]); ymax=max(ymax,last[j]);
+    }
+    w.packets++; w.poses+=n; w.dynamicPackets+=moving;
+    I before=w.visits;
+    for(int y=ymin;y<ymax;y++) for(int k=0;k<4;k++){
+        struct Event { int x; U mask; };
+        Event e[16];
+        int size=0;
+        auto insert=[&](int x,U m) {
+            int j=size++;
+            for(; j>0 && e[j-1].x>x; j--) { e[j]=e[j-1]; w.shifts++; }
+            e[j]={x,m};
+        };
+        auto deposit=[&](int x,int end,U mask){
+            w.segments++;
+            for(;x<end;x++){
+                if(b.fan[row*s.cols+x/tile]<0) continue;
+                auto& a=lanes[4*((y-lo)*s.width+x)+k];
+                if(!a.empty() && (a.back()&faceMask)==id) {
+                    assert(!(a.back()>>20 & mask));
+                    a.back()|=mask<<20;
+                } else {
+                    assert(a.empty() || (a.back()&faceMask)<id);
+                    a.push_back(id|(mask<<20));
+                }
+                w.visits++;
+            }
+        };
+        for(int j=0;j<n;j++){
+            if(y<first[j] || y>=last[j]) continue;
+            w.rows++; w.dynamicRows+=moving;
+            auto run=scan(t[j],y,k,s.width);
+            int a=max(l,run.l),z=min(r,run.r);
+            if(a>=z) continue;
+            w.nonempty++;
+            U mask=moving?1u<<j:255;
+            if(!events || !moving) deposit(a,z,mask);
+            else { insert(a,mask); insert(z,mask); }
+        }
+        w.events+=size;
+        U mask=0;
+        for(int j=0;j<size;) {
+            int x=e[j].x;
+            do mask^=e[j++].mask; while(j<size && e[j].x==x);
+            if(!mask) continue;
+            assert(j<size);
+            deposit(x,e[j].x,mask);
+        }
+        assert(!mask);
+    }
+    w.dead+=before==w.visits;
+}
+struct Consumer {
+    Words saved;
+    I rowPeak=0,total=0,raw=0,deep=0,spill=0,depth=0,staticHits=0,maxLocal=0;
+    Consumer(const Scene& s,const Bins& b,int frame,bool keep) {
+        Work expanded,fresh,events;
+        for(int row=0;row<s.rows;row++) {
+            int n=4*s.width*min(tile,s.height-row*tile);
+            Words a(n),c(n),e(n);
+            for(auto [id,l,r]:b.strips[row]) for(int x=l;x<r;x++)
+                if(b.fan[row*s.cols+x]>=0)
+                    consume(s,b,row,id,x*tile,(x+1)*tile,a,expanded,false);
+            for(U word:b.stream[row]) {
+                U id=word&faceMask;
+                int l=((word>>20)&511)*tile,r=l+tile*(1+(word>>29));
+                consume(s,b,row,id,l,r,c,fresh,false);
+                consume(s,b,row,id,l,r,e,events,true);
+            }
+            assert(a==c && c==e);
+            I words=0;
+            for(auto& v:c) {
+                maxLocal=max(maxLocal,I(v.size()));
+                words+=v.size();
+                deep+=v.size()>8;
+                spill+=max(I(0),I(v.size())-8);
+                for(U word:v) {
+                    bool live=s.materials[s.faces[word&faceMask].draw].dynamic;
+                    int count=popcount(word>>20);
+                    assert(count && (live || count==8));
+                    staticHits+=!live;
+                    raw+=count;
+                    depth+=live?count:1;
+                }
+                if(keep) saved.push_back(move(v));
+            }
+            rowPeak=max(rowPeak,words); total+=words;
+        }
+        assert(expanded.packets==b.sparse && fresh.packets==b.packets);
+        assert(fresh.visits==depth && events.visits==total);
+        expanded.report("expanded",s.width,frame);
+        fresh.report("fresh",s.width,frame);
+        events.report("events",s.width,frame);
+        cout<<"consumer "<<frame<<" "<<s.width<<" raw="<<raw<<" staticOnce="<<staticHits
+            <<" depths="<<depth<<" words="<<total<<" peakRowWords="<<rowPeak
+            <<" peakLane="<<maxLocal<<" lanesOver8="<<deep<<" excess="<<spill<<endl;
+    }
+};
+void compare(const Scene& s,const Bins& bins,int frame,const Consumer& c) {
     int n=s.width*s.height;
     vector<Output> fresh(n),fused(n),frozen(n);
     I hits=0,used=0,activeHits=0,dynamicHits=0,late=0,interleave=0,runs=0,box=0;
     I maxLayers=0,changedDepth=0,staticSort=0;
-    vector<Layer> opening(4*n);
+    vector<Layer> opening(4*n),fixed(4*n);
+    I comparisons=0,openingHits=0,moverReads=0;
+    for(int i=0;i<4*n;i++){
+        int p=i/4,k=i%4;
+        P q{(p%s.width)*unit+dx[k],(p/s.width)*unit+dy[k],0};
+        for(U word:c.saved[i]) {
+            U id=word&faceMask;
+            if(!s.materials[s.faces[id].draw].dynamic)
+                fixed[i].push_back(hit(s.triangle(id,0),q,id));
+        }
+        sort(fixed[i].begin(),fixed[i].end(),[&](Hit a,Hit b){ comparisons++; return a<b; });
+    }
     for(int j=0;j<8;j++) {
         Direct ref(s,j);
         box+=ref.tested;
@@ -171,11 +232,21 @@ void compare(const Scene& s,const Bins& bins,int frame) {
                 if(!j) opening[i]=expect;
                 Layer got;
                 if(live) {
-                    for(auto h:c.lanes[i]) if(h.mask&(1u<<j)) got.push_back(h.h);
-                    sort(got.begin(),got.end());
+                    Layer movers;
+                    for(U word:c.saved[i]){
+                        U id=word&faceMask;
+                        if(!(word&(1u<<(20+j))) || !s.materials[s.faces[id].draw].dynamic) continue;
+                        P q{x*unit+dx[k],y*unit+dy[k],0};
+                        movers.push_back(hit(s.triangle(id,j),q,id));
+                        moverReads++;
+                    }
+                    auto less=[&](Hit a,Hit b){ comparisons++; return a<b; };
+                    sort(movers.begin(),movers.end(),less);
+                    merge(fixed[i].begin(),fixed[i].end(),movers.begin(),movers.end(),back_inserter(got),less);
                     activeHits+=got.size();
                 } else got=opening[i];
                 assert(got==expect);
+                openingHits+=j==0?I(got.size()):0;
                 hits+=got.size();
                 maxLayers=max(maxLayers,I(got.size()));
                 bool moving=false,stationary=false;
@@ -218,12 +289,11 @@ void compare(const Scene& s,const Bins& bins,int frame) {
         codes+=fresh[p].rgba!=frozen[p].rgba;
     }
     assert(ids && changed && codes && late && interleave);
+    assert(activeHits==c.raw && c.staticHits+moverReads==c.depth);
     cout<<"check "<<frame<<" samples="<<n*32<<" box="<<box<<" U8runs="<<runs
         <<" raw="<<hits<<" visible="<<used<<" maxLayers="<<maxLayers
         <<" activeRaw="<<activeHits<<" visibleDynamic="<<dynamicHits<<" mixed="<<interleave
         <<" frontDepth="<<changedDepth<<" latePicks="<<late<<" frozen="<<changed<<"/"<<codes
-        <<" packets="<<c.packets<<" laneRows="<<c.rows<<" nonempty="<<c.nonempty
-        <<" endpoints="<<c.events<<" masked="<<c.segments<<" depths="<<c.depth
-        <<" maxLocal="<<c.maxLocal<<" repeatNoMover="<<staticSort
-        <<" dead="<<c.deadPackets<<" eventShifts="<<c.sortMoves<<" liveRuns="<<c.liveRuns<<endl;
+        <<" openingHits="<<openingHits<<" comparisons="<<comparisons
+        <<" repeatNoMover="<<staticSort<<endl;
 }

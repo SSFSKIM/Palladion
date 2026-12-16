@@ -306,12 +306,27 @@ struct Bins {
     }
 };
 #include "consumer.h"
-int main() {
+int main(int argc,char** argv) {
     check();
-    for(int w:{320,1920,3840}) {
-        Scene s(w,17);
+    assert(argc==2);
+    string task=argv[1];
+    assert(task=="check" || task=="hd" || task=="uhd");
+    int w=task=="check"?320:task=="hd"?1920:3840;
+    for(int frame:{17,7,51}) {
+        if(w>320 && frame!=17) continue;
+        Scene s(w,frame);
         Bins b(s,false);
-        b.report(s,"movers",17);
-        if(w==320) compare(s,b,17);
+        b.report(s,"movers",frame);
+        Consumer c(s,b,frame,w==320);
+        if(w==320) compare(s,b,frame,c);
+    }
+    if(w==320) {
+        Scene frozen(w,17,true);
+        Bins no(frozen,false);
+        no.report(frozen,"frozen",17);
+        assert(!no.active && !no.packets);
+        Bins all(frozen,true);
+        all.report(frozen,"global",17);
+        assert(all.active==I(all.fan.size()) && all.sparse==all.refs);
     }
 }
