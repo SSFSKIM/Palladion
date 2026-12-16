@@ -68,6 +68,9 @@ namespace {
 
 constexpr uint32_t kQueriesPerList = 64;  // timestamps a list may write
 
+// A driver call refused for want of memory (device or host): physical, as the core reports it (noteRefusal).
+bool outOfMemory(VkResult r) { return r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY; }
+
 // A VkResult by name, for the loss line (gpu.h, kDeviceLostExit).
 const char* vkResultName(VkResult r) {
     switch (r) {
@@ -480,6 +483,8 @@ public:
         c.hitBuilds = hitBuilds.load(), c.hitBuildNs = hitBuildNs.load();
         c.missBuilds = missBuilds.load(), c.missBuildNs = missBuildNs.load();
         c.driverNs = driverNs.load();
+        c.initialReported = true, c.initialAccepted = cacheAccepted;
+        c.initialBytes = cacheOffered, c.initialHeldBytes = cacheHeld;
         return c;
     }
     uint64_t submissionTimingWork() const override { return timingWork.load(); }
@@ -552,6 +557,10 @@ public:
     // disk cache shows as a miss with a small duration, and driverNs is the figure that exposes it.
     std::atomic<uint64_t> frontEnds{0}, frontEndNs{0}, hitBuilds{0}, hitBuildNs{0}, missBuilds{0}, missBuildNs{0};
     std::atomic<uint64_t> driverNs{0};
+    // testkit::CacheStats' initial fields, set once at open: the cache file's bytes offered to the driver, whether it
+    // took them, and the cache's size once made.
+    uint64_t cacheOffered = 0, cacheHeld = 0;
+    bool cacheAccepted = false;
     // Times the module's creation, the pipeline's and the driver's own figure for it.
     VkShaderModule timedModule(const ShaderModule& m);
     void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb);
@@ -1160,9 +1169,18 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         pci.initialDataSize = blob.size();
         pci.pInitialData = blob.empty() ? nullptr : blob.data();
     }
-    if (vkCreatePipelineCache(dev, &pci, nullptr, &cache) != VK_SUCCESS) {
+    cacheOffered = pci.initialDataSize;
+    const VkResult made = vkCreatePipelineCache(dev, &pci, nullptr, &cache);
+    if (made != VK_SUCCESS) {
         pci.initialDataSize = 0, pci.pInitialData = nullptr;  // a stale or foreign file: start empty
         vkCreatePipelineCache(dev, &pci, nullptr, &cache);
+    } else if (cacheOffered) {
+        // What the driver kept of what it was offered (testkit::CacheStats), once, at open: a driver may succeed on
+        // data it finds incompatible and start empty all the same, so accepted means the cache holds more than its
+        // header (VkPipelineCacheHeaderVersionOne).
+        size_t held = 0;
+        if (vkGetPipelineCacheData(dev, cache, &held, nullptr) == VK_SUCCESS) cacheHeld = held;
+        cacheAccepted = cacheHeld > sizeof(VkPipelineCacheHeaderVersionOne);
     }
 
     completer = std::thread([this] { complete(); });
@@ -1483,7 +1501,8 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
         if (vr == VK_ERROR_DEVICE_LOST) lostOnError(vr, 0, "a texture view's creation failed");
         if (vr != VK_SUCCESS) {  // refused before any descriptor names it: the image and its own memory undone
             t.view = VK_NULL_HANDLE;  // never the failed call's output
-            noteRefusal(std::string("its view (vkCreateImageView returned ") + vkResultName(vr) + ")");
+            noteRefusal(std::string("its view (vkCreateImageView returned ") + vkResultName(vr) + ")",
+                        outOfMemory(vr));
             countDriver(DriverOp::Released, DriverClass::TextureView);  // the view counted made above, never made
             undoMade(t);
             return false;
@@ -1650,7 +1669,8 @@ VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
     if (vr != VK_SUCCESS) {
         countDriver(DriverOp::Released, DriverClass::TextureView);  // the view counted made above, never made
         noteRefusal("the view of level " + std::to_string(level) + ", layer " + std::to_string(layer) +
-                    " it renders to (vkCreateImageView returned " + vkResultName(vr) + ")");
+                        " it renders to (vkCreateImageView returned " + vkResultName(vr) + ")",
+                    outOfMemory(vr));
         return VK_NULL_HANDLE;  // never the failed call's output
     }
     VkImageView kept;

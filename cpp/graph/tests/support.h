@@ -24,6 +24,22 @@ inline Graph built(BuildResult b) {
   return std::move(*b.graph);
 }
 
+/// The canonical index of the only node of `kind` in a planned graph (its plan may have been refused).
+inline std::uint32_t node_of(const Planned& p, const std::string& kind) {
+  std::uint32_t found = ~0u, n = 0;
+  for (std::uint32_t v = 0; v < p.canonical.shape.nodes.size(); ++v)
+    if (p.canonical.shape.nodes[v].kind == kind) found = v, ++n;
+  EXPECT_EQ(n, 1u) << kind;
+  return found;
+}
+/// A lowering refused with a typed Defect naming `node` (Refusal::kUnknown: none).
+inline void defect_at(const Planned& p, std::uint32_t node, const std::string& where) {
+  EXPECT_FALSE(p.plan) << where;
+  ASSERT_TRUE(p.refusal) << where;
+  EXPECT_EQ(p.refusal->kind, Refusal::Kind::Defect) << where;
+  EXPECT_EQ(p.refusal->node, node) << where;
+}
+
 inline Params tint(float v) { return {Value::f32s(std::array<float, 3>{v, 0.5f, 0.25f})}; }
 inline Params amount(float v) { return {Value::f32(v)}; }
 inline Params seed(std::uint32_t v) { return {Value::u32(v)}; }

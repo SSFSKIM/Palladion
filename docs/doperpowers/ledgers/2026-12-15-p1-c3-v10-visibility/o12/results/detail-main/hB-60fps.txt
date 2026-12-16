@@ -1,0 +1,5 @@
+case hB-60fps row differs:presence frames rel 121 sdk 120 segs [((0, 1), (0, 0)), ((1, 61), (0, 60)), ((61, 121), (60, 120))]
+steps [['add', 0, 0], ['play', 0, 1], ['play', 1, 61], ['wait', 61, 121]]
+rel 1-120 sdk 0-119 (120 fr):
+   first PRES rel-only= sdk-only=b(drawn [+0.00,+2.00,+1.73,+1.50])
+   last  PRES rel-only= sdk-only=b(drawn [+0.00,+2.00,+1.73,+1.50])

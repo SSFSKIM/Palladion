@@ -63,6 +63,7 @@ from . import constant_points as CP
 from . import manim_math as mm
 from . import stepping as _stepping
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward
+from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
 
@@ -112,6 +113,27 @@ class AnimationBuilder(Animation):
         self._adopted: list | None = None  # the handles the container's adoption brought in
         self._edits_family = False  # a call of the chain edits its handle's family (not NODE_ONLY)
         self._ends_nodes: list = []  # the nodes whose own points `put_start_and_end_on` read (`_check`)
+
+    def _replay_views(self, views):
+        """Re-record calls on the operands at this item, not their authored
+        nodes. The original calls and timeline identities remain the model’s."""
+        def operand(arg):
+            if id(arg) in views:
+                return views[id(arg)]
+            if type(arg) in (list, tuple):
+                return type(arg)(operand(x) for x in arg)
+            return arg
+
+        real = operand(self.mobject)
+        replay = AnimationBuilder(real)(lag_ratio=self.lag_ratio)
+        for name, args, kwargs in self._calls:
+            getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})
+        self._views = replay._views
+        self._views.builder = self
+        self._ends_nodes = replay._ends_nodes
+        self._replayed = real
+        if "_order" in vars(replay):
+            self._order = replay._order
 
     def _check(self, compiler) -> None:
         """A line's ends (`put_start_and_end_on`, `set_angle`) are read from its own points
@@ -309,6 +331,7 @@ class AnimationBuilder(Animation):
         if layout is not None and layout(name):
             def pose(*args, **kwargs):
                 self._pose_members(name, args, kwargs)  # asks presence first: a refusal records nothing
+                args, kwargs = _recorded(args), _recorded(kwargs)  # the values of this call, not the author's objects
                 self._layout_calls.append((name, args, kwargs))
                 self._calls.append((name, args, kwargs))
                 return self
@@ -333,6 +356,7 @@ class AnimationBuilder(Animation):
             strokes = name == "scale" and (kwargs.get("scale_stroke") or (len(args) > 1 and args[1]))
             if (name not in NODE_ONLY or strokes) and kwargs.get("family", True):
                 self._edits_family = True
+            args, kwargs = _recorded(args), _recorded(kwargs)  # the values of this call, for a replay (`_replay_views`)
             method(*[self._views.viewed(a) for a in args], **{k: self._views.viewed(v) for k, v in kwargs.items()})
             self._calls.append((name, args, kwargs))
             return self
@@ -536,7 +560,7 @@ class AnimationBuilder(Animation):
 
     def _chain_order(self) -> list:
         """The handles whose views recorded edits, the family's order first."""
-        real = self.mobjects[0]
+        real = self.__dict__.get("_replayed", self.mobjects[0])
         family = real.get_family()
         seen = {id(h) for h in family}
         views = self._views.views
@@ -546,6 +570,26 @@ class AnimationBuilder(Animation):
     def __repr__(self) -> str:
         chain = ".".join(f"{n}(...)" for n, _, _ in self._calls) or "(nothing)"
         return f"<{self.mobjects[0]!r}.animate.{chain}>"
+
+
+def _recorded(x):
+    """A call's argument as it is when the call is made: lists, tuples, dicts, sets and arrays
+    copied (the author may change them later, as Manim's own methods copy what they are
+    given), a handle and an expression kept as themselves (a replay finds a handle by
+    identity, and an expression is the value it traces)."""
+    from .handle import Mobject
+
+    if isinstance(x, (Mobject, X.Expr, Lin)):
+        return x
+    if isinstance(x, np.ndarray):
+        return x.copy()
+    if type(x) in (list, tuple, set, frozenset):
+        return type(x)(_recorded(y) for y in x)
+    if type(x) is dict:
+        return {k: _recorded(y) for k, y in x.items()}
+    if isinstance(x, tuple) and hasattr(x, "_make"):  # a named tuple
+        return type(x)._make(_recorded(y) for y in x)
+    return x
 
 
 def _members_as_they_stand(h) -> list:
@@ -915,6 +959,8 @@ class _View:
         if self._turned:
             return self._turned_box(which, ops)
         c = self._vs.captured
+        # Read the actual result. An endpoint can move independently
+        # after the morph, and a later item may have moved the result.
         lo = [Lin.of(node.read_box(which, d, captured=c)) for d in range(3)]
         hi = [Lin.of(node.read_box(which, d + 3, captured=c)) for d in range(3)]
         for op in ops:
@@ -1842,7 +1888,8 @@ class Always:
     once, now, on `a` as a base edit, with each handle among its arguments read live
     (`b.live`), so `a` follows `b` at every instant. `a`'s own reads are its base: it
     keeps the offset from `b` that the method gives its base shape (Manim's updater
-    re-reads `a` each frame, which differs only if something else also changes `a`)."""
+    re-reads `a` each frame, which differs only if something else also changes `a`),
+    except a box that follows a value, which is read at each instant (`OWN_READS_LIVE`)."""
 
     def __init__(self, handle):
         self._handle = handle
@@ -1854,7 +1901,11 @@ class Always:
         views = _Views(captured=False)
 
         def update(*args, **kwargs):
-            method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
+            token = OWN_READS_LIVE.set(True)  # a box that follows a value is read at each instant here
+            try:
+                method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
+            finally:
+                OWN_READS_LIVE.reset(token)
             return self
 
         return update
@@ -1872,4 +1923,4 @@ def _fmt(components) -> str:
     return "(" + ", ".join(f"{c:g}" for c in components) + ")"
 
 
-__all__ = ["AnimationBuilder", "Always", "FAMILY_METHODS", "at_start", "live"]
+__all__ = ["AnimationBuilder", "Always", "OWN_READS_LIVE", "FAMILY_METHODS", "at_start", "live"]
