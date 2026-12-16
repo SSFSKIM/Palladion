@@ -208,11 +208,11 @@ struct ResidencyStats {
 enum class MemKind : uint8_t { Scratch, Stream, Readback, Textures, Resident, Staging, Product, Surface };
 const char* memKindName(MemKind);
 
-// The frame pool's demand planner (gpu.h, "Release", "Needs"): pure functions of one root's state and its open needs,
-// which the device runs at every state change under the root and the exhaustive model (tests/core_test.cpp) runs on
-// its own states. H: the root's held bytes less those whose free has started; I: its unclaimed idle bytes; L: its
-// limit; a need's T: its whole rounded demand. Nothing is protected: a need's matches decide only what it does not
-// itself retire.
+// The frame pool's demand planner and its admission's decision (gpu.h, "Release", "Needs"): pure functions of one
+// root's state and its open needs, which the device runs (DeviceImpl::plan, takeChunk, admitOnce, admissionAnswer) and
+// the exhaustive model (tests/core_test.cpp) runs on its own states; neither decides anywhere else. H: the root's held
+// bytes less those whose free has started; I: its unclaimed idle bytes; L: its limit; a need's T: its whole rounded
+// demand. Nothing is protected: a need's matches decide only what it does not itself retire.
 namespace needplan {
 // One unclaimed idle chunk: its shape and its age (larger: used more recently).
 struct Idle {
@@ -226,6 +226,33 @@ struct Demand {
     bool credit = true;      // its budget chain has credit for its incremental charge (a placement's is charged)
     bool drives = false;     // armed by a real refusal until its projected fit first holds, or its owner's ticket sleeps
 };
+
+// ---- The planner's inputs: one builder, from the pool's state.
+// A chunk of the pool that no frame holds: idle, or claimed by a call that is out (made or taken for its retry).
+// `fresh`: idle, published unused by a call that made or took it for a retry; it is idle like any other.
+struct PoolChunk {
+    MemKind kind = MemKind::Scratch;
+    uint64_t bytes = 0, age = 0;
+    bool claimed = false, fresh = false;
+};
+// An open need's state: its demand, whether its chain has credit, and what makes it drive.
+struct NeedState {
+    uint64_t room = 0;
+    uint64_t parts[4] = {};
+    bool credit = true;
+    bool armed = false;     // a real refusal's batch, until its projected fit first holds
+    bool always = false;    // a waiting growth
+    bool sleeping = false;  // a registered ticket of its owner sleeps
+};
+struct Inputs {
+    std::vector<Demand> needs;  // in the order they opened
+    std::vector<Idle> idle;     // the unclaimed idle chunks; a need's matches are matches(need, idle)
+    std::vector<size_t> at;     // idle[i] is chunks[at[i]]
+    uint64_t H = 0, I = 0, L = 0;
+};
+Inputs inputs(uint64_t held, uint64_t retiring, uint64_t limit, const std::vector<PoolChunk>& chunks,
+              const std::vector<NeedState>& needs);
+
 uint64_t total(const Demand&);  // T
 // Its matches among `idle`: one exact chunk per part, the most recently used of that shape.
 std::vector<bool> matches(const Demand&, const std::vector<Idle>& idle);
@@ -237,16 +264,73 @@ bool fits(const Demand&, const std::vector<Idle>& idle, uint64_t H, uint64_t L);
 // part first, then the least recently used. -1: none.
 long victim(size_t d, const std::vector<Demand>& needs, const std::vector<Idle>& idle);
 // The plan: each eligible driving need on its own, in order, retires victims while H + M > L, recomputing after each.
-// `victims`: indices into `idle`, in order; `fit[i]`: need i's projected fit held at its turn's end.
+// `victims`: indices into `in.idle`, in order; `fit[i]`: need i's projected fit holds in the plan's final state (all
+// victims gone), which disarms it.
 struct Plan {
     std::vector<size_t> victims;
     std::vector<bool> fit;
 };
-Plan plan(const std::vector<Demand>& needs, const std::vector<Idle>& idle, uint64_t H, uint64_t L);
-// The pool's half of an admission, real or dry: each part in kind order takes an exact idle chunk, else fresh memory
-// under the bound (held + part <= L, held the real held bytes), else, `loan`, an idle chunk of its kind at least as
-// large (the smallest). False: at the bound.
-bool admits(const uint64_t parts[4], const std::vector<Idle>& idle, uint64_t held, uint64_t L, bool loan);
+Plan plan(const Inputs& in);
+
+// ---- An admission's decision, real or dry: one function.
+// Per part, in kind order: an exact chunk of its shape (the call's own claim, else the most recent idle one); else
+// fresh memory under the bound (held + part <= L, held the real held bytes, each fresh part counted on); else, `loan`,
+// a chunk of its kind at least as large (the smallest); else the bound stops it. A fresh part the device does not give
+// (`deviceGives` clear: a dry answer to a wait the device refused, the device not having returned memory) stops it
+// too. The first obstacle in kind order is the answer's: Device or Bound. A real admission passes deviceGives set and
+// learns the device's answer by asking (a growth made outside the lock, or an allocation under it).
+enum class Step : uint8_t { None, Exact, Fresh, Loan };
+enum class Obstacle : uint8_t { None, Device, Bound };
+struct Decision {
+    Step step[4] = {};
+    Obstacle obstacle = Obstacle::None;
+    int at = -1;  // the part the obstacle stops at
+};
+// `View`: hasExact(MemKind, bytes) and hasAtLeast(MemKind, bytes) over the chunks the admission may take.
+template <class View>
+Decision admission(const uint64_t parts[4], const View& v, uint64_t held, uint64_t L, bool loan, bool deviceGives) {
+    Decision d;
+    for (int k = 0; k < 4; ++k) {
+        if (!parts[k]) continue;
+        const MemKind kind = MemKind(k);
+        if (v.hasExact(kind, parts[k])) {
+            d.step[k] = Step::Exact;
+            continue;
+        }
+        if (held + parts[k] <= L) {
+            if (!deviceGives) return d.obstacle = Obstacle::Device, d.at = k, d;
+            d.step[k] = Step::Fresh;
+            held += parts[k];
+            continue;
+        }
+        if (loan && v.hasAtLeast(kind, parts[k])) {
+            d.step[k] = Step::Loan;
+            continue;
+        }
+        return d.obstacle = Obstacle::Bound, d.at = k, d;
+    }
+    return d;
+}
+// Whether a sleeping admission ticket that stays is called anyway: stopped at the pool's bound, refused by the device
+// (`deviceRefused`), its owner holding no need (no driver: its retry states one). A ticket that does not stay is
+// called.
+inline bool callsAtBound(Obstacle o, bool deviceRefused, bool holdsNeed) {
+    return o == Obstacle::Bound && deviceRefused && !holdsNeed;
+}
+// A View over a list of idle chunks (the model's).
+struct IdleView {
+    const std::vector<Idle>& idle;
+    bool hasExact(MemKind k, uint64_t b) const {
+        for (const Idle& c : idle)
+            if (c.kind == k && c.bytes == b) return true;
+        return false;
+    }
+    bool hasAtLeast(MemKind k, uint64_t b) const {
+        for (const Idle& c : idle)
+            if (c.kind == k && c.bytes >= b) return true;
+        return false;
+    }
+};
 }  // namespace needplan
 
 // One backend allocation. address == gpuAddress(buffer) (location().offset is relative to it).

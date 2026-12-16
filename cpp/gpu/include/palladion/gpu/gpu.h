@@ -404,7 +404,10 @@ public:
     // or staged copy's roomEpoch(), or the surface creation's ticket. With it, `fn` is called once, when what refused
     // the call has changed so that its retry gets further (its budget has room, its surface is free, the pool or the
     // device has the memory its parts need), or when nothing outstanding can change its answer (an admission's retry
-    // then answers never); not on a rollback, the caller's own refusal or another root's change. A bare roomEpoch()
+    // then answers never); not on a rollback, the caller's own refusal or another root's change. An admission the
+    // device refused, whose owner holds no need, is called too when the pool's bound becomes what stops it: its retry
+    // states the need that drives the pool (Release, "Needs"). A call means "retry now", and a spurious one is allowed:
+    // a retry refused again waits again. A bare roomEpoch()
     // read before the attempt is called on any real return under the root since it was read. A ticket the layer no
     // longer keeps a record of (many refusals came since), or passed to another root's budget, is called at once: its
     // retry leaves a fresh one. Each wait registered with one ticket is answered. Either way: before this
@@ -587,9 +590,9 @@ public:
 // room it makes wakes every waiter. A device with no reclaim thread makes progress by Device::reclaim, which its owner
 // calls when an admission says "wait" and none of its frames is in flight.
 // Needs. What a refused request asks of a frame pool is a need, open while its owner holds it and closed only through
-// it: an admission that waits (for any cause; an initial refusal by the device opens none, and a retry that carries a
-// need and is refused by the device restates it), owned by the handle it returns (Admission::need), restated in place
-// by a differing retry; a record-time placement refused at the pool's bound, owned by the refused recording; a stream
+// it: an admission that waits (for any cause; an initial refusal by the device opens none, its ticket called once the
+// pool's bound stops it instead, and a retry that carries a need and is refused by the device restates it, never
+// included), owned by the handle it returns (Admission::need), restated in place by a differing retry; a record-time placement refused at the pool's bound, owned by the refused recording; a stream
 // region refused there, owned by its frame until a later region is placed; and a waiting growth's room, owned by its
 // frame while it waits. A staged copy asks no pool for anything, so its refusal opens none.
 // Nothing is protected, assigned or earmarked: no chunk belongs to a need, and the pool keeps no order among siblings
@@ -701,9 +704,10 @@ struct NeedAccess;
 
 // The open need of a refused admission's owner under one budget (Release, "Needs"): opaque and move-only. While it
 // lives the need is open; dropping it withdraws the need. The owner presents it to its retry's admission (Device::admit)
-// on the same budget, with any reservation: served, the admission consumes it; refused at the bound, the need now
-// states that refusal's kinds and sizes, in place, and comes back in the answer; refused otherwise, it comes back as it
-// was. Presented on another budget, the admission is refused for good by name and gives it back unchanged.
+// on the same budget, with any reservation: served, the admission consumes it; refused by the pool's bound or by the
+// device, a wait or never, the need now states that refusal's kinds and sizes, in place, and comes back in the answer;
+// refused otherwise, it comes back as it was. Presented on another budget, the admission is refused for good by name
+// and gives it back unchanged. A truthy handle always means an open need.
 class NeedHandle {
 public:
     NeedHandle() = default;
@@ -726,8 +730,8 @@ struct Admission {
     bool never = false;
     std::string what;
     uint64_t roomEpoch = 0;  // a wait's ticket: what it passes to whenRoom
-    // A refusal at the pool's bound: the owner's open need (Release, "Needs"), the one presented if any. Empty on a
-    // served admission and on a refusal that opens none.
+    // A refusal that opens or keeps the owner's need (Release, "Needs"): the one presented if any, which every refusal
+    // gives back. Empty on a served admission and on a refusal that opens none. Truthy: an open need.
     NeedHandle need;
 };
 
