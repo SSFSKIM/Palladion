@@ -7268,8 +7268,8 @@ TEST(Budget, AGrowthForAGraphsLeastFigureIsFoundHoweverManyThresholdsItCrosses) 
 // Its scratch chunk is made, then its textures chunk is held before its make while a reclaim runs on another thread,
 // held after its frees. At main the made scratch chunk sat idle for the call's retry and the device looked idle (no
 // frame in flight), so the idle step trimmed it beyond the 16 MiB floor; still counted until its free completed, it
-// left the retry at the bound, told to wait: a spurious refusal. Under the whole-request commit the call is a frame in
-// flight from its commit and its made chunk is no idle chunk: nothing is trimmed and it commits.
+// left the retry at the bound, told to wait: a spurious refusal. Now a chunk an admission in progress holds idle for its
+// retry is held for it until the call ends (FramePool::Chunk::call): the idle trim takes nothing of it and it commits.
 TEST(FramePool, TheIdleTrimTakesNothingOfAnAdmissionBetweenItsMakes) {
     DeviceOptions o;
     o.budgets.frame = 96 * MiB;
