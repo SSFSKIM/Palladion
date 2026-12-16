@@ -690,8 +690,14 @@ def _differs(compiler, f, play, carried) -> str | None:
                         f"{_CHANNEL[channel(prop)]} the follow writes over on the copy each frame.")
     elif carried & over:
         ch = sorted(carried & over)[0]
-        return (f" {_play(play)} makes that copy with its own {_CHANNEL[ch]}, which the follow writes over each "
-                "frame.")
+        out = (f" {_play(play)} makes that copy with its own {_CHANNEL[ch]}, which the follow writes over each "
+               "frame.")
+        if ch == "paint" and _restates_number(f, carrier):
+            # the release's row `n_num_write`: set_value's init_colors() (numbers.py:308) puts the
+            # number's own stroke, width 0, on the outline's digits
+            out += (" So Manim's own frame draws the outline at width 0, and the remedy's at its stroke width, "
+                    "2 by default, as this build does.")
+        return out
     # (ii) what the follow reads, over the play's window
     roots = []
     for q, prop, _ in f.writes:
