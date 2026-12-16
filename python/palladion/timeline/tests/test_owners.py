@@ -938,9 +938,10 @@ def test_a_remove_gets_the_rule_and_followed_after_a_split_draws_manims(pld_ir):
     err = refused(s)
     assert type(err.item).__name__ == "Remove" and err.root is ns["g"], str(err)
     fix = _rule(err)
-    assert fix.startswith(f"Manim's Scene.remove takes off, of {made(ns['g'])}, only what its scene lists hold of "
-                          "it at that point"), fix
-    assert "where they hold none of it, leave it out, and drop the Remove only where no argument remains" in fix, fix
+    assert fix.startswith(f"Manim's Scene.remove takes off {made(ns['g'])} only where its scene lists hold "
+                          f"{made(ns['g'])} itself (listed, or inside a listed entry), never members of it listed on "
+                          "their own"), fix
+    assert "where they do not, leave it out, and drop the Remove only where no argument remains" in fix, fix
     ev, last = _evaluated(pld_ir, make(drop=True)[0])
     assert {k: ev.visible(k, last) for k in MANIM["remove_split"]} == MANIM["remove_split"]
 
@@ -965,12 +966,64 @@ def test_a_remove_of_a_split_group_beside_another_keeps_the_other_as_manims(pld_
     err = refused(s)
     assert type(err.item).__name__ == "Remove", str(err)
     fix = _rule(err)
-    assert fix.startswith(f"Manim's Scene.remove takes off, of {made(ns['g'])}, only what its scene lists hold of "
-                          "it at that point"), fix
-    assert "keeping the Remove's other arguments; where they hold none of it, leave it out, and drop the Remove " \
-           "only where no argument remains" in fix, fix
+    assert fix.startswith(f"Manim's Scene.remove takes off {made(ns['g'])} only where its scene lists hold "
+                          f"{made(ns['g'])} itself"), fix
+    assert "keeping the Remove's other arguments; where they do not, leave it out, and drop the Remove only where " \
+           "no argument remains" in fix, fix
     ev, last = _evaluated(pld_ir, make("Remove(d)")[0])
     assert {k: ev.visible(k, last) for k in MANIM["remove_split_d"]} == MANIM["remove_split_d"]
+
+
+def test_a_fade_towards_a_second_owner_written_into_gets_the_rule():
+    """`FadeOut(g, target_position=h)` with both written into, each object on a line of its
+    own: one remedy for `g` would leave `h` as authored, so the item gets the rule, which
+    names the other object too."""
+    def make():
+        p = Square()
+        r = Circle()
+        q = Star()
+        w = Dot()
+        t = Triangle()
+        u = Square().shift(UP)
+        g = VGroup(p, r)
+        h = VGroup(q, w)
+        out = FadeOut(g, target_position=h)
+        return scene(g, h, timeline=Sequential(ReplacementTransform(p, t), ReplacementTransform(q, u), out)), \
+            dict(g=g, h=h, out=out)
+
+    s, ns = make()
+    err = refused(s)
+    assert err.kind == "ordered" and err.owner is ns["g"], str(err)
+    fix = _rule(err)
+    assert fix.startswith(f"in place of {made(ns['g'])}, name a new group of what Manim holds there by then"), fix
+    assert fix.endswith(f", and likewise in place of each other object this {O._cls(ns['out'])} names whose members "
+                        "Manim changed."), fix
+
+
+def test_an_owner_holding_a_member_twice_gets_the_rule():
+    """`g.insert(2, r)` holds `r` twice, as Manim's list does after the replacement (`[t, r,
+    r]`); a new group's `add` keeps one of each, so no new group rebuilds it: the rule."""
+    p = Square()
+    r = Circle()
+    t = Triangle()
+    g = VGroup(p, r)
+    g.insert(2, r)
+    err = refused(scene(g, timeline=Sequential(ReplacementTransform(p, t), FadeOut(g))))
+    assert err.kind == "ordered" and err.owner is g, str(err)
+    assert _rule(err).startswith(f"in place of {made(g)}, name a new group of what Manim holds there by then")
+
+
+def test_an_owner_of_a_local_group_class_gets_the_rule():
+    """A project's own `class VGroup(VGroup)` shares the SDK's name, not its class: no new
+    group of the SDK's rebuilds it, so the rule."""
+    LocalVGroup = type("VGroup", (VGroup,), {})
+    p = Square()
+    r = Circle()
+    t = Triangle()
+    g = LocalVGroup(p, r)
+    err = refused(scene(g, timeline=Sequential(ReplacementTransform(p, t), FadeOut(g))))
+    assert err.kind == "ordered" and err.owner is g, str(err)
+    assert _rule(err).startswith(f"in place of {made(g)}, name a new group of what Manim holds there by then")
 
 
 def test_the_fade_after_a_remove_of_a_wrapper_takes_the_remedy_as_worded(pld_ir):
@@ -992,7 +1045,7 @@ def test_the_fade_after_a_remove_of_a_wrapper_takes_the_remedy_as_worded(pld_ir)
     err = refused(s)
     assert err.item is items["fade"] and err.owner is ns["g"] and err.kind == "ordered", str(err)
     _facts_only(err)
-    assert "whose members Manim's clean-up changed before it starts" in _facts(err)
+    assert "whose members Manim's clean-up changed before it starts (this build keeps them as authored)" in _facts(err)
     call = _worded_call(err, "FadeOut(g)", items, ns)
     assert call == "FadeOut(VGroup(t, b))", call
     ev, last = _evaluated(pld_ir, make(call)[0])
@@ -3143,6 +3196,23 @@ def _top(case, label: str) -> str:
     return next(a["label"] for st, arg in case["steps"] if st == "play" for a in arg if holds(a))
 
 
+def _items_in(ns: dict) -> dict:
+    """The script's items, those inside its groups included, keyed by name or path."""
+    out, stack = {}, [(k, v) for k, v in ns.items() if not k.startswith("_")]
+    stack.append(("s.timeline", getattr(ns.get("s"), "timeline", None)))
+    while stack:
+        k, v = stack.pop()
+        if isinstance(v, (list, tuple)):
+            stack.extend((f"{k}[{i}]", x) for i, x in enumerate(v))
+            continue
+        if not isinstance(v, TL.Item) or any(v is x for x in out.values()):
+            continue
+        out[k] = v
+        for attr in ("items", "animations"):
+            stack.extend((f"{k}.{attr}[{i}]", x) for i, x in enumerate(getattr(v, attr, None) or ()))
+    return out
+
+
 def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Exception | None]:
     """Builds the script, satisfying each refusal's property by hand until it builds (an
     order: the play's items in a Sequential, the one the property has first leading; the
@@ -3151,7 +3221,7 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
     that the picture Manim draws reaches, or a step the model does not port), else None."""
     import linecache
 
-    met = []
+    met, worded = [], set()
     for _ in range(12):
         text, at_line = script.source()
         path.write_text(text)
@@ -3175,6 +3245,8 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             return ns, met, e
         assert err.site[0] == str(path) and err.item is not None, f"{name}: {err}"
         label = at_line[err.site[1]]
+        # a remedy applied as its concrete text words it ends this item's refusal
+        assert label not in worded or label in script.after, f"{name}: refused again after its remedy as worded: {err}"
         _no_source(str(err), *(k for k, v in ns.items() if not isinstance(v, type) and hasattr(v, "_submobjects")))
         if isinstance(err, O.ModelStopped) and err.kind == "unported":
             return ns, met, err  # a step the model does not port (a named limit: `BLOCKED`)
@@ -3206,7 +3278,13 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             continue
         assert err.kind == "ordered", f"{name}: no property satisfied by hand here: {err}"
         call = text.splitlines()[err.site[1] - 1].split(" = ", 1)[1]
-        fixed = _by_hand(call, err, ns)
+        fix = str(err).split(O.REMEDY, 1)[1]
+        if all(_CONCRETE.match(c + ".") for c in fix[:-1].split("; ")):  # the printed remedy, built as worded
+            names = {k: v for k, v in ns.items() if not k.startswith("_") and hasattr(v, "_submobjects")}
+            fixed = _worded_call(err, call, _items_in(ns), names)
+            worded.add(label)
+        else:  # the rule: its property by hand
+            fixed = _by_hand(call, err, ns)
         # an item refused again after an earlier item's remedy changed what Manim's owner holds by its start
         assert script.fixed.get(label) != fixed or label in script.after, f"{name}: refused twice: {err}"
         script.fixed[label] = fixed

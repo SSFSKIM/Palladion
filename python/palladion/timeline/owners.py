@@ -429,6 +429,8 @@ def refuse(compiler) -> None:
             if hit is None:
                 continue
             root, role, path, owner = hit
+            # another root the item names that Manim changed too: one remedy cannot write both
+            roots = {id(r) for r, _ in operands if _reach([(r, "")], hits) is not None}
             if owners.unordered(item, owner, kind) is not None:
                 raise _unordered(item, root, role, path, owner, owners.unordered_all(item, owner))
             held, before = owners.held(item, owner, kind), owners.held(item, owner)
@@ -437,7 +439,7 @@ def refuse(compiler) -> None:
                 raise _in_play(item, root, role, path, held, before, owners.play_item)
             unordered_of = lambda h, kind=kind: (  # noqa: E731
                 owners.unordered_all(item, h) if owners.unordered(item, h, kind) is not None else [])
-            raise _later(item, root, role, path, held, held_of, compiler, unordered_of)
+            raise _later(item, root, role, path, held, held_of, compiler, unordered_of, len(roots) > 1)
 
 
 def _unfollowed(owner) -> OwnerRefused:
@@ -706,13 +708,15 @@ def _path(root, path) -> list:
     return out
 
 
-def _later(item, root, role, path, held: Held, held_of, compiler=None, unordered_of=None) -> OwnerRefused:
+def _later(item, root, role, path, held: Held, held_of, compiler=None, unordered_of=None,
+           several: bool = False) -> OwnerRefused:
     owner = held.owner
     data, inside = _structure(held, held_of)
     on_path = [h for h in _path(root, path) if _draws_itself(h)]
     drawn = on_path + [h for h in inside if all(h is not x for x in on_path)]
-    msg = (f"{_lead(item, root, role, path, owner)}, whose members Manim's clean-up changed before it starts"
-           f"{_taken(held)}.{REMEDY}{_remedy(item, root, role, held, held_of, compiler, unordered_of)}.")
+    msg = (f"{_lead(item, root, role, path, owner)}, whose members Manim's clean-up changed before it starts (this "
+           f"build keeps them as authored){_taken(held)}.{REMEDY}"
+           f"{_remedy(item, root, role, held, held_of, compiler, unordered_of, several)}.")
     return OwnerRefused(msg, item=item, site=item.site, owner=owner, members=held.members,
                         kind="restructure" if drawn else "ordered", root=root, path=path, structure=data, drawn=drawn)
 
@@ -777,7 +781,7 @@ def _family_of(hs) -> list:
     return out
 
 
-def _remedy(item, root, role, held: Held, held_of, compiler=None, unordered_of=None) -> str:
+def _remedy(item, root, role, held: Held, held_of, compiler=None, unordered_of=None, several: bool = False) -> str:
     """The remedy of `_later` (the module's docstring). Concrete where it is proved: in place
     of what the item names, a new group with Manim's members of it in Manim's order, a node
     Manim changed (or one holding such a node) written likewise as a new group in its place
@@ -791,7 +795,8 @@ def _remedy(item, root, role, held: Held, held_of, compiler=None, unordered_of=N
     linearization's: the rule names those edits and decides their order first); where
     the subject may be the item's own group of its arguments, which no identity proves; for
     a Remove (what Manim's `Scene.remove` takes off depends on its lists at that point, which
-    the table does not keep); and where the structure has a cycle."""
+    the table does not keep); where the item names another object Manim changed too
+    (`several`: one remedy would leave it as authored); and where the structure has a cycle."""
     from palladion.animation import Remove
 
     # An item that takes its subjects as arguments of their own groups them itself (Manim's
@@ -844,9 +849,9 @@ def _remedy(item, root, role, held: Held, held_of, compiler=None, unordered_of=N
             if all(e.item is not x for x in unknown):
                 unknown.append(e.item)
     unproved = own is None or not all(_rebuilt(t) for _, t in trees or ())
-    if not trees or drawn or ambiguous or unproved or unknown or isinstance(item, Remove):
+    if not trees or drawn or ambiguous or unproved or unknown or several or isinstance(item, Remove):
         subject = next((x for x in operands if any(h is held.owner for h in _family_of([x]))), root)
-        return _rule(item, subject, drawn, named, taken, ambiguous, unknown)
+        return _rule(item, subject, drawn, named, taken, ambiguous, unknown, several)
 
     def text(t) -> tuple[str, bool]:
         if t[0] == "whole":
@@ -865,16 +870,21 @@ def _remedy(item, root, role, held: Held, held_of, compiler=None, unordered_of=N
 
 def _rebuilt(t) -> bool:
     """Whether a new group of each changed node's authored class rebuilds `_tree`'s `t`
-    exactly: every node expanded a Group or a VGroup (another class is no group of its
-    members), a VGroup's members all vector ones, and an empty node a VGroup (Manim 0.20.1
-    plays `FadeOut(VGroup())`; an empty Group's use has no record)."""
+    exactly: every node expanded the SDK's own Group or VGroup, by identity (another class,
+    a subclass included, is no plain group of its members), its members each held once, a
+    VGroup's all vector ones, and an empty node a VGroup (Manim 0.20.1 plays
+    `FadeOut(VGroup())`; an empty Group's use has no record)."""
+    from palladion.mobject.collection import Group, VGroup
+
     if t[0] == "whole":
         return True
-    cls = type(t[1]).__name__
-    if cls not in ("Group", "VGroup") or (not t[2] and cls != "VGroup"):
-        return False
-    if cls == "VGroup" and not all(type(c[1]).__name__ == "VGroup" if c[0] == "group"
-                                   else getattr(c[1], "_VECTOR", False) for c in t[2]):
+    cls = type(t[1])
+    if (cls is not Group and cls is not VGroup) or (not t[2] and cls is not VGroup):
+        return False  # by identity: a subclass may place or hold its members otherwise
+    if len({id(c[1]) for c in t[2]}) != len(t[2]):
+        return False  # a repeated member: a new group's `add` keeps one of each
+    if cls is VGroup and not all(type(c[1]) is VGroup if c[0] == "group" else getattr(c[1], "_VECTOR", False)
+                                 for c in t[2]):
         return False
     return all(_rebuilt(c) for c in t[2])
 
@@ -891,7 +901,9 @@ def _wrapper(item, root) -> bool | None:
     from palladion.animation.transform import CyclicReplace
 
     site, at = made_at(root), getattr(item, "site", None)
-    if type(root).__name__ != "Group" or site is None or at is None or tuple(site[:2]) != tuple(at[:2]):
+    from palladion.mobject.collection import Group
+
+    if type(root) is not Group or site is None or at is None or tuple(site[:2]) != tuple(at[:2]):
         return False
     try:
         params = list(inspect.signature(type(item).__init__).parameters.values())[1:]
@@ -907,7 +919,7 @@ def _wrapper(item, root) -> bool | None:
     return None
 
 
-def _rule(item, root, drawn, named, taken, ambiguous, unknown=()) -> str:
+def _rule(item, root, drawn, named, taken, ambiguous, unknown=(), several: bool = False) -> str:
     """The remedy as a rule, naming no object Manim holds (`_remedy`). With edits whose order
     against the item is undecided (`unknown`, their items), no edit is substituted: the
     rule decides the order first."""
@@ -935,14 +947,16 @@ def _rule(item, root, drawn, named, taken, ambiguous, unknown=()) -> str:
                 f"what Manim holds in {_desc(root)} here depends on it: play {'it' if one else 'them'} in a play of "
                 f"{'its' if one else 'their'} own before this {_cls(item)}, so that the order is decided, and then name "
                 f"{_desc(root)} as a refusal here states Manim holds it by then")
+    others = (f", and likewise in place of each other object this {_cls(item)} names whose members Manim changed"
+              if several else "")
     if isinstance(item, Remove):
-        return (f"{out}Manim's Scene.remove takes off, of {_desc(root)}, only what its scene lists hold of it at that "
-                "point (an earlier remove may have split it): in its place in the Remove, give, as arguments of their "
-                f"own, the objects those lists hold of it there, which are among {change}, keeping the Remove's other "
-                "arguments; where they hold none of it, leave it out, and drop the Remove only where no argument "
-                f"remains{why}")
+        return (f"{out}Manim's Scene.remove takes off {_desc(root)} only where its scene lists hold {_desc(root)} "
+                "itself (listed, or inside a listed entry), never members of it listed on their own (an earlier "
+                "remove may have split it): where they hold it itself, give in its place in the Remove, as arguments "
+                f"of their own, what Manim holds in it there, {change}, keeping the Remove's other arguments; where "
+                f"they do not, leave it out, and drop the Remove only where no argument remains{others}{why}")
     return (f"{out}in place of {_desc(root)}, name a new group of what Manim holds there by then, member by member in "
-            f"Manim's order: {change}, likewise for each group inside it that Manim changed{why}")
+            f"Manim's order: {change}, likewise for each group inside it that Manim changed{others}{why}")
 
 
 def _in_play(item, root, role, path, held: Held, before: Held | None, play_item) -> OwnerRefused:
