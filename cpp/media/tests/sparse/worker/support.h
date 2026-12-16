@@ -342,7 +342,9 @@ template<class Source> class BasicBook {
       }
     }
     while (next<na) old.push_back(next++);
-    auto result=gather(slot,b,get,origin,old,moved,max_extent,c,pack_full,nullptr,nullptr,defer);
+    std::vector<uint32_t> support;
+    auto result=gather(slot,b,get,origin,old,moved,max_extent,c,pack_full,nullptr,nullptr,defer,
+                       successor ? &support : nullptr);
     if (result && successor) {
       // Reuse only support of exactly matched draws, including inactive
       // ones omitted from pending. Keep the previous book immutable until
@@ -356,7 +358,8 @@ template<class Source> class BasicBook {
           return slab[slot.begin+origin[j]];
         }
         require(moved.at(changed)==j,"changed order");
-        return measure(result->moved.steps.at(0).draws.at(changed++),c);
+        ++c.seed_boxes;
+        return support.at(changed++);
       };
       if (!successor->store(i,b,expected,c,locate,group,hashes)) return refuse("successor");
     }
@@ -447,7 +450,8 @@ template<class Source> class BasicBook {
   std::optional<Revision> gather(const Slot& slot, const Source& b, const PathResource& get,
       const std::vector<unsigned>& origin, const std::vector<unsigned>& old,
       const std::vector<unsigned>& moved, unsigned max_extent, Charges& c, bool pack_full,
-      const Snapshot* prior=nullptr, const PathResource* previous=nullptr, bool defer=false) const {
+      const Snapshot* prior=nullptr, const PathResource* previous=nullptr, bool defer=false,
+      std::vector<uint32_t>* support=nullptr) const {
     auto refuse = [&](const char* why) -> std::optional<Revision> { c.reason = why; return {}; };
     unsigned na = slot.size, nb = size(b);
     if (nb && moved.size() == nb) return refuse("all_changed");
@@ -495,9 +499,12 @@ template<class Source> class BasicBook {
     }
     c.changed += moved.size();
     expand(b,get,moved,out.moved,c);
+    if (support) support->reserve(moved.size());
     if (!moved.empty()) for (const auto& d : out.moved.steps.front().draws) {
       c.points += d.path->points().size();
-      if (!mark(bounds(d,view,64),refine ? &d : nullptr)) return refuse("new_budget");
+      auto box=bounds(d,view,64);
+      if (support) support->push_back(pack(box));
+      if (!mark(box,refine ? &d : nullptr)) return refuse("new_budget");
     }
     if (!cells && !defer) { c.reason = "same"; return out; }
     if (defer) out.changed = moved;

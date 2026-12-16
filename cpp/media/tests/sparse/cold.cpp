@@ -20,7 +20,7 @@ void scan(const char* path) {
   std::array<StripBuffer,cut> reference; // oracle only
   std::vector<unsigned> all(8100);
   std::iota(all.begin(),all.end(),0);
-  std::cout << "pos,key,digest,reason,slots,cells,normal,patch,gathered,groups,points,book,attempted_slots,shape\n";
+  std::cout << "pos,key,digest,reason,slots,cells,normal,patch,gathered,groups,damage_points,seed_points,book,attempted_slots,shape\n";
   for (unsigned base=0;base<count;base+=cut) {
     const unsigned len=std::min(cut,count-base);
     Book next=std::make_unique<ConsumerBook>(1920,1080,len,1u<<20,16,true);
@@ -84,7 +84,7 @@ void scan(const char* path) {
       std::cout << base+k << ',' << ir::frame_key(snap).hex() << ',' << f->digest.hex()
                 << ',' << reason << ',' << (full?grid:order.ids.size()) << ',' << cells.size()
                 << ',' << control.stats.segments << ',' << segments << ',' << cost.gathered
-                << ',' << cost.groups << ',' << cost.seed_points << ',' << next->used() << ',' << order.ids.size() << ',' << shape << '\n';
+                << ',' << cost.groups << ',' << cost.points << ',' << cost.seed_points << ',' << next->used() << ',' << order.ids.size() << ',' << shape << '\n';
       reference[k]=std::move(control);
       keys[k]=f->digest;
     }

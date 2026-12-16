@@ -37,7 +37,8 @@ def report(folder, video):
                 price[cap] += 36*projected if why in ("capacity","proved") and projected <= cap else 8100
             counts.update(positions=1, encoded=cells, normal=8100,
                           calls=1 if n==225 else packets(n), groups=int(r["groups"]),
-                          points=int(r["points"]), gathered=int(r["gathered"]))
+                          damage_points=int(r["damage_points"]), seed_points=int(r["seed_points"]),
+                          gathered=int(r["gathered"]))
             kind = "full" if n==225 else "clean" if n==0 else "sparse"
             counts[kind] += 1
             held = i>0 and rows[i-1]["digest"]==r["digest"]
