@@ -13,3 +13,10 @@ target_compile_options(pld-sparse-video PRIVATE -Wall -Wextra "-fmacro-prefix-ma
 target_link_libraries(pld-sparse-video PRIVATE pld_sparse_video_shaders pld_gpu_testkit pld_gpu_test_guard
   pld_media GTest::gtest_main)
 set_target_properties(pld-sparse-video PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+pld_gpu_shader_library(pld_sparse_finish NAMESPACE palladion::sparse::finish NO_CONTRACT
+  SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/finish.slang")
+target_sources(pld-sparse-video PRIVATE joined.cpp)
+target_include_directories(pld-sparse-video PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/overlay2d/tests/pq_y5")
+target_link_libraries(pld-sparse-video PRIVATE pld_sparse_finish pld_overlay2d pld_overlay2d_shaders
+  pld_motion_shaders pld_perf_pdl)

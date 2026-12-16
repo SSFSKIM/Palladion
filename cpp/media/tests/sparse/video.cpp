@@ -1,7 +1,4 @@
-// Isolated fixed-transform, opaque finished-colour probe. No encoder or ID products.
-#include "oracle.h"
-#include "palladion/gpu/testkit.h"
-#include "palladion/shaders/pld_sparse_video_shaders.h"
+#include "output.h"
 #include <iostream>
 #include <atomic>
 
@@ -9,17 +6,11 @@ namespace palladion::sparse {
 using namespace gpu;
 namespace tk = gpu::testkit;
 using enum Access;
-using Saved = std::shared_ptr<Product>;
 
 struct Paint {
     B ids;
     U width, height, columns, edit;
     B target;
-};
-struct alignas(16) Reader {
-    float y[4], cb[4], cr[4];
-    U w,h,pitch,patched;
-    B nv12, directory, base, strip, luma, chroma;
 };
 using P = sh::push::paint::p;
 using R = sh::push::reader::g;
