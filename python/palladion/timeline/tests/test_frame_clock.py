@@ -2457,8 +2457,8 @@ _RECEIVERS = {
     "Add": ("a", "b"),  # puts both on
     "GrowArrow": ("arrow",),
     "TransformFromCopy": ("a", "own"),  # made as (b, a): the release's Transform(a, b.copy()) backwards
-    # The morph writes a and its own result, never the destination it reads.
-    "Transform": ("a", "own"), "MoveToTarget": ("a", "own"), "Restore": ("a", "own"),
+    # The destination is only read. Persistent morphs create their result nodes later, in _plan.
+    "Transform": _A_, "MoveToTarget": _A_, "Restore": _A_,
     "ReplacementTransform": ("a", "b", "own"),  # writes a, then puts b on in its place
     "ClockwiseTransform": ("a", "b", "own"),  # the release's Transform(a, b) copies b; this build puts b on
     "CounterclockwiseTransform": ("a", "b", "own"),
