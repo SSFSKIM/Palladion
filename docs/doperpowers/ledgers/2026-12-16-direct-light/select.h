@@ -49,7 +49,7 @@ struct Select {
     Square square{{1,0,0}};
     Skip first,second;
     double mass=1;
-    Select(const Case& scene,V receiver,int budget,Work& w):c(scene),p(receiver) {
+    Select(const Case& scene,V receiver,int budget,Work& w,bool stable=false):c(scene),p(receiver) {
         if(!budget) return;
         struct Plan { int id,l,r; double score; };
         vector<Plan> order;
@@ -70,7 +70,7 @@ struct Select {
             double width=f.bars[l].second-f.bars[l].first;
             order.push_back({i,l,r,(r-l)*width/reach});
         }
-        sort(order.begin(),order.end(),[&](Plan a,Plan b){w.comparisons++;return a.score>b.score;});
+        if(!stable) sort(order.begin(),order.end(),[&](Plan a,Plan b){w.comparisons++;return a.score>b.score;});
         for(auto [i,l,r,score]:order) {
             if(r-l>budget) continue;
             auto& f=c.families[i];
@@ -251,7 +251,7 @@ int selectiveCheck(){
     }
     cout<<"aligned grid analytic mass "<<setprecision(12)<<truth<<"\n";
     int64_t classified=0,warped=0,residual=0;
-    for(auto name:{"contact","slot","wires","cross","grid","mixed","washer","finite","oblique","skew"}) {
+    for(auto name:{"contact","slot","wires","cross","grid","mixed","washer","finite","oblique","skew","uneven"}) {
         auto c=makeCase(name);
         for(int i=0;i<60;i++) for(int cap:{0,4,8,16,64}) {
             V p=c.site(i).p;

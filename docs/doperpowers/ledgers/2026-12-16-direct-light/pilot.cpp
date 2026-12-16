@@ -343,6 +343,11 @@ Case makeCase(string name,bool sharp=false,bool reduced=false) {
     } else if(name=="wires" || name=="cross" || name=="glint" || name=="grid") {
         for(int i=-10;i<=10;i++) bar(name=="grid"?0:.21,.117*i,.009,.53);
         if(name!="wires") for(int i=-12;i<=12;i++) bar(name=="grid"?numbers::pi/2:1.49,.109*i,.014,1.23);
+    } else if(name=="uneven") {
+        // Vary both pitch and width. Neither a periodic lookup nor a
+        // constant order of the two footprint scores is exact here.
+        for(int i=-11;i<=11;i++) bar(.31,.129*i+.019*sin(5.1*i),.011+.004*sin(3.7*i),.79);
+        for(int i=-13;i<=13;i++) bar(1.83,.118*i+.021*cos(1.7*i),.011+.004*cos(2.8*i),.94);
     } else if(name=="finite" || name=="oblique" || name=="skew") {
         for(int i=-10;i<=10;i++) bar(.49,.117*i,.009,.53,name=="finite"?.41:3.);
         for(int i=-12;i<=12;i++) bar(name=="skew"?.61:1.96,.109*i,.014,1.23);
@@ -537,6 +542,7 @@ void test(const Case& scene) {
 }
 #include "select.h"
 #include "guide.h"
+#include "track.h"
 } // namespace
 
 int main(int argc,char** argv) {
@@ -549,6 +555,7 @@ int main(int argc,char** argv) {
     if(cmd=="guide-check") return guideCheck();
     if(cmd=="guide") return guideRun();
     if(cmd=="radial") return guideRun(true);
+    if(cmd=="track") return track();
     if(cmd=="compact") {
         auto reduced=makeCase("washer",false,true);
         auto original=makeCase("washer");

@@ -81,8 +81,8 @@ struct Guide {
         return a.pdf(x)/(hi-lo)*given.pdf(dot(o,l))*abs(jac/(end-start));
     }
 };
-Result guided(const Case& c,const Site& site,int budget,int cap,uint32_t seed,Work& w,bool split,bool radial=false) {
-    Select sel(c,site.p,cap,w);
+Result guided(const Case& c,const Site& site,int budget,int cap,uint32_t seed,Work& w,bool split,bool radial=false,bool stable=false) {
+    Select sel(c,site.p,cap,w,stable);
     Guide guide(sel,site,radial);
     int n=budget/2;
     Result result;
