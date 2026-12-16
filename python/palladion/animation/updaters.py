@@ -2494,8 +2494,10 @@ def _declare_steps(h, compiler) -> None:
     if compiler.frame_clock != "manim":
         return
     node = getattr(h, "node", None)
-    if node is None:  # no node: the admission refuses it (clause 2)
-        return
+    if node is None:
+        # A group has no property of its own, but its time-based updater makes
+        # a wait active. Declare the group's own list spans, not a member's.
+        node = h
     from .calls import root_children
 
     kids = root_children(compiler)
