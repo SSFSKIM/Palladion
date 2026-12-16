@@ -133,92 +133,124 @@ inline bool same_path(const curve::Path* x, const curve::Path* y) {
                                           x->points().size() * sizeof(curve::Point))));
 }
 
-// One decision for all routes. No admission by object count or visual
-// similarity. The current request either proves its relation to the
-// complete source or builds fresh. A changed camera refuses before a scan.
+// Policy B. A matched draw cannot be moved across another match. Every
+// other draw, even a disappearing or reordered one, dirties its own support.
+struct Change {
+  const char* reason = "none";
+  size_t old_dirty = 0, new_dirty = 0, geom = 0, probes = 0;
+};
+
+inline bool active(const Draw& d) { return d.color[3] && !d.path->empty(); }
+inline bool geometry(const Draw& x, const Draw& y) {
+  return x.rule == y.rule && x.transform == y.transform && same_path(x.path, y.path);
+}
+
 inline std::optional<Plan> decide(const Frame& base, const StripBuffer& pinned, const Frame& next,
-                                  unsigned max_extent, bool ids = false) {
+                                  unsigned max_extent, bool ids = false, Change* record = nullptr) {
+  Change local;
+  auto& log = record ? *record : local;
+  auto decline = [&](const char* why) -> std::optional<Plan> {
+    log.reason = why;
+    return {};
+  };
   const auto& a = base.list;
   const auto& b = next.list;
-  if (ids || base.camera != next.camera || a.width != b.width || a.height != b.height ||
-      a.draws.size() != b.draws.size()) return {};
+  if (ids || base.camera != next.camera || a.width != b.width || a.height != b.height)
+    return decline("header");
   constexpr int width = 64;
   Box screen{0, 0, (a.width + width - 1) / width, (a.height + 3) / 4};
-  std::vector<size_t> changed;
-  std::vector<bool> repaint;
-  bool moved = false;
-  for (size_t i = 0; i < a.draws.size(); ++i) {
-    const auto &x = a.draws[i], &y = b.draws[i];
-    if (x.entity != y.entity || x.rule != y.rule || x.path->empty() != y.path->empty() ||
-        (x.color[3] == 0) != (y.color[3] == 0)) return {};
-    if (x.path->empty() || !x.color[3]) continue;
-    repaint.push_back(x.color != y.color);
-    bool diff = x.transform != y.transform || !same_path(x.path, y.path);
-    moved |= diff;
-    if (diff || repaint.back()) changed.push_back(i);
-  }
+  if (screen.r > 63) return decline("width");
+  size_t cells = size_t(screen.r)*screen.b;
+  const size_t limit = std::min<size_t>(cells-1, max_extent/4);
+  const auto &x = a.draws, &y = b.draws;
   Plan result;
-  result.selected = {a.width, a.height, {}};
-  if (changed.empty()) return result;
-  auto finish = [&]() -> std::optional<Plan> {
-    if (result.dirty.size() > max_extent / 4 || result.dirty.size() >= size_t(screen.r) * screen.b)
-      return {};
-    if (result.dirty.empty()) result.route = Route::Same;
-    return std::move(result);
-  };
-  if (!moved) {
+  result.selected = {b.width, b.height, {}};
+  std::vector<size_t> old, changed;
+  std::vector<bool> repaint;
+  if (x.size() == y.size()) {
+    log.reason = "slots";
+    for (size_t i = 0; i < x.size(); ++i) {
+      bool ax = active(x[i]), ay = active(y[i]);
+      if (!ax && !ay) continue;
+      bool moved = ax != ay || !geometry(x[i], y[i]);
+      bool paint = x[i].color != y[i].color || x[i].entity != y[i].entity;
+      log.geom += moved;
+      if (ay) repaint.push_back(paint);
+      if (moved || paint) {
+        if (ax) old.push_back(i);
+        if (ay) changed.push_back(i);
+      }
+    }
+    if (!log.geom && old.empty()) return result;
+  } else {
+    log.reason = "splice";
+    auto match = [](const Draw& d, const Draw& e) {
+      return d.entity == e.entity && d.color == e.color && geometry(d,e);
+    };
+    size_t left = 0, u = x.size(), v = y.size();
+    while (left < std::min(u,v) && match(x[left], y[left])) ++left;
+    while (left < u && left < v && match(x[u-1], y[v-1])) { --u; --v; }
+    for (auto i=left; i<u; ++i) if (active(x[i])) old.push_back(i);
+    for (auto i=left; i<v; ++i) if (active(y[i])) changed.push_back(i);
+  }
+  log.old_dirty = old.size();
+  log.new_dirty = changed.size();
+  // After releasing the old recipe, mark both supports even on paint-only
+  // edits. No incidence table does not mean zero incident cells.
+  if (x.size() == y.size() && !log.geom && !pinned.tiles.empty()) {
     result.route = Route::Repaint;
-    // CPU incidence scan only. No shared command recipe on the device.
-    for (unsigned i = 0; i < pinned.tiles.size() / kTileWords; ++i) {
-      auto h = pinned.tiles.data() + i * kTileWords;
-      for (unsigned j = h[0]; j < h[0] + h[1]; ++j)
+    for (unsigned i = 0; i < pinned.tiles.size()/kTileWords; ++i) {
+      auto h = pinned.tiles.data() + i*kTileWords;
+      for (unsigned j = h[0]; j < h[0]+h[1]; ++j)
         if (repaint.at(pinned.commands[2*j] >> 16)) {
+          if (result.dirty.size() == limit) return decline("paint_extent");
           result.dirty.push_back(i);
           break;
         }
     }
-    return finish();
+    if (result.dirty.empty()) result.route = Route::Same;
+    return result;
   }
-  if (changed.size() == a.draws.size()) return {};
-  result.route = Route::Local;
-  std::vector<Box> saved;
-  for (auto& d : a.draws) saved.push_back(bounds(d, screen, width));
+  if (log.geom && log.geom == y.size()) return decline("all_geometry");
 
-  std::vector<Box> damage;
-  auto current = saved;
-  for (auto i : changed) {
-    current[i] = bounds(b.draws[i], screen, width);
-    damage.push_back(saved[i]);
-    damage.push_back(current[i]);
-  }
-  // No quadratic tail under distributed edits. Spend at most one full
-  // header grid plus one draw scan on overlap probes; only refuse on
-  // exhaustion. This is a work budget, never an equivalence test.
-  size_t cells = size_t(screen.r) * screen.b;
-  size_t probes = cells + current.size();
-  for (auto box : damage) {
-    size_t area = size_t(box.r - box.l) * (box.b - box.t);
-    if (area > cells) return {};
-    cells -= area;
-  }
-  for (size_t i = 0; i < current.size(); ++i) {
-    for (auto box : damage) {
-      if (!probes) return {};
-      --probes;
-      if (current[i].hits(box)) {
-        result.selected.draws.push_back(b.draws[i]);
+  // One 64-bit occupancy word per strip row, independent of how many
+  // changed objects overlap. Budget row probes, not pairwise box tests.
+  std::vector<uint64_t> rows(screen.b);
+  auto mask = [](Box box) { return (uint64_t(1) << box.r) - (uint64_t(1) << box.l); };
+  size_t probes = 8*cells + x.size()+y.size();
+  size_t n = 0;
+  auto mark = [&](const Draw& d) {
+    auto box = bounds(d, screen, width);
+    auto bits = mask(box);
+    for (int r=box.t; r<box.b; ++r) {
+      if (++log.probes > probes) return false;
+      n += std::popcount(bits & ~rows[r]);
+      if (n > limit) return false;
+      rows[r] |= bits;
+    }
+    return true;
+  };
+  for (auto i : old) if (!mark(x[i])) return decline(n > limit ? "extent" : "mark");
+  for (auto i : changed) if (!mark(y[i])) return decline(n > limit ? "extent" : "mark");
+  if (!n) return result;
+  for (const auto& d : y) {
+    auto box = bounds(d, screen, width);
+    auto bits = mask(box);
+    for (int r=box.t; r<box.b; ++r) {
+      if (++log.probes > probes) return decline("intersect");
+      if (rows[r] & bits) {
+        result.selected.draws.push_back(d);
         break;
       }
     }
   }
-  if (result.selected.draws.size() == b.draws.size()) return {};
-  for (auto box : damage)
-    for (int y = box.t; y < box.b; ++y)
-      for (int x = box.l; x < box.r; ++x) result.dirty.push_back(y * screen.r + x);
-  auto& v = result.dirty;
-  std::sort(v.begin(), v.end());
-  v.erase(std::unique(v.begin(), v.end()), v.end());
-  return finish();
+  if (!y.empty() && result.selected.draws.size() == y.size()) return decline("all_selected");
+  result.dirty.reserve(n);
+  for (int r=0; r<screen.b; ++r)
+    for (auto bits=rows[r]; bits; bits &= bits-1)
+      result.dirty.push_back(r*screen.r + std::countr_zero(bits));
+  result.route = Route::Local;
+  return result;
 }
 
 inline StripBuffer fresh(StripBuilder& builder, const DisplayList& list) {

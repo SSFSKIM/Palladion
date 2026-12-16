@@ -1,4 +1,4 @@
-pld_test(pld_sparse_plan_test SOURCES plan_test.cpp DEPS pld_gpu pld_ir)
+pld_test(pld_sparse_plan_test SOURCES plan_test.cpp DEPS pld_gpu pld_ir pld_render_tier0_overlay)
 
 set(oracle "${CMAKE_SOURCE_DIR}/shaders/media/convert.slang")
 set(reader "${CMAKE_CURRENT_BINARY_DIR}/reader.slang")

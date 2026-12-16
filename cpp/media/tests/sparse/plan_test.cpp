@@ -95,3 +95,53 @@ TEST(RevisionSource, RefuseWrongPositionEvenWithTheRightDimensions) {
     EXPECT_FALSE(matches(raw,4,hashes));
 }
 }
+
+#include "history.h"
+
+namespace palladion::sparse {
+TEST(OldPositions, CheapAdjacentChangesAreRandomReadableAndExhaustionIsAtomic) {
+    // Four 64x4 cells. Room for the first four, then two new tiles.
+    constexpr U w=128,h=8;
+    History book(w,h,5,5*4*4+6*384);
+    std::vector<uint8_t> a(w*h*3/2);
+    for (size_t i=0;i<a.size();++i) a[i]=uint8_t(i/64);
+    auto b=a;
+    b[9*w+64]^=1; // chroma only, top right
+    auto c=b;
+    c[7*w+63]^=1; // bottom left
+    ASSERT_TRUE(book.append(a));
+    ASSERT_TRUE(book.append(b));
+    auto tooMany=c;
+    tooMany[0]^=1;
+    EXPECT_FALSE(book.append(tooMany)); // do not publish even the first changed tile
+    ASSERT_TRUE(book.append(c));
+    EXPECT_FALSE(book.append(a));
+    ASSERT_TRUE(book.append(c));
+    EXPECT_EQ(book.get(2),c);
+    EXPECT_EQ(book.get(0),a);
+    EXPECT_EQ(book.get(3),c);
+    EXPECT_EQ(book.get(1),b);
+    EXPECT_THROW(book.get(4),std::out_of_range);
+    EXPECT_EQ(book.bytes(),5*4*4+6*384u);
+}
+}
+
+#include "../../../render/overlay2d/tests/pq_y5/plan.h"
+
+TEST(OldPositions, PaintWithNoCommandRecipeStillDirtiesTheChangedDraw) {
+    using namespace palladion::pq;
+    palladion::curve::Path box;
+    box.move_to({0,0}).line_to({17,0}).line_to({17,8}).line_to({0,8}).close();
+    Frame a{{1920,1080,{}},{}};
+    for (unsigned x : {8u,256u})
+        a.list.draws.push_back({&box,Affine::translate(x,8),{.1f,.1f,.1f,1.f},FillRule::NonZero,x});
+    auto b=a;
+    b.list.draws.front().color[0]=.9f;
+    auto proposal=decide(a,{},b,16384);
+    ASSERT_TRUE(proposal);
+    EXPECT_EQ(proposal->route,Route::Local);
+    EXPECT_EQ(proposal->dirty,(std::vector<unsigned>{60,90,120}));
+    EXPECT_EQ(proposal->selected.draws.size(),1u);
+    for (auto& d : b.list.draws) d.transform=Affine::translate(5,0)*d.transform;
+    EXPECT_FALSE(decide(a,{},b,16384)) << "global movement should take the dense path";
+}
