@@ -61,15 +61,19 @@ fn provenance_is_complete_on_the_amsmath_equations() {
 #[test]
 fn output_is_byte_identical_across_processes() {
     let exe = corpus_tool();
-    let file = format!("{}/corpus/amsmath-20.txt", crate_dir());
-    let run = || {
-        let out = Command::new(&exe).args(["canon", file.as_str()]).output().expect("runs");
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        out.stdout
-    };
-    let (a, b) = (run(), run());
-    assert!(a.len() > 10_000);
-    assert!(a == b, "two processes produced different bytes");
+    // math lines, and requests as JSON lines (Tex paragraphs among them)
+    for name in ["amsmath-20.txt", "tex-paragraphs.jsonl"] {
+        let file = format!("{}/corpus/{name}", crate_dir());
+        let run = || {
+            let out = Command::new(&exe).args(["canon", file.as_str()]).output().expect("runs");
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            out.stdout
+        };
+        let (a, b) = (run(), run());
+        assert!(a.len() > 10_000, "{name}");
+        assert!(!String::from_utf8_lossy(&a).contains("\"Err\""), "{name}: a request failed");
+        assert!(a == b, "{name}: two processes produced different bytes");
+    }
 }
 
 #[test]

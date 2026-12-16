@@ -58,7 +58,7 @@ void glyphs_of(et::Package& p, std::uint32_t parent, const std::string& source) 
   q.kind = PLD_TS_MATH;
   q.source = {source.data(), source.size()};
   PldTsResults* r = nullptr;
-  ASSERT_EQ(pld_typeset(&q, 1, &r), PLD_TS_OK);
+  ASSERT_EQ(pld_typeset_batch(&q, 1, &r), PLD_TS_OK);
   const PldTsContent& c = r->results[0].content;
   std::vector<std::array<std::uint32_t, 2>> ranges;
   for (std::size_t i = 0; i < c.item_count; ++i) ranges.push_back({c.items[i].source_start, c.items[i].source_end});

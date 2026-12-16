@@ -134,7 +134,7 @@ struct Library {
     PldTsRequest q{};
     q.kind = math ? PLD_TS_MATH : PLD_TS_TEXT;
     q.source = {source.data(), source.size()};
-    if (pld_typeset(&q, 1, &r) != PLD_TS_OK || r->results[0].status != PLD_TS_OK)
+    if (pld_typeset_batch(&q, 1, &r) != PLD_TS_OK || r->results[0].status != PLD_TS_OK)
       throw std::runtime_error("the library refused " + source);
   }
   ~Library() { pld_typeset_free(r); }

@@ -41,6 +41,7 @@
 
 #include "palladion/daemon/core/build_id.h"
 #include "palladion/daemon/core/jobs.h"
+#include "palladion/daemon/core/measure.h"
 #include "palladion/daemon/core/server.h"
 
 namespace {
@@ -183,6 +184,10 @@ bool idle_exit_from_env(palladion::daemon::ServerOptions& options) {
 
 int main(int argc, char** argv) {
   using namespace palladion::daemon;
+  if (const std::string why = typeset_abi_mismatch(); !why.empty()) {
+    std::fprintf(stderr, "palladiond: %s\n", why.c_str());
+    return 1;
+  }
   ServerOptions options;
   bool detach = false;
   bool test_jobs = false;

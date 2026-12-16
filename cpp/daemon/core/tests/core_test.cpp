@@ -102,7 +102,7 @@ Direct typeset_directly(std::uint32_t kind, std::string_view source) {
   req.kind = kind;
   req.source = {source.data(), source.size()};
   PldTsResults* raw = nullptr;
-  EXPECT_EQ(pld_typeset(&req, 1, &raw), PLD_TS_OK);
+  EXPECT_EQ(pld_typeset_batch(&req, 1, &raw), PLD_TS_OK);
   Direct d;
   d.arena.reset(raw);
   EXPECT_EQ(raw->results[0].status, PLD_TS_OK);

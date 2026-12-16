@@ -23,4 +23,7 @@
   reads the reference set and runs `latex`). The owner's strings are public (their videos
   are); the test that reads it is `paragraph::tests::line_breaks_land_where_latexs_do`.
 
+- `tex-paragraphs.jsonl` — a few `Tex` paragraphs (Y6's `PLD_TS_TEX`) and an equation as
+  `pld-typeset-corpus canon` reads requests, for the determinism test.
+
 Every other string in this directory and in `tests/` was written for Palladion.

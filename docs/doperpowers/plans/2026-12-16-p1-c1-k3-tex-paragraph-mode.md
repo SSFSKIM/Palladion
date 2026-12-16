@@ -166,26 +166,32 @@ refused, and no item is left without a part.
 
 Appending fields to `PldTsRequest` changes its size. That changes the stride of the
 array `pld_typeset` reads: `ffi.rs` forms a slice of its own request type before
-reading any kind. A caller compiled against ABI 6, linked with an ABI-7 library, would
+reading any kind. A caller compiled against the old types, linked with a library of the new, would
 read the wrong request or past the array's end. Today the only version check is a link
 test (`tests/link_test.cpp`).
 
 So 2b changes the entry point as well as the struct:
 
 - `pld_typeset` is replaced by
-  `pld_typeset_v7(uint32_t abi, size_t request_size, const PldTsRequest*, size_t count,
-  PldTsResults**)`.
+  `pld_typeset_checked(uint32_t abi, size_t request_size, const PldTsRequest*, size_t count,
+  PldTsResults**)`; the header's `static inline pld_typeset_batch(requests, count, out)`
+  passes its own `PLD_TS_ABI_VERSION` and `sizeof(PldTsRequest)`, so every caller is
+  checked without spelling either.
 - The library returns `PLD_TS_ERR_VERSION` before it reads any request when `abi` is not
-  its `ABI_VERSION` or `request_size` is not its `sizeof(PldTsRequest)`. The message
-  names the expected and the linked versions.
+  its `ABI_VERSION` or `request_size` is not its `sizeof(PldTsRequest)`. The call has no
+  arena to carry a message, so the caller names the expected and the linked versions (its
+  `PLD_TS_ABI_VERSION` and `pld_typeset_abi_version()`); the daemon's measure path does.
 - The old symbol is removed, so a stale caller fails at link time.
 - The daemon and `pld-measure` each check `pld_typeset_abi_version()` against their
   header at start. Each refuses to start on a mismatch, naming both versions.
-- `PLD_TS_ABI_VERSION` becomes 7. `PLD_TS_TEX` adds `environment: PldTsStr` and
-  `markers: (const uint32_t*, size_t)`.
+- The ABI version is one constant, `PLD_TS_ABI_VERSION` in the header, mirrored by
+  `ABI_VERSION` in `ffi.rs` (the link test holds them equal); no name, test or document
+  spells its value. It takes the next unused number at landing, and of two branches that
+  both change the ABI, the one landing second re-takes it.
+- `PLD_TS_TEX` adds `environment: PldTsStr` and `markers: (const uint32_t*, size_t)`.
 
 The promise is about semantics, not old bytes. After recompilation, kinds 1–3 give the
-same results for the same requests. Compatibility with ABI-6 binaries is not promised.
+same results for the same requests. Compatibility with binaries of an earlier version is not promised.
 
 ## Markers: tokenization, shaping, selection (**binding**)
 

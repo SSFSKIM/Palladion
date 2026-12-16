@@ -30,9 +30,17 @@
 //!       `syntax` empty and each item's `node`, `kind` and `text` null (the library
 //!       gives a text no syntax tree); a field of the wrong type answers status
 //!       `Invalid`, naming it. A line with a string `tex` is math, whatever else it holds.
+//!       A line {"id", "kind": "tex", "source", "environment", "markers"} is a `Tex`
+//!       paragraph (Y6's `PLD_TS_TEX`): `environment` as Manim writes it ("center", "" for
+//!       none, "minipage}{4cm", ...), `markers` the sorted byte offsets of Manim's group
+//!       markers in `source` (absent: none); its reply is the math reply's, each item with
+//!       its `line`.
 //!   pld-typeset-corpus canon FILE
 //!       Typesets each line of FILE as one batch and prints the batch, results and
-//!       outline table, in a canonical form (the determinism test compares two runs).
+//!       outline table, in a canonical form (the determinism test compares two runs). A
+//!       line is a request as JSON, {"kind": "tex", "source", "environment", "markers"}
+//!       (a `Tex` paragraph, the fields of Y6's `PLD_TS_TEX`) or {"kind": "math", "source"};
+//!       any other line is a math source as it stands.
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -83,12 +91,15 @@ fn typeset_c(tex: &str) -> (i32, String, usize, usize, [f32; 3]) {
         wrap_width: 0.0,
         nodes: std::ptr::null(),
         node_count: 0,
+        environment: PldTsStr { ptr: std::ptr::null(), len: 0 },
+        markers: std::ptr::null(),
+        marker_count: 0,
     };
     let mut out: *mut PldTsResults = std::ptr::null_mut();
     // SAFETY: one valid request; `out` receives the arena, freed below.
-    let rc = unsafe { ffi::pld_typeset(&req, 1, &mut out) };
+    let rc = unsafe { ffi::pld_typeset_checked(ffi::ABI_VERSION, std::mem::size_of::<PldTsRequest>(), &req, 1, &mut out) };
     if rc != ffi::PLD_TS_OK || out.is_null() {
-        return (ffi::PLD_TS_ERR_INTERNAL, format!("pld_typeset returned {rc}"), 0, 0, [0.0; 3]);
+        return (ffi::PLD_TS_ERR_INTERNAL, format!("pld_typeset_checked returned {rc}"), 0, 0, [0.0; 3]);
     }
     // SAFETY: a successful call returns a valid arena with one result.
     let r = unsafe { &*(*out).results };
@@ -106,7 +117,7 @@ fn typeset_c(tex: &str) -> (i32, String, usize, usize, [f32; 3]) {
     };
     let unattributed = items.iter().filter(|i| i.node == palladion_typeset::NONE).count();
     let res = (r.status, msg, items.len(), unattributed, [r.content.width, r.content.height, r.content.depth]);
-    // SAFETY: from pld_typeset, freed once.
+    // SAFETY: from pld_typeset_checked, freed once.
     unsafe { ffi::pld_typeset_free(out) };
     res
 }
@@ -119,6 +130,7 @@ fn status_name(s: i32) -> &'static str {
         ffi::PLD_TS_ERR_COMPILE => "compile_error",
         ffi::PLD_TS_ERR_LIMIT => "limit",
         ffi::PLD_TS_ERR_GLYPH => "glyph_error",
+        ffi::PLD_TS_ERR_VERSION => "version_error",
         _ => "panic",
     }
 }
@@ -345,7 +357,7 @@ fn latency(public: &Path, n: usize, repeat: usize) -> i32 {
         runs.push(run);
     }
     let report = json!({
-        "what": "per unseen equation, one-request batches through pld_typeset, warm library",
+        "what": "per unseen equation, one-request batches through pld_typeset_checked, warm library",
         "load_average_before": load_before,
         "load_average_after": load_average(),
         "runs": runs,
@@ -398,8 +410,20 @@ fn one(tex: &str) -> i32 {
 
 fn canon(file: &Path) -> i32 {
     let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
-    let reqs: Vec<palladion_typeset::Request> =
-        text.lines().filter(|l| !l.trim().is_empty()).map(palladion_typeset::Request::Math).collect();
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let parsed: Vec<Option<Value>> =
+        lines.iter().map(|l| l.trim_start().starts_with('{').then(|| serde_json::from_str::<Value>(l).ok()).flatten()).collect();
+    let markers: Vec<Vec<u32>> = parsed.iter().map(|v| v.as_ref().map_or_else(Vec::new, marker_list)).collect();
+    let reqs: Vec<palladion_typeset::Request> = lines
+        .iter()
+        .zip(&parsed)
+        .zip(&markers)
+        .map(|((l, v), m)| match v {
+            Some(v) if v["kind"] == "tex" => palladion_typeset::Request::Tex(tex_request(v, m)),
+            Some(v) if v["kind"] == "math" => palladion_typeset::Request::Math(v["source"].as_str().unwrap_or("")),
+            _ => palladion_typeset::Request::Math(l),
+        })
+        .collect();
     let b = palladion_typeset::typeset_batch(&reqs);
     let out = std::io::stdout();
     let mut out = out.lock();
@@ -410,6 +434,20 @@ fn canon(file: &Path) -> i32 {
         let _ = writeln!(out, "{:?} {:?} {:?} {:?} {:?}", o.glyph, o.font, o.path.verbs, o.path.points, o.path.bounds);
     }
     0
+}
+
+/// A kind-4 line's markers: `markers`, an array of byte offsets (absent or null: none).
+fn marker_list(v: &Value) -> Vec<u32> {
+    v["markers"].as_array().map_or_else(Vec::new, |a| a.iter().filter_map(|m| m.as_u64().and_then(|m| u32::try_from(m).ok())).collect())
+}
+
+/// A kind-4 line's request: a `Tex` paragraph (`source`, `environment`, `markers`).
+fn tex_request<'a>(v: &'a Value, markers: &'a [u32]) -> palladion_typeset::TexRequest<'a> {
+    palladion_typeset::TexRequest {
+        source: v["source"].as_str().unwrap_or(""),
+        environment: v["environment"].as_str().unwrap_or("center"),
+        markers,
+    }
 }
 
 /// A text line's request: `family` a string ("": the bundled default), `weight` an
@@ -443,8 +481,11 @@ fn items() -> i32 {
         let req: Value = serde_json::from_str(&line).expect("a JSON line {id, tex} or {id, text, ...}");
         // a line with a string `tex` is math, as it always was; else a string `text` is a text
         let text = req["tex"].as_str().is_none().then(|| req["text"].as_str()).flatten();
-        let tex = text.unwrap_or_else(|| req["tex"].as_str().unwrap_or(""));
+        let paragraph = req["kind"] == "tex";
+        let tex = if paragraph { req["source"].as_str().unwrap_or("") } else { text.unwrap_or_else(|| req["tex"].as_str().unwrap_or("")) };
+        let markers = marker_list(&req);
         let request = match text {
+            _ if paragraph => palladion_typeset::Request::Tex(tex_request(&req, &markers)),
             Some(text) => match text_request(&req, text) {
                 Ok(r) => palladion_typeset::Request::Text(r),
                 Err(field) => {
@@ -481,6 +522,7 @@ fn items() -> i32 {
                             "text": node.filter(|n| n.kind == "Char").and_then(|n| tex.get(n.start as usize..n.end as usize)),
                             "x": t[4],
                             "y": t[5],
+                            "line": (it.line != palladion_typeset::NONE).then_some(it.line),
                             "adv": (!it.rule).then_some(it.advance),
                             "ink": ink,
                             "font": o.font.as_deref(),

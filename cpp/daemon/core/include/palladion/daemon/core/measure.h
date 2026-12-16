@@ -130,4 +130,9 @@ std::vector<std::uint8_t> encode_reply(std::span<const MeasureValue> values, boo
 
 void register_measure_job(JobRegistry& registry);
 
+/// The typesetting library's ABI version against the header this program was built with:
+/// empty when they agree, else a message naming both. A program that links the library
+/// (palladiond, pld-measure) refuses to start on a mismatch.
+std::string typeset_abi_mismatch();
+
 }  // namespace palladion::daemon

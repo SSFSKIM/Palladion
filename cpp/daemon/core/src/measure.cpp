@@ -325,6 +325,13 @@ void TypesetCache::store(const CacheKey& key, const MeasureValue& value) const {
 
 void set_store_hook(StoreHook hook) noexcept { g_store_hook.store(hook); }
 
+std::string typeset_abi_mismatch() {
+  const std::uint32_t linked = pld_typeset_abi_version();
+  if (linked == PLD_TS_ABI_VERSION) return {};
+  return "the typesetting library linked is ABI version " + std::to_string(linked) +
+         ", and this program was built against version " + std::to_string(PLD_TS_ABI_VERSION);
+}
+
 std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs,
                                            std::vector<std::vector<ItemFace>>* faces, bool outlines) {
   std::vector<PldTsRequest> requests(inputs.size());
@@ -341,9 +348,13 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs,
   }
   if (requests.empty()) return {};
   PldTsResults* raw = nullptr;
-  const std::int32_t status = pld_typeset(requests.data(), requests.size(), &raw);
+  const std::int32_t status = pld_typeset_batch(requests.data(), requests.size(), &raw);
   // Owned from here, so nothing below that throws leaks the arena (Y6's deleter).
   const std::unique_ptr<PldTsResults, decltype(&pld_typeset_free)> results(raw, &pld_typeset_free);
+  if (status == PLD_TS_ERR_VERSION) {
+    throw JobError("the typesetting library refused the batch: " + typeset_abi_mismatch() +
+                   " (or its request size differs)");
+  }
   if (status != PLD_TS_OK || results == nullptr) {
     throw JobError("the typesetting library refused the batch (status " + std::to_string(status) + ")");
   }

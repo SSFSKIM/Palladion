@@ -45,7 +45,7 @@ namespace detail {
 std::int32_t typeset(const PldTsRequest* requests, std::size_t count, PldTsResults** out) {
   g_typeset_calls.fetch_add(1, std::memory_order_relaxed);
   ++t_typeset_calls;
-  return pld_typeset(requests, count, out);
+  return pld_typeset_batch(requests, count, out);
 }
 
 const ir::DiagnosticCode& code_of(std::int32_t status) {
