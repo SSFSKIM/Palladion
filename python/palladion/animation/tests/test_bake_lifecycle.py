@@ -42,7 +42,8 @@ def _actors(p, c, name):
         m.shift(c.RIGHT * dt)
 
     def measure(m, dt):
-        m.set_x(p.Dot(c.RIGHT * (a.get_x() + 0.5)).get_x())
+        x = a.get_x() + 0.5
+        m.set_x(x if name == "direct" else p.Dot(c.RIGHT * x).get_x())
 
     def follow(m, dt):
         m.set_x(float(a.get_x()))
@@ -75,7 +76,7 @@ def _actors(p, c, name):
         g = p.VGroup(b, d)
         g.add_updater(advance)
         actors = [a, g]
-    if name in ("scratch", "mixture"):
+    if name in ("scratch", "direct", "mixture"):
         d.add_updater(measure)
     if name == "read":
         b.add_updater(follow)
@@ -132,6 +133,37 @@ else:
         sc.add(*actors)
         sc.timeline = Sequential(change, Wait(0.3))
         return sc, watched
+
+    def test_scratch_stays_out_of_the_package(pld_ir):
+        """A detached Dot helps find x; no node or resource from it crosses compiles."""
+        wires = []
+        for name in ("scratch", "direct"):
+            sc, _ = _scene(name, {"frame_clock": "manim"})
+            samples = bake.record(sc)
+            other, _ = _scene(name, {"frame_clock": "manim"})
+            bake.provide(other, samples)
+            wires.append(other.to_wire())
+        assert wires[0] == wires[1]
+
+    @pytest.mark.parametrize("i", [0, 1, 10, 11, 12, 13, 14, 15])
+    def test_back_to_back_holds_do_not_run_the_original(i, pld_ir, tmp_path):
+        """At P2's former 148–540 px misses, compare on the release's actual frame, not a shifted clock."""
+        from . import release_grid
+
+        rp = release_grid.grid()
+        case = rp.cases("release_parity_back_to_back")[i]
+        sc, _ = release_grid.build_scene(rp, case)
+        samples = bake.record(sc)
+        sc, _ = release_grid.build_scene(rp, case)
+        bake.provide(sc, samples)
+        ev = golden.Evaluated(pld_ir, sc, tmp_path)
+        rows = rp.rows(case)
+        assert len(ev.frames) == len(rows) + 1
+        key = "w" if case["write"] == "argument" else "x"
+        for f, r in enumerate(rows):
+            for k, want in ((key, r.value), ("y", r.y_x)):
+                x = ev.points(k, f)[:, 0]
+                assert abs((min(x) + max(x)) / 2 - want) * 135 < 1e-6
 
     @pytest.mark.parametrize("name", CASES)
     @pytest.mark.parametrize("clock", [{}, {"frame_clock": "manim"}], ids=["default", "manim"])
