@@ -182,6 +182,37 @@ void round_trip(const std::vector<SweepPoint>& points) {
   }
 }
 
+TEST(CalibrateIo, TightChargesIncludeTheBandEdgeAndRejectExcessByName) {
+  // At the band's edge, a 10% headroom and 1% rounding of the point's charge are both legitimate.
+  TightCharge p{0, 1'000'000, 1'000'000 * (1 + kTightWithin), 1'116'555'000, 0.10L};
+  std::string line;
+  EXPECT_EQ(check_filter_charge("edge", p, p.envelope_fs, line), "") << line;
+  EXPECT_NE(line.find("bound="), std::string::npos) << line;
+  EXPECT_NE(line.find("rounding="), std::string::npos) << line;
+  // The plan overshoots the allowed product. Point rounding is computed from the row, never from the plan.
+  auto error = check_filter_charge("above", p, 1'200'000'000, line);
+  EXPECT_NE(error.find("above"), std::string::npos) << error;
+  EXPECT_NE(error.find("factor="), std::string::npos) << error;
+  // A cut a single fs cheaper could still round to the same ps, but fails the independent equality.
+  error = check_filter_charge("wrong cut", p, p.envelope_fs - 1, line);
+  EXPECT_NE(error.find("wrong cut"), std::string::npos) << error;
+  EXPECT_NE(error.find("1116554999"), std::string::npos) << error;
+}
+
+TEST(CalibrateIo, AFailedProductionChainWithholdsTheRowButNotTheSitting) {
+  auto a = written_and_read(filter_sweep());
+  a.notes.push_back("calibrate-filter row failed: production-chain filter2.mad16 2560x1440 pass 1 FAIL (a)");
+  const auto fits = refit_filter_artifact(a);
+  ASSERT_FALSE(fits.empty());
+  const auto& row = fits.front().second;
+  EXPECT_FALSE(row.refused);
+  EXPECT_EQ(row.provenance, Cost::Provenance::Provisional);
+  EXPECT_EQ(row.envelope.provenance, Cost::Provenance::Provisional);
+  EXPECT_NE(row.refusal.find("filter2.mad16"), std::string::npos) << row.refusal;
+  for (const auto& t : row.fit) EXPECT_FALSE(t.calibrated);
+  for (const auto& l : row.lines) EXPECT_EQ(l.find(": Calibrated"), std::string::npos) << l;
+}
+
 TEST(CalibrateIo, ACalibratedSittingsArtifactRefitsToTheSameCalibration) {
   const std::vector<SweepPoint> points = filter_sweep();
   ASSERT_EQ(points.size(), 108u);
@@ -465,7 +496,9 @@ TEST(CalibrateIo, TheRefitCommandPrintsTheSittingsFit) {
         "fixed+taps+texels+depth (row) calibrate gate-run 7: term depth: ",
         "fixed+taps+texels+depth (row) calibrate gate-run 7: swept range depth: 10 to 82 a dispatch",
         "fixed+taps+texels+depth (row) calibrate gate-run 7: swept range taps: ", "fixed+taps+texels+depth (row) calibrate gate-run 7: tight ",
-        "fixed+taps+texels+depth (row) calibrate gate-run 7: slack ",
+        "fixed+taps+texels+depth (row) calibrate gate-run 7: slack ", "overcharge ", "estimate/target=", "fit/target=",
+        "headroom=", "rounding=", "tight_limit=", "bound=",
+
         "fixed+taps+texels+depth (row) calibrate gate-run 7: Calibrated inside the swept ranges",
         "fixed+taps+texels+depth role=row provenance=calibrated", "fixed+taps+texels role=comparison, not a Cost"})
     EXPECT_NE(text4.find(said), std::string::npos) << said << "\n" << text4;
