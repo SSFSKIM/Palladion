@@ -218,6 +218,15 @@ if __name__ == '__main__':
         import tiles
         for layout in (False, True):
             tiles.compare(layout)
+    if '--leases' in sys.argv:
+        import ctypes as c
+        d.lib.leases.argtypes = [d.num, d.num, c.POINTER(d.num)]
+        for layout in (False, True):
+            for padded in (False, True):
+                counts = (d.num * 8)()
+                d.call(d.lib.leases, layout, padded, counts)
+                keys = 'size crossings packets after_send after_recv peak_frames peak_refs parked'.split()
+                print('leases rgb', layout, 'padded', padded, dict(zip(keys, counts)), flush=True)
     for rgb in (False, True):
         with TemporaryDirectory(dir=os.environ['PALLADION_RUNTIME_DIR']) as root:
             (real if '--real' in sys.argv else exercise)(Path(root), rgb)
