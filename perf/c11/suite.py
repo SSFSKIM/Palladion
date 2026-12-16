@@ -1,0 +1,175 @@
+"""Profile the trusted shot library at CPU build time. No renderer, providers or timing."""
+import argparse
+from collections import Counter
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from palladion.ir import container, schema_fb as fb
+
+if __package__:
+    from . import evidence, revision
+else:
+    import evidence
+    import revision
+
+ROOT = revision.ROOT
+IR = ROOT / "build/release/cpp/ir/pld-ir"
+TOOLS = [IR, revision.BIN/"palladion", revision.BIN/"palladiond"]
+FAMILIES = ("math", "illustration", "3d", "cinematic", "character", "mixed", "production")
+# One entry per independent timeline, never per variant. These origin groups
+# intentionally count the in-tree examples together; they are not five productions.
+SHOTS = {
+    "vertex_form": ("math", "examples", "typeset-plots", 522, 60, "expressions plot tangent",
+                    "rider", *revision.EDITS["vertex_form"][1:]),
+    "camera_pixels": ("math", "examples", "typeset-shapes", 180, 30, "morph zoom pan follow",
+                      "camera", "ZOOM_IN, ZOOM_OUT = 2.0, 4.0", "ZOOM_IN, ZOOM_OUT = 2.0, 3.5"),
+    "circle_area": ("math", "examples", "typeset-shapes", 331, 30, "locked-narration equation fades",
+                    "label", "The area of a circle", "Area of a circle"),
+    "expr_surface": ("3d", "examples", "analytic-surfaces", 540, 60, "deformation lighting expressions",
+                     "shader", *revision.EDITS["expr_surface"][1:]),
+    "foundation_seams": ("mixed", "examples", "analytic-surfaces", 1696, 30,
+                         "locked-narration cues world-card overlay spring lighting",
+                         "key-light", "sun.illuminance = 6.0", "sun.illuminance = 4.0"),
+    "illustration": ("illustration", "cross-pollination", "fluent-emoji", 360, 60,
+                     "parallax vector-paths articulation holds", "flight", "APPROACH_LIFT = 35", "APPROACH_LIFT = 105"),
+    "physics": ("illustration", "ap2-u14c01-waves-sound-doppler", "doppler", 1110, 30,
+                "science wavefronts flashes live-tallies text", "walk", "WALK_SPEED = 0.30", "WALK_SPEED = 0.24"),
+    "cube_shell": ("3d", "cube-shell", "indexed-cube", 180, 30,
+                   "shared-mesh transparency relight local-motion orbit", "light", "lesson(revised=False)",
+                   "lesson(revised=True)"),
+}
+
+
+def _inputs(path):
+    yield path
+    for parent in (path.parent, path.parent.parent):
+        config = parent/"palladion.json"
+        if config.is_file():
+            yield config
+            break
+    yield from sorted(f for f in (path.parent/"scene.lock").rglob("*") if f.is_file())
+
+
+def catalog(names):
+    evidence.require(names and len(names) == len(set(names)) and all(n in SHOTS for n in names),
+                     "need distinct library shots")
+    shots, gaps = [], {}
+    for name in names:
+        family, project, asset, frames, fps, features, edit_name, old, new = SHOTS[name]
+        source = "examples" if project == "examples" else "perf/c11/library"
+        script = ROOT/source/name/"scene.py"
+        try:
+            evidence.require(script.read_text().count(old) == 1, f"stale edit: {name}")
+            hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in _inputs(script)}
+        except (OSError, ValueError) as exc:
+            gaps[name] = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+            continue
+        shots.append(dict(name=name, family=family, project=project, asset_family=asset,
+                          features=features.split(), frames=frames, fps=fps, script=str(script.relative_to(ROOT)),
+                          inputs=hashes, input_sha256=evidence.digest(hashes), edit=edit_name,
+                          edit_sha256=evidence.digest([hashes, old, new]), visual_match=None))
+    counts = Counter(r["family"] for r in shots)
+    return dict(shots=shots, gaps=gaps, projects=len({r["project"] for r in shots}),
+                asset_families=len({r["asset_family"] for r in shots}), by_family=counts,
+                positions=sum(r["frames"] for r in shots), missing_families=[f for f in FAMILIES if not counts[f]])
+
+
+def stage(shot, tmp):
+    """Copy only the declared inputs, preserving the project root beside the script or above it."""
+    for rel, expected in shot["inputs"].items():
+        dest = tmp/rel
+        dest.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(ROOT/rel, dest)
+        evidence.require(hashlib.sha256(dest.read_bytes()).hexdigest() == expected, "input changed")
+    return tmp/shot["script"]
+
+
+def edit(shot, dest):
+    old, new = SHOTS[shot["name"]][-2:]
+    source = dest.read_text()
+    evidence.require(source.count(old) == 1, "stale revision fixture")
+    dest.write_text(source.replace(old, new))
+
+
+def _build(shot, dest, out, env):
+    proc = subprocess.run([sys.executable, str(dest), "--build", "--no-cache", "--out", str(out)],
+                          env=env, cwd=ROOT, capture_output=True, timeout=180)
+    evidence.require(proc.returncode != 4, "missing locked asset")
+    evidence.require(proc.returncode == 0, f"scene build exit {proc.returncode}")
+    report = json.loads((out/"report.json").read_text())
+    job, = report["jobs"]
+    evidence.require(job["job"] == "build" and job["ok"] is True and report["status"] == 0, "build failed")
+    package = out/"scene.pldn"
+    verified = json.loads(subprocess.check_output([IR, "verify", package], env=env))
+    evidence.require(verified["package_hash"] == job["package_hash"], "wrong package")
+    wire = container.read(package.read_bytes())
+    pkg = fb.ScenePackage.GetRootAs(wire.ir, 0)
+    comp = pkg.Composition()
+    kinds = {k: name for name, k in vars(fb.NodeKind).items() if type(k) is int}
+    nodes = Counter(kinds[comp.Nodes(i).KindType()] for i in range(comp.NodesLength()))
+    raw = subprocess.check_output([IR, "keys", package, "--steps", "1"], env=env)
+    rows = [json.loads(line) for line in raw.splitlines()]
+    evidence.require(job["rate"] == [shot["fps"], 1] and job["frames"] == shot["frames"]
+                     and [r["frame"] for r in rows] == list(range(shot["frames"])), "wrong timeline")
+    keys = [r["frame_key"] for r in rows]
+    return dict(package_hash=job["package_hash"], positions=len(keys), nodes=nodes, blobs=pkg.BlobsLength(),
+                key_digest=evidence.digest(keys), distinct=len(set(keys)),
+                runs=1+sum(a != b for a, b in zip(keys, keys[1:]))), keys
+
+
+@contextmanager
+def private_build(shot):
+    """Use a short socket path and stop only the daemon started for this shot."""
+    with tempfile.TemporaryDirectory(prefix="c11-lib-", dir="/tmp") as tmp:
+        root = Path(tmp)
+        rt = root/"rt"
+        rt.mkdir(mode=0o700)
+        env = dict(os.environ, PALLADION_RUNTIME_DIR=str(rt), PALLADION_CACHE_DIR=str(root/"cache"),
+                   PALLADION_DAEMON=str(revision.BIN/"palladiond"), PALLADION_DAEMON_IDLE_EXIT="60",
+                   PALLADION_SELF_CHECK="1")
+        dest = stage(shot, root)
+        try:
+            yield root, dest, env
+        finally:
+            if any(rt.glob("palladiond-*.sock")):
+                subprocess.run([revision.BIN/"palladion", "daemon", "stop", "--wait", "30"], env=env,
+                               cwd=ROOT, capture_output=True, timeout=60, check=True)
+
+
+def check(shot, *, edits):
+    with private_build(shot) as (root, dest, env):
+        first, a = _build(shot, dest, root/"first", env)
+        result = dict(first=first)
+        if edits:
+            edit(shot, dest)
+            result["edit"], b = _build(shot, dest, root/"edit", env)
+            changes = [i for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y]
+            evidence.require(changes, "edit changed no picture keys")
+            result["revision"] = dict(changed=len(changes), first=changes[0], last=changes[-1],
+                                      shared_distinct=len(set(a) & set(b)), new_distinct=len(set(b)-set(a)))
+        return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("names", nargs="*", help="shot names (default: all)")
+    parser.add_argument("--check", action="store_true", help="build and verify packages and evaluate every frame")
+    parser.add_argument("--edits", action="store_true", help="also build revisions (implies --check)")
+    args = parser.parse_args()
+    data = catalog(args.names or list(SHOTS))
+    data.update(provenance="CPU inputs only; no rendering, visual match or delivery timing")
+    if args.check or args.edits:
+        for shot in data["shots"]:
+            try:
+                shot["cpu"] = check(shot, edits=args.edits)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                data["gaps"][shot["name"]] = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+    print(json.dumps(data, indent=2))
+    sys.exit(int(bool(data["gaps"])))

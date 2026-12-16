@@ -5,6 +5,7 @@ comparison against the reference for the same package, device and preset.
 """
 from collections import Counter
 from fractions import Fraction
+import hashlib
 import json
 import re
 import subprocess
@@ -97,13 +98,63 @@ def verify(directory):
             type(nbytes) is not int or nbytes != reads*size[0]*size[1]*4):
         raise ValueError("inconsistent cache readback counters")
     keys = [item["render_key"] for item in entries]
+    if not all(re.fullmatch(r"[0-9a-f]{64}", k) for k in keys):
+        raise ValueError("invalid render key")
     transitions = 1 + sum(a != b for a, b in zip(keys, keys[1:]))
     codec, sha = _decoded(path, size, rate, count)
     if (sink == "hardware" and codec != "hevc") or (sink == "readback" and codec != "ffv1"):
         raise ValueError("unexpected codec")
-    return dict(device=enc["device"], sink=sink, committed=count, drained=True,
+    # File identity for a later quality record; not the decoded-picture parity test.
+    with path.open("rb") as file:
+        clip_digest = hashlib.file_digest(file, "sha256").hexdigest()
+    return dict(device=enc["device"], sink=sink, committed=count, drained=True, review_clip_sha256=clip_digest,
                 preset=report["preset"], extent=size, rate=enc["rate"], cache=report["cache"],
                 package_hash=build["package_hash"], preset_key=manifest["preset_key"],
                 render_epoch=manifest["render_epoch"], codec=codec, decoded_sha256=sha, file_bytes=path.stat().st_size,
                 readbacks=reads, cache_readback_bytes=nbytes,
+                timeline=[[item["render_key"], item["source"]] for item in entries],
                 sources=counts, distinct_keys=len(set(keys)), key_runs=transitions)
+
+
+def coverage(root, host):
+    """Audit the five original 640×360 preview examples. Job clocks are not controlled."""
+    summary = json.loads((root / "summary.json").read_text())
+    node, = (n for n in summary["nodes"] if n["job"] == "examples" and n["host"] == host)
+    machine = {"mac": "mini", "l4": "palladion-l4"}[host]
+    if (node["machine"] != machine or node["status"] != "pass" or summary["dirty"] is not False
+            or summary["changed_during_run"] is not False or summary["gate_errors"]):
+        raise ValueError("need a clean, successful examples job on the reference machine")
+    size = [640, 360]
+    fields = ("rendered", "cached", "reused")
+    scenes = {}
+    for name in ("foundation_seams", "expr_surface", "vertex_form", "circle_area", "camera_pixels"):
+        path = root / host / "examples/artifacts" / name / "report.json"
+        report = json.loads(path.read_text())
+        jobs = report["jobs"]
+        if (report["format"] != "palladion.run-report/0" or report["status"] != 0
+                or report["preset"] != "preview" or report["cache"] is not True or report["size"] != size
+                or [j["job"] for j in jobs] != ["build", "lint", "dump", "sheet", "render", "encode"]
+                or not all(j["ok"] is True for j in jobs)):
+            raise ValueError("wrong preview job sequence")
+        build, _, _, sheet, render, enc = jobs
+        count = build["frames"]
+        if (type(count) is not int or count <= 0 or enc["sink"] != "hardware"
+                or render["device"] != enc["device"] or enc["rate"] != build["rate"]
+                or sheet["backend_errors"] or len(sheet["frames"]) != 12):
+            raise ValueError("wrong preview route")
+        row = dict(positions=count, rate=enc["rate"], sheet_rendered=sheet["rendered"])
+        for job in (render, enc):
+            sources = {k: job[k] for k in fields}
+            if (job["backend_errors"] or job["size"] != size or job["frames"] != count
+                    or any(type(n) is not int or n < 0 for n in sources.values())
+                    or sum(sources.values()) != count):
+                raise ValueError("incomplete preview or inconsistent sources")
+            row[job["job"]] = sources
+        scenes[name] = row
+
+    def totals(job):
+        return {k: sum(row[job][k] for row in scenes.values()) for k in fields}
+
+    return dict(provenance="examples --all, counts only", machine=machine, commit=summary["commit"],
+                preset="preview", extent=size, positions=sum(r["positions"] for r in scenes.values()),
+                render=totals("render"), encode=totals("encode"), scenes=scenes)

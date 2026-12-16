@@ -1,4 +1,5 @@
 """The clock ends at file close. Verify the completed file separately."""
+import hashlib
 import json
 import subprocess
 
@@ -40,7 +41,10 @@ def test_short_duplicate_and_wrong_clock(tmp_path):
         (tmp_path / "report.json").write_text(json.dumps(report))
         (tmp_path / "scene.mkv.json").write_text(json.dumps(sidecar))
         return delivery.verify(tmp_path)
-    assert check()["committed"] == 6
+    verified = check()
+    assert verified["committed"] == 6
+    assert verified["review_clip_sha256"] == hashlib.sha256(target.read_bytes()).hexdigest()
+    assert verified["timeline"] == [[x["render_key"], "rendered"] for x in entries]
     report["cache"] = True
     encode.update(readbacks=6, cache_readback_bytes=6*32*18*4)
     encode["diagnostics"] = [{"code": "FRAME_CACHE_WRITE_FAILED", "severity": "warning"}]
