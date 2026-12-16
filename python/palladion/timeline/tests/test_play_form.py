@@ -318,3 +318,86 @@ def test_a_scene_made_while_another_that_played_is_not_handed_over_is_named_once
         warnings.simplefilter("always")
         Scene(fps=10)
     assert not [w for w in got if issubclass(w.category, ScriptDroppedWarning)]
+
+
+# -- the fallback is generic: a play-form scene never builds less than on the exact clock ----
+def _played(**clock):
+    s = Scene(fps=10, **clock)
+    a, b = Square(), Circle()
+    s.play(FadeIn(a), FadeIn(b))
+    s.wait(0.5)
+    return s
+
+
+def _refusing(monkeypatch, make):
+    """Every compile on Manim's clock raises `make()`: a stand-in for any site of Manim's clock."""
+    from palladion.timeline.compile import Compiler
+
+    compile_ = Compiler.compile
+
+    def on_manims(self, *args, **kwargs):
+        if self.s.frame_clock == "manim":
+            raise make()
+        return compile_(self, *args, **kwargs)
+
+    monkeypatch.setattr(Compiler, "compile", on_manims)
+
+
+def test_any_refusal_on_manims_clock_falls_back_to_what_the_exact_clock_builds_byte_for_byte(monkeypatch):
+    """An unmarked NotImplementedError (a lowering's refusal) and a diagnostic: with no clock
+    given, the play form builds what `frame_clock="exact"` builds, the same bytes, named."""
+    want = _played(frame_clock="exact").to_wire()
+    for make in (lambda: NotImplementedError("a lowering Manim's clock lacks"),
+                 lambda: DiagnosticError("MANIM_FORM_UNSUPPORTED", "a shape Manim's clock refuses")):
+        with monkeypatch.context() as m:
+            _refusing(m, make)
+            s = _played()
+            with pytest.warns(FrameClockWarning) as caught:
+                got = s.to_wire()
+        assert got == want and s.frame_clock == "exact"
+        assert "Manim's clock lacks" in str(caught[0].message) or "Manim's clock refuses" in str(caught[0].message)
+
+
+def test_a_fault_on_manims_clock_surfaces_and_is_not_rebuilt(monkeypatch):
+    """A bare TypeError may be a fault of the path on Manim's clock: it is raised, never
+    rebuilt on the exact clock under a warning that blames the clock."""
+    _refusing(monkeypatch, lambda: TypeError("a fault"))
+    s = _played()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FrameClockWarning)
+        with pytest.raises(TypeError, match="a fault"):
+            s.to_wire()
+    assert s.frame_clock == "manim"
+
+
+def test_a_no_fallback_refusal_stands_on_manims_clock(monkeypatch):
+    from palladion.timeline.clock_fallback import no_fallback
+
+    _refusing(monkeypatch, lambda: no_fallback(NotImplementedError("two animations on one object"), "cowrite"))
+    s = _played()
+    with pytest.raises(NotImplementedError, match="two animations on one object"):
+        s.to_wire()
+    assert s.frame_clock == "manim"
+
+
+def test_the_no_fallback_list_is_binding_and_pinned():
+    """Main's ruling: each entry guards a divergence beyond timing; adding one is a visible diff."""
+    from palladion.timeline.clock_fallback import NO_FALLBACK, no_fallback
+
+    assert sorted(NO_FALLBACK) == ["cowrite"]
+    with pytest.raises(ValueError, match="binding"):
+        no_fallback(NotImplementedError(), "not an entry")
+
+
+def test_a_refusal_on_both_clocks_is_the_exact_ones_noting_manims(monkeypatch):
+    from palladion.timeline.compile import Compiler
+
+    def refusing(self, *args, **kwargs):
+        raise NotImplementedError(f"refused on {self.s.frame_clock}")
+
+    monkeypatch.setattr(Compiler, "compile", refusing)
+    s = _played()
+    with pytest.raises(NotImplementedError, match="refused on exact") as e:
+        s.to_wire()
+    assert any("on Manim's frame clock it was refused first (refused on manim)" in n for n in e.value.__notes__)
+    assert s.frame_clock == "manim"

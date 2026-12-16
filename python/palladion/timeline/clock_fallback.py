@@ -5,10 +5,10 @@ clock (`Scene.__init__`), except where it holds what only the exact clock define
 (`Scene._resolve_clock`). What this build cannot yet place on Manim's clock, and the exact
 clock serves (a group nested in a group, a composite outside the admitted ones, three groups
 in one play, an updater until V5's lift), is refused there with the exact clock as its
-remedy: the author's one move. Such a refusal carries the mark `clock_only` (`clock_only`),
-and where the play form chose the clock the scene builds on the exact one instead, with a
-named warning (FRAME_CLOCK_FALLBACK), decided at the hand-over: the compile is tried on
-Manim's clock first. A scene that gives `frame_clock="manim"` is refused as before. A wait
+remedy: the author's one move, marked `clock_only`. Where the play form chose the clock, any
+refusal on Manim's clock, marked or not, has the scene compiled again on the exact one, where
+it builds with a named warning (FRAME_CLOCK_FALLBACK), decided at the hand-over: a scene of
+the play form never builds less than it does with `frame_clock="exact"`. A scene that gives `frame_clock="manim"` is refused as before. A wait
 that gives `frozen_frame=` means something on Manim's clock alone, which the exact one
 refuses, so there the refusal stands, naming it."""
 
@@ -37,36 +37,86 @@ def clock_only(e: BaseException) -> BaseException:
     return e
 
 
+# The refusals the play form does not fall back from, binding (C3, main's ruling): each guards
+# a divergence beyond timing, where the exact clock draws the scene visibly otherwise than
+# Manim, so the warning's promise of a frame would be wrong; the exact clock refuses the same
+# shape by name, with the same text. An entry is added only with that ruling, and a test pins
+# this list's contents.
+NO_FALLBACK = {
+    "cowrite": "two animations on one object in one play: the exact clock composes both, while Manim's "
+               "second begins from the first's copy, so it shows one of them or the object collapsed",
+}
+
+
+def no_fallback(e: BaseException, kind: str) -> BaseException:
+    """Marks `e` with `kind`, an entry of `NO_FALLBACK`: the play form does not fall back from it."""
+    if kind not in NO_FALLBACK:
+        raise ValueError(f"internal: no_fallback({kind!r}) is not an entry of NO_FALLBACK, which is binding")
+    e.no_fallback = kind
+    return e
+
+
+def _refusal(e: BaseException) -> bool:
+    """Whether `e` is the SDK's refusal, which the play form falls back from: a diagnostic, a
+    lowering's NotImplementedError, or one marked `clock_only`; never a bare TypeError or
+    ValueError, which may be a fault of the path on Manim's clock and surfaces."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    if getattr(e, "no_fallback", None):
+        return False
+    return isinstance(e, (DiagnosticError, NotImplementedError)) or bool(getattr(e, "clock_only", False))
+
+
 def handed_over(scene, hand_over):
     """`hand_over()` (the scene's hand-over and compile), on the exact clock where the scene
-    plays, gives no frame clock, and Manim's clock refuses it with a `clock_only` refusal."""
+    plays, gives no frame clock, and Manim's clock refuses it: any refusal, marked
+    `clock_only` or not, so a scene of the play form never builds less than it does with
+    `frame_clock="exact"` (C3's binding rule for the play form). Where the exact clock
+    refuses it too, that refusal is raised, noting Manim's first. The warnings of the try on
+    Manim's clock are given only where it builds."""
     if scene._clock_given or not scene._plays or scene.frame_clock != "manim":
         return hand_over()
-    try:
-        return hand_over()
-    except Exception as e:  # noqa: BLE001 - only a clock_only refusal is taken, every other raised again
-        if not getattr(e, "clock_only", False):
-            raise
-        frozen = _frozen_waits(scene)
-        if frozen:
-            _name_frozen(e, frozen)
-            raise
-        said = str(e)
-        for cut in _REMEDIES:
-            said = said.split(cut, 1)[0]
+    with warnings.catch_warnings(record=True) as said_there:
+        warnings.simplefilter("always")
+        try:
+            out = hand_over()
+        except Exception as e:  # noqa: BLE001 - a refusal is taken (`_refusal`), anything else raised again
+            if not _refusal(e):
+                for w in said_there:
+                    warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+                raise
+            refused = e
+        else:
+            refused = None
+    if refused is None:
+        for w in said_there:  # the try on Manim's clock built: its warnings, as given
+            warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+        return out
+    frozen = _frozen_waits(scene)
+    if frozen:
+        _name_frozen(refused, frozen)
+        raise refused
+    said = str(refused)
+    for cut in _REMEDIES:
+        said = said.split(cut, 1)[0]
     scene.frame_clock = "exact"  # a failed compile changed nothing (`Scene._handed_over`)
+    try:
+        out = hand_over()
+    except Exception as e:  # not a bake's record leaving the compile (`bake.record`), which keeps the clock it ran on
+        scene.frame_clock = "manim"  # a refusal on the exact clock leaves the scene as it was given
+        if _refusal(e) or isinstance(e, (TypeError, ValueError)):
+            e.add_note(f"This scene plays and gives no frame_clock: on Manim's frame clock it was refused first "
+                       f"({said.rstrip('.:; ')}), and on the exact clock, where it was tried next, as above.")
+        raise
     file, line = scene._plays[0]._play_site
     warnings.warn_explicit(FrameClockWarning(
         f"this scene plays (s.play, s.wait) and gives no frame_clock, so it builds on Manim's frame clock, where "
         f"this build cannot yet place what it holds ({said.rstrip('.:; ')}); it builds on the exact clock instead, "
         "where a play's first and last frames may differ from Manim's by one, motion can lead or trail Manim by up "
-        "to a frame within a play, and updaters step by the scene's true time. Give Scene(frame_clock=\"exact\") to choose that clock and drop this warning"),
+        "to a frame within a play, and updaters step by the scene's true time. Give Scene(frame_clock=\"exact\") to "
+        "choose that clock and drop this warning"),
         FrameClockWarning, file, line)
-    try:
-        return hand_over()
-    except Exception:  # not a bake's record leaving the compile (`bake.record`), which keeps the clock it ran on
-        scene.frame_clock = "manim"  # a refusal on the exact clock leaves the scene as it was given
-        raise
+    return out
 
 
 def _frozen_waits(scene) -> list:
