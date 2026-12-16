@@ -14,8 +14,10 @@ pins an item. None of the 15 cases pins one. The exact readings still describe t
 `FRAME_CLOCK_FALLBACK` path. The manim rerun (K1, 2026-12-16, at origin/main f304a1160, the same `python/` and
 `tests/parity` bytes) sits beside them, in the "on manim" columns and `results/manim/`.
 
-**Result (exact).** None of the 15 cases is fixed or refused at any head: all are still silent everywhere, and every
-head's per-frame reading is byte-identical to main's. Each difference has one or more shapes, each confirmed by a
+**Result (exact).** None of the 15 cases is fixed or refused at any head, and every head's per-frame reading is
+byte-identical to main's. Their S parts (v1-13, v1-57 and the two hS cases) build on exact with `AD18`'s named
+difference (the owner's ruling of 2026-12-12, choice A: two animations of one object in one play compose per
+property); every other shape is still silent everywhere. Each difference has one or more shapes, each confirmed by a
 hand-reduced case. No case is an oracle spelling defect.
 
 **Result (manim).** Shapes T, B and F do not occur on Manim's clock: their hand cases read 0 px with no presence
@@ -81,7 +83,7 @@ records, re-recorded under the pinned Manim.
 | **D** member pulled out of a shown group | `LaggedStartMap(Indicate, g)` with g on screen: the release's `Scene.add` of the group's Group lifts g's members to the top of the paint order; the SDK keeps g's slot. A plain `AnimationGroup` of top-level objects matches (hD-animationgroup), and so does `group=` (shrink/hD) | hD-laggedstartmap | paint order on every frame; pixels only where members overlap later objects | **survives**: paint order on 138 of 138 frames |
 | **E** morph shorter than its play (oracle reader artefact) | after a morph ends inside a longer play, the release keeps the morph's mobject (the source morphed into the target; FadeTransform's target copy `b'`) until the play's end, co-located with the identical target. The reader counts it as an extra name | hE-rt, hE-fadetransform | presence by name only; no pixel differs | **refused by name** (`Compiler._refuse_short`: the target "would come on screen at ReplacementTransform's end") |
 | **F** off-screen object, later introduced | `Rotate(x)` of an x never added puts x on screen in the release. If x's later `Write` sits in a play holding a zero- or sub-frame member (`Wait(0.05)` at 10 fps, a `Wait(run_time=0)` in a Succession), the SDK hides x until that play. Without that member, or with `Wait(1.0)`, it matches (hF-*, shrink/v55r3~2, ~3) | shrink/v55r3~0: `play(Rotate(x,1.0,0.35))`; `play(Write(x,0.5), Wait(0.05))` at 10 fps | x missing for the whole earlier play | **absent**: v55r3~0 within tolerance, no presence difference. The variants with a `ChangeSpeed` (hF-changespeed, v55r3~1, ~6, ~7) are refused by name (`_f1_cowrites`: no ChangeSpeed on Manim's clock) |
-| **S** one object, two animations in one play | Manim's later animation interpolates from the copy it took at its own begin, after the earlier one's `interpolate(0)`. `g.animate.scale(1.5)` with `FadeOut(g)`: the release drops the scale. `Write(z)` with `FadeIn(z)`: the release leaves z degenerate (drawn as nothing) for the rest of the scene | hS-animate-fadeout; hS-write-fadein | 67.5 px; 21.6 px | **refused by name** (`_f1_cowrites`: "Write ... and FadeIn ... both write Dot 'z' in the play") |
+| **S** one object, two animations in one play | Manim's later animation interpolates from the copy it took at its own begin, after the earlier one's `interpolate(0)`. `g.animate.scale(1.5)` with `FadeOut(g)`: the release drops the scale. `Write(z)` with `FadeIn(z)`: the release leaves z degenerate (drawn as nothing) for the rest of the scene | hS-animate-fadeout; hS-write-fadein | builds on exact, with AD18's named difference: 67.5 px; 21.6 px | **refused by name** (`_f1_cowrites`: "Write ... and FadeIn ... both write Dot 'z' in the play") |
 | **T** run time not whole frames | both sides have the same frame count (results/framecount.txt). The SDK's progress reaches 1 on the last whole frame below R·fps, Manim's at t/R, so mid-motion the SDK is ahead (results/rawpair.txt) | hT-shift (0.35 s at 30 fps); hT-write (0.35 s at 10 fps) | 8.17 px mid-move; 66.8 px on one frame where a partial outline passes a vertex | **absent**: 0.00 px on every frame (`results/manim/detail/rawpair-hT-*.txt`). An exact-clock shape |
 
 **The reader's frame count.** The oracle adapter's list reading (`adapter._list_reading` → listdiff `read.end()`) counts
@@ -101,14 +103,14 @@ where the exact reading stands.
 |---|---:|---|---:|---:|---|---|---|
 | v1-6 | 60 | D (`LaggedStartMap(Indicate, g)`: g0, g1 on top), E (`RT(a,y,1.0)` in a 2.05 s play) | 0.0 | 0 | 63 / 180 | still silent; reader-visible only, since nothing overlaps g0, g1 and E is co-located | refused: `_refuse_short` (E's morph inside a longer play) |
 | v1-8 | 10 | A (an RT chain reusing replaced sources), B (`RT(c,z,0.05)`: c stays drawn at (2,2) for the rest of the scene) | 810.0 | 40 | 41 / 0 | still silent | **still silent**: 810.0 / 41 / 0 / 0; A only (B's stray copy gone, frames 63 = 63) |
-| v1-13 | 30 | S (`g.animate.scale(1.5)` with `FadeOut(g)`); T (Create, Write in `LaggedStart(run_time=0.77)`: up to 4.3 px) | 67.5 | 38 | 0 / 0 | still silent. Not refused by `FOLLOW_ON_COPY_GEOMETRY` on `c3/v5-silent-c`: that diagnostic needs an updater reading its object's shape, and the oracle's SDK spelling carries no updater | refused: `_f1_cowrites` (a ChangeSpeed in the case) |
+| v1-13 | 30 | S (`g.animate.scale(1.5)` with `FadeOut(g)`); T (Create, Write in `LaggedStart(run_time=0.77)`: up to 4.3 px) | 67.5 | 38 | 0 / 0 | S builds on exact, with AD18's named difference; T still silent. Not refused by `FOLLOW_ON_COPY_GEOMETRY` on `c3/v5-silent-c`: that diagnostic needs an updater reading its object's shape, and the oracle's SDK spelling carries no updater | refused: `_f1_cowrites` (a ChangeSpeed in the case) |
 | v1-15 | 10 | T (`ChangeSpeed(RT(a,b,2.05))`) | 29.8 | 15 | 0 / 0 | still silent | refused: `_f1_cowrites` (ChangeSpeed) |
 | v1-19 | 60 | A; T (1.2 px) | 810.0 | 221 | 0 / 0 | still silent | **still silent**: 810.0 / 179 / 0 / 0; A only (T gone) |
 | v1-25 | 30 | A; paint order around replaced sources; presence of a, g0, g1 during `FadeOut(a, g)`, shown by the release only (not isolated: a bare `FadeOut` of an absent g matches, shrink/hG~1) | 810.0 | 171 | 101 / 225 | still silent | refused: `_check_frame_clock` (a Sequential below a Parallel) |
 | v1-30 | 60 | A; B (`RT(b,c,0.0083)`); paint order | 810.0 | 368 | 401 / 77 | still silent | refused: `_admitted_shapes` nesting; falls back to exact under (a2)'s generic fallback, with the exact reading |
 | v1-35 | 60 | E (`FadeTransform(z,b,1.0)` in a 2.05 s play: `b'` co-located with b) | 0.0 | 0 | 63 / 0 | still silent; reader-visible only: no pixel differs | refused: `_refuse_short` |
 | v1-55 | 10 | F (x missing for 45 frames); T (5.5 px); paint order in the third play (not isolated; nothing there overlaps) | 5.5 | 15 | 45 / 40 | still silent | refused: `_check_frame_clock` (a Sequential below a Parallel) |
-| v1-57 | 10 | S (`Write(z)` with `FadeIn(z)`: z drawn by the SDK only, 21.6 px for 62 frames); T (1.3 px) | 21.6 | 62 | 0 / 0 | still silent | refused: `_f1_cowrites` (ChangeSpeed) |
+| v1-57 | 10 | S (`Write(z)` with `FadeIn(z)`: z drawn by the SDK only, 21.6 px for 62 frames); T (1.3 px) | 21.6 | 62 | 0 / 0 | S builds on exact, with AD18's named difference; T still silent | refused: `_f1_cowrites` (ChangeSpeed) |
 | v1-59 | 10 | T (`Write(c,0.35)`: 66.8 px at frame 1; Create z 19.4 px; Write g 6.3 px); E (`RT(c,a,0.5)` in a 2.05 s play) | 66.8 | 2 | 15 / 0 | still silent | refused: `OrderRefused` (the scene-list model) |
 | v1-60 | 30 | A (c re-added after `RT(c,z)`: release z-shaped at (2,2), SDK the triangle at (0,2)); T (7.7 px) | 270.0 | 84 | 0 / 0 | still silent | **still silent**: 270.0 / 40 / 0 / 0; A only (T gone) |
 
@@ -153,7 +155,7 @@ form, a narration or pin, or `FRAME_CLOCK_FALLBACK`.
 | shape | cases | owner shape (distinct [with copies]) | proposed owner | proposed fix or named refusal |
 |---|---|---|---|---|
 | T | v1-13, 15, 19, 55, 57, 59, 60 (plus the opacity inside v1-12, 40, 41) | T30: 31 [42] scenes, 65 sites (T60: 7 [8]) | the exact clock's placement on the frame grid (`timeline/compile.py`) | **Exact clock only**: on manim the progress is Manim's t/R to 0.00 px. Whether the exact clock should follow Manim inside a play whose R·fps is not whole is a frame-clock design question. It reaches an owner scene only through the exact clock (above) |
-| S | v1-13, v1-57 | S-animate 2 [3], S-introducers 0 [0], S-other 4 [4] | the frame clock's admitted shapes (`_admitted_shapes`, which already refuses Blink's two writers of one object) | **Already refused by name on manim** (`_f1_cowrites`, naming both writers). Silent on the exact clock: carry the same refusal there. Reproducing Manim's begin-order copies is the alternative, but `Write` with `FadeIn` leaves a degenerate object, which no author means |
+| S | v1-13, v1-57 | 30 [40] scenes with two writers of one object, 51 [71] with the pairs of unknown overlap (a shape match over the whole set; `wholeset/`, below) | the frame clock's admitted shapes (`_admitted_shapes`, which already refuses Blink's two writers of one object) | **Refused by name on manim** (`_f1_cowrites`, naming both writers). **On exact it builds, with `AD18`'s named difference** (owner's ruling 2026-12-12, choice A: two animations of one object compose per property): a warning, not a refusal, so nothing is carried over from manim |
 | A | v1-8, 19, 25, 30, 60 | 0 [0] (A-morph, A-play, A-add); `ReplacementTransform` appears in 109 [126] | V5 (morph; the mirror of morph after Write: a source's state carried out of a morph) | **Both clocks** (silent on manim too: v1-8, 19, 60, the hA cases). Refuse by name: "the source of a ReplacementTransform is used again after it was replaced, where Manim draws it as the target". Carrying the morphed geometry is the fuller fix, but no owner scene needs it now |
 | B | v1-8, v1-30 | B-morph 0 [0]; any sub-frame play or member 1 [1] | the frame clock | **Exact clock only** (absent on manim: hB-10fps, hB-60fps equal). On exact: retire a sub-frame morph's source at its end, as Manim does after its one frame (`_count_at` already counts that frame), or refuse a sub-frame morph by name |
 | F | v1-55 | at most 1 [1] (it needs a zero or sub-frame member, and only one owner scene has one; the off-screen part is not matched) | V3 (the scene-list model's presence) | **Exact clock only** (absent on manim: v55r3~0 equal). On exact: a zero- or sub-frame member in the introducing play must not move the object's first appearance. Probably shares a cause with B |
@@ -171,6 +173,75 @@ Oracle spelling defects: none.
 | C3's suspension miss (`calls.py` returns at a suspended parent, so the children are never called) | V5 | 0 [0] (a shape match) | not reached by any owner shape | `ad14/` (the same run, `ad14_extra.json` `nest`) |
 | V11's two unheld shapes: an always_redraw plotted curve, and an always_redraw surface, each animated by its own play while a tracker moves in that play | V11 | 0 [0] for both (a shape match). Curve sites: 30 [44] scenes, 39 [64] sites; 5 [13] scenes are animated by their own play with no tracker moving in it; no surface sites | item 28 holds expression paths; curves and surfaces are not held; no owner shape | `curves/` (13:59:08–13:59:37Z, start load 44.56, exit 0) |
 | AD15 S08 outline difference (glyph-to-glyph morphs) | V12 | 84 [106] scenes: whole morphs 80 [102], indexed 7 [7]; all refused today (a shape match) | AD15 S08 gate; reach once the lifts land | `glyphs/` (14:08:58–14:10:46Z, start load 26.96, exit 0) |
+
+## Whole-set shape matches (K1, 2026-12-16, `wholeset/`)
+
+Static shape matches over the whole owner set, 4232 distinct scenes [5674 files], with glyphs_all.py's population and
+copy rules and `../redraw/redraw.py`'s walk. They are not runs: counts are distinct scenes [files] and play sites in
+the source, where a play in a loop counts once.
+
+**S as `AD18`'s named difference** (`sa_all.py` → `sa_all.md`, `sa_all.jsonl`). The match finds two leaf writers in
+one play, flattened through AnimationGroup, LaggedStart, Succession and ChangeSpeed. TransformFromCopy's source and
+Flash, FocusOn, Circumscribe and Broadcast are not writers. Index chains are compared level by level: different
+constant keys, disjoint constant indices or slices, and one name at two constant offsets count as disjoint.
+- Definite overlap (same object, group and member, or overlapping families): 30 [40] scenes, 41 play sites (31
+  without patch/repair copies), 26 videos.
+- Only pairs of unknown overlap (g[i] with g[j]): another 21 [31] scenes, 39 sites, 19 videos.
+- In all: 51 [71] scenes, 80 sites, 41 videos.
+
+On exact each is a build with the named difference; on manim, `_f1_cowrites` refuses each by name. The pair table
+(writer classes in the play's order, overlap, wrappers, two example paths) is in `sa_all.md`. A shape is 3 [4]
+scenes there (A-morph 2 [3], A-play 1 [1]).
+
+**Against `AD18`'s figure** (38 plays in 17 videos that draw differently, of 78 plays in 35 videos;
+`cmp_ad18.py` → `cmp_ad18.out`, over `../../2026-12-12-p1-c3-ad18-default-clock/population.out`). The counts
+differ because this is a shape match and `AD18`'s is a run record. A run record counts plays per execution and keeps
+only pairs that change different properties. The shape match counts source sites, is blind to properties, and
+cannot name an object given as an inline group, a comprehension's writers, a call result, or another object's
+attribute. Of `AD18`'s listed plays, S finds 18 of the 38 and 4 of the 6 that agree.
+
+**A following number animated by a copying play** (`fn_all.py` → `fn_all.md`, `fn_all.jsonl`).
+- Population: a DecimalNumber, Integer or Variable x with `x.add_updater(f)`, where f is a lambda or a def whose
+  `.set_value(...)` argument contains `T.get_value()`. `always_redraw` is excluded. The play comes later in the same
+  function, with no clear_updaters, remove_updater or suspend_updating on x between them in source order. Its leaf
+  animation (through groups) is a fade, Write, Indicate, `.animate` or the Transform family, on x or on a group
+  built from x.
+- Totals: 63 [82] scenes, 104 sites. Direct form (`T.get_value()` alone or under int/round/float): 27 [40] scenes,
+  44 sites. Derived form: 41 [47] scenes, 60 sites.
+- Split (i), whether the play changes a channel the follow writes, follows the pinned `DecimalNumber.set_value`.
+  set_value rebuilds the glyphs, keeps the current size and the fixed edge's point, and ends in `init_colors()`.
+  That call re-applies the parent's current colour but the stored opacity attributes. So set_value rewrites points
+  and opacity, and carries position, size and whole-object colour. Changed: fades, Write, the Transform family, and
+  `.animate` opacity, fill, stroke or style setters and become. Kept: Indicate and every other `.animate`.
+- Split (ii), whether the tracker moves: `T.animate` or `T.set_value`/`T.increment_value` is among the play's
+  arguments.
+
+The cells count scenes, and a scene with several sites can sit in more than one cell, so the cells overlap and do
+not sum to the total:
+
+| | tracker moves | tracker still |
+|---|---|---|
+| channel changed | 1 [1] | 46 [65] |
+| channel kept | 0 [0] | 19 [20] |
+
+**V5's recount under the rule as built** (`fn_recount.py` → `fn_recount.out`, from `fn_all.jsonl` with no new
+scan). A site is refused if the tracker moves, or if its leaf is Write/Unwrite, the Transform family (with become)
+or rotate.
+- Refused: 3 [3] scenes, 5 sites: quant-firms S24_Knight:222 (the tracker moves), ladderval-u1c02 S06_Singular:149
+  (Transform ×3), and pilot-walka-u9c01-k2 S01_Hook:55 (Write).
+- Admitted: 60 [79] scenes, 99 sites.
+- No FadeIn/FadeOut site (45 [64] scenes, 77 sites) passes `suspend_mobject_updating` other than True.
+- 19 [24] of those scenes reach the number through a group. The pinned `suspend_updating` is recursive by default,
+  so the group's play suspends x too.
+
+Runs, on palladion-eng2 under `~/c1/c3-v10-k1/` with nice 10:
+
+| run | start (load) | end | rc |
+|---|---|---|---|
+| `sa_all.py` (run 4; runs 1–3 superseded) | 16:54:24Z (5.39) | 17:00:49Z | 0 |
+| `cmp_ad18.py` | 17:14:26Z (3.88) | 17:15:13Z | 0 |
+| `fn_all.py` (run 3; runs 1–2 superseded) | 17:34:14Z (2.93) | 17:40:18Z | 0 |
+| `fn_recount.py` | 17:42:54Z (22.69) | 17:43:45Z | 0 |
 
 ## Runs (palladion-cpu, nice 10, each started below a one-minute load of 48 in the same command, own runtime directory)
 
@@ -230,3 +301,5 @@ Listed by sha256 in `raw.sha256`: the hand and shrink release records (`hand/rel
   scripts.
 - `owner/`: `owner_shapes.md` and `owner_shapes.jsonl`.
 - `ad14/`, `curves/`, `glyphs/`: V10's shape matches, filed here.
+- `wholeset/`: K1's whole-set shape matches (S as `AD18`'s named difference, the comparison with `AD18`, the
+  following number and V5's recount), each script beside its output.
