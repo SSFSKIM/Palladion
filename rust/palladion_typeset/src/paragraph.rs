@@ -250,7 +250,8 @@ fn break_segment(seg: &Segment, hsize: f64, p: &Params, last_fil: bool, pass: (i
     for (i, it) in seg.items.iter().enumerate() {
         match it {
             Item::Glue { breakable: true, .. } if i > 0 && matches!(seg.items[i - 1], Item::Piece(_)) => candidates.push((i, 0)),
-            Item::ExHyphen if p.ex_hyphen_penalty < 10000 => candidates.push((i, p.ex_hyphen_penalty)),
+            // a penalty at or below -10000 forces the break
+            Item::ExHyphen if p.ex_hyphen_penalty < 10000 => candidates.push((i, p.ex_hyphen_penalty.max(EJECT))),
             _ => {}
         }
     }

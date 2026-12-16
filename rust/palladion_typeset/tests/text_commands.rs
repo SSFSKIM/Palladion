@@ -96,6 +96,10 @@ fn a_space_after_a_sentence_end_or_a_colon_is_wider() {
     let c = math("\\text{a.\nb}");
     let (p, b) = (&c.items[1], c.items.last().unwrap());
     assert!(close(b.transform[4] - (p.transform[4] + p.advance), space + extra));
+    // a space then a line's end are one space
+    let c = math("\\text{a. \nb}");
+    let (p, b) = (&c.items[1], c.items.last().unwrap());
+    assert!(close(b.transform[4] - (p.transform[4] + p.advance), space + extra));
     // a box of text starts at the normal space factor: `\text{a.}` ends one run, and the
     // space opening the next is the interword one
     let c = math(r"\text{a.}x\text{ b}");

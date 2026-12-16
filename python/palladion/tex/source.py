@@ -90,6 +90,7 @@ class Span:
 
 
 _CONTROL_WORD = re.compile(rb"\\[A-Za-z]+$")
+_CONTROL_WORD_START = re.compile(rb"\\[A-Za-z]")
 _BEGIN = re.compile(rb"\\begin\s*\{")
 _END = re.compile(rb"\\end\s*\{")
 
@@ -104,13 +105,14 @@ class _Writer:
     Inside a brace group or an environment the text opened (`\\parbox{...}`,
     `\\textbf{...}`, `\\begin{minipage}...\\end{minipage}`) the run stays open: `$...$`,
     `\\(...\\)` and `\\\\` are copied into it as written, as LaTeX reads them there, so the
-    group reaches the typesetter whole, and a part may end inside it: there a `{}` no
-    author byte maps to ends the part's last word, as Manim's group marker does in TeX (no
-    ligature or kern joins two parts' letters). A comment (`%` to the line's end) is copied
-    as text, its braces and delimiters without effect. What cannot be
+    group reaches the typesetter whole, and a part may end inside it at a space or at its
+    mathematics. A comment (`%` to the line's end, across parts) opens and closes no group;
+    inside a group it is copied as text, its delimiters without effect. What cannot be
     kept whole is refused by name (`ValueError`): display mathematics in such a group,
     mathematics opened in it that the group or the string ends before closing, a part
-    ending inside that mathematics, and a prefix (a list's bullet) inside a group."""
+    ending inside that mathematics or inside a word (Manim's group marker there ends the
+    word in TeX, which one run of text cannot), and a prefix (a list's bullet) inside a
+    group."""
 
     def __init__(self, text_mode: bool):
         self.text_mode = text_mode
@@ -123,6 +125,8 @@ class _Writer:
         self.envs = 0  # environments the text began and has not ended
         self.inner: bytes | None = None  # what closes mathematics opened inside such a group
         self.inner_depth = 0  # the group depth that mathematics opened at
+        self.comment = False  # inside a comment, until the line's end
+        self.seam_prev: bytes | None = None  # the byte before a part seam inside a group, to check
 
     @property
     def grouped(self) -> bool:
@@ -148,8 +152,8 @@ class _Writer:
             if self.inner is not None:
                 raise ValueError("Tex: mathematics opened inside a brace group or environment of the text is "
                                  "not closed by the end of its part; close it in the same part")
-            if self.out[-1:] not in (b"", b" ", b"\t", b"\n", b"{", b"}", b"$") and not _CONTROL_WORD.search(self.out):
-                self.out += b"{}"
+            if not _CONTROL_WORD.search(self.out):  # a control word is ended by `_join`
+                self.seam_prev = bytes(self.out[-1:])
             return len(self.out), len(self.out)
         self._close()
         self._join(b[:1])
@@ -174,7 +178,11 @@ class _Writer:
         i = 0
         while i < len(a):
             two = a[i:i + 2]
+            if self.seam_prev is not None:
+                self._check_seam(a, i)
             if self.closer is not None:  # mathematics
+                if a[i:i + 1] == b"\n":
+                    self.comment = False
                 if a.startswith(self.closer, i):
                     self.pos.extend([-1] * len(self.closer))
                     i += len(self.closer)
@@ -187,13 +195,13 @@ class _Writer:
                     self._copy(a, i, 1)
                     i += 1
                 continue
-            if a[i:i + 1] == b"%":  # a comment: text to the line's end, without effect
-                nl = a.find(b"\n", i)
-                n = (nl + 1 if nl >= 0 else len(a)) - i
-                if self.inner is None:
-                    self._open()
-                self._copy(a, i, n)
-                i += n
+            if a[i:i + 1] == b"%":
+                self.comment = True
+            if self.comment and (self.grouped or self.inner is not None):
+                # a comment in a group: copied as text, to the line's end
+                self.comment = a[i:i + 1] != b"\n"
+                self._copy(a, i, 1)
+                i += 1
                 continue
             if self.inner is not None:  # mathematics inside a group the text opened: copied
                 if a.startswith(self.inner, i) and self.depth == self.inner_depth:
@@ -234,17 +242,33 @@ class _Writer:
                 i += 2
             else:
                 self._open()
-                if _BEGIN.match(a, i):
+                n = 2 if two[:1] == b"\\" and len(two) == 2 else 1
+                if self.comment:  # a comment opens and closes no group
+                    self.comment = two[:1] != b"\n"
+                elif _BEGIN.match(a, i):
                     self.envs += 1
                 elif _END.match(a, i) and self.envs > 0:
                     self.envs -= 1
-                n = 2 if two[:1] == b"\\" and len(two) == 2 else 1
-                if n == 1 and two[:1] == b"{":
+                elif n == 1 and two[:1] == b"{":
                     self.depth += 1
                 elif n == 1 and two[:1] == b"}" and self.depth > 0:
                     self.depth -= 1
                 self._copy(a, i, n)
                 i += n
+
+    def _check_seam(self, a: bytes, i: int) -> None:
+        """A part seam inside a group the text opened stays in one run, so it may fall only
+        where no glyph spans it: at white space, at the group's mathematics, or before a
+        control word (`\\end{minipage}`)."""
+        prev, nxt = self.seam_prev, a[i:i + 1]
+        self.seam_prev = None
+        quiet = (b" ", b"\t", b"\n", b"$")
+        if (prev in quiet or nxt in quiet or a.startswith(b"\\(", i) or self.out.endswith(b"\\)")
+                or _CONTROL_WORD_START.match(a, i)):
+            return
+        raise ValueError(f"Tex: a part ends inside a word of a brace group or environment its text opened "
+                         f"(between {prev.decode(errors='replace')!r} and {nxt.decode(errors='replace')!r}); "
+                         f"split the parts at a space or at mathematics")
 
     def _copy(self, a: bytes, i: int, n: int) -> None:
         self._join(a[i:i + 1])

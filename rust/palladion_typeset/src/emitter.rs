@@ -381,7 +381,8 @@ impl Converter {
             }
             TokenLineBreak => {
                 write!(f, "{}", elem.as_token().unwrap().text())?;
-                if matches!(self.mode, LaTeXMode::Text) && self.sf >= 2000 {
+                let after_space = elem.prev_sibling_or_token().is_some_and(|p| p.kind() == TokenWhiteSpace);
+                if matches!(self.mode, LaTeXMode::Text) && self.sf >= 2000 && !after_space {
                     // a line's end is a space: after a sentence's end, the wider one
                     write!(f, "#h({:.6}em);", EXTRA_SPACE)?;
                 }
@@ -655,8 +656,7 @@ impl Converter {
             self.convert(f, child, spec)?;
         }
         // `{}` in a run of text, not a command's empty argument (`\~{}`)
-        let argument = elem.as_node().unwrap().parent().is_some_and(|p| p.kind() == ClauseArgument);
-        if matches!(self.mode, LaTeXMode::Text) && zws && !argument {
+        if matches!(self.mode, LaTeXMode::Text) && empty_group(&elem) {
             f.write_str(GROUP_BOUNDARY)?;
         }
         if matches!(self.mode, LaTeXMode::Math) {
@@ -2635,6 +2635,8 @@ struct Para {
     spaced: bool,
     /// `\noindent` before the paragraph began
     noindent: bool,
+    /// `\parskip` as the current paragraph began
+    parskip: f64,
 }
 
 struct RunStyle {
@@ -2663,6 +2665,7 @@ impl Para {
             segments: 0,
             spaced: false,
             noindent: false,
+            parskip: 0.0,
         }
     }
 
@@ -2675,6 +2678,8 @@ impl Para {
     fn begin(&mut self) {
         if !self.started {
             self.started = true;
+            // TeX appends \parskip as the paragraph begins: its value then holds
+            self.parskip = self.params.parskip;
             if self.params.parindent != 0.0 && !self.noindent {
                 self.items.push(crate::paragraph::Item::Glue {
                     w: self.params.parindent,
@@ -2777,7 +2782,7 @@ impl Para {
 
     /// Ends the paragraph: each of its segments takes the alignment in force.
     fn end_paragraph(&mut self) {
-        let params = self.params;
+        let params = crate::paragraph::Params { parskip: self.parskip, ..self.params };
         self.seg_params.extend(std::iter::repeat_n(params, self.segments));
         self.segments = 0;
     }
@@ -2914,7 +2919,11 @@ impl Converter {
                         if text.chars().all(|c| c == '=') {
                             continue;
                         }
-                        let (v, used) = crate::textmode::parameter_value(&text, dimen).ok_or_else(|| format!("\\{name} needs a value"))?;
+                        let (mut v, used) = crate::textmode::parameter_value(&text, dimen).ok_or_else(|| format!("\\{name} needs a value"))?;
+                        if dimen && (text[..used].ends_with("em") || text[..used].ends_with("ex")) {
+                            // em and ex of the font in force
+                            v *= par.size() / 10.0;
+                        }
                         self.pending_param = None;
                         set_parameter(&mut par.params, name, v)?;
                         self.skip_next_space = true;
@@ -2970,7 +2979,16 @@ impl Converter {
                     par.pop_styles(styles);
                     par.params = params;
                 }
-                TokenLBrace | TokenRBrace | TokenComment | ItemBlockComment => {}
+                TokenComment => {
+                    // `%` ends the line: its end and the next line's leading spaces are gone
+                    if elems.get(i).is_some_and(|e| e.kind() == TokenLineBreak && e.as_token().is_some_and(|t| t.text().matches('\n').count() == 1)) {
+                        i += 1;
+                        while elems.get(i).is_some_and(|e| e.kind() == TokenWhiteSpace) {
+                            i += 1;
+                        }
+                    }
+                }
+                TokenLBrace | TokenRBrace | ItemBlockComment => {}
                 TokenWord => {
                     let text = elem.as_token().unwrap().text().to_string();
                     self.skip_next_space = false;
@@ -3031,8 +3049,12 @@ impl Converter {
                                     .collect();
                                 (text, close)
                             };
-                            skip = crate::textmode::dimen_pt(unbrace(arg.trim()))
-                                .ok_or_else(|| format!("\\\\{}: not a length the library reads", arg.trim()))?;
+                            skip = match crate::textmode::dimen(unbrace(arg.trim())) {
+                                Some(crate::textmode::Dimen::Pt(v)) => v,
+                                // an em of the font in force
+                                Some(crate::textmode::Dimen::Em(v)) => v * par.size(),
+                                None => Err(format!("\\\\{}: not a length the library reads", arg.trim()))?,
+                            };
                             i = end + 1;
                         }
                     }
@@ -3249,12 +3271,12 @@ fn size_of(name: &str) -> Option<(f64, f64)> {
 /// ends Typst's shaping run, so no ligature or kern joins the letters on either side.
 const GROUP_BOUNDARY: &str = "#box[];";
 
-/// A brace group with nothing in it but white space (`{}`), not a command's argument.
+/// A brace group with nothing in it (`{}`), not a command's argument.
 fn empty_group(elem: &LatexSyntaxElem) -> bool {
     use LatexSyntaxKind::*;
     elem.as_node().is_some_and(|n| {
         n.parent().is_none_or(|p| p.kind() != ClauseArgument)
-            && n.children_with_tokens().all(|c| matches!(c.kind(), TokenLBrace | TokenRBrace | TokenWhiteSpace | TokenLineBreak))
+            && n.children_with_tokens().all(|c| matches!(c.kind(), TokenLBrace | TokenRBrace))
     })
 }
 
