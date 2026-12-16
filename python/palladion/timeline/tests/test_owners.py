@@ -3209,7 +3209,9 @@ def _items_in(ns: dict) -> dict:
             continue
         out[k] = v
         for attr in ("items", "animations"):
-            stack.extend((f"{k}.{attr}[{i}]", x) for i, x in enumerate(getattr(v, attr, None) or ()))
+            got = getattr(v, attr, None)
+            if isinstance(got, (list, tuple)):  # a group's members (`items` is a method on some)
+                stack.extend((f"{k}.{attr}[{i}]", x) for i, x in enumerate(got))
     return out
 
 
