@@ -678,13 +678,13 @@ std::vector<std::shared_ptr<Surface>> TraceDevice::surfaces(Format format, uint3
         p.texture.format = format;
         p.texture.width = width, p.texture.height = height;
         p.texture.usage = kTexSampled | kTexStorage | kTexColorTarget | kTexCopySrc | kTexCopyDst;
-        out.push_back(surface({p}, "test surface " + std::to_string(i)));
+        out.push_back(surface({p}, "test surface " + std::to_string(i)).surface);
     }
     return out;
 }
 
-std::shared_ptr<Surface> TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket) {
-    return backend_->core->makeSurface(std::move(planes), std::move(label), ticket);
+detail::SurfaceAnswer TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label) {
+    return backend_->core->makeSurface(std::move(planes), std::move(label));
 }
 
 std::vector<Serial> TraceDevice::submitted() const {

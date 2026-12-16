@@ -813,8 +813,9 @@ public:
     // thread is doing, as a validation message on a driver thread or a late callback is.
     virtual void raiseUnscoped(Incident error) = 0;
     // An encoder surface of these planes in memory the backend allocates (the trace device's; M5's testing::surfaces).
-    // `ticket`: set on a refusal, what its caller passes to the surface budget's whenRoom.
-    virtual std::shared_ptr<Surface> makeSurface(std::vector<PlaneDesc>, std::string label, uint64_t* ticket = nullptr) = 0;
+    // Refused (null): Wait (the surface budget or the device refused it: the ticket its caller passes to whenRoom) or
+    // Never (more than the surface budget can ever hold, or the device's final refusal).
+    virtual SurfaceAnswer makeSurface(std::vector<PlaneDesc>, std::string label) = 0;
     // The CPU's view of a frame-local, product or surface slot of a recording (mapped memory; the trace device's
     // memory is all mapped): where a test writes what the GPU would have.
     virtual std::span<std::byte> slotBytes(Recording&, uint32_t slot) = 0;
@@ -876,6 +877,9 @@ PoolView poolView(Device&, Budget& root);
 // Testing: the marked changes under a budget's root so far (gpu.h, "Release", "Room"), which call its admission
 // tickets.
 uint64_t roomMarks(Device&, Budget&);
+// Testing: a Budget ticket on `b`'s root as its marks stand now, as a refusal under `b` would give one: what a harness
+// that only watches room come back waits on (Budget::whenRoom).
+RoomTicket rootTicket(Device&, Budget& b);
 // Testing: how many credits that made room this thread has made, on any device.
 uint64_t creditsOnThisThread();
 // Testing: whether any thread holds the device's lock (no callback of the layer runs under it), asked from another
