@@ -39,16 +39,16 @@ struct Cell {
   History closed,half,open;
   U cut=0;
 };
-struct Delta {
+struct RayCrossing {
   int row,col,dir;
-  bool operator<(const Delta& b) const {return pair(row,col)<pair(b.row,b.col);}
+  bool operator<(const RayCrossing& b) const {return pair(row,col)<pair(b.row,b.col);}
 };
 // Visit the intervals with filled centre (pixels) or upper-left corner
 // (tiles). Empty-assignment tests are made by the caller. One strict ray
 // per nonhorizontal segment per queried row, with a checked return to zero.
 template<class Fn> static void spans(const PathInfo& draw,int unit,int sample,
     int w,int h,int dx,int dy,L& charged,Fn visit) {
-  vector<Delta> d;
+  vector<RayCrossing> d;
   for(auto [a,b]:draw.segments) {
     if(a.y==b.y) continue;
     int sign=a.y<b.y?1:-1;
