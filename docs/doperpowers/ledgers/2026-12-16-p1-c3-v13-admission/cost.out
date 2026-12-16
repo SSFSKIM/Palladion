@@ -1,0 +1,14 @@
+SDK 21c9806b6; verified native tree
+5266d8fcade7e933807e22a972a8d468b8663bd01ef71b10e944e7096b187738.
+cost.py on palladion-eng2, 1-minute load 7.45 to 7.17. Three alternating
+pairs after warmup, medians over a 180-frame timeline. The baseline has
+the same geometry and animation but no attached callbacks. Added total
+includes recording and acceptance; bytes are the completed package.
+bound: 0.051 ms/frame baseline, +0.515 ms/frame total, +0.446 ms/frame recording, +62.1 bytes/frame
+group_hold: 0.058 ms/frame baseline, +0.686 ms/frame total, +0.595 ms/frame recording, +67.1 bytes/frame
+mixture: 0.053 ms/frame baseline, +4.266 ms/frame total, +3.786 ms/frame recording, +197.2 bytes/frame
+
+This isolates the cost of enabling the callbacks, not a before/after
+speedup for scenes that could not previously build. These three shapes
+exercise a method bound to Python state, a nodeless carrier, and the
+combination of copies, external writes, group movement and scratch.
