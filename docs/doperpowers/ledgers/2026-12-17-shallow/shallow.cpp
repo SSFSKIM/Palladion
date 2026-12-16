@@ -203,7 +203,13 @@ void check(const Pixel& p,Counts& w,Waves& wave){
     wave.push(n,pairPeak,n*(n-1)/2,full,!pass);
 }
 #include "schedule.h"
+#ifdef LINK_STUDY
+namespace links { void consume(const vector<Pixel>&); }
+#endif
 void pose(int width,double frame,Counts& w,Waves& wave,Routes& routes){
+#ifdef LINK_STUDY
+    (void)w; (void)wave;
+#endif
     Scene sc(width,frame,true);
     constexpr int H=32;
     vector<vector<U>> bands((sc.height+H-1)/H);
@@ -261,8 +267,12 @@ void pose(int width,double frame,Counts& w,Waves& wave,Routes& routes){
                 }
             }
         }
+#ifdef LINK_STUDY
+        links::consume(stripe);
+#else
         for(auto& p:stripe)check(p,w,wave);
         routes.stripe(stripe,width,row);
+#endif
     }
     routes.pose();
 }
@@ -292,6 +302,7 @@ void cases(){
     wave.finish();
     cout<<"controls"<<endl;w.show();
 }
+#ifndef LINK_STUDY
 int main(){
     cases();
     for(auto [width,frame,steps]:vector<array<int,3>>{{320,7,1},{320,51,8},{1920,51,8},{3840,51,1}}){
@@ -308,3 +319,4 @@ int main(){
     }
     cout<<"OK"<<endl;
 }
+#endif
