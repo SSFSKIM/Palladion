@@ -12,7 +12,7 @@ e67fae9f9ca49a90f111b467a21e3f7be3d57051a6ccb48a0e2612260051c0a6  recap.pldn
 ef9f47b3d5ac5e3bd64433bcf2056d45de76eb6b64601e77a6b07c4fe561780a  recap-edit.pldn
 HASH
         ;;
-      physics)
+      physics|physics-order)
         sha256sum -c - <<'HASH'
 473f001cb25ed8c5a7315d7d8c3e78bcc8fc6b1401201f0b9f173ca5fa08148c  physics.pldn
 b6b1df00d018c6dfdd33995412ade118e597882780958c1c165e876e8a769f74  physics-edit.pldn

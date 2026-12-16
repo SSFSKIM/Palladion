@@ -7,6 +7,7 @@ namespace palladion::pq {
 struct Charges {
   uint64_t lookups{}, hashes{}, seed_boxes{}, seed_points{}, comparisons{}, reads{}, stores{},
            probes{}, changed{}, overlaps{}, points{}, gathered{}, attempted{};
+  uint64_t full_prep{};
   const char* reason = "none";
 };
 
@@ -117,7 +118,7 @@ class SupportBook {
   // an input to the dirty decision. Requests for IDs always take fresh.
   std::optional<Revision> patch(unsigned i, const Snapshot& a, const Snapshot& b,
       const PathResource& get, const ir::Hash* checked, const ir::Hash& expected,
-      unsigned max_extent, Charges& c, bool ids = false) const {
+      unsigned max_extent, Charges& c, bool ids = false, bool pack_full = false) const {
     auto refuse = [&](const char* why) -> std::optional<Revision> { c.reason = why; return {}; };
     ++c.attempted;
     if (!checked || ids) return refuse("source");
@@ -138,18 +139,34 @@ class SupportBook {
       ++c.comparisons;
       return match(*x->Get(u),*y->Get(v));
     };
-    if (na == nb) {
-      for (unsigned j=0; j<na; ++j) {
-        if (same(j,j)) origin[j] = j;
-        else { old.push_back(j); moved.push_back(j); }
+    // Exact matches form an ordered subsequence. A fixed lookahead
+    // resynchronizes insertions/deletions without a quadratic diff. Never
+    // use an entity alone to establish equivalence.
+    unsigned u0=na,v0=nb;
+    while (u0 && v0 && same(u0-1,v0-1)) { --u0; --v0; origin[v0] = u0; }
+    unsigned i0=0,j0=0;
+    while (i0<u0 && j0<v0) {
+      if (same(i0,j0)) { origin[j0++] = i0++; continue; }
+      bool aligned = false;
+      if (x->Get(i0)->entity() != y->Get(j0)->entity()) {
+        for (unsigned k=1; k<=8; ++k) {
+          if (i0+k<u0 && same(i0+k,j0)) {
+            for (unsigned t=0; t<k; ++t) old.push_back(i0++);
+            aligned = true;
+            break;
+          }
+          if (j0+k<v0 && same(i0,j0+k)) {
+            for (unsigned t=0; t<k; ++t) moved.push_back(j0++);
+            aligned = true;
+            break;
+          }
+        }
       }
-    } else {
-      unsigned p=0,u=na,v=nb;
-      while (p<std::min(u,v) && same(p,p)) { origin[p] = p; ++p; }
-      while (p<u && p<v && same(u-1,v-1)) { --v; --u; origin[v] = u; }
-      for (unsigned j=p; j<u; ++j) old.push_back(j);
-      for (unsigned j=p; j<v; ++j) moved.push_back(j);
+      if (aligned) origin[j0++] = i0++;
+      else { old.push_back(i0++); moved.push_back(j0++); }
     }
+    while (i0<u0) old.push_back(i0++);
+    while (j0<v0) moved.push_back(j0++);
     if (nb && moved.size() == nb) return refuse("all_changed");
     Revision out;
     out.selected = {int(width),int(height),{}};
@@ -196,7 +213,12 @@ class SupportBook {
     }
     // Demand at least one proven active on-screen support not selected,
     // except when the current list is completely empty (pure clears).
-    if (nb && !spared) return refuse("all_selected");
+    if (nb && !spared) {
+      if (!pack_full || cells > grid/4) return refuse("all_selected");
+      // Explicit alternative, not a preparation saving. Bound output
+      // first, then gather the remaining active overlaps only once.
+      ++c.full_prep;
+    }
     c.overlaps += still.size();
     expand(b,get,still,out.still,c);
     size_t u=0,v=0;

@@ -28,7 +28,8 @@ Clip selection() {
     if (std::string_view(select)=="recap") return {"recap",1439,30,666,677,1439,
         "cab805a916c8af22817c5e04595bb5ea1b7b7a18ad6917bd2c2d6335e5d3a852",
         "45e57248564e287b3ad93fb0a72733976eaaf17d6a9eb4924543706cf9ad4dbe"};
-    if (std::string_view(select)=="physics") return {"physics",1110,30,168,179,1110,
+    if (std::string_view(select)=="physics" || std::string_view(select)=="physics-order")
+        return {"physics",1110,30,std::string_view(select)=="physics-order"?612u:168u,179,1110,
         "b42931efe7e0e1e567bee9333385e4bc377e800ed78d6921134be18dd96bbc90",
         "4a9e5c05e2773ec50c026542f879b90d53fcb97696f7d30e49025aff6516bfb8"};
     throw std::invalid_argument("unknown screen");
@@ -201,6 +202,13 @@ struct Film {
                 if (p->dirty.empty()) { ++work.same; return; }
                 const auto rgb=render::tier1::Tier1Pass::background_linear(*next.view());
                 ASSERT_NO_FATAL_FAILURE(local(p->selected,p->dirty,{rgb[0],rgb[1],rgb[2],0},data,work));
+                if (first==612) {
+                    // Frozen before this file comparison by the independent CPU replay.
+                    constexpr U expected[]{565,573,578,581,502,547,547,551,515,
+                                           523,535,537,553,567,569,574,575,624};
+                    ASSERT_LT(i,std::size(expected));
+                    EXPECT_EQ(p->dirty.size(),expected[i]);
+                }
                 supportPatches.push_back(i);
                 return;
             }
@@ -299,7 +307,12 @@ struct Film {
         ASSERT_EQ(work.starts,1u) << "one writer per contiguous span";
         ASSERT_EQ(work.written,work.parts*cut);
         ASSERT_EQ(work.written,work.holds+work.fresh+work.local+work.same);
-        ASSERT_EQ(work.parts,seed ? n/cut : n==360 ? 15u : 2u);
+        ASSERT_EQ(work.parts,seed || first==612 ? n/cut : n==360 ? 15u : 2u);
+        if (first==612 && arm==Arm::Book) {
+            ASSERT_EQ(work.local,18u);
+            ASSERT_EQ(work.missed,0u);
+            ASSERT_EQ(work.readback,(rgb?1024:384)*10016u);
+        }
         if (arm==Arm::Decode && clip.name=="illustration") EXPECT_GT(work.local,0u);
         if (arm==Arm::Book) {
             work.probes=charges.probes;
@@ -401,7 +414,8 @@ TEST(JoinedFile, Flight) {
     if (std::getenv("PQ_SCREEN")) {
         ASSERT_EQ(a.scene->grid().num(),30) << "screen must not silently run Flight";
         ASSERT_EQ(test.n,18u);
-        ASSERT_EQ(test.first,std::string_view(std::getenv("PQ_SCREEN"))=="recap"?666u:168u);
+        std::string_view request=std::getenv("PQ_SCREEN");
+        ASSERT_EQ(test.first,request=="recap"?666u:request=="physics-order"?612u:168u);
     }
     ASSERT_NO_FATAL_FAILURE(test.run(a,b));
     EXPECT_TRUE(tk::noErrors(*d));

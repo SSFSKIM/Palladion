@@ -31,6 +31,7 @@ count and segmented output; neither is a production timing control.
 t=cpp/media/tests/sparse/flight.sh
 # unset PQ_SCREEN: illustration 174–191, 60 Hz
 # PQ_SCREEN=physics: 168–185, 30 Hz
+# PQ_SCREEN=physics-order: 612–629, 30 Hz; all 18 positions change
 # PQ_SCREEN=recap: 666–683, 30 Hz
 bash "$t" trace-vulkan
 bash "$t" trace-apple
@@ -53,7 +54,11 @@ at 4 MiB for the index and payload, plus ordinary job inputs. It re-evaluates
 both snapshots on an edit and expands the changed and intersecting draws of
 the new picture in their original order. A missing entry or failed proof
 reverts to the dense path. Its source verification hashes, dictionary and
-payloads are not free. Pinned producer: `c33f1adb8` support.h and prefilter.h.
+payloads are not free. Pinned producer: `f48b0849e` support.h and prefilter.h, using the default
+ordered resynchronization path without the optional full-selection override.
+The physics-order interval was selected for 17/18 refusals at `c33f1adb8`,
+not as a representative sample. Check the exact tile counts from the
+separate CPU replay alongside the decoded picture comparisons.
 Every output is verified by per-frame SHA-256 of decoded RGBA or NV12 against a
 post-delivery dense render, timestamps, tags, count and ordered packet hashes.
 An unchanged frame key is a colour decision here, not proof of pick identity.
