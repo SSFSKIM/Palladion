@@ -312,6 +312,10 @@ class Expr:
     def exp(self): return _unary(Op.Exp, self)
     def log(self): return _unary(Op.Log, self)
     def sqrt(self): return _unary(Op.Sqrt, self)
+    def degrees(self): return _degrees(self)
+    def rad2deg(self): return _degrees(self)
+    def radians(self): return _radians(self)
+    def deg2rad(self): return _radians(self)
 
     # -- numpy protocols -------------------------------------------------------
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
