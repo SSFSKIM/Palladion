@@ -3,6 +3,9 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <iostream>
+#include "palladion/gpu/trace.h"
+#include "palladion/graph/check/calibrate.h"
 #include <cstring>
 #include <string>
 
@@ -78,6 +81,7 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
   impl.exec.record = [what](RecordContext& c) {
     auto* e = c.open();
     if (!e) return;
+    const U width = c.width, height = c.height;
     auto emit = [&](auto p) { e->dispatch(c.pipelines[0], &p, sizeof p, (width + 7) / 8, (height + 7) / 8); };
     const auto& d = static_cast<const Inputs&>(*static_cast<const CompositeFrame*>(c.frame)).desc;
     const bool ids = c.uses.size() == 2;
@@ -224,6 +228,8 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
   }
   return builder.finish();
 }
+
+#include "recovery.h"
 
 TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   PLD_GPU_OPEN(d, tk::options());
