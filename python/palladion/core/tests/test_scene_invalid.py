@@ -3,6 +3,9 @@ at the line of what names it, with the form that builds, each applied as worded 
 
 from __future__ import annotations
 
+import os
+import subprocess
+
 import pytest
 
 from palladion import expr as E
@@ -363,4 +366,97 @@ def test_a_pose_of_a_member_no_longer_held_names_keeping_it_which_builds() -> No
 
     _refused(case(False), ("author.py", 9), r"Path is no longer a child of Flex: declare the pose after the "
                                             r"container's children last change")
+    case(True).to_wire()
+
+
+def test_a_trail_of_a_holder_another_scene_steps_names_one_stepped_here_which_builds() -> None:
+    """A copy carries no clips, so the trail's own form: a holder made and stepped on this scene."""
+    def case(remedy: bool):
+        s, other = Scene(), Scene()
+        a, b = s.beat(1), other.beat(1)
+        s.timeline, other.timeline = a, b
+        theirs = Tracker()
+        theirs.step("value", lambda st: (st.value[0] + st.dt, 0.0), during=b)
+        other.add(theirs)
+        if remedy:  # as worded: `holder = Tracker()`, stepped over an interval of this scene
+            holder = Tracker()
+            holder.step("value", lambda st: (st.value[0] + st.dt, 0.0), during=a)
+            trail = StepTrail(holder, holder)
+        else:
+            trail = StepTrail(theirs)
+        s.add(trail)
+        return s, trail
+
+    s, trail = case(False)
+    _refused(s, trail.site, r"the holder StepTrail traces is Tracker, which is on another scene: .* `holder = "
+                            r"Tracker\(\)` and `holder\.step\('value', fn, during=\.\.\.\)`, traced as "
+                            r"`StepTrail\(holder, holder, \.\.\.\)`")
+    case(True)[0].to_wire()
+
+
+def _pld_ir_builds(s: Scene, tmp_path) -> None:
+    exe = os.environ.get("PALLADION_PLD_IR")
+    if not exe or not os.path.isfile(exe):
+        pytest.skip("no pld-ir (set PALLADION_PLD_IR)")
+    wire = tmp_path / "s.wire"
+    wire.write_bytes(s.to_wire())
+    r = subprocess.run([exe, "build", str(wire), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("remedy", ["world", "ancestor", "under the frame"])
+def test_a_read_in_a_frame_not_on_the_scene_names_the_forms_the_build_takes(remedy, tmp_path) -> None:
+    """A read answers in its node or one of the node's ancestors (the build refuses any other frame): each
+    form the refusal names is built past the wire, by pld-ir."""
+    def case(remedy):
+        s = Scene()
+        holder, child, off, g = Group(), Path(*SQUARE), Group(), Group()
+        holder.add(child)
+        s.add(holder, g)
+        if remedy is None:
+            g.opacity = 0.5 + 0.0 * child.read_world(12, frame=off)
+        elif remedy == "world":  # `frame=` left out
+            g.opacity = 0.5 + 0.0 * child.read_world(12)
+        elif remedy == "ancestor":  # an ancestor of the node on this scene
+            g.opacity = 0.5 + 0.0 * child.read_world(12, frame=holder)
+        else:  # the node put under the frame, and the frame on the scene
+            holder.children.remove(child)
+            child.parent = None
+            off.add(child)
+            s.add(off)
+            g.opacity = 0.5 + 0.0 * child.read_world(12, frame=off)
+        return s, g
+
+    s, g = case(None)
+    _refused(s, g.site, r"a read, Path\.world\[12\] in Group, answers in Group, which is not on this scene: a read "
+                        r"answers in its node or one of the node's ancestors\. Leave out `frame=` for world "
+                        r"coordinates, name an ancestor of Path on this scene, or put Path under Group")
+    _pld_ir_builds(case(remedy)[0], tmp_path)
+
+
+def test_a_layout_value_of_another_scene_names_the_containers_line() -> None:
+    def case(remedy: bool):
+        s, other = Scene(), Scene()
+        row = Flex(Path(*SQUARE), gap=(s if remedy else other).runtime_input("gap"))
+        s.add(row)
+        return s, row
+
+    s, row = case(False)
+    _refused(s, row.site, r"is not a runtime input declared by this scene")
+    case(True)[0].to_wire()
+
+
+def test_a_poses_rate_of_another_scene_names_the_poses_line() -> None:
+    def case(remedy: bool):
+        s, other = Scene(), Scene()
+        iv = s.beat(1)
+        s.timeline = iv
+        row, a = Flex(), Path(*SQUARE)
+        row.add(a)
+        s.add(row)
+        k = (s if remedy else other).runtime_input("k", 1.0, max=2.0)
+        s.layout_pose(row, {a: {"grow": 1}}, during=iv, rate=lambda q: q * k, site=("author.py", 9))
+        return s
+
+    _refused(case(False), ("author.py", 9), r"is not a runtime input declared by this scene")
     case(True).to_wire()

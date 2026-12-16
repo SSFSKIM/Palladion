@@ -1064,8 +1064,8 @@ class _Emitter:
                                "interval of this scene (`scene.beat(...)`, placed on its timeline)", p.site)
         if not p.sets and not isinstance(p.container, N._Container) and p.container.avoid is None:
             raise SceneInvalid(f"{where}: {_named(p.container)} states no avoid, and a re-choice is of a node that "
-                               "does: state its avoidance first, `node.set_avoid(candidates, obstacles, clearance=...)` "
-                               f"(node being {_named(p.container)})", p.site)
+                               "does: state its avoidance first, `node.set_avoid(candidates, obstacles, "
+                               f"clearance=...)` (node being {_named(p.container)})", p.site)
         sets = []
         for node, table, members in p.sets:
             if not (node is p.container or node.parent is p.container):
@@ -1175,6 +1175,11 @@ class _Emitter:
         top = node
         while top.parent is not None:
             top = top.parent
+        if top.parent is None and top.type_name == "Scene" and top is not self.s.root and child_of is not None:
+            return (f"{what} is {_named(node)}, which is on another scene: a trail traces a holder stepped on its own "
+                    "scene (a copy carries no clips). Make one for this scene and step it over an interval of this "
+                    f"scene: `holder = Tracker()` and `holder.step({child_of.prop!r}, fn, during=...)`, traced as "
+                    "`StepTrail(holder, holder, ...)` (as `palladion.plot.trail` makes it)")
         if top.parent is None and top.type_name == "Scene" and top is not self.s.root:
             return (f"{what} is {_named(node)}, which is on another scene: a scene's nodes are its own. Name in its "
                     "place a copy made for this scene, `node.copy()`, added with `scene.add(...)` (with "
@@ -1208,17 +1213,30 @@ class _Emitter:
         def flat(v) -> list:
             return list(v) if isinstance(v, tuple) else [v]
 
+        def deep(v) -> list:  # a layout member's values: numbers or expressions, nested in tuples and lists
+            if isinstance(v, (tuple, list)):
+                return [x for y in v for x in deep(y)]
+            if isinstance(v, dict):
+                return [x for y in v.values() for x in deep(y)]
+            return [v]
+
         nodes = [n for n in (self.nodes or [])]
         for n in nodes:
             values = [x for v in n._props.values() if not isinstance(v, N.FromCurrent) for x in flat(v)]
             values += [x for attr in ("points", "components") if isinstance(getattr(n, attr, None), tuple)
                        for x in getattr(n, attr)]
+            values += deep(n.layout_item or {})
+            if isinstance(n, N._Container):
+                values += deep([getattr(n, m) for m in N.LAYOUT_TABLES[n.TABLE]])
             if reaches(values):
                 return n.site
         for n in nodes:
             for c in n._clips:
                 if reaches([*flat(c.start), *flat(c.end), c.rate, *c.expr]):
                     return c.site
+        for p in self.s._layout_poses:
+            if reaches([p.rate, *deep([members for _, _, members in p.sets])]):
+                return p.site
         return None
 
     def vector(self, start, offsets: list[int]) -> int:
@@ -1339,8 +1357,11 @@ class _Emitter:
             if id(r.node) not in self.node_index:
                 raise SceneInvalid(self._absent(f"a read, {r!r},", r.node), self._holder_site(r))
             if r.frame is not None and id(r.frame) not in self.node_index:
-                raise SceneInvalid(self._absent(f"the frame a read, {r!r}, answers in,", r.frame),
-                                   self._holder_site(r))
+                raise SceneInvalid(f"a read, {r!r}, answers in {_named(r.frame)}, which is not on this scene: a read "
+                                   f"answers in its node or one of the node's ancestors. Leave out `frame=` for "
+                                   f"world coordinates, name an ancestor of {_named(r.node)} on this scene, or put "
+                                   f"{_named(r.node)} under {_named(r.frame)} (`frame.add(node)`) and the frame on "
+                                   "the scene", self._holder_site(r))
             fb.ReadStart(b)
             fb.ReadAddNode(b, self.node_index[id(r.node)])
             fb.ReadAddChannel(b, N.READ_CHANNELS[r.channel])

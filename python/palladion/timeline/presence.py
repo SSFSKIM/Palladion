@@ -102,33 +102,64 @@ def _name(n: Node) -> str:
     return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
 
 
-def _on_a_copy(item, node: Node) -> str:
+def _on_a_copy(item, node: Node, play) -> str:
     """NeverOnScreen's remedy for `item` acting on `node`, which another scene added: a copy
-    made before the timeline, put on screen at the item's start. In the author's own call
-    where the line holds it and `node` is of its subject (`authored.call_with`), else with
-    a stand-in."""
+    made before the timeline, put on screen at the start of `play`, the play holding `item`
+    (`_play_holding`). In the author's own call where the line holds it and `node` is of
+    its subject (`authored.call_with`), else with a stand-in."""
     import ast
 
     from palladion.mobject.handle import Mobject, family_nodes
 
     from .authored import call_with, copied_text
 
-    what = type(item).__name__
-    subject = getattr(item, "mobject", None)
-    ours = {id(x) for x in family_nodes([subject], what)} if isinstance(subject, Mobject) else set()
-    n = node
-    while n is not None and id(n) not in ours:
-        n = n.parent
-    if n is not None and getattr(item, "site", None) is not None:
+    def holds(anim) -> bool:  # `node` is in the family of `anim`'s subject
+        subject = getattr(anim, "mobject", None)
+        if not isinstance(subject, Mobject):
+            return False
+        ours = {id(x) for x in family_nodes([subject], type(anim).__name__)}
+        n = node
+        while n is not None and id(n) not in ours:
+            n = n.parent
+        return n is not None
+
+    actor = item  # the animation whose own subject holds it: a member, where a group is the writer
+    while isinstance(getattr(actor, "animations", None), list):
+        inner = next((a for a in map(played, actor.animations) if holds(a)), None)
+        if inner is None:
+            break
+        actor = inner
+    what = type(actor).__name__
+    if holds(actor) and getattr(actor, "site", None) is not None:
         def name(arg: str) -> str:  # the copy's name: the author's own with `_copy`, where it is a name
             return f"{arg}_copy" if arg.isidentifier() else "c"
 
-        written, form, arg = call_with(item.site, what, 0, "mobject", lambda a: ast.Name(name(ast.unparse(a))))
+        written, form, arg = call_with(actor.site, what, 0, "mobject", lambda a: ast.Name(name(ast.unparse(a))))
         if form is not None:
-            return (f"make `{name(arg)} = {copied_text(arg)}` before the timeline and write "
-                    f"`Sequential(Add({name(arg)}), {form})` in place of `{written}`")
-    return (f"make `c = mob.copy()` before the timeline and write `Sequential(Add(c), {what}(c, ...))` in place "
-            f"of `{what}(mob, ...)` (mob being {_name(node)})")
+            c = name(arg)
+            made = f"make `{c} = {copied_text(arg)}` before the timeline and "
+            return made + _add_before(actor, play, c, form, written)
+    made = "make `c = mob.copy()` before the timeline and "
+    return made + _add_before(actor, play, "c", f"{what}(c, ...)", f"{what}(mob, ...)") + f" (mob being {_name(node)})"
+
+
+def _add_before(item, play, name: str, form: str, written: str) -> str:
+    """The words that put `name` on screen at the start of `play` (the play that holds
+    `item`, Manim's play that adds the subject) and write `form` in place of `written`:
+    `Sequential(Add(name), ...)` in the play's place, the play's own call rewritten where
+    its line holds it."""
+    from .authored import call_text
+
+    if play is None or play is item:
+        return f"write `Sequential(Add({name}), {form})` in place of `{written}`"
+    group = type(play).__name__
+    outer = call_text(play.site, group) if getattr(play, "site", None) is not None else None
+    if outer is not None and written in outer:
+        return (f"write `Sequential(Add({name}), {outer.replace(written, form, 1)})` in place of `{outer}` (Manim's "
+                f"play of the {group} puts it on screen at the {group}'s start)")
+    at = f" at {play.site[0]}:{play.site[1]}" if getattr(play, "site", None) else ""
+    return (f"put `Add({name})` on the timeline just before the {group}{at} that holds it (`Sequential(Add({name}), "
+            f"...)` in that {group}'s place), and write `{form}` in place of `{written}` inside it")
 
 
 @dataclass
@@ -594,8 +625,10 @@ class PresenceMixin:
                 continue
             top = outermost(x.source)
             if top.parent is None and top is not self.core.root and top.type_name != "Scene" and id(top) not in acted:
+                self._refuse_following(x.source, top, "a morph's source")
                 self.core.root.add(top)
                 top.visible = 0.0
+                self.__dict__.setdefault("_kept_off", set()).add(id(top))
 
     def classify_sub_frame_plays(self) -> None:
         """Once per compile, before the declaration pass and every `on_lists` answer on either
@@ -1434,7 +1467,7 @@ class PresenceMixin:
                         "MANIM_FORM_UNSUPPORTED",
                         f"{what} acts on {_name(node)}, which another scene added: a node is drawn by the one scene "
                         "whose tree holds it, so this scene cannot put it on screen. Act on a copy made for this "
-                        f"scene: {_on_a_copy(item, node)}", *_site(item))
+                        f"scene: {_on_a_copy(item, node, self._play_holding(item))}", *_site(item))
                 held = "" if top is node else f", held by {_name(top)}, which is what to put on screen"
                 raise NeverOnScreen(
                     "MANIM_FORM_UNSUPPORTED",
@@ -1442,6 +1475,27 @@ class PresenceMixin:
                     f"screen at the play's start. Write `Sequential(Add(mob), {what}(mob, ...))` in place of "
                     f"`{what}(mob, ...)` (mob being {_name(top)}), which puts it on screen there, or add it before the "
                     "timeline with `scene.add(mob)`", *_site(item))
+
+    def _play_holding(self, item):
+        """The play on the timeline that holds `item`: `item` where it is one, else the
+        outermost group holding it (a member of no group); None where neither is found."""
+        def holds(g) -> bool:
+            stack = list(getattr(g, "animations", ()))
+            while stack:
+                a = played(stack.pop())
+                if a is item:
+                    return True
+                stack.extend(getattr(a, "animations", ()))
+            return False
+
+        stack = [] if self.root_item is None else [self.root_item]
+        while stack:
+            x = played(stack.pop())
+            if isinstance(x, (Sequential, Parallel)):
+                stack.extend(x.items)
+            elif x is item or holds(x):
+                return x
+        return None
 
     def trackers(self) -> None:
         """Puts on the scene every value tracker the scene reads or animates that is not on
@@ -1469,12 +1523,15 @@ class PresenceMixin:
                 top = top.parent
             if top is not self.core.root:
                 if top.parent is None and top.type_name == "Scene":
-                    what = n.key or n.type_name
+                    from palladion.mobject.tracker import made_as
+
+                    what, cls = n.key or n.type_name, made_as(n)
+                    made = f"{cls}(tracker.base)" if cls else "type(tracker)(tracker.base)"
                     raise ReadRefused(
                         "MANIM_FORM_UNSUPPORTED",
                         f"this scene reads tracker {what!r}, which is on another scene: a scene reads only its own "
-                        "trackers. Make one for this scene with its value, `ValueTracker(tracker.base)` before "
-                        f"the timeline, and read that (tracker being {what!r})", *n.site[:2])
+                        f"trackers. Make one for this scene with its value, `{made}` before the timeline, and read "
+                        f"that (tracker being {what!r})", *n.site[:2])
                 self.core.root.add(top)
                 stack.extend(r.node for r in _reads_in_scene(top, ()))
         kept: set[int] = set()
@@ -1491,9 +1548,12 @@ class PresenceMixin:
         for this scene reads the same), and one whose owner's family follows something (a live
         or expression value, a clip), where Manim's object stands still and the one kept would
         move."""
-        top = n
+        top, outer = n, n
         while top.parent is not None:
-            top = top.parent
+            outer, top = top, top.parent
+        if top is self.core.root and id(outer) in self.__dict__.get("_kept_off", ()):
+            self._refuse_following(n, outer, "read")  # kept for the bake (`_keep_copied_sources`): read too
+            return
         if top is self.core.root or top is view or id(top) in kept:
             return
         name = _name(n)
@@ -1503,17 +1563,27 @@ class PresenceMixin:
                 f"this scene reads {name}, which another scene added: a node is drawn and read by the one scene "
                 "whose tree holds it. Read a copy made for this scene in its place: make `mob_copy = mob.copy()` "
                 f"before the timeline and read `mob_copy` (mob being {name})", *n.site[:2])
-        follows = _follows(top)
-        if follows is not None:
-            raise ReadRefused(
-                "MANIM_FORM_UNSUPPORTED",
-                f"this scene reads {name}, which nothing puts on screen, and {follows}: Manim never updates an object "
-                "it never added, so it stands where it was made, and kept off here it would move. Read in its place "
-                "a copy whose values are numbers, made before the line that makes it follow: `still = mob.copy()` "
-                f"written before that line, and read `still` (mob being {name})", *n.site[:2])
+        self._refuse_following(n, top, "read")
         kept.add(id(top))
         self.core.root.add(top)
         top.visible = 0.0
+
+    def _refuse_following(self, n: Node, top: Node, role: str) -> None:
+        """Refuses keeping `top` off (for `n`, read or a morph's source) where its family follows
+        something: Manim never updates an object it never added, so it stands where it was made,
+        and kept here it would move (`_follows`). At `n`'s line, naming a copy of numbers."""
+        follows = _follows(top)
+        if follows is None:
+            return
+        name = _name(n)
+        verb = "reads" if role == "read" else "morphs from"
+        raise ReadRefused(
+            "MANIM_FORM_UNSUPPORTED",
+            f"this scene {verb} {name}, which nothing puts on screen, and {follows}: Manim never updates an object "
+            "it never added, so it stands where it was made, and kept off here it would move. "
+            f"{'Read' if role == 'read' else 'Morph from'} in its place a copy whose values are numbers, made before "
+            "the line that makes it follow: `still = mob.copy()` written before that line, and "
+            f"{'read' if role == 'read' else 'morph from'} `still` (mob being {name})", *n.site[:2])
 
 
 def _own_presence(g: AnimationGroup, base=AnimationGroup) -> frozenset:

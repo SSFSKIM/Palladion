@@ -15,18 +15,11 @@ def call_with(site, what: str, index: int, keyword: str, rewrite) -> tuple[str |
     holds not one distinct such call Python can read (a file it does not hold, a call
     through `*args` or `**kwargs`, calls on the line that differ); `arg` is given wherever
     every such call on the line passes the same one."""
-    text = "".join(linecache.getlines(site[0])) if site and site[1] > 0 else ""
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    found = _calls(site, what)
+    if found is None:
         return None, None, None
     calls, args = set(), set()
-    for call in ast.walk(tree):
-        if not isinstance(call, ast.Call) or not call.lineno <= site[1] <= (call.end_lineno or call.lineno):
-            continue
-        f = call.func
-        if (f.id if isinstance(f, ast.Name) else getattr(f, "attr", None)) != what:
-            continue
+    for call in found:
         given, kws = list(call.args), list(call.keywords)
         if any(isinstance(a, ast.Starred) for a in given) or any(k.arg is None for k in kws):
             return None, None, None
@@ -52,3 +45,29 @@ def copied(node) -> ast.expr:
 def copied_text(arg: str) -> str:
     """`arg.copy()` for the source text `arg`, parenthesised where its precedence needs it."""
     return ast.unparse(copied(ast.parse(arg, mode="eval").body))
+
+
+def call_text(site, what: str) -> str | None:
+    """The one call to `what` the author wrote at `site` (file, line), as source text
+    (`ast.unparse`'s spelling, as `call_with` gives it); None where the line holds not one
+    distinct such call Python can read."""
+    texts = {ast.unparse(c) for c in _calls(site, what) or ()}
+    return texts.pop() if len(texts) == 1 else None
+
+
+def _calls(site, what: str) -> list | None:
+    """The calls to `what` written on `site`'s line (a call over several lines holding it
+    included); None where Python holds no source for the file."""
+    text = "".join(linecache.getlines(site[0])) if site and site[1] > 0 else ""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    out = []
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call) or not call.lineno <= site[1] <= (call.end_lineno or call.lineno):
+            continue
+        f = call.func
+        if (f.id if isinstance(f, ast.Name) else getattr(f, "attr", None)) == what:
+            out.append(call)
+    return out

@@ -11,7 +11,8 @@ import subprocess
 
 import pytest
 
-from palladion import DOWN, RIGHT, UP, Dot, Square, ValueTracker, VGroup, Wait  # noqa: F401
+from palladion import (DOWN, RIGHT, UP, AnimationGroup, Circle, ComplexValueTracker, Dot,  # noqa: F401
+                       LaggedStart, Square, TransformFromCopy, ValueTracker, VGroup, Wait)
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline import Scene, Sequential
 from palladion.timeline.presence import ReadRefused
@@ -158,3 +159,54 @@ def test_a_tracker_of_another_scene_names_one_for_this_scene_which_builds() -> N
     message = _refused(s.to_wire, r"this scene reads tracker 't', which is on another scene", t.node.site)
     assert "`ValueTracker(tracker.base)` before the timeline, and read that (tracker being 't')" in message
     case(True)[0].to_wire()
+
+
+def test_a_tracker_of_another_scene_names_its_own_class_which_builds() -> None:
+    """A ComplexValueTracker's base is complex: the form names its own class."""
+    def case(remedy: bool):
+        s, other = Scene(fps=30), Scene(fps=30)
+        t = ComplexValueTracker(1 + 2j, key="z")
+        other.add(t)
+        mine = ComplexValueTracker(t.base, key="z")  # as worded
+        d = Dot(key="d")
+        d.always.set_x((mine if remedy else t).get_value().imag)
+        s.add(d)
+        s.timeline = Sequential(Wait(1))
+        return s, t
+
+    s, t = case(False)
+    message = _refused(s.to_wire, r"this scene reads tracker 'z', which is on another scene", t.node.site)
+    assert "`ComplexValueTracker(tracker.base)` before the timeline, and read that (tracker being 'z')" in message
+    case(True)[0].to_wire()
+
+
+def _morph_from_following(reader: bool, remedy: bool, wrap: str):
+    """A `dot` never added follows a tracker the timeline moves, and a TransformFromCopy morphs from it (a
+    label reading it too, with `reader`); `remedy`: a copy made before it follows, as worded."""
+    s = Scene(fps=30)
+    t = ValueTracker(0.0, key="t")
+    dot = Dot(key="dot")
+    still = dot.copy()  # before the line that makes it follow
+    dot.always.set_x(t.get_value())
+    source = still if remedy else dot
+    target = Circle(key="target").shift(DOWN * 2)
+    label = Dot(key="label")
+    if reader:
+        label.always.next_to(source, UP)
+    morph = TransformFromCopy(source, target)
+    played = {"none": morph, "group": AnimationGroup(morph), "lagged": LaggedStart(morph, Wait(0.5), lag_ratio=0.5)}
+    s.add(t, label)
+    s.timeline = Sequential(t.animate.set_value(2.0), played[wrap])
+    return s, dot
+
+
+@pytest.mark.parametrize("wrap", ["none", "group", "lagged"])
+@pytest.mark.parametrize("reader", [False, True], ids=["source", "read through it"])
+def test_a_morph_from_an_object_never_added_that_follows_names_a_still_copy_which_builds(reader, wrap) -> None:
+    """The kept source is the bake's (`_keep_copied_sources`): one that follows something would move where
+    Manim's, never updated, stands; and so would a label reading it."""
+    s, dot = _morph_from_following(reader, False, wrap)
+    message = _refused(s.to_wire, r"this scene morphs from Dot 'dot', which nothing puts on screen, and Dot 'dot' "
+                                  r"holds a value that follows another", dot.node.site)
+    assert "`still = mob.copy()` written before that line, and morph from `still` (mob being Dot 'dot')" in message
+    _morph_from_following(reader, True, wrap)[0].to_wire()

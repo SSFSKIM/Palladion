@@ -9,8 +9,9 @@ import re
 
 import pytest
 
-from palladion import (DOWN, PI, UP, Add, AnimationGroup, Circle, FadeTransform, LaggedStart,  # noqa: F401
-                       ReplacementTransform, Square, TransformFromCopy, TransformMatchingShapes, Triangle, VGroup)
+from palladion import (DOWN, PI, UP, Add, AnimationGroup, Circle, FadeIn, FadeTransform,  # noqa: F401
+                       LaggedStart, ReplacementTransform, Square, TransformFromCopy, TransformMatchingShapes, Triangle,
+                       VGroup)
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline import Scene, Sequential
 
@@ -179,4 +180,35 @@ def test_an_animation_of_an_object_another_scene_added_names_a_copy_on_screen_wh
     message = _refused(s.to_wire, item, r"FadeTransform acts on Square, which another scene added", NeverOnScreen)
     assert ("make `sq_copy = sq.copy()` before the timeline and write `Sequential(Add(sq_copy), FadeTransform(sq_copy, "
             "ci, run_time=0.5))` in place of `FadeTransform(sq, ci, run_time=0.5)`") in message
+    case(message)[0].to_wire()
+
+
+@pytest.mark.parametrize("wrap", ["group", "lagged"])
+def test_an_animation_in_a_group_of_an_object_another_scene_added_names_the_group_rewritten_which_builds(wrap) -> None:
+    """Manim's play of the group adds the subject at the group's start: the Add goes before the group, and
+    only the member's subject is the copy."""
+    from palladion.timeline.presence import NeverOnScreen
+
+    def case(message=None):
+        s, other = Scene(fps=30), Scene(fps=30)
+        sq, ci, c2 = _shapes()
+        other.add(sq)
+        if message is not None:
+            item = _on_a_copy(message, sq=sq, ci=ci, c2=c2)
+            member = None
+        elif wrap == "group":
+            item = AnimationGroup(FadeTransform(sq, ci), run_time=1)
+            member = item.animations[0]
+        else:
+            item = LaggedStart(FadeTransform(sq, ci), FadeIn(c2), lag_ratio=0.5)
+            member = item.animations[0]
+        s.timeline = Sequential(item)
+        return s, member
+
+    s, member = case()
+    message = _refused(s.to_wire, member, r"acts on Square, which another scene added", NeverOnScreen)
+    group = {"group": "AnimationGroup(FadeTransform({}, ci), run_time=1)",
+             "lagged": "LaggedStart(FadeTransform({}, ci), FadeIn(c2), lag_ratio=0.5)"}[wrap]
+    assert (f"make `sq_copy = sq.copy()` before the timeline and write `Sequential(Add(sq_copy), "
+            f"{group.format('sq_copy')})` in place of `{group.format('sq')}`") in message
     case(message)[0].to_wire()
