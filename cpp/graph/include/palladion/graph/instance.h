@@ -335,12 +335,13 @@ struct PassCut {
   std::uint64_t most = 1;   // the most units one chunk may hold within the bound (the extent where nothing bounds it)
   bool estimated = false;   // the template declares a Cost
   bool over = false;        // above the bound at its finest chunk (refused for a compute pass on apple_tile)
-  /// Its estimate, in picoseconds (Cost): fixed, unit, and per count its coefficient, total and per unit, and whether
+  /// Its coefficients, in femtoseconds (Cost): fixed, unit, and per count its coefficient, total and per unit, and whether
   /// each dispatch does it again (Count::per_dispatch). `dispatches`: the most a chunk's record call makes.
-  std::uint64_t fixed_ps = 0, unit_ps = 0;
+  Cost::Fs fixed, unit;
   std::uint32_t dispatches = 1;
   struct Term {
-    std::uint64_t coefficient = 0, total = 0, per_unit = 0;
+    Cost::Fs coefficient;
+    std::uint64_t total = 0, per_unit = 0;
     bool per_dispatch = false;
     bool operator==(const Term&) const = default;
   };
@@ -359,7 +360,7 @@ struct PassCut {
   /// The provisional figure a chunk outside the swept ranges is priced with as well (Cost::provisional), its counts
   /// resolved like `terms`.
   struct Provisional {
-    std::uint64_t fixed_ps = 0, unit_ps = 0;
+    Cost::Fs fixed, unit;
     std::vector<Term> terms;
     bool operator==(const Provisional&) const = default;
   };
@@ -374,21 +375,20 @@ struct PassCut {
     std::vector<std::pair<std::uint32_t, std::uint64_t>> clamped;  // inside: each term below its minimum, its column
   };
   Fit fit(std::uint64_t units) const;
-  /// A chunk of `units` units of its axis, every dispatch of its record call: the fixed term and each per-dispatch
-  /// count `dispatches` times, the unit and other count terms once (saturating), each ranged term below its minimum at
-  /// its minimum; outside the ranges (fit) the larger of that and the provisional figure. What the site's estimate,
-  /// and every total built from it, holds. Never decreasing in `units`.
+  /// A chunk of `units` units, in picoseconds rounded up once after summation: fixed and per-dispatch counts
+  /// `dispatches` times, unit and other count terms once (saturating), each ranged term at least its minimum;
+  /// outside the ranges (fit) the larger of that and the provisional figure. What the site's estimate and every
+  /// total built from it hold. Never decreasing in `units`.
   std::uint64_t at(std::uint64_t units) const;
-  /// The worst single dispatch of that chunk: the fixed term and each per-dispatch count once, with the unit and other
-  /// count terms (saturating), priced as `at` prices the chunk. What dispatch_ns holds, and a DispatchBound refusal
-  /// names.
+  /// The worst single dispatch of that chunk (also rounded up to ps): fixed and per-dispatch counts once, with
+  /// the unit and other count terms (saturating), priced as `at` prices the chunk. What dispatch_ns holds, and
+  /// a DispatchBound refusal names.
   std::uint64_t single(std::uint64_t units) const;
   /// The charged columns of that chunk over `times` dispatches (none: the declared `dispatches`), which `at` prices at
   /// the declared count and `single` at 1: the fixed term's multiplier (`times`), the units (0 with no axis, where the
   /// unit term is not charged), then per term of `terms` its charged count (min(total, per_unit x units), times `times`
-  /// for a per-dispatch count), saturating. at(units) is the sum of each coefficient times its column at the declared
-  /// count, so a fit over these columns and the site's estimate price a chunk identically; the calibration charges the
-  /// count each chunk recorded instead (dispatch_timing.h, RunTime::columns).
+  /// for a per-dispatch count), saturating. Before the site's final fs-to-ps rounding and any range adjustments,
+  /// the calibration prices the same columns at each chunk's recorded count (dispatch_timing.h, RunTime::columns).
   std::vector<std::uint64_t> charged(std::uint64_t units, std::optional<std::uint32_t> times = std::nullopt) const;
 };
 

@@ -229,12 +229,14 @@ struct UseTemplate {
   bool operator==(const UseTemplate&) const = default;
 };
 
-/// A pass's estimate of one dispatch's GPU time (the plan's Cost row), in picoseconds: a fixed term, a term per unit of
+/// A pass's estimate of one dispatch's GPU time (the plan's Cost row), in femtoseconds: a fixed term, a term per unit of
 /// the dispatch's extent along the axis it is cut on (a row for a regional pass, a unit of its CutAxis otherwise; unused
 /// on a pass with no axis), and a term per unit of each work count it names. The counts are Sizes::counts, read when the
 /// work is sized, and the lowering's own `texels` (the work's raster, worst row its width). The coefficients are per
 /// device class (the fragment is handed its class) and are filled from a sweep of the implementation over extents and
 /// counts; like `dispatch_ns` they change the plan and no byte, and reach no product or frame key (D1).
+/// A price is femtoseconds per counted unit. The author specifies the unit, including for a pre-weighted count:
+/// e.g. a count already in picoseconds costs 1000 fs per ps; its Sizes must still return picoseconds.
 ///
 /// A chunk of e units of an axis of extent E is estimated in total at dispatches * fixed + unit * e + sum over counts of
 /// coefficient * min(total, e * per unit), times dispatches for a Count::per_dispatch count, the per-unit figure being
@@ -248,15 +250,33 @@ struct UseTemplate {
 /// rectangles across a boundary), at least 1. The cut holds the worst single one within dispatch_ns: one fixed term with
 /// the chunk's unit and count terms (a Count::per_dispatch count once), the time a GPU that preempts between dispatches
 /// runs without a break, and a DispatchBound refusal names that figure. Totals charge the fixed term and each
-/// per-dispatch count once a dispatch: the site's estimate (PassSite::estimate_ps), and every rule that sums it (a
+/// per-dispatch count once a dispatch. Round up once per estimate, after the sum, to whole picoseconds for the
+/// dispatch bound, the site's estimate (PassSite::estimate_ps), and every rule that sums it (a
 /// list's boundaries, a submission's size). The layer puts no barrier between them; that their writes are disjoint (or ordered by the
 /// kernels themselves) is the implementation's claim. A timestamp pair (InstanceContext::time_each_dispatch, case f)
 /// brackets the graph pass, which is the chunk, so what it measures is compared with its total. The plan's print
 /// shows the declaration only where it is not 1; InstanceContext::count_dispatches checks it when testing.
 struct Cost {
-  std::uint64_t fixed_ps = 0;
-  std::uint64_t unit_ps = 0;
-  std::vector<std::pair<std::string, std::uint64_t>> counts;  // (work count, picoseconds per unit of it)
+  /// An explicit price on every term: a bare integer from a picosecond row must not silently become 1000x cheaper.
+  struct Fs {
+    constexpr Fs() = default;
+    static constexpr Fs fs(std::uint64_t v) { return Fs(v); }
+    constexpr std::uint64_t value() const { return value_; }
+    bool operator==(const Fs&) const = default;
+
+   private:
+    // Even .fixed{5} calls an explicit constructor; only the named factory may use it.
+    constexpr explicit Fs(std::uint64_t v) : value_(v) {}
+    std::uint64_t value_ = 0;
+  };
+  /// A named count and its price per counted unit, including in the provisional figure.
+  struct CountPrice {
+    std::string name;
+    Fs price;
+    bool operator==(const CountPrice&) const = default;
+  };
+  Fs fixed, unit;
+  std::vector<CountPrice> counts;
   /// The most dispatches one chunk's record call makes (the over-count check holds a recording to it). dispatch_ns
   /// holds the worst single one (the fixed term once, with the chunk's unit and count terms); totals, the site's
   /// estimate and every rule built on it, charge the fixed term, and each Count::per_dispatch count, this many times.
@@ -305,8 +325,8 @@ struct Cost {
   /// the Cost's counts, each once. A bound the row states for its own class: plain data, tied to no other form's
   /// figures (another class's Provisional form may differ).
   struct Terms {
-    std::uint64_t fixed_ps = 0, unit_ps = 0;
-    std::vector<std::pair<std::string, std::uint64_t>> counts;
+    Fs fixed, unit;
+    std::vector<CountPrice> counts;
     bool operator==(const Terms&) const = default;
   };
   std::optional<Terms> provisional;

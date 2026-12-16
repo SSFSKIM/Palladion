@@ -10,9 +10,10 @@
 // name and the point is not measured; a caller needing more splits the point across submissions.
 //
 // What is fitted (calibrate_cost), and why in this form:
-//  - One row per point (shape, K, granularity), at its larger pass (below). Its columns are the run's sums of the charged columns over its chunks (RunTime::
-//    columns: "fixed", the dispatches; "unit", the units; each count, a per-dispatch one times the dispatches), exactly
-//    what PassSite::estimate_ps sums, so the fit and judge_runs price a run identically. Both sweep designs give such
+//  - One row per point (shape, K, granularity), at its larger pass (below). Its columns sum the charged columns
+//    over the run's chunks (RunTime::columns: "fixed", the dispatches; "unit", the units; each count, a per-dispatch
+//    one times the dispatches). The fit prices those sums in fs, unrounded. For the same dispatch counts, judge_runs
+//    sums the site's estimates rounded up to ps per chunk (PassSite::estimate_ps). Both sweep designs give such
 //    points: K equal chunks of fixed content (the total grows with K), and a fixed total split K ways (only the fixed
 //    and per-dispatch terms grow with K). Runs that cannot be repeated K times (mixed runs) are ordinary points.
 //  - Its target is the run's median less B times its brackets (one). B is the bracket constant, the time one Timestamp
@@ -65,10 +66,10 @@
 //    check from X to Y") and `single_forms` names the form proving each pass. A pass with neither form keeps the
 //    per-dispatch terms Provisional, named. The cost: in a pass with no one-dispatch chunk the raise over-charges every
 //    total by the raise times its dispatches.
-//  - The final row: every term +headroom (10%, read to a millionth), rounded up to a whole picosecond (a positive term
-//    under a thousandth of a picosecond dropped only where every row still covers), then checked exactly, in integers, against every run
+//  - The final row: every term +headroom (10%, read to a millionth), rounded up to a whole femtosecond (a positive term
+//    under one femtosecond dropped only where every row still covers), then checked exactly, in integers, against every run
 //    point's and every single row's target: the only thing the solver's output is trusted for. A miss is refused by
-//    name. Every fit prints its slack, the final row's summed estimate over the summed targets ("loose" above 1.5: fit
+//    name. Slack is the final row's unrounded fs sum over the summed targets ("loose" above 1.5: fit
 //    quality, not safety).
 //  - Before a sweep meets a device its plan passes the synthetic recovery check below (plan_recovery).
 //  - Calibrated only where every term's column varies across the points independently of the others (the fitted
@@ -112,7 +113,7 @@ inline constexpr std::uint64_t kMaxDisagreeingPercent = 5;
 inline constexpr std::uint64_t kDisagreeingMedianCeilingPs = 1'000'000'000;
 /// A point is printed as tight where the fitted row (before the headroom) is within this of its target.
 inline constexpr double kTightWithin = 0.005;
-/// A term whose rounding up to a whole picosecond (TermFit::rounding) adds more than this to its fit times the headroom
+/// A term whose rounding up to a whole femtosecond (TermFit::rounding) adds more than this to its fit times the headroom
 /// is a finding, printed by name for the coordinator before the row is offered; printed, never refused.
 inline constexpr double kRoundingFindingAbove = 0.05;
 
@@ -248,9 +249,9 @@ struct CalibrationSpec {
 /// One term of the fit.
 struct TermFit {
   std::string name;
-  double fitted_ps = 0;        // the envelope's optimum, before the headroom
-  std::uint64_t envelope_ps = 0;  // with the headroom, rounded up
-  /// The rounding factor: envelope_ps over fitted_ps x (1 + headroom), what the rounding up to a whole picosecond adds
+  double fitted_ps = 0;           // the envelope's optimum, before the headroom
+  std::uint64_t envelope_fs = 0;  // with the headroom, rounded up
+  /// The rounding factor: envelope_fs over 1000 x fitted_ps x (1 + headroom), what the rounding up to a whole femtosecond adds
   /// on top of the headroom, from the final row (0 for a term dropped as negligible); none where the term is unfitted or
   /// fits at 0. Printed on its term line, and above 1 + kRoundingFindingAbove as a finding.
   std::optional<double> rounding;
@@ -311,7 +312,7 @@ struct CostCalibration {
   /// Per pass over the sweep, the form of the single check that proved `single` there (OneDispatchRun where it holds
   /// both). A pass with None keeps the fixed and per-dispatch terms Provisional, named.
   std::map<std::uint32_t, SingleForm> single_forms;
-  /// The final row's summed charged estimate over the summed targets of the run points (evidence of fit quality, not
+  /// The final row's unrounded fs sum over the summed targets of the run points (evidence of fit quality, not
   /// of safety: above 1.5 the lines print "loose").
   double slack = 0;
   /// Per spec term, its column's least and largest value over the fitted points at one dispatch: a per-dispatch column
@@ -370,7 +371,7 @@ struct SyntheticSitting {
 struct TermRecovery {
   std::string name;
   double truth_ps = 0;
-  std::uint64_t final_ps = 0;
+  std::uint64_t final_fs = 0;
   double ratio = 0;   // final / truth (0 where the truth is 0)
   bool ok = false;    // final >= truth and final <= factor x truth (a 0 truth: final 0 too)
 };
