@@ -530,16 +530,6 @@ class AnimationBuilder(Animation):
                                           site=self.site, scene=compiler.core)
         super().emit(compiler, interval)
 
-    def _prepare(self) -> None:
-        """Under a lag, warns of a construct whose glyphs differ from Manim's among the
-        members the chain staggers (`_order`; `animation.reveal.warn_glyph_differences`).
-        Only a chain the author plays is prepared: one a recorded animation keeps for itself
-        is that animation's, which warns for it."""
-        super()._prepare()
-        from palladion.animation.reveal import warn_glyph_differences
-
-        warn_glyph_differences(self)
-
     # -- the changes (AD7) -------------------------------------------------------------------
     def changes(self) -> list[Change]:
         ordered = self.__dict__.get("_order", [])

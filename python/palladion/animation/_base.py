@@ -74,9 +74,9 @@ class HandOver:
             self._prepared = self._set_up()
         self._framed = framed
         if isinstance(self, Animation):  # a leaf's lag staggers its subjects' members
-            from .reveal import warn_glyph_differences
+            from .reveal import refuse_unrecorded_lag
 
-            warn_glyph_differences(self)
+            refuse_unrecorded_lag(self)
 
     def _set_up(self):
         """What `changes()` is written from, made at the hand-over; nothing by default."""

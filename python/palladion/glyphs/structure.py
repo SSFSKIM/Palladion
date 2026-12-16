@@ -141,9 +141,9 @@ class GlyphDifference:
 
 # The named differences of this module's docstring, one entry per construct (its source
 # as written, a control word not followed by a letter; a construct of two names shares
-# one): the one table that the parity test measures and that a lag over a typeset holding
-# one warns of (`differences_in`). A change to the glyph decomposition that removes a
-# difference edits its entry.
+# one): the one table that the parity test measures, found in a source by `differences_in`
+# (a lag over a typeset holding one staggers other glyphs than Manim's). A change to the
+# glyph decomposition that removes a difference edits its entry.
 GLYPH_DIFFERENCES = {
     r"\underbrace": GlyphDifference("count", {r"\underbrace{a+b}_{c}": None, r"\underbrace{x + y}_{n}": None},
                                     "a brace assembly"),

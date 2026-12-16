@@ -6,15 +6,14 @@ each member's progress `get_sub_alpha`, animation.py:364-391), and a `Text` or `
 no points of its own there (mobject.py:2492 filters `get_family`, mobject.py:2487-2490): its
 letters or glyphs are the members, a space none. This build walks one whose glyphs are not
 declared as one member, so a lagged animation that does not declare them is refused where
-the counts differ (`reveal.refuse_lagged_glyphs`); a typeset holding a construct whose glyphs
-differ from Manim's (`glyphs.structure.GLYPH_DIFFERENCES`) is warned of under any lag
-(`reveal.warn_glyph_differences`). The structures are composed (`text.tests.conftest.letters`,
+the counts differ (`reveal.refuse_lagged_glyphs`), and a lagged form that records no list
+of what its lag walks is refused over such a typeset (`reveal.refuse_unrecorded_lag`). The
+structures are composed (`text.tests.conftest.letters`,
 `tex.tests.conftest.fake_structure`): one glyph per letter or command, none for a space.
 """
 
 from __future__ import annotations
 
-import warnings
 
 import pytest
 
@@ -24,7 +23,6 @@ from palladion.ir import schema_fb as fb
 from palladion.mobject import using_measure_provider
 from palladion.timeline import Scene, Sequential, Wait
 
-from ..reveal import GlyphTimingWarning
 
 PID = fb.PropertyId
 
@@ -315,122 +313,7 @@ def test_a_warp_of_a_declared_typeset_of_several_glyphs_under_a_lag_is_refused(n
             scene.to_wire()
 
 
-# -- the named differences -------------------------------------------------------------------
-def _entries():
-    from palladion.glyphs.structure import GLYPH_DIFFERENCES
-
-    return [(c, next(iter(d.cases))) for c, d in GLYPH_DIFFERENCES.items()]
-
-
-def _end(lag, make, source):
-    """Each glyph's drawn fill opacity and visible end at the end of `make(eq, lag)`, and
-    the warnings it gives."""
-    eq = P.MathTex(source)
-    eq.declare_glyphs()
-    f = make(eq, lag)
-    f.key = "f"
-    scene = _scene(f, None)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        scene.to_wire()
-    glyphs = eq.family_members_with_points()
-    for i, m in enumerate(glyphs):
-        m.node.key = f"g{i}"
-    model, spans = _wire(scene)
-    end = 1 + round(f.run_time * 30)
-    state = [v for i in range(len(glyphs)) for v in (
-        _effective(model, model.node(f"g{i}"), PID.FillOpacity, end, spans),
-        model.value(model.node(f"g{i}"), PID.TrimEnd, end, spans, unset=(1.0,))[0])]
-    return state, [w for w in caught if issubclass(w.category, GlyphTimingWarning)]
-
-
-@pytest.mark.parametrize("animation", ["Write", "FadeIn"])
-@pytest.mark.parametrize("construct, source", _entries(), ids=[c for c, _ in _entries()])
-def test_each_named_difference_warns_under_a_lag_and_the_end_frame_is_the_unlagged_one(construct, source,
-                                                                                       animation) -> None:
-    """The release staggers its own glyphs of the construct (GLYPH_DIFFERENCES' entry, its
-    golden case typeset here), not as many or not in the order of this build's: the glyphs'
-    timing within the animation differs, which is warned of at the animation's line, and
-    every glyph keeps its end, so the end frame is the unlagged one."""
-    make = {"Write": lambda m, lag: P.Write(m, lag_ratio=lag),
-            "FadeIn": lambda m, lag: P.FadeIn(m, lag_ratio=lag)}[animation]
-    lagged, said = _end(0.3, make, source)
-    unlagged, quiet = _end(0, make, source)
-    assert lagged == pytest.approx(unlagged, abs=1e-12)
-    assert not quiet
-    assert said, f"{animation} of {source!r} gave no warning"
-    text = str(said[0].message)
-    assert text.startswith(f"{animation}(lag_ratio=0.3) staggers the glyphs of <MathTex>, which holds ")
-    from palladion.glyphs.structure import GLYPH_DIFFERENCES
-
-    names = [c for c, d in GLYPH_DIFFERENCES.items() if d is GLYPH_DIFFERENCES[construct]]  # \ne is \neq's
-    assert any(f"GLYPH_DIFFERENCES[{c!r}]" in str(w.message) for w in said for c in names)
-    assert text.endswith("so the timing of the glyphs within the animation differs from Manim's; its end frame is "
-                         "the same")
-    assert said[0].filename == __file__
-
-
-def test_the_warning_reaches_the_author_on_the_build_path(tmp_path, monkeypatch, capsys) -> None:
-    """`palladion build` (the runner) replays a warning that is not a generation warning
-    through `warnings.showwarning` at the author's line: a lagged fade of `\\vdots` (one
-    glyph here, three in the release) builds and says so."""
-    import inspect
-    import json
-    import sys
-
-    from palladion import runner
-    from palladion.runner.tests.test_builder_diagnostics import _lint_reply
-
-    monkeypatch.setattr(runner.Runner, "build", lambda self, wire, package: True)
-    monkeypatch.setattr(runner.Runner, "_job", _lint_reply)
-    monkeypatch.setattr(warnings, "showwarning",  # as Python shows a warning outside pytest
-                        lambda m, c, f, n, file=None, line=None: sys.stderr.write(warnings.formatwarning(m, c, f, n)))
-    (tmp_path / ".git").mkdir()
-    (tmp_path / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "lag"}))
-    s = Scene(fps=30)
-    line = inspect.currentframe().f_lineno + 1
-    s.timeline = P.FadeIn(P.MathTex(r"\vdots"), lag_ratio=0.5)
-    with warnings.catch_warnings():
-        warnings.simplefilter("default")  # Python's own filter for a script's warnings
-        status = runner.run(s, ["--out", str(tmp_path / "out")], script=tmp_path / "probe.py")
-    assert status == runner.EXIT_OK
-    err = capsys.readouterr().err
-    assert f"{__file__}:{line}: GlyphTimingWarning: FadeIn(lag_ratio=0.5) staggers the glyphs of <MathTex>, which " \
-           r"holds \vdots" in err
-
-
-# -- the members a lag walks: one list for the refusal and the warning ------------------------
-def _warned(scene: Scene, times: int = 1) -> list:
-    """The GlyphTimingWarnings of building `scene`'s wire `times` times."""
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        for _ in range(times):
-            scene.to_wire()
-    return [w for w in caught if issubclass(w.category, GlyphTimingWarning)]
-
-
-def _neq():
-    eq = P.MathTex(r"a \neq b")
-    eq.declare_glyphs()
-    return eq
-
-
-def test_rotating_staggers_nothing_so_it_warns_of_nothing() -> None:
-    """The release's `Rotating` turns the whole by its own alpha (rotation.py:109-119,
-    `interpolate_mobject` overridden): its `lag_ratio` staggers no member, so no glyph's
-    timing differs."""
-    eq = _neq()
-    assert not _warned(_scene(P.Rotating(eq, run_time=1.0, lag_ratio=0.5), eq))
-
-
-def test_a_text_that_spells_a_command_is_no_equation_and_is_not_warned_of() -> None:
-    """`GLYPH_DIFFERENCES` measures TeX's glyphs: a `Text` of the letters `\\neq` is
-    Pango's letters, one per character in the release (text_mobject.py:527-529), as here."""
-    t = P.Text(r"\neq", font_size=30)
-    t.declare_glyphs()
-    assert not _warned(_scene(P.FadeIn(t, lag_ratio=0.5), None))
-
-
+# -- the members a lag walks: recorded by each form, or refused ------------------------------
 def test_texts_of_spaces_alone_draw_nothing_on_either_side_and_build() -> None:
     """Two texts of spaces have no members in the release (mobject.py:2492) and draw
     nothing here: no member that draws takes another place."""
@@ -451,42 +334,57 @@ def test_a_lagged_warp_of_an_equations_part_is_refused_and_unlagged_builds() -> 
             scene.to_wire()
 
 
-@pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_a_lagged_chain_over_a_named_difference_warns_once(clock) -> None:
-    """`.animate(lag_ratio=...)` staggers the family its target copy has (animation.py:284
-    over `family_members_with_points`, mobject.py:2492): the glyphs of `a \\neq b`, whose
-    `\\neq` is a named difference. A chain is prepared at each hand-over (each build of the
-    wire, and again where a lens replays it): it warns once, under either frame clock."""
-    eq = _neq()
-    scene = Scene(fps=30, frame_clock=clock)
-    scene.add(eq)
-    scene.timeline = Sequential(Wait(1 / 30), eq.animate(lag_ratio=0.5, run_time=1.0).set_fill(P.RED), Wait(1 / 30))
-    said = _warned(scene, times=2)
-    assert len(said) == 1, [str(w.message) for w in said]
-    assert str(said[0].message).startswith(r".animate(lag_ratio=0.5) staggers the glyphs of <MathTex>, which "
-                                           r"holds \neq")
-    assert said[0].filename == __file__
+def _forms() -> list:
+    """Every lagged form class of the SDK's vocabulary."""
+    from palladion.timeline.animation import Animation
+
+    return sorted({v for v in vars(P).values() if isinstance(v, type) and issubclass(v, Animation)},
+                  key=lambda c: c.__name__)
 
 
-def test_a_construct_that_draws_no_glyph_is_found_by_the_whole_source() -> None:
-    """Negative space draws no glyph of its own, so no glyph's span overlaps it: walked
-    whole, an equation is read by its source (GLYPH_DIFFERENCES' golden case, typeset by
-    this build's typesetter); walked by one glyph beside other members, only that glyph's
-    span is read."""
-    from palladion.glyphs.structure import TypesetToolProvider, typeset_tool
+def test_the_forms_proved_to_stagger_nothing_are_named_with_the_releases_line() -> None:
+    """The allow-list of the fail-closed rule (`reveal.refuse_unrecorded_lag`): a form whose
+    release counterpart staggers nothing under a lag, each naming the release's line. Today
+    `Rotating` alone (rotation.py:109-119: `interpolate_mobject` turns the whole by its own
+    alpha)."""
+    allowed = {c.__name__: c.__dict__["_staggers_nothing"] for c in _forms() if "_staggers_nothing" in c.__dict__}
+    assert allowed == {"Rotating": "rotation.py:109-119"}
+    t = P.Text("ab", font_size=30)
+    _scene(P.Rotating(t, run_time=1.0, lag_ratio=0.5), t).to_wire()
 
-    if typeset_tool() is None:
-        pytest.skip("no pld-measure: build the release preset, or set PALLADION_TYPESET_TOOL")
-    with using_measure_provider(TypesetToolProvider()):
-        eq = P.MathTex(r"a\hspace{-.18em}B\hspace{-.76em}i")
-        eq.declare_glyphs()
-        said = _warned(_scene(P.FadeIn(eq, lag_ratio=0.5), None))
-        assert [w for w in said if r"which holds \hspace{-" in str(w.message)], [str(w.message) for w in said]
-        eq = P.MathTex(r"a\hspace{-.18em}B\hspace{-.76em}i")
-        eq.declare_glyphs()
-        sq = P.Square(side_length=0.3).next_to(eq, P.RIGHT)
-        scene = _scene(P.Homotopy(_homotopy, P.VGroup(eq[0][0], sq), lag_ratio=0.5), P.VGroup(eq, sq))
-        assert not _warned(scene)
+
+def test_a_lagged_form_that_records_no_members_is_refused_over_a_typeset() -> None:
+    """Fails closed: a lagged form that keeps no list of what its lag walks is refused where
+    its subject holds a typeset of several glyphs not declared (the release's members are its
+    letters, mobject.py:2492), and builds over members that are one on both sides."""
+    from palladion.animation._base import ManimAnimation
+
+    class Unrecorded(ManimAnimation):
+        def changes(self):
+            return []
+
+    t = _typeset("text")
+    with pytest.raises(NotImplementedError, match=r"^Unrecorded\(lag_ratio=0.5\) staggers the drawn members of "
+                                                  r"<Text> .*this build does not record which members Unrecorded's "
+                                                  r"lag walks"):
+        _scene(Unrecorded(t, lag_ratio=0.5), t).to_wire()
+    t = _typeset("text")
+    _scene(Unrecorded(t, lag_ratio=0), t).to_wire()
+    sq = P.Square()
+    _scene(Unrecorded(P.VGroup(sq, P.Circle()), lag_ratio=0.5), sq).to_wire()
+
+
+@pytest.mark.parametrize("kind", ["text", "tex"])
+def test_fade_transform_pieces_under_a_lag_over_a_typeset(kind) -> None:
+    """The release's `FadeTransform` and `FadeTransformPieces` stagger the family members
+    with points of the group of source and target (`get_all_families_zipped`,
+    transform.py:884-885, is `Animation`'s, animation.py:284): a text's letters. Its set-up
+    here keeps no list of what its lag walks (the fail-closed rule would refuse it over a
+    typeset walked as one member), and its set-up reads the pieces (`_ghosts` reads
+    `submobjects`, which declares a typeset's glyphs), so it walks the glyphs and builds."""
+    a, b = _typeset(kind), _typeset(kind, "cd").shift(P.RIGHT)
+    _scene(P.FadeTransformPieces(a, b, lag_ratio=0.5), a).to_wire()
+    assert a.glyphs_declared
 
 
 def test_an_escaped_backslash_is_no_command() -> None:

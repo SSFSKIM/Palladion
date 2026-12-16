@@ -113,6 +113,9 @@ class Rotating(_Turn):
     its progress, so a `lag_ratio` is kept and staggers nothing, and a
     `reverse_rate_function` is kept and reverses nothing."""
 
+    # the release's `Rotating.interpolate_mobject` turns the whole by its own alpha (rotation.py:109-119)
+    _staggers_nothing = "rotation.py:109-119"
+
     def __init__(self, mobject, angle: float = C.TAU, axis=C.OUT, about_point=None, about_edge=None, run_time=5,
                  rate_func=linear, **kwargs):
         super().__init__(mobject, angle, axis, about_point, about_edge, run_time=run_time, rate_func=rate_func,

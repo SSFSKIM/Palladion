@@ -110,7 +110,7 @@ def test_an_equations_glyphs_go_in_manims_order(tool, case) -> None:
 
 def test_each_named_difference_is_found_in_the_cases_that_measure_it() -> None:
     """Each entry of `GLYPH_DIFFERENCES` is found (`differences_in`, under one of its names)
-    in each of its cases, and each case is the golden's, so what a lag warns of is what this
+    in each of its cases, and each case is the golden's, so what the search finds is what this
     test measures."""
     from palladion.glyphs.structure import differences_in
 
