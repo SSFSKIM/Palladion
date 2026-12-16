@@ -19,7 +19,8 @@
 //       A contact sheet of n frames (12) spread over the scene, opened through a cache: D8's first
 //       two counts. What it realized of the resident slots against what its descriptions reference,
 //       and a second open of the same package (the same scene, no evaluator created, nothing
-//       realized). Exits non-zero when either count is off.
+//       realized). Exits non-zero when either count is off. Times the whole sheet from cold (N1's,
+//       first) and production's sheet of the same frames (parse, create, snapshot and frame_key).
 //   pld-scene record-form <package> [--frames a:b]
 //       A measurement for a proposal, no form of the description: the list hash in the leaf form
 //       against a group hashed over its records' encodings (record_form, below). Frames N1 refuses
@@ -32,7 +33,8 @@
 //       built Leaf4Hasher) over the package's last list and its frames' change pattern, and with
 //       --fill and --stroke over lists mixing record sizes and the three-block-count order. Each
 //       form is checked against the public hash before anything is timed.
-//   pld-scene cost <package> [--steps n] [--frames a:b] [--no-stretch | --production-only]
+//   pld-scene cost <package> [--steps n] [--frames a:b] [--order in|shuffled|random [--seed n]]
+//                  [--every-step] [--no-memo] [--no-stretch | --production-only]
 //       Production (snapshot, and snapshot with ir::frame_key) beside N1's describe over the same
 //       frames in one run, with N1's steps run and records made per frame; the overlay step's cost
 //       split (hash, list, walk) and its L2 groups hashed again; and the list hash's forms over the
@@ -46,8 +48,15 @@
 //       test decided K5.d's switch per frame, and --no-stretch tests every kept record on its own
 //       bound (WorkerOptions::stretch_bound off). cost also times a second worker's first frame,
 //       taken after the first worker's run. --production-only times production alone in a process that
-//       opens nothing of N1 (property 5's floor), and prints only that.
+//       opens nothing of N1 (property 5's floor), and prints only that. --order random is random access
+//       (the same frames asked of both sides); with --every-step and --no-memo it is the floor.
+//   pld-scene threads <package> [--steps n] [--threads 1,2,4,...] [--frames a:b]
+//       Frames a second as threads rise, production beside N1, everything made before the clock;
+//       each worker's memo counts (threads_cmd, below).
+//   pld-scene reruns <package> [--steps n] [--frames a:b]
+//       Per frame, the generator runs N1 makes (reruns_cmd, below).
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -55,6 +64,7 @@
 #include <numeric>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <blake3.h>
@@ -164,6 +174,32 @@ std::optional<std::vector<std::uint8_t>> read(const std::string& path) {
   auto bytes = ir::read_file(path, error);
   if (!bytes) std::fprintf(stderr, "pld-scene: %s: %s\n", path.c_str(), error.c_str());
   return bytes;
+}
+
+/// The frames a measurement asks, by --order: each of [first, last) once in order ("in", the
+/// default), each once shuffled ("shuffled"), or as many drawn at random ("random": random access,
+/// so a worker meets no previous instant to keep from). Seeded by --seed (1), so a row and its
+/// repetitions ask the same frames. Nothing for an order it does not know.
+std::optional<std::vector<std::int64_t>> frame_order(const Args& a, std::int64_t first, std::int64_t last) {
+  std::vector<std::int64_t> frames;
+  for (std::int64_t f = first; f < last; ++f) frames.push_back(f);
+  std::uint64_t state = std::stoull(a.get("--seed", "1"));
+  const auto next = [&] {  // splitmix64
+    std::uint64_t z = (state += 0x9e3779b97f4a7c15ull);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    return z ^ (z >> 31);
+  };
+  const std::string order = a.get("--order", "in");
+  if (order == "shuffled") {
+    for (std::size_t k = frames.size(); k > 1; --k) std::swap(frames[k - 1], frames[next() % k]);
+  } else if (order == "random") {
+    for (std::int64_t& f : frames) f = first + std::int64_t(next() % std::uint64_t(last - first));
+  } else if (order != "in") {
+    std::fprintf(stderr, "pld-scene: --order is in, shuffled or random, not %s\n", order.c_str());
+    return std::nullopt;
+  }
+  return frames;
 }
 
 int verify(const Args& a) {
@@ -369,7 +405,11 @@ int cost(const Args& a) {
   // --production-only: production alone, in a process that opens nothing of N1 (property 5's floor:
   // the same binary, nothing of N1's run beside it to disturb its caches); the same frames and loops.
   const bool production_only = a.has("--production-only");
-  const auto opened = production_only ? nullptr : scene::OpenedScene::open_file(a.pos[0], d);
+  // --every-step: every step treated as varying (D5's oracle mode); with --no-memo and --order random,
+  // the floor (every record and generated output made every frame).
+  scene::OpenOptions open_options;
+  open_options.every_step_varies = a.has("--every-step");
+  const auto opened = production_only ? nullptr : scene::OpenedScene::open_file(a.pos[0], d, open_options);
   if (!production_only && !opened) {
     std::fprintf(stderr, "pld-scene: %s", messages(d).c_str());
     return 1;
@@ -384,11 +424,15 @@ int cost(const Args& a) {
   const auto [first, last0] = frames_of(a);
   const std::int64_t duration = production_only ? prod->duration() : opened->duration();
   const std::int64_t last = last0 < 0 ? std::max(duration, first + 1) : last0;
-  const double frames = double(last - first);
+  const auto asked = frame_order(a, first, last);
+  if (!asked) return 2;
+  const std::vector<std::int64_t>& order = *asked;
+  if (order.empty()) return 2;
+  const double frames = double(order.size());
   const std::uint32_t steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
   std::uint64_t sink = 0, key_refused = 0, snapshot_refused = 0, written = 0, keyed = 0;
   double snapshot_ms = 0, keyed_ms = 0;  // over the frames production writes (and keys)
-  for (std::int64_t f = first; f < last; ++f) {
+  for (const std::int64_t f : order) {
     ir::Diagnostics x;
     const auto t0 = Clock::now();
     const auto s = prod->snapshot(f, steps, x);
@@ -401,7 +445,7 @@ int cost(const Args& a) {
     ++written;
     sink += s->size();
   }
-  for (std::int64_t f = first; f < last; ++f) {
+  for (const std::int64_t f : order) {
     ir::Diagnostics x;
     const auto t0 = Clock::now();
     const auto s = prod->snapshot(f, steps, x);
@@ -427,6 +471,7 @@ int cost(const Args& a) {
   }
   scene::WorkerOptions describing_options;
   describing_options.stretch_bound = !a.has("--no-stretch");
+  if (a.has("--no-memo")) describing_options.memo_entries = 0;
   scene::Worker w(opened, describing_options);
   scene::WorkerCounts switch_after;  // D19's switch counters, summed over the frames described after the first
   std::uint64_t described = 0, n1_refused = 0, steps_run = 0, records_made = 0, maps_kept = 0;
@@ -468,6 +513,7 @@ int cost(const Args& a) {
   scene::WorkerOptions timed_options;
   timed_options.time_steps = true;
   timed_options.stretch_bound = describing_options.stretch_bound;
+  timed_options.memo_entries = describing_options.memo_entries;
   scene::Worker tw(opened, timed_options);
   bool tw_first = true;
   const auto timed_frame = [&](std::int64_t f) {
@@ -558,20 +604,20 @@ int cost(const Args& a) {
     overlay_steps += desc->overlay.size();
     for (const auto& step : desc->overlay) draws += step->draws.size();
   };
-  for (std::int64_t f = first; f < last; ++f) {
-    if ((f - first) % 2 == 0) {
-      describing_frame(f);
-      timed_frame(f);
+  for (std::size_t i = 0; i < order.size(); ++i) {
+    if (i % 2 == 0) {
+      describing_frame(order[i]);
+      timed_frame(order[i]);
     } else {
-      timed_frame(f);
-      describing_frame(f);
+      timed_frame(order[i]);
+      describing_frame(order[i]);
     }
   }
   {
     // The list's own cost: every draw pointer of the last frame's overlay steps pushed into a new
     // list, as the walk pushes them.
     ir::Diagnostics x;
-    const auto desc = w.describe(last - 1, steps, x);
+    const auto desc = w.describe(order.back(), steps, x);
     if (desc && !desc->overlay.empty()) {
       const int reps = 20;
       const auto t0 = Clock::now();
@@ -845,7 +891,8 @@ int cost(const Args& a) {
               d19_worker_json(switch_after, described > 1 ? double(described - 1) : 0.0).c_str());
   const bool complete = n1_refused == 0 && snapshot_refused == 0 && key_refused == 0;
   std::printf(
-      "{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"ms_per_frame\": {\"snapshot\": %.4f, "
+      "{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"mode\": {\"order\": \"%s\", \"every_step\": %s, "
+      "\"memos\": %s}, \"ms_per_frame\": {\"snapshot\": %.4f, "
       "\"snapshot_and_frame_key\": %.4f, \"n1_describe\": %.4f, \"n1_first_frame\": %.4f, \"n1_after_first\": %.4f}, "
       "\"production_refused\": {\"snapshot\": %llu, \"frame_key\": %llu}, \"n1_refused\": %llu, "
       "\"frames_timed\": {\"snapshot\": %llu, \"snapshot_and_frame_key\": %llu, \"n1_describe\": %llu}, "
@@ -860,7 +907,8 @@ int cost(const Args& a) {
       "\"group_over_records_ms\": {\"records\": %zu, \"all_leaf_then_l2\": %.4f, \"all_groups_of_records\": %.4f, "
       "\"all_of_which_encode\": %.4f, \"one_leaf_then_l2\": %.4f, \"one_group_of_records\": %.4f, "
       "\"one_of_which_encode\": %.4f}, \"sink\": %llu}\n",
-      a.pos[0].c_str(), steps, frames, written ? snapshot_ms / double(written) : 0.0,
+      a.pos[0].c_str(), steps, frames, a.get("--order", "in").c_str(), open_options.every_step_varies ? "true" : "false",
+      describing_options.memo_entries ? "true" : "false", written ? snapshot_ms / double(written) : 0.0,
       keyed ? keyed_ms / double(keyed) : 0.0, described ? n1_ms / double(described) : 0.0, first_ms,
       described > 1 ? (n1_ms - first_ms) / double(described - 1) : 0.0,
       static_cast<unsigned long long>(snapshot_refused), static_cast<unsigned long long>(key_refused),
@@ -879,6 +927,260 @@ int cost(const Args& a) {
       records ? bare_ms * 1e6 / double(records) : 0.0, preimage_bytes, records, all_leaf_ms, all_group_ms,
       all_encode_ms, one_leaf_ms, one_group_ms, one_encode_ms, static_cast<unsigned long long>(sink % 7));
   return complete ? 0 : 1;
+}
+
+// -- threads, reruns: M4's thread scaling and a read-driven plot's runs -------------------------------
+
+std::string memo_json(const scene::MemoCounts& m) {
+  char buf[256];
+  std::snprintf(buf, sizeof buf, "{\"made\": %llu, \"hits\": %llu, \"misses\": %llu, \"evicted\": %llu}",
+                static_cast<unsigned long long>(m.made), static_cast<unsigned long long>(m.hits),
+                static_cast<unsigned long long>(m.misses), static_cast<unsigned long long>(m.evicted));
+  return buf;
+}
+
+/// Runs `body(lane)` on `lanes` threads released together once every one has started, and returns
+/// the wall time from the release to the last one's end (ms). Lane 0 runs on the calling thread.
+template <class Body>
+double released_together(std::uint32_t lanes, Body&& body) {
+  using Clock = std::chrono::steady_clock;
+  std::atomic<std::uint32_t> ready{0};
+  std::atomic<bool> go{false};
+  std::vector<Clock::time_point> ends(lanes);
+  const auto lane = [&](std::uint32_t k) {  // lanes 1 and up, each on a thread of its own
+    ready.fetch_add(1);
+    while (!go.load(std::memory_order_acquire)) std::this_thread::yield();
+    body(k);
+    ends[k] = Clock::now();
+  };
+  std::vector<std::thread> threads;
+  for (std::uint32_t k = 1; k < lanes; ++k) threads.emplace_back(lane, k);
+  while (ready.load() + 1 < lanes) std::this_thread::yield();
+  const auto t0 = Clock::now();
+  go.store(true, std::memory_order_release);
+  body(0);
+  ends[0] = Clock::now();
+  for (std::thread& t : threads) t.join();
+  return std::chrono::duration<double, std::milli>(*std::max_element(ends.begin(), ends.end()) - t0).count();
+}
+
+/// pld-scene threads <package> [--steps n] [--threads 1,2,4,...] [--frames a:b]: frames a second as
+/// threads rise (M4's thread rows; the composite's delegated unknown), production beside N1 in one
+/// run, the frames in order and dealt to the threads in contiguous blocks, as a render's chunks are.
+/// Everything a thread uses is made before the clock starts: production, an evaluator per thread
+/// (each over its own parse of the bytes); N1, the scene opened afresh for each thread count (so no
+/// count inherits resident records an earlier one realized) and a worker per thread on it, as a
+/// pool's are. The two sides alternate which goes first by thread count. Production's figure is
+/// snapshot with ir::frame_key, N1's describe. Per worker: its frames, scene copies, steps run and
+/// each memo's made, hits, misses and evictions. A frame refused on either side is counted and the
+/// run prints "complete": false and exits 1. Untimed figures from a steady clock.
+int threads_cmd(const Args& a) {
+  if (a.pos.empty()) return 2;
+  const auto bytes = read(a.pos[0]);
+  if (!bytes) return 1;
+  ir::Diagnostics d;
+  std::int64_t duration = 0;
+  {
+    auto c = ir::parse_container(*bytes, ir::Verify::Full, d);
+    if (!c) {
+      std::fprintf(stderr, "pld-scene: %s", messages(d).c_str());
+      return 1;
+    }
+    auto e = eval::SceneEvaluator::create(*c, d);
+    if (!e) {
+      std::fprintf(stderr, "pld-scene: %s", messages(d).c_str());
+      return 1;
+    }
+    duration = e->duration();
+  }
+  const auto [first, last0] = frames_of(a);
+  const std::int64_t last = last0 < 0 ? std::max(duration, first + 1) : last0;
+  if (last <= first) return 2;
+  const std::uint32_t steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
+  const std::uint32_t cores = std::max(1u, std::thread::hardware_concurrency());
+  std::vector<std::uint32_t> counts;
+  {
+    const std::string list = a.get("--threads", "");
+    if (list.empty()) {
+      for (std::uint32_t t = 1; t < cores; t *= 2) counts.push_back(t);
+      counts.push_back(cores);
+    } else {
+      for (std::size_t at = 0; at < list.size();) {
+        const std::size_t comma = std::min(list.find(',', at), list.size());
+        counts.push_back(std::uint32_t(std::stoul(list.substr(at, comma - at))));
+        at = comma + 1;
+      }
+    }
+  }
+  const std::int64_t n = last - first;
+  const auto block = [&](std::uint32_t lanes, std::uint32_t k) {
+    return std::pair<std::int64_t, std::int64_t>{first + n * k / lanes, first + n * (k + 1) / lanes};
+  };
+  std::printf("{\"package\": \"%s\", \"steps\": %u, \"frames\": %lld, \"cores\": %u, \"deal\": \"blocks\"}\n",
+              a.pos[0].c_str(), steps, static_cast<long long>(n), cores);
+  bool complete = true;
+  std::uint64_t sink = 0;
+  for (std::size_t ci = 0; ci < counts.size(); ++ci) {
+    const std::uint32_t lanes = counts[ci];
+    if (lanes == 0 || std::int64_t(lanes) > n) {
+      std::printf("{\"threads\": %u, \"skipped\": \"more threads than frames\"}\n", lanes);
+      continue;
+    }
+    // Production: an evaluator per thread over its own bytes, made before the clock.
+    struct Prod {
+      std::vector<std::uint8_t> bytes;
+      std::optional<ir::Container> c;
+      std::optional<eval::SceneEvaluator> e;
+      std::uint64_t refused = 0, frames = 0, sink = 0;
+    };
+    std::vector<std::unique_ptr<Prod>> prods;
+    for (std::uint32_t k = 0; k < lanes; ++k) {
+      auto p = std::make_unique<Prod>();
+      p->bytes = *bytes;
+      p->c = ir::parse_container(p->bytes, ir::Verify::Full, d);
+      if (!p->c) return 1;
+      p->e = eval::SceneEvaluator::create(*p->c, d);
+      if (!p->e) return 1;
+      prods.push_back(std::move(p));
+    }
+    // N1: the scene opened afresh, a worker per thread, made before the clock.
+    ir::Diagnostics od;
+    const auto opened = scene::OpenedScene::open(*bytes, od);
+    if (!opened) {
+      std::fprintf(stderr, "pld-scene: %s", messages(od).c_str());
+      return 1;
+    }
+    std::vector<scene::Worker> workers;
+    for (std::uint32_t k = 0; k < lanes; ++k) workers.emplace_back(opened);
+    std::vector<std::uint64_t> n1_refused(lanes, 0), n1_frames(lanes, 0), n1_sink(lanes, 0);
+    const auto run_prod = [&] {
+      return released_together(lanes, [&](std::uint32_t k) {
+        Prod& p = *prods[k];
+        const auto [b, e] = block(lanes, k);
+        for (std::int64_t f = b; f < e; ++f) {
+          ir::Diagnostics x;
+          const auto snap = p.e->snapshot(f, steps, x);
+          const auto key = snap ? ir::frame_key(std::span<const std::uint8_t>(*snap)) : std::nullopt;
+          if (!key) {
+            ++p.refused;
+            continue;
+          }
+          ++p.frames;
+          p.sink += key->bytes[0];
+        }
+      });
+    };
+    const auto run_n1 = [&] {
+      return released_together(lanes, [&](std::uint32_t k) {
+        const auto [b, e] = block(lanes, k);
+        for (std::int64_t f = b; f < e; ++f) {
+          ir::Diagnostics x;
+          const auto desc = workers[k].describe(f, steps, x);
+          if (!desc) {
+            ++n1_refused[k];
+            continue;
+          }
+          ++n1_frames[k];
+          n1_sink[k] += desc->digest.bytes[0];
+        }
+      });
+    };
+    double prod_ms = 0, n1_ms = 0;
+    const bool n1_first = ci % 2 == 1;
+    if (n1_first) {
+      n1_ms = run_n1();
+      prod_ms = run_prod();
+    } else {
+      prod_ms = run_prod();
+      n1_ms = run_n1();
+    }
+    std::uint64_t prod_refused = 0, refused = 0, prod_frames = 0, frames = 0;
+    for (const auto& p : prods) prod_refused += p->refused, prod_frames += p->frames, sink += p->sink;
+    for (std::uint32_t k = 0; k < lanes; ++k) refused += n1_refused[k], frames += n1_frames[k], sink += n1_sink[k];
+    const bool row_complete = prod_refused == 0 && refused == 0;
+    complete = complete && row_complete;
+    std::string per;
+    for (std::uint32_t k = 0; k < lanes; ++k) {
+      const scene::WorkerCounts c = workers[k].counts();
+      char buf[256];
+      std::snprintf(buf, sizeof buf, "%s{\"frames\": %llu, \"scene_copies\": %llu, \"steps_run\": %llu, ",
+                    k ? ", " : "", static_cast<unsigned long long>(n1_frames[k]),
+                    static_cast<unsigned long long>(c.scene_copies), static_cast<unsigned long long>(c.steps_run));
+      per += buf;
+      per += "\"geometry\": " + memo_json(c.geometry) + ", \"narrow\": " + memo_json(c.narrow) +
+             ", \"cut\": " + memo_json(c.cut) + ", \"lattice\": " + memo_json(c.lattice) + "}";
+    }
+    std::printf(
+        "{\"threads\": %u, \"first\": \"%s\", \"wall_ms\": {\"production\": %.3f, \"n1\": %.3f}, "
+        "\"frames_per_s\": {\"production\": %.1f, \"n1\": %.1f}, \"n1_over_production\": %.4f, "
+        "\"refused\": {\"production\": %llu, \"n1\": %llu}, \"frames_done\": {\"production\": %llu, \"n1\": %llu}, "
+        "\"complete\": %s,\n \"workers\": [%s]}\n",
+        lanes, n1_first ? "n1" : "production", prod_ms, n1_ms, prod_ms > 0 ? double(n) * 1e3 / prod_ms : 0.0,
+        n1_ms > 0 ? double(n) * 1e3 / n1_ms : 0.0, n1_ms > 0 ? prod_ms / n1_ms : 0.0,
+        static_cast<unsigned long long>(prod_refused), static_cast<unsigned long long>(refused),
+        static_cast<unsigned long long>(prod_frames), static_cast<unsigned long long>(frames),
+        row_complete ? "true" : "false", per.c_str());
+    std::fflush(stdout);
+  }
+  std::printf("{\"complete\": %s, \"sink\": %llu}\n", complete ? "true" : "false",
+              static_cast<unsigned long long>(sink % 7));
+  return complete ? 0 : 1;
+}
+
+/// pld-scene reruns <package> [--steps n] [--frames a:b]: per frame in order on one worker, what its
+/// generators ran (M4's row from C3: the frames a read-driven plot runs again): the geometry memo's
+/// outputs made (a generator run), hits and misses, and the evaluation steps run, for every frame
+/// where any is non-zero; then the frames with a generator run, as ranges. Production runs every
+/// generated node's step on every frame it evaluates the node; this counts N1's. Untimed; a refused
+/// frame is counted, and with one the run prints "complete": false and exits 1.
+int reruns_cmd(const Args& a) {
+  if (a.pos.empty()) return 2;
+  ir::Diagnostics d;
+  const auto opened = scene::OpenedScene::open_file(a.pos[0], d);
+  if (!opened) {
+    std::fprintf(stderr, "pld-scene: %s", messages(d).c_str());
+    return 1;
+  }
+  const auto [first, last0] = frames_of(a);
+  const std::int64_t last = last0 < 0 ? std::max(opened->duration(), first + 1) : last0;
+  const std::uint32_t steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
+  scene::Worker w(opened);
+  std::uint64_t refused = 0, ran_frames = 0, made = 0, hits = 0, misses = 0;
+  std::vector<std::pair<std::int64_t, std::int64_t>> ranges;  // frames with a generator run, [a, b]
+  std::printf("{\"package\": \"%s\", \"steps\": %u, \"memo_nodes\": %u, \"per_frame\": [", a.pos[0].c_str(), steps,
+              opened->counts().memo_nodes);
+  bool comma = false;
+  for (std::int64_t f = first; f < last; ++f) {
+    const scene::WorkerCounts b = w.counts();
+    ir::Diagnostics x;
+    if (!w.describe(f, steps, x)) ++refused;
+    const scene::WorkerCounts e = w.counts();
+    const std::uint64_t dm = e.geometry.made - b.geometry.made, dh = e.geometry.hits - b.geometry.hits,
+                        dx = e.geometry.misses - b.geometry.misses, ds = e.steps_run - b.steps_run;
+    made += dm, hits += dh, misses += dx;
+    if (dm) {
+      ++ran_frames;
+      if (!ranges.empty() && ranges.back().second == f - 1) ranges.back().second = f;
+      else ranges.push_back({f, f});
+    }
+    if (dm || dh || dx) {
+      std::printf("%s\n {\"frame\": %lld, \"made\": %llu, \"hits\": %llu, \"misses\": %llu, \"steps_run\": %llu}",
+                  comma ? "," : "", static_cast<long long>(f), static_cast<unsigned long long>(dm),
+                  static_cast<unsigned long long>(dh), static_cast<unsigned long long>(dx),
+                  static_cast<unsigned long long>(ds));
+      comma = true;
+    }
+  }
+  std::string r;
+  for (const auto& [x, y] : ranges)
+    r += (r.empty() ? "" : ", ") + ("[" + std::to_string(x) + ", " + std::to_string(y) + "]");
+  std::printf("],\n \"frames\": %lld, \"frames_with_a_generator_run\": %llu, \"generator_runs\": %llu, "
+              "\"memo_hits\": %llu, \"memo_misses\": %llu, \"ranges\": [%s], \"refused\": %llu, \"complete\": %s}\n",
+              static_cast<long long>(last - first), static_cast<unsigned long long>(ran_frames),
+              static_cast<unsigned long long>(made), static_cast<unsigned long long>(hits),
+              static_cast<unsigned long long>(misses), r.c_str(), static_cast<unsigned long long>(refused),
+              refused ? "false" : "true");
+  return refused ? 1 : 0;
 }
 
 // -- record-form: a measurement for a proposal, no form of the description ---------------------------
@@ -1091,11 +1393,36 @@ int sheet(const Args& a) {
   const auto bytes = read(a.pos[0]);
   if (!bytes) return 1;
   ir::Diagnostics d;
-  const auto r = scene::contact_sheet(*bytes, std::uint32_t(std::stoul(a.get("--count", "12"))),
-                                      std::uint32_t(std::stoul(a.get("--steps", "1"))), d);
+  using Clock = std::chrono::steady_clock;
+  const auto msf = [](Clock::time_point t0) { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
+  const std::uint32_t steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
+  // N1's sheet first, from cold in this process: its whole call (the open, the frames, the second open).
+  const auto t_n1 = Clock::now();
+  const auto r = scene::contact_sheet(*bytes, std::uint32_t(std::stoul(a.get("--count", "12"))), steps, d);
+  const double n1_sheet_ms = msf(t_n1);
   if (!r) {
     std::fprintf(stderr, "pld-scene: %s: %s", a.pos[0].c_str(), messages(d).c_str());
     return 1;
+  }
+  // Production's sheet of the same frames, after N1's (so any warmth of the process is production's):
+  // parse_container(Verify::Full), SceneEvaluator::create, then snapshot and ir::frame_key per frame.
+  double prod_sheet_ms = 0;
+  std::uint64_t prod_refused = 0, sink = 0;
+  {
+    const auto t0 = Clock::now();
+    const std::vector<std::uint8_t> copy(*bytes);
+    ir::Diagnostics pd;
+    auto c = ir::parse_container(copy, ir::Verify::Full, pd);
+    auto e = c ? eval::SceneEvaluator::create(*c, pd) : std::nullopt;
+    if (!e) return 1;
+    for (const std::int64_t f : r->frames) {
+      ir::Diagnostics x;
+      const auto snap = e->snapshot(f, steps, x);
+      const auto key = snap ? ir::frame_key(std::span<const std::uint8_t>(*snap)) : std::nullopt;
+      if (!key) ++prod_refused;
+      else sink += key->bytes[0];
+    }
+    prod_sheet_ms = msf(t0);
   }
   const scene::OpenStages& s = r->stages;
   for (const auto& [f, why] : r->refused) std::fprintf(stderr, "pld-scene: frame %lld refused:\n%s", (long long)f, why.c_str());
@@ -1105,14 +1432,16 @@ int sheet(const Args& a) {
       " \"second_open\": {\"same_scene\": %s, \"evaluators_created\": %llu, \"realized\": %llu, "
       "\"verify_ms\": %.3f},\n"
       " \"first_open_ms\": {\"verify\": %.3f, \"create\": %.3f, \"analysis\": %.3f, \"resident\": %.3f, "
-      "\"records\": %.3f},\n \"ok\": %s}\n",
+      "\"records\": %.3f},\n \"sheet_ms\": {\"n1\": %.3f, \"production\": %.3f}, \"production_refused\": %llu, "
+      "\"sink\": %llu, \"ok\": %s}\n",
       a.pos[0].c_str(), r->frames.size(), static_cast<unsigned long long>(r->described),
       static_cast<unsigned long long>(r->realized_draws), static_cast<unsigned long long>(r->referenced_draws),
       static_cast<unsigned long long>(r->realized_paths), static_cast<unsigned long long>(r->referenced_paths),
       r->same_scene ? "true" : "false", static_cast<unsigned long long>(r->opened_again),
       static_cast<unsigned long long>(r->realized_again), r->second_verify_ms, s.verify_ms, s.create_ms, s.analysis_ms,
-      s.resident_ms, s.records_ms, r->ok() ? "true" : "false");
-  return r->ok() ? 0 : 1;
+      s.resident_ms, s.records_ms, n1_sheet_ms, prod_sheet_ms, static_cast<unsigned long long>(prod_refused),
+      static_cast<unsigned long long>(sink % 7), r->ok() ? "true" : "false");
+  return r->ok() && prod_refused == 0 ? 0 : 1;
 }
 
 // -- leaf-table: D18's table in the record's second version (a measurement, no form) ---------------
@@ -1636,7 +1965,7 @@ int view_forms(const Args& a) {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|record-form|leaf-table|view-forms ...\n");
+    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|reruns|record-form|leaf-table|view-forms ...\n");
     return 2;
   }
   const std::string cmd = argv[1];
@@ -1653,9 +1982,11 @@ int main(int argc, char** argv) {
   else if (cmd == "open") rc = open_table(a);
   else if (cmd == "sheet") rc = sheet(a);
   else if (cmd == "cost") rc = cost(a);
+  else if (cmd == "threads") rc = threads_cmd(a);
+  else if (cmd == "reruns") rc = reruns_cmd(a);
   else if (cmd == "record-form") rc = record_form(a);
   else if (cmd == "leaf-table") rc = leaf_table_cmd(a);
   else if (cmd == "view-forms") rc = view_forms(a);
-  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|record-form|leaf-table|view-forms <package> ...\n");
+  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|reruns|record-form|leaf-table|view-forms <package> ...\n");
   return rc;
 }
