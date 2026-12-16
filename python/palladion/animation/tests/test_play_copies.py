@@ -417,6 +417,8 @@ def test_the_remedy_of_a_stopped_follow_with_a_later_play_on_its_object(pld_ir, 
     want = release()["stopped_remedy_later_play"]["each"]  # the two plays' middles, then after the second
     for k, w in zip((MID, FPS + MID, 2 * FPS), want, strict=True):
         assert probe(ev, "sq", k)[:2] == pytest.approx(w[:2], abs=1e-6), k
+    for k in range(FPS, 2 * FPS):  # one hold over the dot's move and the square's own play
+        assert probe(ev, "sq", k)[:2] == pytest.approx(want[0][:2], abs=1e-6), k
 
 
 # -- a number that follows a value (Manim's `add_updater(lambda m: m.set_value(...))`) ------------

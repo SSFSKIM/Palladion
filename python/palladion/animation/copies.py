@@ -506,6 +506,18 @@ def resolve(compiler, item) -> list:
     return [b for b in replay(compiler).births if id(b.play) in leaves and b.reads]
 
 
+def _items(item) -> list:
+    """`item` and every item it holds, as played."""
+    from palladion.timeline.animation import played
+
+    out, stack = [], [item]
+    while stack:
+        x = played(stack.pop())
+        out.append(x)
+        stack.extend((*getattr(x, "items", ()), *getattr(x, "animations", ())))
+    return out
+
+
 def _leaves(item) -> set:
     from palladion.timeline.animation import played
 
@@ -681,16 +693,19 @@ def hold(compiler, handles) -> None:
     suspension, where no animation in the span writes it. Where the span is a play that
     suspends the carrier itself, the compile's freeze holds what the play does not write,
     points excepted, which are held here. Where the span holds such a play and other time too,
-    the hold is over the whole span, and the freeze's hold over the play starts from its
-    value."""
+    the hold is over the whole span, and the freeze leaves the play to it
+    (`Compiler.hold_over`)."""
     if not _carriers(compiler, handles):
         return
-    for node, prop, s0, s1, site in _held(compiler, handles):
+    for node, prop, s0, s1, site, over in _held(compiler, handles):
+        for item in over:  # the span's plays that suspend the carrier: this hold is theirs too
+            compiler.hold_over(node, prop, item)
         _write_hold(compiler, node, prop, s0, s1, site)
 
 
 def _held(compiler, handles) -> list:
-    """`(node, prop, start point, end point, site)` for each hold."""
+    """`(node, prop, start point, end point, site, items the freeze leaves to it)` for each
+    hold: of a mixed span, every item of its plays that suspend the carrier."""
     from palladion.timeline.compile import _follows
 
     from .schedule import END, _Clock, _Pt
@@ -739,7 +754,8 @@ def _held(compiler, handles) -> list:
                         continue  # the play's own clip shows, from the value at its start
                     if prop != "geometry" and len(playing) == len(inside):
                         continue  # the freeze holds it over the play, which is the whole span
-                    out.append((node, prop, s0, s1, site))
+                    over = [] if prop == "geometry" else [y for k in playing for y in _items(k)]
+                    out.append((node, prop, s0, s1, site, over))
     return out
 
 
