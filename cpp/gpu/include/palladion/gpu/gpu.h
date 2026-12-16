@@ -583,23 +583,25 @@ public:
 // time, never by a count of submissions), it frees what is retired and trims the pools to a floor of 16 MiB of idle
 // memory each (the most recently used stays), so a burst's surplus is not released into the frames that follow it.
 // At the bound an admission takes an idle chunk of its kind that is larger, else it waits for room as for any budget.
-// A refusal (by the pool's bound or by the device: a frame's chunk, a resident range or its staging, a product, a
-// surface) frees nothing on the refused thread: it marks pressure, the reclaim step frees idle chunks and staging,
-// each such free counted, and the room it makes wakes every waiter. A device with no reclaim thread makes progress by
+// A refusal frees nothing on the refused thread: it marks pressure, the reclaim step frees idle memory, each such free
+// counted, and the room it makes wakes every waiter. A device with no reclaim thread makes progress by
 // Device::reclaim, which its owner calls when an admission says "wait" and none of its frames is in flight.
-// A pressure mark is set only where freeing idle memory could change the refused answer. A refusal at the bound is
-// pressure, held until a reclaim frees idle memory under it; that reclaim is not held by the idle floor (16 MiB). The
-// bound's refusals and waits mark their root whether or not anything is idle at that moment: an admission's, a
+// A pressure mark is set only where freeing idle memory under that root could change the refused answer. A refusal at
+// the bound is pressure, held until a reclaim frees idle memory under it; that reclaim is not held by the idle floor
+// (16 MiB), and it frees that root's idle chunks only (idle staging and kept ranges are no pool's, and lift no bound).
+// The bound's refusals and waits mark their root whether or not anything is idle at that moment: an admission's, a
 // record-time placement's, a growth's whose bytes do not fit under the root's pool bound (Frame::grow told Waiting, and
-// while it waits), a pool held over a lowered limit (Budget::setLimit), and a staged copy's refused by the resident
-// budget's limit (the resident root). Neither a reclaim that freed nothing, nor a release, nor an admission told to
-// wait again clears it: the next reclaim step with idle chunks under that root is a pressure step for it, frees them
-// all (Reclaimed::pressure), and clears it, as does a chunk made fresh under that root (an admission's or a
-// placement's: the bound did not refuse it).
+// while it waits), and a pool held over a lowered limit (Budget::setLimit). A refusal by a budget's limit marks
+// nothing (a staged copy's by the resident budget's among them): idle chunks are not in Budget::used(), so no reclaim
+// changes that answer, and its wait is on the room its ticket names. Neither a reclaim that freed nothing, nor a
+// release, nor an admission told to wait again clears the mark: the next reclaim step with idle chunks under that root
+// is a pressure step for it (Reclaimed::pressure), which frees them all and clears it, as does a chunk made fresh under
+// that root (an admission's or a placement's: the bound did not refuse it).
 // The device's own refusals (a chunk, a range, a product, a surface, a staged copy's memory) mark pressure on every
-// pool, spent by the next step. A held mark with nothing idle under its root runs no step; a chunk going idle under it
-// wakes the reclaim thread. Its cost when stale (the room came back another way): one step that frees the root's idle
-// chunks, which the frames that follow make again.
+// pool, which frees every pool's idle chunks and the idle staging and kept ranges, spent by the next step. A held mark
+// with nothing idle under its root runs no step; a chunk going idle under it wakes the reclaim thread. Its cost when
+// stale (the room came back another way): one step that frees the root's idle chunks, which the frames that follow make
+// again.
 // This is what bounds depth in flight on a slow GPU: a frame that does not fit waits.
 //
 // Inside a frame, a recording's slots take the frame's memory, each its own: the layer never puts two slots of a graph
@@ -640,7 +642,9 @@ public:
     virtual uint64_t reserved() const = 0;
     virtual uint64_t used() const = 0;
     // The bytes of the chunks lent to the frame now, against reserved(): more where the pool lent a larger idle chunk
-    // at its bound than the frame's charge for it (Release, above); 0 once the frame has finished.
+    // at its bound than the frame's charge for it (Release, above); 0 once the frame has finished. This is the figure
+    // the frame loop needs for what a job holds of the pool: the chunks themselves, where reserved() is what its budget
+    // charged.
     virtual uint64_t held() const = 0;
     // The CPU pointer of the frame's stream region under `key`, of at least `bytes`, before or after a graph names it.
     // A Stream slot binds to the region of its key in every graph of the frame, with no kept and no carried, and a

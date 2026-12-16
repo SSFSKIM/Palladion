@@ -5613,7 +5613,6 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
         const uint64_t charge = charges::staging(r->bytes_);
         if (!resident_->fits(charge)) {  // refused: no bytes, and the range stays Allocated
             s->ticket_ = creationTicket(resident_.get(), charge, Why::Budget, sampleLocked(resident_.get()));
-            notePressure(resident_.get());  // refused by the resident root's limit, which bounds its pool
             return s;
         }
         resident_->charge(charge);  // a reservation: made outside the lock, then kept or rolled back

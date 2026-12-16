@@ -5124,7 +5124,10 @@ TEST(FramePool, AGrowthThatWaitsPastTheBoundWithNothingIdleMarksPressure) {
     two.frame->release();
 }
 
-TEST(FramePool, AStagedCopyRefusedByTheResidentLimitMarksItsRootsPressure) {
+// A staged copy refused by the resident budget's limit sets no mark: idle chunks are not in Budget::used(), so no
+// reclaim could change that answer (its wait is on the credit its ticket names). The root's idle chunk then stays
+// under the floor.
+TEST(FramePool, AStagedCopyRefusedByTheResidentBudgetSetsNoMark) {
     Fixture f;  // a resident budget of 64 KiB
     auto range = f.d().allocate(f.d().residentBudget(), 32 * KiB, "big");
     ASSERT_EQ(range->state(), RangeState::Allocated);
@@ -5135,7 +5138,12 @@ TEST(FramePool, AStagedCopyRefusedByTheResidentLimitMarksItsRootsPressure) {
     auto st = f.d().stage(range);
     ASSERT_TRUE(st->bytes().empty()) << "the copy's 32 KiB do not fit beside 48 KiB charged";
     st.reset();
-    expectHeldMark(f, [&] { a.frame->release(); }, 16 * KiB, FrameKind::Scratch, "staging");
+    a.frame->release();
+    const Reclaimed rec = f.d().reclaim();
+    EXPECT_TRUE(rec);
+    EXPECT_FALSE(rec.pressure) << "a budget refusal marked the resident root";
+    EXPECT_EQ(rec.freed(), 0u);
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, 0u);
 }
 
 // The reclaim thread acts on a held mark only when something is idle under its root: a mark with nothing idle makes
