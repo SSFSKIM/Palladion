@@ -268,3 +268,80 @@ fixture. Charge demux opens, codec resets and seeking per part separately
 from process starts. A matched comparison needs independent cold jobs on
 the same production loop through process close and remux, not a time
 comparison between this serial diagnostic and a parallel hardware sink.
+
+### Share stationary transparency, not the resolved opening
+
+The CPU study at `e9b084939:cpp/render/view3d/tests/shutter/README.md`
+found 17.8% active pixels but 83.5% active triangle/tile references at
+4K on the fixed-camera Movers test. A full opening followed by a sparse
+shutter pass bills some geometry twice. An independent experiment at
+`bb4edbfbc` instead used precomputed synthetic spans, a static sorted
+prefix, and per-step movers. NVIDIA L4 validated the 13 submissions
+including short allocation and retry; the 320×180 Movers input reserved
+19,111,936 bytes either way, 44 vs 49 passes. This is not the actual
+raster, lighting, glyphs or product graph.
+
+**Actual view producer trial.** Keep opaque raster fresh (including the
+stationary meshes). A separate graph data product captures the fixed
+transparent draws and fixed card batch, *including hidden samples*,
+before any opaque tests. The view imports head/count words by copy and
+prepends its movers. Tagged links distinguish the two read-only node
+pools; no whole-pool copies. Both shallow and deep resolution reject
+retained samples against the current opaque depth and draw tie before
+folding. The original draw and sub-element numbers survive. Opening IDs
+come from the first merged view. Compare every prepared step, not just
+endpoints; include lighting, camera, card depth planes and glyph maps.
+Only for today's fixed four-sample, local direct-light path. No proof
+for global shadow queries, changing sample locations or temporal history.
+
+Private `b891c133a`, validated software Vulkan (Mesa 25.3.6), W3d Movers position 17 at
+320×180, all nine cards, no overlay, AgX, eight explicit steps. Both
+schedules compare the whole linear output bitwise, packed bytes and
+opening picks against fresh within the executor. For a separate fit
+comparison each arm sizes its links from its own prior high-water mark
+on this very frame. These are optimistic **link** sizes, not a forecast;
+the other pools still use the same generous control sizes.
+
+| One successful picture | Fresh | Shared |
+|---|---:|---:|
+| Triangles submitted including glyphs | 7,948,224 | 3,365,044 |
+| Draws submitted | 112 | 70 |
+| View stream uploads, bytes | 515,964 | 211,312 |
+| Granted 32-byte links | 1,393,721 | 104,183 + 600,383 |
+| Peak links provisioned, fitted | 174,386 | 104,183 + 75,268 |
+| Tail tickets | 67,754 | 69,997 |
+| Stored frame reservation, fitted, bytes | 58,121,728 | 58,443,776 |
+| Recycled frame reservation, fitted, bytes | 22,640,128 | 22,962,176 |
+
+The eight copies of heads and counts move 3,686,400 bytes of payload
+instead of clearing scratch, and static visibility is re-tested at each
+step. The extra 322,048 bytes of fitted reservation are small only at
+this extent; reserving the same oversized pool twice instead raises
+recycled reservation from 46,550,784 to 76,201,984 bytes. Neither a
+timing result nor a production setting. Test closing a file before
+selecting this over plain redraw.
+
+**Adversarial checks.** The first capture used requested rather than
+granted per-pixel counts. A deliberately short capture would enqueue
+tails without heads in all eight consumers; their own bump headers
+couldn't suppress those dispatches. Only successful allocations seed
+the counts now. The capture's guarded bump still reports full demand.
+One-record capture pools retried at 104,183 links for Movers and
+10,290 for the small tie test on this executor. Each retry issued the
+entire capture and eight steps again before exposing colour or IDs. A
+separate fixed stack of 4,097 hidden layers couldn't be consumed without
+exceeding the raw walk limit, even though no layer reaches the ordinary
+list. Discard the whole trial and draw fresh once, never truncate. Both
+the terminal signal and the fresh result were required. This fallback is
+in the private test driver only. A production route would also need
+admission and retry policy for other limits and no cross-job publication
+of the scratch edge.
+
+The 14×14 analytical checks put a moving white layer in front at opening
+only, and a green wall between coplanar red and blue layers by draw order.
+The wall moves at just step 3, exposing the earlier draw(s). One and 48
+rear layers exercise different tail routes and the small dispatch grid.
+The CPU eligibility test separately rejects changes to lighting, glyph
+maps, card depth planes and meshes at a middle step. Trace controls inject
+pool demands, not pixels. The view uploader skips unneeded card payload:
+N3's four-byte placeholder for a zero-size slot cannot hold that batch.
