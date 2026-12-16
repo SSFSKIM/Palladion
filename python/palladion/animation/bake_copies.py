@@ -10,6 +10,9 @@ interpolation, though target_mobject's updater has observable side effects too.
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import dataclass
+
+import numpy as np
 
 from palladion.core import Node
 from palladion.mobject.copying import copy_handle
@@ -49,23 +52,49 @@ def refused(item, why):
         "This changes the picture when the updater would move or repaint the object during the play.")
 
 
+@dataclass(frozen=True)
+class Endpoints:
+    """The translation at each end of a no-lag fixed-family transform.
+
+    Both halves of a fade are relative to the original pose. CE's faded
+    copy moves first and then scales about its new centre, so the shift
+    itself is not scaled.
+    """
+
+    offset: tuple
+    scale: float = 1.0
+    entering: bool = False
+
+    def pair(self, current, center):
+        moved = tuple(c + self.scale * (x - c) + d
+                      for x, c, d in zip(current, center, self.offset, strict=True))
+        return (moved, current) if self.entering else (current, moved)
+
+
 class Transform:
     """Per-role working values, in the coordinate space of the original nodes."""
 
-    def __init__(self, loop, item, offset):
+    def __init__(self, loop, item, endpoints):
         self.loop, self.item = loop, item
         self.source = loop.working
         self.roles = {}
         self.nodes = [h.node for h in item.mobject.get_family() if h.node is not None]
         self.start = {}
         self.end = {}
+        self.original = {}
+        center = (0., 0., 0.)
+        if endpoints.scale != 1:
+            # A moving centre needs an ordered read, not the authored box.
+            if any((id(n), "translation") in self.source.values for n in self.nodes):
+                raise refused(item, "the centre of a scaled fade has already moved")
+            center = np.asarray(item.mobject.get_center(), dtype=float)
         for node in self.nodes:
             key = id(node), "translation"
             current = self.source.values.get(key)
             if current is None:
                 current = node.base("translation")
-            self.start[node] = tuple(float(x) for x in current)
-            self.end[node] = tuple(x + d for x, d in zip(self.start[node], offset, strict=True))
+            value = self.original[node] = tuple(float(x) for x in current)
+            self.start[node], self.end[node] = endpoints.pair(value, center)
 
     def make(self, role):
         if role in self.roles:

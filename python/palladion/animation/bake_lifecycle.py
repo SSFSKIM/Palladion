@@ -18,7 +18,7 @@ from palladion.timeline.animation import Parallel, Sequential, Wait
 from palladion.timeline.composition import AnimationGroup
 
 from . import bake, calls
-from .bake_copies import Transform, refused
+from .bake_copies import Endpoints, Transform, refused
 from .fading import FadeIn, FadeOut
 from .updaters import UpdaterRefused, _UpdaterItem, _events, _takes_dt
 
@@ -86,7 +86,7 @@ class _Clock:
         return b - a
 
 
-def _shift(item):
+def _endpoints(item):
     """A translation is affine in the points, so blending the two *translations*
     is exact, including when an updater on a copy adds its own translation."""
     if item.lag_ratio:
@@ -100,10 +100,15 @@ def _shift(item):
                 if any(type(x) not in (float, int, np.float64, np.int64) for x in v):
                     return None
                 shift += v
-        return tuple(shift)
-    if type(item) in (FadeIn, FadeOut) and item.shift_vector is None and not item.point_target \
-            and type(item.scale_factor) in (int, float) and item.scale_factor == 1:
-        return (0., 0., 0.)
+        return Endpoints(tuple(shift))
+    if type(item) in (FadeIn, FadeOut) and not item.point_target and not item.reverse_rate_function \
+            and type(item.scale_factor) in (int, float) and item.scale_factor > 0:
+        vector = item.shift_vector
+        if vector is None:
+            vector = (0., 0., 0.)
+        if len(vector) == 3 and all(type(x) in (float, int, np.float64, np.int64) for x in vector):
+            entering = type(item) is FadeIn
+            return Endpoints(tuple(-x if entering else x for x in vector), item.scale_factor, entering)
     return None
 
 
@@ -124,13 +129,13 @@ def record(compiler, plan):
         if type(it) is Parallel and compiler.frame_clock == "manim":
             for a in it.items:
                 if type(a) in (AnimationBuilder, FadeIn, FadeOut):
-                    offset = _shift(a)
+                    offset = _endpoints(a)
                     if offset is not None:
                         moves[a] = offset
             continue
         if type(it) not in (AnimationBuilder, FadeIn, FadeOut) or it.length[0] != "fixed" or it.run_time <= 0:
             return _External(compiler, plan).run()
-        offset = _shift(it)
+        offset = _endpoints(it)
         if offset is None:
             return _External(compiler, plan).run()
         moves[it] = offset
@@ -204,8 +209,8 @@ class _External(bake._Loop):
             plays = [(a, b, it) for a, b, it, ids in self.plays if a <= k <= b and key[0] in ids]
             if len(plays) == 1 and key[1] in ("translation", "rotation", "angle", "scale"):
                 a, b, item = plays[0]
-                if type(item) in (FadeIn, FadeOut) and _shift(item) == (0., 0., 0.) and \
-                        self.compiler.root_child(item) is item and not node.clips(key[1]):
+                if type(item) in (FadeIn, FadeOut) and item.shift_vector is None and not item.point_target and \
+                        type(item.scale_factor) in (float, int) and item.scale_factor == 1 and not node.clips(key[1]):
                     current = self.working._read(node, key[1])
                     if current is not None:
                         self.snapshots[key] = node, current, b
@@ -270,7 +275,7 @@ class _Loop(bake._Loop):
                 t = self.transforms[e.item] = Transform(self, e.item, self.moves[e.item])
                 # The ending track's endpoint feeds the next play. It must
                 # not contain progress(0) of the *new* play (possibly nonzero).
-                for node, value in t.start.items():
+                for node, value in t.original.items():
                     self.left[id(node), "translation", k] = value
                 if e.item in self.copied:
                     for _, role, _ in self._roles(e.item):
