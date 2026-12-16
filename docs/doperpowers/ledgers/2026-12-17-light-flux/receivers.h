@@ -215,9 +215,12 @@ void scatter(const Scene& m,const Indexed& topo,const Wave& wave,const Lamp& lam
         }
     }
 }
-int irregular(bool broken) {
+#include "chart.h"
+int irregular(bool broken,bool shifted,bool depth) {
     auto draws=model::scene();
     Wave wave(draws.front().mesh);
+    array<Chart,2> chart{Chart(wave,Lamp(0)),Chart(wave,Lamp(1))};
+    if(shifted)cout<<"chart bytes per lamp "<<sizeof(Chart)<<"\n";
     auto ribbon=model::grid(1,1,[](int,int,double u,double v,model::V3& p,model::V3& n){
         p={-2.8+5.6*u,-1.5+3.2*v,.1+2.8*u};n={-.5,0,1};
     });
@@ -229,6 +232,7 @@ int irregular(bool broken) {
     for(size_t d=1;d<draws.size();d++){
         auto& draw=draws[d];
         Stats3 w;
+        ChartCost cost;
         Indexed topo(draw.mesh,setup);
         int count=draw.kind==model::Motion::Static?1:poses;
         for(int f=0;f<count;f++){
@@ -237,11 +241,27 @@ int irregular(bool broken) {
                 Lamp lamp(edit);
                 auto out=make_unique<array<Changes,S>>();
                 scatter(m,topo,wave,lamp,*out,w,broken&&d==8);
+                unique_ptr<Anchor3> anchor;
+                unique_ptr<array<Changes,S>> other;
+                if(shifted){
+                    anchor=make_unique<Anchor3>(chart[edit],wave,m,topo,cost,depth);
+                    other=make_unique<array<Changes,S>>();
+                    relative(m,topo,wave,lamp,chart[edit],*anchor,*other,cost);
+                }
                 for(int i=0;i<S;i++) {
                     auto& change=(*out)[i];
                     w.peak=max(w.peak,change.edges);
                     V p=wave.sites[i];
                     int n=direct(m.bvh,p,lamp.lo-p,w.anchorB,w.anchorT,w.behind);
+                    if(shifted) {
+                        auto& t=(*other)[i];
+                        if(anchor->counts[i]!=n||t.x!=change.x||t.y!=change.y){
+                            cerr<<"FAIL lamp-relative draw "<<d+6<<" pose "<<f<<" edit "<<edit<<" site "<<i
+                                <<" anchor "<<n<<" got "<<anchor->counts[i]<<" deltas "
+                                <<(t.x!=change.x)<<" "<<(t.y!=change.y)<<"\n";
+                            return 1;
+                        }
+                    }
                     std::array<V,K> q;
                     Hits fresh,got,batch{};
                     for(int j=0;j<K;j++){
@@ -267,6 +287,7 @@ int irregular(bool broken) {
             }
         }
         w.print(d==8?"ribbon":"draw"+to_string(d+6));
+        if(shifted)cost.show(d+6);
     }
     cout<<"scratch "<<S*sizeof(Changes)<<" topology "<<setup.topology<<"\n";
     long codes=0,moved=0;
@@ -299,6 +320,7 @@ int irregular(bool broken) {
 int main(int argc,char**argv) {
     if(argc!=2)return 2;
     string mode=argv[1];
-    if(mode=="receivers"||mode=="wrongside")return irregular(mode=="wrongside");
+    if(mode=="receivers"||mode=="wrongside")return irregular(mode=="wrongside",false,true);
+    if(mode=="chart"||mode=="nodepth")return irregular(false,true,mode=="chart");
     return 2;
 }

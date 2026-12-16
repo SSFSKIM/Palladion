@@ -29,7 +29,7 @@ constexpr double sizeL=.44,lx=.3371,ly=-.2219;
 constexpr V corner{lx-sizeL,ly-sizeL,H};
 constexpr double dx=5.6/width,dy=4.4/height;
 constexpr V origin{-2.8+.371*dx,-2.2+.613*dy,0};
-V ground(int j){return origin+V{dx*(j%width),dy*(j/width),0};}
+[[maybe_unused]] V ground(int j){return origin+V{dx*(j%width),dy*(j/width),0};}
 V light(int j,int i,int variant,int n=K) {
     unsigned seed=2*(j*4+variant);
     return corner+V{2*sizeL*((i+rand01(mix(seed)+i))/n),

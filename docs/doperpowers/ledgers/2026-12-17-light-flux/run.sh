@@ -32,7 +32,7 @@ if [[ $1 = sheets-build || $1 = receiver-build ]]; then
     exec nice -n 18 c++ -std=c++20 -O2 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic "${mode[@]}" -I"$TMPDIR" "$d/sheets.cpp" -o "$TMPDIR/sheets"
 fi
 case "$1" in
-    sheets|parity|quality|nocorner|unstitched|moments|product|weighted|raster|receivers|wrongside)
+    sheets|parity|quality|nocorner|unstitched|moments|product|weighted|raster|receivers|wrongside|chart|nodepth)
         exec nice -n 18 "$TMPDIR/sheets" "$@" ;;
 esac
 if [[ $1 = build ]]; then
