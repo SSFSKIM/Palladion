@@ -355,3 +355,10 @@ the run, as far as the mirror reaches. The rider was not re-pointed.
   `../p2/`).
 - **Shape-match classes:** a refusal decided by shape can be a false positive. Each column states the figure with every
   shape-match class switched off.
+
+**Frame counts against the owner's final renders.** When Manim CE serves a play from its partial-movie cache,
+`CairoRenderer.play` adds the play's run_time to `renderer.time` instead of advancing it by its frames' 1/30 s, so a
+later cue wait can move by a frame. The owner's linalg-u1c02 S14 renders 1,090 frames, not the 1,091 of the plain
+clock, and S02 and S03 are the same. The owner's render logs say which plays were served from the cache ("Using cached
+data"). So any frame-count comparison against the owner's final renders reads those logs. The SDK does not emulate
+this, and neither does this census, whose runs are dry runs with no cache.
