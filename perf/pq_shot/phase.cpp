@@ -3,12 +3,14 @@
 #include "actors.cpp"
 
 constexpr int Q=1024,T=16*Q;
+#ifndef CUT_STUDY
 struct Contact {
   U d;
   int x,y;
   bool operator<(const Contact& b) const {return tie(d,y,x)<tie(b.d,b.y,b.x);}
   bool operator==(const Contact&) const=default;
 };
+#endif
 struct Reach { I lo,hi,den; };
 static Reach bandX(Line l,int top,int height) {
   auto [a,b]=l;
@@ -20,6 +22,7 @@ static Reach bandX(Line l,int top,int height) {
   I x0=x(max(a.y,top)),x1=x(min(b.y,top+height));
   return {min(x0,x1),max(x0,x1),den};
 }
+#ifndef CUT_STUDY
 // Control: bin the whole edge with floor/floor, then independently perform
 // the closed intersection from endpoints and a separating line test.
 static bool meets(Line e,int x,int y) {
@@ -167,3 +170,4 @@ int main(int argc,char** argv) {
   check(List(argv[1]),51,"math");
   check(List(argv[2]),51,"parallax");
 }
+#endif
