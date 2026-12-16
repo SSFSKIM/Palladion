@@ -1,0 +1,3 @@
+case hT-write row equal frames rel 14 sdk 14 segs [((0, 14), (0, 14))]
+steps [['add', 0, 0], ['play', 0, 4], ['wait', 4, 14]]
+clock manim
