@@ -38,11 +38,13 @@ script reads it. The base, which every play starts from, never changes:
 - `mob.base.<read>` reads the object as it was before the timeline;
 - `mob.live.<read>` is an expression of where it is at each instant, as the timeline plays.
 
-A read whose answer at that line is not known here (an updater moves the object every frame,
-or the play that touched it is not on the proved list of ends: its class and argument shape,
-its rate function's end, a reversal, a lag, or what it reads) is refused (PLAY_READ_UNKNOWN).
-The message names the play that does the same thing, whose reads are the engine's state when
-it starts.
+A read whose answer at that line is not known here is refused (PLAY_READ_UNKNOWN): an updater
+moves the object every frame, a play of several animations touched it (a read is answered after
+a play of one animation; playing them in separate `s.play` calls answers it, but runs them one
+after another), or the play that touched it is not on the proved list of ends (its class and
+argument shape, its rate function's end, a reversal, a lag, or what it reads). A play that writes
+paint alone leaves the geometry readable. The message names the play that does the same thing,
+whose reads are the engine's state when it starts.
 
 ```python
 from palladion import *

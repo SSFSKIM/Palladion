@@ -683,7 +683,6 @@ class Compiler(PresenceMixin):
             from . import cowrites
 
             cowrites.warn_composed(self)
-            cowrites.refuse_composed_reads(self)  # a read answered as Manim's last chain, where not drawn so
 
     # -- the frame clock (`Scene(frame_clock=...)`; C3's frame-clock plan) ---------------
     @property
@@ -1466,10 +1465,11 @@ class Compiler(PresenceMixin):
         """The guard's refusal (section 4's message): what differs, the lengths, what Manim
         does, and the one remedy (`_short_remedy`)."""
         name, R = type(a).__name__, self._run_time(child)
-        raise NotImplementedError(
-            f"{name} at {_line(a)} under Manim's frame clock (Scene(frame_clock=\"manim\")): {differs}. "
-            f"{name} lasts {self._run_time(a)!r} s and its play {R!r} s ({self.frames(child)} frames); {manim}. "
-            + self._short_remedy(a, child, at_end))
+        facts = (f"{name} at {_line(a)} under Manim's frame clock (Scene(frame_clock=\"manim\")): {differs}. "
+                 f"{name} lasts {self._run_time(a)!r} s and its play {R!r} s ({self.frames(child)} frames); {manim}.")
+        e = NotImplementedError(facts + " " + self._short_remedy(a, child, at_end))
+        e.facts = facts  # where its remedy begins: the play form's fallback states the facts alone
+        raise e
 
     def _short_remedy(self, a, child, at_end: bool) -> str:
         """The guard's one remedy, its text in this one place. A leaf or a group: the play's

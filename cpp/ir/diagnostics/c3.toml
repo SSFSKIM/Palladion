@@ -211,8 +211,8 @@ fix = "Fix what raised and build a new instance of the scene; the message names 
 
 [PLAY_READ_UNKNOWN]
 severity = "error"
-summary = "A plain read after a play of an object whose state at that line is not known here: a play left it through an animation whose class and argument shape are not on the proved list of ends (its rate function's end, a reversal, a lag), or that read an object whose state was not known or that another animation of the same play moved, or an updater moves it every frame."
-fix = "Write what reads it as an animation at that line, whose reads are the engine's state when it starts (s.play(other.animate(run_time=0).next_to(mob, UP))); for a box or position read, mob.live reads where it is at each instant (a read of points through .live is served only on a path no clip warps, trims or morphs). The message names the play or the updater."
+summary = "A plain read after a play of an object whose state at that line is not known here: a play of several animations touched it (a read is answered after a play of one animation only), or a play left it through an animation whose class, argument shape and rate end are not on the proved list of ends (a reversal, a lag), or whose subject or operand held an object whose state was not known, or an updater moves it every frame. A play that writes paint alone leaves its geometry read, and a morph that aligns its points to another shape's leaves its box read."
+fix = "After a play of several animations, play them in separate s.play calls (which changes the timing: they run one after another). Or write what reads it as an animation at that line, whose reads are the engine's state when it starts (s.play(other.animate(run_time=0).next_to(mob, UP))); for a box or position read, mob.live reads where it is at each instant (a read of points through .live is served only on a path no clip warps, trims or morphs). The message names the play or the updater."
 
 [SCENE_EDIT_AFTER_PLAY]
 severity = "error"
