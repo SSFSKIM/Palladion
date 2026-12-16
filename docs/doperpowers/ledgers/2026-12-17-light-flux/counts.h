@@ -9,7 +9,7 @@ Mean average(const Scene& m,const Indexed& topo,const Profile& profile,V p,
              bool omit=false){
     Mean out{double(profile.root),0,profile.root};
     for(auto mark:profile.edges) {
-        auto e=topo.edges[mark.id];
+        auto e=topo.edge(mark.id);
         V a=(project(p,m.v[e.a])-corner)/(2*sizeL);
         V b=(project(p,m.v[e.b])-corner)/(2*sizeL);
         double w=mark.jump;

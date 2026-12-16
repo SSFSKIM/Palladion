@@ -2,6 +2,7 @@
 // W-3d meshes, with the opaque plane sampled at fixed world positions.
 #include <functional>
 #include <memory>
+#include <map>
 #include <tuple>
 #include <bit>
 #include "pilot.h"
@@ -44,20 +45,7 @@ struct Work {
             <<" "<<nonempty<<" "<<peak<<" "<<anchorBox<<" "<<anchorTri<<" "<<pointBox<<" "<<pointTri<<"\n";
     }
 };
-struct Indexed {
-    struct Link {uint32_t a,b;int face;};
-    vector<Link> edges;
-    Indexed(const model::Mesh& m,Work& w){
-        for(int i=0;i<int(m.indices.size());i+=3)for(int j=0;j<3;j++){
-            auto a=m.indices[i+j],b=m.indices[i+(j+1)%3];
-            edges.push_back({min(a,b),max(a,b),a<b?i/3+1:-i/3-1});
-        }
-        sort(edges.begin(),edges.end(),[&](auto a,auto b){
-            ++w.sorted;return tie(a.a,a.b)<tie(b.a,b.b);
-        });
-        w.topology+=edges.size()*sizeof(Link);
-    }
-};
+#include "mates.h"
 struct Plane {
     V n;
     double w;
@@ -167,15 +155,14 @@ bool covers(V a,V b) {
 // Map the support of an emitter line segment back to the ground.
 // For every direction component the extrema occur at endpoint/corner pairs.
 void bin(const Scene& m,const Indexed& topo,array<Profile,S>& out,Work& w,bool narrow) {
-    const auto& edges=topo.edges;
-    for(size_t i=0;i<edges.size();) {
-        auto edge=edges[i];
-        size_t j=i++;
-        while(i<edges.size()&&edges[i].a==edge.a&&edges[i].b==edge.b)++i;
+    for(int j=0;j<int(topo.mate.size());j++) {
+        if(topo.mate[j]==Indexed::skip)continue;
+        int faces[2]{j/3+1,topo.mate[j]};
+        int n=faces[1]?2:1;
         ++w.groups;
         int fixed=0;bool dynamic=false;
-        for(size_t h=j;h<i;h++) {
-            auto f=edges[h].face;
+        for(int h=0;h<n;h++) {
+            auto f=faces[h];
             int s=m.signs[abs(f)-1].fixed;
             if(!s)dynamic=true;
             fixed+=f>0?s:-s;
@@ -183,14 +170,14 @@ void bin(const Scene& m,const Indexed& topo,array<Profile,S>& out,Work& w,bool n
         if(!fixed&&!dynamic)continue;
         Bounds lightBounds;
         if(dynamic)++w.ambiguous;
-        if(narrow&&dynamic&&i-j==2) {
+        if(narrow&&dynamic&&n==2) {
             // Nonzero jump needs equal *oriented* signs on both incident
             // faces; clip by those two affine constraints in the light.
             ++w.clipped;
             for(int s:{-1,1}){
                 Polygon poly;
-                for(size_t h=j;h<i;h++){
-                    int f=edges[h].face;
+                for(int h=0;h<n;h++){
+                    int f=faces[h];
                     poly.clip(m.signs[abs(f)-1],f>0?s:-s,w);
                 }
                 for(int h=0;h<poly.n;h++)lightBounds.add(poly.v[h]);
@@ -199,6 +186,7 @@ void bin(const Scene& m,const Indexed& topo,array<Profile,S>& out,Work& w,bool n
         }else{
             lightBounds.add(corner);lightBounds.add(corner+V{2*sizeL,2*sizeL,0});
         }
+        auto edge=topo.edge(j);
         V a=m.v[edge.a],b=m.v[edge.b];
         Bounds groundBounds;
         for(auto v:{a,b})for(auto l:{V{lightBounds.x,lightBounds.y,H},V{lightBounds.z,lightBounds.t,H}})
@@ -215,8 +203,8 @@ void bin(const Scene& m,const Indexed& topo,array<Profile,S>& out,Work& w,bool n
             int jump=fixed;
             if(dynamic){
                 jump=0;
-                for(size_t h=j;h<i;h++) {
-                    auto f=edges[h].face;
+                for(int h=0;h<n;h++) {
+                    auto f=faces[h];
                     jump+=(f>0?-1:1)*m.signs[abs(f)-1].sign(p);
                 }
             }
@@ -242,7 +230,7 @@ array<int,n> lookup(const Scene& m,const Indexed& topo,const Profile& profile,V 
     constexpr int N=int(n);
     array<int,n> result{},advance{};
     for(auto mark:profile.edges) {
-        auto e=topo.edges[mark.id];
+        auto e=topo.edge(mark.id);
         V a=project(p,m.v[e.a]),b=project(p,m.v[e.b]);
         if((a.y<=corner.y)!=(b.y<=corner.y)) {
             double x=a.x+(b.x-a.x)*((corner.y-a.y)/(b.y-a.y));
@@ -303,7 +291,7 @@ struct Result {
     long queries=0,nonzero=0,layered=0,changed=0;
     double weighted=0;
 };
-int run(bool parity){
+int run(bool parity,bool stitch){
     auto draws=model::scene();
     // Compare a fresh BVH on every request with the same silhouette reused
     // for the edited opacity and a new set of samples. Store one draw at
@@ -314,7 +302,10 @@ int run(bool parity){
     for(size_t d=0;d<draws.size();d++) {
         const auto& draw=draws[d];
         Work w,wide;
-        Indexed topo(draw.mesh,w);
+        Indexed topo(draw.mesh,w,stitch);
+        cout<<"mate "<<d+6<<" bucketSteps "<<topo.steps-topo.seamTests
+            <<" maxChain "<<topo.peak<<" remaining "<<topo.raw<<" seamCmp "<<topo.seamCmp
+            <<" seamSteps "<<topo.seamTests<<" pairs "<<topo.merged<<"\n";
         int count=draw.kind==model::Motion::Static?1:poses;
         for(int k=0;k<count;k++) {
             Scene scene(draw,(49+k)/60.,w);
@@ -382,6 +373,6 @@ int main(int argc,char** argv) {
     if(argc!=2)return 2;
     string mode=argv[1];
     if(mode=="quality"||mode=="nocorner")return quality(mode=="nocorner");
-    if(mode!="parity"&&mode!="sheets")return 2;
-    return run(mode=="parity");
+    if(mode!="parity"&&mode!="sheets"&&mode!="unstitched")return 2;
+    return run(mode=="parity",mode!="unstitched");
 }

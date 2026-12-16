@@ -23,7 +23,7 @@ if [[ $1 = sheets-build ]]; then
     sed -n '239,294p' "$w" > "$TMPDIR/draws.inc"
     exec nice -n 18 c++ -std=c++20 -O2 -fno-fast-math -ffp-contract=off -Wall -Wextra -Wpedantic -I"$TMPDIR" "$d/sheets.cpp" -o "$TMPDIR/sheets"
 fi
-if [[ $1 = sheets || $1 = parity || $1 = quality || $1 = nocorner ]]; then
+if [[ $1 = sheets || $1 = parity || $1 = quality || $1 = nocorner || $1 = unstitched ]]; then
     exec nice -n 18 "$TMPDIR/sheets" "$@"
 fi
 if [[ $1 = build ]]; then
