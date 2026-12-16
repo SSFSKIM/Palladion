@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -14,11 +15,10 @@
 #include <csignal>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
+#include <cerrno>
 #include <filesystem>
 #include <functional>
 #include <fstream>
-#include <sstream>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -164,13 +164,31 @@ std::string contents(const TempFile& f) {
   return {std::istreambuf_iterator<char>(in), {}};
 }
 
+std::pair<int, std::string> run_refit(const std::string& path, bool status = false) {
+  const TempFile output("command-output");
+  const int fd = ::open(output.path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return {-1, "cannot capture refit output"};
+  const char* args[] = {PLD_GRAPH_CALIBRATE_REFIT, status ? "--status" : path.c_str(), status ? path.c_str() : nullptr, nullptr};
+  const pid_t pid = ::fork();
+  if (pid == 0) {
+    if (::dup2(fd, STDOUT_FILENO) < 0 || ::dup2(fd, STDERR_FILENO) < 0) ::_exit(126);
+    if (fd > STDERR_FILENO) ::close(fd);
+    ::execv(args[0], const_cast<char* const*>(args));
+    ::_exit(127);
+  }
+  ::close(fd);
+  if (pid < 0) return {-1, "cannot fork refit"};
+  int rc = 0;
+  while (::waitpid(pid, &rc, 0) < 0)
+    if (errno != EINTR) return {-1, "cannot wait for refit"};
+  return {WIFEXITED(rc) ? WEXITSTATUS(rc) : -1, contents(output)};
+}
+
 void expect_status(const TempFile& f, CalibrationState expected, int code, const std::string& label) {
-  const TempFile output("status");
   const auto status = calibration_status(f.path);
   EXPECT_EQ(status.state, expected) << status.reason;
-  const int rc = std::system(("'" PLD_GRAPH_CALIBRATE_REFIT "' --status '" + f.path + "' > '" + output.path + "' 2>&1").c_str());
-  EXPECT_EQ(WIFEXITED(rc) ? WEXITSTATUS(rc) : -1, code) << contents(output);
-  const auto line = contents(output);
+  const auto [rc, line] = run_refit(f.path, true);
+  EXPECT_EQ(rc, code) << line;
   EXPECT_TRUE(line.starts_with("status=" + label + " reason=")) << line;
   EXPECT_EQ(line.find('\n'), line.size() - 1) << line;
 }
@@ -387,7 +405,7 @@ TEST(CalibrateIo, OnlyOneCellOfTheDecisionMatrixReleasesACheckedRow) {
 TEST(CalibrateIo, OnlyAValidUnsealedPrefixIsPendingAndItCannotRefit) {
   const auto specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
   const auto whole = format_calibration_artifact(specs, filter_sweep());
-  const TempFile f;
+  const TempFile f("sitting's sweep");
   for (const auto stop : {"point index=0 ", "point index=1 ", "pending run_id=", "end points="}) {
     std::ofstream(f.path) << whole.substr(0, whole.find(stop));
     expect_status(f, CalibrationState::Pending, 4, "pending");
@@ -667,25 +685,18 @@ TEST(CalibrateIo, EveryFieldOfAPointReadsBack) {
 // build's exits 1, an artifact that does not read 2.
 TEST(CalibrateIo, TheRefitCommandPrintsTheSittingsFit) {
   const std::vector<SweepPoint> points = filter_sweep();
-  const TempFile f, out("out");
+  const TempFile f("sitting's sweep");
   checked_sweep(f, calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile), points);
   ::testing::internal::CaptureStdout();
   fit_filter_points(points, kRun, gpu::DeviceClass::AppleTile);
   const std::string sitting = ::testing::internal::GetCapturedStdout();
-  const auto refit = [&](const std::string& artifact) {
-    const int rc = std::system(("'" PLD_GRAPH_CALIBRATE_REFIT "' '" + artifact + "' > '" + out.path + "' 2>&1").c_str());
-    std::ifstream in(out.path);
-    std::ostringstream text;
-    text << in.rdbuf();
-    return std::pair{WIFEXITED(rc) ? WEXITSTATUS(rc) : -1, text.str()};
-  };
-  const auto [rc, text] = refit(f.path);
+  const auto [rc, text] = run_refit(f.path);
   EXPECT_EQ(rc, 0) << text;
   EXPECT_EQ(text, "calibrate-filter refit run=gate-run 7 class=apple_tile points=108 specs=2\n" + sitting);
   std::vector<NamedSpec> other = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
   other[1].spec.terms = {"fixed", "texels"};
   ASSERT_TRUE(write_calibration_artifact(f.path, other, points));
-  const auto [rc1, text1] = refit(f.path);
+  const auto [rc1, text1] = run_refit(f.path);
   EXPECT_EQ(rc1, 1) << text1;
   EXPECT_NE(text1.find("calibrate-filter fit=fixed+taps+texels (comparison, not a Cost) calibrate gate-run 7: refit refused: the "
                        "spec fixed+taps+texels rebuilt for run gate-run 7 is not the recorded one (terms recorded fixed,texels, "
@@ -700,7 +711,7 @@ TEST(CalibrateIo, TheRefitCommandPrintsTheSittingsFit) {
   earlier[1].name = "fixed+taps";
   earlier[1].spec.terms = {"fixed", "taps"};
   ASSERT_TRUE(write_calibration_artifact(f.path, earlier, points));
-  const auto [rc3, text3] = refit(f.path);
+  const auto [rc3, text3] = run_refit(f.path);
   EXPECT_EQ(rc3, 1) << text3;
   EXPECT_NE(text3.find("calibrate-filter fit=fixed+taps+texels+depth role=row provenance=provisional"), std::string::npos) << text3;
   EXPECT_NE(text3.find("refit refused: no spec named fixed+taps+texels+depth"), std::string::npos) << text3;
@@ -721,7 +732,7 @@ TEST(CalibrateIo, TheRefitCommandPrintsTheSittingsFit) {
   const std::optional<CalibrationArtifact> noted = read_calibration_artifact(f.path);
   ASSERT_TRUE(noted);
   EXPECT_EQ(noted->notes, (std::vector<std::string>{"calibrate-filter warmup settled after 2 rounds", "calibrate-filter cold first_ns=5"}));
-  const auto [rc4, text4] = refit(f.path);
+  const auto [rc4, text4] = run_refit(f.path);
   EXPECT_EQ(rc4, 0) << text4;
   EXPECT_NE(text4.find("calibrate-filter refit note calibrate-filter warmup settled after 2 rounds\n"
                        "calibrate-filter refit note calibrate-filter cold first_ns=5\n"),
@@ -740,7 +751,7 @@ TEST(CalibrateIo, TheRefitCommandPrintsTheSittingsFit) {
         "fixed+taps+texels+depth role=row provenance=calibrated", "fixed+taps+texels role=comparison, not a Cost"})
     EXPECT_NE(text4.find(said), std::string::npos) << said << "\n" << text4;
   std::ofstream(f.path) << "palladion-calibration-artifact 1\n";
-  const auto [rc2, text2] = refit(f.path);
+  const auto [rc2, text2] = run_refit(f.path);
   EXPECT_EQ(rc2, 2) << text2;
   EXPECT_NE(text2.find("no end line after 0 points"), std::string::npos) << text2;
 }
@@ -790,18 +801,11 @@ TEST(CalibrateIo, AVersionOneArtifactStillReadsAndRefitsIdentically) {
     EXPECT_EQ(sitting[i].first, refit[i].first);
     expect_same_fit(sitting[i].second, refit[i].second);
   }
-  const TempFile f1("v1"), f2("v2"), out1("out1"), out2("out2");
+  const TempFile f1("v1"), f2("v2");
   std::ofstream(f1.path) << v1;
   std::ofstream(f2.path) << v2;
-  const auto command = [](const std::string& artifact, const std::string& out) {
-    const int rc = std::system(("'" PLD_GRAPH_CALIBRATE_REFIT "' '" + artifact + "' > '" + out + "' 2>&1").c_str());
-    std::ifstream in(out);
-    std::ostringstream text;
-    text << in.rdbuf();
-    return std::pair{WIFEXITED(rc) ? WEXITSTATUS(rc) : -1, text.str()};
-  };
-  const auto [rc1, text1] = command(f1.path, out1.path);
-  const auto [rc2, text2] = command(f2.path, out2.path);
+  const auto [rc1, text1] = run_refit(f1.path);
+  const auto [rc2, text2] = run_refit(f2.path);
   EXPECT_EQ(rc1, 0) << text1;
   EXPECT_EQ(rc2, 0) << text2;
   EXPECT_EQ(text1, text2);
@@ -846,19 +850,17 @@ TEST(CalibrateIo, ARefusedArtifactReadsButNeverFits) {
       << c.refusal;
   for (const auto& [name, fit] : refit_filter_artifact(*a)) EXPECT_TRUE(fit.refused) << name;
 
-  const TempFile f, out("out");
-  std::ofstream(f.path) << text + line;
-  const int rc = std::system(("'" PLD_GRAPH_CALIBRATE_REFIT "' '" + f.path + "' > '" + out.path + "' 2>&1").c_str());
-  std::ifstream in(out.path);
-  std::ostringstream said;
-  said << in.rdbuf();
-  EXPECT_EQ(WIFEXITED(rc) ? WEXITSTATUS(rc) : -1, 3) << said.str();
-  EXPECT_NE(said.str().find("refused when=after rule=R2 found=" + why.found), std::string::npos) << said.str();
-  EXPECT_EQ(said.str().find("calibrate-filter fit="), std::string::npos) << said.str();
+  const TempFile f;
+  for (const auto& base : {legacy(text, 2), text}) {
+    std::ofstream(f.path) << base + line;
+    const auto [rc, said] = run_refit(f.path);
+    EXPECT_EQ(rc, 3) << said;
+    EXPECT_NE(said.find("refused when=after rule=R2 found=" + why.found), std::string::npos) << said;
+    EXPECT_EQ(said.find("calibrate-filter fit="), std::string::npos) << said;
+  }
   // A malformed refused line (a rule no AFTER read refuses on) does not read: 2, not 3.
   std::ofstream(f.path) << text + "refused when=after rule=R3 found=x\n";
-  const int rc3 = std::system(("'" PLD_GRAPH_CALIBRATE_REFIT "' '" + f.path + "' > '" + out.path + "' 2>&1").c_str());
-  EXPECT_EQ(WIFEXITED(rc3) ? WEXITSTATUS(rc3) : -1, 2);
+  EXPECT_EQ(run_refit(f.path).first, 2);
 
   const auto refused = [&](const std::string& t, const std::string& says) {
     EXPECT_FALSE(parse_calibration_artifact(t, &error)) << says;
