@@ -7,6 +7,7 @@
 #     refusal after a newline, or is quarantined (.refused.log) where it will not take it;
 #   - a quiet run runs CalibrateStampFree, then the refit, and exits 0;
 #   - a failed validated cover skips everything after it;
+#   - the artifacts' run id is the gate's (its env, else runs/<id>/ in the path), else local;
 #   - a measure lock not taken (tools/measure's 75) fails the run by name, never a 75 the gate could read as a skip.
 set -euo pipefail
 src=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -44,7 +45,7 @@ exec "$@"'
 # run_battery.sh: each case of GTEST_FILTER passes, but the cover where $T/cover_fails; CalibrateStampFree writes an
 # artifact, and starts a foreign palladiond (a render begun mid-run) where $T/render_mid_run.
 stub "$root/cpp/gpu/testkit/run_battery.sh" '
-echo "battery ${GTEST_FILTER}" >> "$T/calls"
+echo "battery ${GTEST_FILTER}${PLD_EXPRNODES_RUN_ID:+ run_id=$PLD_EXPRNODES_RUN_ID}" >> "$T/calls"
 echo "== $PALLADION_BATTERY_EXECUTORS"
 for c in ${GTEST_FILTER//:/ }; do
   if [[ $c == Check.IdentityWithTodaysPrepass && -e $T/cover_fails ]]; then echo "[  FAILED  ] $c (1 ms)"; continue; fi
@@ -62,6 +63,7 @@ stub "$t/stubs/ioreg" '
 if [[ " $* " == *" -l "* ]]; then echo "    | \"IOUserClientCreator\" = \"pid 100, WindowServer\""
 else echo "  | \"PerformanceStatistics\" = {\"Device Utilization %\"=$(cat "$T/util")}"; fi'
 stub "$t/stubs/mark" 'echo "mark stub"'
+unset PALLADION_GATE_RUN_ID
 export T=$t GQ_PS=$t/stubs/ps GQ_IOREG=$t/stubs/ioreg GQ_MARK=$t/stubs/mark GQ_LSOF=$t/stubs/lsof GQ_OS=Darwin GQ_SAMPLE_GAP=0 PALLADION_GATE_HOST=mac
 
 # check <name> <expect rc>: one run of check.sh calibrate in the stand-in checkout.
@@ -69,9 +71,10 @@ check() {
   local name=$1 want=$2 rc=0
   rm -f "$t/calls"
   printf '1 0 /sbin/launchd\n100 1 /System/WindowServer\n' > "$t/procs"
-  out=$(cd "$root" && bash cpp/render/exprnodes/check.sh "$t/out-$name" calibrate 2>&1) || rc=$?
+  out=$(cd "$root" && bash cpp/render/exprnodes/check.sh "${dir:-$t/out-$name}" calibrate 2>&1) || rc=$?
   [[ $rc == "$want" ]] || fail "$name: exit $rc, wanted $want: $out"
   calls=$(cat "$t/calls" 2> /dev/null || true)
+  cp "$t/calls" "$t/calls.$name" 2> /dev/null || true
   [[ -n ${CHECK_TEST_SHOW-} ]] && printf "== %s\n%s\n-- calls\n%s\n" "$name" "$out" "$calls"; true
 }
 reset() { rm -f "$t/cover_fails" "$t/render_mid_run" "$t/lock_busy" "$t/log_readonly"; echo 1 > "$t/util"; }
@@ -118,6 +121,16 @@ check quarantine 1
 [[ $out == *"n4-expr-metal-calibrate.log could not be marked refused; quarantined as n4-expr-metal-calibrate.refused.log"* ]] ||
   fail "quarantine: the run's line: $out"
 chmod u+w "$t/out-quarantine/n4-expr-metal-calibrate.refused.log"
+
+# The run id the artifacts record: "local" outside the gate; the gate's from its artifact path (runs/<id>/...), never
+# the directory's own name ("artifacts" for every gate run); $PALLADION_GATE_RUN_ID before the path.
+[[ $(grep CalibrateStampFree "$t/calls.quiet") == *" run_id=local" ]] || fail "run id outside the gate: $(cat "$t/calls.quiet")"
+reset
+dir=$t/runs/20261216-125436-c12-n4-2d-mini-d239209-35696/mac/n4-expr-calibrate/artifacts check gate 0
+[[ $calls == *"battery Check.CalibrateStampFree run_id=20261216-125436-c12-n4-2d-mini-d239209-35696"* ]] || fail "gate run id: $calls"
+reset
+PALLADION_GATE_RUN_ID=the-gates-own dir=$t/runs/other/mac/n4-expr-calibrate/artifacts check gate-env 0
+[[ $calls == *"battery Check.CalibrateStampFree run_id=the-gates-own"* ]] || fail "gate run id from the env: $calls"
 
 # A failed validated cover: nothing after it.
 reset

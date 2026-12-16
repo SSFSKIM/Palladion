@@ -21,8 +21,8 @@
 #       PLD_EXPRNODES_SWEEP=calibrate; calibrate_sweep.h): growing shapes of every pass bracketed once a template, two
 #       passes over the sweep, every point, fit and row printed for the coordinator's read (it writes no row). Every
 #       point goes to six artifacts (calibrate-artifacts/, N3's calibrate_io.h), which pld-exprnodes-refit reads back
-#       (n4-expr-refit.log); a Calibrated row comes only from that refit, offline. The run id is the artifact
-#       directory's name.
+#       (n4-expr-refit.log); a Calibrated row comes only from that refit, offline. The run id is the gate's
+#       ($PALLADION_GATE_RUN_ID, else runs/<id>/ in the output path), else "local".
 #   The timed modes (sweep, judge, calibrate) run whole under the measure lock (tools/measure) and the GPU-quiet guard
 #       (gpu_quiet.sh; below): refused by name before the measurement and after it while the GPU is not quiet.
 # Executors: mac metal, kosmickrisp; l4 vulkan; linux the lock's lavapipe.
@@ -214,6 +214,16 @@ timed() {
   return $b
 }
 
+# The run id every artifact records (refit pools a sitting by it): the gate's ($PALLADION_GATE_RUN_ID where set, else
+# from its artifact path, runs/<id>/...), else "local". Never the output directory's own name: under the gate that is
+# "artifacts" for every run.
+run_id=local
+if [[ -n ${PALLADION_GATE_RUN_ID-} ]]; then
+  run_id=$PALLADION_GATE_RUN_ID
+elif [[ $out =~ /runs/([^/]+)/ ]]; then
+  run_id=${BASH_REMATCH[1]}
+fi
+
 rc=0
 for executor in ${executors//,/ }; do
   if [[ $mode != identity ]] &&
@@ -229,7 +239,7 @@ for executor in ${executors//,/ }; do
     artifacts="$out/calibrate-artifacts"
     mkdir -p "$artifacts"
     if timed "$executor" calibrate "$calibrate" "$artifacts" PLD_EXPRNODES_SWEEP=calibrate \
-      PLD_EXPRNODES_RUN_ID="$(basename "$out")" PLD_EXPRNODES_ARTIFACT_DIR="$artifacts" PALLADION_GPU_NO_VALIDATION=1; then
+      PLD_EXPRNODES_RUN_ID="$run_id" PLD_EXPRNODES_ARTIFACT_DIR="$artifacts" PALLADION_GPU_NO_VALIDATION=1; then
       :
     else
       rc=1
