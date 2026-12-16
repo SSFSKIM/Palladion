@@ -45,8 +45,10 @@ def test_prebuilt_consumers_require_a_replacement_target(effect):
 
 def test_unordered_constructor_read_identifies_the_two_items():
     x, b = P.Circle(), P.Square()
-    with pytest.raises(NotImplementedError, match="TRANSFORM_ORDER.*Sequential"):
+    with pytest.raises(NotImplementedError, match="TRANSFORM_ORDER.*Sequential.*Flash first"):
         scene(x, timeline=P.Parallel(Flash(x), Transform(x, b))).to_wire()
+    x, b = P.Circle(), P.Square()
+    scene(x, timeline=P.Sequential(Flash(x), Transform(x, b))).to_wire()
 
 
 def test_path_in_a_transformed_group_is_not_the_prepared_path():

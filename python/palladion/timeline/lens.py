@@ -113,7 +113,7 @@ class Lens:
         raise NotImplementedError(
             f"TRANSFORM_ORDER: {_site(item)} reaches the source of {_site(play)}, "
             "but the timeline does not order them. Put the two in a Sequential, "
-            "the Transform first to use its result or second to use the original.")
+            f"{type(item).__name__} first to use the original.")
 
     def _version(self, item, h):
         for play in self._pending.get(id(h), ()):
