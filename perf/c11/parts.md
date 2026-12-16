@@ -176,3 +176,49 @@ knows the current part's admissions. Neither optimum is a runtime
 predictor. Missing costs include discovery, old snapshot regeneration,
 rendering, storage, patch application, re-encoding and overlap. No claim
 about elapsed time or a best cut length follows from the table.
+
+## Charge the cold original before choosing a cut
+
+The daemon's lossless RGBA8 path is the main comparator (FFV1 BGRA in
+Matroska; see [readback.cpp](../../cpp/media/src/readback.cpp)). It
+currently writes a single file. The closed parts below are experimental.
+NV12 is a separate format, **not** a lossless substitute for RGBA8.
+
+```sh
+tools/env python3 -B -m perf.c11.cut_study --price 1/2 --startup 6 --reset 1
+tools/env python3 -B -m perf.c11.cut_study --price 3/4 --startup 30 --reset 2 --layout nv12
+```
+
+Across the same 16 shots, the cold original pipes 21,407 frames and
+reads back 14,488 nonholds. A full edit rewrite happens to have the
+same totals. This control assumes reuse of an adjacent staged picture
+even across a part boundary, not across skipped parts; it is not a trace
+of the shipping daemon. Every freshly encoded position, holds included,
+still goes to the encoder. Cut sizes here align with whole milliseconds
+at both authored rates. No timestamp or codec validation at longer cuts
+is implied.
+
+| Cut | Parts encoded, both | Edit frames piped | Old parts opened | Old decode GB | New edit readback GB | Both, selected / fresh GB equiv. | Buffered part MiB |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 6 | 5,475 | 11,390 | 1,354 | 67.35 | 6.05 | 165.88 / 189.67 | 47.46 |
+| 12 | 2,751 | 11,480 | 681 | 67.65 | 6.79 | 163.99 / 190.17 | 94.92 |
+| 24 | 1,386 | 11,564 | 344 | 68.05 | 7.85 | 163.85 / 190.76 | 189.84 |
+| 30 | 1,108 | 11,541 | 272 | 67.41 | 8.77 | 164.14 / 190.49 | 237.30 |
+
+RGBA8, combined producer, selected-only at ½ / 6 / 1, no raw retention.
+The cost includes 120.17 GB of cold readback in both arms. At six frames
+this reduces the modeled advantage from 34.23% on the edit to **12.54%**
+over the pair. The encoder still receives 177.56 + 94.47 GB on either
+path. At ¾ / 30 / 2 the selected pair costs 189.67, 187.03, 184.57
+and 183.84 GB equivalent in the same cut order. Unpriced encoder resets,
+extra piped frames, cold metadata work and compression could change the
+ordering. Compare formats with their own measured prices, not a common
+assumed cost per byte.
+
+**Keep six as the control; test twelve next.** It halves opens for little
+extra encoder input. At the first prices, going from twelve to 24 saves
+only 0.14 GB equivalent but doubles a whole-part reader's raw buffer.
+The buffer column is the largest selected part, not a sum over serial
+shots. A one-picture streaming reader requires 7.91 MiB at any cut with
+nonempty decode. These are raw reader payloads only, not process peaks:
+decoder internals, queues, patch history and the writer are excluded.

@@ -36,19 +36,24 @@ def choose(work, price, startup, reset=0):
     return min(on, off) if on else off
 
 
-def selected(work, price, startup, reset=0):
+def selected(work, price, startup, reset=0, *, opened=None):
     """A single ordered request can omit gaps. Pay startup only if the
     combined savings of all individually worthwhile parts cover it.
     """
     unit = _unit(price, startup, reset)
-    cost, frames, opens = unit*startup, 0, 0
-    for count, saved in work:
+    cost, frames = unit*startup, 0
+    chosen = []
+    for index, (count, saved) in enumerate(work):
         delta = unit*(count+reset) - saved
         if delta < 0:
             cost += delta
             frames += count
-            opens += 1
-    return min(Plan(), Plan(cost, frames, 1, opens))
+            chosen.append(index)
+    if cost >= 0:
+        return Plan()
+    if opened is not None:
+        opened.extend(chosen)
+    return Plan(cost, frames, 1, len(chosen))
 
 
 def current_only(work, price, startup, reset=0):
