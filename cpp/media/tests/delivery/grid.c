@@ -22,6 +22,12 @@ static void paint(AVFrame *f, int i, int version, int rgb) {
                     v >= 166 && v < 266) q ^= 95;
                 if (version == 2 && ((i >= 8 && i < 10 && u >= 1300 && u < 1520 &&
                                       v >= 650 && v < 766) || i == 12)) q ^= 63;
+                // Two uniform references, then a checker with one square
+                // per proposed slice. Chroma is tested at its native sites.
+                if (version >= 4) {
+                    int bit = version < 6 ? version-4 : ((u/(version == 6 ? 128 : 64)) ^ (v/72)) & 1;
+                    q = bit ? 220 : 12;
+                }
                 if (rgb) {
                     row[4*x] = q; row[4*x+1] = 255-q; row[4*x+2] = 3*q;
                     row[4*x+3] = q > 180 ? 175 : 255;
@@ -100,7 +106,8 @@ int grid(const char *path, int scale, int rgb, int slices, int gop, int version,
     }
     if (gop) c->gop_size = gop;
     c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-    if (avcodec_open2(c, enc, NULL) < 0) { rc = -1; goto end; }
+    int opened = avcodec_open2(c, enc, NULL);
+    if (opened < 0) { info[2] = opened; rc = -1; goto end; }
     ROW(c->gop_size > 0);
     info[0] = c->gop_size;
     ROW(av_frame_get_buffer(in, 32) == 0);
@@ -109,8 +116,12 @@ int grid(const char *path, int scale, int rgb, int slices, int gop, int version,
     ROW(st && avcodec_parameters_from_context(st->codecpar, c) == 0);
     st->time_base = (AVRational){1,1000};
     st->avg_frame_rate = (AVRational){30,1};
-    ROW(avcodec_parameters_to_context(d, st->codecpar) == 0);
-    ROW(avcodec_open2(d, dec, NULL) == 0);
+    // Large grids: release encoder state before decoding the closed file.
+    int later = scale == 1 && slices >= 225;
+    if (!later) {
+        ROW(avcodec_parameters_to_context(d, st->codecpar) == 0);
+        ROW(avcodec_open2(d, dec, NULL) == 0);
+    }
     ROW(avio_open(&file->pb, path, AVIO_FLAG_WRITE) == 0);
     ROW(avformat_write_header(file, NULL) == 0);
     ROW(!av_cmp_q(st->time_base, ((AVRational){1,1000})));
@@ -119,31 +130,34 @@ int grid(const char *path, int scale, int rgb, int slices, int gop, int version,
         paint(in, i, version, rgb);
         if (h) ROW(input_sha(in, rgb, digest, h+i*32) == 0);
         in->pts = i;
-        ROW(avcodec_send_frame(c, in) == 0);
+        int sent = avcodec_send_frame(c, in);
+        if (sent < 0) { info[2] = sent; rc = -3; goto end; }
         ROW(avcodec_receive_packet(c, packet) == 0);
         ROW(packet->pts == i && !!(packet->flags & AV_PKT_FLAG_KEY) == (i%c->gop_size == 0));
         int pieces = count_slices(packet);
         if (!i) info[1] = pieces;
         ROW(info[1] == pieces && (!slices || pieces == slices));
         info[4+i] = packet->size;
-        ROW(avcodec_send_packet(d, packet) == 0);
-        ROW(avcodec_receive_frame(d, out) == 0);
-        ROW(out->format == in->format && out->width == in->width && out->height == in->height);
-        for (int p = 0; p < (rgb ? 1 : 3); ++p) {
-            int bytes = rgb ? in->width*4 : in->width >> !!p;
-            for (int y = 0; y < (in->height >> !!p); ++y)
-                if (memcmp(in->data[p]+in->linesize[p]*y,out->data[p]+out->linesize[p]*y,bytes)) {
-                    info[2] = p; info[3] = y; rc = -2; goto end;
-                }
+        if (!later) {
+            ROW(avcodec_send_packet(d, packet) == 0);
+            ROW(avcodec_receive_frame(d, out) == 0);
+            ROW(out->format == in->format && out->width == in->width && out->height == in->height);
+            for (int p = 0; p < (rgb ? 1 : 3); ++p) {
+                int bytes = rgb ? in->width*4 : in->width >> !!p;
+                for (int y = 0; y < (in->height >> !!p); ++y)
+                    if (memcmp(in->data[p]+in->linesize[p]*y,out->data[p]+out->linesize[p]*y,bytes)) {
+                        info[2] = p; info[3] = y; rc = -2; goto end;
+                    }
+            }
+            av_frame_unref(out);
         }
-        av_frame_unref(out);
         packet->dts = packet->pts = (1000*i+15)/30;
         packet->duration = 33;
         ROW(av_write_frame(file, packet) == 0);
         av_packet_unref(packet);
     }
     ROW(avcodec_send_frame(c,NULL) == 0 && avcodec_receive_packet(c,packet) == AVERROR_EOF);
-    ROW(avcodec_send_packet(d,NULL) == 0 && avcodec_receive_frame(d,out) == AVERROR_EOF);
+    if (!later) ROW(avcodec_send_packet(d,NULL) == 0 && avcodec_receive_frame(d,out) == AVERROR_EOF);
     ROW(av_write_trailer(file) == 0);
 end:
     if (file && file->pb && avio_closep(&file->pb) < 0) rc = __LINE__;
@@ -155,4 +169,12 @@ end:
     av_packet_free(&packet);
     av_free(digest);
     return rc;
+}
+
+int prove_single(Session *s, const uint8_t *expected) {
+    uint8_t actual[32];
+    int rc = decode(s, &s->whole, actual);
+    if (rc) return rc;
+    CHECK(!memcmp(expected, actual, 32));
+    return 0;
 }

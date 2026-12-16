@@ -11,15 +11,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import delivery as d
 
 d.lib.grid.argtypes = [c.c_char_p, *([d.num]*6), d.ptr, c.POINTER(d.num)]
+d.lib.prove_single.argtypes = [d.ptr, c.c_char_p]
 
 
 def encode(root, scale, rgb, slices, gop, version, n):
     path = root/f'fresh-{version}.mkv'
     assert not path.exists()
-    chain = scale == 1 and (slices, gop) == (100, 6)
+    chain = scale == 1 and slices >= 100 and gop == 6
     raw = c.create_string_buffer(n*32) if chain else None
     info = (d.num * (4+n))()
     rc = d.lib.grid(os.fsencode(path), scale, rgb, slices, gop, version, n, raw, info)
+    if rc in (-1, -3) and slices >= 225:
+        print('refused', rgb, slices, 'stage', rc, 'libav error', info[2], flush=True)
+        return None
     if rc in (-1, -2):
         print('profile refused', scale, rgb, slices, gop, rc, 'plane,row', info[2:4], flush=True)
         assert slices in (64, 256)  # diagnostic only, not admitted to a join
@@ -87,7 +91,53 @@ def screen(root, scale, rgb, slices, gop, n):
         chain(root, rgb, rows)
 
 
+def finer(root, rgb, columns):
+    n = columns*15
+    def verified(version, frames):
+        result = encode(root, 1, rgb, n, 6, version, frames)
+        if result is None:
+            return None
+        path, settings, sizes, truth = result
+        assert settings == [6,n]
+        with d.Reader(path, rgb) as stream:
+            for i, digest in enumerate(truth):
+                packet = stream.take(i)
+                d.call(d.lib.prove_single, stream.handle, digest)
+                if frames == 1:
+                    # Tiny uniform or checker packet, not a film.
+                    pieces = []
+                    while len(packet):
+                        size = d.extent(packet)
+                        assert 8 < size <= len(packet)
+                        pieces.append(bytes(packet[-size:]))
+                        packet = packet[:-size]
+                    assert len(pieces) == n
+            stream.finish()
+        if frames == 1:
+            return pieces[::-1]
+        return sum(sizes), path.stat().st_size
+
+    a = verified(4,1)
+    if a is None:
+        return
+    b = verified(5,1)
+    pattern = verified(6 if columns == 15 else 7,1)
+    assert all(x != y for x,y in zip(a,b,strict=True))
+    mismatched = [j for j in range(n)
+                  if pattern[j] != (b if (j//columns+j%columns)%2 else a)[j]]
+    print('geometry', rgb, columns, 15, 'checker mismatches', len(mismatched), flush=True)
+    if not mismatched:
+        print('fresh payload/file pair', rgb, n, verified(0,13), verified(1,13),
+              'maxrss', resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, flush=True)
+
+
 if __name__ == '__main__':
+    if '--finer' in sys.argv:
+        for cols in (15,30):
+            for rgb in (False,True):
+                with TemporaryDirectory(dir=os.environ['PALLADION_RUNTIME_DIR']) as tmp:
+                    finer(Path(tmp),rgb,cols)
+        sys.exit(0)
     for scale, rgb in ((1,False), (1,True), (2,False), (2,True)):
         profiles = [(0,0), (100,6)]
         if scale == 1:
