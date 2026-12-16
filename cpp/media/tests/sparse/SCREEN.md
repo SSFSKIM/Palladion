@@ -62,3 +62,12 @@ separate CPU replay alongside the decoded picture comparisons.
 Every output is verified by per-frame SHA-256 of decoded RGBA or NV12 against a
 post-delivery dense render, timestamps, tags, count and ordered packet hashes.
 An unchanged frame key is a colour decision here, not proof of pick identity.
+
+**Decoder process control only:** after one short run, use
+`python3 -I cpp/media/tests/sparse/selected.py rgba "$fresh_out/lavapipe"`
+(substitute nv12 for that layout) on the same assigned host inside tools/env.
+The private manifest can omit closed parts, even when needed parts are
+not contiguous. The test stages only the selected file links and compares
+every output hash in requested order against the assembled original. One
+raw buffer in the reader, no claim on decoder memory. This does not
+change the C++ delivery, which still opens a decoder for each old part.
