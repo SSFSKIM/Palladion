@@ -8,6 +8,8 @@
   of original paths or strips. This is metadata, not the old image.
 - [Ordered matching](order.md): two separated edits need not invalidate
   the slots in between. Includes the full-vs-compact preparation distinction.
+- [Direct Worker assembly](worker_rows.md): private producer interface and
+  sparse CPU headers. Use `description_totals.py --direct` for this driver.
 - [FrameDescription consumer](description.md): build the witness from the
   renderer's actual inputs and bridge only selected current draws.
 - [Block witnesses](witness.md): dropping the old evaluator trades hash

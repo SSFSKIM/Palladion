@@ -120,7 +120,9 @@ the refreshed inputs. For example, with a private runtime `r`:
 ```sh
 exe=build/release/bin/pq-description
 "$exe" 1080 commands 0 0 "$r/input/$name.pldn" "$r/edits/$name-edit.pldn" > "$r/fd-$name.log"
-python3 -I perf/c11/pq_incremental/description_totals.py "$r" fd "$name"
+# Current producer (6bf4d6202 and later). For the dense-grid data in this
+# study use the archived c64ae70fc executable and omit --direct.
+python3 -I perf/c11/pq_incremental/description_totals.py "$r" fd "$name" --direct
 ```
 
 Require exit zero before reduction. For the controls use `commands 121 45`
