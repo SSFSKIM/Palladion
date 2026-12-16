@@ -1,6 +1,7 @@
 #include "cones.h"
 #include "trace.h"
 #include "confirm.h"
+#include "incidence.h"
 
 void check(const Index& index) {
     I checked=0;
@@ -60,12 +61,15 @@ int main(int argc,char** argv) {
     if(argc!=2) return 2;
     cout<<setprecision(8);
     World world;
-    Index index(world);
     string cmd=argv[1];
+    Index index(world,cmd=="incidence"?64:6);
     try {
         if(cmd=="check") check(index);
         else if(cmd=="compact") compare(index);
         else if(cmd=="confirm") confirm(index);
+        else if(cmd=="incidence") {
+            for(int f:{17,51,31,83}) incidence(index,f,f==17?.1:f==51?.065:.08);
+        }
         else if(cmd=="score") {
             score(index,17,.10);
             score(index,51,.065);
