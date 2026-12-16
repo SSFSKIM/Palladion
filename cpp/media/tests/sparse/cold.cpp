@@ -31,7 +31,7 @@ void scan(const char* path, unsigned lag, bool choose=false) {
   std::vector<StripBuffer> oracle(lag); // oracle only
   std::vector<unsigned> all(8100);
   std::iota(all.begin(),all.end(),0);
-  std::cout << "pos,key,digest,reason,slots,cells,normal,patch,gathered,groups,damage_points,seed_points,book,attempted_slots,shape,chooser,chosen,signatures,compares,inspected,encoded_bytes,donor\n";
+  std::cout << "pos,key,digest,reason,slots,cells,normal,patch,gathered,groups,damage_points,seed_points,book,attempted_slots,shape,chooser,chosen,signatures,compares,inspected,encoded_bytes,identity,donor\n";
   for (unsigned base=0;base<count;base+=cut) {
     const unsigned dst=base%lag, at=dst/cut;
     auto first=src.describe(base);
@@ -144,6 +144,7 @@ void scan(const char* path, unsigned lag, bool choose=false) {
                 << ',' << (choose?"prefix":"fixed") << ',' << distance
                 << ',' << (k?0:signature.size()) << ',' << (k?0:comparisons)
                 << ',' << (k?0:inspected) << ',' << (k?0:encodedBytes)
+                << ',' << (std::is_same_v<Reader,ColourOnly>?"colour":"entity")
                 << ',' << (distance?donor[k].hex():"-") << '\n';
       // If reading the oldest part we overwrite just the consumed phase.
       oracle[dst+k]=std::move(control);
