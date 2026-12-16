@@ -99,7 +99,7 @@ bool same_pass_skew_refuses(std::uint32_t slower_first, std::uint32_t slower_sec
 
 std::string SittingVerdict::refusal() const {
   std::string out;
-  for (const std::optional<std::string>* r : {&a, &b, &c})
+  for (const std::optional<std::string>* r : {&pairing, &a, &b, &c})
     if (*r) out += (out.empty() ? "" : "; ") + **r;
   return out;
 }
@@ -111,6 +111,26 @@ SittingVerdict judge_sitting(std::span<const PassPoint> points) {
   for (const PassPoint& p : points)
     for (const PassDisagreement::Reading& r : p.readings) passes.insert(r.pass);
   const std::string spread = fmt("%.0f%%", kMaxBetweenPassSpread * 100);
+  // The pairing the bounds stand on: exactly two passes over the sweep, each point's readings one each of them.
+  std::vector<std::string> unpaired;
+  if (passes.size() > 2) {
+    std::string ids;
+    for (std::uint32_t p : passes) ids += (ids.empty() ? "" : ", ") + std::to_string(p);
+    unpaired.push_back(std::to_string(passes.size()) + " passes over the sweep (" + ids +
+                       "): the between-pass rule compares exactly two");
+  }
+  for (const PassPoint& p : points) {
+    if (p.readings.size() < 2) continue;
+    if (p.readings.size() == 2 && p.readings[0].pass != p.readings[1].pass) continue;
+    std::string ids;
+    for (const PassDisagreement::Reading& r : p.readings) ids += (ids.empty() ? "" : ", ") + std::to_string(r.pass);
+    unpaired.push_back(p.shape + " K=" + std::to_string(p.chunks) + ": its readings are not one each of two passes (" + ids + ")");
+  }
+  if (!unpaired.empty()) {
+    std::string why;
+    for (const std::string& u : unpaired) why += (why.empty() ? "" : "; ") + u;
+    v.pairing = "the sitting's passes are not one pair: " + why;
+  }
   for (const PassPoint& p : points) {
     if (p.readings.size() < 2) continue;
     std::vector<PassDisagreement::Reading> rs = p.readings;
@@ -138,18 +158,16 @@ SittingVerdict judge_sitting(std::span<const PassPoint> points) {
   if (apart * 100 > kMaxDisagreeingPercent * total)
     v.a = "(a) " + std::to_string(apart) + " of " + std::to_string(total) + " points' passes differ by more than " + spread +
           ", more than " + std::to_string(kMaxDisagreeingPercent) + "% of the points";
-  // (b) Skewed to one pass: the first pass over the sweep against the rest (with two passes, one against the other).
-  if (!passes.empty()) {
-    const std::uint32_t front = *passes.begin();
+  // (b) Skewed to one pass: which of the two passes was slower, a two-sided sign test. Only over one pair of passes
+  // (the pairing holds): over more, no even null exists.
+  if (!v.pairing && passes.size() == 2) {
+    const std::uint32_t front = *passes.begin(), back = *passes.rbegin();
     std::uint32_t first = 0;
     for (const PassDisagreement& d : v.disagreeing) first += d.slower_pass == front;
     const std::uint32_t rest = std::uint32_t(apart) - first;
     if (same_pass_skew_refuses(first, rest))
       v.b = "(b) " + std::to_string(std::max(first, rest)) + " of " + std::to_string(apart) +
-            " disagreeing points slower in sweep pass " +
-            (first >= rest ? std::to_string(front)
-             : passes.size() == 2 ? std::to_string(*passes.rbegin())
-                                  : "other than " + std::to_string(front)) +
+            " disagreeing points slower in sweep pass " + std::to_string(first >= rest ? front : back) +
             ": a two-sided exact sign test gives p < 0.01";
   }
   // (c) Long: a disagreeing point whose larger median is kDisagreeingMedianCeilingPs or more.
@@ -350,6 +368,13 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
                     "; they differ (an incomplete sweep)");
   }
 
+  if (out.passes.size() > 2) {
+    std::string ids;
+    for (std::uint32_t p : out.passes) ids += (ids.empty() ? "" : ", ") + std::to_string(p);
+    return refuse(std::to_string(out.passes.size()) + " passes over the sweep (" + ids +
+                  "): the between-pass rule compares exactly two");
+  }
+
   std::vector<std::string> provisional;  // why it is not Calibrated, each named
   const std::size_t min_passes = std::max<std::size_t>(2, spec.min_passes);  // the floor holds whatever the spec asks
   if (out.passes.size() < min_passes)
@@ -455,6 +480,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   // not yet warm, or a sitting disturbed, is not measurement. The refusal comes after B's readings and the list.
   const std::span<const SweepPoint> measured = points;  // every pass's points: the single check's forms read them
   std::vector<SweepPoint> rows;                         // one a point, at its larger pass, in the order first met
+  std::vector<std::vector<std::uint32_t>> row_passes;   // per row, the passes it pairs (the single check reads each)
   std::vector<PassPoint> sitting;                       // the same points, as judge_sitting reads them
   {
     std::map<std::pair<Key, std::vector<std::uint32_t>>, std::size_t> group_of;
@@ -466,11 +492,29 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     }
     for (std::vector<const SweepPoint*>& ps : groups) {
       std::stable_sort(ps.begin(), ps.end(), [](const SweepPoint* a, const SweepPoint* b) { return a->pass < b->pass; });
+      // One point only where its passes measured the same work: matching shape, K, granularity and recorded counts does
+      // not prove the columns and the charging the row is priced through.
+      for (const SweepPoint* p : ps) {
+        const SweepPoint& f = *ps[0];
+        const char* differs = p->columns != f.columns                             ? "their run columns"
+                              : p->chunk_columns != f.chunk_columns               ? "their chunks' columns"
+                              : p->per_dispatch_columns != f.per_dispatch_columns ? "which columns are charged a dispatch"
+                              : p->declared_dispatches != f.declared_dispatches   ? "their declared Cost::dispatches"
+                              : p->brackets != f.brackets                         ? "their brackets"
+                              : p->extent != f.extent                             ? "their extent"
+                                                                                  : nullptr;
+        if (differs)
+          return refuse("a point's passes measured different work: " + f.shape + " K=" + std::to_string(f.chunks) + " (" +
+                        granularity_name(f.granularity) + "), sweep passes " + std::to_string(f.pass) + " and " +
+                        std::to_string(p->pass) + " differ in " + differs);
+      }
       // The largest corrected median (the first pass where several are), as judge_sitting names it.
       const SweepPoint* entered = ps[0];
       for (const SweepPoint* p : ps)
         if (exact_target(*p) > exact_target(*entered)) entered = p;
       rows.push_back(*entered);
+      row_passes.emplace_back();
+      for (const SweepPoint* p : ps) row_passes.back().push_back(p->pass);
       PassPoint pp;
       pp.shape = entered->shape, pp.chunks = entered->chunks, pp.granularity = entered->granularity;
       for (const SweepPoint* p : ps)
@@ -478,17 +522,29 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       sitting.push_back(std::move(pp));
     }
   }
-  // For the filter, one artifact is one sitting: these points are the whole sitting.
-  const SittingVerdict verdict = judge_sitting(sitting);
-  out.disagreeing = verdict.disagreeing;
+  // One path: the sitting's verdict gives the pairing, (a) and (b); the fit's own judgment gives its disagreeing points
+  // and (c), which is per point. Only where no verdict is passed in (CalibrationSpec::sitting unset) are the fit's own
+  // points the whole sitting, and its own judgment the sitting's (the filter: one artifact is one sitting).
+  const SittingVerdict own = judge_sitting(sitting);
+  const SittingVerdict& whole = spec.sitting ? *spec.sitting : own;
+  out.disagreeing = own.disagreeing;
+  SittingVerdict bounds;
+  bounds.points = whole.points;
+  bounds.pairing = whole.pairing, bounds.a = whole.a, bounds.b = whole.b, bounds.c = own.c;
+  const bool enters = !bounds.refused();
+  const std::string enter = enters ? "entered" : "would enter";
   const std::string spread_pct = fmt("%.0f%%", kMaxBetweenPassSpread * 100);
   if (out.disagreeing.empty())
     out.lines.push_back("calibrate " + spec.run_id + ": every point's passes within " + spread_pct + ": each of " +
-                        std::to_string(rows.size()) + " points entered the fit once, at its larger pass");
+                        std::to_string(rows.size()) + " points " + (enters ? "entered" : "would enter") +
+                        " the fit once, at its larger pass");
   else
     out.lines.push_back("calibrate " + spec.run_id + ": " + std::to_string(out.disagreeing.size()) + " of " +
-                        std::to_string(rows.size()) + " points' passes differ by more than " + spread_pct +
-                        "; each point entered the fit once, at its larger pass");
+                        std::to_string(rows.size()) + " points' passes differ by more than " + spread_pct + "; each point " +
+                        enter + " the fit once, at its larger pass");
+  out.lines.push_back("calibrate " + spec.run_id + ": (a) and (b) judged over the sitting's " + std::to_string(whole.points) +
+                      " points" + (spec.sitting ? " (its pooled verdict, passed in)" : " (this fit's own: one artifact, one sitting)") +
+                      "; (c) over this fit's " + std::to_string(rows.size()));
   for (const PassDisagreement& d : out.disagreeing) {
     std::string readings;
     for (const PassDisagreement::Reading& r : d.readings)
@@ -497,12 +553,12 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
                   " ns)";
     out.lines.push_back("calibrate " + spec.run_id + ": passes disagree at " + d.shape + " K=" + std::to_string(d.chunks) + " (" +
                         granularity_name(d.granularity) + "): " + readings + "; " + fmt("%.1f%%", d.spread * 100) +
-                        " apart, slower in sweep pass " + std::to_string(d.slower_pass) + "; entered the fit at sweep pass " +
+                        " apart, slower in sweep pass " + std::to_string(d.slower_pass) + "; " + enter + " the fit at sweep pass " +
                         std::to_string(d.entered_pass) + "'s " + fmt("%.0f", double(d.entered_ps) / 1000.0) + " ns");
   }
-  if (verdict.refused())
+  if (!enters)
     return refuse("the sitting's passes disagree past its bounds (a device not yet warm, or a sitting disturbed): " +
-                  verdict.refusal());
+                  bounds.refusal());
   points = rows;  // from here the fit reads one row a point
 
   // ---- The columns: fitted only where each varies independently of the others -----------------------------------
@@ -580,8 +636,9 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   {
     std::map<std::uint32_t, std::string> proved_at;
     for (std::uint32_t pass : out.passes) out.single_forms[pass] = SingleForm::None;
-    // The forms are read per pass over every pass's points; the single rows are the fit's rows (each at its larger
-    // pass), held to the form of the pass it entered at.
+    // The forms are read per pass over every pass's points. A row is a single row where any of the passes it pairs
+    // makes it one (a pass with no one-dispatch run holds its multi-dispatch K = 1 run to the whole-chunk bound),
+    // held at its larger target: the bound one pass proves binds the point, whichever pass measured it larger.
     for (const SweepPoint& p : measured)
       if (p.chunks == 1 && p.chunk_dispatches == std::vector<std::uint32_t>{1} && out.single_forms[p.pass] != SingleForm::OneDispatchRun)
         out.single_forms[p.pass] = SingleForm::OneDispatchRun, proved_at[p.pass] = point_name(p);
@@ -592,7 +649,9 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     for (std::size_t j = 0; j < m; ++j) {
       const SweepPoint& p = points[j];
       if (p.chunks != 1 || p.chunk_dispatches.size() != 1) continue;
-      if (p.chunk_dispatches[0] == 1 || out.single_forms[p.pass] != SingleForm::OneDispatchRun) singles.push_back(j);
+      bool single = p.chunk_dispatches[0] == 1;
+      for (std::uint32_t pass : row_passes[j]) single = single || out.single_forms[pass] != SingleForm::OneDispatchRun;
+      if (single) singles.push_back(j);
     }
     for (const auto& [pass, form] : out.single_forms)
       out.lines.push_back("calibrate " + spec.run_id + ": single " +

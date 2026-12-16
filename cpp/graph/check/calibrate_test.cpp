@@ -743,6 +743,10 @@ TEST(Calibrate, MoreThanFivePercentOfThePointsDisagreeingRefusesTheSitting) {
   EXPECT_NE(lines.find("(i) the tiny shapes' empty-bracket median 6000 ns"), std::string::npos) << lines;
   EXPECT_LT(lines.find("(ii) grow.2560x8.r1"), lines.find("refused: ")) << lines;
   EXPECT_LT(lines.find("passes disagree at grow.80x2.r4 K=1"), lines.find("refused: ")) << lines;
+  // Refused, no point entered a fit: the lines say where each would have.
+  EXPECT_NE(lines.find("; each point would enter the fit once, at its larger pass"), std::string::npos) << lines;
+  EXPECT_NE(lines.find("; would enter the fit at sweep pass "), std::string::npos) << lines;
+  EXPECT_EQ(lines.find("entered the fit"), std::string::npos) << lines;
 }
 
 // (c): a disagreeing point whose larger median is 1 ms or more refuses the sitting, named; just under fits.
@@ -876,6 +880,165 @@ TEST(Calibrate, ARunsTwoArtifactsPooledWithinTheBoundsPass) {
   std::size_t in_pass0 = 0;
   for (const PassDisagreement& d : v.disagreeing) in_pass0 += d.slower_pass == 0;
   EXPECT_EQ(in_pass0, 5u);
+}
+
+// A K = 1 multi-dispatch point is a single row where either of its passes makes it one: here pass 0 proves single by
+// a one-dispatch run (so there the point is an ordinary run point) and pass 1 by the whole-chunk bound, and the point
+// is larger in pass 0. Its whole-chunk constraint still binds, at that larger target, and raises the fit.
+TEST(Calibrate, AOneChunkPointIsASingleRowWhereEitherPassMakesItOne) {
+  CalibrationSpec two = spec();
+  two.dispatches = 2;
+  std::vector<SweepPoint> points = two_dispatch_sweep([](std::uint32_t) { return 2u; });
+  for (std::uint32_t pass = 0; pass < 2; ++pass)
+    points.push_back(make_point("one", false, pass, {chunk_cols(80, 2, 1)}, kTruth, 1.0, kB, pass == 0 ? 1u : 2u, 2));
+  // Its pass-1 run (two dispatches, another run than pass 0's) reads short, so its own whole-chunk bound is slack: only
+  // the paired points' bounds can raise the fit.
+  set_median(at(points, "one", 1, 1), kB + 1'000);
+  for (SweepPoint& p : points)
+    if (p.chunks == 1 && p.pass == 0 && p.shape != "one") set_median(p, std::uint64_t(std::llround(double(*p.median_ps) / 1000.0 * 1.05)));
+  const CostCalibration c = calibrate_cost(points, two);
+  ASSERT_FALSE(c.refused) << c.refusal;
+  EXPECT_EQ(c.single_forms, (std::map<std::uint32_t, SingleForm>{{0, SingleForm::OneDispatchRun}, {1, SingleForm::WholeChunkBound}}));
+  std::size_t held = 0;
+  for (const SweepPoint& p : points)
+    if (p.chunks == 1 && p.pass == 0 && p.shape != "one") {
+      ++held;
+      EXPECT_GE(single_at(c, p), target_of(c, p)) << p.shape << ": the whole-chunk bound at its larger (pass 0) target";
+    }
+  EXPECT_EQ(held, 9u);
+  EXPECT_TRUE(term(c, "fixed").raised_from_ps.has_value()) << all_lines(c);
+  EXPECT_NE(all_lines(c).find("term fixed raised by the single check"), std::string::npos) << all_lines(c);
+}
+
+// A pair matched by shape, K, granularity and recorded counts whose passes measured different work (other run
+// columns, or other brackets) is refused by name, never collapsed.
+TEST(Calibrate, APairThatMeasuredDifferentWorkIsRefusedByName) {
+  std::vector<SweepPoint> columns = growing_sweep();
+  SweepPoint& p = at(columns, "grow.1920x16.r1", 4, 1);
+  for (auto& [name, v] : p.columns)
+    if (name == "texels") v += 4;
+  for (std::vector<std::uint64_t>& c : p.chunk_columns) c[3] += 1;
+  const CostCalibration a = calibrate_cost(columns, spec());
+  EXPECT_TRUE(a.refused);
+  EXPECT_NE(a.refusal.find("a point's passes measured different work: grow.1920x16.r1 K=4 (node), sweep passes 0 and 1 differ in "
+                           "their run columns"),
+            std::string::npos)
+      << a.refusal;
+  std::vector<SweepPoint> brackets = growing_sweep();
+  at(brackets, "grow.2560x8.r2", 12, 0).brackets = 2;
+  const CostCalibration b = calibrate_cost(brackets, spec());
+  EXPECT_TRUE(b.refused);
+  EXPECT_NE(b.refusal.find("a point's passes measured different work: grow.2560x8.r2 K=12 (node), sweep passes 0 and 1 differ in "
+                           "their brackets"),
+            std::string::npos)
+      << b.refusal;
+}
+
+/// Pass pairs of a fit's own points, as a caller pooling a sitting hands them to judge_sitting.
+std::vector<PassPoint> pairs_of(const std::vector<SweepPoint>& points) {
+  std::vector<PassPoint> out;
+  for (const SweepPoint& p : points) {
+    PassPoint* q = nullptr;
+    for (PassPoint& o : out)
+      if (o.shape == p.shape && o.chunks == p.chunks) q = &o;
+    if (!q) q = &out.emplace_back(PassPoint{p.shape, p.chunks, p.granularity, {}});
+    q->readings.push_back({p.pass, *p.median_ps, std::int64_t(*p.median_ps) - std::int64_t(*p.empty_median_ps)});
+  }
+  return out;
+}
+/// Twenty points a pass: 1920 x 16 and 2560 x 8 at radius 1 and 2, and the tiny 80 x 2 at radius 1, K in {1, 4, 12, 36}.
+std::vector<SweepPoint> twenty_sweep() {
+  std::vector<SweepPoint> out;
+  for (std::uint32_t pass = 0; pass < 2; ++pass)
+    for (std::uint32_t k : kGrowK) {
+      for (std::uint32_t r : {1u, 2u}) out.push_back(growing(1920, 16, r, k, pass)), out.push_back(growing(2560, 8, r, k, pass));
+      out.push_back(growing(80, 2, 1, k, pass));
+    }
+  return out;
+}
+
+// A fit that is part of a sitting takes (a) and (b) from the sitting's pooled verdict (CalibrationSpec::sitting): 3 of
+// its 20 points disagree, which refuses on (a) alone, and fits beside 40 agreeing points of the same sitting (3 of 60).
+// (c) stays per point, on the fit's own points; and a pooled verdict that refuses on (b) refuses a fit whose own
+// points agree.
+TEST(Calibrate, APooledVerdictJudgesAAndBForAFitThatIsPartOfTheSitting) {
+  std::vector<SweepPoint> points = twenty_sweep();
+  scale(points, "grow.80x2.r1", 1, 0, 1.2);
+  scale(points, "grow.80x2.r1", 4, 1, 1.2);
+  scale(points, "grow.1920x16.r1", 1, 0, 1.2);
+  const CostCalibration alone = calibrate_cost(points, spec());
+  EXPECT_TRUE(alone.refused);
+  EXPECT_NE(alone.refusal.find("(a) 3 of 20 points' passes differ by more than 10%"), std::string::npos) << alone.refusal;
+  CalibrationSpec part = spec();
+  part.sitting = judge_sitting(pooled(pairs_of(points), pass_points("other.", 40, 0)));
+  ASSERT_FALSE(part.sitting->refused()) << part.sitting->refusal();
+  const CostCalibration c = calibrate_cost(points, part);
+  ASSERT_FALSE(c.refused) << c.refusal;
+  EXPECT_EQ(c.provenance, Cost::Provenance::Calibrated) << c.refusal;
+  EXPECT_EQ(c.disagreeing.size(), 3u) << "the fit lists its own disagreeing points";
+  EXPECT_EQ(point_lines(c), 20u);
+  EXPECT_NE(all_lines(c).find("(a) and (b) judged over the sitting's 60 points"), std::string::npos) << all_lines(c);
+  std::vector<SweepPoint> long_one = points;
+  set_median(at(long_one, "grow.1920x16.r1", 1, 0), 1'000'000);
+  const CostCalibration l = calibrate_cost(long_one, part);
+  EXPECT_TRUE(l.refused);
+  EXPECT_NE(l.refusal.find("(c) 1 disagreeing point with a larger median of 1 ms or more: grow.1920x16.r1 K=1"), std::string::npos)
+      << l.refusal;
+  CalibrationSpec skewed = spec();
+  skewed.sitting = judge_sitting(pass_points("skew.", 200, 8, 1));
+  ASSERT_TRUE(skewed.sitting->b.has_value());
+  const CostCalibration s = calibrate_cost(growing_sweep(), skewed);
+  EXPECT_TRUE(s.refused);
+  EXPECT_NE(s.refusal.find("(b) 8 of 8 disagreeing points slower in sweep pass 1"), std::string::npos) << s.refusal;
+}
+
+// The between-pass bounds compare exactly two passes: a fit over three passes is refused by name, and judge_sitting
+// refuses a sitting of three pass ids, or a point whose readings are not one each of two passes, without computing (b).
+TEST(Calibrate, MoreThanTwoPassesAreRefusedByName) {
+  const CostCalibration three = calibrate_cost(growing_sweep(3), spec());
+  EXPECT_TRUE(three.refused);
+  EXPECT_NE(three.refusal.find("3 passes over the sweep (0, 1, 2): the between-pass rule compares exactly two"), std::string::npos)
+      << three.refusal;
+  std::vector<PassPoint> ps = pass_points("p.", 200, 8, 0);
+  for (std::size_t i = 100; i < 200; ++i)
+    for (PassDisagreement::Reading& r : ps[i].readings) r.pass += 1;  // passes 1 and 2
+  const SittingVerdict v = judge_sitting(ps);
+  ASSERT_TRUE(v.pairing.has_value());
+  EXPECT_NE(v.pairing->find("3 passes over the sweep (0, 1, 2)"), std::string::npos) << *v.pairing;
+  EXPECT_FALSE(v.b.has_value()) << "no sign test over other than two passes";
+  EXPECT_TRUE(v.refused());
+  std::vector<PassPoint> twice = pass_points("t.", 20, 0);
+  twice[3].readings[1].pass = 0;
+  const SittingVerdict w = judge_sitting(twice);
+  ASSERT_TRUE(w.pairing.has_value());
+  EXPECT_NE(w.pairing->find("t.3 K=1: its readings are not one each of two passes (0, 0)"), std::string::npos) << *w.pairing;
+}
+
+// The pass a point enters at is its larger corrected median, not its larger raw one: pass 0 is slower as measured
+// (13.3% apart: it disagrees), but pass 1's empty bracket reads 1 us, so pass 1's corrected median is the larger.
+TEST(Calibrate, TheLargerPassIsTheLargerCorrectedMedianNotTheLargerRaw) {
+  std::vector<SweepPoint> points = forty_sweep();
+  SweepPoint& p1 = at(points, "grow.640x4.r1", 1, 1);
+  ASSERT_EQ(*p1.median_ps, 11'920'000u);
+  set_median(at(points, "grow.640x4.r1", 1, 0), 13'500);
+  p1.empty_samples_ns.assign(kTimingRepeats, 1'000);
+  p1.empty_median_ps = median_of_ns(p1.empty_samples_ns);
+  const CostCalibration c = calibrate_cost(points, spec());
+  ASSERT_FALSE(c.refused) << c.refusal;
+  ASSERT_EQ(c.bracket_ns, kB) << c.bracket_source;
+  ASSERT_EQ(c.disagreeing.size(), 1u);
+  const PassDisagreement& d = c.disagreeing[0];
+  EXPECT_EQ(d.slower_pass, 0u);
+  EXPECT_EQ(d.readings[0].corrected_ps, 7'500'000);   // 13.5 us less B
+  EXPECT_EQ(d.readings[1].corrected_ps, 10'920'000);  // 11.92 us less its own empty median, 1 us
+  EXPECT_EQ(d.entered_pass, 1u);
+  EXPECT_EQ(d.entered_ps, 10'920'000u);
+  const std::string lines = all_lines(c);
+  EXPECT_NE(lines.find("point grow.640x4.r1 K=1 (node, sweep pass 1) growing: fixed=1 unit=4 taps=25600 texels=2560 median 11920 ns, "
+                       "empty 1000 ns, target 10920 ns"),
+            std::string::npos)
+      << lines;
+  EXPECT_NE(lines.find("slower in sweep pass 0; entered the fit at sweep pass 1's 10920 ns"), std::string::npos) << lines;
 }
 
 // ---- The judge's subtraction, the exact program, negative targets -----------------------------------------------
