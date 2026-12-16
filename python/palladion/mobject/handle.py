@@ -569,6 +569,22 @@ class Mobject(Placement, StyleMixin):
 
         return copy_placed(self)
 
+    def generate_target(self, use_deepcopy=False) -> Mobject:
+        """Create and return the independent pose that MoveToTarget will use.
+
+        Both spellings of copy in this SDK already copy the whole family.
+        Discard the last target first: the next pose must not copy its history.
+        """
+        self.target = None
+        self.target = self.copy()
+        return self.target
+
+    def save_state(self) -> Mobject:
+        """Save an independent pose for Restore and return the original handle."""
+        self.saved_state = None
+        self.saved_state = self.copy()
+        return self
+
     def deepcopy(self) -> Mobject:
         return self.copy()
 

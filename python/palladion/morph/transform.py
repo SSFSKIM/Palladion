@@ -442,4 +442,48 @@ def _top(node):
     return node
 
 
-__all__ = ["ReplacementTransform", "Transform", "arc_about_out", "child_key"]
+class MoveToTarget(Transform):
+    """Morph to the target held at construction, even if a later call regenerates it."""
+
+    def __init__(self, mobject, **kwargs):
+        from palladion.expr import call_site
+        from palladion.ir.diagnostics import DiagnosticError
+
+        target = getattr(mobject, "target", None)
+        if target is None:
+            raise DiagnosticError(
+                "MANIM_FORM_UNSUPPORTED", "MoveToTarget needs a target. Call a.generate_target(), edit "
+                "a.target (for example a.target.shift(RIGHT)), then play MoveToTarget(a).", *call_site())
+        super().__init__(mobject, target, **kwargs)
+
+
+class Restore(Transform):
+    """Morph back to the pose a prior save_state kept for this object."""
+
+    def __init__(self, mobject, **kwargs):
+        from palladion.expr import call_site
+        from palladion.ir.diagnostics import DiagnosticError
+
+        if isinstance(text := getattr(type(mobject), "_idiom_restore", None), str):
+            raise DiagnosticError("MANIM_IDIOM", text, *call_site())
+        saved = getattr(mobject, "saved_state", None)
+        if saved is None:
+            raise DiagnosticError(
+                "MANIM_FORM_UNSUPPORTED", "Restore needs a saved pose. Call a.save_state() before changing "
+                "a (for example a.shift(RIGHT)), then play Restore(a).", *call_site())
+        super().__init__(mobject, saved, **kwargs)
+
+    def _prepare(self):
+        # Manim builds its target at begin. The SDK declares the target at
+        # hand-over, so a new save must not silently leave a stale target.
+        if self.mobject.saved_state is not self.target_mobject:
+            from palladion.ir.diagnostics import DiagnosticError
+
+            raise DiagnosticError(
+                "MANIM_FORM_UNSUPPORTED", "Restore: another save_state replaced the saved pose. "
+                "Construct Restore(a) after the last a.save_state() to restore the latest pose, "
+                "which is what Manim draws.", *self.site)
+        super()._prepare()
+
+
+__all__ = ["ReplacementTransform", "Transform", "MoveToTarget", "Restore", "arc_about_out", "child_key"]
