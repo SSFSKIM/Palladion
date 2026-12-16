@@ -271,6 +271,12 @@ struct WorkerFilm : FilmIO {
                         d.facts().limits.maxTextureExtent,charges,false,true);
                     ASSERT_TRUE(p) << charges.reason;
                     ASSERT_EQ(p->dirty.size(),expected.at(i));
+                    if (kernels && std::getenv("PQ_SLICE_PROOF")) {
+                        std::ofstream cells(root/name/(std::to_string(i)+".cells"));
+                        for (U t : p->dirty) cells << t << '\n';
+                        cells.close();
+                        ASSERT_TRUE(cells);
+                    }
                     direct_rows::Rows rows;
                     auto patch=assembler.assemble(p->selected,p->dirty,rows);
                     ASSERT_EQ(rows.grid,p->dirty.size());
