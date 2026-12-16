@@ -11,7 +11,7 @@ read -r load rest </proc/loadavg
 mem=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
 disk=$(df -Pk . | awk 'END{print $4}')
 echo "pid=$$ load=$load availableKiB=$mem diskKiB=$disk"
-test "${load%%.*}" -lt 18 && test "$disk" -ge 52428800 && test "$mem" -ge 25165824 || exit 48
+test "${load%%.*}" -lt 28 && test "$disk" -ge 52428800 && test "$mem" -ge 25165824 || exit 48
 if ps -eo comm= | grep -E '^(ld|ld[.].*|lld|collect2)$'; then exit 49; fi
 ulimit -v 1048576
 case "$1" in

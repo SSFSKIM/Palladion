@@ -1,0 +1,45 @@
+setup faces=993444 nodes=480287 normalBoxBytes=23053776
+verified core witnesses=7884
+f17 pilot 0.76516339 vs dense 0.76982473
+setup faces=993444 nodes=35389 normalBoxBytes=424668
+f=17 rough=0.1 times=4 marked=1313 swept=2906 delta=0
+eager gathers=5252 candidates=758051 cones=228614 clips=375007 polys=3926 fans=6828 samples=47796 rays=21260 tests=3830720 lights=21260
+sort=469468 keyBytes=23248 maxPosedBytes=697440 maxLinkBytes=59328
+posed=11624 projected=34872 links=29557 maxLinks=7416 groups=3095 maxGroup=26 gathers=429 candidates=72552 cones=29557 clips=100054 polys=3926 fans=6828 samples=47796 rays=21260 tests=3830720 lights=21260
+f=51 rough=0.065 times=4 marked=421 swept=1085 delta=0
+eager gathers=1684 candidates=345235 cones=100101 clips=179589 polys=2144 fans=3646 samples=25522 rays=6576 tests=1402779 lights=6576
+sort=136916 keyBytes=8680 maxPosedBytes=260400 maxLinkBytes=20672
+posed=4340 projected=13020 links=10271 maxLinks=2584 groups=1024 maxGroup=36 gathers=140 candidates=29741 cones=10271 clips=39451 polys=2133 fans=3631 samples=25417 rays=6576 tests=1402779 lights=6576
+f=31 rough=0.08 times=4 marked=399 swept=934 delta=0
+eager gathers=1596 candidates=244214 cones=52377 clips=109029 polys=1340 fans=2348 samples=16436 rays=6957 tests=933151 lights=6957
+sort=132879 keyBytes=7472 maxPosedBytes=224160 maxLinkBytes=19112
+posed=3736 projected=11208 links=9498 maxLinks=2389 groups=1102 maxGroup=24 gathers=146 candidates=18148 cones=9498 clips=31055 polys=1340 fans=2348 samples=16436 rays=6957 tests=933151 lights=6957
+f=83 rough=0.08 times=4 marked=452 swept=2095 delta=0
+eager gathers=1808 candidates=552717 cones=102001 clips=303976 polys=7281 fans=11599 samples=81193 rays=32575 tests=7087312 lights=32575
+sort=269217 keyBytes=16760 maxPosedBytes=502800 maxLinkBytes=34864
+posed=8380 projected=25140 links=17338 maxLinks=4358 groups=1279 maxGroup=57 gathers=339 candidates=81776 cones=17338 clips=86370 polys=7151 fans=11397 samples=79779 rays=32575 tests=7087312 lights=32575
+f=17 rough=0.1 times=8 marked=1313 swept=2906 delta=0
+eager gathers=10504 candidates=1516170 cones=457143 clips=750247 polys=7897 fans=13720 samples=96040 rays=42122 tests=7534158 lights=42122
+sort=935602 keyBytes=23248 maxPosedBytes=697440 maxLinkBytes=59288
+posed=23248 projected=69744 links=59175 maxLinks=7411 groups=6191 maxGroup=27 gathers=853 candidates=143213 cones=59175 clips=200533 polys=7897 fans=13720 samples=96040 rays=42122 tests=7534158 lights=42122
+f=51 rough=0.065 times=8 marked=421 swept=1085 delta=0
+eager gathers=3368 candidates=690671 cones=200282 clips=359174 polys=4289 fans=7283 samples=50981 rays=12787 tests=2665639 lights=12787
+sort=274707 keyBytes=8680 maxPosedBytes=260400 maxLinkBytes=20640
+posed=8680 projected=26040 links=20479 maxLinks=2580 groups=2051 maxGroup=36 gathers=271 candidates=56315 cones=20479 clips=78585 polys=4265 fans=7251 samples=50757 rays=12787 tests=2665639 lights=12787
+f=31 rough=0.08 times=8 marked=399 swept=934 delta=0
+eager gathers=3192 candidates=488420 cones=104900 clips=218574 polys=2696 fans=4709 samples=32963 rays=13926 tests=1867188 lights=13926
+sort=263336 keyBytes=7472 maxPosedBytes=224160 maxLinkBytes=19200
+posed=7472 projected=22416 links=19055 maxLinks=2400 groups=2195 maxGroup=26 gathers=294 candidates=36452 cones=19055 clips=62453 polys=2696 fans=4709 samples=32963 rays=13926 tests=1867188 lights=13926
+f=83 rough=0.08 times=8 marked=452 swept=2095 delta=0
+eager gathers=3616 candidates=1105367 cones=204267 clips=609395 polys=14657 fans=23336 samples=163352 rays=65107 tests=14122212 lights=65107
+sort=534110 keyBytes=16760 maxPosedBytes=502800 maxLinkBytes=35048
+posed=16760 projected=50280 links=34758 maxLinks=4381 groups=2578 maxGroup=59 gathers=675 candidates=160882 cones=34758 clips=173058 polys=14394 fans=22921 samples=160447 rays=65107 tests=14122212 lights=65107
+setup faces=993444 nodes=35389 normalBoxBytes=424668
+unmarked 17 r=0.1 xy=240,101 near=1 mixed=0 ratio=0.0013046329 visible=0.0024549354 W=1,1 spec=0.0039623441,0.0043480738 error=0.05980234 space=0.00056612531 time=2.3296774e-05 tail=0.08121987 space=0.0005650073 time=2.2976922e-05
+unmarked 17 r=0.1 xy=222,70 near=0 mixed=1 ratio=0.00084607057 visible=0.001422582 W=0.76788906,0.76426122 spec=0.012960335,0.013305015 error=0.56350215 space=0.0032831213 time=0.0012882467 tail=0.061522165 space=0.0008426686 time=5.4702479e-06
+unmarked 51 r=0.065 xy=125,93 near=1 mixed=0 ratio=0.0023826458 visible=0.0024713521 W=1,1 spec=0.11951383,0.1125598 error=1.5851852 space=0.00051684469 time=0.00014298366 tail=1.3469035 space=0.00057764245 time=0.00013456754
+unmarked 51 r=0.065 xy=193,84 near=0 mixed=1 ratio=0.0010677595 visible=0.0011548697 W=0.99847504,0.99841618 spec=0.022073167,0.023577378 error=0.45522416 space=0.00045281887 time=2.9851136e-05 tail=0.38735457 space=0.00054411756 time=4.5154761e-05
+unmarked 31 r=0.08 xy=192,82 near=1 mixed=0 ratio=0.0016649795 visible=0.0019097868 W=1,1 spec=0.0087475111,0.0089642266 error=0.03139819 space=5.674251e-05 time=8.4292348e-06 tail=0.030461601 space=6.1194319e-05 time=2.721122e-07
+unmarked 31 r=0.08 xy=190,81 near=0 mixed=1 ratio=0.00065084856 visible=0.00081400225 W=0.95307813,0.9503867 spec=0.0044043151,0.0044571202 error=0.12161983 space=0.00010199258 time=8.4211208e-05 tail=0.0076716826 space=3.3040454e-06 time=2.4976744e-06
+unmarked 83 r=0.08 xy=149,89 near=1 mixed=0 ratio=0.011118945 visible=0.012524354 W=1,1 spec=0.029030359,0.026979373 error=0.72517602 space=0.0010526486 time=0.00025523201 tail=0.73459465 space=0.0010556506 time=0.00025668396
+unmarked 83 r=0.08 xy=153,82 near=0 mixed=1 ratio=0.0094991461 visible=0.0098578022 W=0.99980938,0.99950438 spec=0.018387202,0.017305885 error=0.5377989 space=0.00044425824 time=0.00013551616 tail=0.28296621 space=0.00045608455 time=0.00014331216

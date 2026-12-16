@@ -5,6 +5,7 @@
 // transmittance, even when there is only one light-emitting candidate.
 struct QueueRun {
     Budget work;
+    Slabs slabs;
     vector<Image> pixels=vector<Image>(320*180);
     I poses=0,project=0,links=0,maxLinks=0,hot=0,groups=0,maxGroup=0;
     I comparisons=0,maxFaces=0;
@@ -46,7 +47,7 @@ struct QueueRun {
                 while(i<bins.size() && bins[i].first==p);
                 maxGroup=max(maxGroup,I(emitters.size()));
                 hot+=integrate(cam,p%320,p/320,rough,~0u,times,false,work,pixels[p],
-                               emitters,blockers,false);
+                               emitters,blockers,false,&slabs);
             }
         }
     }
@@ -68,10 +69,12 @@ void compareQueue(const Index& idx,int frame,double rough,int times) {
     cout<<"f="<<frame<<" rough="<<rough<<" times="<<times<<" marked="<<marked
         <<" swept="<<plan.work.kept<<" delta="<<worst<<endl;
     cout<<"eager gathers="<<marked*times<<" ";ref.log();
+    q.slabs.log();
     cout<<"sort="<<q.comparisons<<" keyBytes="<<plan.keys.size()*sizeof(Plan::Key)
         <<" maxPosedBytes="<<q.maxFaces*sizeof(Face)<<" maxLinkBytes="<<q.maxLinks*sizeof(pair<int,int>)<<endl;
     cout<<"posed="<<q.poses<<" projected="<<q.project<<" links="<<q.links<<" maxLinks="<<q.maxLinks
         <<" groups="<<q.groups<<" maxGroup="<<q.maxGroup<<" gathers="<<q.hot<<" ";q.work.log();
     if(worst>1e-9 || q.work.lights!=ref.lights) throw runtime_error("queued core mismatch");
     if(q.hot>=marked*times || q.work.cones>=ref.cones) throw runtime_error("did not reduce work");
+    if(q.work.tests>=ref.tests) throw runtime_error("visibility still scans entire frustum");
 }

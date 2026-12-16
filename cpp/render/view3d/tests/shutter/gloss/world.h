@@ -169,6 +169,14 @@ struct Camera {
 };
 struct Hit {int at,draw;double z;V normal;};
 using Stack=vector<Hit>;
+void orderHits(Stack& stack) {
+    sort(stack.begin(),stack.end(),[](auto a,auto b){
+        if(a.z!=b.z) return a.z<b.z;
+        return a.draw>b.draw;
+    });
+    auto last=unique(stack.begin(),stack.end(),[](auto a,auto b){return a.draw==b.draw && a.z==b.z;});
+    stack.erase(last,stack.end());
+}
 void stackAt(const vector<Face>& faces,V ray,bool direct,Stack& stack) {
     stack.clear();
     for(int i=0;i<int(faces.size());i++){
@@ -176,10 +184,5 @@ void stackAt(const vector<Face>& faces,V ray,bool direct,Stack& stack) {
         double z=direct?f.direct(ray,n):f.plane(ray,n);
         if(z>=.1 && z<=100) stack.push_back({i,f.draw->id,z,n});
     }
-    sort(stack.begin(),stack.end(),[](auto a,auto b){
-        if(a.z!=b.z) return a.z<b.z;
-        return a.draw>b.draw;
-    });
-    auto last=unique(stack.begin(),stack.end(),[](auto a,auto b){return a.draw==b.draw && a.z==b.z;});
-    stack.erase(last,stack.end());
+    orderHits(stack);
 }

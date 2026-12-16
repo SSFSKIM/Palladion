@@ -1,5 +1,6 @@
 #pragma once
 #include "trace.h"
+#include "slabs.h"
 struct Budget {
     I candidate=0,cones=0,planes=0,polys=0,fans=0,samples=0,rays=0,tests=0,lights=0;
     void log() const {
@@ -37,7 +38,8 @@ void trim(vector<Projected>& poly,Fn side,Budget& cost) {
 // Eager calls pass the already gathered stack candidates as emitters;
 // queued calls need that stack only at the first nonzero quadrature site.
 bool integrate(const Camera& cam,int x,int y,double rough,unsigned mask,int times,bool single,
-               Budget& cost,Image& out,const vector<Face>& emitters,vector<Face>& faces,bool gathered) {
+               Budget& cost,Image& out,const vector<Face>& emitters,vector<Face>& faces,bool gathered,
+               Slabs* slabs=nullptr) {
     Stack stack;
     double a2=sq(max(.002,rough*rough)), cone=asin(2*sqrt(a2/(1-a2)));
     V q=sun-normalize(cam.ray(x+.5,y+.5));
@@ -68,11 +70,16 @@ bool integrate(const Camera& cam,int x,int y,double rough,unsigned mask,int time
             if(!gathered) {
                 cam.collect(x,y,faces);
                 cost.candidate+=faces.size();
+                if(slabs) slabs->build(cam,x,y,faces);
                 gathered=true;
             }
             ++cost.rays;
-            cost.tests+=faces.size();
-            stackAt(faces,cam.ray(x+p.x,y+p.y),false,stack);
+            V ray=cam.ray(x+p.x,y+p.y);
+            if(slabs) cost.tests+=slabs->query(faces,ray,p.x,p.y,stack);
+            else {
+                cost.tests+=faces.size();
+                stackAt(faces,ray,false,stack);
+            }
             double trans=1;
             for(auto& b:stack) {
                 double alpha=faces[b.at].draw->m.opacity;
