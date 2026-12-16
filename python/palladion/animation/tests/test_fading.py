@@ -107,41 +107,34 @@ def test_a_fade_holds_an_arrow_whose_end_follows_whole(how, dx, pld_ir, tmp_path
     assert abs(tip[3] - shaft[2]) < 1e-5  # the tip's base on the shaft's end
 
 
-def _grow_scene(remedy: bool, moves: bool = True):
-    """The arrow of `_arrow_scene` grown (GrowArrow) while its tracker moves (`moves`), or the
-    form the refusal names: a copy built from `tracker.base` grown beside the move, then the
-    following arrow put in its place where the play ends."""
-    from palladion import BLUE, Add, Arrow, FadeOut, GrowArrow, ValueTracker, VGroup, linear
+def _grow_scene(moves: bool):
+    """The arrow of `_arrow_scene` grown (GrowArrow, linear) while its tracker moves (`moves`)
+    or stands still."""
+    from palladion import BLUE, Arrow, GrowArrow, ValueTracker, linear
     from palladion.timeline import Parallel, Scene, Sequential, Wait
 
-    def arrow_to(y, key):
-        return Arrow(np.zeros(3), np.array([0.0, y, 0.0], dtype=object), buff=0, color=BLUE, stroke_width=5,
-                     tip_length=0.2, max_tip_length_to_length_ratio=0.4, max_stroke_width_to_length_ratio=40, key=key)
-
     t = ValueTracker(-0.25)
-    arrow = arrow_to(t.get_value(), "arr")
+    arrow = Arrow(np.zeros(3), np.array([0.0, t.get_value(), 0.0], dtype=object), buff=0, color=BLUE,
+                  stroke_width=5, tip_length=0.2, max_tip_length_to_length_ratio=0.4,
+                  max_stroke_width_to_length_ratio=40, key="arr")
     s = Scene(fps=30, frame_clock="manim")
-    move = t.animate(run_time=0.8, rate_func=linear).set_value(-0.5)
-    if not remedy:
-        grow = GrowArrow(arrow, run_time=0.8, rate_func=linear)
-        s.timeline = Sequential(Parallel(grow, move) if moves else grow, Wait(0.2))
-        return s
-    still = arrow_to(t.base, "still")
-    s.timeline = Sequential(Parallel(GrowArrow(still, run_time=0.8, rate_func=linear), move),
-                            FadeOut(still, run_time=0), Add(VGroup(arrow)), Wait(0.2))
+    grow = GrowArrow(arrow, run_time=0.8, rate_func=linear)
+    s.timeline = Sequential(Parallel(grow, t.animate(run_time=0.8, rate_func=linear).set_value(-0.5)) if moves
+                            else grow, Wait(0.2))
     return s
 
 
-def test_a_grow_from_nothing_of_an_arrow_whose_end_moves_is_refused_naming_a_copy() -> None:
-    """A warp cannot hold points under a scale that starts at 0 (it would draw nothing), so a
-    grow of an always_redraw arrow while its value moves is refused by name; the named form
-    builds, and a grow while the value stands still builds as it is."""
-    from palladion.ir.diagnostics import DiagnosticError
-
-    with pytest.raises(DiagnosticError) as info:
-        _grow_scene(remedy=False).to_wire()
-    e = info.value
-    assert e.code == "MANIM_FORM_UNSUPPORTED" and e.file == __file__
-    assert "Sequential(Parallel(GrowArrow(still), <the value's animation>), FadeOut(still, run_time=0)" in str(e)
-    assert _grow_scene(remedy=True).to_wire()
-    assert _grow_scene(remedy=False, moves=False).to_wire()
+def test_a_grow_holds_an_arrow_whose_end_follows_whole(pld_ir, tmp_path) -> None:
+    """Under a grow from nothing the arrow is held as the play starts while the value moves:
+    the warp's start is taken before the grow's scale applies (captures.h), so the held points
+    grow with it; each frame inside the play draws what the same grow draws while the value
+    stands still, and after it the arrow shows the value as it stands."""
+    frames = [6, 12, 18, 24]
+    moving = _extents(pld_ir, _grow_scene(True), tmp_path, "moving", frames)
+    still = _extents(pld_ir, _grow_scene(False), tmp_path, "still", frames)
+    for frame, a, b in zip(frames[:3], moving, still, strict=False):
+        assert set(a) == set(b) and len(a) == 2, (frame, a, b)
+        for e in a:
+            assert np.allclose(a[e], b[e], atol=1e-5), (frame, e, a, b)
+    end = moving[3]
+    assert min(box[2] for box in end.values()) == pytest.approx(-0.5, abs=1e-5)  # released: the tip at the value

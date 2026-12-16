@@ -1257,9 +1257,8 @@ class Compiler(PresenceMixin):
                 if any(id(w) in mine for w in ws) and nid in self.touched:
                     nodes.setdefault(nid, self.touched[nid][0])
             for n in list(nodes.values()):
-                # a path's held points are left out: before the warp held them they followed the
-                # whole play, so holding them over the item alone parts from Manim less than that
-                if any(p not in ("z_index", "geometry") for p in _followed(n)):
+                # a path's points count where what they read may move during the item (else no warp holds them)
+                if any(p != "z_index" and (p != "geometry" or self._moves_during(n, a)) for p in _followed(n)):
                     self._refuse_short(
                         a, child, f"what {_name(n)} follows and {type(a).__name__} does not write would follow "
                                   f"again from {type(a).__name__}'s end, while what it writes holds",
@@ -2572,10 +2571,8 @@ class Compiler(PresenceMixin):
                 for prop in _followed(n):
                     if prop == "z_index" or (live and self._is_live(n, prop, item)):
                         continue
-                    if prop == "geometry" and self._vanishes(n, item):
-                        if self._moves_during(n, item):
-                            _refuse_grown_points(n, item)
-                        continue  # what it reads stands still while the item plays: following is holding
+                    if prop == "geometry" and not self._moves_during(n, item):
+                        continue  # what its points read stands still while the item plays: following is holding
                     writers = self.leaf_writers.get((id(n), prop), ())
                     if any(w is item for w in writers) or any(not self._ordered(w, item) for w in writers):
                         continue
@@ -2649,12 +2646,6 @@ class Compiler(PresenceMixin):
             interval = clock.interval
         self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
                     planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]), by=c.by)
-        alpha = clock.alpha if clock is not None else (lambda p: p)
-        if c.prop == "scale":
-            cur = node.current("scale")
-            start = c.tween[0] if c.tween is not None and not isinstance(c.tween[0], FromCurrent) else \
-                (cur if c.tween is not None or isinstance(cur, FromCurrent) else c.value(alpha(0.0), tuple(cur)))
-            self._note_scale_start(node, start)
         site = self.current.site if self.current is not None else None
         if c.tween is not None:
             start, end, rate = c.tween
@@ -2670,6 +2661,8 @@ class Compiler(PresenceMixin):
 
         finish = c.finish
 
+        alpha = clock.alpha if clock is not None else (lambda p: p)
+
         def fn(p, *cur):
             out = tuple(c.value(alpha(p), cur))
             if finish is not None:  # the clip ends on what finish() leaves (its end value is at p = 1)
@@ -2682,37 +2675,17 @@ class Compiler(PresenceMixin):
         self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
 
-    def _note_scale_start(self, node: Node, start) -> None:
-        """Records that the animation being compiled starts `node`'s scale at 0 along an axis
-        (a grow from nothing, Manim's `scale(0)`): there its transform cannot be inverted, so a
-        warp holding its points, or a member's, would draw nothing (`_vanishes`)."""
-        from palladion.mobject.values import fold
-
-        comps = start if isinstance(start, (tuple, list)) or hasattr(start, "__len__") else (start,)
-        if any(not isinstance(fold(v), X.Expr) and float(fold(v)) == 0.0 for v in comps):
-            self.__dict__.setdefault("_from_nothing", {}).setdefault(id(node), []).append(self.current)
-
-    def _vanishes(self, node: Node, item: Item) -> bool:
-        """Whether `item`, or an animation the tree does not order against it, starts the
-        scale of `node` or of a node above it at 0 (`_note_scale_start`): a warp's hold of the
-        node's points there would draw nothing for its whole length (package.fbs WarpClip: a
-        transform that cannot be inverted at the clip's start leaves the geometry empty)."""
-        marks = self.__dict__.get("_from_nothing")
-        m = node
-        while marks and m is not None:
-            if any(w is item or not self._ordered(w, item) for w in marks.get(id(m), ())):
-                return True
-            m = m.parent
-        return False
-
     def _moves_during(self, node: Node, item: Item) -> bool:
         """Whether what `node`'s following points read may change while `item` plays: the
-        scene's time or a runtime input, or a read of a property that an animation the tree
-        does not order against `item` writes, that an updater steps, or that follows an
-        expression itself (a read of another node's place or box: any of its own or its
-        owners' properties written so, or followed)."""
+        scene's time or a runtime input; a property read that an animation the tree does not
+        order against `item` writes (or `item` itself), that an updater steps, or that follows
+        an expression itself; a read of a node's place or box, where that node or one inside it
+        is moved, turned, sized or reshaped so, or a node above it is moved, turned or sized so.
+        Where it cannot change, following is holding (`_freeze_plan` writes no warp)."""
         from palladion.core.nodes import Prop
         from palladion.expr import Expr, Op
+
+        from .presence import _subtree
 
         stepped = self.__dict__.get("_stepped", set())
 
@@ -2721,7 +2694,7 @@ class Compiler(PresenceMixin):
                 return True
             return any(w is item or not self._ordered(w, item) for w in self.leaf_writers.get((id(n), prop), ()))
 
-        def prop_names(n) -> list:
+        def props(n) -> list:
             return list(dict.fromkeys(k for cls in type(n).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)))
 
         stack, seen = [e for e in node.points if isinstance(e, Expr)], set()
@@ -2737,13 +2710,15 @@ class Compiler(PresenceMixin):
             elif x.op == Op.Read:
                 t = x.owner
                 if t.channel == "property":
-                    names = [k for k in prop_names(t.node) if getattr(type(t.node), k).pid == t.property]
-                    if any(moved(t.node, k) for k in names):
+                    if any(moved(t.node, k) for k in props(t.node) if getattr(type(t.node), k).pid == t.property):
                         return True
                     continue
-                m = t.node
+                inside = [m for m in _subtree(t.node)]
+                if any(moved(m, k) for m in inside for k in props(m) if k in _BOX_PROPS):
+                    return True
+                m = t.node.parent
                 while m is not None:
-                    if any(moved(m, k) for k in prop_names(m)):
+                    if any(moved(m, k) for k in props(m) if k in _PLACE_PROPS):
                         return True
                     m = m.parent
         return False
@@ -2763,8 +2738,6 @@ class Compiler(PresenceMixin):
             return None
         self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")),
                     additive=bool(kw.get("additive")))
-        if prop == "scale" and not kw.get("additive") and not isinstance(kw.get("start", FROM_CURRENT), FromCurrent):
-            self._note_scale_start(node, kw["start"])
         clip = self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
         if clock is not None:
             self._on_clock(clock, node, prop, clip, additive=bool(kw.get("additive")))
@@ -3740,21 +3713,10 @@ def _followed(node: Node) -> list[str]:
     return [k for k in dict.fromkeys(names) if _follows(node, k)]
 
 
-def _refuse_grown_points(node: Node, item: Item) -> None:
-    """MANIM_FORM_UNSUPPORTED at `item`'s line: it grows `node` from nothing while the
-    value its points follow moves, where Manim draws the object held as the play starts."""
-    from palladion.ir.diagnostics import DiagnosticError
-
-    a = type(item).__name__
-    raise DiagnosticError(
-        "MANIM_FORM_UNSUPPORTED",
-        f"{a} grows {_name(node)} from nothing while a value its points follow moves. Manim holds an "
-        f"always_redraw object as it stands when the play starts until the play ends, and a hold of points "
-        f"cannot start from a size of 0 here. Grow a copy built from the values as the play starts, and put the "
-        f"following object in its place where the play ends: `still = <the same construction from tracker.base>`, "
-        f"then `Sequential(Parallel({a}(still), <the value's animation>), FadeOut(still, run_time=0), "
-        f"Add(<the object>))`.",
-        *item.site)
+# What a node's box and place answer from: a box read follows these on the node or inside it
+# (`_BOX_PROPS`), a place in the scene also those of the nodes above it (`_PLACE_PROPS`).
+_PLACE_PROPS = frozenset(("translation", "rotation", "angle", "scale"))
+_BOX_PROPS = _PLACE_PROPS | {"geometry", "morph_progress", "choice", "trim_start", "trim_end", "visible"}
 
 
 def _held_point(p, x, y):
