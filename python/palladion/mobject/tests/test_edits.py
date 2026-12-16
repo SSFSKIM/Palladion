@@ -256,17 +256,19 @@ def test_repeated_animations_and_resets_ask_each_item_its_family_once(monkeypatc
 
 
 def test_an_opacity_write_on_a_node_that_draws_nothing_of_its_own_names_a_fade_that_builds() -> None:
-    """A group's node paints nothing itself: no paint setter stands for its opacity, and the
-    alternative named is a fade of what it holds, which builds."""
-    g = P.VGroup(P.Square())
+    """A core group's node paints nothing itself: no paint setter stands for its opacity, and
+    the alternative named is a fade of what it holds, which builds."""
+    from palladion.core import Group
+
+    g = P.Mobject(Group(P.Square().node))
     s = TL.Scene(fps=10, frame_clock="manim")
-    write = P.Write(g)
+    fade = P.FadeIn(g)
     g.node.opacity = 0.5
-    s.timeline = TL.Sequential(write)
+    s.timeline = TL.Sequential(fade)
     texts = [str(w.message) for w in warned(s)]
     assert any("draws nothing of its own" in t and "`FadeOut(mob)`" in t for t in texts), texts
     assert all("set_opacity" not in t for t in texts if "draws nothing" in t), texts
-    mob = P.VGroup(P.Square())
+    mob = P.Mobject(Group(P.Square().node))
     s = TL.Scene(fps=10, frame_clock="manim")
-    s.timeline = TL.Sequential(P.Write(mob), P.FadeOut(mob))
+    s.timeline = TL.Sequential(P.FadeIn(mob), P.FadeOut(mob))
     clean(s)
