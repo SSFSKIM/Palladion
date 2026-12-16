@@ -2,10 +2,15 @@
 dvisvgm's SVG (its points, their count, the contours' order, starts and directions) beside
 the library's for the same LaTeX (C1 K3, the Computer Modern outlines).
 
-usage: outlines_manim.py extract STRINGS_JSON OUT_JSON     (with Manim CE 0.20.1's Python)
+usage: outlines_manim.py strings CM_GLYPHS_TSV OUT_JSON
+       outlines_manim.py extract STRINGS_JSON OUT_JSON     (with Manim CE 0.20.1's Python)
        outlines_manim.py compare STRINGS_JSON MANIM_JSON --bin PLD_TYPESET_CORPUS [--rows]
 
-STRINGS_JSON is a list of MathTex bodies. `extract` builds each as `MathTex` (Manim's own
+`strings` writes the bodies: every probe fonts/cm-glyphs.tsv pairs a glyph by (so every
+glyph the table draws), 25 to a body, each in braces so that a style switch stays in its
+probe, and the constructs whose glyphs no single probe shows (matrices in each delimiter,
+Manim's Matrix brackets, \big bars, radicals, S08's labels). STRINGS_JSON is a list of
+MathTex bodies. `extract` builds each as `MathTex` (Manim's own
 latex and dvisvgm, its template and options) and records the points of every member that
 has points. `compare` typesets the same bodies with the library (`pld-typeset-corpus
 items`), raises each item's outline to Manim's points as Manim's SVG import does (a line
@@ -25,6 +30,30 @@ import numpy as np
 
 TOL_EM = 1e-5
 PAIR_EM = 0.1
+
+
+def strings(tsv, out_path, per=25):
+    probes = []
+    for line in open(tsv):
+        if not line.startswith("#"):
+            p = line.rstrip("\n").split("\t", 4)[4]
+            probes.append(p[len("\\displaystyle "):] if p.startswith("\\displaystyle ") else p)
+    probes = list(dict.fromkeys(probes))
+    bodies = [r" \quad ".join("{" + p + "}" for p in probes[i:i + per]) for i in range(0, len(probes), per)]
+    for env in ("bmatrix", "pmatrix", "vmatrix", "Bmatrix", "Vmatrix"):
+        for n in range(1, 7):
+            bodies.append(rf"\begin{{{env}}} {' \\\\ '.join(['a'] * n)} \end{{{env}}}")
+    for n in range(1, 9):  # Manim's Matrix brackets (mobject/matrix.py, _add_brackets)
+        arr = r"\begin{array}{c}" + r"\quad \\" * n + r"\end{array}"
+        for left, right in (("[", "."), (".", "]"), ("(", "."), ("\\{", "."), ("|", ".")):
+            bodies.append(rf"\left{left}{arr}\right{right}")
+    for r in ("x", r"\frac{a}{b}", r"\dfrac{a}{b}", r"\dfrac{\dfrac{a}{b}}{c}", r"\begin{matrix}a\\b\\c\\d\end{matrix}"):
+        bodies.append(rf"\sqrt{{{r}}}")
+    for b in ("big", "Big", "bigg", "Bigg"):
+        bodies += [rf"\{b}l| x \{b}r|", rf"\{b}l\| x \{b}r\|"]
+    bodies += [r"\tfrac{1}{2}(239)(9.0)^2 = 1.0\ \text{J}", r"\tfrac{1}{2}(211)(1.0)^2 = 148.0\ \text{J}"]
+    json.dump(bodies, open(out_path, "w"))
+    print(len(probes), "probes,", len(bodies), "bodies")
 
 
 def extract(strings_path, out_path):
@@ -136,7 +165,9 @@ def compare(strings_path, manim_path, tool, rows):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "extract":
+    if sys.argv[1] == "strings":
+        strings(sys.argv[2], sys.argv[3])
+    elif sys.argv[1] == "extract":
         extract(sys.argv[2], sys.argv[3])
     else:
         compare(sys.argv[2], sys.argv[3], sys.argv[sys.argv.index("--bin") + 1], "--rows" in sys.argv)
