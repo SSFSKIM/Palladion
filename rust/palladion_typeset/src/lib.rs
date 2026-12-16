@@ -15,6 +15,7 @@ use std::sync::{Arc, OnceLock};
 
 use rayon::prelude::*;
 
+mod cm;
 mod css;
 mod emitter;
 pub mod ffi;

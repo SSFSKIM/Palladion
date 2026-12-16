@@ -83,6 +83,50 @@ pub(crate) fn collect(frame: &Frame, ts: Affine, to_out: &Output, out: &mut Vec<
     Err(TsError::new(ErrorKind::Glyph, format!("no linked font has a glyph for {}", list.join(", "))))
 }
 
+/// A vertical assembly of a delimiter TeX builds from one of cmex10's extensible recipes,
+/// drawn as TeX draws it (tex.web §713): the recipe's top piece at the assembly's top, then
+/// the repeated piece, the middle and the repeated piece again, the bottom piece last, each
+/// piece's box (TFM height and depth) abutting the one above, so the outline holds TeX's
+/// pieces in the order its DVI sets them, and Manim's SVG draws them. `top` and `bottom` are
+/// the assembly's extent in output em (y up), `origin` the item's. None for a horizontal
+/// assembly, a character with no recipe, or an extent the recipe does not make in whole
+/// repeats (the layout grows TeX's recipes in whole repeats, vendor/typst-layout/PATCHES.md).
+fn tex_extensible(parts: &[RawItem], top: f64, bottom: f64, origin: (f64, f64)) -> Option<Path> {
+    let first = parts.first()?;
+    let mut chars = first.run_text.chars();
+    let (Some(ch), None) = (chars.next(), chars.next()) else { return None };
+    let recipe = crate::cm::recipe(ch)?;
+    let [scale, b, c, d, x, _] = first.transform;
+    if b != 0.0 || c != 0.0 || d != scale || parts.iter().any(|p| (p.transform[4] - x).abs() > 1e-9) {
+        return None;
+    }
+    let size = |i: usize| crate::cm::outline(i).height + crate::cm::outline(i).depth;
+    let fixed: f64 = [recipe.top, recipe.mid, recipe.bot].into_iter().flatten().map(size).sum();
+    let sides = if recipe.mid.is_some() { 2.0 } else { 1.0 };
+    let steps = ((top - bottom) / scale - fixed) / (sides * size(recipe.rep));
+    let n = steps.round();
+    if n < 0.0 || (steps - n).abs() > 1e-3 {
+        return None;
+    }
+    let reps = std::iter::repeat_n(recipe.rep, n as usize);
+    let pieces: Vec<usize> = recipe
+        .top
+        .into_iter()
+        .chain(reps.clone())
+        .chain(recipe.mid.into_iter().flat_map(|m| std::iter::once(m).chain(reps.clone())))
+        .chain(recipe.bot)
+        .collect();
+    let mut path = Path::default();
+    let mut y = top;
+    for i in pieces {
+        let o = crate::cm::outline(i);
+        let baseline = y - o.height * scale;
+        crate::cm::append(&mut path, o, scale, x - origin.0, baseline - origin.1);
+        y = baseline - o.depth * scale;
+    }
+    Some(path.finish())
+}
+
 fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, runs: &mut u32, missing: &mut Vec<char>) {
     for (pos, item) in frame.items() {
         let at = ts * Affine::translate((pos.x.to_pt(), pos.y.to_pt()));
@@ -95,14 +139,18 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
                 let mut parts = Vec::new();
                 walk(&g.frame, at * to_affine(&g.transform), out_affine, &mut parts, runs, missing);
                 let Some((e0, f0)) = parts.first().map(|p| (p.transform[4], p.transform[5])) else { continue };
-                let path = Path::concat(parts.iter().map(|p| {
-                    let [a, b, c, d, e, f] = p.transform;
-                    let local = [a, b, c, d, e - e0, f - f0];
-                    match &p.ink {
-                        Ink::Glyph(_, g) => (&*g.path, local),
-                        Ink::Shape(s) | Ink::Assembly(s) => (&**s, local),
-                    }
-                }));
+                let extent = *out_affine * at * to_affine(&g.transform);
+                let (top, bottom) = (extent * kurbo::Point::ZERO, extent * kurbo::Point::new(0.0, g.frame.size().y.to_pt()));
+                let path = tex_extensible(&parts, top.y, bottom.y, (e0, f0)).unwrap_or_else(|| {
+                    Path::concat(parts.iter().map(|p| {
+                        let [a, b, c, d, e, f] = p.transform;
+                        let local = [a, b, c, d, e - e0, f - f0];
+                        match &p.ink {
+                            Ink::Glyph(_, g) => (&*g.path, local),
+                            Ink::Shape(s) | Ink::Assembly(s) => (&**s, local),
+                        }
+                    }))
+                });
                 let first = parts.into_iter().next().expect("a part");
                 out.push(RawItem { ink: Ink::Assembly(Arc::new(path)), transform: [1.0, 0.0, 0.0, 1.0, e0, f0], advance: 0.0, ..first });
             }

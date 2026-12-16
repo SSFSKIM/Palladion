@@ -32,7 +32,7 @@ pub struct Path {
 }
 
 impl Path {
-    fn finish(mut self) -> Self {
+    pub(crate) fn finish(mut self) -> Self {
         let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
         for p in self.points.chunks_exact(2) {
             b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
@@ -193,11 +193,16 @@ pub(crate) fn glyph(instance: &FontInstance, id: u16) -> (GlyphKey, Arc<Glyph>) 
     if let Some(g) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return (key, g.clone());
     }
-    let ttf = instance.ttf();
-    let mut b = GlyphBuilder { path: Path::default(), scale: 1.0 / f32::from(ttf.units_per_em()) };
-    ttf.outline_glyph(ttf_parser::GlyphId(id), &mut b);
     let name: Arc<str> = font.post_script_name().unwrap_or_else(|| font.info().family.clone()).into();
-    let g = Arc::new(Glyph { path: Arc::new(b.path.finish()), font_name: name });
+    // a glyph LaTeX sets as a Computer Modern character is drawn with that character's own
+    // outline (crate::cm); any other with the face's
+    let path = crate::cm::glyph(&name, id).unwrap_or_else(|| {
+        let ttf = instance.ttf();
+        let mut b = GlyphBuilder { path: Path::default(), scale: 1.0 / f32::from(ttf.units_per_em()) };
+        ttf.outline_glyph(ttf_parser::GlyphId(id), &mut b);
+        b.path.finish()
+    });
+    let g = Arc::new(Glyph { path: Arc::new(path), font_name: name });
     cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key, g.clone());
     (key, g)
 }
