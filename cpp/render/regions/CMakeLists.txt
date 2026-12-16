@@ -16,7 +16,7 @@ target_include_directories(pld_motion_composite PRIVATE "${CMAKE_SOURCE_DIR}/cpp
 add_executable(pld-motion-check tests/cluster_gpu_test.cpp tests/composite_gpu_test.cpp)
 target_compile_options(pld-motion-check PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 target_link_libraries(pld-motion-check PRIVATE pld_motion_composite pld_regions_check_shaders
-  pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard)
+  pld_gpu_testkit pld_gpu_trace pld_graph_calibrate GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(pld-motion-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_test(NAME pld_motion_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test.sh")
 
