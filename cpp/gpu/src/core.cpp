@@ -589,10 +589,10 @@ struct FramePool {
     uint64_t made = 0, freed = 0, reused = 0;
     uint64_t textureMade = 0, textureFreed = 0;  // of made and freed, the chunks of texture memory
     uint64_t backendHeld = 0;  // its chunks on the retire list that the backend held until a serial (not teardown)
-    // Pressure on this root (gpu.h, "Release"): set by a refusal at its bound, held until a reclaim step frees a chunk
-    // of the pool, or until a chunk made fresh under the root can serve the need the latest mark recorded (its kind,
-    // and a size at least `needSize`; 0: a mark no single chunk answers, a growth's or a lowered limit's). `marks`
-    // counts the sets, so a step clears only the mark it acted on.
+    // Pressure on this root (gpu.h, "Release"): set by a refusal at its bound, held until a reclaim step's free of a
+    // chunk the step took under the mark completes (Retired::mark), or until a chunk made fresh under the root can
+    // serve the need the latest mark recorded (its kind, and a size at least `needSize`; 0: a mark no single chunk
+    // answers, a growth's or a lowered limit's). `marks` counts the sets, so a free clears only the mark it acted on.
     bool pressure = false;
     uint64_t marks = 0;
     MemKind needKind = MemKind::Scratch;
@@ -1418,6 +1418,9 @@ public:
         Serial after = 0;
         BudgetImpl* pool = nullptr;  // a frame pool's chunk: its root, whose pool counts the chunk until it is freed
         bool staging = false;        // an idle staging buffer: counted in stagingHeld_ until it is freed
+        // A chunk a step took under its root's held mark: the mark's count then (0: none). The mark goes when this
+        // free completes, whichever step completes it, unless a refusal marked the root again since.
+        uint64_t mark = 0;
     };
     // What a Why::Device wait answers from (Need): the device's live bytes and the root's credits, sampled under the
     // lock before an attempt leaves it to make memory, the live bytes raised to what they are right after its driver
@@ -1476,7 +1479,10 @@ public:
     void notePressure(BudgetImpl* root, MemKind kind = MemKind::Scratch, uint64_t size = 0) {
         FramePool& p = root->pool;
         const bool was = p.pressure;
-        p.pressure = true, ++p.marks;
+        // A new mark, or a new need, is a new generation; a waiter's dry run refused again for the need already marked
+        // is not (the free that answers the mark answers it too).
+        if (!was || p.needKind != kind || p.needSize != size) ++p.marks;
+        p.pressure = true;
         p.needKind = kind, p.needSize = size;
         if (!was && !p.idle.empty()) reclaimCv_.notify_all();
     }
@@ -4010,12 +4016,6 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
     // kept; the rest of the retire list as retired.
     enum class From : uint8_t { Retired, Kept };
     std::vector<From> from;
-    // The roots whose held mark this step acts on, with the mark's count when it took it (a mark set since stays).
-    struct Acted {
-        BudgetImpl* root;
-        uint64_t marks;
-    };
-    std::vector<Acted> acted;
     bool pressureStep = false;
     Deferred d;
     {
@@ -4041,7 +4041,6 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
         for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
             FramePool& p = b->pool;
             const bool rootPressure = p.pressure && !p.idle.empty();
-            if (rootPressure) acted.push_back({b, p.marks});
             const bool all = pressure || rootPressure;
             pressureStep |= all && !p.idle.empty();
             if (!all && !idle) continue;
@@ -4057,6 +4056,7 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
                 from.resize(todo.size(), From::Kept);  // its kept images (no memory of their own)
                 Retired chunk{a};
                 chunk.pool = b;  // counted in the pool until it is freed (below)
+                if (rootPressure) chunk.mark = p.marks;  // the mark it answers, cleared as its free completes
                 todo.push_back(chunk), from.push_back(From::Retired);
             }
         }
@@ -4102,9 +4102,8 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
                 FramePool& p = r.pool->pool;
                 p.held -= r.alloc.bytes, --p.chunks, ++p.freed, p.textureFreed += r.alloc.kind == MemKind::Textures;
                 out.frameBytes[size_t(r.alloc.kind)] += bytes, ++out.frameChunks;
-                // A chunk of the pool freed: the room under its bound came back, and the mark this step acted on goes.
-                for (const Acted& x : acted)
-                    if (x.root == r.pool && p.marks == x.marks) p.pressure = false;
+                // A chunk taken under the root's mark freed: the room under its bound came back, and that mark goes.
+                if (r.mark && p.marks == r.mark) p.pressure = false;
             } else if (r.staging) {
                 stagingHeld_ -= r.alloc.bytes;
                 out.stagingBytes += bytes;

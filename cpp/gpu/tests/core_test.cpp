@@ -5207,6 +5207,63 @@ TEST(FramePool, AChunkMadeForARetryIsNotReclaimedBeforeTheRetryTakesIt) {
     got.frame->release();
 }
 
+// A pressure step whose free the backend holds until a serial: the later step that frees it gives the pool its room
+// back, and the mark the first step acted on is cleared then. So a chunk that goes idle after it stays pooled under the
+// floor.
+namespace {
+void heldPressureFree() {
+    DeviceOptions o;
+    o.budgets.frame = 4 * MiB + 512 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto second = f.admit(512 * KiB);  // a chunk held through the case, let go at its end
+    ASSERT_TRUE(second);
+    ASSERT_NE(frameOf(f, 4 * MiB), 0u);
+    f.t->completeAll();
+    auto lent = f.admit(2 * MiB);  // lent the idle 4 MiB chunk
+    ASSERT_TRUE(lent);
+    Reservation unit;
+    unit.scratch = 1 * MiB;
+    const Admission waits = f.d().admit(f.d().frameBudget(), unit);  // at the bound with nothing idle: marked
+    ASSERT_FALSE(waits.frame || waits.never) << waits.what;
+    // Work in flight on another root, which the backend's free of the chunk waits behind.
+    Reservation small;
+    small.scratch = 4 * KiB;
+    Admission other = f.d().admit(f.d().residentBudget(), small);
+    ASSERT_TRUE(other.frame) << other.what;
+    Builder b;
+    b.compute({{b.scratch(4 * KiB), W, kStageCompute}});
+    const Serial s = f.submitAll(f.record(other.frame, b.build()));
+    ASSERT_NE(s, 0u);
+    other.frame->release();
+    f.t->holdFrees(s);
+    lent->release();
+    lent.reset();
+    const Reclaimed started = f.d().reclaim();
+    EXPECT_TRUE(started.pressure);
+    EXPECT_GE(f.t->heldFrees(), 1u);
+    // The chunk the release lent room for is on its way out: a retry waits, and is called only once the pool has the
+    // room back.
+    const Admission retry = f.d().admit(f.d().frameBudget(), unit);
+    ASSERT_FALSE(retry.frame || retry.never) << retry.what;
+    bool room = false;
+    f.d().frameBudget().whenRoom(retry.roomEpoch, [&] { room = true; });
+    EXPECT_FALSE(room) << "room reported for memory the backend still holds";
+    ASSERT_TRUE(f.t->complete(s));
+    EXPECT_FALSE(room) << "room reported before a reclaim step freed it";
+    f.d().reclaim();
+    EXPECT_EQ(f.t->framePool().bytes, 512 * KiB) << "the pool's bound not given the room back";
+    EXPECT_TRUE(room);
+    // The mark the first step acted on went with its free: a second chunk going idle now stays under the floor.
+    second->release();
+    const Reclaimed after = f.d().reclaim();
+    EXPECT_FALSE(after.pressure) << "the mark outlived the free that answered it";
+    EXPECT_EQ(f.t->framePool().idleBytes, 512 * KiB);
+    f.t->holdFrees(0);
+}
+}  // namespace
+
+TEST(FramePool, AHeldPressureFreeClearsItsMarkWhenItCompletes) { heldPressureFree(); }
+
 // The reclaim thread acts on a held mark only when something is idle under its root: a mark with nothing idle makes
 // no step (it does not spin), and a chunk going idle under the marked root wakes it, which frees that chunk under the
 // floor (the idle step's delay set far off, so only the pressure step can).

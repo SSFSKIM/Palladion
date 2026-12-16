@@ -595,8 +595,9 @@ public:
 // nothing (a staged copy's by the resident budget's among them): idle chunks are not in Budget::used(), so no reclaim
 // changes that answer, and its wait is on the room its ticket names. Neither a reclaim that freed nothing, nor a
 // release, nor a placement, nor an admission told to wait again clears the mark: the next reclaim step with idle chunks
-// under that root is a pressure step for it (Reclaimed::pressure), which frees them all, and the mark goes when it frees
-// one, unless the root was marked anew since. A chunk made fresh under the root clears it too, when it can serve the need the mark recorded (the
+// under that root is a pressure step for it (Reclaimed::pressure), which frees them all, and the mark goes when those
+// frees complete (a free the device holds until a serial, when that serial's free completes), unless the root was
+// marked anew since. A chunk made fresh under the root clears it too, when it can serve the need the mark recorded (the
 // kind and size refused): a fresh chunk of another kind or a smaller size is no room for that need. A chunk made for a
 // call's retry is that retry's until the call returns, taken by no other call and freed by no reclaim step.
 // The device's own refusals (a chunk, a range, a product, a surface, a staged copy's memory) mark pressure on every
