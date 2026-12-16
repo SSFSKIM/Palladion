@@ -16,6 +16,7 @@
 #     the wall time;
 #   - both forms: the separate six (calibrate-artifacts/separate) are cleared, marked refused and refit beside the
 #     fused six, and the closing line says whether the measurement is valid (the guard clear and the sitting's line);
+#     a separate clearance refused is logged, never the job's failure;
 #   - a palladiond lingering in the job's own runtime directory (its --socket's) is the job's own, never refused;
 #   - a failed validated cover skips everything after it;
 #   - the artifacts' run id is the gate's (its env, else runs/<id>/ in the path), else local;
@@ -47,7 +48,9 @@ a=${!#}
 if [[ $2 == --refusal-only ]]; then
   echo "guard-clear --refusal-only $(basename "$a")" >> "$T/calls"; echo "guard-clear-refusal-only" >> "$a"
 else
-  echo "guard-clear $(basename "$a")" >> "$T/calls"; [[ $1 == --guard-clear ]] && echo "guard-clear" >> "$a"
+  echo "guard-clear $(basename "$a")" >> "$T/calls"
+  [[ -e $T/separate_clear_fails && $a == */separate/* ]] && { echo "guard-clear: refused" >&2; exit 1; }
+  [[ $1 == --guard-clear ]] && echo "guard-clear" >> "$a"
 fi'
 stub "$root/build/release/cpp/ir/pld-ir" ':'
 stub "$root/build/release/bin/pld-exprnodes-refit" '
@@ -116,7 +119,7 @@ check() {
   cp "$t/calls" "$t/calls.$name" 2> /dev/null || true
   [[ -n ${CHECK_TEST_SHOW-} ]] && printf "== %s\n%s\n-- calls\n%s\n" "$name" "$out" "$calls"; true
 }
-reset() { rm -f "$t/cover_fails" "$t/render_mid_run" "$t/own_lingers" "$t/lock_busy" "$t/log_readonly" "$t/refit_pending" "$t/calibrate_fails"; echo 1 > "$t/util"; }
+reset() { rm -f "$t/cover_fails" "$t/render_mid_run" "$t/own_lingers" "$t/lock_busy" "$t/log_readonly" "$t/refit_pending" "$t/calibrate_fails" "$t/separate_clear_fails"; echo 1 > "$t/util"; }
 
 # Quiet: the cover, then CalibrateStampFree, then the refit; exit 0.
 reset
@@ -145,6 +148,16 @@ grep -q "^gpu-quiet after: quiet" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "
 ! grep -q '^refused ' "$t/out-quiet/calibrate-artifacts/calibrate-expr-tape.evaluate.txt" || fail "quiet: a refused record"
 grep -q "^gpu-quiet before: mediaanalysisd cpu 0.0 %" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: mediaanalysisd not logged"
 [[ $out == *"n4-expr: the sitting's rows are fitted, chain verdict owed"* ]] || fail "quiet: the rows' state: $out"
+
+# A separate artifact refusing its clearance, the fused six passing (their refit's 6): logged, the job passes.
+reset
+: > "$t/separate_clear_fails"
+check separate-clear 0
+[[ $out == *"n4-expr: metal calibrate: separate calibrate-expr-tape.evaluate.txt did not take its guard-clear record (exit 1): logged, not the job's"* ]] ||
+  fail "separate-clear: the failure not logged: $out"
+[[ $out == *"n4-expr: the sitting's rows are fitted, chain verdict owed"* ]] || fail "separate-clear: the fused rows: $out"
+grep -qx guard-clear "$t/out-separate-clear/calibrate-artifacts/calibrate-expr-tape.evaluate.txt" ||
+  fail "separate-clear: the fused artifact not cleared"
 
 # The refit reads the rows pending (its 4): the run fails by name.
 reset

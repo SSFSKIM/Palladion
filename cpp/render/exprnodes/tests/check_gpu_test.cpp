@@ -1365,32 +1365,41 @@ TEST_F(Check, CalibrateStampFree) {
   // sitting writes them, the separate form's six in kSeparateArtifactDir beside them (calibrate_sweep.h).
   const char* dir = std::getenv("PLD_EXPRNODES_ARTIFACT_DIR");
   CalArtifacts artifacts, separate_artifacts;
-  std::string artifact_error;
+  std::string artifact_error, separate_error;
+  bool separate_opened = false;  // the separate six's own: an unopened set is printed, never the battery's failure
   const bool writing = dir && *dir;
   const std::string separate_dir = writing ? std::string(dir) + "/" + kSeparateArtifactDir : std::string();
   if (writing) {
     ASSERT_TRUE(artifacts.open(dir, run_id, cls, &artifact_error)) << artifact_error;
     std::filesystem::create_directories(separate_dir);
-    ASSERT_TRUE(separate_artifacts.open(separate_dir, run_id, cls, &artifact_error, Form::Separate)) << artifact_error;
+    separate_opened = separate_artifacts.open(separate_dir, run_id, cls, &separate_error, Form::Separate);
+    if (!separate_opened) std::printf("calibrate-expr separate-artifacts not opened: %s\n", separate_error.c_str());
   }
   std::printf("calibrate-expr artifacts dir=%s separate=%s\n", writing ? dir : "none (PLD_EXPRNODES_ARTIFACT_DIR unset)",
               writing ? separate_dir.c_str() : "none");
+  // The separate six never decide the battery (the fused six's record and the job's status are a fused-only sitting's):
+  // a write that fails there is counted and printed, and check.sh's readback of the separate six fails the job only
+  // where they do not read whole.
+  std::size_t separate_unwritten = writing && !separate_opened ? 1 : 0;
+  const auto separate_note = [&](const std::string& line) {
+    separate_error.clear();
+    if (!separate_artifacts.note(line, &separate_error)) {
+      ++separate_unwritten;
+      std::printf("calibrate-expr separate-artifacts note not written: %s\n", separate_error.c_str());
+    }
+  };
+  if (writing)
+    separate_note(
+        "the separate form: each fit declares kSeparateDispatches (6 a fix-up or flags chunk) while a chunk records 2 "
+        "(main and seam; each point's dispatches are its recorded ones), so a verdict here charging the fixed term 6 "
+        "times a chunk reads refused on the over-charge: a cost-shape question, not a fault of the measurement");
   // A line of the sitting's own, printed and kept in every artifact of both forms as a note (read back, never fitted).
   const auto say = [&](const std::string& line) {
     std::printf("%s\n", line.c_str());
     std::fflush(stdout);
-    if (writing) {
-      EXPECT_TRUE(artifacts.note(line, &artifact_error)) << artifact_error;
-      EXPECT_TRUE(separate_artifacts.note(line, &artifact_error)) << artifact_error;
-    }
+    if (writing) EXPECT_TRUE(artifacts.note(line, &artifact_error)) << artifact_error;
+    if (writing) separate_note(line);
   };
-  if (writing)
-    EXPECT_TRUE(separate_artifacts.note(
-        "the separate form: each fit declares kSeparateDispatches (6 a fix-up or flags chunk) while a chunk records 2 "
-        "(main and seam; each point's dispatches are its recorded ones), so a verdict here charging the fixed term 6 "
-        "times a chunk reads refused on the over-charge: a cost-shape question, not a fault of the measurement",
-        &artifact_error))
-        << artifact_error;
   // A rehearsal (PLD_REHEARSAL=1, the wrapper's environment) is said in the log and in every artifact's notes: printed,
   // changing nothing measured; a rehearsal's artifacts are never offered or refit into a row.
   {
@@ -1406,11 +1415,11 @@ TEST_F(Check, CalibrateStampFree) {
   const check::KeepAwake* aw = awake ? &*awake : nullptr;
   std::printf("calibrate-expr queue form=%s commits=%u cap=%u\n", aw ? "keep-awake" : "plain", aw ? kAwakeCommits : 9u,
               check::kCalibrationMaxCommits);
-  std::vector<std::uint64_t> handovers;
+  std::vector<std::uint64_t> handovers, separate_handovers;  // per form: the fused record reads the fused form's alone
   const auto exec = [&](const CalRun& r, Form f) {
     check::RunExecution x = execute_run(*dev_, d, r, f, aw);
     for (const check::RunTimes& u : x.units)
-      if (u.handover_ns) handovers.push_back(*u.handover_ns);
+      if (u.handover_ns) (f == Form::Fused ? handovers : separate_handovers).push_back(*u.handover_ns);
     return x;
   };
   const ExecuteRun fused = [&](const CalRun& r) { return exec(r, Form::Fused); };
@@ -1448,29 +1457,50 @@ TEST_F(Check, CalibrateStampFree) {
       if (writing) {
         EXPECT_TRUE(artifacts.close(&artifact_error, check::ArtifactRefusal{"after", "preflight", pre.verdict.verdict}))
             << artifact_error;
-        EXPECT_TRUE(separate_artifacts.close(&artifact_error,
-                                             check::ArtifactRefusal{"after", "preflight", pre.verdict.verdict}))
-            << artifact_error;
+        if (!separate_artifacts.close(&separate_error,
+                                      check::ArtifactRefusal{"after", "preflight", pre.verdict.verdict}))
+          std::printf("calibrate-expr separate-artifacts not sealed: %s\n", separate_error.c_str());
       }
       say("calibrate-expr measurement valid=no preflight=" + pre.verdict.verdict + " (refused before the sweep)");
       FAIL() << "calibrate-expr: refused after the preflight: " << pre.verdict.verdict << "; nothing measured or fitted";
     }
   }
   handovers.clear();  // the sweep's alone below
-  std::optional<double> handover_median_ns;
+  separate_handovers.clear();
+  std::optional<double> handover_median_ns, separate_handover_median_ns;
   std::size_t unwritten = 0;
   const std::vector<CalPoint> all_points = measure_design_forms(*dev_, d, 2, exec, true, [&](const CalPoint& p) {
-    if (writing && !(p.form == Form::Fused ? artifacts : separate_artifacts).add(p, &artifact_error)) ++unwritten;
+    if (!writing) return;
+    if (p.form == Form::Fused) {
+      if (!artifacts.add(p, &artifact_error)) ++unwritten;
+    } else if (separate_error.clear(); !separate_artifacts.add(p, &separate_error)) {
+      ++separate_unwritten;
+      std::printf("calibrate-expr separate-artifacts point not written: %s\n", separate_error.c_str());
+    }
   });
   std::vector<CalPoint> points, separate_points;  // the fused form's (today's), the separate form's
   for (const CalPoint& p : all_points) (p.form == Form::Fused ? points : separate_points).push_back(p);
   EXPECT_EQ(separate_points.size(), points.size());
-  if (aw) say(handover_line(handovers));
-  if (!handovers.empty()) {
-    std::vector<std::uint64_t> h = handovers;
+  // The hand-over line and median per form: the fused six's from the fused executions alone (as a fused-only
+  // sitting's), the separate six's from the separate ones, on a line of its own.
+  const auto median_of = [](std::vector<std::uint64_t> h) -> std::optional<double> {
+    if (h.empty()) return std::nullopt;
     std::sort(h.begin(), h.end());
-    handover_median_ns = (double(h[(h.size() - 1) / 2]) + double(h[h.size() / 2])) / 2;
+    return (double(h[(h.size() - 1) / 2]) + double(h[h.size() / 2])) / 2;
+  };
+  if (aw) {
+    const std::string fused_line = handover_line(handovers);
+    std::printf("%s\n", fused_line.c_str());
+    if (writing) EXPECT_TRUE(artifacts.note(fused_line, &artifact_error)) << artifact_error;
+    std::string separate_line = handover_line(separate_handovers);
+    const std::string prefix = "calibrate-expr hand-over";
+    if (separate_line.rfind(prefix, 0) == 0) separate_line.insert(prefix.size(), " form=separate");
+    std::printf("%s\n", separate_line.c_str());
+    std::fflush(stdout);
+    if (writing) separate_note(separate_line);
   }
+  handover_median_ns = median_of(handovers);
+  separate_handover_median_ns = median_of(separate_handovers);
   {
     std::vector<check::SweepPoint> all;
     for (const CalPoint& p : points) all.push_back(p.point);
@@ -1481,11 +1511,13 @@ TEST_F(Check, CalibrateStampFree) {
     EXPECT_EQ(unwritten, 0u) << artifact_error;
     sealed = artifacts.close(&artifact_error);  // version 3: sealed, its verdict pending
     EXPECT_TRUE(sealed) << artifact_error;
-    separate_sealed = separate_artifacts.close(&artifact_error);
-    EXPECT_TRUE(separate_sealed) << artifact_error;
+    separate_error.clear();
+    separate_sealed = separate_opened && separate_artifacts.close(&separate_error);
+    if (!separate_sealed) std::printf("calibrate-expr separate-artifacts not sealed: %s\n", separate_error.c_str());
   }
-  std::size_t refused = 0;
-  for (const CalPoint& p : all_points) refused += !p.point.refusal.empty();
+  std::size_t refused = 0, separate_refused = 0;
+  for (const CalPoint& p : points) refused += !p.point.refusal.empty();
+  for (const CalPoint& p : separate_points) separate_refused += !p.point.refusal.empty();
   EXPECT_EQ(refused, 0u) << "points not measured (their lines name why)";
   // The occupancy pair (calibrate_sweep.h), in the same sitting after the sweep: read and reported, never fitted.
   const std::vector<OccupancyArm> occupancy = occupancy_pair(d, exec);
@@ -1512,13 +1544,16 @@ TEST_F(Check, CalibrateStampFree) {
   {
     const CommitTally commits = commit_tally();
     std::printf("%s\n", commits.line.c_str());
-    const bool valid = eligible && commits.off_plan == 0 && refused == 0 && occupancy_refused == 0 && unwritten == 0 &&
+    const bool valid = eligible && commits.off_plan == 0 && refused == 0 && separate_refused == 0 &&
+                       occupancy_refused == 0 && unwritten == 0 && separate_unwritten == 0 &&
                        (!writing || (sealed && separate_sealed));  // a trace sitting is a diagnostic, never a measurement
     std::printf("calibrate-expr measurement valid=%s preflight=%s commits=%s submissions=%zu metal_read=%d "
-                "points=%zu (fused %zu, separate %zu) points_refused=%zu occupancy_refused=%zu unwritten=%zu eligible=%d\n",
+                "points=%zu (fused %zu, separate %zu) points_refused=%zu separate_points_refused=%zu "
+                "occupancy_refused=%zu unwritten=%zu separate_unwritten=%zu separate_sealed=%d eligible=%d\n",
                 valid ? "yes" : "no", aw ? "pass" : "none (the plain form)", commits.off_plan ? "off-plan" : "on-plan",
                 commits.submissions, commits.metal_read ? 1 : 0, all_points.size(), points.size(),
-                separate_points.size(), refused, occupancy_refused, unwritten, eligible ? 1 : 0);
+                separate_points.size(), refused, separate_refused, occupancy_refused, unwritten, separate_unwritten,
+                separate_sealed ? 1 : 0, eligible ? 1 : 0);
     std::fflush(stdout);
   }
   const std::vector<CalFit> fits = fit_design(points, cls, run_id);
@@ -1532,12 +1567,14 @@ TEST_F(Check, CalibrateStampFree) {
     EXPECT_EQ(v.error, "");
   }
   if (separate_sealed) {  // the separate form's six, their over-charge lowered in the separate form
-    const SittingVerdicts v = record_verdicts(separate_artifacts, separate_dir, cls, eligible, handover_median_ns, {},
-                                              Form::Separate);
+    // Diagnostic only: an error here is printed, never the battery's; check.sh's readback of the separate six fails
+    // the job only where they do not read whole.
+    const SittingVerdicts v = record_verdicts(separate_artifacts, separate_dir, cls, eligible,
+                                              separate_handover_median_ns, {}, Form::Separate);
     for (const std::string& l : v.lines) std::printf("separate %s\n", l.c_str());
-    std::printf("calibrate-expr verdicts form=separate passed=%zu refused=%zu\n", v.passed, v.refused);
+    std::printf("calibrate-expr verdicts form=separate passed=%zu refused=%zu error=\"%s\"\n", v.passed, v.refused,
+                v.error.c_str());
     std::fflush(stdout);
-    EXPECT_EQ(v.error, "");
   }
   EXPECT_EQ(fits.size(), 3 * evaluators().size());
   for (const CalFit& f : fits) {
@@ -1548,8 +1585,8 @@ TEST_F(Check, CalibrateStampFree) {
     // Whether a determining point accepts the fixed term (80% fixed or more) is the fit's verdict's to record
     // (record_verdicts: refused by name, every fit alike), not this test's: fixed_determination's lines name each.
   }
-  std::printf("calibrate-expr done points=%zu (fused %zu, separate %zu) refused=%zu eligible=%d\n", all_points.size(),
-              points.size(), separate_points.size(), refused, eligible ? 1 : 0);
+  std::printf("calibrate-expr done points=%zu (fused %zu, separate %zu) refused=%zu separate_refused=%zu eligible=%d\n",
+              all_points.size(), points.size(), separate_points.size(), refused, separate_refused, eligible ? 1 : 0);
 }
 
 }  // namespace

@@ -86,18 +86,18 @@ void reset_metal_commit_tally() {
 }
 
 std::string metal_commit_line() {
+  // dc87d85d9's text, byte for byte (the fused artifacts note it after the preflight), over every form's submissions;
+  // the per-form tally is commit_tally's own line.
   std::lock_guard<std::mutex> g(metal_commit_lock);
   if (metal_commit_counts.empty())
     return "calibrate-expr metal-commits none read (not metal, or no keep-awake execution): the planned count is the check";
-  std::string out = "calibrate-expr metal-commits";
+  std::map<std::size_t, std::size_t> all;
+  for (const auto& [form, t] : metal_commit_counts)
+    for (const auto& [c, k] : t) all[c] += k;
   std::size_t n = 0, off = 0;
-  for (const auto& [form, t] : metal_commit_counts) {
-    std::size_t fn = 0, foff = 0;
-    out += " " + form + "=" + tally_text(t, &fn, &foff);
-    n += fn, off += foff;
-  }
-  return out + " submissions=" + std::to_string(n) + " planned=" + std::to_string(kAwakeCommits) +
-         " off_plan=" + std::to_string(off);
+  const std::string counts = tally_text(all, &n, &off);
+  return "calibrate-expr metal-commits submissions=" + std::to_string(n) + " counts=" + counts +
+         " planned=" + std::to_string(kAwakeCommits) + " off_plan=" + std::to_string(off);
 }
 
 CommitTally commit_tally() {

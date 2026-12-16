@@ -285,13 +285,19 @@ timed() {
   # The after-read passed: each sealed artifact takes N3's guard-clear record (guard_clear, below), the order being
   # before-read, the sitting (its seal and verdicts), after-read, guard-clear, refit. Without the record a sealed sweep
   # reads pending (4) however its verdict went; an after-read refusal (above) or an interrupted wrapper writes none.
-  local a
+  local a e
   if [[ -n $artifacts ]]; then
     [[ $b == 0 ]] ||
       echo "n4-expr: $executor $run: the battery failed: refusal-only clearance; a passing verdict stays pending"
-    for a in "$artifacts"/calibrate-expr-*.txt "$artifacts/$separate_dir"/calibrate-expr-*.txt; do
+    for a in "$artifacts"/calibrate-expr-*.txt; do
       [[ -f $a ]] || continue
-      guard_clear "$a" "$b" || { echo "n4-expr: $executor $run: $(basename "$a") did not take its guard-clear record (exit $?)"; b=1; }
+      guard_clear "$a" "$b" || { e=$?; echo "n4-expr: $executor $run: $(basename "$a") did not take its guard-clear record (exit $e)"; b=1; }
+    done
+    # The separate six never decide the job (a fused-only sitting's status is the job's): a clearance they refuse is
+    # logged, and their refit's readback (below) fails the job only where they do not read whole.
+    for a in "$artifacts/$separate_dir"/calibrate-expr-*.txt; do
+      [[ -f $a ]] || continue
+      guard_clear "$a" "$b" || { e=$?; echo "n4-expr: $executor $run: separate $(basename "$a") did not take its guard-clear record (exit $e): logged, not the job's"; }
     done
   fi
   return $b
