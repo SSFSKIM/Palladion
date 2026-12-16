@@ -19,7 +19,9 @@ step count of each file to the case, not just a shared preset key.
 Compare monolithic optimized redraw to closed-{6,12} (copy clean
 parts, redraw rewritten spans), then selected-{6,12} to closed at the
 same cut, changing only access to checked previous pictures and local
-updates. Same immediate-repeat rule. Never count copied parts as
+updates. Same immediate-repeat rule: require a staged predecessor.
+After skipping a clean part, equal keys alone cannot supply bytes to
+start the next span; pay for recovery or redraw. Never count copies as
 encoded or decoded. Separate RGBA8 and NV12 cases, not competing
 implementations of the same quality. An ordinary local refusal under
 the selected policy still counts, including any attempted decoder

@@ -3,7 +3,7 @@
 #include "coverage.h"
 #include "rows.h"
 
-namespace palladion::pq {
+namespace palladion::direct_rows {
 // Exact source slice through prepare(), extracted in the build tree.
 // No production object, dependency or target sees this internal type.
 #include "pq-rows.inc"
@@ -113,4 +113,4 @@ StripBuffer LocalRows::assemble(const DisplayList& list, const std::vector<unsig
                sizeof(uint64_t)*derived.capacity();
   return patch;
 }
-}  // namespace palladion::pq
+}  // namespace palladion::direct_rows

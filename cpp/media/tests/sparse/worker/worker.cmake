@@ -23,5 +23,4 @@ target_link_libraries(pq-local-rows PUBLIC pld_render_tier0_overlay)
 # Private delivery probes can link this interface without either replay driver.
 add_library(pq-worker INTERFACE)
 target_link_libraries(pq-worker INTERFACE pq-local-rows pld_scene)
-target_include_directories(pq-worker INTERFACE "${CMAKE_CURRENT_LIST_DIR}")
 target_compile_options(pq-worker INTERFACE -ffp-contract=off)

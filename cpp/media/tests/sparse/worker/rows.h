@@ -2,7 +2,7 @@
 #pragma once
 #include "plan.h"
 
-namespace palladion::pq {
+namespace palladion::direct_rows {
 struct Rows {
   size_t grid{}, strips{}, sweeps{}, total_sweeps{}, emitted{}, temp{};
 };
@@ -21,4 +21,4 @@ class LocalRows {
   struct Impl;
   Impl* impl;
 };
-}  // namespace palladion::pq
+}  // namespace palladion::direct_rows

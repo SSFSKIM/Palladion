@@ -7,7 +7,7 @@
 #include "support.h"
 #include "rows.h"
 
-namespace palladion::pq {
+namespace palladion::direct_rows {
 // Borrow only the current immutable description. The book stores neither
 // the visible pointer vector nor the description, current or previous.
 struct Consumer {
@@ -77,4 +77,4 @@ struct Consumer {
   }
 };
 using ConsumerBook = BasicBook<Consumer>;
-}  // namespace palladion::pq
+}  // namespace palladion::direct_rows

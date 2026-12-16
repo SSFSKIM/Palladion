@@ -78,9 +78,10 @@ Configure release with `-DPLD_PRIVATE_WORKER=ON` and build
 `pld-sparse-video`. Set `PQ_WORKER=1 PQ_SCREEN=physics-order` in the
 environment and use the same three commands above, with a fresh root
 per run. The trial pins Tier 0 by source digest; do not update it
-without auditing the extracted methods. Worker headers from
-`6bf4d6202` share the existing conservative activity-change refusal
-for recipe-backed callers. This probe does not supply a recipe.
+without auditing the extracted methods. The private Worker sources under
+`worker/` are from `6bf4d6202` with only the namespace changed to
+`direct_rows`: the old recipe and paint-only controls must keep their
+own planner, even in a build with both probes enabled.
 
 This window has 18 changing positions, no holds and no skipped parts.
 Each run has its own seed. Match the ordered description digests and

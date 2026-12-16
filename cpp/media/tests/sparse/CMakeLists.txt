@@ -27,7 +27,7 @@ set_source_files_properties(flight.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract
 
 option(PLD_PRIVATE_WORKER "Build the private Worker delivery probe in pld-sparse-video" OFF)
 if(PLD_PRIVATE_WORKER)
-  include("${CMAKE_SOURCE_DIR}/cpp/render/overlay2d/tests/pq_y5/worker.cmake")
+  include(worker/worker.cmake)
   target_link_libraries(pld-sparse-video PRIVATE pq-worker)
   target_compile_definitions(pld-sparse-video PRIVATE PLD_PRIVATE_WORKER=1)
 endif()

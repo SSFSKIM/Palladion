@@ -2,12 +2,11 @@
 #include "picture.h"
 #include "chunks.h"
 #ifdef PLD_PRIVATE_WORKER
-#include "consumer.h"
+#include "worker/consumer.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/ir/self_check.h"
-#else
-#include "support.h"
 #endif
+#include "support.h"
 #include "previous.h"
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/scene.h"
@@ -134,7 +133,7 @@ std::filesystem::path segment_path(const std::filesystem::path& folder) {
 }
 
 #ifdef PLD_PRIVATE_WORKER
-void check_direct(const Work& work,const pq::Charges& charges,bool rgb,bool kernels) {
+void check_direct(const Work& work,const direct_rows::Charges& charges,bool rgb,bool kernels) {
     EXPECT_EQ(work.local,18u);
     EXPECT_EQ(charges.hashes,0u) << "use the Worker identity, not rehashed snapshots";
     EXPECT_EQ(work.headers,10016u) << "assemble only the selected headers";
@@ -193,7 +192,7 @@ struct FilmIO {
 // This separate run checks the post-encode product, not just strip recipes.
 struct WorkerFilm : FilmIO {
     using FilmIO::FilmIO;
-    pq::ConsumerBook book{width,height,n,4u<<20,16,true};
+    direct_rows::ConsumerBook book{width,height,n,4u<<20,16,true};
     std::weak_ptr<const scene::OpenedScene> originalScene;
     Keys seedKeys;
     std::vector<std::array<float,4>> backgrounds;
@@ -211,8 +210,8 @@ struct WorkerFilm : FilmIO {
         ASSERT_EQ(source.grid().den(),1);
         scene::Worker worker(opened);
         auto get=resources(source);
-        pq::LocalRows assembler(pool);
-        pq::Charges charges;
+        direct_rows::LocalRows assembler(pool);
+        direct_rows::Charges charges;
         Work work;
         Files files;
         std::string hex;
@@ -232,7 +231,7 @@ struct WorkerFilm : FilmIO {
                 auto f=worker.describe(first+i,1,diag);
                 ASSERT_TRUE(f);
                 hex+=f->digest.hex();
-                const pq::Consumer current(*f);
+                const direct_rows::Consumer current(*f);
                 Raw data;
                 if (seed) {
                     Input input(scene::to_snapshot(*f),get);
@@ -250,7 +249,7 @@ struct WorkerFilm : FilmIO {
                         d.facts().limits.maxTextureExtent,charges,false,true);
                     ASSERT_TRUE(p) << charges.reason;
                     ASSERT_EQ(p->dirty.size(),expected.at(i));
-                    pq::Rows rows;
+                    direct_rows::Rows rows;
                     auto patch=assembler.assemble(p->selected,p->dirty,rows);
                     ASSERT_EQ(rows.grid,p->dirty.size());
                     work.headers+=rows.grid;
