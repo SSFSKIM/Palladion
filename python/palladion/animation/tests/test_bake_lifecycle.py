@@ -456,3 +456,21 @@ else:
         for k, y in enumerate([0., 0., 0., .5]):
             assert ev.style("a", k)[3] == pytest.approx(.5)
             assert ev.prop("a", "translation", k)[1] == pytest.approx(y)
+
+
+    @pytest.mark.parametrize("clock", ["exact", "manim"])
+    def test_an_unrelated_moved_fade_keeps_its_ordinary_clip(clock, pld_ir, tmp_path):
+        a, b = p.Dot(key="a"), p.Dot(key="b")
+        b.add_updater(lambda m, dt: m.shift(c.UP * dt))
+        scene = Scene(fps=FPS, frame_clock=clock)
+        scene.add(a, b)
+        scene.timeline = Sequential(a.animate(run_time=.3).shift(c.RIGHT), p.FadeOut(a, scale=.5, run_time=.3))
+        with bake.forced(scene):
+            samples = bake.record(scene)
+            assert not any(t.live for t in samples.tracks)
+            bake.provide(scene, samples)
+            ev = golden.Evaluated(pld_ir, scene, tmp_path)
+        # No part of a's motion is a write by b's updater.
+        assert [ev.prop("b", "translation", k)[1] for k in range(6)] == pytest.approx(
+            [0., .1, .2, .3, .4, .5] if clock == "exact" else [0., .1, .2, .2, .3, .4])
+        assert ev.prop("a", "translation", 3)[0] == pytest.approx(1.)
