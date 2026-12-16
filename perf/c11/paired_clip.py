@@ -108,7 +108,9 @@ def capture(folder, rows, out):
         package = src/"scene.pldn"
         verified = json.loads(subprocess.check_output([suite.IR, "verify", package]))
         require(verified["package_hash"] == video["package_hash"], "wrong source package")
-        with tempfile.TemporaryDirectory(prefix="c11-q-", dir="/tmp") as tmp:
+        # The gate reaps its own tree even after SIGKILL. Keep the prefix
+        # short enough for the private daemon's Unix-domain socket.
+        with tempfile.TemporaryDirectory(prefix="q", dir=env["PALLADION_RUNTIME_DIR"]) as tmp:
             root = Path(tmp)
             require(shutil.disk_usage(root).free > 3*w*h*video["committed"] + 5*2**30, "quality scratch space")
             raw, decoded = root/"source.nv12", root/"decoded.nv12"

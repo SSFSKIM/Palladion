@@ -19,6 +19,9 @@ def test_only_validation_can_request_extra_renders(monkeypatch):
 def test_timeout_in_reference_replay_survives_private_daemon_cleanup(tmp_path, monkeypatch):
     from perf.c11 import executor, pilot, revision
 
+    run_root = tmp_path/"gate-runtime"
+    run_root.mkdir()
+    monkeypatch.setenv("PALLADION_RUNTIME_DIR", str(run_root))
     for k, v in dict(PALLADION_GATE_JOB="c11-revision-check", PALLADION_GATE_MACHINE="mini",
                      PALLADION_GATE_RUN_ID="hold", PALLADION_ARTIFACTS=str(tmp_path)).items():
         monkeypatch.setenv(k, v)
@@ -34,6 +37,8 @@ def test_timeout_in_reference_replay_survives_private_daemon_cleanup(tmp_path, m
     calls = []
     def fail(cmd, *, env, **kwargs):
         calls.append(cmd[1])
+        # SIGKILL bypasses Python cleanup. The gate removes only its own tree.
+        assert Path(cmd[cmd.index("--out")+1]).is_relative_to(run_root)
         rt = Path(env["PALLADION_RUNTIME_DIR"])
         (rt/"palladiond-private.sock.log").write_text("private MTL4CommandQueueErrorDomain Code=1")
         return subprocess.CompletedProcess(cmd, 1, "", "")
