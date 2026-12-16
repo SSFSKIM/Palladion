@@ -207,7 +207,7 @@ def test_a_chain_that_read_an_operand_an_earlier_play_moved_states_no_number() -
 def test_a_chain_whose_rate_does_not_end_at_one_states_no_number() -> None:
     """The view is the change requested; a rate that ends elsewhere (there and back, half way)
     leaves the object elsewhere, so no number is stated, and a subpixel end is never a wrong one."""
-    for rate in (P.there_and_back, lambda t: t / 2, lambda t: t * 0.002):
+    for rate in (P.there_and_back, lambda t: t / 2):
         d = P.Dot()
         s = _scene(d)
         move = d.animate(rate_func=rate).shift(2 * P.RIGHT)
@@ -215,3 +215,38 @@ def test_a_chain_whose_rate_does_not_end_at_one_states_no_number() -> None:
         s.timeline = TL.Sequential(move, P.Create(_line_at(x)))
         texts = [str(w.message) for w in named(s)]
         assert all("moves it to" not in t for t in texts), texts
+
+
+def test_a_partial_move_proved_within_a_pixel_is_not_named() -> None:
+    """The chain is the one author of a numeric translation from the base that ends 0.004 units
+    away (its rate ends at 0.002): within root I1's 1 px, so the read is not named at all."""
+    d = P.Dot()
+    s = _scene(d)
+    move = d.animate(rate_func=lambda t: t * 0.002).shift(2 * P.RIGHT)
+    x = d.get_left()
+    s.timeline = TL.Sequential(move, P.Create(_line_at(x)))
+    assert named(s) == []
+
+
+def test_a_staggered_chain_states_no_number() -> None:
+    """With a lag_ratio a member's progress under its rate is not the view's end (a rate that
+    does not clamp takes it past 1): the read is named as one the chain may move."""
+    a, b = P.Dot(), P.Dot().shift(P.RIGHT)
+    g = P.VGroup(a, b)
+    s = _scene(g)
+    move = g.animate(lag_ratio=0.5, rate_func=lambda t: t).shift(P.RIGHT)
+    x = b.get_left()
+    s.timeline = TL.Sequential(move, P.Create(_line_at(x)))
+    texts = [str(w.message) for w in named(s)]
+    assert texts and all("moves it to" not in t and "may move it" in t for t in texts), texts
+
+
+def test_a_clip_two_chains_write_together_states_no_number() -> None:
+    """Two chains of one object in one group write one clip: neither view is its end."""
+    d = P.Dot()
+    s = _scene(d)
+    both = TL.AnimationGroup(d.animate.shift(P.RIGHT), d.animate.shift(P.UP))
+    x = d.get_left()
+    s.timeline = TL.Sequential(both, P.Create(_line_at(x)))
+    texts = [str(w.message) for w in named(s)]
+    assert texts and all("moves it to" not in t and "may move it" in t for t in texts), texts

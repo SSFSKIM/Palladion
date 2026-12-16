@@ -32,9 +32,11 @@ The warning states a number ("moves it to X") only where the number is proved, w
 three things together: the chain's change is known from the base (every box it read is one
 the view captured at its start); every node whose box is substituted, the read handle's and
 each operand's (its family and the nodes above it), holds its base when the chain's clip
-starts; and the chain's rate function, and each group's it plays in, reach 1 at its end.
+starts; the chain's rate function, and each group's it plays in, reach 1 at its end; and
+the chain is the clip's one author and staggers nothing (no `lag_ratio`).
 Everywhere else it says the chain "may move it", which is never wrong. A move proved
-within `TOLERANCE` is never named.
+within `TOLERANCE` is never named: the view's number, or the chain's own end where it is
+the sole author of numeric translations from the base (`_within`).
 
 The check names a read and does not refuse: a read beside the animation in one play
 reads the base in Manim too, and no rule here tells that one from a read after it.
@@ -351,9 +353,14 @@ def _at_base(compiler, h, w, answer) -> np.ndarray | None:
     for node, props in _nodes(h):
         for prop in props:
             for leaf, by, _e, _b in compiler.written.get((id(node), prop), ()):
-                if any(a is w for a in by) and all(leaf is not x for x in leaves):
-                    leaves.append(leaf)
+                if any(a is w for a in by):
+                    if len(by) > 1:  # a clip another author writes too: its end is not this chain's view
+                        return None
+                    if all(leaf is not x for x in leaves):
+                        leaves.append(leaf)
     if not leaves or not _ends_at_one(w) or not all(_ends_at_one(x) for x in leaves):
+        return None
+    if any(getattr(x, "lag_ratio", 0) for x in (w, *leaves)):  # staggered: a member's end is not proved
         return None
 
     def at_base(handle) -> bool:
@@ -397,6 +404,44 @@ def _at_base(compiler, h, w, answer) -> np.ndarray | None:
                              for x in _elements(answer)])
     except (_NotNumbers, TypeError, ValueError, KeyError, AttributeError):
         return None
+
+
+def _within(compiler, h, w) -> bool:
+    """Whether `w`'s clips, of which it is the sole author, are each a numeric translation
+    from the base whose end moves what a read of `h` answers by at most `TOLERANCE` (its
+    length, through the largest scale of the nodes above it at their base): a move proved
+    within 1 px, never named."""
+    from palladion.timeline.compile import _numbers
+
+    found = False
+    for node, props in _nodes(h):
+        for prop in props:
+            for leaf, by, end, _b in compiler.written.get((id(node), prop), ()):
+                if not any(a is w for a in by):
+                    continue
+                if len(by) > 1 or prop != "translation" or end is None:
+                    return False
+                start = compiler.held(node, prop, at=leaf)
+                base = _numbers(node.base(prop), 3)
+                if start is None or base is None or any(abs(a - b) > 1e-12 for a, b in zip(start, base, strict=True)):
+                    return False
+                try:
+                    e = _numbers(end(start), 3)
+                except (TypeError, ValueError, AttributeError, ArithmeticError):
+                    return False
+                if e is None:
+                    return False
+                factor, n = 1.0, node.parent
+                while n is not None:
+                    sc = _numbers(n.base("scale"), 3)
+                    if sc is None:
+                        return False
+                    factor *= max(abs(c) for c in sc)
+                    n = n.parent
+                if float(np.linalg.norm(np.subtract(e, start))) * factor > TOLERANCE:
+                    return False
+                found = True
+    return found
 
 
 def _made_before(w, read: Read) -> bool:
@@ -481,6 +526,8 @@ def check(compiler) -> None:
                 continue
             moved, may = None, None
             for w in made:
+                if _within(compiler, h, w):
+                    continue
                 view = w._views.views.get(id(h)) if isinstance(w, AnimationBuilder) else None
                 if view is None:
                     may = may or w
