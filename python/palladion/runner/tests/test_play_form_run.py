@@ -49,4 +49,5 @@ def test_a_refusal_on_both_frame_clocks_names_the_first_through_run(tmp_path, re
     assert runner.run(s, ["--out", str(out)], script=tmp_path / "scene.py") == runner.EXIT_ERROR
     said = report(out)["diagnostic"]["message"]
     assert "refused on exact" in said and "on Manim's frame clock it was refused first (" in said, said
+    assert said.count(" Fix: ") == 1, said  # the exact clock's own; Manim's is cut from the note
     assert plain_reads.HOOK[0] is None and not recorder

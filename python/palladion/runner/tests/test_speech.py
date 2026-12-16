@@ -376,3 +376,26 @@ def test_a_first_runs_speech_length_read_leaves_its_request_and_no_earlier_manif
     r = report(out)
     assert r["requests"]["ids"] == ["narr/seams"] and r["requests"]["complete"] is False
     assert r["diagnostic"]["code"] == "UNMATERIALIZED_SPEECH_DURATION" and not recorder
+
+
+def test_a_second_run_of_a_scene_whose_body_raised_is_refused_before_its_requests_are_published(tmp_path, recorder):
+    """A scene instance whose body raised holds only what it did before the raise: a second
+    run of it is refused (CONSTRUCT_INCOMPLETE) before its requests are written as complete,
+    and the manifest it leaves says it is not (`complete` false)."""
+    project(tmp_path)
+    script = tmp_path / "scene.py"
+    store = BlobStore(tmp_path / "blobs")
+    out = tmp_path / "out"
+
+    class Paced(Scene):
+        def construct(self):
+            self.lock_dir, self.blob_store = script.with_name(script.stem + ".lock"), store
+            n = self.narrate("narr/seams", TEXT, key="narration", **SPEC)
+            self.wait(n.duration)
+
+    s = Paced(fps=30)
+    assert runner.run(s, ["--out", str(out)], script=script) == runner.EXIT_UNBOUND
+    assert runner.run(s, ["--out", str(out)], script=script) == runner.EXIT_ERROR
+    r = report(out)
+    assert r["diagnostic"]["code"] == "CONSTRUCT_INCOMPLETE" and r["requests"]["complete"] is False, r
+    assert load_manifest(out / "requests.json")["requests"] and not recorder

@@ -127,6 +127,7 @@ CASES = {
     # morphs
     "transform_from_copy": lambda s: [[M.TransformFromCopy(s.a, s.b)]],
     "transform_from_copy_there_and_back": lambda s: [[M.TransformFromCopy(s.a, s.b, rate_func=there_and_back)]],
+    "transform_from_copy_reversed": lambda s: [[M.TransformFromCopy(s.a, s.b, reverse_rate_function=True)]],
     "replacement_transform": lambda s: [[M.ReplacementTransform(s.a, s.c)]],
     "replacement_transform_there_and_back": lambda s: [[M.ReplacementTransform(s.a, s.c, rate_func=there_and_back)]],
     # a move along a path
@@ -140,10 +141,16 @@ CASES = {
     "speed_there_and_back": lambda s: [[M.ChangeSpeed(s.a.animate.shift(M.RIGHT), speedinfo={0.5: 2},
                                                       rate_func=there_and_back)]],
     "speed_group": lambda s: [[M.ChangeSpeed(M.AnimationGroup(s.a.animate.shift(M.RIGHT)), speedinfo={0.5: 2})]],
+    "speed_linear": lambda s: [[M.ChangeSpeed(s.a.animate(rate_func=M.linear).shift(M.RIGHT), speedinfo={0.5: 2})]],
+    "speed_linear_short": lambda s: [[M.ChangeSpeed(s.a.animate(run_time=0.35, rate_func=M.linear).shift(M.RIGHT),
+                                                    speedinfo={0.5: 2})]],
     # what propagates: a replay reading an object whose state is not known; operands read as
     # the play began in either order of a parallel group; two writers of one object
-    "stale_operand": lambda s: [[s.a.animate.shift(M.RIGHT)], [s.a.animate(rate_func=lambda t: 0.5 * t).shift(M.RIGHT)],
-                                [s.b.animate.move_to(s.a)]],
+    # each play's animations made at its own line, in script order (a builder made earlier
+    # would build its target where the object stood then)
+    "stale_operand": lambda s: [lambda: s.play(s.a.animate.shift(M.RIGHT)),
+                                lambda: s.play(s.a.animate(rate_func=lambda t: 0.5 * t).shift(M.RIGHT)),
+                                lambda: s.play(s.b.animate.move_to(s.a))],
     "parallel_operand": lambda s: [[M.AnimationGroup(s.a.animate.shift(M.RIGHT), s.b.animate.shift(M.UP)),
                                     s.c.animate.move_to(s.a)]],
     "parallel_operand_after": lambda s: [[s.c.animate.move_to(s.a),

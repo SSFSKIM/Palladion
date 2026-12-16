@@ -1,13 +1,17 @@
 """The play form's proved list (C3 V3, `timeline/script_state.py`): a plain read after a play
-answers Manim's end state where the play's leaves are on the list, and is refused by name
-(`PLAY_READ_UNKNOWN`) where they are not, each case against the pinned release's own end
-state (`play_ends_manim.json`, written by `play_ends_manim.py` under CE 0.20.1).
+of one animation answers Manim's end state where that animation is on the list, and is
+refused by name (`PLAY_READ_UNKNOWN`) where it is not; a read after a play of several
+animations is refused for every object they touch, but where each writes paint alone (its
+geometry answers). Each case against the pinned release's own end state
+(`play_ends_manim.json`, written by `play_ends_manim.py` under CE 0.20.1).
 
 A case that answers: every object's reads after the plays are the release's, as a change
 from where it stood before them (the base the two libraries draw may differ in the last
-digits of a curve's box, never in a change a play makes). A case that refuses: each named
-object's read is refused, the release's own value there differs from the base (a read of
-the base would be wrong), and every other object answers as above."""
+digits of a curve's box, never in a change a play makes). A case refused because its end is
+not known: each read of a named object is refused or answers the release's value, and at
+least one refused read is one whose release value differs from the base (a read of the base
+would be wrong there). A play of several animations: each read of an object they touch is
+refused, naming the separate-plays remedy, or answers the release's value."""
 
 from __future__ import annotations
 
@@ -20,7 +24,7 @@ import pytest
 import palladion as P
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
-from palladion.timeline import Scene
+from palladion.timeline import Scene, script_state
 
 RECORD = json.loads((Path(__file__).with_name("play_ends_manim.json")).read_text())
 TOL = plain_reads.TOLERANCE  # 1 px at 1080p
@@ -46,13 +50,37 @@ class _Objects:
         self.arr = P.Arrow(P.LEFT, P.RIGHT).shift(3 * P.DOWN)
 
 
+_FIELDS = {
+    "center": lambda m: [float(x) for x in m.get_center()],
+    "width": lambda m: float(m.width),
+    "height": lambda m: float(m.height),
+    "fill_opacity": lambda m: float(m.get_fill_opacity()),
+    "stroke_opacity": lambda m: float(m.get_stroke_opacity()),
+    "stroke_color": lambda m: m.get_stroke_color().to_hex().lower(),
+    "start": lambda m: [float(x) for x in m.get_start()],
+    "end": lambda m: [float(x) for x in m.get_end()],
+}
+REFUSED_READ = object()
+
+
+def _fields(name: str) -> list:
+    return [f for f in _FIELDS if name in OPEN or f not in ("start", "end")]
+
+
 def _reads(m, name: str) -> dict:
-    d = {"center": [float(x) for x in m.get_center()], "width": float(m.width), "height": float(m.height),
-         "fill_opacity": float(m.get_fill_opacity()), "stroke_opacity": float(m.get_stroke_opacity()),
-         "stroke_color": m.get_stroke_color().to_hex().lower()}
-    if name in OPEN:
-        d["start"], d["end"] = [float(x) for x in m.get_start()], [float(x) for x in m.get_end()]
-    return d
+    return {f: _FIELDS[f](m) for f in _fields(name)}
+
+
+def _each_read(m, name: str) -> dict:
+    """Each read on its own: its value, or (`REFUSED_READ`, the refusal's text)."""
+    out = {}
+    for f in _fields(name):
+        try:
+            out[f] = _FIELDS[f](m)
+        except DiagnosticError as e:
+            assert e.code == "PLAY_READ_UNKNOWN", str(e)
+            out[f] = (REFUSED_READ, str(e))
+    return out
 
 
 there_and_back = P.there_and_back
@@ -109,6 +137,7 @@ CASES = {
     "apply_wave_there_and_back": lambda s, o: [[T.ApplyWave(o.line, rate_func=there_and_back)]],
     "transform_from_copy": lambda s, o: [[T.TransformFromCopy(o.a, o.b)]],
     "transform_from_copy_there_and_back": lambda s, o: [[T.TransformFromCopy(o.a, o.b, rate_func=there_and_back)]],
+    "transform_from_copy_reversed": lambda s, o: [[T.TransformFromCopy(o.a, o.b, reverse_rate_function=True)]],
     "replacement_transform": lambda s, o: [[T.ReplacementTransform(o.a, o.c)]],
     "replacement_transform_there_and_back": lambda s, o: [[T.ReplacementTransform(o.a, o.c,
                                                                                    rate_func=there_and_back)]],
@@ -121,9 +150,12 @@ CASES = {
     "speed_there_and_back": lambda s, o: [[T.ChangeSpeed(o.a.animate.shift(T.RIGHT), speedinfo={0.5: 2},
                                                          rate_func=there_and_back)]],
     "speed_group": lambda s, o: [[T.ChangeSpeed(T.AnimationGroup(o.a.animate.shift(T.RIGHT)), speedinfo={0.5: 2})]],
-    "stale_operand": lambda s, o: [[o.a.animate.shift(T.RIGHT)],
-                                   [o.a.animate(rate_func=lambda t: 0.5 * t).shift(T.RIGHT)],
-                                   [o.b.animate.move_to(o.a)]],
+    "speed_linear": lambda s, o: [[T.ChangeSpeed(o.a.animate(rate_func=T.linear).shift(T.RIGHT), speedinfo={0.5: 2})]],
+    "speed_linear_short": lambda s, o: [[T.ChangeSpeed(o.a.animate(run_time=0.35, rate_func=T.linear).shift(T.RIGHT),
+                                                       speedinfo={0.5: 2})]],
+    "stale_operand": lambda s, o: [lambda: s.play(o.a.animate.shift(T.RIGHT)),
+                                   lambda: s.play(o.a.animate(rate_func=lambda t: 0.5 * t).shift(T.RIGHT)),
+                                   lambda: s.play(o.b.animate.move_to(o.a))],
     "parallel_operand": lambda s, o: [[T.AnimationGroup(o.a.animate.shift(T.RIGHT), o.b.animate.shift(T.UP)),
                                        o.c.animate.move_to(o.a)]],
     "parallel_operand_after": lambda s, o: [[o.c.animate.move_to(o.a),
@@ -145,32 +177,42 @@ CASES = {
                                                                     T.FadeOut(o.dot), lag_ratio=1)]],
 }
 
-# Where the list refuses, by case: the objects whose read is refused (the release's value
-# there is not the base's). Every other case answers.
+# One-animation plays refused because their end is not known here, by case: the objects whose
+# reads may be refused. Every other one-animation case answers.
 REFUSED = {
-    "show_increasing_subsets": ("a", "b"),  # its members' opacity is set to 1, the unfilled ones' fill too
+    "show_increasing_subsets": ("a", "b"),  # its members' opacity; their geometry answers
     "fade_in_there_and_back": ("a",),  # left at its faded start: shifted down, opacity 0
     "fade_in_reversed": ("a",),
     "fade_out_reversed": ("a",),  # its clean-up's progress 0 is the faded end, reversed
     "create_reversed": ("line",),  # an empty range: none of its path drawn
     "create_there_and_back": ("line",),
-    "stale_operand": ("a", "b"),  # a ends partway; b reads a's state at the line, not known here
-    "move_along_moving_path": ("dot",),  # the path is read as the play ends, moved
-    "succession_replacement": ("a",),  # a member of a Succession reads c after c moved
-    # a lagged group begins every member at its start: the fade's copy is the faded dot at the
-    # path's start, where the release leaves it (a Succession's fade begins after the move)
+    "stale_operand": ("a", "b"),  # a ends partway; b reads a's state at its line, not known here
+    "transform_from_copy_reversed": ("b",),  # the target left at the source; the source as it was
+}
+# Plays of several animations, by case: the objects they touch. Each read of one is refused,
+# or (where every animation touching it writes paint alone) its geometry answers the release's.
+SEVERAL = {
+    "move_along_moving_path": ("dot", "path"),
+    "parallel_operand": ("a", "b", "c"),
+    "parallel_operand_after": ("a", "b", "c"),
+    "two_writers": ("a",),
+    "succession_replacement": ("a", "c"),
+    "race_fade_then_edit": ("a",),
+    "race_edit_then_fade": ("a",),
+    "siblings_in_one_owner": ("a", "b"),
+    "two_writers_last_finishes_first": ("a",),
+    "two_paint_writers": ("a",),
+    "two_paint_writers_keys_differ": ("f",),
+    "succession_fade_after_move": ("dot",),
     "lagged_group_fade_after_move": ("dot",),
 }
-# `.animate` chains on one subject in one play: the read answers Manim's end (the play's last
-# chain decides, whichever finishes first), and the compile refuses it where the build draws
-# both changes instead (PLAY_COWRITE_COMPOSED: the last does not cover the earlier, or its
-# window does not hold the earlier's). "two_writers" and "two_paint_writers" are covered (the
-# last writes every key the first does, over its whole window): answered above.
-COMPOSED = {"two_writers_last_finishes_first": "a", "two_paint_writers_keys_differ": "f"}
-# Refused where the base is right but a replay of the edit is not: the release leaves `a`
-# where it began, the edit undone by a fade of it finishing after it, or by a ChangeSpeed's
-# remap ending at 0.
-UNDONE = {"race_edit_then_fade": ("a",), "speed_animate": ("a",)}
+PAINT_ONLY = {"two_paint_writers", "two_paint_writers_keys_differ"}
+PAINT_FIELDS = {"fill_opacity", "stroke_opacity", "stroke_color"}
+# Refused where the base is right but a replay of the edit is not: the release's remap of a
+# ChangeSpeed under smooth (whose value at 1 is the int 1) leaves `a` where it began; under
+# linear (a float) it ends at 1 ("speed_linear", "speed_linear_short": answered).
+UNDONE = {"speed_animate": ("a",)}
+ANSWERED = sorted(set(CASES) - set(REFUSED) - set(SEVERAL) - set(UNDONE))
 
 
 def _play(case: str):
@@ -192,86 +234,229 @@ def _close(got, want) -> bool:
     return bool(np.allclose(np.asarray(got, float), np.asarray(want, float), atol=TOL, rtol=0))
 
 
+def _matches(case: str, name: str, key: str, before, value) -> bool:
+    """Whether `value`, the read `key` of `name` after the case's plays, is the release's, as
+    a change from `before` (this build's read before the plays)."""
+    ce = RECORD[case]
+    ce_before, ce_after = ce["before"][name][key], ce["after"][name][key]
+    if key == "stroke_color":
+        return value == (before if ce_after == ce_before else ce_after)
+    return _close(value, np.asarray(before, float) + np.asarray(ce_after, float) - np.asarray(ce_before, float))
+
+
 def _answers_as_the_release(case: str, name: str, before: dict, after: dict) -> None:
-    ce = RECORD[case]
-    ce_before, ce_after = ce["before"][name], ce["after"][name]
     for key, value in after.items():
-        if key == "stroke_color":
-            want = before[key] if ce_after[key] == ce_before[key] else ce_after[key]
-            assert value == want, (case, name, key, value, want)
-        else:
-            want = np.asarray(before[key], float) + np.asarray(ce_after[key], float) - np.asarray(ce_before[key], float)
-            assert _close(value, want), (case, name, key, value, list(np.asarray(want)))
+        assert not _refused(value), (case, name, key, value)
+        assert _matches(case, name, key, before[key], value), (case, name, key, value)
 
 
-def _base_is_wrong(case: str, name: str) -> bool:
-    ce = RECORD[case]
-    b, a = ce["before"][name], ce["after"][name]
-    return any(b[k] != a[k] if k == "stroke_color" else not _close(a[k], b[k]) for k in b)
+def _refused(value) -> bool:
+    return isinstance(value, tuple) and len(value) == 2 and value[0] is REFUSED_READ
+
+
+def _read_is_wrong(case: str, name: str, key: str) -> bool:
+    """Whether the release's value of this read differs from its value before the plays: a
+    read of the base would be wrong."""
+    b, a = RECORD[case]["before"][name][key], RECORD[case]["after"][name][key]
+    return b != a if key == "stroke_color" else not _close(a, b)
 
 
 def test_the_cases_are_the_records():
     assert sorted(CASES) == sorted(RECORD)
 
 
-@pytest.mark.parametrize("case", sorted(set(CASES) - set(REFUSED) - set(UNDONE) - set(COMPOSED)))
+@pytest.mark.parametrize("case", ANSWERED)
 def test_a_read_after_a_proved_play_answers_the_releases_end_state(case):
     """Each entry of the proved list against the release: the objects its play touches
     stand where Manim's play leaves them; the rest stand where they stood."""
     s, o, before = _play(case)
     for n in NAMES:
-        _answers_as_the_release(case, n, before[n], _reads(getattr(o, n), n))
+        _answers_as_the_release(case, n, before[n], _each_read(getattr(o, n), n))
     s.to_wire()
 
 
 @pytest.mark.parametrize("case", sorted(REFUSED))
-def test_a_read_after_a_play_off_the_list_is_refused_where_the_base_is_wrong(case):
-    """Off the list (a class or shape not proved, an unknown operand, an operand moved in the
-    same play after it began, two writers): the read is refused by name, and the release's
-    own end state shows a read of the base would be wrong; the other objects answer."""
+def test_a_read_after_a_play_off_the_list_is_refused_where_the_read_is_wrong(case):
+    """A play of one animation off the list (a class, shape or rate end not proved, an
+    operand not known): each read of a named object is refused or answers the release's value,
+    and a refused read whose release value differs from the base shows the refusal is due (a
+    read of the base would be wrong); the other objects answer."""
     s, o, before = _play(case)
     for n in NAMES:
-        if n in REFUSED[case]:
-            with pytest.raises(DiagnosticError) as e:
-                getattr(o, n).get_center()
-            assert e.value.code == "PLAY_READ_UNKNOWN", str(e.value)
-            assert _base_is_wrong(case, n), (case, n)
-        else:
-            _answers_as_the_release(case, n, before[n], _reads(getattr(o, n), n))
+        got = _each_read(getattr(o, n), n)
+        if n not in REFUSED[case]:
+            _answers_as_the_release(case, n, before[n], got)
+            continue
+        wrong = [_read_is_wrong(case, n, k) for k, v in got.items() if _refused(v)]
+        for k, v in got.items():
+            if not _refused(v):
+                assert _matches(case, n, k, before[n][k], v), (case, n, k, v)
+        assert any(wrong), (case, n, got)
 
 
-@pytest.mark.parametrize("case", sorted(COMPOSED))
-def test_a_chain_overwritten_in_its_play_reads_as_the_release_and_is_refused_where_the_build_composes(case):
-    """Two `.animate` chains on one subject in one play: Manim interpolates both every frame
-    in the play's order, a finished one held at its end, so the last listed decides even where
-    it finishes first; the read answers that. Where the build draws both changes (they write
-    different keys, or the last's window does not hold the earlier's), the compile refuses the
-    read by name: it matches neither the frames nor what later plays move."""
+@pytest.mark.parametrize("case", sorted(SEVERAL))
+def test_a_read_after_a_play_of_several_animations_is_refused_naming_separate_plays(case):
+    """A play of several animations: each read of an object they touch is refused by name with
+    the separate-plays remedy, or answers the release's value; where every animation touching
+    it writes paint alone, its geometry answers and only its paint is refused."""
     s, o, before = _play(case)
-    n = COMPOSED[case]
-    _answers_as_the_release(case, n, before[n], _reads(getattr(o, n), n))
-    assert _base_is_wrong(case, n)
+    for n in NAMES:
+        got = _each_read(getattr(o, n), n)
+        if n not in SEVERAL[case]:
+            _answers_as_the_release(case, n, before[n], got)
+            continue
+        refused = {k for k, v in got.items() if _refused(v)}
+        assert refused, (case, n)
+        for k in refused:
+            assert "separate s.play calls" in got[k][1] and "changes the timing" in got[k][1], got[k][1]
+        for k, v in got.items():
+            if k not in refused:
+                assert _matches(case, n, k, before[n][k], v), (case, n, k, v)
+        if case in PAINT_ONLY:
+            assert refused == PAINT_FIELDS & set(got), (case, n, refused)
+
+
+@pytest.mark.parametrize("case", sorted(UNDONE))
+def test_an_edit_the_release_undoes_is_refused_where_its_replay_would_answer_the_edit(case):
+    """`ChangeSpeed(a.animate.shift(RIGHT), ...)`: the release's remap can end at 0, leaving
+    `a` where it began, not shifted: the read is refused (the edit's replay would answer
+    shifted)."""
+    s, o, before = _play(case)
+    for n in UNDONE[case]:
+        with pytest.raises(DiagnosticError) as e:
+            getattr(o, n).get_center()
+        assert e.value.code == "PLAY_READ_UNKNOWN"
+        ce = RECORD[case]
+        assert _close(ce["after"][n]["center"], ce["before"][n]["center"])
+        assert not _close(ce["after"][n]["center"], np.asarray(ce["before"][n]["center"]) + (1.0, 0.0, 0.0))
+
+
+@pytest.mark.parametrize("lag", [1, 0], ids=["int_lag_1", "int_lag_0"])
+def test_a_change_speed_of_a_linear_chain_with_an_int_lag_is_refused(lag):
+    """An int lag_ratio makes the rate's argument an int in the release's chain, and a linear
+    rate's value then an int, which its remap truncates back to the start: only the float lag
+    ("speed_linear") is proved, and this read is refused."""
+    s = Scene(fps=10)
+    o = _Objects()
+    s.add(o.a)
+    s.play(T.ChangeSpeed(o.a.animate(rate_func=T.linear, lag_ratio=lag).shift(T.RIGHT), speedinfo={0.5: 2}))
     with pytest.raises(DiagnosticError) as e:
-        s.to_wire()
+        o.a.get_center()
+    assert e.value.code == "PLAY_READ_UNKNOWN" and f"lag_ratio={lag!r}" in str(e.value), str(e.value)
+
+
+def test_the_stale_operand_records_each_play_made_at_its_own_line():
+    """The release's row is made in script order: `a` ends at its full shift then half the next
+    (0.3 + 1 + 0.5), and `b`, moved to `a` at its own line, ends there too."""
+    after = RECORD["stale_operand"]["after"]
+    assert _close(after["a"]["center"], (1.8, 0.0, 0.0)) and _close(after["b"]["center"], (1.8, 0.0, 0.0))
+
+
+@pytest.mark.parametrize("case,name", [("transform_from_copy", "b"), ("transform_from_copy_there_and_back", "b"),
+                                       ("replacement_transform", "a"),
+                                       ("replacement_transform_there_and_back", "a")])
+def test_a_morphs_aligned_points_are_refused_and_its_box_answers(case, name):
+    """Manim aligns a morph's points to the other shape's (a square's four curves to a
+    triangle's, or back): the box answers the release's (above), a read of the points is
+    refused by name."""
+    s, o, before = _play(case)
+    m = getattr(o, name)
+    _answers_as_the_release(case, name, before[name], _each_read(m, name))
+    for read in (lambda: m.get_all_points(), lambda: m.points, lambda: m.get_last_point(),
+                 lambda: m.get_nth_curve_points(0), lambda: m.get_num_curves()):
+        with pytest.raises(DiagnosticError) as e:
+            read()
+        assert e.value.code == "PLAY_READ_UNKNOWN" and "aligned" in str(e.value), str(e.value)
+
+
+@pytest.mark.parametrize("make", [
+    lambda o: T.SpinInFromNothing(o.a, rate_func=there_and_back),
+    lambda o: T.GrowFromPoint(o.arr, 2 * T.UP, rate_func=there_and_back),
+    lambda o: T.Indicate(o.arr, rate_func=T.linear),
+    lambda o: T.ScaleInPlace(o.a, 2, rate_func=there_and_back),
+], ids=["spin_in_there_and_back", "grow_arrow_from_point_there_and_back", "indicate_arrow_linear",
+        "scale_in_place_there_and_back"])
+def test_a_recorded_transform_at_an_end_no_record_covers_is_refused(make):
+    """A shape of the recorded transforms is proved only at the ends its records cover: an
+    introducer's start (its shape 1: a spin's turn, an arrow's tip, which its recorded edits do
+    not draw whole), an indication left at its scaled end, a scale returned to where it began."""
+    s = Scene(fps=10)
+    o = _Objects()
+    s.add(o.a, o.b)
+    anim = make(o)
+    s.play(anim)
+    subject = anim.mobjects[0]
+    for read in (lambda: subject.get_center(), lambda: subject.width):
+        with pytest.raises(DiagnosticError) as e:
+            read()
+        assert e.value.code == "PLAY_READ_UNKNOWN" and "is proved here only where it gives" in str(e.value)
+    assert np.allclose(o.b.get_center(), (-1.0, 0.0, 0.0))  # untouched: answers
+
+
+def test_an_edit_of_a_group_holding_an_object_not_known_leaves_the_group_unknown():
+    """Two squares in a group, the first moved partway (not known here), then the group scaled:
+    Manim scales about the group's centre, which the first square's unknown place moves, so
+    neither square's place, nor the group's, is known; each read is refused."""
+    s = Scene(fps=10)
+    left, right = P.Square().shift(0 * P.RIGHT), P.Square().shift(4 * P.RIGHT)
+    g = P.VGroup(left, right)
+    s.add(g)
+    s.play(left.animate(rate_func=lambda t: 0.5 * t).shift(2 * P.RIGHT))
+    s.play(g.animate.scale(2))
+    for m in (right, g, left):
+        with pytest.raises(DiagnosticError) as e:
+            m.get_center()
+        assert e.value.code == "PLAY_READ_UNKNOWN", str(e.value)
+
+
+def test_a_transform_from_copy_reversed_marks_its_target_not_its_source():
+    """Reversed, Manim leaves the target at the source's copy and never writes the source:
+    the target's read is refused, the source's answers where it stood."""
+    s, o, before = _play("transform_from_copy_reversed")
+    with pytest.raises(DiagnosticError):
+        o.b.get_center()
+    assert _close(o.a.get_center(), before["a"]["center"])
+    ce = RECORD["transform_from_copy_reversed"]
+    assert _close(ce["after"]["a"]["center"], ce["before"]["a"]["center"])
+    assert _close(ce["after"]["b"]["center"], ce["before"]["a"]["center"])
+
+
+def test_a_read_after_a_play_of_several_animations_names_separate_plays_which_answer(pld_ir):
+    """`s.play(a.animate..., b.animate...)` then a read of `a`: refused, naming separate plays
+    and that the timing changes; the remedy as worded (one play each) answers both reads and
+    builds."""
+    s = Scene(fps=10)
+    a, b = P.Square(), P.Circle()
+    s.add(a, b)
+    s.play(a.animate.shift(P.RIGHT), b.animate.shift(P.UP))
+    with pytest.raises(DiagnosticError) as e:
+        a.get_center()
     said = str(e.value)
-    assert e.value.code == "PLAY_READ_UNKNOWN" and "PLAY_COWRITE_COMPOSED" in said and "get_center" in said, said
+    assert e.value.code == "PLAY_READ_UNKNOWN" and "separate s.play calls" in said and "timing" in said, said
+    s2 = Scene(fps=10)
+    a2, b2 = P.Square(), P.Circle()
+    s2.add(a2, b2)
+    s2.play(a2.animate.shift(P.RIGHT))
+    s2.play(b2.animate.shift(P.UP))
+    assert _close(a2.get_center(), (1.0, 0.0, 0.0)) and _close(b2.get_center(), (0.0, 1.0, 0.0))
+    r = pld_ir.build(s2)
+    assert r.returncode == 0, r.stderr
 
 
-def test_the_last_chain_decides_where_it_finishes_first():
-    """The release's list order, not its finish order: the chain listed last, half as long,
-    leaves the subject at its own target (up, red), not the longer chain's (right)."""
-    ce = RECORD["two_writers_last_finishes_first"]
-    moved = np.asarray(ce["after"]["a"]["center"]) - np.asarray(ce["before"]["a"]["center"])
-    assert _close(moved, (0.0, 1.0, 0.0)) and ce["after"]["a"]["stroke_color"] != ce["before"]["a"]["stroke_color"]
-
-
-def test_an_operand_reads_as_the_play_began_in_either_order_of_a_parallel_group():
-    """`c.animate.move_to(a)` beside a group that moves `a`: Manim builds c's target at the
-    script's line, so c ends where a stood, whichever comes first in the play."""
-    for case in ("parallel_operand", "parallel_operand_after"):
-        s, o, before = _play(case)
-        assert _close(o.c.get_center(), before["a"]["center"]), case
-        assert _close(RECORD[case]["after"]["c"]["center"], RECORD[case]["before"]["a"]["center"]), case
+def test_objects_whose_state_is_not_known_still_play_and_the_scene_builds(pld_ir):
+    """What makes a read refused never refuses a scene that does not read: animations of the
+    objects a play of several left unknown are made, played and built."""
+    s = Scene(fps=10)
+    a, b, c = P.Square(), P.Circle(), P.Triangle()
+    s.add(a, b)
+    s.play(a.animate.shift(P.RIGHT), b.animate.shift(P.UP))
+    s.play(P.Create(a))
+    s.play(P.Indicate(a))
+    s.play(b.animate.shift(P.LEFT))
+    s.play(P.ReplacementTransform(a, c))
+    s.play(P.FadeOut(b), P.Rotate(c, P.PI / 4))
+    r = pld_ir.build(s)
+    assert r.returncode == 0, r.stderr
 
 
 def test_a_varying_rate_is_never_forced_and_the_scene_builds_when_nothing_reads_it(pld_ir):
@@ -294,30 +479,54 @@ def test_a_varying_rate_is_never_forced_and_the_scene_builds_when_nothing_reads_
     assert e.value.code == "PLAY_READ_UNKNOWN" and "never forced" in str(e.value)
 
 
+def test_a_constant_expression_rate_ends_as_its_number():
+    """A rate function that gives an expression of no free variable (a constant) at its end is
+    that number: the identity rate written through an expression ends at 1, and the read answers."""
+    from palladion import expr as X
+
+    s = Scene(fps=10)
+    sq = P.Square()
+    s.add(sq)
+    s.play(sq.animate(rate_func=lambda t: X.lift(t)).shift(P.RIGHT))
+    assert _close(sq.get_center(), (1.0, 0.0, 0.0))
+
+
 def test_a_refused_read_offers_live_only_where_live_serves_it():
     """A box or position read refused offers `.live`; a read of points does not (`.live`
-    serves points only on a path no clip warps, trims or morphs), and states why."""
+    serves points only on a path no clip warps, trims or morphs), nor one that reads points
+    along the path (`get_boundary_point`, `get_midpoint`), and states why."""
     s, o, _ = _play("create_reversed")
     with pytest.raises(DiagnosticError) as box:
         o.line.get_center()
     assert ".live.get_center(...)` reads where it is at each instant" in str(box.value)
-    with pytest.raises(DiagnosticError) as points:
-        o.line.get_start()
-    said = str(points.value)
-    assert ".live" not in said.split("has no live form here")[0] and "has no live form here" in said, said
+    for read in (lambda: o.line.get_start(), lambda: o.line.get_boundary_point(P.UP), lambda: o.line.get_midpoint(),
+                 lambda: o.line.get_start_and_end()):
+        with pytest.raises(DiagnosticError) as points:
+            read()
+        said = str(points.value)
+        assert ".live." not in said and "has no live form here" in said, said
 
 
-@pytest.mark.parametrize("case", sorted(UNDONE))
-def test_an_edit_the_release_undoes_is_refused_where_its_replay_would_answer_the_edit(case):
-    """`play(a.animate.shift(RIGHT), FadeIn(a))`: Manim finishes the fade last, at its own
-    start copy; `ChangeSpeed(a.animate.shift(RIGHT), ...)`: the release's remap can end at 0.
-    Either way `a` ends where it began, not shifted: the read is refused (the edit's replay
-    would answer shifted). The fade finishing first leaves the shift (answered above)."""
-    s, o, before = _play(case)
-    for n in UNDONE[case]:
-        with pytest.raises(DiagnosticError) as e:
-            getattr(o, n).get_center()
-        assert e.value.code == "PLAY_READ_UNKNOWN"
-        ce = RECORD[case]
-        assert _close(ce["after"][n]["center"], ce["before"][n]["center"])
-        assert not _close(ce["after"][n]["center"], np.asarray(ce["before"][n]["center"]) + (1.0, 0.0, 0.0))
+_LIVE_ARGS = {"get_critical_point": (P.UP,), "get_edge_center": (P.UP,), "get_corner": (P.UR,), "get_coord": (0,),
+              "length_over_dim": (0,)}
+_LIVE_POINTS = {"get_center", "get_critical_point", "get_edge_center", "get_corner", "get_top", "get_bottom",
+                "get_right", "get_left", "get_zenith", "get_nadir"}
+
+
+@pytest.mark.parametrize("name", script_state.LIVE_READS)
+def test_each_live_form_a_refusal_offers_builds(pld_ir, name):
+    """Every `.live` read a refusal offers serves where the object is as the timeline plays:
+    another object placed by it (`dot.move_to(sq.live.get_center())`) follows it, and builds."""
+    s = Scene(fps=10, frame_clock="exact")
+    sq, other = P.Square(), P.Dot()
+    args = _LIVE_ARGS.get(name, ())
+    v = getattr(sq.live, name)
+    v = v(*args) if callable(v) else v
+    other.move_to(v) if name in _LIVE_POINTS else other.set_x(v)
+    s.add(sq, other)
+    s.play(sq.animate(rate_func=lambda t: 0.5 * t).shift(P.RIGHT))
+    with pytest.raises(DiagnosticError) as e:
+        getattr(sq, name)(*args) if name not in plain_reads.PROPERTIES else getattr(sq, name)
+    assert f".live.{script_state._read(name)}`" in str(e.value), str(e.value)
+    r = pld_ir.build(s)
+    assert r.returncode == 0, r.stderr

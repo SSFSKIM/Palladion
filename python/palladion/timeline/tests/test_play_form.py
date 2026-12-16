@@ -457,7 +457,108 @@ def test_two_writers_of_one_object_in_a_play_fall_back_and_the_exact_clock_names
     codes = [getattr(w.message, "code", None) for w in caught]
     assert "PLAY_COWRITE_COMPOSED" in codes and FALLBACK in codes, codes
     fell = next(str(w.message) for w in caught if getattr(w.message, "code", None) == FALLBACK)
-    assert "PLAY_COWRITE" in fell, fell
+    assert "PLAY_COWRITE" in fell and "To show both animations" not in fell and " Fix: " not in fell, fell
+
+
+def _with_facts(e, facts: str):
+    e.facts = facts
+    return e
+
+
+_REMEDY_FORMS = {
+    "a diagnostic's fix": lambda: DiagnosticError("MANIM_IDIOM", "the facts of it."),
+    "separate plays": lambda: NotImplementedError("the facts of it. To show both animations, put them in separate "
+                                                  "plays, one after the other in a root Sequential."),
+    "a kept fade": lambda: NotImplementedError("the facts of it. Manim shows the fade without the scale. Keep FadeOut "
+                                               "alone at the play's run time."),
+    "a length taken": lambda: NotImplementedError("the facts of it. Taking the remedy changes X's length, so its "
+                                                  "frames move. Give `X` its play's run time, `run_time=1.0`."),
+    "the guard's own": lambda: _with_facts(NotImplementedError("the facts of it. Append `Wait(0.5)` to the "
+                                                               "Succession, so that it ends with its play."),
+                                           "the facts of it."),
+}
+
+
+@pytest.mark.parametrize("form", sorted(_REMEDY_FORMS))
+def test_the_fallback_states_a_refusals_facts_and_none_of_its_remedies_for_manims_clock(monkeypatch, form):
+    """A refusal on Manim's clock carries a remedy for that clock, which the scene no longer
+    builds on: the warning (where the exact clock builds) and the note (where it refuses too)
+    state the refusal's facts alone."""
+    from palladion.timeline.compile import Compiler
+
+    gone = ("Fix:", "To show both", "Keep FadeOut", "Taking the remedy", "Give `", "Append `Wait")
+    with monkeypatch.context() as m:
+        _refusing(m, _REMEDY_FORMS[form])
+        s = _played()
+        with pytest.warns(FrameClockWarning) as caught:
+            s.to_wire()
+    said = str(next(w.message for w in caught if issubclass(w.category, FrameClockWarning)))
+    assert "the facts of it" in said and not any(g in said for g in gone), said
+
+    make = _REMEDY_FORMS[form]
+
+    def everywhere(self, *args, **kwargs):
+        raise make() if self.s.frame_clock == "manim" else NotImplementedError("refused on exact")
+
+    monkeypatch.setattr(Compiler, "compile", everywhere)
+    with pytest.raises(NotImplementedError, match="refused on exact") as e:
+        _played().to_wire()
+    [note] = [n for n in e.value.__notes__ if "on Manim's frame clock it was refused first" in n]
+    assert "the facts of it" in note and not any(g in note for g in gone), note
+
+
+def test_the_scene_lists_named_refusals_fall_back_to_what_the_exact_clock_builds(monkeypatch):
+    """`OrderRefused` and `OwnerRefused` are the SDK's refusals (ValueErrors the owners' table
+    raises before the clock is checked): on Manim's clock they fall back, the same bytes as
+    `frame_clock="exact"`, named."""
+    from palladion.timeline.owners import OwnerRefused
+    from palladion.timeline.scenelist import OrderRefused
+
+    want = _played(frame_clock="exact").to_wire()
+    for make in (lambda: OrderRefused("an order Manim's clock refuses"),
+                 lambda: OwnerRefused("an owner's later use Manim's clock refuses", item=None, site=None, owner=None,
+                                      members=())):
+        with monkeypatch.context() as m:
+            _refusing(m, make)
+            s = _played()
+            with pytest.warns(FrameClockWarning) as caught:
+                got = s.to_wire()
+        assert got == want and s.frame_clock == "exact"
+        assert "Manim's clock refuses" in str(caught[0].message)
+
+
+def _owners_pair(**clock):
+    """test_owners' a2 shape in the play form: a replacement beside a Sequential whose removing
+    indication names the group holding the source."""
+    from palladion import Circle, Indicate, ReplacementTransform, Triangle, VGroup
+
+    s = Scene(fps=10, **clock)
+    p, r, t = Square(), Circle(), Triangle()
+    g = VGroup(p, r)
+    s.add(g)
+    s.play(ReplacementTransform(p, t), Sequential(Wait(.02), Wait(.02), Indicate(g, scale_factor=1, remover=True,
+                                                                                  run_time=.98)))
+    return s
+
+
+@pytest.mark.parametrize("route", ["solved", "windows"])
+def test_a_scene_list_refusal_on_manims_clock_is_tried_on_the_exact_clock(route, request):
+    """The owners' table refuses this pair on Manim's clock (OrderRefused, before the clock is
+    checked); with no clock given it is tried on the exact clock, which refuses it too (its
+    solved route by the owner's later use, its windows route by the order): the exact clock's
+    refusal is raised, as `frame_clock="exact"` raises it, noting Manim's."""
+    from palladion.timeline.owners import OwnerRefused
+    from palladion.timeline.scenelist import OrderRefused
+
+    if route == "windows":
+        request.getfixturevalue("windows_route")
+    with pytest.raises((OrderRefused, OwnerRefused)) as want:
+        _owners_pair(frame_clock="exact").to_wire()
+    with pytest.raises(type(want.value)) as got:
+        _owners_pair().to_wire()
+    notes = getattr(got.value, "__notes__", ())
+    assert any("on Manim's frame clock it was refused first (The model cannot establish the order" in n
+               for n in notes), notes
 
 
 def test_a_refusal_on_both_clocks_is_the_exact_ones_noting_manims(monkeypatch):
@@ -476,6 +577,8 @@ def test_a_refusal_on_both_clocks_is_the_exact_ones_noting_manims(monkeypatch):
 
 _POINT_READS = {
     "points": lambda m: m.points[0],
+    "get_last_point": lambda m: m.get_last_point(),
+    "get_nth_curve_function": lambda m: m.get_nth_curve_function(0)(1.0),
     "get_nth_curve_points": lambda m: m.get_nth_curve_points(0)[0],
     "get_subpaths": lambda m: m.get_subpaths()[0][0],
     "get_anchors_and_handles": lambda m: m.get_anchors_and_handles()[0][0],
