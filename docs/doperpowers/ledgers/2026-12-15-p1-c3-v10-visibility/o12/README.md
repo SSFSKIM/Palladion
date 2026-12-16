@@ -35,7 +35,7 @@ Three of the findings belong to the oracle, not the SDK:
   evaluated package has the release's frame count, and on manim the adapter's count agrees too.
 - A real SDK difference hides inside those plays, **on the exact clock**: the SDK's progress finishes on the last
   whole frame below R·fps, where Manim's runs on t/R. This shape (T) is not an issue of `frame_clock='manim'`, whose
-  progress matches Manim's to 0.00 px on every frame (`results/manim/rawpair-hT-*.txt`). Its owner exposure, 31 [42]
+  progress matches Manim's to 0.00 px on every frame (`results/manim/detail/rawpair-hT-*.txt`). Its owner exposure, 31 [42]
   scenes (a shape match), applies only to a scene that builds on the exact clock.
 
 ## Method
