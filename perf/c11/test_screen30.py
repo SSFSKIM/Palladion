@@ -36,6 +36,9 @@ def test_mirrors_and_per_position_quality_reproduce_the_record(name):
 
     versions = json.loads(gzip.decompress(raw))
     assert versions.keys() == {"first", "edit"}
+    expected = [record["versions"][k]["clip"]["review_clip_sha256"] for k in ("first", "edit")]
+    assert all(take["file_sha256"] == expected for take in takes)
+    assert record["verification"]["file_sha256"] == expected[0]
     for key, frames in versions.items():
         version = record["versions"][key]
         assert len(frames) == target["frames"] == version["clip"]["committed"]

@@ -157,56 +157,88 @@
       "arm": "redraw",
       "first_ns": 5734179591,
       "wall_ns": 5322783454,
-      "busy_cpus": 0.0
+      "busy_cpus": 0,
+      "file_sha256": [
+        "d0b2a253c08a3bec12d641b6d05410c3af4ffb6b9c5a9581f796ce52fce6f733",
+        "1c695e35e34cc7bf2cd0fa6e0f1f54324ca0a3b260dda9d11424ebaf1dc68d0f"
+      ]
     },
     {
       "index": 1,
       "arm": "write-cache",
       "first_ns": 8359010282,
       "wall_ns": 7651202234,
-      "busy_cpus": 0.09
+      "busy_cpus": 0.09,
+      "file_sha256": [
+        "d0b2a253c08a3bec12d641b6d05410c3af4ffb6b9c5a9581f796ce52fce6f733",
+        "1c695e35e34cc7bf2cd0fa6e0f1f54324ca0a3b260dda9d11424ebaf1dc68d0f"
+      ]
     },
     {
       "index": 2,
       "arm": "write-cache",
       "first_ns": 8338540550,
       "wall_ns": 7674108904,
-      "busy_cpus": 0.0
+      "busy_cpus": 0,
+      "file_sha256": [
+        "d0b2a253c08a3bec12d641b6d05410c3af4ffb6b9c5a9581f796ce52fce6f733",
+        "1c695e35e34cc7bf2cd0fa6e0f1f54324ca0a3b260dda9d11424ebaf1dc68d0f"
+      ]
     },
     {
       "index": 3,
       "arm": "redraw",
       "first_ns": 5724735060,
       "wall_ns": 5328784097,
-      "busy_cpus": 0.0
+      "busy_cpus": 0,
+      "file_sha256": [
+        "d0b2a253c08a3bec12d641b6d05410c3af4ffb6b9c5a9581f796ce52fce6f733",
+        "1c695e35e34cc7bf2cd0fa6e0f1f54324ca0a3b260dda9d11424ebaf1dc68d0f"
+      ]
     },
     {
       "index": 4,
       "arm": "write-cache",
       "first_ns": 8289406798,
       "wall_ns": 7827377953,
-      "busy_cpus": 0.0
+      "busy_cpus": 0,
+      "file_sha256": [
+        "d0b2a253c08a3bec12d641b6d05410c3af4ffb6b9c5a9581f796ce52fce6f733",
+        "1c695e35e34cc7bf2cd0fa6e0f1f54324ca0a3b260dda9d11424ebaf1dc68d0f"
+      ]
     },
     {
       "index": 5,
       "arm": "redraw",
       "first_ns": 5823349259,
       "wall_ns": 5385657891,
-      "busy_cpus": 0.0300187617260788
+      "busy_cpus": 0.0300187617260788,
+      "file_sha256": [
+        "d0b2a253c08a3bec12d641b6d05410c3af4ffb6b9c5a9581f796ce52fce6f733",
+        "1c695e35e34cc7bf2cd0fa6e0f1f54324ca0a3b260dda9d11424ebaf1dc68d0f"
+      ]
     },
     {
       "index": 6,
       "arm": "redraw",
       "first_ns": 5703846223,
       "wall_ns": 5299306636,
-      "busy_cpus": 0.0
+      "busy_cpus": 0,
+      "file_sha256": [
+        "d0b2a253c08a3bec12d641b6d05410c3af4ffb6b9c5a9581f796ce52fce6f733",
+        "1c695e35e34cc7bf2cd0fa6e0f1f54324ca0a3b260dda9d11424ebaf1dc68d0f"
+      ]
     },
     {
       "index": 7,
       "arm": "write-cache",
       "first_ns": 8291225989,
       "wall_ns": 7627995520,
-      "busy_cpus": 0.0
+      "busy_cpus": 0,
+      "file_sha256": [
+        "d0b2a253c08a3bec12d641b6d05410c3af4ffb6b9c5a9581f796ce52fce6f733",
+        "1c695e35e34cc7bf2cd0fa6e0f1f54324ca0a3b260dda9d11424ebaf1dc68d0f"
+      ]
     }
   ],
   "routes": {
@@ -446,6 +478,7 @@
     }
   },
   "verification": {
+    "file_sha256": "d0b2a253c08a3bec12d641b6d05410c3af4ffb6b9c5a9581f796ce52fce6f733",
     "file_ns": 5803662013,
     "verified_ns": 34477628498,
     "stages": {
