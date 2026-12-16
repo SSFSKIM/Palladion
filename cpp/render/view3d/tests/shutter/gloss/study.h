@@ -29,7 +29,7 @@ struct Layered {
     }
 };
 using Pair=array<Layered,2>;
-Pair reference(const Camera& cam,Site s,const vector<Face>& faces,int n){
+Pair reference(const Camera& cam,Site s,const vector<Face>& faces,int n,int shift=0){
     Stack stack;
     Pair out{};
     auto sample=[&](double x,double y,double wt){
@@ -49,6 +49,17 @@ Pair reference(const Camera& cam,Site s,const vector<Face>& faces,int n){
         }
     };
     if(!n) for(int i=0;i<4;i++) sample(dx[i],dy[i],.25);
+    else if(n<0){
+        // Fibonacci lattices decorrelate axis-aligned edges from the
+        // midpoint grid. Keep phases identical for equal physical times.
+        n=-n;
+        int stride=n==1597?987:n==4181?2584:n==17711?10946:n==46368?28657:0;
+        assert(stride && gcd(stride,n)==1);
+        double a=fmod(.13+shift*.7548776662466927,1.);
+        double b=fmod(.57+shift*.5698402909980532,1.);
+        for(int i=0,j=0;i<n;i++,j=(j+stride)%n)
+            sample((i+a)/n,(j+b)/n,1./n);
+    }
     else for(int y=0;y<n;y++) for(int x=0;x<n;x++)
         sample((x+.5)/n,(y+.5)/n,1./(n*n));
     return out;
@@ -64,7 +75,8 @@ array<Trial,2> trial(const World& w,Site s,int frame,int spatial,int times){
         Camera cam(w,s.w,frame+.5*j/8);
         in.collect(cam,s.x,s.y);
         Pair direct=reference(cam,s,in.faces,0);
-        Pair a=reference(cam,s,in.faces,spatial*2),b=reference(cam,s,in.faces,spatial*4);
+        Pair a=reference(cam,s,in.faces,spatial?spatial*2:-17711,j);
+        Pair b=reference(cam,s,in.faces,spatial?spatial*4:-46368,j);
         for(int k=0;k<2;k++){
             Pixel p=estimate(in,cam,s.x,s.y,k);
             Film f=direct[k].total();
@@ -76,7 +88,7 @@ array<Trial,2> trial(const World& w,Site s,int frame,int spatial,int times){
         }
         Camera mid(w,s.w,frame+.5*(j+.5)/8);
         in.collect(mid,s.x,s.y);
-        auto d=reference(mid,s,in.faces,spatial*2);
+        auto d=reference(mid,s,in.faces,spatial?spatial*2:-17711,j);
         for(int k=0;k<2;k++){
             out[k].mid.add(estimate(in,mid,s.x,s.y,k),.125);
             out[k].midDense.add(d[k].total(),.125);
@@ -85,8 +97,8 @@ array<Trial,2> trial(const World& w,Site s,int frame,int spatial,int times){
     for(int j=0;j<times;j++){
         Camera cam(w,s.w,frame+.5*(j+.5)/times);
         in.collect(cam,s.x,s.y);
-        auto a=reference(cam,s,in.faces,spatial);
-        auto b=reference(cam,s,in.faces,spatial/2);
+        auto a=reference(cam,s,in.faces,spatial?spatial:-4181,2*j+1);
+        auto b=reference(cam,s,in.faces,spatial?spatial/2:-1597,2*j+1);
         for(int k=0;k<2;k++){
             out[k].temporal.add(estimate(in,cam,s.x,s.y,k),1./times);
             out[k].fine.add(a[k].total(),1./times);
@@ -96,7 +108,7 @@ array<Trial,2> trial(const World& w,Site s,int frame,int spatial,int times){
     for(int j=0;j<times/2;j++){
         Camera cam(w,s.w,frame+(j+.5)/times);
         cam.collect(s.x,s.y,in.faces);
-        auto a=reference(cam,s,in.faces,spatial);
+        auto a=reference(cam,s,in.faces,spatial?spatial:-4181,4*j+2);
         for(int k=0;k<2;k++) out[k].timeHalf.add(a[k].total(),2./times);
     }
     return out;
@@ -148,9 +160,10 @@ struct Metrics {
     }
 };
 void study(const World& w,int size,int times,int start,int end){
-    assert(size>=4 && size%2==0 && times>=16 && times%2==0);
+    assert((size==0 || size>=4) && size%2==0 && times>=16 && times%2==0);
+    assert(start>=0 && start<end && end<=int(std::size(sites)));
     Metrics all[2];
-    cout<<"spatial="<<size<<" times="<<times<<" frames=15..19 rms peak adjacent rawRms"<<endl;
+    cout<<"spatial="<<(size?to_string(size):"fib4181")<<" times="<<times<<" frames=15..19 rms peak adjacent rawRms"<<endl;
     for(int i=start;i<end;i++){
         auto s=sites[i];
         Metrics item[2];
