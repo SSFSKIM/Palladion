@@ -687,7 +687,11 @@ class Scene:
         return out
 
     def write_wire(self, path) -> None:
-        data = self.to_wire()
+        """Writes the scene's wire to `path` for a build (`pld-ir build`, here or on another
+        host): compiled as the runner's build compiles it (`to_wire(for_build=True)`), so a
+        compile whose order or checks need the build's solve and finds no solver is refused
+        (`solve.NoSolverAnswered`), not written unchecked. `to_wire()` is the inspection path."""
+        data = self.to_wire(for_build=True)
         fd, tmp = tempfile.mkstemp(prefix=Path(path).name + ".", suffix=".tmp", dir=Path(path).parent)
         try:
             with os.fdopen(fd, "wb") as f:
