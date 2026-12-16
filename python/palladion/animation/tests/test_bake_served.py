@@ -43,14 +43,18 @@ GOLDEN_WAIT065 = ROOT / "tests" / "parity" / "goldens" / "m1b_cloud_wait065.json
 # -- the source alone: a stand-in evaluation and clip frames ---------------------------------------------------
 
 class _Package:
-    """The evaluation's stand-in: a tracker's value at frame f is (100 + f, 0); a translation (f, 0, 0)."""
+    """The evaluation's stand-in: a tracker's value at frame f is (100 + f, 0); a translation (f, 0, 0); else what
+    `values` sets, `(pos, prop) -> {frame: value}`."""
 
-    def __init__(self, n: int):
-        self.n = n
+    def __init__(self, n: int, values: dict | None = None):
+        self.n, self.values = n, values or {}
 
     def value(self, pos, prop, frame):
         if not 0 <= frame <= 100:
             return None
+        got = self.values.get((pos, prop), {}).get(frame)
+        if got is not None:
+            return got
         return (100.0 + frame, 0.0) if prop == "value" else (float(frame), 0.0, 0.0)
 
     def nodes(self) -> int:
@@ -110,21 +114,47 @@ def test_a_call_before_the_body_where_the_next_clip_starts_reads_the_held_value(
     assert [(v.side, v.at) for v in w.log.values()] == [("left", 19)]
 
 
-@pytest.mark.parametrize("phase", [AFTER_LOOP, FINISH_RESUME])
-def test_a_call_before_the_body_where_a_clip_ends_reads_its_end(frames, phase):
+def test_the_after_loop_call_where_a_clip_ends_reads_its_end(frames):
+    """Manim CE 0.20.1 finishes every animation of the play before its after-loop call (scene/scene.py:1376-1380)."""
     t = tracker("t", (0, 10))
-    w = working(t, frame=10, phase=phase)
+    w = working(t, frame=10, phase=AFTER_LOOP)
     assert served(w, t) == 10
     assert [(v.side, v.at) for v in w.log.values()] == [("left", 10)]
 
 
+def test_a_finishs_resume_where_a_clip_ends_is_not_served_unless_the_value_holds(frames):
+    """A finish's resume stands among the play's finishes, in the play's order (Manim CE 0.20.1: `finish()` of each
+    animation in turn, scene/scene.py:1376-1378): one of another animation may read the tracker at its last
+    interpolation or at its end (the release's finish_order rows: 2.7 or 3.0 by the order of the play's two
+    animations). Refused where the value differs across the frame; served where it holds one value."""
+    t = tracker("t", (0, 10))
+    w = working(t, frame=10, phase=FINISH_RESUME)
+    assert w.serve(t, "value") is None
+    why = w.why[(id(t), "value")]
+    assert why.cause == "instant-finish", why
+    assert re.fullmatch(r"at frame 10 Manim makes a write to what it follows \(the end of the animation of value of "
+                        r"Tracker\['t'\] at test_bake_served\.py:\d+\): it holds \(109\.0, 0\.0\) at frame 9 and "
+                        r"\(110\.0, 0\.0\) at frame 10, so the value this call reads there depends on where it stands "
+                        r"against it", why), why
+    w = working(t, frame=10, phase=FINISH_RESUME)
+    w.evaluation = _Package(1, {(0, "value"): {9: (1.0, 0.0), 10: (1.0, 0.0)}})
+    assert w.serve(t, "value") == (1.0, 0.0)
+
+
 @pytest.mark.parametrize("phase", [AFTER_LOOP, FINISH_RESUME, CALL_UPDATER, BODY_RESUME, bake.DO])
 def test_back_to_back_clips_are_not_served_between_them(frames, phase):
+    """The first animation's finish and the second's begin are two writes at frame 10, and the value differs across
+    them."""
     t = tracker("t", (0, 10), (10, 20))
     w = working(t, frame=10, phase=phase)
     assert w.serve(t, "value") is None
-    assert "at frame 10 the animation of value of Tracker['t'] at " in w.why[(id(t), "value")]
-    assert " ends and the animation of value of Tracker['t'] at " in w.why[(id(t), "value")]
+    why = w.why[(id(t), "value")]
+    assert why.cause == ("instant-finish" if phase == FINISH_RESUME else "instant"), why
+    assert re.fullmatch(r"at frame 10 Manim makes 2 writes in turn to what it follows \(the end of the animation of "
+                        r"value of Tracker\['t'\] at test_bake_served\.py:\d+; the start of the animation of value of "
+                        r"Tracker\['t'\] at test_bake_served\.py:\d+\): it holds \(109\.0, 0\.0\) at frame 9 and "
+                        r"\(110\.0, 0\.0\) at frame 10, so the value this call reads there depends on where it stands "
+                        r"among them", why), why
     assert w.log == {}
 
 
@@ -144,10 +174,18 @@ def test_a_call_before_the_body_reads_the_value_before_a_change_at_once(frames, 
 
 
 def test_the_waits_entry_reads_the_frames_value_after_a_change_at_once(frames):
-    t = tracker("t", (0, 10), (10, 10))
+    t = tracker("t", (10, 10))
     w = working(t, frame=10, phase=WAIT_ENTRY)
     assert served(w, t) == 10
     assert [(v.side, v.at) for v in w.log.values()] == [("right", 10)]
+
+
+def test_the_waits_entry_after_two_writes_is_served_only_where_the_value_holds(frames):
+    """The entry call stands after the body, so after both writes; at an instant of two, it is served only where the
+    value holds one value across them (C3's invariance)."""
+    t = tracker("t", (0, 10), (10, 10))
+    w = working(t, frame=10, phase=WAIT_ENTRY)
+    assert w.serve(t, "value") is None and w.why[(id(t), "value")].cause == "instant-late"
 
 
 def test_the_waits_entry_is_not_served_where_a_clip_starts_there(frames):
@@ -184,16 +222,16 @@ class _Facts:
 
 
 def _at_end_of_a_play(*, then=None):
-    """t: a play over (0, 10) and a step at its end, which the compile pins there (a remover's presence step: a
+    """t: a step at frame 10, which the compile pins to the end of a play there (a remover's presence step: a
     clean-up, before the play's after-loop call); with `then`, a change of t at frame 10 after it: "set" at once
     among the body's items, "begin" at once as the next play begins, "play" a play from frame 10."""
-    t = tracker("t", (0, 10), (10, 10))
-    origins = {id(t.clips("value")[1]): bake.CLEANUP}
+    t = tracker("t", (10, 10))
+    origins = {id(t.clips("value")[0]): bake.CLEANUP}
     if then == "play":
         t.tween("value", to=(2.0, 0.0), during=_span(10, 20))
     elif then is not None:
         t.tween("value", to=(2.0, 0.0), during=_span(10, 10))
-        origins[id(t.clips("value")[2])] = bake.BODY if then == "set" else bake.BEGIN
+        origins[id(t.clips("value")[1])] = bake.BODY if then == "set" else bake.BEGIN
     return t, _Facts(origins)
 
 
@@ -221,23 +259,23 @@ def test_a_call_between_a_clean_up_and_a_later_change_at_its_frame_is_not_served
     w = _judged(t, facts, AFTER_LOOP)
     assert w.serve(t, "value") is None
     why = w.why[(id(t), "value")]
-    assert why.cause == "cleanup", why
-    assert re.fullmatch(r"the change at once of value of Tracker\['t'\] at .* is a clean-up at the end of a play at "
-                        r"frame 10, before this call, and the (change at once|animation) of value of Tracker\['t'\] "
-                        r"at .* changes it after this call at that frame, so the value this call reads is the value "
-                        r"at neither frame", why), why
+    assert why.cause == "instant", why
+    assert re.fullmatch(r"at frame 10 Manim makes 2 writes in turn to what it follows \(the change at once of value of "
+                        r"Tracker\['t'\] at .* \(a clean-up\); the (change at once|start of the animation) of value of "
+                        r"Tracker\['t'\] at .*\): it holds \(109\.0, 0\.0\) at frame 9 and \(110\.0, 0\.0\) at frame "
+                        r"10, so the value this call reads there depends on where it stands among them", why), why
     assert w.log == {}
 
 
 def test_a_finishs_resume_at_a_clean_up_is_not_served(frames):
     """Manim finishes each animation of a play and cleans it up in turn, so a finish's resume may stand before a
-    clean-up at its frame or after it: not served. No scene this build builds reaches it yet: a play that suspends an
-    object's updaters calls them on its copies first, which is refused with the same remedy
-    (`test_the_remedy_for_a_call_on_a_plays_copy_builds`)."""
+    clean-up at its frame or after it: not served where the value differs across it. No scene this build builds
+    reaches it yet: a play that suspends an object's updaters calls them on its copies first, which is refused with
+    the same remedy (`test_the_remedy_for_a_call_on_a_plays_copy_builds`)."""
     t, facts = _at_end_of_a_play()
     w = _judged(t, facts, FINISH_RESUME)
     assert w.serve(t, "value") is None
-    assert w.why[(id(t), "value")].cause == "cleanup-order"
+    assert w.why[(id(t), "value")].cause == "instant-finish"
 
 
 @pytest.mark.parametrize("phase", [CALL_UPDATER, BODY_RESUME, bake.DO])
@@ -253,88 +291,141 @@ def test_a_body_call_reads_the_value_before_the_next_plays_begin(frames, phase):
 # Presence writes the compile merges at one instant (`bake._Merged`): Manim CE 0.20.1 makes a play's clean-ups first
 # (`Scene.play_internal`: each animation's `finish()` and `clean_up_from_scene` in turn, scene/scene.py:1376-1378), then
 # its after-loop `update_mobjects(0)` (1379-1380), then the body in the script's order, then the next play's begin
-# (`compile_animation_data`: 1308, 1327-1331). A call reads the state the writes before it leave: served where that is
-# a whole frame's value (k's, the package's after them all, or k - 1's, before them), refused otherwise.
+# (`compile_animation_data`: 1308, 1327-1331). A call among them is served only where the value holds one value at
+# every prefix of them, frames 9 and 10 included (C3's invariance), wherever the call stands.
 
 C, B, G = bake.CLEANUP, bake.BODY, bake.BEGIN
 
 
-def _merged_instant(events, before, after, unordered=frozenset()):
-    """t: the instant at frame 10 where the compile merged `events` (`(origin, presence)`, in Manim's order) and
-    keeps `after`, held at `before` until then."""
+def _merged_instant(events, before, after):
+    """t: the instant at frame 10 where the compile merged `events` (`(origin, presence)`, in Manim's order), the
+    package holding `before` at frame 9 and `after` at frame 10."""
     t = tracker("t", (10, 10))
     clip = t.clips("value")[0]
-    facts = _Facts({}, {id(clip): bake._Merged(clip, list(events), before, after, unordered)})
-    return t, facts
+    events = [(o, None if v is None else (v, 0.0), f"#{i}") for i, (o, v) in enumerate(events)]
+    facts = _Facts({}, {id(clip): bake._Merged(clip, events)})
+    return t, facts, _Package(1, {(0, "value"): {9: (before, 0.0), 10: (after, 0.0)}})
+
+
+def _judged_merged(events, before, after, phase):
+    t, facts, package = _merged_instant(events, before, after)
+    w = working(t, frame=10, phase=phase)
+    w.compiled, w.evaluation = facts, package
+    return t, w
 
 
 @pytest.mark.parametrize("events,before,after,phase,want", [
-    # off/on/off (FadeOut's clean-up, an Add, a ReplacementTransform's begin hiding its source): the after-loop call
-    # sees the clean-up's off; served where the package keeps off at k, though an on stands between, after the call
-    ([(C, 0.0), (B, 1.0), (G, 0.0)], 1.0, 0.0, AFTER_LOOP, 10),
-    ([(C, 0.0), (B, 1.0), (G, 0.0)], 1.0, 1.0, AFTER_LOOP, None),  # the package keeps the Add's on: neither frame
-    ([(C, 0.0), (B, 1.0), (G, 0.0)], 1.0, 0.0, WAIT_ENTRY, None),  # the entry, after the body, sees on: neither
-    ([(C, 0.0), (B, 1.0), (G, 0.0)], 1.0, 0.0, CALL_UPDATER, "at-once"),  # among the body's own writes
-    # on/off/on
-    ([(C, 1.0), (B, 0.0), (G, 1.0)], 0.0, 1.0, AFTER_LOOP, 10),
-    ([(C, 1.0), (B, 0.0), (G, 1.0)], 0.0, 0.0, AFTER_LOOP, None),
-    # four writes: off, on, off, on
-    ([(C, 0.0), (B, 1.0), (B, 0.0), (G, 1.0)], 1.0, 1.0, AFTER_LOOP, None),
-    ([(C, 0.0), (B, 1.0), (B, 0.0), (G, 1.0)], 1.0, 0.0, AFTER_LOOP, 10),
-    ([(C, 0.0), (B, 1.0), (B, 0.0), (G, 1.0)], 1.0, 0.0, WAIT_ENTRY, 10),
-    ([(C, 0.0), (B, 1.0), (B, 0.0), (G, 1.0)], 1.0, 1.0, WAIT_ENTRY, None),
-    # no clean-up: the after-loop call stands before them all, and reads the frame before
-    ([(B, 0.0), (G, 1.0)], 1.0, 1.0, AFTER_LOOP, 10),
-    ([(B, 1.0), (G, 0.0)], 1.0, 0.0, AFTER_LOOP, 9),
-    ([(B, 0.0), (G, 1.0)], 1.0, 1.0, BODY_RESUME, "at-once"),
-    ([(B, 1.0), (G, 0.0)], 1.0, 0.0, bake.DO, 9),  # the body's writes leave it on: the begin's off comes after
+    # off/on/off (FadeOut's clean-up, an Add, a ReplacementTransform's begin hiding its source), from on, the package
+    # keeping off: the frames differ, whatever the call's place
+    ([(C, 0.0), (B, 1.0), (G, 0.0)], 1.0, 0.0, AFTER_LOOP, "instant"),
+    ([(C, 0.0), (B, 1.0), (G, 0.0)], 1.0, 0.0, WAIT_ENTRY, "instant"),
+    ([(C, 0.0), (B, 1.0), (G, 0.0)], 1.0, 0.0, CALL_UPDATER, "instant"),
+    ([(C, 0.0), (B, 1.0), (G, 0.0)], 1.0, 0.0, FINISH_RESUME, "instant-finish"),
+    # on/off/on: the frames agree, and a write between them differs
+    ([(C, 1.0), (B, 0.0), (G, 1.0)], 1.0, 1.0, AFTER_LOOP, "instant"),
+    ([(C, 1.0), (B, 0.0), (G, 1.0)], 1.0, 1.0, bake.DO, "instant"),
+    # four writes, the last two at once in the body
+    ([(C, 1.0), (B, 1.0), (B, 0.0), (G, 1.0)], 1.0, 1.0, BODY_RESUME, "instant"),
+    # every write leaves it as it was: one value wherever the call stands
+    ([(C, 1.0), (B, 1.0)], 1.0, 1.0, AFTER_LOOP, 10),
+    ([(C, 1.0), (B, 1.0), (G, 1.0)], 1.0, 1.0, CALL_UPDATER, 10),
+    ([(C, 1.0), (B, 1.0), (G, 1.0)], 1.0, 1.0, WAIT_ENTRY, 10),
+    ([(C, 1.0), (B, 1.0)], 1.0, 1.0, FINISH_RESUME, 10),
+    # a write the bake cannot place: its value is not known
+    ([(C, 1.0), (None, None)], 1.0, 1.0, AFTER_LOOP, "instant-finish"),
 ])
-def test_a_call_at_merged_presence_writes_reads_the_state_at_its_own_place(frames, events, before, after, phase, want):
-    t, facts = _merged_instant(events, before, after)
-    w = working(t, frame=10, phase=phase)
-    w.compiled = facts
-    got = served(w, t)
+def test_a_call_at_merged_presence_writes_is_served_only_where_the_value_holds_across_them(frames, events, before,
+                                                                                          after, phase, want):
+    t, w = _judged_merged(events, before, after, phase)
+    got = w.serve(t, "value")
     if isinstance(want, int):
-        assert got == want, w.why
+        assert got == (before, 0.0), w.why
+        assert [(v.at, v.value) for v in w.log.values()] == [(10, (before, 0.0))]
         return
     assert got is None
     why = w.why[(id(t), "value")]
-    assert why.cause == (want or "cleanup"), why
-    if want is None:
-        assert "a value neither frame 9 nor frame 10 holds" in why, why
+    assert why.cause == want, why
+    assert why.startswith(f"at frame 10 Manim makes {len(events)} writes in turn to what it follows (#0 "), why
 
 
-def test_a_call_whose_own_state_is_a_frames_is_served_though_a_state_between_differs(frames):
-    """The rule is the state the call sees, not every state at the instant: the after-loop call reads the
-    clean-up's off, which frame 10 holds, and is served though the body's on stands between it and the begin's off."""
-    t, facts = _merged_instant([(C, 0.0), (B, 1.0), (G, 0.0)], 1.0, 0.0)
+def test_a_merged_write_that_differs_between_frames_that_agree_names_that_write(frames):
+    """on/off/on: frames 9 and 10 hold on, and the body's off between them is named, with the value it leaves."""
+    t, w = _judged_merged([(C, 1.0), (B, 0.0), (G, 1.0)], 1.0, 1.0, AFTER_LOOP)
+    assert w.serve(t, "value") is None
+    why = w.why[(id(t), "value")]
+    assert re.fullmatch(r"at frame 10 Manim makes 3 writes in turn to what it follows \(#0 \(value of "
+                        r"Tracker\['t'\]\); "
+                        r"#1 \(value of Tracker\['t'\]\); #2 \(value of Tracker\['t'\]\)\): it holds \(1\.0, 0\.0\) at "
+                        r"frame 9 and \(0\.0, 0\.0\) after #1 \(value of Tracker\['t'\]\), so the value this call "
+                        r"reads "
+                        r"there depends on where it stands among them", why), why
+
+
+def test_a_call_whose_own_place_reads_a_frames_value_is_refused_where_a_write_between_differs(frames):
+    """The rule is the value at every prefix, not at the call's own place: the after-loop call stands after the
+    clean-up's off, which frame 10 holds, and is refused for the body's on between it and the begin's off."""
+    t, w = _judged_merged([(C, 0.0), (B, 1.0), (G, 0.0)], 0.0, 0.0, AFTER_LOOP)
+    assert w.serve(t, "value") is None
+    assert "and (1.0, 0.0) after #1 (value of Tracker['t'])" in w.why[(id(t), "value")]
+
+
+def test_a_read_that_follows_a_merged_write_through_another_value_is_judged_by_it(frames):
+    """The reach is transitive: t2 = 2 * t, and t holds merged writes at frame 10. The read of t2 is refused where t
+    differs across them, naming t, and served where t holds one value (its own frames then hold one value too)."""
+    t, facts, package = _merged_instant([(C, 0.0), (B, 1.0)], 1.0, 1.0)
+    t2 = tracker("t2", base=t.read("value") * 2.0)
+    w = working(t, t2, frame=10, phase=AFTER_LOOP)
+    package.n = 2
+    w.compiled, w.evaluation = facts, package
+    assert w.serve(t2, "value") is None
+    why = w.why[(id(t2), "value")]
+    assert "value of Tracker['t'], which it follows, holds (1.0, 0.0) at frame 9 and (0.0, 0.0) after #0" in why, why
+    t, facts, package = _merged_instant([(C, 1.0), (B, 1.0)], 1.0, 1.0)
+    t2 = tracker("t2", base=t.read("value") * 2.0)
+    w = working(t, t2, frame=10, phase=AFTER_LOOP)
+    package.n = 2
+    w.compiled, w.evaluation = facts, package
+    assert w.serve(t2, "value") == (110.0, 0.0)  # the stand-in's value of t2 at frame 10
+
+
+def test_off_then_on_at_one_instant_between_frames_that_hold_on_is_refused(frames):
+    """Two writes, and the prefix between them holds off: refused though frames 9 and 10 both hold on."""
+    t, w = _judged_merged([(C, 0.0), (B, 1.0)], 1.0, 1.0, AFTER_LOOP)
+    assert w.serve(t, "value") is None
+    assert "it holds (1.0, 0.0) at frame 9 and (0.0, 0.0) after #0" in w.why[(id(t), "value")]
+
+
+def test_a_write_that_leaves_its_key_as_both_frames_hold_it_is_not_counted(frames):
+    """The end of a clip that alone changes s from frame 9 to frame 10, which both hold at one value (a hold over
+    the play), and a clean-up of t there: one write changes anything, and the after-loop call reads frame 10."""
+    t = tracker("t", (10, 10))
+    s_ = tracker("s", (0, 10))
+    u = tracker("u", base=t.read("value") + s_.read("value"))
+    w = working(t, s_, u, frame=10, phase=AFTER_LOOP)
+    w.compiled = _Facts({id(t.clips("value")[0]): bake.CLEANUP})
+    w.evaluation = _Package(3, {(1, "value"): {9: (5.0, 0.0), 10: (5.0, 0.0)}})
+    assert w.serve(u, "value") == (110.0, 0.0)
+
+
+def test_a_write_of_unknown_value_beside_another_writer_of_its_key_is_refused(frames):
+    """Frames 9 and 10 hold one value of t, and t has two writes at frame 10 (the end of an animation and a change at
+    once after it): neither is the only change of t, the end's value is not read off its clip, and the read is
+    refused."""
+    t = tracker("t", (0, 10), (10, 10))
     w = working(t, frame=10, phase=AFTER_LOOP)
-    w.compiled = facts
-    assert served(w, t) == 10
+    w.evaluation = _Package(1, {(0, "value"): {9: (5.0, 0.0), 10: (5.0, 0.0)}})
+    assert w.serve(t, "value") is None
+    assert "the bake does not know what the end of the animation of value of Tracker['t'] at " in \
+        w.why[(id(t), "value")]
 
 
-@pytest.mark.parametrize("phase", [AFTER_LOOP, WAIT_ENTRY])
-def test_a_call_after_clean_up_writes_in_no_known_order_is_not_served(frames, phase):
-    """A group's clean-up of its member is not placed among the clean-up's other writes by the timeline's order
-    (`_presence_rank`): where they differ, a call after the clean-up and before any later write is refused."""
-    t, facts = _merged_instant([(C, 0.0), (C, 1.0)], 1.0, 1.0, frozenset({C}))
-    w = working(t, frame=10, phase=phase)
-    w.compiled = facts
-    assert w.serve(t, "value") is None and w.why[(id(t), "value")].cause == "cleanup-order"
-    t, facts = _merged_instant([(C, 0.0), (C, 1.0), (B, 0.0)], 1.0, 0.0, frozenset({C}))
-    w = working(t, frame=10, phase=phase)
-    w.compiled = facts
-    if phase == WAIT_ENTRY:  # the body's off follows them all: the entry reads it, which frame 10 holds
-        assert served(w, t) == 10
-    else:
-        assert w.serve(t, "value") is None and w.why[(id(t), "value")].cause == "cleanup-order"
+def test_more_writes_at_an_instant_than_the_bound_are_refused_by_name(frames):
+    from palladion.animation import invariance
 
-
-def test_a_finishs_resume_among_merged_writes_with_a_clean_up_is_not_served(frames):
-    t, facts = _merged_instant([(C, 0.0), (B, 1.0)], 1.0, 1.0)
-    w = working(t, frame=10, phase=FINISH_RESUME)
-    w.compiled = facts
-    assert w.serve(t, "value") is None and w.why[(id(t), "value")].cause == "cleanup-order"
+    n = invariance.MAX_WRITES + 1
+    t, w = _judged_merged([(B, 1.0)] * n, 1.0, 1.0, AFTER_LOOP)
+    assert w.serve(t, "value") is None
+    assert w.why[(id(t), "value")].endswith(f"more than the {invariance.MAX_WRITES} the bake follows")
 
 
 def test_the_reach_follows_an_expression_into_another_trackers_clips(frames):
@@ -424,12 +515,17 @@ def test_a_call_not_served_names_why(frames):
     t.node.tween("value", to=(2.0, 0.0), during=_span(10, 20))
     w = working(t.node, d.node, frame=10, phase=AFTER_LOOP)
     # the facts are the loop's own reason (where the call stands), and the one remedy is that reason's
-    with pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .* reads value of Tracker\['t'\], at frame 10 the "
-                                              r"animation of value of Tracker\['t'\] at .* ends and the animation of "
-                                              r"value of Tracker\['t'\] at .* changes it, and this call stands between "
-                                              r"the two; the bake records numbers each frame\. Put a wait between the "
-                                              r"two animations \(it delays the second, and everything after it, by "
-                                              r"the wait's length\)\. Fix: Apply the one remedy the message gives"):
+    with pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .* reads value of Tracker\['t'\], at frame 10 "
+                                              r"Manim "
+                                              r"makes 2 writes in turn to what it follows \(the end of the animation "
+                                              r"of value of Tracker\['t'\] at .*; the start of the animation of value "
+                                              r"of Tracker\['t'\] at .*\): it holds \(109\.0, 0\.0\) at frame 9 and "
+                                              r"\(110\.0, 0\.0\) at frame 10, so the value this call reads there "
+                                              r"depends on where it stands among them; the bake records numbers each "
+                                              r"frame\. Put a Wait of one frame between this call and the changes "
+                                              r"after "
+                                              r"it at that frame \(it delays them, and everything after them, by one "
+                                              r"frame\)\. Fix: Apply the one remedy the message gives"):
         bake.Builder(w).call(d, [(lambda m: m.set_x(t.get_value()), None)], 10)
 
 
@@ -530,11 +626,12 @@ def test_back_to_back_animations_of_a_read_tracker_are_refused_where_they_meet(p
         bake.record(s)
     assert re.fullmatch(r".*test_bake_served\.py:\d+: BAKE_ANIMATED_READ: the updater follow at "
                         r"test_bake_served\.py:\d+ writes translation of Dot\['d'\] from .*, which reads value of "
-                        r"Tracker\['t'\], at frame 10 the animation of value of Tracker\['t'\] at "
-                        r"test_bake_served\.py:\d+ ends and the animation of value of Tracker\['t'\] at "
-                        r"test_bake_served\.py:\d+ changes it, and this call stands between the two; the bake "
-                        r"records numbers each frame\. Put a wait between the two animations \(it delays the "
-                        r"second, and everything after it, by the wait's length\)\." + _FIX, str(e.value))
+                        r"Tracker\['t'\], at frame 10 Manim makes 2 writes in turn to what it follows \(the end of the "
+                        r"animation of value of Tracker\['t'\] at test_bake_served\.py:\d+; the start of the animation "
+                        r"of value of Tracker\['t'\] at test_bake_served\.py:\d+\): it holds \([0-9.]+, 0\.0\) at "
+                        r"frame "
+                        r"9 and \(1\.0, 0\.0\) at frame 10, so the value this call reads there depends on where it "
+                        r"stands among them; the bake records numbers each frame\. " + _WAIT + _FIX, str(e.value))
 
 
 def test_the_remedy_for_back_to_back_animations_builds(pld_ir, tmp_path):
@@ -785,7 +882,10 @@ def _removal_scene(then: str | None = None, timed: bool = False):
 
 def test_a_read_of_presence_after_a_removal_reads_the_clean_up_and_matches_the_release(pld_ir, tmp_path):
     """FadeOut removes the dot in its clean-up, which Manim makes before the play's after-loop call: that call
-    sees it gone, as the release does, though the removal is at the instant the wait after it starts."""
+    sees it gone, as the release does (RELEASE_REMOVAL, tests/parity/generators/m1b_served_release.py's removal
+    under CE 0.20.1: on at frame 9, off at the after-loop call), though the removal is at the instant the wait after
+    it starts. The visibility predicate's hold over the fade also ends there, and leaves its value as it was: the
+    clean-up is the one write that changes what the call reads, so it is served."""
     s, seen = _removal_scene()
     got, _ = _built(pld_ir, s, tmp_path)
     assert seen == RELEASE_REMOVAL
@@ -794,26 +894,31 @@ def test_a_read_of_presence_after_a_removal_reads_the_clean_up_and_matches_the_r
 
 
 def test_a_read_between_a_clean_up_and_a_set_at_its_frame_is_refused_and_its_remedy_builds(pld_ir, tmp_path):
-    """The after-loop call stands after the fade's clean-up and before the set the body makes at that frame: the
-    value it reads is no whole frame's. The facts, then the one remedy, which builds: a frame between the end of
-    the fade and the set (it delays the set, and what follows, by one frame)."""
+    """The after-loop call stands after the fade's clean-up and before the set the body makes at that frame, and
+    the value differs across the frame's writes (the presence step's off, the end of the visibility predicate's
+    hold over the fade, the set). The facts, then the one remedy, which builds: a frame between the end of the fade
+    and the set (it delays the set, and what follows, by one frame)."""
     s, _ = _removal_scene(then="set")
     with bake.forced(s), pytest.raises(DiagnosticError) as e:
         bake.record(s)
     assert re.fullmatch(r".*test_bake_served\.py:\d+: BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:"
-                        r"\d+ .*, which reads visible of Dot\['dot'\], the change at once of .* at .* is a clean-up at "
-                        r"the end of a play at frame 10, before this call, and the change at once of value of "
-                        r"Tracker\['k'\] at test_bake_served\.py:\d+ changes it after this call at that frame, so the "
-                        r"value this call reads is the value at neither frame; the bake records numbers each frame\. "
-                        r"Put a Wait of one frame between this call and that change \(it delays that change, and "
-                        r"everything after it, by one frame\)\." + _FIX, str(e.value)), str(e.value)
+                        r"\d+ .*, which reads visible of Dot\['dot'\], at frame 10 Manim makes 3 writes in turn to "
+                        r"what it follows \(the change at once of value of Tracker at test_bake_served\.py:\d+ \(a "
+                        r"clean-up\); the end of the animation of value of Tracker at test_bake_served\.py:\d+; the "
+                        r"change at once of value of Tracker\['k'\] at test_bake_served\.py:\d+\): "
+                        r"value of Tracker, which it follows, holds \(1\.0, 0\.0\) at frame 9 and \(0\.0, 0\.0\) at "
+                        r"frame 10, so the value this call reads there depends on where it stands among them; the bake "
+                        r"records numbers each frame\. " + _WAIT + _FIX, str(e.value)), str(e.value)
     s, seen = _removal_scene(then="apart")
     _built(pld_ir, s, tmp_path)
     assert seen[:11] == RELEASE_REMOVAL[:11]  # the fade's calls, its after-loop call's after the clean-up
 
 
+_WAIT = (r"Put a Wait of one frame between this call and the changes after it at that frame \(it delays them, and "
+         r"everything after them, by one frame\)\.")
 _FROZEN = (r"Put a frozen wait of one frame, Wait\(1 / fps, frozen_frame=True\), between {where} \(it delays {what}, "
-           r"and everything after it, by one frame, and no updater runs in that frame: the scene's time moves on a "
+           r"and everything after {after}, by one frame, and no updater runs in that frame: the scene's time moves "
+           r"on a "
            r"frame that no dt reaches an updater for, so one that adds up its dt falls a frame behind it for good; a "
            r"plain one-frame Wait would call it three times there\)\.")
 
@@ -825,11 +930,13 @@ def test_a_clean_up_and_a_set_where_the_value_reads_the_time_has_the_frozen_wait
     s, _ = _removal_scene(then="set", timed=True)
     with bake.forced(s), pytest.raises(DiagnosticError) as e:
         bake.record(s)
-    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at .* is a clean-up at the end of a play at frame 10, "
-                        r"before this call, .* so the value this call reads is the value at neither frame; the bake "
-                        r"records numbers each frame\. "
-                        + _FROZEN.format(where="this call and that change", what="that change") + _FIX,
-                        str(e.value)), str(e.value)
+    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at .*, which reads visible of Dot\['dot'\], at frame "
+                        r"10 Manim makes 2 writes in turn to what it follows \(the change at once of value of Tracker "
+                        r"at .* \(a clean-up\); the change at once of value of Tracker\['k'\] at .*\): .* so the value "
+                        r"this call reads there depends on where it stands among them; the bake records numbers each "
+                        r"frame\. "
+                        + _FROZEN.format(where="this call and the changes after it at that frame", what="them",
+                                         after="them") + _FIX, str(e.value)), str(e.value)
     s, seen = _removal_scene(then="frozen", timed=True)
     _built(pld_ir, s, tmp_path)
     assert seen == RELEASE_REMOVAL_TIMED_FROZEN
@@ -864,12 +971,13 @@ def test_a_clean_up_a_same_frame_add_hides_is_refused_where_a_call_reads_between
     with bake.forced(s), pytest.raises(DiagnosticError) as e:
         bake.record(s)
     assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ .*, which reads visible "
-                        r"of Dot\['dot'\], the change at once of visible of Dot\['dot'\] at test_bake_served\.py:\d+ "
-                        r"at frame 10 is one of 2 writes of visible of Dot\['dot'\] there, which Manim makes in turn "
-                        r"\(the clean-up's off, the body's on\), and this call reads it between two of them, a value "
-                        r"neither frame 9 nor frame 10 holds; the bake records numbers each frame\. Put a Wait of "
-                        r"one frame between this call and that change \(it delays that change, and everything after "
-                        r"it, by one frame\)\." + _FIX, str(e.value)), str(e.value)
+                        r"of Dot\['dot'\], at frame 10 Manim makes 2 writes in turn to what it follows \(the "
+                        r"clean-up's "
+                        r"off at test_bake_served\.py:\d+ \(visible of Dot\['dot'\]\); the body's on at "
+                        r"test_bake_served\.py:\d+ \(visible of Dot\['dot'\]\)\): it holds 1\.0 at frame 9 and 0\.0 "
+                        r"after the clean-up's off at test_bake_served\.py:\d+ \(visible of Dot\['dot'\]\), so the "
+                        r"value this call reads there depends on where it stands among them; the bake records numbers "
+                        r"each frame\. " + _WAIT + _FIX, str(e.value)), str(e.value)
     s, seen = _readded(apart=False, reads=False)
     _built(pld_ir, s, tmp_path, "unread")
     assert seen
@@ -902,22 +1010,120 @@ def _replaced():
     return _scene(dot, m, timeline=Sequential(*tl)), seen
 
 
-def test_a_call_among_a_clean_up_an_add_and_a_replacement_reads_the_state_at_its_own_place(pld_ir, tmp_path):
+# the dot on the scene's list (Manim CE 0.20.1, tests/parity/generators/m1b_served_release.py's replaced): the fade
+# (its first frame, nine frames: on; its after-loop call: off), the transform, which keeps its source on the list
+# until its clean-up (ten calls: on; its after-loop call: off), then Wait(1) (off)
+RELEASE_REPLACED = [True] * 10 + [False] + [True] * 10 + [False] * 13
+
+
+def test_a_call_among_a_clean_up_an_add_and_a_replacement_is_refused(pld_ir, tmp_path):
     """Three writes of the dot's presence at the fade's end (frame 10), in Manim CE 0.20.1's order: the fade's
     clean-up's off (scene/scene.py:1376-1378), the Add's on (the script's body), and the transform's begin
-    (1308, 1327-1331), whose source the package hides (off); the package keeps off. The fade's after-loop call
-    (1379-1380) stands after the clean-up and before the Add: it reads off, which frame 10 holds, and is served
-    there, though the Add's on stands between it and the value kept. The release's calls up to that one are the
-    removal scene's (nothing the script does after the play changes them): on at frame 9, off at the after-loop
-    call."""
+    (1308, 1327-1331), whose source the package hides (off); the package keeps off. The release's fade after-loop
+    call (1379-1380) reads off, after the clean-up and before the Add (RELEASE_REPLACED: on at frame 9, off there),
+    and the value is not one value across the three writes: refused (C3's invariance), whatever the call's own place
+    reads."""
     s, _ = _replaced()
-    with bake.forced(s):
-        got = bake.record(s)
-    after = [(v.at, v.value) for v in got.served if v.key == "Dot['dot']" and v.phase == AFTER_LOOP and v.frame == 10]
-    assert after == [(10, (0.0,))], got.served
-    s, seen = _replaced()
-    _built(pld_ir, s, tmp_path, "replaced")
-    assert seen[:11] == RELEASE_REMOVAL[:11], seen
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ .*, which reads visible "
+                        r"of Dot\['dot'\], at frame 10 Manim makes 3 writes in turn to what it follows \(the "
+                        r"clean-up's "
+                        r"off at test_bake_served\.py:\d+ \(visible of Dot\['dot'\]\); the body's on at "
+                        r"test_bake_served\.py:\d+ \(visible of Dot\['dot'\]\); the begin's off at "
+                        r"test_bake_served\.py:\d+ \(visible of Dot\['dot'\]\)\): it holds 1\.0 at frame 9 and 0\.0 at "
+                        r"frame 10, so the value this call reads there depends on where it stands among them; the bake "
+                        r"records numbers each frame\. Put a Wait of one frame between this call and the changes after "
+                        r"it at that frame \(it delays them, and everything after them, by one frame\)\." + _FIX,
+                        str(e.value)), str(e.value)
+    assert RELEASE_REPLACED[9:11] == [True, False]
+
+
+def _replacing(remedy: bool = False):
+    """A dot replaced by another (a ReplacementTransform, linear, one second) between two one-second waits; another
+    object's updater reads whether the dot shows (`remedy`: the updater off for the transform's play)."""
+    from palladion import AddUpdater, RemoveUpdater
+    from palladion.animation import ReplacementTransform
+    from palladion.rate import linear
+
+    dot, target, m = Dot(), Dot(), Dot()
+    dot.node.key, target.node.key, m.node.key = "dot", "target", "m"
+    target.set_x(2.0)
+    seen = []
+
+    def look(mob, dt):
+        on = bool(dot.visible)
+        seen.append(on)
+        mob.set_x(1.0 if on else 0.0)
+
+    m.add_updater(look)
+    rt = ReplacementTransform(dot, target, run_time=1.0, rate_func=linear)
+    tl = [Wait(1.0), RemoveUpdater(m, look), rt, AddUpdater(m, look), Wait(1.0)] if remedy else \
+        [Wait(1.0), rt, Wait(1.0)]
+    return _scene(dot, m, timeline=Sequential(*tl)), seen
+
+
+def test_a_read_of_a_replaced_source_during_its_play_is_refused_by_name(pld_ir, tmp_path):
+    """The package takes the transform's source off the screen at its start and draws the morph in its place; Manim
+    keeps the source on the scene's list until the transform's clean-up (RELEASE_REPLACED: on through the transform's
+    calls). A read of its visibility during that play is refused by name; the remedy, the updater off for the play,
+    builds."""
+    s, _ = _replacing()
+    with bake.forced(s), pytest.raises(DiagnosticError) as e:
+        bake.record(s)
+    assert re.fullmatch(r".*BAKE_ANIMATED_READ: the updater look at test_bake_served\.py:\d+ .*, which reads visible "
+                        r"of Dot\['dot'\], it is what ReplacementTransform at test_bake_served\.py:\d+ replaces from "
+                        r"frame 10 to frame 20: the build takes it off the screen there and draws the morph in its "
+                        r"place, where Manim keeps it on the scene through that play, so what this call reads of it is "
+                        r"not what Manim's reads; the bake records numbers each frame\. Read whether the object shows "
+                        r"before that play or after it, not during it\." + _FIX, str(e.value)), str(e.value)
+    s, seen = _replacing(remedy=True)
+    _built(pld_ir, s, tmp_path, "replacing")
+    assert seen[:12] == [True] * 12 and seen[12:] and not any(seen[12:]), seen
+
+
+def _finish_order(reverse: bool):
+    """A dot whose updater follows a tracker in x (attached first), then one play of Indicate on it beside the
+    tracker animated to 3 (linear, one second; `reverse`: the tracker's animation first), then a half-second wait."""
+    from palladion.animation import Indicate
+    from palladion.rate import linear
+    from palladion.timeline import Parallel
+
+    t, r = ValueTracker(0.0, key="t"), Dot()
+    r.node.key = "r"
+    seen = []
+
+    def follow(m, dt):
+        seen.append(float(t.get_value()))
+        m.set_x(t.get_value())
+
+    r.add_updater(follow)
+    anims = [Indicate(r), t.animate(run_time=1.0, rate_func=linear).set_value(3.0)]
+    if reverse:
+        anims.reverse()
+    return _scene(r, t, timeline=Sequential(Parallel(*anims), Wait(0.5))), seen
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_finishs_resume_beside_another_animation_of_what_it_reads_is_refused(pld_ir, reverse):
+    """Manim finishes a play's animations one by one (scene/scene.py:1376-1380): Indicate's finish resumes the dot's
+    updating, which calls the follower, before or after the tracker's finish by the play's order (the release's
+    finish_order rows: 2.7 where Indicate is first, 3.0 where it is second). Neither is served: the play calls the
+    follower on Indicate's copies first, which is refused before it reads, and the finish's resume, where it is
+    reached, stands among the finishes
+    (`test_a_finishs_resume_where_a_clip_ends_is_not_served_unless_the_value_holds`)."""
+    s, seen = _finish_order(reverse)
+    with bake.forced(s), pytest.raises((UpdaterRefused, DiagnosticError)):
+        bake.record(s)
+    assert 2.7 not in seen and 3.0 not in seen
+
+
+def test_an_updater_following_a_tracker_during_its_animation_is_served_on_ordinary_frames(pld_ir, tmp_path):
+    """The invariance check runs only at an instant of several writes: on a play's own frames the call stands after
+    every interpolation (Manim CE 0.20.1, scene/scene.py:1366-1367), and reads that frame's value, served."""
+    got, _ = _built(pld_ir, _ramps(gap=True), tmp_path)
+    frames = [v for v in got.served if v.phase == FRAME]
+    assert len(frames) >= 18 and all((v.side, v.at) == ("right", v.frame) for v in frames), frames
 
 
 def _back_to_back_timed(frozen: bool):
@@ -950,11 +1156,15 @@ def test_back_to_back_animations_of_a_value_that_reads_the_time_have_the_frozen_
     s, _ = _back_to_back_timed(frozen=False)
     with bake.forced(s), pytest.raises(DiagnosticError) as e:
         bake.record(s)
-    assert re.fullmatch(r".*BAKE_ANIMATED_READ: .*reads value of Tracker\['u'\], at frame 10 the animation of value of "
-                        r"Tracker\['t'\] at .* ends and the animation of value of Tracker\['t'\] at .* changes it, and "
-                        r"this call stands between the two; the bake records numbers each frame\. "
-                        + _FROZEN.format(where="the two animations", what="the second") + _FIX,
-                        str(e.value)), str(e.value)
+    assert re.fullmatch(r".*BAKE_ANIMATED_READ: .*reads value of Tracker\['u'\], at frame 10 Manim makes 2 writes in "
+                        r"turn to what it follows \(the end of the animation of value of Tracker\['t'\] at .*; the "
+                        r"start "
+                        r"of the animation of value of Tracker\['t'\] at .*\): value of Tracker\['t'\], which it "
+                        r"follows, holds \(0\.9, 0\.0\) at frame 9 and \(1\.0, 0\.0\) at frame 10, so the value this "
+                        r"call reads there depends on where it stands among them; the bake records numbers each "
+                        r"frame\. "
+                        + _FROZEN.format(where="this call and the changes after it at that frame", what="them",
+                                         after="them") + _FIX, str(e.value)), str(e.value)
     s, seen = _back_to_back_timed(frozen=True)
     _built(pld_ir, s, tmp_path)
     assert seen == pytest.approx(RELEASE_BETWEEN_FROZEN, abs=1e-12)
