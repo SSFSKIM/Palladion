@@ -44,5 +44,8 @@ inline constexpr char kNoOneDispatch[] = "no one-dispatch chunk exists for this 
 /// lines, the row with each term (its raise where the single check raised it), single_forms, provenance, B with its
 /// source, and each intercept with its standard error.
 void print_calibration_fit(const std::string& fit_name, std::size_t points, const graph::check::CostCalibration& c);
+/// The sitting's between-pass verdict (N3's judge_sitting over every point of its artifacts): its counts, each bound's
+/// verdict, and each disagreeing point with both passes and the pass it enters at.
+void print_sitting_verdict(const std::string& run_ids, std::size_t artifacts, const graph::check::SittingVerdict& v);
 
 }  // namespace palladion::render::exprnodes

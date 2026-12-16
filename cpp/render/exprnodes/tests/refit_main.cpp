@@ -9,10 +9,14 @@
 // Exit 0 when every fit ran (a fit the solver refuses is a result, printed), 1 when a rebuilt spec is not the recorded
 // one, 2 when an artifact does not read (or a directory lacks one of the six), 3 when the sitting was refused after its
 // measurement (a REFUSED beside the artifacts, check.sh's GPU-quiet guard, or an artifact's version-2 `refused` line):
-// nothing of it is fitted.
+// nothing of it is fitted, 4 when the sitting's between-pass verdict (N3's judge_sitting, once over every point of the
+// artifacts given, pooled: the sitting is the run) refuses it.
 #include <cstdio>
 #include <filesystem>
+#include <map>
+#include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "calibrate_fit.h"
@@ -47,6 +51,7 @@ int main(int argc, char** argv) {
     }
   }
   int rc = 0;
+  std::vector<std::pair<check::CalibrationArtifact, std::uint64_t>> read;  // each artifact with its fit's B
   for (const std::string& path : paths) {
     std::string error;
     const std::optional<check::CalibrationArtifact> art = check::read_calibration_artifact(path, &error);
@@ -80,6 +85,32 @@ int main(int argc, char** argv) {
     const check::CostCalibration c = check::refit_calibration(*art, name, rebuilt);
     print_calibration_fit(name, art->points.size(), c);
     if (c.refusal.rfind("refit refused: ", 0) == 0) rc = 1;
+    read.push_back({*art, c.bracket_ns});
+  }
+  // The sitting's between-pass verdict, once over every point the sitting measured (all its artifacts, pooled; N3's
+  // judge_sitting): each point paired across passes by shape, K, granularity and recorded dispatches, its corrected
+  // medians as its fit subtracts (min(its empty median, its fit's B) a bracket).
+  {
+    using Key = std::tuple<std::string, std::uint32_t, check::RunGranularity, std::vector<std::uint32_t>>;
+    std::map<Key, std::size_t> at;
+    std::vector<check::PassPoint> pooled;
+    std::set<std::string> runs;
+    for (const auto& [art, b_ns] : read) {
+      runs.insert(art.run_id);
+      for (const check::SweepPoint& p : art.points) {
+        if (!p.median_ps || !p.empty_median_ps) continue;
+        const Key k{p.shape, p.chunks, p.granularity, p.chunk_dispatches};
+        const auto [it, fresh] = at.try_emplace(k, pooled.size());
+        if (fresh) pooled.push_back({p.shape, p.chunks, p.granularity, {}});
+        const std::int64_t sub = std::int64_t(std::min<std::uint64_t>(*p.empty_median_ps, b_ns * 1000)) * p.brackets;
+        pooled[it->second].readings.push_back({p.pass, *p.median_ps, std::int64_t(*p.median_ps) - sub});
+      }
+    }
+    std::string run_ids;
+    for (const std::string& r : runs) run_ids += (run_ids.empty() ? "" : ",") + r;
+    const check::SittingVerdict v = check::judge_sitting(pooled);
+    print_sitting_verdict(run_ids, read.size(), v);
+    if (v.refused()) rc = rc ? rc : 4;
   }
   return rc;
 }
