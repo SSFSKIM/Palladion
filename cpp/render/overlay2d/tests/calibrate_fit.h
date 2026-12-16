@@ -32,8 +32,8 @@ inline void print_overlay_fit(const std::string& prefix, const std::string& fit,
   std::string terms;
   for (const check::TermFit& t : c.fit)
     terms += (terms.empty() ? "" : ", ") +
-             ("{\"term\": \"" + t.name + "\", \"fitted_ps\": " + std::to_string(t.fitted_ps) + ", \"envelope_ps\": " +
-              std::to_string(t.envelope_ps) + ", \"raised_from_ps\": " +
+             ("{\"term\": \"" + t.name + "\", \"fitted_ps\": " + std::to_string(t.fitted_ps) + ", \"envelope_fs\": " +
+              std::to_string(t.envelope_fs) + ", \"raised_from_ps\": " +
               (t.raised_from_ps ? std::to_string(*t.raised_from_ps) : std::string("null")) + ", \"fitted\": " +
               (t.fitted ? "true" : "false") + ", \"calibrated\": " + (t.calibrated ? "true" : "false") +
               ", \"rounding\": " + (t.rounding ? std::to_string(*t.rounding) : std::string("null")) +
@@ -63,10 +63,12 @@ inline void print_overlay_fit(const std::string& prefix, const std::string& fit,
     const graph::Cost& e = c.envelope;
     std::printf("%s row (for the coordinator's read; committed only from a refit): run %s, B %llu ns\n", prefix.c_str(),
                 c.run_id.c_str(), (unsigned long long)c.bracket_ns);
-    std::printf("  static const graph::Cost apple{%lluull, %lluull, {", (unsigned long long)e.fixed_ps,
-                (unsigned long long)e.unit_ps);
+    // The factory form, in femtoseconds as fitted (graph::Cost::Fs): no term rounded to a whole picosecond.
+    std::printf("  static const graph::Cost apple{graph::Cost::Fs::fs(%lluull), graph::Cost::Fs::fs(%lluull), {",
+                (unsigned long long)e.fixed.value(), (unsigned long long)e.unit.value());
     for (std::size_t i = 0; i < e.counts.size(); ++i)
-      std::printf("%s{\"%s\", %lluull}", i ? ", " : "", e.counts[i].first.c_str(), (unsigned long long)e.counts[i].second);
+      std::printf("%s{\"%s\", graph::Cost::Fs::fs(%lluull)}", i ? ", " : "", e.counts[i].name.c_str(),
+                  (unsigned long long)e.counts[i].price.value());
     std::printf("}, %u, graph::Cost::Provenance::Calibrated};\n", e.dispatches);
     std::printf("  inline constexpr std::optional<std::uint64_t> kOverlay2dBracketNs = %lluull;\n",
                 (unsigned long long)c.bracket_ns);

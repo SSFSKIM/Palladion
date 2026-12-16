@@ -71,9 +71,9 @@ inline std::vector<std::string> calibration_counts() {
 inline constexpr std::uint64_t kSweepUnitPs = 1000;
 inline graph::Cost sweep_cost() {
   graph::Cost c;
-  c.unit_ps = kSweepUnitPs;
+  c.unit = graph::Cost::Fs::fs(kSweepUnitPs * 1000);
   c.dispatches = 2;
-  for (const std::string& n : calibration_counts()) c.counts.push_back({n, 0});
+  for (const std::string& n : calibration_counts()) c.counts.push_back({n, graph::Cost::Fs::fs(0)});
   return c;
 }
 

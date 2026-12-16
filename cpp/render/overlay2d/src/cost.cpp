@@ -166,12 +166,13 @@ std::span<const CostRow> cost_rows() {
   // chunk positions 5 and 9 mod 20 most. They are bracket artefacts for N3's stamp-free sitting to settle; the row
   // is provisional until it. The depth counts are per dispatch (Count::per_dispatch): the bound holds one dispatch
   // with one depth, and totals charge it once a declared dispatch, as the fixed term.
-  static const graph::Cost apple{100'000'000,
-                                 5'000'000,
-                                 {{kCommands, 47'000'000},
-                                  {kDataWords, 1'700'000},
-                                  {kDepthThreadCommands, 700'000},
-                                  {kDepthThreadDataWords, 5'000'000}},
+  // In femtoseconds (graph::Cost::Fs): the picosecond figures above, x 1000 exactly.
+  static const graph::Cost apple{graph::Cost::Fs::fs(100'000'000'000),
+                                 graph::Cost::Fs::fs(5'000'000'000),
+                                 {{kCommands, graph::Cost::Fs::fs(47'000'000'000)},
+                                  {kDataWords, graph::Cost::Fs::fs(1'700'000'000)},
+                                  {kDepthThreadCommands, graph::Cost::Fs::fs(700'000'000)},
+                                  {kDepthThreadDataWords, graph::Cost::Fs::fs(5'000'000'000)}},
                                  2,
                                  graph::Cost::Provenance::Provisional};
   // vulkan_core holds no bound by default; a preset that sets dispatch_ns there takes a fixture's row in tests.

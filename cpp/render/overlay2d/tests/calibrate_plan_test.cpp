@@ -241,10 +241,10 @@ void print_recovery(const char* what, const graph::check::PlanRecovery& r) {
                 "\"qualified\": %s}\n", what, b.shape.c_str(), b.pass, b.intercept_ns, b.se_ns,
                 b.qualified ? "true" : "false");
   for (std::size_t j = 0; j < r.terms.size(); ++j)
-    std::printf("{\"recovery\": \"%s\", \"term\": \"%s\", \"truth_ps\": %.6g, \"fitted_ps\": %.6g, \"committed_ps\": %llu, "
+    std::printf("{\"recovery\": \"%s\", \"term\": \"%s\", \"truth_ps\": %.6g, \"fitted_ps\": %.6g, \"committed_fs\": %llu, "
                 "\"raised_from_ps\": %s, \"ratio\": %.5f, \"factor\": %.2f, \"rounding\": %s}\n",
                 what, r.terms[j].name.c_str(), r.terms[j].truth_ps, c.fit[j].fitted_ps,
-                (unsigned long long)r.terms[j].final_ps,
+                (unsigned long long)r.terms[j].final_fs,
                 c.fit[j].raised_from_ps ? std::to_string(*c.fit[j].raised_from_ps).c_str() : "null", r.terms[j].ratio,
                 kRecoveryFactor.at(r.terms[j].name),
                 c.fit[j].rounding ? std::to_string(*c.fit[j].rounding).c_str() : "null");
@@ -274,7 +274,8 @@ TEST(Overlay2dCalibratePlan, NoiseFreeSyntheticTimesRecoverTheRowExactly) {
   for (std::size_t j = 0; j < r.fit.fit.size(); ++j) {
     // The fitted figure is the exact optimum read as a double (a ratio to a double's precision): its truth to 1e-12.
     EXPECT_NEAR(r.fit.fit[j].fitted_ps / kTruth[j], 1.0, 1e-12) << r.fit.fit[j].name;
-    EXPECT_EQ(r.terms[j].final_ps, std::uint64_t(std::ceil(kTruth[j] * 1.1 - 1e-9))) << r.terms[j].name;
+    // Committed in femtoseconds, rounded up only to a whole femtosecond: the truth x 1.1 exactly at these figures.
+    EXPECT_EQ(r.terms[j].final_fs, std::uint64_t(std::ceil(kTruth[j] * 1100 - 1e-6))) << r.terms[j].name;
   }
 }
 
@@ -360,7 +361,7 @@ TEST(Overlay2dCalibratePlan, TheRefitOfTheArtifactIsTheSittingsFit) {
     EXPECT_EQ(ref.provenance, sat.provenance) << n.name;
     EXPECT_EQ(ref.bracket_ns, sat.bracket_ns) << n.name;
     ASSERT_EQ(ref.fit.size(), sat.fit.size()) << n.name;
-    for (std::size_t j = 0; j < sat.fit.size(); ++j) EXPECT_EQ(ref.fit[j].envelope_ps, sat.fit[j].envelope_ps) << n.name;
+    for (std::size_t j = 0; j < sat.fit.size(); ++j) EXPECT_EQ(ref.fit[j].envelope_fs, sat.fit[j].envelope_fs) << n.name;
   }
   const ToolRun t = run_refit(path);
   EXPECT_EQ(t.exit, 0) << t.out;

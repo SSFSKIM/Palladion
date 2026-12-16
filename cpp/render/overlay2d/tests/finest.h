@@ -30,10 +30,10 @@ inline Cut cut_of(const graph::Cost& cost, const Work& w, std::uint64_t bound_ps
   c.axis = graph::PassCut::Axis::Own;
   c.extent = extent;
   c.estimated = true;
-  c.fixed_ps = cost.fixed_ps;
-  c.unit_ps = cost.unit_ps;
+  c.fixed = cost.fixed;
+  c.unit = cost.unit;
   c.dispatches = cost.dispatches;
-  for (const auto& [name, ps] : cost.counts) {
+  for (const auto& [name, price] : cost.counts) {
     const auto n = std::find_if(all.begin(), all.end(), [&](const graph::Count& k) { return k.name == name; });
     if (n == all.end()) {
       r.error = "the cost names '" + name + "', which counts() does not give";
@@ -44,7 +44,7 @@ inline Cut cut_of(const graph::Cost& cost, const Work& w, std::uint64_t bound_ps
     const std::uint64_t per_unit =
         n->worst ? *n->worst
                  : std::uint64_t(std::min<U>((U(n->total) * graph::kCostMargin + e - 1) / e, U(UINT64_MAX)));
-    c.terms.push_back({ps, n->total, per_unit, n->per_dispatch});
+    c.terms.push_back({price, n->total, per_unit, n->per_dispatch});
   }
   const std::uint64_t ext = std::max<std::uint64_t>(extent, 1);
   r.finest_ps = c.single(std::min<std::uint64_t>(1, extent));

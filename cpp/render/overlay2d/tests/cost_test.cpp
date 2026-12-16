@@ -75,12 +75,12 @@ TEST(Overlay2dCost, TheCountsAreTheAxisExtentThenEachListsTotalsWithItsHeaviestG
 TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsTheClassDefault) {
   const auto apple = declared_cost(cost_rows(), gpu::DeviceClass::AppleTile);
   ASSERT_TRUE(apple) << "production declares apple_tile's estimate through the table";
-  EXPECT_GT(apple->fixed_ps, 0u);
-  EXPECT_GT(apple->unit_ps, 0u);
+  EXPECT_GT(apple->fixed.value(), 0u);
+  EXPECT_GT(apple->unit.value(), 0u);
   // A chunk of one group records up to two dispatches (one per list), each with its fixed term; with no command, it
   // fits the class default (a dense group's commands may not: the lowering refuses that frame by name, node_test).
   EXPECT_EQ(apple->dispatches, 2u);
-  EXPECT_LE(apple->dispatches * apple->fixed_ps + apple->unit_ps, graph::kAppleTileDispatchNs * 1000);
+  EXPECT_LE(apple->dispatches * apple->fixed.value() + apple->unit.value(), graph::kAppleTileDispatchNs * 1'000'000);
   EXPECT_EQ(apple->provenance, graph::Cost::Provenance::Provisional);
   std::vector<std::string> named;
   for (const auto& [name, ps] : apple->counts) {

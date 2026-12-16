@@ -43,7 +43,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
     q.kind = gpu::PassKind::Compute;
     // Test-only, where the class declares the resolve's row: one dispatch writing every pixel once, so the fixed term
     // and a generous figure a texel (a 4K frame, 1.7 ms), none of the resolve's command terms.
-    if (cost) q.cost = Cost{cost->fixed_ps, 0, {{std::string(kTexels), 200}}, 1};
+    if (cost) q.cost = Cost{cost->fixed, {}, {{std::string(kTexels), Cost::Fs::fs(200'000)}}, 1};
     q.uses.push_back({SlotRef::output(Port::Ids), Write, gpu::kStageCompute});
     f.passes.push_back(std::move(q));
   }

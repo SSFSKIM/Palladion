@@ -162,7 +162,7 @@ inline std::optional<std::uint32_t> overlay_pass(const graph::Unit& u) {
 inline constexpr std::uint64_t kStandInBoundNs = 8'000'000;
 inline Options finest_stand_in(Options o = {}) {
   graph::Cost c;
-  c.unit_ps = kStandInBoundNs * 1000;
+  c.unit = graph::Cost::Fs::fs(kStandInBoundNs * 1'000'000);
   c.dispatches = 2;  // as production's row: a chunk records a dispatch per list it reaches (no fixed term to count)
   o.costs = {{gpu::DeviceClass::AppleTile, c}, {gpu::DeviceClass::VulkanCore, c}};
   return o;

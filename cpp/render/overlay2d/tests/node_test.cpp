@@ -298,7 +298,7 @@ TEST(Overlay2dNode, AChunkAcrossTheListBoundaryRecordsExactlyTwoDispatchesUnderT
   for (std::uint32_t declared : {2u, 1u}) {
     SCOPED_TRACE("declared " + std::to_string(declared));
     graph::Cost row;  // a fixture: k groups' estimate is the bound, k + 1 are over
-    row.unit_ps = bound_ps / k;
+    row.unit = graph::Cost::Fs::fs(bound_ps / k * 1000);
     row.dispatches = declared;
     Options o;
     o.costs = {{DeviceClass::AppleTile, row}, {DeviceClass::VulkanCore, row}};
@@ -419,12 +419,16 @@ TEST(Overlay2dNode, ConcentratingCommandsInOneGroupRaisesItsEstimateAndPastTheBo
   PathStore res;
   const auto row = declared_cost(cost_rows(), DeviceClass::AppleTile);
   ASSERT_TRUE(row);
+  // Each count's price in femtoseconds (graph::Cost::Fs): the lowering sums a dispatch's or a chunk's terms in
+  // femtoseconds and ceils the sum to picoseconds once.
   std::uint64_t per_command = 0, per_word = 0, per_depth_command = 0, per_depth_word = 0;
-  for (const auto& [name, ps] : row->counts)
+  const std::uint64_t fixed_fs = row->fixed.value(), unit_fs = row->unit.value();
+  const auto ceil_ps = [](std::uint64_t fs) { return (fs + 999) / 1000; };
+  for (const auto& [name, price] : row->counts)
     (name == kCommands               ? per_command
      : name == kDataWords            ? per_word
      : name == kDepthThreadCommands  ? per_depth_command
-                                     : per_depth_word) = ps;
+                                     : per_depth_word) = price.value();
   const std::uint64_t bound_ps = graph::kAppleTileDispatchNs * 1000;
   struct Finest {
     std::uint64_t ps = 0, commands = 0, words = 0;
@@ -448,10 +452,10 @@ TEST(Overlay2dNode, ConcentratingCommandsInOneGroupRaisesItsEstimateAndPastTheBo
         if (w.fragment->passes[t].name == kResolvePass) {
           r.ps = w.cuts[t].single(1);
           EXPECT_EQ(r.ps, cut_of(*row, sec->work, bound_ps).finest_ps) << "finest.h computes the lowering's";
-          EXPECT_EQ(r.ps, row->fixed_ps + row->unit_ps + per_command * r.commands + per_word * r.words + depth)
+          EXPECT_EQ(r.ps, ceil_ps(fixed_fs + unit_fs + per_command * r.commands + per_word * r.words + depth))
               << "one dispatch of one group: the fixed term, the group, its commands and data words, and one depth";
-          EXPECT_EQ(w.cuts[t].at(1), row->dispatches * (row->fixed_ps + depth) + row->unit_ps + per_command * r.commands +
-                                         per_word * r.words)
+          EXPECT_EQ(w.cuts[t].at(1), ceil_ps(row->dispatches * (fixed_fs + depth) + unit_fs + per_command * r.commands +
+                                             per_word * r.words))
               << "its total: the fixed term and the depth once each declared dispatch";
           return r;
         }
@@ -711,7 +715,7 @@ TEST(Overlay2dNode, TheLoweringReadsTheDeclaration) {
   {
     SCOPED_TRACE("(a) cut within the bound");
     graph::Cost three;  // a fixture: three groups' estimate is the bound, four are over
-    three.unit_ps = bound_ps / 3;
+    three.unit = graph::Cost::Fs::fs(bound_ps / 3 * 1000);
     auto [dev, reg] = setup(DeviceClass::VulkanCore, three);
     FrameSetup f(*dev, reg, d, std::cref(res), true, Answer::Keep, 1, 1920, 1080, {stand_in_bound()});
     ASSERT_TRUE(f.error.empty()) << f.error;
@@ -731,15 +735,15 @@ TEST(Overlay2dNode, TheLoweringReadsTheDeclaration) {
       EXPECT_EQ(site.chunk.index, k);
       EXPECT_EQ(site.chunk.count, ps.size());
       ASSERT_TRUE(site.estimated);
-      EXPECT_EQ(site.estimate_ps, three.unit_ps * (site.chunk.end - site.chunk.begin)) << k;
+      EXPECT_EQ(site.estimate_ps, three.unit.value() / 1000 * (site.chunk.end - site.chunk.begin)) << k;
       EXPECT_LE(site.estimate_ps, bound_ps) << k;
       next = site.chunk.end;
     }
     EXPECT_EQ(next, groups);
   }
   graph::Cost over;  // a fixture: over the bound at any chunk
-  over.fixed_ps = 2 * bound_ps;
-  over.unit_ps = 1000;
+  over.fixed = graph::Cost::Fs::fs(2 * bound_ps * 1000);
+  over.unit = graph::Cost::Fs::fs(1'000'000);
   {
     SCOPED_TRACE("(b) apple_tile refuses, typed");
     auto [dev, reg] = setup(DeviceClass::AppleTile, over);
@@ -750,7 +754,7 @@ TEST(Overlay2dNode, TheLoweringReadsTheDeclaration) {
     ASSERT_TRUE(in.refusal) << in.error;
     EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound);
     EXPECT_EQ(in.refusal->pass, 0u) << "overlay2d.resolve, the fragment's only pass";
-    EXPECT_EQ(in.refusal->estimate_ps, over.fixed_ps + over.unit_ps);
+    EXPECT_EQ(in.refusal->estimate_ps, (over.fixed.value() + over.unit.value()) / 1000);
     EXPECT_EQ(in.refusal->bound_ps, bound_ps);
     EXPECT_NE(in.error.find(kResolvePass), std::string::npos) << in.error;
   }
