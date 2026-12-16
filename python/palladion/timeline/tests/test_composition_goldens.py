@@ -61,6 +61,7 @@ def namespace():
     for name in ("linear", "smooth", "there_and_back", "rush_into", "double_smooth", "ease_in_quad"):
         setattr(ns, f"rate_{name}", (lambda f: lambda: f)(getattr(R, name)))
     ns.Change = lambda mob, method, *args, **kw: getattr(mob.animate(**kw), method)(*args)
+    ns.Animate = ns.Change  # Manim's own `.animate`: the SDK's one form for both
     ns.Follow = _follow
     return ns
 

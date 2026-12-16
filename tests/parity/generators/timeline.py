@@ -22,8 +22,10 @@ shared one's (`_scene_loop.py`, `_settle`: a dry run on a small frame).
 - `kind: "updated"`: as "object", for `f`, a square kept above `lead` by an updater
   (`Follow(f, lead)`), with `f` and `lead` on the scene before the play. The frames show
   what the release draws where it suspends and resumes `f`'s updaters, the copies its
-  play makes of `f` running theirs included (a copy is made before the suspension, so
-  its updater is live: the transform's target follows `lead` each frame).
+  play makes of `f` running theirs included: a copy made before the suspension (the
+  target of Manim's own `.animate`) keeps a live updater and follows `lead` each frame;
+  one made at a member's begin, after its AnimationGroup suspended the group
+  (`ApplyMethod`'s), is suspended with it.
 
 The namespace a program sees is Manim's, plus `Subject` (a `Mobject`), `Probe`,
 `ProbeMap(group, **kw)` (a `LaggedStartMap` of probes over `group`), `rate_<name>()`,
@@ -33,7 +35,9 @@ from the state at its start. Here that is Manim's `ApplyMethod`, whose target is
 `begin`; Palladion's is `mob.animate.<method>(...)` (the coverage table: `ApplyMethod(mob.shift,
 UP)` is `mob.animate.shift(UP)`). Manim's own `mob.animate` makes its target when it is
 written, so two of them on one object in a `Succession` do not chain; that difference is
-named in AD7 and is not what these goldens check.
+named in AD7 and is not what these goldens check. `Animate(mob, method, *args, **kw)` is
+Manim's own `mob.animate(**kw).<method>(*args)`, for the one case where that difference is
+what is drawn: a follower's copy made before its group suspends it.
 """
 
 from __future__ import annotations
@@ -76,6 +80,7 @@ def namespace():
         setattr(ns, f"rate_{name}", (lambda f: lambda: f)(getattr(manim.rate_functions, name)))
     ns.rate_eight_tenths = lambda: eight_tenths
     ns.Change = lambda mob, method, *args, **kw: manim.ApplyMethod(getattr(mob, method), *args, **kw)
+    ns.Animate = lambda mob, method, *args, **kw: getattr(mob.animate(**kw), method)(*args)  # its target made here
     ns.Follow = lambda f, lead: f.add_updater(lambda m: m.next_to(lead, manim.UP), call_updater=True)
     return ns
 
@@ -163,6 +168,12 @@ CASES = [
         ["new", "a0", "Change", "$f", "set_opacity", 0.5, {"run_time": 0.5}],
         ["new", "a1", "Change", "$lead", "shift", [1.0, 0.0, 0.0], {"rate_func": "$lin"}],
         ["new", "g", "AnimationGroup", "$a0", "$a1"]], "g", 30),
+    ("an AnimationGroup of a follower's own .animate: its copy follows the lead", "updated",
+     square("f") + square("lead", at=(3.0, 0.0, 0.0)) + [
+        ["new", "u", "Follow", "$f", "$lead"], ["new", "lin", "rate_linear"],
+        ["new", "a0", "Animate", "$f", "set_opacity", 0.5, {"run_time": 0.5}],
+        ["new", "a1", "Change", "$lead", "shift", [1.0, 0.0, 0.0], {"rate_func": "$lin"}],
+        ["new", "g", "AnimationGroup", "$a0", "$a1"]], "g", 30),
     ("a Succession member frees a followed object at its hand-off", "updated",
      square("f") + square("lead", at=(3.0, 0.0, 0.0)) + [
         ["new", "u", "Follow", "$f", "$lead"], ["new", "lin", "rate_linear"],
@@ -182,7 +193,8 @@ CASES = [
 # own `.animate`, whose target is made when written, before the suspension, so its updater
 # runs and the release keeps f on the lead (0.5 off at the group's middle). The copies
 # boundary (`animation/copies.py`) refuses that form: the lead moves while f's play runs.
-REFUSES = {"an AnimationGroup freezes a followed object until the group's end": "FOLLOW_ON_PLAY_COPY"}
+REFUSES = {"an AnimationGroup freezes a followed object until the group's end": "FOLLOW_ON_PLAY_COPY",
+           "an AnimationGroup of a follower's own .animate: its copy follows the lead": "FOLLOW_ON_PLAY_COPY"}
 
 
 def played(name: str, kind: str, steps: list, target: str, frames: int) -> dict:
