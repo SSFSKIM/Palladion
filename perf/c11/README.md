@@ -244,7 +244,8 @@ an overrun beyond the combined rounding allowance is invalid.
   and package writing inside build. Per-take build stages are diagnostic.
   Never add nested durations to client intervals. Separate encoded bytes,
   host visibility barriers and CPU frame bytes from cache readback bytes
-  in the file receipts. Barriers do not count CPU waits.
+  in the file receipts. The barrier counter is Vulkan-only: it measures
+  neither CPU waits there nor the absence of visibility work on Metal.
 - The separate verification probe is excluded. Older observations without
   this breakdown are still reportable; missing stages are not zero cost.
 
