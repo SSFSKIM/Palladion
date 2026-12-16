@@ -107,10 +107,12 @@ def _holds_expr(value) -> bool:
     return False
 
 
-def _number(value) -> np.ndarray | None:
-    """The read's value as floats, or None where it is not numbers (an expression that
-    varies, which converting would refuse as a concrete read)."""
-    if _holds_expr(value):
+def _number(value, *, view: bool = False) -> np.ndarray | None:
+    """The read's value as floats, or None where it is not numbers: an author's read of an
+    expression that varies, which converting would refuse as a concrete read. A chain's
+    view (`view`) answers in reads of the state it captured, which convert to where the
+    chain leaves the object."""
+    if not view and _holds_expr(value):
         return None
     try:
         if isinstance(value, tuple):
@@ -287,7 +289,7 @@ def check(compiler) -> None:
                 try:
                     with Off():
                         there = _number(getattr(view, read.name)(*read.args, **read.kwargs)
-                                        if read.name not in PROPERTIES else getattr(view, read.name))
+                                        if read.name not in PROPERTIES else getattr(view, read.name), view=True)
                 except Exception:  # noqa: BLE001 - a view that cannot answer: the chain may move it
                     there = None
                 if there is None or there.shape != read.value.shape:
