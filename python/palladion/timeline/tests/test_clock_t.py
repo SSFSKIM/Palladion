@@ -104,15 +104,21 @@ def _cowriters(clock, form, separate=False, only_fade=False, shorter=False, rate
 
 
 @pytest.mark.parametrize("form", ["scale", "write"])
-def test_two_writers_on_the_manim_clock_and_the_remedy(pld_ir, tmp_path, form):
+def test_two_writers_on_both_clocks_and_the_remedy(pld_ir, tmp_path, form):
     detail = "Keep .*FadeOut alone" if form == "scale" else "point.*collapsed"
-    with pytest.raises(NotImplementedError, match=f"both write .*{detail}.*separate plays.*Sequential.*change"):
-        _cowriters("manim", form).to_wire()
-    # The remedy changes timing and can change the drawing, but must build.
-    Evaluated(pld_ir.exe, _cowriters("manim", form, separate=True), tmp_path)
+    messages = []
+    for clock in ("exact", "manim"):
+        with pytest.raises(NotImplementedError, match=f"both write .*{detail}.*separate plays.*Sequential.*change") as e:
+            _cowriters(clock, form).to_wire()
+        assert e.value.code == "PLAY_COWRITE"
+        messages.append(str(e.value))
+        # The remedy changes timing and can change the drawing, but must build.
+        Evaluated(pld_ir.exe, _cowriters(clock, form, separate=True), tmp_path)
+    assert messages[0] == messages[1]
 
 
-def test_fade_alone_is_the_release_picture_for_the_scale_then_fade_pair(pld_ir, tmp_path):
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_fade_alone_is_the_release_picture_for_the_scale_then_fade_pair(pld_ir, tmp_path, clock):
     # CE renderer's hS-animate-fadeout, two dots at (1, ±1). The later-only
     # control and the pair agree on all 15 columns of every frame.
     opacity = [1, .998034369838, .995505559443, .992256412769, .988088667489, .982753990331,
@@ -123,7 +129,7 @@ def test_fade_alone_is_the_release_picture_for_the_scale_then_fade_pair(pld_ir, 
                .154240876340, .122465274874, .096202619089, .074784165839, .057505693488,
                .043689098188, .032718301282, .024055766961, .017246009669, .011911332511,
                .007743587231, .004494440557, .001965630162]
-    ev = Evaluated(pld_ir.exe, _cowriters("manim", "scale", only_fade=True), tmp_path)
+    ev = Evaluated(pld_ir.exe, _cowriters(clock, "scale", only_fade=True), tmp_path)
     assert len(ev.frames) == 70
     for key, y in (("g0", 1), ("g1", -1)):
         for f, alpha in enumerate(opacity):
@@ -147,13 +153,15 @@ def test_a_shorter_fade_only_offers_separate_plays(pld_ir, tmp_path):
     Evaluated(pld_ir.exe, _cowriters("manim", "scale", shorter=True, separate=True), tmp_path)
 
 
-@pytest.mark.parametrize("form", ["scale", "write"])
-def test_two_distinct_channels_remain_legal_on_the_exact_clock(pld_ir, tmp_path, form):
-    ev = Evaluated(pld_ir.exe, _cowriters("exact", form), tmp_path)
-    # hS-animate-fadeout: CE drops the scale; g0 stays at y=1 for 39 frames.
-    # hS-write-fadein: CE leaves the dot degenerate, width 0 from frame 1 on.
-    # Exact deliberately composes the two independent channels instead.
-    if form == "scale":
-        assert _box(ev, "g0", 30)[1] == pytest.approx(1.5)
-    else:
-        assert _box(ev, "z", 12)[2] == pytest.approx(0.16)
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+@pytest.mark.parametrize("kind", ["group", "member", "intersecting"])
+def test_a_later_rewriter_of_a_shared_member_is_not_disjoint(clock, kind):
+    a, b, c = P.Dot(), P.Dot([1, 0, 0]), P.Dot([2, 0, 0])
+    first = P.VGroup(a, b) if kind != "member" else b
+    second = b if kind == "group" else P.VGroup(b, c)
+    scene = Scene(fps=30, frame_clock=clock)
+    scene.add(a, b, c)
+    scene.timeline = Sequential(Parallel(first.animate.shift(P.UP), P.FadeOut(second)))
+    with pytest.raises(NotImplementedError) as exc:
+        scene.to_wire()
+    assert exc.value.code == "PLAY_COWRITE"
