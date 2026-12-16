@@ -1596,6 +1596,13 @@ impl Converter {
                     // amsmath matrices: \arraycolsep (5pt) on each side of a column = 1em at 10pt
                     f.write_str("column-gap: #1em, ")?;
                 }
+                // named args (an array's column spec) before the first row's strut, which
+                // starts the positional content
+                for (index, arg) in args.enumerate() {
+                    f.write_str(format!("arg{}: ", index).as_str())?;
+                    self.convert(f, rowan::NodeOrToken::Node(arg), spec)?;
+                    f.write_char(',')?;
+                }
                 if strut_rows {
                     f.write_str("row-gap: #0em, ")?;
                     f.write_str(ALIGN_STRUT)?;
@@ -1604,13 +1611,7 @@ impl Converter {
                 if matches!(env_kind, LaTeXEnv::Cases) {
                     f.write_str("gap: #0em, ")?;
                     f.write_str(CASES_STRUT)?;
-                self.strut_end = Some(f.buf.len());
-                }
-                // named args
-                for (index, arg) in args.enumerate() {
-                    f.write_str(format!("arg{}: ", index).as_str())?;
-                    self.convert(f, rowan::NodeOrToken::Node(arg), spec)?;
-                    f.write_char(',')?;
+                    self.strut_end = Some(f.buf.len());
                 }
             }
 
