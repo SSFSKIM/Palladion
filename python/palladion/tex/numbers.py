@@ -264,6 +264,7 @@ class DecimalNumber(SingleStringMathTex):
             self._waive_centring()
             self._follow = follow
             self._declare()
+            _attach_following(self, number)
             return
         shown = self._shown(value)
         self._setup([group(t) for _, t in shown], "", None, font_size=font_size, stroke_width=stroke_width,
@@ -621,6 +622,7 @@ class DecimalNumber(SingleStringMathTex):
         if value is None:  # an expression that varies: the following form, the edge kept
             self._become_following(ValueTracker(number), ())
             self.number = number
+            _attach_following(self, number)
             return self
         self._refuse_other_holders()
         l, r, b, t = self._own_box()
@@ -898,7 +900,17 @@ class Variable(VGroup):
             self.label.remove(equals)  # the caller's label as it was
             raise
         self.value.number = self.tracker.get_value()
+        _attach_following(self.value, self.tracker.live.get_value())
         self.add(self.label, self.value)
+
+
+def _attach_following(number, value) -> None:
+    """Manim's following number is an updater (`add_updater(lambda m:
+    m.set_value(tracker.get_value()))`): recorded in the number's log as one
+    (`updaters.attach_following`), whose lowering is the following form made above."""
+    from palladion.animation import updaters
+
+    updaters.attach_following(number, value)
 
 
 __all__ = ["DecimalNumber", "Integer", "Variable"]
