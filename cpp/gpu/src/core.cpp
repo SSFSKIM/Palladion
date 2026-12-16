@@ -2252,19 +2252,22 @@ uint64_t FrameImpl::shortfallOf(const std::vector<Place>& places) const {
     // identically and needs the same N. If N <= R, R is the least (every smaller one was ruled out below). Else no
     // reservation in [R, min(T, N)) places, and the walk steps to min(T, N): it skips no reservation that places, so it
     // returns the least one. A larger figure may be needed by a lower one and not by itself, since a larger early chunk
-    // can hold later slots; a walk that rose by what each trial needed would stop past the least. The walk is bounded
-    // by the slots that have a threshold (twice, plus one); past that, the cap: the reservation at which every new
-    // chunk takes its size class, which places (each of its choices holds there).
-    size_t thresholds = 0;
-    for (const Place& p : places) thresholds += framepool::chunkSize(alignUpSat(p.bytes)) > alignUpSat(p.bytes);
+    // can hold later slots; a walk that rose by what each trial needed would stop past the least.
+    //
+    // The walk's bound is the cap, the reservation at which every new chunk takes its size class: it places (each of
+    // its choices holds there), so the least is at most the cap and the walk stops on reaching it. No count of slots
+    // bounds it: a chunk that takes its size class moves the thresholds of the chunks after it, so one slot can cross a
+    // threshold again. It ends: each step raises R strictly (T and N are both above R), never past the cap, and only to
+    // a threshold or a trial's need, of which there are finitely many below the cap (sums of the slots' sizes and size
+    // classes).
+    const uint64_t cap = std::max(placeAt(places, UINT64_MAX).top, reserved_);
     uint64_t r = reserved_;
-    for (size_t round = 0; round < 2 * thresholds + 2; ++round) {
+    while (r < cap) {
         const PlaceTrial t = placeAt(places, r);
-        if (t.top <= r) return r - reserved_;
-        r = std::min(t.next, t.top);
+        if (t.top <= r) break;
+        r = std::min({t.next, t.top, cap});
     }
-    const uint64_t cap = placeAt(places, UINT64_MAX).top;
-    return cap > reserved_ ? cap - reserved_ : 0;
+    return r - reserved_;
 }
 
 std::vector<std::shared_ptr<RecordingImpl>> FrameImpl::liveOfFrame() {

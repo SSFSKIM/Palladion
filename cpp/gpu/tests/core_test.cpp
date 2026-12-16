@@ -7235,5 +7235,33 @@ TEST(Budget, ARangeReturnedBetweenAGrantAndItsRecordCanChangeFirstFit) {
     EXPECT_EQ(f.d().frameBudget().used(), 19 * KiB);
 }
 
+// The walk to the least figure is bounded by the figure at which every new chunk takes its size class, not by a count
+// of slots: a chunk that takes its size class moves the thresholds of the chunks after it, so one slot may cross a
+// threshold again. Here the walk takes 19 trials to the least figure; it is granted on a budget with exactly that much
+// room. Nothing is recorded: the graph's chunks would be gigabytes.
+TEST(Budget, AGrowthForAGraphsLeastFigureIsFoundHoweverManyThresholdsItCrosses) {
+    constexpr uint64_t GiB = 1024 * MiB;
+    // 2 GiB + 133 MiB + 512 KiB; the figure at which every new chunk takes its size class is 2,421,817,344.
+    constexpr uint64_t least = 2287599872;
+    DeviceOptions o;
+    o.budgets.frame = 4 * GiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Reservation r;
+    r.textures = 4 * KiB;
+    Budget& b = *f.d().frameBudget().child("least", f.d().frameCharge(r) + least);
+    auto frame = f.d().admit(b, r).frame;
+    ASSERT_TRUE(frame);
+    Builder g;
+    g.compute({{g.scratch(GiB + 256), W, kStageCompute}});
+    g.compute({{g.scratch(64 * MiB + 256), W, kStageCompute}});
+    for (uint64_t k = 1; k <= 5; ++k) g.compute({{g.readback(MiB + 256 * k), W, kStageCompute}});
+    g.compute({{g.scratch(GiB + 256), W, kStageCompute}});
+    const PassGraph graph = g.build();
+    EXPECT_EQ(frame->shortfall(graph), least);
+    EXPECT_EQ(frame->grow(graph, {}), Grow::Granted) << "a budget with exactly the least figure's room";
+    EXPECT_EQ(frame->shortfall(graph), 0u) << "the grant does not place the graph";
+    EXPECT_EQ(b.used(), b.limit());
+}
+
 }  // namespace
 }  // namespace palladion::gpu
