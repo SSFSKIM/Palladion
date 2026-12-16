@@ -99,13 +99,20 @@ def test_a_grower_of_a_double_arrow_is_refused_naming_why_and_growarrow_builds(m
     """Manim's start is the double arrow scaled by 0, where its second tip pulls the point
     the line became out to its base, or not, by a rounding that differs between machines.
     The refusal names GrowArrow, which builds."""
+    from palladion import FadeIn
+    from palladion.ir.diagnostics import DiagnosticError
+
     s = Scene(fps=FPS)
-    s.timeline = Sequential(make(DoubleArrow((-1.0, 0.0, 0.0), (1.0, 1.0, 0.0))))
-    with pytest.raises(NotImplementedError, match=r"of <DoubleArrow.*differs between machines.*GrowArrow"):
+    s.timeline = Sequential(grower := make(DoubleArrow((-1.0, 0.0, 0.0), (1.0, 1.0, 0.0))))
+    with pytest.raises(DiagnosticError, match=r"MANIM_FORM_UNSUPPORTED: Grow\w+ of <DoubleArrow.*differs between "
+                                              r"machines.*Write `GrowArrow\(arrow\)` in place of.*`FadeIn\(arrow\)`") \
+            as info:
         s.to_wire()
-    s = Scene(fps=FPS)
-    s.timeline = Sequential(GrowArrow(DoubleArrow((-1.0, 0.0, 0.0), (1.0, 1.0, 0.0))))
-    s.to_wire()
+    assert isinstance(info.value, NotImplementedError) and (info.value.file, info.value.line) == grower.site
+    for remedy in (GrowArrow, FadeIn):  # as worded
+        s = Scene(fps=FPS)
+        s.timeline = Sequential(remedy(DoubleArrow((-1.0, 0.0, 0.0), (1.0, 1.0, 0.0))))
+        s.to_wire()
 
 
 def test_wiggle_of_an_arrow_stays_refused_and_of_a_line_builds() -> None:

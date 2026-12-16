@@ -264,9 +264,19 @@ def test_a_rate_function_that_turns_back_is_refused_and_ones_that_end_at_one_bui
 def test_the_other_reveals_of_a_dashed_shape_are_refused_naming_create(cls) -> None:
     """They draw or style several dashes at once, each its own way, which one path's trim
     and paint cannot hold; the control is Create of the same shape."""
-    with pytest.raises(NotImplementedError, match="a dashed path: Manim draws it dash after dash.*Create it"):
-        _wire(cls(DashedLine([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0])))
+    from palladion.animation import FadeIn
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError, match=rf"MANIM_FORM_UNSUPPORTED: {cls.__name__} of .*a dashed path.*"
+                                              rf"Write `Create\(\.\.\.\)` of the same subject in place of "
+                                              rf"`{cls.__name__}\(\.\.\.\)`.*or `FadeIn\(\.\.\.\)` of it") as info:
+        refused = cls(DashedLine([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]))
+        _wire(refused)
+    assert isinstance(info.value, NotImplementedError)
+    assert (info.value.file, info.value.line) == (refused.site[0], refused.site[1])  # the animation's own line
+    # The remedy as worded: Create of the same subject, or FadeIn of it, in its place.
     _wire(Create(DashedLine([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0])))
+    _wire(FadeIn(DashedLine([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0])))
 
 
 def test_a_dashed_shape_with_members_besides_its_tips_is_refused_and_a_dashed_arrow_builds() -> None:
