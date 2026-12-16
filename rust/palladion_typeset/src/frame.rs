@@ -2,7 +2,7 @@
 //! affine transform) and shapes (their own outline), in em with y up.
 use std::sync::Arc;
 
-use kurbo::{Affine, BezPath, Cap, Join, Stroke, StrokeOpts};
+use kurbo::{Affine, BezPath, Cap, Join, PathEl, Stroke, StrokeOpts};
 use typst::layout::{Frame, FrameItem, Point, Transform};
 use typst::syntax::Span;
 use typst::visualize::{CurveItem, FixedStroke, Geometry, LineCap, LineJoin, Paint};
@@ -306,6 +306,9 @@ fn close_subpaths(path: &mut BezPath) {
 /// A stroke as the outline of the area it covers (dash patterns are not applied; Typst
 /// draws none in typeset mathematics).
 fn stroke_outline(path: &BezPath, stroke: &FixedStroke) -> BezPath {
+    if let Some(rule) = rule_outline(path, stroke) {
+        return rule;
+    }
     let style = Stroke::new(stroke.thickness.to_pt())
         .with_caps(match stroke.cap {
             LineCap::Butt => Cap::Butt,
@@ -319,6 +322,28 @@ fn stroke_outline(path: &BezPath, stroke: &FixedStroke) -> BezPath {
         })
         .with_miter_limit(stroke.miter_limit.get());
     kurbo::stroke(path.elements().iter().copied(), &style, &StrokeOpts::default(), 1e-3)
+}
+
+/// A rule (a fraction bar, a radical's vinculum: a horizontal or vertical line with butt
+/// caps) as Manim builds dvisvgm's <rect> for it: from the lower right corner (y up),
+/// leftwards along the bottom, then round. None for any other stroke.
+fn rule_outline(path: &BezPath, stroke: &FixedStroke) -> Option<BezPath> {
+    let [PathEl::MoveTo(p), PathEl::LineTo(q)] = path.elements() else { return None };
+    if !matches!(stroke.cap, LineCap::Butt) || (p.x != q.x && p.y != q.y) {
+        return None;
+    }
+    let t = stroke.thickness.to_pt() / 2.0;
+    let (dx, dy) = if p.y == q.y { (0.0, t) } else { (t, 0.0) };
+    let (x0, x1) = (p.x.min(q.x) - dx, p.x.max(q.x) + dx);
+    let (y0, y1) = (p.y.min(q.y) - dy, p.y.max(q.y) + dy);
+    // y down here: the lower edge is y1
+    let mut r = BezPath::new();
+    r.move_to((x1, y1));
+    r.line_to((x0, y1));
+    r.line_to((x0, y0));
+    r.line_to((x1, y0));
+    r.close_path();
+    Some(r)
 }
 
 /// Ink bounds (em, y up) of an item: the exact extrema of its outline placed by `m`.
