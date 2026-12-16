@@ -101,6 +101,9 @@ struct CalibrateFilterResult {
   bool measured = false;  // unvalidated, with timestamps, on a hardware executor
 };
 
+/// Check the tight charges against the lowered plan, print the fits and append both verdicts when recording.
+void finish_filter_checks(CalibrateFilterResult& out, CalibrationArtifactWriter* record);
+
 /// The points a sitting of `cfg` plans: passes x (tiny radii x tiny K + radii x (growing shapes x K + split rasters x K)).
 inline std::size_t planned_points(const CalibrateFilterConfig& cfg) {
   return std::size_t(cfg.passes) *

@@ -5,19 +5,25 @@
 // refuses by name where the rebuilt spec is not the recorded one. The artifact reads back to exactly the SweepPoints
 // calibrate_cost received, so the refit of an unchanged solver is the sitting's fit.
 //
-// Format (version 2), one record a line, fields `key=value` between single spaces:
-//   palladion-calibration-artifact 2           the version line, first (writers write 2; 1 and 2 read)
+// Format (version 3), one record a line, fields `key=value` between single spaces:
+//   palladion-calibration-artifact 3             first (writers write 3; 1, 2 and 3 read)
 //   # ...                                       comments (ignored)
 //   run run_id=<s> device_class=<class|na>      once, before any spec or point: every spec's and every point's
 //   spec name=<s> hash=<16 hex> terms=<s,...> dispatches=<n> headroom=<%.17g> run_id=<s> device_class=<class|na>
 //        min_passes=<n>                         one or more; hash is calibration_spec_hash of the spec
 //   point index=<i> run_id=<s> <every SweepPoint field by its own name>   indices 0, 1, ... in calibrate_cost's order
-//   end points=<n>                              the artifact is complete (one without it is refused)
-//   refused when=after rule=R1|R2|preflight found=<s>   version 2 only, at most once, after the end line: the GPU-quiet guard or
-//                                               the preflight refused the run, so its points are no measurement. It reads (the
-//                                               refusal on CalibrationArtifact::refused) and no refit fits it; a
-//                                               version-1 reader refuses version 2 at its first line, so no older binary
-//                                               fits it either. Version 2 is version 1 plus this line.
+//   pending run_id=<s>                          required in v3 just before end
+//   end points=<n>                              the sweep is complete; its checks may still be pending
+//   verdict run_id=<s> digest=<d> fit=<s> row=<d> covers=overcharge[,chain] status=passed|refused reason=<s>
+//   chain-verdict run_id=<s> digest=<d> fit=<s> row=<d> status=passed|refused reason=<s>
+//   refused when=after rule=R1|R2|preflight found=<s>   v2+, at most once, last: guard/preflight voids the
+//                                               measurement, overriding even two passing verdicts. No refit fits it.
+// Only v3 has verdicts, each at most once, newline-terminated. The sweep verdict names the fitted spec, whether
+// its job ran the chain too, and the outcome of the sweep checks. A pass without a matching chain verdict still
+// owes that check. The chain verdict may arrive from another job. Both carry digest=blake3:<64 lowercase hex>
+// over all original bytes through the end newline (including comments) and row=blake3:<64 lowercase hex> over
+// the lowered prices and dispatch count (calibration_row_digest). This detects accidental edits and mix-ups,
+// not forgery. Only typed records count. Post-seal notes are informational even if they say a check passed.
 // A string is percent-escaped (%XX for a byte at or below a space, at or above 0x7f, or one of `%=,:;`); a list is
 // comma-separated; `columns` is `name:value,...`; `chunk_columns` is a chunk's columns comma-separated, `;` between
 // chunks; an absent optional is `na`; booleans 0 and 1; granularity `node` or `pass`; a class gpu::className's. Every
@@ -41,7 +47,22 @@
 
 namespace palladion::graph::check {
 
-inline constexpr int kCalibrationArtifactVersion = 2;
+inline constexpr int kCalibrationArtifactVersion = 3;
+
+/// graph-calibrate-refit --status <artifact> prints one line: status=<lowercase-state> reason=<percent-escaped>.
+/// Its exit code is the state: 0 calibrated, 2 unreadable, 3 refused, 4 pending, 5 legacy (v1/v2 carry no
+/// verdict and never read as calibrated; the accepted v2 filter row was accepted by ruling), 6 chain-owed.
+/// Require 0 to consume a checked row. The normal numerical refit retains v1/v2 behaviour; 1 is spec mismatch.
+enum class CalibrationState { Calibrated = 0, Unreadable = 2, Refused = 3, Pending = 4, Legacy = 5, ChainOwed = 6 };
+struct CalibrationStatus {
+  CalibrationState state = CalibrationState::Pending;
+  std::string reason = "sweep verdict pending";
+  std::string line() const;
+};
+CalibrationStatus calibration_status(const std::string& path);
+/// BLAKE3 of the ASCII decimal dispatch count, fixed and unit fs, then each percent-escaped name and
+/// price in fs in lowering order, separated by single spaces. The fit name is bound separately.
+std::string calibration_row_digest(const Cost& row);
 
 /// Why a run is void: when ("after"), the rule (R1, R2 or preflight), what it found.
 struct ArtifactRefusal {
@@ -57,12 +78,14 @@ struct NamedSpec {
 };
 
 struct CalibrationArtifact {
-  int version = kCalibrationArtifactVersion;     // as read: 1 or 2
+  int version = kCalibrationArtifactVersion;     // as read
   std::string run_id;                            // every spec's and every point's
   std::optional<gpu::DeviceClass> device_class;  // every spec's
   std::vector<NamedSpec> specs;
   std::vector<SweepPoint> points;
-  std::optional<ArtifactRefusal> refused;  // version 2's `refused` line: no refit fits the artifact
+  CalibrationStatus status;
+  std::string sweep_digest, row_digest, row_name;
+  std::optional<ArtifactRefusal> refused;  // version 2+'s `refused` line: no refit fits the artifact
   /// The sitting's notes (`# note <text>` comment lines: what it printed beside its points, such as the warm-up's
   /// rounds and the cold arm's figure), in order. Comments to every reader, so no version change; never fitted.
   std::vector<std::string> notes;
@@ -93,6 +116,10 @@ class CalibrationArtifactWriter {
   /// is sticky as a point's is.
   bool note(const std::string& text, std::string* error = nullptr);
   bool close(std::string* error = nullptr, const std::optional<ArtifactRefusal>& refusal = std::nullopt);
+  /// After a successful close, append the sweep verdict and, if checked in this job, the chain verdict
+  /// in one write. Empty failure means passed; nullopt means the chain check is owed.
+  bool verdict(std::string_view fit, const Cost& row, std::string_view sweep_failure,
+               std::optional<std::string_view> chain_failure, std::string* error = nullptr);
   /// Closes without the end line: the artifact is left incomplete (a sweep that missed a point).
   void abandon();
   bool is_open() const { return f_ != nullptr; }
@@ -100,7 +127,8 @@ class CalibrationArtifactWriter {
 
  private:
   std::FILE* f_ = nullptr;
-  std::string run_id_;
+  bool write(std::string_view line);
+  std::string run_id_, path_, sealed_bytes_, digest_;
   std::size_t points_ = 0;
   bool failed_ = false;
 };
@@ -109,18 +137,21 @@ class CalibrationArtifactWriter {
 /// changes the artifact): what the sitting did after its sweep ended, such as the cold arm.
 bool append_calibration_note(const std::string& path, const std::string& text, std::string* error = nullptr);
 
-/// The whole artifact, written at once (CalibrationArtifactWriter); the single-spec form names its spec "fit".
+/// A sealed sweep (pending until checked), written at once; the single-spec form names its spec "fit".
 bool write_calibration_artifact(const std::string& path, std::span<const NamedSpec> specs,
                                 std::span<const SweepPoint> points, std::string* error = nullptr);
 bool write_calibration_artifact(const std::string& path, const CalibrationSpec& spec, std::span<const SweepPoint> points,
                                 std::string* error = nullptr);
-/// Reads an artifact; none, with `error` naming the line and why, where it is not a complete, consistent version-1 or
-/// version-2 one. A refused one reads, with its refusal.
+/// Reads an artifact; none, with `error` naming the line and why, where it is not a complete, consistent sweep. A refused one reads, with its refusal.
 std::optional<CalibrationArtifact> read_calibration_artifact(const std::string& path, std::string* error = nullptr);
 
 /// The same, as text (no file).
 std::string format_calibration_artifact(std::span<const NamedSpec> specs, std::span<const SweepPoint> points);
 std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view text, std::string* error = nullptr);
+
+/// Preserve a numerical fit while withdrawing its calibration claim, or strip its Cost for a comparison.
+void withhold_calibration(CostCalibration& fit, const std::string& why);
+CostCalibration as_comparison(CostCalibration c);
 
 /// The refit: calibrate_cost over the artifact's points with `rebuilt`, the spec the lane's own function builds for the
 /// artifact's run id and class. Refused by name (CostCalibration::refused, Provisional, its refusal and lines saying
