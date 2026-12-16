@@ -24,6 +24,10 @@ namespace palladion::gpu::detail {
 // Every piece of memory a slot, a stream region, a staging copy or a product component takes is rounded up to this.
 constexpr uint64_t kAlign = 256;
 inline uint64_t alignUp(uint64_t x) { return (x + kAlign - 1) & ~(kAlign - 1); }
+// A sum of charges, saturating at UINT64_MAX rather than wrapping: refused as larger than a budget could ever hold.
+inline uint64_t satAdd(uint64_t a, uint64_t b) { return b > UINT64_MAX - a ? UINT64_MAX : a + b; }
+// alignUp, saturating at UINT64_MAX.
+inline uint64_t alignUpSat(uint64_t x) { return x > UINT64_MAX - (kAlign - 1) ? UINT64_MAX : alignUp(x); }
 
 // The frame pool (gpu.h, "Release"): the memory frames take is made in chunks, one per kind a reservation names and one
 // per growth that needs a new one, and a finished frame's chunks go back to the pool of its budget's root, not to the
@@ -37,16 +41,37 @@ inline constexpr uint64_t kSizesPerDoubling = 8;
 // At an idle point the reclaim step trims each pool (a root's idle chunks; idle staging and kept ranges) to this many
 // bytes, the most recently used staying.
 inline constexpr uint64_t kFloorBytes = uint64_t(16) << 20;
-// The size of the chunk a part of `bytes` takes.
+// The size of the chunk a part of `bytes` takes, saturating at UINT64_MAX.
 inline uint64_t chunkSize(uint64_t bytes) {
-    const uint64_t b = alignUp(bytes);
+    const uint64_t b = alignUpSat(bytes);
     if (b <= kExactUpTo) return b;
     uint64_t top = uint64_t(1) << 63;
     while (!(b & top)) top >>= 1;
     const uint64_t step = top / kSizesPerDoubling;
+    if (b > UINT64_MAX - (step - 1)) return UINT64_MAX;
     return (b + step - 1) / step * step;
 }
 }  // namespace framepool
+
+// What the layer charges a budget: the one definition that admission, Frame::grow and Device::stage charge by and
+// that Device::frameCharge, growCharge and stagingCharge answer (gpu.h). Each saturates at UINT64_MAX.
+namespace charges {
+// The total of an admission's parts.
+inline uint64_t total(const uint64_t parts[4]) {
+    return satAdd(satAdd(parts[0], parts[1]), satAdd(parts[2], parts[3]));
+}
+// An admission: each non-empty part one chunk of the frame pool's size class, into `parts` in the order scratch,
+// stream, readback, textures; surfaces nothing. The total.
+inline uint64_t frame(const Reservation& r, uint64_t parts[4]) {
+    const uint64_t bytes[4] = {r.scratch, r.stream, r.readback, r.textures};
+    for (int k = 0; k < 4; ++k) parts[k] = bytes[k] ? framepool::chunkSize(bytes[k]) : 0;
+    return total(parts);
+}
+// A granted growth: its bytes, 256-byte aligned (the new chunk a grown slot or region may take charges nothing more).
+inline uint64_t growth(uint64_t bytes) { return alignUpSat(bytes); }
+// A staged copy, on the resident budget: its bytes, 256-byte aligned. Its staging memory's size class is the pool's.
+inline uint64_t staging(uint64_t bytes) { return alignUpSat(bytes); }
+}  // namespace charges
 
 // What the frame pool holds, for tests (trace.h, testkit.h): every chunk it made and has not freed, lent to frames or
 // idle. The pool never holds more than its budget's root limit.
@@ -438,6 +463,8 @@ public:
         uint64_t hitBuilds = 0, hitBuildNs = 0, missBuilds = 0, missBuildNs = 0;
         uint64_t archiveLookups = 0, archiveLookupNs = 0;
         uint64_t driverNs = 0;
+        bool initialReported = false, initialAccepted = false;  // testkit::CacheStats' initial fields
+        uint64_t initialBytes = 0, initialHeldBytes = 0;
     };
     virtual CacheStats cacheStats() const { return {}; }
     virtual const void* nativeHandles() const { return nullptr; }  // Vulkan: a VulkanHandles (testkit.h)
@@ -502,17 +529,30 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl>, const DeviceOpt
 class Core {
 public:
     virtual ~Core() = default;
-    // A submission ended on the GPU: failed with the device's verdict (`what`, counted as one error), or cleanly, when
-    // a non-empty `what` is still an error counted against it (a timestamp the device did not write). Its GPU start
+    // A submission ended on the GPU: cleanly, or with the errors the backend found in it, each counted as an incident
+    // of its own against it (the device's verdicts: on Metal each error a commit's feedback reported; a timestamp the
+    // device did not write; Incident's source, domain, code, codeName and text, the rest the core's). Its GPU start
     // and end in nanoseconds where the device timed it (0: unknown). `hostEndNs`: when the device ended it, on the
     // steady clock, where the backend knows (Metal's commit feedback; a running trace device; 0: unknown), so that the
     // delivering thread's account (Instruments) counts from the end, not from when the completion thread got to it. One
     // call per completion, so a completion takes the device's lock once.
-    virtual void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs = 0,
+    virtual void backendFinished(Serial, std::span<const Incident> errors, uint64_t gpuStartNs = 0,
                                  uint64_t gpuEndNs = 0, uint64_t hostEndNs = 0) = 0;
-    // A backend or validation error: counted against the submission this thread is making, else the recording whose
-    // list this thread is recording, else every outstanding submission (and the next one if none is).
-    virtual void raise(const std::string& what) = 0;
+    // A backend or validation error (Incident's source, domain, code, codeName and text; the core gives its id and
+    // scope): counted against the submission this thread is making, else the recording whose list this thread is
+    // recording, else every outstanding submission of work (and the next one if none is).
+    virtual void raise(Incident error) = 0;
+    // A backend's error of its own, as text (source Backend, domain Layer, LayerRule::BackendRefused), scoped as raise.
+    void raise(const std::string& what) {
+        Incident e;
+        e.source = IncidentSource::Backend, e.domain = IncidentDomain::Layer;
+        e.code = int64_t(LayerRule::BackendRefused), e.codeName = layerRuleName(LayerRule::BackendRefused);
+        e.text = what;
+        raise(std::move(e));
+    }
+    // Testing (testkit::raiseUnscoped, TraceDevice::raiseUnscoped): an error counted with no scope whatever the calling
+    // thread is doing, as a validation message on a driver thread or a late callback is.
+    virtual void raiseUnscoped(Incident error) = 0;
     // An encoder surface of these planes in memory the backend allocates (the trace device's; M5's testing::surfaces).
     // `ticket`: set on a refusal, what its caller passes to the surface budget's whenRoom.
     virtual std::shared_ptr<Surface> makeSurface(std::vector<PlaneDesc>, std::string label, uint64_t* ticket = nullptr) = 0;
@@ -546,10 +586,11 @@ BackendImpl& backendOf(Device&);
 size_t trackedByteWrites(Recording&);
 // Testing: credits past what a budget had charged (a core bug; a build with assertions aborts at the first).
 uint64_t budgetUnderruns(Device&);
-// A backend's reason for refusing what the calling thread asked it to make (an allocation, a texture), noted on that
-// thread before it answers false; the core takes it into the refusal's text.
-void noteRefusal(std::string why);
-std::string takeRefusal();
+// A backend's reason for refusing what the calling thread asked it to make (an allocation, a texture, a view), noted on
+// that thread before it answers false; the core takes it into the refusal's text. `memory`: the driver was out of
+// memory, which the core reports as physical (RefusalKind::Physical) where it has no kind of its own for the refusal.
+void noteRefusal(std::string why, bool memory = false);
+std::string takeRefusal(bool* memory = nullptr);
 // Testing: the readers of carried slots a frame retains (its kept slots' and its live recordings' bindings').
 size_t retainedReaders(Frame&);
 // Testing: how many credits that made room this thread has made, on any device.

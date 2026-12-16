@@ -521,6 +521,12 @@ def _lists(scene) -> SL.SceneList:
     return SL.SceneList(list(manim.mobjects), list(manim.foreground), members=members)
 
 
+def initial_lists(scene) -> SL.SceneList:
+    """The scene's lists before its timeline, as the model starts from them (the public
+    seam for a consumer outside this module)."""
+    return _lists(scene)
+
+
 def _plays(node) -> list:
     if isinstance(node, SL.Play):
         return [node]

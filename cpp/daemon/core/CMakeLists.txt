@@ -12,6 +12,9 @@ pld_library(pld_daemon_core
 
 add_executable(palladiond src/palladiond.cpp)
 target_compile_options(palladiond PRIVATE -Wall -Wextra)
+# A host that can render can build: the SDK's build (its stepped bake, the solve) runs the
+# `pld-ir` beside it, so a targeted build of palladiond also builds pld-ir.
+add_dependencies(palladiond pld-ir)
 # K9's jobs register themselves (PALLADION_DAEMON_JOBS in jobs.h): link that library
 # whole so no registration is dropped for want of a reference.
 target_link_libraries(palladiond PRIVATE pld_daemon_core "$<LINK_LIBRARY:WHOLE_ARCHIVE,pld_daemon_jobs>")

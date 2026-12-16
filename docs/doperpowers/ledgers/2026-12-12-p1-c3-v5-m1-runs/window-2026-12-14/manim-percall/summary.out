@@ -1,0 +1,11 @@
+scene                        fps passes  calls  (1) fn µs/call  fn median  (2) pass µs/call  pass µs/frame runs
+spin_10s_60                   60    602    602            47.7       46.3              55.0           55.0 5+5
+spin_60s_60                   60   3602   3602            46.5       45.8              55.3           55.3 5+5
+spin20_10s_60                 60    602  12040            40.0       39.0              43.9          878.0 5+5
+compile_heavy                 30    152    152            46.8       42.2              78.8           78.8 5+5
+form_no_dt_shift              30      0      0               -          -                 -              - 5+5
+form_no_dt_shift_unfrozen     30     92     92             4.5        4.0              10.9           10.9 5+5
+form_rotate_about             30     92     92            32.2       26.9              39.0           39.0 5+5
+form_scale_breathe            30     92     92            29.4       26.3              30.4           30.4 5+5
+form_spin_under_play          30     95     95            50.8       45.1              59.5           59.5 5+5
+one-minute load at each run's start: median 41.6, range 38.8-45.0

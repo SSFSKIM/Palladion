@@ -1,0 +1,4 @@
+case hT-write row unknown:frame-count frames rel 14 sdk 13 segs [((0, 4), (0, 3)), ((4, 14), (3, 13))]
+steps [['add', 0, 0], ['play', 0, 4], ['wait', 4, 14]]
+rel 1-1 sdk 1-1 (1 fr):
+   first BOX c 66.8px rel=[-0.247,+2.000,+1.237,+1.500] sdk=[+0.000,+2.000,+1.732,+1.500]

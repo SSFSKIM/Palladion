@@ -1,0 +1,83 @@
+== ~/c1/c3-v7-plot-reveal c96da96a54cdbc712b8f7a3adf12ad44c3a7cf3d
+[0/2] Re-checking globbed directories...
+ninja: no work to do.
+-rwxrwxr-x 1 3551752 Dec 14 13:58 ~/c1/c3-v7-plot-reveal/build/release/bin/pld-scene
+== ~/c1/c3-v7-plot-reveal-before 700b824ff537f525c9d3dd54ca5cdf0a97d77de0
+[0/2] Re-checking globbed directories...
+ninja: no work to do.
+-rwxrwxr-x 1 3534784 Dec 14 14:20 ~/c1/c3-v7-plot-reveal-before/build/release/bin/pld-scene
+palladion: started palladiond pid 4193379 (build d91bce7cf9d97f3f) at /tmp/pkksl8lg8_u/palladiond-d91bce7cf9d97f3f23da24a5e196bf09.sock, idle exit 3600 s (default)
+{"scene": "foundation_seams", "label": "head", "ok": true, "wire_bytes": 31296, "frames": 1696, "package_sha256": "e8e1995187e5d562dd36b1edfc8ffe43072776d8a2418086fdbc22b6435c037a"}
+{"scene": "expr_surface", "label": "head", "ok": true, "wire_bytes": 6376, "frames": 540, "package_sha256": "9c412226fd93d11ccb52e85483873cf47e9c178edacdd1a234c7c6a474372f4c"}
+{"scene": "vertex_form", "label": "head", "ok": true, "wire_bytes": 134976, "frames": 522, "package_sha256": "64d16072828997f521049db900aaf27a3e910c304d9520cef65fec6e11be6018"}
+{"scene": "circle_area", "label": "head", "ok": true, "wire_bytes": 6088, "frames": 331, "package_sha256": "76808c9588b50a1d1a1add26c0ad0870e82bdac272da3125d37b16fd2f86ef92"}
+{"scene": "camera_pixels", "label": "head", "ok": true, "wire_bytes": 11072, "frames": 180, "package_sha256": "63ba29fd36dde45a93b6aff5cb47dab858319ca40e89c8c1c185d4a272bb51da"}
+palladion: stopped palladiond pid 4193379 at /tmp/pkksl8lg8_u/palladiond-d91bce7cf9d97f3f23da24a5e196bf09.sock
+palladion: started palladiond pid 4193646 (build bae6c821ebeb782f) at /tmp/pkk4_z7eiwq/palladiond-bae6c821ebeb782f477f50eb14aafe2b.sock, idle exit 3600 s (default)
+{"scene": "foundation_seams", "label": "main", "ok": true, "wire_bytes": 31296, "frames": 1696, "package_sha256": "d09038a6c68ba3cecb1b3710d7663504e366458d0dee515fd1df53039a49cc26"}
+{"scene": "expr_surface", "label": "main", "ok": true, "wire_bytes": 6376, "frames": 540, "package_sha256": "769456cb0b1da2741f27226ef8cbb355202ecbbe4cf398ac15696646080b3ae6"}
+{"scene": "vertex_form", "label": "main", "ok": true, "wire_bytes": 134976, "frames": 522, "package_sha256": "008411df9b24854e1f0e312c40cc9a205791a158ba2489f4f7bd97b26f841c13"}
+{"scene": "circle_area", "label": "main", "ok": true, "wire_bytes": 6088, "frames": 331, "package_sha256": "133df563a0a38d7c75b483db2d0351ee49c00c88085cb2570f9f65663f6394a2"}
+{"scene": "camera_pixels", "label": "main", "ok": true, "wire_bytes": 11072, "frames": 180, "package_sha256": "ac83c8a4b2c8e311c8cde3e0c374500b6d70389b7f9eb82104d80e99bd3e6b64"}
+palladion: stopped palladiond pid 4193646 at /tmp/pkk4_z7eiwq/palladiond-bae6c821ebeb782f477f50eb14aafe2b.sock
+head_foundation_seams_pld-ir_s1.txt: exit 0
+head_foundation_seams_pld-ir_s8.txt: exit 0
+head_foundation_seams_pld-scene_s1.txt: exit 0
+head_foundation_seams_pld-scene_s8.txt: exit 0
+head_expr_surface_pld-ir_s1.txt: exit 0
+head_expr_surface_pld-ir_s8.txt: exit 0
+head_expr_surface_pld-scene_s1.txt: exit 0
+head_expr_surface_pld-scene_s8.txt: exit 0
+head_vertex_form_pld-ir_s1.txt: exit 0
+head_vertex_form_pld-ir_s8.txt: exit 0
+head_vertex_form_pld-scene_s1.txt: exit 0
+head_vertex_form_pld-scene_s8.txt: exit 0
+head_circle_area_pld-ir_s1.txt: exit 0
+head_circle_area_pld-ir_s8.txt: exit 0
+head_circle_area_pld-scene_s1.txt: exit 0
+head_circle_area_pld-scene_s8.txt: exit 0
+head_camera_pixels_pld-ir_s1.txt: exit 0
+head_camera_pixels_pld-ir_s8.txt: exit 0
+head_camera_pixels_pld-scene_s1.txt: exit 0
+head_camera_pixels_pld-scene_s8.txt: exit 0
+main_foundation_seams_pld-ir_s1.txt: exit 0
+main_foundation_seams_pld-ir_s8.txt: exit 0
+main_foundation_seams_pld-scene_s1.txt: exit 0
+main_foundation_seams_pld-scene_s8.txt: exit 0
+main_expr_surface_pld-ir_s1.txt: exit 0
+main_expr_surface_pld-ir_s8.txt: exit 0
+main_expr_surface_pld-scene_s1.txt: exit 0
+main_expr_surface_pld-scene_s8.txt: exit 0
+main_vertex_form_pld-ir_s1.txt: exit 0
+main_vertex_form_pld-ir_s8.txt: exit 0
+main_vertex_form_pld-scene_s1.txt: exit 0
+main_vertex_form_pld-scene_s8.txt: exit 0
+main_circle_area_pld-ir_s1.txt: exit 0
+main_circle_area_pld-ir_s8.txt: exit 0
+main_circle_area_pld-scene_s1.txt: exit 0
+main_circle_area_pld-scene_s8.txt: exit 0
+main_camera_pixels_pld-ir_s1.txt: exit 0
+main_camera_pixels_pld-ir_s8.txt: exit 0
+main_camera_pixels_pld-scene_s1.txt: exit 0
+main_camera_pixels_pld-scene_s8.txt: exit 0
+{"scene": "foundation_seams", "tool": "pld-ir", "steps": 1, "lines": {"main": 1696, "head": 1696}, "compared": 1696, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "foundation_seams", "tool": "pld-ir", "steps": 8, "lines": {"main": 1696, "head": 1696}, "compared": 1696, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "foundation_seams", "tool": "pld-scene", "steps": 1, "lines": {"main": 1696, "head": 1696}, "compared": 1696, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "foundation_seams", "tool": "pld-scene", "steps": 8, "lines": {"main": 1696, "head": 1696}, "compared": 1696, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "expr_surface", "tool": "pld-ir", "steps": 1, "lines": {"main": 540, "head": 540}, "compared": 540, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "expr_surface", "tool": "pld-ir", "steps": 8, "lines": {"main": 540, "head": 540}, "compared": 540, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "expr_surface", "tool": "pld-scene", "steps": 1, "lines": {"main": 540, "head": 540}, "compared": 540, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "expr_surface", "tool": "pld-scene", "steps": 8, "lines": {"main": 540, "head": 540}, "compared": 540, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "vertex_form", "tool": "pld-ir", "steps": 1, "lines": {"main": 522, "head": 522}, "compared": 522, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "vertex_form", "tool": "pld-ir", "steps": 8, "lines": {"main": 522, "head": 522}, "compared": 522, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "vertex_form", "tool": "pld-scene", "steps": 1, "lines": {"main": 522, "head": 522}, "compared": 522, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "vertex_form", "tool": "pld-scene", "steps": 8, "lines": {"main": 522, "head": 522}, "compared": 522, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "circle_area", "tool": "pld-ir", "steps": 1, "lines": {"main": 331, "head": 331}, "compared": 331, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "circle_area", "tool": "pld-ir", "steps": 8, "lines": {"main": 331, "head": 331}, "compared": 331, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "circle_area", "tool": "pld-scene", "steps": 1, "lines": {"main": 331, "head": 331}, "compared": 331, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "circle_area", "tool": "pld-scene", "steps": 8, "lines": {"main": 331, "head": 331}, "compared": 331, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "camera_pixels", "tool": "pld-ir", "steps": 1, "lines": {"main": 180, "head": 180}, "compared": 180, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "camera_pixels", "tool": "pld-ir", "steps": 8, "lines": {"main": 180, "head": 180}, "compared": 180, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "camera_pixels", "tool": "pld-scene", "steps": 1, "lines": {"main": 180, "head": 180}, "compared": 180, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "camera_pixels", "tool": "pld-scene", "steps": 8, "lines": {"main": 180, "head": 180}, "compared": 180, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"left": "main", "right": "head", "fields_compared": {"pld-ir": ["frame", "view", "tier1", "overlay", "snapshot"], "pld-scene": ["frame", "sections_digest"]}, "differing_lines": 0}

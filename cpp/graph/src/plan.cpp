@@ -140,7 +140,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
          (t.kind == gpu::SlotKind::Texture ? "texture fmt " + std::to_string(std::uint32_t(t.format)) + " usage " +
                                                   std::to_string(t.usage) + " samples " + std::to_string(t.samples)
                                             : std::string("bytes mem ") + std::to_string(std::uint32_t(t.memory))) +
-         "\n";
+         (t.lifetime_local ? " lifetime-local" : "") + "\n";
   }
   for (std::size_t i = 0; i < f.passes.size(); ++i) {
     const PassTemplate& p = f.passes[i];
@@ -631,7 +631,8 @@ std::string Plan::print() const {
     const PlanProduct& p = products[i];
     o += "product " + std::to_string(i) + " node " + std::to_string(p.node) + (p.port == Port::Ids ? " ids" : " main") +
          " form " + p.form + " " + storage_name(p.storage) + " reads " + std::to_string(p.reads) +
-         (p.root ? " root" : "") + (p.offset_read ? " offset-read" : "") + (p.place_read ? " place-read" : "") + "\n";
+         (p.root ? " root" : "") + (p.offset_read ? " offset-read" : "") + (p.place_read ? " place-read" : "") +
+         (p.recyclable ? " recyclable" : "") + "\n";
   }
   for (std::size_t i = 0; i < chains.size(); ++i) {
     o += "chain " + std::to_string(i) + " " + chains[i].id + " nodes";
@@ -1137,6 +1138,14 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         (with_ids ? pn.ids_fragments : pn.fragments).push_back(std::move(f));
       }
     }
+  }
+  // A main product a member declares recyclable is marked (Fragment::recyclable), with or without its ids.
+  for (std::uint32_t i = 0; i < N; ++i) {
+    const PlanNode& pn = P.nodes[i];
+    bool any = false;
+    for (const Fragment& f : pn.fragments) any |= f.recyclable;
+    for (const Fragment& f : pn.ids_fragments) any |= f.recyclable;
+    if (any) P.products[*pn.main].recyclable = true;
   }
   for (PlanChain& c : P.chains) {
     const FusedForm* F = nullptr;

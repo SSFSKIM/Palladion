@@ -20,6 +20,7 @@ import math
 import operator
 import re
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 import numpy as np
@@ -34,6 +35,15 @@ P = fb.PropertyId
 # The join of each `Scene.compiling()` running now, called with (parent, child) before
 # `Node.add` links them: a transaction saves a child that enters a tree it holds.
 _JOINS: list[Callable] = []
+
+_ANY = 0  # how many stepped bake calls are active in any thread: a hint read before `_STEPPING`
+_STEPPING: ContextVar = ContextVar("palladion_node_stepping", default=None)
+"""The stepped bake's call in progress, set only by the bake, by a token, beside
+`mobject.stepping.CALL` (C3's M1, section 4.1); None outside one. Inside it a node's properties are reached through
+`Node.current`: a property read or write, and `Node.base`, reach the node behind the frame
+and are refused by name (`call.reached(node, name, verb)`). Outside, each reads `_ANY` (the
+bake's count of active calls, kept under a lock) first: zero is one global load; above zero, a
+hint only, so an access in a thread outside the call still takes the full `_STEPPING` check."""
 
 
 class FromCurrent:
@@ -83,6 +93,8 @@ class Prop:
     def __get__(self, node, owner=None):
         if node is None:
             return self
+        if _ANY and (call := _STEPPING.get()) is not None:
+            call.reached(node, self.name, "reads")
         if any(c.prop is self for c in node._clips):
             return Tracked(node, self)
         # An unset property reads as the value the evaluator gives it (UNSET);
@@ -93,6 +105,8 @@ class Prop:
         return v[0] if self.components == 1 else Components(v)
 
     def __set__(self, node, value):
+        if _ANY and (call := _STEPPING.get()) is not None:
+            call.reached(node, self.name, "writes")
         node._props[self.pid] = coerce(value, self.components, f"{type(node).__name__}.{self.name}")
 
 
@@ -467,12 +481,25 @@ class Node:
 
     def base(self, prop: str):
         """The value authored for `prop` (a constant, an Expr, FROM_CURRENT), or its unset
-        value when none was: never evaluated, whatever clips animate it."""
+        value when none was: never evaluated, whatever clips animate it. Inside a stepped
+        bake's call (`_STEPPING`), refused by name: the frame's value is `current`'s."""
+        if _ANY and (call := _STEPPING.get()) is not None:
+            call.reached(self, prop, "reads the base of")
         p = self._prop(prop)
         v = self._props.get(p.pid, UNSET[p.pid])
         if isinstance(v, FromCurrent):
             return v
         return v[0] if p.components == 1 else Components(v)
+
+    def current(self, prop: str):
+        """`prop` as the object has it now: inside a stepped bake's call (`_STEPPING`), the
+        frame's value as the call serves it, the call's own edits aside; outside one, `base`.
+        Read only by the SDK's state primitives and the lowering's checks (C3's M1 section
+        4.1)."""
+        call = _STEPPING.get() if _ANY else None
+        if call is None:
+            return self.base(prop)
+        return call.current(self, prop)
 
     # -- what was authored, as stored (for the SDK: C3 reads the core through these) ----
     def stored(self, prop: str):
@@ -1257,8 +1284,12 @@ class LayoutPose:
 
 
 class Surface(Node):
-    """A lit surface: `fn(u, v) -> (x, y, z)` traced to ExprIR over a grid, or a
-    mesh (positions n x 3, indices m x 3) as a resource."""
+    """A lit surface: `fn(u, v) -> (x, y, z)` traced to ExprIR over a grid of `samples`
+    (grid vertices along u and along v, at least 2 each way: `samples - 1` faces, which is
+    what Manim's `Surface(resolution=)` and the SDK's `ParametricSurface(resolution=)`
+    count), or a mesh (positions n x 3, indices m x 3) as a resource. `resolution=` is
+    taken as `samples=` with a warning (SURFACE_RESOLUTION_KEYWORD): that name counts faces
+    everywhere else."""
 
     KIND = fb.NodeKind.Surface
     base_color = Prop(P.BaseColor, 3)
@@ -1267,7 +1298,13 @@ class Surface(Node):
     emission = Prop(P.Emission, 3)
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
-                 resolution=(32, 32), positions=None, indices=None, double_sided: bool = False, **kw):
+                 samples=None, positions=None, indices=None, double_sided: bool = False, resolution=None, **kw):
+        if resolution is not None:
+            if samples is not None:
+                raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
+                                "old name")
+            samples = resolution
+            _warn_resolution_keyword(f"Surface(resolution={resolution!r})")
         super().__init__(*children, **kw)
         self.double_sided = bool(double_sided)
         if fn is not None:
@@ -1276,11 +1313,74 @@ class Surface(Node):
                 raise ValueError("a surface has 3 components")
             self.u_range = (float(u_range[0]), float(u_range[1]))
             self.v_range = (float(v_range[0]), float(v_range[1]))
-            self.resolution = (int(resolution[0]), int(resolution[1]))
+            self.samples = surface_counts((32, 32) if samples is None else samples, 2, "samples")
             self.mesh = None
         else:
             self.mesh = (_array(positions, np.float64, "positions").reshape(-1),
                          _array(indices, np.uint32, "indices").reshape(-1))
+
+    @property
+    def resolution(self) -> tuple[int, int]:
+        """The old name of `samples`, read and written as it, with the warning on a write."""
+        return self.samples
+
+    @resolution.setter
+    def resolution(self, value) -> None:
+        written = f"surface.resolution = {value!r}"
+        _warn_resolution_keyword(written)
+        self.samples = surface_counts(value, 2, "samples", written=written)
+
+
+class SurfaceKeywordWarning(UserWarning):
+    """SURFACE_RESOLUTION_KEYWORD (a registered warning code, cpp/ir/diagnostics/), at the
+    author's line."""
+
+    def __init__(self, message: str):
+        self.code = "SURFACE_RESOLUTION_KEYWORD"
+        super().__init__(f"{self.code}: {message}")
+
+
+def _warn_resolution_keyword(written: str) -> None:
+    import warnings
+
+    from palladion.ir.diagnostics import registry
+
+    file, line = call_site()
+    fix = registry()["SURFACE_RESOLUTION_KEYWORD"].fix
+    warnings.warn_explicit(SurfaceKeywordWarning(
+        f"{written} on the core node counts samples (grid vertices), not Manim's faces. "
+        f"Fix: {fix}"), SurfaceKeywordWarning, file, line)
+
+
+def surface_counts(value, least: int, keyword: str, *, written: str | None = None) -> tuple[int, int]:
+    """`value` (a whole number, or a pair of them: along u, along v) as two counts of at least
+    `least`, else SURFACE_RESOLUTION_INVALID at the author's line, naming `keyword` as
+    `written` (the call as the author wrote it) has it."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    written = written or f"Surface({keyword}={value!r})"
+    unit = "faces" if least == 1 else "samples"
+    pair = (value, value) if isinstance(value, (int, np.integer)) and not isinstance(value, bool) else value
+    try:
+        nu, nv = pair
+    except (TypeError, ValueError):
+        nu = nv = None
+    for n in (nu, nv):
+        if isinstance(n, bool) or not isinstance(n, (int, np.integer)):
+            file, line = call_site()
+            raise DiagnosticError("SURFACE_RESOLUTION_INVALID", f"{written}: {keyword} is a whole number of {unit}, "
+                                  f"or a pair of them along u and v, not {value!r}.", file, line)
+    short = [(name, int(n)) for name, n in (("u", nu), ("v", nv)) if n < least]
+    if short:  # the count it names raises every short one, so it builds as written
+        file, line = call_site()
+        fixed = tuple(max(int(n), least) for n in (nu, nv))
+        where = " and ".join(f"{n} {unit} along {name}" for name, n in short)
+        manim = (" Manim's Surface draws nothing with no face along a direction, and here a surface has at "
+                 "least one each way: give it one, or leave the surface out of the scene."
+                 if least == 1 and any(n == 0 for _, n in short) else "")
+        raise DiagnosticError("SURFACE_RESOLUTION_INVALID", f"{written}: {where}, and a surface has at least "
+                              f"{least} each way: write {keyword}=({fixed[0]}, {fixed[1]}).{manim}", file, line)
+    return int(nu), int(nv)
 
 
 class Camera(Node):
@@ -1320,5 +1420,6 @@ def _text(source) -> str:
 
 
 __all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
-           "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface", "Camera",
+           "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
+           "SurfaceKeywordWarning", "Camera",
            "Light", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]

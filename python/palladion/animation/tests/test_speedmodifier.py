@@ -46,12 +46,20 @@ def test_the_held_animation_is_its_own_and_the_authors_is_unchanged() -> None:
     assert cs.mobjects == r.mobjects
 
 
-def test_add_updater_is_refused_naming_the_step_forms() -> None:
+def test_add_updater_is_refused_and_its_remedy_builds() -> None:
     """Manim's `ChangeSpeed.add_updater` wraps an updater that takes `dt` so it gets the
-    remapped step while a ChangeSpeed plays: a time-step updater, which this base has no
-    form for (C3 AD13's step clip and stepped bake)."""
-    with pytest.raises(NotImplementedError, match=r"ChangeSpeed\.add_updater.*dt.*AD13"):
+    remapped step while a ChangeSpeed plays; no step is rescaled here, and the remedy, the
+    plain `add_updater`, steps by the frame time."""
+    with pytest.raises(NotImplementedError, match=r"^ChangeSpeed\.add_updater .*\(`dt`\).* rescales no updater's "
+                                                  r"step\. Attach it with mobject\.add_updater\(update_function\), "
+                                                  r"which steps it by the scene's frame time\.$"):
         ChangeSpeed.add_updater(Square(), lambda m, dt: m.shift((dt, 0, 0)))
+    c, sq = Circle(), Square()
+    sq.add_updater(lambda m, dt: m.shift((dt, 0, 0)))
+    s = Scene()
+    s.add(c, sq)
+    s.timeline = Sequential(ChangeSpeed(Rotate(c, run_time=1.0), speedinfo={0.0: 1.0, 1.0: 2.0}))
+    s.to_wire()
 
 
 def test_a_group_holding_a_succession_is_the_kernels_refusal() -> None:

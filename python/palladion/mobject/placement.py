@@ -19,6 +19,8 @@ comparisons, so a read of reactive geometry stays an expression.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import reduce
 
 import numpy as np
@@ -30,8 +32,40 @@ from palladion.theme.default import current_theme
 from . import manim_math as mm
 from .frame import add, affine_vector, matmul3, mul
 from .membership import member_read, owner_of, scene_affine, scene_linear, to_scene
+from . import stepping as _stepping
+from .stepping import CALL
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      split_constant, static)
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
+# Set while a placement follows something at each instant: under `always`, or where what it
+# places against varies (a `.live` view's box, a point that follows a value). There a handle
+# whose own box follows a value (a number that follows one, `tex/numbers.py`) answers its own
+# reads at each instant, as Manim's updater re-reads it each frame; a placement against what
+# stands still reads that box as it stands now.
+OWN_READS_LIVE: ContextVar = ContextVar("palladion_own_reads_live", default=False)
+
+
+def _varies(target) -> bool:
+    """Whether a target point (or one coordinate) holds an expression that varies."""
+    comps = target.flat if isinstance(target, np.ndarray) else target if isinstance(target, (list, tuple)) else (target,)
+    return any(is_expr(c) and is_expr(fold(c)) for c in comps)
+
+
+@contextmanager
+def _own_reads_against(target):
+    """The receiver's own reads in a placement against `target`: at each instant where the
+    target varies (`OWN_READS_LIVE`)."""
+    if OWN_READS_LIVE.get() or not _varies(target):
+        yield
+        return
+    token = OWN_READS_LIVE.set(True)
+    try:
+        yield
+    finally:
+        OWN_READS_LIVE.reset(token)
 
 
 def plain_scale(scale):
@@ -190,6 +224,8 @@ class Placement:
         None where no member is a view (the points are read)."""
         from .handle import is_view
 
+        if _IN_CALL and (call := CALL.get()) is not None:  # a baked call: each carrier's box as the call has it
+            return call.boxes(self, "anchor" if self._BOUNDARY_ANCHORS else "points"), None
         if is_view(self):
             return None, None
         anchors = bool(self._BOUNDARY_ANCHORS)
@@ -326,6 +362,8 @@ class Placement:
         return rv
 
     def _reduced(self, take_min: bool, dim: int) -> Lin:
+        if _IN_CALL and (call := CALL.get()) is not None:
+            return call.reduced(self, take_min, dim)
         v = self._reduce_across_dimension(take_min, dim)
         return Lin(0.0) if v is None else v
 
@@ -416,7 +454,9 @@ class Placement:
 
     # -- base edits (the `place` family) -------------------------------------------------
     def shift(self, *vectors) -> Placement:
-        _guard_family(self)
+        call = CALL.get() if _IN_CALL else None
+        if call is None:
+            _guard_family(self)
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
         from .typeset import refuse_bent_glyph_edit
 
@@ -424,7 +464,10 @@ class Placement:
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves
         for m in carriers:
-            m._shift_own(m._shift_in(total))
+            if call is not None:  # journalled in the scene's coordinates, once per carrier
+                call.shift(m, total)
+            else:
+                m._shift_own(m._shift_in(total))
         return self
 
     def _shift_in(self, v):
@@ -449,7 +492,9 @@ class Placement:
     def apply_points_function_about_point(self, func, about_point=None, about_edge=None, *, linear=None):
         """Applies `func` (of an n×3 array of points) about a point to the family's points.
         `linear` is its constant 3×3 linear part, which carries an expression translation."""
-        _guard_family(self)
+        call = CALL.get() if _IN_CALL else None
+        if call is None:
+            _guard_family(self)
         if about_point is None:
             if about_edge is None:
                 about_edge = C.ORIGIN
@@ -465,7 +510,10 @@ class Placement:
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves
         for m in carriers:
-            m._affine_own(*m._affine_in(func, L, about))
+            if call is not None:  # journalled in the scene's coordinates, once per carrier
+                call.affine(m, func, L, about)
+            else:
+                m._affine_own(*m._affine_in(func, L, about))
         return self
 
     @plain_scale
@@ -478,9 +526,20 @@ class Placement:
         return self.rotate(angle, axis, about_point=C.ORIGIN)
 
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None) -> Placement:
-        rot_matrix = mm.rotation_matrix(_linear_number(angle, "rotate"), _direction(axis))
-        return self.apply_points_function_about_point(lambda points: np.dot(points, rot_matrix.T), about_point,
-                                                      about_edge, linear=rot_matrix)
+        a, axis_ = _linear_number(angle, "rotate"), _direction(axis)
+        rot_matrix = mm.rotation_matrix(a, axis_)
+        call = CALL.get() if _IN_CALL else None
+        if call is None:
+            return self.apply_points_function_about_point(lambda points: np.dot(points, rot_matrix.T), about_point,
+                                                          about_edge, linear=rot_matrix)
+        if abs(axis_[0]) > 1e-9 or abs(axis_[1]) > 1e-9 or axis_[2] == 0:  # the journal turns about OUT
+            call.refuse_edit(self, "the turn out of the plane")
+        call.turning.append(a if axis_[2] > 0 else -a)  # the signed angle, as `.animate`'s record keeps it
+        try:
+            return self.apply_points_function_about_point(lambda points: np.dot(points, rot_matrix.T), about_point,
+                                                          about_edge, linear=rot_matrix)
+        finally:
+            call.turning.pop()
 
     def flip(self, axis=C.UP, *, about_point=None, about_edge=None) -> Placement:
         return self.rotate(C.TAU / 2, axis, about_point=about_point, about_edge=about_edge)
@@ -552,7 +611,8 @@ class Placement:
             aligner = self[index_of_submobject_to_align]
         else:
             aligner = self
-        point_to_align = aligner.get_critical_point(np_aligned_edge - np_direction)
+        with _own_reads_against(target_point):
+            point_to_align = aligner.get_critical_point(np_aligned_edge - np_direction)
         # Componentwise, so an expression buff adds nothing along a direction or mask of 0 (no depth from a
         # horizontal move): `mul` keeps 0 * x = 0
         d, mask = target_point - point_to_align, np.broadcast_to(np.asarray(coor_mask), (3,))  # as numpy broadcasts
@@ -593,7 +653,8 @@ class Placement:
         return self.rescale_to_fit(depth, 2, stretch=True, **kwargs)
 
     def set_coord(self, value, dim: int, direction=C.ORIGIN) -> Placement:
-        curr = self.get_coord(dim, direction)
+        with _own_reads_against(value if dim != 2 else None):  # a number's box is planar: its depth reads nothing live
+            curr = self.get_coord(dim, direction)
         shift_vect = [0.0, 0.0, 0.0]
         shift_vect[dim] = fold(value - curr)
         self.shift(point(shift_vect))
@@ -620,7 +681,8 @@ class Placement:
             target = point_or_mobject.get_critical_point(aligned_edge)
         else:
             target = as_point(point_or_mobject, "move_to")
-        point_to_align = self.get_critical_point(aligned_edge)
+        with _own_reads_against(target):
+            point_to_align = self.get_critical_point(aligned_edge)
         self.shift((target - point_to_align) * np.asarray(coor_mask))
         return self
 
@@ -1015,6 +1077,14 @@ _EXPRESSION_PATH = ("build the path from expressions on an expression path (C3 A
                     "and apply_matrix take expressions; or animate the change on the timeline")
 
 
+def _refuse_animated(v) -> None:
+    """In a baked call, a factor or an angle that is an expression (`v`) is a value the call read
+    and the source did not serve: that read's refusal (`Call.check_unserved`), naming it. Its
+    callers read `_IN_CALL` first."""
+    if (call := CALL.get()) is not None and call.unserved is not None:
+        call.refuse(call.unserved)
+
+
 def _linear_number(v, what: str) -> float:
     """A factor or an angle of a base edit that must be a number: an expression there
     makes the points vary, which only an expression path (AD6) holds."""
@@ -1022,6 +1092,8 @@ def _linear_number(v, what: str) -> float:
     if isinstance(v, (int, float, np.integer, np.floating)):
         return float(v)
     if is_expr(v):
+        if _IN_CALL:
+            _refuse_animated(v)
         turn = (" (a turn by an expression is `apply_matrix([[cos(a), -sin(a)], [sin(a), cos(a)]], about_point=...)` "
                 "there, which leaves the sheen direction as it is)") if what == "rotate" else ""
         raise TypeError(f"{what} by an expression ({v._shown()}) makes the points vary: {_EXPRESSION_PATH}{turn}")
@@ -1044,6 +1116,8 @@ def _linear_factor(handle, v, what: str):
     is an expression path (whose points are then polynomial in its leaves)."""
     v = fold(v)
     if is_expr(v) and not v.has_param and not v.has_loop:
+        if _IN_CALL:
+            _refuse_animated(v)
         _expression_carriers(handle, what, v)
         return v
     return _linear_number(v, what)

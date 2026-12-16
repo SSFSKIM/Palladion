@@ -15,6 +15,8 @@ The first rule a call matches, with a count left, is spent on it (under a lock: 
              it); the link fails as with "255"
   "capture-drop+signal"  the same, and the driver is sent SIGTERM
   "delay"    the call waits a few seconds, then goes on
+  "prompt"   (ssh) the machine asks for a second factor from this call on: the call makes <host>.prompt
+             (fake_remote/ssh), so it and every later login is refused
 """
 import fcntl
 import json

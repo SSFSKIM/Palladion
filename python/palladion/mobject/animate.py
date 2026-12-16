@@ -61,9 +61,15 @@ from palladion.timeline.animation import Animation, Change, _length
 from .frame import add, affine_vector
 from . import constant_points as CP
 from . import manim_math as mm
+from . import stepping as _stepping
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward
+from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
 
 # The order of a chain's edits across its views: each recorded operation ends with the next
 # number, so a member's edit is placed after the owner's edits written before it
@@ -73,7 +79,7 @@ _SEQ = itertools.count()
 # Manim's methods that change a collection's members or their order.
 FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "shuffle", "submobjects",
                   "add_background_rectangle")
-ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key")
+ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key", "suspend_mobject_updating")
 # A handle's own bookkeeping, which a view sets itself or shares as it is (every other attribute
 # has its handles rebound to the chain's views, `_Views._make`). A typeset's own paint (`_own_paint`)
 # is copied once: the chain's own record, whose later edits the real one's does not follow.
@@ -288,6 +294,8 @@ class AnimationBuilder(Animation):
             self.lag_ratio = kwargs["lag_ratio"]
         if "key" in kwargs:
             self.key = kwargs["key"]
+        if "suspend_mobject_updating" in kwargs:  # Manim's builder sets each argument on the animation it builds
+            self.suspend_mobject_updating = kwargs["suspend_mobject_updating"]
         return self
 
     def __getattr__(self, name: str):
@@ -1659,6 +1667,32 @@ class _LiveView(_View):
     _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
     put_start_and_end_on = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
 
+    # `.live`'s reads of the engine, refused in a stepped bake's call when they run: a view made
+    # before the call (a saved `m.live.get_center`) reads the source alone, around the call's edits
+    def _in_call(self) -> None:
+        if _IN_CALL and not self._vs.captured and (call := _stepping.CALL.get()) is not None:
+            call.refuse_live(self._real)
+
+    def _box(self, *args, **kwargs):
+        self._in_call()
+        return _View._box(self, *args, **kwargs)
+
+    def _turned_box(self, *args, **kwargs):
+        self._in_call()
+        return _View._turned_box(self, *args, **kwargs)
+
+    def _scene_groups(self, *args, **kwargs):
+        self._in_call()
+        return _View._scene_groups(self, *args, **kwargs)
+
+    def _get_paint(self, *args, **kwargs):
+        self._in_call()
+        return _View._get_paint(self, *args, **kwargs)
+
+    def _get_tracked(self, *args, **kwargs):
+        self._in_call()
+        return _View._get_tracked(self, *args, **kwargs)
+
     def _set_paint(self, name: str, value) -> None:
         self._refuse()
 
@@ -1809,7 +1843,8 @@ class Always:
     once, now, on `a` as a base edit, with each handle among its arguments read live
     (`b.live`), so `a` follows `b` at every instant. `a`'s own reads are its base: it
     keeps the offset from `b` that the method gives its base shape (Manim's updater
-    re-reads `a` each frame, which differs only if something else also changes `a`)."""
+    re-reads `a` each frame, which differs only if something else also changes `a`),
+    except a box that follows a value, which is read at each instant (`OWN_READS_LIVE`)."""
 
     def __init__(self, handle):
         self._handle = handle
@@ -1821,7 +1856,11 @@ class Always:
         views = _Views(captured=False)
 
         def update(*args, **kwargs):
-            method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
+            token = OWN_READS_LIVE.set(True)  # a box that follows a value is read at each instant here
+            try:
+                method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
+            finally:
+                OWN_READS_LIVE.reset(token)
             return self
 
         return update
@@ -1839,4 +1878,4 @@ def _fmt(components) -> str:
     return "(" + ", ".join(f"{c:g}" for c in components) + ")"
 
 
-__all__ = ["AnimationBuilder", "Always", "FAMILY_METHODS", "at_start", "live"]
+__all__ = ["AnimationBuilder", "Always", "OWN_READS_LIVE", "FAMILY_METHODS", "at_start", "live"]

@@ -1,0 +1,25 @@
+# The repository's pytest testpaths exclude perf/. Check evidence handling with
+# CPU fixtures and software decoding; neither GPU nor external corpus is needed.
+[[job]]
+name = "unit"
+hosts = ["linux"]
+needs = ["build"]
+groups = ["premerge"]
+run = "time python3 -B -m pytest -q perf/c11"
+
+# Opt-in. Book one host and one job at a time. The same clean pin must have
+# passed the validated job on that device before the timed job may start.
+[[job]]
+name = "c11-revision-check"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = "python3 perf/c11/pilot.py"
+timeout = 30
+
+[[job]]
+name = "c11-revision-time"
+hosts = ["mac", "l4"]
+needs = ["build"]
+timed = true
+run = "tools/measure --quiet-gpu python3 perf/c11/pilot.py"
+timeout = 45

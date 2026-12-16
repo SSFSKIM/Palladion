@@ -70,6 +70,11 @@ from palladion import expr as X
 from palladion import rate as _rate
 from palladion.core import Group, Node
 from palladion.ir.schema_fb import ExprOp, PropertyId
+from palladion.mobject import stepping as _stepping  # a leaf: it imports nothing from palladion
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
 
 VIEW_TYPE = "View"
 
@@ -366,6 +371,8 @@ def set_frame(scene, center=None, height: float | None = None) -> None:
     One of the camera's calls: what it stores is marked as the camera's."""
     from palladion.mobject.values import fold
 
+    if _IN_CALL and (call := _stepping.CALL.get()) is not None:  # a baked call or a Do: refused before the frame changes
+        call.refuse_camera()
     g = view_group(scene)
     c, h = frame_of(scene)  # refuses a group something else wrote
     k = frame_height(scene) / h if height is None else _magnification(scene, float(height))
@@ -401,8 +408,8 @@ def frame_of(scene) -> tuple[tuple, float]:
     if g is None:
         return (0.0, 0.0), frame_height(scene)
     _camera_only(scene, g)
-    k = float(g.base("scale")[0])
-    t = g.base("translation")
+    k = float(g.current("scale")[0])  # the frame's, in a baked call
+    t = g.current("translation")
     if _followed(g):
         return (fold(t[0].args[1]), fold(t[1].args[1])), frame_height(scene) / k
     return (-float(t[0]) / k, -float(t[1]) / k), frame_height(scene) / k
@@ -411,7 +418,7 @@ def frame_of(scene) -> tuple[tuple, float]:
 def _followed(g: Node) -> bool:
     """Whether the group's translation is `set_frame`'s followed centre, coupled to the
     zoom (`_coupled`)."""
-    t = g.base("translation")
+    t = g.current("translation")
     neg = -g.read("scale", 0)
     return all(isinstance(x, X.Expr) and x.op == ExprOp.Mul and x.args[0] is neg for x in t[:2])
 

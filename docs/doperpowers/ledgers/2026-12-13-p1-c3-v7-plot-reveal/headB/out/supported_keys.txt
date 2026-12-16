@@ -1,0 +1,32 @@
+Frame reads on examples/SUPPORTED for the thirtieth landing (C3 V7 head B), on palladion-cpu, 2026-12-14.
+`pld-ir keys` and `pld-scene keys` at 1 and 8 shutter steps over each package's own frames (foundation_seams 1696,
+expr_surface 540, vertex_form 522, circle_area 331, camera_pixels 180), compared line by line on every per-frame field
+but the frame key: pld-ir's frame, view, tier1, overlay and snapshot; pld-scene's frame and sections_digest. The frame
+key (ir::frame_key, a hash of the view, tier1 and overlay hashes alone) is counted beside them; it differed exactly
+where they did. Each wire is built into a package through a palladiond (its typeset and layout stages), as
+path_reveal.py does, under a runtime directory of the run's own: a wire alone has no typesetting on the MathTex scenes.
+Scripts: scripts/keys/ (pkg.py compiles and packages, keys_cmp.py keys and compares; keys_job.sh ran (a),
+keys_c2.sh the comparison (c) rests on).
+
+(a) c96da96a5 (head B, schema 32) against main 700b824ff (schema 31), 14:31:05Z to 14:31:10Z, start-load 20.36
+(out/keys/keys-a.log). Each tree compiles the five wires with its own SDK and pld-measure, the scene's own scene.py
+standing as the script Python was started on, packages them through its own palladiond and keys them with its own
+pld-ir and pld-scene. 0 differing lines in every scene, at both step counts, with both tools.
+
+(c) The thirtieth landing's composite (c96da96a5 merged with stage C, b10b93c8c; a local merge, never pushed), its
+five wires compiled on the MacBook, packaged and keyed with c96da96a5's tools, against 700b824ff's five wires compiled
+on the same MacBook with the same pld-measure, packaged and keyed with 700b824ff's tools; 14:32:01Z to 14:32:06Z,
+start-load 17.07 (out/keys/keys-c2.log, its second comparison). 0 differing lines in every scene, at both step
+counts, with both tools: stage C's wire changes in vertex_form, circle_area and camera_pixels (B′'s paint_rank, the
+model arm) change no frame.
+
+Compared first against (a)'s host-compiled main wires instead, the composite differed in 10942 of the 13076 lines
+(foundation_seams, expr_surface and camera_pixels at every frame; circle_area at 319 frames at 1 step and 320 at 8;
+vertex_form at none). 700b824ff's own MacBook-compiled wires differ from its host-compiled ones in the same 10942
+lines (out/keys/keys-c2.log, its first comparison): the two builder hosts compile four of the five wires to different
+bytes (foundation_seams 7 bytes, expr_surface 4, circle_area 5; camera_pixels is 11072 bytes on the host and 11200
+on the MacBook; vertex_form is equal). Main's diagnosis: not a defect. A fresh macOS pld-measure gives the Linux
+glyph bytes; the difference is six f64 math-library calls that differ by 1 to 4 ulp between the two hosts (tan in
+geometry/arc.py:347's handle factor, cos and arctan2 in mobject/manim_math.py, np.linalg.norm in the examples'
+facing() helpers), and camera_pixels' 128 bytes are only the Provenance script name. A before/after keys comparison
+therefore compiles both sides on one host, or carries one wire across.

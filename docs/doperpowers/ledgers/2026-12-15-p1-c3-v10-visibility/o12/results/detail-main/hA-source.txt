@@ -1,0 +1,5 @@
+case hA-source row equal frames rel 30 sdk 30 segs [((0, 30), (0, 30))]
+steps [['add', 0, 0], ['play', 0, 10], ['play', 10, 20], ['wait', 20, 30]]
+rel 10-19 sdk 10-19 (10 fr):
+   first BOX a 810.0px rel=[+3.000,+1.000,+2.000,+2.000] sdk=[-3.000,+1.000,+2.000,+2.000]
+   last  BOX a 8.7px rel=[+0.030,+1.983,+1.720,+1.494] sdk=[-0.034,+1.989,+1.735,+1.506]

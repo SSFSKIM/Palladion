@@ -63,7 +63,7 @@ def ripple(s, a):
 scene = Scene(fps=60)
 
 surface = ParametricSurface(lambda u, v: ripple(u * RADIUS, v * 2 * math.pi), u_range=(0.0, 1.0),
-                            v_range=(0.0, 1.0), resolution=(64, 96), color="#3c8fd8", metalness=0.05,
+                            v_range=(0.0, 1.0), resolution=(63, 95), color="#3c8fd8", metalness=0.05,
                             roughness=0.3, key="ripple")
 surface.node.double_sided = True
 
