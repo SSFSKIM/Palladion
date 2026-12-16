@@ -68,6 +68,9 @@ namespace {
 
 constexpr uint32_t kQueriesPerList = 64;  // timestamps a list may write
 
+// A driver call refused for want of memory (device or host): physical, as the core reports it (noteRefusal).
+bool outOfMemory(VkResult r) { return r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY; }
+
 // A VkResult by name, for the loss line (gpu.h, kDeviceLostExit).
 const char* vkResultName(VkResult r) {
     switch (r) {
@@ -1483,7 +1486,8 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
         if (vr == VK_ERROR_DEVICE_LOST) lostOnError(vr, 0, "a texture view's creation failed");
         if (vr != VK_SUCCESS) {  // refused before any descriptor names it: the image and its own memory undone
             t.view = VK_NULL_HANDLE;  // never the failed call's output
-            noteRefusal(std::string("its view (vkCreateImageView returned ") + vkResultName(vr) + ")");
+            noteRefusal(std::string("its view (vkCreateImageView returned ") + vkResultName(vr) + ")",
+                        outOfMemory(vr));
             countDriver(DriverOp::Released, DriverClass::TextureView);  // the view counted made above, never made
             undoMade(t);
             return false;
@@ -1650,7 +1654,8 @@ VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
     if (vr != VK_SUCCESS) {
         countDriver(DriverOp::Released, DriverClass::TextureView);  // the view counted made above, never made
         noteRefusal("the view of level " + std::to_string(level) + ", layer " + std::to_string(layer) +
-                    " it renders to (vkCreateImageView returned " + vkResultName(vr) + ")");
+                        " it renders to (vkCreateImageView returned " + vkResultName(vr) + ")",
+                    outOfMemory(vr));
         return VK_NULL_HANDLE;  // never the failed call's output
     }
     VkImageView kept;

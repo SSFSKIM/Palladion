@@ -1133,7 +1133,9 @@ public:
     void setPending(uint32_t s, bool v) { pending_[s].store(v, std::memory_order_release); }
     // A refusal on a recording thread: the one place it takes the device's lock (the caller broke a rule, or memory
     // was refused), held for bookkeeping only, never across a backend call or a hook.
-    void refuseOnRecorder(std::string why, bool counted, LayerRule rule = LayerRule::Pass);
+    // kind: what refusalKind() answers, when this is the recording's first refusal (None: Other).
+    void refuseOnRecorder(std::string why, bool counted, LayerRule rule = LayerRule::Pass,
+                          RefusalKind kind = RefusalKind::None);
     // An incident counted against it (Incident, scope Recording), delivered with its next segment or its onDone.
     void countIncident(Incident e);
     void countError(LayerRule rule, const std::string& what);
@@ -2654,10 +2656,11 @@ bool RecordingImpl::settled(uint32_t segment) const {
 
 RecordingState RecordingImpl::state() const { return state_.load(std::memory_order_acquire); }
 
-void RecordingImpl::refuseOnRecorder(std::string why, bool counted, LayerRule rule) {
+void RecordingImpl::refuseOnRecorder(std::string why, bool counted, LayerRule rule, RefusalKind kind) {
     Deferred d;
     {
         DeviceLock l(dev->m_);
+        if (state() != RecordingState::Refused && refusalKind_ == RefusalKind::None) refusalKind_ = kind;
         if (counted) refuse(std::move(why), d, rule);
         else refuseMemory(std::move(why), d);
     }
@@ -3323,9 +3326,13 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
         po.suspending = suspending, po.resuming = resuming;
         (void)takeRefusal();  // none left from an earlier call on this thread
         nat->open(po);
-        if (std::string why = takeRefusal(); !why.empty()) {  // the pass is not begun: nothing more is recorded
+        bool memory = false;
+        if (std::string why = takeRefusal(&memory); !why.empty()) {  // the pass is not begun: nothing more is recorded
+            // A driver out of memory (an attachment view) is physical, as at the texture's placement: no growth
+            // answers it, and it carries no shortfall.
+            if (memory) why += ": physical memory, which no growth answers";
             r.refuseOnRecorder(std::string(call) + ": pass " + r.passName(pass) + ": refused by the device: " + why,
-                               false);
+                               false, LayerRule::Pass, memory ? RefusalKind::Physical : RefusalKind::None);
             return false;
         }
     }
@@ -5882,13 +5889,17 @@ size_t trackedByteWrites(Recording& r) {
 
 namespace {
 thread_local std::string tlRefusal;  // noteRefusal's, until the core takes it
+thread_local bool tlRefusalMemory = false;
 }  // namespace
 
-void noteRefusal(std::string why) {
+void noteRefusal(std::string why, bool memory) {
     tlRefusal = std::move(why);
+    tlRefusalMemory = memory;
 }
 
-std::string takeRefusal() {
+std::string takeRefusal(bool* memory) {
+    if (memory) *memory = tlRefusalMemory;
+    tlRefusalMemory = false;
     return std::exchange(tlRefusal, {});
 }
 

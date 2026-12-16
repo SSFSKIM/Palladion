@@ -1113,8 +1113,9 @@ class ReadbackHold;
 // - Placement: a frame-local slot found no room in the frame's reservation, or its budget had none for the new chunk
 //   (the record-time charge); refusalShortfall() is the graph's shortfall then (Frame::shortfall), which one grow
 //   answers (Frame::grow(graph)).
-// - Physical: the device or the frame pool refused memory the reservation and the budget had room for. No growth
-//   answers it and it carries no shortfall: memory comes back as frames finish and the reclaim step frees idle chunks.
+// - Physical: the device or the frame pool refused memory the reservation and the budget had room for, a driver out
+//   of memory at a pass's open (an attachment view) among them. No growth answers it and it carries no shortfall:
+//   memory comes back as frames finish and the reclaim step frees idle chunks.
 // - Other: anything else (a rule broken, a stream slot whose growth was refused, a product refused, a stop).
 // None while it is not Refused.
 enum class RefusalKind : uint8_t { None, Placement, Physical, Other };
