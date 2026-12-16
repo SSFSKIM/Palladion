@@ -89,8 +89,9 @@ pub(crate) fn collect(frame: &Frame, ts: Affine, to_out: &Output, out: &mut Vec<
 /// piece's box (TFM height and depth) abutting the one above, so the outline holds TeX's
 /// pieces in the order its DVI sets them, and Manim's SVG draws them. `top` and `bottom` are
 /// the assembly's extent in output em (y up), `origin` the item's. None for a horizontal
-/// assembly, a character with no recipe, or an extent the recipe does not make in whole
-/// repeats (the layout grows TeX's recipes in whole repeats, vendor/typst-layout/PATCHES.md).
+/// assembly, a character with no recipe, or a radical whose height is not one TeX's recipe
+/// makes (the layout grows TeX's delimiter recipes in whole repeats,
+/// vendor/typst-layout/PATCHES.md, and a radical to any height).
 fn tex_extensible(parts: &[RawItem], top: f64, bottom: f64, origin: (f64, f64)) -> Option<Path> {
     let first = parts.first()?;
     let mut chars = first.run_text.chars();
@@ -104,10 +105,17 @@ fn tex_extensible(parts: &[RawItem], top: f64, bottom: f64, origin: (f64, f64)) 
     let fixed: f64 = [recipe.top, recipe.mid, recipe.bot].into_iter().flatten().map(size).sum();
     let sides = if recipe.mid.is_some() { 2.0 } else { 1.0 };
     let steps = ((top - bottom) / scale - fixed) / (sides * size(recipe.rep));
-    let n = steps.round();
-    if n < 0.0 || (steps - n).abs() > 1e-3 {
+    // the layout makes the assembly at least TeX's size, a little over it where the face's
+    // parts cannot meet it (a `|` of 2.404 em for TeX's 2.4, 3.642 for 3.6): the whole
+    // repeats TeX's size holds; a radical it grows to any height, TeX's only when whole
+    let n = (steps + 1e-3).floor();
+    if n < 0.0 || ch == '√' && (steps - steps.round()).abs() > 1e-3 {
         return None;
     }
+    // TeX centres a delimiter on the axis, as the layout centres the assembly; a radical's
+    // top meets its rule
+    let height = (fixed + sides * n * size(recipe.rep)) * scale;
+    let top = if ch == '√' { top } else { (top + bottom + height) / 2.0 };
     let reps = std::iter::repeat_n(recipe.rep, n as usize);
     let pieces: Vec<usize> = recipe
         .top
@@ -139,8 +147,11 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
                 let mut parts = Vec::new();
                 walk(&g.frame, at * to_affine(&g.transform), out_affine, &mut parts, runs, missing);
                 let Some((e0, f0)) = parts.first().map(|p| (p.transform[4], p.transform[5])) else { continue };
+                // the group holds the parts' text item at its origin, and a vertical assembly's
+                // baseline is its bottom (it has none of its own, vendor/typst-layout
+                // glyph.rs `into_frame`): the parts rise the frame's height above the origin
                 let extent = *out_affine * at * to_affine(&g.transform);
-                let (top, bottom) = (extent * kurbo::Point::ZERO, extent * kurbo::Point::new(0.0, g.frame.size().y.to_pt()));
+                let (bottom, top) = (extent * kurbo::Point::ZERO, extent * kurbo::Point::new(0.0, -g.frame.size().y.to_pt()));
                 let path = tex_extensible(&parts, top.y, bottom.y, (e0, f0)).unwrap_or_else(|| {
                     Path::concat(parts.iter().map(|p| {
                         let [a, b, c, d, e, f] = p.transform;
