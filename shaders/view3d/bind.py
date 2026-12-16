@@ -74,7 +74,10 @@ DrawRec* viewDraws() {
     cards = read("card_build")
     def variants(name, text):
         emit(f"view_{name}", text)
-        emit(f"view_static_{name}", "#define VIEW_STATIC\n#define VIEW_REQUESTED_LINKS\n" + text)
+        # Capture has its own bump verdict. Export counts of real links:
+        # per-view tail suppression only sees the *mover* bump header.
+        # Requested static counts could enqueue a ticket with no head.
+        emit(f"view_static_{name}", "#define VIEW_STATIC\n#define VIEW_COUNT_LINKS\n" + text)
         emit(f"view_count_{name}", "#define VIEW_COUNT_LINKS\n" + text)
 
         emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
