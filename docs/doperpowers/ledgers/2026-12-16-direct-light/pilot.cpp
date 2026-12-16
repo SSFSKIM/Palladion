@@ -311,7 +311,8 @@ struct Case {
                  center.y+extent.y*((i/cols+.5)/rows-.5),0},sharp};
     }
 };
-Case makeCase(string name,bool sharp=false) {
+Case makeCase(string name,bool sharp=false,bool reduced=false) {
+    (void)reduced;
     Case c{name,{},sharp,{0,0,0},{1.7,1.25,0}};
     auto bar=[&](double a,double u,double w,double z) {
         V x={cos(a),sin(a),0},y={-x.y,x.x,0};
@@ -455,6 +456,33 @@ int main(int argc,char** argv) {
     if(argc!=2) return 2;
     string cmd=argv[1];
     if(cmd=="check"||cmd=="red") return controls(cmd=="red");
+    if(cmd=="compact") {
+        auto reduced=makeCase("washer",false,true);
+        auto original=makeCase("washer");
+        if (reduced.mesh.t.size()>=original.mesh.t.size()) {
+            cerr<<"no simplification of the shadow geometry\n"; return 1;
+        }
+        // Same ray set, across the 60 prescribed receivers, no assumption
+        // that retessellation must preserve opaque incidence numerically.
+        Cost work;
+        int mismatches=0;
+        for(int i=0;i<60;i++) {
+            auto site=original.site(i);
+            for(int j=0;j<8192;++j) {
+                auto x=rand01(16384*i+2*j), y=rand01(16384*i+2*j+1);
+                V d=V{R*(2*x-1),R*(2*y-1),H}-site.p;
+                mismatches+=original.mesh.blocked(site.p,d,work)!=reduced.mesh.blocked(site.p,d,work);
+            }
+        }
+        cout<<"opaque point-ray differences "<<mismatches<<" / "<<60*8192<<"\n";
+        if (mismatches) return 1;
+        for (bool sharp : {false,true}) {
+            auto scene=makeCase(sharp?"rim":"washer",sharp,true);
+            scene.name+="-compact";
+            test(scene);
+        }
+        return 0;
+    }
     if(cmd!="run") return 2;
     cout<<"method rgbRMS rgb99 rgbMax rgbBias visRMS vis99 visBias brdf brdf99 boxes boxes99 tris tris99 spans spans99 compares compares99 peakList\n";
     for(auto name:{"contact","slot","wires","cross","grid","washer"}) test(makeCase(name));
