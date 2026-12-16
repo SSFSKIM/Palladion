@@ -261,6 +261,12 @@ def test_a_scale_that_scales_the_stroke_names_no_radius_and_the_expression_path_
         assert info.value.code == "MANIM_FORM_UNSUPPORTED" and "expression_points=True)`" in text, text
         assert ("`radius=k * r`" in text) is not scale_stroke, text  # a radius keeps the stroke as it is
     m = palladion.Circle(stroke_width=8, expression_points=True).scale(k, scale_stroke=True)  # the form named
+    read = next(leaf for leaf in X.leaves(k) if leaf.op == X.Op.Read)
+    stroke = np.asarray(m.get_stroke_width(), dtype=object).reshape(-1)[0]
+    for v in (0.0, 1.0):  # k = 1 and 2: the stroke Manim's numeric scale gives, 8 and 16
+        manim = palladion.Circle(stroke_width=8).scale(1.0 + v, scale_stroke=True).get_stroke_width()
+        assert _at(stroke, read, v) == pytest.approx(float(np.asarray(manim).reshape(-1)[0])), v
+        assert _at(stroke, read, v) == pytest.approx(8.0 * (1.0 + v)), v
     s = Scene(fps=30)
     s.add(m)
     s.timeline = Sequential(t.animate.set_value(1.0))

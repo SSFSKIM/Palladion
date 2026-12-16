@@ -229,14 +229,18 @@ def _check_number(compiler, number) -> None:
                 f"{where} (or follows an expression): its glyphs are slots that show and hide with the value, so "
                 f"{_SERVED}. Animate the whole number, or a constant DecimalNumber")
         if kind == "whole":
-            apart = _ends_apart(compiler, w, props, slots)
-            if apart:
+            apart, unknown = _ends_apart(compiler, w, props, slots)
+            if apart or unknown:
                 site = getattr(w, "site", None) or (None, None)
+                said = [f"its {', '.join(apart)} apart"] if apart else []
+                said += [f"where its {', '.join(unknown)} end is not known at compile"] if unknown else []
+                fixes = [_one_paint(apart)] if apart else []
+                fixes += [_known_end(compiler, w, unknown, slots, props)] if unknown else []
                 raise NumberAnimationRefused(
                     "MANIM_FORM_UNSUPPORTED",
                     f"{_name(w)} animates the glyphs of {number!r}, whose value changes on the timeline, and does not "
-                    f"end alike on every slot (a slot is a glyph some value shows), its {', '.join(apart)} apart: "
-                    f"{_SERVED}. {_one_paint(apart)}", *site)
+                    f"end alike on every slot (a slot is a glyph some value shows), {' and '.join(said)}: "
+                    f"{_SERVED}. {'. '.join(fixes)}", *site)
             continue
         first = next((c for c in changes if not compiler.before(w, c)), None)
         if first is not None or unwritten or shown is None:
@@ -364,7 +368,7 @@ def _end_of(compiler, w, node, prop, exprs: bool = False):
                 continue  # absent from its end (it suspends a followed paint): what it found holds
             return None, found
         try:
-            value = components(end(value), k)
+            value = components((getattr(end, "symbolic", end) if exprs else end)(value), k)
         except (TypeError, ValueError, AttributeError, ArithmeticError):
             return None, found
         except DiagnosticError:
@@ -391,12 +395,13 @@ def _same(a, b) -> bool:
                for x, y in zip(a, b, strict=True))
 
 
-def _ends_apart(compiler, w, props, slots) -> list:
-    """The properties `w` does not end alike on every slot, in order: one it writes on some
-    slots only, or one whose ends differ. Alike is one value known at compile: numbers, or
-    one expression on every slot (a paint that follows a value, the same on each glyph, ends
-    alike on every slot whatever value it takes)."""
-    apart = []
+def _ends_apart(compiler, w, props, slots) -> tuple[list, list]:
+    """`(apart, unknown)`: the properties `w` does not end alike on every slot, in order (one
+    it writes on some slots only, or one whose ends differ), and those whose end on some slot
+    the compile cannot read. Alike is one value known at compile: numbers, or one expression
+    on every slot (a paint that follows a value, or a rate that does, the same on each glyph,
+    ends alike on every slot whatever value it takes)."""
+    apart, unknown = [], []
     for prop, nids in props.items():
         if len(nids) != len(slots):
             apart.append(prop)
@@ -405,9 +410,25 @@ def _ends_apart(compiler, w, props, slots) -> list:
         if all(_close(e, ends[0]) for e in ends):
             continue
         ends = [_end_of(compiler, w, slots[nid].node, prop, exprs=True)[0] for nid in nids]
-        if not all(_same(e, ends[0]) for e in ends):
+        if any(e is None for e in ends):
+            unknown.append(prop)
+        elif not all(_same(e, ends[0]) for e in ends):
             apart.append(prop)
-    return apart
+    return apart, unknown
+
+
+def _known_end(compiler, w, unknown, slots, props) -> str:
+    """What makes the end of `w` on the slots known at compile, for the properties
+    `unknown`: the paint each glyph holds before it, where that is what the compile cannot
+    read; else `w`'s own end, which its rate decides."""
+    starts = any(_end_of(compiler, w, slots[nid].node, prop, exprs=True)[1] is None
+                 for prop in unknown for nid in props[prop])
+    if starts:
+        return ("What each glyph holds before it is not known at compile (an earlier change the build "
+                "cannot read): give the number its paint before this animation with a number or one "
+                "expression for every glyph, as `num.set_opacity(a)` or `num.set_color(c)` does")
+    return ("Its own end is not known at compile: give it a rate whose value at its end is a number, "
+            "`rate_func=linear` or one of `palladion.rate`'s")
 
 
 _COLOURS = ("fill_color", "stroke_color")

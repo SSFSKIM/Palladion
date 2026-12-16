@@ -2972,7 +2972,7 @@ class Compiler(PresenceMixin):
                     continue
                 return None
             try:
-                value = components(end(value), p.components)
+                value = components((getattr(end, "symbolic", end) if exprs else end)(value), p.components)
             except (TypeError, ValueError, AttributeError, ArithmeticError):
                 return None  # a value that needs the engine's state, not numbers
             except DiagnosticError:
@@ -3572,17 +3572,26 @@ def _tween_end(start, end, rate, prop: str):
 def _tween_at(start, end, rate, prop: str, p: float):
     """`value(current)` of a tween clip at linear progress `p` (0 or 1): `start + (end -
     start) · rate(p)`, as `_tween_end` reads its end; a turn is known only where the rate is
-    at one of its ends (0 or 1)."""
-    def at(cur):
+    at one of its ends (0 or 1). Its `symbolic` reads a rate whose value there is an
+    expression (a rate that follows a value) as that expression, so the value is one too:
+    the expression reading of ends (`held(exprs=True)`), where the same start, target and
+    rate give one expression."""
+    def at(cur, symbolic: bool = False):
         if rate is None:
             r = p
         else:
-            got = _numbers(rate(p), 1)
-            if got is None:
+            v = rate(p)
+            got = _numbers(v, 1)
+            if got is not None:
+                r = got[0]
+            elif symbolic and isinstance(v, X.Expr) and prop != "rotation":
+                r = v
+            else:
                 raise TypeError("a rate whose value there is not a number at compile")
-            r = got[0]
         s = cur if isinstance(start, FromCurrent) else start
         s, e = (tuple(v) if isinstance(v, tuple) else (v,) for v in (s, end))
+        if isinstance(r, X.Expr):
+            return tuple(a + (b - a) * r for a, b in zip(s, e, strict=True))
         if prop == "rotation":
             if r == 0.0:
                 return s
@@ -3595,6 +3604,7 @@ def _tween_at(start, end, rate, prop: str, p: float):
             return s
         return tuple(a + (b - a) * r for a, b in zip(s, e, strict=True))
 
+    at.symbolic = lambda cur: at(cur, True)
     return at
 
 

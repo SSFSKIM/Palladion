@@ -103,17 +103,19 @@ def test_the_live_form_builds_in_one_process_and_keeps_what_the_edit_set(clock) 
     _zoom(scene)
     scene.to_wire()
     assert tuple(float(c) for c in m.get_stroke_color())[:3] == pytest.approx((1.0, 0.0, 0.0))
-    # What each updater sets from the frame's width at a frame, the live form draws there: the frame's
-    # width then is the live width's value, whatever the zoom makes it.
-    live = scene.camera.frame.live.width
-    reads = [v for v in X.leaves(live) if v.op == X.Op.Read]
+    # What each updater sets from the frame's width at a frame, the live form draws there. The frame's
+    # width at a zoom z is Manim's: the unzoomed width, `config.frame_width`, over z (the zoom to a
+    # frame 2 wide among them); the remedy is read at the camera's magnification z.
+    from palladion.timeline import view as V
+
+    zoom = next(v for v in X.leaves(V.zoom_of(scene)) if v.op == X.Op.Read)
     stroke = np.asarray(m.get_stroke_width(), dtype=object).reshape(-1)[0]
-    for scale in (0.25, 1.0, 3.0):
-        at = {id(v): scale * (k + 1) for k, v in enumerate(reads)}
-        width, drawn, dot_width = (float(e) for e in X.replace_leaves([live, stroke, dot.width],
-                                                                      lambda leaf: at.get(id(leaf))))
-        assert drawn == pytest.approx(base * width / config.frame_width), scale  # the stroke updater's
-        assert dot_width == pytest.approx(2 * r * width / config.frame_width), scale  # the dot updater's
+    for z in (1.0, 0.5, config.frame_width / 2.0):
+        width = config.frame_width / z
+        drawn, dot_width = (float(e) for e in X.replace_leaves([stroke, dot.width],
+                                                               lambda leaf: z if leaf is zoom else None))
+        assert drawn == pytest.approx(base * width / config.frame_width), z  # the stroke updater's at z
+        assert dot_width == pytest.approx(2 * r * width / config.frame_width), z  # the dot updater's at z
 
 
 NOT_NAMED = {

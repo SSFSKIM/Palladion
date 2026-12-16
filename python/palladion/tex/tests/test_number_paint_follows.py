@@ -71,25 +71,27 @@ def test_glyphs_painted_apart_are_refused_by_name_and_one_paint_builds(fake) -> 
         scene.to_wire()
 
 
-def test_glyphs_whose_opacities_end_apart_name_set_opacity_and_it_builds(fake) -> None:
+@pytest.mark.parametrize("rate", ["a number at its end", "one that follows a value"])
+def test_glyphs_whose_opacities_end_apart_name_set_opacity_and_it_builds(fake, rate) -> None:
     def made():
         num, h, _settle, _colour = _following()
         _glyph_nodes(num)[0].fill_opacity = 0.4  # one glyph fainter than the rest
         return num, h
 
     def played(num, h):
+        half = (lambda p: p / 2) if rate == "a number at its end" else (lambda p: p * h.get_value() / 2)
         scene = Scene(fps=30)
         scene.add(num)
-        scene.timeline = Sequential(num.animate(rate_func=lambda p: p / 2).set_opacity(0.5), h.animate.set_value(0.1))
+        scene.timeline = Sequential(num.animate(rate_func=half).set_opacity(0.5), h.animate.set_value(0.1))
         return scene
 
     with pytest.raises(DiagnosticError) as info:
-        played(*made()).to_wire()  # halfway to 0.5 from where each glyph starts: apart
+        played(*made()).to_wire()  # part way to 0.5 from where each glyph starts: apart
     e = info.value
     assert e.code == "MANIM_FORM_UNSUPPORTED" and "`num.set_opacity(a)`" in str(e), str(e)
-    assert "`num.set_color(" not in str(e), str(e)  # the opacity differs, not the colour
+    assert "`num.set_color(" not in str(e) and "not known at compile" not in str(e), str(e)
     num, h = made()
-    num.set_opacity(0.8)  # the remedy, as worded, before the animation
+    num.set_opacity(0.8)  # the remedy, as worded, before the animation: the same start, target and rate on each
     played(num, h).to_wire()
 
 
