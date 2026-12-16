@@ -1,0 +1,40 @@
+movers 17 320 V=500930/170244 F=993444/336704 near=0 padUsed=1.125 rows=1055374 spans=1054813 refs=1168707 active=198/920 pixels=12672/57600 fan99/max=15790/16948 maxRow=176743 liveRefs=961625 static=507639 runs=862009 long=24 packets=862033 listB=3850184 spanB=6896168 packedB=3448228 picturePickControlB=2304000 openingY10B=1382400 U8Y10B=11059200
+untiled 17 320 open=5158928/220081/314755 all8=41277168/1762469/2519861 shared=18370620/827640/922314 live=793089
+pixel 17 320 records=483229 singles=243324 peak=130 rowPeak=51031 over16=8865 excess=314174
+expanded 17 320 packets=961625 dynamic=453986 dead=675054 poses=4139527 laneRows=20703628 dynamicRows=18282736 nonempty=775399 events=0 shifts=0 intervals=775399 visits=793089
+fresh 17 320 packets=862033 dynamic=378136 dead=597462 poses=3508985 laneRows=17394076 dynamicRows=15098256 nonempty=773993 events=0 shifts=0 intervals=773993 visits=793089
+events 17 320 packets=862033 dynamic=378136 dead=597462 poses=3508985 laneRows=17394076 dynamicRows=15098256 nonempty=773993 events=1388186 shifts=581783 intervals=564732 visits=583828
+consumer 17 320 raw=1486061 staticOnce=98996 depths=793089 words=583828 peakRowWords=65680 peakLane=36 lanesOver8=28976 excess=286364
+check 17 samples=1843200 box=63319916 U8runs=1762469 raw=2519861 visible=2362386 maxLayers=10 activeRaw=1486061 visibleDynamic=627489 mixed=202888 frontDepth=36317 latePicks=286 frozen=10006/1372 openingHits=314755 comparisons=1583894 repeatNoMover=131422
+movers 7 320 V=500930/170244 F=993446/336704 near=2 padUsed=1.125 rows=1055097 spans=1054469 refs=1167321 active=177/920 pixels=11328/57600 fan99/max=15451/16602 maxRow=187553 liveRefs=979402 static=524295 runs=879359 long=10 packets=879362 listB=3921292 spanB=7034968 packedB=3517544 picturePickControlB=2304000 openingY10B=1382400 U8Y10B=11059200
+untiled 7 320 open=5099948/208562/312284 all8=40815624/1669867/2499643 shared=17942116/756654/860376 live=734402
+pixel 7 320 records=457295 singles=242568 peak=128 rowPeak=68812 over16=7773 excess=308676
+expanded 7 320 packets=979402 dynamic=455107 dead=701888 poses=4165151 laneRows=20254696 dynamicRows=17758732 nonempty=709138 events=0 shifts=0 intervals=709138 visits=734402
+fresh 7 320 packets=879362 dynamic=378625 dead=622444 poses=3529737 laneRows=17045536 dynamicRows=14674472 nonempty=706346 events=0 shifts=0 intervals=706346 visits=734402
+events 7 320 packets=879362 dynamic=378625 dead=622444 poses=3529737 laneRows=17045536 dynamicRows=14674472 nonempty=706346 events=1252390 shifts=530155 intervals=527320 visits=555376
+consumer 7 320 raw=1491851 staticOnce=108207 depths=734402 words=555376 peakRowWords=77405 peakLane=38 lanesOver8=26013 excess=292211
+check 7 samples=1843200 box=62613628 U8runs=1669867 raw=2499643 visible=2386118 maxLayers=12 activeRaw=1491851 visibleDynamic=585943 mixed=202845 frontDepth=33028 latePicks=230 frozen=8770/1317 openingHits=312284 comparisons=1612959 repeatNoMover=143273
+movers 51 320 V=500930/170244 F=993444/336704 near=0 padUsed=1.125 rows=1051151 spans=1050781 refs=1172301 active=154/920 pixels=9856/57600 fan99/max=18752/19944 maxRow=185677 liveRefs=934394 static=489389 runs=833675 long=16 packets=833683 listB=3741260 spanB=6669496 packedB=3334828 picturePickControlB=2304000 openingY10B=1382400 U8Y10B=11059200
+untiled 51 320 open=5084192/215560/323159 all8=40685604/1724081/2584873 shared=17802548/738593/846192 live=699191
+pixel 51 320 records=422950 singles=213627 peak=143 rowPeak=71457 over16=6821 excess=291275
+expanded 51 320 packets=934394 dynamic=445005 dead=669480 poses=4049429 laneRows=19782364 dynamicRows=17432176 nonempty=682488 events=0 shifts=0 intervals=682488 visits=699191
+fresh 51 320 packets=833683 dynamic=373783 dead=586577 poses=3450164 laneRows=16732748 dynamicRows=14533540 nonempty=681665 events=0 shifts=0 intervals=681665 visits=699191
+events 51 320 packets=833683 dynamic=373783 dead=586577 poses=3450164 laneRows=16732748 dynamicRows=14533540 nonempty=681665 events=1195618 shifts=576220 intervals=475305 visits=492831
+consumer 51 320 raw=1408865 staticOnce=101382 depths=699191 words=492831 peakRowWords=82112 peakLane=43 lanesOver8=18575 excess=265194
+check 51 samples=1843200 box=66290832 U8runs=1724081 raw=2584873 visible=2513439 maxLayers=13 activeRaw=1408865 visibleDynamic=578707 mixed=186985 frontDepth=20758 latePicks=86 frozen=7480/1175 openingHits=323159 comparisons=1747097 repeatNoMover=157897
+frozen 17 320 V=500930/0 F=993444/0 near=0 padUsed=0 rows=1030728 spans=1030167 refs=1088062 active=0/920 pixels=0/57600 fan99/max=0/0 maxRow=0 liveRefs=0 static=0 runs=0 long=0 packets=0 listB=3684 spanB=96 packedB=96 picturePickControlB=2304000 openingY10B=1382400 U8Y10B=11059200
+global 17 320 V=500930/0 F=993444/0 near=0 padUsed=0 rows=1030728 spans=1030167 refs=1088062 active=920/920 pixels=57600/57600 fan99/max=12029/16125 maxRow=177601 liveRefs=1088062 static=1088062 runs=1030167 long=32 packets=1030199 listB=4355932 spanB=8241432 packedB=4120892 picturePickControlB=2304000 openingY10B=1382400 U8Y10B=11059200
+movers 17 1920 V=500930/170244 F=993444/336704 near=0 padUsed=1.625 rows=1360827 spans=1358875 refs=2289695 active=5920/32400 pixels=378880/2073600 fan99/max=1123/1816 maxRow=41844 liveRefs=1882069 static=651950 runs=1081522 long=254 packets=1082019 listB=7657880 spanB=8652720 packedB=4328620 picturePickControlB=82944000 openingY10B=49766400 U8Y10B=398131200
+untiled 17 1920 open=11099908/4729693/11331125 all8=88830996/37864110/90710260 shared=43240472/19493464/33201459 live=28095693
+pixel 17 1920 records=8791404 singles=1829660 peak=97 rowPeak=178794 over16=263603 excess=3688694
+expanded 17 1920 packets=1882069 dynamic=1230119 dead=524408 poses=10492902 laneRows=86814800 dynamicRows=81353032 nonempty=19569158 events=0 shifts=0 intervals=19569158 visits=28095693
+fresh 17 1920 packets=1082019 dynamic=582622 dead=157740 poses=5160373 laneRows=40668956 dynamicRows=36727540 nonempty=18365140 events=0 shifts=0 intervals=18365140 visits=28095693
+events 17 1920 packets=1082019 dynamic=582622 dead=157740 poses=5160373 laneRows=40668956 dynamicRows=36727540 nonempty=18365140 events=33738172 shifts=38580421 intervals=14732923 visits=20566036
+consumer 17 1920 raw=49864132 staticOnce=3109777 depths=28095693 words=20566036 peakRowWords=403892 peakLane=36 lanesOver8=1042711 excess=10308883
+movers 17 3840 V=500930/170244 F=993444/336704 near=0 padUsed=2.375 rows=1726436 spans=1722772 refs=4201657 active=23086/129600 pixels=1477504/8294400 fan99/max=484/852 maxRow=25680 liveRefs=3508299 static=907739 runs=1383878 long=14458 packets=1399431 listB=14551600 spanB=11072108 packedB=5598808 picturePickControlB=331776000 openingY10B=199065600 U8Y10B=1592524800
+untiled 17 3840 open=18227468/11424858/45324850 all8=145883356/91452359/362841644 shared=73080332/47391433/132805166 live=112110224
+pixel 17 3840 records=28591884 singles=4030218 peak=83 rowPeak=284838 over16=1008984 excess=9135859
+expanded 17 3840 packets=3508299 dynamic=2600560 dead=1093153 poses=21712219 laneRows=217218240 dynamicRows=206258000 nonempty=53046954 events=0 shifts=0 intervals=53046954 visits=112110224
+fresh 17 3840 packets=1399431 dynamic=838810 dead=140582 poses=7271101 laneRows=70146508 dynamicRows=64025144 nonempty=44685764 events=0 shifts=0 intervals=44685764 visits=112110224
+events 17 3840 packets=1399431 dynamic=838810 dead=140582 poses=7271101 laneRows=70146508 dynamicRows=64025144 nonempty=44685764 events=82241304 shifts=119948658 intervals=40210181 visits=81987673
+consumer 17 3840 raw=197282108 staticOnce=12167412 depths=112110224 words=81987673 peakRowWords=809539 peakLane=37 lanesOver8=4170656 excess=41232934
