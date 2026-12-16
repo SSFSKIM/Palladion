@@ -51,6 +51,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.expr import Expr
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.style import STROKE_WIDTH_UNIT
 from palladion.mobject.values import fold, is_expr
 from palladion.timeline.animation import Change
@@ -123,12 +124,20 @@ def refuse_unknown(anim, arrow, factor) -> None:
     if not is_expr(k) and float(k) == 0 and arrow.has_tip() and arrow.has_start_tip():
         what = type(anim).__name__
         end = "starts from" if what != "Indicate" else "goes to"
-        raise NotImplementedError(
+        site = getattr(anim, "site", None)
+        file, line = site if site is not None and site[1] > 0 else X.call_site()
+        raise DoubleArrowAtZero(
+            "MANIM_FORM_UNSUPPORTED",
             f"{what} of {arrow!r}: Manim's {what} {end} a copy of the double arrow scaled by 0, where its second "
             "tip finds the length of the point its line became 0 or a rounding of its numbers, and on a rounding "
             "pulls the line out to that tip's base: which of the two Manim draws differs between machines. "
-            + ("Grow it with GrowArrow (which scales the tips with the line), or fade it in" if end == "starts from"
-               else "Indicate it by a factor other than 0"))
+            + (f"Write `GrowArrow(arrow)` in place of `{what}(arrow, ...)` (it grows the arrow from its start, "
+               "scaling the tips with the line), or `FadeIn(arrow)`" if end == "starts from"
+               else "Indicate it by a factor other than 0, as Manim's default: `Indicate(arrow)`"), file, line)
+
+
+class DoubleArrowAtZero(DiagnosticError, NotImplementedError):
+    """A double arrow scaled by 0 at an animation's end (MANIM_FORM_UNSUPPORTED)."""
 
 
 def _placed_by(part, frame) -> tuple[complex, complex]:

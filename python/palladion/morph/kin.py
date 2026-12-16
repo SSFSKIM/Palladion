@@ -36,7 +36,7 @@ class TransformFromCopy(Morphing):
     def _families(self):
         # Manim aligns the target (its subject) with a copy of the source
         what = type(self).__name__
-        pairs = align(tree(self.target_mobject, what), tree(self.mobject, what), what)
+        pairs = align(tree(self.target_mobject, what, self.site), tree(self.mobject, what, self.site), what)
         return [(s, t) for t, s in pairs]
 
     def _replaced(self):

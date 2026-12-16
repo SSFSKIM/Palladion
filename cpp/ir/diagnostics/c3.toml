@@ -238,3 +238,16 @@ fix = "To show both animations, put them in separate plays, one after the other 
 severity = "warning"
 summary = "Two animations write one object in one play; the exact clock keeps each change where Manim overwrites an earlier one (a named difference, the owner's ruling on AD18). The scene builds; the warning names the play, the object and the two animations."
 fix = "To show both animations, put them in separate plays, one after the other in a root Sequential. This changes the frames."
+
+# -- The SDK's Manim surface: a Manim form, or a value of one, the SDK does not draw as the
+# pinned release draws it, refused where it is written rather than drawn differently.
+
+[MANIM_FORM_UNSUPPORTED]
+severity = "error"
+summary = "A Manim form, or a value of one, was written that the SDK does not draw as the pinned Manim draws it, so building it would give a different frame. The message names the form and why."
+fix = "Write the form the message names instead, which builds today."
+
+[MORPH_DUPLICATE_MEMBER]
+severity = "error"
+summary = "A morph's subject or target holds one drawable twice in its family (a group that holds it and holds a group that holds it too). Manim's family counts it once, so the two aligned families do not pair, and the pinned release's zip of them raises; drawn here it would morph twice. The message names the drawable and the two places it is held."
+fix = "Put a copy of the drawable in the second place the message names (build the group with x.copy() there), or hold it once."
