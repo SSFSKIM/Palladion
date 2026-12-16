@@ -202,7 +202,8 @@ void check(const Pixel& p,Counts& w,Waves& wave){
     if(pass){w.backs+=diff;w.opaqueColour+=diffColour;w.wrongHold+=hold;}
     wave.push(n,pairPeak,n*(n-1)/2,full,!pass);
 }
-void pose(int width,double frame,Counts& w,Waves& wave){
+#include "schedule.h"
+void pose(int width,double frame,Counts& w,Waves& wave,Routes& routes){
     Scene sc(width,frame,true);
     constexpr int H=32;
     vector<vector<U>> bands((sc.height+H-1)/H);
@@ -261,7 +262,9 @@ void pose(int width,double frame,Counts& w,Waves& wave){
             }
         }
         for(auto& p:stripe)check(p,w,wave);
+        routes.stripe(stripe,width,row);
     }
+    routes.pose();
 }
 void cases(){
     Counts w;
@@ -294,10 +297,12 @@ int main(){
     for(auto [width,frame,steps]:vector<array<int,3>>{{320,7,1},{320,51,8},{1920,51,8},{3840,51,1}}){
         Counts w;
         Waves wave(w);
-        for(int k=0;k<steps;k++)pose(width,frame+.5*k/8,w,wave);
+        Routes routes;
+        for(int k=0;k<steps;k++)pose(width,frame+.5*k/8,w,wave,routes);
         wave.finish();
         cout<<"width "<<width<<" f "<<frame<<" steps "<<steps<<endl;
         w.show();
+        routes.show(w);
         assert(w.empty+w.shallow+w.tail==I(width)*(width*9/16)*steps);
         assert(w.fresh.folds>=w.proof.folds && w.accepted && w.partial);
     }
