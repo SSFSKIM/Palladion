@@ -117,10 +117,10 @@ def record(compiler, plan):
     kids = calls.root_children(compiler)
     moves = {}
     special = any(r.handle.node is None for r in plan.runs)
-    special |= any(e.kind == "suspend" for h in plan.handles for e in _events(h))
+    special |= any(e.kind == "suspend" and not e.recursive for h in plan.handles for e in _events(h))
     for it in kids:
         if isinstance(it, _UpdaterItem) and it.kind in ("suspend", "resume", "remove"):
-            special = True
+            special |= it.kind == "suspend" and not it.recursive
             continue
         if type(it) is AnimationGroup and all(type(a) is Wait for a in it.animations):
             return bake._Loop(compiler, plan).run()
@@ -144,6 +144,43 @@ def record(compiler, plan):
     if compiler.frame_clock != "manim" and type(compiler.root_item) is not Sequential:
         return bake._Loop(compiler, plan).run()
     return _Loop(compiler, plan, moves).run()
+
+
+class _Reads:
+    """Remember which animated original positions a call actually observed.
+
+    The bake owns a value inside a replaced clip. Elsewhere it is the ordinary
+    animation that must draw the exact value given to the call. We cannot
+    distinguish the two at read time: the same call can read, then write.
+    """
+
+    def __init__(self, loop):
+        self.loop = loop
+        self.working = loop.working
+        self.observed = {}
+
+    def __getattr__(self, name):
+        return getattr(self.working, name)
+
+    def read(self, node, prop):
+        w = self.working
+        value = w.read(node, prop)
+        key = id(node), prop
+        if value is not None and prop == "translation" and id(node) in self.loop.animated and key in w.values:
+            self.observed[key, w.frame, w.phase, value] = node
+        return value
+
+    def checks(self, tracks):
+        covered = {}
+        for t in tracks:
+            key = id(self.loop.p.by_index[t.node]), t.prop
+            covered.setdefault(key, []).append(t.frames)
+        for (key, frame, phase, value), node in self.observed.items():
+            if any(a <= frame <= b for a, b in covered.get(key, ())):
+                continue
+            _, position = self.working.positions[id(node)]
+            yield bake.Served(position, bake._node_text(node), key[1], frame,
+                              phase, "right", frame, bake._canon(value))
 
 
 class _Builder(bake.Builder):
@@ -251,6 +288,7 @@ class _Loop(bake._Loop):
         self.private = {}
         self.working.scratch = {}
         self.builder = _Builder(self)
+        self.builder.source = self.reads = _Reads(self)
         self.moves = moves
         self.transforms = {}
         self.left = {}
@@ -373,4 +411,5 @@ class _Loop(bake._Loop):
             values = t.values if endpoint is None else (*t.values[:-1], endpoint)
             tracks.append(replace(t, live=tuple(live), values=values))
             served.extend(_published(self, tracks[-1], ((a, b) for _, a, b in live)))
+        served.extend(self.reads.checks(tracks))
         return replace(samples, tracks=tuple(tracks), served=tuple(served))
