@@ -32,6 +32,7 @@ from palladion.animation._base import ManimAnimation
 import numpy as np
 
 from palladion.expr import Expr, Type, call_site, param, substitute
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline.animation import Change
 
 from .numbers import DecimalNumber
@@ -229,9 +230,13 @@ def _check_number(compiler, number) -> None:
                 f"{_SERVED}. Animate the whole number, or a constant DecimalNumber")
         if kind == "whole":
             if not _uniform(compiler, w, props, slots):
-                raise NotImplementedError(
-                    f"{where}, and does not end alike on every slot: {_SERVED}. Paint the whole number with one "
-                    "colour or opacity")
+                site = getattr(w, "site", None) or (None, None)
+                raise NumberAnimationRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{_name(w)} animates the glyphs of {number!r}, whose value changes on the timeline, and does not "
+                    f"end alike on every slot (a slot is a glyph some value shows): {_SERVED}. Give every glyph of "
+                    "the number one paint, the same colour or opacity on each (a number, or one expression for all), "
+                    "as `num.set_color(c)` paints the whole number", *site)
             continue
         first = next((c for c in changes if not compiler.before(w, c)), None)
         if first is not None or unwritten or shown is None:
@@ -250,6 +255,11 @@ def _check_number(compiler, number) -> None:
                     f"{where}, and leaves the glyphs it draws unlike the other slots while {after} may change its "
                     "value after: the glyphs other values show would not have its change. Change its value first, "
                     "or animate the whole number")
+
+
+class NumberAnimationRefused(DiagnosticError, NotImplementedError):
+    """A whole-number animation of a number whose value changes, refused by name
+    (MANIM_FORM_UNSUPPORTED); a NotImplementedError as the refusal always was."""
 
 
 def _served(w):
@@ -332,13 +342,15 @@ def _sdk_class(cls) -> bool:
     return isinstance(cls, type) and _sdk_object(cls)
 
 
-def _end_of(compiler, w, node, prop):
+def _end_of(compiler, w, node, prop, exprs: bool = False):
     """The components `node.prop` holds once `w` ends, from those it finds (`held`) through
-    `w`'s own clips, with those it finds; None for either where not known at compile."""
-    from palladion.timeline.compile import _numbers
+    `w`'s own clips, with those it finds; None for either where not known at compile. With
+    `exprs`, a component may be an expression (`held`'s)."""
+    from palladion.timeline.compile import _numbers, _values
 
+    components = _values if exprs else _numbers
     k = getattr(type(node), prop).components
-    found = compiler.held(node, prop, at=w)
+    found = compiler.held(node, prop, at=w, exprs=exprs)
     recs = [r for r in compiler.written.get((id(node), prop), ()) if r[0] is w or w in r[1]]
     if found is None or not recs:
         return None, found
@@ -347,7 +359,7 @@ def _end_of(compiler, w, node, prop):
         if end is None:
             return None, found
         try:
-            value = _numbers(end(value), k)
+            value = components(end(value), k)
         except (TypeError, ValueError, AttributeError, ArithmeticError):
             return None, found
         if value is None:
@@ -359,14 +371,30 @@ def _close(a, b) -> bool:
     return a is not None and b is not None and all(abs(x - y) <= 1e-9 for x, y in zip(a, b, strict=True))
 
 
+def _same(a, b) -> bool:
+    """Whether two ends are one value: each component two numbers within rounding, or one
+    expression (equal expressions are one object)."""
+    from palladion.expr import Expr
+
+    if a is None or b is None or len(a) != len(b):
+        return False
+    return all(x is y if isinstance(x, Expr) or isinstance(y, Expr) else abs(x - y) <= 1e-9
+               for x, y in zip(a, b, strict=True))
+
+
 def _uniform(compiler, w, props, slots) -> bool:
-    """Whether `w` writes each property on every slot, ending on one value known at compile."""
+    """Whether `w` writes each property on every slot, ending on one value known at compile:
+    numbers, or one expression on every slot (a paint that follows a value, the same on each
+    glyph, ends alike on every slot whatever value it takes)."""
     for nids in props.values():
         if len(nids) != len(slots):
             return False
     for prop, nids in props.items():
         ends = [_end_of(compiler, w, slots[nid].node, prop)[0] for nid in nids]
-        if not all(_close(e, ends[0]) for e in ends):
+        if all(_close(e, ends[0]) for e in ends):
+            continue
+        ends = [_end_of(compiler, w, slots[nid].node, prop, exprs=True)[0] for nid in nids]
+        if not all(_same(e, ends[0]) for e in ends):
             return False
     return True
 

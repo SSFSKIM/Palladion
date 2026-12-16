@@ -2931,19 +2931,22 @@ class Compiler(PresenceMixin):
         written after, are not among them."""
         return list(dict.fromkeys(self.authors.get((id(node), prop), ())))
 
-    def held(self, node: Node, prop: str, *, at: Item) -> tuple[float, ...] | None:
+    def held(self, node: Node, prop: str, *, at: Item, exprs: bool = False) -> tuple | None:
         """The components `node.prop` holds when `at` starts, read from the clips written
         (in `Animation._check`): the base, then the end of each clip the tree proves to end
         before `at` starts, in that order. None when that is not a number known at compile:
         an expression, a clip the tree does not order against `at` or against another one
         before it, a clip whose end is not a number (a spring, an additive tween, a value
         reading the engine's state), or a clip on the property this compile did not write.
-        `at`'s own clips (and a group's clip `at` alone writes) are not before it."""
+        `at`'s own clips (and a group's clip `at` alone writes) are not before it. With
+        `exprs`, a component may also be an expression (a base that follows a value, and
+        what the clips before make of it), kept as the expression it is."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
         if len(node.clips(prop)) != len(recs):  # a clip this compile did not write
             return None
-        value = _numbers(node.base(prop), p.components)
+        components = _values if exprs else _numbers
+        value = components(node.base(prop), p.components)
         if value is None:
             return None
         before = []
@@ -2963,7 +2966,7 @@ class Compiler(PresenceMixin):
             if end is None:
                 return None
             try:
-                value = _numbers(end(value), p.components)
+                value = components(end(value), p.components)
             except (TypeError, ValueError, AttributeError, ArithmeticError):
                 return None  # a value that needs the engine's state, not numbers
             if value is None:
@@ -3609,6 +3612,23 @@ def _numbers(v, components: int) -> tuple[float, ...] | None:
             if x.op != ExprOp.Const:
                 return None
             x = x.value
+        if isinstance(x, bool) or not isinstance(x, (int, float)):
+            return None
+        out.append(float(x))
+    return tuple(out) if len(out) == components else None
+
+
+def _values(v, components: int) -> tuple | None:
+    """A property's value as its components when each is a number or an expression (kept
+    as it is; a constant one as its number), else None."""
+    from palladion.expr import Expr
+
+    items = tuple(v) if isinstance(v, tuple) else (v,)
+    out = []
+    for x in items:
+        if isinstance(x, Expr):
+            out.append(float(x.value) if x.op == ExprOp.Const else x)
+            continue
         if isinstance(x, bool) or not isinstance(x, (int, float)):
             return None
         out.append(float(x))
