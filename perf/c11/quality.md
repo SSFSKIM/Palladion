@@ -138,6 +138,40 @@ Two reasons to keep individual positions, not just an average:
   render keys do not independently verify identical source bytes.
   Temporal error for those historical clips is unknown, not zero.
 
+## Original and edit: validation-only delivery diagnostic
+
+In a booked `c11-revision-check` job, add `--decode-quality` to the
+`pilot.py` command (requires release `pld-ir` and `pld-compare` with
+`--quality-detail`). Never add it to the timed job. It requires the
+ordinary two-arm plan, not the seeded cache study. This is **opt-in**:
+an absent report means unmeasured, not bit-exact delivery.
+
+After normal validation, use the actual HEVC files from the direct
+redraw and replay each original package through the GPU conversion's
+NV12 sink without cache. Require a matching package, binary, device,
+driver, validation level, preset key, render epoch and ordered render
+keys. Decode the verified files without changing rate, resolution or
+bit depth. This reference is a deterministic replay, **not** a capture
+inside the hardware encoder. It cannot establish correct rendering or
+distinguish encoder damage from a nondeterministic source.
+
+`decode-quality/pair.json` points to the two files by hash and records
+per-plane spatial and temporal errors. Compare only with an accepted
+timing that names this validation run and has the same plan, binary,
+boot and parity reference (including the decoded hashes of both files).
+A matching decoded hash does not imply matching bitstream bytes or
+equal quality before encoding. The producer does not report every
+encoder setting; this does not identify a selectable codec option.
+
+K4 loads both files in memory. Its raw JSON reports under `first/` and
+`edit/` use windows of at most 128 MiB per input stream, named by
+zero-based start with exclusive ends in the index. The last position
+of each window is the next window's first; it contributes context but
+is scored once. `all_windows_pass` is the conjunction of existing K4
+verdicts. A low PSNR is retained, not a capture failure or a new C11
+threshold. The merged metrics have no separate K4 verdict. Raw NV12
+planes stay in private scratch (two full files for one version at a time).
+
 ## New comparisons
 
 Use the pinned decoder and K4 path as in K9. Compare a candidate against

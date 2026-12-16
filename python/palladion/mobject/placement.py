@@ -19,6 +19,8 @@ comparisons, so a read of reactive geometry stays an expression.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import reduce
 
 import numpy as np
@@ -37,6 +39,33 @@ from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, li
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
+
+# Set while a placement follows something at each instant: under `always`, or where what it
+# places against varies (a `.live` view's box, a point that follows a value). There a handle
+# whose own box follows a value (a number that follows one, `tex/numbers.py`) answers its own
+# reads at each instant, as Manim's updater re-reads it each frame; a placement against what
+# stands still reads that box as it stands now.
+OWN_READS_LIVE: ContextVar = ContextVar("palladion_own_reads_live", default=False)
+
+
+def _varies(target) -> bool:
+    """Whether a target point (or one coordinate) holds an expression that varies."""
+    comps = target.flat if isinstance(target, np.ndarray) else target if isinstance(target, (list, tuple)) else (target,)
+    return any(is_expr(c) and is_expr(fold(c)) for c in comps)
+
+
+@contextmanager
+def _own_reads_against(target):
+    """The receiver's own reads in a placement against `target`: at each instant where the
+    target varies (`OWN_READS_LIVE`)."""
+    if OWN_READS_LIVE.get() or not _varies(target):
+        yield
+        return
+    token = OWN_READS_LIVE.set(True)
+    try:
+        yield
+    finally:
+        OWN_READS_LIVE.reset(token)
 
 
 def plain_scale(scale):
@@ -582,7 +611,8 @@ class Placement:
             aligner = self[index_of_submobject_to_align]
         else:
             aligner = self
-        point_to_align = aligner.get_critical_point(np_aligned_edge - np_direction)
+        with _own_reads_against(target_point):
+            point_to_align = aligner.get_critical_point(np_aligned_edge - np_direction)
         # Componentwise, so an expression buff adds nothing along a direction or mask of 0 (no depth from a
         # horizontal move): `mul` keeps 0 * x = 0
         d, mask = target_point - point_to_align, np.broadcast_to(np.asarray(coor_mask), (3,))  # as numpy broadcasts
@@ -623,7 +653,8 @@ class Placement:
         return self.rescale_to_fit(depth, 2, stretch=True, **kwargs)
 
     def set_coord(self, value, dim: int, direction=C.ORIGIN) -> Placement:
-        curr = self.get_coord(dim, direction)
+        with _own_reads_against(value if dim != 2 else None):  # a number's box is planar: its depth reads nothing live
+            curr = self.get_coord(dim, direction)
         shift_vect = [0.0, 0.0, 0.0]
         shift_vect[dim] = fold(value - curr)
         self.shift(point(shift_vect))
@@ -650,7 +681,8 @@ class Placement:
             target = point_or_mobject.get_critical_point(aligned_edge)
         else:
             target = as_point(point_or_mobject, "move_to")
-        point_to_align = self.get_critical_point(aligned_edge)
+        with _own_reads_against(target):
+            point_to_align = self.get_critical_point(aligned_edge)
         self.shift((target - point_to_align) * np.asarray(coor_mask))
         return self
 

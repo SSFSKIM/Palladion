@@ -359,7 +359,7 @@ std::vector<YuvFrame> read_yuv_frames(const std::string& path, int w, int h, Yuv
 }
 
 DecodeCompare decode_compare(const std::vector<YuvFrame>& src, const std::vector<YuvFrame>& dec, bool search, int window,
-                             int threads) {
+                             int threads, bool quality_detail) {
   DecodeCompare r;
   r.source_frames = src.size();
   r.decoded_frames = dec.size();
@@ -373,6 +373,7 @@ DecodeCompare decode_compare(const std::vector<YuvFrame>& src, const std::vector
         throw std::runtime_error("yuv frame sizes differ");
   size_t n = std::min(src.size(), dec.size());
   r.frames.resize(n);
+  if (quality_detail) r.quality.resize(n);
   auto planes = [](const YuvFrame& f) { return std::array<const std::vector<uint8_t>*, 3>{&f.y, &f.u, &f.v}; };
   std::atomic<size_t> next{0};
   auto work = [&]() {
@@ -384,6 +385,30 @@ DecodeCompare decode_compare(const std::vector<YuvFrame>& src, const std::vector
         F.plane_psnr_db[size_t(p)] = psnr(F.own_mse[size_t(p)]);
         F.best_other_mse[size_t(p)] = std::numeric_limits<double>::infinity();
         F.nearest_source[size_t(p)] = i;
+      }
+      if (quality_detail) {
+        auto& q = r.quality[i];
+        const auto prev_s = i ? planes(src[i - 1]) : s;
+        const auto prev_d = i ? planes(dec[i - 1]) : d;
+        if (i) q.source_held = true;
+        for (size_t p = 0; p < 3; ++p) {
+          const auto& a = *s[p];
+          const auto& b = *d[p];
+          uint64_t sum = 0;
+          for (size_t k = 0; k < a.size(); ++k) {
+            const int residual = int(b[k]) - int(a[k]);
+            if (std::abs(residual) > q.peak_code[p]) {
+              q.peak_code[p] = std::abs(residual);
+              q.peak_sample[p] = k;
+            }
+            if (i) {
+              if (a[k] != (*prev_s[p])[k]) q.source_held = false;
+              const int delta = residual - (int((*prev_d[p])[k]) - int((*prev_s[p])[k]));
+              sum += uint64_t(delta * delta);
+            }
+          }
+          if (i) q.residual_delta_rms[p] = std::sqrt(double(sum) / double(a.size()));
+        }
       }
       if (!search) continue;
       size_t lo = window > 0 && i > size_t(window) ? i - size_t(window) : 0;

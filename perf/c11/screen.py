@@ -1,4 +1,5 @@
 """A historical file-rate alert, not a paired comparison or regression attribution."""
+from math import isclose
 import re
 from statistics import mean
 
@@ -105,6 +106,21 @@ def size_forecast(low, mid):
                 predicted_ns=predictions, negative_slope_or_intercept=sorted(suspect))
 
 
+def _both(times):
+    return {arm: times[arm+".first"] + times[arm+".edit"] for arm in ("redraw", "write-cache")}
+
+
+def _one_edit(point):
+    """Always make the original. With probability p, also do this specific edit once."""
+    times = {key: mean(values) for key, values in point["times_ns"].items()}
+    extra = times["write-cache.first"] - times["redraw.first"]
+    saved = times["redraw.edit"] - times["write-cache.edit"]
+    # Expected extra cost = extra - p * saved. No unique crossing for parallel lines.
+    crossing = extra / saved if saved and 0 <= extra / saved <= 1 else None
+    return dict(extent=point["extent"], total_ns=_both(times), extra_original_ns=extra,
+                saved_edit_ns=saved, break_even_probability=crossing)
+
+
 def size_score(low, mid, forecast, high):
     require(evidence.digest(size_forecast(low, mid)) == evidence.digest(forecast), "changed forecast or inputs")
     observed = _size_point(high, 2160)
@@ -113,5 +129,18 @@ def size_score(low, mid, forecast, high):
     for key, methods in forecast["predicted_ns"].items():
         actual = mean(observed["times_ns"][key])
         error[key] = {name: (prediction-actual)/actual for name, prediction in methods.items()}
+    costs = [_one_edit(point) for point in (*forecast["inputs"], observed)]
+    actual_totals = costs[-1]["total_ns"]
+    decisions = {}
+    for method in ("area", "affine"):
+        times = {key: values[method] for key, values in forecast["predicted_ns"].items()}
+        totals = _both(times)
+        choice = regret = None
+        # Rounding the two affine terms separately can break an exact tie.
+        if min(times.values()) > 0 and not isclose(*totals.values(), rel_tol=1e-14):
+            choice = min(totals, key=totals.get)
+            regret = actual_totals[choice] - min(actual_totals.values())
+        decisions[method] = dict(total_ns=totals, choice=choice, regret_ns=regret)
     return dict(provenance="same-shot resolution transfer; signed relative error, not independent projects",
-                forecast_sha256=evidence.digest(forecast), observed=observed, error=error)
+                forecast_sha256=evidence.digest(forecast), observed=observed, error=error,
+                one_edit=costs, predicted_policy=decisions)

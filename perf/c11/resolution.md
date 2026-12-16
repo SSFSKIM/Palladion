@@ -72,6 +72,77 @@ This tests transfer across sizes on one development shot. It cannot
 separate time drift from size, certify equivalent visual quality, or
 predict unseen films. Missing 4K leaves both forecasts unscored.
 
+### Cross-pollination: scaling by area picks the wrong 4K policy
+
+On a second NVIDIA L4 the disk cache **saved 11.1% at 720p, saved
+3.3% at 1080p and cost 21.1% at 2160p** for an original followed by
+one flight edit. This counts Python launch through file close, not
+verification. Same 360 positions at 60 Hz, one shutter step, silent
+hardware HEVC, master-1080p preset at three native extents. Fresh daemon
+and empty cache per take, reused for its edit. Four takes per arm and
+size. Means include the slowest 4K cached edit (15.022 s).
+
+| Height | Redraw original + edit (s) | Cache original + edit (s) | Extra time with cache, both files (s), range of paired differences |
+|---|---:|---:|---:|
+| 720 | 8.463 + 8.082 | 9.091 + 5.624 | −2.137 to −1.242 |
+| 1080 | 9.731 + 9.293 | 11.661 + 6.736 | −0.839 to −0.152 |
+| 2160 | 13.052 + 12.626 | 17.868 + 13.227 | +4.629 to +7.497 |
+
+All four adjacent comparisons at each size agreed on the winner for
+**both files together**. These are observed ranges, not confidence
+intervals. For the 4K edit alone there was no clear winner. All cached
+edits hit the same 197 prior keys, repeated 74 positions and drew 89.
+The original's cache readback grew from 1.054 to 9.489 GB; this comparison
+does not isolate which transfer or computation accounts for the change.
+At 1080p even the sign differs from [vertex_form](delivery.md).
+
+**Prospective time predictions.** The formulas were fixed before the
+experiment. The 4K gate had finished when the numerical predictions were
+recorded, but its measurements were not opened until after the forecast
+file digest was shared. Positive errors mean overprediction.
+
+| 4K file | Actual (s) | Area (s) | Error | Affine (s) | Error |
+|---|---:|---:|---:|---:|---:|
+| Direct original | 13.052 | 38.923 | +198% | 16.578 | +27% |
+| Direct edit | 12.626 | 37.171 | +194% | 15.832 | +25% |
+| Cached original | 17.868 | 46.645 | +161% | 25.542 | +43% |
+| Cached edit | 13.227 | 26.945 | +104% | 12.743 | −4% |
+
+**Retrospective decision check.** `size-score` sums the frozen predictions
+for both files and reports the actual mean cost of taking that choice
+above the cheaper observed policy. Area chose caching, losing **5.416 s**.
+Affine chose redraw, losing no time despite missing the absolute costs.
+Tied totals or nonpositive component predictions yield no choice.
+This is a decision on one shot, not accuracy over projects.
+
+For a user who might make this edit once or not at all, expected extra
+time is the initial premium minus the probability of editing times the
+edit saving. The observed means break even at **25.5%** at 720p and
+**75.5%** at 1080p. At 4K there is no break-even probability. This
+sensitivity calculation assumes the same costs and a surviving cache;
+it neither estimates user behaviour nor prices repeated edits.
+
+**Verification is a different endpoint.** One separate direct original
+per size reached file close / completed local checks in 8.447 / 12.860 s,
+9.903 / 19.088 s and 13.116 / 48.627 s respectively. The 4K encode job
+reported 12.247 s inside the file interval, no CPU frame readbacks and
+no host barriers. Never substitute that stage for the verified endpoint.
+
+[Run IDs, timings, hashes and probe stages](illustration-delivery.json)
+are a compact extract, not a replacement for the strict gate records.
+Each size passed validation, then 8/8 timed takes with validation off,
+same daemon, driver, boot, packages and preset name across sizes.
+All 51 files had one byte digest and one decoded digest per size and
+version. This checks policy parity, not fidelity to a reference.
+
+Two earlier timed attempts on `43f1c6b89` stopped before take four
+on the one-minute load test (4.47 and 4.22); neither supplied data.
+The replacement series kept initial admission and sampled non-idle
+logical CPUs for one fixed second before every take. Despite a minute
+average as high as 9.46, every such sample was below 0.3 CPUs. The
+coordinator confirmed exclusive bookings; boundary samples showed no
+other GPU applications and no steal. No host reset between sizes.
+
 ## Does a per-pool multiplier work on later frames?
 
 Even after calibrating the resolution change on the first window, the

@@ -41,7 +41,8 @@ struct ResolvedPreset {
 
   /// The group resolved for `kind` ("" for a kind the class does not implement).
   std::string_view group(std::string_view kind) const;
-  /// A tuning field's resolved value; none for a name the registry does not hold.
+  /// A tuning field's resolved value; none for a name the registry does not hold. The one reading of an entry: the
+  /// lowering reads each key through it (admission refuses a key given twice).
   std::optional<std::uint64_t> tuning(std::string_view name) const;
 };
 
@@ -62,7 +63,8 @@ std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> b
 /// missing, a line's class is `unset` or names no class of the layer, a kind has no line for the class, a (kind, class)
 /// has two lines, a line names a kind or group the registry
 /// does not hold, `device_class` is no class the schema names, or the tuning names a field the registry holds no sweep for or names one twice. Each tuning field
-/// takes the preset's value, else the default the facts give.
+/// takes the preset's value, else the default the facts and `device_class` give. On apple_tile it fails too when
+/// `dispatch_ns` is 0 (no bound) or above its ceiling there, 25 ms (registry.h, kDispatchNsCeiling).
 std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, const RegistrySnapshot& registry,
                                              gpu::DeviceClass device_class, const gpu::DeviceFacts& facts,
                                              std::string* error = nullptr);

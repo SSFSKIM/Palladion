@@ -200,7 +200,7 @@ TEST(Resolution, TuningTakesThePresetsValueElseTheFactsAndRefusesANameWithNoSwee
   EXPECT_FALSE(resolve(twice, r, kApple, &e));
 
   Registry fields;
-  EXPECT_FALSE(fields.add_tuning({"x", [](const gpu::DeviceFacts&) { return std::uint64_t(0); }, {}}, &e))
+  EXPECT_FALSE(fields.add_tuning({"x", [](const gpu::DeviceFacts&, gpu::DeviceClass) { return std::uint64_t(0); }, {}}, &e))
       << "a field with no sweep";
   register_graph_tuning(fields);
   for (const char* name : {"unfused", "no_reuse", "timed", "lists_per_frame", "slot_bytes_limit", "dispatch_limit",
@@ -209,6 +209,47 @@ TEST(Resolution, TuningTakesThePresetsValueElseTheFactsAndRefusesANameWithNoSwee
     ASSERT_TRUE(f) << name;
     EXPECT_GE(f->sweep.size(), 2u) << name;
   }
+}
+
+// dispatch_ns, the bound on one dispatch's estimated GPU time (exec.h, Cost): 8 ms on apple_tile, where a bound is always
+// held and is at most 25 ms (provisional: a quarter of the shortest dispatch the watchdog was seen to end); none on
+// vulkan_core until the L4's probe. Its sweep holds values
+// either class may run.
+TEST(Resolution, DispatchNsDefaultsPerClassAndAppleTileHoldsABoundOfAtMost25Ms) {
+  const Registry r = registry();
+  const TuningField* f = r.tuning("dispatch_ns");
+  ASSERT_TRUE(f);
+  EXPECT_GE(f->sweep.size(), 2u);
+  for (std::uint64_t v : f->sweep) {
+    EXPECT_GT(v, 0u);
+    EXPECT_LE(v, 25'000'000u);
+  }
+  std::string e;
+  const auto apple = resolve(preset(r), r, kApple, &e);
+  ASSERT_TRUE(apple) << e;
+  EXPECT_EQ(apple->tuning("dispatch_ns"), 8'000'000u);
+  const auto vulkan = resolve(preset(r), r, kVulkan, &e);
+  ASSERT_TRUE(vulkan) << e;
+  EXPECT_EQ(vulkan->tuning("dispatch_ns"), 0u);
+  const auto with = [&](std::uint64_t v) {
+    S::PresetT p = preset(r);
+    auto entry = std::make_unique<S::TuningEntryT>();
+    entry->name = "dispatch_ns";
+    entry->value = v;
+    p.tuning->entries.push_back(std::move(entry));
+    return p;
+  };
+  for (std::uint64_t v : {std::uint64_t(0), std::uint64_t(25'000'001)}) {
+    EXPECT_FALSE(resolve(with(v), r, kApple, &e)) << v;
+    EXPECT_NE(e.find("'dispatch_ns'"), std::string::npos) << e;
+    EXPECT_NE(e.find("25 ms"), std::string::npos) << e;
+  }
+  const auto ceiling = resolve(with(25'000'000), r, kApple, &e);
+  ASSERT_TRUE(ceiling) << e;
+  EXPECT_EQ(ceiling->tuning("dispatch_ns"), 25'000'000u);
+  EXPECT_EQ(f->sweep, (std::vector<std::uint64_t>{100'000, 1'000'000, 8'000'000, 25'000'000}));
+  EXPECT_EQ(ceiling->key, apple->key) << "tuning, outside the preset key";
+  EXPECT_TRUE(resolve(with(0), r, kVulkan, &e)) << e;
 }
 
 TEST(PresetKey, ChangesWithEverySettingTheClassAndAGroupAndNotWithTheNameOrTuning) {
@@ -435,6 +476,64 @@ TEST(AdmitClassPreset, RefusesWhatResolutionCouldNotHaveMadeByName) {
   const std::uint8_t garbage[8] = {1, 2, 3, 4, 5, 6, 7, 8};
   std::string e;
   EXPECT_FALSE(admit_class_preset(garbage, &e));
+}
+
+// Admission holds apple_tile to the range resolution holds it to (design 4.6): an imported table whose dispatch_ns is 0
+// (no bound) or past the 25 ms ceiling is refused by name; one without the entry is admitted, and the class default
+// applies to it (the instance falls back to kAppleTileDispatchNs). vulkan_core may hold no bound.
+TEST(AdmitClassPreset, HoldsAppleTileToTheDispatchBoundsRange) {
+  const Registry r = registry();
+  const auto with = [](std::optional<std::uint64_t> ns) {
+    return [ns](S::ClassPresetT& t) {
+      std::erase_if(t.tuning->entries, [](const auto& e) { return e->name == "dispatch_ns"; });
+      if (!ns) return;
+      auto e = std::make_unique<S::TuningEntryT>();
+      e->name = "dispatch_ns";
+      e->value = *ns;
+      t.tuning->entries.push_back(std::move(e));
+    };
+  };
+  const auto apple = resolve(preset(r), r, kApple), vulkan = resolve(preset(r), r, kVulkan);
+  ASSERT_TRUE(apple && vulkan);
+  for (const std::uint64_t ns : {std::uint64_t(0), kDispatchNsCeiling + 1}) {
+    std::string e;
+    EXPECT_FALSE(admit_class_preset(packed(*apple, with(ns)), &e)) << ns;
+    EXPECT_NE(e.find("tuning 'dispatch_ns' of " + std::to_string(ns) + " ns on apple_tile"), std::string::npos) << e;
+  }
+  for (const std::optional<std::uint64_t> ns : {std::optional<std::uint64_t>(1), std::optional(kDispatchNsCeiling),
+                                                std::optional<std::uint64_t>()}) {
+    std::string e;
+    const auto in = admit_class_preset(packed(*apple, with(ns)), &e);
+    ASSERT_TRUE(in) << e;
+    EXPECT_EQ(in->tuning("dispatch_ns"), ns);
+  }
+  std::string e;
+  EXPECT_TRUE(admit_class_preset(packed(*vulkan, with(0)), &e)) << e;
+}
+
+// One tuning key, one entry: an imported table holding a key twice is refused by name, on any class. (On apple_tile,
+// dispatch_ns 8 ms then 0 would otherwise be admitted by its first entry and lowered by its smallest.)
+TEST(AdmitClassPreset, RefusesATuningKeyGivenTwice) {
+  const Registry r = registry();
+  const auto twice = [](std::string key, std::uint64_t first, std::uint64_t second) {
+    return [=](S::ClassPresetT& t) {
+      std::erase_if(t.tuning->entries, [&](const auto& e) { return e->name == key; });
+      for (const std::uint64_t v : {first, second}) {
+        auto e = std::make_unique<S::TuningEntryT>();
+        e->name = key;
+        e->value = v;
+        t.tuning->entries.push_back(std::move(e));
+      }
+    };
+  };
+  const auto apple = resolve(preset(r), r, kApple), vulkan = resolve(preset(r), r, kVulkan);
+  ASSERT_TRUE(apple && vulkan);
+  std::string e;
+  EXPECT_FALSE(admit_class_preset(packed(*apple, twice("dispatch_ns", 8'000'000, 0)), &e));
+  EXPECT_NE(e.find("tuning 'dispatch_ns' is given twice"), std::string::npos) << e;
+  e.clear();
+  EXPECT_FALSE(admit_class_preset(packed(*vulkan, twice("band_bytes", 4096, 4096)), &e));
+  EXPECT_NE(e.find("tuning 'band_bytes' is given twice"), std::string::npos) << e;
 }
 
 TEST(AdmitClassPreset, ReturnsAFreshPackingNeverTheCallersBytes) {

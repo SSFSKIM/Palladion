@@ -20,7 +20,8 @@ from palladion.expr import Expr, Op, replace_leaves, time
 from palladion.mobject import ValueTracker, VGroup
 from palladion.tex import DecimalNumber, Integer, Variable
 from palladion.tex.digits import NUMBERS, rounded
-from palladion.theme.constants import RIGHT, UP
+from palladion.tex import MathTex
+from palladion.theme.constants import ORIGIN, RIGHT, UP
 
 
 def resolve(e, memo=None):
@@ -91,9 +92,11 @@ VALUES = [0.0, 3.14159, -2.5, 12.345, -0.004, -0.005, 0.005, 999999.994, 1234.5,
     lambda v: Integer(v),
 ], ids=["default", "signed3", "unit", "dots-raised", "integer"])
 def test_each_value_draws_what_a_constant_draws(fake, make) -> None:
-    """Constructed with an expression, the number lays its value out as Manim's
-    constructor does at every frame: at each value, what its nodes draw and where equals
-    a constant number of that value."""
+    """Constructed with an expression, the number is Manim's made at the value it starts
+    from and set to the value at every frame (`add_updater(lambda m: m.set_value(f()))`):
+    at each value, what its nodes draw and where equals a constant number made at the
+    start and set to that value, the critical point of edge_to_fix kept (Manim's
+    `DecimalNumber.set_value`; the pinned release keeps the left edge on every frame)."""
     tracker = ValueTracker(0.0)
     d = make(tracker.get_value())
     assert d.value_tracker is not None and d._follow is not None
@@ -103,7 +106,24 @@ def test_each_value_draws_what_a_constant_draws(fake, make) -> None:
         if rounded(NUMBERS, v, fmt.places)[0] >= 10.0 ** (fmt.int_slots + fmt.places):
             continue  # outside the slots: a mark (test_out_of_range_shows_a_mark)
         tracker.set_value(v)
-        same(drawn(d), drawn(make(v)))
+        c = make(0.0)
+        c.set_value(v)
+        same(drawn(d), drawn(c))
+
+
+def test_an_expression_given_to_the_constructor_is_the_constant_then_set_value(fake) -> None:
+    """The constructor's form and the form a translation writes by hand (a constant made at
+    the start, placed, then `set_value(expr)`) are one number: the same anchor, edge and
+    slots, and the same place once both are moved alike."""
+    tracker = ValueTracker(5.0)
+    d = DecimalNumber(tracker.get_value(), num_decimal_places=2).move_to(2 * RIGHT + UP)
+    c = DecimalNumber(5.0, num_decimal_places=2).move_to(2 * RIGHT + UP)
+    c.set_value(tracker.get_value())
+    assert d._follow.anchor == c._follow.anchor and d._follow.edge == c._follow.edge
+    assert d._follow.fmt == c._follow.fmt
+    for v in (5.0, 1.0, -1.0, 12.25):
+        tracker.set_value(v)
+        same(drawn(d, placed=True), drawn(c, placed=True))
 
 
 def test_set_value_of_an_expression_keeps_the_edge(fake) -> None:
@@ -130,7 +150,7 @@ def test_the_value_tracker_is_the_one_key(fake) -> None:
     assert got.op == Op.Read and got.owner.node is v.node and got.owner.component == 0
     d.set_value(4.25)
     assert v.node.base("value")[0] == 4.25 and d.get_value().owner.node is v.node
-    same(drawn(d), drawn(DecimalNumber(4.25)))
+    same(drawn(d), drawn(DecimalNumber(0.0).set_value(4.25)))  # made at time's start, 0, its edge kept
     i = Integer(time())
     assert isinstance(i.get_value(), Expr)
 
@@ -162,7 +182,7 @@ def test_set_value_out_of_range_widens(fake) -> None:
     d = DecimalNumber(time(), value_range=(0, 9))
     d.set_value(-12345.678)
     assert d._follow.fmt.int_slots == 5 and d._follow.fmt.negatives
-    same(drawn(d), drawn(DecimalNumber(-12345.678)))
+    same(drawn(d), drawn(DecimalNumber(0.0).set_value(-12345.678)))  # its edge kept where it was made
 
 
 def test_variable_follows_its_tracker(fake) -> None:
@@ -176,16 +196,126 @@ def test_variable_follows_its_tracker(fake) -> None:
     assert v.value.get_left() is not None and edge is not None
 
 
-def test_box_reads_follow_the_value(fake) -> None:
+def test_a_plain_box_read_answers_the_value_as_it_stands(fake) -> None:
+    """A placement written with the scene reads the number as Manim made it: its box at the
+    value as it stands now, so `VGroup(label, number).move_to(p)` does not make the label
+    follow the number's width (the pinned release reads the box once, when it is placed)."""
+    tracker = ValueTracker(5.0)
+    d = DecimalNumber(tracker.get_value())
+    c = DecimalNumber(5.0)
+    for read in ("get_left", "get_right", "get_top", "get_bottom", "get_center"):
+        got = getattr(d, read)()
+        assert not any(isinstance(x, Expr) for x in got), read
+        assert np.allclose(np.asarray(got, dtype=float), getattr(c, read)(), atol=1e-12), read
+    label, label_c = MathTex("x"), MathTex("x")
+    VGroup(label, d).arrange(RIGHT).move_to(2 * UP)
+    VGroup(label_c, DecimalNumber(5.0)).arrange(RIGHT).move_to(2 * UP)
+    assert np.allclose(np.asarray(label.get_center(), dtype=float), label_c.get_center(), atol=1e-12)
+    left, right = np.asarray(d.get_left(), dtype=float), np.asarray(d.get_right(), dtype=float)
+    tracker.set_value(-123.5)  # the base moves: a plain read is of the value as it now stands, its left edge kept
+    assert np.allclose(np.asarray(d.get_left(), dtype=float), left, atol=1e-12)
+    c = DecimalNumber(5.0)
+    c.set_value(-123.5)
+    assert np.isclose(float(d.get_right()[0]) - right[0], float(c.get_right()[0]) - float(DecimalNumber(5.0).get_right()[0]),
+                      atol=1e-12)
+
+
+def test_its_own_box_follows_the_value_under_always(fake) -> None:
+    """Under `always`, the number's own box is read at each instant, as Manim's updater
+    re-reads it each frame: what it is moved by follows the value."""
+    from palladion.mobject.placement import OWN_READS_LIVE
+
     tracker = ValueTracker(1.0)
     d = DecimalNumber(tracker.get_value())
-    left = d.get_left()
+    token = OWN_READS_LIVE.set(True)
+    try:
+        left = d.get_left()
+    finally:
+        OWN_READS_LIVE.reset(token)
     assert any(isinstance(c, Expr) for c in left)
     for v in (1.0, -123.5, 45678.9):
         tracker.set_value(v)
-        c = DecimalNumber(v)
+        c = DecimalNumber(1.0)
+        c.set_value(v)
         lx = resolve(left[0]) if isinstance(left[0], Expr) else left[0]
         assert abs(lx - float(c.get_left()[0])) < 1e-9
+    d.always.move_to(ORIGIN)
+    x = d.node.base("translation")[0]
+    assert isinstance(x, Expr)  # moved by its box at each instant
+
+
+def _trackers_read(e) -> set:
+    """The tracker nodes the expression `e` reads, by identity."""
+    seen: dict = {}
+
+    def leaf(x):
+        if x.op == Op.Read and isinstance(x.owner.node, Tracker):
+            seen[id(x.owner.node)] = x.owner.node
+        return None
+
+    replace_leaves([e], leaf)
+    return set(seen)
+
+
+def test_a_placement_against_a_point_that_varies_follows_its_own_box(fake) -> None:
+    """Placed against a point that follows a value, the number's own box is read at each
+    instant, as Manim's updater re-reads it each frame (`add_updater(lambda m:
+    m.next_to(p(), LEFT))`): at every value, across a change in its count of digits, it
+    draws where a number made at that value and placed there draws."""
+    from palladion.theme.constants import LEFT
+
+    tracker, where = ValueTracker(1.0), ValueTracker(0.0)
+    d = DecimalNumber(tracker.get_value())
+    d.next_to(np.array([where.get_value(), 0.0, 0.0], dtype=object), LEFT)
+    for v, x in ((1.0, 0.0), (-123.5, 2.0), (45678.9, -1.5)):
+        tracker.set_value(v)
+        where.set_value(x)
+        c = DecimalNumber(1.0)
+        c.set_value(v)
+        c.next_to(np.array([x, 0.0, 0.0]), LEFT)
+        same(drawn(d, placed=True), drawn(c, placed=True))
+
+
+def test_a_placement_against_a_live_view_reads_its_own_box_as_always_does(fake) -> None:
+    """`d.next_to(sq.live, LEFT)` is `d.always.next_to(sq, LEFT)`: in both the number's own box
+    is read at each instant, so what moves it reads its value; against a plain handle it is
+    read as it stands, a number."""
+    from palladion.geometry import Square
+    from palladion.theme.constants import LEFT
+
+    sq = Square()
+    tracker = ValueTracker(1.0)
+    by_always, by_live, plain = (DecimalNumber(tracker.get_value()) for _ in range(3))
+    by_always.always.next_to(sq, LEFT)
+    by_live.next_to(sq.live, LEFT)
+    plain.next_to(sq, LEFT)
+    for d in (by_always, by_live):
+        x = d.node.base("translation")[0]
+        assert isinstance(x, Expr) and _trackers_read(x), d
+    assert not any(isinstance(c, Expr) for c in plain.node.base("translation"))
+
+
+def test_a_placement_reads_live_only_where_it_can_follow_the_value(fake) -> None:
+    """A coordinate given as a 0-d array places any receiver as a number does; a number's depth
+    placed by a varying value reads nothing of its layout, so a later widening still builds."""
+    from palladion.geometry import Square
+
+    assert float(Square().set_x(np.array(2.0)).get_x()) == 2.0
+    d = DecimalNumber(time(), value_range=(0, 9))
+    d.set_z(time())
+    d.set_value(-12345.678)
+    assert d._follow.fmt.int_slots == 5
+
+
+def test_an_expression_deeper_than_python_evaluates_still_follows(fake) -> None:
+    """An expression whose depth exceeds Python's recursion keeps the following form, and a
+    plain read of its box answers at each instant."""
+    deep = time()
+    for k in range(1, 1500):
+        deep = deep + time() * k
+    d = DecimalNumber(deep)
+    assert d._follow is not None
+    assert len(d.get_left()) == 3
 
 
 @pytest.mark.parametrize("what,call,match", [
@@ -270,3 +400,23 @@ def test_variable_leaves_the_label_when_its_value_fails(fakes) -> None:
         with pytest.raises(Exception, match="no"):
             Variable(1, label)
         assert len(label.submobjects) == 1
+
+
+def test_a_plain_read_does_not_hold_back_a_widening(fake) -> None:
+    """A plain read is of the value as it stood, a number, as Manim's is: a later value
+    that needs more slots still builds. A read of the box at each instant (under `always`)
+    holds the registers a widening would replace, and refuses it."""
+    from palladion.mobject.placement import OWN_READS_LIVE
+
+    d = DecimalNumber(time(), value_range=(0, 9))
+    assert not any(isinstance(c, Expr) for c in d.get_left())
+    d.set_value(-12345.678)
+    assert d._follow.fmt.int_slots == 5
+    e = DecimalNumber(time(), value_range=(0, 9))
+    token = OWN_READS_LIVE.set(True)
+    try:
+        e.get_left()
+    finally:
+        OWN_READS_LIVE.reset(token)
+    with pytest.raises(NotImplementedError, match="box was read already"):
+        e.set_value(-12345.678)
