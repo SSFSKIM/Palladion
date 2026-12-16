@@ -10,8 +10,11 @@ play, its updaters and the release's own reads inside a read) is judged by both:
   reading what it moves as it began, innermost scope only). Its answer is mirrored: a shadow per object (a copy taken
   at the object's first play, then the old rule's edits replayed on it with the release's own methods), so a read
   the old rule answered can be compared with the release's value at the same read.
-- new: the proved list (`ScriptState._decide`, `_settle`): a leaf's end only where its class and argument shape are
-  on the list, propagating through operands, co-writes and operands another leaf of the play moves.
+- new: the proved list (`ScriptState._decide`, `_settle`, `_several`) as cut for the 34th landing (C3's ruling of
+  2026-12-16): a play of one acting animation answers where its class, argument shape and rate end are on the list,
+  propagating through its subject's family and its operands; a play of several acting animations marks every object
+  they touch unknown (its paint alone where each animation touching it writes paint alone); a mark may leave a kind
+  of read answered (`_category`: paint, box, points).
 
 One line per scene: the first read each rule refuses, and for each read the new rule refuses that the old one
 answered, the release's value and the old answer, and whether they differ beyond 1 px at 1080p (1/135 unit): a
@@ -103,7 +106,28 @@ READS = ("get_critical_point", "get_edge_center", "get_corner", "get_center", "g
          "get_first_handle", "get_last_handle", "get_num_points", "c2p", "coords_to_point", "p2c",
          "point_to_coords", "n2p", "number_to_point", "p2n", "point_to_number", "i2gp",
          "input_to_graph_point", "get_origin", "copy", "get_nth_curve_points", "get_subpaths",
-         "get_anchors_and_handles", "get_points_defining_boundary")
+         "get_anchors_and_handles", "get_points_defining_boundary", "get_last_point", "get_num_curves",
+         "get_nth_curve_function", "get_nth_curve_function_with_length", "get_nth_curve_length",
+         "get_nth_curve_length_pieces", "get_curve_functions", "get_curve_functions_with_lengths", "get_direction",
+         "proportion_from_point", "get_subcurve")
+PAINT_READS = {"get_color", "get_colors", "get_fill_color", "get_fill_colors", "get_fill_opacity",
+               "get_fill_opacities", "get_stroke_color", "get_stroke_colors", "get_stroke_width",
+               "get_stroke_opacity", "get_stroke_opacities", "get_opacity", "get_sheen_direction",
+               "get_sheen_factor", "get_style", "color", "fill_color", "stroke_color"}
+BOX_READS = {"get_critical_point", "get_edge_center", "get_corner", "get_center", "get_bounding_box", "get_top",
+             "get_bottom", "get_right", "get_left", "get_zenith", "get_nadir", "length_over_dim", "get_width",
+             "get_height", "get_depth", "get_coord", "get_x", "get_y", "get_z", "width", "height", "depth"}
+PAINT_METHODS = {"set_color", "set_fill", "set_stroke", "set_opacity", "set_fill_color", "set_stroke_color",
+                 "set_fill_opacity", "set_stroke_opacity", "set_sheen", "set_sheen_direction", "set_style", "fade",
+                 "set_color_by_gradient"}
+
+
+def _refuses(reads, name):
+    """The SDK's `_Unknown.refuses`: a mark with `reads` None refuses every read."""
+    if reads is None:
+        return True
+    kind = "paint" if name in PAINT_READS else "box" if name in BOX_READS else "whole" if name == "copy" else "points"
+    return kind == "whole" or kind in reads
 PROPS = ("width", "height", "depth", "color", "fill_color", "stroke_color")
 CURRENT = [None]
 
@@ -223,16 +247,19 @@ def _shape_of(a):
     return d
 
 
-# -- the new rule: `_leaves` and `_decide` ----------------------------------------------------------------------
-def new_leaves(a, out, seq, end):
+# -- the new rule: `_leaves`, `_decide`, `_several` ---------------------------------------------------------------
+def new_leaves(a, out, end):
     n = _cname(a)
     if isinstance(a, M.ChangeSpeed):
         held = a.anim
         if isinstance(held, M.AnimationGroup):
-            return new_leaves(held, out, seq, None)
-        if getattr(held, "reverse_rate_function", False) or getattr(held, "lag_ratio", 0):
-            out.append((held, seq, ("unknown", "ChangeSpeed over a reversed or lagged animation")))
+            return new_leaves(held, out, None)
+        lag = getattr(held, "lag_ratio", 0)
+        if _cname(held) != "_MethodAnimation" or type(lag) is not float or lag:
+            out.append((held, ("unknown", f"ChangeSpeed over {_cname(held)} lag {lag!r}")))
             return
+        if a.rate_func is M.linear:  # a float-valued rate: the remap ends at 1 ("speed_linear")
+            return new_leaves(held, out, 1.0)
         saved = (getattr(a, "t", None), M.ChangeSpeed.dt, M.ChangeSpeed.is_changing_dt)
         try:
             r = _num(held.rate_func(1.0))  # the remapped rate the release set on it (`func`)
@@ -243,69 +270,34 @@ def new_leaves(a, out, seq, end):
                 a.t = saved[0]
             M.ChangeSpeed.dt, M.ChangeSpeed.is_changing_dt = saved[1], saved[2]
         if r is None:
-            out.append((held, seq, ("unknown", "no number")))
+            out.append((held, ("unknown", "no number")))
             return
         if _snap(r) != 0.0:
-            out.append((held, seq, ("unknown", "ChangeSpeed remap ends short of 0")))
+            out.append((held, ("unknown", "ChangeSpeed remap ends short of 0")))
             return
-        return new_leaves(held, out, seq, 0.0)
+        return new_leaves(held, out, 0.0)
     if n in OWN_SHAPES:
-        out.append((a, seq, ("noop",)))
+        out.append((a, ("noop",)))
         return
     if isinstance(a, M.AnimationGroup):
-        for i, x in enumerate(a.animations):
-            new_leaves(x, out, seq + ((id(a), i, True),) if isinstance(a, M.Succession) else seq, None)
+        for x in a.animations:
+            new_leaves(x, out, None)
         return
-    out.append((a, seq, new_decide(a, end)))
+    out.append((a, new_decide(a, end)))
 
 
-def _begins_after(first, later):
-    """The SDK's `_begins_after`: both in one Succession, `later` in a later member."""
-    for x, y in zip(first, later):
-        if x == y:
-            continue
-        return x[0] == y[0] and x[2] and y[1] > x[1]
-    return False
+def _paints_only(a):
+    n = _cname(a)
+    if n == "FadeToColor":
+        return True
+    return n == "_MethodAnimation" and bool(a.methods) and all(m.method.__name__ in PAINT_METHODS for m in a.methods)
 
 
-# A model of the SDK's coverage test (`cowrites._covered` over the compiler's per-property
-# writers): the paint keys a chain's calls write; any other call writes the points.
-def _chain_keys(a):
-    keys = set()
-    for m in a.methods:
-        name, kw, n = m.method.__name__, dict(m.kwargs), len(m.args)
-        if name == "set_color":
-            keys |= {"fill_color", "stroke_color"}
-        elif name == "set_opacity":
-            keys |= {"fill_opacity", "stroke_opacity"}
-        elif name in ("set_fill", "set_stroke"):
-            side = name[4:]
-            given = {"color": n >= 1 or "color" in kw, "opacity": n >= 2 or "opacity" in kw}
-            if name == "set_stroke":
-                given = {"color": n >= 1 or "color" in kw, "width": n >= 2 or "width" in kw,
-                         "opacity": n >= 3 or "opacity" in kw}
-            keys |= {f"{side}_{k}" for k, v in given.items() if v}
-        else:
-            keys.add("points")
-    return keys
-
-
-def _composed_model(firsts, last, top):
-    """Whether the build draws both changes (the SDK refuses a read through it at the compile)."""
-    for f in firsts:
-        if id(f) not in top or id(last) not in top:
-            return True
-        if not (f.run_time <= last.run_time) or f.rate_func not in (M.smooth, M.linear):
-            return True
-        if not _chain_keys(f) <= _chain_keys(last):
-            return True
-    return False
+COVERED = {"FadeToColor": (0.0, 1.0), "ScaleInPlace": (1.0,)}  # the rest of RECORDED: (0.0,)
 
 
 def new_decide(a, end):
     n = _cname(a)
-    if end is not None and n in ("FadeOut", "TransformFromCopy"):
-        return ("unknown", "held by a ChangeSpeed")
     e1 = end if end is not None else _new_ends(a, 1.0)
     if n in ("Wait", "Add", "Flash", "Circumscribe", "Broadcast", "ShowPassingFlashWithThinningStrokeWidth",
              "FocusOn", "ShowPassingFlash", "FadeTransform", "FadeTransformPieces"):
@@ -315,19 +307,20 @@ def new_decide(a, end):
         for m in a.methods:
             _mobjects_in(list(m.args), ops)
             _mobjects_in(dict(m.kwargs), ops)
-        return ("noop",) if e1 == 0.0 else ("edit", ops, "line") if e1 == 1.0 else ("unknown", f"partway {e1}")
+        return ("noop",) if e1 == 0.0 else ("edit", ops) if e1 == 1.0 else ("unknown", f"partway {e1}")
     if n == "Rotate":
-        return ("noop",) if e1 == 0.0 else ("edit", [], "begin") if e1 == 1.0 else ("unknown", f"partway {e1}")
+        return ("noop",) if e1 == 0.0 else ("edit", []) if e1 == 1.0 else ("unknown", f"partway {e1}")
     if n == "Rotating":
-        r = end if end is not None else _new_ends(a, 1.0, rate_only=True)
-        return ("unknown", "no number") if r is None else ("edit", [], "begin")
+        r = _new_ends(a, 1.0, rate_only=True)
+        return ("edit", []) if r in (0.0, 1.0) else ("unknown", f"Rotating rate end {r}")
     if n in RECORDED:
         if e1 is None:
             return ("unknown", "no number")
-        shape = 1.0 - e1 if n in BACKWARDS else e1
+        shape = _snap(1.0 - e1 if n in BACKWARDS else e1)
+        if shape not in COVERED.get(n, (0.0,)):
+            return ("unknown", f"{n} shape {shape} not covered")
         ops = _mobjects_in([getattr(a, "point", None)], []) if n in BACKWARDS else []
-        return ("noop",) if abs(shape) <= EPS else ("edit", ops, "begin") if abs(shape - 1) <= EPS else (
-            "unknown", f"partway {shape}")
+        return ("noop",) if shape == 0.0 else ("edit", ops)
     if n == "FadeIn":
         return ("noop",) if e1 == 1.0 else ("unknown", f"FadeIn ends at {e1}")
     if n == "FadeOut":
@@ -337,19 +330,21 @@ def new_decide(a, end):
         if getattr(a, "reverse", False):
             return ("unknown", "Write reversed")
         return ("noop",) if e1 == 1.0 else ("unknown", f"reveal ends at {e1}")
+    if n == "ShowIncreasingSubsets":
+        r = _new_ends(a, 1.0, rate_only=True)
+        return ("partial", {"paint"}, [a.mobject]) if r == 1.0 else ("unknown", f"ShowIncreasingSubsets rate end {r}")
     if n in ("Wiggle", "ApplyWave"):
         return ("noop",) if e1 in (0.0, 1.0) else ("unknown", f"partway {e1}")
     if n == "TransformFromCopy":
         e0 = _new_ends(a, 0.0)
-        return ("noop",) if e0 == 0.0 else ("unknown", f"partway {e0}")
+        return ("partial", {"points"}, [a.mobject]) if e0 == 0.0 else ("unknown", f"partway {e0}")
     if n == "ReplacementTransform":
-        return ("noop",) if e1 == 0.0 else ("replace", [a.target_mobject], "begin") if e1 == 1.0 else (
-            "unknown", f"partway {e1}")
+        if e1 == 0.0:
+            return ("partial", {"points"}, [a.mobject])
+        return ("replace", [a.target_mobject]) if e1 == 1.0 else ("unknown", f"partway {e1}")
     if n == "MoveAlongPath":
-        r = end if end is not None else _new_ends(a, 1.0, rate_only=True)
-        if r is None or not -EPS <= r <= 1 + EPS:
-            return ("unknown", f"rate end {r}")
-        return ("edit", [a.path], "finish")
+        r = _new_ends(a, 1.0, rate_only=True)
+        return ("edit", [a.path]) if r in (0.0, 1.0) else ("unknown", f"rate end {r}")
     return ("unknown", f"{n} is not on the proved list")
 
 
@@ -454,6 +449,16 @@ class State:
             table.setdefault(id(x), why)
             self.pinned.append(x)
 
+    def mark_new(self, h, why, reads=None):
+        """The SDK's `mark_unknown`: a mark refusing every read stands over one refusing some; two partial ones join."""
+        for x in list(h.get_family()) + self.owners(h):
+            cur = self.new_unknown.get(id(x))
+            if cur is None or (cur[1] is not None and reads is None):
+                self.new_unknown[id(x)] = (why, reads)
+            elif cur[1] is not None and not set(reads) <= set(cur[1]):
+                self.new_unknown[id(x)] = (cur[0], set(cur[1]) | set(reads))
+            self.pinned.append(x)
+
     def updated(self, h):
         return any(x.updaters and id(x) in self.played_on for x in list(h.get_family()) + self.owners(h))
 
@@ -504,7 +509,7 @@ class State:
                 self.played_on.add(id(x))
         new, old = [], []
         for a in anims:
-            new_leaves(a, new, (), None)
+            new_leaves(a, new, None)
             old_leaves(a, old, False)
         # the old rule's shadows of every subject, as they stood before this play
         for a, _, _ in old:
@@ -517,8 +522,7 @@ class State:
         while f is not None and not f.f_code.co_filename.startswith(WORK):
             f = f.f_back
         self.play_at = f"{os.path.relpath(f.f_code.co_filename, WORK)}:{f.f_lineno}" if f is not None else None
-        self.top = {id(a) for a in anims}
-        self.play_leaves = [[_cname(a), _cname(getattr(a, "mobject", None)), id(getattr(a, "mobject", None)) % 100000, d[0]] for a, _, d in new]
+        self.play_leaves = [[_cname(a), _cname(getattr(a, "mobject", None)), id(getattr(a, "mobject", None)) % 100000, d[0]] for a, d in new]
 
     def after(self):
         new, old = self.pending
@@ -528,52 +532,52 @@ class State:
         self.frozen = {}
 
     def _settle_new(self, leaves):
-        writes = []
-        for a, seq, d in leaves:
-            if d[0] == "noop" and getattr(a, "mobject", None) is not None and _cname(a) not in NON_WRITERS:
-                writes.append((a, self.own(a.mobject), True, seq))
-            elif d[0] == "unknown":
-                writes.append((a, self.own(a.mobject) if getattr(a, "mobject", None) is not None else set(), False, seq))
-            elif d[0] in ("edit", "replace"):
-                writes.append((a, self.own(a.mobject), False, seq))
-        order = {id(a): i for i, (a, _, _) in enumerate(leaves)}
-        decided = {id(a): d for a, _, d in leaves}
-
-        def chain(x):
-            return _cname(x) == "_MethodAnimation" and decided[id(x)][0] == "edit"
-        for a, seq, d in leaves:
+        acting = [(a, d) for a, d in leaves if _cname(a) not in NON_WRITERS]
+        base = {"play_at": getattr(self, "play_at", None), "leaves": getattr(self, "play_leaves", None)}
+        if len(acting) > 1:
+            for a, d in acting:
+                h = getattr(a, "mobject", None)
+                if h is None:
+                    continue
+                paint = _paints_only(a) or (d[0] == "partial" and set(d[1]) == {"paint"})
+                why = dict(base, leaf=_shape_of(a), subject=id(h) % 100000, why="several animations in one play")
+                self.mark_new(h, why, {"paint"} if paint else None)
+            return
+        for a, d in acting:
             if d[0] == "noop":
                 continue
-            why = {"leaf": _shape_of(a), "play_at": getattr(self, "play_at", None),
-                   "leaves": getattr(self, "play_leaves", None), "subject": id(getattr(a, "mobject", None)) % 100000}
+            h = getattr(a, "mobject", None)
+            why = dict(base, leaf=_shape_of(a), subject=id(h) % 100000)
             if d[0] == "unknown":
                 why["why"] = d[1]
-                if getattr(a, "mobject", None) is not None:
-                    self.mark(self.new_unknown, a.mobject, why)
+                if h is not None:
+                    self.mark_new(h, why)
                 continue
-            mine = self.own(a.mobject)
+            if d[0] == "partial":
+                why["why"] = f"partial {sorted(d[1])}"
+                for x in d[2]:
+                    self.mark_new(x, why, set(d[1]))
+                continue
             bad = None
-            rivals = [o for o, ids, w, oseq in writes
-                      if o is not a and mine & ids and not (w and (order[id(o)] < order[id(a)] or _begins_after(seq, oseq)))]
-            if rivals and chain(a) and all(chain(o) and o.mobject is a.mobject for o in rivals):
-                if any(order[id(o)] > order[id(a)] for o in rivals):
-                    continue
-                if _composed_model(rivals, a, self.top):
-                    bad = "overwritten chain the build composes"
-            elif rivals:
-                bad = "two writers"
+            if any(id(x) in self.new_unknown for x in list(h.get_family()) + self.owners(h)):
+                bad = "subject holds an unknown object"
             for op in (d[1] if bad is None else ()):
                 if any(id(x) in self.new_unknown for x in list(op.get_family()) + self.owners(op)) or self.updated(op):
                     bad = "unknown operand"
                     break
-                if d[2] == "line" or (d[2] == "begin" and not seq):
-                    continue
-                if any(o is not a and self.fam(op) & ids for o, ids, _, _ in writes):
-                    bad = "operand moved in the play"
-                    break
             if bad is not None:
                 why["why"] = bad
-                self.mark(self.new_unknown, a.mobject, why)
+                self.mark_new(h, why)
+            elif d[0] == "replace":  # the SDK's `_replaced`: members and owners unknown, the source's points
+                for x in h.get_family()[1:] + self.owners(h):
+                    self.new_unknown.setdefault(id(x), (dict(why, why="replaced members"), None))
+                    self.pinned.append(x)
+                cur = self.new_unknown.get(id(h))
+                if cur is None:
+                    self.new_unknown[id(h)] = (dict(why, why="replaced points"), {"points"})
+                elif cur[1] is not None:
+                    self.new_unknown[id(h)] = (cur[0], set(cur[1]) | {"points"})
+                self.pinned.append(h)
 
     def _apply_old(self, leaves):
         for a, seq, d in leaves:
@@ -643,7 +647,8 @@ class State:
         if self.updated(h):
             return  # an updater moves it: both rules refuse
         fam = list(h.get_family()) + self.owners(h)
-        new = next((self.new_unknown[id(x)] for x in fam if id(x) in self.new_unknown), None)
+        new = next((self.new_unknown[id(x)][0] for x in fam
+                    if id(x) in self.new_unknown and _refuses(self.new_unknown[id(x)][1], name)), None)
         old = next((self.old_unknown[id(x)] for x in fam if id(x) in self.old_unknown), None)
         at = f"{os.path.relpath(site[0], WORK)}:{site[1]}" if site else None
         if new is not None and self.first_new is None:
@@ -834,7 +839,7 @@ class PlantedCovered(M.Scene):  # expected: answered (two paint chains on one su
         a.get_center()
 
 
-class PlantedComposed(M.Scene):  # expected: newly refused, right read (the build composes the two chains)
+class PlantedComposed(M.Scene):  # expected: answered (two paint chains in one play: the geometry stays known)
     def construct(self):
         a = M.Square()
         self.add(a)
@@ -842,7 +847,7 @@ class PlantedComposed(M.Scene):  # expected: newly refused, right read (the buil
         a.get_center()
 
 
-class PlantedSuccession(M.Scene):  # expected: answered (the fade begins after the move finished)
+class PlantedSuccession(M.Scene):  # expected: newly refused, right read (a play of several animations, cut)
     def construct(self):
         d, path = M.Dot(), M.Line(2 * M.LEFT, 2 * M.RIGHT + M.UP)
         self.add(d, path)
@@ -858,9 +863,17 @@ class PlantedLagged(M.Scene):  # expected: newly refused, wrong read (a lagged g
         d.get_center()
 
 
+class PlantedSeveral(M.Scene):  # expected: newly refused, right read (two moves in one play, cut)
+    def construct(self):
+        a, b = M.Square(), M.Circle().shift(2 * M.LEFT)
+        self.add(a, b)
+        self.play(a.animate.shift(M.RIGHT), b.animate.shift(M.UP))
+        a.get_center()
+
+
 PLANTED = {"PlantedWrong": "wrong", "PlantedRight": "right", "PlantedFamily": "wrong", "PlantedOperand": "wrong",
-           "PlantedProved": "answered", "PlantedCovered": "answered", "PlantedComposed": "right",
-           "PlantedSuccession": "answered", "PlantedLagged": "wrong"}
+           "PlantedProved": "answered", "PlantedCovered": "answered", "PlantedComposed": "answered",
+           "PlantedSuccession": "right", "PlantedLagged": "wrong", "PlantedSeveral": "right"}
 
 
 def verdict(rec):
