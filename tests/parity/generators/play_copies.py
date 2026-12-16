@@ -79,6 +79,35 @@ def run(setup, plays, probe) -> list:
     return [float(v) for v in got["frames"][MID]]
 
 
+def run_each(setup, plays, probe) -> list:
+    """As `run`, every play's middle frame in turn, then once the last play has returned (its
+    finish and the resume of updaters done: what the next frame shows)."""
+    got: list = []
+
+    class Loop(manim.Scene):
+        frame_k = -10 ** 9  # counted from each play's first frame
+
+        def update_to_time(self, t):
+            super().update_to_time(t)
+            self.frame_k += 1
+            if self.frame_k == MID:
+                got.append(probe(self.objs))
+
+        def construct(self):
+            self.objs = setup(self)
+            for before, anims, after in plays(self.objs):
+                if before is not None:
+                    before()
+                self.frame_k = -1
+                self.play(*anims(), run_time=1)
+                if after is not None:
+                    after()
+            got.append(probe(self.objs))
+
+    Loop().render()
+    return [[float(v) for v in g] for g in got]
+
+
 def square_probe(o) -> list:
     sq = o["sq"]
     c = sq.get_center()
@@ -231,16 +260,26 @@ CASES = {
 }
 
 
+# a stopped follow's remedy (`SuspendUpdating(sq)` where `clear_updaters()` stood) with a later
+# play on the square: held through the dot's move and its own play, resumed at that play's finish
+EACH = {
+    "stopped_remedy_later_play": (_mover, lambda o: [
+        (o["sq"].suspend_updating, lambda: [o["dot"].animate.shift(RIGHT * 2)], None),
+        (None, lambda: [o["sq"].animate.set_color(RED)], None)], square_probe),
+}
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as media:
         _settle(media)
         rows = [consumption(name, make) for name, make in CLASSES.items()]
         cases = [{"case": name, "mid": run(*spec)} for name, spec in CASES.items()]
+        cases += [{"case": name, "each": run_each(*spec)} for name, spec in EACH.items()]
     if "--check" in sys.argv:
         for r in rows:
             print(r["class"], np.round(r["live"], 4), np.round(r["held"], 4))
         for c in cases:
-            print(c["case"], np.round(c["mid"], 4))
+            print(c["case"], np.round(c["mid"] if "mid" in c else c["each"], 4))
         return
     out = write("play_copies", [*rows, *cases], __file__, fps=FPS, frame=MID,
                 probe="square: centre x, centre y, fill opacity, stroke opacity; line: start x, y, end x, y; "

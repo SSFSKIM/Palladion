@@ -414,9 +414,9 @@ def test_the_remedy_of_a_stopped_follow_with_a_later_play_on_its_object(pld_ir, 
         SuspendUpdating(sq), dot.animate(run_time=1).shift(C.RIGHT * 2), sq.animate(run_time=1).set_color("#FF0000"),
         Wait(0.5)))
     ev = golden.Evaluated(pld_ir, s, tmp_path)
-    for k in (MID, FPS + MID):  # the dot's move, then the square's own play
-        assert probe(ev, "sq", k)[:2] == pytest.approx([-2.0, 0.0], abs=1e-6), k
-    assert probe(ev, "sq", 2 * FPS + 5)[:2] == pytest.approx([0.0, 0.0], abs=1e-6)  # resumed: on the dot
+    want = release()["stopped_remedy_later_play"]["each"]  # the two plays' middles, then after the second
+    for k, w in zip((MID, FPS + MID, 2 * FPS), want, strict=True):
+        assert probe(ev, "sq", k)[:2] == pytest.approx(w[:2], abs=1e-6), k
 
 
 # -- a number that follows a value (Manim's `add_updater(lambda m: m.set_value(...))`) ------------
