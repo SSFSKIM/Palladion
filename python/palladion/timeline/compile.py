@@ -2804,6 +2804,13 @@ class Compiler(PresenceMixin):
             except Exception:  # noqa: BLE001 (subjects this cannot name: keep the restore at the item's end)
                 return None
             if id(c.node) in theirs:
+                if self._before(item, y):  # a later member plays it from the remover's end state
+                    W, Y = type(writer).__name__, type(y).__name__
+                    raise NotImplementedError(
+                        f"{Y} at {_line(y)} plays the {_name(c.node)} that {W} at {_line(writer)} took off, in the "
+                        f"same play: Manim keeps it in the play at {W}'s end state until the play's clean-up, so "
+                        f"{Y} starts from that state (a FadeIn fades it in to it), which this build does not draw. "
+                        f"Play {Y} after this play: move it out of the group, as the next item of the Sequential")
                 return None
         return cleanup
 

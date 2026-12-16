@@ -404,15 +404,38 @@ def test_a_remover_in_a_succession_inside_a_group_is_cleaned_up_at_the_groups_en
     assert shown[75] == [(0.0, 1.0), (1.0, 1.0)]
 
 
-def test_a_remover_whose_object_a_later_member_plays_still_builds(pld_ir) -> None:
-    """A later member of the Succession playing the remover's object keeps the restore at
-    the remover's own end, as before (a hold to the clean-up would write over that member's
-    clips): the scene builds."""
+def test_a_later_member_playing_a_removers_object_before_the_clean_up_is_refused(pld_ir) -> None:
+    """The pinned release keeps `b` in the play at FadeOut's end state until the play's
+    clean-up, so the FadeIn after it fades `b` in to that state and draws nothing (the
+    row `excl_fadein`, recorded on palladion-cpu); this build would fade it in whole. The
+    refusal's remedy, the FadeIn as the next item of the Sequential, builds."""
     s = TL.Scene(fps=30)
     a, b = P.Square(), P.Circle()
     s.add(a, b)
     s.timeline = TL.Sequential(P.Succession(P.FadeOut(b), P.FadeIn(b)))
+    with pytest.raises(NotImplementedError, match=r"plays the Circle that FadeOut at .* took off, in the same play: "
+                       r"Manim keeps it in the play at FadeOut's end state until the play's clean-up.*"
+                       r"move it out of the group, as the next item of the Sequential"):
+        s.to_wire()
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b)), P.FadeIn(b))
     assert pld_ir.build(s).returncode == 0
+
+
+def test_another_group_member_playing_a_removers_object_keeps_the_restore_at_the_removers_end(pld_ir) -> None:
+    """`Indicate(b)` beside the Succession rewrites `b`'s whole style from its own start
+    every frame, so the pinned release draws `b` whole after the FadeOut's end (the row
+    `excl_group`): the restore stays at the remover's end, as before, and from frame 30
+    `b` draws whole, as the release does. (Before frame 30 the release draws `b` whole as
+    well, the Indicate writing over the FadeOut: a composition of two writers in one play,
+    which this build draws as the fade.)"""
+    s = TL.Scene(fps=30)
+    a, b, c = P.Square(), P.Circle(), P.Dot()
+    s.add(a, b, c)
+    s.timeline = TL.Sequential(P.AnimationGroup(P.Succession(P.FadeOut(b), P.Indicate(c)),
+                                                P.Indicate(b, run_time=3)))
+    shown = _shown(pld_ir, s)
+    for k in (30, 45, 60, 89):
+        assert shown[k] == [(0.0, 1.0), (0.0, 1.0), (1.0, 1.0)], k
 
 
 @pytest.mark.parametrize("inner,first", [("indicate", "fade_out"), ("fade_transform", "indicate"),
