@@ -11,7 +11,7 @@ read -r load rest </proc/loadavg
 mem=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
 disk=$(df -Pk . | awk 'END{print $4}')
 echo "pid=$$ load=$load availableKiB=$mem diskKiB=$disk"
-test "${load%%.*}" -lt 16 && test "$disk" -ge 52428800 && test "$mem" -ge 25165824 || exit 48
+test "${load%%.*}" -lt 18 && test "$disk" -ge 52428800 && test "$mem" -ge 25165824 || exit 48
 if ps -eo comm= | grep -E '^(ld|ld[.].*|lld|collect2)$'; then exit 49; fi
 ulimit -v 1048576
 case "$1" in
@@ -19,6 +19,6 @@ case "$1" in
     exec c++ -std=c++20 -Wall -Wextra -Wpedantic -O3 -fno-fast-math -ffp-contract=off \
       "$1"/main.cpp $(pkg-config --cflags --libs OpenColorIO) \
       -Wl,-rpath,"$(pkg-config --variable=libdir OpenColorIO)" -o "$2"/sweep' _ "$d" "$r" ;;
-  check|compare|wall|fallback) exec nice -n 18 tools/env "$r/sweep" "$1" ;;
+  check|compare|wall|fallback|time|collapse) exec nice -n 18 tools/env "$r/sweep" "$1" ;;
   *) exit 2 ;;
 esac

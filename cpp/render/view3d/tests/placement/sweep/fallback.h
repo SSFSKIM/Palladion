@@ -1,4 +1,5 @@
 #pragma once
+#include "temporal.h"
 namespace sweep {
 struct Counts {
     long tests=0,lights=0,whole=0,unresolved=0;
@@ -39,7 +40,7 @@ struct Detector {
         for (int j=0;j<H;j++) for (int i=0;i<W;i++) roots[j][i]=build(i*g.subdiv,j*g.subdiv,g.subdiv);
         std::cout<<"tree nodes="<<tree.size()<<" payload="<<tree.size()*sizeof(Node)<<"\n";
     }
-    Film predict(int f,int x,int y,double rate) {
+    Film predict(int f,int x,int y,double rate,bool collapse) {
         const auto& s=g.s;
         Film result{};
         auto search=[&](auto&& self,int q,double u,double v,double h,double a,double b,int depth)->void {
@@ -47,7 +48,7 @@ struct Detector {
             if (std::min(s.wall(a),s.wall(b))>=u+h) return;
             auto& z=tree[q];
             P c=s.slope(s.centre(a)),d=s.slope(s.centre(b));
-            double space=norm(z.hi-z.lo), time=norm(c-d);
+            double space=norm(z.hi-z.lo), time=collapse?0:norm(c-d);
             auto gap=[](double l,double r,double p,double t) {
                 return std::max({0.,l-std::max(p,t),std::min(p,t)-r});
             };
@@ -64,6 +65,29 @@ struct Detector {
             }
             if (space>step || time>step) ++cost.unresolved;
             if (h==1 && depth==0) ++cost.whole;
+            if (collapse) {
+                double cuts[4]={u,u+h};
+                int count=2;
+                for (double x:{s.wall(a),s.wall(b)})
+                    if (x>u && x<u+h) cuts[count++]=x;
+                std::sort(cuts,cuts+count);
+                constexpr double d=.28867513459481287;
+                for (int k=1;k<count;k++) for (double dx:{.5-d,.5+d}) {
+                    double x=std::lerp(cuts[k-1],cuts[k],dx);
+                    double first=a,last=b;
+                    if (s.travel>0) last=std::min(b,(x-s.edge)/s.travel);
+                    else if (s.travel<0) first=std::max(a,(x-s.edge)/s.travel);
+                    else if (x<s.edge) continue;
+                    if (last<=first) continue;
+                    double weight=(last-first)*(cuts[k]-cuts[k-1])*h*.5;
+                    for (double dy:{.5-d,.5+d}) {
+                        result.area+=weight;
+                        result.energy+=weight*timeLight(g,{x,v+h*dy},first,last);
+                        ++cost.lights;
+                    }
+                }
+                return;
+            }
             // Positive Gauss weights in the surviving box, cutting
             // at actual moving wall events, not keeping hidden light.
             double cut[4]={a,b}; int count=2;
@@ -92,7 +116,8 @@ struct Detector {
     }
 };
 
-void fallback() {
+void fallback(bool collapse) {
+    if (collapse) testKernel();
     Grid g(shots[5],32);
     Plan reject(g);
     require(!reject.accepted,"control must refuse");
@@ -117,7 +142,7 @@ void fallback() {
         Film results[3];
         for (int k=0;k<3;k++) {
             detector.cost={};
-            results[k]=detector.predict(f,x,y,std::array<double,3>{4.,2.,1.}[k]);
+            results[k]=detector.predict(f,x,y,std::array<double,3>{4.,2.,1.}[k],collapse);
             auto& c=detector.cost;
             total[k].tests+=c.tests; total[k].lights+=c.lights;
             total[k].whole+=c.whole; total[k].unresolved+=c.unresolved;
@@ -153,5 +178,6 @@ void fallback() {
         error[k+1].show(k==0?"loose":k==1?"mid":"fine");
     }
     require(error[3].sq<error[0].sq && error[3].d2<error[0].d2,"no temporal gain");
+    if (collapse) require(total[1].lights<83888/2,"did not save time subdivisions");
 }
 }
