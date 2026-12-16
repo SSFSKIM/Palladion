@@ -658,8 +658,9 @@ def test_both_made_on_shared_lines_gets_the_rule_and_no_object():
     err = refused(s)
     fix = str(err).split(O.REMEDY, 1)[1]
     assert fix.startswith(f"in place of {made(handles['pair'])}, name the objects Manim holds there by then: what was "
-                          f"authored there, with each target of {it(items['rt'])} and {it(items['ru'])} in its source's "
-                          "place (objects here share a class and line, so they are not listed)"), fix
+                          f"authored there, with each target of {it(items['rt'])} in its source's place (objects here "
+                          "share a class and line, so they are not listed)"), fix
+    assert it(items["rt"]) == it(items["ru"])  # the two replacements share a line: one phrase names both
 
 
 def test_an_equation_whose_glyphs_share_a_line_gets_the_rule_and_no_object():
