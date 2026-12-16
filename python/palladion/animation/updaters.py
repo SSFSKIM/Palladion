@@ -3998,7 +3998,7 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
                 when = "after" if after else "during"
                 raise UpdaterRefused(
                     f"{head} {src!r} {when} {play}. In Manim this updater reads the source's "
-                    "morphed shape, not the target object. The SDK cannot represent this updater read.")
+                    "morphed shape, not the target object. This build cannot represent this updater read in any form.")
             if empty is not None:
                 if after:
                     raise UpdaterRefused(
