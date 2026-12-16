@@ -294,6 +294,28 @@ def test_a_reveal_of_a_number_following_an_expression_is_refused(fake) -> None:
         s.to_wire()
 
 
+def _suspended(m, *items):
+    """`items` with `m`'s updating suspended around them: a Variable's number follows its
+    tracker, and Manim's Write draws it from an outline whose copy of that follow restyles
+    its digits (`animation/copies.py`), refused by name (FOLLOW_ON_PLAY_COPY) unless so."""
+    from palladion import ResumeUpdating, SuspendUpdating
+
+    return (SuspendUpdating(m), *items, ResumeUpdating(m))
+
+
+def test_a_write_of_a_following_number_is_refused_on_its_copies(fake) -> None:
+    import palladion
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.tex import Variable
+
+    v = Variable(1, "x")
+    s = Scene(fps=30)
+    s.timeline = Sequential(palladion.Write(v))
+    with pytest.raises(DiagnosticError) as got:
+        s.to_wire()
+    assert got.value.code == "FOLLOW_ON_PLAY_COPY" and "outline" in str(got.value)
+
+
 def test_a_reveal_after_any_write_of_the_value_tracker_is_refused(fake) -> None:
     """The compile's fixed call (`Compiler._check_following`) refuses a per-glyph reveal
     that a write of the value tracker may precede, whatever writes it: here the tracker's
@@ -304,14 +326,16 @@ def test_a_reveal_after_any_write_of_the_value_tracker_is_refused(fake) -> None:
 
     v = Variable(1, "x")
     s = Scene(fps=30)
-    s.timeline = Sequential(v.tracker.animate.set_value(200), palladion.FadeOut(v), palladion.Write(v))
+    s.timeline = Sequential(v.tracker.animate.set_value(200), palladion.FadeOut(v),
+                            *_suspended(v, palladion.Write(v)))
     with pytest.raises(NotImplementedError, match=r"test_changing.py:\d+: Write animates the glyphs of <DecimalNumber>.*, "
                                                   r"and ValueTracker.animate at .*test_changing.py:\d+ may change its value"
                                                   r".*Reveal the number first"):
         s.to_wire()
     w = Variable(3.25, "y")
     s = Scene(fps=30)
-    s.timeline = palladion.AnimationGroup(w.tracker.animate.set_value(1234.5), palladion.Write(w))
+    s.timeline = Sequential(*_suspended(w, palladion.AnimationGroup(w.tracker.animate.set_value(1234.5),
+                                                                     palladion.Write(w))))
     with pytest.raises(NotImplementedError, match="Write animates the glyphs of <DecimalNumber>"):
         s.to_wire()
 
@@ -322,12 +346,14 @@ def test_a_reveal_before_every_write_of_the_value_tracker_builds(fake) -> None:
 
     v = Variable(1, "x")
     s = Scene(fps=30)
-    s.timeline = Sequential(palladion.Write(v), v.tracker.animate.set_value(200), palladion.Unwrite(v))
+    s.timeline = Sequential(*_suspended(v, palladion.Write(v)), v.tracker.animate.set_value(200),
+                            *_suspended(v, palladion.Unwrite(v)))
     with pytest.raises(NotImplementedError, match="Unwrite animates the glyphs"):  # the Unwrite plays at 200
         s.to_wire()
     w = Variable(1, "x")
     s = Scene(fps=30)
-    s.timeline = Sequential(palladion.Write(w), w.tracker.animate.set_value(200), palladion.FadeOut(w))
+    s.timeline = Sequential(*_suspended(w, palladion.Write(w)), w.tracker.animate.set_value(200),
+                            palladion.FadeOut(w))
     s.to_wire()
 
 
