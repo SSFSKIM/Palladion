@@ -421,6 +421,10 @@ class _Loop(bake._Loop):
         if c.bound is run.handle:
             return run.handle, steps
         if c.bound.play not in self.moves:
+            if self.compiler.frame_clock != "manim":
+                # A shift on an unrelated receiver must not change which
+                # guard explains an unsupported exact-clock hold.
+                self._refuse_held(run, frame)
             return super()._bound(run, c, steps, frame)
         return self.transforms[c.bound.play].bind(c.bound, run, steps)
 
