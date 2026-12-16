@@ -56,6 +56,18 @@ inline void controls() {
        .line_to({1,1020});  // would be mistaken for a hollow centre if winding were lost
   d.list.draws.back().path = &solid;
   require(!decide(c, fresh(builder,c.list), d, 16384), "missing filled interior");
+  Frame off{{1920,1080,{at(100,120,1)}},{}};
+  off.list.draws[0].color = {};
+  Frame on = off;
+  on.list.draws.push_back(at(0,0,2));
+  Change note;
+  auto dark = fresh(builder,off.list);
+  auto small = decide(off,dark,on,16384,false,&note);
+  require(small && std::string(note.reason) == "full_prep", "inactive hides full prep");
+  curve::Path panel;
+  panel.move_to({0,0}).line_to({1600,0}).line_to({1600,400}).line_to({0,400}).close();
+  on.list.draws.back().path = &panel;
+  require(!decide(off,dark,on,16384), "inactive bypasses full-prep limit");
   auto b = a;
   b.list.draws.insert(b.list.draws.begin()+12, at(63.9999f, 3.9999f, 501));
   run(a,b,Route::Local);

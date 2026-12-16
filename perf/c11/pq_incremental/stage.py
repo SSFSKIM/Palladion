@@ -18,6 +18,7 @@ shot, = suite.catalog([args.name])["shots"]
 if shot["split"] != "development" or shot["family"] not in {"math", "illustration"}:
     raise ValueError("outside development 2D")
 dest = root/"input"/(args.name+("-edit" if args.revision else ""))
+dest.parent.mkdir(exist_ok=True)
 if dest.with_suffix(".pldn").exists() or dest.with_suffix(".json").exists():
     raise ValueError("already staged")
 with suite.private_build(shot) as (tmp, script, env):

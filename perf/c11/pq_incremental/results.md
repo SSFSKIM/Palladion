@@ -88,8 +88,12 @@ second copy of the predictor. The full sweep is not a pixel or device run.
   picture unless it too has an incremental path. 13,712,580 / 21,590,923
   nonempty cells; 38,080,455 / 58,095,528 commands. 105,429,412 /
   170,355,506 segments. 5,395,499,488 / 9,665,481,856 logical strip bytes.
-  **112,314,600 / 117,352,800 CPU headers** remain: implementing this exact
-  prototype as-is would leave substantial work in local preparation.
+  **112,314,600 / 117,352,800 stock grid headers** remain. This is not
+  all CPU header work: the local and repaint paths additionally assemble
+  34,993,742 − (16 + 3,711) × 8,100 = 4,805,042 packed headers. Counting
+  both, C writes **117,119,642 / 117,352,800** headers, saving only 0.2%.
+  In A–D the TSV grid column counts the stock grid only, so add tiles minus
+  (cold + rebase) × cells per frame to compare with direct assembly.
 * The largest serial pinned CPU payload (base + current override) was
   13,130,864 bytes. The maximum patch was 3,824 cells, or 15,663,104 Y5
   bytes on top of 33,177,600 dense plus rank (2,032 bytes). Not RSS,

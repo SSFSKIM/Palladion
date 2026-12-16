@@ -318,7 +318,10 @@ inline std::optional<Plan> decide(const Frame& base, const StripBuffer& pinned, 
   for (auto i : old) if (!mark(x[i])) return decline(n > limit ? "extent" : "mark");
   for (auto i : changed) if (!mark(y[i])) return decline(n > limit ? "extent" : "mark");
   if (!n) return result;
+  size_t active_draws = 0;
   for (const auto& d : y) {
+    if (!active(d)) continue;
+    ++active_draws;
     auto box = bounds(d, screen, width);
     auto bits = mask(box);
     for (int r=box.t; r<box.b; ++r) {
@@ -330,7 +333,7 @@ inline std::optional<Plan> decide(const Frame& base, const StripBuffer& pinned, 
       }
     }
   }
-  if (!y.empty() && result.selected.draws.size() == y.size()) {
+  if (active_draws && result.selected.draws.size() == active_draws) {
     if (n > cells/4) return decline("all_selected");
     log.reason = "full_prep";
   }
