@@ -21,8 +21,12 @@ target_compile_options(pld_loop_model PRIVATE -Wall -Wextra ${_pld_loop_prefix_m
 add_executable(pld_loop_model_test tests/model_test.cpp)
 target_compile_options(pld_loop_model_test PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
 target_link_libraries(pld_loop_model_test PRIVATE pld_loop_model GTest::gtest_main)
-set(_pld_loop_model_shards 12)
-# Each shard's cap: SHARD_TIMEOUT_NOTE.
+set(_pld_loop_model_shards 16)
+# Each shard's cap, from the times measured on palladion-eng1 (16 vCPUs, unloaded, the preset's 8 ctest jobs) at
+# 3c547b5a6 with 12 shards: release 84 s whole, the slowest shard 58 s; ASan 872 s whole, the slowest shard 595 s (the
+# shards' sum 4485 s, so 16 shards even out the tail). The caps leave about ten times the slowest release shard and three
+# times the slowest ASan one for gate load. ASan runs every world at the release bound: it is there for memory errors on
+# every world's paths, the bound is release's, and no world is cut shorter under it.
 if(PALLADION_SANITIZE)
   set(_pld_loop_shard_timeout 1800)
 else()
