@@ -95,6 +95,8 @@ struct Run {
   /// before `waited` runs; 0 where a pass was not counted) where it is set.
   bool count_dispatches = false;
   std::shared_ptr<std::vector<std::vector<std::uint32_t>>> recorded;
+  /// Inspect the actual cuts without recording, submitting, or disturbing the next timed execution.
+  std::function<void(const Instance&)> inspect_only;
   /// Called for each unit after the wait on its last submission, before its recording is let go: where case (f) reads
   /// its timestamps (dispatch_times, run_times).
   std::function<void(const gpu::Device&, const Instance&, std::uint32_t unit, const gpu::Recording&)> waited;

@@ -36,9 +36,10 @@
 // texels} (calibrate_filter_fit.h), each printed with (i) the tiny shapes' empty bracket against (ii) every growing
 // shape's intercept, the row's swept ranges, its tight points and its slack.
 // Its points go to an artifact (calibrate_io.h) as they are measured, the warm-up's lines as notes before them; the
-// artifact is ended right after the sweep, before the cold arm, whose line is appended after the end line as a note;
-// graph-calibrate-refit prints both kinds of note and fits the points again from it
-// on the CPU through the same specs (calibrate_filter_fit.h). It writes no Cost: the coordinator names the run whose fit kinds.cpp takes (its CALIBRATION HOOK).
+// timed job lowers the candidate for its tight points and judges the production chains twice at 1440p and 4K.
+// A failing chain withholds the row, not the artifact: the failure is a note before the end line; the cold arm's
+// line is appended after it. graph-calibrate-refit repeats the factor check, not the lowering or timing, and honours
+// failed-row notes. It writes no Cost: the coordinator names the run whose fit kinds.cpp takes (its CALIBRATION HOOK).
 #pragma once
 #include <cstdint>
 #include <optional>
@@ -46,6 +47,7 @@
 #include <utility>
 #include <vector>
 
+#include "calibrate_filter_fit.h"
 #include "harness.h"
 #include "palladion/graph/check/calibrate.h"
 
@@ -70,12 +72,24 @@ struct CalibrateFilterConfig {
   std::uint32_t cold_idle_ms = 5000;  // the cold arm's idle (where the device measures; else none)
   std::string run_id = "local";
   /// Where the sweep's artifact goes (calibrate_io.h): its specs first (where they do not write, nothing is measured),
-  /// each point as it is measured, its end line before the fits run and only when every planned point was written.
+  /// each point as it is measured, its end line before the cold arm and only when every planned point was written.
   /// Empty: none.
   std::string points_file;
 };
 
+struct FilterChecks {
+  FilterPlanCharges planned;
+  std::vector<std::string> failures;
+  std::size_t judged = 0;  // production filter brackets given an (a) verdict
+};
+
+/// Lower this sitting's candidate (not the installed row) for every tight point and judge the production chains
+/// in two passes. Sizes are the production rasters in the job; a trace test uses smaller stand-ins.
+FilterChecks check_filter_candidate(const Exec& base, const CostCalibration& candidate, std::span<const SweepPoint> points,
+                                    std::span<const std::pair<std::uint32_t, std::uint32_t>> sizes);
+
 struct CalibrateFilterResult {
+  FilterChecks checks;
   std::vector<SweepPoint> points;
   std::vector<std::pair<std::string, CostCalibration>> fits;  // per spec: its name and its calibration
   bool measured = false;  // unvalidated, with timestamps, on a hardware executor

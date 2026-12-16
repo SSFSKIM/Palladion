@@ -470,6 +470,57 @@ TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
     EXPECT_NE(c.refusal.find("ineligible timings"), std::string::npos) << c.refusal;
   }
 }
+// The trace supplies only the sweep's shapes. Price them synthetically, then lower the candidate on that
+// same device: an edit smaller than a ps can leave every site's rounded estimate unchanged but fail the fs check.
+TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
+  CalibrateFilterConfig cfg;
+  cfg.growing = {{160, 8}};
+  cfg.split = {{200, 120}, {320, 180}};
+  cfg.split_k = {1, 2, 4};
+  ::testing::internal::CaptureStdout();
+  auto points = calibrate_filter_arm(ex_, cfg).points;
+  ::testing::internal::GetCapturedStdout();
+  for (auto& p : points) p.eligible = true;
+  SyntheticSitting s;
+  s.truth_ps = {{"fixed", 8e6}, {"taps", 50}, {"texels", 200}, {"depth", 140e3}};
+  const auto spec = calibrate_filter_specs("trace shapes", GetParam()).front().spec;
+  auto row = plan_recovery(points, spec, s, 1.2).fit;
+  ASSERT_EQ(row.provenance, Cost::Provenance::Calibrated) << row.refusal;
+  ASSERT_FALSE(row.charges.empty());
+  const auto check = [&](const CostCalibration& c) {
+    ::testing::internal::CaptureStdout();
+    auto checks = check_filter_candidate(ex_, c, points, cfg.split);
+    ::testing::internal::GetCapturedStdout();
+    return checks;
+  };
+  const auto good = check(row);
+  ASSERT_TRUE(good.failures.empty()) << good.failures.front();
+  std::size_t filters = 0;
+  for (const auto& ch : run_chains())
+    for (const auto& stage : ch.stages) filters += stage.kind == "g.run.filter";
+  EXPECT_EQ(good.judged, filters * cfg.split.size() * 2);
+  ASSERT_EQ(good.planned.size(), row.charges.size());
+  for (const auto& q : row.charges) EXPECT_EQ(good.planned.at(q.input), q.envelope_fs);
+  // An independently lowered row a femtosecond cheaper per dispatch.
+  row.envelope.fixed = Cost::Fs::fs(row.envelope.fixed.value() - 1);
+  const auto changed = check(row);
+  auto rejected = row;
+  const auto errors = check_filter_row(rejected, changed.failures, &changed.planned);
+  ASSERT_FALSE(errors.empty());
+  EXPECT_NE(errors.front().find("lowered plan differs"), std::string::npos) << errors.front();
+  EXPECT_EQ(rejected.provenance, Cost::Provenance::Provisional);
+  // Even a trace stamp (2 ns around one dispatch, less the empty pair's 1 ns) exceeds this synthetic price.
+  row.envelope.fixed = Cost::Fs::fs(1);
+  for (auto& count : row.envelope.counts) count.price = {};
+  const auto too_low = check(row);
+  ASSERT_FALSE(too_low.failures.empty());
+  EXPECT_NE(too_low.failures.front().find("filter2.mad16"), std::string::npos) << too_low.failures.front();
+  EXPECT_NE(too_low.failures.front().find("FAIL (a)"), std::string::npos) << too_low.failures.front();
+  check_filter_row(row, too_low.failures);
+  EXPECT_EQ(row.provenance, Cost::Provenance::Provisional);
+  EXPECT_FALSE(row.refused);
+}
+
 // The arm's artifact (calibrate_io.h). A head that cannot be written stops the arm before its first measurement. A
 // complete sweep ends the artifact, which reads back to the arm's points; a sweep that skips a point (here a split
 // that does not divide) leaves it without its end line, so it never reaches a refit as complete.

@@ -101,9 +101,10 @@ Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint3
   return r;
 }
 
-Exec runs_exec(const Exec& base, std::string* error, std::optional<std::uint64_t> texel_ps, RunCosts costs) {
+Exec runs_exec(const Exec& base, std::string* error, std::optional<std::uint64_t> texel_ps, RunCosts costs,
+               std::optional<Cost> candidate) {
   Registry reg(*(base.registry ? base.registry : world()));
-  register_runs(reg, texel_ps, costs);
+  register_runs(reg, texel_ps, costs, std::move(candidate));
   Exec ex = base;
   ex.registry = reg.freeze();
   ex.pipelines = Pipelines::warm(*ex.registry, *base.device, base.pipelines.get(), error);
@@ -420,6 +421,27 @@ void runs_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* cap
   }
 }
 
+RunJudgement judge_chain(const Exec& ex, const RunChain& ch, std::string name, std::uint32_t width,
+                         std::uint32_t height, const RunJudgeOptions& options) {
+  Run r = run_of(ch, std::move(name), width, height, {{"band_bytes", 0}, {"timed", 1}});
+  r.empty_bracket = true;
+  // At most four stages and the empty pair: ten stamps a submission, within kCalibrationMaxCommits.
+  r.bracket_only = [](const Work& w) { return w.implementation.rfind("g.run.", 0) == 0; };
+  std::vector<std::vector<RunTime>> executions(kTimingWarmups + kTimingRepeats);
+  for (auto& runs : executions) {
+    RunJudgement failure;
+    r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+      const RunTimes t = run_times(d, I, ui, rec, r.name, RunGranularity::Node);
+      if (!t.error.empty()) failure.error = t.error;
+      runs.insert(runs.end(), t.runs.begin(), t.runs.end());
+    };
+    const Outcome o = execute(ex, r);
+    if (!o.error.empty()) failure.error = o.error;
+    if (!failure.error.empty()) return failure;
+  }
+  return judge_runs(*ex.device, r.name, executions, RunGranularity::Node, options);
+}
+
 void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes,
                     TimingPlacement placement) {
   std::string error;
@@ -432,9 +454,6 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
     for (const std::string& line : judge_runs(*ex.device, "runs against estimates", {}).lines) std::printf("%s\n", line.c_str());
     return;
   }
-  // The stages alone are bracketed for (a) (InstanceContext::bracket_only): at most four stages and the empty pair, ten
-  // stamps a submission, within kCalibrationMaxCommits.
-  const auto stage = [](const Work& w) { return w.implementation.rfind("g.run.", 0) == 0; };
   RunJudgeOptions judge_options;
   judge_options.calibrated_bracket_ns = filter_bracket_ns(ex.device->deviceClass());
   if (placement == TimingPlacement::GraphCost) judge_options.print_only = "graph-cost: an unguarded job";
@@ -470,21 +489,7 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
       // (a): each stage's chunks as production records them, bracketed once (`timed`) beside the empty pair, in
       // executions of their own; judged against the summed estimates (judge_runs).
       {
-        Run r = run_of(ch, "runs." + ch.name + "." + size_name(w, h), w, h, {{"band_bytes", 0}, {"timed", 1}});
-        r.empty_bracket = true;
-        r.bracket_only = stage;
-        std::vector<std::vector<RunTime>> executions(kTimingWarmups + kTimingRepeats);
-        std::size_t e = 0;
-        r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
-          const RunTimes t = run_times(d, I, ui, rec, r.name, RunGranularity::Node);
-          EXPECT_EQ(t.error, "") << r.name;
-          executions[e].insert(executions[e].end(), t.runs.begin(), t.runs.end());
-        };
-        for (e = 0; e < executions.size(); ++e) {
-          const Outcome o = execute(ex, r);
-          ASSERT_EQ(o.error, "") << r.name;
-        }
-        const RunJudgement j = judge_runs(*ex.device, r.name, executions, RunGranularity::Node, judge_options);
+        const RunJudgement j = judge_chain(ex, ch, "runs." + ch.name + "." + size_name(w, h), w, h, judge_options);
         for (const std::string& line : j.lines) std::printf("%s\n", line.c_str());
         EXPECT_EQ(j.error, "");
         for (const std::string& f : j.envelope_failures) ADD_FAILURE() << f;

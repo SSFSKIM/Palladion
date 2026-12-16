@@ -269,6 +269,10 @@ Outcome execute(const Exec& ex, const Run& run) {
     return fail("not instantiated: " + inst.error);
   }
   const Instance& I = *inst.instance;
+  if (run.inspect_only) {
+    run.inspect_only(I);
+    return out;
+  }
   for (std::uint32_t c : I.chains) out.chains.push_back(plan.chains[c].id);
   for (const Work& w : I.works)
     for (const PassCut& c : w.cuts) out.time_cuts += c.axis != PassCut::Axis::None && c.most < c.extent;

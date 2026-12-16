@@ -3037,12 +3037,16 @@ U price(Cost::Fs fixed, Cost::Fs unit, const std::vector<PassCut::Term>& terms,
 /// PassCut's estimate of a chunk of `units` units, its fixed term and per-dispatch counts charged `times` times (the
 /// chunk's total, or with `total` false one dispatch of it): the row (clamped up to its ranges' minimums), and outside
 /// its ranges the larger of that and the provisional figure.
-std::uint64_t estimate(const PassCut& c, std::uint64_t units, std::uint32_t times, bool total) {
+U estimate_fs(const PassCut& c, std::uint64_t units, std::uint32_t times, bool total) {
   U t = price(c.fixed, c.unit, c.terms, c.swept.empty() ? nullptr : &c.swept, units, times, total);
   if (c.provisional && outside(c, units, nullptr))
     t = std::max(t, price(c.provisional->fixed, c.provisional->unit, c.provisional->terms, nullptr, units, times,
                           total));
-  return std::uint64_t((t + 999) / 1000);  // ceil once, after the sum and any provisional maximum
+  return t;
+}
+
+std::uint64_t ceil_ps(U fs) {
+  return std::uint64_t((fs + 999) / 1000);  // ceil once, after the sum and any provisional maximum
 }
 
 }  // namespace
@@ -3053,11 +3057,12 @@ PassCut::Fit PassCut::fit(std::uint64_t units) const {
   return f;
 }
 
-std::uint64_t PassCut::at(std::uint64_t units) const { return estimate(*this, units, dispatches, true); }
-std::uint64_t PassCut::single(std::uint64_t units) const { return estimate(*this, units, 1, false); }
+unsigned __int128 PassCut::at_fs(std::uint64_t units) const { return estimate_fs(*this, units, dispatches, true); }
+std::uint64_t PassCut::at(std::uint64_t units) const { return ceil_ps(at_fs(units)); }
+std::uint64_t PassCut::single(std::uint64_t units) const { return ceil_ps(estimate_fs(*this, units, 1, false)); }
 
 std::vector<std::uint64_t> PassCut::charged(std::uint64_t units, std::optional<std::uint32_t> times) const {
-  // As estimate() charges them, saturating after every product.
+  // As estimate_fs() charges them, saturating after every product.
   using U = unsigned __int128;
   const U cap = U(std::numeric_limits<std::uint64_t>::max());
   const auto sat = [&](U v) { return std::uint64_t(std::min(v, cap)); };

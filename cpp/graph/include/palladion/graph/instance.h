@@ -380,6 +380,9 @@ struct PassCut {
   /// outside the ranges (fit) the larger of that and the provisional figure. What the site's estimate and every
   /// total built from it hold. Never decreasing in `units`.
   std::uint64_t at(std::uint64_t units) const;
+  /// The same charge before the final ps ceiling, for exact comparison with a fitted row. Saturates at
+  /// UINT64_MAX picoseconds expressed in fs.
+  unsigned __int128 at_fs(std::uint64_t units) const;
   /// The worst single dispatch of that chunk (also rounded up to ps): fixed and per-dispatch counts once, with
   /// the unit and other count terms (saturating), priced as `at` prices the chunk. What dispatch_ns holds, and
   /// a DispatchBound refusal names.

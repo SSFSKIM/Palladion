@@ -38,9 +38,9 @@ std::string check_filter_charge(const std::string& name, const TightCharge& p,
     out << std::setprecision(12) << " estimate/target=" << ratio << " headroom=" << headroom
         << " rounding=" << rounding << " fit/target=" << fit << " tight_limit=" << 1 + kTightWithin
         << " bound=" << bound;
-    // Compare after cancelling the common factors when the charges agree. This includes the very edge of
-    // the tight band without introducing a floating-point tolerance at the boundary.
-    if (charge == p.envelope_fs ? p.fitted_ps > p.target_ps * (1 + kTightWithin) : ratio > bound) {
+    // ratio > bound, cross-multiplied after cancelling headroom. Group the right-hand product exactly
+    // as in tight-point selection so the band edge is inclusive without a floating-point tolerance.
+    if (charge * p.fitted_ps > p.envelope_fs * (p.target_ps * (1 + kTightWithin))) {
       const auto factor = rounding > fit ? "rounding" : "fit/target";
       error = "above the overcharge bound, largest excess factor=" + std::string(factor);
     }
