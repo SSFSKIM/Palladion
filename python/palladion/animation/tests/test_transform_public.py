@@ -97,6 +97,41 @@ def test_saved_and_target_copies(name, pld_ir, tmp_path):
         _check(ev, "play.morph", f, points[f], paint[f, 0])
 
 
+def test_regenerating_a_target_keeps_the_previous_plays_copy():
+    a = P.Square()
+    first = a.generate_target(use_deepcopy=True)
+    first.shift(P.UP)
+    move = P.MoveToTarget(a)
+    second = a.generate_target()
+    second.shift(P.RIGHT)
+    assert first is move.target_mobject and first is not second
+    assert first.node is not a.node and second.node is not a.node
+    assert vars(second).get("target") is None
+    scene = P.Scene(fps=10)
+    scene.add(a)
+    scene.timeline = P.Sequential(move, P.MoveToTarget(a))
+    assert scene.to_wire() == scene.to_wire()
+
+
+@pytest.mark.parametrize("name, make", [("MoveToTarget", "generate_target"), ("Restore", "save_state")])
+def test_missing_snapshot_names_a_setup_that_builds(name, make):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    a = P.Square()
+    cls = getattr(P, name)
+    with pytest.raises(DiagnosticError, match=f"{name}.*{make}"):
+        cls(a)
+    getattr(a, make)()
+    if name == "MoveToTarget":
+        a.target.shift(P.RIGHT)
+    else:
+        a.shift(P.RIGHT)
+    s = P.Scene(fps=10)
+    s.add(a)
+    s.timeline = P.Sequential(cls(a))
+    assert s.to_wire()
+
+
 def test_the_public_transform_holds_the_result_for_a_later_fade():
     a = P.Circle()
     scene = P.Scene(fps=10)
