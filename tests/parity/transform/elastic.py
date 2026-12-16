@@ -183,6 +183,10 @@ def build():
         np.array([P_CXL, P_PCY, 0.0]))
     zoneR = Rectangle(width=5.60, height=1.00).move_to(
         np.array([P_CXR, P_PCY, 0.0]))
+    # Construction-only guides have a box but no ink. The capture reads
+    # scene nodes, so retain each guide explicitly and keep it invisible.
+    zoneL.visible = zoneR.visible = False
+    scene.add(zoneL, zoneR)
     play(460, Circumscribe(zoneL, color=HEAVY, run_time=1.4))
 
     seg1 = kbar(P_CXL, 0.30, 0.0, 1.0, op=0.85)
@@ -204,6 +208,8 @@ def build():
 
     topL = Rectangle(width=1.10, height=0.44).move_to(
         np.array([P_CXL + 0.30, -1.60, 0.0]))
+    topL.visible = False
+    scene.add(topL)
     play(813, Circumscribe(topL, color=KEC, run_time=1.6))
     play(872, Indicate(stack, color=KEC, scale_factor=1.04, run_time=1.6))
 
