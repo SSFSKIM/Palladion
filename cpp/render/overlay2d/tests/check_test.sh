@@ -84,65 +84,56 @@ for t in ${GTEST_FILTER//:/ }; do
 done
 echo "[==========] $n tests from 1 test suite ran. (5 ms total)"
 STUB
-# gpu-quiet's tools (check.sh's gpu_quiet), answering the read BEFORE or, once the timed battery ran, the read AFTER:
-# ps -axo's process list from QPS_BEFORE / QPS_AFTER ("pid ppid executable" lines; any other ps is the real one),
-# IOAccelerator's utilization from QUTIL_BEFORE / QUTIL_AFTER (0 by default) and its clients from QCLI_BEFORE /
-# QCLI_AFTER, and lsof naming a file under the job's runtime directory for the daemon QOWN_PID alone. tools/measure
-# runs its command (and says so); the refit refuses an artifact with a .refused sidecar (exit 4), else exits 0.
-mkdir -p "$tmp/qbin" "$tmp/tools"
-cat > "$tmp/qbin/ps" <<'STUB'
+# gpu-quiet's reads (N3's cpp/graph/check/gpu_quiet.sh, sourced by check.sh) through its host stand-in
+# (PLD_GPU_QUIET_HOST, honoured inside the run's TMPDIR), answering the read BEFORE or, once the timed battery ran, the
+# read AFTER: the process table from QPS_BEFORE / QPS_AFTER ("pid ppid name" lines, with check.sh and its ancestors
+# unless QPS_NOSELF), the executables lsof would give from QLSOF_BEFORE / QLSOF_AFTER ("pid executable" lines; launchd's
+# always; QLSOF_FAIL=<exit>: a scan that gave no records and exited so), the device utilization from QUTIL_BEFORE /
+# QUTIL_AFTER (0 by default; samples read in turn, "a+b" two accelerators'), the GPU clients from QCLI_BEFORE /
+# QCLI_AFTER, and the --socket under the job's runtime directory for the daemon QOWN_PID alone. tools/measure runs its
+# command (and says so); the refit refuses an artifact with a refused line (exit 4), else exits 0.
+mkdir -p "$tmp/qbin" "$tmp/tools" "$tmp/cpp/graph/check"
+cp "$here/../../graph/check/gpu_quiet.sh" "$tmp/cpp/graph/check/gpu_quiet.sh"
+cat > "$tmp/qhost" <<'STUB'
 #!/usr/bin/env bash
-case "$*" in
-  "-axo pid=,ppid=") f=2 ;;
-  "-axo pid=,comm=") f=c ;;
-  *) exec /bin/ps "$@" ;;
+after() { [[ -f $PHASE ]]; }
+case $1 in
+  os) echo Darwin ;;
+  procs)
+    if after; then v=${QPS_AFTER-}; else v=${QPS_BEFORE-}; fi
+    [[ -z $v ]] || printf '%b\n' "$v"
+    if [[ -z ${QPS_NOSELF-} ]]; then  # the caller and its ancestors, as a real table holds them
+      p=$2
+      while [[ -n $p && $p != 0 ]]; do
+        pp=$(/bin/ps -o ppid= -p "$p" | tr -d ' ')
+        echo "$p ${pp:-0} bash"
+        [[ $p != 1 ]] || break
+        p=$pp
+      done
+    fi ;;
+  exes)
+    [[ -z ${QLSOF_FAIL-} ]] || exit "$QLSOF_FAIL"
+    if after; then v=${QLSOF_AFTER-}; else v=${QLSOF_BEFORE-}; fi
+    printf 'p1\nn/sbin/launchd\n'
+    [[ -z $v ]] || printf '%b\n' "$v" | while read -r pid exe; do printf 'p%s\nn%s\nn/usr/lib/dyld\n' "$pid" "$exe"; done ;;
+  args) [[ -z ${QOWN_PID-} || $2 != "$QOWN_PID" ]] || printf 'palladiond\n--socket\n%s/palladiond-0.sock\n' "$PALLADION_RUNTIME_DIR" ;;
+  media-cpu) echo 0.0 ;;
+  ioreg-util)
+    if after; then u=${QUTIL_AFTER-0}; else u=${QUTIL_BEFORE-0}; fi
+    n=$(cat "$PHASE.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$PHASE.n"
+    read -ra us <<<"$u"; ((${#us[@]})) || exit 0
+    u=${us[n < ${#us[@]} ? n : ${#us[@]} - 1]}
+    for x in ${u//+/ }; do printf '+-o AGXAccelerator\n    {\n      "PerformanceStatistics" = {"Device Utilization %%"=%s}\n' "$x"; done ;;
+  ioreg-clients)
+    if after; then c=${QCLI_AFTER-pid 1, WindowServer}; else c=${QCLI_BEFORE-pid 1, WindowServer}; fi
+    printf '%b\n' "$c" | while read -r l; do printf '  | "IOUserClientCreator" = "%s"\n' "$l"; done ;;
+  mark) echo "mark stub" ;;
+  nvidia-device) exit 1 ;;
 esac
-if [[ -f $PHASE ]]; then v=${QPS_AFTER-}; else v=${QPS_BEFORE-}; fi
-{
-  [[ -z $v ]] || printf '%b\n' "$v"
-  # check.sh's own process and its ancestors, as a real table holds them (QPS_NOSELF: a table without them)
-  if [[ -z ${QPS_NOSELF-} ]]; then
-    p=$PPID
-    while [[ -n $p && $p != 0 ]]; do
-      pp=$(/bin/ps -o ppid= -p "$p" | tr -d ' ')
-      echo "$p ${pp:-0} /bin/bash"
-      [[ $p != 1 ]] || break
-      p=$pp
-    done
-  fi
-} | while read -r pid ppid exe; do if [[ $f == 2 ]]; then echo "$pid $ppid"; else echo "$pid $exe"; fi; done
 STUB
-cat > "$tmp/qbin/ioreg" <<'STUB'
-#!/usr/bin/env bash
-if [[ -f $PHASE ]]; then u=${QUTIL_AFTER-0} c=${QCLI_AFTER-pid 1, WindowServer}; else u=${QUTIL_BEFORE-0} c=${QCLI_BEFORE-pid 1, WindowServer}; fi
-if [[ " $* " == *" -d 1 "* ]]; then
-  # a list of samples is read in turn (the last repeated); an empty one does not read
-  n=$(cat "$PHASE.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$PHASE.n"
-  read -ra us <<<"$u"; ((${#us[@]})) || exit 0
-  u=${us[n < ${#us[@]} ? n : ${#us[@]} - 1]}
-  # a sample "a+b" is two accelerators'
-  for v in ${u//+/ }; do printf '+-o AGXAccelerator\n    {\n      "PerformanceStatistics" = {"Device Utilization %%"=%s}\n' "$v"; done
-  exit 0
-  printf '+-o AGXAccelerator\n    {\n      "PerformanceStatistics" = {"Device Utilization %%"=%s,"Renderer Utilization %%"=%s}\n' "$u" "$u"
-else
-  printf '%b\n' "$c" | while read -r l; do printf '  | "IOUserClientCreator" = "%s"\n' "$l"; done
-fi
-STUB
-printf '#!/bin/sh\nexit 0\n' > "$tmp/qbin/sleep"  # the before-read's sampling interval, instant here
-# The sweep and the judge run on macOS: their guard's reads take its macOS branch on every host this test runs on.
+chmod +x "$tmp/qhost"
+# The sweep and the judge run on macOS: the rest of check.sh's reads take the macOS branch too.
 printf '#!/bin/sh\necho Darwin\n' > "$tmp/qbin/uname"
-cat > "$tmp/qbin/lsof" <<'STUB'
-#!/usr/bin/env bash
-if [[ $* == "-d txt -Fpn" ]]; then  # executables from QLSOF_BEFORE / QLSOF_AFTER ("pid executable" lines; launchd's
-  # by default); QLSOF_FAIL=<exit>: a scan that gave no records and exited so
-  [[ -z ${QLSOF_FAIL-} ]] || exit "$QLSOF_FAIL"
-  if [[ -f $PHASE ]]; then v=${QLSOF_AFTER-1 /sbin/launchd}; else v=${QLSOF_BEFORE-1 /sbin/launchd}; fi
-  [[ -z $v ]] || printf '%b\n' "$v" | while read -r pid exe; do printf 'p%s\nn%s\nn/usr/lib/dyld\n' "$pid" "$exe"; done
-  exit 0
-fi
-[[ -n ${QOWN_PID-} && " $* " == *" -p $QOWN_PID "* ]] && printf 'p%s\nn%s/palladiond-0.sock\n' "$QOWN_PID" "$PALLADION_RUNTIME_DIR"
-exit 0
-STUB
 cat > "$tmp/tools/measure" <<'STUB'
 #!/usr/bin/env bash
 echo "measure: $PALLADION_MEASURE_WAIT"
@@ -259,7 +250,7 @@ rm -f "$tmp/palladion-gpu-battery-$(id -u).pid"
 # The sweep: Metal alone on mac (validated, then timed), no CPU part and no packages; its fit is read from the timed
 # log (the stub's holds none, so the job fails by name). The judge: Metal alone over the corpus. Elsewhere refused.
 : > "$tmp/calls"
-q=(PATH="$tmp/qbin:$PATH")  # the quiet reads' stubs: a quiet machine unless a case says otherwise
+q=(PATH="$tmp/qbin:$PATH" PLD_GPU_QUIET_HOST="$tmp/qhost" PLD_GPU_QUIET_SAMPLE_GAP=0)  # a quiet machine unless a case says otherwise
 part=gpu scope=scenes harness=sweep expect 1 mac ok "${q[@]}"
 [[ $(calls) == "metal cover skipped=|metal all skipped=" ]] || { echo "FAIL: mac sweep runs: $(calls)"; exit 1; }
 grep -q "the sweep's timed log holds no fit" "$tmp/log" || { echo "FAIL: the sweep's fit was not looked for"; cat "$tmp/log"; exit 1; }
@@ -290,25 +281,25 @@ refused_before() {  # refused_before <harness> <line> [VAR=value...]
     grep -q "the timed run is refused before it starts (gpu-quiet); nothing was measured" "$tmp/log" &&
     ! grep -q "refit" "$tmp/log" || { echo "FAIL: $h refused before ($line): $(calls)"; cat "$tmp/log"; exit 1; }
 }
-refused_before sweep "refused: gpu-quiet before: R1: a palladiond that is not this job's is alive (pid 77, /x/build/release/bin/palladiond)" \
+refused_before sweep "refused: gpu-quiet before: R1: palladiond pid 77 (/x/build/release/bin/palladiond, runtime directory unknown)" \
   QPS_BEFORE="77 1 /x/build/release/bin/palladiond"
-refused_before sweep "refused: gpu-quiet before: R2: another Palladion test or render binary is alive (pid 78, /y/pld_overlay2d_test)" \
+refused_before sweep "refused: gpu-quiet before: R2: pid 78 /y/pld_overlay2d_test" \
   QPS_BEFORE="78 1 /y/pld_overlay2d_test\n79 1 /usr/bin/ssh"
-refused_before judge "refused: gpu-quiet before: R2: another Palladion test or render binary is alive (pid 80, $tmp/build/release/bin/probe)" \
+refused_before judge "refused: gpu-quiet before: R2: pid 80 $tmp/build/release/bin/probe" \
   QPS_BEFORE="80 1 $tmp/build/release/bin/probe"
-refused_before sweep "refused: gpu-quiet before: R3: the device utilization's median of five samples is 40%, above 5%" \
+refused_before sweep "refused: gpu-quiet before: R3: Device Utilization % 40, above 5" \
   QUTIL_BEFORE=40
-refused_before sweep "refused: gpu-quiet before: R3: the device utilization's median of five samples is 9%, above 5%" \
+refused_before sweep "refused: gpu-quiet before: R3: Device Utilization % 9, above 5" \
   QUTIL_BEFORE="0 71 9 30 2"
 refused_before sweep "refused: gpu-quiet before: R3: the GPU's utilization did not read" QUTIL_BEFORE=
 # Each sample is the largest over every accelerator: 0 on one, 9 on the other, five times.
-refused_before sweep "refused: gpu-quiet before: R3: the device utilization's median of five samples is 9%, above 5%" \
+refused_before sweep "refused: gpu-quiet before: R3: Device Utilization % 9, above 5" \
   QUTIL_BEFORE="0+9"
 # By executable, never argv: a daemon ps names only "(palladiond)" (a process a working scan omits keeps its ps name),
 # and a binary launched as ./probe whose executable lsof names under a Palladion build tree.
-refused_before sweep "refused: gpu-quiet before: R1: a palladiond that is not this job's is alive (pid 85, (palladiond))" \
+refused_before sweep "refused: gpu-quiet before: R1: palladiond pid 85 ((palladiond), runtime directory unknown)" \
   QPS_BEFORE="85 1 (palladiond)"
-refused_before sweep "refused: gpu-quiet before: R2: another Palladion test or render binary is alive (pid 86, $tmp/build/release/cpp/render/probe)" \
+refused_before sweep "refused: gpu-quiet before: R2: pid 86 $tmp/build/release/cpp/render/probe" \
   QPS_BEFORE="86 1 ./probe" QLSOF_BEFORE="86 $tmp/build/release/cpp/render/probe"
 # A process table without the script's own pid refuses (R1).
 refused_before sweep "refused: gpu-quiet before: R1: the process table did not read" QPS_NOSELF=1
@@ -328,11 +319,11 @@ refused_after() {  # refused_after <line> <artifact's last line> [VAR=value...]
     grep -q "the timed run is refused after it (gpu-quiet)" "$tmp/log" &&
     ! grep -q "the refit of .* exited" "$tmp/log" || { echo "FAIL: refused after ($line)"; cat "$tmp/log"; exit 1; }
 }
-refused_after "refused: gpu-quiet after: R1: a palladiond that is not this job's is alive (pid 81, /z/palladiond)" \
-  "refused when=after rule=R1 found=a%20palladiond%20that%20is%20not%20this%20job's%20is%20alive%20(pid%2081%2C%20/z/palladiond)" \
+refused_after "refused: gpu-quiet after: R1: palladiond pid 81 (/z/palladiond, runtime directory unknown)" \
+  "refused when=after rule=R1 found=palladiond%20pid%2081%20(/z/palladiond%2C%20runtime%20directory%20unknown)" \
   QPS_AFTER="81 1 /z/palladiond"
-refused_after "refused: gpu-quiet after: R2: another Palladion test or render binary is alive (pid 82, /z/graph-calibrate-refit)" \
-  "refused when=after rule=R2 found=another%20Palladion%20test%20or%20render%20binary%20is%20alive%20(pid%2082%2C%20/z/graph-calibrate-refit)" \
+refused_after "refused: gpu-quiet after: R2: pid 82 /z/graph-calibrate-refit" \
+  "refused when=after rule=R2 found=pid%2082%20/z/graph-calibrate-refit" \
   QPS_AFTER="82 1 /z/graph-calibrate-refit"
 # A timed battery that fails after sealing its artifact still gets the AFTER read: refused, the artifact is marked and
 # the job fails; quiet, the job fails on the battery alone, the artifact unmarked and unfitted.
@@ -352,21 +343,23 @@ smode=ok sweep_run 1 STUB_SITTING=readonly QPS_AFTER="81 1 /z/palladiond"
   ! grep -q "refit" "$tmp/log" && grep -q "the timed run is refused after it (gpu-quiet)" "$tmp/log" ||
   { echo "FAIL: an unmarkable refused artifact"; ls -l "$art" 2>&1; cat "$tmp/log"; exit 1; }
 # Quiet: under the measure lock, the validated run, then the timed run, then the fit and the artifact, then the refit
-# (exit 0), and the job passes; the job's own daemon (a file open under its runtime directory) is excluded, a high
+# (exit 0), and the job passes; the job's own daemon (its --socket under the job's runtime directory) is excluded, a high
 # utilization AFTER and a changed client set are logged and never refuse.
 sweep_run 0 QPS_BEFORE="83 1 $tmp/build/release/bin/palladiond\n84 1 $tmp/other/build/release/bin/probe" \
   QPS_AFTER="83 1 $tmp/build/release/bin/palladiond" QOWN_PID=83 QUTIL_BEFORE="71 0 0 0 0" QUTIL_AFTER=90 \
   QCLI_AFTER='pid 1, WindowServer\npid 2, Safari'
 [[ $(calls) == "metal cover skipped=|metal all skipped=" && $(tail -1 "$art") == "end points=0" ]] &&
   grep -qx "measure: 900" "$tmp/log" &&
-  grep -qF "gpu-quiet before: palladiond pid 83 is this job's own" "$tmp/log" &&
-  grep -qx "gpu-quiet before: device utilization sample 1: 71%" "$tmp/log" &&
-  grep -qx "gpu-quiet before: device utilization sample 5: 0%" "$tmp/log" &&
-  grep -qx "gpu-quiet before: device utilization median 0%" "$tmp/log" &&
-  grep -qx "gpu-quiet after: device utilization 90%" "$tmp/log" &&
-  grep -qx "gpu-quiet after: client added pid 2, Safari" "$tmp/log" &&
+  grep -qF "gpu-quiet before: palladiond pid 83 the job's own: $tmp/build/release/bin/palladiond" "$tmp/log" &&
+  grep -qx "gpu-quiet before: device utilization sample 1: 71" "$tmp/log" &&
+  grep -qx "gpu-quiet before: device utilization sample 5: 0" "$tmp/log" &&
+  grep -qx "gpu-quiet before: device utilization 0 % (the median of 71 0 0 0 0)" "$tmp/log" &&
+  grep -qx "gpu-quiet after: device utilization 90 %" "$tmp/log" &&
+  grep -qx "gpu-quiet before: mediaanalysisd cpu 0.0 %" "$tmp/log" &&
+  grep -qx "gpu-quiet after: mediaanalysisd cpu 0.0 %" "$tmp/log" &&
+  grep -qx "gpu-quiet after: gpu client added pid 2, Safari" "$tmp/log" &&
   grep -q "the sitting's artifact: .*n4-2d-sweep-points.txt (0 points)" "$tmp/log" &&
-  grep -q "n4-2d: refit (.*): exit 0; refit run=stub" "$tmp/log" && ! grep -q "refused" "$tmp/log" ||
+  grep -q "n4-2d: refit (.*): exit 0; refit run=stub" "$tmp/log" && ! grep -q "^refused\|marked refused" "$tmp/log" ||
   { echo "FAIL: a quiet sitting"; cat "$tmp/log"; exit 1; }
 # A validated run that fails: the timed run never starts (no gpu-quiet read, no artifact) and the job fails.
 smode=failcover sweep_run 1
