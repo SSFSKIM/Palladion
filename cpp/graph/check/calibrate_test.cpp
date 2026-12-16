@@ -227,6 +227,29 @@ TEST(Calibrate, ARoundingAbove5PercentIsAFindingByName) {
   EXPECT_EQ(lines.find("finding: term fixed"), std::string::npos) << lines;
 }
 
+// The rounding factor is the final row's: a term under a thousandth of a picosecond after the headroom (texels at
+// 0.0005 ps, its 1 ps ceiling x1818) is dropped to 0 where every target stays covered, so its factor is 0 and it is
+// no finding. Chunks of 2,000,000 and 4,000,000 pixels keep every median a whole nanosecond, so the fit is exact.
+TEST(Calibrate, ADroppedTermIsNoRoundingFinding) {
+  Truth t = kTruth;
+  t["texels"] = 0.0005;
+  std::vector<SweepPoint> points;
+  for (std::uint32_t pass = 0; pass < 2; ++pass)
+    for (std::uint32_t r : kRadii)
+      for (std::uint32_t k : kGrowK) {
+        points.push_back(growing(2000, 1000, r, k, pass, t));
+        points.push_back(growing(2000, 2000, r, k, pass, t));
+      }
+  const CostCalibration c = calibrate_cost(points, spec());
+  ASSERT_FALSE(c.refused) << c.refusal;
+  const TermFit& x = term(c, "texels");
+  EXPECT_GT(x.fitted_ps, 0.0) << all_lines(c);
+  EXPECT_EQ(x.envelope_ps, 0u) << all_lines(c);
+  ASSERT_TRUE(x.rounding);
+  EXPECT_EQ(*x.rounding, 0.0);
+  EXPECT_EQ(all_lines(c).find("finding: term texels"), std::string::npos) << all_lines(c);
+}
+
 // Medians scattered below the generating form (up to 9%): the envelope covers every target of every pass with the
 // headroom.
 TEST(Calibrate, TheEnvelopeCoversEveryTargetWithItsHeadroom) {

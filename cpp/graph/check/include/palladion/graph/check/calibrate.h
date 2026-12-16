@@ -251,8 +251,8 @@ struct TermFit {
   double fitted_ps = 0;        // the envelope's optimum, before the headroom
   std::uint64_t envelope_ps = 0;  // with the headroom, rounded up
   /// The rounding factor: envelope_ps over fitted_ps x (1 + headroom), what the rounding up to a whole picosecond adds
-  /// on top of the headroom; none where the term is unfitted or fits at 0. Printed on its term line, and above
-  /// 1 + kRoundingFindingAbove as a finding.
+  /// on top of the headroom, from the final row (0 for a term dropped as negligible); none where the term is unfitted or
+  /// fits at 0. Printed on its term line, and above 1 + kRoundingFindingAbove as a finding.
   std::optional<double> rounding;
   bool fitted = false;         // its column varied independently of the others over the points
   bool calibrated = false;     // fitted, and priced above 0

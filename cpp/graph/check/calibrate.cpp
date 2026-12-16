@@ -775,7 +775,6 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       if (e > WideInt(std::uint64_t(UINT64_MAX)))
         return refuse("term '" + f.name + "' comes to " + e.to_string() + " ps after the headroom, above 2^64");
       f.envelope_ps = e.limb(0);
-      if (f.fitted_ps > 0) f.rounding = double(f.envelope_ps) / (f.fitted_ps * (1 + spec.headroom));
       negligible[i] = term[i].num.sign() > 0 && term[i].num * hnum * WideInt(1000) < term[i].den * hden;
     }
   } catch (const exact::Overflow& e) {
@@ -815,6 +814,10 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       if (!covers_all()) f.envelope_ps = kept;
     }
   }
+  // The rounding factor, from the final row (a dropped term's is 0: the row carries 0 ps).
+  for (std::size_t i : fitted)
+    if (out.fit[i].fitted_ps > 0)
+      out.fit[i].rounding = double(out.fit[i].envelope_ps) / (out.fit[i].fitted_ps * (1 + spec.headroom));
   for (std::size_t j = 0; j < m; ++j)
     if (!covers(run_rows[j], points[j]))
       return refuse(point_name(points[j]) + ": the final row estimates " + fmt("%.0f", double(estimate(run_rows[j]))) +
