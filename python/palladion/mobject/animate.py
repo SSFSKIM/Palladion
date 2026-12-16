@@ -113,6 +113,27 @@ class AnimationBuilder(Animation):
         self._edits_family = False  # a call of the chain edits its handle's family (not NODE_ONLY)
         self._ends_nodes: list = []  # the nodes whose own points `put_start_and_end_on` read (`_check`)
 
+    def _replay_views(self, views):
+        """Re-record calls on the operands at this item, not their authored
+        nodes. The original calls and timeline identities remain the model’s."""
+        def operand(arg):
+            if id(arg) in views:
+                return views[id(arg)]
+            if type(arg) in (list, tuple):
+                return type(arg)(operand(x) for x in arg)
+            return arg
+
+        real = operand(self.mobject)
+        replay = AnimationBuilder(real)(lag_ratio=self.lag_ratio)
+        for name, args, kwargs in self._calls:
+            getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})
+        self._views = replay._views
+        self._views.builder = self
+        self._ends_nodes = replay._ends_nodes
+        self._replayed = real
+        if "_order" in vars(replay):
+            self._order = replay._order
+
     def _check(self, compiler) -> None:
         """A line's ends (`put_start_and_end_on`, `set_angle`) are read from its own points
         under its node's transform captured at the start: refused where a writer of the
@@ -536,7 +557,7 @@ class AnimationBuilder(Animation):
 
     def _chain_order(self) -> list:
         """The handles whose views recorded edits, the family's order first."""
-        real = self.mobjects[0]
+        real = self.__dict__.get("_replayed", self.mobjects[0])
         family = real.get_family()
         seen = {id(h) for h in family}
         views = self._views.views
@@ -915,6 +936,9 @@ class _View:
         if self._turned:
             return self._turned_box(which, ops)
         c = self._vs.captured
+        endpoint = getattr(type(self._real), "box_node", None)
+        if endpoint is not None:
+            node = endpoint(self._real)
         lo = [Lin.of(node.read_box(which, d, captured=c)) for d in range(3)]
         hi = [Lin.of(node.read_box(which, d + 3, captured=c)) for d in range(3)]
         for op in ops:

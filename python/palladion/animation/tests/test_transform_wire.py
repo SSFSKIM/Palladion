@@ -23,10 +23,13 @@ def test_second_link_starts_from_first_result_and_export_does_not_change_the_sou
     node = a.node
     scene.add(a)
     scene.timeline = sequence(_transform(a, b, key="first"), _transform(a, c, key="second"))
-    wire = scene.to_wire()
+    def export():  # nodes created in a plan record this site in the wire
+        return scene.to_wire()
+
+    wire = export()
     assert a.node is node and a.family_nodes() == [node]
     assert b.node.parent is None and c.node.parent is None
-    assert scene.to_wire() == wire
+    assert export() == wire
     model = Model(wire)
     first, second = model.node("first.morph"), model.node("second.morph")
     assert _end(model, first) == (model.node("original"), model.node("triangle"))

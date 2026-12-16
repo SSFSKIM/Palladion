@@ -9,6 +9,7 @@ class Result(Mobject):
     """A pair as a handle for the duration of one compile."""
 
     _VECTOR = True
+    _BOUNDARY_ANCHORS = True
 
     def __init__(self, transform, index, node):
         super().__init__(node)

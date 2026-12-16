@@ -81,6 +81,7 @@ class Lens:
 
     def __init__(self, compiler):
         self.compiler = compiler
+        self._restore: list[tuple] = []
         self._versions: dict[int, list[_Version]] = {}
         self._origins: dict[int, tuple] = {}
         self._strict: dict[int, list] = {}
@@ -242,3 +243,60 @@ class Lens:
         """A member read grants no rights over a sibling, its parent, or
         another item held by the same group."""
         return (id(item), id(node)) in self._permits
+
+    def prepare(self, item):
+        """Finish an affected item's hand-over at its own point in preorder.
+
+        Keep authoring identities for the list model. Only the preparation
+        sees the substituted operands; its products, including any replayed
+        chain, live until this compile unwinds.
+        """
+        from palladion.mobject.handle import settling
+
+        producer = getattr(item, "_result_source", None) is not None
+        if not producer and not item.__dict__.get("_deferred"):
+            return
+        old = vars(item).copy()
+        self._restore.append((item, old))
+        if producer:
+            # A wrapper is a shallow copy; pair buffers must be local too.
+            item._nodes, item._marked, item._ghosts = [], [], {}
+            return
+        views = {id(h): self.view(item, h) for h in item._handles() if isinstance(h, Mobject)}
+        with settling():
+            replay = getattr(item, "_replay_views", None)
+            if replay is not None:
+                replay(views)
+                return
+            operands = {k: v for k, v in old.items() if id(v) in views}
+            try:
+                item.mobjects = tuple(views.get(id(h), h) for h in old["mobjects"])
+                for k, v in operands.items():
+                    setattr(item, k, views[id(v)])
+                item._prepare()
+            finally:
+                item.mobjects = old["mobjects"]
+                vars(item).update(operands)
+
+    def close(self):
+        for item, old in reversed(self._restore):
+            vars(item).clear()
+            vars(item).update(old)
+        self._restore.clear()
+
+
+def prepare_items(items):
+    """Decide which leaf preparations require a timeline point. Whole groups
+    still prepare their introducers at hand-over, before planning begins."""
+    sources = [h for it in items if (h := getattr(it, "_result_source", None)) is not None]
+    touched = {id(m) for h in sources for m in _family(h)}
+    for item in items:
+        item.__dict__.pop("_deferred", None)
+        if touched and getattr(item, "_result_source", None) is None and (
+                hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)):
+            if any(id(m) in touched for h in item._handles() if isinstance(h, Mobject) for m in _family(h)):
+                item.__dict__.pop("_prepared", None)
+                item.__dict__.pop("_framed", None)
+                item._deferred = True
+                continue
+        item._prepare()

@@ -164,6 +164,8 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
         return done.wire
     finally:
         if replaced is not None:
+            if "lens" in compiler.__dict__:
+                compiler.lens.close()
             _REPLACEMENTS.reset(replaced)
         scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
@@ -620,9 +622,9 @@ class Compiler(PresenceMixin):
             self.__dict__["_owners"] = owners.table(self)
             owners.refuse(self)
             self._declare()  # on the default clock no count waits on it (`frames` and `static` are the option's)
-        self._check_member_targets()
         self._assign_during()
         self._hooks("_plan")
+        self._check_member_targets()
         self._write_generated()
         self._updaters("_plan_updaters")
         self.emit_leaves()
@@ -2804,6 +2806,8 @@ class Compiler(PresenceMixin):
         authored order, its hook `name` with this compiler."""
         for it in self.items:
             if isinstance(it, Animation):
+                if name == "_plan" and (it.__dict__.get("_deferred") or getattr(it, "_result_source", None) is not None):
+                    self.lens.prepare(it)
                 getattr(it, name)(self)
 
     def _updaters(self, name: str) -> None:
