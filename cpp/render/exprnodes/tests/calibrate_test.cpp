@@ -201,7 +201,7 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       return synthetic(r);
     };
     std::vector<CalPoint> points = measure_design(*dev, d, 2, counted);
-    EXPECT_EQ(points.size(), 568u);
+    EXPECT_EQ(points.size(), 616u);
     for (CalPoint& p : points) {
       EXPECT_EQ(p.point.refusal, "");
       EXPECT_FALSE(p.point.eligible) << "a trace device's point is never eligible";
@@ -255,7 +255,7 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
           if (f.pass != Pass::Evaluate) EXPECT_EQ(st.state, check::CalibrationState::ChainOwed) << path;
         }
       // The sitting is its least artifact: 6, "fitted, chain verdict owed", only over the whole sitting. Its ChainOwed
-      // artifacts alone, where fewer than six (four of six without noise: the evaluate fits refused), read incomplete
+      // artifacts alone, where fewer than six (four of six where both evaluate fits are refused), read incomplete
       // (7) with the missing fits named, never 6; one fit given twice beside the six is incomplete too.
       EXPECT_EQ(sitting_status(paths).exit(), owed.size() == paths.size() ? 6 : 3);
       ASSERT_FALSE(owed.empty());
@@ -273,11 +273,12 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
         EXPECT_EQ(status.exit(), kIncompleteSittingExit) << status.lines.back();
         EXPECT_NE(status.lines.back().find("incomplete sitting"), std::string::npos) << status.lines.back();
         EXPECT_NE(status.incomplete.find("missing"), std::string::npos) << status.incomplete;
-        if (truth.noise_free) {
-          EXPECT_EQ(owed.size(), 4u);
-          EXPECT_NE(status.incomplete.find("tape.evaluate"), std::string::npos) << status.incomplete;
-          EXPECT_NE(status.incomplete.find("kernel.evaluate"), std::string::npos) << status.incomplete;
-        }
+        for (const std::string& path : paths)  // every fit left out is named missing
+          if (std::find(owed.begin(), owed.end(), path) == owed.end()) {
+            const std::string file = std::filesystem::path(path).filename().string();  // calibrate-expr-<fit>.txt
+            const std::string fit = file.substr(15, file.size() - 19);
+            EXPECT_NE(status.incomplete.find(fit), std::string::npos) << fit << ": " << status.incomplete;
+          }
       }
       // The over-charge decides the verdict: the same sitting, one fit's tight charge made to differ from its lowered
       // plan's by a femtosecond and another's charges dropped, reads refused (3) at those two and as before elsewhere.
@@ -623,6 +624,10 @@ TEST(ExprCalibrate, TheDesignWarmsOnItsHeaviestRunAndSeparatesDepthFromFixed) {
     for (const CalRun& r : d.runs)
       if (r.rows && d.sets[r.set].ev == ev && r.k == 2 && r.K == 1) depth[r.surface] = r.ops;
     ASSERT_TRUE(depth.count("sqrt edge"));
+    // The plane (design-only): the least depth an evaluate point has, 5 tape and 2 kernel operations a sample.
+    ASSERT_TRUE(depth.count("plane u,v,u"));
+    EXPECT_EQ(depth["plane u,v,u"], ev == Evaluator::Tape ? 5u : 2u);
+    for (const auto& [n, ops] : depth) EXPECT_LE(depth["plane u,v,u"], ops) << n;
     std::string deep;
     for (const char* n : {"S5 E09", "S5 E15", "epicycles 200 (a loop)"})
       if (depth.count(n) && depth[n] >= 10 * depth["sqrt edge"]) deep += std::string(deep.empty() ? "" : ", ") + n;

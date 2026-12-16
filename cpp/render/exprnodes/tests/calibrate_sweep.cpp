@@ -37,7 +37,17 @@ bool ours(const std::string& implementation) {
   return implementation == kTapeImplementation || implementation == kKernelImplementation;
 }
 
-constexpr const char* kRowsSurfaces[] = {"sqrt edge", "S5 E09", "S5 E15", "epicycles 200 (a loop)"};
+// The smallest evaluate surface a tape runs, design-only (not a corpus surface): outputs (u, v, u), 5 tape and 2 kernel
+// operations a sample (the corpus's least is 6 and 3, S5 E04 and E06). Its 64x2 K = 1 point is where the evaluate fit's
+// fixed term has the largest share of its row (the share rule, kFixedShareToAccept): tape prices a depth operation near
+// 0.6 us, so its sqrt edge (10 operations) projects a 66% share awake (the coordinator's ruling, 2026-12-16).
+constexpr char kPlaneSurface[] = "plane u,v,u";
+constexpr const char* kRowsSurfaces[] = {"sqrt edge", "S5 E09", "S5 E15", "epicycles 200 (a loop)", kPlaneSurface};
+SurfaceCase plane_case() {
+  pe::Builder b;
+  const auto u = b.param(0), v = b.param(1);
+  return make_case(kPlaneSurface, std::move(b), {u.id, v.id, u.id}, 9, 9, {0, 1, 0, 1}, {0.0f});
+}
 // The re-sit's grids (the coordinator's design A, widened, 2026-12-16): the units axis to 16,416 a step (1024 x 1024: 16,384
 // main groups and 32 seam words) and the seam scan to 2 x 32,768 (513 seam words), the top inside the cap at the
 // design's apple_tile scan price. 2 x 65,536 (1,025 seam words) is a candidate today's pricing rejects: the worst-unit
@@ -166,6 +176,11 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
     const std::uint32_t lc = leaf_count_of(c);
     const std::string n = c.name;
     picks[n] = {std::move(c), lc};
+  }
+  {
+    SurfaceCase c = plane_case();
+    const std::uint32_t lc = leaf_count_of(c);
+    picks[kPlaneSurface] = {std::move(c), lc};
   }
   for (const char* n : kRowsSurfaces)
     if (!picks.count(n)) d.error += std::string("the design's surface ") + n + " is not in the corpus; ";
