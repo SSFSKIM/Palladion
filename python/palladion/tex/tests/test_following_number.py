@@ -323,3 +323,23 @@ def test_variable_leaves_the_label_when_its_value_fails(fakes) -> None:
         with pytest.raises(Exception, match="no"):
             Variable(1, label)
         assert len(label.submobjects) == 1
+
+
+def test_a_plain_read_does_not_hold_back_a_widening(fake) -> None:
+    """A plain read is of the value as it stood, a number, as Manim's is: a later value
+    that needs more slots still builds. A read of the box at each instant (under `always`)
+    holds the registers a widening would replace, and refuses it."""
+    from palladion.mobject.animate import ALWAYS_OWN_READS
+
+    d = DecimalNumber(time(), value_range=(0, 9))
+    assert not any(isinstance(c, Expr) for c in d.get_left())
+    d.set_value(-12345.678)
+    assert d._follow.fmt.int_slots == 5
+    e = DecimalNumber(time(), value_range=(0, 9))
+    token = ALWAYS_OWN_READS.set(True)
+    try:
+        e.get_left()
+    finally:
+        ALWAYS_OWN_READS.reset(token)
+    with pytest.raises(NotImplementedError, match="box was read already"):
+        e.set_value(-12345.678)

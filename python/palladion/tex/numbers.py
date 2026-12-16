@@ -483,15 +483,21 @@ class DecimalNumber(SingleStringMathTex):
         if self.__dict__.get("_follow") is None:
             return super()._point_groups(anchors)
         l, r, b, t = self._following_box()
-        self._follow.read = True  # its box was read: a later widening would leave that read behind
+        now = None
         if not ALWAYS_OWN_READS.get():  # in a stepped bake's call, `at_base` reads the frame's values
             from palladion.plot.regions import at_base
 
             try:
-                l, r, b, t = (float(c) for c in at_base((l, r, b, t), f"{type(self).__name__} following "
-                                                                       f"{self._describe()}"))
+                now = tuple(float(c) for c in at_base((l, r, b, t), f"{type(self).__name__} following "
+                                                                    f"{self._describe()}"))
             except (NotImplementedError, ValueError, TypeError, ArithmeticError):
-                pass  # a value Python cannot evaluate at its start: the box at each instant
+                now = None  # a value Python cannot evaluate at its start: the box at each instant
+        if now is None:
+            # Its box at each instant was read, as expressions of its registers: a later widening,
+            # which replaces them, would leave that read behind.
+            self._follow.read = True
+        else:
+            l, r, b, t = now
         corners = []
         for x, y in ((l, b), (r, b), (r, t), (l, t)):
             a = np.zeros((1, 3))
