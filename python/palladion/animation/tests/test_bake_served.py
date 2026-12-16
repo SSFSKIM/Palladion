@@ -670,6 +670,29 @@ def test_the_compile_without_the_bakes_runs_no_step_and_no_do(pld_ir, monkeypatc
     assert isinstance(wire, bytes) and nodes and calls == [] and seen == []
 
 
+@pytest.mark.parametrize("clock", ["manim", "exact"])
+def test_a_refusal_in_the_loop_leaves_a_layout_addition_as_it_was(pld_ir, clock):
+    """The compile without the bakes is a transaction at the hand-over: a layout container's `animate.add` adopts
+    its member there, and a refusal later in the loop's compile leaves the member as it was before the record
+    (out of the row, its layout settings its own), as any failed compile does."""
+    from palladion.expr import time
+    from palladion.layout import Flex
+    from palladion.layout.tests.test_vocabulary import rect
+
+    a, x = rect(key="a"), rect(key="x")
+    x.node.set_layout_item(grow=1.0)
+    row = Flex(a, key="row")
+    d = Dot()
+    d.add_updater(lambda m, dt: m.set_x(1.0 if float(time()) > 0.5 else 0.0))  # refused in the loop
+    s = _scene(row, d, timeline=Sequential(row.animate.add(x), Wait(1.0)), clock=clock)
+    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
+        bake.record(s)
+    assert row.submobjects == [a] and x.node.parent is None and x.node.layout_item == {"grow": 1.0}
+    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
+        bake.record(s)  # and again: the same refusal, from the same state
+    assert row.submobjects == [a] and x.node.parent is None and x.node.layout_item == {"grow": 1.0}
+
+
 def test_the_evaluations_nodes_are_the_nodes_the_compile_emitted_by_key(pld_ir, tmp_path):
     """The package's nodes, in order, are the nodes the compile without the bakes emitted (the loop's
     `_Working.positions`): checked by key, and the evaluation's lines name them in that order."""

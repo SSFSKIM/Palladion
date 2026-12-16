@@ -168,22 +168,39 @@ def _without_bakes(scene) -> tuple[bytes, list]:
     from; and the nodes it emits, in the package's order (the tree as the compile emits it,
     after what the compile adds at its end: the trackers its reads need, the camera's view
     group, which takes the root's children under it). A scene that does not bake compiles as
-    it always does."""
+    it always does.
+
+    The compile is a transaction at the hand-over, as a failed one is: what its hand-over
+    adopted fresh (a layout container taking the members a posed call names) is let go once
+    its results are taken, so the loop's compile adopts them again and its own outcome, a
+    refusal included, decides whether they stay (`timeline.scene.Scene._to_wire`, which keeps
+    the adoptions of a compile that returns)."""
     from palladion.core import scene as core_scene
 
     order: list = []
+    fresh = [it for it in scene._timeline_items()
+             if getattr(it, "_adopt", None) is not None and getattr(it, "_adopted", None) is None]
+    undo: list = []  # (item, its undo state) of each fresh adoption, read before the hand-over drops it
 
     def emitted(core, wire, node_index) -> None:
         if getattr(_PLAIN, "scene", None) is scene and core is getattr(scene, "core", None):
             order[:] = _preorder(core.root)
+            undo[:] = [(it, {k: it.__dict__[k] for k in ("_members_before", "_layout_undo") if k in it.__dict__})
+                       for it in fresh if getattr(it, "_adopted", None) is not None]
 
     _PLAIN.scene = scene
     core_scene.WRITTEN_CHECKS.append(emitted)
     try:
-        return scene.to_wire(), order
+        wire = scene.to_wire()
     finally:
         _PLAIN.scene = None
         core_scene.WRITTEN_CHECKS.remove(emitted)
+    for it, state in undo:
+        it.__dict__.update(state)
+    errors = scene._let_go([it for it, _ in undo])
+    if errors:
+        raise RuntimeError(f"internal: letting go of what the compile without the bakes adopted raised {errors[0]!r}")
+    return wire, order
 
 
 def _preorder(root) -> list:
