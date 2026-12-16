@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
@@ -212,6 +213,47 @@ TEST(GraphCost, CalibrateFilter) {
     std::printf("calibrate-filter device executor=%s %s\n", testkit::executor().c_str(), testkit::validationTag(*d).c_str());
     const CalibrateFilterResult r = calibrate_filter_arm(*base, cfg);
     if (!cfg.validate_only && !cfg.preflight_only) EXPECT_EQ(r.points.size(), planned_points(cfg));
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Separate job: check the price this head actually registers, not a freshly fitted substitute.
+TEST(GraphCost, CalibrateFilterChain) {
+  const char* path = std::getenv("PALLADION_CALIBRATION_ARTIFACT");
+  if (!path || !*path) GTEST_SKIP() << "run_calibrate_chain.sh supplies the checked sweep copy";
+  constexpr auto cls = gpu::DeviceClass::AppleTile;
+  Registry reg(*world());
+  register_runs(reg);
+  const auto* impl = reg.implementation("g.run.filter", "g.run.filter");
+  ASSERT_NE(impl, nullptr);
+  const auto fragment = impl->exec.plan(std::array<NodeShape, 1>{}, PlanContext{cls});
+  ASSERT_EQ(fragment.passes.size(), 1u);
+  ASSERT_TRUE(fragment.passes.front().cost);
+  CalibrationChainWriter job;
+  std::string error;
+  ASSERT_TRUE(job.open(path, kFilterRowFit, cls, *fragment.passes.front().cost, &error)) << error;
+  const auto& a = job.sweep();
+  const auto spec = calibrate_filter_specs(a.run_id, cls).front().spec;
+  ASSERT_EQ(calibration_spec_mismatch(a.specs.front().spec, spec), "");
+  const auto fit = calibrate_cost(a.points, spec);
+  ASSERT_EQ(fit.provenance, Cost::Provenance::Calibrated) << fit.refusal;
+  ASSERT_EQ(calibration_row_digest(fit.envelope), a.row_digest) << "refit differs from the registered price";
+  PLD_GPU_OPEN(d, testkit::options());
+  ASSERT_EQ(d->deviceClass(), cls);
+  ASSERT_FALSE(d->validationState().on());
+  ASSERT_TRUE(d->facts().timestamps);
+  ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
+  {
+    const auto base = make_exec(*d, true, {}, &error);
+    ASSERT_TRUE(base) << error;
+    KeepAwake awake(*d);
+    constexpr std::pair<std::uint32_t, std::uint32_t> sizes[] = {{2560, 1440}, {3840, 2160}};
+    const auto result = check_filter_candidate(*base, fit, a.points, sizes, &awake);
+    std::string failure;
+    if (!result.failures.empty()) failure = result.failures.front();
+    else if (!result.judged) failure = "no production filter judged";
+    ASSERT_TRUE(job.verdict(failure, &error)) << error;
+    EXPECT_TRUE(failure.empty()) << failure;
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }

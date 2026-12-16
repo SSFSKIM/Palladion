@@ -214,3 +214,13 @@ name = "graph-cost-preflight"
 hosts = ["mini"]
 run = 'cmake --preset release > /dev/null && cmake --build --preset release --target graph-check > /dev/null && PLD_CALIBRATE_PREFLIGHT=1 cpp/graph/check/run_calibrate_filter.sh build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
 timeout = 40
+
+# Timed, under the gate's announcement settle and the measurement lock. Until a separate sweep
+# is staged, the default is the legacy filter row: status precheck refuses it before a GPU launch.
+# For a local host-side invocation set PLD_CALIBRATION_INPUT to the absolute compressed artifact.
+[[job]]
+name = "graph-cost-calibrate-filter-chain"
+hosts = ["mini"]
+timed = true
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target graph-check graph-calibrate-refit > /dev/null && "$PWD/cpp/graph/check/run_calibrate_chain.sh" "$PWD/build/release/bin/graph-check" GraphCost.CalibrateFilterChain "${PLD_CALIBRATION_INPUT:-$PWD/cpp/graph/check/calibration/g.run.filter.20261216-124225-c12-n3-gate-cal-2b2cd1a-30891.points.txt.gz}" "$PALLADION_ARTIFACTS"'
+timeout = 40

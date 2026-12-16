@@ -38,7 +38,7 @@ tests+=(GraphCostMsl.W GraphCostOffline.L)
 [ "${STUB_LIST-}" = nomemory ] || tests+=(GraphCostMemory.F GraphCostMemory.C GraphCostMemory.B)
 [ "${STUB_LIST-}" = noruns ] || tests+=(Sizes/GraphCostRuns.R/2560x1440 Sizes/GraphCostRuns.R/3840x2160)
 [ "${STUB_LIST-}" = nojudge ] || tests+=(GraphCost.TimestampsAgainstEstimates)
-tests+=(GraphCost.StampGaps GraphCost.CalibrateFilter)  # listed by the binary, launched by no cost launch (want_ran below)
+tests+=(GraphCost.StampGaps GraphCost.CalibrateFilter GraphCost.CalibrateFilterChain)  # listed by the binary, launched by no cost launch (want_ran below)
 matching() {  # the tests a gtest filter selects
   local IFS=: p t
   for t in "${tests[@]}"; do for p in $1; do [[ "$t" == $p ]] && { echo "$t"; break; }; done; done
@@ -115,7 +115,7 @@ while read -r t; do
     [ "${PALLADION_GRAPH_COST_LAUNCH-}" = first ] && r="  FAILED  "
   [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_PROBE_FAIL-}" = 1 ] && r="  FAILED  "
   case "$t" in
-    Sizes/*|GraphCostMemory.*|GraphCost.TimestampsAgainstEstimates|GraphCost.StampGaps|GraphCost.CalibrateFilter) ;;
+    Sizes/*|GraphCostMemory.*|GraphCost.TimestampsAgainstEstimates|GraphCost.StampGaps|GraphCost.CalibrateFilter|GraphCost.CalibrateFilterChain) ;;
     GraphCostMsl.W)
       if [ -n "${PALLADION_GRAPH_COST_MSL_DIR-}" ]; then
         k=12; [ "${STUB_WRITER-}" = short ] && k=11
@@ -230,7 +230,7 @@ cost() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" cost
 
 # 1. N3's jobs are graph-check and graph-cost, and linux is a host of neither (graph-check's until the lock defines
 #    the extra; graph-cost's never, a CPU driver's cost being no GPU's).
-[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" name = "graph-cost-stamp-gaps" name = "graph-cost-calibrate-filter" name = "graph-cost-preflight" ' ] || fail "n3.toml's jobs"
+[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" name = "graph-cost-stamp-gaps" name = "graph-cost-calibrate-filter" name = "graph-cost-preflight" name = "graph-cost-calibrate-filter-chain" ' ] || fail "n3.toml's jobs"
 for j in graph-check graph-cost; do
   hosts="$(awk -v j="name = \"$j\"" '$0==j{f=1} f&&/^hosts/{print; exit}' "$jobs")"
   [ "$hosts" = 'hosts = ["mac", "l4"]' ] || fail "$j's hosts: $hosts"
@@ -243,6 +243,9 @@ grep -qx "filter='GraphCost.StampGaps'" "$here/run_stamp_gaps.sh" || fail "run_s
 cf="$(awk '/^\[\[job\]\]/{f=0} /^name = "graph-cost-calibrate-filter"/{f=1} f' "$jobs")"
 [[ "$(grep '^hosts' <<<"$cf")" == 'hosts = ["mini"]' && "$cf" == *"timed = true"* && "$cf" != *groups* ]] || fail "graph-cost-calibrate-filter: $cf"
 grep -qx "filter='GraphCost.CalibrateFilter'" "$here/run_calibrate_filter.sh" || fail "run_calibrate_filter.sh's filter"
+chain_job="$(awk '/^\[\[job\]\]/{f=0} /^name = "graph-cost-calibrate-filter-chain"/{f=1} f' "$jobs")"
+[[ "$(grep '^hosts' <<<"$chain_job")" == 'hosts = ["mini"]' && "$chain_job" == *"timed = true"* &&
+   "$chain_job" == *run_calibrate_chain.sh*GraphCost.CalibrateFilterChain* ]] || fail "chain job: $chain_job"
 pass
 
 # 2. The test's own environment holds the gate's role (its unit jobs on linux): an unset-role run still takes the
@@ -1016,6 +1019,51 @@ if o="$(sg STUB_SG=skip)"; then fail "a skipped StampGaps passed: $o"; fi
 [[ "$o" == *"GraphCost.StampGaps did not pass"* ]] || fail "a skip: $o"; pass
 if o="$(sg STUB_SG=notmeasured)"; then fail "a validated StampGaps passed: $o"; fi
 [[ "$o" == *"not a measurement"* ]] || fail "not a measurement: $o"; pass
+
+# Another lane with its own filter, outside the graph directory: consume an immutable compressed sweep.
+mkdir -p "$tmp/lane/calibration"
+lane="$tmp/lane"
+cat > "$lane/check" <<'R'
+#!/usr/bin/env bash
+[ "$1" = "--gtest_filter=AnotherLane.Measure" ] && [ "$PALLADION_GPU_NO_VALIDATION" = 1 ] || exit 1
+: > "$TMPDIR/gq-ran"
+echo "chain" >> "$PALLADION_CALIBRATION_ARTIFACT"
+if [ "$STUB_CHAIN" = fail ]; then exit 1; fi
+echo "[       OK ] AnotherLane.Measure (4 ms)"
+R
+cat > "$lane/graph-calibrate-refit" <<'R'
+#!/usr/bin/env bash
+case "$1" in
+  --status)
+    grep -q '^done$' "$2" && exit 0
+    grep -q '^owed$' "$2" && exit 6
+    exit 4 ;;
+  --guard-clear-chain)
+    if [ "$2" = --refusal-only ]; then echo negative >> "$3"; else echo done >> "$2"; fi ;;
+  *) exit 2 ;;
+esac
+R
+chmod +x "$lane/check" "$lane/graph-calibrate-refit"
+chain_run() {
+  rm -f "$tmp/gq-ran"
+  printf '%s\n' "$1" | gzip -9n > "$lane/calibration/row.id.points.txt.gz"
+  shift
+  (cd "$lane" && env TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" "${gq[@]}" "$@" \
+    bash "$here/run_calibrate_chain.sh" "$lane/check" AnotherLane.Measure "$lane/calibration/row.id.points.txt.gz" "$lane/out") 2>&1
+}
+chain_copy="$lane/out/row.id.points.txt"
+if o="$(chain_run pending)"; then fail "pending sweep admitted: $o"; fi
+[ ! -e "$tmp/gq-ran" ] || fail "measured before checking standing"
+o="$(chain_run owed)" || fail "chain did not run: $o"
+[[ "$o" == *"measure: locked"*"gpu-quiet before: quiet"*"AnotherLane.Measure"*"gpu-quiet after: quiet"* &&
+   "$(cat "$chain_copy")" = $'owed\nchain\ndone' && "$(gzip -dc "$lane/calibration/row.id.points.txt.gz")" = owed ]] ||
+  fail "wrong lock/guard/copy: $o"; pass
+if o="$(chain_run owed STUB_CHAIN=fail)"; then fail "failed chain passed"; fi
+[[ "$(tail -1 "$chain_copy")" = negative ]] || fail "missing negative receipt: $o"
+if o="$(chain_run owed STUB_GQ_AFTER=900011)"; then fail "guard-refused chain passed"; fi
+[[ "$(tail -1 "$chain_copy")" == "refused when=after rule=R1 "* ]] || fail "missing guard veto: $o"
+if o="$(chain_run owed STUB_GQ_BEFORE=900011)"; then fail "guard-busy chain passed"; fi
+[ ! -e "$tmp/gq-ran" ] || fail "measured before guard cleared"; pass
 
 # run_calibrate_filter.sh (the job graph-cost-calibrate-filter): the same quiet checks inside the lock; quiet, it runs
 # the binary unvalidated on GraphCost.CalibrateFilter alone, and fails a skip, a "not a measurement" and a missing or

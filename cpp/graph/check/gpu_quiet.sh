@@ -1,8 +1,8 @@
 # shellcheck shell=bash
-# The GPU-quiet guard, sourced by N3's timed measuring scripts (run_calibrate_filter.sh, run_stamp_gaps.sh) and run
+# The GPU-quiet guard. Source this file by absolute path from any lane and call gpu_quiet_read
 # under the measure lock: a timed run refuses to measure while another program holds the GPU, and voids a measurement
 # another program overlapped. The CPU load the scripts also check can be low while a render still holds the GPU.
-# Self-contained (bash 3.2, no state but its own variables), so it can move into perf/tools/mark.sh.
+# Bash 3.2. gpu_quiet_settle also waits out build load and refuses a competing CI job before a launch.
 #
 #   gpu_quiet_read before|after    reads the host once, prints every item as a `gpu-quiet <when>:` line; returns 0 when
 #                                  quiet, 1 refused, with gpu_quiet_rule (R1, R2, R3) and gpu_quiet_found set
@@ -36,7 +36,10 @@
 # PLD_GPU_QUIET_HOST, the script test's stand-in for the host's reads (gpu_quiet_host's subcommands below), is honoured
 # only inside the run's TMPDIR; PLD_GPU_QUIET_SAMPLE_GAP (seconds, default 0.5) is the test's gap between samples.
 
-gpu_quiet_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+gpu_quiet_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+while [ ! -f "$gpu_quiet_root/tools/measure" ] && [ "$gpu_quiet_root" != / ]; do
+  gpu_quiet_root="$(dirname "$gpu_quiet_root")"
+done
 gpu_quiet_daemon_pid="${gpu_quiet_daemon_pid-}"
 gpu_quiet_rule="" gpu_quiet_found="" gpu_quiet_clients_before=""
 
@@ -69,7 +72,7 @@ gpu_quiet_host() {
       LC_ALL=C ps -axo %cpu=,comm= | LC_ALL=C awk '$NF ~ /(^|\/)mediaanalysisd$/ { cpu += $1 } END { printf "%.1f\n", cpu }' ;;
     ioreg-util) ioreg -r -c IOAccelerator -d 1 -w 0 2>/dev/null ;;
     ioreg-clients) ioreg -r -c IOAccelerator -l -w 0 2>/dev/null ;;
-    mark) bash "$gpu_quiet_lib_dir/../../../perf/tools/mark.sh" 2>/dev/null ;;
+    mark) bash "$gpu_quiet_root/perf/tools/mark.sh" 2>/dev/null ;;
   esac
 }
 
@@ -264,4 +267,31 @@ gpu_quiet_read() {
   else gpu_quiet_say "quiet"; return 0; fi
   gpu_quiet_found="$(gpu_quiet_path <<< "$gpu_quiet_found")"
   return 1
+}
+
+gpu_quiet_load1() { sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}'; }
+gpu_quiet_low_load() { awk -v l="$1" 'BEGIN { exit !(l != "" && l + 0 < 4) }'; }
+gpu_quiet_settle() {
+  local l
+  local wait_s="${PLD_CALIBRATE_LOAD_WAIT:-600}" waited=0
+  l="$(gpu_quiet_load1)"
+  until gpu_quiet_low_load "$l"; do
+    if [ "$waited" -ge "$wait_s" ]; then
+      echo "gpu-quiet: refused: one-minute load ${l:-unknown}, not below 4 after ${waited} s; nothing was measured" >&2
+      return 75
+    fi
+    sleep 10; waited=$((waited + 10)); l="$(gpu_quiet_load1)"
+  done
+  if pgrep -f 'Runner[.]Worker' >/dev/null; then
+    echo "gpu-quiet: refused: another project's CI job runs here (Runner.Worker); nothing was measured" >&2; return 75
+  fi
+  if pgrep -f 'tart [r]un' >/dev/null; then
+    echo "gpu-quiet: refused: a CI VM runs here (tart run); nothing was measured" >&2; return 75
+  fi
+  echo "gpu-quiet: quiet: one-minute load $l (waited ${waited} s), no Runner.Worker, no tart run"
+  if ! gpu_quiet_read before; then
+    echo "gpu-quiet: refused: gpu-quiet before: $gpu_quiet_rule: $gpu_quiet_found" >&2
+    echo "gpu-quiet: nothing was measured" >&2
+    return 75
+  fi
 }
