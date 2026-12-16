@@ -538,3 +538,47 @@ else:
         refusal = UpdaterRefused if clock == "exact" else NotImplementedError
         with pytest.raises(refusal, match="FadeOut"):
             bake.record(scene)
+
+
+    @pytest.mark.parametrize("clock", ["exact", "manim"])
+    def test_a_shift_read_between_writes_cannot_fall_back_to_local_interpolation(clock, pld_ir, tmp_path):
+        from palladion.ir.diagnostics import DiagnosticError
+
+        def make(*gap):
+            a, b, seen = p.Dot(key="a"), p.Dot(c.UP, key="b"), []
+
+            def follow(m, dt):
+                x = float(a.get_x())
+                m.set_x(x)
+                seen.append(x)
+
+            b.add_updater(follow)
+            scene = Scene(fps=FPS, frame_clock=clock)
+            scene.add(a, b)
+            scene.timeline = Sequential(a.animate(run_time=.3).shift(c.RIGHT), *gap,
+                                        a.animate(run_time=.3).shift(c.RIGHT))
+            return scene, seen
+
+        # The first after-loop call at frame 3 is between two writes.
+        # Even a local interpolation that agrees with the next frame is
+        # not a value the ordinary animation evaluator agreed to serve.
+        scene, _ = make()
+        with bake.forced(scene), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as error:
+            bake.record(scene)
+        message = str(error.value)
+        assert "follow" in message and "frame 3" in message and "Dot['a']" in message
+        assert "Wait(1 / fps)" in message and "one frame longer" in message
+
+        scene, seen = make(Wait(1 / FPS))
+        with bake.forced(scene):
+            samples = bake.record(scene)
+        scene, _ = make(Wait(1 / FPS))
+        with bake.forced(scene):
+            bake.provide(scene, _handoff(samples))
+            ev = golden.Evaluated(pld_ir, scene, tmp_path)
+        # CE 0.20.1, updater_calls.py's renderer stub, two 0.3 s
+        # shifts with a single 0.1 s wait. The wait adds three calls.
+        assert seen == pytest.approx([*_UP, 1., 1., 1., 1., 1., 1 + _UP[1], 1 + _UP[2], 2.], abs=1e-9)
+        assert len(ev.frames) == 7 + 1
+        for k, x in enumerate([*_UP, 1., 1., 1 + _UP[1], 1 + _UP[2]]):
+            assert ev.prop("b", "translation", k)[0] == pytest.approx(x, abs=1e-9)
