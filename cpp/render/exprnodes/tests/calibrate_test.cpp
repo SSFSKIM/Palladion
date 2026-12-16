@@ -84,9 +84,6 @@ double draw(const std::string& run, std::uint32_t pass) {
   return double(h % 2'000'001) / 1e6 - 1.0;
 }
 
-/// Fix-up's and flags' fixed term is proved by N3's whole-chunk bound (single >= median - B at a K = 1 run of two
-/// dispatches, grid and seam), which charges it once against a bracket holding two: it comes back about twice its truth
-/// before the headroom, never exact. The over-charge the coordinator accepted.
 /// The LP's tolerance on an exact recovery (relative).
 constexpr double kExact = 1e-6;
 
