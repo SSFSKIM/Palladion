@@ -37,6 +37,9 @@ from palladion.expr import Expr, eq, floor, lift, param, substitute, where
 DT_SLOT = 1 << 30
 
 
+HELD = 1 << 29  # the stand-ins for a call's value in `apply`, HELD + k for component k
+
+
 def dt_param() -> Expr:
     """What a traced updater is given as `dt` under Manim's frame clock."""
     return param(DT_SLOT)
@@ -61,26 +64,59 @@ class _State:
         self.value = tuple(value)
 
 
-def apply(w, value: tuple, dt) -> tuple:
-    """One call's write `w` from `value`, with `dt` (None: the updaters take none). A read of
-    the property itself (a step that reads what it writes, `m.get_value()`) reads `value`: in
-    a step clip it reads the previous frame, which is `value` for a frame's first call only, and
-    each later call of the frame reads what the call before it wrote."""
+GEOMETRY = ("translation", "rotation", "angle", "scale", "geometry", "trim_start", "trim_end", "morph_progress",
+            "choice")  # the properties that move where a node is or what its box covers
+
+
+def apply(w, value: tuple, dt, start: tuple | None = None) -> tuple:
+    """One call's write `w` from `value`, with `dt` (None: the updaters take none). In a step
+    clip a read reads the frame before, which is what a frame's first call reads; each later call
+    of the frame reads what the call before it wrote. So a read of the written property itself
+    (`m.get_value()`) reads `value`; and for a translation write, from `start` (the frame's
+    value before its first call), a read of where the node is (its world transform's translation
+    column, or its box) is moved by what the calls so far moved it: the change of translation
+    taken through the parent's transform. `_refuse_reads_among` refuses what this does not
+    cover (the node turned, scaled or reshaped by the run, or a node above or inside it written)."""
     from palladion.expr import replace_leaves
     from palladion.ir.schema_fb import ExprOp as Op
 
     pid = w.node._prop(w.prop).pid
+    moves = w.prop == "translation" and start is not None and value is not start
+    shifts: dict = {}  # id(frame) -> the move in that frame's coordinates
+    # The step is taken from stand-ins for `value`, its own reads replaced, and only then given
+    # `value`: the reads inside `value` (the calls before, which read the frame before) stay.
+    held = tuple(param(HELD + k) for k in range(len(value)))
+
+    def moved(frame) -> tuple:
+        if id(frame) not in shifts:
+            delta = tuple(h - lift(b) for h, b in zip(held, start, strict=True))
+            parent = w.node.parent
+            if parent is None or frame is parent:
+                shifts[id(frame)] = delta
+            else:  # column-major: element 4·j + i is row i of column j
+                shifts[id(frame)] = tuple(sum((parent.read_world(4 * j + i, frame=frame) * delta[j] for j in range(3)),
+                                              lift(0.0)) for i in range(3))
+        return shifts[id(frame)]
 
     def own(e):
         t = e.owner if e.op == Op.Read else None
-        if t is None or t.node is not w.node or t.channel != "property" or t.property != pid or t.captured:
+        if t is None or t.node is not w.node or t.captured:
             return None
-        return value[t.component]
+        if t.channel == "property":
+            return held[t.component] if t.property == pid else None
+        if not moves or t.frame is w.node:  # in its own coordinates a node's translation moves nothing
+            return None
+        if t.channel == "world" and 12 <= t.component < 15:
+            return e + moved(t.frame)[t.component - 12]
+        if t.channel in ("anchor_box", "points_box"):
+            return e + moved(t.frame)[t.component % 3]  # a moved set's box moves by the same vector
+        return None
 
-    out = tuple(w.step(_State(value)))
+    out = tuple(w.step(_State(held)))
     exprs = [i for i, x in enumerate(out) if isinstance(x, Expr)]
     if exprs:
         got = replace_leaves([out[i] for i in exprs], own)
+        got = substitute(got, {HELD + k: v for k, v in enumerate(value)})
         out = tuple(got[exprs.index(i)] if i in exprs else x for i, x in enumerate(out))
     return _at(out, 0.0 if dt is None else dt)
 
@@ -187,26 +223,52 @@ def _made_at_line():
 
 
 def _refuse_reads_among(by_frame: dict, pws: list, by_run: dict) -> None:
-    """A write that reads another property its run writes, where Manim calls the run more than
-    once at a frame: the second call reads what the first wrote, which one step cannot give."""
+    """A write that reads what its run writes, where Manim calls the run more than once at a
+    frame: the second call reads what the first wrote, which one step cannot give. A read of the
+    written property itself is the step's own value, and a translation write's read of where its
+    own node is is moved by the calls before it (`apply`); any other is refused: another property
+    the run writes, or where a node is or what it covers (a world or box read) when the run writes
+    that node, a node above it or one inside it."""
     from .updaters import UpdaterRefused, _node_name, _reads, _updater_name, _where as where_, clock_only
+
+    def up(n) -> set:
+        out = set()
+        while n is not None:
+            out.add(id(n))
+            n = getattr(n, "parent", None)
+        return out
 
     many = {id(o.pw.run) for frame_ops in by_frame.values() for o in frame_ops
             if sum(1 for x in frame_ops if x.pw.run is o.pw.run) > 1}
     for pw in pws:
         if id(pw.run) not in many:
             continue
-        mine = {(id(x.write.node), x.write.prop) for x in by_run.get(id(pw.run), ())}
+        written = by_run.get(id(pw.run), ())
+        mine = {(id(x.write.node), x.write.prop) for x in written}
         for node, channel, prop in _reads(pw.write):
-            key = (id(node), prop)
-            if channel == "property" and key in mine and key != (id(pw.write.node), pw.write.prop):
+            if channel == "property":
+                stale = (id(node), prop) in mine and (id(node), prop) != (id(pw.write.node), pw.write.prop)
+                what = f"{_node_name(node)}'s {prop}, which it writes too"
+            elif node is pw.write.node and pw.write.prop == "translation":  # `apply` moves it, unless turned or
+                inside = channel != "world"  # reshaped, or a node above it (or, for a box, inside it) is written
+                stale = any((x.write.node is node and x.write.prop in GEOMETRY and x.write.prop != "translation")
+                            or (x.write.node is not node and id(x.write.node) in up(node))
+                            or (inside and x.write.node is not node and id(node) in up(x.write.node))
+                            for x in written)
+                what = f"where {_node_name(node)} is ({channel.replace('_', ' ')}), which its writes move"
+            else:
+                above = up(node)
+                stale = any(id(x.write.node) in above or id(node) in up(x.write.node) for x in written)
+                what = f"where {_node_name(node)} is ({channel.replace('_', ' ')}), which its writes move"
+            if stale:
                 fn = pw.write.origin or pw.fns[0]
                 raise clock_only(UpdaterRefused(
-                    f"{_updater_name(fn)}, attached to {pw.h!r} at {where_(pw.site)}, reads {_node_name(node)}'s "
-                    f"{prop}, which it writes too, and Manim calls it more than once at one frame there (at a play's "
-                    "end and the next play's first frame), each call reading what the call before wrote: on Manim's "
-                    "frame clock (frame_clock='manim') this build steps each property on its own. Build the scene "
-                    "with Scene(frame_clock=\"exact\")."))
+                    f"{_updater_name(fn)}, attached to {pw.h!r} at {where_(pw.site)}, reads {what}, and Manim calls it "
+                    "more than once at one frame there (at a play's end and the next play's first frame), each call reading what the call before wrote: on Manim's frame clock "
+                    "(frame_clock='manim') this build steps each property on its own. Build the scene with "
+                    "Scene(frame_clock=\"exact\"), which steps the updater once a frame on its own schedule, not "
+                    "with Manim's repeated calls at a play's boundaries, so frames at those boundaries differ from "
+                    "Manim's."))
 
 
 class _Writer:
@@ -301,26 +363,26 @@ class _Writer:
             iv = _span(self.c, clock, _Pt(kid, "start"), _Pt(kid, "end"), self.first.fns[0])
         reg_ops, last_ops = list(reg), list(last)
 
-        def core(s, v):
+        def core(s, v, v0):  # v0: the frame's value before its first call
             if one_frame:
-                return _fold(last_ops, v, 0.0)
-            stepped = _fold(reg_ops, v, manim_dt(s))  # the value itself where no call falls (a static wait)
+                return _fold(last_ops, v, 0.0, v0)
+            stepped = _fold(reg_ops, v, manim_dt(s), v0)  # the value itself where no call falls (a static wait)
             if not last_ops:
                 return stepped
-            return _where(eq(s.progress, 1), _fold(last_ops, v, 0.0), stepped)
+            return _where(eq(s.progress, 1), _fold(last_ops, v, 0.0, v0), stepped)
 
         def step(s):
             v = tuple(s.value)
             if pre:
-                return _where(s.elapsed < 1.5 * s.dt, core(s, _fold(pre, v, 0.0)), core(s, v))
-            return core(s, v)
+                return _where(s.elapsed < 1.5 * s.dt, core(s, _fold(pre, v, 0.0, v), v), core(s, v, v))
+            return core(s, v, v)
 
         self.node.step(self.prop, step, during=iv, updater=self.updater, site=self.site)
 
 
-def _fold(ops: list, v: tuple, dt) -> tuple:
+def _fold(ops: list, v: tuple, dt, start: tuple | None = None) -> tuple:
     for o in ops:
-        v = apply(o.pw.write, v, dt if o.dt is not None else None)
+        v = apply(o.pw.write, v, dt if o.dt is not None else None, start)
     return v
 
 

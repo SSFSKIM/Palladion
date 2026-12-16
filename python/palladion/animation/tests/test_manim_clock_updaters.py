@@ -341,6 +341,100 @@ def test_a_call_updater_beside_another_updater_is_refused_and_the_remedy_builds(
     make(False).to_wire()
 
 
+def test_a_write_reading_where_its_object_is_while_called_twice_a_frame_is_refused_and_the_default_clock_builds_it():
+    """A step that moves its object and sets its opacity from where the object is: at a play's
+    end and the next play's first frame Manim calls it two or three times, each call reading
+    where the call before moved it, which a step reading the frame before cannot give (it drew
+    the opacity of the first call's position there). Refused by name; the default clock builds it."""
+    def glide(m, dt):
+        m.shift(P.RIGHT * (0.25 + dt))
+        m.set_opacity(m.get_x() * 0.1 + 0.2)
+
+    def make(**clock):
+        t, d = P.ValueTracker(0.0), P.Dot()
+        d.add_updater(glide)
+        s = Scene(fps=FPS, **clock)
+        s.add(t, d)
+        s.timeline = Sequential(Wait(0.2), t.animate(run_time=0.2).set_value(1.0), Wait(0.2))
+        return s
+
+    with pytest.raises(UpdaterRefused, match=r"^the updater glide, attached to <Dot> at test_manim_clock_updaters\.py:\d+, reads "
+                                             r"where Dot is \(\w+( \w+)?\), which its writes move, and Manim calls it "
+                                             r"more than once at one frame there .* Build the scene with "
+                                             r"Scene\(frame_clock=\"exact\"\), which steps the updater once a frame "
+                                             r"on its own schedule, not with Manim's repeated calls at a play's "
+                                             r"boundaries, so frames at those boundaries differ from Manim's\.$") as err:
+        make(frame_clock="manim").to_wire()
+    assert err.value.clock_only is True
+    make(frame_clock="exact").to_wire()
+
+
+def test_a_step_reading_where_its_own_object_is_while_called_twice_a_frame_draws_the_releases_frames(
+        pld_ir, tmp_path, seen):
+    """`set_x(get_x() * 0.5 + 1 + dt)` reads where the dot is, which no step reads past the frame
+    before; at the boundaries Manim calls it two or three times, each call reading where the call
+    before put it, and each later call's read is moved by what the calls before it moved. The
+    calls and every frame are the pinned release's (`tests/parity/goldens/manim_clock_reads.json`),
+    but frame 0, whose calls show on frame 1 (the named first-call difference where the base is
+    not a number)."""
+    import base64
+    import json
+    from pathlib import Path
+
+    case = json.loads((Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens"
+                       / "manim_clock_reads.json").read_text())["cases"][0]
+
+    def decode(v):
+        return np.frombuffer(base64.b64decode(v["f64le"]), "<f8").reshape(v["shape"])
+
+    def halve_x(m, dt):
+        m.set_x(m.get_x() * 0.5 + 1.0 + dt)
+
+    t, d = P.ValueTracker(0.0), P.Dot()
+    d.add_updater(halve_x)
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(t, d)
+    d.node.key = "d"
+    s.timeline = Sequential(Wait(0.2), t.animate(run_time=0.2).set_value(1.0), Wait(0.2))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    frames, dts, xs = (decode(case["calls"][k]) for k in ("frame", "dt", "value"))
+    assert [(f, dt) for f, _, dt, _ in seen["calls"][-1]] == [(int(f), float(dt)) for f, dt in zip(frames, dts)]
+    drawn = {int(f): x for f, x in zip(frames, xs)}  # the x a frame shows: its last call's
+    assert sum(1 for f in frames if f == 6) == 2 and sum(1 for f in frames if f == 12) == 3
+    # frame 0's calls read where the dot is, so they give no number for the base: the frame shows
+    # the dot before them (the release draws 1.5 there), and frame 1 composes them with its own
+    assert ev.prop("d", "translation", 0)[0] == 0.0 and drawn[0] == 1.5
+    for f in range(1, len(ev.frames)):
+        got = ev.prop("d", "translation", f)[0]
+        assert abs(got - drawn[f]) < 1e-12, (f, got, drawn[f])
+
+
+def test_a_step_reading_where_its_object_is_while_the_run_scales_it_is_refused():
+    """The step scales the dot and steps it from where it is: a later call of a frame reads a box
+    the earlier calls also scaled, which the moved read does not follow (it follows translation
+    alone). Refused by name; the default clock builds it. A node above the reader written by the
+    run is refused the same way; no handle's updater reaches one today, since a holder's moves
+    write each member's own node."""
+    def grow(m, dt):
+        m.scale(1.01)
+        m.set_x(m.get_x() * 0.5 + 1.0)
+
+    def make(**clock):
+        t, d = P.ValueTracker(0.0), P.Dot()
+        d.add_updater(grow)
+        s = Scene(fps=FPS, **clock)
+        s.add(t, d)
+        s.timeline = Sequential(Wait(0.2), t.animate(run_time=0.2).set_value(1.0), Wait(0.2))
+        return s
+
+    with pytest.raises(UpdaterRefused, match=r"^the updater grow, attached to <Dot> at .* reads where \w+ is "
+                                             r"\(\w+( \w+)?\), which its writes move, and Manim calls it more than "
+                                             r"once at one frame there") as err:
+        make(frame_clock="manim").to_wire()
+    assert err.value.clock_only is True
+    make(frame_clock="exact").to_wire()
+
+
 def test_a_play_inside_the_window_of_a_stateful_updater_still_holds_clause_5():
     """Narrowed to the windows, clause 5 still refuses a play that suspends the object while
     its stateful updater is attached (the release then runs it on the play's copies)."""
