@@ -319,16 +319,18 @@ def _warn_node(h, node, prop: str, item) -> None:
     setter = _node_setter(h, node, prop)
     v = _number(_paint(node).get(prop))
     shown = "..." if v is None else f"{v:g}"
+    # A fade ends at 0 or at full opacity: where the write is partial, it says so (it draws otherwise).
+    ends = "" if v in (0.0, 1.0) else f"; a fade ends at 0 or at full opacity, not at {shown}, so it draws otherwise"
     if setter is not None:
         at = f"give it to a zero-length animation there (`mob.animate(run_time=0).{setter}`)"
     elif _paints(h):
         at = ("no handle setter writes a shape's own opacity: give its paint that opacity there instead "
               f"(`mob.animate(run_time=0).set_opacity({shown}, family=False)`, which sets its fill's and its "
               "stroke's opacity apart, where the node's opacity scales them composited), or fade it there "
-              "(`FadeOut(mob)`, `FadeIn(mob)`)")
+              f"(`FadeOut(mob)`, `FadeIn(mob)`{ends})")
     else:
         at = ("no handle setter writes the opacity of a node that draws nothing of its own: fade what it holds "
-              "there (`FadeOut(mob)`, `FadeIn(mob)`, which write the opacity of its nodes)")
+              f"there (`FadeOut(mob)`, `FadeIn(mob)`, which write the opacity of its nodes{ends})")
     acts = _animates(item, h)
     did = "was made to animate it" if acts else "was made, which references it,"
     what = "that animation" if acts else "that item"

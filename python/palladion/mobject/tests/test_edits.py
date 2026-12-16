@@ -192,6 +192,7 @@ def test_a_write_of_a_shapes_own_opacity_names_a_supported_alternative_that_buil
     e = str(w.message)
     assert "no handle setter writes a shape's own opacity" in e
     assert "`mob.animate(run_time=0).set_opacity(0.25, family=False)`" in e and "`FadeOut(mob)`" in e
+    assert "a fade ends at 0 or at full opacity, not at 0.25, so it draws otherwise" in e
     mob = P.Square()
     s = TL.Scene(fps=10, frame_clock="manim")
     s.timeline = TL.Sequential(P.Write(mob), mob.animate(run_time=0).set_opacity(0.25, family=False))
@@ -212,7 +213,7 @@ def test_what_an_item_only_reads_is_named_too() -> None:
         (w,) = warned(s)
         assert w.lineno == here
         e = str(w.message)  # it references `d`, and does not animate it
-        assert "that references it was made" in e and "before the first item that references <" in e, e
+        assert "that references it was made" in e and f"before the first item that references {d!r} is made" in e, e
         assert "made to animate it" not in e
 
 
@@ -269,6 +270,14 @@ def test_an_opacity_write_on_a_node_that_draws_nothing_of_its_own_names_a_fade_t
     texts = [str(w.message) for w in warned(s)]
     assert any("draws nothing of its own" in t and "`FadeOut(mob)`" in t for t in texts), texts
     assert all("set_opacity" not in t for t in texts if "draws nothing" in t), texts
+    assert any("a fade ends at 0 or at full opacity, not at 0.5, so it draws otherwise" in t for t in texts), texts
+    g = P.Mobject(Group(P.Square().node))  # written to 0: a fade out ends there, and nothing is added
+    s = TL.Scene(fps=10, frame_clock="manim")
+    fade = P.FadeIn(g)
+    g.node.opacity = 0.0
+    s.timeline = TL.Sequential(fade)
+    texts = [str(w.message) for w in warned(s) if "draws nothing" in str(w.message)]
+    assert texts and all("a fade ends" not in t for t in texts), texts
     mob = P.Mobject(Group(P.Square().node))
     s = TL.Scene(fps=10, frame_clock="manim")
     s.timeline = TL.Sequential(P.FadeIn(mob), P.FadeOut(mob))
