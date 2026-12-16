@@ -10,13 +10,13 @@ namespace palladion::graph::check {
 /// The tight-point overcharge bound and, when available, the exact charge of the lowered plan.
 /// Returns a named failure or the empty string; `line` receives the factors on either outcome.
 std::string check_tight_charge(const std::string& name, const TightCharge& charge,
-                                std::optional<unsigned __int128> plan_fs, std::string& line);
+                               std::optional<unsigned __int128> plan_fs, std::string& line);
 
 using PlanCharges = std::map<std::size_t, unsigned __int128>;  // sweep input index -> K x PassCut::at_fs
 /// Check every tight point; only the timed job supplies plan charges. A failure leaves the fit and all its numbers
 /// visible but withdraws its Calibrated claim. Returns the charge failures, separate from the chain verdicts.
 std::vector<std::string> check_calibration_row(CostCalibration& row, std::span<const std::string> failures,
-                                          const PlanCharges* planned = nullptr);
+                                                const PlanCharges* planned = nullptr);
 
 /// Raw bracket ceiling; a multi-dispatch run is not a single dispatch.
 std::string single_dispatch_refusal(const RunTime& run, const std::string& kind,
@@ -28,6 +28,8 @@ struct ChainMeasurement {
   std::string implementation;
   const KeepAwake* awake = nullptr;
   RunGranularity granularity = RunGranularity::Node;
+  /// Optional narrower cohort (one occurrence at a time when the full set would exceed the cap).
+  std::function<bool(const Work&)> select{};
   std::vector<std::uint64_t> handovers_ns{};
   std::uint32_t max_commits = 0;
   void configure(InstanceContext& ctx) const;

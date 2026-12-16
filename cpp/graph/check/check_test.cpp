@@ -637,6 +637,12 @@ TEST_P(Trace, ProductionChainBracketsOnlyFiltersAndReportsHandoverSeparately) {
   ASSERT_EQ(observed.runs.size(), 1u);
   EXPECT_EQ(observed.runs.front().run.implementation, other.implementation);
   EXPECT_NE(observed.lines.front().find("bracketed: " + other.implementation + " only"), std::string::npos);
+  ChainMeasurement one{"g.run.filter", filler ? &*filler : nullptr};
+  one.select = [](const Work& w) { return w.nodes.front()->params.front().u == 1; };
+  const auto selected = judge_chain(rx, run_chains()[2], "one site", 200, 120, options, &one);
+  ASSERT_EQ(selected.error, "");
+  ASSERT_EQ(selected.runs.size(), 1u);
+  EXPECT_EQ(selected.runs.front().run.implementation, one.implementation);
 
 }
 

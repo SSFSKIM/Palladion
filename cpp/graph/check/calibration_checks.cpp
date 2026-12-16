@@ -79,7 +79,9 @@ void ChainMeasurement::configure(InstanceContext& ctx) const {
   ctx.empty_bracket = true;
   ctx.handover_bracket = awake != nullptr;
   ctx.time_each_pass = granularity == RunGranularity::Pass;
-  ctx.bracket_only = [kind = implementation](const Work& work) { return work.implementation == kind; };
+  ctx.bracket_only = [kind = implementation, keep = select](const Work& work) {
+    return work.implementation == kind && (!keep || keep(work));
+  };
 }
 
 std::string ChainMeasurement::check_submission(const Unit& unit) const {
