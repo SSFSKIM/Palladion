@@ -1971,6 +1971,7 @@ void Core::onRecorded(const Event& e) {
             std::uint64_t& n = p.lostNeeds[pd.unit];
             n = std::max(n, fresh);
           }
+          tally_.add(&CoreCounters::lossesAtBind);
           lostToWinner(*a);
         }
       }

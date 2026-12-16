@@ -2033,9 +2033,11 @@ TEST(Mutant, CoverWaitLatched) { expectRed(bindRefusedWaits(false), Mutation::Co
 // refused at bind while the head holds nothing. The head (position 0) and position 1 both read K; whichever claims it
 // produces it, and the head, waiting on position 1's admitted claim, has no round of its own. Position 1's record-time
 // charge of two meets job 2's frame in a budget of four and is refused: the room was not the winner's (its stream's
-// frames at or before the head, or its asks), so the refusal is no loss and no readmission of it is deferred. The
-// revert that counts the refused attempt's own frames as the winner's (lost-on-own-stream) defers it. Bounded: the
-// world does not close in minutes; the revert defers past a million transitions, so it runs at four.
+// frames at or before the head, or its asks), so the refusal is taken for no loss. The revert that counts the refused
+// attempt's own frames as the winner's (lost-on-own-stream) takes it for one. Asserted on the losses a refused bind
+// marks, not on deferrals: deeper runs (reached within the bound once tokens are hashed by rank) revoke job 2's frame by
+// the pool fallback, a loss by revocation whose readmission the rule rightly defers. Bounded: the world does not close
+// in minutes; the revert's loss comes within a million transitions, so it runs at four.
 // Not reached at the unit bound (reported by the long stage: cover re-asks): a lost waiter's ask answered Wait, then a
 // rise of the winner's forecast before the wake, which needs a third job's grant the layer has made and the core not.
 WorldConfig coverSameStream() {
@@ -2055,16 +2057,16 @@ TEST(Review4, CoverSameStream) {
   ASSERT_TRUE(r.ok) << r.violation;
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
   EXPECT_GT(r.witness.bindRefusals, 0u);
-  EXPECT_EQ(r.witness.coverDeferrals, 0u) << "a refusal the winner's room did not cause was taken for a loss";
+  EXPECT_EQ(r.witness.lossesAtBind, 0u) << "a refusal the winner's room did not cause was taken for a loss";
   if (coverageRun()) return;
   WorldConfig m = coverSameStream();
   m.core.mutation = Mutation::LostOnOwnStream;
   m.name += "/lost-on-own-stream";
   const Result rm = explore(m);
   ASSERT_TRUE(rm.ok) << rm.violation;
-  std::printf("[mutant] %-48s -> witness: cover deferrals %llu\n", m.name.c_str(),
-              (unsigned long long)rm.witness.coverDeferrals);
-  EXPECT_GT(rm.witness.coverDeferrals, 0u) << "the revert of the read's first finding went unseen";
+  std::printf("[mutant] %-48s -> witness: losses at bind %llu\n", m.name.c_str(),
+              (unsigned long long)rm.witness.lossesAtBind);
+  EXPECT_GT(rm.witness.lossesAtBind, 0u) << "the revert of the read's first finding went unseen";
 }
 
 // cover-child-limited (the medium read of the cover rule, its third finding): a master frame refused at bind by the
