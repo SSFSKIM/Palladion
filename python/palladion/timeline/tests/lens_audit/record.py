@@ -164,13 +164,13 @@ def install() -> None:
     H.Mobject._submobjects = property(get, put)
     H.Mobject.get_family = _wrap(H.Mobject.get_family, "get_family")
     H.Mobject.family_nodes = _wrap(H.Mobject.family_nodes, "Mobject.family_nodes")
+    helpers = (("family_nodes", H.family_nodes), ("members_now", MS.members_now))
     for mod_name, mod in list(sys.modules.items()):
         if not mod_name.startswith("palladion") or mod is None:
             continue
-        for name, real, kind in (("family_nodes", H.family_nodes, "family_nodes"),
-                                 ("members_now", MS.members_now, "members_now")):
-            if getattr(mod, name, None) is real:
-                setattr(mod, name, _wrap(real, kind))
+        for name, real in helpers:
+            if vars(mod).get(name) is real:
+                setattr(mod, name, _wrap(real, name))
     real_wire = C.wire
 
     def wire(*args, **kwargs):
