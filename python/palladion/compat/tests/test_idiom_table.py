@@ -296,3 +296,24 @@ def test_a_plain_become_on_the_timeline_is_a_cut_at_its_line(pld_ir, tmp_path, c
     for d in after:
         assert "dst" in d and "mob" not in d, d
         assert ("other" in d) == copy, d
+
+
+def test_a_copy_for_become_after_an_animation_of_other_takes_the_changes_it_made(pld_ir, tmp_path):
+    """`other.copy()` copies `other` as written, before any animation: where an earlier play
+    moved and recoloured `other`, the remedy gives `dst` those changes, and after the cut `dst`
+    draws where and as `other` does at that frame, as Manim's become copies it there."""
+    from palladion import BLUE, RIGHT, ReplacementTransform, Sequential, Square, Wait
+    from palladion.animation.tests import golden
+
+    mob, other = Square(), Square().shift((0, 2, 0))
+    mob.node.key, other.node.key = "mob", "other"
+    s = Scene(fps=10)
+    s.add(mob, other)
+    moved = other.animate(run_time=1).shift(RIGHT).set_fill(BLUE, opacity=0.5)
+    dst = other.copy().shift(RIGHT).set_fill(BLUE, opacity=0.5)  # the changes the earlier play made
+    dst.node.key = "dst"
+    s.timeline = Sequential(moved, ReplacementTransform(mob, dst, run_time=0), Wait(1))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    for f in range(10, len(ev.frames)):
+        np.testing.assert_allclose(ev.points("dst", f), ev.points("other", f), atol=1e-9)
+        np.testing.assert_allclose(ev.style("dst", f)[:4], ev.style("other", f)[:4], atol=1e-9)
