@@ -3663,7 +3663,9 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
   h(reqs_);
   h(nextAttempt_);
   h(attributed_);
-  h(attributedTag_);
+  // attributedTag_ is not hashed raw (a processed-event count: every path length to it would be a distinct state). Every
+  // rule reads it only against the other attribution marks and pending event tags, never as a count, and the world's
+  // digest hashes its rank among them (attributionMarks).
   h(pendingNext_);
   h(countAsked_);
   h(flushOut_);
