@@ -10,7 +10,7 @@ bool winding(const Boundary& e,V p) {
     assert(n==0||n==1);
     return n==1;
 }
-int revision(bool omit,bool oblique=false) {
+int revision(bool omit,bool oblique=false,bool reduced=false) {
     Cache history[frames][N];
     array<Stat,9> work;
     long payload=0,verified=0,comparisons=0;
@@ -18,6 +18,7 @@ int revision(bool omit,bool oblique=false) {
     Stat screenTests;
     for(int edit:{0,1}) {
         skew::Stats corrected;
+        single::Compare precision;
         int shift=edit*9;
         bool prev[N]{};
         int seen=0,hits=0,missFrames=0,reveal=0;
@@ -77,6 +78,12 @@ int revision(bool omit,bool oblique=false) {
                 for(auto x:{e.vertical,e.visits,e.slots,e.crossings,e.compares,e.out,2*e.out,e.brdf,e.peak})
                     work[j++].add(x);
                 V ref=lit(reference(world,site,8192),hue);
+                if(reduced) {
+                    precision.add(old?*old:cells,cells,[&](const vector<Trap>& t){
+                        CountEdges tmp;return resolve(t,tmp);
+                    },site,hue,ref,i,kept,fresh,hit,!edit);
+                    continue;
+                }
                 if(oblique) {
                     corrected.add(outline,site,hue,ref,i,kept,fresh);
                     continue;
@@ -110,13 +117,14 @@ int revision(bool omit,bool oblique=false) {
         }
         cout<<"edit "<<edit<<" seen "<<seen<<" newly_visible "<<reveal<<" hits "<<hits
             <<" setup_frames "<<missFrames<<"\n";
+        if(reduced){precision.print("screen");continue;}
         if(oblique){corrected.print("screen");continue;}
         cout<<"method linearRMS codeRMS code99 codeMax adjErrRMS revealRMS negativeFrac\n";
         for(int k=0;k<6;k++)scores[k].print(array<string,6>{
             "refDelta","flux","centroid","affine","point64","point1024"}[k]);
         cout<<flush;
     }
-    if(oblique)return 0;
+    if(oblique||reduced)return 0;
     cout<<"ray_checks "<<comparisons<<" hit_checks "<<verified<<" retained "<<payload
         <<" directory "<<sizeof(history)<<"\n";
     cout<<setprecision(2)<<"seamEnds visits slots crossings compares out angles allBrdf scratchB (mean/p99)\n";
