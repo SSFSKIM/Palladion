@@ -3,7 +3,7 @@
 reads at every call Manim makes, each call labelled by the play or wait making it and its dt, and
 the code between two plays (a `Do`'s place) records what it reads there. Runs under the pinned
 release's venv, never in a test: <venv>/bin/python -I tests/parity/generators/m1b_served_release.py,
-which prints one JSON line per scene.
+which prints one JSON line per scene (only the scenes named after it, if any).
 
 - presence: a dot added between two one-second waits, read by another object's updater (is it on the
   scene's list?).
@@ -23,13 +23,18 @@ which prints one JSON line per scene.
 - time_left_mul: time_left with `time * t` in place of `time + t`.
 - time_left: `time + t`, t a tracker at 0 that a play starts to move right after a one-second wait,
   read by an updater and by the code between the wait and the play.
+- replaced_never_added, add_at_replacement_start, add_at_replacement_end: what the scene draws at each call (each
+  mobject on its list but the recorder's, with its x) through a ReplacementTransform (linear, one second) of a dot
+  at x = -2 into one at x = 2 between two one-second waits: the source never added; added at once just before the
+  transform (the same instant as its begin); added before it and added back at once just after it (the same
+  instant as its clean-up). The frame drawn is the one after the frame loop's updater calls (scene.py:1366-1367).
 - fade, fade_group: the fill and stroke opacity of a square set to a fill of 0.5, then faded out
   (linear, one second), alone or as the member of a group the fade takes."""
 
 import json
 
-from manim import BLUE, RIGHT, Dot, FadeOut, Indicate, Rectangle, ReplacementTransform, Scene, Square, ValueTracker, \
-    VGroup, Wait, config, linear
+from manim import BLUE, DOWN, LEFT, RIGHT, Dot, FadeOut, Indicate, Rectangle, ReplacementTransform, Scene, Square, \
+    ValueTracker, VGroup, Wait, config, linear
 
 FPS = 10
 
@@ -92,6 +97,39 @@ class Replaced(_Recording):
         self.segment("add", lambda: self.add(dot))
         self.segment("replace", lambda: self.play(ReplacementTransform(dot, target), run_time=1, rate_func=linear))
         self.segment("wait", lambda: self.wait(1))
+
+
+class _Drawn(_Recording):
+    """Records what the scene draws at each call: every mobject on its list but the recorder, by name, with its x."""
+
+    def drawn(self, m, names):
+        return [[names.get(id(mob), "?"), round(float(mob.get_x()), 9)] for mob in self.mobjects
+                if mob is not m and mob.has_points()]  # a wait's empty mobject draws nothing
+
+    def construct(self):
+        a, b, m = Dot().shift(2 * LEFT), Dot().shift(2 * RIGHT), Dot().shift(3 * DOWN)
+        names = {id(a): "a", id(b): "b"}
+        m.add_updater(lambda mob, dt: self.note(dt=dt, drawn=self.drawn(m, names)))
+        self.add(*([a, m] if self.mode == "end" else [m]))
+        self.segment("wait1", lambda: self.wait(1))
+        if self.mode == "start":
+            self.segment("add", lambda: self.add(a))
+        self.segment("replace", lambda: self.play(ReplacementTransform(a, b), run_time=1, rate_func=linear))
+        if self.mode == "end":
+            self.segment("add", lambda: self.add(a))
+        self.segment("wait2", lambda: self.wait(1))
+
+
+class ReplacedNeverAdded(_Drawn):
+    mode = "never"
+
+
+class AddAtReplacementStart(_Drawn):
+    mode = "start"
+
+
+class AddAtReplacementEnd(_Drawn):
+    mode = "end"
 
 
 class FinishOrder(_Recording):
@@ -176,6 +214,8 @@ class FadeGroup(Fade):
 
 
 if __name__ == "__main__":
+    import sys
+
     import manim
 
     config.dry_run = True
@@ -188,7 +228,11 @@ if __name__ == "__main__":
                       ("finish_order", FinishOrder), ("finish_order_reversed", FinishOrderReversed),
                       ("removal_timed_frozen", RemovalTimedFrozen),
                       ("between_frozen", BetweenFrozen), ("time_left", TimeLeft), ("time_left_mul", TimeLeftMul),
-                      ("fade", Fade), ("fade_group", FadeGroup)):
+                      ("fade", Fade), ("fade_group", FadeGroup), ("replaced_never_added", ReplacedNeverAdded),
+                      ("add_at_replacement_start", AddAtReplacementStart),
+                      ("add_at_replacement_end", AddAtReplacementEnd)):
+        if sys.argv[1:] and name not in sys.argv[1:]:  # the scenes named, if any
+            continue
         s = cls()
         s.render()
         print(json.dumps({"scene": name, "release": manim.__version__, "fps": FPS, "calls": s.rec}))
