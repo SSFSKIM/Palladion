@@ -644,7 +644,6 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
         const std::vector<Part> parts = partsOf(e.att, e.unit, e.value);
         JobId job = 0;
         const NeedKey owner = ownerOf(e.att, e.unit, &job);
-        if (e.noLoan) ++witness_.noLoanAdmits;
         const auto d = growWaiting || !credit3(e.value, master) ? std::nullopt : dry3(parts, e.noLoan);
         if (e.value > cfg.core.frameLimit || (master && e.value > masterLim())) {
           a.answer = Answer::Never;
@@ -2195,7 +2194,7 @@ void World::apply(Core& core, const Action& a) {
         for (const Effect::Entry& en : e.entries)
           if (core.attemptDead(en.att)) ++witness_.revokedAfterGrant;
   }
-  const Core::Counters& c = core.counters();
+  const Core::Counters& c = counters(core);
   witness_.takeovers = std::max(witness_.takeovers, c.takeovers);
   witness_.runnableWaits = std::max(witness_.runnableWaits, c.runnableWaits);
   witness_.parkTakeovers = std::max(witness_.parkTakeovers, c.parkTakeovers);
@@ -2219,7 +2218,7 @@ void World::apply(Core& core, const Action& a) {
   witness_.bindWaits = std::max(witness_.bindWaits, c.bindWaits);
   witness_.regrows = std::max(witness_.regrows, c.regrows);
   for (const JobPlan& jp : cfg.jobs) {
-    const JobCounts k = core.jobCounts(jp.spec.id);
+    const JobCounts k = jobCounts(core, jp.spec.id);
     witness_.bindBlocks = std::max(witness_.bindBlocks, k.bindBlocks);
     witness_.selfUnwinds = std::max(witness_.selfUnwinds, k.selfUnwinds);
     witness_.poolLoanCycles = std::max(witness_.poolLoanCycles, k.poolLoanCycles);
@@ -2229,6 +2228,7 @@ void World::apply(Core& core, const Action& a) {
     witness_.revokedForEdit = std::max(witness_.revokedForEdit, c.revokedForEdit);
   }
   witness_.coverDeferrals = std::max(witness_.coverDeferrals, c.coverDeferrals);
+  witness_.noLoanAdmits = std::max(witness_.noLoanAdmits, c.noLoanAdmits);
   witness_.coverEndsRoom = std::max(witness_.coverEndsRoom, c.coverEndsRoom);
   witness_.coverEndsNeed = std::max(witness_.coverEndsNeed, c.coverEndsNeed);
   witness_.coverEndsWinner = std::max(witness_.coverEndsWinner, c.coverEndsWinner);
@@ -2329,12 +2329,12 @@ std::string World::check(const Core& core) const {
            std::to_string(cfg.core.frameLimit);
   // S5 (B17): no master item admitted while an edit item is admissible; no master unit granted while an edit attempt is
   // not yet submitted (a master lent an edit's class is edit work).
-  if (core.counters().masterAdmitsUnderEdit)
+  if (counters(core).masterAdmitsUnderEdit)
     return "class: a master asked for admission while an edit item was admissible";
-  if (core.counters().masterSubmitsUnderEdit)
+  if (counters(core).masterSubmitsUnderEdit)
     return "class: a master unit was granted while an edit attempt was not yet submitted";
   // S5's load guard: no master admission or submission asked while it pauses master work.
-  if (core.counters().masterAdmitsPaused || core.counters().masterSubmitsPaused)
+  if (counters(core).masterAdmitsPaused || counters(core).masterSubmitsPaused)
     return "load: master work was admitted or submitted while the load guard paused it";
   if (lastCoreStep)
     if (std::string v = coverCheck(core); !v.empty()) return v;
@@ -2344,7 +2344,7 @@ std::string World::check(const Core& core) const {
     return "park: attempt " + std::to_string(h.front()) + " is parked behind a refused bind holding a frame";
   // S4's cover rule: a readmission it defers is judged again at every step, so none sleeps past the room covering both
   // needs, its becoming the winner, or the winner ending or its need changing.
-  if (core.counters().coverNeedsAbove)
+  if (counters(core).coverNeedsAbove)
     return "cover-need: a refused bind's learned need is above the limit of the budget that refused it";
   if (const std::vector<AttemptId> d = core.staleCoverDeferrals(); !d.empty())
     return "cover-wait: attempt " + std::to_string(d.front()) + " is deferred by the cover rule past its end";
@@ -2439,6 +2439,7 @@ std::string World::checkFinal(const Core& core) const {
 }
 
 void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
+  if (cfg.digestTally) TallyView(core.tally()).words(w);
   // An event's tag (the processed count when it read the error count) matters only by its order against the core's
   // attribution marks and the other tags: hash its rank among them, not its value (which grows every step).
   std::vector<std::uint64_t> marks = core.attributionMarks();
@@ -2803,6 +2804,13 @@ void walks(const WorldConfig& config, const std::vector<Action>& prefix, const C
 
 }  // namespace
 
+// The core's configuration in a world: the layer's no-loan admission is the third form's (the second ignores noLoan).
+Config coreConfig(const WorldConfig& w) {
+  Config c = w.core;
+  c.noLoanAdmission = w.poolForm == WorldConfig::PoolForm::Third;
+  return c;
+}
+
 Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
   Result res;
   const bool coverage = coverageRun() && config.core.mutation == Mutation::None;
@@ -2814,7 +2822,7 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
   std::optional<Core> rootCore;
   std::optional<World> rootWorld;
   {
-    auto n = std::make_unique<Node>(Node{Core(config.core), World(config), {}, 0, {}});
+    auto n = std::make_unique<Node>(Node{Core(coreConfig(config)), World(config), {}, 0, {}});
     for (const Action& a : prefix) {
       res.kinds.insert(transitionKind(n->world, a));
       n->world.apply(n->core, a);
@@ -2893,7 +2901,7 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
 
 std::optional<std::vector<Action>> steer(const WorldConfig& config, const Pick& pick, const Goal& goal,
                                          std::uint32_t maxSteps) {
-  Core core(config.core);
+  Core core(coreConfig(config));
   World world(config);
   std::vector<Action> trace;
   const auto lost = [&](const char* why) -> std::optional<std::vector<Action>> {
@@ -2916,7 +2924,7 @@ std::optional<std::vector<Action>> steer(const WorldConfig& config, const Pick& 
 
 std::string replay(const WorldConfig& config, const std::vector<Action>& trace) {
   std::ostringstream o;
-  Core core(config.core);
+  Core core(coreConfig(config));
   World world(config);
   o << "trace (" << trace.size() << " actions):\n";
   for (std::size_t i = 0; i < trace.size(); ++i) {

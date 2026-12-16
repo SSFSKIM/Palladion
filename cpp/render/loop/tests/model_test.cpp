@@ -287,13 +287,21 @@ TEST(Model, TwoPositionsCommitInOrderUnderEveryInterleaving) {
   expectComplete(r);
 }
 
-TEST(Model, ThreePositionsInAWindowOfTwoUnderOneFrameOfBudget) {
+WorldConfig threePositionsBudget1() {
   WorldConfig w = world("three-positions-budget-1", 1);
   w.jobs.push_back(job(1, 3));
-  const Result r = run(w);
+  return w;
+}
+TEST(Model, ThreePositionsInAWindowOfTwoUnderOneFrameOfBudget) {
+  const Result r = run(threePositionsBudget1());
   ASSERT_TRUE(r.ok) << r.violation;
   expectComplete(r);
 }
+// A finished frame kept for in-order delivery holds the root's room while the head waits for it with nothing in flight:
+// S4 revokes it (Phase::Eligible is revocable), which answers #455's caller contract (a frame holding memory and waiting
+// on no ticket is ended by its owner without any waiting frame progressing). Held instead, the winner waits on bytes a
+// revocable holder keeps: the cover check names it before the stall becomes a progress failure.
+TEST(Mutant, EligibleHeld) { expectRed(threePositionsBudget1(), Mutation::EligibleHeld, "cover"); }
 
 TEST(Model, TwoJobsShareOneDevice) {
   WorldConfig w = world("two-jobs", 2);
@@ -837,7 +845,7 @@ TEST(NamedCase, WinnerOnAdmittedProducer) {
   }
   ASSERT_TRUE(world.final(core)) << trace;
   EXPECT_EQ(world.checkFinal(core), "") << trace;
-  EXPECT_GT(core.counters().parkTakeovers, 0u);
+  EXPECT_GT(counters(core).parkTakeovers, 0u);
   const Result r = run(longWorld(w));
   ASSERT_TRUE(r.ok) << r.violation;
   expectClosed(r, true);
@@ -868,9 +876,9 @@ TEST(NamedCase, WinnerOnRunningProducer) {
     Core core(w.core);
     World world(w);
     EXPECT_EQ(walk({1}, core, world), "");
-    EXPECT_GT(core.counters().runnableWaits, 0u);
-    EXPECT_EQ(core.counters().takeovers, 0u);
-    EXPECT_EQ(core.counters().revocations, 0u);
+    EXPECT_GT(counters(core).runnableWaits, 0u);
+    EXPECT_EQ(counters(core).takeovers, 0u);
+    EXPECT_EQ(counters(core).revocations, 0u);
   }
   const Result r = run(winnerOnRunningProducer());
   ASSERT_TRUE(r.ok) << r.violation;
@@ -920,10 +928,10 @@ TEST(NamedCase, ProducerParksUnderWaitingWinner) {
   Core core(w.core);
   World world(w);
   EXPECT_EQ(walk({1}, core, world), "");
-  EXPECT_GT(core.counters().runnableWaits, 0u);
+  EXPECT_GT(counters(core).runnableWaits, 0u);
   // Its overflow verdict fails the generation at once (a publisher's rejection): the winner re-resolves and claims the
   // next one, so this departure from runnable ends the wait without a takeover of a live claim.
-  EXPECT_GT(core.counters().retries + core.counters().takeovers, 0u);
+  EXPECT_GT(counters(core).retries + counters(core).takeovers, 0u);
   const Result r = run(longWorld(w));
   ASSERT_TRUE(r.ok) << r.violation;
   expectClosed(r, true);
@@ -949,7 +957,7 @@ TEST(NamedCase, WinnerOnProducerWaitingOnClaim) {
   Core core(w.core);
   World world(w);
   EXPECT_EQ(walk({2, 1}, core, world), "");  // position 2 claims K+1, then 1 claims K and waits on K+1
-  EXPECT_GT(core.counters().chainTakeovers, 0u);
+  EXPECT_GT(counters(core).chainTakeovers, 0u);
   const Result r = run(longWorld(w));
   ASSERT_TRUE(r.ok) << r.violation;
   expectClosed(r, true);
@@ -1145,7 +1153,7 @@ TEST(NamedCase, WinnerReadsSubmittedSibling) {
     Core core(w.core);
     World world(w);
     EXPECT_EQ(walk({1}, core, world), "");
-    EXPECT_EQ(core.counters().siblingWaits, 0u);
+    EXPECT_EQ(counters(core).siblingWaits, 0u);
   }
   WorldConfig w = winnerReadsSubmittedSibling(3);
   const Result r = run(longWorld(w));
@@ -1409,8 +1417,8 @@ std::optional<std::vector<Action>> toMasterCreditWait(const WorldConfig& w) {
   };
   const Goal goal = [](const World&, const Core& core) {
     const AttemptId p = core.current(1, 0, 1);
-    return p && core.phase(p) == Phase::Recorded && core.counters().creditWaits > 0 &&
-           core.counters().runnableWaits > 0;
+    return p && core.phase(p) == Phase::Recorded && counters(core).creditWaits > 0 &&
+           counters(core).runnableWaits > 0;
   };
   return steer(w, pick, goal);
 }
@@ -1520,7 +1528,7 @@ std::optional<std::vector<Action>> toSiblingWindow(const WorldConfig& w) {
     }
     return acts.size();
   };
-  const Goal goal = [](const World&, const Core& core) { return core.counters().siblingWaits > 0; };
+  const Goal goal = [](const World&, const Core& core) { return counters(core).siblingWaits > 0; };
   return steer(w, pick, goal);
 }
 TEST(NamedCase, WinnerReadsSubmittedSiblingKeepClean) {
@@ -1532,7 +1540,7 @@ TEST(NamedCase, WinnerReadsSubmittedSiblingKeepClean) {
     Core core(w.core);
     World world(w);
     for (const Action& a : *prefix) world.apply(core, a);
-    EXPECT_GT(core.counters().siblingWaits, 0u);
+    EXPECT_GT(counters(core).siblingWaits, 0u);
     for (int step = 0; step < 600 && !world.final(core); ++step) {
       const std::vector<Action> acts = world.actions(core);
       if (acts.empty()) break;
@@ -2067,6 +2075,7 @@ WorldConfig coverChildLimited() {
   JobPlan e = job(2, 1, 1);
   e.positions[0].frame.bindCharge = 2;
   w.jobs.push_back(e);
+  w.digestTally = true;  // it asserts how deferrals end, a count reached on a path
   return w;
 }
 TEST(Review4, CoverChildLimited) {
@@ -2423,6 +2432,8 @@ TEST(Review2, PoolLoanCycleEndsByName) {
 }
 
 // ---- The pool's third form (#455; the plan's M2 entry item) ------------------------------------------------------
+// Each world here is named "(pool form pending #455)": the model's third form follows #455 as it stood, and its
+// verdicts are taken again when the model is realigned to the form #455 lands with; they gate nothing until then.
 // Chunks of a kind and a size class, needs that drive the planner's retirements, and service in no order
 // (WorldConfig::PoolForm::Third). Kinds: 0 scratch, 1 stream.
 
@@ -2433,7 +2444,8 @@ TEST(Review2, PoolLoanCycleEndsByName) {
 // cycles (to the interim cap, pool-loan-cycle). Replayed without a loan (Effect::noLoan), the producer is refused
 // stream memory, and its own need retires the three of stream.
 WorldConfig replayWithoutLoans(bool thread) {
-  WorldConfig w = world(thread ? "replay-without-loans/reclaim-thread" : "replay-without-loans", 4);
+  const std::string name = thread ? "replay-without-loans/reclaim-thread" : "replay-without-loans";
+  WorldConfig w = world(name + " (pool form pending #455)", 4);
   w.poolForm = WorldConfig::PoolForm::Third;
   w.initialIdle = {{0, 1}, {1, 3}};
   w.core.reclaimThread = thread;
@@ -2471,7 +2483,7 @@ TEST(Mutant, ReplayMayBorrow) {
 // replayed with a loan borrows the three again and the placement is refused again (the job then fails by name,
 // record-too-large, though it fits). Replayed without a loan, the producer's need retires the three of stream.
 WorldConfig bindRefusedReplay() {
-  WorldConfig w = world("bind-refused-replay-without-loans", 5);
+  WorldConfig w = world("bind-refused-replay-without-loans (pool form pending #455)", 5);
   w.poolForm = WorldConfig::PoolForm::Third;
   w.initialIdle = {{0, 1}, {0, 1}, {1, 3}};
   JobPlan j = job(1, 1, 1, 0, 1);
@@ -2499,10 +2511,37 @@ TEST(Mutant, BindRefusedReplayMayBorrow) {
             "progress: a job failed as impossible: a recording needs more");
 }
 
+// What the digest keeps (the coordinator's condition, 2026-12-16): a field read by decisions in one configuration and
+// inert in another is digested exactly where it is read. Position::noLoanUnits is read through Effect::noLoan only by a
+// layer with the no-loan admission (Config::noLoanAdmission, the model's third form); elsewhere the core marks nothing,
+// so the set stays empty and noLoanAdmits counts no admission the layer ignores. Attempt::coverLatch is read only by
+// CoverWaitLatched, the one configuration that digests it (Mutant.CoverWaitLatched).
+TEST(Digest, NoLoanMarkedOnlyWhereTheLayerReadsIt) {
+  WorldConfig second = world("pool-loan-cycle", 4);
+  second.poolChunks = true;
+  second.lendsLargerChunk = true;
+  second.idleFloor = 4;
+  second.core.reclaimThread = false;
+  JobPlan j = job(1, 2, 1, 0, 1);
+  j.positions[0].frame.bytes = 4;
+  j.positions[1].reads = {kK};
+  second.jobs.push_back(j);
+  second.products[kK] = UnitPlan{1, 1, 1};
+  second.impossibleAllowed = true;
+  const Result s = run(second);
+  ASSERT_TRUE(s.ok) << s.violation;
+  EXPECT_GT(s.witness.selfUnwinds, 0u);
+  EXPECT_EQ(s.witness.noLoanAdmits, 0u) << "the second form ignores noLoan, and a unit was marked";
+  // The third form's half: its verdict is taken again when the model's pool is realigned to #455's landed form.
+  const Result t = run(replayWithoutLoans(false));
+  ASSERT_TRUE(t.ok) << t.violation;
+  EXPECT_GT(t.witness.noLoanAdmits, 0u) << "the third form reads noLoan, and no unit was marked";
+}
+
 // pool-loan-cycle/third: pool-loan-cycle's world under the third form. The sibling's need is no exact match of the lent
 // chunk, so once the unwind returns it the need retires it, and the job finishes (the interim cap is not reached).
 WorldConfig poolLoanCycleThird() {
-  WorldConfig w = world("pool-loan-cycle/third", 4);
+  WorldConfig w = world("pool-loan-cycle/third (pool form pending #455)", 4);
   w.poolForm = WorldConfig::PoolForm::Third;
   JobPlan j = job(1, 2, 1, 0, 1);
   j.positions[0].frame.bytes = 4;
@@ -2527,7 +2566,7 @@ TEST(PoolThird, LoanCycleFinishes) {
 // its cover rule and its reading that nothing is admitted into the winner's room bound the overtaking: every job
 // finishes.
 WorldConfig poolOvertaking() {
-  WorldConfig w = world("pool-overtaking", 3);
+  WorldConfig w = world("pool-overtaking (pool form pending #455)", 3);
   w.poolForm = WorldConfig::PoolForm::Third;
   w.initialIdle = {{1, 1}};
   JobPlan a = job(1, 2, 2, 0, 1);
