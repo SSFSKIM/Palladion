@@ -14,8 +14,10 @@ enum class Coverage { None, Overcharge, Both, Count };
 enum class Chain { Absent, Pass, Fail, Mismatch, Count };
 enum class Fit { Publishable, Other, Count };
 enum class Digests { Match, SweepMismatch, RowMismatch, Count };
-enum class Guard { Clear, Refused, Count };
-using Key = std::tuple<Version, Seal, Sweep, Coverage, Chain, Fit, Digests, Guard>;
+enum class Guard { NoRefusal, Refused, Count };
+enum class SweepClear { Missing, Present, Count };
+enum class ChainClear { Missing, Present, Count };
+using Key = std::tuple<Version, Seal, Sweep, Coverage, Chain, Fit, Digests, Guard, SweepClear, ChainClear>;
 
 struct Reasons {
   std::string syntax, guard, sweep, chain;

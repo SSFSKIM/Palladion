@@ -121,4 +121,6 @@ if grep -q '^calibrate-filter: not a measurement' "$out/calibrate-filter.log"; t
 fi
 [ "${PLD_CALIBRATE_PREFLIGHT-}" != 1 ] || exit 0
 [ "$art_ok" = 1 ] || { echo "run_calibrate_filter.sh: no complete artifact, so no refit could run" >&2; exit 1; }
+# Until the quiet after-read and the job's own checks pass, even a pair of passing verdicts is pending.
+"$(dirname "$bin")/graph-calibrate-refit" --guard-clear "$art"
 echo "run_calibrate_filter.sh: $(grep -c '^calibrate-filter point ' "$out/calibrate-filter.log") calibrate-filter points in calibrate-filter.log"

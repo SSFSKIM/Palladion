@@ -204,7 +204,7 @@ timeout = 30
 name = "graph-cost-calibrate-filter"
 hosts = ["mini"]
 timed = true
-run = 'cmake --preset release > /dev/null && cmake --build --preset release --target graph-check > /dev/null && PLD_CALIBRATE_PREFLIGHT=0 cpp/graph/check/run_calibrate_filter.sh build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target graph-check graph-calibrate-refit > /dev/null && PLD_CALIBRATE_PREFLIGHT=0 cpp/graph/check/run_calibrate_filter.sh build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
 timeout = 40
 
 [[job]]
