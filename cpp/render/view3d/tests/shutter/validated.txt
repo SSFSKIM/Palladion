@@ -1,0 +1,40 @@
+# Independent e4 receipt. UTC 2026-12-16. Untimed test; GTest reports process case duration.
+head bb4edbfbc9fde5efe2f62cc8db49ff927db34e03
+start 17:08:20Z
+NVIDIA L4, 615.71.10
+STEP configure exit 0 17:08:23Z
+STEP build exit 0 17:08:49Z
+STEP trace exit 0 17:08:52Z
+STEP validate exit 0 17:08:54Z
+end 17:08:54Z
+
+== vulkan
+Note: Google Test filter = Shutter.DISABLED_Device
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from Shutter
+[ RUN      ] Shutter.DISABLED_Device
+[gpu-battery] vulkan: device NVIDIA L4, driver NVIDIA 615.71.10, api Vulkan 1.4.351 (as the device reports them)
+case=deep layers=74 ties=21 hidden=215 late=1
+native shared=0 cap=0+81 passes=44 scratch=4352 stream=1536 readback=2560 total=8448
+native shared=0 cap=0+82 passes=44 scratch=4352 stream=1536 readback=2560 total=8448
+native shared=1 cap=79+1 passes=49 scratch=4608 stream=1536 readback=2560 total=8704
+native shared=1 cap=80+2 passes=49 scratch=4608 stream=1536 readback=2560 total=8704
+case=movers layers=10 ties=28366 hidden=157502 late=285
+native shared=0 cap=0+315205 passes=44 scratch=4026112 stream=13242368 readback=1843456 total=19111936
+native shared=0 cap=0+315206 passes=44 scratch=4026112 stream=13242368 readback=1843456 total=19111936
+native shared=1 cap=228221+86984 passes=49 scratch=4026112 stream=13242368 readback=1843456 total=19111936
+native shared=1 cap=228220+86984 passes=49 scratch=4026112 stream=13242368 readback=1843456 total=19111936
+native shared=1 cap=228221+86985 passes=49 scratch=4026112 stream=13242368 readback=1843456 total=19111936
+case=frozen layers=10 ties=28448 hidden=156784 late=0
+native shared=0 cap=0+314754 passes=44 scratch=4024320 stream=3521536 readback=1843456 total=9389312
+native shared=0 cap=0+314755 passes=44 scratch=4024320 stream=3521536 readback=1843456 total=9389312
+native shared=1 cap=314754+1 passes=49 scratch=4024576 stream=3521536 readback=1843456 total=9389568
+native shared=1 cap=314755+1 passes=49 scratch=4024576 stream=3521536 readback=1843456 total=9389568
+frozenCodes=5916
+[       OK ] Shutter.DISABLED_Device (2641 ms)
+[----------] 1 test from Shutter (2641 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (2641 ms total)
+[  PASSED  ] 1 test.

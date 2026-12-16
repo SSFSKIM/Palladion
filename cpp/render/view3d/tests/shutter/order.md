@@ -1,9 +1,9 @@
 # Does sharing static order still help after scatter?
 
-**Yes for several CPU work counts, a tie for Movers trace storage, unknown
-for device speed.** Test the packed prefix on hardware before adding any
-more encoding. Same immutable input for both, no second opening pass. No
-production change. [Earlier selection study](README.md) and [raw counts](order.txt).
+**Fewer scatter and order operations on CPU, equal reservation on Movers,
+unknown device speed.** The [validated NVIDIA L4 run](validated.txt)
+matched every synthetic output word. Same immutable input for both,
+no second opening pass. No production change. [Earlier selection study](README.md) and [raw counts](order.txt).
 
 ## Per-frame work: synthetic Movers, 320 × 180, frame 17
 
@@ -69,10 +69,14 @@ different output path.
 - [Graph](graph.cpp) + [Slang](scatter.slang): actual module compilation,
   VulkanCore **TraceDevice** admission, recording, completion, report
   readback and retry. Trace runs no kernels; inject only demand words, not
-  pixels. The optional hardware test requires every report and picture
-  word to equal the CPU oracle; digest + count are diagnostics there, not
-  a collision-free proof of hidden order. No hardware or software Vulkan
-  driver run. Synthetic spans, not a native view3d producer, even then.
+  pixels. At `bb4edbfbc9fde5efe2f62cc8db49ff927db34e03`, e4 independently
+  ran trace and the Vulkan battery with validation on NVIDIA L4, driver
+  615.71.10, Vulkan 1.4.351. Both passed. The 13 native reservations
+  matched the trace line for line. The device test required every demand
+  and accepted picture word to equal the CPU oracle; digest + count are
+  diagnostics there, not a collision-free proof of hidden order. This is
+  real GPU consumption of synthetic spans, not native view3d raster or a
+  speed measurement.
 - Overflow: one slot short, then exact-sized replay. A bad phase is not
   scattered or consumed; later phases may still run. Reject the entire
   output, grow from exact counts, carry nothing. CPU count claims including
@@ -100,7 +104,7 @@ Only that explicit configure imports the test targets. Private build and
 generated files in runtime-580aaa8a. One compile at a time, nice 18.
 The earlier 320 study's 26 rows reproduced after extracting projection.h.
 
-**Future booked L4 only, not permission:** allow five minutes including
+**Replay requires a new named L4 booking:** allow five minutes including
 sync, configure/build and cleanup; one validation process, no timing,
 two-minute timeout. On the booked checkout run the three trial.sh commands
 above and, only on success under the named L4 slot with PALLADION_GATE_HOST=l4,
