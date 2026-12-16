@@ -198,3 +198,73 @@ Every revision reuses one part and stages 37,324,800 bytes for the two remaining
 Private `3c4eecc39` on the reviewed producer `911273d4a`. The standalone motion push and use order remain unchanged. An output module splices a 64-byte block at an 8-byte boundary, carries six consecutive templates (tables, Y10 components 0/1/2/4, Y5, with absent uses preserved) and calls the no-contraction pointwise function at full-frame coordinates. Only one shutter step; no ID shortcut. An independent two-pixel caller, not the loop's fused sink, compares every RGBA32F word at 65×33 for each combination of input presence across Reinhard, AgX and ACES 2.1. Replacing the no-view lookup with black fails all six no-view cases. A stale binary without the new witness now fails the wrapper check.
 
 Release: five CPU and trace suites. ASan/UBSan: composite and contraction-reference suites. Validated software Vulkan: three motion cases. **NVIDIA L4** Vulkan 1.4.351, driver 615.71.10, run `20261216-160252-c12-s3-export-3c4eecc-92999`: all three motion and all three view3d pixel cases passed, including opening picks and the default-contraction control. This exercises arithmetic and binding, not an elapsed comparison or proof that fusion was selected in production. Metal evidence is separate.
+
+### Keep RGBA in the comparison with daemon readback
+
+The media library accepts either layout for FFV1, but at `99f6094ef` the
+daemon explicitly chooses RGBA8 for the readback sink
+(`cpp/daemon/jobs/src/jobs.cpp:830`). So the earlier NV12 experiment
+cannot be timed against it as if they delivered the same product. For
+the RGBA case, copy the actual finished RGBA8Unorm texture into a readback
+hold, no YUV conversion. FFV1 level 3 stores BGRA; pass primaries and
+transfer, not a YUV matrix or chroma location. Reconstruct four rows of
+64 four-byte pixels per replacement, including alpha. Verify ordered
+hashes on the decoded RGBA bytes. Same test-only finish, software Vulkan
+and job limitations as the NV12 screen. No legacy renderer identity claim.
+
+Private `c587bf5cc`, same three excerpts, same old-support producer
+`c33f1adb8`, set `PQ_RGBA=1` for the commands in SCREEN.md. For each
+revision two parts (12 positions) pass through one encoder. Even when
+only six positions need patches, **99,532,800 bytes are still piped**.
+Each old-source arm also decodes that many raw bytes. No wall-time claim.
+
+| Clip | Dense revision readback B | Patched revision readback B | Old parts B | Revision file B |
+|---|---:|---:|---:|---:|
+| recap | 66,355,200 | 86,016 | 1,244,216 | 1,864,224 |
+| physics | 99,532,800 | 2,417,664 | 1,672,791 | 2,508,692 |
+| illustration | 99,532,800 | 4,174,848 | 4,774,230 | 7,129,250 |
+
+Twelve files passed, plus four in the unchanged illustration NV12 control.
+Ragged RGBA staging also checks all channels with non-constant alpha on CPU;
+these real films have opaque output.
+
+**Ordered resynchronization stress, not a random sample.** Private
+`6d13f4688`, set `PQ_SCREEN=physics-order PQ_RGBA=1`. The 18 positions
+612–629 were picked because 17 previously exhausted the change budget;
+position 616 needed 4,090 cells. The new support code at `f48b0849e`
+matches an exact ordered subsequence around insertions and deletions
+with up to eight positions of lookahead. No optional all-selected
+optimization in this trial. All 18 frames change; all 18 admitted,
+including 502 cells at 616. Each tile count matched the independent CPU
+replay. 10,016 cells read back **10,256,384 bytes**, vs 149,299,200 dense.
+The old two-full-list planner still read back 145,192,960 bytes. All
+three revisions remuxed a 2,472,744-byte file and all four files matched
+fresh after decode. The support arm also paid for:
+
+* 7,584 bytes used of a 4 MiB arena, 1,716 original boxes over 369,220
+  points, 18 seed hashes;
+* 304,436 old snapshot bytes regenerated, 36 edit hash checks, 1,742
+  comparisons, 1,716 box reads, 29,553 row probes and 150,044 bytes
+  of gathered sub-snapshots; 124 changed and 399 overlapping draws
+  expanded. 299,543 local segments against 413,341 dense in the CPU
+  replay. Route and cost CSV SHA-256: `befb577c691976849a192cb0e119921bfd16ad0c2fae8cca2dc0bdc232973816`
+  and `516ae94817d73b3f06ac4fba92d4924f82d5b949b37922063290edd5bffae113`.
+* Both old-source arms read 2,508,582 bytes of original FFV1 parts,
+  decoded 149,299,200 raw bytes and passed 149,299,200 bytes to the
+  encoder. No unchanged cut, adjacent hold or reduced frame count
+  explains the difference in new readback.
+
+**Avoid paying for gaps between required parts.** A separate reader
+probe `97ee94074:cpp/media/tests/sparse/selected.py` feeds ffconcat
+only compatible closed parts in requested order. For each of the five
+seeds above, requests (0,2), (2,0,2), (1) and empty emitted 12, 18, 6
+and 0 frames. One ffmpeg child per nonempty request, no child for empty;
+one raw picture in the reader, not a bound on the codec's internals.
+Only selected part links were present in the decoder's directory. Every
+hash matched the corresponding original position including on backward
+and repeated reads. Treat the private decoder's clock as rebased: map
+the logical positions explicitly. This is not integrated in the C++
+fixture. Charge demux opens, codec resets and seeking per part separately
+from process starts. A matched comparison needs independent cold jobs on
+the same production loop through process close and remux, not a time
+comparison between this serial diagnostic and a parallel hardware sink.
