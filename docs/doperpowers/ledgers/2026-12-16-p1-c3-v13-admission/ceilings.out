@@ -1,0 +1,10 @@
+Default clock, P1 run mirror: distinct scenes [files], not SDK builds
+hold + writers: 0 [0]
++ copies: 1 [1]
++ animated reads: 6 [6]
++ makes and clause 2: 30 [35]
+without animated reads: 5 [5]
+without makes: 14 [16]
+all seven + construct reads and always_redraw: 151 [184]
+those nine without animated reads: 25 [26]
+those nine without makes: 91 [104]
