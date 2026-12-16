@@ -1,4 +1,5 @@
 """Ask whether any closed part is recoverable at the authored period."""
+from bisect import bisect_right
 import csv
 import gzip
 import json
@@ -30,5 +31,20 @@ print("reasons", dict(Counter(r["reason"] for r in rows[::6])),
       "encoded", sum(int(r["cells"]) for r in rows), "read", read, "baseline", full,
       "recovered", recovered, "segments", segments,
       "groups", sum(int(r["groups"]) for r in rows), "gathered", sum(int(r["gathered"]) for r in rows))
+# Author's clock in perf/c11/library/physics/scene.py, not an admission rule.
+events = [30,76,100,422,443,549,570,600,618,792,813,834,855,875,896]
+def ticks(i):
+    return i-bisect_right(events,i)
+def advance(i):
+    return ticks(i)-ticks(i-24)
+def phases(base):
+    return sum(advance(i)==24 for i in range(base,base+6))
+print("ticks",dict(Counter(advance(i) for i in range(24,len(rows)))))
+for label, ks in (("all",[6]), ("mixed",range(1,6)), ("none",[0])):
+    parts=[rows[i:i+6] for i in range(24,len(rows),6) if phases(i) in ks]
+    print(label,len(parts),dict(Counter(p[0]["reason"] for p in parts)),
+          "cells",sum(int(r["cells"]) for p in parts for r in p))
+for base in (300,612):
+    print(base,[(phases(i),rows[i]["reason"],rows[i]["slots"]) for i in range(base,base+18,6)])
 if read >= full:
     raise ValueError("period did not beat staged full rendering")
