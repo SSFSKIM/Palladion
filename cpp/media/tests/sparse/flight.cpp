@@ -112,13 +112,23 @@ void verify_flight(const std::string& path,const Files& hashes,U rate,bool rgb) 
 enum class Arm { Seed, Dense, Book, Decode };
 struct Work {
     U parts{}, starts{}, written{}, holds{}, fresh{}, same{}, local{}, missed{};
-    B decoded{}, readback{}, probes{}, disk{}, built{}, originalBytes{};
+    B decoded{}, readback{}, probes{}, disk{}, built{}, originalBytes{}, headers{}, snapshots{};
 };
 
 std::filesystem::path segment_path(const std::filesystem::path& folder) {
     if (folder.string().find('%')!=std::string::npos)
         throw std::invalid_argument("segment directory contains filename pattern");
     return folder/"%d.mkv";
+}
+
+void check_direct(const Work& work,const pq::Charges& charges,bool rgb,bool kernels) {
+    EXPECT_EQ(work.local,18u);
+    EXPECT_EQ(work.originalBytes,0u) << "revision must not reopen original snapshots";
+    EXPECT_EQ(work.snapshots,0u) << "no full current snapshots on local edits";
+    EXPECT_EQ(charges.hashes,0u) << "use the Worker identity, not rehashed snapshots";
+    EXPECT_EQ(work.headers,10016u) << "assemble only the selected headers";
+    EXPECT_EQ(work.readback,(rgb?1024:384)*10016u);
+    if (kernels) EXPECT_EQ(work.decoded,B(18)*width*height*(rgb?8:3)/2);
 }
 
 struct Film {
@@ -171,6 +181,7 @@ struct Film {
                std::array<float,4> bg,Raw& data,Work& work) {
         const auto built=pq::fresh(builder,selected);
         work.built+=built.stats.segments;
+        work.headers+=built.tiles.size()/4;
         auto patch=pq::compact(built,dirty);
         Held held;
         ASSERT_NO_FATAL_FAILURE(read_picture(d,patch,held,bg,rgb));
@@ -195,6 +206,7 @@ struct Film {
             auto a=before.scene->snapshot(first+i,1,before.diag).value();
             auto b=src.scene->snapshot(first+i,1,src.diag).value();
             work.originalBytes+=a.size();
+            work.snapshots+=b.size();
             const auto& next=*flatbuffers::GetRoot<schema::FrameSnapshot>(b.data());
             auto p=support.patch(i,*flatbuffers::GetRoot<schema::FrameSnapshot>(a.data()),next,
                                  src.resource(),&key,target,d.facts().limits.maxTextureExtent,charges);
@@ -310,6 +322,7 @@ struct Film {
         ASSERT_EQ(work.parts,seed || first==612 ? n/cut : n==360 ? 15u : 2u);
         if (first==612 && arm==Arm::Book) {
             ASSERT_EQ(work.local,18u);
+            if (std::getenv("PQ_WORKER")) check_direct(work,charges,rgb,kernels);
             ASSERT_EQ(work.missed,0u);
             ASSERT_EQ(work.readback,(rgb?1024:384)*10016u);
         }
