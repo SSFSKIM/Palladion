@@ -244,6 +244,7 @@ struct Grammar {
   }
 };
 
+#ifndef FINITE_STUDY
 #include "volume.h"
 
 // Cost the immutable 4x4 picture layout of 3707c1524 on our own packed output.
@@ -397,3 +398,4 @@ int main(int argc,char** argv) {
   check(math,1920,1080,all,"math");
   check(art,1920,1080,{0,1,2,3,4,5,6,7,8,9,10,11},"parallax");
 }
+#endif

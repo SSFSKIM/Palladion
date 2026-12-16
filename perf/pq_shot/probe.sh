@@ -21,6 +21,10 @@ ulimit -v 1048576
 ulimit -t 240
 c++ --version | head -1
 guard
-c++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra perf/pq_shot/shot.cpp -o "$TMPDIR/probe"
+case ${1:-shot} in
+  shot|finite) source=${1:-shot} ;;
+  *) exit 2 ;;
+esac
+c++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra "perf/pq_shot/$source.cpp" -o "$TMPDIR/probe"
 guard
 exec "$TMPDIR/probe" "${files[@]}"
