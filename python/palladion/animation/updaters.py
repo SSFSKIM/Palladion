@@ -613,11 +613,14 @@ def _watch(handle):
                 if isinstance(p, Prop):
                     old = prev_stored(node, name)
                     pre.setdefault((path, name), old)
-                    for k in _components_written(old, value, p.components):
+                    was = old if old is not None else prev_base(node, name)  # unstated: its unset value
+                    for k in _components_written(was, value, p.components):
                         writes.add((path, name, k))
                 elif name in _GEOMETRY_ATTRS:
-                    pre.setdefault((path, "geometry"), node.__dict__.get(name))
-                    writes.add((path, "geometry", None))
+                    old = node.__dict__.get(name)
+                    pre.setdefault((path, "geometry"), old)
+                    if not _same_points(old, value):  # the points rewritten as they were are no write
+                        writes.add((path, "geometry", None))
             finally:
                 busy[0] = False
         prev_set(node, name, value)
@@ -647,12 +650,29 @@ def _components_written(old, new, n: int) -> list:
     the value it had is a write). `None` for a property of no components (points)."""
     if n == 0:
         return [None]
-    olds = old if isinstance(old, (tuple, list)) else (old,)
-    news = new if isinstance(new, (tuple, list)) else (new,)
-    if old is None or len(olds) != n or len(news) != n:
+    olds = tuple(old) if isinstance(old, (tuple, list, np.ndarray)) else (old,)
+    news = tuple(new) if isinstance(new, (tuple, list, np.ndarray)) else (new,)
+    if old is None or type(old).__name__ == "FromCurrent" or len(olds) != n or len(news) != n:
         return list(range(n))
     changed = [k for k in range(n) if not _same(olds[k], news[k])]
     return changed or list(range(n))
+
+
+def _same_points(a, b) -> bool:
+    """Whether a path's points (or verbs) are written as they were: the same object, or the
+    same entries, each the same object or an equal plain number."""
+    if a is b:
+        return True
+    if a is None or b is None:
+        return False
+    try:
+        if len(a) != len(b):
+            return False
+    except TypeError:
+        return False
+    if isinstance(a, np.ndarray) and isinstance(b, np.ndarray) and a.dtype != object and b.dtype != object:
+        return bool(np.array_equal(a, b))
+    return all(_same(x, y) or (isinstance(x, str) and x == y) for x, y in zip(a, b))
 
 
 def _same(a, b) -> bool:
