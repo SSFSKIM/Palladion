@@ -3,7 +3,8 @@
 # batch alone (palladion-cpu in a booked slice; the mini under its gate job), or untimed as the rehearsal on
 # palladion-eng1. Reads what prep.sh made: the packages in $M4_PK (.m4/pk) and the links named by M4_LINKS.
 #   RUN=<name> [M4_BLOCKS="verdict random floor threads open reruns"] [M4_SEEDS="1 2 ..."] [M4_PKGS="..."]
-#   [M4_LINKS=build/shuffle/seeds/s%s/pld-scene] [M4_LOAD_MAX=16] [SLICE_END=HH:MM:SS] bash cpp/scene/tools/m4/batch.sh
+#   [M4_LINKS=build/shuffle/seeds/s%s/pld-scene] [M4_LOAD_MAX=16] [SLICE_END=HH:MM:SS] [M4_COMMIT=<commit>]
+#   bash cpp/scene/tools/m4/batch.sh
 # Blocks (one pld-scene process a row; a row per link seed, interleaved by seed: every row of the block for seed 1,
 # then for seed 2, ...; the seed's link runs both sides, so each row compares N1 with production on one layout):
 #   verdict  spike C's verdict rows: `cost` at 1 and 8 shutter steps on vertex_form, foundation_seams, the morph
@@ -26,7 +27,7 @@
 set -u
 cd "$(dirname "$0")/../../../.." || exit 1
 ROOT=$PWD
-: "${RUN:?set RUN to the run's name}"
+: "${RUN:?set RUN to a name for the run}"
 OUT=$ROOT/.m4/runs/$RUN
 [ -e "$OUT" ] && { echo "batch: $OUT exists: name another run"; exit 2; }
 mkdir -p "$OUT"
@@ -77,6 +78,15 @@ stamps() {
   done; done
   (cd "$PK" && $SHA ./*.pldn | sed 's/^\(.\{16\}\)[0-9a-f]*/\1/')
 }
+# M4_COMMIT, when set (a timed run): the checkout is synced at that commit, and so is every seed's link (its PROVENANCE).
+if [ -n "${M4_COMMIT:-}" ]; then
+  case "$(cat .pld-sync-commit 2>/dev/null || git rev-parse HEAD)" in "$M4_COMMIT"*) ;;
+    *) echo "batch: CHECK FAILED: the checkout is not synced at $M4_COMMIT"; exit 2 ;; esac
+  for blk in $BLOCKS; do for s in $(seeds_of $blk); do
+    pv=$(dirname "$(bin_of "$s")")/PROVENANCE
+    [ ! -f "$pv" ] || grep -q "synced at $M4_COMMIT" "$pv" || { echo "batch: CHECK FAILED: $pv does not name $M4_COMMIT"; exit 2; }
+  done; done
+fi
 stamps > "$OUT/stamps-before.txt" || { cat "$OUT/stamps-before.txt"; echo "batch: a binary is missing"; exit 2; }
 echo "[$(now)] batch $RUN at $(cat .pld-sync-commit 2>/dev/null || git rev-parse HEAD): blocks $BLOCKS; links $LINKS; load $(load)"
 cat "$OUT/stamps-before.txt"
