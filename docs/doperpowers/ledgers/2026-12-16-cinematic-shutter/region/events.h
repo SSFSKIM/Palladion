@@ -12,6 +12,10 @@ struct Polynomial {
     }
     double operator()(double t) const {return (a*t+b)*t+c;}
     void cut(vector<double>& times,Counts& w,double lo=0,double hi=1) const {
+        // Reject sign-stable Bernstein hulls without solving a quadratic.
+        w.hulls++;
+        double m=c+.5*b, end=a+b+c;
+        if(min({m,c,end})>0 || max({m,c,end})<0) return;
         w.roots++;
         auto add=[&](double t){ if(lo<t && t<hi){times.push_back(t); w.cuts++;} };
         if(abs(a)<1e-13){
@@ -85,6 +89,15 @@ struct Track {
 struct Span {Track track; double lo,hi;};
 void findSpans(Track track,vector<Span>& spans,Counts& w) {
     auto &e=track.e;
+    // Two edges with opposite signs throughout exclude the entire face.
+    V h=e[1]*2-(e[0]+e[2])*.5;
+    bool negative=false,positive=false;
+    for(auto p:{&V::x,&V::y,&V::z}){
+        negative |= max({e[0].*p,h.*p,e[2].*p})<0;
+        positive |= min({e[0].*p,h.*p,e[2].*p})>0;
+    }
+    w.tests++;
+    if(negative && positive) return;
     vector<double> cuts{0,1};
     for(auto member:{&V::x,&V::y,&V::z})
         Polynomial(e[0].*member,e[1].*member,e[2].*member).cut(cuts,w);
@@ -141,7 +154,10 @@ Film events(const vector<Motion>& faces,double x,double y,V view,Counts& w,bool 
 }
 
 Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1) {
-    auto points=pattern(grid);
+    // Negative grid selects adaptive quadrature: pilot at standard 4x,
+    // then replace just high-contrast pixels by a full grid.
+    auto points=pattern(grid<0?2:grid);
+    auto refine=pattern(abs(grid));
     Image out{};
     vector<double> times;
     for(int i=0;i<=parts;i++) times.push_back(f+double(i)/parts);
@@ -180,10 +196,29 @@ Image swept(const Crop& c,int f,int grid,Counts& w,bool order=true,int parts=1) 
                 }
                 out[i].id=resolve(hits,w).first;
             }
-            for(auto p:points) {
-                double u=x+p.x,v=y+p.y;
-                out[i].film.add(events(faces,u,v,cm.view(u,v),w,order),(hi-lo)/points.size());
+            auto gather=[&](const vector<V>& ps,bool pilot) {
+                Film avg;
+                double spread=0;
+                Film base;
+                for(size_t k=0;k<ps.size();k++) {
+                    double u=x+ps[k].x,v=y+ps[k].y;
+                    auto val=events(faces,u,v,cm.view(u,v),w,order);
+                    avg.add(val,1./ps.size());
+                    if(pilot){
+                        if(!k) base=val;
+                        V err=val.signal-base.signal;
+                        spread=max({spread,abs(err.x),abs(err.y),abs(err.z),abs(val.weight-base.weight)});
+                        w.tests++;
+                    }
+                }
+                return pair{avg,spread};
+            };
+            auto [avg,spread]=gather(points,grid<0);
+            if(grid<0 && spread>.01){
+                w.refined++;
+                avg=gather(refine,false).first;
             }
+            out[i].film.add(avg,hi-lo);
             w.charge(i,start);
         }
     }

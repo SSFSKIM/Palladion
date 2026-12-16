@@ -57,7 +57,7 @@ void compare(string label,const Result& row,const Result& ref,const Result& open
         <<" "<<double(w.edges)/count<<" "<<double(w.tests)/count<<" "<<double(w.roots)/count
         <<" "<<double(w.pairs)/count<<" "<<double(w.cuts)/count<<" "<<double(w.sort)/count
         <<" "<<double(w.shades)/count<<" "<<double(w.layers)/count<<" "<<double(w.samples)/count
-        <<" "<<double(w.total())/count<<" "<<w.maxPixel<<endl;
+        <<" "<<double(w.hulls)/count<<" "<<double(w.total())/count<<" "<<w.maxPixel<<" "<<w.refined<<endl;
     if(ids && mismatch) throw runtime_error("opening picks disagree");
 }
 
@@ -73,14 +73,16 @@ void study(Crop c,int space,int time) {
     auto opening=uniform(1,2);
     auto ref=uniform(time,space,true,false);
     cout<<"method rgbRMS peak dxRMS dtRMS meanAbsW picks steps/f tri boxes tests roots pairs cuts "
-          "sort shades layers resolves total pixelPeak"<<endl;
+          "sort shades layers resolves hulls total pixelPeak refined"<<endl;
     compare("halfS",uniform(time,space/2,true,false),ref,opening,false);
     compare("halfT",uniform(time/2,space,true,false),ref,opening,false);
     compare("open",opening,ref,opening);
     for(int n:{4,8,16,64}) compare("U"+to_string(n),uniform(n,2),ref,opening);
+    for(int n:{4,8,16}) compare("M"+to_string(n),uniform(n,2,true),ref,opening);
     compare("U8x16",uniform(8,4,false,false),ref,opening,false);
     compare("noOrder4",event(2,false),ref,opening);
     for(int g:{2,4,8}) compare("E"+to_string(g*g),event(g),ref,opening);
+    for(int g:{4,8}) compare("A"+to_string(g*g),event(-g),ref,opening);
     compare("E16x2",event(4,true,2),ref,opening);
     // Distinguish fixed-pattern error from temporal error at the same four points.
     auto fixedRef=uniform(time,2,true,false);

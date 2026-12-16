@@ -4,14 +4,14 @@
 struct Counts {
     long long times=0, triangles=0, edges=0, tests=0, roots=0, pairs=0;
     long long cuts=0, sort=0, shades=0, layers=0, samples=0;
-    long long maxPixel=0;
+    long long maxPixel=0,hulls=0,refined=0;
     long long visits[side*side]={};
     void charge(int i,long long start) {
         visits[i]+=total()-start;
         maxPixel=max(maxPixel,visits[i]);
     }
     long long total() const {
-        return times+triangles+edges+tests+roots+pairs+cuts+sort+shades+layers+samples;
+        return times+triangles+edges+tests+hulls+roots+pairs+cuts+sort+shades+layers+samples;
     }
     void sorted(int n) {
         for(int i=1;i<n;i*=2) sort+=n;
@@ -153,6 +153,13 @@ void direct(const Crop& c,const Frame& frame,const vector<V>& points,double weig
 Image uniformSteps(const Crop& c,int f,int steps,int grid,bool middle,bool pixelRate,Counts& w) {
     auto points=pattern(grid);
     Image out{};
+    if(middle && pixelRate){
+        // Midpoint colour never answers the opening pick. Pay one exact
+        // opening lane, including its otherwise unnecessary shading here.
+        Image pick{};
+        direct(c,Frame(c,f,w),{four[0]},1,false,pick,w);
+        for(size_t i=0;i<out.size();i++) out[i].id=pick[i].id;
+    }
     for(int i=0;i<steps;i++){
         double k=f+(i+(middle?.5:0.))/steps;
         Frame frame(c,k,w);
