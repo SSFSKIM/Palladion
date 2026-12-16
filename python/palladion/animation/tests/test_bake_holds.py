@@ -25,7 +25,7 @@ def _evaluate(make, pld_ir, tmp_path):
     samples = bake.record(make())
     scene = make()
     bake.provide(scene, samples)
-    return golden.Evaluated(pld_ir.exe, scene, tmp_path)
+    return golden.Evaluated(pld_ir, scene, tmp_path)
 
 
 @pytest.mark.parametrize("stem,i", ROWS)
@@ -96,4 +96,6 @@ def test_a_later_copy_cannot_hide_behind_a_plain_hold(clock, pld_ir):
         bake.record(s)
     assert REMEDY not in str(exc.value)
     if clock == "manim":
-        assert "on the copy of" in str(exc.value)
+        # Resume of the hold lands on Indicate's first frame, before
+        # its first copy call. The later suspender still refuses.
+        assert "Indicate" in str(exc.value) and "suspends it" in str(exc.value)
