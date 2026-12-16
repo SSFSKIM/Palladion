@@ -62,6 +62,29 @@ class TextGlyph(TypesetGlyph):
 _REMEDY = ("remove or change what gives the width (named above), or read the letter of a text no layout width "
            "reaches")
 
+# Manim's `Text(line_spacing=s)` (`mobject/text/text_mobject.py` of Manim CE 0.20.1): Pango sets line k at
+# `START_Y + k * (font_size + font_size * s) / 4.8`, the font at `font_size / 4.8` points (96 dpi), so its
+# baselines are (1 + s) · 0.75 em apart; `-1`, the default, is s = 0.3 (`DEFAULT_LINE_SPACING_SCALE`).
+# The typesetter sets a text's lines at that default gap and takes no other.
+_MANIM_DEFAULT_LINE_SPACING = 0.3
+
+
+def _refuse_line_spacing(text: str, line_spacing) -> None:
+    """`line_spacing` other than Manim's default, on a text of more than one line, is refused by
+    name: the typesetter sets lines at the default gap only. On one line it moves nothing."""
+    if line_spacing in (-1, _MANIM_DEFAULT_LINE_SPACING) or "\n" not in text:
+        return
+    from palladion.ir.diagnostics import DiagnosticError
+
+    s = float(line_spacing)
+    file, line = call_site()
+    raise DiagnosticError(
+        "MANIM_FORM_UNSUPPORTED",
+        f"Text(..., line_spacing={line_spacing!r}) of a text of {text.count(chr(10)) + 1} lines: Manim sets its lines "
+        f"(1 + line_spacing) x 0.75 em apart, baseline to baseline ({(1 + s) * 0.75:.4g} em here), and the typesetter "
+        "sets a text's lines only at Manim's default gap, line_spacing 0.3 (0.975 em). Write the text without "
+        "`line_spacing`, which sets its lines that default gap apart", file, line)
+
 def _where(site) -> str:
     return f"{site[0]}:{site[1]}"
 
@@ -75,7 +98,8 @@ class Text(GlyphTypeset):
                  "out of what a later animation acts on, use a VGroup of the letters wanted")
 
     def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font: str = "", weight=NORMAL,
-                 slant=NORMAL, key: str | None = None):
+                 slant=NORMAL, line_spacing: float = -1, key: str | None = None):
+        _refuse_line_spacing(text, line_spacing)
         if weight not in WEIGHTS:
             raise ValueError(f"weight is one of {', '.join(WEIGHTS)}, not {weight!r}")
         if slant not in SLANTS:

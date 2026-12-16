@@ -157,3 +157,19 @@ def test_a_manim_colour_of_expressions_is_refused_naming_the_channels_form() -> 
         palladion.ManimColor(np.array([t.get_value(), 0.2, 0.3], dtype=object))
     # the remedy, as worded
     _builds(palladion.Square().set_fill(color=(t.get_value(), 0.2, 0.3), opacity=1))
+
+
+# -- a text's line spacing ------------------------------------------------------------------
+
+def test_text_line_spacing_other_than_manims_default_is_refused_on_several_lines_naming_the_default() -> None:
+    from palladion.mobject import RecordedBoxes
+
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+        text = _refused(lambda: palladion.Text("a\nb", line_spacing=0.8))
+        assert "1.35 em" in text and "without `line_spacing`" in text, text
+        # one line: the spacing moves nothing, so it builds; Manim's default, given or not, builds
+        made = [palladion.Text("ab", line_spacing=0.8), palladion.Text("a\nb", line_spacing=-1),
+                palladion.Text("a\nb", line_spacing=0.3)]
+        # the remedy, as worded
+        made.append(palladion.Text("a\nb"))
+        _builds(*made)
