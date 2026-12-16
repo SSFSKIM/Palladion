@@ -78,16 +78,20 @@ def check(groups: Sequence[Group], deps: Iterable[Hashable], before: Mapping, af
     by its sign as well, so -0.0 is not 0.0, and NaN is never equal), and only immutable ones
     (numbers, strings, tuples of those) are taken: a write cannot change a value another holds.
 
-    The fast path: where no write may change a key of `deps`, the read is invariant where each
-    key holds one value before and after (a key nothing writes there, the scene's time, may still
-    differ between the two frames). Else each order Manim may make the writes that may change
-    those keys in is played from `before`, and every prefix, and `after`, is compared with it."""
+    The two frames are compared first: a key that differs between them (a key nothing writes
+    there, the scene's time, may too) is refused whatever the writes. The fast path: where no
+    write may change a key of `deps`, the read is then invariant. Else each order Manim may make
+    the writes that may change those keys in is played from `before`, and every prefix is
+    compared with it."""
     deps = tuple(dict.fromkeys(deps))
     for k in deps:
         for v in (before[k], after[k]):
             if not _comparable(v):
                 return Refused("value", key=k, then=v)
     want = {k: before[k] for k in deps}
+    for k in deps:  # the two frames first: where they differ, no order of the writes reads one value
+        if not _same(after[k], want[k]):
+            return Refused("differs", key=k, first=want[k], then=after[k])
     relevant = [(ws, g.ordered) for g in groups
                 if (ws := tuple(w for w in g.writes if not w.keys.isdisjoint(deps)))]
     count = sum(len(ws) for ws, _ in relevant)
@@ -112,9 +116,6 @@ def check(groups: Sequence[Group], deps: Iterable[Hashable], before: Mapping, af
                 if not _same(v, want[k]):
                     return Refused("differs", key=k, first=want[k], then=v, write=w)
                 state[k] = v
-    for k in deps:
-        if not _same(after[k], want[k]):
-            return Refused("differs", key=k, first=want[k], then=after[k])
     return Served(evaluate(want))
 
 
