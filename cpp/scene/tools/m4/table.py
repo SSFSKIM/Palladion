@@ -177,11 +177,16 @@ def cost_table(block):
         lo, hi = iqr(ratio)
         across = {side: ((max(v) - min(v)) / med(v) if v and med(v) else 0.0) for side, v in (("production", prod), ("n1", n1))}
         within = (f"{100 * med(spread['production']):.1f}% / {100 * med(spread['n1']):.1f}%" if spread["n1"] else "-")
-        print(f"| {k[1]} | {k[2]} | {len(per)} x {reps} | {med(prod):.4f} | {med(n1):.4f} | {med(ratio):.2f}x ({lo:.2f}-{hi:.2f}) "
-              f"| {med([c['n1_after_first'] for c in per.values()]):.4f} "
-              f"| {med([c['n1_first_frame'] for c in per.values()]):.4f} "
+        print(f"| {k[1]} | {k[2]} | {len(per)} x {reps} | {ms(med(prod))} | {ms(med(n1))} | {med(ratio):.2f}x ({lo:.2f}-{hi:.2f}) "
+              f"| {ms(med([c['n1_after_first'] for c in per.values()]))} "
+              f"| {ms(med([c['n1_first_frame'] for c in per.values()]))} "
               f"| {within} | {100 * across['production']:.1f}% / {100 * across['n1']:.1f}% |")
     state_note(keys)
+
+
+def ms(x):
+    """Milliseconds to the nanosecond below 1 ms (pld-scene prints 1 ns), to 0.1 us above."""
+    return f"{x:.6f}" if x < 1 else f"{x:.4f}"
 
 
 def threads_table():

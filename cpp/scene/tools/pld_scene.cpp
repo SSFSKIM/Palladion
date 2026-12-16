@@ -388,7 +388,7 @@ int open_table(const Args& a) {
     const double total = ms(t);
     std::printf(
         ",\n \"worker_s%u\": {\"frames\": %lld, \"refused\": %llu, \"state_bytes\": %zu, \"scene_copies\": %llu, "
-        "\"steps_run\": %llu, \"records_made\": %llu, \"ms_per_frame\": %.4f}",
+        "\"steps_run\": %llu, \"records_made\": %llu, \"ms_per_frame\": %.6f}",
         steps, static_cast<long long>(last - first), static_cast<unsigned long long>(refused), max_bytes,
         static_cast<unsigned long long>(w.counts().scene_copies), static_cast<unsigned long long>(w.counts().steps_run),
         static_cast<unsigned long long>(w.counts().records_made), last > first ? total / double(last - first) : 0.0);
@@ -467,7 +467,7 @@ int cost(const Args& a) {
   }
   if (production_only) {
     std::printf("{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"production_alone\": true, "
-                "\"ms_per_frame\": {\"snapshot\": %.4f, \"snapshot_and_frame_key\": %.4f}, "
+                "\"ms_per_frame\": {\"snapshot\": %.6f, \"snapshot_and_frame_key\": %.6f}, "
                 "\"production_refused\": {\"snapshot\": %llu, \"frame_key\": %llu}, \"sink\": %llu}\n",
                 a.pos[0].c_str(), steps, frames, written ? snapshot_ms / double(written) : 0.0,
                 keyed ? keyed_ms / double(keyed) : 0.0, static_cast<unsigned long long>(snapshot_refused),
@@ -787,13 +787,13 @@ int cost(const Args& a) {
     return per_frame((double(timed_ns[k]) - clock_ns * double(timed_n[k])) * 1e-6);
   };
   const double after_first = described > 1 ? double(described - 1) : 1.0;
-  std::printf("{\"n1_steps_per_frame\": {\"frames\": %llu, \"advance_ms_untimed\": %.4f, "
-              "\"under_group_transform\": {\"count\": %.1f, \"ms\": %.4f}, "
-              "\"under_group_paint\": {\"count\": %.1f, \"ms\": %.4f}, \"rest\": {\"count\": %.1f, \"ms\": %.4f}, "
+  std::printf("{\"n1_steps_per_frame\": {\"frames\": %llu, \"advance_ms_untimed\": %.6f, "
+              "\"under_group_transform\": {\"count\": %.1f, \"ms\": %.6f}, "
+              "\"under_group_paint\": {\"count\": %.1f, \"ms\": %.6f}, \"rest\": {\"count\": %.1f, \"ms\": %.6f}, "
               "\"range_tests\": {\"header\": %.1f, \"record\": %.1f, \"ms\": %.5f}, "
-              "\"still_holds\": {\"count\": %.1f, \"ms\": %.4f}, \"of_which_keeps_plain\": {\"count\": %.1f, \"ms\": %.4f}, "
-              "\"workers\": {\"describing\": {\"frame_ms\": %.4f, \"advance_ms\": %.4f}, "
-              "\"timed\": {\"frame_ms\": %.4f, \"advance_ms\": %.4f, \"advance_less_clocks_ms\": %.4f}}, "
+              "\"still_holds\": {\"count\": %.1f, \"ms\": %.6f}, \"of_which_keeps_plain\": {\"count\": %.1f, \"ms\": %.6f}, "
+              "\"workers\": {\"describing\": {\"frame_ms\": %.6f, \"advance_ms\": %.6f}, "
+              "\"timed\": {\"frame_ms\": %.6f, \"advance_ms\": %.6f, \"advance_less_clocks_ms\": %.6f}}, "
               "\"clock_read_ns\": %.1f}}\n",
               static_cast<unsigned long long>(timed_frames), double(advance_ns) * 1e-6 / after_first,
               double(by_class[0]) / after_first, step_ms(0), double(by_class[1]) / after_first, step_ms(1),
@@ -817,8 +817,8 @@ int cost(const Args& a) {
                  var = double(varies_ns) * 1e-6 / f, sec = double(sections_ns) * 1e-6 / f,
                  ov = double(overlay_ns) * 1e-6 / f, hs = double(hash_ns) * 1e-6 / f;
     const double run_after = double(steps_after) / f, draws_after = double(draws) / f;
-    std::printf("{\"n1_frame_split_ms\": {\"total\": %.4f, \"advance\": %.4f, \"varies\": %.4f, \"sections\": %.4f, "
-                "\"walk\": %.4f, \"list_hash\": %.4f, \"rest\": %.4f, \"records_made\": %.1f, \"steps_run\": %.1f, "
+    std::printf("{\"n1_frame_split_ms\": {\"total\": %.6f, \"advance\": %.6f, \"varies\": %.6f, \"sections\": %.6f, "
+                "\"walk\": %.6f, \"list_hash\": %.6f, \"rest\": %.6f, \"records_made\": %.1f, \"steps_run\": %.1f, "
                 "\"draws\": %.1f, \"ns_per_step_run\": {\"advance\": %.1f, \"varies\": %.1f}, "
                 "\"ns_per_draw\": {\"walk\": %.1f, \"list_hash\": %.1f}}}\n",
                 total, adv, var, sec, ov - hs, hs, total - adv - var - sec - ov, made_after / f, run_after, draws_after,
@@ -846,7 +846,7 @@ int cost(const Args& a) {
   }
   {
     const auto one = [](const char* name, const OneFrame& o) {
-      std::printf("\"%s\": {\"frame\": %lld, \"ms\": %.4f, \"overlay_ms\": %.4f, \"hash_ms\": %.4f, "
+      std::printf("\"%s\": {\"frame\": %lld, \"ms\": %.6f, \"overlay_ms\": %.6f, \"hash_ms\": %.6f, "
                   "\"leaves_hashed\": %llu, \"groups_hashed\": %llu, \"groups\": %llu, \"records_made\": %llu}",
                   name, static_cast<long long>(o.frame), o.ms, o.overlay_ms, o.hash_ms,
                   static_cast<unsigned long long>(o.leaves_hashed), static_cast<unsigned long long>(o.groups_hashed),
@@ -881,8 +881,8 @@ int cost(const Args& a) {
     const double dt = ms(t0);
     if (desc) {
       sink += desc->digest.bytes[0];
-      std::printf("{\"n1_second_worker_first_frame\": {\"frame\": %lld, \"ms\": %.4f, \"state_bytes\": %zu, "
-                  "\"first_worker_first_ms\": %.4f}}\n",
+      std::printf("{\"n1_second_worker_first_frame\": {\"frame\": %lld, \"ms\": %.6f, \"state_bytes\": %zu, "
+                  "\"first_worker_first_ms\": %.6f}}\n",
                   static_cast<long long>(first_described), dt, w2.state_bytes(), first_ms);
     } else {
       std::printf("{\"n1_second_worker_first_frame\": {\"frame\": %lld, \"refused\": true}}\n",
@@ -897,21 +897,21 @@ int cost(const Args& a) {
   const bool complete = n1_refused == 0 && snapshot_refused == 0 && key_refused == 0;
   std::printf(
       "{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"mode\": {\"order\": \"%s\", \"every_step\": %s, "
-      "\"memos\": %s}, \"ms_per_frame\": {\"snapshot\": %.4f, "
-      "\"snapshot_and_frame_key\": %.4f, \"n1_describe\": %.4f, \"n1_first_frame\": %.4f, \"n1_after_first\": %.4f}, "
+      "\"memos\": %s}, \"ms_per_frame\": {\"snapshot\": %.6f, "
+      "\"snapshot_and_frame_key\": %.6f, \"n1_describe\": %.6f, \"n1_first_frame\": %.6f, \"n1_after_first\": %.6f}, "
       "\"production_refused\": {\"snapshot\": %llu, \"frame_key\": %llu}, \"n1_refused\": %llu, "
       "\"frames_timed\": {\"snapshot\": %llu, \"snapshot_and_frame_key\": %llu, \"n1_describe\": %llu}, "
       "\"complete\": %s, "
       "\"n1_per_frame\": {\"steps_run\": %.1f, \"records_made\": %.1f, "
       "\"scene_maps_kept\": %.1f}, \"n1_scene_copies\": %llu, "
-      "\"n1_worker_state_bytes\": %zu, \"n1_overlay_step_ms\": {\"total\": %.4f, \"hash\": %.4f, \"list\": %.4f, "
-      "\"walk\": %.4f, \"draws\": %.0f, \"groups_hashed\": %.1f, \"groups\": %.1f}, "
-      "\"list_hash_ms\": {\"flat\": %.4f, \"l2_128\": %.4f, \"l2_512\": %.4f, \"l2_2048\": %.4f, "
-      "\"one_group_128\": %.4f, \"one_group_512\": %.4f, \"one_group_2048\": %.4f}, "
+      "\"n1_worker_state_bytes\": %zu, \"n1_overlay_step_ms\": {\"total\": %.6f, \"hash\": %.6f, \"list\": %.6f, "
+      "\"walk\": %.6f, \"draws\": %.0f, \"groups_hashed\": %.1f, \"groups\": %.1f}, "
+      "\"list_hash_ms\": {\"flat\": %.6f, \"l2_128\": %.6f, \"l2_512\": %.6f, \"l2_2048\": %.6f, "
+      "\"one_group_128\": %.6f, \"one_group_512\": %.6f, \"one_group_2048\": %.6f}, "
       "\"leaf_ns\": {\"draw2_leaf\": %.1f, \"blake3_alone\": %.1f, \"preimage_bytes\": %.1f}, "
-      "\"group_over_records_ms\": {\"records\": %zu, \"all_leaf_then_l2\": %.4f, \"all_groups_of_records\": %.4f, "
-      "\"all_of_which_encode\": %.4f, \"one_leaf_then_l2\": %.4f, \"one_group_of_records\": %.4f, "
-      "\"one_of_which_encode\": %.4f}, \"sink\": %llu}\n",
+      "\"group_over_records_ms\": {\"records\": %zu, \"all_leaf_then_l2\": %.6f, \"all_groups_of_records\": %.6f, "
+      "\"all_of_which_encode\": %.6f, \"one_leaf_then_l2\": %.6f, \"one_group_of_records\": %.6f, "
+      "\"one_of_which_encode\": %.6f}, \"sink\": %llu}\n",
       a.pos[0].c_str(), steps, frames, a.get("--order", "in").c_str(), open_options.every_step_varies ? "true" : "false",
       describing_options.memo_entries ? "true" : "false", written ? snapshot_ms / double(written) : 0.0,
       keyed ? keyed_ms / double(keyed) : 0.0, described ? n1_ms / double(described) : 0.0, first_ms,
@@ -1117,7 +1117,7 @@ int threads_cmd(const Args& a) {
     }
     std::printf(
         "{\"threads\": %u, \"first\": \"%s\", \"wall_ms\": {\"production\": %.3f, \"n1\": %.3f}, "
-        "\"frames_per_s\": {\"production\": %.1f, \"n1\": %.1f}, \"n1_over_production\": %.4f, "
+        "\"frames_per_s\": {\"production\": %.1f, \"n1\": %.1f}, \"n1_over_production\": %.6f, "
         "\"refused\": {\"production\": %llu, \"n1\": %llu}, \"frames_done\": {\"production\": %llu, \"n1\": %llu}, "
         "\"complete\": %s,\n \"workers\": [%s]}\n",
         lanes, n1_first ? "n1" : "production", prod_ms, n1_ms, prod_ms > 0 ? double(n) * 1e3 / prod_ms : 0.0,
@@ -1384,7 +1384,7 @@ int record_form(const Args& a) {
   const auto per = [&](double x) { return x / reps; };
   std::printf(
       "\"last_list\": {\"records\": %zu, \"bytes_per_record\": {\"v1\": %.1f, \"v2_in_view\": %.1f}, \"every_record\": "
-      "{\"leaf_form_512\": %.4f, \"v1\": [%.4f, %.4f, %.4f], \"v2\": [%.4f, %.4f, %.4f]}, \"one_record\": "
+      "{\"leaf_form_512\": %.6f, \"v1\": [%.6f, %.6f, %.6f], \"v2\": [%.6f, %.6f, %.6f]}, \"one_record\": "
       "{\"leaf_form_512\": %.5f, \"v1\": [%.5f, %.5f, %.5f], \"v2\": [%.5f, %.5f, %.5f]}, \"root\": [%.5f, %.5f, "
       "%.5f], \"sizes\": [128, 256, 512]}, \"sink\": %llu}\n",
       n, bytes[0], bytes[1], per(leaf_all), per(all[0][0]), per(all[0][1]), per(all[0][2]), per(all[1][0]),
@@ -1937,7 +1937,7 @@ int leaf_table_cmd(const Args& a) {
       }
     std::printf("\"steps\": %zu, \"records_changed\": %llu", pattern.lists.empty() ? 0 : pattern.lists.size() - 1,
                 static_cast<unsigned long long>(changed));
-    for (std::size_t k = 0; k < fs.size(); ++k) std::printf(", \"%s\": %.4f", fs[k]->name.c_str(), median(t[k]));
+    for (std::size_t k = 0; k < fs.size(); ++k) std::printf(", \"%s\": %.6f", fs[k]->name.c_str(), median(t[k]));
   }
   std::printf("}, \"rounds\": %zu, \"sink\": %llu}\n", rounds, static_cast<unsigned long long>(sink % 7));
   return 0;
