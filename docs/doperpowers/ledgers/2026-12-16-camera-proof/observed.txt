@@ -1,0 +1,35 @@
+pid=392001 free_KiB=289813960 load=1.29
+pid=392187 free_KiB=289813948 load=1.40
+seam and tie control passed
+disc-slow tris=9344 bboxSamples=65958687 edges=26400 ddaEnds=2737026 dda8=2948226
+ hull groups=3504 hulls=3274 bypass=0 singles=1530 tried=341937 shared=333609 ambiguous=8328 topologyTris=0 charged0=1319581 charged8=1530781
+ gate groups=3504 hulls=3274 bypass=116 singles=2458 tried=341821 shared=333559 ambiguous=8262 topologyTris=0 charged0=1319105 charged8=1530305
+ exact hits=17313511 visible=11703539 layered=3451631 deepest=3 exposed=113 picks=2073600 redOrder=12673 redPicks=109 sameOrderNewDepth=6817607
+disc tris=9344 bboxSamples=65967149 edges=26376 ddaEnds=2736936 dda8=2947944
+ hull groups=3504 hulls=3262 bypass=0 singles=8304 tried=341079 shared=277676 ambiguous=63403 topologyTris=0 charged0=2204501 charged8=2415509
+ gate groups=3504 hulls=3262 bypass=26436 singles=219792 tried=314643 shared=263700 ambiguous=50943 topologyTris=0 charged0=2137321 charged8=2348329
+ exact hits=17319656 visible=11704910 layered=3448097 deepest=3 exposed=1064 picks=2073600 redOrder=98153 redPicks=872 sameOrderNewDepth=6736368
+disc-fast tris=9344 bboxSamples=66210582 edges=26384 ddaEnds=2735628 dda8=2946700
+ hull groups=3504 hulls=3124 bypass=0 singles=120004 tried=326953 shared=27645 ambiguous=299308 topologyTris=0 charged0=6042783 charged8=6253855
+ gate groups=3504 hulls=3124 bypass=316503 singles=2652028 tried=10450 shared=8553 ambiguous=1897 topologyTris=0 charged0=2866722 charged8=3077794
+ exact hits=17423280 visible=11726716 layered=3387402 deepest=4 exposed=15231 picks=2073600 redOrder=1308589 redPicks=13693 sameOrderNewDepth=5596552
+disc-return tris=9344 bboxSamples=65972338 edges=26364 ddaEnds=2736920 dda8=2947832
+ hull groups=3504 hulls=3260 bypass=0 singles=8792 tried=341016 shared=270009 ambiguous=71007 topologyTris=0 charged0=2326384 charged8=2537296
+ gate groups=3504 hulls=3260 bypass=38772 singles=318968 tried=302244 shared=250191 ambiguous=52053 topologyTris=0 charged0=2216980 charged8=2427892
+ exact hits=17321690 visible=11705342 layered=3446858 deepest=3 exposed=1396 picks=2073600 redOrder=127684 redPicks=0 sameOrderNewDepth=5732670
+washer tris=6528 bboxSamples=59805725 edges=19568 ddaEnds=2488928 dda8=2645472
+ hull groups=2448 hulls=2442 bypass=0 singles=6024 tried=310363 shared=232818 ambiguous=77545 topologyTris=0 charged0=2295097 charged8=2451641
+ gate groups=2448 hulls=2442 bypass=77371 singles=624992 tried=232992 shared=192092 ambiguous=40900 topologyTris=0 charged0=2095632 charged8=2252176
+ exact hits=15492729 visible=15492729 layered=7583708 deepest=4 exposed=0 picks=2073600 redOrder=151822 redPicks=612 sameOrderNewDepth=6503495
+washer-270 tris=6528 bboxSamples=3738201 edges=19550 ddaEnds=622236 dda8=778636
+ hull groups=2448 hulls=2418 bypass=0 singles=1428 tried=77601 shared=72656 ambiguous=4945 topologyTris=0 charged0=429655 charged8=586055
+ gate groups=2448 hulls=2418 bypass=18 singles=1572 tried=77583 shared=72652 ambiguous=4931 topologyTris=0 charged0=429521 charged8=585921
+ exact hits=968336 visible=968336 layered=474037 deepest=4 exposed=0 picks=129600 redOrder=9498 redPicks=35 sameOrderNewDepth=406463
+washer-live tris=6528 bboxSamples=59870253 edges=19566 ddaEnds=2489868 dda8=2646396
+ hull groups=2448 hulls=2422 bypass=0 singles=65460 tried=303051 shared=93196 ambiguous=209855 topologyTris=0 charged0=4448757 charged8=4605285
+ gate groups=2448 hulls=2422 bypass=223042 singles=1849796 tried=80009 shared=64578 ambiguous=15431 topologyTris=0 charged0=2453183 charged8=2609711
+ exact hits=15513875 visible=15513875 layered=7589679 deepest=4 exposed=0 picks=2073600 redOrder=813651 redPicks=1001 sameOrderNewDepth=5847376
+washer-drop tris=6048 bboxSamples=71808861 edges=18140 ddaEnds=2725100 dda8=2870220
+ hull groups=0 hulls=0 bypass=0 singles=2725100 tried=0 shared=0 ambiguous=0 topologyTris=6048 charged0=2725100 charged8=2870220
+ gate groups=0 hulls=0 bypass=0 singles=2725100 tried=0 shared=0 ambiguous=0 topologyTris=6048 charged0=2725100 charged8=2870220
+ exact hits=24014922 visible=24014922 layered=11240810 deepest=6 exposed=0 picks=2073600 redOrder=1141305 redPicks=6183 sameOrderNewDepth=8782969
