@@ -4069,6 +4069,22 @@ def _follows(node: Node, prop: str) -> bool:
     return bool(exprs) and (_reads_live(exprs) or any(x.has_runtime_input for x in exprs))
 
 
+def _function_follows(node: Node) -> bool:
+    """Whether `node` is drawn from a function (a traced curve, or a surface of one) whose
+    components read live state or a runtime input: what Manim keeps by an updater that
+    redraws it (`always_redraw`). Not a followed property (`_follows`): the freeze does not
+    hold it, and its suspension is the following-function refusal's."""
+    from palladion.core.nodes import ParametricCurve, Surface
+    from palladion.expr import Expr
+
+    from .composition import _reads_live
+
+    if not isinstance(node, (ParametricCurve, Surface)) or getattr(node, "components", None) is None:
+        return False
+    exprs = [x for x in node.components if isinstance(x, Expr)]
+    return bool(exprs) and (_reads_live(exprs) or any(x.has_runtime_input for x in exprs))
+
+
 def _followed(node: Node) -> list[str]:
     """The animatable properties of `node` that follow an expression, by name; a path's
     points that follow one among them, as `geometry` (an expression path's), which the
