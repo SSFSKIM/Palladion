@@ -29,10 +29,10 @@ POINTS = [  # (u, v, steps, operations, seam words, k values)
 ]
 
 
-def line(ev, p, pt, k, sweep, chunk, median, eligible=True, n=7):
+def line(ev, p, pt, k, sweep, chunk, median, eligible=True, n=7, form="fused"):
     u, v, steps, ops, s, _ = pt
     samples = [median] * n
-    return json.dumps({"sweep_raw": f"{ev} {u}x{v} steps {steps} ops {ops} k {k}", "eligible": eligible,
+    return json.dumps({"sweep_raw": f"{ev} {u}x{v} steps {steps} ops {ops} k {k}", "eligible": eligible, "form": form,
                        "evaluator": ev, "u": u, "v": v, "steps": steps, "seam_words": s, "operations": ops,
                        "dispatch_ns": k * 1000, "sweep": sweep, "pass": p, "chunk": chunk, "d": 1, "k": k, "w": 0,
                        "estimate_ps": 0, "samples_ps": samples, "n": n, "median_ps": median})
@@ -43,7 +43,8 @@ def log(slack=lambda i: 0.0, true=None, points=None, **kw):
     out, i, keys = [], 0, 0
     for ev, p, pt, sweep in itertools.product(true, (0, 1, 2), points, (0, 1)):
         for chunk, k in enumerate(pt[5]):
-            r = {"pass": p, "k": k, "operations": pt[3], "seam_words": pt[4], "steps": pt[2], "u": pt[0], "v": pt[1]}
+            r = {"pass": p, "k": k, "operations": pt[3], "seam_words": pt[4], "steps": pt[2], "u": pt[0], "v": pt[1],
+                 "form": kw.get("form", "fused")}
             exact = sum(c * x for c, x in zip(true[ev][p], refit_mod.columns(r)))
             out.append(line(ev, p, pt, k, sweep, chunk, exact * (1 - slack(i)), **kw))
             keys += sweep == 0
@@ -200,3 +201,28 @@ def test_the_envelope_is_the_tightest():
     ls = np.linalg.lstsq(X, y, rcond=None)[0]
     ls = ls * max(y / (X @ ls))
     assert float((X @ ls).sum()) > best * 1.01
+
+
+def test_a_line_of_no_form_is_refused():
+    lines = [json.dumps({k: v for k, v in json.loads(x).items() if k != "form"}) if x.startswith('{"sweep_raw"') else x
+             for x in log()]
+    with pytest.raises(refit_mod.Refused, match="form"):
+        refit_mod.read(lines)
+
+
+def test_lines_of_two_forms_are_refused():
+    lines = log()
+    i = next(i for i, x in enumerate(lines) if x.startswith('{"sweep_raw"'))
+    lines[i] = json.dumps(dict(json.loads(lines[i]), form="separate"))
+    with pytest.raises(refit_mod.Refused, match="forms"):
+        refit_mod.read(lines)
+
+
+def test_a_separate_log_fits_the_separate_forms_rows():
+    # Generated with the separate form's six fixed dispatches on fix-up and flags: its rows recover the same truth,
+    # named separate; read as fused, the same medians would price the fixed term six times over.
+    rows = refit_mod.refit(refit_mod.read(log(form="separate")))
+    for ev, row in rows.items():
+        assert row["form"] == "separate"
+        for p in (1, 2):
+            assert row["dispatch_ps"][p] == pytest.approx(math.ceil(TRUE[ev][p][0] * refit_mod.HEADROOM), rel=1e-3)

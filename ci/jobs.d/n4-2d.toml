@@ -123,7 +123,8 @@ timeout = 45
 # M3, the expression nodes (D19, D21's expression half; cpp/render/exprnodes/check.sh): node-level identity of
 # engine.expr_surface with today's Prepass on the same device, under the Tape and Kernel evaluators, over the fixtures
 # and every frame of examples/expr_surface at 1 and 8 shutter steps. (a) validated over each entry's covering subset:
-# identity, the forced cut to the finest chunk (through N3's lowering, under a named fixture row), two output orders in
+# identity (fused, and the separate form), the forced cut to the finest chunk (through N3's lowering, under a named
+# fixture row), the straddling cut, the fold past kFold groups (and its padding widened by a row), two output orders in
 # one package and reuse across frames, the negative controls A, F, I and S, the warm cost per structure; then (b), only if
 # (a) passed: identity and the forced cut over every frame, unvalidated. mac: metal, kosmickrisp; l4: vulkan; linux: the
 # lock's lavapipe, single-threaded on the shared CPU host.

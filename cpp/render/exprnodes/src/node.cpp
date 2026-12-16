@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -239,6 +240,53 @@ void cpu(const CpuContext& c, const Impl& im) {
   fd.count(im.evaluator == Evaluator::Kernel, std::uint64_t(ns), written);
 }
 
+// Options::observe's encoder: forwards every call to the one the pass opened (N3's counting encoder under
+// count_dispatches) and tells the observer what each dispatch call hands it, before forwarding: the pushed block as
+// given, its workgroups, and the record call's pass site and chunk. It counts nothing (N3's encoder does).
+class Observed final : public gpu::PassEncoder {
+ public:
+  Observed(gpu::PassEncoder& inner, const RecordContext& c, const Options& o, Pass pass, bool fused)
+      : inner_(inner), c_(c), o_(o), pass_(pass), fused_(fused) {}
+  Rect rect;  // the separate form's rectangle for its next dispatch
+  std::uint64_t address(std::uint32_t use) const override { return inner_.address(use); }
+  std::uint64_t handle(std::uint32_t use) const override { return inner_.handle(use); }
+  gpu::Location location(std::uint32_t use) const override { return inner_.location(use); }
+  void dispatch(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t x, std::uint32_t y,
+                std::uint32_t z) override {
+    Options::Dispatched d;
+    d.fused = fused_, d.x = x, d.y = y, d.z = z, d.site = c_.pass, d.chunk = c_.chunk, d.bytes = bytes;
+    if (fused_ && bytes == sizeof d.push) std::memcpy(&d.push, push, sizeof d.push);
+    if (!fused_ && bytes == sizeof d.separate) std::memcpy(&d.separate, push, sizeof d.separate), d.rect = rect;
+    o_.observe(pass_, d);
+    inner_.dispatch(pl, push, bytes, x, y, z);
+  }
+  void dispatchIndirect(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t use,
+                        std::uint64_t offset) override {
+    Options::Dispatched d;
+    d.fused = fused_, d.indirect = true, d.site = c_.pass, d.chunk = c_.chunk, d.bytes = bytes;
+    o_.observe(pass_, d);
+    inner_.dispatchIndirect(pl, push, bytes, use, offset);
+  }
+  void draw(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t vertices,
+            std::uint32_t instances) override {
+    inner_.draw(pl, push, bytes, vertices, instances);
+  }
+  void drawIndirect(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t use,
+                    std::uint64_t offset) override {
+    inner_.drawIndirect(pl, push, bytes, use, offset);
+  }
+  void bump(const gpu::BumpPool& pool) override { inner_.bump(pool); }
+  void* native() override { return inner_.native(); }
+  void end() override { inner_.end(); }
+
+ private:
+  gpu::PassEncoder& inner_;
+  const RecordContext& c_;
+  const Options& o_;
+  Pass pass_;
+  bool fused_;
+};
+
 void record(RecordContext& c, const Impl& im) {
   const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
   const FrameData& fd = frame_data(ctx);
@@ -256,12 +304,15 @@ void record(RecordContext& c, const Impl& im) {
   if (end > whole || begin >= end)
     throw std::logic_error("engine.expr_surface: a chunk [" + std::to_string(begin) + ", " + std::to_string(end) +
                            ") outside its pass's extent " + std::to_string(whole));
-  gpu::PassEncoder* e = c.open();
-  if (!e) return;
+  gpu::PassEncoder* opened = c.open();
+  if (!opened) return;
+  const Form form = im.options.form;
+  std::optional<Observed> observed;
+  if (im.options.observe) observed.emplace(*opened, c, im.options, pass, pass == Pass::Evaluate || form == Form::Fused);
+  gpu::PassEncoder* e = observed ? &*observed : opened;
   const std::uint64_t job = e->address(c.uses[0][0]);
   const std::uint64_t aux = pass == Pass::Evaluate ? e->address(c.uses[1][0]) : job;  // read by the evaluate pass alone
   const std::uint64_t out = e->address(c.uses[main_use][0]);
-  const Form form = im.options.form;
   if (pass == Pass::Evaluate || form == Form::Fused) {
     // One dispatch: the chunk's units, each workgroup deriving its own (kernels.h ExprPush).
     gpu::Pipeline* pipe = nullptr;
@@ -274,8 +325,7 @@ void record(RecordContext& c, const Impl& im) {
     ExprPush q;
     q.job = job, q.leaves = job + kJobBytes, q.uv = job, q.aux = aux, q.out = out;  // uv: grid mode, unread (abi.h)
     q.unit_base = d.begin, q.unit_end = d.end, q.units_a_step = d.units_a_step, q.main_units = d.main_units;
-    if (im.options.observe) im.options.observe(pass, Options::Dispatched{true, q, {}, {}, d.x, d.y});
-    e->dispatch(pipe, &q, sizeof q, d.x, d.y);
+    e->dispatch(pipe, &q, sizeof q, d.x, d.y + im.options.pad_rows);
   } else {
     // The separate form's fix-up and flags: the rectangles the chunk covers, main and seam pipelines apart.
     gpu::Pipeline* main = c.pipelines[pass == Pass::Fixup ? kFixup : kFlags];
@@ -287,7 +337,7 @@ void record(RecordContext& c, const Impl& im) {
       q.sample_base = r.group * abi::kGroupSize;
       q.step_base = r.step;
       q.group_base = r.group;
-      if (im.options.observe) im.options.observe(pass, Options::Dispatched{false, {}, r, q, r.groups, r.steps});
+      if (observed) observed->rect = r;
       e->dispatch(r.seam ? seam : main, &q, sizeof q, r.groups, r.steps);
     }
   }

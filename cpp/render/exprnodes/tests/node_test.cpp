@@ -9,6 +9,7 @@
 #include <bit>
 #include <cstring>
 #include <mutex>
+#include <thread>
 #include <tuple>
 
 #include "fixtures.h"
@@ -261,8 +262,9 @@ TEST(ExprNode, AForcedCutRecordsEveryWorkgroupOnceAsItsOwnDispatch) {
 // D21 under the fused form: a chunk is one dispatch whose workgroups, unit_base + y kFold + x below unit_end, are its
 // units, and every chunk of every pass records exactly its Cost::dispatches (1), on both classes and evaluators: chunks
 // that straddle a step's main and seam units and its step boundary (3, 7 and 19 units of a 20-unit step), the whole
-// axis uncut, and an axis past kFold (the fold's padding: x = kFold, y = 2). Every (pass, unit) is dispatched once, and
-// the pushed n and g are the layout's.
+// axis uncut, and an axis past kFold on every pass (the fold: x = kFold, y = 2, the second row partly filled). Each
+// chunk's one dispatch is read at the encoder and met with N3's count of its record call, and its range is the site's.
+// Every (pass, unit) is dispatched once, and the pushed n and g are the layout's.
 TEST(ExprNode, EachChunkIsOneDispatchCoveringItsUnitsOnce) {
   auto tor = [](auto u, auto v, auto t, auto) { return torus(u, v, t); };
   struct Case {
@@ -271,7 +273,7 @@ TEST(ExprNode, EachChunkIsOneDispatchCoveringItsUnitsOnce) {
   };
   const Case cases[] = {{"48x24 by 3", 48, 24, 3},    {"48x24 by 7", 48, 24, 7}, {"48x24 by 19", 48, 24, 19},
                         {"48x24 uncut", 48, 24, 0},   {"2x1022 by 16", 2, 1022, 16},
-                        {"1024x512 uncut (folded)", 1024, 512, 0}};
+                        {"1024x520 uncut (folded)", 1024, 520, 0}};
   for (const Case& k : cases)
     for (DeviceClass cls : kClasses)
       for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
@@ -288,22 +290,35 @@ TEST(ExprNode, EachChunkIsOneDispatchCoveringItsUnitsOnce) {
         // class's default bound cuts the axis.
         for (int p = 0; p < 3; ++p) unit.group_ps[p] = k.chunk ? 1'000'000 : 1;
         o.coefficients = unit;
+        std::mutex lock;  // the observer and N3's recorded count are told on the recording threads
         std::map<std::pair<int, std::uint32_t>, int> units;  // (pass, unit) -> times dispatched
-        std::uint64_t padding = 0, folded = 0;
+        std::uint64_t padding = 0;
+        std::set<int> folded;  // the passes a dispatch of which folded (y > 1)
+        // What the encoder received, per recording thread, since that thread's last counted record call: N3's count
+        // is told on the same thread right after the call returns, so the two meet by thread.
+        using Call = std::pair<Pass, Options::Dispatched>;
+        std::map<std::thread::id, std::vector<Call>> pending;
         o.observe = [&](Pass p, const Options::Dispatched& d) {
+          std::lock_guard<std::mutex> g(lock);
+          pending[std::this_thread::get_id()].emplace_back(p, d);
           ASSERT_TRUE(d.fused);
+          ASSERT_FALSE(d.indirect);
+          ASSERT_EQ(d.bytes, sizeof(ExprPush));
           const ExprPush& q = d.push;
           EXPECT_EQ(q.units_a_step, extent(p, l) / K);
           EXPECT_EQ(q.main_units, (l.count + 63) / 64);
           const std::uint32_t n = q.unit_end - q.unit_base;
           EXPECT_EQ(d.x, std::min(n, kFold));
           EXPECT_EQ(d.y, (n + kFold - 1) / kFold);
-          folded += d.y > 1;
+          EXPECT_EQ(d.z, 1u);
+          if (d.y > 1) folded.insert(int(p));
+          const std::uint64_t pad = std::uint64_t(d.x) * d.y - n;
+          EXPECT_LT(pad, d.x) << "a fold's padding is part of its last row";
+          padding += pad;
           for (std::uint32_t y = 0; y < d.y; ++y)
             for (std::uint32_t x = 0; x < d.x; ++x) {
               const std::uint64_t id = std::uint64_t(q.unit_base) + std::uint64_t(y) * kFold + x;
-              if (id >= q.unit_end) ++padding;
-              else ++units[{int(p), std::uint32_t(id)}];
+              if (id < q.unit_end) ++units[{int(p), std::uint32_t(id)}];
             }
         };
         std::vector<std::pair<std::string, std::uint64_t>> tuning;
@@ -311,25 +326,45 @@ TEST(ExprNode, EachChunkIsOneDispatchCoveringItsUnitsOnce) {
         FrameSetup f(*dev, ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(w.pkg, o), w.d, w.pkg, w.res, K,
                      Answer::Keep, {}, tuning);
         ASSERT_TRUE(f.error.empty()) << f.error;
-        // Recorded against declared, per record call (N3's rule for a Calibrated row, held here for every chunk).
-        std::vector<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t>> recorded;
-        std::mutex lock;
+        ASSERT_TRUE(f.ic.count_dispatches);
+        // Per record call (a pass site, one chunk): N3's count at its counting encoder (instance.cpp, count_dispatches:
+        // a direct dispatch of non-zero groups, an indirect one) and the calls the encoder received in it.
+        struct Site {
+          std::uint32_t unit, pass;
+          std::uint64_t n;
+          std::vector<Call> calls;
+        };
+        std::vector<Site> sites;
         f.ic.recorded_dispatches = [&](std::uint32_t u, std::uint32_t pass, std::uint64_t n) {
           std::lock_guard<std::mutex> g(lock);
-          recorded.emplace_back(u, pass, n);
+          auto it = pending.find(std::this_thread::get_id());
+          sites.push_back({u, pass, n, it == pending.end() ? std::vector<Call>{} : std::move(it->second)});
+          if (it != pending.end()) pending.erase(it);
         };
-        std::uint64_t chunks = 0, mismatched = 0;
+        std::uint64_t chunks = 0;
         const Products got = run_frame(f, [&](const graph::Instance& in, std::uint32_t ui, const gpu::Recording&) {
           std::lock_guard<std::mutex> g(lock);
-          for (const auto& [u, pass, n] : recorded) {
-            if (u != ui) continue;
-            const PassSite& s = in.units[ui].passes[pass];
-            if (!in.units[ui].labels.passes[pass].starts_with("engine.expr_surface#")) continue;
+          for (const Site& site : sites) {
+            if (site.unit != ui) continue;
+            const PassSite& s = in.units[ui].passes[site.pass];
+            if (!in.units[ui].labels.passes[site.pass].starts_with("engine.expr_surface#")) continue;
             ++chunks;
-            if (n != in.works[s.work].cuts[s.tmpl].dispatches || n != 1) ++mismatched;
+            const std::string where = in.units[ui].labels.passes[site.pass];
+            // N3's rule for a Calibrated row, held here for every chunk: exactly its Cost::dispatches (1).
+            EXPECT_EQ(site.n, in.works[s.work].cuts[s.tmpl].dispatches) << where;
+            EXPECT_EQ(site.n, 1u) << where;
+            // The one call N3 counted is the encoder's one call, at this site, over exactly the site's chunk.
+            ASSERT_EQ(site.calls.size(), 1u) << where;
+            const auto& [p, d] = site.calls[0];
+            EXPECT_EQ(d.site, site.pass) << where;
+            EXPECT_EQ(d.chunk, s.chunk) << where;
+            const std::uint64_t begin = s.chunk.end ? s.chunk.begin : 0, end = s.chunk.end ? s.chunk.end : extent(p, l);
+            EXPECT_EQ(d.push.unit_base, begin) << where;
+            EXPECT_EQ(d.push.unit_end, end) << where;
           }
         });
         ASSERT_TRUE(got.error.empty()) << got.error;
+        for (const auto& [t, calls] : pending) EXPECT_TRUE(calls.empty()) << "a dispatch outside a counted record call";
         std::uint64_t whole = 0;
         for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
           whole += extent(p, l);
@@ -340,12 +375,12 @@ TEST(ExprNode, EachChunkIsOneDispatchCoveringItsUnitsOnce) {
         }
         EXPECT_EQ(units.size(), whole);
         EXPECT_GT(chunks, 0u);
-        EXPECT_EQ(mismatched, 0u) << "a chunk recorded other than its Cost::dispatches (1)";
         if (std::string(k.name).find("folded") != std::string::npos) {
-          EXPECT_GT(folded, 0u);
+          // Every pass folds, with a partly filled second row.
+          EXPECT_EQ(folded, (std::set<int>{int(Pass::Evaluate), int(Pass::Fixup), int(Pass::Flags)}));
           EXPECT_GT(padding, 0u);
-          EXPECT_LT(padding, 2u * kFold);
         } else {
+          EXPECT_TRUE(folded.empty());
           EXPECT_EQ(padding, 0u);
         }
       }

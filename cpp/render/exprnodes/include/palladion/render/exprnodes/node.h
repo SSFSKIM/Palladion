@@ -49,18 +49,29 @@ struct Options {
   /// Test-only: the fused module, and the separate form's interpreter and seam modules, in place of the generated ones
   /// (the negative controls), with the same entries. Null: the production modules.
   std::shared_ptr<const gpu::ShaderModule> fused, interp, seam;
+  /// Test-only: rows of workgroups added to every fused dispatch past its last (y + pad_rows rows of x), every one of
+  /// them padding (an id at or past unit_end, which returns before it reads or writes): the fold's guard, widened so
+  /// that a padded group that wrote would land across the product's later regions and past its end.
+  std::uint32_t pad_rows = 0;
   /// Test-only: an implementation id other than the evaluator's, for a second registration in one test registry.
   const char* id = nullptr;
-  /// What `record` hands the encoder for one dispatch: the fused entry's block, or the separate form's rectangle and
-  /// block, and the workgroups dispatched (x by y).
+  /// What one dispatch call hands the pass's encoder, read at the encoder: the pushed block as given (the fused
+  /// entry's, or the separate form's with its rectangle), its byte count and workgroups (x by y by z; an indirect
+  /// dispatch has none), and the record call's pass site (RecordContext::pass, its index in the unit's graph) and chunk
+  /// (RecordContext::chunk, PassSite::chunk).
   struct Dispatched {
     bool fused = true;
     ExprPush push;          // fused
     Rect rect;              // separate: the rectangle, its seam flag naming the pipeline
     SeparatePush separate;  // separate
-    std::uint32_t x = 0, y = 0;
+    std::uint32_t x = 0, y = 0, z = 0;
+    bool indirect = false;
+    std::uint32_t bytes = 0;
+    std::uint32_t site = 0;
+    graph::Chunk chunk;
   };
-  /// Test-only: called by `record` before each dispatch, with what reaches the encoder.
+  /// Test-only: called on the recording thread for each dispatch call `record` makes, inside the call and before the
+  /// encoder beneath (N3's counting encoder under count_dispatches) receives it.
   std::function<void(Pass pass, const Dispatched& d)> observe;
 };
 

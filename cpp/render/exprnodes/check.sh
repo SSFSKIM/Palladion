@@ -6,8 +6,10 @@
 # one graph in one package, the seam surfaces) and every frame of examples/expr_surface, built into a package (the
 # daemon's build job: no GPU), at 1 and 8 shutter steps, under both evaluators (Tape, Kernel).
 #   (a) `cover`, validated: over each corpus entry's covering subset (the frames whose shape signature is new:
-#       evaluator, grid, steps, output order, chunking): identity, the forced cut to the finest chunk, two output orders
-#       and reuse across frames, the negative controls A, F, I and S, and the warm cost per structure.
+#       evaluator, grid, steps, output order, chunking): identity (fused, and the separate form), the forced cut to the
+#       finest chunk, the straddling cut (7-unit chunks), the fold (a fixture past kFold groups a chunk on every pass,
+#       and its padding widened by a row), two output orders and reuse across frames, the negative controls A, F, I and
+#       S, and the warm cost per structure.
 #   (b) `identity`, only once (a)'s result at the same head has been read as passed: identity and the forced cut over
 #       every frame, without validation (validation catches misuse of the API, which (a) covers on every shape).
 #   No argument (`gpu`) runs (a), then (b) per executor only if its (a) passed.
@@ -94,7 +96,7 @@ done
 export PLD_EXPRNODES_PACKAGES="$package" PLD_EXPRNODES_STEPS=1,8
 
 suite=Check
-covering="$suite.IdentityWithTodaysPrepass,$suite.AForcedCutGivesTheSameBytes,$suite.TwoOrdersAndReuseAcrossFrames,$suite.EachNegativeControlFailsItsOwnRegionOnly,$suite.WarmCostPerStructure"
+covering="$suite.IdentityWithTodaysPrepass,$suite.AForcedCutGivesTheSameBytes,$suite.AStraddlingCutGivesTheSameBytes,$suite.AFoldedAxisGivesTheSameBytesAndItsPaddingWritesNothing,$suite.TwoOrdersAndReuseAcrossFrames,$suite.EachNegativeControlFailsItsOwnRegionOnly,$suite.WarmCostPerStructure"
 identity="$suite.IdentityWithTodaysPrepass,$suite.AForcedCutGivesTheSameBytes"
 sweep="$suite.SweepFitsAnUpperEnvelope"
 calibrate="$suite.CalibrateStampFree"

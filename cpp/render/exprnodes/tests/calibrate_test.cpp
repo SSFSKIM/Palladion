@@ -182,7 +182,7 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       return synthetic(r);
     };
     std::vector<CalPoint> points = measure_design(*dev, d, 2, counted);
-    EXPECT_EQ(points.size(), 440u);
+    EXPECT_EQ(points.size(), 568u);
     for (CalPoint& p : points) {
       EXPECT_EQ(p.point.refusal, "");
       EXPECT_FALSE(p.point.eligible) << "a trace device's point is never eligible";

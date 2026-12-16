@@ -44,6 +44,7 @@
 #include "palladion/render/expr/prepass.h"
 #include "palladion/render/expr/tape.h"
 #include "palladion/rhi/rhi.h"
+#include "palladion/rhi/vulkan/sync_trace.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/shaders/pld_exprnodes_control_shaders.h"
 
@@ -90,6 +91,7 @@ class Oracle {
     }
     auto out = std::unique_ptr<Oracle>(new Oracle);
     out->dev_ = std::move(dev);
+    out->vulkan_ = b == rhi::Backend::Vulkan;
     for (Evaluator e : {Evaluator::Tape, Evaluator::Kernel}) {
       expr::PrepassOptions po;
       po.evaluator = e == Evaluator::Tape ? expr::Evaluator::Tape : expr::Evaluator::Kernel;
@@ -99,11 +101,19 @@ class Oracle {
     return out;
   }
   std::uint32_t errors() const { return dev_->errorCount(); }
+  /// Surfaces run so far, and (Vulkan) the validation reports cpp/rhi counted and did not take as errors, per pass
+  /// label: in-pass reports on the output buffer today's fix-up and flags passes name race-free (prepass.cpp, the seam's
+  /// dispatches beside each pass's main one). Only today's passes carry the label; the node's (cpp/gpu) never do.
+  std::uint64_t runs() const { return runs_; }
+  std::map<std::string, std::uint32_t> exempted() const {
+    return vulkan_ ? rhi::vulkan::exemptedReports(*dev_) : std::map<std::string, std::uint32_t>{};
+  }
 
   /// Today's output buffer for a surface of `graph` on `grid` with `leaves`, without the derivative stream.
   std::vector<std::uint32_t> run(Evaluator e, const eval::Graph& graph, std::span<const std::uint32_t> outputs,
                                  const expr::Grid& grid, std::span<const float> leaves, std::string& error) {
     expr::Prepass& pp = *pp_[int(e)];
+    ++runs_;
     auto s = pp.prepare(graph, outputs, 2, error);
     if (!s) return {};
     rhi::CommandEncoder* enc = dev_->beginCommands();
@@ -126,6 +136,8 @@ class Oracle {
   Oracle() = default;
   std::unique_ptr<rhi::Device> dev_;
   std::unique_ptr<expr::Prepass> pp_[2];
+  bool vulkan_ = false;
+  std::uint64_t runs_ = 0;
 };
 
 // The oracle lives from its first use to the end of RUN_ALL_TESTS, released by a global environment: never by static
@@ -324,20 +336,25 @@ bool covering() {
 
 /// The corpus: each fixture a frame of its own at its own steps, the two orders in one package, then each package's
 /// frames at each step count (under "cover", their covering subset).
+/// A fixture's entry: one frame of `cases`' draws at the first case's steps, with a package of its own.
+Entry fixture_entry(std::string name, const std::vector<SurfaceCase>& cases) {
+  Entry e;
+  e.name = std::move(name);
+  e.res = std::make_shared<Resources>();
+  std::vector<scene::Draw3> draws;
+  for (const SurfaceCase& c : cases) draws.push_back(kernel_draw(c, *e.res, leaf_count_of(c)));
+  e.steps = steps_of(cases.front());
+  e.frames.push_back(frame_of(std::move(draws)));
+  e.pick = {0};
+  e.fn = e.res->fn();
+  e.package = Package::open(e.fn, surfaces_of(e.frames));
+  return e;
+}
+
 std::vector<Entry> corpus(gpu::DeviceClass cls) {
   std::vector<Entry> out;
   const auto fixture = [&](std::string name, std::vector<SurfaceCase> cases) {
-    Entry e;
-    e.name = std::move(name);
-    e.res = std::make_shared<Resources>();
-    std::vector<scene::Draw3> draws;
-    for (const SurfaceCase& c : cases) draws.push_back(kernel_draw(c, *e.res, leaf_count_of(c)));
-    e.steps = steps_of(cases.front());
-    e.frames.push_back(frame_of(std::move(draws)));
-    e.pick = {0};
-    e.fn = e.res->fn();
-    e.package = Package::open(e.fn, surfaces_of(e.frames));
-    out.push_back(std::move(e));
+    out.push_back(fixture_entry(std::move(name), cases));
   };
   for (SurfaceCase& c : corpus_cases()) fixture("fixture " + c.name, {std::move(c)});
   const auto orders = two_orders();
@@ -506,8 +523,20 @@ class Check : public ::testing::Test {
       GTEST_SKIP() << "no device: " << why;
     }
     say_validation(*dev_);
+    // Read only where it is open (a fresh one counts from zero): opening it here would add a device to a timed run.
+    if (Oracle* o = g_oracle.get()) runs_before_ = o->runs(), exempted_before_ = o->exempted();
   }
   void TearDown() override {
+    // Per test, the oracle's surfaces and its exempted reports (the teardown line's total, split by arm).
+    if (Oracle* o = g_oracle.get(); o && dev_) {
+      std::printf("{\"oracle\": \"%s\", \"surfaces\": %llu",
+                  ::testing::UnitTest::GetInstance()->current_test_info()->name(),
+                  (unsigned long long)(o->runs() - runs_before_));
+      for (const auto& [label, n] : o->exempted())
+        std::printf(", \"exempted %s\": %u", label.c_str(), n - exempted_before_[label]);
+      std::printf("}\n");
+      std::fflush(stdout);
+    }
     if (dev_) {
       EXPECT_TRUE(tk::noErrors(*dev_));
       if (Oracle* o = oracle()) EXPECT_EQ(o->errors(), 0u) << "the oracle's backend errors";
@@ -519,6 +548,8 @@ class Check : public ::testing::Test {
     return c;
   }
   std::unique_ptr<gpu::Device> dev_;
+  std::uint64_t runs_before_ = 0;
+  std::map<std::string, std::uint32_t> exempted_before_;
 };
 
 // D19: every node equals today's Prepass, word for word, under each evaluator: the fused form (production), and over
@@ -584,6 +615,45 @@ TEST_F(Check, AStraddlingCutGivesTheSameBytes) {
     }
   EXPECT_GT(dispatched, 0u);
   EXPECT_GT(straddled, 0u) << "no chunk straddled a step or a step's main and seam units";
+}
+
+// D21's fold on a GPU: a torus of 1024 x 520 samples at 4 steps, uncut, is past kFold groups a chunk on every pass
+// (evaluate 33,280 units, fix-up and flags 33,380), so each pass's one dispatch is two rows of kFold workgroups, the
+// second partly filled (its padding, ids at or past unit_end, returns before it reads or writes). Under both evaluators
+// it gives today's bytes; and again with a full row of padding added to every dispatch (Options::pad_rows): those
+// groups' ids run a whole kFold past each pass's end, across the later regions of the product (F, I, S, which later
+// passes read, or which no later pass writes) and past it, so a padded group that wrote would show in the bytes.
+TEST_F(Check, AFoldedAxisGivesTheSameBytesAndItsPaddingWritesNothing) {
+  static Entry fold = [] {
+    auto tor = [](auto u, auto v, auto t, auto) { return torus(u, v, t); };
+    return fixture_entry("fixture seam torus 1024 x 520 (folded)",
+                         {seam_case("torus 1024 x 520", 1024, 520, {0, 1, 0, 1}, {0.0f, 0.4f, 1.3f, 2.9f}, tor)});
+  }();
+  for (std::uint32_t pad : {0u, 1u})
+    for (Evaluator ev : evaluators()) {
+      SCOPED_TRACE(std::string(name(ev)) + (pad ? " padded a row" : ""));
+      std::set<int> folded;
+      std::uint64_t dispatched = 0;
+      Options o;
+      o.pad_rows = pad;
+      // A picosecond a unit and nothing else: no class's default bound cuts the axis.
+      Coefficients uncut;
+      uncut.name = "fold: a picosecond a unit";
+      for (int p = 0; p < 3; ++p) uncut.group_ps[p] = 1;
+      o.coefficients = uncut;
+      o.observe = [&](Pass p, const Options::Dispatched& d) {
+        ++dispatched;
+        const std::uint32_t n = d.push.unit_end - d.push.unit_base;
+        EXPECT_EQ(d.x, kFold);
+        EXPECT_EQ(d.y, 2u + pad);
+        if (d.y >= 2 && n > (d.y - 1 - pad) * kFold && n < (d.y - pad) * kFold) folded.insert(int(p));
+      };
+      const Diff d = run_entry(*dev_, fold, ev, o, pad ? "fold-padded" : "fold");
+      EXPECT_EQ(d.total(), 0u);
+      EXPECT_EQ(dispatched, 3u) << "one dispatch a pass, uncut";
+      EXPECT_EQ(folded, (std::set<int>{int(Pass::Evaluate), int(Pass::Fixup), int(Pass::Flags)}))
+          << "every pass's second row partly filled";
+    }
 }
 
 // D19: two orders of one graph in one package differ wherever today's do, each equal to today's (the identity arm), and
@@ -652,34 +722,47 @@ TEST_F(Check, EachNegativeControlFailsItsOwnRegionOnly) {
 
 // The warm cost per structure under Kernel (D18's report), as the package hook pays it: the package's snapshot is made
 // from the engine's (Registry(base)) and warmed with the engine's set as base, so the engine's pipelines are shared and
-// only the Kernel implementation's are created: its four fixed pipelines (fix-up, flags, the seam's two) and one
-// kernel per structure. The fixed four are timed on their own, from a package of no structure, and reported apart.
+// only the Kernel implementation's are created: its fixed pipelines and one kernel per structure. The fixed ones are
+// fix-up's and flags' own: two in the fused form (production), four in the separate form (each pass's main and seam
+// pipelines). They are timed on their own, from a package of no structure, and reported apart. The counts hold on every
+// device, the trace devices included, and over every entry with a structure (the fixtures too, so that a run without
+// packages still checks them); the timing line is the scenes' report.
 TEST_F(Check, WarmCostPerStructure) {
-  for (Entry& e : entries()) {
-    if (e.package->structures().empty() || e.name.rfind("fixture", 0) == 0) continue;
+  std::uint64_t checked = 0;
+  for (Form form : {Form::Fused, Form::Separate}) {
+    Options o;
+    o.form = form;
+    const std::size_t fixed = form == Form::Fused ? 2 : 4;
+    const char* form_name = form == Form::Fused ? "fused" : "separate";
     std::string error;
-    const auto base = base_registry({}, false).freeze();
+    const auto base = base_registry(o, false).freeze();
     const auto base_set = Pipelines::warm(*base, *dev_, nullptr, &error);
     ASSERT_TRUE(base_set) << error;
-    const auto empty = kernel_registry_from(*base, Package::open({}, {}));
+    const auto empty = kernel_registry_from(*base, Package::open({}, {}), o);
     auto t0 = Clock::now();
     const auto fixed_set = Pipelines::warm(*empty, *dev_, base_set.get(), &error);
     const double fixed_s = since(t0);
     ASSERT_TRUE(fixed_set) << error;
-    EXPECT_EQ(fixed_set->created(), 4u) << "the Kernel implementation's fixed pipelines alone";
-    const auto reg = kernel_registry_from(*base, e.package);
-    t0 = Clock::now();
-    const auto set = Pipelines::warm(*reg, *dev_, base_set.get(), &error);
-    const double s = since(t0);
-    ASSERT_TRUE(set) << error;
-    const std::size_t n = e.package->structures().size();
-    EXPECT_EQ(set->created(), 4u + n) << "only the hook's pipelines are created";
-    std::printf("{\"warm\": \"%s\", \"executor\": \"%s\", \"structures\": %zu, \"created\": %zu, \"seconds\": %.3f, "
-                "\"fixed_four_seconds\": %.3f, \"seconds_per_structure\": %.3f}\n",
-                e.name.c_str(), tk::executor().c_str(), n, set->created(), s, fixed_s,
-                std::max(0.0, s - fixed_s) / double(n));
-    std::fflush(stdout);
+    EXPECT_EQ(fixed_set->created(), fixed) << "the Kernel implementation's fixed pipelines alone, " << form_name;
+    for (Entry& e : entries()) {
+      if (e.package->structures().empty()) continue;
+      const auto reg = kernel_registry_from(*base, e.package, o);
+      t0 = Clock::now();
+      const auto set = Pipelines::warm(*reg, *dev_, base_set.get(), &error);
+      const double s = since(t0);
+      ASSERT_TRUE(set) << error;
+      ++checked;
+      const std::size_t n = e.package->structures().size();
+      EXPECT_EQ(set->created(), fixed + n) << "only the hook's pipelines are created: " << e.name << ", " << form_name;
+      if (e.name.rfind("fixture", 0) == 0) continue;
+      std::printf("{\"warm\": \"%s\", \"form\": \"%s\", \"executor\": \"%s\", \"structures\": %zu, \"created\": %zu, "
+                  "\"seconds\": %.3f, \"fixed_seconds\": %.3f, \"seconds_per_structure\": %.3f}\n",
+                  e.name.c_str(), form_name, tk::executor().c_str(), n, set->created(), s, fixed_s,
+                  std::max(0.0, s - fixed_s) / double(n));
+      std::fflush(stdout);
+    }
   }
+  EXPECT_GT(checked, 0u) << "no entry with a structure: the per-structure count checked nothing";
 }
 
 // ---- The timed sweep (PLD_EXPRNODES_SWEEP=fit|judge; check.sh's `sweep` and `judge` modes, unvalidated, each after
@@ -703,7 +786,8 @@ TEST_F(Check, WarmCostPerStructure) {
 //   fit:   least squares over the medians of both sweeps, raised until it is at or above every median of every point in
 //          either sweep, then by 10% (the headroom): the row printed, with per point, sweep and pass the largest median
 //          over its fitted and envelope values and the largest single sample over the envelope. Diagnostic only: the
-//          rows come from tools/expr_refit.py over the raw record (sweep_raw lines), which charges N3's form.
+//          rows come from tools/expr_refit.py over the raw record (sweep_raw lines, each tagged with its form), which
+//          charges N3's form with that form's dispatches.
 //   judge: N3's judgement per sweep and point (medians judge, single samples print): (b), graph::check::
 //          judge_dispatches over the per-dispatch brackets, any median over the bound in force; (a), graph::check::
 //          judge_runs over an execution of its own with one bracket a pass template (stamp-free), a Calibrated run's
@@ -1110,18 +1194,21 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
                   points[pi].coverage.c_str(), covered[pi] ? "true" : "false");
   }
   std::printf("{\"sweep_manifest_keys\": %zu, \"points\": %zu}\n", expected_keys, points.size());
-  // The raw record, for a refit offline: one line per (sweep, point, pass, chunk) with every judged sample.
+  // The raw record, for a refit offline: one line per (sweep, point, pass, chunk) with every judged sample, tagged with
+  // the form it was recorded in (tools/expr_refit.py fits a log with its form's dispatches, and only a fused log's rows
+  // are the table's).
   std::size_t raw = 0;
   for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
     for (std::size_t pi = 0; pi < points.size(); ++pi)
       for (const auto& [key, seen] : samples[sweep][pi]) {
         std::string ps;
         for (double x : seen.ps) ps += (ps.empty() ? "" : ", ") + std::to_string(std::uint64_t(x));
-        std::printf("{\"sweep_raw\": \"%s\", \"eligible\": %s, \"evaluator\": \"%s\", \"u\": %u, \"v\": %u, \"steps\": %u, "
+        std::printf("{\"sweep_raw\": \"%s\", \"eligible\": %s, \"form\": \"%s\", \"evaluator\": \"%s\", \"u\": %u, \"v\": %u, \"steps\": %u, "
                     "\"seam_words\": %llu, \"operations\": %llu, \"dispatch_ns\": %llu, \"sweep\": %u, "
                     "\"pass\": %d, \"chunk\": %u, \"d\": %.0f, \"k\": %.0f, \"w\": %.0f, \"estimate_ps\": %llu, "
                     "\"samples_ps\": [%s], \"n\": %zu, \"median_ps\": %.0f}\n",
-                    points[pi].name.c_str(), eligible ? "true" : "false", name(points[pi].ev), points[pi].u,
+                    points[pi].name.c_str(), eligible ? "true" : "false", o.form == Form::Fused ? "fused" : "separate",
+                    name(points[pi].ev), points[pi].u,
                     points[pi].v, points[pi].steps, (unsigned long long)points[pi].l.seam_words,
                     (unsigned long long)points[pi].ops, (unsigned long long)points[pi].dispatch_ns, sweep,
                     key.first, key.second, seen.d, seen.k, seen.w, (unsigned long long)seen.estimate_ps, ps.c_str(),
