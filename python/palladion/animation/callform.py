@@ -142,9 +142,9 @@ class Call:
         if self.unserved is not None:
             raise self.unserved
 
-    def _note_unserved(self, what: str) -> None:
+    def _note_unserved(self, what: str, node=None, prop=None) -> None:
         if self.unserved is None:
-            self.unserved = self._unserved(what)
+            self.unserved = self._unserved(what, node, prop)
 
     # -- reads ----------------------------------------------------------------------------
     def read(self, node, prop: str) -> tuple:
@@ -152,7 +152,7 @@ class Call:
         read noted (`check_unserved`)."""
         got = self.reads.prop(node, prop)
         if got is None:
-            self._note_unserved(f"{prop} of {_node_text(node)}")
+            self._note_unserved(f"{prop} of {_node_text(node)}", node, prop)
             got = tuple(node.read(prop, i) for i in range(node._prop(prop).components))
         return got
 
@@ -160,21 +160,21 @@ class Call:
         """`prop` of `node`, refused where the source does not serve it, before anything evaluates
         the traced read in its place (a base value read from it would read itself)."""
         if self.reads.prop(node, prop) is None:
-            self.refuse(self._unserved(f"{prop} of {_node_text(node)}"))
+            self.refuse(self._unserved(f"{prop} of {_node_text(node)}", node, prop))
 
     def served_paint(self, h, name: str) -> bool:
         """Whether `name` of `h` is the source's, served: not set in the call (the journal's) and
         not a value the source does not serve (`paint` reads and notes it)."""
         return name not in self.view(h)._paint and self.reads.prop(h.node, name) is not None
 
-    def _unserved(self, what: str):
+    def _unserved(self, what: str, node=None, prop=None):
         from . import bake
 
         site = bake._author_site()
+        # a property read by name, judged by its cause; a box, a position or points, read through transforms
         return bake._diagnostic("BAKE_ANIMATED_READ",
-                                f"{self._at(site)} reads {what}, a value "
-                                "another clip animates before or within the bake's window; the bake records numbers "
-                                "each frame.", site)
+                                bake._animated_read(f"{self._at(site)} reads {what}", node=node, prop=prop,
+                                                    cause=None if node is not None else "box"), site)
 
     def current(self, node, prop: str):
         """`Node.current` inside the call: `prop` of `node` as the source serves it (`read`),

@@ -35,7 +35,11 @@ _TRANSFORM = ("translation", "rotation", "angle", "scale")
 class Source(Protocol):
     """Where a baked step's reads of node properties come from: `read(node, prop)` the
     property's components as numbers at the call's start, or None where the value is not a
-    number the source holds (it varies with time: the read stays traced)."""
+    number the source holds (it varies with time: the read stays traced). A source may also
+    have `serve(node, prop)`, asked where `read` gives None: a value another clip animates,
+    as a number at the frame being stepped (the loop's, from the build of the scene without
+    its bakes), or None. A served value answers a property read only, never the transforms
+    a box or a world position is computed from."""
 
     def read(self, node, prop: str) -> tuple | None: ...
 
@@ -54,22 +58,37 @@ class ConcreteReads:
     def __init__(self, source: Source):
         self.source = source
         self._read: dict = {}
+        self._held: dict = {}  # the source's own values (`read`), without what it serves
         self._locals: dict = {}
         self._boxes: dict = {}  # (id(node), anchors, id(frame)) -> its box: this call's only (read finding 3)
 
     def prop(self, node, prop: str):
+        """`prop` of `node` as numbers: the source's own value, else the value it serves
+        (`Source.serve`), else None."""
         key = (id(node), prop)
         if key not in self._read:
-            v = self.source.read(node, prop)
-            self._read[key] = None if v is None else tuple(float(c) for c in v)
+            v = self._own(node, prop)
+            serve = getattr(self.source, "serve", None)
+            if v is None and serve is not None:
+                v = serve(node, prop)
+                v = None if v is None else tuple(float(c) for c in v)
+            self._read[key] = v
         return self._read[key]
+
+    def _own(self, node, prop: str):
+        key = (id(node), prop)
+        if key not in self._held:
+            v = self.source.read(node, prop)
+            self._held[key] = None if v is None else tuple(float(c) for c in v)
+        return self._held[key]
 
     def local(self, node):
         """`node`'s local transform (column-major, as `scene.cpp`'s `local_transform`), or None
         where a component of it is not a number."""
         if id(node) in self._locals:
             return self._locals[id(node)]
-        t, q, a, s = (self.prop(node, p) for p in _TRANSFORM)
+        t, q, a, s = (self._own(node, p) for p in _TRANSFORM)  # never a served value: a box or a
+        # position of a node another clip animates stays a traced read
         m = None if None in (t, q, a, s) else local_transform(t, unit_quaternion(q), a[0], s)
         self._locals[id(node)] = m
         return m
