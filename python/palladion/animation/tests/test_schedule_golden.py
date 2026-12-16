@@ -480,8 +480,8 @@ def test_a_handle_first_listed_past_where_the_lists_stop_is_refused(produced):
     _build(sc)
     refused = produced.get("refused")
     assert isinstance(refused, updaters.UpdaterRefused), refused
-    assert "the scene-list model stops before" in str(refused) and str(refused).endswith(
-        "Build the scene without frame_clock='manim'.")
+    assert "this build cannot tell when <Square> first comes onto Manim's scene list" in str(refused) and "Build the scene on the exact clock: Scene(frame_clock=\"exact\")" \
+        in str(refused) and refused.clock_only is True
 
 
 def test_the_stop_refusals_remedy_builds():
@@ -540,7 +540,7 @@ def test_a_real_compile_of_a_golden_case_runs_the_admission(monkeypatch):
     assert ran["admission"] == 1
 
 
-@pytest.mark.xfail(strict=True, reason="the plan refuses every updater under the option until the clips land (C2)")
+@pytest.mark.xfail(strict=True, reason="the plan refuses every updater run under the option (C3's ruling, 2026-12-17)")
 def test_a_real_compile_of_a_golden_case_runs_the_guard(monkeypatch):
     ran = _spied(monkeypatch)
     build = next(b for n, b, _ in BUILDS if n.startswith("control:"))

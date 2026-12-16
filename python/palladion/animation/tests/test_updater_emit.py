@@ -1847,8 +1847,8 @@ def test_an_animation_of_the_stepped_property_is_refused_by_clause_5(suspending)
 
 
 REPLACED = (r"the updater move, attached to .* at test_updater_emit\.py:\d+, steps .*, which "
-            r"ReplacementTransform\(.*\) at test_updater_emit\.py:\d+ morphs into its result: the emitter steps no "
-            r"morph's result\. Put AddUpdater\(.*, move\) after the ReplacementTransform at "
+            r"ReplacementTransform\(.*\) at test_updater_emit\.py:\d+ morphs into its result, and this build draws "
+            r"no updater on what a morph turns .* into\. Put AddUpdater\(.*, move\) after the ReplacementTransform at "
             r"test_updater_emit\.py:\d+\.$")
 
 
@@ -2925,20 +2925,25 @@ def test_a_captured_follower_is_refused_by_clause_1(suspending):
                                               Wait(1))), 1)
 
 
-def _manim_clock(text: str) -> str:
-    return _site(f"{text} Manim's frame clock (frame_clock='manim'), whose zero steps, boundary calls and "
-                 "first-frame call this build does not write for updaters. Build the scene without "
-                 "frame_clock='manim'.")
+TAIL = ("That clock steps each updater once a frame, not with Manim's repeated calls where a play ends and the next "
+        "begins, so frames there can differ from Manim's")
+
+
+def _manim_clock(names: str, calls: str, changes: str = "", held: str = "") -> str:
+    """The refusal of a run under Manim's frame clock (`manimsteps.refuse`), whole: `names` on
+    <Dot key='d'>, attached at a site of this file, `calls` what Manim does with it, and the
+    default clock as the remedy with `changes` and the `held` clause."""
+    return _site(f"{names}, attached to <Dot key='d'> at @, runs on Manim's frame clock (frame_clock='manim'), "
+                 f"where {calls}, and this build does not yet draw an updater's calls on that clock. Build the scene "
+                 f"on the exact clock: Scene(frame_clock=\"exact\"){changes}. {TAIL}{held}.")
 
 
 @pytest.mark.parametrize("by", ["call", "AddUpdater"])
 def test_an_updater_under_manims_frame_clock_is_refused_and_the_remedy_builds(emitting, by):
-    """Under `Scene(frame_clock="manim")` every updater is refused, attached by a call on the
-    handle or by an updater item: Manim steps it by zero at a play's first frame and calls it
-    at each boundary, which no step clip writes (an updater attached by a call over two
-    waits draws a step ahead of the release from the second wait on,
-    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/updater_manim_clock.out`). The
-    remedy as worded, the same scene without `frame_clock='manim'`, builds."""
+    """Under `Scene(frame_clock="manim")` every run of a traced updater is refused by name, attached
+    by a call on the handle or by an updater item, with what Manim does with it (the producer's
+    calls: its count and first frame), marked `clock_only` so the play form falls back to the
+    default clock. The remedy as worded, the default clock, builds."""
 
     def build(**clock):
         d, move = dot("d"), mover()
@@ -2949,19 +2954,19 @@ def test_an_updater_under_manims_frame_clock_is_refused_and_the_remedy_builds(em
         s.timeline = Sequential(Wait(0.5), *([AddUpdater(d, move)] if by == "AddUpdater" else []), Wait(0.5))
         return s
 
-    text = ("the updater move on <Dot key='d'> would run under" if by == "call"
-            else "AddUpdater(<Dot key='d'>, move) at @ changes <Dot key='d'>'s updaters under")
-    with pytest.raises(UpdaterRefused, match=_manim_clock(text)):
+    with pytest.raises(UpdaterRefused, match=_manim_clock("the updater move", "Manim calls it CALLS").replace(
+            "CALLS", r"\d+ times, first at frame \d+ \([\d.]+ s\)")) as err:
         build(frame_clock="manim").to_wire()
-    build().to_wire()
+    assert err.value.clock_only is True
+    build(frame_clock="exact").to_wire()
 
 
 @pytest.mark.parametrize("waits", [1, 2])
 def test_the_manim_clock_remedy_names_each_frozen_frame_wait_and_builds_as_worded(emitting, waits):
     """Under Manim's frame clock with a `Wait(frozen_frame=False)`, the default clock refuses
-    the argument (`Compiler._check_frame_clock`), so the remedy drops both: the option and
-    each Wait's `frozen_frame=...`, by site. The scene as the remedy words it builds (its frames
-    are not claimed to be the release's: this build's limit is what the refusal states)."""
+    the argument (`Compiler._check_frame_clock`), so the remedy drops each Wait's
+    `frozen_frame=...`, by site. The scene as the remedy words it builds (its frames are not
+    claimed to be the release's: this build's limit is what the refusal states)."""
 
     def build(frozen, **clock):
         d, move = dot("d"), mover()
@@ -2973,12 +2978,10 @@ def test_the_manim_clock_remedy_names_each_frozen_frame_wait_and_builds_as_worde
         return s
 
     sites = "the Wait at @" if waits == 1 else "each Wait at @ and @"
-    text = _site("the updater move on <Dot key='d'> would run under Manim's frame clock (frame_clock='manim'), whose "
-                 "zero steps, boundary calls and first-frame call this build does not write for updaters. Build the "
-                 f"scene without frame_clock='manim', and drop frozen_frame=... from {sites}.")
-    with pytest.raises(UpdaterRefused, match=text):
+    with pytest.raises(UpdaterRefused, match=_manim_clock("the updater move", "CALLS", f", and drop frozen_frame=... "
+                                                          f"from {sites}").replace("CALLS", ".*")):
         build(True, frame_clock="manim").to_wire()
-    build(False).to_wire()
+    build(False, frame_clock="exact").to_wire()
 
 
 @pytest.mark.parametrize("frozen", [True, False, None])
@@ -2995,7 +2998,7 @@ def test_the_manim_clock_remedy_says_the_updaters_step_over_a_wait_frozen_frame_
     s.timeline = Sequential(Wait(0.5), Wait(0.5, **kw))
     with pytest.raises(UpdaterRefused) as got:
         s.to_wire()
-    clause = "on the default clock the updaters step over the Wait at"
+    clause = "and it steps the updaters over the Wait at"
     assert (clause in str(got.value)) is (frozen is True), str(got.value)
     if frozen is True:
         assert str(got.value).endswith("which frozen_frame=True holds them over in Manim."), str(got.value)
@@ -3017,54 +3020,20 @@ def test_the_manim_clock_remedy_says_nothing_of_stepping_over_a_wait_inside_a_pl
     with pytest.raises(UpdaterRefused) as got:
         s.to_wire()
     text = str(got.value)
-    assert "step over" not in text, text
+    assert "step over" not in text and "steps the updaters over" not in text, text
     assert ("drop frozen_frame=... from the Wait at" in text) is (frozen is not None), text
 
 
 @pytest.mark.parametrize("by", ["RemoveUpdater", "ClearUpdaters"])
-def test_a_removal_under_manims_frame_clock_is_refused_by_name_and_the_remedy_builds(emitting, by):
-    """A removal item is refused under Manim's frame clock all the same, with no attachment
-    before it, named as the author wrote it; the same scene without `frame_clock='manim'`
-    builds."""
-
-    def build(**clock):
-        d, move = dot("d"), mover()
-        s = Scene(fps=FPS, **clock)
-        s.add(d)
-        item = RemoveUpdater(d, move) if by == "RemoveUpdater" else ClearUpdaters(d)
-        s.timeline = Sequential(Wait(0.5), item, Wait(0.5))
-        return s
-
-    text = f"{by}(<Dot key='d'>{', move' if by == 'RemoveUpdater' else ''}) at @ changes <Dot key='d'>'s updaters under"
-    with pytest.raises(UpdaterRefused, match=_manim_clock(text)):
-        build(frame_clock="manim").to_wire()
-    build().to_wire()
-
-
-@pytest.mark.parametrize("truth", ["false", "raising"])
-def test_an_updater_item_names_a_callable_whose_truth_is_false_or_raises(emitting, truth):
-    """An updater item names its function by whether one is given, never by its truth: a
-    callable object that is false, or whose `__bool__` raises, is still named in the
-    refusal."""
-
-    class Step:
-        __name__ = "step"
-
-        def __call__(self, m):
-            pass
-
-        def __bool__(self):
-            if truth == "raising":
-                raise TypeError("no truth")
-            return False
-
-    d = dot("d")
+def test_a_removal_with_no_attachment_under_manims_frame_clock_builds(emitting, by):
+    """A removal item with no attachment before it: no run, and Manim makes no call (the producer
+    records none), so nothing is refused under Manim's frame clock and the scene builds."""
+    d, move = dot("d"), mover()
     s = Scene(fps=FPS, frame_clock="manim")
     s.add(d)
-    s.timeline = Sequential(Wait(0.5), RemoveUpdater(d, Step()), Wait(0.5))
-    with pytest.raises(UpdaterRefused, match=_manim_clock("RemoveUpdater(<Dot key='d'>, step) at @ changes "
-                                                          "<Dot key='d'>'s updaters under")):
-        s.to_wire()
+    item = RemoveUpdater(d, move) if by == "RemoveUpdater" else ClearUpdaters(d)
+    s.timeline = Sequential(Wait(0.5), item, Wait(0.5))
+    s.to_wire()
 
 
 @pytest.mark.parametrize("route", ["solve", "windows"])

@@ -238,7 +238,9 @@ class Record:
     item number (i during the i-th play or wait, i − 0.5 in the body before it) and `role`
     (`original`, or the copy's class and attribute, `" member"` inside it), as the updater-calls
     golden writes them; `maker`, the root child index of the body item that makes the call (an
-    `AddUpdater` with `call_updater`, a `ResumeUpdating`), None for a call no body item makes."""
+    `AddUpdater` with `call_updater`, a `ResumeUpdating`), None for a call no body item makes;
+    `occ`, which attachment of `fn` on the object it is, counting the equal functions before it in
+    Manim's list (a function attached twice is called twice, once as each)."""
 
     frame: int
     at: int
@@ -251,14 +253,14 @@ class Record:
     item: float
     role: str
     maker: int | None = None
+    occ: int = 0
 
 
 class _Trace:
     def __init__(self, schedule):
         from .schedule import Call
 
-        self.schedule = schedule
-        compiler = schedule.compiler
+        compiler = schedule.compiler  # never kept: `_TRACES` holds the trace by its schedule, weakly
         self.kids, self.spans = _flattened(compiler)
         loop = _Loop(compiler, schedule, self.kids)
         loop.run()
@@ -270,13 +272,15 @@ class _Trace:
         for r in schedule.runs():
             by_handle.setdefault(id(r.handle), []).append(r)
         self._ranges = {id(r): self._range(r) for r in schedule.runs()}
+        self.uncovered: list = []  # records no run's entry keys: calls Manim makes that no run holds
         for rec in self.records:
             run = self._covering(by_handle.get(id(rec.handle), ()), rec)
-            if run is None:
+            keys = [] if run is None else [k for k, f, _ in run.entries if f == rec.fn]
+            if rec.occ >= len(keys):
+                self.uncovered.append(rec)
                 continue
-            key = next(k for k, f, _ in run.entries if f == rec.fn)
             out = self.frames.setdefault(rec.frame, [])
-            out.append((run, Call(rec.dt, rec.bound, rec.phase, rec.side, key, len(out), rec.maker)))
+            out.append((run, Call(rec.dt, rec.bound, rec.phase, rec.side, keys[rec.occ], len(out), rec.maker)))
 
     def _range(self, run) -> tuple[int, int]:
         def index(pt) -> int:
@@ -311,6 +315,14 @@ class _Trace:
 
 
 # -- the release's loop, executed ------------------------------------------------------------
+
+def _occ(fns: list, fn, index) -> int:
+    """Which attachment of `fn` the one just inserted into `fns` at `index` (None: appended) is:
+    the equal functions before it."""
+    n = len(fns)
+    at = n - 1 if index is None else max(0, min(index if index >= 0 else n - 1 + index, n - 1))
+    return sum(1 for g in fns[:at] if g == fn)
+
 
 class _Copy:
     """A copy a play made of an object's family (Manim's `Mobject.copy`): its updaters and
@@ -365,6 +377,11 @@ class _Loop:
         self.susp: dict = {}  # id(object) -> Manim's `updating_suspended`
         self.keep: dict = {}
         self.handles = {id(r.handle): r.handle for r in schedule.runs()}
+        from .updaters import _events
+
+        for h in compiler.__dict__.get("_reached") or ():  # and every handle with updater events, run or none:
+            if _events(h):  # a call at a body item (`ResumeUpdating`) of one with none is still Manim's
+                self.handles.setdefault(id(h), h)
         self.sl = self.model.lists(compiler.s)
         self.lists_stopped = False
         self.ever_on: set = set(self.sl.get_mobject_family_members())  # every object listed so far, by id
@@ -391,7 +408,7 @@ class _Loop:
                 fns.append(e.fn) if e.index is None else fns.insert(e.index, e.fn)
                 if e.call:
                     self.phase = "call_updater"
-                    self.call(h, e.fn, h, 0.0, "original")
+                    self.call(h, e.fn, h, 0.0, "original", _occ(self.ups[id(h)], e.fn, e.index))
             elif e.kind == "remove":
                 self.ups[id(h)] = [f for f in fns if not f == e.fn]
             elif e.kind == "clear":
@@ -413,19 +430,20 @@ class _Loop:
     def members(self, obj) -> tuple:
         return tuple(self.sl.submobjects(obj))
 
-    def call(self, handle, fn, bound, dt: float, role: str) -> None:
+    def call(self, handle, fn, bound, dt: float, role: str, occ: int = 0) -> None:
         from .updaters import _takes_dt
 
         self.records.append(Record(self.frame, self.at, self.phase, self.side, handle, fn, bound,
-                                   float(dt) if _takes_dt(fn) else None, self.item, role, self.maker))
+                                   float(dt) if _takes_dt(fn) else None, self.item, role, self.maker, occ))
 
     def update(self, obj, dt: float, recursive: bool = True) -> None:
         """Manim's `Mobject.update(dt, recursive)` on an object: its updaters in list order
         unless it is suspended, then, when recursive, its members', each by its own suspension
         (`mobject.py:932-941`: a member resumed alone is called through its suspended holder)."""
         if not self.susp.get(id(obj)):
-            for fn in list(self.ups.get(id(obj), ())):
-                self.call(obj, fn, obj, dt, "original")
+            fns = list(self.ups.get(id(obj), ()))
+            for i, fn in enumerate(fns):
+                self.call(obj, fn, obj, dt, "original", sum(1 for g in fns[:i] if g == fn))
         if recursive:
             for m in self.members(obj):
                 self.update(m, dt)
@@ -433,8 +451,8 @@ class _Loop:
     def update_copy(self, cp: _Copy, dt: float) -> None:
         """`update` on a play's copy of an object and its members' copies."""
         if not cp.suspended:
-            for fn in cp.fns:
-                self.call(cp.source, fn, cp.bound, dt, cp.role)
+            for i, fn in enumerate(cp.fns):
+                self.call(cp.source, fn, cp.bound, dt, cp.role, sum(1 for g in cp.fns[:i] if g == fn))
         for k in cp.kids:
             self.update_copy(k, dt)
 
@@ -527,16 +545,16 @@ class _Loop:
     def _unbound(self, model, name: str, what: str, objs=None) -> None:
         """Refused where an updater is attached in the family of one of `objs` (what `model`
         animates, by default)."""
-        from .updaters import UpdaterRefused, _play, _where
+        from .updaters import UpdaterRefused, _play, _where, clock_only, exact_remedy
 
         for obj in [model.mobject] if objs is None else objs:
             if obj is None or not self.carries(obj):
                 continue
             item = model.item
-            raise UpdaterRefused(
+            raise clock_only(UpdaterRefused(
                 f"{_play(item)} at {_where(item.site)} {what}, and an updater is attached to {obj!r} or one of its "
                 f"members: under Manim's frame clock (frame_clock='manim') this build places Manim's calls only on "
-                f"the copies it has a record of for {name}. Build the scene without frame_clock='manim'.")
+                f"the copies it has a record of for {name}. {exact_remedy(self.c)}"))
 
     def construct(self, a) -> None:
         if isinstance(a, _Group):
@@ -692,16 +710,16 @@ class _Loop:
         return spans.get(id(played(run.end.item)), (0, 0))[1] > self.at
 
     def _refuse_unlisted(self, h, run) -> None:
-        from .updaters import UpdaterRefused, _updater_name, _where
+        from .updaters import UpdaterRefused, _updater_name, _where, clock_only, exact_remedy
 
         fn, site = run.entries[0][1], run.entries[0][2]
         stop = self.c.on_lists(h).stop
         fact = getattr(stop, "fact", None) or "it plays a class or a step it does not port"
-        raise UpdaterRefused(
+        raise clock_only(UpdaterRefused(
             f"{_updater_name(fn)}, attached to {h!r} at {_where(site)}, runs while {h!r} is on Manim's scene list, "
-            f"and the scene-list model stops before {h!r} is first listed ({fact}), so under Manim's frame clock "
-            "(frame_clock='manim') this build cannot place Manim's calls of it. Build the scene without "
-            "frame_clock='manim'.")
+            f"and this build cannot tell when {h!r} first comes onto Manim's scene list ({fact}), so under Manim's "
+            "frame clock "
+            f"(frame_clock='manim') this build cannot place Manim's calls of it. {exact_remedy(self.c)}"))
 
     # -- the scene ---------------------------------------------------------------------------
     def run(self) -> None:
@@ -787,7 +805,7 @@ class _Loop:
                 fns.append(fn) if item.index is None else fns.insert(item.index, fn)
                 if getattr(item, "call_updater", False):
                     self.phase = "call_updater"
-                    self.call(h, fn, h, 0.0, "original")
+                    self.call(h, fn, h, 0.0, "original", _occ(fns, fn, item.index))
             elif item.kind == "remove":
                 self.ups[id(h)] = [f for f in self.ups.get(id(h), ()) if not f == fn]
             elif item.kind == "clear":
