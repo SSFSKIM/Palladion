@@ -5,6 +5,31 @@ import shot
 
 
 class Exposure(unittest.TestCase):
+    def test_label_schedule(self):
+        # The whole sequence, including equal-area point swaps, must survive a crop.
+        template = shot.compile_stroke(shot.Work())
+        for j in range(-8, 9):
+            start = 10 + j/32
+            for x in range(14, 20):
+                self.assertEqual(shot.classes(start, x, shot.Work()),
+                                 shot.lookup(start, x, template, shot.Work()))
+
+    def test_shifted(self):
+        # A glint moving across the Screen stroke at 1/8 nominal roughness.
+        # Endpoint reuse must not carry over an opaque gap or cross lanes.
+        for f, x in ((8, 16), (6, 11), (14, 27), (9, 18)):
+            for phase in (-3/16, 5/64, 1/512):
+                opts = dict(phase=phase, rough=.005, shift=-.09375)
+                a = shot.expose(f, x, **opts)
+                b = shot.uniform(f, x, 8192, **opts)
+                self.assertAlmostEqual(a.code, b.code, delta=.005)
+                self.assertAlmostEqual(a.energy, b.energy, delta=.0001)
+                for pack in (1, 4, 8):
+                    c = shot.expose(f, x, pack=pack, **opts)
+                    self.assertEqual(a[:2], c[:2])
+                    self.assertLessEqual(c.work.peak, 4*pack)
+                    self.assertLessEqual(a.work.norms, c.work.norms)
+
     def test_glint(self):
         # Symmetric sweep of a constant-width strip across the entire lobe.
         # Time integral = width / speed, minus the analytically known tails.
