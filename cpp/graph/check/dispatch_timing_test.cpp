@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -711,6 +712,79 @@ TEST(RunTiming, AClampedRunIsCalibratedAndJudged) {
   std::string all;
   for (const std::string& l : j.lines) all += l + "\n";
   EXPECT_NE(all.find("(clamped: unit 64 units a chunk up to 100): pass"), std::string::npos) << all;
+}
+
+// Where its chunks' counts were not recorded, run_times charges each chunk its stated count (Executable::
+// chunk_dispatches; PassSite::stated), not the declared maximum: t.tint replaced by a regional pass of 1 us and 1 us a
+// row declaring 3 dispatches a chunk, whose first rectangle states 1 and every later one 2 (its record call makes as
+// many), cut under 20 us into rectangles of 19, 19, 19 and 7 rows. Its run, bracketed alone, counts 1 + 2 + 2 + 2
+// dispatches, charges the fixed column that many, and sums estimates at the stated counts; counted, the same.
+TEST(RunTiming, AnUncountedRunChargesEachChunksStatedCount) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("tint", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute),
+                        use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute)})};
+      Cost c{1'000'000, 1'000'000, {}};
+      c.dispatches = 3;
+      f.passes[0].cost = c;
+      return f;
+    });
+    i.exec.regional = true;
+    i.exec.record = [](RecordContext& c) {
+      gpu::PassEncoder* e = c.open();
+      if (!e) return;
+      for (std::uint32_t k = 0; k < (c.region.y == 0 ? 1u : 2u); ++k) e->dispatch(c.pipelines[0], nullptr, 0, 1);
+      e->end();
+    };
+    i.exec.chunk_dispatches = [](const ChunkQuery& q) -> std::optional<std::uint32_t> {
+      return q.pass == 0 ? std::optional<std::uint32_t>(q.begin == 0 ? 1 : 2) : std::nullopt;
+    };
+    return i;
+  };
+  for (const bool counted : {false, true}) {
+    SCOPED_TRACE(counted ? "counted" : "not counted");
+    World w(false, gpu::DeviceClass::VulkanCore, o);
+    const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}});
+    const ResolvedPreset pr = w.preset({{"band_bytes", 0}, {"dispatch_ns", 20'000}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.time_each_pass = true;
+    std::map<std::uint32_t, std::vector<std::uint32_t>> recorded;  // per unit, per pass
+    ctx.count_dispatches = counted;
+    if (counted)
+      ctx.recorded_dispatches = [&](std::uint32_t unit, std::uint32_t pass, std::uint64_t n) {
+        std::vector<std::uint32_t>& v = recorded[unit];
+        if (v.size() <= pass) v.resize(pass + 1, 0);
+        v[pass] = std::uint32_t(n);
+      };
+    Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    Runner run{*w.td};
+    std::string e;
+    ASSERT_FALSE(run.run(*in.instance, ctx, &e).empty()) << e;
+    const std::uint32_t last = std::uint32_t(in.instance->units.size() - 1);
+    const RunTimes t = run_times(w.td->device(), *in.instance, last, *run.recordings.back(), "stated",
+                                 RunGranularity::Pass, counted ? &recorded[last] : nullptr);
+    run.release();
+    ASSERT_EQ(t.error, "");
+    const RunTime* tint = nullptr;
+    for (const RunTime& r : t.runs)
+      if (r.implementation == "t.tint") tint = &r;
+    ASSERT_TRUE(tint) << in.instance->print();
+    EXPECT_EQ(tint->chunks, 4u) << in.instance->print();
+    EXPECT_EQ(tint->recorded, counted);
+    EXPECT_EQ(tint->dispatches, 7u);
+    EXPECT_EQ(tint->declared_dispatches, 3u);
+    ASSERT_FALSE(tint->columns.empty());
+    EXPECT_EQ(tint->columns[0], (std::pair<std::string, std::uint64_t>{"fixed", 7}));
+    EXPECT_EQ(tint->estimate_ps, 7 * 1'000'000ull + 64 * 1'000'000ull);
+  }
 }
 
 // graph-cost's placement (RunJudgeOptions::print_only): unvalidated, (a) is printed by name and fails nothing, a run

@@ -238,13 +238,19 @@ struct UseTemplate {
 /// kernels themselves) is the implementation's claim. A timestamp pair (InstanceContext::time_each_dispatch, case f)
 /// brackets the graph pass, which is the chunk, so what it measures is compared with its total. The plan's print
 /// shows the declaration only where it is not 1; InstanceContext::count_dispatches checks it when testing.
+///
+/// An implementation whose count varies by chunk may state each chosen chunk's own (Executable::chunk_dispatches), k
+/// with 1 <= k <= dispatches. The cut is still searched at the declared maximum (the bound holds one dispatch, which a
+/// count does not move); then the totals charge the fixed term and each per-dispatch count k times for that chunk, the
+/// plan's print shows `dispatches k/D` on it, and the over-count check holds its recording to exactly k.
 struct Cost {
   std::uint64_t fixed_ps = 0;
   std::uint64_t unit_ps = 0;
   std::vector<std::pair<std::string, std::uint64_t>> counts;  // (work count, picoseconds per unit of it)
   /// The most dispatches one chunk's record call makes (the over-count check holds a recording to it). dispatch_ns
   /// holds the worst single one (the fixed term once, with the chunk's unit and count terms); totals, the site's
-  /// estimate and every rule built on it, charge the fixed term, and each Count::per_dispatch count, this many times.
+  /// estimate and every rule built on it, charge the fixed term, and each Count::per_dispatch count, this many times,
+  /// or a chunk's stated count where its implementation states one (Executable::chunk_dispatches).
   std::uint32_t dispatches = 1;
   /// Where the figures come from: a claim of the declaration (provenance alone is in no print, hash or key; the swept
   /// ranges and the provisional terms that come with Calibrated are). Provisional (the default): a conservative figure,
@@ -261,7 +267,9 @@ struct Cost {
   /// chunk (a Count::per_dispatch count: a dispatch). Bounds inclusive. "fixed" counts the Cost's declared dispatches
   /// a chunk (`dispatches`, the most one record call makes), not the dispatches a sweep recorded: a row fills it with
   /// its own declaration, so a Cost declaring 6 a chunk writes 6-6 even where the sitting recorded 2 (the filter's 1-1
-  /// is its declaration of 1, not a general value).
+  /// is its declaration of 1, not a general value). For a Cost whose implementation states counts
+  /// (Executable::chunk_dispatches), "fixed" is judged per chunk in the count stated for it, not the declaration: below
+  /// the minimum the term is taken at the minimum, above the maximum the chunk is priced Provisional, as for any term.
   struct Range {
     std::string term;
     std::uint64_t min = 0, max = 0;
@@ -551,6 +559,17 @@ struct Pointwise {
   bool operator==(const Pointwise&) const = default;
 };
 
+/// What Executable::chunk_dispatches is asked of one chunk the lowering chose: the work as sized (its context and the
+/// Sizes `sizes` returned, which the record call then sees unchanged), the pass template (an index into
+/// Fragment::passes) and the chunk's range in its cut axis's units: rows for a regional pass (its rectangle's), its
+/// CutAxis's units for a pass on an axis of its own (RecordContext::chunk), [0, 1) for a pass on no axis.
+struct ChunkQuery {
+  const SizeContext& context;
+  const Sizes& sizes;
+  std::uint32_t pass = 0;
+  std::uint64_t begin = 0, end = 0;
+};
+
 /// The functions of an implementation or a fused form.
 struct Executable {
   /// The plan fragment. For a single node `shapes` holds one shape; for a fused form, one per chain link.
@@ -565,6 +584,15 @@ struct Executable {
   /// implementation only: a fused form's products are laid out by its links' own implementations.
   std::function<std::vector<std::vector<std::uint64_t>>(const SizeContext&)> outputs;
   std::function<void(RecordContext&)> record;                      // none: each pass opened as declared and ended
+  /// Optional: the dispatches one chunk's record call makes, where the implementation can state it below its Cost's
+  /// declared maximum (Cost::dispatches), so the chunk's totals charge the fixed term, and each per-dispatch count, that
+  /// many times rather than the maximum. Asked once per chosen chunk of a pass with a Cost, after the cut (which is
+  /// searched at the declared maximum and is not moved by the answer). The query is asked only of a sized work, and
+  /// the record call then sees that work's values unchanged, so an implementation may compute its count by running its
+  /// own record-time layout on the chunk. Unset, or none for a pass, means Cost::dispatches. A stated count must be at
+  /// least 1 and at most Cost::dispatches (outside, the lowering refuses it by name, as a Defect), and the over-count
+  /// check (InstanceContext::count_dispatches) holds the chunk's recording to exactly it.
+  std::function<std::optional<std::uint32_t>(const ChunkQuery&)> chunk_dispatches;
   std::function<Judgement(std::uint32_t point, std::span<const std::span<const std::byte>> words)> judge;
   std::function<void(const CpuContext&)> cpu;
   std::optional<Pointwise> pointwise;

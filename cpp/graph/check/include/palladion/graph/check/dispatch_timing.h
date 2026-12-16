@@ -202,7 +202,9 @@ struct RunTime {
   std::string implementation;   // its first dispatch's work's
   std::uint32_t chunks = 0;     // its dispatches (graph passes but Copy and Fill)
   std::uint64_t units = 0;      // the units of its chunks' axis, summed (PassSite::units)
-  std::uint64_t estimate_ps = 0;  // its chunks' site estimates summed (saturating), at the declared Cost::dispatches
+  /// Its chunks' site estimates summed (saturating), each at its chunk's stated count (PassSite::stated) where one is
+  /// stated, else at the declared Cost::dispatches.
+  std::uint64_t estimate_ps = 0;
   bool estimated = false;       // every chunk declares an estimate
   bool calibrated = false;      // every chunk's estimate is Calibrated (PassSite::provenance: inside its swept ranges)
   /// The first chunk priced outside its Calibrated Cost's swept ranges, its reason (PassSite::cost_note); empty where
@@ -211,7 +213,8 @@ struct RunTime {
   /// The first Calibrated chunk taken below a term's minimum, its clamp (PassSite::cost_note); empty where none is.
   /// A clamped run stays Calibrated and judged.
   std::string clamped;
-  /// Its dispatches: each chunk's recorded count where known, else its Cost's declared dispatches.
+  /// Its dispatches: each chunk's recorded count where known, else its stated count (PassSite::stated), else its
+  /// Cost's declared dispatches.
   std::uint64_t dispatches = 0;
   /// The dispatches a run its chunks' Calibrated Costs swept (Cost::swept_run; the tightest where they differ); none
   /// where a chunk's Cost has none.
@@ -219,8 +222,9 @@ struct RunTime {
   std::uint32_t brackets = 1;   // Timestamp pairs its interval spans
   /// The run-sum charged columns the calibration fits (PassCut::charged), named "fixed", "unit", then each count of
   /// the Cost, in its order: the fixed term and each per-dispatch count charged at the dispatches each chunk recorded
-  /// (`chunk_dispatches`) where every chunk's count is known, else at the declared Cost::dispatches. Empty where its
-  /// chunks do not share one Cost (a node of several templates, a run of several stages).
+  /// (`chunk_dispatches`) where every chunk's count is known, else at each chunk's stated count where its
+  /// implementation states one and the declared Cost::dispatches where not. Empty where its chunks do not share one
+  /// Cost (a node of several templates, a run of several stages).
   std::vector<std::pair<std::string, std::uint64_t>> columns;
   std::vector<std::string> per_dispatch;  // the columns charged per dispatch: "fixed" and the per-dispatch counts
   bool recorded = false;  // every chunk's dispatch count is known (InstanceContext::recorded_dispatches)

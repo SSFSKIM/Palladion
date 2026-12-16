@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -50,6 +51,20 @@ std::function<void(RecordContext&)> capture() {
     if (!c.pipelines.empty()) e->dispatch(c.pipelines[0], nullptr, 0, 1);
     e->end();
   };
+}
+
+/// t.stated's record-time layout of a chunk [begin, end) of its axis in steps of `step` units: its partial first step,
+/// its run of whole steps, its partial last step, each where not empty, one dispatch each. So an aligned chunk is one
+/// dispatch, an unaligned one two or three, and one inside a single step one.
+std::vector<std::array<std::uint64_t, 2>> stated_layout(std::uint64_t begin, std::uint64_t end, std::uint64_t step) {
+  step = std::max<std::uint64_t>(step, 1);
+  const std::uint64_t head = std::max(begin, std::min(end, (begin + step - 1) / step * step));
+  const std::uint64_t body = std::max(head, end / step * step);
+  std::vector<std::array<std::uint64_t, 2>> out;
+  if (begin < head) out.push_back({begin, head});
+  if (head < body) out.push_back({head, body});
+  if (body < end) out.push_back({body, end});
+  return out;
 }
 
 /// A kind reading `in`, with a `reach` parameter of its own (its reach in rows), its entity kept.
@@ -220,6 +235,63 @@ void register_run_kinds(Registry& r) {
     };
     add(r, std::move(i));
     line(r, "t.many", {"t.many"});
+  }
+  // t.stated: `in`, `items`, `step`, `mode`, `value`, `calibrated`; as t.many's "items" pass (cut along `items`, here
+  // finest 1; the output written whole by a combine), estimated at 10 us a dispatch and 10 us an item and declaring 3
+  // dispatches a chunk. Its record call lays a chunk out in steps of `step` items (a shape parameter; stated_layout) and
+  // makes one dispatch per piece. It states each chunk's count (Executable::chunk_dispatches) by running that layout
+  // with `mode` 0, states `value` for every chunk with 1, and nothing with 2. With `calibrated` (a shape parameter)
+  // its Cost is Calibrated, swept at fixed 1 to 1 and 1 to 64 items a chunk, its provisional figure 20 us and 10 us an
+  // item.
+  {
+    NodeKind k = reaching("t.stated");
+    ParamDecl step = u32("step"), calibrated = u32("calibrated");
+    step.shape = calibrated.shape = true;
+    k.params = {u32("items"), step, u32("mode"), u32("value"), calibrated};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl("t.stated", "t.stated", "", rgba, [](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("partials")};
+      f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                  pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      Cost c{10'000'000, 10'000'000, {}};
+      c.dispatches = 3;
+      if (s[0].param("calibrated")->u) {
+        c.provenance = Cost::Provenance::Calibrated;
+        c.swept = {{"fixed", 1, 1}, {"unit", 1, 64}};
+        c.swept_run = Cost::RunRange{1, 64};
+        c.provisional = Cost::Terms{20'000'000, 10'000'000, {}};
+      }
+      f.passes[0].cost = c;
+      f.passes[0].cut = CutAxis{"items", 1, 1};
+      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      return f;
+    });
+    i.exec.record = [](RecordContext& c) {
+      gpu::PassEncoder* e = c.open();
+      if (!e) return;
+      const std::size_t n =
+          c.template_index == 0 ? stated_layout(c.chunk.begin, c.chunk.end, c.nodes[0]->params[1].u).size() : 1;
+      for (std::size_t k = 0; k < n; ++k) e->dispatch(c.pipelines[0], nullptr, 0, 1);
+      e->end();
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"items", c.nodes[0]->params[0].u, std::nullopt}};
+      return z;
+    };
+    i.exec.chunk_dispatches = [](const ChunkQuery& q) -> std::optional<std::uint32_t> {
+      if (q.pass != 0) return std::nullopt;
+      const Node& n = *q.context.nodes[0];
+      switch (n.params[2].u) {
+        case 0: return std::uint32_t(stated_layout(q.begin, q.end, n.params[1].u).size());
+        case 1: return n.params[3].u;
+        default: return std::nullopt;
+      }
+    };
+    add(r, std::move(i));
+    line(r, "t.stated", {"t.stated"});
   }
   // t.depth: `in`, `fixed_us`, `declared`, `depth`, `flagged`; one compute pass with no cut axis whose Cost is
   // `fixed_us` a dispatch and 1 ns a unit of the count "depth" (total = worst = `depth`, Count::per_dispatch when
@@ -1370,6 +1442,176 @@ TEST(DispatchBound, ARecordCallMakingMoreDispatchesThanDeclaredIsRefusedWhenCoun
       if (!out.empty()) EXPECT_EQ(all_completed(out), "") << where;
     }
     run.release();
+  }
+}
+
+// ---- Stated dispatch counts (Executable::chunk_dispatches) ----------------------------------------------------------
+
+/// t.stated's parameters: `items` items in steps of `step`, stating by `mode` (0 its layout, 1 `value`, 2 nothing).
+Params stated(std::uint32_t items, std::uint32_t step, std::uint32_t mode, std::uint32_t value = 0, bool calibrated = false) {
+  return {Value::u32(items), Value::u32(step), Value::u32(mode), Value::u32(value), Value::u32(calibrated ? 1 : 0)};
+}
+
+/// t.stated's "items" chunks in a frame unit: (begin, end, stated count or 0, estimate).
+std::vector<std::array<std::uint64_t, 4>> stated_chunks(const Unit& u) {
+  std::vector<std::array<std::uint64_t, 4>> out;
+  for (const PassSite* s : sites_of(u, "t.stated", 0))
+    out.push_back({s->chunk.begin, s->chunk.end, s->stated.value_or(0), s->estimate_ps});
+  return out;
+}
+
+/// Runs an instance with the over-count check on: "" where every unit completed, else the error.
+std::string run_counted(const World& w, Made& m) {
+  m.ctx.count_dispatches = true;
+  Runner run(*w.td);
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(m.instance(), m.ctx, &e);
+  run.release();
+  if (out.empty()) return e.empty() ? "refused, unnamed" : e;
+  return all_completed(out);
+}
+
+// Aligned chunks state one dispatch, and their totals charge the fixed term once: 16 items in steps of 4, cut under
+// 90 us (10 + 10 e us for one dispatch: 8 items a chunk), so two chunks of two whole steps, each 10 + 80 us where the
+// declared 3 would charge 30 + 80 us. The cut is the one a work stating nothing gets; the print shows 1/3 on each chunk
+// and is otherwise that work's; the recording equals the count on both trace classes.
+TEST(StatedDispatches, AlignedChunksStateOne) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(cls == DeviceClass::AppleTile ? "apple_tile" : "vulkan_core");
+    Runs w(cls);
+    auto m = make(w, chain(*w.snapshot(), {{"t.stated", stated(16, 4, 0)}}), {{"dispatch_ns", 90'000}});
+    auto none = make(w, chain(*w.snapshot(), {{"t.stated", stated(16, 4, 2)}}), {{"dispatch_ns", 90'000}});
+    ASSERT_TRUE(m->in.instance && none->in.instance);
+    using C = std::array<std::uint64_t, 4>;
+    EXPECT_EQ(stated_chunks(frame_unit(*m)), (std::vector<C>{{0, 8, 1, us(90)}, {8, 16, 1, us(90)}})) << m->instance().print();
+    EXPECT_EQ(stated_chunks(frame_unit(*none)), (std::vector<C>{{0, 8, 0, us(110)}, {8, 16, 0, us(110)}}));
+    // PassCut carries the stated counts per chunk, and none where nothing is stated.
+    const PassSite& first = *sites_of(frame_unit(*m), "t.stated", 0)[0];
+    EXPECT_EQ(m->instance().works[first.work].cuts[0].stated,
+              (std::vector<PassCut::Stated>{{0, 8, 1}, {8, 16, 1}}));
+    EXPECT_TRUE(m->instance().works[first.work].cuts[1].stated.empty()) << "the combine states nothing";
+    const PassSite& bare = *sites_of(frame_unit(*none), "t.stated", 0)[0];
+    EXPECT_TRUE(none->instance().works[bare.work].cuts[0].stated.empty());
+    // The print: `dispatches 1/3` on each chunk, and nothing else differs.
+    std::string print = m->instance().print();
+    for (std::size_t at = print.find(" dispatches 1/3"); at != std::string::npos; at = print.find(" dispatches 1/3"))
+      print.erase(at, std::string(" dispatches 1/3").size());
+    EXPECT_EQ(print, none->instance().print());
+    EXPECT_EQ(run_counted(w, *m), "");
+  }
+}
+
+// Unaligned chunks state two or three: 14 items in steps of 4 cut under 80 us (7 items a chunk) are [0, 7), a whole
+// step and a partial one (2), and [7, 14), a partial step, a whole one and a partial one (3): 20 + 70 us and
+// 30 + 70 us. The recording equals the count on both trace classes.
+TEST(StatedDispatches, UnalignedChunksStateTwoOrThree) {
+  EXPECT_EQ(stated_layout(0, 7, 4).size(), 2u);
+  EXPECT_EQ(stated_layout(7, 14, 4).size(), 3u);
+  EXPECT_EQ(stated_layout(5, 7, 4).size(), 1u) << "inside one step";
+  EXPECT_EQ(stated_layout(4, 12, 4).size(), 1u) << "aligned";
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(cls == DeviceClass::AppleTile ? "apple_tile" : "vulkan_core");
+    Runs w(cls);
+    auto m = make(w, chain(*w.snapshot(), {{"t.stated", stated(14, 4, 0)}}), {{"dispatch_ns", 80'000}});
+    ASSERT_TRUE(m->in.instance);
+    using C = std::array<std::uint64_t, 4>;
+    EXPECT_EQ(stated_chunks(frame_unit(*m)), (std::vector<C>{{0, 7, 2, us(90)}, {7, 14, 3, us(100)}}));
+    const std::string print = m->instance().print();
+    EXPECT_NE(print.find(" dispatches 2/3"), std::string::npos) << print;
+    EXPECT_NE(print.find(" dispatches 3/3"), std::string::npos) << print;
+    EXPECT_EQ(run_counted(w, *m), "");
+  }
+}
+
+// The over-count check holds a stated chunk's recording to exactly its count: stating 2 for aligned chunks that record
+// 1, or 3 for an unaligned one that records 2, is refused by name on both trace classes (fewer than stated too, which
+// the declared maximum alone allows). Without the check nothing is counted.
+TEST(StatedDispatches, ALyingCountIsRefusedByTheEqualityCheck) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(cls == DeviceClass::AppleTile ? "apple_tile" : "vulkan_core");
+    Runs w(cls);
+    for (const auto& [items, bound, value, made] :
+         {std::tuple{16u, 90'000u, 2u, 1u}, std::tuple{14u, 80'000u, 3u, 2u}}) {
+      auto m = make(w, chain(*w.snapshot(), {{"t.stated", stated(items, 4, 1, value)}}), {{"dispatch_ns", bound}});
+      ASSERT_TRUE(m->in.instance);
+      const std::string e = run_counted(w, *m);
+      EXPECT_NE(e.find("t.stated#"), std::string::npos) << e;
+      EXPECT_NE(e.find("made " + std::to_string(made) + " dispatches, and its implementation stated " +
+                       std::to_string(value) + " for this chunk"),
+                std::string::npos)
+          << e;
+      m->ctx.count_dispatches = false;
+      Runner run(*w.td);
+      std::string quiet;
+      const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &quiet);
+      run.release();
+      EXPECT_FALSE(out.empty()) << quiet;
+    }
+  }
+}
+
+// A stated count of 0, or above the declared 3, is refused when the instance is lowered, by name, as a Defect naming
+// the node and the pass.
+TEST(StatedDispatches, ACountOfZeroOrAboveTheDeclaredIsRefusedAtLowering) {
+  Runs w;
+  for (const std::uint32_t value : {0u, 4u}) {
+    SCOPED_TRACE(value);
+    const Graph g = chain(*w.snapshot(), {{"t.stated", stated(16, 4, 1, value)}});
+    const ResolvedPreset pr = w.preset({{"dispatch_ns", 90'000}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_FALSE(in.instance);
+    ASSERT_TRUE(in.refusal);
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::Defect);
+    EXPECT_EQ(in.refusal->node, node_of(p, "t.stated"));
+    EXPECT_EQ(in.refusal->pass, 0u);
+    EXPECT_NE(in.error.find("t.stated"), std::string::npos) << in.error;
+    EXPECT_NE(in.error.find("pass 0 'items'"), std::string::npos) << in.error;
+    EXPECT_NE(in.error.find("states " + std::to_string(value) + " dispatches for its chunk [0, 8)"), std::string::npos)
+        << in.error;
+    EXPECT_NE(in.error.find("outside 1 to the 3 its Cost declares"), std::string::npos) << in.error;
+  }
+}
+
+// A Calibrated Cost swept at fixed 1 to 1 judges each chunk's fixed term in its stated count: 15 items in steps of 4,
+// cut under 100 us (one dispatch is priced at the provisional 20 + 10 e us, since the declared 3 is past the fixed
+// range: 8 items a chunk), so [0, 8) states 1 and stays Calibrated at 10 + 80 us, and [8, 15) states 2 and is priced
+// Provisional, at the larger of the row (20 + 70 us) and the provisional figure (40 + 70 us), with the reason. The
+// instance's guard lists the pass with it.
+TEST(StatedDispatches, ACalibratedFixedOneToOneRangePricesAnUnalignedChunkProvisional) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(cls == DeviceClass::AppleTile ? "apple_tile" : "vulkan_core");
+    Runs w(cls);
+    auto m = make(w, chain(*w.snapshot(), {{"t.stated", stated(15, 4, 0, 0, true)}}), {{"dispatch_ns", 100'000}});
+    ASSERT_TRUE(m->in.instance);
+    const auto chunks = sites_of(frame_unit(*m), "t.stated", 0);
+    ASSERT_EQ(chunks.size(), 2u) << m->instance().print();
+    const std::string why = "outside the row's swept range: fixed 2 dispatches a chunk, swept 1 to 1";
+    EXPECT_EQ(chunks[0]->chunk, (Chunk{0, 8, 0, 2}));
+    EXPECT_EQ(chunks[0]->stated, std::optional<std::uint32_t>(1));
+    EXPECT_EQ(chunks[0]->estimate_ps, us(90));
+    EXPECT_EQ(chunks[0]->provenance, Cost::Provenance::Calibrated);
+    EXPECT_EQ(chunks[0]->cost_note, "");
+    EXPECT_EQ(chunks[1]->chunk, (Chunk{8, 15, 1, 2}));
+    EXPECT_EQ(chunks[1]->stated, std::optional<std::uint32_t>(2));
+    EXPECT_EQ(chunks[1]->estimate_ps, us(110));
+    EXPECT_EQ(chunks[1]->provenance, Cost::Provenance::Provisional);
+    EXPECT_EQ(chunks[1]->cost_note, why);
+    const std::string print = m->instance().print();
+    EXPECT_NE(print.find(" dispatches 1/3 cost{calibrated, 8 units}"), std::string::npos) << print;
+    EXPECT_NE(print.find(" dispatches 2/3 cost{provisional, 7 units, " + why + "}"), std::string::npos) << print;
+    const std::vector<ProvisionalCost> listed = m->p.plan->provisional_costs(m->instance());
+    ASSERT_FALSE(listed.empty());
+    EXPECT_EQ(listed.back().implementation, "t.stated");
+    EXPECT_EQ(listed.back().outside, why);
+    // Stating nothing, every chunk is judged at the declared 3, past the range.
+    auto none = make(w, chain(*w.snapshot(), {{"t.stated", stated(15, 4, 2, 0, true)}}), {{"dispatch_ns", 100'000}});
+    ASSERT_TRUE(none->in.instance);
+    for (const PassSite* s : sites_of(frame_unit(*none), "t.stated", 0))
+      EXPECT_EQ(s->cost_note, "outside the row's swept range: fixed 3 dispatches a chunk, swept 1 to 1");
+    EXPECT_EQ(run_counted(w, *m), "");
   }
 }
 

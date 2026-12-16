@@ -453,7 +453,7 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
         const PassSite& s = u.passes[p];
         const Work& sw = instance.works[s.work];
         const PassCut* pc = s.tmpl < sw.cuts.size() ? &sw.cuts[s.tmpl] : nullptr;
-        r.dispatches += r.recorded ? (*recorded)[p] : pc ? pc->dispatches : 1;
+        r.dispatches += r.recorded ? (*recorded)[p] : s.stated ? *s.stated : pc ? pc->dispatches : 1;
         if (!pc || !pc->swept_run) {
           every_ranged = false;
         } else if (!r.swept_run || pc->swept_run->max < r.swept_run->max) {
@@ -477,8 +477,7 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
         std::vector<std::uint64_t> sums(names.size(), 0);
         for (std::uint32_t p : held) {
           const PassSite& s = u.passes[p];
-          const std::optional<std::uint32_t> times =
-              r.recorded ? std::optional<std::uint32_t>((*recorded)[p]) : std::nullopt;
+          const std::optional<std::uint32_t> times = r.recorded ? std::optional<std::uint32_t>((*recorded)[p]) : s.stated;
           const std::vector<std::uint64_t> col = c.charged(s.units, times);
           for (std::size_t k = 0; k < col.size() && k < sums.size(); ++k) sums[k] = sat_add(sums[k], col[k]);
           r.chunk_columns.push_back(c.charged(s.units, 1));

@@ -1592,6 +1592,38 @@ class Build {
     return out;
   }
 
+  /// A chosen chunk's count as its implementation states it (Executable::chunk_dispatches), or none: asked once per
+  /// chunk of a sized work, at the sizes its record call sees, and kept in its PassCut (PassCut::stated). A count
+  /// outside 1 to the Cost's declared dispatches is refused by name, as a Defect (the assembly's error).
+  std::optional<std::uint32_t> stated(std::uint32_t wi, std::uint32_t t, std::uint64_t begin, std::uint64_t end, Asm& a) {
+    Work& w = I_.works[wi];
+    PassCut& c = w.cuts[t];
+    for (const PassCut::Stated& x : c.stated)
+      if (x.begin == begin && x.end == end) return x.dispatches;
+    const std::tuple<std::uint32_t, std::uint32_t, std::uint64_t, std::uint64_t> key{wi, t, begin, end};
+    if (unstated_.count(key)) return std::nullopt;  // asked, and none stated
+    std::vector<CapacityId> caps;
+    for (std::uint32_t x : w.capacities) caps.push_back(I_.capacities[x]);
+    std::vector<std::optional<std::uint64_t>> l;
+    const SizeContext sc = size_context(w, l, caps);
+    const std::optional<std::uint32_t> k = w.exec->chunk_dispatches(ChunkQuery{sc, w.sizes, t, begin, end});
+    if (!k) {
+      unstated_.insert(key);
+      return std::nullopt;
+    }
+    if (*k < 1 || *k > c.dispatches) {
+      a.error = who(w.node) + ", implementation '" + w.implementation + "', pass " + std::to_string(t) + " '" +
+                w.fragment->passes[t].name + "': its implementation states " + std::to_string(*k) +
+                " dispatches for its chunk [" + std::to_string(begin) + ", " + std::to_string(end) +
+                ") (Executable::chunk_dispatches), outside 1 to the " + std::to_string(c.dispatches) +
+                " its Cost declares (Cost::dispatches)";
+      a.refusal = Refusal{Refusal::Kind::Defect, w.node, t};
+      return std::nullopt;
+    }
+    c.stated.push_back({begin, end, *k});
+    return k;
+  }
+
   std::string assemble(Unit& u, std::uint32_t unit_id) {
     const Plan& P = *ctx_.plan;
     Asm a;
@@ -1623,12 +1655,23 @@ class Build {
         const std::uint64_t units = c.axis == PassCut::Axis::Rows  ? region.height
                                     : c.axis == PassCut::Axis::Own ? chunk.end - chunk.begin
                                                                    : 1;
+        // The chunk's own count, where its implementation states one: asked once per chosen chunk, after the cut.
+        std::optional<std::uint32_t> told;
+        if (work.exec->chunk_dispatches) {
+          const std::uint64_t begin = c.axis == PassCut::Axis::Rows ? region.y : c.axis == PassCut::Axis::Own ? chunk.begin : 0;
+          const std::uint64_t end = c.axis == PassCut::Axis::Rows  ? std::uint64_t(region.y) + region.height
+                                    : c.axis == PassCut::Axis::Own ? chunk.end
+                                                                   : 1;
+          told = stated(w, std::uint32_t(t), begin, end, a);
+          if (!a.error.empty()) return;
+        }
         pd.site.estimated = true;
-        pd.site.estimate_ps = c.at(units);
+        pd.site.estimate_ps = c.at(units, told);
         pd.site.units = units;
+        pd.site.stated = told;
         pd.site.provenance = pt.cost->provenance;
         if (!c.swept.empty()) {
-          const PassCut::Fit fit = c.fit(units);
+          const PassCut::Fit fit = c.fit(units, told);
           const auto name = [&](std::uint32_t k) {
             return k == 0 ? std::string("fixed") : k == 1 ? std::string("unit") : pt.cost->counts[k - 2].first;
           };
@@ -2255,6 +2298,8 @@ class Build {
   gpu::DeviceClass cls_ = gpu::DeviceClass::VulkanCore;
   std::uint64_t lists_ = 1, limit_ = 0, dispatch_ = 0;
   std::uint64_t bound_ps_ = 0;  // dispatch_ns, in picoseconds; 0: no bound
+  /// The chunks (work, template, begin, end) whose implementation was asked for a count and stated none.
+  std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint64_t, std::uint64_t>> unstated_;
   std::optional<Refusal> refusal_;  // the first typed refusal (refuse), which ends the run
   bool timed_ = false, no_reuse_ = false, caps_on_ = true;
   std::uint32_t width_ = 0, height_ = 0;  // the preset's output size: every frame's extent
@@ -2295,13 +2340,14 @@ U sat128(U v) { return std::min(v, kCap); }
 /// count's, one dispatch's).
 U count_column(const PassCut::Term& x, std::uint64_t units) { return std::min<U>(U(x.total), sat128(U(x.per_unit) * units)); }
 
-/// Whether a chunk of `units` units is outside the swept ranges: some ranged term's column, at the declared dispatches,
-/// above its maximum. With `fit`, the first such term and its column, or each ranged term below its minimum.
-bool outside(const PassCut& c, std::uint64_t units, PassCut::Fit* fit) {
+/// Whether a chunk of `units` units is outside the swept ranges: some ranged term's column, at `times` dispatches a
+/// chunk (the declared, or the chunk's stated count), above its maximum. With `fit`, the first such term and its
+/// column, or each ranged term below its minimum.
+bool outside(const PassCut& c, std::uint64_t units, std::uint64_t times, PassCut::Fit* fit) {
   for (std::size_t k = 0; k < c.swept.size(); ++k) {
     const PassCut::Swept& r = c.swept[k];
     if (!r.ranged) continue;
-    const U v = k == 0 ? U(c.dispatches) : k == 1 ? U(c.axis == PassCut::Axis::None ? 0 : units) : count_column(c.terms[k - 2], units);
+    const U v = k == 0 ? U(times) : k == 1 ? U(c.axis == PassCut::Axis::None ? 0 : units) : count_column(c.terms[k - 2], units);
     if (v > r.max) {
       if (fit) fit->outside = true, fit->term = std::uint32_t(k), fit->value = std::uint64_t(v), fit->clamped.clear();
       return true;
@@ -2333,10 +2379,11 @@ U price(std::uint64_t fixed_ps, std::uint64_t unit_ps, const std::vector<PassCut
 
 /// PassCut's estimate of a chunk of `units` units, its fixed term and per-dispatch counts charged `times` times (the
 /// chunk's total, or with `total` false one dispatch of it): the row (clamped up to its ranges' minimums), and outside
-/// its ranges the larger of that and the provisional figure.
+/// its ranges the larger of that and the provisional figure. A total is judged against the ranges at `times` (the
+/// chunk's dispatches, declared or stated); one dispatch at the declared count, as the cut has always judged it.
 std::uint64_t estimate(const PassCut& c, std::uint64_t units, std::uint64_t times, bool total) {
   U t = price(c.fixed_ps, c.unit_ps, c.terms, c.swept.empty() ? nullptr : &c.swept, units, times, total);
-  if (c.provisional && outside(c, units, nullptr))
+  if (c.provisional && outside(c, units, total ? times : c.dispatches, nullptr))
     t = std::max(t, price(c.provisional->fixed_ps, c.provisional->unit_ps, c.provisional->terms, nullptr, units, times,
                           total));
   return std::uint64_t(t);
@@ -2344,13 +2391,15 @@ std::uint64_t estimate(const PassCut& c, std::uint64_t units, std::uint64_t time
 
 }  // namespace
 
-PassCut::Fit PassCut::fit(std::uint64_t units) const {
+PassCut::Fit PassCut::fit(std::uint64_t units, std::optional<std::uint32_t> times) const {
   Fit f;
-  outside(*this, units, &f);
+  outside(*this, units, times.value_or(dispatches), &f);
   return f;
 }
 
-std::uint64_t PassCut::at(std::uint64_t units) const { return estimate(*this, units, dispatches, true); }
+std::uint64_t PassCut::at(std::uint64_t units, std::optional<std::uint32_t> times) const {
+  return estimate(*this, units, times.value_or(dispatches), true);
+}
 std::uint64_t PassCut::single(std::uint64_t units) const { return estimate(*this, units, 1, false); }
 
 std::vector<std::uint64_t> PassCut::charged(std::uint64_t units, std::optional<std::uint32_t> times) const {
@@ -2670,8 +2719,8 @@ namespace {
 
 /// The over-count check (InstanceContext::count_dispatches): a list and a pass encoder that forward every call to the
 /// layer's and count the dispatches a record call makes (direct ones of at least one group, and indirect ones), so a
-/// call making more than its Cost declares (Cost::dispatches) is refused by name. A Native pass's own encoder is the
-/// backend's, which nothing here sees: its dispatches are not counted.
+/// call making more than its Cost declares (Cost::dispatches), or other than its chunk's stated count, is refused by
+/// name. A Native pass's own encoder is the backend's, which nothing here sees: its dispatches are not counted.
 class CountingEncoder final : public gpu::PassEncoder {
  public:
   gpu::PassEncoder* inner = nullptr;
@@ -2774,6 +2823,10 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       work.exec->record(rc);
       if (!rc.refusal().empty()) return fail(pass_name(u, p) + ": " + rc.refusal());
       if (count && ctx.recorded_dispatches) ctx.recorded_dispatches(ui, p, counting.dispatches);
+      if (count && site.stated && counting.dispatches != *site.stated)
+        return fail(pass_name(u, p) + ": its record call made " + std::to_string(counting.dispatches) +
+                    " dispatches, and its implementation stated " + std::to_string(*site.stated) +
+                    " for this chunk (Executable::chunk_dispatches), which its estimate counts");
       if (count && counting.dispatches > pt.cost->dispatches)
         return fail(pass_name(u, p) + ": its record call made " + std::to_string(counting.dispatches) +
                     " dispatches, and its Cost declares at most " + std::to_string(pt.cost->dispatches) +
@@ -2971,9 +3024,12 @@ std::string Instance::print() const {
             if (u.parts[ui2].rows)
               o += "[" + std::to_string(u.parts[ui2].row0) + "," + std::to_string(u.parts[ui2].row1) + ")";
           }
-          // A chunk of a Cost with swept ranges: its status at its dimensions, and why (a clamp, or outside).
+          // A chunk whose implementation stated its count: that count of the declared most. A chunk of a Cost with swept
+          // ranges: its status at its dimensions, and why (a clamp, or outside).
           if (p < u.passes.size()) {
             const PassSite& s = u.passes[p];
+            if (s.kind == PassSite::Kind::Work && s.stated && s.work < works.size() && s.tmpl < works[s.work].cuts.size())
+              o += " dispatches " + std::to_string(*s.stated) + "/" + std::to_string(works[s.work].cuts[s.tmpl].dispatches);
             if (s.kind == PassSite::Kind::Work && s.estimated && s.work < works.size() &&
                 s.tmpl < works[s.work].cuts.size() && !works[s.work].cuts[s.tmpl].swept.empty())
               o += std::string(" cost{") +

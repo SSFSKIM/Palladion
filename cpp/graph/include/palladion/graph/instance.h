@@ -298,7 +298,9 @@ struct InstanceContext {
   /// submission's commit cap (kCalibrationMaxCommits) beside neighbours it does not measure. In no key, hash or plan.
   std::function<bool(const Work&)> bracket_only;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
-  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches). It covers
+  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches), or, for a
+  /// chunk whose implementation stated its count (Executable::chunk_dispatches; PassSite::stated), other than that
+  /// count. It covers
   /// direct and indirect gpu::PassEncoder calls, not dispatches issued through the raw native() encoder. Off by
   /// default; it enters no key and no plan, and production counts nothing.
   bool count_dispatches = false;
@@ -346,21 +348,33 @@ struct PassCut {
     bool operator==(const Provisional&) const = default;
   };
   std::optional<Provisional> provisional;
-  /// Where a chunk sits against the swept ranges, from its charged columns at the declared dispatches: inside them
-  /// (each term below its minimum taken at the minimum), or outside, the first term above its maximum named by index
-  /// (as `swept`) with its column. Without ranges every chunk is inside.
+  /// The counts its implementation stated for the chunks the lowering chose (Executable::chunk_dispatches), one per
+  /// chunk by its range of the axis (ChunkQuery's), in the order they were asked; empty where none is stated (the
+  /// query unset, or none for every chunk), and a chunk with none is not here. A chunk's stated count replaces
+  /// `dispatches` in `at`, `fit` and `charged` (each takes it as `times`); `single`, and so the cut, keeps the declared.
+  struct Stated {
+    std::uint64_t begin = 0, end = 0;
+    std::uint32_t dispatches = 1;
+    bool operator==(const Stated&) const = default;
+  };
+  std::vector<Stated> stated;
+  /// Where a chunk sits against the swept ranges, from its charged columns at the declared dispatches (or its stated
+  /// count): inside them (each term below its minimum taken at the minimum), or outside, the first term above its
+  /// maximum named by index (as `swept`) with its column. Without ranges every chunk is inside.
   struct Fit {
     bool outside = false;
     std::uint32_t term = 0;   // outside: the term above its maximum
     std::uint64_t value = 0;  // outside: its column
     std::vector<std::pair<std::uint32_t, std::uint64_t>> clamped;  // inside: each term below its minimum, its column
   };
-  Fit fit(std::uint64_t units) const;
+  /// `times`: the chunk's stated count (none: the declared `dispatches`), its fixed column.
+  Fit fit(std::uint64_t units, std::optional<std::uint32_t> times = std::nullopt) const;
   /// A chunk of `units` units of its axis, every dispatch of its record call: the fixed term and each per-dispatch
-  /// count `dispatches` times, the unit and other count terms once (saturating), each ranged term below its minimum at
-  /// its minimum; outside the ranges (fit) the larger of that and the provisional figure. What the site's estimate,
-  /// and every total built from it, holds. Never decreasing in `units`.
-  std::uint64_t at(std::uint64_t units) const;
+  /// count `dispatches` times (or `times`, the chunk's stated count), the unit and other count terms once
+  /// (saturating), each ranged term below its minimum at its minimum; outside the ranges (fit, at the same count) the
+  /// larger of that and the provisional figure. What the site's estimate, and every total built from it, holds. Never
+  /// decreasing in `units`.
+  std::uint64_t at(std::uint64_t units, std::optional<std::uint32_t> times = std::nullopt) const;
   /// The worst single dispatch of that chunk: the fixed term and each per-dispatch count once, with the unit and other
   /// count terms (saturating), priced as `at` prices the chunk. What dispatch_ns holds, and a DispatchBound refusal
   /// names.
@@ -416,6 +430,10 @@ struct PassSite {
   /// The units of its axis its estimate is taken at (PassCut::at): its rectangle's rows, its chunk's extent, or 1 with
   /// no axis; 0 where not `estimated`. In no key, print or plan.
   std::uint64_t units = 0;
+  /// The dispatches its implementation stated for this chunk (Executable::chunk_dispatches; PassCut::stated), which
+  /// its estimate charges in place of the declared Cost::dispatches; none where none is stated. The instance's print
+  /// shows it as `dispatches k/D`; it enters what the estimate enters, and nothing else.
+  std::optional<std::uint32_t> stated;
   /// Its estimate's status, where `estimated`: its Cost's provenance (Cost::Provenance), except Provisional for a
   /// chunk of a Calibrated Cost outside its swept ranges (PassCut::fit). What case (f)'s print says of the figure. In no
   /// key, print or plan.
