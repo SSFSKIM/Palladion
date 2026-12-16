@@ -64,6 +64,8 @@ def _refusal(e: BaseException) -> bool:
 
     if getattr(e, "no_fallback", None):
         return False
+    # A diagnostic first: a named refusal may keep TypeError or ValueError as a second base
+    # for older `except`s (B3's SuccessionClockRefused, NeverOnScreen), and is still a refusal.
     return isinstance(e, (DiagnosticError, NotImplementedError)) or bool(getattr(e, "clock_only", False))
 
 

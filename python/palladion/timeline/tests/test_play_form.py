@@ -370,6 +370,27 @@ def test_a_fault_on_manims_clock_surfaces_and_is_not_rebuilt(monkeypatch):
     assert s.frame_clock == "manim"
 
 
+@pytest.mark.parametrize("builtin", [TypeError, ValueError])
+def test_a_named_refusal_with_a_builtin_second_base_falls_back_where_the_bare_builtin_surfaces(monkeypatch, builtin):
+    """A diagnostic class that keeps TypeError or ValueError as its second base, for older
+    `except`s (B3's SuccessionClockRefused, NeverOnScreen), is the SDK's refusal: it falls
+    back; the bare builtin, a possible fault, still surfaces."""
+    Named = type("Named", (DiagnosticError, builtin), {})
+    want = _played(frame_clock="exact").to_wire()
+    with monkeypatch.context() as m:
+        _refusing(m, lambda: Named("MANIM_FORM_UNSUPPORTED", "a shape Manim's clock refuses"))
+        s = _played()
+        with pytest.warns(FrameClockWarning):
+            got = s.to_wire()
+    assert got == want and s.frame_clock == "exact"
+    with monkeypatch.context() as m:
+        _refusing(m, lambda: builtin("a fault"))
+        s = _played()
+        with pytest.raises(builtin, match="a fault"):
+            s.to_wire()
+    assert s.frame_clock == "manim"
+
+
 def test_a_no_fallback_refusal_stands_on_manims_clock(monkeypatch):
     from palladion.timeline.clock_fallback import no_fallback
 
