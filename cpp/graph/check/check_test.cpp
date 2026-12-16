@@ -749,7 +749,7 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
     if (td_->pending().size() == 3) {
       const auto written = read_calibration_artifact(path);
       sealed_at_pair = written && written->points.size() == planned_points(cfg) &&
-                       written->status.state == CalibrationState::Refused;  // a trace can never pass
+                       !written->sweep_verdict_digest.empty() && written->status.state == CalibrationState::Pending;
     }
     td_->completeAll();
   };
@@ -763,8 +763,11 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   }
   if (GetParam() == gpu::DeviceClass::AppleTile) EXPECT_TRUE(sealed_at_pair);
   std::string e;
+  // Only the wrapper's quiet after-read exposes the verdict. A trace never passes.
+  ASSERT_TRUE(clear_calibration_guard(path, false, &e)) << e;
   const std::optional<CalibrationArtifact> a = read_calibration_artifact(path, &e);
   ASSERT_TRUE(a) << e;
+  EXPECT_EQ(a->status.state, CalibrationState::Refused);
   ASSERT_EQ(a->points.size(), r.points.size());
   for (std::size_t i = 0; i < r.points.size(); ++i) {
     EXPECT_EQ(a->points[i].samples_ns, r.points[i].samples_ns);
