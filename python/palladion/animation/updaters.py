@@ -2673,7 +2673,7 @@ def _admit(compiler, handles) -> _Admission | None:
             raise _inadmissible(4, u.who(), u.unclassified)
         _refuse_reads(u, follows, near)
         u.stateful = _takes_dt(u.fn) or _reads_own(u.trace)
-        held, unread = _held_by(compiler, u.h)
+        held, unread = _held_by(compiler, u.h, [u.fn])
         if u.stateful and held:
             it = held[0]
             why = "it takes dt" if _takes_dt(u.fn) else "it reads a property it writes"
@@ -3298,12 +3298,19 @@ def _reads_own(t: Trace, only: Write | None = None) -> bool:
     return False
 
 
-def _held_by(compiler, h) -> tuple:
+def _held_by(compiler, h, fns=None) -> tuple:
     """`(holders, unread)`: every item of the scene that suspends a node of `h`'s family, by
     V3's read (`suspenders`) or the structural walk (`_walked`), no window and no length;
     and those the walk finds that no item V3's read names covers: the item, one around it,
     or one inside it that the tree proves to start and end with it (a shorter one leaves the
-    rest of the item's hold unread)."""
+    rest of the item's hold unread).
+
+    Under Manim's frame clock, with `fns` (`h`'s updaters being read), only the items not
+    proved to lie outside every window over which one of `fns` is attached to `h`
+    (`_attached_windows`): there the calls are the release's, executed (`calls`), so a play
+    before an attachment or after a removal leaves the updater's value in force to the next
+    writer, and the next writer's to the updater (the frame-clock lift's rule for an updater
+    item beside the plays over its span)."""
     nodes = [x.node for x in h.get_family() if getattr(x, "node", None) is not None]
     read = list({id(s): s for n in nodes for s, _ in suspenders(compiler, n)}.values())
     walk = _walked(compiler)
@@ -3318,7 +3325,22 @@ def _held_by(compiler, h) -> tuple:
 
     unread = [it for it in walked if id(it) not in covered
               and not any(id(x) in covered and spans(x, it) for x in _inside(it))]
-    return list({id(x): x for x in read + walked}.values()), unread
+    held = list({id(x): x for x in read + walked}.values())
+    if fns is not None and compiler.frame_clock == "manim":
+        clock = clock or _Clock(compiler)
+        windows = _attached_windows(compiler, clock, h, fns)
+        held = [it for it in held if any(not clock.disjoint(it, None, a, b) for a, b in windows)]
+        unread = [it for it in unread if any(not clock.disjoint(it, None, a, b) for a, b in windows)]
+    return held, unread
+
+
+def _attached_windows(compiler, clock, h, fns) -> list:
+    """`(start, end)` of each span over which one of `fns` is attached to `h` and not suspended
+    (`schedule._windows`), Manim's frame clock's placement of the items (`schedule._timed`)."""
+    from .schedule import _timed, _windows
+
+    timed = _timed(clock, [h], True).get(id(h), [])
+    return [(a, b) for _, fn, a, b, _, _ in _windows(clock, timed) if any(fn == f for f in fns)]
 
 
 def _inside(it) -> list:
@@ -3574,7 +3596,7 @@ def _admit_together(compiler, clock: _Clock, segmented: list, admission, dt: flo
                                             "with it, which it does not write traced alone, as it was admitted")
             stateful = frozenset(k for k, w in plain.writes.items() if len(fns) > 1 and _reads_own(plain, w))
             if stateful:
-                held = _held_by(compiler, h)[0]
+                held = _held_by(compiler, h, fns)[0]
                 if held:
                     w = plain.writes[next(iter(stateful))]
                     fn = w.origin or fns[0]
