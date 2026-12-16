@@ -1,0 +1,57 @@
+"""Reproduce the published development scores and quality summaries from compact evidence."""
+import gzip
+import hashlib
+import json
+import math
+from pathlib import Path
+
+import pytest
+
+from perf.c11 import evidence, transfer30
+
+
+@pytest.mark.parametrize("name", ["recap", "physics", "cube_shell"])
+def test_mirrors_and_per_position_quality_reproduce_the_record(name):
+    root = Path(__file__).with_name("screen30")
+    record = json.loads((root/f"{name}.json").read_bytes())
+    raw = (root/f"{name}.frames.json.gz").read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == record["frame_metrics_sha256"]
+    target = transfer30.panel()[name]
+    assert target["input_sha256"] == record["case"]["input_sha256"]
+    assert record["score"]["forecast_sha256"] == transfer30.FROZEN
+    takes = record["takes"]
+    assert [r["index"] for r in takes] == list(range(8))
+    for i in (0, 4):
+        a, b, c, d = [r["arm"] for r in takes[i:i+4]]
+        assert a == d and b == c and a != b
+    control, candidate = ([dict(r, case=record["case"], link_mode="fixed")
+                           for r in takes if r["arm"] == policy] for policy in ("redraw", "write-cache"))
+    assert len(control) == len(candidate) == 4
+    for label, phase, metric in [
+            ("original", 0, lambda r: r["first_ns"]),
+            ("edit", 1, lambda r: r["wall_ns"]),
+            ("both", None, lambda r: r["first_ns"] + r["wall_ns"])]:
+        estimate = evidence._estimate(control, candidate, metric)
+        assert transfer30._price(estimate, target, phase) == record["score"][label]
+
+    versions = json.loads(gzip.decompress(raw))
+    assert versions.keys() == {"first", "edit"}
+    expected = [record["versions"][k]["clip"]["review_clip_sha256"] for k in ("first", "edit")]
+    assert all(take["file_sha256"] == expected for take in takes)
+    assert record["verification"]["file_sha256"] == expected[0]
+    for key, frames in versions.items():
+        version = record["versions"][key]
+        assert len(frames) == target["frames"] == version["clip"]["committed"]
+        q = [f["quality"] for f in frames]
+        held = [x for x in q if x["source_held"]]
+        assert len(held) == version["source_holds"]
+        assert sum(any(x["residual_delta_rms"]) for x in held) == version["held_drift"]
+        for i, plane in enumerate("YUV"):
+            db = [f["plane_psnr_db"][i] for f in frames if f["plane_psnr_db"][i] is not None]
+            power = sum(10**(-v/10) for v in db) / len(frames)
+            summary = version["planes"][plane]
+            assert -10*math.log10(power) == pytest.approx(summary["pooled_db"])
+            assert max(x["peak_code"][i] for x in q) == summary["peak_code"]
+            delta = [x["residual_delta_rms"][i] for x in q[1:]]
+            rms = math.sqrt(sum(v*v for v in delta) / len(delta))
+            assert rms == pytest.approx(version["temporal_planes"][plane]["rms"])

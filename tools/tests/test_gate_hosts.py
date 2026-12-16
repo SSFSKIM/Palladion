@@ -294,12 +294,15 @@ def test_a_timed_node_never_goes_to_the_standby_unless_it_is_named(world, tmp_pa
     r, s, _ = run(world, tmp_path, "gpu-test", "measure", "--host", "g")
     assert {n["status"] for n in s["nodes"]} == {"lost"}, r.stdout + r.stderr
     assert s["picks"][0]["how"] == "timed" and ssh_calls(machines, "pref") == []
-    # named outright, the standby takes a timed node (a series of its own); an `others` machine never does
+    # an `others` machine never takes a timed node, even named; the standby does when named outright
+    r, s, _ = run(world, tmp_path, "measure", "--host", "g", "--machine", "g=side", run_dir="run3")
+    assert r.returncode != 0 and s is None and "side takes no timed node" in r.stderr, r.stderr
+    if os.nice(0) > 0:
+        pytest.skip("measure is timed, and a niced gate fails a timed job by design; the gate's unit job "
+                    "runs it un-niced")
     r, s, _ = run(world, tmp_path, "measure", "--host", "g", "--machine", "g=pref", run_dir="run2")
     assert r.returncode == 0 and {(n["status"], n["machine"]) for n in s["nodes"]} == {("pass", "pref")}, \
         r.stdout + r.stderr
-    r, s, _ = run(world, tmp_path, "measure", "--host", "g", "--machine", "g=side", run_dir="run3")
-    assert r.returncode != 0 and s is None and "side takes no timed node" in r.stderr, r.stderr
 
 
 def test_a_resume_after_both_were_lost_contacts_the_machine_again(world, tmp_path):
