@@ -646,3 +646,58 @@ needs 26,873,856. Full edited re-encodes at these grids are 2,476,542,
 2,472,744). Joined payloads equal all 18 re-encoded packets at each
 grid. The comparison needs the same grid on both arms and the full
 cold job; the control with no spatial reuse must remain competitive.
+
+### Measurement boundary for the spatial arm
+
+A future spatial-6 comparison needs a **separate** receipt, not
+`lossless.py`'s full-frame pipe invariant loosened for all policies.
+Keep stock redraw and selected-6 at normal settings for the product
+decision. Also match grid, CRC, keyframes and threads across controls
+to isolate reuse. Each arm gets its own seed, edit, process lifetime
+and output root; report cold, edit and paired total through drained,
+closed publication. Charge selection, re-expansion, staging, rereads,
+verification required for publication, padding, codec work, failed
+attempts and remux. After all takes, check both decoded files and
+independent parts against fresh.
+
+In the fixture, out of 1,800 slice-positions, 1,488 payloads were
+retained, 312 replaced, 324 passed as raw atlas and **1,800** entered
+the padded codec. Record these separately alongside actual new
+readback, raw source decode, compressed I/O including rereads,
+retained and new packet bytes, file sizes and peak workspace.
+Use the four-quadrant loss with matched controls and an all-slices
+edit at the fixed 10×10 grid, charging any fallback.
+
+### Does short-tail compaction need stationary capture?
+
+No. On #490's unmodified fresh raster, substitute just the short-tail
+module in a private test registry. Separate the uninstrumented kernel
+from the diagnostic shader with its eight additional report words.
+The original graph allocation and stream byte count are checked for
+the plain kernel. Measure only the small 320×180 diagnostic, not
+hardware cycles. 1,548 bytes of group memory after recycling each
+gathered link slot for its original lane's draw ID.
+
+| Eight fresh views | 9–32 tickets | Fold visits (serial → compact) | Compare slots (serial → compact) | Group barriers (serial → compact) |
+|---|---:|---:|---:|---:|
+| f17, fixed camera | 67,528 | 4,156,872 → 1,066,779 | 35,712,640 → 3,162,830 | 3,682,084 → 476,244 |
+| f51, moving camera | 64,312 | 4,501,940 → 1,160,050 | 40,176,000 → 3,736,320 | 3,699,356 → 484,453 |
+| f83, fixed camera | 53,080 | 3,947,128 → 1,034,858 | 34,945,920 → 3,524,147 | 3,109,100 → 415,332 |
+
+The serial f83 overflowed the previous test provision of 512 medium
+tickets (already 864 at step zero). Use 1,024 in every comparison arm,
+not a larger production floor. All three shots have identical work
+counts with granted links/stored views or requested links/recycled
+views. No fully covered stack in this bucket on any of them.
+
+At `51bbf97e6`, validated software Vulkan, `ViewSoftware.FreshShortTail`
+and `ViewSoftware.ShortTailBounds`, release trace and independent review
+passed. Plain and instrumented match the original linear words, RGBA
+and picks. On the 32-layer quarter-pixel strip only sample zero hits:
+all 14 opening picks are entity 27 and slots fall 13,440 → 3,360.
+On full coverage all 182 short tickets at 17, 31 and 32 layers issue
+174,720 pair slots in either kernel. The boundary controls use stored
+views: they have a single distinct pose, not the eight needed by the
+recycled-view test harness. No speed claim. Advance the uninstrumented
+fresh kernel **independently** of stationary reuse if matched native
+whole-frame timing is available; keep serial as the control.
