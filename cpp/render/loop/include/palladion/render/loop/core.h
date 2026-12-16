@@ -102,6 +102,9 @@ enum class Mutation : std::uint8_t {
   DisplacedGrowerWaits,      // a growth wait outlives its attempt's place as the winner             -> progress
   ReadmitWithoutCover,       // a position that lost to the winner is readmitted without the cover   -> progress
   CoverWaitLatched,          // ... its deferral judged again only when the winner's attempt changes -> cover-wait
+  // The medium read's fixes to the rule, reverted (worlds cover-same-stream, cover-child-limited):
+  LostOnOwnStream,           // any frame of the winner's stream (its own, a later sibling's) is lost-evidence -> witness
+  LearnRootRoom,             // a refused bind's need learned from the root's room, not the limiting budget -> cover-need
 };
 const char* name(Mutation);
 
@@ -534,7 +537,8 @@ class Core {
   // still to take (units not admitted at their instantiated size, growths not granted); with no round yet, its capacity
   // table entry, else its stream's last round. None only when neither exists (a first frame of a new shape); 0 with no
   // winner.
-  std::optional<std::uint64_t> winnerNextNeed() const;
+  // `at`, when given, is set to the position the forecast is for (stream index, position).
+  std::optional<std::uint64_t> winnerNextNeed(std::pair<std::uint32_t, std::uint32_t>* at = nullptr) const;
   // Attempts the cover rule defers whose deferral no longer holds (the room covers both, it is the winner, or its
   // position no longer lost): none, ever, after a step (the model's cover-wait check: no waiter sleeps past its end).
   std::vector<AttemptId> staleCoverDeferrals() const;
@@ -564,6 +568,10 @@ class Core {
     std::uint64_t bindParksAdmit = 0, bindParksGrow = 0, parkUnwinds = 0, reserveUnwinds = 0;
     std::uint64_t revokedForEdit = 0;  // attempts the cover revoked for an edit winner's wait
     std::uint64_t coverDeferrals = 0;  // readmissions the cover rule deferred (JobCounts::coverDeferrals, all jobs)
+    // How the cover rule's deferrals ended: the room returned (winner and its forecast unchanged), the winner's
+    // forecast changed, the winner changed (or the waiter became it); and deferrals of a re-ask after a Wait answer.
+    std::uint64_t coverEndsRoom = 0, coverEndsNeed = 0, coverEndsWinner = 0, coverReasks = 0;
+    std::uint64_t coverNeedsAbove = 0;  // a refused bind's learned need above its budget's limit: stays zero
     std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
     std::uint64_t conservativeYields = 0;  // a conservative master revoked for an edit's head (S5 under the baseline)
     std::uint64_t selfUnwinds = 0;         // the pool fallback's winner, its own partial set the only holder, unwound  // refused binds; those that waited; their wakes  // the edit reserve's limit changes
@@ -627,6 +635,10 @@ class Core {
     bool coverDeferred = false;   // the cover rule defers its readmission now (judged again at every pump)
     bool coverCounted = false;    // its deferral counted (once an attempt)
     AttemptId coverLatch = 0;     // the winner's attempt when it was deferred (the CoverWaitLatched mutant's latch)
+    std::uint64_t coverNeedSeen = 0;  // the winner's forecast then, plus one (0: unknown)
+    bool coverWaiting = false;    // deferred since its last pass (how the deferral ends is counted once)
+    bool coverAsked = false;      // asked for admission while its position was lost (a Wait's re-ask is judged again)
+    bool coverReasked = false;    // such a re-ask deferred (counted once)
     std::uint32_t leases = 0;     // effects in flight (S4)
     std::uint32_t retries = 0;
     Req req = 0;                  // the Instantiate or Retry outstanding

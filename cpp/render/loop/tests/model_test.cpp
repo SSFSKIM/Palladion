@@ -187,11 +187,13 @@ WorldConfig world(std::string name, std::uint64_t frameLimit) {
 // edit-parks-behind-master's budget is its whole space (3.33 million transitions): it takes a discarded hold only there;
 // so is empty-after-refusal's (354 thousand), and edit-reserve/none/2's is its release run's bound (a million): below
 // those, walks included, they miss a dropped schedule (empty-after-refusal) or a discarded hold (edit-reserve/none/2).
+// cover-same-stream's refused bind lies past a million transitions depth first; 3,000 walks reach it.
 // Keyed by the world's name up to its first " (".
 void coverageBudget(WorldConfig& w) {
   static const std::map<std::string, std::pair<std::uint64_t, std::uint32_t>> budgets = {
       {"bind-block-ends-with-the-edit", {100'000, 0}},
       {"carried-arena-order/4", {100'000, 0}},
+      {"cover-same-stream", {0, 3'000}},
       {"cross-instance-reader/before-bind", {300'000, 0}},
       {"cross-instance-reader/after-bind", {300'000, 0}},
       {"cross-instance-reader/after-submit", {300'000, 0}},
@@ -1995,6 +1997,70 @@ TEST(Mutant, ReadmitWithoutCover) {
   expectRed(bindRefusedWaits(false), Mutation::ReadmitWithoutCover, "progress");
 }
 TEST(Mutant, CoverWaitLatched) { expectRed(bindRefusedWaits(false), Mutation::CoverWaitLatched, "cover-wait"); }
+
+// cover-same-stream (the medium read of the cover rule, its first finding): a position of the winner's own stream
+// refused at bind while the head holds nothing. The head (position 0) and position 1 both read K; whichever claims it
+// produces it, and the head, waiting on position 1's admitted claim, has no round of its own. Position 1's record-time
+// charge of two meets job 2's frame in a budget of four and is refused: the room was not the winner's (its stream's
+// frames at or before the head, or its asks), so the refusal is no loss and no readmission of it is deferred. The
+// revert that counts the refused attempt's own frames as the winner's (lost-on-own-stream) defers it. Bounded: the
+// world does not close in minutes; the revert defers past a million transitions, so it runs at four.
+WorldConfig coverSameStream() {
+  WorldConfig w = world("cover-same-stream (bounded by design)", 4);
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 4'000'000);
+  JobPlan j = job(1, 2, 1, 0, 2);
+  j.positions[0].reads = {kK};
+  j.positions[1].reads = {kK};
+  j.positions[1].frame.bindCharge = 2;
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  w.jobs.push_back(job(2, 1, 1));
+  return w;
+}
+TEST(Review4, CoverSameStream) {
+  const Result r = run(coverSameStream());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.bindRefusals, 0u);
+  EXPECT_EQ(r.witness.coverDeferrals, 0u) << "a refusal the winner's room did not cause was taken for a loss";
+  if (coverageRun()) return;
+  WorldConfig m = coverSameStream();
+  m.core.mutation = Mutation::LostOnOwnStream;
+  m.name += "/lost-on-own-stream";
+  const Result rm = explore(m);
+  ASSERT_TRUE(rm.ok) << rm.violation;
+  std::printf("[mutant] %-48s -> witness: cover deferrals %llu\n", m.name.c_str(),
+              (unsigned long long)rm.witness.coverDeferrals);
+  EXPECT_GT(rm.witness.coverDeferrals, 0u) << "the revert of the read's first finding went unseen";
+}
+
+// cover-child-limited (the medium read of the cover rule, its third finding): a master frame refused at bind by the
+// master class's child (a standing reserve: limit six, child four) while the root has room. Its learned need is its
+// frame's charge, the child's room then and one (three), never above the child's limit (the cover-need check), so the
+// room the winner's release returns readmits it while the winner lives. The revert that learns from the root's room
+// (learn-root-room) learns five, above the child's four: the check turns red.
+WorldConfig coverChildLimited() {
+  WorldConfig w = world("cover-child-limited", 6);
+  w.core.reserveForm = ReserveForm::Standing;
+  w.core.reserveBytes = 2;
+  w.jobs.push_back(job(1, 1, 2));
+  JobPlan e = job(2, 1, 1);
+  e.positions[0].frame.bindCharge = 2;
+  w.jobs.push_back(e);
+  return w;
+}
+TEST(Review4, CoverChildLimited) {
+  const Result r = run(coverChildLimited());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.bindRefusals, 0u);
+  EXPECT_GT(r.witness.coverDeferrals, 0u);
+  EXPECT_GT(r.witness.coverEndsRoom, 0u) << "no deferral ended by the room while the winner lived";
+  EXPECT_GT(r.witness.coverEndsNeed, 0u) << "no deferral ended by a change of the winner's forecast";
+}
+TEST(Mutant, LearnRootRoom) { expectRed(coverChildLimited(), Mutation::LearnRootRoom, "cover-need"); }
+
 TEST(Mutant, BindCountsTowardRetry) {
   if (coverageRun()) GTEST_SKIP() << "mutants are the release run's: they check the checker, not memory";
   // Under the cover rule a position is refused at bind at most once here, inside a retry bound of one: with no retries

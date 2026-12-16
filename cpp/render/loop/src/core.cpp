@@ -54,6 +54,8 @@ const char* name(Mutation m) {
     case Mutation::StagingKeptAfterCarrier: return "staging-kept-after-carrier";
     case Mutation::CoverOwnRangesOnly: return "cover-own-ranges-only";
     case Mutation::ReadmitWithoutCover: return "readmit-without-cover";
+    case Mutation::LostOnOwnStream: return "lost-on-own-stream";
+    case Mutation::LearnRootRoom: return "learn-root-room";
     case Mutation::CoverWaitLatched: return "cover-wait-latched";
     case Mutation::DisplacedGrowerWaits: return "displaced-grower-waits";
   }
@@ -842,6 +844,7 @@ bool Core::residentCover(Attempt& w, std::uint64_t need) {
     if (covered >= need) break;
     Attempt* a = attempt(std::get<3>(v));
     covered += making(*a);
+    lostToWinner(*a);
     cause(*a, Cause::Revoked);
     kill(*a, Death::Revoked);
   }
@@ -1168,6 +1171,7 @@ void Core::onAdmitted(const Event& e) {
     u.wait = Unit::Wait::None;
     u.admitted = true;
     u.frame = e.frame;
+    streams_[a->stream].positions[a->pos].lostToWinner = false;  // readmitted: the cover rule's wait is over
     if (u.spec.publishes)
       for (const auto& [key, gen] : a->claims)
         if (key == *u.spec.publishes) {
@@ -1399,16 +1403,17 @@ void Core::lostToWinner(Attempt& a) {
       }
 }
 
-std::optional<std::uint64_t> Core::winnerNextNeed() const {
+std::optional<std::uint64_t> Core::winnerNextNeed(std::pair<std::uint32_t, std::uint32_t>* at) const {
   // What a round has still to take, at the loop's forecast: units not admitted, growths not granted.
   const auto remainder = [](const std::vector<Unit>& units) {
     std::uint64_t need = 0;
     for (const Unit& u : units)
-      if (!u.admitted || (!u.grownOk && !u.refusedDone)) need += u.spec.bytes;
+      if (!u.admitted || !u.grownOk) need += u.spec.bytes;  // a regrowth after a refusal counts while it drains
     return need;
   };
   const auto wh = winnerHead();
   if (!wh) return 0;
+  if (at) *at = {wh->first, wh->second};
   const Stream& st = streams_[wh->first];
   const Attempt* w = attempt(st.positions[wh->second].current);
   if (!w || w->death != Death::None || w->rounds.empty() || w->phase < Phase::Admitting) {
@@ -1425,6 +1430,7 @@ std::optional<std::uint64_t> Core::winnerNextNeed() const {
   const std::uint32_t next = wh->second + 1;
   if (next >= st.positions.size()) return 0;
   const Position& np = st.positions[next];
+  if (at) *at = {wh->first, next};
   if (const Attempt* n = attempt(np.current);
       n && n->death == Death::None && !n->rounds.empty() && n->phase >= Phase::Admitting)
     return remainder(n->rounds.back().units);
@@ -1434,8 +1440,11 @@ std::optional<std::uint64_t> Core::winnerNextNeed() const {
 }
 
 bool Core::coverMet(const Attempt& a) const {
-  const std::optional<std::uint64_t> wn = winnerNextNeed();
+  std::pair<std::uint32_t, std::uint32_t> at{~0u, ~0u};
+  const std::optional<std::uint64_t> wn = winnerNextNeed(&at);
   if (!wn) return false;  // the winner's forecast is not known yet: its instantiation re-evaluates
+  // The forecast may be its own position's (the winner's stream's next, a window over one): one need, not two.
+  const bool same = at.first == a.stream && at.second == a.pos;
   // Its own need: what its round has still to take, each unit at the larger of its forecast and what the position
   // learned it needed when it lost.
   const Position& p = streams_[a.stream].positions[a.pos];
@@ -1443,13 +1452,13 @@ bool Core::coverMet(const Attempt& a) const {
   if (!a.rounds.empty())
     for (std::uint32_t i = 0; i < a.rounds.back().units.size(); ++i) {
       const Unit& u = a.rounds.back().units[i];
-      if (u.admitted && (u.grownOk || u.refusedDone)) continue;
+      if (u.admitted && u.grownOk) continue;
       const auto ln = p.lostNeeds.find(i);
       own += std::max(u.spec.bytes, ln == p.lostNeeds.end() ? 0 : ln->second);
     }
   const std::uint64_t held = heldBytes();
   const std::uint64_t free = config_.frameLimit > held ? config_.frameLimit - held : 0;
-  if (free < own + *wn) return false;
+  if (free < (same ? std::max(own, *wn) : own + *wn)) return false;
   if (effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None) {
     // Both on the master class's child: its room must cover both there too (a winner off it needs none there).
     std::uint64_t childHeld = 0;
@@ -1458,7 +1467,7 @@ bool Core::coverMet(const Attempt& a) const {
     const Attempt* w = attempt(winnerAttempt());
     const std::uint64_t wc = w && effClass(*w) == Class::Master ? *wn : 0;
     const std::uint64_t room = masterLimit() > childHeld ? masterLimit() - childHeld : 0;
-    if (room < own + wc) return false;
+    if (room < (same ? std::max(own, wc) : own + wc)) return false;
   }
   return true;
 }
@@ -1823,21 +1832,45 @@ void Core::onRecorded(const Event& e) {
       // own), so it waits for it as for another holder's return, and is judged alone only against the restored limit.
       others |= u.onChild && reserveHeld_ && config_.reserveForm == ReserveForm::WhileLive;
       Position& p = streams_[a->stream].positions[a->pos];
-      // Refused while the winner held the room: frames its stream holds (its own, or its earlier positions' still
-      // returning), or an admission or growth the winner has asked for that the core has not yet seen answered (the
-      // layer may already have placed it). It lost to the winner (S4's cover rule).
+      // Refused while the winner held the room: frames held by the winner or by its stream's earlier positions (still
+      // returning), or an admission or growth the winner has asked for and not yet had answered (the layer may already
+      // have placed it). It lost to the winner (S4's cover rule).
       if (const auto wh = winnerHead(); wh && !(a->stream == wh->first && a->pos == wh->second)) {
         bool holds = false;
         for (const auto& [fid, f] : frames_)
-          if (const Attempt* o = attempt(f.att); o && o->stream == wh->first) holds = true;
+          if (const Attempt* o = attempt(f.att);
+              o && o->stream == wh->first &&
+              (config_.mutation == Mutation::LostOnOwnStream || (o->id != a->id && o->pos <= wh->second)))
+            holds = true;
+        bool growthWaits = false;
+        std::uint64_t asked = 0;  // the winner's asks the layer may already have placed: not room for the waiter
         if (const Attempt* w = attempt(winnerAttempt()); w && w->death == Death::None && !w->rounds.empty())
-          for (const Unit& x : w->rounds.back().units) holds |= x.wait != Unit::Wait::None;
+          for (const Unit& x : w->rounds.back().units)
+            if (x.wait == Unit::Wait::Admit || x.wait == Unit::Wait::Grow) holds = true, asked += x.spec.bytes;
+        for (const auto& [id, o] : attempts_)
+          for (const Unit& x : o.rounds.empty() ? std::vector<Unit>{} : o.rounds.back().units)
+            growthWaits |= x.wait == Unit::Wait::Grow || x.wait == Unit::Wait::GrowDone;
         if (holds) {
-          // Its own need, learned: the record needed more than its frame's charge and all the room free then.
-          const std::uint64_t held = heldBytes();
-          const std::uint64_t free = config_.frameLimit > held ? config_.frameLimit - held : 0;
+          // Its own need, learned: the record needed more than its frame's charge and the room free then on the budget
+          // that limits it (the master class's child for a master on it). A growth waiting refuses placements whatever
+          // the room (the layer's chain), so then only one more than its charge is learned.
+          std::uint64_t room = 0;
+          if (!growthWaits || config_.mutation == Mutation::LearnRootRoom) {
+            const std::uint64_t held = heldBytes() + asked;
+            room = config_.frameLimit > held ? config_.frameLimit - held : 0;
+            if (u.onChild && config_.mutation != Mutation::LearnRootRoom) {
+              std::uint64_t childHeld = asked;
+              for (const auto& [fid, f] : frames_)
+                if (f.child) childHeld += f.bytes;
+              room = std::min(room, masterLimit() > childHeld ? masterLimit() - childHeld : 0);
+            }
+          }
           std::uint64_t& n = p.lostNeeds[pd.unit];
-          n = std::max(n, frameCharged(u.frame) + free + 1);
+          n = std::max(n, frameCharged(u.frame) + room + 1);
+          // Learned on the budget that refused it, a need is never above that budget's limit: the winner held some of
+          // it (the model's cover-need check).
+          const std::uint64_t limit = u.onChild ? std::min(config_.frameLimit, masterLimit()) : config_.frameLimit;
+          if (n > limit) ++counters_.coverNeedsAbove;
           lostToWinner(*a);
         }
       }
@@ -2909,6 +2942,7 @@ bool Core::takeSurface(Attempt& a, bool winner) {
       }
   if (victim) {
     Attempt* v = attempt(victim);
+    lostToWinner(*v);
     cause(*v, Cause::Revoked);
     kill(*v, Death::Revoked);
     return false;
@@ -2990,15 +3024,28 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       // the room returning, the winner ending or its need changing ends the deferral at that step.
       Position& lp = streams_[a.stream].positions[a.pos];
       if (lp.lostToWinner && config_.mutation != Mutation::ReadmitWithoutCover) {
+        const std::optional<std::uint64_t> wn = winnerNextNeed();
+        const std::uint64_t needSeen = wn ? *wn + 1 : 0;
         if (!winner && !coverMet(a)) {
           a.coverDeferred = true;
-          a.coverLatch = winnerAttempt();
+          if (!a.coverWaiting) a.coverLatch = winnerAttempt(), a.coverNeedSeen = needSeen;
+          a.coverWaiting = true;
           if (!a.coverCounted) {
             a.coverCounted = true;
             ++jobs_.at(a.job).counts.coverDeferrals;
             ++counters_.coverDeferrals;
           }
+          if (a.coverAsked && !a.coverReasked) {
+            a.coverReasked = true;
+            ++counters_.coverReasks;
+          }
           return changed;
+        }
+        if (a.coverWaiting) {
+          a.coverWaiting = false;
+          if (winner || a.coverLatch != winnerAttempt()) ++counters_.coverEndsWinner;
+          else if (needSeen != a.coverNeedSeen) ++counters_.coverEndsNeed;
+          else ++counters_.coverEndsRoom;
         }
       }
       if (!winner) {
@@ -3012,7 +3059,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       }
       u.req = next();
       u.wait = Unit::Wait::Admit;
-      lp.lostToWinner = false;  // readmitted: the rule's wait is over
+      if (lp.lostToWinner) a.coverAsked = true;
       if (underEdit) ++counters_.masterAdmitsUnderEdit;
       ++(effClass(a) == Class::Edit ? counters_.editAdmits : counters_.masterAdmits);
       Effect x;
@@ -3529,6 +3576,7 @@ void Core::takeOver(Attempt& w, AttemptId victim) {
   for (const auto& [key, gen] : w.reads)
     if (claims_[key].gen == gen && claims_[key].producer == victim) keys.push_back(key);
   ++counters_.takeovers;
+  if (isWinner(w)) lostToWinner(*p);
   cause(*p, Cause::Revoked);
   kill(*p, Death::Revoked);  // abandons its unsubmitted claims and wakes `w` to re-resolve
   for (Key key : keys) {
@@ -3853,6 +3901,8 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
       std::uint64_t(a.reresolve) << 33 | std::uint64_t(a.holdsOutput) << 34 | std::uint64_t(a.surfaceBound) << 35 |
       std::uint64_t(a.sourcesLost) << 36 | std::uint64_t(a.coverDeferred) << 37 | std::uint64_t(a.coverCounted) << 38);
     h(a.coverLatch);
+    h(a.coverNeedSeen ^ (std::uint64_t(a.coverWaiting) | std::uint64_t(a.coverAsked) << 1 |
+                         std::uint64_t(a.coverReasked) << 2) << 56);
     h(a.retries);
     for (Key k : a.adopted) h(k ^ 0xad00000000ull);
     h(a.req);

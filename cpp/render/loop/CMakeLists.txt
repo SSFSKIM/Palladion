@@ -50,13 +50,19 @@ else()
   set(_pld_loop_shard_timeout 600)
   set(_pld_loop_shard_env)
 endif()
-# The model's two costliest worlds under ASan run as tests of their own, so no shard's wall time is the sum of both;
-# the shards run every other test (GTEST_FILTER's negative pattern), and the cover check proves each test runs once.
-set(_pld_loop_own_tests NamedCase.QueuedXStageYEarlyRoomRetired Classes.EditParksBehindMaster)
+# The model's two costliest worlds under ASan run as tests of their own, so no shard's wall time is the sum of both, and
+# so does cover-same-stream, the costliest in release (four million transitions, then as many under its revert: 91 s
+# on palladion-eng1 at 892042cbb under other users' load); the shards run every other test (GTEST_FILTER's negative
+# pattern), and the cover check proves each test runs once.
+set(_pld_loop_own_tests NamedCase.QueuedXStageYEarlyRoomRetired Classes.EditParksBehindMaster Review4.CoverSameStream)
 list(JOIN _pld_loop_own_tests ":" _pld_loop_own_filter)
 # Every model test runs the selection the cover check proves, and the model itself (no manifest-only run, no leftover
 # bound or manifest write from a hand run).
-set(_pld_loop_unset "PLD_LOOP_SHARD_MANIFEST=unset:;PLD_LOOP_MODEL_STATES=unset:;PLD_LOOP_MODEL_LONG=unset:;PLD_LOOP_MODEL_KINDS_WRITE=unset:")
+set(_pld_loop_unset "PLD_LOOP_SHARD_MANIFEST=unset:;PLD_LOOP_MODEL_STATES=unset:;PLD_LOOP_MODEL_LONG=unset:;PLD_LOOP_MODEL_KINDS_WRITE=unset:;PLD_LOOP_MODEL_COVERAGE_STATES=unset:;PLD_LOOP_MODEL_COVERAGE_WALKS=unset:")
+if(NOT PALLADION_SANITIZE)
+  # Release explores exhaustively: a coverage switch left from a hand run must not turn it into a budget.
+  string(APPEND _pld_loop_unset ";PLD_LOOP_MODEL_COVERAGE=unset:")
+endif()
 math(EXPR _pld_loop_last_shard "${_pld_loop_model_shards} - 1")
 foreach(i RANGE ${_pld_loop_last_shard})
   add_test(NAME pld_loop_model_test_shard_${i} COMMAND pld_loop_model_test)

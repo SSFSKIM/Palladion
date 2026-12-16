@@ -1904,6 +1904,11 @@ void World::apply(Core& core, const Action& a) {
     witness_.revokedForEdit = std::max(witness_.revokedForEdit, c.revokedForEdit);
   }
   witness_.coverDeferrals = std::max(witness_.coverDeferrals, c.coverDeferrals);
+  witness_.coverEndsRoom = std::max(witness_.coverEndsRoom, c.coverEndsRoom);
+  witness_.coverEndsNeed = std::max(witness_.coverEndsNeed, c.coverEndsNeed);
+  witness_.coverEndsWinner = std::max(witness_.coverEndsWinner, c.coverEndsWinner);
+  witness_.coverReasks = std::max(witness_.coverReasks, c.coverReasks);
+  witness_.coverNeedsAbove = std::max(witness_.coverNeedsAbove, c.coverNeedsAbove);
   witness_.maxLive = std::max<std::uint64_t>(witness_.maxLive, core.liveAttempts());
   for (const auto& [kg, p] : products)
     if (doneFaulted.count(p.by) && !p.tainted)
@@ -1923,6 +1928,11 @@ void World::apply(Core& core, const Action& a) {
 std::string World::coverCheck(const Core& core) const {
   const std::vector<std::uint64_t> needs = core.winnerRoomNeeds();
   if (needs.empty()) return {};
+  // An answer the layer has already posted (a growth served, a room waiter called) and the core not yet processed: the
+  // wait is not stranded, whatever the layer's frames show meanwhile (a growth served from a release the core has not
+  // seen either).
+  for (const Event& e : events)
+    if (e.kind == Event::Kind::GrowDone || e.kind == Event::Kind::Room) return {};
   const AttemptId w = core.winnerAttempt();
   const auto inFlight = [&](AttemptId att) {
     if (core.attemptDead(att)) return true;
@@ -1998,6 +2008,8 @@ std::string World::check(const Core& core) const {
     return "park: attempt " + std::to_string(h.front()) + " is parked behind a refused bind holding a frame";
   // S4's cover rule: a readmission it defers is judged again at every step, so none sleeps past the room covering both
   // needs, its becoming the winner, or the winner ending or its need changing.
+  if (core.counters().coverNeedsAbove)
+    return "cover-need: a refused bind's learned need is above the limit of the budget that refused it";
   if (const std::vector<AttemptId> d = core.staleCoverDeferrals(); !d.empty())
     return "cover-wait: attempt " + std::to_string(d.front()) + " is deferred by the cover rule past its end";
   // Progress inside a run: every attempt id is new, so a cycle of attempts that makes no progress never revisits a
