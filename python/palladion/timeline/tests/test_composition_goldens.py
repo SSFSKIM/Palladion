@@ -154,32 +154,59 @@ def test_a_successions_members_on_one_object_equal_manims_state_at_every_frame(c
 UPDATED = [c for c in GOLDEN["cases"] if c["kind"] == "updated"]
 
 
-@pytest.mark.parametrize("case", UPDATED, ids=[c["name"] for c in UPDATED])
+def _manims_animate(case) -> bool:
+    """A row of Manim's own `.animate` (`Animate` in its program), whose target is made at its line."""
+    return any(len(st) > 2 and st[0] == "new" and st[2] == "Animate" for st in case["steps"])
+
+
+def _copies_boundary() -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec("palladion.animation.copies") is not None
+
+
+def _updated(case):
+    if _manims_animate(case) and case.get("refuses") and not _copies_boundary():
+        return pytest.param(case, marks=pytest.mark.xfail(
+            strict=True, reason="no copies boundary here: this build draws ApplyMethod's freeze, where Manim's "
+                                ".animate keeps the follower's copy on the lead"))
+    return case
+
+
+@pytest.mark.parametrize("case", [_updated(c) for c in UPDATED], ids=[c["name"] for c in UPDATED])
 def test_a_followed_object_is_suspended_where_manims_updaters_are(case) -> None:
     """Manim suspends a mobject's updaters from its animation's begin to its finish: an
     AnimationGroup's members finish at the group's end, a Succession's at each hand-off."""
     from .test_animate import Played
 
-    objs = PROGRAMS.run(case["steps"], namespace(), Color, lambda step, v: None)
-    group = objs[case["play"]]
-    f, lead = objs["f"], objs["lead"]
-    s = TL.Scene(fps=case["fps"])
-    s.add(f, lead)
-    s.timeline = group
+    def made():
+        objs = PROGRAMS.run(case["steps"], namespace(), Color, lambda step, v: None)
+        group, f, lead = objs[case["play"]], objs["f"], objs["lead"]
+        s = TL.Scene(fps=case["fps"])
+        s.add(f, lead)
+        s.timeline = group
+        return group, f, lead, s
+
+    group, f, lead, s = made()
     if case.get("refuses"):
-        # The SDK refuses this case by name (the golden's `refuses`), so no frame is compared:
-        # its `mob.animate` is Manim's own `.animate`, whose copy of f follows the lead while
-        # f's play runs (the golden's row is ApplyMethod's, which freezes f: the generator's
-        # REFUSES). Where the refusal is not yet raised, this build draws ApplyMethod's freeze.
+        # The SDK refuses this row's play by name (the golden's `refuses`): its `mob.animate` is
+        # either Manim form. Where it is refused, an ApplyMethod row (the release freezes f: its
+        # copies are made once the group has suspended it) is drawn by the remedy, f suspended
+        # around the play; a row of Manim's own `.animate` (its copy follows the lead) is drawn
+        # by nothing here, and compares nothing. Where the refusal is not raised (no copies
+        # boundary), the play builds ApplyMethod's freeze, compared as it stands.
+        from palladion import ResumeUpdating, SuspendUpdating
         from palladion.ir.diagnostics import DiagnosticError
 
         try:
             s.to_wire()
         except DiagnosticError as e:
             assert e.code == case["refuses"], str(e)
-            return
-        pytest.xfail(f"{case['refuses']} is not raised here yet: this build freezes f, as Manim's ApplyMethod "
-                     "does, where Manim's .animate keeps it on the lead")
+            if _manims_animate(case):
+                return
+            s.timeline = TL.Sequential(SuspendUpdating(f), group, ResumeUpdating(f))
+        else:
+            group, f, lead, s = made()  # built: compared below from a scene not yet handed over
     n = case["frames"]
     if isinstance(group, TL.Succession):
         keys = []
@@ -196,24 +223,3 @@ def test_a_followed_object_is_suspended_where_manims_updaters_are(case) -> None:
     got = np.array([pl.points(f, k) for k in range(n + 1)])
     np.testing.assert_allclose(got, expected, rtol=0, atol=1e-12, err_msg=case["name"])
 
-
-def test_the_coverage_rows_remedy_for_a_followers_applymethod_builds_and_draws_its_freeze() -> None:
-    """The ApplyMethod row's form: a follower's `.animate` inside an AnimationGroup, its updating
-    suspended around the group, builds and draws what Manim's ApplyMethod draws there (the
-    golden's row): f frozen through the group, then on the lead once it resumes."""
-    from palladion import ResumeUpdating, SuspendUpdating
-
-    from .test_animate import Played
-
-    (case,) = [c for c in UPDATED if c["name"] == "an AnimationGroup freezes a followed object until the group's end"]
-    objs = PROGRAMS.run(case["steps"], namespace(), Color, lambda step, v: None)
-    group, f, lead = objs[case["play"]], objs["f"], objs["lead"]
-    s = TL.Scene(fps=case["fps"])
-    s.add(f, lead)
-    group.key = "g"
-    s.timeline = TL.Sequential(SuspendUpdating(f), group, ResumeUpdating(f))
-    n = case["frames"]
-    pl = Played(s, "g").watch(f, lead)
-    pl.spans = {pl.model.labels.index("g"): (0, n)}
-    got = np.array([pl.points(f, k) for k in range(n + 1)])
-    np.testing.assert_allclose(got, decode(case["results"]), rtol=0, atol=1e-12)
