@@ -58,3 +58,30 @@ A byte-addressed reader replacing RGBA8Unorm must match the conversion it replac
 * RGB8 in row order (45,116,103), (166,147,28), (165,180,171), (19,220,122), normalized by division: Cb=108 for sequential addition and 109 for (a+c)+(b+d), each followed by multiplication by 0.25 and the same matrix.
 
 These distinguish arithmetic paths; they do not predict a native sampler's rounding. Compare each `shaders/media/convert.slang` destination against its own ordinary source and addition order. The 4×4 tiles align both with 2×2 chroma blocks and the buffer writer's 4×2 word blocks, so a direct reader need not reconstruct another tile for either.
+
+## Which bytes should a video-only edit retain?
+
+**Compare a destination-specific NV12 base as well as the RGBA base.** A fixed 2D shot, with fixed opaque background, sample pattern, view and output settings, no IDs, no offset crop. Keep a single immutable base. A patch contains **all** changed 64×4 tiles in logical order, including the background after a clear. No earlier patch is an input. Neither route changes the arithmetic of `shaders/media/convert.slang` or reads old contents of an encoder surface.
+
+* `f3f3ed87d`: the GPU makes a dense RGBA8Unorm texture once. For each edit it makes just a 64 × 4N RGBA8Unorm strip. A mask and prefix count per 32 logical tiles tell each 4×2 buffer or 2×2 plane cell which texture to read. No dense RGBA assembly. The buffer and the two planes retain their different chroma orders.
+* `5ba54dafc` (diagnostic ordering fix `6cded5d63`): for the **buffer** only, convert the initial dense texture into a retained pitched NV12 product, copy to the destination and drop the RGBA source. On every request copy the immutable NV12 bytes in full. Then dispatch one 16×2 group per changed tile and overwrite only its complete words. The GPU reads the same sorted tile IDs as the materializer. No rank table, no unmodified RGB samples, and no conversion of clean pixels. A conversion for the other destination, a pitch change, a different transform or another device is not a hit.
+* These are isolated GPU probes with **procedural final codes** including the rounding witnesses, not a run of the upstream overlay. The ordinary control evaluates the whole picture independently on the CPU and uploads that to the production converter on hardware. Both forms cover 516×34 (ragged edges, 544 pitch), 1080p (tight), and 4K (4096 pitch), including returns to base and reordered requests. A 1,595-tile 64-wide strip is a synthetic stress, not a measured 64-wide glyph edit.
+
+Validated Mesa 25.3.6 software Vulkan, untimed: both forms of the ranked reader matched dense GPU conversion on 13 frames; scatter matched all three cold starts and 11 subsequent requests after the RGBA product expired, including pitch padding. Omitting patch selection, or copying the NV12 base without updating it, failed on the first 516×34 edit at buffer byte 6,848 (207 rather than 167). The CPU Vulkan driver lacks the old RHI's required four-sample capability, so these are dense **N2** comparisons, not evidence against production. The native job fails without the old converter, validation and the same adapter.
+
+* On the software device, 61 changed tiles at 1080p use 62,464 strip bytes; the pitched NV12 base takes 3,110,400 bytes, the scatter recording reserves 3,208,448 including readback. At 4K with 1,595 changed tiles those numbers are 1,633,280, 13,271,040 and 15,341,824. The base is a separate charge. The other test simultaneously materializes both video layouts and their readbacks; its reservation is not a one-sink baseline.
+* Reproduce on the corresponding private pin: build `pld_sparse_plan_test` and `pld-sparse-video` in release, run the former and pass `build/release/bin/pld-sparse-video` and an artifact directory to `cpp/gpu/testkit/run_battery.sh`, with `PALLADION_BATTERY_EXECUTORS=lavapipe LP_NUM_THREADS=1 GTEST_FILTER='SparseVideo.*'`. Use the booked `n4-sparse-video` gate on native devices.
+
+### Conversion work model, not timing
+
+For tight rows, A logical pixels and P pixels in complete changed tiles (including cold P=A), count the active source and destination bytes of the **buffer conversion and copy** only. The ranked arm reads 4A and writes 1.5A. Scatter copies 3A (read plus write) and converts 5.5P. On cold it pays for the initial conversion **and** the copy. For a padded allocation use twice its full pitched size in place of 3A. The arms both need the original 4P bytes written into RGBA, charged separately. Ignore test-only zero fills, readbacks and the second plane experiment. These are logical counts before any cache, not bus traffic. The ranked arm also has A/8 directory lookups per patched frame; scatter consumes one ID per group (32 lanes can request it). Neither includes the upstream proof, rasterization, synchronization, encoding or file publication.
+
+Using width 64 rows of `transport.tsv` at `2c38c9eb6` (expand inclusive position ranges; P = 256 × resolved_tiles), hypothetical finished-colour conversion:
+
+| Source positions | Common RGBA writes | Ranked conversion | NV12 copy + changed conversion |
+|---|---:|---:|---:|
+| 60 paint, 1080p | 11,979,776 | 684,288,000 | 389,720,192 |
+| 10 six-glyph, 4K | 35,795,968 | 456,192,000 | 298,051,456 |
+| 10 pan, 4K, forcing a new base every time | 331,776,000 | 456,192,000 | 705,024,000 |
+
+Do not retain for the pan. Even with a warm base, the copy arm loses on this byte measure above 5/11 changed pixels for tight rows. A third option is to select clean preconverted words or convert a patch in a single dispatch. This saves the copy arm's 3P bytes of overwritten traffic, but restores full-frame rank lookup and dispatch. At 61 tiles and 1080p that's only 46,848 bytes saved versus 259,200 extra cell decisions. Test copy first. A slot ownership or hand-off constraint may make the copy ineligible; no encoder surface was imported in these checks.
