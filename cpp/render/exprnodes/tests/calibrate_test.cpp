@@ -443,6 +443,12 @@ TEST(ExprCalibrate, APendingRefusedOrLegacySittingIsNotCalibrated) {
   // takes it, and it reads refused.
   EXPECT_EQ(check::calibration_status(path_of("refused")).state, check::CalibrationState::Pending);
   ASSERT_TRUE(check::clear_calibration_guard(path_of("refused"), false, &e, /*refusal_only=*/true)) << e;
+  {  // the refusal receipt (guard-refusal), never a guard-clear
+    std::ifstream in(path_of("refused"));
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_NE(text.find("\nguard-refusal scope=sweep "), std::string::npos) << text;
+    EXPECT_EQ(text.find("\nguard-clear "), std::string::npos) << text;
+  }
   {
     check::CalibrationArtifactWriter w;
     ASSERT_TRUE(w.open(path_of("preflight"), std::span<const check::NamedSpec>(&spec, 1), &e)) << e;
