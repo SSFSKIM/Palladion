@@ -51,7 +51,7 @@ or all forms of allocation. No charging oracle work as a saving.
 |---|---:|---:|---:|---:|
 | morph 1 | 123.61 / 71,522 | 120.92 / 27,473 | 90.99 / 67,137 | 88.30 / 23,087 |
 | morph 8 | 856.47 / 572,687 | 834.89 / 219,125 | 594.48 / 537,452 | 572.90 / 183,889 |
-| vertex 1 | 75.50 / 44,889 | 74.96 / 36,021 | 64.36 / 41,400 | 63.82 / 32,532 |
+| vertex 1 | 75.50 / 44,889 | 74.96 / 36,020 | 64.36 / 41,400 | 63.82 / 32,532 |
 | vertex 8 | 519.99 / 367,892 | 515.66 / 296,947 | 430.82 / 339,985 | 426.49 / 269,040 |
 
 1. **First test a streamed Path32 hash.** The standard Encoder::raw
@@ -88,6 +88,8 @@ by frame. The reducer checks all deltas in whole-describe totals against
 the corresponding stage deltas, and the hash saving with conversion on
 as well as off. Leaf input is actual records encoded in the two writer
 callbacks, excluding padding and length fields; it is not all frame hashes.
+
+[Remaining allocations by site and lifetime](sites.md) use a separate diagnostic link.
 
 ### Controls and replay
 

@@ -15,10 +15,17 @@
 // not count oracle work. Retain the actual allocator and object lifetime.
 struct Traffic { std::uint64_t calls=0,bytes=0; };
 static thread_local Traffic* traffic=nullptr;
+#ifdef PQ_SITES
+#include "sites.h"
+#endif
 extern "C" void* __real__Znwm(std::size_t);
 extern "C" void* __wrap__Znwm(std::size_t n) {
   if (traffic) { ++traffic->calls; traffic->bytes+=n; }
-  return __real__Znwm(n);
+  void* p=__real__Znwm(n);
+#ifdef PQ_SITES
+  if (traffic && sites::phase==sites::During) sites::add(p,n);
+#endif
+  return p;
 }
 struct Scope {
   Traffic* prev;
@@ -303,10 +310,16 @@ void trial(const char* path,unsigned steps) {
     auto misses=cost.misses;
     auto prior=cost.conversion;
     auto total_before=cost.total;
+#ifdef PQ_SITES
+    if (i) sites::start();
+#endif
     job=&cost;
     traffic=&cost.total;
     auto frame=w.describe(i,steps,diag);
     traffic=nullptr;
+#ifdef PQ_SITES
+    sites::phase=sites::Returned;
+#endif
     cost.total.calls+=cost.conversion.calls-prior.calls;
     cost.total.bytes+=cost.conversion.bytes-prior.bytes;
     job=nullptr;
@@ -335,12 +348,19 @@ void trial(const char* path,unsigned steps) {
     auto key=ir::frame_key(std::span<const uint8_t>(*snapshot));
     check(bool(key),"frame key");
     std::cout<<i<<' '<<frame->digest.hex()<<' '<<key->hex()<<'\n';
+#ifdef PQ_SITES
+    frame.reset();
+    if (i) sites::finish();
+#endif
   }
   std::cout<<"phase\tframes\thits\tmisses\tnonempty\tclipped\tverbs\tpoints\thash\tlarge"
              "\tother\tother_bytes\tcalls\tsource\tinline_cap\tverb_cap\tencoded\tleaf_input"
              "\twritten\tsteps\tdraws\trefs\tpaths\treachable\tdescription\tsnapshot"
              "\taffected\tmax_bytes\tdirect\tfallback\tscanned\tcopied\tchecks\tnew_calls\tnew_bytes\tconvert_calls\tconvert_bytes\thash_calls\thash_bytes\n";
   first.print("first"); later.print("later");
+#ifdef PQ_SITES
+  sites::report(later.total);
+#endif
 }
 }
 #include "pq-price.inc"
