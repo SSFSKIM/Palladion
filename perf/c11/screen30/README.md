@@ -113,3 +113,39 @@ originals cover 99.7 of 770.4 development seconds (12.9%), four origin
 groups, still just math and illustration. Neither native 3D nor mixed
 delivery has been measured in this screen. There is still no independent
 production test here.
+
+## Native 3D follow-up: cube_shell
+
+The [transparent relight](cube_shell.json) adds a fifth original and a
+fifth origin group to the two campaigns: 105.7 of 770.4 development
+seconds (13.7%). It is a six-second native 3D example, not a distribution
+of 3D productions. The single-step 1080p30 protocol is unchanged. Its
+only forecast was length: there was no 3D exemplar to transfer from.
+
+| Policy | Original (s) | Edit (s) | Both (s) | Predicted both (s) | Error |
+|---|---:|---:|---:|---:|---:|
+| Redraw | 1.343 | 0.923 | 2.266 | 1.375 | −39.3% |
+| Write-cache | 1.751 | 1.342 | 3.094 | 2.540 | −17.9% |
+
+Redraw won by 0.739–0.916 seconds across the mirror pairs. The cache
+hit its only shared key and read back 121 + 120 frames. A short shot
+also has little room to amortize launch and first-use costs; the
+comparison does not isolate them. An additional uncached original took
+1.334 s to close, 5.259 s through verification.
+
+**Zero CPU frame bytes does not mean zero synchronization.** The probe
+reported zero CPU frame bytes and 124 host visibility barriers alongside
+121 rendered positions. At `8a9ec6b5f`, the [encode job](../../../cpp/daemon/jobs/src/jobs.cpp)
+takes a device counter delta. [Vulkan](../../../cpp/rhi/src/vulkan/device_vk.cpp)
+counts visibility for host-readable writes at submission, including
+[Tier 1](../../../cpp/render/tier1/src/tier1.cpp) build and resolve
+counter readbacks. Neither 124 stalls nor three retries follows from
+that delta. Attributing time would require retry counts and measured waits.
+
+All timed files and the additional probe matched their validation files
+byte for byte. All ten [K4 windows](cube_shell.frames.json.gz) passed.
+In both versions every one of 59 held NV12 transitions changed decoded
+luma. The maximum held change was only 0.1662 code values RMS in each;
+the largest single-sample luma error anywhere rose from 27 to 33 at
+position 123. A per-frame extremum and a whole-plane temporal error
+answer different questions.

@@ -10,7 +10,7 @@ import pytest
 from perf.c11 import evidence, transfer30
 
 
-@pytest.mark.parametrize("name", ["recap", "physics"])
+@pytest.mark.parametrize("name", ["recap", "physics", "cube_shell"])
 def test_mirrors_and_per_position_quality_reproduce_the_record(name):
     root = Path(__file__).with_name("screen30")
     record = json.loads((root/f"{name}.json").read_bytes())
