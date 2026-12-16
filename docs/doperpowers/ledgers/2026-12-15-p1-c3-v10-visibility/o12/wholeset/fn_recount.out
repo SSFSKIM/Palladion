@@ -1,0 +1,12 @@
+all: 63 [82] scenes, 104 sites
+refused: 3 [3] scenes, 5 sites
+admitted: 60 [79] scenes, 99 sites
+  c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd	S24_Knight.py	S24_Knight	line 222	FadeOut on num_trades (group first_half)	tracker moves
+  ladderval-u1c02-elimination	S06_Singular.py	S06_Singular	line 149	Transform on head_num (direct)	Transform
+  ladderval-u1c02-elimination	S06_Singular.py	S06_Singular	line 149	Transform on sys_num (direct)	Transform
+  ladderval-u1c02-elimination	S06_Singular.py	S06_Singular	line 149	Transform on res_num (direct)	Transform
+  pilot-walka-u9c01-kinetic-theory-ideal-gas-k2	scenes.py	S01_Hook	line 55	Write on t_num (group t_lab)	Write
+FadeIn/FadeOut: 45 [64] scenes, 77 sites (play not found at its line: 0)
+  with suspend_mobject_updating not True: 0 [0] scenes, 0 sites
+  through a group: 19 [24] scenes, 30 sites
+  of those, refused anyway: 1 [1] scenes, 1 sites

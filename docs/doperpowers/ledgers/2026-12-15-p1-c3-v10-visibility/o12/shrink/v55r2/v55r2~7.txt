@@ -1,0 +1,2 @@
+case v55r2~7 row unknown:frame-count frames rel 40 sdk 38 segs [((0, 4), (0, 3)), ((4, 25), (3, 23)), ((25, 30), (23, 28)), ((30, 40), (28, 38))]
+steps [['add', 0, 0], ['play', 0, 4], ['play', 4, 25], ['play', 25, 30], ['wait', 30, 40]]

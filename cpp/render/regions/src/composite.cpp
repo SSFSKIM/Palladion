@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string>
 #include <stdexcept>
 
 #include "ocio_views.h"
@@ -59,6 +60,18 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     const bool last = k + 1 == pc.shutter_steps;
     if (pc.shutter_steps > 1) add(SlotRef::own(2), !k ? Write : last ? Read : ReadWrite);
     if (last) add(SlotRef::output(), Write);
+    // Fold.Matrix (7aba48366, motion findings): full 64-byte runs at
+    // 1080p and 4K averaged up to 898 ps/texel/step on the mini, 656
+    // on L4. Plan for the general kernel even if a smaller run is possible.
+    // Allow half a step of margin plus one more per possible close (the
+    // final step may close the old run and its own). Do not discount by
+    // sparse area: the dispatch bound needs a dense worst row. Fixed
+    // terms are the high end of N3 L8 added dispatch costs, 6.5/8 us.
+    const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
+    const U step_ps = apple ? 900 : 700;
+    const U closes = U(last) + U(k != 0 && node.inputs[1].size() > 1);
+    pass.cost = Cost{apple ? 6'500'000u : 8'000'000u, 0,
+                     {{std::string(kTexels), step_ps * (3 + 2 * closes) / 2}}};
     if (!k && node.ids) {
       add(SlotRef::input(0, 0, 0, Port::Ids));
       add(SlotRef::input(1, 0, 0, Port::Ids));

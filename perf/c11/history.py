@@ -23,7 +23,7 @@ def checked(take, name):
     return json.loads(data)
 
 
-def _replay(directory):
+def _replay(directory, *, clocks=False):
     keys = "workload backend view transparency sync slots width height frames steps entity profile".split()
     groups = defaultdict(list)
     for n in (1, 2):
@@ -31,11 +31,59 @@ def _replay(directory):
             key = tuple(row[k] for k in keys)
             if row["validation"] or row["backend_messages"] or len(groups[key]) != n - 1:
                 raise ValueError("invalid C1 replay take")
-            groups[key].append(row["ms_per_frame"])
-    for key, times in groups.items():
-        if len(times) != 2:
+            groups[key].append(row)
+    for key, rows in groups.items():
+        if len(rows) != 2:
             raise ValueError("unmatched C1 replay take")
-        yield dict(zip(keys, key), host=directory.name, ms_per_frame=times)
+        result = dict(zip(keys, key), host=directory.name, ms_per_frame=[r["ms_per_frame"] for r in rows])
+        if clocks:
+            if any(not r["profile"] or r["gpu_missing"] or r["gpu_measured"] != r["frames"]
+                   or r["renders"] != r["frames"] for r in rows):
+                raise ValueError("incomplete C1 GPU timestamps")
+            result["gpu_ms_median"] = [r["gpu_ms_median"] for r in rows]
+        yield result
+
+
+def _matched(rows, axes, levels):
+    groups = defaultdict(dict)
+    for row in rows:
+        fixed = tuple((k, v) for k, v in row.items() if k not in (*axes, "ms_per_frame", "gpu_ms_median"))
+        level = tuple(row[k] for k in axes)
+        if level in groups[fixed]:
+            raise ValueError("duplicate replay treatment")
+        groups[fixed][level] = row
+    for fixed, group in groups.items():
+        if set(group) != set(levels):
+            raise ValueError("incomplete replay matrix")
+        yield dict(fixed), group[levels[0]], group[levels[1]]
+
+
+def replay_audit():
+    """Retrospective prediction on the second take, not unprofiled delivery."""
+    rows = [r for host in ("mini", "palladion-l4") for r in _replay(TAKES / host, clocks=True)]
+    choices = []
+    paired = (r for r in rows if r["sync"] == "derived" and (r["workload"] == "f12" or r["steps"] == 8))
+    for fixed, one, three in _matched(paired, ("slots",), ((1,), (3,))):
+        def choice(field):
+            return [1 if x < y else 3 if x > y else None
+                    for x, y in zip(one[field], three[field], strict=True)]
+
+        gpu = choice("gpu_ms_median")
+        wall1, wall3 = one["ms_per_frame"], three["ms_per_frame"]
+        # Choose on take 1 only. Price it against both durations in take 2.
+        cost = {1: wall1[1], 3: wall3[1]}
+        extra = (cost[gpu[0]] - min(cost.values())) * fixed["frames"] if gpu[0] is not None else None
+        choices.append(dict(fixed, gpu_median_ms_1=one["gpu_ms_median"], gpu_median_ms_3=three["gpu_ms_median"],
+                            wall_ms_1=wall1, wall_ms_3=wall3, gpu_choice=gpu,
+                            wall_choice=choice("ms_per_frame"), extra_ms=extra))
+    area = []
+    full = (r for r in rows if r["workload"] == "W-3d" and r["steps"] == 8)
+    for fixed, low, high in _matched(full, ("width", "height"), ((1920, 1080), (3840, 2160))):
+        repeat, actual = high["ms_per_frame"]
+        area.append(dict(fixed, predicted_ms=4*low["ms_per_frame"][0], repeat_ms=repeat, actual_ms=actual))
+    if len(choices) != 9 or len(area) != 9:
+        raise ValueError("unexpected C1 replay coverage")
+    return dict(provenance="C1 profiled warm replay, not file delivery", in_flight=choices, area_projection=area)
 
 
 def _edits(directory):

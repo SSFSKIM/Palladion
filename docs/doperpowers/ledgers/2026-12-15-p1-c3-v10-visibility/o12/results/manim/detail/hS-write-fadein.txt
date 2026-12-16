@@ -1,0 +1,2 @@
+case hS-write-fadein REFUSED not-implemented:palladion/timeline/compile.py {'file': 'palladion/timeline/compile.py', 'line': 1120, 'qualname': 'Compiler._f1_cowrites', 'type': 'NotImplementedError', 'code': None} Write at <hS-write-fadein>:41 and FadeIn at <hS-write-fadein>:41 both write Dot 'z' in the play at <hS-write-fadein>:41: under Manim's frame clock (Scene(frame_clock="manim")) this build does not draw an object two animations of one play write on one frame.
+clock manim

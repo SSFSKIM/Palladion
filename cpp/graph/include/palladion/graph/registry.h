@@ -57,10 +57,10 @@ struct Implementation {
 };
 
 /// A tuning field: outside the preset key, and so a field only with a registered sweep (the values `graph-check` runs,
-/// showing equal bytes over each). Its default comes from the device's facts.
+/// showing equal bytes over each). Its default comes from the device's facts and the class the preset is resolved for.
 struct TuningField {
   std::string name;
-  std::function<std::uint64_t(const gpu::DeviceFacts&)> default_value;
+  std::function<std::uint64_t(const gpu::DeviceFacts&, gpu::DeviceClass)> default_value;
   std::vector<std::uint64_t> sweep;
 };
 
@@ -163,9 +163,17 @@ class Registry : public RegistryContent {
 };
 
 /// N3's own tuning fields (NX8's table): unfused, no_reuse, timed, lists_per_frame, slot_bytes_limit, dispatch_limit,
-/// target_memory, capacities, band_bytes. `target_memory` is 0 for a frame target in device memory with a copy out, 1
-/// for one in readback memory. `band_bytes` is the bytes one row band of a run touches across the run's products (L8),
-/// per class; 0 lowers every run whole-extent.
+/// target_memory, capacities, band_bytes, dispatch_ns. `target_memory` is 0 for a frame target in device memory with a
+/// copy out, 1 for one in readback memory. `band_bytes` is the bytes one row band of a run touches across the run's
+/// products (L8), per class; 0 lowers every run whole-extent. `dispatch_ns` is the bound on one dispatch's estimated GPU
+/// time (exec.h, Cost and CutAxis), 0 holding none: it changes the plan (through the tuning's hash) and no byte.
 void register_graph_tuning(Registry& r);
+
+/// `dispatch_ns`'s default on apple_tile (8 ms) and its ceiling there (25 ms, provisional: a quarter of the shortest
+/// dispatch Metal's watchdog has been seen to end, about 0.09 s, until that early end is diagnosed and graph-check's
+/// timestamp case has run on the mini). Resolution on apple_tile refuses a value of 0 (no bound) or above the ceiling,
+/// by name.
+inline constexpr std::uint64_t kAppleTileDispatchNs = 8'000'000;
+inline constexpr std::uint64_t kDispatchNsCeiling = 25'000'000;
 
 }  // namespace palladion::graph
