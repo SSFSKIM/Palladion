@@ -698,6 +698,8 @@ struct Tap {
     std::uint64_t id() const override { return in->id(); }
     bool settled(std::uint32_t s) const override { return in->settled(s); }
     std::string refusal() const override { return in->refusal(); }
+    gpu::RefusalKind refusalKind() const override { return in->refusalKind(); }
+    std::uint64_t refusalShortfall() const override { return in->refusalShortfall(); }
     std::uint32_t lists() const override { return in->lists(); }
     std::uint32_t segments() const override { return in->segments(); }
     gpu::List* list(std::uint32_t i) override {
