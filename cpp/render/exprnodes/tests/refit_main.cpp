@@ -118,6 +118,11 @@ int main(int argc, char** argv) {
       pooled[it->second].readings.push_back({p.pass, *p.median_ps, std::int64_t(*p.median_ps) - sub});
     }
   const check::SittingVerdict v = check::judge_sitting(pooled);
+  {
+    std::vector<check::SweepPoint> all;
+    for (const Fit& f : fits) all.insert(all.end(), f.art.points.begin(), f.art.points.end());
+    std::printf("%s\n", largest_single_line(largest_single_dispatch(all)).c_str());
+  }
   print_sitting_verdict(fits.empty() ? std::string("none") : fits.front().art.run_id, fits.size(), v);
   for (Fit& f : fits) {
     f.rebuilt.sitting = v;

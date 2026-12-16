@@ -252,4 +252,28 @@ void print_sitting_verdict(const std::string& run_ids, std::size_t artifacts, co
   std::fflush(stdout);
 }
 
+std::optional<LargestSingle> largest_single_dispatch(std::span<const check::SweepPoint> points) {
+  std::optional<LargestSingle> out;
+  std::size_t singles = 0;
+  for (const check::SweepPoint& p : points) {
+    if (p.chunks != 1 || p.chunk_dispatches != std::vector<std::uint32_t>{1} || !p.median_ps || p.samples_ns.empty())
+      continue;
+    ++singles;
+    if (out && *p.median_ps <= out->median_ps) continue;
+    out = LargestSingle{p.shape, p.pass, *p.median_ps, *std::max_element(p.samples_ns.begin(), p.samples_ns.end()), 0};
+  }
+  if (out) out->singles = singles;
+  return out;
+}
+
+std::string largest_single_line(const std::optional<LargestSingle>& l) {
+  if (!l) return "calibrate-expr largest-single-dispatch point=none singles=0 (reported, never refused)";
+  char line[512];
+  std::snprintf(line, sizeof line,
+                "calibrate-expr largest-single-dispatch point=\"%s\" K=1 pass=%u median_ns=%.1f max_ns=%llu singles=%zu "
+                "(reported, never refused)",
+                l->shape.c_str(), l->pass, double(l->median_ps) / 1000, (unsigned long long)l->max_ns, l->singles);
+  return line;
+}
+
 }  // namespace palladion::render::exprnodes

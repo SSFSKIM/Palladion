@@ -99,4 +99,20 @@ std::vector<SittingFit> refit_sitting(const std::vector<std::string>& artifact_p
 /// verdict, and each disagreeing point with both passes and the pass it enters at.
 void print_sitting_verdict(const std::string& run_ids, std::size_t artifacts, const graph::check::SittingVerdict& v);
 
+/// The sitting's largest measured single dispatch (the coordinator's ruling, 2026-12-16), reported and never a refusal:
+/// over the points whose run is one chunk that recorded one dispatch (K = 1, so the template's bracket holds that
+/// dispatch alone), the one of the largest median, with its largest judged sample. A run's chunks are equal, so no K > 1
+/// run holds a larger single dispatch than its shape's K = 1 point. N3's single-dispatch ceiling is called on it once
+/// its generic export lands; nothing here judges it.
+struct LargestSingle {
+  std::string shape;
+  std::uint32_t pass = 0;  // the pass over the sweep
+  std::uint64_t median_ps = 0, max_ns = 0;
+  std::size_t singles = 0;  // the single-dispatch points it was chosen among
+};
+std::optional<LargestSingle> largest_single_dispatch(std::span<const graph::check::SweepPoint> points);
+/// "calibrate-expr largest-single-dispatch point=<shape> pass=<n> median_ns=... max_ns=... singles=<n> (reported, never
+/// refused)", or with none "... point=none singles=0".
+std::string largest_single_line(const std::optional<LargestSingle>& l);
+
 }  // namespace palladion::render::exprnodes

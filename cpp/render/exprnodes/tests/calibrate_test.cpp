@@ -295,6 +295,32 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
   }
 }
 
+// The sitting's largest measured single dispatch: only K = 1 points whose chunk recorded one dispatch count; the one
+// of the largest median is printed with its largest sample. A K = 2 run (two dispatches) and a K = 1 chunk of two
+// dispatches (the separate form's rectangles) are passed over however long they are.
+TEST(ExprCalibrate, TheLargestSingleDispatchIsAOneDispatchRunsLargestMedian) {
+  const auto point = [](std::string shape, std::uint32_t K, std::vector<std::uint32_t> dispatches, std::uint64_t median_ns,
+                        std::vector<std::uint64_t> samples) {
+    check::SweepPoint p;
+    p.shape = std::move(shape), p.chunks = K, p.chunk_dispatches = std::move(dispatches), p.pass = 1;
+    p.median_ps = median_ns * 1000, p.samples_ns = std::move(samples);
+    return p;
+  };
+  const std::vector<check::SweepPoint> points = {
+      point("a", 1, {1}, 300, {290, 300, 310}), point("b", 1, {1}, 900, {880, 900, 1200}),
+      point("c", 2, {1, 1}, 5000, {5000}), point("d", 1, {2}, 7000, {7000})};
+  const auto l = largest_single_dispatch(points);
+  ASSERT_TRUE(l);
+  EXPECT_EQ(l->shape, "b");
+  EXPECT_EQ(l->median_ps, 900'000u);
+  EXPECT_EQ(l->max_ns, 1200u);
+  EXPECT_EQ(l->singles, 2u);
+  EXPECT_EQ(largest_single_line(l),
+            "calibrate-expr largest-single-dispatch point=\"b\" K=1 pass=1 median_ns=900.0 max_ns=1200 singles=2 "
+            "(reported, never refused)");
+  EXPECT_FALSE(largest_single_dispatch(std::vector<check::SweepPoint>{points[2], points[3]}));
+}
+
 // N3's keep-awake form (keep_awake.h) on a trace apple_tile device, as the sitting runs it: at the occupancy pair's runs
 // and the preflight's, in both forms, each unit is one measured submission of kAwakeCommits (11) commits, under the
 // cap, with its hand-over pair answered and its empty pair after it; the plain form makes 9 with no hand-over. The

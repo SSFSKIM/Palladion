@@ -1431,6 +1431,11 @@ TEST_F(Check, CalibrateStampFree) {
     if (writing && !artifacts.add(p, &artifact_error)) ++unwritten;
   });
   if (aw) say(handover_line(handovers));
+  {
+    std::vector<check::SweepPoint> all;
+    for (const CalPoint& p : points) all.push_back(p.point);
+    say(largest_single_line(largest_single_dispatch(all)));
+  }
   if (writing) {
     EXPECT_EQ(unwritten, 0u) << artifact_error;
     EXPECT_TRUE(artifacts.close(&artifact_error)) << artifact_error;
