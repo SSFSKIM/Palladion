@@ -1,0 +1,158 @@
+"""The shared remedy helper (`remedy.py`). It takes a refusal's code out of the refusal's own text
+and runs it as an author's script runs it, so a test written with it fails when the message's code
+changes. Each of its checks fails where it should. The refusals used are ones the SDK already
+raises:
+- `Transform`'s MANIM_IDIOM, naming `ReplacementTransform(a, b)`;
+- the camera frame's `save_state`, SAVE_STATE_FRAME, a statement and an expression;
+- `MaintainPositionRelativeTo`'s, statements;
+- `UpdateFromFunc`'s, several spans with one start;
+- `config.tex_template`'s, a span that leaves the arguments to the author."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import palladion
+from palladion.compat.tests.remedy import AUTHOR, builds, refusal, remedy, rewrite, run, span
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import VMobject
+from palladion.timeline import Scene, Sequential, Wait
+
+
+def _framed():
+    scene = Scene(fps=10)
+    scene.add(palladion.Square())
+    return scene, scene.camera.frame
+
+
+def _kept(text: str, frame) -> dict:
+    """A test written against SAVE_STATE_FRAME: its first line run as the message writes it keeps the
+    frame's centre and height."""
+    ns = run(span(text, "c, h = "), frame=frame)
+    assert np.allclose(ns["c"], frame.get_center()) and ns["h"] == frame.height, (ns["c"], ns["h"])
+    return ns
+
+
+# -- the code is the message's ----------------------------------------------------------------
+
+def test_the_code_is_the_messages_and_runs_as_an_author_runs_it() -> None:
+    # statements leave their namespace, an expression gives its value, and what it makes builds
+    scene, frame = _framed()
+    text = refusal(lambda: frame.save_state(), "MANIM_IDIOM")
+    ns = _kept(text, frame)
+    back = remedy(text, "frame.animate.", frame=frame, c=ns["c"], h=ns["h"])
+    scene.timeline = Sequential(frame.animate(run_time=1).set(width=4).move_to((1, 1, 0)), back)
+    assert scene.to_wire()
+
+    a, b = palladion.Square(), palladion.Circle()
+    text = refusal(lambda: palladion.Transform(a, b), "MANIM_IDIOM")
+    play = remedy(text, "ReplacementTransform(", a=a, b=b)
+    assert isinstance(play, palladion.ReplacementTransform) and play.mobject is a
+    assert builds(a, timeline=Sequential(play, Wait(0.1)))
+
+    dot, sq = palladion.Dot().shift(palladion.RIGHT), palladion.Square()
+    text = refusal(lambda: palladion.MaintainPositionRelativeTo(dot, sq), "MANIM_IDIOM")
+    want = dot.get_center() - sq.get_center()  # before the code, which makes the dot follow the square
+    ns = remedy(text, "offset = ", dot=dot, sq=sq)
+    assert np.allclose(ns["offset"], want) and ns["dot"] is dot
+    assert builds(dot, sq)
+
+
+def test_a_test_written_with_it_fails_when_the_messages_code_changes() -> None:
+    _, frame = _framed()
+    text = refusal(lambda: frame.save_state(), "MANIM_IDIOM")
+    _kept(text, frame)
+    with pytest.raises(AssertionError):  # the code reads another value
+        _kept(text.replace("frame.height`", "frame.width`"), frame)
+    with pytest.raises(AssertionError):  # the code starts otherwise: the span is not found
+        _kept(text.replace("`c, h = ", "`centre, height = "), frame)
+    with pytest.raises(AttributeError):  # the code no longer runs
+        _kept(text.replace("frame.get_center()", "frame.no_such_read()"), frame)
+
+
+# -- refusal ------------------------------------------------------------------------------------
+
+def test_refusal_fails_where_the_call_does_not_refuse_as_named() -> None:
+    a, b = VMobject(), VMobject()
+    with pytest.raises(pytest.fail.Exception, match="DID NOT RAISE"):
+        refusal(lambda: palladion.Square())
+    with pytest.raises(AssertionError, match="MANIM_IDIOM"):  # another code
+        refusal(lambda: palladion.Transform(a, b), "MANIM_FORM_UNSUPPORTED")
+    # a refusal that carries no registry code is named by its type, and checks no site
+    assert "MANIM_IDIOM" in refusal(lambda: palladion.Transform(a, b), DiagnosticError)
+    with pytest.raises(DiagnosticError):  # another type is not caught
+        refusal(lambda: palladion.Transform(a, b), KeyError)
+
+
+def test_refusals_site_is_the_calls_own_line_and_is_checked() -> None:
+    a, b = VMobject(), VMobject()
+    inner = lambda: palladion.Transform(a, b)  # noqa: E731 - the line the refusal is sited at
+
+    def outer():
+        return inner()
+
+    assert "MANIM_IDIOM" in refusal(inner, "MANIM_IDIOM")  # the default: the line `call` is written on
+    with pytest.raises(AssertionError, match=f"test_remedy.py:{inner.__code__.co_firstlineno}"):
+        refusal(outer, "MANIM_IDIOM")  # written on another line than the refusal's site
+    assert refusal(outer, "MANIM_IDIOM", site=(__file__, inner.__code__.co_firstlineno))
+    with pytest.raises(AssertionError):
+        refusal(inner, "MANIM_IDIOM", site=(__file__, inner.__code__.co_firstlineno + 1))
+    with pytest.raises(AssertionError):
+        refusal(inner, "MANIM_IDIOM", site=(AUTHOR, inner.__code__.co_firstlineno))
+    assert refusal(outer, "MANIM_IDIOM", site=None)  # no check
+    # code `run` runs is sited at AUTHOR's line
+    assert refusal(lambda: run("Transform(a, b)", a=a, b=b), "MANIM_IDIOM", site=(AUTHOR, 1))
+
+
+# -- span, rewrite, remedy's arguments ----------------------------------------------------------
+
+def test_span_fails_on_a_missing_or_an_ambiguous_start() -> None:
+    a, b = VMobject(), VMobject()
+    text = refusal(lambda: palladion.Transform(a, b), "MANIM_IDIOM")
+    assert span(text, "ReplacementTransform(").startswith("ReplacementTransform(a, b)")
+    assert span(text + " " + text, "ReplacementTransform(") == span(text, "ReplacementTransform(")  # one, repeated
+    with pytest.raises(AssertionError):
+        span(text, "NoSuchForm(")
+    many = refusal(lambda: palladion.UpdateFromFunc(VMobject(), lambda m: m), "MANIM_IDIOM")
+    assert "`dot.always.move_to(sq)`" in many and "`dot.move_to(sq.live.get_center())`" in many, many
+    with pytest.raises(AssertionError):  # two different spans begin with it
+        span(many, "dot.")
+    assert span(many, "dot.always.") == "dot.always.move_to(sq)"
+
+
+def test_rewrite_makes_the_replacements_a_message_words_and_fails_where_it_words_none() -> None:
+    a, b = VMobject(), VMobject()
+    text = refusal(lambda: palladion.Transform(a, b), "MANIM_IDIOM")
+    with pytest.raises(AssertionError):
+        rewrite(text, "Transform(a, b)")
+    named = "For its number now, write `tracker.base` in place of each `tracker.get_value()` in the scale."
+    assert rewrite(named, "Square().scale(2 * tracker.get_value())") == "Square().scale(2 * tracker.base)"
+    with pytest.raises(AssertionError):  # the code it replaces is not in the source
+        rewrite(named, "Square().scale(2)")
+
+
+def test_remedy_fills_the_arguments_a_span_leaves_to_the_author() -> None:
+    text = refusal(lambda: palladion.config.tex_template, "MANIM_IDIOM")
+    assert '`MathTex(..., engine="tex")`' in text, text
+    made = lambda *args, **kwargs: (args, kwargs)  # noqa: E731 - stands for MathTex: what it is given
+    assert remedy(text, "MathTex(", args="'x^2'", MathTex=made) == (("x^2",), {"engine": "tex"})
+    assert remedy(text, "MathTex(", args="", MathTex=made) == ((), {"engine": "tex"})  # none, and its comma
+    a, b = VMobject(), VMobject()
+    with pytest.raises(AssertionError):  # a span that leaves nothing to the author takes no arguments
+        remedy(refusal(lambda: palladion.Transform(a, b), "MANIM_IDIOM"), "ReplacementTransform(", args="a, b",
+               a=a, b=b)
+
+
+# -- run ------------------------------------------------------------------------------------------
+
+def test_runs_namespace_is_its_own_at_each_call() -> None:
+    assert run("x = 1")["x"] == 1
+    with pytest.raises(NameError):
+        run("x")
+    assert run("y + 1", y=2) == 3
+    with pytest.raises(NameError):
+        run("y")
+    assert run("Square = None")["Square"] is None  # a name of `from palladion import *`, rebound
+    assert run("Square") is palladion.Square  # and the next call has the package's again
+    assert run("RIGHT") is palladion.RIGHT
