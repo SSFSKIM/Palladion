@@ -437,6 +437,32 @@ def test_a_call_made_at_the_line_and_left_uncovered_does_not_cancel_a_later_resu
     assert [line + ev.prop("d", "translation", k)[0] for k in range(4)] == pytest.approx([3.0, 4.0, 8.0, 9.0])
 
 
+class _Helper:
+    def right(self, m):
+        m.shift(C.RIGHT)
+
+
+def test_a_line_call_of_a_bound_method_is_not_made_again_for_an_equal_method_attached_later(pld_ir, tmp_path):
+    """Each attribute lookup of `helper.right` makes an equal but distinct bound method: the line's
+    `call_updater=True` call is its own attachment's, and the timeline's `AddUpdater(..., index=0)`
+    of an equal method, placed before it in Manim's list, is another. The bake knows the line's
+    call by that object, not by an equal one, so it does not make it again.
+
+    CE 0.20.1 at 10 fps on the same script draws d at x = 5 and 7 (the line's call, then the wait's
+    entry and first frame, each calling both)."""
+    helper = _Helper()
+    d, e = dot("d"), dot("e", 1.0)
+    d.add_updater(helper.right, call_updater=True)
+    e.add_updater(bounce_updater(SimpleNamespace(v=1.0)))
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d, e)
+    s.timeline = Sequential(AddUpdater(d, helper.right, index=0), Wait(0.2))
+    line = d.get_x()  # the call at the line moved d's points; the bake's calls move its translation
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert [line + ev.prop("d", "translation", k)[0] for k in range(2)] == pytest.approx([5.0, 7.0])
+
+
 def test_call_updater_while_suspended_on_the_frame_clock_is_refused(pld_ir):
     d = dot("d")
     d.add_updater(_stateful())

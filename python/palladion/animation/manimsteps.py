@@ -54,7 +54,7 @@ def _refuse_uncovered(compiler, t, remedy: str) -> None:
     from .updaters import UpdaterRefused, _updater_name, clock_only, made_at_the_line
 
     for rec in t.uncovered:
-        if rec.event is not None and any(n == rec.event and f == rec.fn for n, f in made_at_the_line(rec.handle)):
+        if rec.event is not None and any(n == rec.event and f is rec.fn for n, f in made_at_the_line(rec.handle)):
             continue  # by its event in the script, never by its function alone, which a later call can share
         why = {"call_updater": "the call add_updater(..., call_updater=True) makes when it attaches it",
                "body_resume": "the call resume_updating makes"}.get(rec.phase, "a call of Manim's frame loop")
