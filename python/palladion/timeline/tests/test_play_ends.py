@@ -134,6 +134,15 @@ CASES = {
     "race_edit_then_fade": lambda s, o: [[o.a.animate.shift(T.RIGHT), T.FadeIn(o.a)]],
     "siblings_in_one_owner": lambda s, o: [lambda: s.add(T.VGroup(o.a, o.b)),
                                            [o.a.animate.shift(T.UP), o.b.animate.shift(T.DOWN)]],
+    "two_writers_last_finishes_first": lambda s, o: [[o.a.animate(run_time=2).shift(T.RIGHT),
+                                                      o.a.animate(run_time=1).shift(T.UP).set_color(T.RED)]],
+    "two_paint_writers": lambda s, o: [[o.a.animate.set_color(T.RED), o.a.animate.set_color(T.BLUE)]],
+    "two_paint_writers_keys_differ": lambda s, o: [[o.f.animate.set_stroke(opacity=0.35),
+                                                    o.f.animate.set_fill(opacity=0.35)]],
+    "succession_fade_after_move": lambda s, o: [[T.Succession(T.FadeIn(o.dot), T.MoveAlongPath(o.dot, o.path),
+                                                              T.FadeOut(o.dot))]],
+    "lagged_group_fade_after_move": lambda s, o: [[T.AnimationGroup(T.FadeIn(o.dot), T.MoveAlongPath(o.dot, o.path),
+                                                                    T.FadeOut(o.dot), lag_ratio=1)]],
 }
 
 # Where the list refuses, by case: the objects whose read is refused (the release's value
@@ -146,10 +155,18 @@ REFUSED = {
     "create_reversed": ("line",),  # an empty range: none of its path drawn
     "create_there_and_back": ("line",),
     "stale_operand": ("a", "b"),  # a ends partway; b reads a's state at the line, not known here
-    "two_writers": ("a",),  # Manim's last writer wins (+UP), not the two composed
     "move_along_moving_path": ("dot",),  # the path is read as the play ends, moved
     "succession_replacement": ("a",),  # a member of a Succession reads c after c moved
+    # a lagged group begins every member at its start: the fade's copy is the faded dot at the
+    # path's start, where the release leaves it (a Succession's fade begins after the move)
+    "lagged_group_fade_after_move": ("dot",),
 }
+# `.animate` chains on one subject in one play: the read answers Manim's end (the play's last
+# chain decides, whichever finishes first), and the compile refuses it where the build draws
+# both changes instead (PLAY_COWRITE_COMPOSED: the last does not cover the earlier, or its
+# window does not hold the earlier's). "two_writers" and "two_paint_writers" are covered (the
+# last writes every key the first does, over its whole window): answered above.
+COMPOSED = {"two_writers_last_finishes_first": "a", "two_paint_writers_keys_differ": "f"}
 # Refused where the base is right but a replay of the edit is not: the release leaves `a`
 # where it began, the edit undone by a fade of it finishing after it, or by a ChangeSpeed's
 # remap ending at 0.
@@ -197,7 +214,7 @@ def test_the_cases_are_the_records():
     assert sorted(CASES) == sorted(RECORD)
 
 
-@pytest.mark.parametrize("case", sorted(set(CASES) - set(REFUSED) - set(UNDONE)))
+@pytest.mark.parametrize("case", sorted(set(CASES) - set(REFUSED) - set(UNDONE) - set(COMPOSED)))
 def test_a_read_after_a_proved_play_answers_the_releases_end_state(case):
     """Each entry of the proved list against the release: the objects its play touches
     stand where Manim's play leaves them; the rest stand where they stood."""
@@ -221,6 +238,31 @@ def test_a_read_after_a_play_off_the_list_is_refused_where_the_base_is_wrong(cas
             assert _base_is_wrong(case, n), (case, n)
         else:
             _answers_as_the_release(case, n, before[n], _reads(getattr(o, n), n))
+
+
+@pytest.mark.parametrize("case", sorted(COMPOSED))
+def test_a_chain_overwritten_in_its_play_reads_as_the_release_and_is_refused_where_the_build_composes(case):
+    """Two `.animate` chains on one subject in one play: Manim interpolates both every frame
+    in the play's order, a finished one held at its end, so the last listed decides even where
+    it finishes first; the read answers that. Where the build draws both changes (they write
+    different keys, or the last's window does not hold the earlier's), the compile refuses the
+    read by name: it matches neither the frames nor what later plays move."""
+    s, o, before = _play(case)
+    n = COMPOSED[case]
+    _answers_as_the_release(case, n, before[n], _reads(getattr(o, n), n))
+    assert _base_is_wrong(case, n)
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    said = str(e.value)
+    assert e.value.code == "PLAY_READ_UNKNOWN" and "PLAY_COWRITE_COMPOSED" in said and "get_center" in said, said
+
+
+def test_the_last_chain_decides_where_it_finishes_first():
+    """The release's list order, not its finish order: the chain listed last, half as long,
+    leaves the subject at its own target (up, red), not the longer chain's (right)."""
+    ce = RECORD["two_writers_last_finishes_first"]
+    moved = np.asarray(ce["after"]["a"]["center"]) - np.asarray(ce["before"]["a"]["center"])
+    assert _close(moved, (0.0, 1.0, 0.0)) and ce["after"]["a"]["stroke_color"] != ce["before"]["a"]["stroke_color"]
 
 
 def test_an_operand_reads_as_the_play_began_in_either_order_of_a_parallel_group():

@@ -156,6 +156,15 @@ CASES = {
     # two members of one owner, each moved by its own leaf: neither writes the other
     "siblings_in_one_owner": lambda s: [lambda: s.add(M.VGroup(s.a, s.b)),
                                         [s.a.animate.shift(M.UP), s.b.animate.shift(M.DOWN)]],
+    "two_writers_last_finishes_first": lambda s: [[s.a.animate(run_time=2).shift(M.RIGHT),
+                                                   s.a.animate(run_time=1).shift(M.UP).set_color(M.RED)]],
+    "two_paint_writers": lambda s: [[s.a.animate.set_color(M.RED), s.a.animate.set_color(M.BLUE)]],
+    "two_paint_writers_keys_differ": lambda s: [[s.f.animate.set_stroke(opacity=0.35),
+                                                 s.f.animate.set_fill(opacity=0.35)]],
+    "succession_fade_after_move": lambda s: [[M.Succession(M.FadeIn(s.dot), M.MoveAlongPath(s.dot, s.path),
+                                                           M.FadeOut(s.dot))]],
+    "lagged_group_fade_after_move": lambda s: [[M.AnimationGroup(M.FadeIn(s.dot), M.MoveAlongPath(s.dot, s.path),
+                                                                 M.FadeOut(s.dot), lag_ratio=1)]],
 }
 
 for name, body in CASES.items():

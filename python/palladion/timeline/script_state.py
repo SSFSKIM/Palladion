@@ -27,7 +27,9 @@ their leaves (Manim finishes each member at its own end, whatever the group's ra
 ChangeSpeed gives its held animation its remapped end. Unknown propagates: a replay that
 reads an unknown object, or one another leaf of the same play moves after the play began
 (a path a move follows; an operand read inside a Succession), or a subject two leaves of
-the play write, leaves its subject unknown too. A varying rate function (one that reads a
+the play write, leaves its subject unknown too, except where the release's order is proved:
+an as-was writer that finishes before the edit, or begins after it in one Succession, and
+`.animate` chains on one subject, of which the play's last decides. A varying rate function (one that reads a
 tracker or the time) is never forced to a number: its end is unknown, and only a read
 after it is refused.
 """
@@ -80,8 +82,38 @@ _NOOP_DECISION = _Decision(_NOOP)
 class _Leaf:
     __slots__ = ("item", "sequential", "decision")
 
-    def __init__(self, item, sequential: bool, decision: _Decision):
+    def __init__(self, item, sequential: tuple, decision: _Decision):
         self.item, self.sequential, self.decision = item, sequential, decision
+
+
+class _Overwrite:
+    """A play's last `.animate` chain on a subject that overwrites earlier chains on it, as
+    Manim's play leaves it; answered only where the build draws that end too, which the
+    compile asks (`cowrites.refuse_composed_reads`) of the first read it answered."""
+    __slots__ = ("play", "firsts", "last", "subject", "read")
+
+    def __init__(self, play, firsts: list, last, subject):
+        self.play, self.firsts, self.last, self.subject = play, firsts, last, subject
+        self.read = None  # (handle, read's name, (file, line)): the first read answered through it
+
+
+def _chain(leaf: _Leaf) -> bool:
+    """Whether the leaf is an `.animate` chain replayed to its target (built at its line)."""
+    from palladion.mobject.animate import AnimationBuilder
+
+    return type(leaf.item) is AnimationBuilder and leaf.decision.kind == _EDIT
+
+
+def _begins_after(first: _Leaf, later: _Leaf) -> bool:
+    """Whether Manim begins `later` only once `first` has finished: both in one `Succession`,
+    in members of it in that order (a Succession begins each member when the one before it
+    finishes, `update_active_animation`; a group, lagged or not, begins every member at its
+    own start)."""
+    for a, b in zip(first.sequential, later.sequential):
+        if a == b:
+            continue
+        return a[0] == b[0] and a[2] and b[1] > a[1]
+    return False
 
 
 def _writes_its_subject(item) -> bool:
@@ -187,6 +219,9 @@ class ScriptState:
         self.plays = 0  # the plays applied
         self._frozen: list[dict] = []  # parallel scopes: id(real) -> its shadow as the scope began
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
+        self.overwrites: list[_Overwrite] = []  # every play's last chain that overwrote others (`_settle`)
+        self.overwritten: dict[int, list] = {}  # id(real) -> the overwrites its state is answered through
+        self._play = None  # the play `_settle` decides
 
     # -- the shadows ---------------------------------------------------------------------
     def shadowed(self, h) -> bool:
@@ -276,8 +311,9 @@ class ScriptState:
         after the play began, or is written by two leaves of the play (`_settle`)."""
         self.plays += 1
         leaves: list[_Leaf] = []
-        self._leaves(item, leaves, sequential=False, end=None)
+        self._leaves(item, leaves, sequential=(), end=None)
         self._frozen.append({})  # one scope: operands read as the play began (`state`)
+        self._play = item
         try:
             for leaf in self._settle(leaves):
                 self._answers.clear()  # a read inside a replay may have kept an answer this edit changes
@@ -286,10 +322,11 @@ class ScriptState:
             self._frozen.pop()
             self._answers.clear()
 
-    def _leaves(self, item, out: list, *, sequential: bool, end) -> None:
-        """`item`'s leaves in Manim's order, each with its decision. `sequential`: inside
-        a Succession (or the timeline's `Sequential`), whose members begin when reached, so
-        an operand an earlier member moved is read after it moved. `end`: the progress a
+    def _leaves(self, item, out: list, *, sequential: tuple, end) -> None:
+        """`item`'s leaves in Manim's order, each with its decision. `sequential`: the
+        Successions (and the timeline's `Sequential`s) it is inside, each as (its id, the
+        member's index, whether it is a Succession), empty outside any; their members begin
+        when reached, so an operand an earlier member moved is read after it moved. `end`: the progress a
         `ChangeSpeed` holding the leaf leaves it at (its own rate function remapped)."""
         from palladion.animation import updaters as _updaters
         from palladion.animation.indication import (Circumscribe, Flash, ShowPassingFlashWithThinningStrokeWidth)
@@ -300,8 +337,8 @@ class ScriptState:
         from .composition import AnimationGroup, Succession
 
         if isinstance(item, Sequential):
-            for it in item.items:
-                self._leaves(it, out, sequential=True, end=None)
+            for i, it in enumerate(item.items):
+                self._leaves(it, out, sequential=sequential + ((id(item), i, False),), end=None)
             return
         if isinstance(item, Parallel):
             for it in item.items:
@@ -314,8 +351,8 @@ class ScriptState:
             # Manim's group begins every member at its own begin (a Succession each when it
             # is reached) and finishes each at its own end, whatever the group's rate
             # function (`AnimationGroup.finish`): play_ends_manim.json["group_there_and_back"].
-            inner = sequential or isinstance(item, Succession)
-            for a in item.animations:
+            for i, a in enumerate(item.animations):
+                inner = sequential + ((id(item), i, True),) if isinstance(item, Succession) else sequential
                 self._leaves(a, out, sequential=inner, end=None)
             return
         if isinstance(item, ChangeSpeed):
@@ -531,7 +568,18 @@ class ScriptState:
         marks what it touches; a replay whose operand is unknown, or that reads an operand
         another leaf of the play moves after the play began (`at` "finish" always; "begin"
         inside a Succession), or whose subject another leaf of the play writes, marks its
-        subject instead."""
+        subject instead. Two writers whose order the release proves are not a race: an
+        as-was writer (a leaf that ends where it began) that finishes before the edit, or
+        that begins after it in one Succession (its start copy is taken after the edit,
+        play_ends_manim.json["succession_fade_after_move"]; a lagged group begins every
+        member at once, "lagged_group_fade_after_move"); and `.animate` chains on one
+        subject, every one of whose targets Manim builds at its line: Manim interpolates
+        each animation every frame in the play's order, a finished one held at its end, so
+        the play's last chain decides, whichever finishes first ("two_writers",
+        "two_writers_last_finishes_first"), and only that one is carried out; a read
+        through it is kept only where the build draws that end too, which the compile asks
+        (`cowrites.refuse_composed_reads`: "two_paint_writers" kept,
+        "two_paint_writers_keys_differ" refused)."""
         from palladion.mobject.membership import reachable
 
         def fam(h) -> set:
@@ -574,13 +622,20 @@ class ScriptState:
                 continue
             mine = own(d.subject)
             why = None
-            for other, ids, as_was in writes:
-                # One that ends where it began and finishes before this one leaves this one's end;
-                # any other writer of the same object in the play is not proved here.
-                if other is not leaf and mine & ids and not (as_was and order[id(other)] < order[id(leaf)]):
-                    why = (f"is one of two animations of this play that write {d.subject!r} or its family, "
-                           "whose end together is not proved here")
-                    break
+            # One that ends where it began and finishes before this one, or begins after it in
+            # one Succession, leaves this one's end; any other writer of the same object in the
+            # play is not proved here, but `.animate` chains on this same subject.
+            rivals = [other for other, ids, as_was in writes
+                      if other is not leaf and mine & ids
+                      and not (as_was and (order[id(other)] < order[id(leaf)] or _begins_after(leaf, other)))]
+            overwrite = None
+            if rivals and _chain(leaf) and all(_chain(o) and o.decision.subject is d.subject for o in rivals):
+                if any(order[id(o)] > order[id(leaf)] for o in rivals):
+                    continue  # a later chain on the subject decides: this one leaves nothing
+                overwrite = _Overwrite(self._play, [o.item for o in rivals], leaf.item, d.subject)
+            elif rivals:
+                why = (f"is one of two animations of this play that write {d.subject!r} or its family, "
+                       "whose end together is not proved here")
             for op in d.operands if why is None else ():
                 if self._operand_unknown(op):
                     why = f"reads {op!r}, whose state at this line is not known here"
@@ -594,6 +649,11 @@ class ScriptState:
             if why is not None:
                 self._unknown(leaf.item, why, subjects=[d.subject])
                 continue
+            if overwrite is not None:
+                self.overwrites.append(overwrite)
+                for real in reachable([d.subject]):
+                    self.overwritten.setdefault(id(real), []).append(overwrite)
+                    self.pinned.append(real)
             out.append(leaf)
         return out
 
@@ -688,6 +748,7 @@ class ScriptState:
                 return None
             raise
         above = _owners_above(h)
+        through = []
         for x in family + above:
             mark = self.unknown.get(id(x))
             if mark is not None:
@@ -698,6 +759,12 @@ class ScriptState:
             event = _carries_updater(x)
             if event is not None:
                 _refuse_updated(h, name, x, event)
+            through += self.overwritten.get(id(x), ())
+        if through and not inside_edit:
+            site = call_site()
+            for cond in through:  # the compile refuses it where the build does not draw Manim's end
+                if cond.read is None:
+                    cond.read = (h, name, site)
         got = self.memo.get(id(h))
         if got is not None and _is_handle(got):
             self._keep(h, version, "shadow")

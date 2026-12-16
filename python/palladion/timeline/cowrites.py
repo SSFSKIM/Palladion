@@ -185,6 +185,28 @@ def _covered(first, last, node, writes):
     return bool(earlier) and earlier <= writes(id(last), id(node))
 
 
+def _differs(first, lo, hi, last, start, end, kind, node, writes) -> bool:
+    """Whether the exact clock draws `first` (listed earlier, in [lo, hi)) and `last` (in
+    [start, end), writing as `kind`) on `node` other than Manim's frames: their windows
+    overlap, `first`'s change does not survive `last`'s kind (`_composes`), and `last` does
+    not cover it (`_covered`). The one test behind PLAY_COWRITE_COMPOSED and a read the
+    script state answered as Manim's last `.animate` chain leaves it (`composed`)."""
+    from palladion.morph.transform import ReplacementTransform
+
+    if hi <= start or end <= lo or _composes(first, kind):
+        return False
+    if kind not in ("whole", "points", "incremental"):
+        return False
+    replaces = type(first) is type(last) is ReplacementTransform and first.mobject is last.mobject
+    return replaces or not (kind == "whole" and start <= lo and hi <= end and _covered(first, last, node, writes))
+
+
+def _nodes(item) -> dict:
+    # family_nodes() includes a rigid owner's node, not its children. Walk
+    # those too, without treating two siblings as the same receiver.
+    return {id(n): n for h in item._grouped_mobjects() for root in h.family_nodes() for n in _subtree(root)}
+
+
 def _difference(play, leaves, compiler, writes):
     from palladion.animation.fading import FadeIn, FadeOut
     from palladion.morph.transform import ReplacementTransform
@@ -192,22 +214,15 @@ def _difference(play, leaves, compiler, writes):
 
     from .compile import _line
 
-    # family_nodes() includes a rigid owner's node, not its children. Walk
-    # those too, without treating two siblings as the same receiver.
     seen = {}
     for last, start, end, kind in leaves:
         if end <= start:
             continue
-        nodes = {id(n): n for h in last._grouped_mobjects() for root in h.family_nodes() for n in _subtree(root)}
-        for key, node in nodes.items():
+        for key, node in _nodes(last).items():
             for first, lo, hi in seen.get(key, ()):
-                if hi <= start or end <= lo or _composes(first, kind):
-                    continue
-                if kind not in ("whole", "points", "incremental"):
+                if not _differs(first, lo, hi, last, start, end, kind, node, writes):
                     continue
                 replaces = type(first) is type(last) is ReplacementTransform and first.mobject is last.mobject
-                if not replaces and kind == "whole" and start <= lo and hi <= end and _covered(first, last, node, writes):
-                    continue
                 a, b = type(first).__name__, type(last).__name__
                 pair = (isinstance(play, Parallel) and len(play.items) == 2 and
                         play.items[0] is first and play.items[1] is last)
@@ -237,10 +252,9 @@ def _difference(play, leaves, compiler, writes):
     return None
 
 
-def warn_composed(compiler):
-    """One warning per play, even when the shared family has many members."""
-    # Invert the compiler's existing per-property authors only when
-    # overlapping windows first ask for a coverage proof.
+def _writes(compiler):
+    """`writes(author id, node id)`: the properties the author writes on the node, the
+    compiler's per-property authors inverted only when a coverage proof first asks."""
     keys = None
 
     def writes(author, node):
@@ -252,6 +266,60 @@ def warn_composed(compiler):
                     keys.setdefault((id(a), nid), set()).add(prop)
         return keys.get((author, node), set())
 
+    return writes
+
+
+def composed(play, first, last, writes) -> str | None:
+    """Where the exact clock does not draw Manim's end of two `.animate` chains on one
+    subject in `play`, `first` listed before `last` (Manim's last decides): the name of a
+    node it draws otherwise, else None. Drawn as Manim's only where `last`'s window holds
+    `first`'s and every node both write is one `_differs` passes (`last` covers `first`);
+    a chain the walk of the play does not reach (`_leaves`) is not proved."""
+    windows = {id(x): (s, e, k) for x, s, e, k in _leaves(play)}
+    if id(first) not in windows or id(last) not in windows:
+        return repr(last.mobjects[0])
+    lo, hi, _ = windows[id(first)]
+    start, end, kind = windows[id(last)]
+    if not (start <= lo and hi <= end):
+        return repr(last.mobjects[0])
+    mine = _nodes(first)
+    for key, node in _nodes(last).items():
+        if key in mine and _differs(first, lo, hi, last, start, end, kind, node, writes):
+            return _name(node)
+    return None
+
+
+def refuse_composed_reads(compiler) -> None:
+    """A read the script state answered as Manim's last `.animate` chain on a subject leaves
+    it (`script_state._settle`) is refused here where the build does not draw that end
+    (`composed`): the read would match neither the frames nor what later plays move."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    from .compile import _line
+    from .script_state import CODE, _read, _remedy
+
+    script = compiler.s.__dict__.get("_script")
+    if script is None or not script.overwrites:
+        return
+    writes = _writes(compiler)
+    for cond in script.overwrites:
+        if cond.read is None:
+            continue
+        for first in cond.firsts:
+            where = composed(cond.play, first, cond.last, writes)
+            if where is None:
+                continue
+            h, name, (file, line) = cond.read
+            raise DiagnosticError(
+                CODE, f"{h!r}.{_read(name)} was read as Manim's play at {_line(cond.play)} leaves it, where the last "
+                      f"`.animate` chain on {cond.subject!r} ({_line(cond.last)}) overwrites the one at {_line(first)}; "
+                      f"this build draws both changes on {where} (PLAY_COWRITE_COMPOSED), so the read matches neither "
+                      f"its frames nor what later plays move. {_remedy(h, name)}.", file, line)
+
+
+def warn_composed(compiler):
+    """One warning per play, even when the shared family has many members."""
+    writes = _writes(compiler)
     for play in compiler.items:
         if not isinstance(play, (Parallel, AnimationGroup)):
             continue

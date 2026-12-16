@@ -683,6 +683,7 @@ class Compiler(PresenceMixin):
             from . import cowrites
 
             cowrites.warn_composed(self)
+            cowrites.refuse_composed_reads(self)  # a read answered as Manim's last chain, where not drawn so
 
     # -- the frame clock (`Scene(frame_clock=...)`; C3's frame-clock plan) ---------------
     @property
