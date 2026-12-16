@@ -9,7 +9,9 @@
 // The rows' state (artifact version 3): each artifact's N3 calibration_status printed, and the sitting's
 // (sitting_status, calibrate_fit.h: the least of its six artifacts') is the exit: 0 calibrated, 2 unreadable, 3 refused, 4 sweep verdict pending, 5 legacy (version 1 or 2: no verdict, never
 // Calibrated; still refitted below as a record), 6 fitted, chain verdict owed (the sitting's over-charge verdict
-// passed; the chain verdict, a later guarded job's, is owed). A row counts as Calibrated only at 0. 1 when a rebuilt
+// passed; the chain verdict, a later guarded job's, is owed), 7 incomplete (a passing state over less or other than
+// the whole sitting: one artifact of each of the six fits, of one run id; each file's own state still printed for
+// diagnosis). A row counts as Calibrated only at 0. 1 when a rebuilt
 // spec is not the recorded one (the numerical refit's). 2 also when an artifact does not read for the refit (or a
 // directory lacks one of the six), or artifacts of more than one run id are given (one sitting a refit); 3 also where
 // the sitting was refused after its measurement (a REFUSED beside the artifacts, or a `refused` line): nothing of it is
@@ -137,7 +139,7 @@ int main(int argc, char** argv) {
       std::printf("calibrate-expr refit %s fixed term accepted by no determining point\n", f.name.c_str());
   }
   if (v.refused()) std::printf("calibrate-expr refit the sitting's between-pass verdict refuses it\n");
-  std::printf("calibrate-expr refit rows state=\"%s\"\n", calibration_state_phrase(status.state));
+  std::printf("calibrate-expr refit rows state=\"%s\"\n", status.phrase());
   std::fflush(stdout);
   return rc ? rc : status.exit();
 }

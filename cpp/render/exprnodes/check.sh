@@ -61,7 +61,7 @@ if [[ ( $mode == sweep || $mode == judge || $mode == calibrate ) && ${PLD_N4_EXP
   exit $s
 fi
 needed=("$bin/$exe" "$bin/palladiond" build/release/cpp/ir/pld-ir)
-[[ $mode == calibrate ]] && needed+=("$bin/pld-exprnodes-refit")
+[[ $mode == calibrate ]] && needed+=("$bin/pld-exprnodes-refit" "$bin/graph-calibrate-refit")
 for x in "${needed[@]}"; do
   [[ -x $x ]] || { echo "n4-expr: no $x (build first)" >&2; exit 2; }
 done
@@ -250,6 +250,21 @@ timed() {
     echo "n4-expr: $executor $run: refused: gpu-quiet after (exit $g; n4-expr-gpu-quiet.log): the run is invalid${artifacts:+, its artifacts marked REFUSED}"
     return 1
   fi
+  # The after-read passed: each sealed artifact takes N3's guard-clear record (bound to its sweep), the order being
+  # before-read, the sitting (its seal and verdicts), after-read, guard-clear, refit; and only when the battery passed
+  # whole, since a verdict is written before the occupancy pair and the sitting's last assertions. Without the record a
+  # sealed sweep reads pending (4) however its verdict went: a failed battery, an after-read refusal (above; refused
+  # there) or an interrupted wrapper leaves none.
+  local a
+  if [[ -n $artifacts && $b != 0 ]]; then
+    echo "n4-expr: $executor $run: the battery failed: no guard-clear record is written; its artifacts stay pending"
+  elif [[ -n $artifacts ]]; then
+    for a in "$artifacts"/calibrate-expr-*.txt; do
+      [[ -f $a ]] || continue
+      "$bin/graph-calibrate-refit" --guard-clear "$a" >> "$out/n4-expr-guard-clear.log" 2>&1 ||
+        { echo "n4-expr: $executor $run: $(basename "$a") did not take its guard-clear record (exit $?)"; b=1; }
+    done
+  fi
   return $b
 }
 
@@ -287,7 +302,7 @@ for executor in ${executors//,/ }; do
     fi
     # The refit's exit is the rows' state (artifact version 3): 6, fitted with the chain verdict owed (a later guarded
     # job's), is what a sitting that passed its over-charge verdict reads as; 0 once a chain verdict is in. Anything
-    # else (refused 3, pending 4, a spec mismatch 1, unreadable 2) fails the run by name.
+    # else (refused 3, pending 4, a spec mismatch 1, unreadable 2, an incomplete sitting 7) fails the run by name.
     set +e
     "$bin/pld-exprnodes-refit" "$artifacts" > "$out/n4-expr-refit.log" 2>&1
     s=$?

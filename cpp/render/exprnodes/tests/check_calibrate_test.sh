@@ -7,8 +7,10 @@
 #   - an AFTER refusal appends the typed `refused when=after` record to each artifact and writes REFUSED, the refit
 #     exits 3, and the run fails by name, the battery's status whatever it was; the battery's log ends with the
 #     refusal after a newline, or is quarantined (.refused.log) where it will not take it;
-#   - a quiet run runs CalibrateStampFree, then the refit, and exits 0 where the refit reads its rows as fitted with
+#   - a quiet run runs CalibrateStampFree, then each artifact's guard-clear (after the after-read passed, the battery
+#     having passed), then the refit, and exits 0 where the refit reads its rows as fitted with
 #     the chain verdict owed (its 6); a refit reading them pending (4) fails the run by name;
+#   - a battery that failed, the after-read quiet: no guard-clear, the artifacts pending, the refit's 4 a named failure;
 #   - a palladiond lingering in the job's own runtime directory (its --socket's) is the job's own, never refused;
 #   - a failed validated cover skips everything after it;
 #   - the artifacts' run id is the gate's (its env, else runs/<id>/ in the path), else local;
@@ -35,11 +37,15 @@ if [[ ${1-} == --gtest_list_tests ]]; then
     EachNegativeControlFailsItsOwnRegionOnly WarmCostPerStructure SweepFitsAnUpperEnvelope CalibrateStampFree; do echo "  $c"; done
 fi'
 stub "$root/build/release/bin/palladiond" ':'
+stub "$root/build/release/bin/graph-calibrate-refit" '
+echo "guard-clear $(basename "$2")" >> "$T/calls"
+[[ $1 == --guard-clear ]] && echo "guard-clear" >> "$2"'
 stub "$root/build/release/cpp/ir/pld-ir" ':'
 stub "$root/build/release/bin/pld-exprnodes-refit" '
 echo "refit $*" >> "$T/calls"
 [[ -e $1/REFUSED ]] && { echo "pld-exprnodes-refit: $1: the sitting is refused" >&2; exit 3; }
 [[ -e $T/refit_pending ]] && exit 4
+for a in "$1"/calibrate-expr-*.txt; do grep -qx guard-clear "$a" || exit 4; done
 exit 6'
 cat > "$root/examples/expr_surface/scene.py" <<'PY'
 import os, sys
@@ -103,7 +109,8 @@ reset() { rm -f "$t/cover_fails" "$t/render_mid_run" "$t/own_lingers" "$t/lock_b
 # Quiet: the cover, then CalibrateStampFree, then the refit; exit 0.
 reset
 check quiet 0
-[[ $calls == *"battery Check.IdentityWithTodaysPrepass"*"battery Check.CalibrateStampFree"*"refit "* ]] || fail "quiet: order: $calls"
+[[ $calls == *"battery Check.IdentityWithTodaysPrepass"*"battery Check.CalibrateStampFree"*"guard-clear calibrate-expr-tape.evaluate.txt"*"refit "* ]] ||
+  fail "quiet: order: $calls"
 [[ $calls == measure* ]] || fail "quiet: not under the measure lock: $calls"
 grep -q "^gpu-quiet before: quiet" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: no before read logged"
 grep -q "^gpu-quiet after: quiet" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: no after read logged"
@@ -139,6 +146,7 @@ reset
 : > "$t/render_mid_run"
 check after 1
 [[ $calls == *"CalibrateStampFree"*"refit "* ]] || fail "after: $calls"
+[[ $calls != *"guard-clear"* ]] || fail "after: a guard-clear written after a refusal: $calls"
 grep -q "^refused: gpu-quiet after: R1: palladiond pid 900 (/elsewhere/build/release/bin/palladiond" \
   "$t/out-after/calibrate-artifacts/REFUSED" || fail "after: REFUSED: $(cat "$t/out-after/calibrate-artifacts/REFUSED" 2>&1)"
 [[ $out == *"refused: gpu-quiet after (exit 1"*"its artifacts marked REFUSED"* ]] || fail "after: the run's line: $out"
@@ -155,6 +163,16 @@ check failed-after 1
 grep -q "^gpu-quiet after:" "$t/out-failed-after/n4-expr-gpu-quiet.log" || fail "failed-after: no after read"
 [[ $(tail -1 "$t/out-failed-after/calibrate-artifacts/calibrate-expr-tape.evaluate.txt") == "refused when=after rule=R1 "* ]] ||
   fail "failed-after: the artifact's typed record"
+
+# A battery that failed after the seal with the after-read quiet: no guard-clear, so the artifacts stay pending and
+# the refit's 4 fails the run by name.
+reset
+: > "$t/calibrate_fails"
+check failed-quiet 1
+[[ $calls == *"battery Check.CalibrateStampFree"*"refit "* ]] || fail "failed-quiet: order: $calls"
+[[ $calls != *"guard-clear"* ]] || fail "failed-quiet: a guard-clear written after a failed battery: $calls"
+[[ $out == *"the battery failed: no guard-clear record is written"* ]] || fail "failed-quiet: the run's line: $out"
+[[ $out == *"the sitting's artifacts do not refit to a fitted row (exit 4"* ]] || fail "failed-quiet: the refit's exit: $out"
 
 # The battery's log (the measurement) ends with the refusal, after a newline.
 log=$t/out-after/n4-expr-metal-calibrate.log

@@ -254,12 +254,31 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
           if (!f.fixed.accepted) EXPECT_NE(st.reason.find("fixed term is accepted by no determining point"), std::string::npos);
           if (f.pass != Pass::Evaluate) EXPECT_EQ(st.state, check::CalibrationState::ChainOwed) << path;
         }
-      // The sitting is its least artifact; over its ChainOwed ones alone it reads 6, "fitted, chain verdict owed".
+      // The sitting is its least artifact: 6, "fitted, chain verdict owed", only over the whole sitting. Its ChainOwed
+      // artifacts alone, where fewer than six (four of six without noise: the evaluate fits refused), read incomplete
+      // (7) with the missing fits named, never 6; one fit given twice beside the six is incomplete too.
       EXPECT_EQ(sitting_status(paths).exit(), owed.size() == paths.size() ? 6 : 3);
       ASSERT_FALSE(owed.empty());
       const SittingStatus status = sitting_status(owed);
-      EXPECT_EQ(status.exit(), 6);
-      EXPECT_NE(status.lines.back().find("fitted, chain verdict owed"), std::string::npos) << status.lines.back();
+      if (owed.size() == paths.size()) {
+        EXPECT_EQ(status.exit(), 6);
+        EXPECT_NE(status.lines.back().find("fitted, chain verdict owed"), std::string::npos) << status.lines.back();
+        std::vector<std::string> twice = paths;
+        twice.push_back(paths.front());
+        const SittingStatus t = sitting_status(twice);
+        EXPECT_EQ(t.exit(), kIncompleteSittingExit) << t.lines.back();
+        EXPECT_NE(t.incomplete.find("twice"), std::string::npos) << t.incomplete;
+      } else {
+        EXPECT_EQ(status.state, check::CalibrationState::ChainOwed);
+        EXPECT_EQ(status.exit(), kIncompleteSittingExit) << status.lines.back();
+        EXPECT_NE(status.lines.back().find("incomplete sitting"), std::string::npos) << status.lines.back();
+        EXPECT_NE(status.incomplete.find("missing"), std::string::npos) << status.incomplete;
+        if (truth.noise_free) {
+          EXPECT_EQ(owed.size(), 4u);
+          EXPECT_NE(status.incomplete.find("tape.evaluate"), std::string::npos) << status.incomplete;
+          EXPECT_NE(status.incomplete.find("kernel.evaluate"), std::string::npos) << status.incomplete;
+        }
+      }
       // The over-charge decides the verdict: the same sitting, one fit's tight charge made to differ from its lowered
       // plan's by a femtosecond and another's charges dropped, reads refused (3) at those two and as before elsewhere.
       if (truth.noise_free) {

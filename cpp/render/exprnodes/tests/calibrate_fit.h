@@ -110,11 +110,21 @@ const char* calibration_state_phrase(graph::check::CalibrationState s);
 /// The state a sitting's rows are consumed by (pld-exprnodes-refit's exit): N3's calibration_status per artifact, a line
 /// each; the sitting's state is the least of its artifacts' (unreadable, refused, pending, legacy, chain owed,
 /// calibrated, in that order). Exit: the state's code (0 calibrated, 2 unreadable, 3 refused, 4 pending, 5 legacy, 6
-/// chain owed). A row counts as Calibrated only at 0.
+/// chain owed). A row counts as Calibrated only at 0. A passing state (0 or 6) holds only over the whole sitting:
+/// exactly one artifact of each of the six fits (calibration_fit_name), all of one run id. Anything else (a subset, a
+/// fit twice, a fit of another name, two runs) is `incomplete`, named, and exits kIncompleteSittingExit (7) in place of
+/// the passing code; a subset stays readable for diagnosis, each artifact's own state printed.
+inline constexpr int kIncompleteSittingExit = 7;
 struct SittingStatus {
   graph::check::CalibrationState state = graph::check::CalibrationState::Unreadable;
+  std::string incomplete;  // why the paths are not the whole sitting; "" when they are
   std::vector<std::string> lines;
-  int exit() const { return int(state); }
+  bool passing_state() const {
+    return state == graph::check::CalibrationState::Calibrated || state == graph::check::CalibrationState::ChainOwed;
+  }
+  int exit() const { return passing_state() && !incomplete.empty() ? kIncompleteSittingExit : int(state); }
+  /// calibration_state_phrase, or "incomplete sitting" where exit() is kIncompleteSittingExit.
+  const char* phrase() const;
 };
 SittingStatus sitting_status(const std::vector<std::string>& artifact_paths);
 

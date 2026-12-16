@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <tuple>
 #include <filesystem>
 #include <fstream>
@@ -317,10 +318,52 @@ SittingStatus sitting_status(const std::vector<std::string>& paths) {
     least = std::min(least, rank(st.state));
   }
   out.state = paths.empty() ? check::CalibrationState::Unreadable : order[least];
-  out.lines.push_back(std::string("calibrate-expr status sitting state=\"") + calibration_state_phrase(out.state) +
-                      "\" exit=" + std::to_string(out.exit()) +
-                      (out.state == check::CalibrationState::Calibrated ? "" : ": no row of it is Calibrated"));
+  // The whole sitting: one artifact of each of the six fits, one run id.
+  std::map<std::string, std::size_t> seen;
+  std::set<std::string> runs;
+  std::string unread, foreign;
+  for (const std::string& path : paths) {
+    std::string e;
+    const auto art = check::read_calibration_artifact(path, &e);
+    if (!art || art->specs.size() != 1) {
+      unread += (unread.empty() ? "" : ",") + std::filesystem::path(path).filename().string();
+      continue;
+    }
+    ++seen[art->specs.front().name];
+    runs.insert(art->run_id);
+  }
+  std::string missing, twice;
+  for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel})
+    for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+      const std::string n = calibration_fit_name(ev, p);
+      const auto it = seen.find(n);
+      const std::size_t c = it == seen.end() ? 0 : it->second;
+      if (c == 0) missing += (missing.empty() ? "" : ",") + n;
+      if (c > 1) twice += (twice.empty() ? "" : ",") + n + "x" + std::to_string(c);
+      if (it != seen.end()) seen.erase(it);
+    }
+  for (const auto& [n, c] : seen) foreign += (foreign.empty() ? "" : ",") + n;
+  const auto why = [&](const char* what, const std::string& v) {
+    if (!v.empty()) out.incomplete += (out.incomplete.empty() ? "" : "; ") + std::string(what) + " " + v;
+  };
+  why("missing", missing);
+  why("twice", twice);
+  why("not a fit of engine.expr_surface:", foreign);
+  why("not read:", unread);
+  if (runs.size() > 1) {
+    std::string r;
+    for (const std::string& x : runs) r += (r.empty() ? "" : ",") + x;
+    why("runs", r);
+  }
+  out.lines.push_back(std::string("calibrate-expr status sitting state=\"") + out.phrase() + "\" exit=" +
+                      std::to_string(out.exit()) +
+                      (out.exit() == int(check::CalibrationState::Calibrated) ? "" : ": no row of it is Calibrated") +
+                      (out.incomplete.empty() ? "" : " (not the whole sitting: " + out.incomplete + ")"));
   return out;
+}
+
+const char* SittingStatus::phrase() const {
+  return exit() == kIncompleteSittingExit ? "incomplete sitting" : calibration_state_phrase(state);
 }
 
 }  // namespace palladion::render::exprnodes
