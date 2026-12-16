@@ -138,6 +138,7 @@ enum class Mutation : std::uint8_t {
   ReadmitWithoutCover,       // a position that lost to the winner is readmitted without the cover   -> progress
   CoverWaitLatched,          // ... its deferral judged again only when the winner's attempt changes -> cover-wait
   CoverReadsHeldOnly,        // ... its room read from frames held only, asks the layer may have placed not counted
+  CoverAsksCountedTwice,     // ... the asks the winner's forecast already counts counted again as held -> witness
   // The medium read's fixes to the rule, reverted (worlds cover-same-stream, cover-child-limited):
   LostOnOwnStream,           // any frame of the winner's stream (its own, a later sibling's) is lost-evidence -> witness
   LearnRootRoom,             // a refused bind's need learned from the root's room, not the limiting budget -> cover-need
@@ -670,7 +671,9 @@ class Core {
   // table entry, else its stream's last round. None only when neither exists (a first frame of a new shape); 0 with no
   // winner.
   // `at`, when given, is set to the position the forecast is for (stream index, position).
-  std::optional<std::uint64_t> winnerNextNeed(std::pair<std::uint32_t, std::uint32_t>* at = nullptr) const;
+  // `from`: the attempt whose round the forecast is the remainder of (its asks in flight are in it), 0 for none.
+  std::optional<std::uint64_t> winnerNextNeed(std::pair<std::uint32_t, std::uint32_t>* at = nullptr,
+                                              AttemptId* from = nullptr) const;
   // Attempts the cover rule defers whose deferral no longer holds (the room covers both, it is the winner, or its
   // position no longer lost): none, ever, after a step (the model's cover-wait check: no waiter sleeps past its end).
   std::vector<AttemptId> staleCoverDeferrals() const;

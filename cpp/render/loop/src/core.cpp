@@ -60,6 +60,7 @@ const char* name(Mutation m) {
     case Mutation::EligibleHeld: return "eligible-held";
     case Mutation::CoverWaitLatched: return "cover-wait-latched";
     case Mutation::CoverReadsHeldOnly: return "cover-reads-held-only";
+    case Mutation::CoverAsksCountedTwice: return "cover-asks-counted-twice";
     case Mutation::DisplacedGrowerWaits: return "displaced-grower-waits";
     case Mutation::ResidentWaitStrandsDebt: return "resident-wait-strands-debt";
   }
@@ -1423,7 +1424,8 @@ void Core::lostToWinner(Attempt& a) {
       }
 }
 
-std::optional<std::uint64_t> Core::winnerNextNeed(std::pair<std::uint32_t, std::uint32_t>* at) const {
+std::optional<std::uint64_t> Core::winnerNextNeed(std::pair<std::uint32_t, std::uint32_t>* at, AttemptId* from) const {
+  if (from) *from = 0;
   // What a round has still to take, at the loop's forecast: units not admitted, growths not granted.
   const auto remainder = [](const std::vector<Unit>& units) {
     std::uint64_t need = 0;
@@ -1443,7 +1445,10 @@ std::optional<std::uint64_t> Core::winnerNextNeed(std::pair<std::uint32_t, std::
     if (!f) return std::nullopt;
     return f;
   }
-  if (const std::uint64_t need = remainder(w->rounds.back().units)) return need;
+  if (const std::uint64_t need = remainder(w->rounds.back().units)) {
+    if (from) *from = w->id;
+    return need;
+  }
   // Its round holds all it takes: its next need is its stream's next position's, at the loop's forecast (its own
   // instantiated round; else what the capacity table learned for it, at least the winner's own round, the frame its
   // stream makes). None after the stream's last position: the winner's end re-evaluates.
@@ -1452,8 +1457,10 @@ std::optional<std::uint64_t> Core::winnerNextNeed(std::pair<std::uint32_t, std::
   const Position& np = st.positions[next];
   if (at) *at = {wh->first, next};
   if (const Attempt* n = attempt(np.current);
-      n && n->death == Death::None && !n->rounds.empty() && n->phase >= Phase::Admitting)
+      n && n->death == Death::None && !n->rounds.empty() && n->phase >= Phase::Admitting) {
+    if (from) *from = n->id;
     return remainder(n->rounds.back().units);
+  }
   std::uint64_t round = 0;
   for (const Unit& u : w->rounds.back().units) round += u.spec.bytes;
   return std::max(round, np.learned);
@@ -1461,7 +1468,8 @@ std::optional<std::uint64_t> Core::winnerNextNeed(std::pair<std::uint32_t, std::
 
 bool Core::coverMet(const Attempt& a) const {
   std::pair<std::uint32_t, std::uint32_t> at{~0u, ~0u};
-  const std::optional<std::uint64_t> wn = winnerNextNeed(&at);
+  AttemptId from = 0;
+  const std::optional<std::uint64_t> wn = winnerNextNeed(&at, &from);
   if (!wn) return false;  // the winner's forecast is not known yet: its instantiation re-evaluates
   // The forecast may be its own position's (the winner's stream's next, a window over one): one need, not two.
   const bool same = at.first == a.stream && at.second == a.pos;
@@ -1477,14 +1485,15 @@ bool Core::coverMet(const Attempt& a) const {
       own += std::max(u.spec.bytes, ln == p.lostNeeds.end() ? 0 : ln->second);
     }
   // The room is what the layer may still place: the frames held, and every other attempt's admission or growth asked
-  // and not yet answered (the layer may already have placed it), as the learned need reads the winner's asks. Not the
-  // asks the winner's forecast counts (its head's attempt, and the attempt at the position the forecast is of).
+  // and not answered yet (outstanding from its send to its first answer: Unit::wait is Admit or Grow, and any answer
+  // moves it, a Wait to Room or GrowDone, which hold nothing), as the learned need reads the winner's asks. Not this
+  // attempt's own (its need counts them), nor those of the attempt whose round the forecast is the remainder of (`from`:
+  // the forecast counts them).
   std::uint64_t asked = 0, askedC = 0;
   if (config_.mutation != Mutation::CoverReadsHeldOnly) {
-    const auto wh = winnerHead();
     for (const auto& [id, o] : attempts_) {
       if (id == a.id || o.rounds.empty()) continue;
-      if ((wh && o.stream == wh->first && o.pos == wh->second) || (o.stream == at.first && o.pos == at.second)) continue;
+      if (id == from && config_.mutation != Mutation::CoverAsksCountedTwice) continue;
       for (const Unit& x : o.rounds.back().units)
         if (x.wait == Unit::Wait::Admit || x.wait == Unit::Wait::Grow) {
           asked += x.spec.bytes;
