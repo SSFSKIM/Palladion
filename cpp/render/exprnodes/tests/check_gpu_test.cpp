@@ -623,6 +623,9 @@ TEST_F(Check, AStraddlingCutGivesTheSameBytes) {
 // it gives today's bytes; and again with a full row of padding added to every dispatch (Options::pad_rows): those
 // groups' ids run a whole kFold past each pass's end, across the later regions of the product (F, I, S, which later
 // passes read, or which no later pass writes) and past it, so a padded group that wrote would show in the bytes.
+// Its limit: a padded write that a later pass overwrites without reading it is not seen (evaluate's or fix-up's padding
+// into I or S, which fix-up's own writes then replace), and a write past the product's end lands in memory nothing
+// compares; the layer's poison mode, which would expose both, fills only CPU-visible slots, and the product is not one.
 TEST_F(Check, AFoldedAxisGivesTheSameBytesAndItsPaddingWritesNothing) {
   static Entry fold = [] {
     auto tor = [](auto u, auto v, auto t, auto) { return torus(u, v, t); };
