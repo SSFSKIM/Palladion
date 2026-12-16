@@ -23,6 +23,10 @@ of `morphing.py`, one per pair of Manim's family alignment (`family.py`):
 - **In a lagged group** (`AnimationGroup`, `LaggedStart`) it is a member like any
   other, begun with the group as Manim begins every member: its ends are sampled on the
   group's interval and its progress runs over its own window (`morphing.py`).
+- **The source after the play.** Manim's source keeps the target's points and style
+  after the morph; here it keeps its own, so a use of it after the play begins is refused
+  by name (`reuse.py`, `REPLACED_SOURCE_REUSED`), naming the copy of the target that
+  draws what Manim draws.
 """
 
 from __future__ import annotations
@@ -57,6 +61,14 @@ class ReplacementTransform(Morphing):
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
                          name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
                          introducer=introducer, key=key)
+
+    def _plan(self, compiler) -> None:
+        # Manim's source holds the target's points and style from this play on: a later use
+        # of it is refused by name (`reuse.py`), before anything is written
+        from .reuse import refuse
+
+        refuse(compiler, self)
+        super()._plan(compiler)
 
     def drawn_elsewhere(self) -> list:
         """`(handle, partner, span)` for each handle this draws through another node, which an
