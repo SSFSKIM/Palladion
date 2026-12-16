@@ -17,6 +17,9 @@ Portable reproduction and individual pins are in each study. The GPU trial
 lives on the separate unmodified a702f5cde pin. A kernel fixture pass there
 does not validate these later policies or their throughput.
 
+- [Single CPU diagnostic](diagnostic.md): compare proof and preparation
+  inclusive of cold starts, and the cost of admitting full-selection work.
+
 ## Which version?
 
 This is an experiment log with reproducible local pins, **not a recommended
