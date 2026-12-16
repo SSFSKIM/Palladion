@@ -64,6 +64,7 @@ def emit(root, run, shot, height, *, challenge=False):
             check(all(int(r["outline"]) <= 32*grid for r in data))
             check(info.get("full_prep", 0) == sum(r["reason"] == "full_prep" for r in data))
         if run.startswith("F"):
+            check(info.get("rebase", 0) == sum(info.get(k, 0) for k in fields if k.startswith("miss_")))
             cooldown, streak = 0, 0
             for r in data:
                 if pairs:
@@ -106,7 +107,8 @@ if __name__ == "__main__":
     variants = sys.argv[2:]
     if any(r.startswith("F") for r in variants):
         check(all(r.startswith("F") for r in variants))
-        fields.extend(["miss_cooldown", "miss_mark", "miss_all_selected", "full_prep", "outline", "probes",
+        fields.extend(["miss_cooldown", "miss_mark", "miss_all_selected", "miss_intersect",
+                       "miss_paint_extent", "miss_header", "miss_width", "full_prep", "outline", "probes",
                        "strips", "full_rows", "sweeps", "total_sweeps", "kept_cmd", "emitted", "max_workspace"])
     if any(r.startswith("S") for r in variants):
         check(all(r.startswith("S") for r in variants))
