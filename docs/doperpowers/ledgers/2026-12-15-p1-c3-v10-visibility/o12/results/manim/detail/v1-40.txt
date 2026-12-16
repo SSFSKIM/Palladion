@@ -1,0 +1,3 @@
+case v1-40 row equal frames rel 54 sdk 54 segs [((0, 54), (0, 54))]
+steps [['add', 0, 0], ['play', 0, 24], ['wait', 24, 54]]
+clock manim
