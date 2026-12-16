@@ -12,6 +12,7 @@ from .evidence import require
 def summary(keys, rows):
     """Runs use zero-based destination positions, including both ends."""
     runs, refusals = [], Counter()
+    transitions = []
     changed = unknown = 0
     ready = False
     for i, (key, (position, observed, status)) in enumerate(zip(keys, rows, strict=True)):
@@ -34,7 +35,9 @@ def summary(keys, rows):
                     runs[-1][1] = i
                 else:
                     runs.append([i, i])
-    return dict(changed_keys=changed, unobserved_changes=unknown, refused_frames=dict(refusals),
+        transitions.append(status[0].upper() if different else status[0])
+    return dict(transitions="".join(transitions), changed_keys=changed,
+                unobserved_changes=unknown, refused_frames=dict(refusals),
                 equal_changes=sum(b-a+1 for a, b in runs), equal_runs=runs)
 
 

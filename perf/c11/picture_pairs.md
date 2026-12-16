@@ -64,6 +64,23 @@ counts and equal runs. Their ordered row hashes agree in only four
 cases; a key can differ across builds. This comparison does not check
 cross-machine pixel identity.
 
+### Reproducing the counts offline
+
+Each Linux row includes one `transitions` character per position:
+s = start (including a restart), e = equal, d = different, t = Tier 1,
+c = color refusal. Uppercase means the key differs from its predecessor.
+This preserves the comparison and key-change information needed to
+recount even the two sides of a refusal. See `test_replay_linux_census_without_rendering`
+in [test_picture_pairs.py](test_picture_pairs.py). It does not reconstruct
+the keys or pixels themselves.
+
+The initial run retained digests, not raw position rows. To recover them
+we regenerated the original key sequences, combined them with the equal
+runs and whole-shot refusal status, and reran the mixed-refusal shot
+foundation_seams. **All 23** reconstructed or rerun streams matched
+the original SHA-256s before compaction. That establishes a match to
+the earlier record, not a second independent rendering of the library.
+
 ## Initial subset
 
 [Partial rows](picture-pairs-partial.jsonl) on arm64 at the SDK of
