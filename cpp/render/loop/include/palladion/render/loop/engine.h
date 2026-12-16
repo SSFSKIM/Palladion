@@ -25,6 +25,15 @@
 // attempt gone; a product generation goes once the store has moved past it (its readers hold it through their
 // instances); a position's description goes once the position is committed.
 //
+// A refused admission's need (gpu.h, "Needs"; the plan's adoption of N2's NeedHandle) is the position's unit's, not the
+// attempt's: kept under (round, unit) within its position across the reclaim, a cold unwind (which destroys the
+// attempt) and the retry, and presented by that unit's next admission on the budget it was opened on. Never re-keyed
+// onto another unit. It goes when the unit is admitted (a served admission consumes it), when the admission answers
+// never, when the position ends (committed, which supersedes any newer attempt; cancelled; its job failed or ended),
+// and when the position's current attempt has instantiated and has no unit under its key that admits (a need left
+// open for nothing would keep the root under pressure). Taken, presented and stored only on the scheduler thread,
+// under the engine's state lock.
+//
 // Stand-ins (the plan's names; each replaced in one place when its owner lands):
 //   - standin::FrameContext is regions::FrameContext (S11, #393): the loop holds it per attempt from its start until its
 //     last recording completes, and hands InstanceContext::frame its context();
@@ -46,6 +55,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "palladion/gpu/gpu.h"
@@ -157,7 +167,7 @@ class Engine {
   void read(const std::function<void(const Core&)>& f) const;
   // What the engine holds now (a test's check that it lets go of what nothing needs).
   struct Holding {
-    std::size_t attempts = 0, products = 0, described = 0, frames = 0;
+    std::size_t attempts = 0, products = 0, described = 0, frames = 0, needs = 0;
   };
   Holding holding();
 
@@ -169,11 +179,20 @@ class Engine {
   struct JobRt;
   struct StreamRt;
   struct RangeRt;
+  struct HeldNeed {
+    gpu::NeedHandle handle;
+    gpu::Budget* budget = nullptr;  // the budget it was opened on: presented only there
+  };
+  using PositionId = std::tuple<JobId, std::uint32_t, std::uint32_t>;  // job, the stream's index in it, position
+  using UnitNeeds = std::map<std::pair<std::uint32_t, std::uint32_t>, HeldNeed>;  // by (round, unit)
 
   struct Inbox;
   void post(Event e);
   std::uint64_t now() const;
   void reclaim();  // on the scheduler thread: drops what gone attempts, passed generations and committed positions held
+  // On the scheduler thread, after each step and before its effects run: the needs of ended positions, and of keys no
+  // unit of the position's current, accepted instance admits under.
+  void dropNeeds();
 
   void schedulerLoop();
   void poolLoop();
@@ -221,6 +240,7 @@ class Engine {
   std::map<ir::Hash, Key> keys_;
   std::map<std::pair<Key, std::uint64_t>, std::pair<std::shared_ptr<gpu::Product>, std::vector<std::uint32_t>>> products_;
   std::map<RangeId, std::unique_ptr<RangeRt>> ranges_;
+  std::map<PositionId, UnitNeeds> needs_;  // refused units' open needs, by position
   std::vector<JobId> accepted_;  // every job add() took
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 

@@ -357,6 +357,7 @@ void checkLetGo(Rig& r) {
   EXPECT_EQ(h.attempts, 0u);
   EXPECT_EQ(h.frames, 0u);
   EXPECT_EQ(h.described, 0u);
+  EXPECT_EQ(h.needs, 0u);  // a need goes with its position's end
   std::size_t live = 0;  // the store's current generations: one per key whose claim neither failed nor was abandoned
   r.engine->read([&](const Core& c) {
     for (const auto& [k, cl] : c.claims()) live += cl.state != ClaimState::Failed && cl.state != ClaimState::Abandoned;

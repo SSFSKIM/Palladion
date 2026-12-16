@@ -2,6 +2,8 @@
 #include "palladion/render/loop/engine.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace palladion::render::loop {
@@ -302,12 +304,14 @@ Engine::~Engine() {
   std::map<FrameId, std::shared_ptr<gpu::Frame>> frames;
   decltype(products_) products;
   std::map<RangeId, std::unique_ptr<RangeRt>> ranges;
+  std::map<PositionId, UnitNeeds> needs;  // a need open for a destroyed engine is withdrawn
   {
     std::lock_guard l(eM_);
     atts.swap(atts_);
     frames.swap(frames_);
     products.swap(products_);
     ranges.swap(ranges_);
+    needs.swap(needs_);
   }
 }
 
@@ -423,6 +427,7 @@ Engine::Holding Engine::holding() {
   h.products = products_.size();
   h.frames = frames_.size();
   for (const auto& [id, j] : jobs_) h.described += j->described.size();
+  for (const auto& [k, units] : needs_) h.needs += units.size();
   return h;
 }
 
@@ -452,6 +457,7 @@ void Engine::schedulerLoop() {
       core_.step(e, out);
     }
     coreCv_.notify_all();
+    dropNeeds();  // before the step's effects: an ended position's needs go before its frames' releases
     for (Effect& f : out) dispatch(std::move(f));
     if (++steps_ % 64 == 0 || drained) reclaim();
     std::lock_guard l(in.m);
@@ -600,6 +606,72 @@ void Engine::reclaim() {
   // Destroyed here, outside the engine's lock.
 }
 
+// A position's needs go when the position ends: committed (its record's end), or abandoned (its job stopped: cancelled
+// or failed), or its job is over. Run before the step's effects, so an ended position's need is withdrawn before the
+// releases of its frames reach the pool (an open need would have the pool free what they give back, for a unit that
+// never retries). While the position lives, a need goes once its current attempt holds an instance the core accepted
+// and no unit of it admits under the need's key: a round it has not reached (a cold successor starts again at round 0,
+// and a need opened at a later round is not carried onto one of its units), an index past its round's units, or a unit
+// that continues a frame (it grows, and never admits). An attempt that has not instantiated, or whose instance is still
+// being made or resolved again (Candidate, Instantiating: the engine may hold an instance the core will discard),
+// keeps them.
+void Engine::dropNeeds() {
+  struct Pos {
+    PositionId id;
+    bool ended = false;
+    AttemptId current = 0;  // its current attempt, when the core accepted an instance of it
+  };
+  std::vector<Pos> ps;
+  {
+    std::lock_guard l(eM_);
+    for (const auto& [id, units] : needs_) ps.push_back({id});
+  }
+  if (ps.empty()) return;
+  {
+    std::lock_guard l(coreM_);
+    for (Pos& p : ps) {
+      const auto [job, stream, pos] = p.id;
+      auto rec = core_.positionRecords().find(Core::positionKey(job, stream, pos));
+      p.ended = core_.jobDone(job) || (rec != core_.positionRecords().end() && rec->second.end != End::None);
+      if (p.ended) continue;
+      const AttemptId a = core_.current(job, stream, pos);
+      const Phase ph = a ? core_.phase(a) : Phase::Gone;
+      if (ph != Phase::Candidate && ph != Phase::Instantiating && ph != Phase::Gone && !core_.attemptDead(a))
+        p.current = a;
+    }
+  }
+  std::vector<gpu::NeedHandle> drop;
+  {
+    std::lock_guard l(eM_);
+    for (const Pos& p : ps) {
+      auto it = needs_.find(p.id);
+      if (it == needs_.end()) continue;
+      UnitNeeds& units = it->second;
+      if (!p.ended) {
+        auto a = p.current ? atts_.find(p.current) : atts_.end();
+        if (a == atts_.end() || a->second->rounds.empty()) continue;  // no accepted instance to judge the keys by
+        const auto& rounds = a->second->rounds;
+        for (auto u = units.begin(); u != units.end();) {
+          const auto [round, unit] = u->first;
+          const bool admits = round < rounds.size() && unit < rounds[round]->units.size() &&
+                              !rounds[round]->units[unit].continues;
+          if (admits) {
+            ++u;
+          } else {
+            drop.push_back(std::move(u->second.handle));
+            u = units.erase(u);
+          }
+        }
+        if (!units.empty()) continue;
+      } else {
+        for (auto& [ru, n] : units) drop.push_back(std::move(n.handle));
+      }
+      needs_.erase(it);
+    }
+  }
+  // Withdrawn here, outside the engine's lock.
+}
+
 // ---- Scheduler-lane effects -----------------------------------------------------------------------------------------
 
 void Engine::execSched(const Effect& e) {
@@ -629,14 +701,43 @@ void Engine::execSched(const Effect& e) {
       return;
     }
     case Effect::Kind::Admit: {
+      gpu::Budget& budget = dev_.frameBudget();
       gpu::Reservation res;
+      PositionId at;  // its position, for the need a wait returns
+      gpu::NeedHandle presented;
+      // A dead attempt's admission (emitted before a later decision of its step killed it) neither presents the unit's
+      // need nor keeps one: the need stays for the unit's next attempt.
+      const bool live = !dead(e.att);
       {
         std::lock_guard l(eM_);
         auto it = atts_.find(e.att);
         if (it == atts_.end() || e.round >= it->second->rounds.size()) return;
-        res = it->second->rounds[e.round]->units[e.unit].reservation;
+        const AttRt& rt = *it->second;
+        res = rt.rounds[e.round]->units[e.unit].reservation;
+        at = PositionId{rt.job, rt.stream - jobs_.at(rt.job)->firstStream, rt.pos};
+        auto p = live ? needs_.find(at) : needs_.end();
+        if (p != needs_.end())
+          if (auto u = p->second.find({e.round, e.unit}); u != p->second.end()) {
+            if (u->second.budget != &budget) {
+              // A defect of the engine's: a need is presented only on the budget it was opened on (a unit that moves
+              // between budgets drops its need first, so its refusal there opens a fresh one).
+              std::fprintf(stderr,
+                           "palladion loop: a need opened on budget '%s' presented to an admission on budget '%s'\n",
+                           u->second.budget ? u->second.budget->name().c_str() : "(none)", budget.name().c_str());
+              std::abort();
+            }
+            presented = std::move(u->second.handle);
+            p->second.erase(u);
+            if (p->second.empty()) needs_.erase(p);
+          }
       }
-      gpu::Admission adm = dev_.admit(dev_.frameBudget(), res);
+      gpu::Admission adm = dev_.admit(budget, res, std::move(presented));
+      if (live && !adm.frame && !adm.never && adm.need) {
+        // A wait: the unit's need (opened, restated or given back as it was), kept for its next admission.
+        std::lock_guard l(eM_);
+        needs_[at][{e.round, e.unit}] = HeldNeed{std::move(adm.need), &budget};
+      }
+      // Admitted, the need is consumed; answered never (or a dead attempt's), it goes with the answer.
       Event a;
       a.kind = Event::Kind::Admitted;
       a.req = e.req;
