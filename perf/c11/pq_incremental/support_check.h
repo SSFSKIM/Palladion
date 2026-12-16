@@ -142,6 +142,14 @@ inline void support_check() {
   auto shift = align.patch(0,before.snapshot(),after.snapshot(),get,&before_key,
                            ir::frame_key(after.snapshot()),16384,c);
   require(shift && !shift->dirty.empty(), "lost unchanged interior sequence");
+  SupportBook refined(1920,1080,1,4096,16,true,4,true);
+  require(refined.add(0,before.snapshot(),before_key,before.frame.list,c),"refined seed");
+  auto fixed = refined.witness(0,after.snapshot(),get,&before_key,
+                               ir::frame_key(after.snapshot()),16384,c,false,true);
+  require(fixed && !fixed->dirty.empty(), "oversize neighbor lost to block mismatch");
+  Rank matched(8100,fixed->dirty);
+  auto few = compact(fresh(builder,fixed->selected),fixed->dirty);
+  verify(fresh(builder,after.frame.list),fresh(builder,before.frame.list),few,&matched,true,pool,true);
   Rank ranks(8100,shift->dirty);
   auto compacted = compact(fresh(builder,shift->selected),shift->dirty);
   verify(fresh(builder,after.frame.list),fresh(builder,before.frame.list),compacted,&ranks,true,pool,true);

@@ -7,6 +7,7 @@ namespace palladion::pq {
 struct Charges {
   uint64_t lookups{}, hashes{}, seed_boxes{}, seed_points{}, comparisons{}, reads{}, stores{},
            probes{}, changed{}, overlaps{}, points{}, gathered{}, attempted{};
+  uint64_t extra{}, tests{}, details{}, rescued{};
   uint64_t full_prep{}, fingerprints{}, groups{}, old_expanded{}, outline_work{};
   const char* reason = "none";
 };
@@ -30,7 +31,7 @@ class SupportBook {
   };
   static_assert(sizeof(Slot) == 40);
   unsigned width, height, count, block_limit;
-  bool adaptive;
+  bool adaptive, exceptions;
   unsigned floor;
   Box view;
   size_t capacity = 0, cursor = 0;
@@ -76,6 +77,71 @@ class SupportBook {
     std::memcpy(h.bytes.data(),slab.get()+offset,32);
     return h;
   }
+  // Score excess support over other draws within the block.
+  // The cap pays for index, entity and one strong digest (40 bytes).
+  void save_exceptions(const Snapshot& s, unsigned begin, unsigned group, size_t limit, Charges& c) {
+    if (!limit) return;
+    const unsigned n = size(s);
+    std::vector<std::pair<unsigned,unsigned>> scores;
+    auto area = [](Box q) { return unsigned(q.r-q.l)*unsigned(q.b-q.t); };
+    for (unsigned base=0; base<n; base+=group) {
+      const auto end = std::min(n,base+group);
+      for (unsigned j=base; j<end; ++j) {
+        auto box = unpack(slab[begin+j]);
+        unsigned score = 0;
+        for (unsigned k=base; k<end; ++k) if (k!=j) {
+          auto other = unpack(slab[begin+k]);
+          unsigned w = std::max(0,std::min(box.r,other.r)-std::max(box.l,other.l));
+          unsigned h = std::max(0,std::min(box.b,other.b)-std::max(box.t,other.t));
+          score += area(box)-w*h;
+        }
+        if (score) scores.emplace_back(~score,j);
+      }
+    }
+    std::sort(scores.begin(),scores.end());
+    if (scores.size()>limit) scores.resize(limit);
+    std::sort(scores.begin(),scores.end(),[](auto a, auto b) { return a.second<b.second; });
+    slab[begin+n] |= uint32_t(scores.size())<<8;
+    for (auto [priority,j] : scores) {
+      auto d = draws(s)->Get(j);
+      slab[cursor++] = j;
+      slab[cursor++] = d->entity();
+      put(ir::canonical_hash(*d));
+      ++c.extra;
+    }
+  }
+
+  // Never cross an existing exact match. Within one unmatched gap,
+  // accept additional records only in strictly increasing order.
+  void recover(const Snapshot& s, size_t pos, unsigned number, std::vector<unsigned>& origin,
+               unsigned na, Charges& c) const {
+    unsigned begin=0, start=0, nb=size(s);
+    for (unsigned end=0; end<=nb && number; ++end) {
+      if (end<nb && origin[end]==missing) continue;
+      const unsigned stop = end<nb ? origin[end] : na;
+      while (number && slab[pos]<stop) {
+        unsigned old = slab[pos], entity = slab[pos+1];
+        if (old>=start) {
+          for (unsigned j=std::max(begin,old>8 ? old-8 : 0u); j<end && j<=old+8; ++j) {
+            ++c.tests;
+            auto d = draws(s)->Get(j);
+            if (d->entity()!=entity) continue;
+            ++c.details;
+            if (ir::canonical_hash(*d) != at(pos+2)) continue;
+            origin[j] = old;
+            begin = j+1;
+            ++c.rescued;
+            break;
+          }
+        }
+        pos += 10;
+        --number;
+      }
+      begin = end+1;
+      start = stop+1;
+    }
+  }
+
   static bool match(const schema::Draw2D& a, const schema::Draw2D& b) {
     return a.entity() == b.entity() && a.fill_rule() == b.fill_rule() && a.opacity() == b.opacity() &&
            Expanded::same(a.transform(), b.transform()) &&
@@ -100,9 +166,11 @@ class SupportBook {
   }
 
  public:
-  SupportBook(unsigned w, unsigned h, unsigned n, size_t budget, unsigned block_size=0, bool fit=false, unsigned minimum=1)
-      : width(w), height(h), count(n), block_limit(block_size), adaptive(fit), floor(minimum),
+  SupportBook(unsigned w, unsigned h, unsigned n, size_t budget, unsigned block_size=0, bool fit=false, unsigned minimum=1,
+              bool secondary=false)
+      : width(w), height(h), count(n), block_limit(block_size), adaptive(fit), exceptions(secondary), floor(minimum),
         view{0,0,int(w/64),int(h/4)} {
+    require(!exceptions || floor==4, "supplement requires quartets");
     require(block_limit<=16 && (!adaptive || block_limit == 16) &&
             (floor == 1 || (adaptive && floor == 4)), "block size");
     require(w && h && w%64 == 0 && h%4 == 0 && w <= 3840 && h <= 2160, "support extent");
@@ -115,7 +183,7 @@ class SupportBook {
   size_t used() const { return size_t(count)*sizeof(Slot)+4*cursor; }
   unsigned stride(unsigned i) const {
     if (!adaptive || i>=count || slots[i].begin == missing) return block_limit;
-    return slab[slots[i].begin+slots[i].size];
+    return slab[slots[i].begin+slots[i].size] & 255u;
   }
   bool add(unsigned i, const Snapshot& s, const ir::Hash& key, const DisplayList& list, Charges& c) {
     ++c.lookups;
@@ -126,8 +194,8 @@ class SupportBook {
     auto words = [&](unsigned g) {
       return size(s)+(g ? size_t(adaptive)+16+8*nblocks(size(s),g) : 0);
     };
+    size_t share = (capacity-cursor)/(count-i);
     if (adaptive) {
-      size_t share = (capacity-cursor)/(count-i);
       group = floor;
       while (group<block_limit && words(group)>share) group *= 2;
     }
@@ -146,6 +214,8 @@ class SupportBook {
       put(header.view);
       put(header.tier1);
       for (unsigned j=0; j<size(s); j+=group) put(block(s,j,group,c));
+      if (exceptions && group==4 && words(group)<share)
+        save_exceptions(s,begin,group,std::min(nblocks(size(s),4),(share-words(group))/10),c);
     }
     slots[i] = {key,begin,size(s)};
     ++c.stores;
@@ -212,6 +282,8 @@ class SupportBook {
       if (found) keep(u,v);
       ++u; ++v;
     }
+    if (exceptions)
+      recover(b,offset+16+8*nblocks(na,group),slab[slot.begin+na]>>8,origin,na,c);
     unsigned next = 0;
     for (unsigned j=0; j<nb; ++j) {
       if (origin[j] == missing) moved.push_back(j);

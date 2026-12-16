@@ -63,6 +63,11 @@ def check(root, label, name, height, budget, start, count, positions):
                             book += 64+32*v["groups"]
                             totals["cold_fingerprints"] += v["fingerprints"]
                             totals["cold_groups"] += v["groups"]
+                            if v.get("extra"):
+                                require(v["extra"] <= (v["draws"]+3)//4, i)
+                                require(40*v["extra"]+book+4*v["seed_boxes"] <= v["capacity"], i)
+                                book += 40*v["extra"]
+                                totals["extra_seed"] += v["extra"]
                         book += 4*v["seed_boxes"]
                     stored.add(i)
                 for k in ("snapbytes","seg","draws","tiles","lookups","hashes","seed_boxes","seed_points"):
@@ -117,8 +122,11 @@ if __name__ == "__main__":
     p.add_argument("--full-prep", action="store_true", help="also report the small-output full-selection arm")
     p.add_argument("--details", type=Path, help="new private per-position cost gzip CSV")
     p.add_argument("--rescue", action="store_true")
+    p.add_argument("--refine", action="store_true")
     p.add_argument("--witness", action="store_true")
     args = p.parse_args()
+    if args.refine:
+        metrics.extend(["extra_seed","tests","details","rescued"])
     if args.rescue:
         metrics.extend(["old_expanded","outline_work"])
     if args.witness:
