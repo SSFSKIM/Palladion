@@ -222,6 +222,86 @@ pub(crate) fn dimen_pt(s: &str) -> Option<f64> {
     Some(if neg { -v * per } else { v * per })
 }
 
+/// A TeX parameter an assignment can set inside text (`\hyphenpenalty=10000`), and
+/// whether its value is a number or a dimension. The paragraph builder reads some
+/// (`paragraph::Params`); the rest are read and have no effect here (penalties for breaks
+/// the builder never takes: hyphens, display math, pages).
+pub(crate) fn parameter(name: &str) -> Option<bool> {
+    Some(match name {
+        "hyphenpenalty" | "exhyphenpenalty" | "tolerance" | "pretolerance" | "linepenalty" | "adjdemerits"
+        | "looseness" | "clubpenalty" | "widowpenalty" | "brokenpenalty" | "binoppenalty" | "relpenalty"
+        | "hbadness" | "vbadness" | "uchyph" | "lefthyphenmin" | "righthyphenmin" | "doublehyphendemerits"
+        | "finalhyphendemerits" | "interlinepenalty" | "displaywidowpenalty" | "predisplaypenalty"
+        | "postdisplaypenalty" => false,
+        "emergencystretch" | "parindent" | "hfuzz" | "vfuzz" | "lineskiplimit" | "baselineskip" | "lineskip"
+        | "parskip" => true,
+        _ => return None,
+    })
+}
+
+/// The names `parameter` knows, for messages.
+pub(crate) const PARAMETERS: &[&str] = &[
+    "hyphenpenalty", "exhyphenpenalty", "tolerance", "pretolerance", "linepenalty", "adjdemerits", "looseness",
+    "clubpenalty", "widowpenalty", "brokenpenalty", "binoppenalty", "relpenalty", "hbadness", "vbadness", "uchyph",
+    "lefthyphenmin", "righthyphenmin", "doublehyphendemerits", "finalhyphendemerits", "interlinepenalty",
+    "displaywidowpenalty", "predisplaypenalty", "postdisplaypenalty", "emergencystretch", "parindent", "hfuzz",
+    "vfuzz", "lineskiplimit", "baselineskip", "lineskip", "parskip",
+];
+
+/// The value at the start of `word` (after an optional `=`), and how many bytes it takes:
+/// an integer, or a dimension in pt (`dimen`).
+pub(crate) fn parameter_value(word: &str, dimen: bool) -> Option<(f64, usize)> {
+    let lead = word.len() - word.trim_start_matches('=').len();
+    let rest = &word[lead..];
+    let digits = rest
+        .char_indices()
+        .find(|&(i, c)| !(c.is_ascii_digit() || (dimen && matches!(c, '.' | ',')) || (i == 0 && matches!(c, '-' | '+'))))
+        .map_or(rest.len(), |(i, _)| i);
+    if digits == 0 {
+        return None;
+    }
+    if !dimen {
+        return Some((rest[..digits].parse::<i64>().ok()? as f64, lead + digits));
+    }
+    let unit = rest.get(digits..digits + 2)?;
+    Some((dimen_pt(&rest[..digits + 2])?, lead + digits + unit.len()))
+}
+
+/// The interword glue of TeX's text fonts at 10pt (`\fontdimen` 2, 3, 4 and 7: space,
+/// stretch, shrink, extra space after a sentence), for a series and shape.
+pub(crate) fn interword(bold: bool, italic: bool) -> (f64, f64, f64, f64) {
+    match (bold, italic) {
+        (false, false) => (3.33333, 1.66666, 1.11111, 1.11111), // cmr10
+        (true, false) => (3.83331, 1.91666, 1.27777, 1.27777),  // cmbx10
+        (false, true) => (3.57774, 1.53333, 1.0222, 1.0222),    // cmti10
+        (true, true) => (4.14441, 1.76663, 1.17776, 1.17776),   // cmbxti10
+    }
+}
+
+/// TeX's `\sfcode` of a character under LaTeX's `\nonfrenchspacing`: 3000 after a sentence's
+/// end, 2000 after a colon, 1500 a semicolon, 1250 a comma, 999 an uppercase letter, 0 (no
+/// change) a closing parenthesis, bracket or quote, else 1000.
+pub(crate) fn sfcode(c: char) -> u32 {
+    match c {
+        '.' | '?' | '!' => 3000,
+        ':' => 2000,
+        ';' => 1500,
+        ',' => 1250,
+        ')' | ']' | '\'' | '\u{2019}' | '\u{201D}' => 0,
+        c if c.is_ascii_uppercase() => 999,
+        _ => 1000,
+    }
+}
+
+/// The space factor after a character of code `f`, from `sf` (TeX's main loop, §1034).
+pub(crate) fn space_factor(sf: u32, f: u32) -> u32 {
+    match f {
+        0 => sf,
+        f if f > 1000 && sf < 1000 => 1000,
+        f => f,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,5 +317,25 @@ mod tests {
         assert_eq!(dimen_pt("\\linewidth"), None);
         assert_eq!(dimen_pt("12"), None);
         assert_eq!(dimen_pt("1pt plus 1fil"), None);
+    }
+
+    #[test]
+    fn parameter_values_read_as_tex_reads_them() {
+        assert_eq!(parameter_value("=10000", false), Some((10000.0, 6)));
+        assert_eq!(parameter_value("200x", false), Some((200.0, 3)));
+        assert_eq!(parameter_value("=-50", false), Some((-50.0, 4)));
+        assert_eq!(parameter_value("=3em", true), Some((30.0, 4)));
+        assert_eq!(parameter_value("1.5pt", true), Some((1.5, 5)));
+        assert_eq!(parameter_value("=", false), None);
+        assert_eq!(parameter_value("pt", true), None);
+    }
+
+    #[test]
+    fn the_space_factor_follows_texs_rule() {
+        // a period after a capital is not a sentence's end
+        assert_eq!(space_factor(space_factor(1000, sfcode('A')), sfcode('.')), 1000);
+        assert_eq!(space_factor(space_factor(1000, sfcode('a')), sfcode('.')), 3000);
+        // a closing parenthesis keeps what came before it
+        assert_eq!(space_factor(3000, sfcode(')')), 3000);
     }
 }

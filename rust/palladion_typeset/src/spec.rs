@@ -34,6 +34,12 @@ pub(crate) fn spec() -> &'static CommandSpec {
             let alias = doc["commands"][*name]["alias"].clone();
             doc["commands"][*name] = serde_json::json!({"kind": "cmd", "args": one_arg(), "alias": alias});
         }
+        // LaTeX's paragraph boxes (`paragraph`): `\parbox[pos][height][inner]{width}{text}`,
+        // `minipage` with the same options, and `\mbox`, an \hbox as `\text` is
+        doc["commands"]["parbox"] = serde_json::json!({"kind": "glob-cmd", "pattern": "{,b}{,b}{,b}tt", "alias": "parbox"});
+        doc["commands"]["minipage"] =
+            serde_json::json!({"kind": "glob-env", "pattern": "{,b}{,b}{,b}t", "alias": "minipage", "ctx_feature": {"kind": "none"}});
+        doc["commands"]["mbox"] = serde_json::json!({"kind": "cmd", "args": one_arg(), "alias": "#textmath"});
         for name in ["textsuperscript", "textsubscript"] {
             doc["commands"][name] = serde_json::json!({"kind": "cmd", "args": one_arg(), "alias": null});
         }

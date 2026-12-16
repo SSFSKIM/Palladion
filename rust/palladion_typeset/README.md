@@ -75,7 +75,16 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   text widths, `\#` `\%` `\S` `\o` and the like their characters, `\ldots` LaTeX's text
   ellipsis, accents composed with their letter, `\small` or `\bf` to the end of their group.
   A command whose specification names only a math value is refused there: its name would
-  otherwise be set as letters.
+  otherwise be set as letters. A space after a sentence's end or a colon takes cmr10's extra
+  space (TeX's space factor under `\nonfrenchspacing`).
+- `\parbox[pos]{width}{…}` and `minipage` are LaTeX's paragraph boxes (`src/paragraph.rs`):
+  the body broken into lines by TeX's algorithm (its three passes, badness and demerits,
+  space factors, `\raggedright` `\centering` `\raggedleft`, `\\[skip]`, `\par`,
+  `\tolerance` and its kin), stacked by `\baselineskip` and `\lineskip`, the box a `\vtop`,
+  `\vbox` or `\vcenter`. Each run of text between breakable spaces is one piece, set and
+  measured as `\text` sets it; LaTeX's own breaks for the owner's boxes are the fixture
+  `corpus/paragraph_lines.jsonl`. Not modelled: hyphenation, a box's height and inner
+  position (refused), and cmr's metrics (a glyph's ink, not its TFM height, bounds a line).
 - Ellipses are three punctuation dots in an Inner atom (`\cdotp` or `\ldotp`), amsmath's
   `\dots` choosing by the next token and adding `\,` or `\!` where amsmath does.
 - An operator followed by `\left…\right` or a delimited matrix takes TeX's thin Op–Inner
