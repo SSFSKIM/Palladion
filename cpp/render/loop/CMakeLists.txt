@@ -24,6 +24,12 @@ target_compile_options(pld_loop_model PRIVATE -Wall -Wextra ${_pld_loop_prefix_m
 add_executable(pld_loop_model_test tests/model_test.cpp)
 target_compile_options(pld_loop_model_test PRIVATE -Wall -Wextra ${_pld_loop_prefix_map})
 target_link_libraries(pld_loop_model_test PRIVATE pld_loop_model GTest::gtest_main)
+# Under ASan the mutants are skipped (each still runs in its shard, as skipped): a mutant shows that a check catches a
+# planted fault, a property of the checker that the release run shows, and ASan is here for memory errors on the
+# worlds' own paths. Release runs every mutant.
+if(PALLADION_SANITIZE)
+  target_compile_definitions(pld_loop_model_test PRIVATE PLD_LOOP_MODEL_SKIP_MUTANTS=1)
+endif()
 set(_pld_loop_model_shards 17)
 # The count and each shard's cap, from the times measured on palladion-eng3 (16 vCPUs, alone, the preset's 8 ctest
 # jobs) at 6303975cc. gtest deals the tests to shards in their order, round robin, so the count is the one whose
