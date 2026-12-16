@@ -6,6 +6,8 @@
 // every layer retained there. No lighting or per-pixel quality prediction.
 struct Census {
     long long poses=0,faces=0,boxTests=0,hullTests=0,references=0;
+    long long scans=0,slabClips=0,spans=0,maxLength=0,inverses=0;
+    bool shortAxis=false;
     long long tiles=0,active=0,partial=0,dense=0,pixels=0,support=0,laneVisits=0;
     double residual=0;
     vector<int> fan;
@@ -16,7 +18,9 @@ struct Census {
             <<" "<<poses<<" "<<faces<<" "<<boxTests<<" "<<hullTests<<" "<<references
             <<" "<<tiles<<" "<<active<<" "<<partial<<" "<<dense
             <<" "<<support*100./pixels<<" "<<double(laneVisits)/support
-            <<" "<<pct(50)<<" "<<pct(99)<<" "<<fan.back()<<" "<<residual<<endl;
+            <<" "<<pct(50)<<" "<<pct(99)<<" "<<fan.back()<<" "<<residual
+            <<" "<<shortAxis<<" "<<scans<<" "<<slabClips<<" "<<inverses
+            <<" "<<spans<<" "<<maxLength<<endl;
     }
 };
 struct Bin {int layers=0;bool moving=false,edge=false;};
@@ -67,6 +71,50 @@ void census(Census& result,Scene a,double length,int scale,int tile,bool reduced
             }
         }
         bool moving=a.washer || p[0].id==3;
+        // Alternative producer: invert the same slab inequalities on a
+        // row. Optionally transpose to minimize independent line solves.
+        bool flip=result.shortAxis && bottom-top>right-left;
+        int first=flip?left:top,last=flip?right:bottom;
+        int begin=flip?top:left,endCol=flip?bottom:right;
+        if(last<first || endCol<begin) continue;
+        double inv[3];
+        for(int j=0;j<3;j++){
+            double q=(flip?slabs[j].axis.y:slabs[j].axis.x)*tile;
+            inv[j]=q!=0?1/q:0;
+            result.inverses+=q!=0;
+        }
+        vector<pair<int,int>> intervals;
+        for(int i=first;i<=last;i++){
+            result.scans++;
+            double lo=begin,hi=endCol;
+            for(int j=0;j<3;j++){
+                result.slabClips++;
+                auto &s=slabs[j];
+                double d=(flip?s.axis.x:s.axis.y)*((i+.5)*tile);
+                double r=(abs(s.axis.x)+abs(s.axis.y))*.5*tile+1e-8;
+                if(!inv[j]){
+                    if(d+r<s.lower || d-r>s.upper) hi=lo-1;
+                } else {
+                    double a0=(s.lower-d-r)*inv[j]-.5;
+                    double a1=(s.upper-d+r)*inv[j]-.5;
+                    lo=max(lo,min(a0,a1));
+                    hi=min(hi,max(a0,a1));
+                }
+                if(lo>hi) break;
+            }
+            // Convert only after clipping to the finite viewport.
+            int l=0,h=-1;
+            if(lo<=hi){
+                l=int(ceil(lo)); h=int(floor(hi));
+                if(l<=h){
+                    result.spans++;
+                    result.maxLength=max(result.maxLength,1LL+h-l);
+                }
+            }
+            intervals.push_back({l,h});
+        }
+        // Standing pointwise oracle: compare actual membership for every
+        // triangle/tile pair, not aggregate counts or endpoint tolerances.
         for(int y=top;y<=bottom;y++) for(int x=left;x<=right;x++){
             result.boxTests++;
             bool miss=false;
@@ -76,6 +124,9 @@ void census(Census& result,Scene a,double length,int scale,int tile,bool reduced
                 double r=(abs(s.axis.x)+abs(s.axis.y))*.5*tile+1e-8;
                 if(d+r<s.lower || d-r>s.upper){miss=true;break;}
             }
+            auto [l,h]=intervals[(flip?x:y)-first];
+            int t=flip?y:x;
+            if((t>=l && t<=h)==miss) throw runtime_error("swept bin membership mismatch");
             if(miss) continue;
             result.references++;
             auto& bin=cells[y*cols+x];
@@ -112,9 +163,11 @@ void census(Census& result,Scene a,double length,int scale,int tile,bool reduced
 }
 void survey() {
     cout<<"shot scale tile reduced poses triangles boxTests axisTests refs tiles active partial above32 %pixels"
-          " proposalsPerPixel p50 p99 peak quarterResidualPx"<<endl;
-    for(bool washer:{false,true}) for(int scale:{1,2}) for(int tile:{8,16}) for(bool reduced:{false,true}) {
+          " proposalsPerPixel p50 p99 peak quarterResidualPx shortAxis scans slabClips inverses spans maxSpan"<<endl;
+    for(bool shorter:{false,true}) for(bool washer:{false,true}) for(int scale:{1,2})
+    for(int tile:{8,16}) for(bool reduced:{false,true}) {
         Census r;
+        r.shortAxis=shorter;
         if(washer) {
             for(int k:{36,52,108,139,180,205,252,324,327}){
                 if(k==327){
