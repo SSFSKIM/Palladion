@@ -35,7 +35,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
-from functools import cmp_to_key
+from functools import cached_property, cmp_to_key
 
 from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node
@@ -216,6 +216,12 @@ class Compiler(PresenceMixin):
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
         self.current: Item | None = None
+
+    @cached_property
+    def lens(self):
+        from .lens import Lens
+
+        return Lens(self)
 
     @property
     def owners(self) -> owners.Owners:
@@ -2931,6 +2937,11 @@ class Compiler(PresenceMixin):
         written after, are not among them."""
         return list(dict.fromkeys(self.authors.get((id(node), prop), ())))
 
+    def recorded(self, node: Node, prop: str) -> bool:
+        """Whether every clip on this property was recorded by the timeline,
+        including clips written inside a group but not a raw core tween."""
+        return len(node.clips(prop)) == len(self.written.get((id(node), prop), ()))
+
     def held(self, node: Node, prop: str, *, at: Item) -> tuple[float, ...] | None:
         """The components `node.prop` holds when `at` starts, read from the clips written
         (in `Animation._check`): the base, then the end of each clip the tree proves to end
@@ -2941,7 +2952,7 @@ class Compiler(PresenceMixin):
         `at`'s own clips (and a group's clip `at` alone writes) are not before it."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
-        if len(node.clips(prop)) != len(recs):  # a clip this compile did not write
+        if not self.recorded(node, prop):  # a clip this compile did not write
             return None
         value = _numbers(node.base(prop), p.components)
         if value is None:
@@ -3047,7 +3058,7 @@ class Compiler(PresenceMixin):
             return
         owner = read_only_by(h)[0]
         for w in writers:
-            if w is not None and not self._owned_by(w, owner):
+            if w is not None and not self._owned_by(w, owner) and not self.lens.permits(w, node):
                 refuse_read_only(h, f"{type(w).__name__}'s clip on {prop}", site=w.site)
 
     def _foreign_to(self, node: Node, item: Item) -> bool:
@@ -3055,7 +3066,7 @@ class Compiler(PresenceMixin):
         from palladion.mobject.handle import read_only_by, read_only_node
 
         h = read_only_node(node)
-        return h is not None and not self._owned_by(item, read_only_by(h)[0])
+        return h is not None and not self._owned_by(item, read_only_by(h)[0]) and not self.lens.permits(item, node)
 
     def _owned_by(self, w: Item, owner) -> bool:
         """Whether `w` writes as `owner`: it is the owner, a copy of it (`Item.copy`, the

@@ -115,3 +115,37 @@ def test_an_unordered_read_names_the_pair_and_the_order_that_builds():
     lens = lens_for(source, timeline=Sequential(play, read))
     result = play.give(lens)
     assert lens.at(read, source).nodes == result
+
+
+def test_a_later_member_update_is_seen_by_its_parent_and_only_authorizes_its_own_node():
+    x, y = P.Circle(), P.Square()
+    parent = P.VGroup(x, y)
+    whole = Give(parent, P.VGroup(P.Square(), P.Circle()))
+    member = Give(y, P.Triangle())
+    earlier = P.Indicate(y)
+    after = P.FadeOut(parent)
+    lens = lens_for(parent, timeline=Sequential(whole, earlier, member, after))
+    first = whole.give(lens)
+    assert lens.at(earlier, y).nodes == (first[1],)
+    assert lens.permits(earlier, first[1])
+    assert not lens.permits(earlier, first[0])
+    assert not lens.permits(after, first[0])  # not a reader until the view is taken
+    second, = member.give(lens)
+    assert lens.at(after, parent).nodes == (first[0], second)
+    assert lens.permits(after, first[0]) and lens.permits(after, second)
+    assert not lens.permits(after, first[1])
+    assert lens.at(earlier, parent).nodes == first
+
+
+def test_a_changed_group_can_be_morphed_then_have_a_member_replaced_again():
+    x, y, z, w = P.Square(), P.Circle(), P.Triangle(), P.Dot()
+    g = P.VGroup(x, y)
+    replace, replace_again = P.ReplacementTransform(x, z), P.ReplacementTransform(z, w)
+    whole = Give(g, P.VGroup(P.Circle(), P.Triangle()))
+    read = P.Indicate(g)
+    lens = lens_for(g, timeline=Sequential(replace, whole, replace_again, read))
+    assert lens.at(whole, g).nodes == (z.node, y.node)
+    first = whole.give(lens)
+    assert lens.at(replace_again, z).nodes == (first[0],)
+    assert lens.at(read, g).nodes == (w.node, first[1])
+    assert lens.at(read, x).nodes == (x.node,)
