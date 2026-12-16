@@ -578,7 +578,8 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
     if kind == "restructure":
         assert err.drawn == [handles[owner]]
         _facts_only(err)
-        assert f"{made(handles[owner])} draws a shape of its own beside its members" in str(err), str(err)
+        assert f"first, where {made(handles[owner])} is made, make it a VGroup of a shape of its own" in str(err), \
+            str(err)
         MAKERS[name]("FadeOut(VGroup(t, r))")[0].to_wire()  # changed by hand: no such refusal
         return
     if kind == "in_play":
@@ -629,9 +630,9 @@ def test_an_owner_that_draws_itself_made_a_group_as_the_remedy_words_it_then_bui
     err = refused(scene(g, timeline=Sequential(rt, FadeOut(g))))
     assert err.kind == "restructure" and err.drawn == [g], str(err)
     fix = str(err).split(O.REMEDY, 1)[1]
-    assert fix.startswith(f"{made(g)} draws a shape of its own beside its members, which no group of members "
-                          "holds: where it is made, make it a VGroup of a shape of its own, holding no members, and its "
-                          "members; then name, "), fix
+    assert fix.startswith(f"first, where {made(g)} is made, make it a VGroup of a shape of its own, holding no "
+                          "members, and its members (it draws a shape of its own beside them, which no group of "
+                          f"members holds); then in place of {made(g)} use a new VGroup of ("), fix
     p, r, t = Square(), Circle(), Triangle()
     sq = Square()
     g = VGroup(sq, p, r)  # as the remedy words it
