@@ -1,0 +1,2 @@
+case hO~0 row equal frames rel 20 sdk 20 segs [((0, 20), (0, 20))]
+steps [['add', 0, 0], ['play', 0, 10], ['wait', 10, 20]]

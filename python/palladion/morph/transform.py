@@ -34,6 +34,8 @@ from __future__ import annotations
 from palladion.rate import smooth
 from palladion.theme.constants import OUT
 
+from .family import End, align, tree
+from .results import Result, at
 from .morphing import Morphing, arc_about_out, child_key
 
 
@@ -79,4 +81,341 @@ class ReplacementTransform(Morphing):
         return [(self.mobject, self.target_mobject, "play_and_after")]
 
 
-__all__ = ["ReplacementTransform", "arc_about_out", "child_key"]
+class Transform(Morphing):
+    """Morph a persistent display without replacing its Python handle.
+
+    Later items see the aligned paths held at this animation's last progress.
+    The target never comes on screen. Use ReplacementTransform when the next
+    item should instead address the target's original family.
+    """
+
+    def __new__(cls, *args, replace_mobject_with_target_in_scene: bool = False, **kwargs):
+        if replace_mobject_with_target_in_scene:  # Manim's ReplacementTransform, which it is
+            return ReplacementTransform(*args, **kwargs)
+        return super().__new__(cls)
+
+    def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0, path_arc_axis=OUT,
+                 path_arc_centers=None, replace_mobject_with_target_in_scene: bool = False, run_time=1.0,
+                 rate_func=smooth, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
+                 name: str | None = None, remover: bool = False, suspend_mobject_updating: bool = True,
+                 introducer: bool = False, key: str | None = None):
+        super().__init__(mobject, target_mobject, path_func=path_func, path_arc=path_arc,
+                         path_arc_axis=path_arc_axis, path_arc_centers=path_arc_centers, run_time=run_time,
+                         rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
+                         name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
+                         introducer=introducer, key=key)
+
+    def drawn_elsewhere(self):
+        return [(self.mobject, self.target_mobject, "play_and_after")]
+
+    @property
+    def _result_source(self):
+        return self.mobject
+
+    def _prepare(self):
+        # The target, even if never placed, needs a parent in the package.
+        # The transaction holds this shell before a plan can put anything in it.
+        self._hidden()
+        self.__dict__.pop("_prepared", None)
+
+    def _plan(self, compiler):
+        from palladion.timeline.lens import ResultRecord
+
+        self._source = compiler.lens.at(self, self.mobject)
+        self._target = compiler.lens.at(self, self.target_mobject)
+        super()._prepare()
+        compiler.core.enroll(self._stand().node)
+        super()._plan(compiler)
+        records = [ResultRecord(self, i, node, Result(self, i, node))
+                   for i, node in enumerate(self._nodes)]
+        compiler.lens.give(self, self._aligned, records)
+
+    def _families(self):
+        what = type(self).__name__
+        source = tree(self._source.tree, what)
+        target = tree(self._target.tree, what)
+        self._refuse_inner(source)
+        self._refuse_followers(source)
+        self._aligned = source
+        return [(s, End(_FadedCopy(t.handle, self)) if t.faded else t)
+                for s, t in align(source, target, what)]
+
+    def _end_node(self, end: End):
+        if isinstance(end.handle, _FadedCopy):
+            node = end.handle.node
+            if node.parent is None:
+                self._hidden().node.add(node)
+            return node
+        return super()._end_node(end)
+
+    def _replaced(self):
+        if not hasattr(self, "_source"):
+            return self.mobject
+        return self._source.tree
+
+    def _refuse_inner(self, source) -> None:
+        """A drawable of the source drawn inside an owner that has a node of its own (a
+        part or letter of an equation or text, a member of a card, a layout container or
+        axes) is refused: that node does not parent the results. A plain group has no node,
+        so its members are the scene's; the source's own nodes (a text's, over its glyphs)
+        are its own."""
+        from palladion.mobject.membership import _is_root
+
+        nodes = [m.handle.node for m in _walk(source) if getattr(m.handle, "node", None) is not None]
+        ids = {id(n) for n in nodes}
+        for n in nodes:
+            p = n.parent
+            if p is not None and not _is_root(p) and id(p) not in ids and p.type_name != "Morphs":
+                raise NotImplementedError(
+                    f"{type(self).__name__}{at(self)}: {_name(n)}, of its source {self.mobject!r}, is drawn inside "
+                    f"{_name(p)}, an owner with a node of its own (a part or letter of an equation or text, a member "
+                    "of a card, a layout container or axes), which would not parent the results. Write "
+                    "ReplacementTransform(a, b).")
+
+    def _refuse_followers(self, source) -> None:
+        """A drawable of the source, or a group of it with a node, that follows something
+        (an `always` placement, a live read in its base) is refused: Manim resumes the
+        source's updaters on its new shape, and a result does not inherit the binding. Each
+        member the morph pairs is read, a glyph of a text among them."""
+        from palladion.timeline.compile import _followed, _follows
+
+        for m in _walk(source):
+            n = getattr(m.handle, "node", None)
+            if n is None:
+                continue
+            props = _followed(n) + (["points"] if _follows(n, "geometry") else [])
+            if props:
+                raise NotImplementedError(
+                    f"{type(self).__name__}{at(self)}: {_name(n)}, of its source {self.mobject!r}, follows something "
+                    f"({', '.join(props)}: an always placement, or a live read in its base), which Manim keeps on the "
+                    "source's new shape and a result does not inherit. Write ReplacementTransform(a, b) and put the "
+                    "binding on b.")
+
+    def _held_nodes(self, pairs) -> list:
+        """The nodes that must hold still while the play runs: each drawable of the target
+        the morph pairs (a faded copy's member, a point's owner; an owner's glyphs, never
+        stopping at the owner), and every node that draws one, up to the scene or the
+        morph's own hidden group."""
+        from palladion.mobject.membership import _is_root
+
+        out, seen = [], set()
+        for pr in pairs:
+            h = pr.target.handle
+            h = h.handle if isinstance(h, _FadedCopy) else h
+            n = getattr(h, "node", None)
+            while n is not None and not _is_root(n) and n.type_name != "MorphPoints" and id(n) not in seen:
+                seen.add(id(n))
+                out.append(n)
+                n = n.parent
+        return out
+
+    def _result_nodes(self) -> list:
+        """The nodes that draw the results: each pair's, and the group that draws several."""
+        return [*self._nodes, *([self._group.node] if self._group is not None else [])]
+
+    # -- presence (AD5): the results stay, or go under `remover` --------------------------
+    def introduces_at_end(self):
+        return []
+
+    def removes(self):
+        return [self._stand(), *self._point_group()] if self.remover else self._point_group()
+
+    # -- the compile ------------------------------------------------------------------
+
+    def _check(self, compiler):
+        self._hold_still(compiler)
+        self._refuse_reshaped_padding(compiler)
+        super()._check(compiler)
+        for node in self._result_nodes():
+            for prop in _clipped(node):
+                if not compiler.recorded(node, prop):
+                    raise NotImplementedError(
+                        f"TRANSFORM_RESULT_CLIP: a clip written on {_name(node)} directly ({prop}) "
+                        "changes the result. Write ReplacementTransform(a, b) and animate b, its target.")
+        self._keep_target(compiler)
+
+    def _hold_still(self, compiler):
+        """The target holds still while the play runs: Manim copies it when the play begins
+        and the build reads it where the play ends. Each node that must (`_held_nodes`) is
+        read in the compile's record of its clips: a clip of an item the tree does not
+        order before or after this one is refused, whatever it writes; so is a clip the
+        author wrote on the node directly (no item records it, so the tree cannot order
+        it), and the node following something (a live read in its base)."""
+        from palladion.timeline.compile import _followed, _follows
+
+        what = type(self).__name__
+        held = self._held_nodes(self._ready())
+        for n in held:
+            props = _followed(n) + (["points"] if _follows(n, "geometry") else [])
+            if props:
+                raise NotImplementedError(
+                    f"{what}{at(self)}: its target {self.target_mobject!r} follows something ({_name(n)}: "
+                    f"{', '.join(props)}), so it may move while the play runs, and Manim copies it when the play "
+                    "begins. Place the target once, with next_to before the timeline.")
+
+            for prop in _clipped(n):
+                if not compiler.recorded(n, prop):
+                    raise NotImplementedError(
+                        f"TRANSFORM_TARGET_CLIP: a clip written on {_name(n)} directly ({prop}) "
+                        "changes the target. Write the change as an animation in a Sequential before the Transform.")
+                for writer in compiler.writers(n, prop):
+                    if writer is self or compiler.before(writer, self) or compiler.before(self, writer):
+                        continue
+                    raise NotImplementedError(
+                        f"TRANSFORM_TARGET_MOVES: {type(writer).__name__}{at(writer)} changes {_name(n)} "
+                        f"({prop}) while Transform{at(self)} plays. Manim copies its target "
+                        f"{self.target_mobject!r} when the play begins. Change it before the Transform in a Sequential.")
+
+    def _refuse_reshaped_padding(self, compiler):
+        """A faded copy carries its member's authored outline under the member's evaluated
+        placement and paint (`_FadedCopy`): geometry the outline does not hold (a warp, a
+        reveal's trim, a dash, as authored or by a clip the tree does not order after the
+        play, or by a clip no item records) would not reach it, so it is refused."""
+        for pr in self._ready():
+            copy = pr.target.handle
+            if not isinstance(copy, _FadedCopy):
+                continue
+            node = copy.handle.node
+            authored = _reshaped_as_authored(node)
+            reshaped = False
+            for prop in ("geometry", *(p for p in _GEOMETRY_NAMES)):
+                if not compiler.recorded(node, prop) or any(
+                        not compiler.before(self, w) for w in compiler.writers(node, prop)):
+                    reshaped = True
+            if reshaped or authored:
+                how = (f"its authored {authored}" if authored and not reshaped else
+                       "an animation that changes its geometry (a warp, a reveal, a dash)")
+                raise NotImplementedError(
+                    f"{type(self).__name__}{at(self)}: its target has fewer members than its source, so "
+                    f"{copy.handle!r} is repeated as a faded copy of its outline, and {how} changes what it draws, "
+                    "which the copy would not carry. Give the target as many members as the source.")
+
+    def _keep_target(self, compiler) -> None:
+        """The bake reads the target at the morph's end, and this morph never shows it:
+        where a top node of it is on no scene and no item of the timeline puts it on screen
+        (it, a member under it, or an owner over it), that top node is kept in the morph's
+        hidden group, so the package holds it, never drawn
+        (as presence keeps a source drawn inside an owner never on screen). This happens
+        inside the compile, which puts every parent back when the wire is written, and only
+        where nothing else places it; where an item shows it (`FadeIn(b)`, a replacement
+        into it) or `scene.add` holds it, presence puts it on the scene and this leaves it,
+        so the target never has two parents and stays the author's."""
+        from palladion.mobject.handle import Mobject
+        from palladion.timeline.animation import Animation
+
+        nodes = self._target.nodes
+        tops = list({id(t): t for t in map(_top, nodes) if t.parent is None and t.type_name != "Scene"}.values())
+        if not tops:
+            return
+        shown = set()  # the tops of what an item puts on screen: presence adds those to the scene
+        for it in compiler.items:
+            if it is self or not isinstance(it, Animation) or getattr(it, "animations", None):
+                continue
+            # what each shows is read as that item reads it: a handle stands for what an earlier
+            # transform left of it (the lens), and a replacement is the compile's one frozen answer
+            on = [*it.introduces(), *(h for h, _ in it.introduces_at_end()),
+                  *(h for h, _ in compiler.replacements.of(it))]
+            shown.update(id(_top(n)) for h in on if isinstance(h, Mobject) for n in compiler.lens.at(it, h).nodes)
+        hidden = self._hidden()
+        for top in tops:
+            if id(top) not in shown:
+                hidden.node.add(top)
+
+
+class _FadedCopy:
+    """Manim's `copy().fade(1)` of a target's member, as a morph's end under `Transform`:
+    a hidden node of the morph's own, its points the member's in the scene and its paint
+    the member's, both read as the engine evaluates them, with fill and stroke opacity 0.
+    The bake interpolates toward it, so the result ends transparent by paint, at node
+    opacity 1, where `ReplacementTransform`'s faded end is the member's node at opacity 0
+    (its results never persist)."""
+
+    def __init__(self, handle, owner):
+        self.handle, self.owner = handle, owner
+        self._node = None
+
+    @property
+    def submobjects(self) -> list:
+        return []
+
+    def _has_own_points(self) -> bool:
+        return True
+
+    @property
+    def node(self):
+        if self._node is None:
+            self._node = _faded_node(self.handle, self.owner)
+        return self._node
+
+    def __repr__(self) -> str:
+        return f"a faded copy of {self.handle!r}"
+
+
+def _faded_node(handle, owner):
+    from palladion.core import ExprPath, Path
+
+    n = handle.node
+    what = f"{type(owner).__name__} at {owner.site[0]}:{owner.site[1]}"
+    if isinstance(n, Path):
+        local = n.points.reshape(-1, 2).tolist()
+    elif isinstance(n, ExprPath):
+        local = [n.points[i:i + 2] for i in range(0, len(n.points), 2)]
+    else:
+        raise NotImplementedError(
+            f"{what}: its target has fewer members than its source, so {handle!r} is repeated as a faded copy, "
+            f"which Manim leaves transparent by paint; {handle!r} is drawn by a {type(n).__name__} node, whose "
+            "outline the SDK cannot copy: give the target as many members as the source")
+    w = [n.read_world(e) for e in (0, 1, 4, 5, 12, 13)]
+    points = [(w[0] * x + w[2] * y + w[4], w[1] * x + w[3] * y + w[5]) for x, y in local]
+    copy = ExprPath(n.verbs, points, type_name="MorphFaded")
+    for prop in ("fill_color", "stroke_color"):
+        setattr(copy, prop, tuple(n.read(prop, c) for c in range(3)))
+    copy.stroke_width = n.read("stroke_width")
+    copy.fill_opacity, copy.stroke_opacity = 0.0, 0.0
+    for attr in ("fill_rule", "join", "cap", "miter_limit"):
+        setattr(copy, attr, getattr(n, attr))
+    return copy
+
+
+_GEOMETRY_NAMES = ("trim_start", "trim_end", "dash_offset")  # a path's properties that change what it draws
+
+
+def _reshaped_as_authored(node) -> str | None:
+    """The authored geometry of a path that its outline does not hold, by name: a dash, a
+    trim of its visible range; None where it draws its whole outline."""
+    if getattr(node, "dash", None) is not None:
+        return "dash"
+    for prop, rest in (("trim_start", 0.0), ("trim_end", 1.0)):
+        v = node.base(prop)
+        if not (isinstance(v, (int, float)) and float(v) == rest):
+            return prop
+    return None
+
+
+def _walk(m) -> list:
+    """The members of an alignment tree (`family._Mob`), in pre-order."""
+    out, stack = [], [m]
+    while stack:
+        x = stack.pop()
+        out.append(x)
+        stack.extend(reversed(x.kids))
+    return out
+
+
+def _name(n) -> str:
+    return n.key or n.type_name or type(n).__name__
+
+
+def _clipped(node) -> list[str]:
+    """The names of the properties a clip is written on in `node`, each once, from its clips
+    (`Node.clips`): every clip's property, whatever the node's class names it."""
+    return list(dict.fromkeys(c.prop.name for c in node.clips()))
+
+
+def _top(node):
+    while node.parent is not None:
+        node = node.parent
+    return node
+
+
+__all__ = ["ReplacementTransform", "Transform", "arc_about_out", "child_key"]

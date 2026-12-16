@@ -42,13 +42,13 @@ too, set at the hand-over); an `AnimationGroup`'s only decides whether a play ad
 members' mobjects, and a play adds nothing here (what is animated is on screen by
 `scene.add` or an introduction), so it changes nothing.
 
-**Set up at the hand-over, emitted from what was set up.** What a class needs of its
+**A preparation per export.** What a class needs of its
 subjects (the family, the drawn members a lag staggers, the pivot or box it reads as it
 stands when the animation starts, a recorded chain) it sets up in `_set_up()`, which
-`_prepare()` calls: the kernel asks `_prepare()` of every timeline item at the
-hand-over, after the scene's tree settles and before any clip is written, and again at
-each hand-over, so what is kept is made afresh each time. `changes()` (and whatever it
-calls) reads what was kept through `_ready()`, never the family itself; a family walk
+`_prepare()` calls: at the hand-over after the scene settles, except for leaves whose
+subjects or arguments may stand for different members at their start. Those are prepared
+in planning order against the per-item view, still before any clip is written.
+`changes()` reads what was kept through `_ready()`, never the family itself; a family walk
 while clips are written would read a node an earlier leaf has animated, or declare an
 equation's glyphs too late. What is kept is data, never a function of this instance's
 progress: a wrapper's stand-in (a `ChangeSpeed`'s) is a shallow copy that shares it and
@@ -87,6 +87,7 @@ class HandOver:
     def _copy_tree(self, made: dict):
         new = super()._copy_tree(made)
         new.__dict__.pop("_prepared", None)  # a copy is set up at its own hand-over
+        new.__dict__.pop("_deferred", None)
         new.__dict__.pop("_framed", None)
         new.__dict__.pop("_introduces_too", None)  # set by its group's, if any
         return new
@@ -94,6 +95,8 @@ class HandOver:
 
 class ManimAnimation(HandOver, Animation):
     """The timeline's `Animation` with Manim's base keywords (the module's docstring)."""
+
+    _can_defer = True
 
     def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  reverse_rate_function: bool = False, name: str | None = None, remover: bool = False,

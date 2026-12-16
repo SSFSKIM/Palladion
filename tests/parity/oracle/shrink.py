@@ -193,7 +193,8 @@ def main():
         ap.add_argument(k, required=True)
     ap.add_argument("--adapter", choices=("list", "spans"), required=True)
     ap.add_argument("--pld-ir")
-    ap.add_argument("--clock", default="exact")
+    ap.add_argument("--clock", choices=("exact", "manim", "auto"), default="auto",
+                    help="the clock the rows were recorded on (each SDK record's `clock`); auto: adapter.py's default")
     ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--keys", default="differs,failure")
     ap.add_argument("--max", type=int, default=25)

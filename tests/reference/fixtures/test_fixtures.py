@@ -132,6 +132,26 @@ def test_dir_mode_and_png(tmp_path):
 
 
 @needs_bin
+def test_yuv_quality_is_diagnostic_only(tmp_path):
+    src = tmp_path / 'source.nv12'
+    dec = tmp_path / 'decoded.nv12'
+    src.write_bytes(bytes([16, 32, 44, 128, 128, 129]) * 2)
+    dec.write_bytes(bytes([16, 34, 44, 128, 128, 129, 16, 30, 44, 128, 128, 129]))
+    for candidate, code in ((src, 0), (dec, 1)):
+        cmd = ('pld-compare', 'yuv', src, candidate, '--size', '2x2', '--pix-fmt', 'nv12', '--profile', 'lossless')
+        plain = run(*cmd, ok=(code,))
+        if candidate == src:  # Pre-option CLI bytes; identical planes avoid platform libm rounding.
+            assert hashlib.sha256(plain.stdout.encode()).hexdigest() == (
+                '190c725ee3b70a7b7f73f8d97f3d58d400663c47b0c2baf717e3b1485ef19cd3')
+        report = json.loads(run(*cmd, '--quality-detail', ok=(code,)).stdout)
+        first, second = [f.pop('quality') for f in report['frames']]
+        assert report == json.loads(plain.stdout)
+        assert first['source_held'] is None and first['residual_delta_rms'] == [None] * 3
+        assert second['source_held'] is True
+        assert second['residual_delta_rms'] == [2 if candidate == dec else 0, 0, 0]
+
+
+@needs_bin
 def test_options_a_mode_would_ignore_are_refused(tmp_path):
     a = tmp_path / 'a.u32'
     a.write_bytes(bytes(16))
