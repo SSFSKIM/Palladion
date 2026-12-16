@@ -101,7 +101,7 @@ Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint3
   return r;
 }
 
-Exec runs_exec(const Exec& base, std::string* error, std::uint64_t texel_ps, RunCosts costs) {
+Exec runs_exec(const Exec& base, std::string* error, std::optional<std::uint64_t> texel_ps, RunCosts costs) {
   Registry reg(*(base.registry ? base.registry : world()));
   register_runs(reg, texel_ps, costs);
   Exec ex = base;
@@ -435,7 +435,7 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
   // stamps a submission, within kCalibrationMaxCommits.
   const auto stage = [](const Work& w) { return w.implementation.rfind("g.run.", 0) == 0; };
   RunJudgeOptions judge_options;
-  judge_options.calibrated_bracket_ns = kFilterBracketNs;
+  judge_options.calibrated_bracket_ns = filter_bracket_ns(ex.device->deviceClass());
   std::size_t compared = 0, unanswered = 0, bracketed = 0;
   for (const auto [w, h] : sizes)
     for (const RunChain& ch : run_chains()) {

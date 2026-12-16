@@ -972,10 +972,13 @@ std::uint64_t filter_taps(std::uint32_t radius) {
   return side * side + 1;
 }
 
-void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
+void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, RunCosts costs) {
   Reg g{r, {}};
   // Every regional pass registered here carries the placeholder's form with `texel_ps` a texel (PLACEHOLDER, not
-  // measured: graph-check's time-cut arms raise it so that the time rule cuts these stages and nothing else).
+  // measured: graph-check's time-cut arms raise it so that the time rule cuts these stages and nothing else). None is
+  // the declared table (kinds.h), where g.run.filter on apple_tile takes its Calibrated row instead.
+  const bool declared = !declared_texel_ps;
+  const std::uint64_t texel_ps = declared_texel_ps.value_or(kPlaceholderTexelPs);
   const auto costed = [texel_ps](Fragment f) {
     for (PassTemplate& p : f.passes)
       if (p.cost) p.cost->counts = {{std::string(kTexels), texel_ps}};
@@ -1029,10 +1032,11 @@ void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
     i.kind = i.id = "g.run.filter";
     i.forms = {"g.f32", "", {}};
     i.exec.regional = true;
-    // Its estimate scales with its reach (PLACEHOLDER, Provisional): the pointwise stages' texel_ps a tap, scaled from
-    // their one tap a pixel to the filter's filter_taps(radius) taps a pixel, over its pixels (the count "taps", worst
-    // row its width's), beside the same fixed term. Fixed from the kernel's loop before any timing; an overestimate
-    // where the texture cache serves the window, which case (f) prints and never fails a Provisional figure on.
+    // Short of the row (below): its estimate scales with its reach (PLACEHOLDER, Provisional): the pointwise stages'
+    // texel_ps a tap, scaled from their one tap a pixel to the filter's filter_taps(radius) taps a pixel, over its
+    // pixels (the count "taps", worst row its width's), beside the same fixed term. Fixed from the kernel's loop before
+    // any timing; an overestimate where the texture cache serves the window, which case (f) prints and never fails a
+    // Provisional figure on.
     //
     // The reference fixture (RunCosts::Reference) declares instead the pointwise stages' one tap a pixel: NOT an
     // estimate. It is deliberately below the kernel's time (the taps figure is the honest one), so that the time rule
@@ -1044,19 +1048,35 @@ void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
     // pattern; the fixture exists only in check's test world, so Plan::provisional_costs never meets it in a production
     // plan. Provisional, the only tag short of Calibrated.
     //
-    // CALIBRATION HOOK. The Taps figure is the Provisional one. graph-cost-calibrate-filter (cost_runs.cpp,
-    // GraphCost.CalibrateFilter) fits the Calibrated row on the stamp-free form (calibrate.h); once its device run is
-    // accepted, its envelope replaces these terms with Provenance::Calibrated, this comment names the run id and its two
-    // passes over the sweep, and kinds.h's kFilterBracketNs takes the same run's B. RunCosts::Sweep is the sweep's own
-    // form: the Taps form with the texel count at 0 ps beside it, so a run's columns carry texels too. Both carry the
-    // per-dispatch depth count (taps a texel) at 0 ps, Provisional, until a calibration prices it. The row is the
-    // fixed+taps+texels+depth fit (calibrate_filter_fit.h), Calibrated only inside the ranges it swept. The kind's
-    // domain is radius 0 to 4 (kFilterMaxRadius, refused above), and the sweep takes every radius in it: the tiny shape
-    // at radius 0 to 4 (depth 2 to 82 a dispatch), the long growing shapes and the splits at radius 1, 2 and 4.
-    i.exec.plan = [texel_ps, costs](std::span<const NodeShape> s, const PlanContext&) {
+    // CALIBRATION HOOK. graph-cost-calibrate-filter (cost_runs.cpp, GraphCost.CalibrateFilter) fits the row on the
+    // stamp-free form (calibrate.h): fixed+taps+texels+depth (calibrate_filter_fit.h), depth the per-dispatch count of
+    // taps a texel (2, 10, 26, 50 and 82 at radius 0 to 4). RunCosts::Sweep is the sweep's own form: the Taps
+    // placeholder with the texel count at 0 ps beside it, so a run's columns carry texels too. The placeholder forms
+    // carry depth at 0 ps, Provisional. The kind's domain is radius 0 to 4 (kFilterMaxRadius, refused above), and the
+    // sweep takes every radius in it.
+    //
+    // THE ROW (apple_tile only, the declared table under RunCosts::Taps): fixed 8,655,797 ps, taps 22 ps, texels 129
+    // ps, depth 107,229 ps a dispatch, Calibrated; B (kinds.h, filter_bracket_ns) 3,083 ns. Run
+    // 20261216-124225-c12-n3-gate-cal-2b2cd1a-30891 on the mini (Apple M2 Pro), refit at d0b7275d7; slack 1.1865.
+    // Swept: taps 320 to 170,035,200 a chunk, texels 160 to 2,073,600 a chunk, depth 2 to 82 a dispatch, 1 to 36
+    // dispatches a run; Calibrated only inside the swept ranges. Taken under post-boot load (mediaanalysisd running,
+    // launch load 3.86; the after-read logged 68% device utilization). It prices the awake device: the cold arm (2.495x
+    // after 5 s idle) and any wake cost are reported and never fitted. A quiet re-sit is owed and replaces this row if
+    // it passes. Every other class (vulkan_core, on hardware or the trace device) keeps the Taps placeholder,
+    // Provisional, and has no B; on every class the raised arms and the chunk runs (an explicit texel_ps), the Sweep
+    // form and the Reference fixture are never the row.
+    const bool row = declared && costs == RunCosts::Taps;
+    i.exec.plan = [texel_ps, costs, row](std::span<const NodeShape> s, const PlanContext& ctx) {
       Fragment f = texture_pass(s[0], "filter", gpu::kPassNoAddress);
       for (PassTemplate& p : f.passes)
         if (p.cost) {
+          if (row && ctx.device_class == gpu::DeviceClass::AppleTile) {
+            p.cost->fixed_ps = 8'655'797;
+            p.cost->unit_ps = 0;
+            p.cost->counts = {{std::string("taps"), 22}, {std::string(kTexels), 129}, {std::string("depth"), 107'229}};
+            p.cost->provenance = Cost::Provenance::Calibrated;
+            continue;
+          }
           p.cost->counts = {{costs == RunCosts::Reference ? std::string(kTexels) : std::string("taps"), texel_ps}};
           if (costs == RunCosts::Sweep) p.cost->counts.push_back({std::string(kTexels), 0});
           if (costs != RunCosts::Reference) p.cost->counts.push_back({std::string("depth"), 0});

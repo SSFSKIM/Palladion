@@ -59,6 +59,15 @@ class Trace : public ::testing::TestWithParam<gpu::DeviceClass> {
   Exec ex_;
 };
 
+// g.run.filter's declared estimate of one whole dispatch of `pixels` at `radius` (kinds.cpp, the row): on apple_tile
+// the Calibrated row, fixed 8,655,797 ps, 22 ps a tap, 129 ps a texel and 107,229 ps a dispatch for each tap of its
+// depth; elsewhere the placeholder's 10 us and 500 ps a tap.
+std::uint64_t declared_filter_ps(gpu::DeviceClass c, std::uint32_t radius, std::uint64_t pixels) {
+  const std::uint64_t taps = filter_taps(radius);
+  if (c == gpu::DeviceClass::AppleTile) return 8'655'797 + 22 * taps * pixels + 129 * pixels + 107'229 * taps;
+  return 10'000'000 + 500 * taps * pixels;
+}
+
 // graph-cost's threaded warming creates the set from declarations of its own: they are exactly what Pipelines::warm
 // makes (count, and the same modules and entries in the same order as the warmed set holds them), on each class.
 TEST_P(Trace, WarmDeclarationsAreWhatWarmingMakes) {
@@ -138,7 +147,7 @@ TEST_P(Trace, Tuning) { tuning_arm(ex_); }
 TEST_P(Trace, Runs) { runs_arm(ex_, {{200, 150}, {96, 64}}); }
 // The timestamp case's plumbing on the trace device (which times nothing): under `timed` every node's passes are
 // bracketed, and each single-pass node's bracket carries its pass's estimate: the placeholder's, and the records chain's
-// two filters (radius 1, then 2) the placeholder's scaled by their taps.
+// two filters (radius 1, then 2) their class's declared figure (declared_filter_ps).
 TEST_P(Trace, TimedBracketsCarryTheEstimates) {
   std::string e;
   const Exec rx = runs_exec(ex_, &e);
@@ -159,15 +168,16 @@ TEST_P(Trace, TimedBracketsCarryTheEstimates) {
   }
   EXPECT_GE(single, 4u) << "g.source and the chain's three stages";
   std::sort(filters.begin(), filters.end());
-  EXPECT_EQ(filters, (std::vector<std::uint64_t>{10'000'000u + 200u * 150u * 500u * filter_taps(1),
-                                                 10'000'000u + 200u * 150u * 500u * filter_taps(2)}));
+  EXPECT_EQ(filters, (std::vector<std::uint64_t>{declared_filter_ps(GetParam(), 1, 200 * 150),
+                                                 declared_filter_ps(GetParam(), 2, 200 * 150)}));
 }
 // run_structure checks a run's bands as production makes them: the bytes rule (band_bytes over the run's row bytes)
 // clamped by the time rule (each stage's most rows within dispatch_ns). filter2.mad16 at 200 by 150 under band_bytes for
-// one band of 150 rows, and dispatch_ns 120 us, where the filter (26 taps a pixel, 2.6 us a row) is held to 42 rows.
+// one band of 150 rows, and dispatch_ns 120 us, where the filter (26 taps a pixel, 2.6 us a row) is held to 42 rows:
+// the placeholder form (an explicit 500 ps a tap) on every class, whose figures these are.
 TEST_P(Trace, RunStructureChecksTheBandRuleClampedByTheTimeRule) {
   std::string e;
-  const Exec rx = runs_exec(ex_, &e);
+  const Exec rx = runs_exec(ex_, &e, kPlaceholderTexelPs);
   ASSERT_TRUE(rx.pipelines) << e;
   const RunChain& ch = run_chains()[0];
   ASSERT_EQ(ch.name, "filter2.mad16");
@@ -185,10 +195,11 @@ TEST_P(Trace, RunStructureChecksTheBandRuleClampedByTheTimeRule) {
 // The last band carries each stage's lag, so it can be taller than a stage's time rule, which cuts it again: at 1440p
 // under band_bytes for one band and dispatch_ns 8 ms (apple_tile's default, given on both classes), filter1.lerp16.
 // filter2.mad16's bands are clamped to filter2's 240 rows, and filter2's last band (240 rows and its 2-row lag) is two
-// rectangles, of 240 and 2 rows. run_structure takes them as contiguous full-width slices within the time rule.
+// rectangles, of 240 and 2 rows. run_structure takes them as contiguous full-width slices within the time rule. The
+// placeholder form (an explicit 500 ps a tap) on every class, whose figures these are.
 TEST_P(Trace, RunStructureTakesALastBandCutAgainByTheTimeRule) {
   std::string e;
-  const Exec rx = runs_exec(ex_, &e);
+  const Exec rx = runs_exec(ex_, &e, kPlaceholderTexelPs);
   ASSERT_TRUE(rx.pipelines) << e;
   const RunChain& ch = run_chains()[2];
   ASSERT_EQ(ch.name, "filter1.lerp16.filter2.mad16");
@@ -207,12 +218,12 @@ TEST_P(Trace, RunStructureTakesALastBandCutAgainByTheTimeRule) {
 }
 // The whole-extent oracle stays whole at graph-check's sizes on both classes (apple_tile under its default 8 ms
 // bound): every chain at 1440p with band_bytes 0 over the reference fixture lowers no run and no time cut, where the
-// tap-priced fixture cuts the filters on apple_tile. Structure only.
+// tap-priced placeholder (an explicit 500 ps a tap) cuts the filters on apple_tile. Structure only.
 TEST_P(Trace, TheWholeExtentOracleIsWholeAt1440p) {
   std::string e;
   const Exec reference = runs_exec(ex_, &e, 500, RunCosts::Reference);
   ASSERT_TRUE(reference.pipelines) << e;
-  const Exec taps = runs_exec(ex_, &e);
+  const Exec taps = runs_exec(ex_, &e, kPlaceholderTexelPs);
   ASSERT_TRUE(taps.pipelines) << e;
   for (const RunChain& ch : run_chains()) {
     const std::string name = "oracle." + ch.name + ".2560x1440";
@@ -225,11 +236,12 @@ TEST_P(Trace, TheWholeExtentOracleIsWholeAt1440p) {
     if (GetParam() == gpu::DeviceClass::AppleTile) EXPECT_GT(priced.time_cuts, 0u) << ch.name << ": the taps fixture";
   }
 }
-// g.run.filter's estimate scales with its taps (kinds.h, filter_taps): MaxFilter reads its centre and a (2r + 1)^2
-// window, so (2r + 1)^2 + 1 taps a pixel, at the pointwise stages' 500 ps a tap, beside their fixed 10 us. Whole (no
-// bound on vulkan_core; under apple_tile's 8 ms at 200 by 150), each radius against the formula, and a pointwise
-// stage's estimate unchanged.
-TEST_P(Trace, TheFiltersEstimateGrowsWithItsReach) {
+// g.run.filter's declared estimate scales with its taps (kinds.h, filter_taps): MaxFilter reads its centre and a
+// (2r + 1)^2 window, so (2r + 1)^2 + 1 taps a pixel. On apple_tile it is the Calibrated row (fixed, taps, texels, and
+// depth, taps a texel, once a dispatch); on every other class the pointwise stages' 500 ps a tap beside their fixed
+// 10 us, Provisional. Whole (no bound on vulkan_core; under apple_tile's 8 ms at 200 by 150), each radius against its
+// class's formula, and a pointwise stage's placeholder unchanged on both.
+TEST_P(Trace, TheFiltersEstimateIsItsClasssRow) {
   std::string e;
   const Exec rx = runs_exec(ex_, &e);
   ASSERT_TRUE(rx.pipelines) << e;
@@ -250,10 +262,61 @@ TEST_P(Trace, TheFiltersEstimateGrowsWithItsReach) {
     ASSERT_EQ(o.error, "") << r.name;
     const std::uint64_t taps = (2 * radius + 1) * (2 * radius + 1) + 1;
     EXPECT_EQ(filter_taps(radius), taps);
-    EXPECT_EQ(estimates["g.run.filter"], std::vector<std::uint64_t>{10'000'000 + 500 * taps * 200 * 150}) << r.name;
+    const bool apple = GetParam() == gpu::DeviceClass::AppleTile;
+    const std::uint64_t row = 8'655'797 + 22 * taps * 200 * 150 + 129 * 200 * 150 + 107'229 * taps;
+    EXPECT_EQ(estimates["g.run.filter"], std::vector<std::uint64_t>{apple ? row : 10'000'000 + 500 * taps * 200 * 150})
+        << r.name;
     EXPECT_EQ(estimates["g.run.mad.h16"], std::vector<std::uint64_t>{10'000'000 + 500 * 200 * 150}) << r.name;
-    EXPECT_EQ(provenance["g.run.filter"], Cost::Provenance::Provisional) << r.name;
+    EXPECT_EQ(provenance["g.run.filter"], apple ? Cost::Provenance::Calibrated : Cost::Provenance::Provisional)
+        << r.name;
+    EXPECT_EQ(provenance["g.run.mad.h16"], Cost::Provenance::Provisional) << r.name;
   }
+}
+// The raised arms keep the placeholder form on every class: an explicit texel_ps (the time-cut arms' 20 ns a tap, the
+// chunk runs' derived figure, or 500 itself) prices g.run.filter at that figure a tap and its fixed 10 us, Provisional,
+// on apple_tile as on vulkan_core; only the declared table (no texel_ps) takes the Calibrated row.
+TEST_P(Trace, TheRaisedArmsKeepThePlaceholder) {
+  for (const std::uint64_t texel_ps : {std::uint64_t(500), std::uint64_t(20'000)}) {
+    std::string e;
+    const Exec rx = runs_exec(ex_, &e, texel_ps);
+    ASSERT_TRUE(rx.pipelines) << e;
+    const RunChain ch{"filter2", {{"g.run.filter", 2}, {"g.run.mad.h16"}}};
+    check::Run r =
+        run_of(ch, "raised." + std::to_string(texel_ps), 200, 150, {{"band_bytes", 0}, {"dispatch_ns", 25'000'000}});
+    std::vector<std::pair<std::uint64_t, Cost::Provenance>> filters;
+    r.waited = [&](const gpu::Device&, const Instance& I, std::uint32_t ui, const gpu::Recording&) {
+      for (const PassSite& ps : I.units[ui].passes)
+        if (ps.kind == PassSite::Kind::Work && ps.estimated && I.works[ps.work].implementation == "g.run.filter")
+          filters.push_back({ps.estimate_ps, ps.provenance});
+    };
+    const Outcome o = execute(rx, r);
+    ASSERT_EQ(o.error, "") << r.name;
+    EXPECT_EQ(filters, (std::vector<std::pair<std::uint64_t, Cost::Provenance>>{
+                           {10'000'000 + texel_ps * filter_taps(2) * 200 * 150, Cost::Provenance::Provisional}}))
+        << r.name;
+  }
+}
+// The timestamps arm judges with its class's B (kinds.h, filter_bracket_ns): on apple_tile the row's 3,083 ns and its
+// filter runs calibrated, so judged (the trace device's 2 ns intervals pass); on vulkan_core no B and the filter runs
+// provisional, printed.
+TEST_P(Trace, TheTimestampArmTakesItsClasssBracket) {
+  const bool apple = GetParam() == gpu::DeviceClass::AppleTile;
+  EXPECT_EQ(filter_bracket_ns(GetParam()), apple ? std::optional<std::uint64_t>(3'083) : std::nullopt);
+  ::testing::internal::CaptureStdout();
+  timestamps_arm(ex_, {{200, 150}});
+  const std::string out = ::testing::internal::GetCapturedStdout();
+  std::size_t filters = 0;
+  for (std::size_t at = 0, end; at < out.size(); at = end + 1) {
+    end = out.find('\n', at);
+    if (end == std::string::npos) end = out.size();
+    const std::string line = out.substr(at, end - at);
+    if (line.rfind("runs.", 0) != 0 || line.find(" g.run.filter#") == std::string::npos) continue;
+    ++filters;
+    EXPECT_NE(line.find(apple ? "B 3083 ns" : "B none"), std::string::npos) << line;
+    EXPECT_NE(line.find(apple ? "(calibrated)" : "(provisional)"), std::string::npos) << line;
+    EXPECT_NE(line.find(apple ? ": pass" : ": provisional (printed)"), std::string::npos) << line;
+  }
+  EXPECT_GT(filters, 0u) << out.substr(0, 400);
 }
 // Case (f) per dispatch, on the trace device's timestamps (a dispatch bracketed on its own measures 2 ns there): with
 // Run::time_each_dispatch every dispatch of every unit is compared against its own estimate after the unit's wait, each

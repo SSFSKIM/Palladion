@@ -251,7 +251,7 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
 
 struct RunJudgeOptions {
   /// B, the bracket constant the calibration recorded (CostCalibration::bracket_ns), carried from the constant beside
-  /// the calibrated Cost, which names the same run id as the Cost's comment (kinds.cpp's kFilterBracketNs, say). Where
+  /// the calibrated Cost, which names the same run id as the Cost's comment (kinds.h's filter_bracket_ns, say). Where
   /// the judged graph holds Costs calibrated in different sittings, the smallest of their Bs: the smaller subtracts
   /// less, the safe direction. None: no run with a Calibrated chunk gets an (a) verdict ("a Calibrated run with no
   /// calibrated bracket: B not supplied"); a sitting's own empty-bracket median is never subtracted uncapped from one.
