@@ -580,26 +580,52 @@ TEST_P(Trace, ProductionChainBracketsOnlyFiltersAndReportsHandoverSeparately) {
   std::string e;
   const Exec rx = runs_exec(ex_, &e);
   ASSERT_TRUE(rx.pipelines) << e;
-  const RunChain& chain = run_chains()[2];  // two filters, two other stages
   RunJudgeOptions options;
   options.calibrated_bracket_ns = 3;
-  std::optional<KeepAwake> awake;
-  if (GetParam() == gpu::DeviceClass::AppleTile) awake.emplace(td_->device(), ex_.settle);
-  ChainMeasurement timing;
-  if (awake) timing.awake = &*awake;
-  const auto judged = judge_chain(rx, chain, "chain", 200, 120, options, &timing);
-  ASSERT_EQ(judged.error, "");
-  EXPECT_EQ(judged.runs.size(), 2u);
-  for (const auto& v : judged.runs) EXPECT_EQ(v.run.implementation, "g.run.filter");
-  EXPECT_GT(timing.max_commits, 0u);
-  EXPECT_LE(timing.max_commits, kCalibrationMaxCommits);
-  EXPECT_EQ(timing.handovers_ns.size(), awake ? kTimingWarmups + kTimingRepeats : 0u);
-  std::printf("%s\n", chain_handover_line("chain", timing).c_str());
-  EXPECT_EQ(judge_chain(rx, chain, "ordinary", 200, 120, options).runs.size(), 4u);
-  timing.handovers_ns = {20, 50, 10, 31};
-  const std::string line = chain_handover_line("chain", timing);
-  EXPECT_NE(line.find("median_ns=25.5 min_ns=10 max_ns=50"), std::string::npos) << line;
-  EXPECT_NE(line.find("reported, not judged"), std::string::npos) << line;
+  const bool apple = GetParam() == gpu::DeviceClass::AppleTile;
+  for (const RunChain& chain : run_chains()) {
+    SCOPED_TRACE(chain.name);
+    const auto filters = std::count_if(chain.stages.begin(), chain.stages.end(),
+                                       [](const RunStage& s) { return s.kind == "g.run.filter"; });
+    std::size_t submissions = 0;
+    std::optional<KeepAwake> awake;
+    if (apple) awake.emplace(td_->device(), [&] {
+      const auto pending = td_->pending();
+      EXPECT_EQ(pending.size(), 2u);
+      if (pending.size() == 2) {
+        ++submissions;
+        const auto f = td_->submission(pending[0]), m = td_->submission(pending[1]);
+        EXPECT_EQ(pending[1], pending[0] + 1);
+        EXPECT_EQ(f->queue, m->queue);
+        const auto& filler = f->segments.at(0).graph->passes;
+        EXPECT_EQ(filler.size(), 1u);
+        EXPECT_EQ(filler.at(0).kind, gpu::PassKind::Compute);
+        const auto& measured = m->segments.at(0).graph->passes;
+        // Two separate controls before any work; the published chain has one filter in each unit.
+        for (int i = 0; i != 4; ++i) EXPECT_EQ(measured.at(i).kind, gpu::PassKind::Timestamp);
+        const auto stamps = std::count_if(measured.begin(), measured.end(),
+                                          [](const auto& p) { return p.kind == gpu::PassKind::Timestamp; });
+        EXPECT_EQ(stamps, 4 + 2 * (chain.published ? 1 : filters));
+        EXPECT_LE(stamps + (measured.back().kind != gpu::PassKind::Timestamp), kCalibrationMaxCommits);
+      }
+      td_->completeAll();
+    });
+    ChainMeasurement timing;
+    if (awake) timing.awake = &*awake;
+    const auto judged = judge_chain(rx, chain, chain.name, 200, 120, options, &timing);
+    ASSERT_EQ(judged.error, "");
+    EXPECT_EQ(judged.runs.size(), filters);
+    for (const auto& v : judged.runs) EXPECT_EQ(v.run.implementation, "g.run.filter");
+    EXPECT_GT(timing.max_commits, 0u);
+    EXPECT_LE(timing.max_commits, kCalibrationMaxCommits);
+    if (apple) EXPECT_EQ(submissions, (kTimingWarmups + kTimingRepeats) * (chain.published ? 2 : 1));
+    EXPECT_EQ(timing.handovers_ns.size(), submissions);
+    const auto line = chain_handover_line(chain.name, timing);
+    if (apple) EXPECT_NE(line.find("median_ns=1.0 min_ns=1 max_ns=1"), std::string::npos) << line;
+    EXPECT_NE(line.find("reported, not judged"), std::string::npos);
+    std::printf("%s\n", line.c_str());
+  }
+  EXPECT_EQ(judge_chain(rx, run_chains()[2], "ordinary", 200, 120, options).runs.size(), 4u);
 }
 
 // The trace supplies only the sweep's shapes. Price them synthetically, then lower the candidate on that
