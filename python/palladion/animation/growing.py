@@ -24,6 +24,7 @@ from palladion.timeline.animation import Change
 
 from . import _arrow as A
 from . import _direct as D
+from .reveal import refuse_lagged_glyphs
 from .recorded import Recorded
 
 _IDENTITY = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
@@ -201,8 +202,10 @@ class SpinInFromNothing(GrowFromCenter):
 
     def _more(self) -> dict:
         h, what = self.mobjects[0], type(self).__name__
-        return {"centre": D.captured_point(self.target, h, C.ORIGIN),
-                "nodes": D.placed(h, what, D.drawn(h, self.lag_ratio, what), turns=bool(self._theta()), scales=True)}
+        out = {"centre": D.captured_point(self.target, h, C.ORIGIN),
+               "nodes": D.placed(h, what, D.drawn(h, self.lag_ratio), turns=bool(self._theta()), scales=True)}
+        refuse_lagged_glyphs(h, self.lag_ratio, what)
+        return out
 
     def changes(self) -> list[Change]:
         made = self._ready()

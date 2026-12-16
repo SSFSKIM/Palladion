@@ -72,6 +72,10 @@ class HandOver:
         with framing() as framed:  # the members a direct form writes through an owner (`_direct`)
             self._prepared = self._set_up()
         self._framed = framed
+        if isinstance(self, Animation):  # a leaf's lag staggers its subjects' members
+            from .reveal import warn_glyph_differences
+
+            warn_glyph_differences(self)
 
     def _set_up(self):
         """What `changes()` is written from, made at the hand-over; nothing by default."""

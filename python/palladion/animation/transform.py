@@ -21,6 +21,7 @@ from palladion.theme import constants as C
 from palladion.timeline.animation import Change, _handles_only
 
 from . import _direct as D
+from .reveal import refuse_lagged_glyphs
 from ._base import ManimAnimation
 from .growing import STRAIGHT_PATH_THRESHOLD
 from .recorded import Recorded
@@ -74,13 +75,15 @@ class CyclicReplace(ManimAnimation):
         when the animation starts, AD7), and the drawn members a lag staggers."""
         members = list(self.group.submobjects)
         reads = self.group.animate
-        return {
+        what = type(self).__name__
+        out = {
             "members": members,
             "centres": [D.captured_point(reads, m, C.ORIGIN) for m in members],
-            "lagged": {id(n): (i, k) for n, i, k, _ in D.placed(self.group, type(self).__name__,
-                                                                  D.drawn(self.group, self.lag_ratio, type(self).__name__))},
-            "nodes": [[(n, f) for n, _, _, f in D.placed(m, type(self).__name__)] for m in members],
+            "lagged": {id(n): (i, k) for n, i, k, _ in D.placed(self.group, what, D.drawn(self.group, self.lag_ratio))},
+            "nodes": [[(n, f) for n, _, _, f in D.placed(m, what)] for m in members],
         }
+        refuse_lagged_glyphs(self.group, self.lag_ratio, what)
+        return out
 
     def changes(self) -> list[Change]:
         made = self._ready()

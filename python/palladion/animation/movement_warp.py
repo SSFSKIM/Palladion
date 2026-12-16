@@ -103,9 +103,10 @@ class Homotopy(ManimAnimation):
         # Manim's drawn members, in its order (the units a lag staggers), each with whether
         # its handles are smoothed after the map.
         what = type(self).__name__
-        refuse_lagged_glyphs(self.mobject, self.lag_ratio, what)
-        return [(m, self._smooth_handles or member_smooths(m, what))
-                for m in warped(self, self.mobject.family_members_with_points())]
+        out = [(m, self._smooth_handles or member_smooths(m, what))
+               for m in warped(self, self.mobject.family_members_with_points())]
+        refuse_lagged_glyphs(self.mobject, self.lag_ratio, what, per_glyph_proved=False)
+        return out
 
     def _write_clips(self, compiler, interval) -> None:
         members = self._ready()

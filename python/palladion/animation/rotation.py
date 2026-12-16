@@ -23,6 +23,7 @@ from palladion.timeline.animation import Change
 
 from . import _direct as D
 from .recorded import Recorded
+from .reveal import refuse_lagged_glyphs
 
 _TOL = 1e-12
 
@@ -64,8 +65,10 @@ class _Turn(Recorded):
             centre = list(as_point(self.about_point, "about_point"))
         else:
             centre = D.captured_point(self.target, h, C.ORIGIN if self._edge is None else self._edge)
-        members = D.drawn(h, self.lag_ratio if self.staggered else 0, type(self).__name__)
-        return {"centre": centre, "nodes": D.placed(h, type(self).__name__, members, tilts=True)}
+        lag, what = self.lag_ratio if self.staggered else 0, type(self).__name__
+        nodes = D.placed(h, what, D.drawn(h, lag), tilts=True)
+        refuse_lagged_glyphs(h, lag, what)
+        return {"centre": centre, "nodes": nodes}
 
     def changes(self) -> list[Change]:
         made = self._ready()

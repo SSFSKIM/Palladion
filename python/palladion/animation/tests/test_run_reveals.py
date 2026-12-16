@@ -86,22 +86,24 @@ def _glyph_nodes(package: Path) -> int:
     return sum(nodes.Nodes(i).KindType() == fb.NodeKind.Glyph for i in range(nodes.NodesLength()))
 
 
-# A lagged fade of an equation nothing else names fades it as one node (no glyph node),
-# where Manim staggers its glyphs: the fades that stagger will name their subject (#190's
-# recorded finding); the glyph assertion alone is expected to fail until then.
+# A lagged fade of an equation nothing else names would fade it as one node, where Manim
+# staggers its glyphs (#190's recorded finding; animation.py:284, transform.py:239): it is
+# refused by name (`reveal.refuse_lagged_glyphs`) until the fade names its subject.
 LAGGED = "lagged FadeIn of an equation"
 
 
-@pytest.mark.parametrize("name", [
-    pytest.param(n, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
-                                            reason="a lagged fade names no subject yet (#190's recorded finding)"))
-    if n == LAGGED else n for n in CASES])
+@pytest.mark.parametrize("name", list(CASES))
 def test_a_typeset_reveal_or_morph_builds_through_run_with_the_default_provider(name, tmp_path, runtime) -> None:
     """The scene builds, its one job is ok, and the package draws the typeset subject by its
     glyphs, which only a provider answering the structure declares (the module's daemon,
     started by the first scene's default provider and reached by the others)."""
     p = _run(CASES[name], tmp_path, runtime)
     out = tmp_path / "scene.out"
+    if name == LAGGED:
+        assert p.returncode != runner.EXIT_OK
+        assert "FadeIn(lag_ratio=0.5) staggers the drawn members of <MathTex> one after another; in Manim each of " \
+               "the 2 glyphs of <MathTex> is a member" in p.stderr, p.stderr[-1500:]
+        return
     if p.returncode != runner.EXIT_OK:
         pytest.fail(p.stderr[-1500:])  # not the expected failure of a case marked so
     report = json.loads((out / "report.json").read_text())

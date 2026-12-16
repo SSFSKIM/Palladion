@@ -329,12 +329,13 @@ class Wiggle(ManimAnimation):
         centre = None
         if self.scale_about_point is None or self.rotate_about_point is None:
             centre = at_start(h).get_center()
-        refuse_lagged_glyphs(h, self.lag_ratio, "Wiggle")
         members = h.family_members_with_points()
         for m in members:  # Manim scales each with its own `scale`
             D.own_scale(m, "Wiggle", "scales each drawn member", grows=False)
         lagged = members if self.lag_ratio and len(members) > 1 else None
-        return {"centre": centre, "units": D.placed(h, "Wiggle", lagged, turns=True, scales=True)}
+        units = D.placed(h, "Wiggle", lagged, turns=True, scales=True)
+        refuse_lagged_glyphs(h, self.lag_ratio, "Wiggle")
+        return {"centre": centre, "units": units}
 
     def changes(self) -> list[Change]:
         made = self._ready()

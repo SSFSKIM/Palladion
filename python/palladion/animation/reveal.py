@@ -105,34 +105,108 @@ def refuse_typeset_items(subject, what: str) -> None:
                                   "until then fade it in whole, or put the pieces in a group of their own")
 
 
-def refuse_lagged_glyphs(subject, lag_ratio, what: str) -> None:
-    """Refuses a lag over `subject`'s drawn members where its family holds a text or an
-    equation of more than one glyph with ink whose glyphs are not declared: walked as one
-    member here, where Manim CE 0.20.1 staggers its letters or glyphs. The release's lag
-    runs over `family_members_with_points()` (`Animation.get_all_families_zipped`,
-    animation.py:284; `Transform`'s, transform.py:239; `interpolate_mobject`,
-    animation.py:349-351), and a `Text` or `MathTex` has no points of its own there: its
-    glyph paths are its members (an equation's in its parts). A typeset of one glyph
-    with ink is one member on both sides, and a declared one is walked by its glyphs, so
-    neither is refused. Asked at the hand-over, after it declares what the timeline
-    names (`Item._members_needed`)."""
+def refuse_lagged_glyphs(subject, lag_ratio, what: str, *, per_glyph_proved: bool = True) -> None:
+    """Refuses a lag over `subject`'s drawn members where this build's members are not
+    the release's. The release's lag runs over `family_members_with_points()`
+    (`Animation.get_all_families_zipped`, animation.py:284; `Transform`'s,
+    transform.py:239; `interpolate_mobject`, animation.py:349-351), and a `Text` or
+    `MathTex` has no points of its own there: its glyph paths are its members (an
+    equation's in its parts), a space none. Here a typeset whose glyphs are not declared
+    is one member. So, under a lag, an undeclared typeset is refused where its glyphs
+    with ink are several, or none while the family draws other members (whose places in
+    the lag it would shift); one alone that draws nothing draws nothing on both sides.
+    Only its own glyphs count: a member added to it is a member of the family here as
+    there. `per_glyph_proved=False` (a warp): a typeset of several glyphs with ink is
+    refused declared too, its glyphs warped one by one being unchecked against the
+    release. Otherwise a declared typeset is admitted on its declared glyphs: the golden
+    `v5_lagged_typeset_fades` holds their count, order and alpha at every frame to the
+    release's (the owner's S10 group 14 members, 13 without its arrow, a text and an
+    equation 6, `Text("a b  c")` 3: a space none), and the glyph-order parity corpus
+    (`tex_glyph_order`) their order for equations, a construct it names as differing
+    warned of (`warn_glyph_differences`). A construct in neither is admitted on that
+    general evidence: the proof's residual. Asked at the hand-over, after it declares what the timeline names
+    (`Item._members_needed`), and after the caller's checks that do not depend on the
+    lag, so the remedy builds."""
     if not lag_ratio:
         return
     from palladion.glyphs.typeset import GlyphTypeset
     from palladion.text.text import Text
 
+    others = None
     for m in subject.get_family():
-        if not isinstance(m, GlyphTypeset) or m.glyphs_declared:
+        if not isinstance(m, GlyphTypeset):
             continue
-        n = m._drawn_count()
-        if n > 1:
-            noun = "letters" if isinstance(m, Text) else "glyphs"
-            raise NotImplementedError(
-                f"{what}(lag_ratio={lag_ratio!r}) staggers the drawn members of {subject!r} one after another, and "
-                f"in Manim those include each of the {n} {noun} of {m!r}, which has no points of its own there; this "
-                f"build would stagger {m!r} as one member, so it and every member after it would start at another "
-                f"time than Manim's. Write it with lag_ratio=0: every member then moves at once, where Manim "
-                f"staggers them")
+        n = sum(1 for it in m._ask_structure().items if it.ink is not None)
+        noun = "letters" if isinstance(m, Text) else "glyphs"
+        head = f"{what}(lag_ratio={lag_ratio!r}) staggers the drawn members of {subject!r} one after another"
+        remedy = "Write it with lag_ratio=0: every member then moves at once, where Manim staggers them"
+        if m.glyphs_declared:
+            if n > 1 and not per_glyph_proved:
+                raise NotImplementedError(
+                    f"{head}, and {m!r} is walked by its {n} {noun}, as Manim's members are; this build would apply "
+                    f"{what} to each of its {noun} on its own, which is not yet checked against Manim's frames. "
+                    f"{remedy}")
+            continue
+        if n == 1:
+            continue
+        if n == 0:
+            if others is None:
+                others = [x for x in subject.family_members_with_points() if x is not m]
+            if not others:
+                continue
+            there = f"{m!r}, which draws no glyph, has no points and takes no place in the lag"
+        else:
+            there = f"each of the {n} {noun} of {m!r} is a member, and {m!r}, with no points of its own there, is none"
+        raise NotImplementedError(
+            f"{head}; in Manim {there}; this build would stagger {m!r} as one member, so the members would start "
+            f"at other times than Manim's. {remedy}")
 
 
-__all__ = ["declared", "drawn_members", "paint_nodes", "refuse_lagged_glyphs", "refuse_typeset_items"]
+class GlyphTimingWarning(UserWarning):
+    """A lagged animation over a typeset that holds a construct whose glyphs differ from
+    Manim CE 0.20.1's (`glyphs.structure.GLYPH_DIFFERENCES`): its glyphs' timing within the
+    animation differs from Manim's, its end frame does not. At the animation's line."""
+
+
+def warn_glyph_differences(animation) -> None:
+    """Warns, once per construct, where `animation` has a lag and the members it staggers
+    (`family_members_with_points()` of its subjects, as the hand-over leaves them) include
+    glyphs of a construct of `GLYPH_DIFFERENCES`: a declared glyph whose source lies in the
+    construct, or an undeclared typeset (one member) whose source holds it. The release
+    staggers its own glyphs of that construct (animation.py:284, 349-351), which are not as
+    many, or not in the order, as this build's; every member keeps its end."""
+    if not getattr(animation, "lag_ratio", 0):
+        return
+    import warnings
+
+    from palladion.glyphs.parts import TypesetGlyph
+    from palladion.glyphs.structure import GLYPH_DIFFERENCES, differences_in
+    from palladion.glyphs.typeset import GlyphTypeset
+
+    found: dict = {}
+    for subject in getattr(animation, "mobjects", ()):
+        if not hasattr(subject, "family_members_with_points"):
+            continue
+        for m in subject.family_members_with_points():
+            if isinstance(m, TypesetGlyph):
+                eq, r = m._equation, m.item.source
+                hit = [c for c, (a, b) in differences_in(m._typeset_from) if r is None or (r[0] < b and a < r[1])]
+            elif isinstance(m, GlyphTypeset):
+                eq, hit = m, [c for c, _ in differences_in(m._typeset_source())]
+            else:
+                continue
+            for c in hit:
+                found.setdefault(c, eq)
+    what = type(animation).__name__
+    file, line = getattr(animation, "site", None) or ("<unknown>", 0)
+    for construct, eq in found.items():
+        d = GLYPH_DIFFERENCES[construct]
+        warnings.warn_explicit(GlyphTimingWarning(
+            f"{what}(lag_ratio={animation.lag_ratio!r}) staggers the glyphs of {eq!r}, which holds {construct}: "
+            f"{d.what} (a named difference from Manim CE 0.20.1's glyphs, GLYPH_DIFFERENCES[{construct!r}]), so the "
+            f"timing of the glyphs within the animation differs from Manim's; its end frame is the same"),
+            GlyphTimingWarning, file, line)
+
+
+__all__ = ["GlyphTimingWarning", "declared", "drawn_members", "paint_nodes", "refuse_lagged_glyphs", "refuse_typeset_items",
+           "warn_glyph_differences"]
