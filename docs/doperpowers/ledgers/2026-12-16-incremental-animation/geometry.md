@@ -108,3 +108,34 @@ cxx "$src/geometry.cpp" cpp/curve/src/flatten.cpp \
   cpp/render/tier0/src/{coverage,pattern,resolve,strips,thread_pool}.cpp -o "$out/geometry"
 "$out/geometry" "$dir/1198.pdl"
 ```
+
+## Native 4K and unseen placement replay
+
+Frozen `3d4d9e760` on palladion-cpu 2026-12-16, untimed, nice 15,
+one thread, GCC 11.4 with assertions. 13:44:54–56 UTC, load 27.43,
+exit 0 for both drivers. Native 3840×2160 extraction from the **same**
+package as 1080p, mvt 1198 SHA256
+`40bfddcd09b4b907335a6bcb62b81cec2ff57c3aa9f1491dca6ffc4014efc42c`.
+Pixel translations are unchanged; this is not a scaled replay.
+Benchmark-audit independently supplied the unseen 1080p edit after the
+freeze (driver SHA256
+`8b52432fdbc53637c251b198195371769428981349a53732b186e5a298c3b8d0`).
+Only the trial and main changed. Translate slots n−2 and n−5 (zero
+based) by (x,y) and (−x,2y) respectively at (0,0), (−.375,.0625),
+(15.9375,−4.125), (64.0625,3.875), (−127.75,37.5) twice, (2048,0)
+and (0,0). The repeated non-base position is charged again.
+
+| Replay | Width | Draws built | Segments / fresh | Tiles / occupied fresh | Clears | Largest patch |
+|---|---:|---:|---:|---:|---:|---:|
+| unseen pair, 8 positions | 64 | 166 | 14,362 / 85,255 | 1,304 / 9,086 | 26 | 40 |
+| same | 16 | 165 | 14,004 / 85,255 | 2,594 / 18,276 | 115 | 64 |
+| 4K one | 64 | 147 | 17,411 / 139,950 | 3,723 / 27,996 | 134 | 184 |
+| 4K six | 64 | 187 | 25,331 / 139,950 | 5,355 / 27,996 | 422 | 504 |
+| 4K camera | 64 | 1,390 | 139,323 / 139,323 | 27,888 / 27,888 | 0 | — |
+| 4K one | 16 | 147 | 17,411 / 139,950 | 8,928 / 60,840 | 460 | 552 |
+| 4K six | 16 | 187 | 25,331 / 139,950 | 14,232 / 60,841 | 1,329 | 1,595 |
+| 4K camera | 16 | 1,390 | 139,323 / 139,323 | 62,281 / 62,281 | 0 | — |
+
+Every comparison to a fresh CPU overlay passed. Zero local fallbacks,
+nine camera fallbacks per width. The 4K local builds still wrote
+291,600 or 1,166,400 CPU header cells respectively.

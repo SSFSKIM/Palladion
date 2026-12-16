@@ -1,6 +1,7 @@
 // Hybrid64 only. A placement edit within one immutable set of draw
 // slots. No PDL positions, changed-object hints or pixel reads in plan().
 #include "packed.h"
+#include "transport.h"
 #include "palladion/perf/pdl.h"
 
 #include <cassert>
@@ -8,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <optional>
+#include <string_view>
 #include <bit>
 #include <vector>
 
@@ -162,6 +164,7 @@ struct Sparse {
 };
 
 struct Run {
+  std::optional<transport::Count> traffic;
   ThreadPool pool{1};
   StripBuilder builder{pool};
   Config cfg;
@@ -202,6 +205,7 @@ struct Run {
     // Independent rebuild of all draws. Check every tile, including old
     // locations and explicit clears, not just the reference's live set.
     builder.build(f.list, cfg, oracle);
+    if (traffic) traffic->add(actual, oracle, bool(plan), patch.ids, patch.pixels, false, pool);
     w.fresh += oracle.stats.segments;
     answer.ids = occupied(oracle);
     pack(oracle, answer.ids, pool, answer.pixels);
@@ -259,8 +263,9 @@ void controls() {
   assert(r.planner.w.fallback == 1);
 }
 
-void trial(const DisplayList& list, int width, size_t moving, bool pan, const char* name) {
+void trial(const DisplayList& list, int width, size_t moving, bool pan, const char* name, bool measure) {
   Run run(width);
+  if (measure) run.traffic.emplace();
   // Fixture only: subpixel, boundary crossings, disocclusion, return to
   // base. Identical motion applied to one glyph, a group, or the camera.
   for (auto [x, y] : std::vector<curve::Point>{{0,0},{.125f,0},{.5f,1},{2,3.999f},{4,4},
@@ -273,6 +278,7 @@ void trial(const DisplayList& list, int width, size_t moving, bool pan, const ch
     run.step(std::move(f));
   }
   run.print(name);
+  if (measure) run.traffic->print(name, width);
   auto& w = run.planner.w;
   if (pan) assert(w.fallback == w.frames - 1 && !w.points && !w.headers && w.tiles == w.all);
   else assert(w.changed == 8 && w.cleared);
@@ -281,13 +287,14 @@ void trial(const DisplayList& list, int width, size_t moving, bool pan, const ch
 
 int main(int argc, char** argv) {
   controls();
-  if (argc != 2) return 2;
+  bool measure = argc == 3 && std::string_view(argv[2]) == "--bytes";
+  if (argc != 2 && !measure) return 2;
   auto f = perf::pdl::read(argv[1]);
   auto list = perf::pdl::frame(f, 0, 1);
   assert(list.draws.size() >= 6);
   for (int width : {64, 16}) {
-    trial(list, width, 1, false, "single");
-    trial(list, width, 6, false, "group");
-    trial(list, width, 0, true, "pan");
+    trial(list, width, 1, false, "single", measure);
+    trial(list, width, 6, false, "group", measure);
+    trial(list, width, 0, true, "pan", measure);
   }
 }

@@ -2,6 +2,7 @@
 // or oracle data enter a decision, even if cached for validation.
 #include "proof.h"
 #include "packed.h"
+#include "transport.h"
 #include <cassert>
 #include <cstdio>
 #include <ctime>
@@ -386,19 +387,27 @@ int main(int argc, char** argv) try {
     controls();
     return 0;
   }
-  Study s;
-  Patches p;
-  s.cpu.on = std::string_view(argv[1]) == "--cpu";
-  bool patch = s.cpu.on || std::string_view(argv[1]) == "--patch";
-  for (int i = patch ? 2 : 1; i < argc; ++i) {
-    auto file = pdl::read(argv[i]);
-    auto bg = pdl::background(file);
-    auto d = s.step(std::move(file));
-    if (patch) p.check(s, d.coverage, bg);
+  bool measure = std::string_view(argv[1]) == "--bytes";
+  for (int width : {64, 16}) {
+    Study s;
+    Patches p;
+    transport::Count bytes;
+    s.cfg.wide_w = width;
+    s.cpu.on = std::string_view(argv[1]) == "--cpu";
+    bool patch = measure || s.cpu.on || std::string_view(argv[1]) == "--patch";
+    for (int i = patch ? 2 : 1; i < argc; ++i) {
+      auto file = pdl::read(argv[i]);
+      auto bg = pdl::background(file);
+      auto d = s.step(std::move(file));
+      if (patch) p.check(s, d.coverage, bg);
+      if (measure) bytes.add(s.retained, s.oracle, d.coverage, s.dirty, p.patch, true, s.pool);
+    }
+    s.w.print();
+    if (patch) p.print();
+    if (s.cpu.on) s.cpu.print();
+    if (!measure) break;
+    bytes.print("paint", width);
   }
-  s.w.print();
-  if (patch) p.print();
-  if (s.cpu.on) s.cpu.print();
 } catch (const std::exception& e) {
   std::fprintf(stderr, "%s\n", e.what());
   return 1;
