@@ -377,14 +377,17 @@ struct Atom {
     /// An Inner atom emitted as Typst's `lr`, which Typst spaces as an opening delimiter
     /// on its left and a closing one on its right.
     lr: bool,
+    /// The empty ordinary atom amsmath's aligned family puts at the start of every second
+    /// column (`$\displaystyle{{}##}$`): classified and spaced against, never emitted.
+    virt: bool,
 }
 
 impl Atom {
     fn plain(key: u32, tc: TC) -> Self {
-        Atom { key, tc, typst: None, fence: false, vary: false, space: None, pad: None, lr: false }
+        Atom { key, tc, typst: None, fence: false, vary: false, space: None, pad: None, lr: false, virt: false }
     }
     fn space(key: u32, w: f64, pad: Option<Pad>) -> Self {
-        Atom { key, tc: TC::Ord, typst: None, fence: false, vary: false, space: Some(w), pad, lr: false }
+        Atom { key, tc: TC::Ord, typst: None, fence: false, vary: false, space: Some(w), pad, lr: false, virt: false }
     }
     fn lr(key: u32) -> Self {
         Atom { lr: true, ..Atom::plain(key, TC::Inner) }
@@ -393,7 +396,8 @@ impl Atom {
 
 pub(crate) fn analyze(root: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> Decisions {
     let mut d = Decisions::default();
-    list(root, Style::D, &mut d, sym_char);
+    // Manim sets a MathTex body in `align*`
+    list_in(root, Style::D, true, &mut d, sym_char);
     d
 }
 
@@ -418,12 +422,31 @@ fn env_name(n: &SyntaxNode) -> String {
         .unwrap_or_default()
 }
 
+/// amsmath's aligned family, whose every second column starts with `{}` (amsmath.sty's
+/// preambles: `$\m@th\displaystyle{{}##}$`).
+fn aligned_env(name: &str) -> bool {
+    matches!(name.trim(), "align" | "align*" | "aligned" | "alignedat" | "split")
+}
+
+/// Where a list's rows and cells are: whether it is an aligned body, and the column of the
+/// current row (0 the first).
+struct Cols {
+    aligned: bool,
+    col: usize,
+}
+
 /// Collect the atoms of the math list formed by `node`'s children, recursing into nested
 /// lists, then apply TeX's rules and record decisions.
 fn list(node: &SyntaxNode, style: Style, d: &mut Decisions, sym_char: &dyn Fn(&str) -> Option<char>) {
+    list_in(node, style, false, d, sym_char)
+}
+
+/// [`list`], for a list that is an aligned body (`aligned_env`) when `aligned`.
+fn list_in(node: &SyntaxNode, style: Style, aligned: bool, d: &mut Decisions, sym_char: &dyn Fn(&str) -> Option<char>) {
     let mut atoms: Vec<Atom> = Vec::new();
     let mut seg_starts = vec![0usize];
-    collect(node, style, &mut atoms, &mut seg_starts, d, sym_char);
+    let mut cols = Cols { aligned, col: 0 };
+    collect(node, style, &mut atoms, &mut seg_starts, &mut cols, d, sym_char);
     seg_starts.push(atoms.len());
     for w in seg_starts.windows(2) {
         apply(&mut atoms[w[0]..w[1]], style, d);
@@ -471,6 +494,7 @@ fn push_command(
         pad: None,
         // braket's sized \Bra, \Ket and \Braket are emitted as `lr`
         lr: matches!(name, "Bra" | "Ket" | "Braket"),
+        virt: false,
     });
     if after != 0.0 {
         atoms.push(Atom::space(start, after, Some(Pad::After(start))));
@@ -482,6 +506,7 @@ fn collect(
     style: Style,
     atoms: &mut Vec<Atom>,
     segs: &mut Vec<usize>,
+    cols: &mut Cols,
     d: &mut Decisions,
     sym_char: &dyn Fn(&str) -> Option<char>,
 ) {
@@ -489,12 +514,24 @@ fn collect(
         let start: u32 = c.text_range().start().into();
         match c.kind() {
             K::TokenWhiteSpace | K::TokenLineBreak | K::TokenComment | K::ItemBlockComment => {}
-            K::TokenAmpersand | K::ItemNewLine => segs.push(atoms.len()),
+            K::TokenAmpersand => {
+                segs.push(atoms.len());
+                cols.col += 1;
+                // an aligned body's second column of a pair starts with `{}`, so a binary
+                // atom first in it stays binary (rule 5) and a relation is spaced from it
+                if cols.aligned && cols.col % 2 == 1 {
+                    atoms.push(Atom { virt: true, ..Atom::plain(start, TC::Ord) });
+                }
+            }
+            K::ItemNewLine => {
+                segs.push(atoms.len());
+                cols.col = 0;
+            }
             // \left / \right delimiters and environment heads are not atoms of the list
             K::ClauseLR | K::ItemBegin | K::ItemEnd => {}
             K::ItemText => {
                 if let El::Node(n) = &c {
-                    collect(n, style, atoms, segs, d, sym_char);
+                    collect(n, style, atoms, segs, cols, d, sym_char);
                 }
             }
             K::TokenWord => {
@@ -510,10 +547,14 @@ fn collect(
                         space: None,
                         pad: None,
                         lr: false,
+                        virt: false,
                     });
                 }
             }
             K::TokenComma | K::TokenSemicolon => atoms.push(Atom::plain(start, TC::Punct)),
+            // characters the parser gives tokens of their own, ordinary in TeX (mathcodes)
+            // and in Typst (the emitter escapes them)
+            K::TokenSlash | K::TokenDitto | K::TokenAtSign => atoms.push(Atom::plain(start, TC::Ord)),
             // fontmath.ltx: `*` is cmsy's '003, the asterisk operator the emitter sets
             K::TokenAsterisk => atoms.push(Atom { typst: Some(from_unicode('\u{2217}')), ..Atom::plain(start, TC::Bin) }),
             K::TokenLParen | K::TokenLBracket => atoms.push(Atom::plain(start, TC::Open)),
@@ -578,7 +619,7 @@ fn collect(
                             if seen_script {
                                 list(p, style.sup(), d, sym_char);
                             } else {
-                                collect(p, style, atoms, segs, d, sym_char);
+                                collect(p, style, atoms, segs, cols, d, sym_char);
                             }
                         }
                         _ => {}
@@ -615,7 +656,7 @@ fn collect(
                 if style != Style::D && cells != Style::S {
                     d.style.insert(start, style);
                 }
-                list(n, cells, d, sym_char);
+                list_in(n, cells, aligned_env(&name), d, sym_char);
             }
             _ => {
                 if let El::Node(n) = &c {
@@ -651,6 +692,11 @@ fn apply(atoms: &mut [Atom], style: Style, d: &mut Decisions) {
         let Some(ty) = a.typst else { continue };
         let differs = if a.fence {
             true // Typst pairs fences into lr(); TeX treats them as ordinary atoms
+        } else if a.vary && (k == 0 || atoms[idx[k - 1]].virt) {
+            // A Vary char (+, -) first in its segment: what Typst sees before it is not in
+            // this list (a row's strut, the column before an alignment point), so TeX's
+            // class is always explicit.
+            true
         } else if ty == Bin {
             let prev = if k > 0 { Some(atoms[idx[k - 1]].tc) } else { None };
             // Typst: a Vary char (+, -) is binary only right after an ordinary-like atom
