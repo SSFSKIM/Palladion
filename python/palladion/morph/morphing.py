@@ -791,17 +791,20 @@ class Morphing(ManimAnimation):
         for k, (p0, p1) in enumerate(spans):
             bad = bounded(e, p0, p1, accept)
             if bad is not None:
-                self._refuse_overshoot(pr, item, e, factor, k, frames, p0, p1, bad[2])
+                self._refuse_overshoot(pr, item, e, factor, k, frames, p0, p1, bad[2], bad[3])
 
-    def _refuse_overshoot(self, pr: _Pair, item, e, factor, k: int, frames, p0: float, p1: float, bound) -> None:
+    def _refuse_overshoot(self, pr: _Pair, item, e, factor, k: int, frames, p0: float, p1: float, bound,
+                          why) -> None:
         """`_check_overshoot`'s refusal for the span [p0, p1] (frame `k` of `frames`, or the
         whole play where the frames are not known): where the progress at one of the span's
         points is outside 0 to 1 and its factor not drawable, that it leaves 0 to 1 there;
-        where an operation of the rate function cannot be bounded, that operation; else that
-        it may leave 0 to 1 there, which the build cannot rule out (a conservative refusal)."""
+        where the bound refused the rate function (`why`, an `enclose.Unbounded`), what it
+        does; else that it may leave 0 to 1 there, which the build cannot rule out (a
+        conservative refusal). Each names the rate functions that build (`LIBRARY_RATES`)
+        and ends of one opacity, under which any does. The points are sampled only where the
+        progress is a function of the play's progress alone (no time, read, runtime input or
+        loop), and a point the evaluation cannot answer is passed over."""
         from palladion import expr as X
-
-        from .enclose import unbounded_ops
 
         what, site = type(item).__name__, item.site
         span = (f"its frame {k} of {frames} (counted from 0)" if frames is not None
@@ -810,31 +813,47 @@ class Morphing(ManimAnimation):
         across = ("across ends of different opacity (Manim's faded copy of a repeated member, or a fade), where "
                   "Manim's alpha needs the morph node's opacity outside 0 to 1, which the renderer clamps, and a "
                   "renderer samples anywhere inside a frame")
-        remedy = "give the morph a rate function that stays between 0 and 1"
-        for p in np.linspace(p0, p1, 257):
+        without = "" if why is None else f" and {why.without}"
+        remedy = (f"give the morph a rate function that stays between 0 and 1{without}, as the library's "
+                  f"{', '.join(LIBRARY_RATES)} do, or ends of one opacity, under which any rate function builds "
+                  "(families of the same number of members, at one node opacity when it plays)")
+        sampled = not (e.has_time or e.has_runtime_input or getattr(e, "has_loop", False))
+        for p in np.linspace(p0, p1, 257) if sampled else ():
             try:
                 a = float(X._evaluate(X.substitute([e], {0: float(p)})[0]))
-            except (TypeError, ValueError, ArithmeticError):
+            except Exception:  # noqa: BLE001 - a diagnostic: a point it cannot answer is the bound's to name
                 continue
-            if 0.0 <= a <= 1.0:
+            if not np.isfinite(a) or 0.0 <= a <= 1.0:
                 continue
             got = factor.range(a, a)
             if got is None or not -_SAMPLE_SLACK <= got[0] <= 1.0 + _SAMPLE_SLACK:
                 raise NotImplementedError(
                     f"{what} at {site[0]}:{site[1]}: its rate function takes {morph} outside 0 to 1 inside {span} "
-                    f"(to {a:.4g} at its progress {p:.6g}) {across}: {remedy}")
-        ops = unbounded_ops(e) if bound is None else []
-        if ops:
-            reads, without = ops[0]
+                    f"(to {a:.6g} at its progress {p:.6g}) {across}: {remedy}")
+        if why is not None:
             raise NotImplementedError(
-                f"{what} at {site[0]}:{site[1]}: its rate function {reads}, so the build cannot bound the progress "
-                f"of {morph} inside {span}, which may leave 0 to 1 there (a conservative refusal) {across}: {remedy} "
-                f"and {without}")
+                f"{what} at {site[0]}:{site[1]}: its rate function {why.words}, so the build cannot bound the "
+                f"progress of {morph} inside {span}, which may leave 0 to 1 there (a conservative refusal) {across}: "
+                f"{remedy}")
         reach = ("which the build cannot bound there" if bound is None
                  else f"which the build bounds there only to {bound[0]:.4g} to {bound[1]:.4g}")
         raise NotImplementedError(
             f"{what} at {site[0]}:{site[1]}: the progress of {morph} may leave 0 to 1 somewhere inside {span}, "
             f"{reach}: a conservative refusal, as the build cannot prove it stays inside, {across}: {remedy}")
+
+
+# The library's rate functions (`palladion.rate`) the overshoot check builds under any opacity
+# of the ends (each built in a test): a refusal names them as the remedy. Not here: those
+# whose progress leaves 0..1 (the `back` and `elastic` eases, `running_start`, `wiggle`), the
+# `expo` eases (a power whose exponent varies) and `ease_in_out_circ` (a square root its
+# other branch's argument leaves the domain of, where its `where` switches).
+LIBRARY_RATES = ("linear", "smooth", "smoothstep", "smootherstep", "smoothererstep", "rush_into", "rush_from",
+                 "slow_into", "double_smooth", "there_and_back", "there_and_back_with_pause", "lingering",
+                 "exponential_decay", "ease_in_sine", "ease_out_sine", "ease_in_out_sine", "ease_in_quad",
+                 "ease_out_quad", "ease_in_out_quad", "ease_in_cubic", "ease_out_cubic", "ease_in_out_cubic",
+                 "ease_in_quart", "ease_out_quart", "ease_in_out_quart", "ease_in_quint", "ease_out_quint",
+                 "ease_in_out_quint", "ease_in_circ", "ease_out_circ", "ease_in_bounce", "ease_out_bounce",
+                 "ease_in_out_bounce")
 
 
 # How far outside 0..1 a drawn opacity is let go: its clamp then moves the alpha by no more,

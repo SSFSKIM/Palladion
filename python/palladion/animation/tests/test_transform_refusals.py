@@ -12,6 +12,11 @@ from palladion.timeline import Scene, Sequential
 
 from . import golden
 
+# The overshoot refusal's remedy, as worded after its rate's words: the rates that build
+# (`LIBRARY_RATES`, each built below) and ends of one opacity (built below).
+_REMEDY = (r", as the library's linear, smooth, .*, ease_in_out_bounce do, or ends of one opacity, under which any "
+           r"rate function builds \(families of the same number of members, at one node opacity when it plays\)$")
+
 
 def _wire(*items, adds=()) -> bytes:
     scene = Scene(fps=30)
@@ -122,7 +127,7 @@ def test_a_rate_past_its_end_across_a_faded_copy_is_refused_and_one_within_build
                     Wait(1 / 30), adds=[a])
 
     with pytest.raises(NotImplementedError, match=r"rate function .*: give the morph a rate function that stays "
-                                                  r"between 0 and 1$"):
+                                                  r"between 0 and 1" + _REMEDY):
         scene(ease_out_back, _wire)
     ev = scene(smooth, built)
     for k in range(30):
@@ -136,17 +141,21 @@ def test_a_rate_past_its_end_across_a_faded_copy_is_refused_and_one_within_build
         np.testing.assert_allclose(sorted(drawn), want, rtol=0, atol=1e-9, err_msg=f"frame {k}")
 
 
-def _faded_copy_scene(rate, clock=None, run_time=1.0):
+def _faded_copy_scene(rate, clock=None, run_time=1.0, members: int = 1):
     """A square at stroke 0.8 into two circles at stroke 0.5 over 30 frames (at 30 fps):
-    the faded copy's morph opacity reads both ends' paint, under `rate`."""
+    the faded copy's morph opacity reads both ends' paint, under `rate`; with `members`=2,
+    two squares, ends of one opacity (no faded copy). `rate` may take the scene first
+    (`rate(scene)` gives the rate: one reading the scene's own input)."""
     from palladion import Circle, ReplacementTransform, Square, VGroup
 
-    s = Square()
-    a = VGroup(s)
+    s = [Square() for _ in range(members)]
+    a = VGroup(*s)
     b = VGroup(Circle().set_stroke(opacity=0.5), Circle().set_stroke(opacity=0.5))
     sc = Scene(fps=30) if clock is None else Scene(fps=30, frame_clock=clock)
     sc.add(a)
-    sc.timeline = Sequential(s.animate.set_stroke(opacity=0.8),
+    if getattr(rate, "of_scene", False):
+        rate = rate(sc)
+    sc.timeline = Sequential(*(m.animate.set_stroke(opacity=0.8) for m in s),
                              ReplacementTransform(a, b, rate_func=rate, run_time=run_time))
     return sc
 
@@ -167,31 +176,74 @@ def test_a_rate_past_its_end_inside_a_frame_only_is_refused_and_one_within_build
     from palladion.rate import ease_out_back, smooth, squish_rate_func
 
     with pytest.raises(NotImplementedError, match=r"outside 0 to 1 inside its frame 10 of 30 .*: give the morph a "
-                                                  r"rate function that stays between 0 and 1$"):
+                                                  r"rate function that stays between 0 and 1" + _REMEDY):
         _faded_copy_scene(squish_rate_func(ease_out_back, *window), clock, run_time).to_wire()
     assert _faded_copy_scene(squish_rate_func(smooth, *window), clock, run_time).to_wire()
 
 
 def _library_rates():
     from palladion import rate as R
+    from palladion.morph.morphing import LIBRARY_RATES
 
-    return {"linear": R.linear, "smooth": R.smooth, "smoothstep": R.smoothstep, "smootherstep": R.smootherstep,
-            "smoothererstep": R.smoothererstep, "rush_into": R.rush_into, "rush_from": R.rush_from,
-            "slow_into": R.slow_into, "double_smooth": R.double_smooth, "there_and_back": R.there_and_back,
-            "there_and_back_with_pause": R.there_and_back_with_pause, "lingering": R.lingering,
-            "exponential_decay": R.exponential_decay, "ease_in_out_sine": R.ease_in_out_sine,
-            "ease_in_out_cubic": R.ease_in_out_cubic, "ease_out_expo": R.ease_out_expo,
-            "ease_in_out_circ": R.ease_in_out_circ, "not_quite_there": R.not_quite_there(R.smooth),
-            "squish_rate_func(smooth, 0.2, 0.7)": R.squish_rate_func(R.smooth, 0.2, 0.7)}
+    rates = {name: getattr(R, name) for name in LIBRARY_RATES}
+    rates.update({"not_quite_there(smooth)": R.not_quite_there(R.smooth),
+                  "squish_rate_func(smooth, 0.2, 0.7)": R.squish_rate_func(R.smooth, 0.2, 0.7)})
+    return rates
 
 
 @pytest.mark.parametrize("clock", [None, "manim"])
 @pytest.mark.parametrize("name", list(_library_rates()))
-def test_a_library_rate_within_0_and_1_is_not_refused_by_the_bound(name, clock, pld_ir) -> None:
+def test_every_library_rate_the_remedy_names_builds(name, clock, pld_ir) -> None:
     """The bound over each frame is an interval enclosure, wider than the values where a
     condition or a repeated variable is involved; it is split until it proves the rate in
-    0..1, so a library rate that stays there is never refused."""
+    0..1, so each rate the refusal names as building does."""
     assert _faded_copy_scene(_library_rates()[name], clock).to_wire()
+
+
+def _of_scene(make):
+    make.of_scene = True
+    return make
+
+
+def _refused_rates():
+    """Rates the overshoot check refuses, each with what its refusal says: past 1
+    (`ease_out_back`); a power whose exponent a `where` switches and a condition on a square
+    root of a negative value, past 1 where the renderer computes them within 0.005 of 0.35
+    (1.21 and 1.2: the bound refuses each by name, `test_enclose`, and the refusal says
+    where it is past 1); a remainder, a time, a runtime input and a read of the scene (a
+    tracker), by name: none crashes."""
+    from palladion import ValueTracker
+    from palladion import expr as X
+    from palladion.rate import ease_out_back
+
+    def switched_power(p):
+        c = abs(p - 0.35) < 0.005
+        return X.where(c, -1.1, p) ** X.where(c, 2.0, 3.0)
+    tracker = ValueTracker(1.0)
+    return {
+        "past 1": (ease_out_back, r"outside 0 to 1 inside its frame \d+ of 30"),
+        "a switched exponent": (switched_power, r"outside 0 to 1 inside its frame 10 of 30 \(counted from 0\) "
+                                                r"\(to 1\.21 "),
+        "a root of a negative value": (lambda p: X.where(X.sqrt(abs(p - 0.35) - 0.005) >= 0, p, 1.2),
+                                       r"outside 0 to 1 inside its frame 10 of 30 \(counted from 0\) \(to 1\.2 "),
+        "a remainder": (lambda p: X.mod(p, 1.0), r"takes a remainder \(mod\), .* and takes no remainder"),
+        "the time": (lambda p: p + 0 * X.time(), r"reads the scene's time"),
+        "a runtime input": (_of_scene(lambda sc: (lambda p, k=sc.runtime_input("k", 1.0): p * k)),
+                            r"reads a runtime input"),
+        "a tracker": (lambda p: p * tracker.live.get_value(), r"reads a value of the scene"),
+    }
+
+
+@pytest.mark.parametrize("name", list(_refused_rates()))
+def test_a_rate_the_bound_refuses_is_refused_by_name_and_ends_of_one_opacity_build_under_it(name, pld_ir) -> None:
+    """The refusal says what the rate does, then the remedy; its alternative as worded,
+    ends of one opacity (two squares into two circles: no faded copy), builds under the
+    same rate, which the morph then reads unbounded."""
+    rate, words = _refused_rates()[name]
+    with pytest.raises(NotImplementedError, match=words + r".*: give the morph a rate function that stays between 0 "
+                                                          r"and 1.*" + _REMEDY):
+        _faded_copy_scene(rate).to_wire()
+    assert _faded_copy_scene(rate, members=2).to_wire()
 
 
 def test_a_rate_through_the_factors_pole_is_refused_by_name(pld_ir) -> None:
@@ -203,7 +255,7 @@ def test_a_rate_through_the_factors_pole_is_refused_by_name(pld_ir) -> None:
     a = VGroup(Square())
     b = VGroup(Circle().set_stroke(opacity=0.5), Circle().set_stroke(opacity=0.5))
     with pytest.raises(NotImplementedError, match=r"outside 0 to 1 inside its frame \d+ of 30 .*: give the morph a "
-                                                  r"rate function that stays between 0 and 1$"):
+                                                  r"rate function that stays between 0 and 1" + _REMEDY):
         _wire(ReplacementTransform(a, b, rate_func=lambda p: p + 6 * p * (1 - p)), adds=[a])
 
 
@@ -215,7 +267,7 @@ def test_a_rate_the_build_cannot_bound_is_refused_naming_what_it_does_and_one_wi
 
     with pytest.raises(NotImplementedError, match=r"its rate function takes a remainder \(mod\), so the build cannot "
                                                   r"bound .* \(a conservative refusal\) .*: give the morph a rate "
-                                                  r"function that stays between 0 and 1 and takes no remainder$"):
+                                                  r"function that stays between 0 and 1 and takes no remainder" + _REMEDY):
         _faded_copy_scene(lambda p: X.mod(p, 1.0)).to_wire()
     assert _faded_copy_scene(lambda p: p).to_wire()
 
