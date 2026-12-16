@@ -6,7 +6,9 @@ each applied as its message words it, and built.
   both shapes, each `visible` where its branch holds;
 - a table indexed by a value that varies (`values[int(np.floor(x))]`) names a sampled table;
 - a read of a tracker's value as a number names `tracker.base`, the number Manim's
-  `get_value()` gives before anything plays, and says it does not follow.
+  `get_value()` gives before anything plays, and says it does not follow;
+- a Dot's or a Circle's size given by an expression (`dot.set(width=w)`) names its radius
+  given where it is made (`Dot(point, radius=w / 2)`), as MANIM_FORM_UNSUPPORTED.
 """
 
 from __future__ import annotations
@@ -35,9 +37,10 @@ def test_a_painters_sort_names_the_z_index_and_that_form_builds() -> None:
     yaw = ValueTracker(0.0)
     items = [Dot(), Dot(RIGHT), Dot(2 * RIGHT)]
 
+    order = {id(item): k for k, item in enumerate(items)}  # a list being sorted reads as empty
+
     def depth(item):
-        k = items.index(item)
-        return X.sin(yaw.get_value() + k)
+        return X.sin(yaw.get_value() + order[id(item)])
 
     text = _refused(lambda: items.sort(key=depth))
     assert "item.set_z_index(band + depth(item))" in text, text
