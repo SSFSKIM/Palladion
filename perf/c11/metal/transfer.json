@@ -1,0 +1,541 @@
+{
+  "l4": {
+    "case": {
+      "name": "vertex_form-master-1080p",
+      "workload": "vertex_form",
+      "project": "vertex_form",
+      "split": "development",
+      "suite": "revision",
+      "extent": [
+        1920,
+        1080
+      ],
+      "preset": "master-1080p",
+      "steps": 1,
+      "endpoint": "file",
+      "method": "wall",
+      "sink": "hardware",
+      "cache": "cold-then-revise",
+      "budget": "engine-default",
+      "frames": 522,
+      "rate": [
+        60,
+        1
+      ],
+      "input_sha256": "e030bd3fb075c62bd7429ab52922cfa8244f1f2ae3c1e0418ad1ab680c86c983",
+      "verified_original": true
+    },
+    "quiet_run": "20261215-132629-c11-pilot-d427306-45813",
+    "validated_run": "20261215-132115-c11-pilot-d427306-30849",
+    "device": "vulkan NVIDIA L4",
+    "driver": "NVIDIA 615.71.10 (615.71.10; Vulkan 1.4.351)",
+    "commit": "d42730616bc8dfb81ca16c8dffbe0ec2b2939fe9",
+    "binary": "a7254a5e6cb7c2a0bf55c89ede794108bcabd8bc6129291123c35e26f0735be2",
+    "plan_sha256": "637d5487dfcff2828d5447fc7b2cc1f45ef398fc5ecf8cb796bda8598dc83d1a",
+    "parity_ref": "7179534c5263520b648b2431e708515d33543667dbf899e50b51a4b66a7e4311",
+    "observations_sha256": "c41a3e69d88c952f90e7cf722cc91e034189f5c090e141669215ebc79d57e555",
+    "scores": {
+      "first_file": {
+        "redraw_ns": 2208686506.5,
+        "cache_ns": 3986456540.0,
+        "observed_ratio": 1.804899214201814,
+        "error": 0.0,
+        "null_error": 0.8048992142018141,
+        "regret_ns": 0,
+        "difference_range_ns": [
+          -1903937371.5,
+          -1651602695.5
+        ]
+      },
+      "edit": {
+        "redraw_ns": 1778910288.25,
+        "cache_ns": 3378569941.75,
+        "observed_ratio": 1.899235708549228,
+        "error": 0.0,
+        "null_error": 0.899235708549228,
+        "regret_ns": 0,
+        "difference_range_ns": [
+          -1858159270.5,
+          -1341160036.5
+        ]
+      },
+      "two_files": {
+        "redraw_ns": 3987596794.75,
+        "cache_ns": 7365026481.75,
+        "observed_ratio": 1.8469837500738953,
+        "error": 0.0,
+        "null_error": 0.8469837500738953,
+        "regret_ns": 0,
+        "difference_range_ns": [
+          -3762096642.0,
+          -2992762732.0
+        ]
+      }
+    },
+    "takes": [
+      {
+        "index": 0,
+        "arm": "redraw",
+        "first_ns": 2256046941,
+        "wall_ns": 1780649626,
+        "files": [
+          {
+            "file": "b474b01fdbce18d4077ba434596e0367549144ea3c9f85648164533570b5b023",
+            "decoded": "4bd5feaac8feb6680448f3c43ec11a59df46c55900883f77940687835f21174f"
+          },
+          {
+            "file": "9637afb6f44de2b5cc272faaea457840c44ab5eb11903f15da6d09c8363a837d",
+            "decoded": "b0d6702ea5143df14571a50b747ad0375a0cbab721625b5cda90c20ba453fab5"
+          }
+        ]
+      },
+      {
+        "index": 1,
+        "arm": "write-cache",
+        "first_ns": 3477695094,
+        "wall_ns": 3109591289,
+        "files": [
+          {
+            "file": "b474b01fdbce18d4077ba434596e0367549144ea3c9f85648164533570b5b023",
+            "decoded": "4bd5feaac8feb6680448f3c43ec11a59df46c55900883f77940687835f21174f"
+          },
+          {
+            "file": "9637afb6f44de2b5cc272faaea457840c44ab5eb11903f15da6d09c8363a837d",
+            "decoded": "b0d6702ea5143df14571a50b747ad0375a0cbab721625b5cda90c20ba453fab5"
+          }
+        ]
+      },
+      {
+        "index": 2,
+        "arm": "write-cache",
+        "first_ns": 4763076555,
+        "wall_ns": 4148472456,
+        "files": [
+          {
+            "file": "b474b01fdbce18d4077ba434596e0367549144ea3c9f85648164533570b5b023",
+            "decoded": "4bd5feaac8feb6680448f3c43ec11a59df46c55900883f77940687835f21174f"
+          },
+          {
+            "file": "9637afb6f44de2b5cc272faaea457840c44ab5eb11903f15da6d09c8363a837d",
+            "decoded": "b0d6702ea5143df14571a50b747ad0375a0cbab721625b5cda90c20ba453fab5"
+          }
+        ]
+      },
+      {
+        "index": 3,
+        "arm": "redraw",
+        "first_ns": 2176849965,
+        "wall_ns": 1761095578,
+        "files": [
+          {
+            "file": "b474b01fdbce18d4077ba434596e0367549144ea3c9f85648164533570b5b023",
+            "decoded": "4bd5feaac8feb6680448f3c43ec11a59df46c55900883f77940687835f21174f"
+          },
+          {
+            "file": "9637afb6f44de2b5cc272faaea457840c44ab5eb11903f15da6d09c8363a837d",
+            "decoded": "b0d6702ea5143df14571a50b747ad0375a0cbab721625b5cda90c20ba453fab5"
+          }
+        ]
+      },
+      {
+        "index": 4,
+        "arm": "write-cache",
+        "first_ns": 3536308298,
+        "wall_ns": 3028793490,
+        "files": [
+          {
+            "file": "b474b01fdbce18d4077ba434596e0367549144ea3c9f85648164533570b5b023",
+            "decoded": "4bd5feaac8feb6680448f3c43ec11a59df46c55900883f77940687835f21174f"
+          },
+          {
+            "file": "9637afb6f44de2b5cc272faaea457840c44ab5eb11903f15da6d09c8363a837d",
+            "decoded": "b0d6702ea5143df14571a50b747ad0375a0cbab721625b5cda90c20ba453fab5"
+          }
+        ]
+      },
+      {
+        "index": 5,
+        "arm": "redraw",
+        "first_ns": 2199401265,
+        "wall_ns": 1783128459,
+        "files": [
+          {
+            "file": "b474b01fdbce18d4077ba434596e0367549144ea3c9f85648164533570b5b023",
+            "decoded": "4bd5feaac8feb6680448f3c43ec11a59df46c55900883f77940687835f21174f"
+          },
+          {
+            "file": "9637afb6f44de2b5cc272faaea457840c44ab5eb11903f15da6d09c8363a837d",
+            "decoded": "b0d6702ea5143df14571a50b747ad0375a0cbab721625b5cda90c20ba453fab5"
+          }
+        ]
+      },
+      {
+        "index": 6,
+        "arm": "redraw",
+        "first_ns": 2202447855,
+        "wall_ns": 1790767490,
+        "files": [
+          {
+            "file": "b474b01fdbce18d4077ba434596e0367549144ea3c9f85648164533570b5b023",
+            "decoded": "4bd5feaac8feb6680448f3c43ec11a59df46c55900883f77940687835f21174f"
+          },
+          {
+            "file": "9637afb6f44de2b5cc272faaea457840c44ab5eb11903f15da6d09c8363a837d",
+            "decoded": "b0d6702ea5143df14571a50b747ad0375a0cbab721625b5cda90c20ba453fab5"
+          }
+        ]
+      },
+      {
+        "index": 7,
+        "arm": "write-cache",
+        "first_ns": 4168746213,
+        "wall_ns": 3227422532,
+        "files": [
+          {
+            "file": "b474b01fdbce18d4077ba434596e0367549144ea3c9f85648164533570b5b023",
+            "decoded": "4bd5feaac8feb6680448f3c43ec11a59df46c55900883f77940687835f21174f"
+          },
+          {
+            "file": "9637afb6f44de2b5cc272faaea457840c44ab5eb11903f15da6d09c8363a837d",
+            "decoded": "b0d6702ea5143df14571a50b747ad0375a0cbab721625b5cda90c20ba453fab5"
+          }
+        ]
+      }
+    ],
+    "routes": {
+      "redraw": {
+        "revision": {
+          "changed_positions": 131,
+          "prior_keys": 391,
+          "prior_cache_hits": 0
+        },
+        "versions": [
+          {
+            "sources": {
+              "rendered": 487,
+              "reused": 35
+            },
+            "keys_sha256": "8c026904f16bf3287006b619388d0caefbf9f17cac1c81b89f7a3aa027b0019e",
+            "readbacks": 0,
+            "cache_readback_bytes": 0
+          },
+          {
+            "sources": {
+              "rendered": 487,
+              "reused": 35
+            },
+            "keys_sha256": "81b42104df1f5dce86941516282f8de7daa7d5390a2ce11526ee5c756d7c90df",
+            "readbacks": 0,
+            "cache_readback_bytes": 0
+          }
+        ]
+      },
+      "write-cache": {
+        "revision": {
+          "changed_positions": 131,
+          "prior_keys": 391,
+          "prior_cache_hits": 391
+        },
+        "versions": [
+          {
+            "sources": {
+              "rendered": 486,
+              "cached": 1,
+              "reused": 35
+            },
+            "keys_sha256": "8c026904f16bf3287006b619388d0caefbf9f17cac1c81b89f7a3aa027b0019e",
+            "readbacks": 486,
+            "cache_readback_bytes": 4031078400
+          },
+          {
+            "sources": {
+              "cached": 391,
+              "rendered": 96,
+              "reused": 35
+            },
+            "keys_sha256": "81b42104df1f5dce86941516282f8de7daa7d5390a2ce11526ee5c756d7c90df",
+            "readbacks": 96,
+            "cache_readback_bytes": 796262400
+          }
+        ]
+      }
+    },
+    "verification": {
+      "file_ns": 2182178027,
+      "verified_ns": 12603049468,
+      "file": "b474b01fdbce18d4077ba434596e0367549144ea3c9f85648164533570b5b023",
+      "decoded": "4bd5feaac8feb6680448f3c43ec11a59df46c55900883f77940687835f21174f"
+    }
+  },
+  "mini": {
+    "case": {
+      "name": "vertex_form-master-1080p-1080h",
+      "workload": "vertex_form",
+      "project": "examples",
+      "split": "development",
+      "family": "math",
+      "asset_family": "typeset-plots",
+      "edit": "rider",
+      "suite": "revision",
+      "extent": [
+        1920,
+        1080
+      ],
+      "preset": "master-1080p",
+      "steps": 1,
+      "endpoint": "file",
+      "method": "wall",
+      "sink": "hardware",
+      "cache": "cold-then-revise",
+      "budget": "engine-default",
+      "frames": 522,
+      "rate": [
+        60,
+        1
+      ],
+      "input_sha256": "1b1cb6185590b5314e39f7d3f4e7112fbcbe5f386451956059d2f37f9e4aab96",
+      "verified_original": true
+    },
+    "quiet_run": "20261216-164732-main-c11-mini-fcc1768-94163",
+    "validated_run": "20261216-164620-main-c11-mini-fcc1768-81418",
+    "device": "metal Apple M2 Pro",
+    "driver": "macOS Version 27.0 (Build 26A428)",
+    "commit": "fcc17683a36865b2e2c9c9a3e9a6e883ea8151ec",
+    "binary": "d3ae32cb0ada31dff4820dcdb09bc6d8e682a608c091885a73dbf701c0dbe47e",
+    "plan_sha256": "eb1c10bdb707f8f1e8623d4ff5eda348ddfd4b254a6db1d91b2d4a8900faa855",
+    "parity_ref": "cc8bac47d99720f80b051a9ff30ebda057ef92ea017b39d32f98b08e1858db94",
+    "observations_sha256": "7eb184485876928809156af3a284cc46fdf90f5898bb8f25ff29e94bff8ec9fb",
+    "scores": {
+      "first_file": {
+        "redraw_ns": 2016519552.0,
+        "cache_ns": 2158569427.0,
+        "observed_ratio": 1.0704430933283606,
+        "error": 0.7344561208734535,
+        "null_error": 0.07044309332836063,
+        "regret_ns": 0,
+        "difference_range_ns": [
+          -144255937.0,
+          -139843813.0
+        ]
+      },
+      "edit": {
+        "redraw_ns": 1801642260.75,
+        "cache_ns": 1762103125.0,
+        "observed_ratio": 0.9780538364294694,
+        "error": 0.9211818721197585,
+        "null_error": 0.021946163570530586,
+        "regret_ns": 39539135.75,
+        "difference_range_ns": [
+          38588208.5,
+          40490063.0
+        ]
+      },
+      "two_files": {
+        "redraw_ns": 3818161812.75,
+        "cache_ns": 3920672552.0,
+        "observed_ratio": 1.0268481914275307,
+        "error": 0.8201355586463646,
+        "null_error": 0.0268481914275307,
+        "regret_ns": 0,
+        "difference_range_ns": [
+          -105667728.5,
+          -99353750.0
+        ]
+      }
+    },
+    "takes": [
+      {
+        "index": 0,
+        "arm": "redraw",
+        "first_ns": 2018468083,
+        "wall_ns": 1800354875,
+        "files": [
+          {
+            "file": "5b6e526a96db4cb69621a90e177b9ce1b33afa4225db5f063660a06a7372e0f7",
+            "decoded": "8f3fc7241f3b15c834a3789b7e0176f383bcbc563a08fbfc01eba8ac1fc4760f"
+          },
+          {
+            "file": "e7ed9a9472bf28c1b5d621a2836bb61aeb4fd1b2bf76037e5e70a25cccc0424d",
+            "decoded": "f62a42e50acfa31a77685076bd87834904df0b8d86c40fc8cfc8469b19552a0a"
+          }
+        ]
+      },
+      {
+        "index": 1,
+        "arm": "write-cache",
+        "first_ns": 2171299583,
+        "wall_ns": 1757431750,
+        "files": [
+          {
+            "file": "30a8d3fb53507f79197bf6b629887dff90438e2282b4504034a352c3fac2e63d",
+            "decoded": "8f3fc7241f3b15c834a3789b7e0176f383bcbc563a08fbfc01eba8ac1fc4760f"
+          },
+          {
+            "file": "a8f559dbfc487f1ce0d68ba9cfcffbd9cc89cc66f56c45375c3e853a7c891fdc",
+            "decoded": "f62a42e50acfa31a77685076bd87834904df0b8d86c40fc8cfc8469b19552a0a"
+          }
+        ]
+      },
+      {
+        "index": 2,
+        "arm": "write-cache",
+        "first_ns": 2152935666,
+        "wall_ns": 1767051875,
+        "files": [
+          {
+            "file": "914b9bde1d301c3eb5955eb09a441f0e1971aeed54abddac954cf15d2643aae8",
+            "decoded": "8f3fc7241f3b15c834a3789b7e0176f383bcbc563a08fbfc01eba8ac1fc4760f"
+          },
+          {
+            "file": "a6d2dcbffcca38977a0046e2405620228054d23c03279e727af458bd90cbba58",
+            "decoded": "f62a42e50acfa31a77685076bd87834904df0b8d86c40fc8cfc8469b19552a0a"
+          }
+        ]
+      },
+      {
+        "index": 3,
+        "arm": "redraw",
+        "first_ns": 2017255292,
+        "wall_ns": 1801305167,
+        "files": [
+          {
+            "file": "28b53d2824d5d53fce5dbf7a6575dfccc3bdf4c912889950765e6ad4989da559",
+            "decoded": "8f3fc7241f3b15c834a3789b7e0176f383bcbc563a08fbfc01eba8ac1fc4760f"
+          },
+          {
+            "file": "389faedb2f3648ad70a8c64457e95de5a79904e5dc15c030b76a07c5654fd8bd",
+            "decoded": "f62a42e50acfa31a77685076bd87834904df0b8d86c40fc8cfc8469b19552a0a"
+          }
+        ]
+      },
+      {
+        "index": 4,
+        "arm": "write-cache",
+        "first_ns": 2150462625,
+        "wall_ns": 1762941042,
+        "files": [
+          {
+            "file": "15f02c60c4c5cd27eda291e36fd8e784d1fc8889dd727b520739b993a3e88028",
+            "decoded": "8f3fc7241f3b15c834a3789b7e0176f383bcbc563a08fbfc01eba8ac1fc4760f"
+          },
+          {
+            "file": "4dbe50abdc9a83999fe56a83e379f6074e8ff895a02e2ac870e76aa70b7e657f",
+            "decoded": "f62a42e50acfa31a77685076bd87834904df0b8d86c40fc8cfc8469b19552a0a"
+          }
+        ]
+      },
+      {
+        "index": 5,
+        "arm": "redraw",
+        "first_ns": 2012312583,
+        "wall_ns": 1799544292,
+        "files": [
+          {
+            "file": "ca540ebbdeb3a40add5f3756bca09c7a43b7de7137eb426d6c8cb92f2ad6786a",
+            "decoded": "8f3fc7241f3b15c834a3789b7e0176f383bcbc563a08fbfc01eba8ac1fc4760f"
+          },
+          {
+            "file": "a83ad25058816f535abe26bfdcb57a0facc4f28f7314bbaddbf83df06e79d7e5",
+            "decoded": "f62a42e50acfa31a77685076bd87834904df0b8d86c40fc8cfc8469b19552a0a"
+          }
+        ]
+      },
+      {
+        "index": 6,
+        "arm": "redraw",
+        "first_ns": 2018042250,
+        "wall_ns": 1805364709,
+        "files": [
+          {
+            "file": "39d118d1875921591a37b2cf9f6d52acfdf425790927ca2bbdbc781a5acf180a",
+            "decoded": "8f3fc7241f3b15c834a3789b7e0176f383bcbc563a08fbfc01eba8ac1fc4760f"
+          },
+          {
+            "file": "1c9f8cd18d6ac6529e2fe958a4065dff34cbcd0ab5fbe5df936be4369ba08944",
+            "decoded": "f62a42e50acfa31a77685076bd87834904df0b8d86c40fc8cfc8469b19552a0a"
+          }
+        ]
+      },
+      {
+        "index": 7,
+        "arm": "write-cache",
+        "first_ns": 2159579834,
+        "wall_ns": 1760987833,
+        "files": [
+          {
+            "file": "9bbfbdaaaa4bcb188b1cf7142a5ead175931146baa5c1e2ffced3e1ece54401c",
+            "decoded": "8f3fc7241f3b15c834a3789b7e0176f383bcbc563a08fbfc01eba8ac1fc4760f"
+          },
+          {
+            "file": "4503d8ed8b54163ece09031d43cf458121a5cbeda4139ebed00717c7eb992e92",
+            "decoded": "f62a42e50acfa31a77685076bd87834904df0b8d86c40fc8cfc8469b19552a0a"
+          }
+        ]
+      }
+    ],
+    "routes": {
+      "redraw": {
+        "revision": {
+          "changed_positions": 131,
+          "prior_keys": 391,
+          "prior_cache_hits": 0
+        },
+        "versions": [
+          {
+            "sources": {
+              "rendered": 487,
+              "reused": 35
+            },
+            "keys_sha256": "f9144630f3e38957a7c7162eeef4ebeebfd4f7d6a6a3564ee1ee144d572b08d6",
+            "readbacks": 0,
+            "cache_readback_bytes": 0
+          },
+          {
+            "sources": {
+              "rendered": 487,
+              "reused": 35
+            },
+            "keys_sha256": "9633a6ab254d47640b633cad01a6d2710b842f81e73cf0448907e2cb554182a0",
+            "readbacks": 0,
+            "cache_readback_bytes": 0
+          }
+        ]
+      },
+      "write-cache": {
+        "revision": {
+          "changed_positions": 131,
+          "prior_keys": 391,
+          "prior_cache_hits": 391
+        },
+        "versions": [
+          {
+            "sources": {
+              "rendered": 486,
+              "cached": 1,
+              "reused": 35
+            },
+            "keys_sha256": "f9144630f3e38957a7c7162eeef4ebeebfd4f7d6a6a3564ee1ee144d572b08d6",
+            "readbacks": 486,
+            "cache_readback_bytes": 4031078400
+          },
+          {
+            "sources": {
+              "cached": 391,
+              "rendered": 96,
+              "reused": 35
+            },
+            "keys_sha256": "9633a6ab254d47640b633cad01a6d2710b842f81e73cf0448907e2cb554182a0",
+            "readbacks": 96,
+            "cache_readback_bytes": 796262400
+          }
+        ]
+      }
+    },
+    "verification": {
+      "file_ns": 2020119292,
+      "verified_ns": 6973768042,
+      "file": "dedd695a969b24e49e15071cbd150d2216618c4b297a34358c50b722bc3cad44",
+      "decoded": "8f3fc7241f3b15c834a3789b7e0176f383bcbc563a08fbfc01eba8ac1fc4760f"
+    }
+  }
+}
