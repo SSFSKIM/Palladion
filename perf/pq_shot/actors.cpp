@@ -30,6 +30,7 @@ struct Build {
 struct Actor {
   U group;
   vector<EdgeRef> edges;
+  vector<uint16_t> rank;
   map<int,Strip> strips;
   explicit Actor(U g):group(g){}
   void add(Line l,U draw) {
@@ -96,7 +97,9 @@ struct Bundle {
   vector<Change> list;
   Cost c;
   int w;
-  explicit Bundle(int width):w(width){}
+  vector<L> buckets;
+  vector<int> touched;
+  explicit Bundle(int width):w(width),buckets(w+1){}
   void push(int x,U d,int dir,L mask) {
     if(!mask) return;
     list.push_back({d,clamp(x,0,w),dir,mask}); ++c.records;
@@ -115,7 +118,7 @@ struct Bundle {
     bits&=low(hi)&~low(lo);
     I dy=b.y-a.y,dx=b.x-a.x;
     c.laneTests+=popcount(bits);
-    int last=-1; L scatter=0;
+    touched.clear();
     while(bits) {
       int k=countr_zero(bits); bits&=bits-1;
       I yy=y0+sy(k)*den;
@@ -124,10 +127,13 @@ struct Bundle {
       Exact q=Exact(m.x+m.scale*a.x-xs[k]*8*den)*dy+Exact(yy-top)*dx;
       Exact unit=Exact(pixel)*dy;
       int col=q<=0?0:q>=unit*w?w:int((q+unit-1)/unit);
-      if(col!=last && scatter) { push(last,d,sign,scatter); scatter=0; }
-      scatter|=L(1)<<k; last=col;
+      if(!buckets[col]) touched.push_back(col);
+      buckets[col]|=L(1)<<k;
     }
-    push(last,d,sign,scatter);
+    for(int col:touched) {
+      push(col,d,sign,buckets[col]);
+      buckets[col]=0;
+    }
   }
 };
 struct Bound { int x; L left; }; // first covered column is x or x+1
@@ -185,9 +191,11 @@ struct Grid {
     for(U i=p.start;i<p.end;++i) out.all(a.edges[s.pieces[i].index],m,mask&~yes,y);
   }
 };
+#include "directions.h"
 static Grid grid;
 struct Compiled {
   Build c;
+  Directions atlas;
   vector<Actor> actors;
   Stats flatten;
   explicit Compiled(const List& l) {
@@ -200,13 +208,20 @@ struct Compiled {
       lines.clear(); s.flatten(l,draw,{1,0,0,1,0,0});
       for(auto line:lines) actors.back().add(line,d);
     }
-    for(auto& a:actors) a.assemble(c);
+    for(auto& a:actors) {
+      a.assemble(c);
+      for(auto e:a.edges) a.rank.push_back(atlas.locate(e.l));
+    }
     c.controlB=20*c.edges+4*c.copies+8*c.strips;
     c.programB=c.controlB+24*c.packets+8*c.delta+8*c.strips;
     cout<<"actors="<<actors.size()<<" edges="<<c.edges<<" refs="<<c.copies
         <<" strips="<<c.strips<<" sortScale="<<c.sorts<<" packets="<<c.packets
         <<" single="<<c.singles<<" delta="<<c.delta<<" controlB="<<c.controlB
-        <<" fieldB="<<c.programB<<endl;
+        <<" fieldB="<<c.programB<<" singleB="<<c.controlB+8*c.copies<<endl;
+    cout<<"orders="<<atlas.table.size()<<" tablesB="<<atlas.table.size()*sizeof(Direction)
+        <<" buildCmps="<<atlas.orderCompares<<" directionCmps="<<atlas.lookups
+        <<" rankB="<<c.controlB+2*c.edges+atlas.table.size()*sizeof(Direction)
+        +sizeof(Ratio)*atlas.knots.size()<<endl;
   }
 };
 // Build sparse per-draw transitions. Validate complete signed winding in each
@@ -243,12 +258,12 @@ static void compare(Bundle& reference,Bundle& test,const List& list,vector<Event
       assert(!prev);
     }
   }
-  if(reused) reference.list.clear();
   test.list.clear();
 }
 static void run(const List& l,const Compiled& compiled,int w,U f,bool edit) {
   int h=w*9/16;
-  Bundle fresh(w),query(w),single(w);
+  Bundle fresh(w),query(w),single(w),angle(w);
+  Rank rank;
   Stats stats;
   Sweep result(w,h,stats);
   Snapshot s;
@@ -275,6 +290,7 @@ static void run(const List& l,const Compiled& compiled,int w,U f,bool edit) {
           for(auto e:strip.pieces) {
             fresh.all(a.edges[e.index],m,mask,y);
             grid.single(single,a,e,m,mask,y);
+            rank.query(angle,a.edges[e.index],compiled.atlas.table[a.rank[e.index]],m,mask,y);
           }
           for(auto p:strip.ranges) grid.packet(query,a,strip,p,m,mask,y);
         }
@@ -283,6 +299,8 @@ static void run(const List& l,const Compiled& compiled,int w,U f,bool edit) {
     }
     compare(fresh,query,l,result.rows[y]);
     compare(fresh,single,l,result.rows[y],true);
+    compare(fresh,angle,l,result.rows[y],true);
+    fresh.list.clear();
   }
   Pixels pixels(w*h);
   L spans=0;
@@ -299,6 +317,9 @@ static void run(const List& l,const Compiled& compiled,int w,U f,bool edit) {
       <<" crosses="<<a.crossings<<"/"<<b.crossings<<" records="<<a.records<<"/"<<b.records
       <<" singleCross="<<single.c.crossings<<" singleRecords="<<single.c.records
       <<" spans="<<spans<<" rgbaB="<<pixels.size()*4<<" checksum="<<checksum<<endl;
+  cout<<"rank edges="<<rank.rowEdges<<" nonempty="<<rank.accepted<<" direct="<<rank.direct
+      <<" ranked="<<rank.ranked<<" fallback="<<rank.fallbackTests<<" queries="<<rank.queries
+      <<" tests="<<rank.tests<<" projections="<<rank.projections<<" records="<<angle.c.records<<endl;
 }
 int main(int argc,char** argv) {
   assert(argc==3);
