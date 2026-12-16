@@ -300,9 +300,9 @@ wherever the updater's family is held.
 **Reads of what another node draws.** An updater's read of a handle is a read of that
 handle's own node, and some animations draw a handle through another node, which the read
 does not see (the plays declare it, `drawn_elsewhere()`). A stateful write carries what it
-read past the play, so it is refused there, each refusal ending with its one remedy
-(`_check_drawn`); a stateless follower is right again once the play ends, and stays a named
-difference:
+read past the play, and a trail (`steps_on_screen`) keeps every sample it took there, so each
+is refused there, each refusal ending with its one remedy (`_check_drawn`); a stateless
+follower is right again once the play ends, and stays a named difference:
 
 - A morph's source (`ReplacementTransform`, `ClockwiseTransform`,
   `CounterclockwiseTransform`, the matched parts of `TransformMatchingShapes`) reads its
@@ -510,9 +510,10 @@ def _events(handle) -> list:
 
 
 # An updater the SDK attaches whose writes are a record of where something was (TracedPath's):
-# stateless for every rule (the admission, a suspension's path rule), each write a function of
-# the frame's reads alone, and cut to its object's time on Manim's scene lists as a stateful
-# write is, since Manim calls it only there (`_plan_segment`).
+# stateless for the admission and a suspension's path rule, each write a function of the
+# frame's reads alone; cut to its object's time on Manim's scene lists as a stateful write is,
+# since Manim calls it only there (`_plan_segment`); and checked as a stateful write is for a
+# read of what another node draws (`_check_drawn`), since the trail keeps every sample.
 _ON_SCREEN = "_palladion_steps_on_screen"
 
 
@@ -526,6 +527,12 @@ def steps_on_screen(fn: functools.partial) -> functools.partial:
 
 def _on_screen(fn) -> bool:
     return isinstance(fn, functools.partial) and fn.__dict__.get(_ON_SCREEN, False)
+
+
+def _trail_of(h):
+    """The TracedPath whose hidden holder `h` is (a view's real one), or None: what a
+    refusal names in place of the holder, which the author never sees."""
+    return h.__dict__.get("_path") or getattr(h.__dict__.get("_real"), "__dict__", {}).get("_path")
 
 
 # An updater the SDK attaches as a `functools.partial` of its own function may carry the
@@ -3987,27 +3994,42 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
                  written: set) -> None:
     """Reads of what another node draws (this module's docstring), over the pieces `ivs`:
     a `ReplacementTransform`'s source read after its play, a morph's source or
-    `TransformFromCopy`'s target read during its play by a stateful write (clause 5's test),
-    and a stateful write's read of paint opacity during a fade of the node or an ancestor,
-    unless that opacity is held at 0 through the fade; `written` holds `(id(node), prop)` of
-    every planned step clip, whose values the compile does not know yet."""
-    if not (pw.stateful or any(d[4] == "play_and_after" for d in drawn)):
+    `TransformFromCopy`'s target read during its play by a write that keeps what it reads (a
+    stateful write, clause 5's test, or a trail's, `steps_on_screen`), and such a write's read
+    of paint opacity during a fade of the node or an ancestor, unless that opacity is held at 0
+    through the fade; `written` holds `(id(node), prop)` of every planned step clip, whose
+    values the compile does not know yet."""
+    fn = pw.write.origin if pw.write.origin is not None else pw.fns[0]
+    keeps = pw.stateful or _on_screen(fn)
+    if not (keeps or any(d[4] == "play_and_after" for d in drawn)):
         return
     from palladion.morph import ReplacementTransform, TransformFromCopy
 
     reads = _reads(pw.write)
-    fn = pw.write.origin if pw.write.origin is not None else pw.fns[0]
-    head = f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, reads"
+    trail = not pw.stateful and _on_screen(fn) and _trail_of(pw.h) is not None
+    if trail:  # named by the path the author made, not its hidden holder or the SDK's updater
+        head = f"The TracedPath made at {_where(pw.site)} reads"
+        how = "its trail keeps every point it takes"
+    else:
+        head = f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, reads"
+        how = "its write carries the value from frame to frame"
 
     def attach(it, reading=None):
         r = _root_child(clock, it)
+        if trail:
+            tail = "" if reading is None else f", tracing {reading!r}"
+            return (f"Put the TracedPath on the scene after the {_play(r)} at {_where(r.site)}{tail}: `Add(path)` "
+                    "there in the timeline, and not before it, so it traces from then on.")
         tail = "" if reading is None else f", reading {reading!r} in it"
         return (f"Attach {upd} with {ITEMS['add']}({pw.h!r}, {_code_name(fn)}) after the {_play(r)} at "
                 f"{_where(r.site)}{tail}.")
 
+    def instead(tgt) -> str:
+        return f"Read {tgt!r} in the function it traces instead." if trail else f"Read {tgt!r} in {upd} instead."
+
     for after in (True, False):
         for it, leaf, src, tgt, span in drawn:
-            if not (pw.stateful or after) or after and span != "play_and_after":
+            if not (keeps or after) or after and span != "play_and_after":
                 continue
             if not any(not clock.le(b, _Pt(it, "end")) if after else _meets(clock, leaf, a, b, gaps)
                        for a, b in ivs):
@@ -4024,19 +4046,18 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
                 if after:
                     raise UpdaterRefused(
                         f"{head} {empty!r} after {play}: Manim's morph leaves {empty!r}, a member of {src!r} without "
-                        f"points, holding parts at their places in {tgt!r}, and here it stays empty. "
-                        f"Read {tgt!r} in {upd} instead.")
+                        f"points, holding parts at their places in {tgt!r}, and here it stays empty. " + instead(tgt))
                 raise UpdaterRefused(
-                    f"{head} {empty!r} while {play} draws it through its morph, and its write carries the value from "
-                    f"frame to frame, so it keeps after the play what it read there: Manim's morph fills {empty!r}, a "
-                    f"member of {src!r} without points, with parts that move while it plays, and here it stays "
-                    f"empty. " + attach(it, tgt if isinstance(it, ReplacementTransform) else None))
+                    f"{head} {empty!r} while {play} draws it through its morph, and {how}, so it keeps after the "
+                    f"play what it read there: Manim's morph fills {empty!r}, a member of {src!r} without points, "
+                    f"with parts that move while it plays, and here it stays empty. "
+                    + attach(it, tgt if isinstance(it, ReplacementTransform) else None))
             if after:
                 raise UpdaterRefused(
                     f"{head} {src!r} after {play}: Manim's {src!r} keeps {tgt!r}'s place and style from then on, "
-                    f"and here it keeps its own. Read {tgt!r} in {upd} instead.")
-            kept = (f"{head} {src!r} while {play} draws it through its morph, and its write carries the value from "
-                    "frame to frame, so it keeps after the play what it read there: ")
+                    f"and here it keeps its own. " + instead(tgt))
+            kept = (f"{head} {src!r} while {play} draws it through its morph, and {how}, so it keeps after the "
+                    "play what it read there: ")
             if isinstance(it, ReplacementTransform):
                 raise UpdaterRefused(kept + f"Manim's {src!r} moves and restyles in place towards {tgt!r}, and here "
                                      f"it holds its own place and style. {attach(it, tgt)}")
@@ -4045,7 +4066,7 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
                                      f"own, and here it holds its own from the play's first frame. {attach(it)}")
             raise UpdaterRefused(kept + f"Manim's {src!r} moves and restyles in place, and here it holds its own "
                                  f"place and style. {attach(it)}")
-    for n, channel, prop in reads if pw.stateful else ():
+    for n, channel, prop in reads if keeps else ():
         x = n if channel == "property" and prop in _PAINT_OPACITY else None
         while x is not None:
             for it in compiler.writers(x, "opacity"):
@@ -4053,9 +4074,8 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
                         _held_through(compiler, clock, it, n, prop, written) != (0.0,):
                     raise UpdaterRefused(
                         f"{head} {_node_name(n)}'s {prop} while {_play(it)} at {_where(it.site)} fades "
-                        f"{_node_name(x)}, and its write carries the value from frame to frame: the fade writes the "
-                        f"node's opacity, which a read of {prop} does not include, where Manim's fade changes "
-                        f"{prop} itself. {attach(it)}")
+                        f"{_node_name(x)}, and {how}: the fade writes the node's opacity, which a read of {prop} "
+                        f"does not include, where Manim's fade changes {prop} itself. {attach(it)}")
             x = x.parent
 
 

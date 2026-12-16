@@ -220,6 +220,24 @@ def test_a_constant_expression_among_a_colours_channels_is_the_number_it_is() ->
     _builds(sq, scalar, *made)
 
 
+
+def test_a_bare_mobjects_colour_of_channels_with_an_expression_reads_back_and_builds() -> None:
+    # `Mobject(color=(r, g, b))`, the channels' form at construction, on Manim's bare carrier: its
+    # own colour, read back as given (a constant expression as the number it is), which a shape
+    # takes as its colour and builds
+    from palladion import expr as X
+
+    t = palladion.ValueTracker(0.25)
+    follows = palladion.Mobject(color=(t.get_value(), 0.2, 0.3))
+    r, g, b = follows.color
+    assert isinstance(r, X.Expr) and (g, b) == (0.2, 0.3)
+    assert tuple(follows.get_color()) == tuple(follows.color)
+    constant = palladion.Mobject(color=(X.const(1.0), 0.2, 0.3))
+    assert constant.color == palladion.ManimColor((1.0, 0.2, 0.3))
+    dot = palladion.Dot(color=follows.color)
+    assert dot.get_color()[0] is r
+    _builds(follows, constant, dot, palladion.Dot(color=constant.color))
+
 # -- a text's line spacing ------------------------------------------------------------------
 
 def test_text_line_spacing_other_than_manims_default_is_refused_on_several_lines_naming_the_default() -> None:

@@ -831,7 +831,16 @@ class _Emitter:
             fb.MorphAddRule(b, n.rule)
             return self.path2d(fb.PathSource.Morph, fb.MorphEnd(b), n)
         if isinstance(n, N.StepTrail):
-            track, keep = self.trail(n)
+            got = self.trail(n)
+            if got is None:  # no frame samples it (`unstepped_is_empty`): an empty path
+                empty = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, np.zeros(0, np.uint8)),
+                                                               (fb.PathDataAddPoints, np.zeros(0, np.float64))],
+                                            fb.PathDataEnd)
+                r = self.resource(empty)
+                fb.PathResourceStart(b)
+                fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
+                return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n)
+            track, keep = got
             fb.StepTrailStart(b)
             fb.StepTrailAddTrack(b, track)
             fb.StepTrailAddKeep(b, keep)
@@ -940,14 +949,17 @@ class _Emitter:
         fb.GroupStart(b)
         return fb.NodeKind.Group, fb.GroupEnd(b)
 
-    def trail(self, n: N.StepTrail) -> tuple[int, int]:
+    def trail(self, n: N.StepTrail) -> tuple[int, int] | None:
         """A StepTrail's track (its holder's property's, by index) and keep (its resolver's at the
-        scene's frame rate, when it has one)."""
+        scene's frame rate, when it has one); None for one whose holder has no clips and that is
+        then empty (`unstepped_is_empty`)."""
         what = f"{n.type_name} traces {n.holder.type_name}.{n.prop}"
         if id(n.holder) not in self.node_index:
             raise ValueError(f"{what}, which is not a node of this scene: add the holder (a trail's child, say)")
         track = (self.node_index[id(n.holder)], n.holder._prop(n.prop).pid)
         k = self.track_index.get(track)
+        if k is None and n.unstepped_is_empty:
+            return None
         if k is None:
             raise ValueError(f"{what}, which has no clips: a trail draws the samples of step clips; step it "
                              f"with {n.holder.type_name}.step({n.prop!r}, ...)")

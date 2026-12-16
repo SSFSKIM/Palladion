@@ -191,7 +191,9 @@ class TracedPath(Owner):
         update_path.__dict__[SDK_SITE] = call_site()
         holder.add_updater(update_path)
         resolver = None if dissipating_time is None else functools.partial(dissipation_keep, dissipating_time)
-        node = N.StepTrail(holder.node, keep=0, resolver=resolver, key=key, type_name="TracedPath")
+        # a path no frame samples (a play holds it for all its time on the scene) draws nothing, as Manim's
+        node = N.StepTrail(holder.node, keep=0, resolver=resolver, key=key, type_name="TracedPath",
+                           unstepped_is_empty=True)
         super().__init__(node, holder)
         holder.__dict__["_path"] = self
         self._holder = holder

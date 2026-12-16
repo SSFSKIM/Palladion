@@ -808,12 +808,14 @@ class StepTrail(_Path2D):
     written and gives `keep` in its place: a count in frames from a duration in seconds.
 
     The holder's `prop` has 2 or more components and only step clips; the holder may be a child
-    of the trail (a hidden Tracker, as `palladion.plot.trail` makes). Not built for a trail yet,
-    and refused at build: a trim, a dash or a warp of it, a morph from or to it, and a step or
-    spring that reads its geometry or box."""
+    of the trail (a hidden Tracker, as `palladion.plot.trail` makes). A holder with no clips is
+    refused as the scene is written, unless `unstepped_is_empty`: then the trail is written as an
+    empty path (a TracedPath no frame samples, as Manim's draws no point). Not built for a trail
+    yet, and refused at build: a trim, a dash or a warp of it, a morph from or to it, and a step
+    or spring that reads its geometry or box."""
 
     def __init__(self, holder: Node, *children: Node, prop: str = "value", keep: int = 0,
-                 resolver: Callable | None = None, **kw):
+                 resolver: Callable | None = None, unstepped_is_empty: bool = False, **kw):
         super().__init__(*children, **kw)
         if not isinstance(holder, Node):
             raise TypeError(f"a trail's holder is a node, not {type(holder).__name__}")
@@ -827,6 +829,7 @@ class StepTrail(_Path2D):
             raise TypeError("resolver is a function of the scene's frame rate, or None")
         self.holder, self.prop = holder, prop  # by name: its Prop is the holder's class's
         self.keep, self.resolver = int(keep), resolver
+        self.unstepped_is_empty = bool(unstepped_is_empty)
 
 
 class ParametricCurve(_Path2D):

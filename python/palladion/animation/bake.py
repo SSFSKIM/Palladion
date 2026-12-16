@@ -2133,16 +2133,26 @@ class _Loop:
             got = [(it, iv) for it, iv in suspenders(self.compiler, node)
                    if not self.p.sched.clock.disjoint(it, iv, run.start, run.end)]
             if got:
-                from .updaters import _play
+                from .updaters import _play, _root_child, _trail_of
 
                 it, iv = got[0]
                 fn = run.entries[0][1]
                 # under Manim's clock a suspension's span not an item's own is read as its item's
                 manim_unmapped = self.compiler.frame_clock == "manim" and _item_of(self.compiler, iv) is None
                 a = _frames(self.compiler, it if manim_unmapped else iv, f"{_play(it)}'s hold")[0]
-                return a, UpdaterRefused(f"{_updater_name(fn)} steps {h!r} in Python, and {_play(it)} at "
-                                         f"{_where(it.site)} suspends it within its window: a bake does not step "
-                                         "around a hold yet.")
+                held = f"{_play(it)} at {_where(it.site)}"
+                r = _root_child(self.p.sched.clock, it)  # where an updater item may stand
+                before = "the play" if r is it else f"the {_play(r)} at {_where(r.site)} that holds the play"
+                if _trail_of(h) is not None:  # named by the path the author made, and ended through it
+                    return a, UpdaterRefused(
+                        f"The TracedPath made at {_where(run.entries[0][2])} traces its point in Python here, and "
+                        f"{held} suspends it within its time on the scene: a bake does not step around a hold "
+                        f"yet. Where it has no more to trace after that play, end it right before {before}: "
+                        "`ClearUpdaters(path)` there in the timeline.")
+                return a, UpdaterRefused(
+                    f"{_updater_name(fn)} steps {h!r} in Python, and {held} suspends it within its window: a bake "
+                    "does not step around a hold yet. Where its updaters have no more to do after that play, end "
+                    f"them right before {before}: `ClearUpdaters({h!r}, recursive=False)` there in the timeline.")
         return None
 
     def _plays(self) -> list:

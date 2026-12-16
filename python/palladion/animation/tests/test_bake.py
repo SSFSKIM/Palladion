@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from palladion import AddUpdater, Dot, FadeIn, Indicate, ValueTracker, VGroup
+from palladion import AddUpdater, ClearUpdaters, Dot, FadeIn, Indicate, ValueTracker, VGroup
 from palladion.animation import bake, running, updaters
 from palladion.animation.do import Do
 from palladion.animation.updaters import UpdaterRefused
@@ -710,6 +710,41 @@ def test_a_write_through_the_argument_under_the_play_is_the_holds_refusal(pld_ir
         bake.record(s)
     assert st.k == 3  # frames 0 and 1, then the call at frame 2 that met the hold
 
+
+
+def test_the_holds_refusal_names_the_clear_that_builds(pld_ir, tmp_path):
+    """Where the held updater has no more to do after the play, the refusal's remedy as worded:
+    its updaters ended right before the play, or before the root's child that holds it."""
+    st = SimpleNamespace(k=0)
+
+    def step(m):
+        m.set_x(0.1 * st.k)
+        st.k += 1
+
+    for nested in (False, True):
+        st.k = 0
+        y = dot("y")
+        y.add_updater(step)
+        play = Indicate(y)
+        child = Sequential(Wait(0.1), play) if nested else play
+        s = scene(y, timeline=Sequential(Wait(0.2), child))
+        with pytest.raises(UpdaterRefused) as err:
+            bake.record(s)
+        before = f"the Sequential at test_bake.py:{child.site[1]} that holds the play" if nested else "the play"
+        assert str(err.value).endswith(
+            f"Indicate at test_bake.py:{play.site[1]} suspends it within its window: a bake does not step around a "
+            "hold yet. Where its updaters have no more to do after that play, end them right before "
+            f"{before}: `ClearUpdaters(<Dot key='y'>, recursive=False)` there in the timeline."), str(err.value)
+
+        st.k = 0
+        y = dot("y")
+        y.add_updater(step)
+        play = Indicate(y)
+        child = Sequential(Wait(0.1), play) if nested else play
+        s = scene(y, timeline=Sequential(Wait(0.2), ClearUpdaters(y, recursive=False), child))
+        baked(s)
+        ev = golden.Evaluated(pld_ir, s, tmp_path, name=f"nested{int(nested)}")
+        assert x(ev, "y", 1) == pytest.approx(0.1) and st.k == 2
 
 # -- calls at the line: made there, or left for the bake ---------------------------------------
 
