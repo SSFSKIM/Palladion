@@ -518,6 +518,91 @@ CENSUS = {
 }
 
 
+# -- the fail-closed rows: main's silent wrong frames the copies class closes ----------------------
+
+def _fade_transform_pair(scene):
+    """A square on the scene and a circle that follows a constant opacity (the SDK's
+    `b.always.set_opacity(0.8)`), the target of a FadeTransform."""
+    a = manim.Square(0.5).move_to(LEFT * 2)
+    b = manim.Circle(0.4).move_to(RIGHT * 2)
+    b.add_updater(lambda m: m.set_opacity(0.8), call_updater=True)
+    scene.add(a)
+    return {"a": a, "b": b}
+
+
+def _fade_transform(cls):
+    """`cls(a, b)` in one play; `drawn_b` is the copy of `b` its group draws (`FadeTransform.__init__`,
+    transform.py:846: `Group(mobject, target_mobject.copy())`)."""
+    def plays(o):
+        def anims():
+            anim = cls(o["a"], o["b"])
+            o["drawn_b"] = anim.mobject[1]
+            return [anim]
+        return [(None, anims, None)]
+    return plays
+
+
+def _copied_follower(scene):
+    """`a` follows a constant opacity; `b = a.copy()` (Manim's copy carries the updater)."""
+    a = manim.Square(0.5).move_to(LEFT * 2)
+    a.add_updater(lambda m: m.set_opacity(0.8), call_updater=True)
+    b = a.copy().move_to(RIGHT * 2)
+    scene.add(a, b)
+    return {"a": a, "b": b}
+
+
+class _MyFade(manim.FadeOut):
+    """An author's subclass of FadeOut that changes nothing."""
+
+
+def _constant_opacity(scene):
+    return _opacity_follower(scene, 0.8)
+
+
+def _added_mover(scene):
+    """`_mover`'s square following a dot the timeline gives a time updater (AddUpdater) later."""
+    return _mover(scene)
+
+
+def _cleared_then_new(scene):
+    """The square's place follow cleared, then a new opacity follow attached (`clear_updaters()`
+    between two `.always`)."""
+    sq = manim.Square(0.5)
+    dot = manim.Dot(LEFT * 2)
+    sq.always.move_to(dot)
+    sq.clear_updaters()
+    sq.add_updater(lambda m: m.set_opacity(0.8), call_updater=True)
+    scene.add(dot, sq)
+    return {"sq": sq, "dot": dot}
+
+
+FAIL_CLOSED = {
+    # FadeTransform and FadeTransformPieces of a square into a circle that follows a constant opacity
+    # (what is drawn of the target is the play's group's second member, its copy: `drawn_b`)
+    "x_fade_transform_target_follows": (_fade_transform_pair, _fade_transform(manim.FadeTransform),
+                                        ["a", "drawn_b"], "b"),
+    "x_fade_transform_pieces_target_follows": (_fade_transform_pair, _fade_transform(manim.FadeTransformPieces),
+                                               ["a", "drawn_b"], "b"),
+    # a copy of a follower (`b = a.copy()`) faded out
+    "x_copy_of_follower_fadeout": (_copied_follower, lambda o: [(None, lambda: [manim.FadeOut(o["b"])], None)],
+                                   ["b"], "b"),
+    # an author's subclass of FadeOut on a constant opacity follower
+    "x_subclass_fadeout": (_constant_opacity, lambda o: [(None, lambda: [_MyFade(o["sq"])], None)], ["sq"], "sq"),
+    # ApplyMatrix (the SDK's MatrixTransform) on a place follower of a still dot: a quarter turn
+    "x_apply_matrix_place": (_mover, lambda o: [(None, lambda: [manim.ApplyMatrix([[0, -1], [1, 0]], o["sq"])],
+                                                 None)], ["sq"], "sq"),
+    # the followed dot given a time updater on the timeline before the square's own recolour
+    "x_added_updater_moves_input": (_added_mover, lambda o: [(lambda: o["dot"].add_updater(
+        lambda m, dt: m.shift(RIGHT * dt)), lambda: [o["sq"].animate.set_color(RED)], None)], ["sq"], "sq"),
+    # a place follow cleared before another follow is attached, then the followed dot moves
+    "x_cleared_then_new_follow": (_cleared_then_new, lambda o: [(None, lambda: [o["dot"].animate.shift(RIGHT * 2)],
+                                                                 None)], ["sq"], "sq"),
+    # a still following number flipped by a negative scale
+    "x_number_scale_negative": (lambda s: _number(s, True), lambda o: [(None, lambda: [o["d"].animate.scale(-1)],
+                                                                         None)], ["d"], "d"),
+}
+
+
 def _held(plays, carrier):
     """`plays`, the follow's carrier (a name, or a tuple of them) suspended before the first
     (`suspend_updating()`): its copies are born suspended, so the release draws the play
@@ -541,7 +626,8 @@ def main() -> None:
         rows = [consumption(name, make) for name, make in CLASSES.items()]
         cases = [{"case": name, "mid": run(*spec)} for name, spec in CASES.items()]
         cases += [{"case": name, "each": run_each(*spec)} for name, spec in EACH.items()]
-        for table, own, every in ((NARROWING, False, False), (CENSUS, True, False), (AFTER, True, True)):
+        for table, own, every in ((NARROWING, False, False), (CENSUS, True, False), (AFTER, True, True),
+                                  (FAIL_CLOSED, True, False)):
             cases += [{"case": name, "watch": watch,
                        "carrier": carrier if isinstance(carrier, str) else list(carrier),
                        **({"every": True} if every else {}),
