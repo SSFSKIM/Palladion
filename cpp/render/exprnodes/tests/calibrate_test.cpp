@@ -77,6 +77,17 @@ const Truth kTruths[] = {
      {{"fixed", 1e7}, {"unit", 2.4e4}, {kEvaluations, 10}, {kDepth, 8e3}}},
 };
 
+/// The flags pass's seam-scan price the perturbed and noisy truths run at, each its own arm. Primary: the device's
+/// measured price, about 20 ps a word (sitting 125436's record on apple_tile). Stress: 100 ps, the re-sit design's own
+/// price (calibrate_sweep.h, kDesignAppleScanPs), five times the device's. The noise-free truth keeps its own scan
+/// price (2000 ps, a whole nanosecond's multiple), since it tests the LP's exactness: at a price under a nanosecond a
+/// chunk's target falls off the whole ns and the recovery is exact only to the rounding.
+struct ScanArm {
+  const char* name;
+  double ps;
+};
+constexpr ScanArm kScanArms[] = {{"device price", 20}, {"stress", 100}};
+
 /// A draw in [-1, 1], fixed per run and pass over the sweep (FNV-1a).
 double draw(const std::string& run, std::uint32_t pass) {
   std::uint64_t h = 1469598103934665603ull;
@@ -143,8 +154,13 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
     }
     once.emplace(r.name, std::move(x));
   }
-  for (const Truth& truth : kTruths) {
-    SCOPED_TRACE(truth.name);
+  for (const ScanArm& arm : kScanArms)
+  for (Truth truth : kTruths) {
+    if (truth.noise_free && &arm != &kScanArms[0]) continue;  // the exactness case runs once, at its own price
+    if (!truth.noise_free) truth.pass[int(Pass::Flags)][kSeamScan] = arm.ps;
+    const std::string label = truth.noise_free ? std::string(truth.name)
+                                               : std::string(truth.name) + ", scan " + arm.name;
+    SCOPED_TRACE(label);
     // Synthetic times: a growing shape's run is K times its K = 1 run (the GPU's work is linear in K; the charged
     // columns need not be: the seam scan's min(total, worst x units) grows past K times at K > 1), plus the bracket
     // constant.
@@ -189,12 +205,12 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       p.point.eligible = true;  // the synthetic times stand in for a hardware device's
       p.point.executor = "hardware", p.point.validated = false, p.point.timestamps = true;
     }
-    const std::string run_id = std::string("synthetic-") + truth.name;
+    const std::string run_id = "synthetic-" + label;
     const std::vector<CalFit> fits = fit_design(points, gpu::DeviceClass::AppleTile, run_id);
     // The refit's path: the six artifacts written as the sitting writes them, read back and refitted through the same
     // specs, give the same rows.
     {
-      const std::filesystem::path dir = std::filesystem::path(::testing::TempDir()) / ("exprnodes-artifacts-" + std::string(truth.name));
+      const std::filesystem::path dir = std::filesystem::path(::testing::TempDir()) / ("exprnodes-artifacts-" + label);
       std::filesystem::remove_all(dir);
       std::filesystem::create_directories(dir);
       CalArtifacts artifacts;
@@ -221,7 +237,7 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       }
       // PLD_EXPRNODES_KEEP_ARTIFACTS: a copy of the six (eligible, synthetic) for pld-exprnodes-refit's own read.
       if (const char* keep = std::getenv("PLD_EXPRNODES_KEEP_ARTIFACTS"); keep && *keep) {
-        const std::filesystem::path to = std::filesystem::path(keep) / truth.name;
+        const std::filesystem::path to = std::filesystem::path(keep) / label;
         std::filesystem::create_directories(to);
         std::filesystem::copy(dir, to, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
       }
@@ -263,7 +279,7 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
                      ratio = double(t.envelope_ps) / want;
         std::printf("calibrate-expr recovery case=\"%s\" evaluator=%s pass=%s term=%s truth_ps=%.0f fitted_ps=%.3f "
                     "fitted_ratio=%.7f raised_from_ratio=%s recovered_ps=%llu ratio=%.4f factor=%.2f\n",
-                    truth.name, evaluator_name(f.ev), pass_name(f.pass), t.name.c_str(), want, t.fitted_ps, fitted,
+                    label.c_str(), evaluator_name(f.ev), pass_name(f.pass), t.name.c_str(), want, t.fitted_ps, fitted,
                     t.raised_from_ps ? std::to_string(*t.raised_from_ps / want).c_str() : "na",
                     (unsigned long long)t.envelope_ps, ratio, stated);
         if (truth.noise_free) {
