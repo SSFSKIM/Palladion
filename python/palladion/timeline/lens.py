@@ -263,6 +263,9 @@ class Lens:
             item._nodes, item._marked, item._ghosts = [], [], {}
             return
         views = {id(h): self.view(item, h) for h in item._handles() if isinstance(h, Mobject)}
+        check = getattr(item, "_check_view_defaults", None)
+        if check is not None:
+            check(views[id(item.mobject)])
         with settling():
             replay = getattr(item, "_replay_views", None)
             if replay is not None:

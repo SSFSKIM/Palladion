@@ -34,6 +34,13 @@ class Result(Mobject):
             return end.handle.box_node()
         return pair.source_node if progress == 0 else pair.target_node
 
+    def _reveal(self, start, end):
+        # A baked morph is a Path2D. Its trim works in the aligned curve
+        # parameterization, not in that of a freshly constructed target.
+        from palladion.mobject.vmobject import VMobject
+
+        return VMobject._reveal(self, start, end)
+
     def _refuses_point_reads(self):
         return ("TRANSFORM_POINTS: a result's aligned points are baked after layout. "
                 "Use ReplacementTransform and read the target's points.")

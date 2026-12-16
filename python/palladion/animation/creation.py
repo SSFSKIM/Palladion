@@ -486,13 +486,33 @@ class Write(DrawBorderThenFill):
             if value is None:  # the constructor's stand-in value: the default is counted when first read
                 del self.__dict__[attr]
 
+    @staticmethod
+    def _defaults_for(length):
+        return (1 if length < 15 else 2), min(4.0 / max(1.0, length), 0.2)
+
+    def _check_view_defaults(self, view):
+        """Intervals already use the default read on the original family.
+        A change of count alone is harmless if both defaults are unchanged."""
+        if view is self.mobject or ("_length" in vars(self) and "_lag_ratio" in vars(self)):
+            return
+        run, lag = self._defaults_for(_drawn_count(view))
+        if "_length" in vars(self):
+            run = self.run_time
+        if "_lag_ratio" in vars(self):
+            lag = self.lag_ratio
+        if (self.run_time, self.lag_ratio) != (run, lag):
+            raise NotImplementedError(
+                f"TRANSFORM_DEFAULT: {type(self).__name__} counted the authored family, but its "
+                "aligned members give different defaults. Supply both explicitly: "
+                f"run_time={run}, lag_ratio={lag}.")
+
     def _from_length(self) -> tuple:
         """Manim's `_set_default_config_from_length`, `(run_time, lag_ratio)`: counted at
         the first read and held."""
         held = self.__dict__.get("_defaults")
         if held is None:
             length = _drawn_count(self.mobjects[0])
-            held = self.__dict__["_defaults"] = ((1 if length < 15 else 2), min(4.0 / max(1.0, length), 0.2))
+            held = self.__dict__["_defaults"] = self._defaults_for(length)
         return held
 
     # Each of the two is the value given or assigned since (a wrapper's stand-in takes the
