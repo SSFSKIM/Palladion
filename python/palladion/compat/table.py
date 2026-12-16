@@ -2731,7 +2731,7 @@ ROWS = (
         'classification-vocabulary.txt:27'),
     Row('add_updater', 'methods', 'updaters', 'general', 'expr', 'kept',
         'Mobject', 'call', 'V5',
-        'V5\'s emitter (`animation/updaters.py`) builds the updater as step clips on what it writes, one step a frame from the scene\'s start while its object is on the scene; during the scene, `AddUpdater(mob, fn)`; a form it does not build it refuses when the scene is compiled, naming the updater. Under `Scene(frame_clock="manim")` the steps are the calls Manim makes, with Manim\'s dt; one difference: a first call that falls where a play writing the same property ends shows a frame late (none for a step linear in dt; 1/64 to 1/32 unit, 2-4 px at 1080p, in the golden\'s constant-step cases)',
+        'V5\'s emitter (`animation/updaters.py`) builds the updater as step clips on what it writes, one step a frame from the scene\'s start while its object is on the scene; during the scene, `AddUpdater(mob, fn)`; a form it does not build it refuses when the scene is compiled, naming the updater. Under `Scene(frame_clock="manim")` the steps are the calls Manim makes, each on the frame Manim draws it, with Manim\'s dt; a frame whose calls this build cannot reproduce is refused by name',
         'classification-vocabulary.txt:28'),
     Row('remove_updater', 'methods', 'updaters', 'general', 'expr', 'kept',
         'Mobject', 'call', 'V5',
