@@ -481,6 +481,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   // sitting is refused, each rule named, where they are too many (a), skewed to one pass (b), or long (c): a device
   // not yet warm, or a sitting disturbed, is not measurement. The refusal comes after B's readings and the list.
   const std::span<const SweepPoint> measured = points;  // every pass's points: the single check's forms read them
+  std::vector<std::size_t> original;  // the measured point behind each row, for checking its lowered charge
   std::vector<SweepPoint> rows;                         // one a point, at its larger pass, in the order first met
   std::vector<std::vector<std::uint32_t>> row_passes;   // per row, the passes it pairs (the single check reads each)
   std::vector<PassPoint> sitting;                       // the same points, as judge_sitting reads them
@@ -514,6 +515,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       const SweepPoint* entered = ps[0];
       for (const SweepPoint* p : ps)
         if (exact_target(*p) > exact_target(*entered)) entered = p;
+      original.push_back(std::size_t(entered - measured.data()));
       rows.push_back(*entered);
       row_passes.emplace_back();
       for (const SweepPoint* p : ps) row_passes.back().push_back(p->pass);
@@ -862,6 +864,8 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     for (std::size_t i = 0; i < n; ++i) e += (long double)out.fit[i].fitted_ps * (long double)X[j][i];
     if (e <= (long double)target[j] * (1 + kTightWithin)) {
       out.tight.push_back(point_name(points[j]));
+      out.charges.push_back({original[j], std::uint64_t(target[j]), e, estimate(run_rows[j]),
+                             std::llround(spec.headroom * 1e6) / 1e6L});
       out.lines.push_back("calibrate " + spec.run_id + ": tight " + point_name(points[j]) + ": target " +
                           fmt("%.0f", target[j] / 1000.0) + " ns, fitted row " + fmt("%.0f", double(e) / 1000.0) + " ns");
     }

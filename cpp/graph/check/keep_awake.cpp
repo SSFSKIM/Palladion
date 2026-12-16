@@ -1,0 +1,183 @@
+#include "palladion/graph/check/keep_awake.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <vector>
+
+#include "palladion/graph/check/dispatch_timing.h"
+#include "palladion/shaders/pld_graph_awake_shaders.h"
+
+namespace palladion::graph::check {
+
+Preflight judge_preflight(std::span<const AwakeSample> samples) {
+  if (samples.size() != kPreflightExecutions) return {"sample-count"};
+  Preflight result;
+  result.floor_ns = std::ranges::min_element(samples, {}, &AwakeSample::work_ns)->work_ns;
+  std::vector<std::uint64_t> empty;
+  for (const auto& s : samples) {
+    if (s.work_ns - result.floor_ns <= 20'000) ++result.within;
+    empty.push_back(s.empty_ns);
+  }
+  std::ranges::sort(empty);
+  const auto mid = empty.size() / 2;
+  result.empty_median_ns = 0.5 * double(empty[mid - 1]) + 0.5 * double(empty[mid]);
+  result.verdict = result.within * 100 < 95 * samples.size() ? "work-spread"
+                   : result.empty_median_ns >= 10'000 ? "empty-median" : "pass";
+  return result;
+}
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+std::uint64_t elapsed_ns(Clock::time_point start) {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+}
+
+// Apple: 5.37 billion scalar FMAs at about 1.6 TFMA/s plus the submission, targeting 3–4 ms end to end.
+// A starting estimate until the diagnostic job measures it; never adjusted by a sitting.
+constexpr std::uint32_t kGroups = 2048;
+constexpr std::uint32_t filler_rounds(gpu::DeviceClass cls) {
+  return cls == gpu::DeviceClass::AppleTile ? 640 : 0;  // no Vulkan sitting yet
+}
+
+struct Push {
+  std::uint64_t dst;
+  std::uint32_t rounds;
+  float seed;
+};
+static_assert(sizeof(Push) == awake_shaders::push::keep_awake::gAwake::size);
+
+constexpr std::uint32_t kSegments = 2, kStamps = 6, kPasses = kStamps + 1;
+static_assert(kSegments * kStamps <= kCalibrationMaxCommits);
+
+// One unbracketed load or the diagnostic's tiny segments. Each segment has private storage, so grouping
+// the segments changes no dependencies. In either mode the caller holds this until every submission settles.
+struct Recorded {
+  std::shared_ptr<gpu::Frame> frame;
+  std::shared_ptr<gpu::Recording> rec;
+  ~Recorded() {
+    rec.reset();
+    if (frame) frame->release();
+  }
+  bool record(gpu::Device& d, gpu::Pipeline* pipe, std::uint32_t rounds, bool tiny, std::string& error) {
+    if (!pipe || !rounds) {
+      error = "keep-awake: no filler pipeline or size for this class";
+      return false;
+    }
+    const std::uint32_t n = tiny ? kSegments : 1, groups = tiny ? 1 : kGroups;
+    gpu::PassGraph g;
+    for (std::uint32_t i = 0; i < n; ++i) {
+      auto& slot = g.slots.emplace_back();
+      slot.key = i;
+      slot.bytes = std::uint64_t(groups) * 64 * sizeof(std::uint32_t);
+      g.uses.push_back({i, gpu::Access::Write, gpu::kStageCompute});
+      g.lists.push_back({std::uint32_t(g.passes.size()), tiny ? kPasses : 1u});
+      g.segments.push_back({i, 1});
+      if (tiny)
+        for (unsigned j = 0; j < 5; ++j) g.passes.push_back({gpu::PassKind::Timestamp, i, 0});
+      g.passes.push_back({gpu::PassKind::Compute, i, 1});
+      if (tiny) g.passes.push_back({gpu::PassKind::Timestamp, i + 1, 0});
+    }
+    auto a = d.admit(d.frameBudget(), d.need(g));
+    if (!a.frame) {
+      error = "keep-awake: admission: " + a.what;
+      return false;
+    }
+    frame = a.frame;
+    rec = d.record(frame, g);
+    const auto fail = [&] {
+      error = "keep-awake: recording: " + rec->refusal();
+      return false;
+    };
+    if (rec->state() != gpu::RecordingState::Recording) return fail();
+    for (std::uint32_t i = 0; i < n; ++i) {
+      auto* list = rec->list(i);
+      std::uint32_t p = g.lists[i].firstPass;
+      if (tiny)
+        for (unsigned j = 0; j < 5; ++j)
+          if (!list->timestamp(p++)) return fail();
+      auto* encoder = list->compute(p++);
+      if (!encoder) return fail();
+      const Push push{encoder->address(0), tiny ? 1u : rounds, 0.5f};
+      encoder->dispatch(pipe, &push, sizeof push, groups);
+      encoder->end();
+      if (tiny && !list->timestamp(p)) return fail();
+      if (!list->end()) return fail();
+    }
+    return true;
+  }
+};
+
+}  // namespace
+
+KeepAwake::KeepAwake(gpu::Device& device, std::function<void()> settle)
+    : device_(device), settle_(std::move(settle)), rounds_(filler_rounds(device.deviceClass())) {
+  if (rounds_) pipeline_ = device.computePipeline({awake_shaders::keep_awake(), "csKeepAwake", "calibration filler"});
+}
+
+gpu::Serial KeepAwake::launch(std::span<const gpu::SegmentRef> measured, bool separate, std::uint64_t* wall_ns,
+                              std::string& error) const {
+  Recorded load;
+  if (!load.record(device_, pipeline_.get(), rounds_, false, error)) return 0;
+  const gpu::SegmentRef f{load.rec, 0};
+  const auto first = separate ? measured.first(1) : measured;
+  const auto start = Clock::now();
+  const auto filler = device_.submit({&f, 1});
+  const auto one = first.empty() ? filler : device_.submit(first);
+  const auto last = separate ? device_.submit(measured.last(1)) : one;
+  if (settle_) settle_();
+  try {
+    // A refused submission must still drain its predecessors, including the filler.
+    device_.wait(last ? last : device_.mark());
+    if (wall_ns) *wall_ns = elapsed_ns(start);
+    if (!filler || !one || !last) {
+      error = "keep-awake: submission refused: " + (!filler ? load.rec : first.front().recording)->refusal();
+      return 0;
+    }
+    // Completion has already been delivered. Check the preceding outcomes too.
+    if (!measured.empty()) device_.wait(filler);
+    if (separate) device_.wait(one);
+  } catch (const gpu::SubmissionFailed& e) {
+    error = std::string("keep-awake: submission failed: ") + e.what();
+    return 0;
+  }
+  return last;
+}
+
+gpu::Serial KeepAwake::execute(std::span<const gpu::SegmentRef> measured, std::string& error) const {
+  if (measured.empty()) {
+    error = "keep-awake: no measured segment";
+    return 0;
+  }
+  return launch(measured, false, nullptr, error);
+}
+
+std::uint64_t KeepAwake::filler_wall_ns(std::string& error) const {
+  const auto start = Clock::now();
+  return launch({}, false, nullptr, error) ? elapsed_ns(start) : 0;
+}
+
+SubmissionArm KeepAwake::submission_arm(bool separate, std::string& error) const {
+  SubmissionArm out;
+  Recorded tiny;
+  if (!tiny.record(device_, pipeline_.get(), rounds_, true, error)) return out;
+  const std::array<gpu::SegmentRef, kSegments> refs{{{tiny.rec, 0}, {tiny.rec, 1}}};
+  if (!launch(refs, separate, &out.wall_ns, error)) return out;
+  out.submissions = separate ? kSegments : 1;
+  out.answered = true;
+  for (std::uint32_t i = 0; i < kSegments; ++i) {
+    const auto add = [&](std::uint32_t a, std::uint32_t b, std::uint64_t& sum) {
+      const auto start = tiny.rec->timestamp(i * kPasses + a), end = tiny.rec->timestamp(i * kPasses + b);
+      if (!start || !end || *end < *start || *start == gpu::kTimestampNotYet || *end == gpu::kTimestampNotYet)
+        out.answered = false;
+      else sum += *end - *start;
+    };
+    add(0, 1, out.sums.handover_ns);
+    add(2, 3, out.sums.empty_ns);
+    add(4, 6, out.sums.work_ns);
+  }
+  return out;
+}
+
+}  // namespace palladion::graph::check
