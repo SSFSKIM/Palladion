@@ -8,6 +8,13 @@ which prints one JSON line per scene.
 - presence: a dot added between two one-second waits, read by another object's updater (is it on the
   scene's list?).
 - removal: the same read through a FadeOut of the dot (linear, one second), then a one-second wait.
+- readded: the fade, then the dot added back at once (readded_apart: a one-frame wait before that), then a
+  one-second wait.
+- removal_timed_frozen: the fade of a dot whose visibility also reads `time + k > 0.5`, a frozen one-frame wait,
+  k set to 0 at once, then a one-second wait (the read: on the scene's list, and that predicate).
+- between_frozen: `time + t`, t ramped to 1 and then to 2 (linear, one second each) with a frozen one-frame wait
+  between, then a half-second wait.
+- time_left_mul: time_left with `time * t` in place of `time + t`.
 - time_left: `time + t`, t a tracker at 0 that a play starts to move right after a one-second wait,
   read by an updater and by the code between the wait and the play.
 - fade, fade_group: the fill and stroke opacity of a square set to a fill of 0.5, then faded out
@@ -15,7 +22,7 @@ which prints one JSON line per scene.
 
 import json
 
-from manim import BLUE, Dot, FadeOut, Scene, Square, ValueTracker, VGroup, config, linear
+from manim import BLUE, Dot, FadeOut, Scene, Square, ValueTracker, VGroup, Wait, config, linear
 
 FPS = 10
 
@@ -49,6 +56,58 @@ class Removal(_Recording):
         self.add(dot, m)
         self.segment("fade", lambda: self.play(FadeOut(dot), run_time=1, rate_func=linear))
         self.segment("wait", lambda: self.wait(1))
+
+
+class Readded(_Recording):
+    apart = False
+
+    def construct(self):
+        dot, m = Dot(), Dot()
+        m.add_updater(lambda mob, dt: self.note(dt=dt, present=dot in self.mobjects))
+        self.add(dot, m)
+        self.segment("fade", lambda: self.play(FadeOut(dot), run_time=1, rate_func=linear))
+        if self.apart:
+            self.segment("gap", lambda: self.wait(0.1))
+        self.segment("add", lambda: self.add(dot))
+        self.segment("wait", lambda: self.wait(1))
+
+
+class ReaddedApart(Readded):
+    apart = True
+
+
+class RemovalTimedFrozen(_Recording):
+    def construct(self):
+        dot, m, k = Dot(), Dot(), ValueTracker(1.0)
+        m.add_updater(lambda mob, dt: self.note(dt=dt, on=bool(dot in self.mobjects
+                                                and self.renderer.time + k.get_value() > 0.5)))
+        self.add(dot, m)
+        self.segment("fade", lambda: self.play(FadeOut(dot), run_time=1, rate_func=linear))
+        self.segment("frozen", lambda: self.play(Wait(run_time=0.1, frozen_frame=True)))
+        self.segment("set", lambda: k.set_value(0.0))
+        self.segment("wait", lambda: self.wait(1))
+
+
+class BetweenFrozen(_Recording):
+    def construct(self):
+        t, m = ValueTracker(0.0), Dot()
+        m.add_updater(lambda mob, dt: self.note(dt=dt, time=self.renderer.time, u=self.renderer.time + t.get_value()))
+        self.add(m)
+        self.segment("ramp1", lambda: self.play(t.animate.set_value(1.0), run_time=1, rate_func=linear))
+        self.segment("frozen", lambda: self.play(Wait(run_time=0.1, frozen_frame=True)))
+        self.segment("ramp2", lambda: self.play(t.animate.set_value(2.0), run_time=1, rate_func=linear))
+        self.segment("wait", lambda: self.wait(0.5))
+
+
+class TimeLeftMul(_Recording):
+    def construct(self):
+        t, m = ValueTracker(0.0), Dot()
+        m.add_updater(lambda mob, dt: self.note(dt=dt, time=self.renderer.time, u=self.renderer.time * t.get_value()))
+        self.add(m)
+        self.segment("wait1", lambda: self.wait(1))
+        self.where = "do"
+        self.note(time=self.renderer.time, u=self.renderer.time * t.get_value())
+        self.segment("ramp", lambda: self.play(t.animate.set_value(1.0), run_time=1, rate_func=linear))
 
 
 class TimeLeft(_Recording):
@@ -88,8 +147,10 @@ if __name__ == "__main__":
     config.verbosity = "ERROR"
     config.progress_bar = "none"
     config.frame_rate = FPS
-    for name, cls in (("presence", Presence), ("removal", Removal), ("time_left", TimeLeft), ("fade", Fade),
-                      ("fade_group", FadeGroup)):
+    for name, cls in (("presence", Presence), ("removal", Removal), ("readded", Readded),
+                      ("readded_apart", ReaddedApart), ("removal_timed_frozen", RemovalTimedFrozen),
+                      ("between_frozen", BetweenFrozen), ("time_left", TimeLeft), ("time_left_mul", TimeLeftMul),
+                      ("fade", Fade), ("fade_group", FadeGroup)):
         s = cls()
         s.render()
         print(json.dumps({"scene": name, "release": manim.__version__, "fps": FPS, "calls": s.rec}))
