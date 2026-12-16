@@ -284,8 +284,7 @@ fn char_class(c: char) -> TC {
 const OPERATORS: &[&str] = &[
     "lim", "liminf", "limsup", "sup", "inf", "max", "min", "sin", "cos", "tan", "cot", "sec",
     "csc", "sinh", "cosh", "tanh", "coth", "arcsin", "arccos", "arctan", "arg", "deg", "det",
-    "dim", "exp", "gcd", "hom", "ker", "lg", "ln", "log", "Pr", "operatorname", "operatorname*",
-    "operatornamewithlimits", "argmax", "argmin",
+    "dim", "exp", "gcd", "hom", "ker", "lg", "ln", "log", "Pr", "operatorname", "argmax", "argmin",
 ];
 /// Explicit spaces: name -> width in em (`\ ` and `~` take the text font's interword space).
 fn explicit_space(name: &str, style: Style) -> Option<f64> {
@@ -346,32 +345,6 @@ pub(crate) fn big_delimiter(name: &str) -> bool {
 /// list: a decision there would wrap their characters (`\hspace{-.2em}`, `\mathscr{-A}`).
 fn raw_argument(name: &str, index: usize) -> bool {
     index == 0 && matches!(name.trim_end_matches('*'), "hspace" | "vspace" | "raisebox" | "cite" | "ref" | "mathscr")
-}
-
-/// The class of a command that takes its base's (amsmath's `\binrel@`): `\overset` and
-/// `\underset` (the second argument), `\boldsymbol` and `\pmb` (the argument) are relations
-/// or binary operators when the base, a single atom, is one; ordinary otherwise.
-fn base_class(n: &SyntaxNode, name: &str, sym_char: &dyn Fn(&str) -> Option<char>) -> Option<TC> {
-    let index = match name {
-        "overset" | "underset" => 1,
-        "boldsymbol" | "pmb" => 0,
-        _ => return None,
-    };
-    let arg = n.children().filter(|x| x.kind() == K::ClauseArgument).nth(index)?;
-    let toks: Vec<_> = arg
-        .descendants_with_tokens()
-        .filter_map(|x| x.into_token())
-        .filter(|t| !matches!(t.kind(), K::TokenWhiteSpace | K::TokenLineBreak | K::TokenComment | K::TokenLBrace | K::TokenRBrace))
-        .collect();
-    let tc = match toks.as_slice() {
-        [t] if t.kind() == K::TokenWord && t.text().chars().count() == 1 => char_class(t.text().chars().next()?),
-        [t] if matches!(t.kind(), K::TokenCommandSym | K::ClauseCommandName) => {
-            let c = t.text().trim_start_matches('\\').trim_end();
-            cmd_class(c, sym_char(c))
-        }
-        _ => TC::Ord,
-    };
-    Some(if matches!(tc, TC::Rel | TC::Bin) { tc } else { TC::Ord })
 }
 
 /// The class TeX gives a command atom.
@@ -637,11 +610,6 @@ fn collect(
                     d.style.insert(start, style);
                 }
                 push_command(atoms, start, &name, has_args, pad, style, sym_char);
-                if let Some(tc) = base_class(n, &name, sym_char) {
-                    if let Some(a) = atoms.iter_mut().rev().find(|a| a.key == start && a.space.is_none()) {
-                        a.tc = tc;
-                    }
-                }
                 // The argument of the \big family is the delimiter itself, which must keep
                 // the class Typst scales; every other argument is a list of its own. (A style
                 // command after other atoms, `a=\scriptstyle b`, is residue: TeX spaces the
@@ -769,15 +737,17 @@ fn apply(atoms: &mut [Atom], style: Style, d: &mut Decisions) {
         }
     }
     // The second column of a pair: the space after its `{}` is written after the
-    // alignment point (none when an explicit space comes first: it carries the space),
-    // a zero one too, since it keeps Typst from spacing across the point as TeX does not
-    // (`x = & 5`). The first atom's class must then be TeX's (`base_class`).
+    // alignment point (none when an explicit space comes first: it carries the space).
+    // Where texspace finds no space there, nothing is written and Typst spaces the atom
+    // itself, so a command whose class is not known here (`\overset{!}{=}`) keeps it.
     if atoms.first().is_some_and(|a| a.virt) {
         let glue = match idx.get(1) {
             Some(&j) if j == 1 => tex_space(Ord, atoms[j].tc, script) * style.mu(),
             _ => 0.0,
         };
-        d.glue.insert(atoms[0].key, glue);
+        if glue != 0.0 {
+            d.glue.insert(atoms[0].key, glue);
+        }
     }
     // Inner atoms: Typst sees them as ordinary, so where TeX spaces an Inner atom from
     // a neighbour that it would not space from an ordinary one, the space is explicit.
