@@ -6056,7 +6056,9 @@ const char* formName(Form f) { return f == Form::Fourth ? "fourth" : f == Form::
 // after the cut, and a root token is not called when a cut makes its request impossible; 6 a placement's extra credit or top-up refused with a frame token; 7 a frame token called on the
 // recording's own unwind; 8 a Normal-cohort loser judged never as a gated one is; 9 a Device token samples at its
 // refusal, not at its commit; 10 the never-judgement counts the call's own rollback as able to come back; 11 a Gate
-// token is not called when the gate becomes available.
+// token is not called when the gate becomes available; 12 an E2 or E3 under a gated call returns the device to Normal
+// at once (no owed transition, G1); 13 a placement's never-judgement and its Device token's E6 count the memory its
+// target frame holds for itself (G2).
 int gMut = 0;
 
 constexpr int kF = 0, kR = 1, kD = 2;  // the frame root (its pool), the resident root, the derived root
@@ -6120,7 +6122,7 @@ struct State {
     uint8_t holder = 0;                  // 1 holds, 2 released
     uint8_t cut = 0;                     // 0 available, 1 cut, 2 restored
     uint8_t phase = 0;                   // 0 Normal, 1 Gated, 2 Draining (first wording)
-    uint8_t recovering = 0;
+    uint8_t recovering = 0, owed = 0;    // the fourth form's recovery; back to Normal owed to a gated call's exit
     uint8_t entries = 0;                 // gate entries in this stable interval
 };
 static_assert(std::is_trivially_copyable_v<State>);
@@ -6152,11 +6154,12 @@ bool gateWaiters(const State& s) {
 np::Pressure pressureOf(const State& s) {
     np::Pressure p;
     p.gated = s.phase == 1, p.recovering = s.recovering, p.makers = uint64_t(makers(s)), p.pendingSpec = pendSpec(s);
-    p.gate = gateHeld(s);
+    p.gate = gateHeld(s), p.normalOwed = s.owed;
     return p;
 }
-void setPressure(State& s, const np::Pressure& p) {
-    s.phase = p.gated ? 1 : 0, s.recovering = p.recovering;
+void setPressure(State& s, np::Pressure p) {
+    if (gMut == 12 && p.normalOwed) p.gated = false, p.normalOwed = false;  // mutation 12: Normal at once
+    s.phase = p.gated ? 1 : 0, s.recovering = p.recovering, s.owed = p.normalOwed;
 }
 bool available(const State& s) {
     if (gForm == Form::Today) return true;
@@ -6375,7 +6378,7 @@ bool wakesNow(const State& s, const World& w, int i) {
     n.marks = t.marks, n.credits = t.cred, n.returnGen = t.ret, n.cohort = t.cohort == 2 ? 1 : 0, n.frameGen = t.frame;
     n.available = available(s);
     if (gMut == 11 && x == np::Obstacle::Gate) n.available = false;
-    n.nothingBack = nothingBack(s);
+    n.nothingBack = nothingBack(s, sp.kind == KPlc && gMut != 13 ? sp.frame : 0);
     n.fits = everFits(s, w, i) || (gMut == 5 && sampleMarks(t.ob));
     return np::wakes(k, n);
 }
@@ -6645,7 +6648,10 @@ std::string deviceAnswer(State& s, const World& w, int i, int own, int ownFrees)
     }
     np::Entry e{bool(was.gated), was.cohort ? 0 : np::kNoCohort};
     if (gMut == 8) e.gated = true;
-    const bool others = gMut == 10 ? !nothingBack(s) : !nothingBack(s, own, ownFrees);
+    // A placement's target frame holds its own memory for the waiting caller, which gives it back only by giving the
+    // frame up: not something else that can come back (G2).
+    const int frame = sp.kind == KPlc && gMut != 13 ? sp.frame : 0;
+    const bool others = gMut == 10 ? !nothingBack(s) : !nothingBack(s, own + frame, ownFrees);
     if (np::deviceNever(e, was.e2 || was.e3, others)) return answerNever(s, w, i);
     answerWait(o, np::Obstacle::Device);
     o.t.ret = gMut == 9 ? 0 : was.e2, o.t.cred = gMut == 9 ? 0 : was.e3, o.t.cohort = was.cohort ? 1 : 0;
@@ -7119,6 +7125,7 @@ struct Named {
     World w;
     Form red;
     int kind;
+    int redMut = 0;  // red under the fourth form with this mutation (the section before a ruling), else under `red`
 };
 std::vector<Named> namedWorlds() {
     std::vector<Named> v;
@@ -7155,6 +7162,18 @@ std::vector<Named> namedWorlds() {
         w.holder = 1, w.holderRoot = kR;
         v.push_back({w, Form::Today, KStrand});
     }
+    // G1: a credit on another root (a cut restored) under a gated call's feet. Before the ruling, the device went
+    // Normal at once: a Normal maker's prefix met the gated call, whose never-judgement then answered never though it
+    // fits.
+    {
+        World w = world("G1 back to Normal under a gated call", adm(1, 1), cre(kR, 1), 1, 2, 1, 1);
+        w.cut = 2, w.cutRoot = kF;
+        v.push_back({w, Form::Fourth, KNever, 12});
+    }
+    // G2: a placement whose frame and chunk the device can never hold together, beside an admission its frame's
+    // credit blocks. Before the ruling, its own frame counted as something that can come back: never unanswered.
+    v.push_back({world("G2 a placement waits on its own frame", plc(1, 1, 1), adm(1, 1), 1, 2, 1, 1), Form::Fourth,
+                 KTerminal, 13});
     // Placements. A competitor admission holds the frame root's last credit or pool room, and is undone by a limit cut
     // for good (its rollback) before the placement registers.
     {
@@ -7309,15 +7328,17 @@ ClassResult runNamed() {
                     (unsigned long long)g.transitions, (unsigned long long)g.maxEntries);
         if (g.red() && r.failure.empty()) r.failure = n.w.name + " is red under the fourth form: " + g.first();
         if (gMut) continue;
-        gForm = n.red;
+        gForm = n.red, gMut = n.redMut;
         const Counts x = explore(n.w);
+        gMut = 0;
         add(r, x);
         const bool named = !x.failure[n.kind].empty();
-        std::printf("[room-model] named %s: %s %s (%s): %s\n", n.w.name.c_str(), formName(n.red),
+        const std::string under = n.redMut ? "fourth with mutation " + std::to_string(n.redMut) : formName(n.red);
+        std::printf("[room-model] named %s: %s %s (%s): %s\n", n.w.name.c_str(), under.c_str(),
                     named ? "red as named" : "NOT RED as named", kindName(n.kind),
                     named ? x.failure[n.kind].c_str() : x.first().c_str());
         if (!named && r.failure.empty())
-            r.failure = n.w.name + " is not red under " + formName(n.red) + " with " + kindName(n.kind);
+            r.failure = n.w.name + " is not red under " + under + " with " + kindName(n.kind);
     }
     gForm = keep;
     std::fflush(stdout);
@@ -7507,7 +7528,7 @@ std::string stampFamily(const std::string& dir, const std::string& digest, std::
 // forms, and the gate's classes), "smoke" (B1 alone), "named" (the named worlds alone), "family" (every unit not yet
 // marked in PALLADION_ROOM_MODEL_DIR at these sources' digest), "stamp" (the stamp from that directory's markers),
 // "sample:<n>" (every n-th class, with its time and size: the family's cost); PALLADION_ROOM_MODEL_MUT: a mutation
-// (1-11) of the fourth form, which must be red on the gate's set; PALLADION_ROOM_MODEL_THREADS: the threads (8).
+// (1-13) of the fourth form, which must be red on the gate's set; PALLADION_ROOM_MODEL_THREADS: the threads (8).
 TEST(FramePool, TheRoomModelHoldsLivenessOverItsWorlds) {
     using namespace roommodel;
     const char* modeEnv = std::getenv("PALLADION_ROOM_MODEL");

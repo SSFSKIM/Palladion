@@ -349,6 +349,9 @@ struct Pressure {
     uint64_t pendingSpec = 0;  // speculative bytes retired and not yet acknowledged
     bool gate = false;         // a gated call holds the gate
     uint64_t returnGen = 0;    // E2: acknowledgements that returned non-speculative bytes
+    // Back to Normal is owed (an E2 or E3 came while a gated call held the gate) and applied as that call leaves: a
+    // gated call meets no other maker in its life, which its never-judgement rests on.
+    bool normalOwed = false;
 };
 // Whether a fresh-making call may reserve now (judged in its asking hold).
 inline bool gateAvailable(const Pressure& p) { return !p.gated || (!p.gate && p.pendingSpec == 0 && p.makers == 0); }
@@ -372,10 +375,18 @@ enum class Exit : uint8_t {
 // detaches the callbacks. `gateWaiters`: whether a Gate token is registered.
 inline void leave(Pressure& p, const Entry& e, Exit x, uint64_t spec, bool gateWaiters) {
     --p.makers;
-    if (e.gated) p.gate = false;
     p.pendingSpec += spec;
     if (x == Exit::Refused && !p.gated) p.gated = true, p.recovering = true;
     if (x == Exit::Published && e.gated && !gateWaiters) p.gated = false;
+    if (e.gated) {
+        p.gate = false;
+        if (p.normalOwed) p.gated = false, p.normalOwed = false;
+    }
+}
+// Back to Normal (E2, E3): at once, or owed while a gated call holds the gate.
+inline void toNormal(Pressure& p) {
+    if (p.gate) p.normalOwed = true;
+    else p.gated = false;
 }
 // Speculative bytes retired outside a maker's exit (an idle chunk that still carries the bit, trimmed).
 inline void retiredSpeculative(Pressure& p, uint64_t bytes) { p.pendingSpec += bytes; }
@@ -384,11 +395,11 @@ inline bool acknowledged(Pressure& p, uint64_t bytes, uint64_t spec) {
     p.pendingSpec -= std::min(p.pendingSpec, spec);
     if (bytes <= spec) return false;
     ++p.returnGen;
-    p.gated = false;
+    toNormal(p);
     return true;
 }
 // A credit under any root (E3).
-inline void credited(Pressure& p) { p.gated = false; }
+inline void credited(Pressure& p) { toNormal(p); }
 // The recovery's completion (each decision pass): true when it completes now, its cohort's Device tokens then called.
 inline bool recover(Pressure& p) {
     if (!p.recovering || p.makers || p.pendingSpec) return false;
