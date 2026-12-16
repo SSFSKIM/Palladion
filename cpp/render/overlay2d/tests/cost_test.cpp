@@ -83,8 +83,8 @@ TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsThe
   EXPECT_LE(apple->dispatches * apple->fixed.value() + apple->unit.value(), graph::kAppleTileDispatchNs * 1'000'000);
   EXPECT_EQ(apple->provenance, graph::Cost::Provenance::Provisional);
   std::vector<std::string> named;
-  for (const auto& [name, ps] : apple->counts) {
-    EXPECT_GT(ps, 0u) << name;
+  for (const auto& [name, price] : apple->counts) {
+    EXPECT_GT(price.value(), 0u) << name;
     named.push_back(name);
   }
   EXPECT_EQ(named, (std::vector<std::string>{kCommands, kDataWords, kDepthThreadCommands, kDepthThreadDataWords}))
