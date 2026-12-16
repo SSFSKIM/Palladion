@@ -294,16 +294,22 @@ EXTRA = [
 # A name another child builds, which C3 has no row for, gets one where the classification places it
 # (a class at `top`, a scene class's own method at `Scene`), its child that builder (regen `_places`).
 # The 3D names C5 builds (ThreeDScene's camera, its axes and solids), as the forms that build today:
-_CAMERA = ("the 3D camera is the core `Camera` node (`from palladion.core import Camera`) placed as Manim's "
+_CAMERA = ("the 3D camera is the core `Camera` node (`from palladion.core import Camera, Light`) placed as Manim's "
            "ThreeDCamera (focal distance 20, the frame 8 units high there, gamma 0): with `p, t = phi.get_value(), "
            "theta.get_value()` of two ValueTrackers holding phi and theta, and `a, b = (t + PI / 2) / 2, p / 2`, write "
            "`cam = Camera(); cam.vertical_fov = 2 * np.arctan(4 / 20); cam.translation = (20 * np.sin(p) * np.cos(t), "
            "20 * np.sin(p) * np.sin(t), 20 * np.cos(p)); cam.rotation = (np.cos(a) * np.sin(b), np.sin(a) * np.sin(b), "
-           "np.sin(a) * np.cos(b), np.cos(a) * np.cos(b)); scene.add(Mobject(cam))`")
-_TUBE = ("a tube from `start` to `end` (numpy arrays): `ParametricSurface(lambda u, v: start + u * (end - start) + r * "
-         "(np.cos(v) * a + np.sin(v) * b), u_range=(0, 1), v_range=(0, TAU), resolution=(1, 24))` with `r` the "
-         "thickness (Manim's 0.02), `a = normalize(np.cross(end - start, OUT))` and `b = normalize(np.cross(end - "
-         "start, a))` (for a line along OUT, cross with RIGHT)")
+           "np.sin(a) * np.cos(b), np.cos(a) * np.cos(b)); scene.add(Mobject(cam))`; and its light, Manim's light "
+           "source (9 * DOWN + 7 * LEFT + 10 * OUT) as a sun beside an environment, without which a lit surface draws "
+           "black: `s = normalize(9 * DOWN + 7 * LEFT + 10 * OUT); sun = Light(kind=\"directional\"); sun.rotation = "
+           "tuple(normalize(np.array([-s[1], s[0], 0.0, 1 + s[2]]))); sun.illuminance = 1.5; sky = "
+           "Light(kind=\"environment\"); sky.illuminance = 1.0; scene.add(Mobject(sun), Mobject(sky))`. The surfaces "
+           "are lit physically, in linear light, where Manim's Cairo shading adds 0.5 (n.l)^3 to a face's sRGB colour "
+           "(half that where it is negative), so their shades differ")
+_TUBE = ("`ParametricSurface(lambda u, v: start + u * (end - start) + r * (np.cos(v) * a + np.sin(v) * b), "
+         "u_range=(0, 1), v_range=(0, TAU), resolution=(1, 24), fill_color=c)`, a tube from `start` to `end` (numpy "
+         "arrays) of radius `r` in colour `c`, with `a = normalize(np.cross(end - start, OUT))` (for a line along "
+         "OUT, cross with RIGHT) and `b = normalize(np.cross(a, end - start))`, so that its normals face out")
 INTERIM = {
     ("top", "TransformMatchingTex"): (
         "not built yet; write `TransformMatchingShapes(a, b)`, which morphs each glyph of `a` into a glyph of `b` "
@@ -311,18 +317,25 @@ INTERIM = {
         "shape where `TransformMatchingTex` pairs them by their TeX strings)"),
     ("top", "ThreeDScene"): f"not built yet; a scene is a `Scene` (`scene = Scene()`), and {_CAMERA}",
     ("top", "ThreeDAxes"): (
-        f"not built yet; draw its axes as tubes between the points its coordinates give, each {_TUBE}, with "
-        "`c2p(x, y, z) = Axes(x_range, y_range, x_length=10.5, y_length=10.5).c2p(x, y) + (z - z0) * 6.5 / "
-        "(z_max - z_min) * OUT` (Manim's ThreeDAxes lengths; `z0` is 0, or the end of `z_range` nearest it when "
-        "the range does not hold 0); the tubes draw no ticks or tips"),
-    ("top", "Line3D"): f"not built yet; draw {_TUBE}",
+        "not built yet; draw each axis as a tube of radius `r = 0.01` in `c = WHITE` (Manim's axis is a NumberLine "
+        "stroke of width 2, 0.02 units across) between the points its coordinates give, `c2p(x, y, z) = "
+        "Axes(x_range, y_range, x_length=10.5, y_length=10.5).c2p(x, y) + (z - z0) * 6.5 / (z_max - z_min) * OUT` "
+        "(Manim's ThreeDAxes lengths; `z0` is 0, or the end of `z_range` nearest it when the range does not hold 0), "
+        f"each {_TUBE}. The tubes draw no ticks or tips, are shaded as surfaces where Manim's strokes carry a sheen, "
+        "and narrow with distance where Manim's strokes keep their width on the screen"),
+    ("top", "Line3D"): (
+        f"not built yet; draw {_TUBE}, with `r` its thickness (Manim's 0.02) and `c` its colour (BLUE_D when none "
+        "is given, where Manim alternates BLUE_D and BLUE_E faces). It leaves out Manim's end discs (Line3D is a "
+        "Cylinder with its ends shown) and its faces' outlines"),
     ("top", "Cylinder"): (
-        "not built yet; draw its side and its two ends as surfaces: for Manim's `Cylinder(radius=r, height=h)` "
-        "along OUT, `Group(ParametricSurface(lambda u, v: (r * np.cos(v), r * np.sin(v), u), u_range=(-h / 2, h / 2), "
-        "v_range=(0, TAU), resolution=(24, 24)), *[ParametricSurface(lambda s, v, z=z: (s * r * np.cos(v), "
-        "s * r * np.sin(v), z), v_range=(0, TAU), resolution=(1, 24)) for z in (-h / 2, h / 2)])`, each with "
-        "`fill_color=BLUE_D` for Manim's colour (its checkerboard and face outlines are not drawn, as for "
-        "`Surface`); for another `direction`, write the axis into the functions"),
+        "not built yet; draw its side and its two ends as surfaces whose normals face out: for Manim's "
+        "`Cylinder(radius=r, height=h)` along OUT, `Group(ParametricSurface(lambda u, v: (r * np.cos(u), r * "
+        "np.sin(u), v), u_range=(0, TAU), v_range=(-h / 2, h / 2), resolution=(24, 24), fill_color=c), "
+        "ParametricSurface(lambda s, v: (s * r * np.cos(v), s * r * np.sin(v), h / 2), v_range=(0, TAU), "
+        "resolution=(1, 24), fill_color=c), ParametricSurface(lambda s, v: (s * r * np.cos(v), -s * r * np.sin(v), "
+        "-h / 2), v_range=(0, TAU), resolution=(1, 24), fill_color=c))` with `c` its colour (BLUE_D when none is "
+        "given, where Manim alternates BLUE_D and BLUE_E faces), its faces' outlines left out; for another "
+        "`direction`, write the axis into the functions"),
     ("Scene", "set_camera_orientation"): (
         f"not built yet; the camera's orientation is the camera node's, built from trackers holding phi and theta: "
         f"{_CAMERA}"),

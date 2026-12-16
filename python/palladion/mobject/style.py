@@ -63,14 +63,24 @@ class SurfaceStrokeRefused(DiagnosticError, NotImplementedError):
     the refusal was)."""
 
 
-def refuse_surface_stroke(written: str, width) -> None:
-    """Refuses, at the author's line, a stroke of `width` (not 0) on a lit surface."""
+def draws_stroke(width) -> bool:
+    """Whether a stroke of `width` draws: Manim draws `VMobject.get_stroke_width`'s
+    `max(0, width)`, so a width of 0 or below draws nothing; an expression's value is not
+    known when the scene is written, so it counts as one that draws."""
+    w = fold(width)
+    return is_expr(w) or max(0.0, float(w)) > 0
+
+
+def refuse_surface_stroke(written: str, width, *, animated: bool = False) -> None:
+    """Refuses, at the author's line, a stroke of `width` that draws on a lit surface, naming
+    the setters' calls that leave it 0 (on the timeline, `.animate`'s)."""
     file, line = X.call_site()
+    on = "s.animate." if animated else "s."
     raise SurfaceStrokeRefused(
         "MANIM_FORM_UNSUPPORTED",
         f"{written}: a stroke of width {width!r} on a surface is Manim's outline of each of its faces, which is not "
-        "drawn here (a surface is drawn without its mesh lines). Leave the width 0 (`stroke_width=0`), or draw "
-        "lines over the surface", file, line)
+        f"drawn here (a surface is drawn without its mesh lines). Leave the width 0: `{on}set_stroke(width=0)`, or "
+        f"`{on}set_style(stroke_width=0)` where the style is set whole; or draw lines over the surface", file, line)
 
 
 def apply_style(node, *, color=None, fill_color=None, fill_opacity=None, stroke_color=None, stroke_width=None,
@@ -246,7 +256,7 @@ class StyleMixin:
             self._style["material_color"] = value
         elif name == "fill_opacity":
             node.opacity = value
-        elif name == "stroke_width" and (is_expr(value) or value != 0):
+        elif name == "stroke_width" and draws_stroke(value):
             refuse_surface_stroke(f"{type(self).__name__}.set_stroke(width={value!r})", value)
         else:
             self._style[name] = value  # a stroke of width 0: its colour and opacity draw nothing
@@ -395,6 +405,16 @@ class StyleMixin:
             raise NotImplementedError(f"a gradient across {glyphs!r} colours each of its glyphs, which are its parts "
                                       "in Manim and one node here until V2's glyph nodes: colour it with one colour, "
                                       "or give the gradient to the other members and colour it apart")
+        faced = next((m for m in mobs if getattr(m, "_manim_faces", 1) > 1), None)
+        if faced is not None:  # Manim's Surface is a VGroup of faces: before any paint changes
+            file, line = X.call_site()
+            raise DiagnosticError(
+                "MANIM_FORM_UNSUPPORTED",
+                f"a gradient of {len(colors)} colours over {faced!r}: Manim's Surface is a group of its "
+                f"{faced._manim_faces} faces and spreads the colours over them, and the surface here is one node "
+                f"drawn in one colour. Colour it with one colour, `s.set_color({_color(colors[0]).to_hex()!r})` (or "
+                "`s.animate.set_color(...)` on the timeline), and give the gradient to the other members apart",
+                file, line)
         new_colors = mm.color_gradient([_color(c) for c in colors], len(mobs))
         for mob, c in zip(mobs, new_colors, strict=True):
             mob.set_color(_computed(c), family=False)

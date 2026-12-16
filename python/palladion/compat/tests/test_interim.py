@@ -2,7 +2,9 @@
 MANIM_FORM_UNSUPPORTED where an author writes it, naming the form that builds today, and each form,
 written as the message words it, builds. The camera's form is checked against the pinned
 release's projection (manim/camera/three_d_camera.py of Manim CE 0.20.1:
-`ThreeDCamera.generate_rotation_matrix` and `project_points`)."""
+`ThreeDCamera.generate_rotation_matrix` and `project_points`), its light is in the wire, and
+the solids' normals face out (a `ParametricSurface` is drawn on the side `d/du x d/dv` points
+to). Nothing here renders a frame."""
 
 from __future__ import annotations
 
@@ -10,13 +12,15 @@ import numpy as np
 import pytest
 
 import palladion
-from palladion import (OUT, PI, RIGHT, TAU, Axes, Group, Mobject, ParametricSurface, Square, ValueTracker, normalize,
-                       rotation_matrix)
+from palladion import (BLUE_D, DOWN, LEFT, OUT, PI, RIGHT, TAU, WHITE, Axes, Group, Mobject, ParametricSurface, Square,
+                       ValueTracker, normalize, rotation_matrix)
 from palladion.compat import owners as O
 from palladion.compat import regen
 from palladion.compat.idioms import InterimError
 from palladion.compat.table import ROWS
-from palladion.core import Camera
+from palladion.core import Camera, Light
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline import Parallel, Scene, Sequential
 
@@ -81,28 +85,57 @@ def test_an_interim_name_the_classification_does_not_place_is_refused(monkeypatc
 # -- the forms, as worded ---------------------------------------------------------------------
 
 def _camera(phi, theta):
-    """`_CAMERA`'s words, as code."""
+    """`_CAMERA`'s words for the camera, as code."""
     p, t = phi.get_value(), theta.get_value()
     a, b = (t + PI / 2) / 2, p / 2
     cam = Camera(); cam.vertical_fov = 2 * np.arctan(4 / 20); cam.translation = (20 * np.sin(p) * np.cos(t), 20 * np.sin(p) * np.sin(t), 20 * np.cos(p)); cam.rotation = (np.cos(a) * np.sin(b), np.sin(a) * np.sin(b), np.sin(a) * np.cos(b), np.cos(a) * np.cos(b))  # noqa: E501,E702
     return cam
 
 
-def test_the_camera_form_as_worded_builds_and_moves():
+def _lit(scene, cam):
+    """`_CAMERA`'s words for the scene's camera and light, as code."""
+    scene.add(Mobject(cam))
+    s = normalize(9 * DOWN + 7 * LEFT + 10 * OUT); sun = Light(kind="directional"); sun.rotation = tuple(normalize(np.array([-s[1], s[0], 0.0, 1 + s[2]]))); sun.illuminance = 1.5; sky = Light(kind="environment"); sky.illuminance = 1.0; scene.add(Mobject(sun), Mobject(sky))  # noqa: E501,E702
+    return sun
+
+
+def _lights(scene) -> list:
+    """The kinds of the Light nodes of the scene's wire, as the schema reads them."""
+    pkg = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir, 0)
+    comp, out = pkg.Composition(), []
+    for j in range(comp.NodesLength()):
+        n = comp.Nodes(j)
+        if n.KindType() == fb.NodeKind.Light:
+            t, light = n.Kind(), fb.Light()
+            light.Init(t.Bytes, t.Pos)
+            out.append(light.Kind())
+    return sorted(out)
+
+
+def test_the_camera_form_as_worded_builds_moves_and_carries_its_light():
     form = _form("Scene", "move_camera")
     for words in ("cam = Camera(); cam.vertical_fov = 2 * np.arctan(4 / 20); cam.translation = (20 * np.sin(p) * "
                   "np.cos(t), 20 * np.sin(p) * np.sin(t), 20 * np.cos(p)); cam.rotation = (np.cos(a) * np.sin(b), "
                   "np.sin(a) * np.sin(b), np.sin(a) * np.cos(b), np.cos(a) * np.cos(b)); scene.add(Mobject(cam))",
-                  "a, b = (t + PI / 2) / 2, p / 2", "p, t = phi.get_value(), theta.get_value()"):
+                  "a, b = (t + PI / 2) / 2, p / 2", "p, t = phi.get_value(), theta.get_value()",
+                  's = normalize(9 * DOWN + 7 * LEFT + 10 * OUT); sun = Light(kind="directional"); sun.rotation = '
+                  "tuple(normalize(np.array([-s[1], s[0], 0.0, 1 + s[2]]))); sun.illuminance = 1.5; sky = "
+                  'Light(kind="environment"); sky.illuminance = 1.0; scene.add(Mobject(sun), Mobject(sky))',
+                  "adds 0.5 (n.l)^3 to a face's sRGB colour"):
         assert words in form, words
+    for key in (("top", "ThreeDScene"), ("Scene", "set_camera_orientation"), ("Scene", "move_camera")):
+        assert O._CAMERA in _form(*key), key  # one camera and light, shared
     scene = Scene()
     phi, theta = ValueTracker(68 * PI / 180), ValueTracker(-56 * PI / 180)
-    cam = _camera(phi, theta)
-    scene.add(Mobject(cam), ParametricSurface(lambda u, v: (u, v, 0.0), resolution=(2, 2)))
+    sun = _lit(scene, _camera(phi, theta))
+    scene.add(ParametricSurface(lambda u, v: (u, v, 0.0), resolution=(2, 2)))
     r, phi1, theta1 = 1.5, 90 * PI / 180, 0.0
     scene.timeline = Sequential(Parallel(phi.animate(run_time=r).set_value(phi1),
                                          theta.animate(run_time=r).set_value(theta1)))
-    assert scene.to_wire()
+    assert _lights(scene) == [fb.LightKind.Directional, fb.LightKind.Environment]  # the light is in the wire
+    # the sun shines from Manim's light source: its local +Z (towards the light) is that direction
+    to_light = _quaternion_matrix(sun.rotation) @ (0, 0, 1)
+    np.testing.assert_allclose(to_light, np.array([-7.0, -9.0, 10.0]) / np.sqrt(230.0), atol=1e-12)
 
 
 def _quaternion_matrix(q) -> np.ndarray:
@@ -145,24 +178,50 @@ def test_the_camera_form_projects_as_manims_three_d_camera(phi, theta):
 
 def _built(*mobjects) -> bytes:
     scene = Scene()
-    scene.add(*mobjects, Mobject(_camera(ValueTracker(1.2), ValueTracker(-1.0))))
+    _lit(scene, _camera(ValueTracker(1.2), ValueTracker(-1.0)))
+    scene.add(*mobjects)
     return scene.to_wire()
 
 
-def _tube(start, end, r=0.02, across=OUT):
+def _tube(start, end, r, c, across=OUT):
     """`_TUBE`'s words, as code (`across` RIGHT for a line along OUT)."""
     a = normalize(np.cross(end - start, across))
-    b = normalize(np.cross(end - start, a))
-    return ParametricSurface(lambda u, v: start + u * (end - start) + r * (np.cos(v) * a + np.sin(v) * b), u_range=(0, 1), v_range=(0, TAU), resolution=(1, 24))  # noqa: E501
+    b = normalize(np.cross(a, end - start))
+    return ParametricSurface(lambda u, v: start + u * (end - start) + r * (np.cos(v) * a + np.sin(v) * b), u_range=(0, 1), v_range=(0, TAU), resolution=(1, 24), fill_color=c), (lambda u, v: start + u * (end - start) + r * (np.cos(v) * a + np.sin(v) * b))  # noqa: E501
 
 
-def test_the_line3d_form_as_worded_builds():
-    assert "ParametricSurface(lambda u, v: start + u * (end - start) + r * (np.cos(v) * a + np.sin(v) * b), " \
-           "u_range=(0, 1), v_range=(0, TAU), resolution=(1, 24))" in _form("top", "Line3D")
-    assert _built(_tube(np.array([-1.0, 0.5, 0.0]), np.array([2.0, 1.0, 1.0])))
+def _normal(fn, u, v, h=1e-6) -> np.ndarray:
+    """d/du x d/dv of `fn` at (u, v), the side a one-sided ParametricSurface is drawn on."""
+    du = (np.asarray(fn(u + h, v), float) - np.asarray(fn(u - h, v), float)) / (2 * h)
+    dv = (np.asarray(fn(u, v + h), float) - np.asarray(fn(u, v - h), float)) / (2 * h)
+    return np.cross(du, dv)
 
 
-def test_the_three_d_axes_form_as_worded_builds():
+def _outward(fn, axis_point, axis, samples) -> None:
+    """Each sampled normal points away from the axis (the near wall faces a viewer outside)."""
+    for u, v in samples:
+        p = np.asarray(fn(u, v), float)
+        radial = (p - axis_point) - np.dot(p - axis_point, axis) * axis
+        assert np.dot(_normal(fn, u, v), radial) > 0, (u, v)
+
+
+_GRID = [(u, v) for u in (0.1, 0.5, 0.9) for v in np.linspace(0.05, TAU - 0.05, 9)]
+
+
+def test_the_line3d_form_as_worded_builds_with_its_normals_out():
+    form = _form("top", "Line3D")
+    assert "`ParametricSurface(lambda u, v: start + u * (end - start) + r * (np.cos(v) * a + np.sin(v) * b), " \
+           "u_range=(0, 1), v_range=(0, TAU), resolution=(1, 24), fill_color=c)`" in form
+    assert "b = normalize(np.cross(a, end - start))" in form and "leaves out Manim's end discs" in form
+    start, end = np.array([-1.0, 0.5, 0.0]), np.array([2.0, 1.0, 1.0])
+    tube, fn = _tube(start, end, 0.02, BLUE_D)
+    _outward(fn, start, (end - start) / np.linalg.norm(end - start), _GRID)
+    assert _built(tube)
+
+
+def test_the_three_d_axes_form_as_worded_builds_white_and_thin():
+    form = _form("top", "ThreeDAxes")
+    assert "radius `r = 0.01` in `c = WHITE`" in form and "narrow with distance" in form
     x_range, y_range, z_range = (-6, 6, 1), (-5, 5, 1), (-4, 4, 1)
     z0, (z_min, z_max) = 0, z_range[:2]
     ax = Axes(x_range, y_range, x_length=10.5, y_length=10.5)
@@ -171,16 +230,31 @@ def test_the_three_d_axes_form_as_worded_builds():
         return ax.c2p(x, y) + (z - z0) * 6.5 / (z_max - z_min) * OUT
 
     np.testing.assert_allclose(c2p(0, 0, 4), (0, 0, 3.25), atol=1e-12)  # Manim's ThreeDAxes: z 6.5 long over 8
-    tubes = [_tube(np.asarray(c2p(*lo), float), np.asarray(c2p(*hi), float), across=across)
-             for lo, hi, across in [((-6, 0, 0), (6, 0, 0), OUT), ((0, -5, 0), (0, 5, 0), OUT),
-                                    ((0, 0, -4), (0, 0, 4), RIGHT)]]
+    tubes = []
+    for lo, hi, across in [((-6, 0, 0), (6, 0, 0), OUT), ((0, -5, 0), (0, 5, 0), OUT), ((0, 0, -4), (0, 0, 4), RIGHT)]:
+        start, end = np.asarray(c2p(*lo), float), np.asarray(c2p(*hi), float)
+        tube, fn = _tube(start, end, 0.01, WHITE, across)
+        _outward(fn, start, (end - start) / np.linalg.norm(end - start), _GRID)
+        tubes.append(tube)
     assert _built(*tubes)
 
 
-def test_the_cylinder_form_as_worded_builds():
-    r, h = 1.0, 2.0
-    cylinder = Group(ParametricSurface(lambda u, v: (r * np.cos(v), r * np.sin(v), u), u_range=(-h / 2, h / 2), v_range=(0, TAU), resolution=(24, 24)), *[ParametricSurface(lambda s, v, z=z: (s * r * np.cos(v), s * r * np.sin(v), z), v_range=(0, TAU), resolution=(1, 24)) for z in (-h / 2, h / 2)])  # noqa: E501
-    assert "v_range=(0, TAU), resolution=(1, 24)) for z in (-h / 2, h / 2)])" in _form("top", "Cylinder")
+def test_the_cylinder_form_as_worded_builds_with_its_wall_and_both_ends_facing_out():
+    r, h, c = 1.0, 2.0, BLUE_D
+    cylinder = Group(ParametricSurface(lambda u, v: (r * np.cos(u), r * np.sin(u), v), u_range=(0, TAU), v_range=(-h / 2, h / 2), resolution=(24, 24), fill_color=c), ParametricSurface(lambda s, v: (s * r * np.cos(v), s * r * np.sin(v), h / 2), v_range=(0, TAU), resolution=(1, 24), fill_color=c), ParametricSurface(lambda s, v: (s * r * np.cos(v), -s * r * np.sin(v), -h / 2), v_range=(0, TAU), resolution=(1, 24), fill_color=c))  # noqa: E501
+    assert "ParametricSurface(lambda s, v: (s * r * np.cos(v), -s * r * np.sin(v), -h / 2), v_range=(0, TAU), " \
+           "resolution=(1, 24), fill_color=c))`" in _form("top", "Cylinder")
+
+    def wall(u, v):
+        return (r * np.cos(u), r * np.sin(u), v)
+
+    _outward(wall, np.zeros(3), np.array([0.0, 0.0, 1.0]), [(u, v) for u in np.linspace(0.05, TAU - 0.05, 9)
+                                                             for v in (-0.9, 0.0, 0.9)])
+    for z, facing in ((h / 2, 1.0), (-h / 2, -1.0)):  # each end faces away from the solid
+        def end(s, v, z=z):
+            return (s * r * np.cos(v), (1 if z > 0 else -1) * s * r * np.sin(v), z)
+        for s_, v in [(0.3, 0.4), (0.8, 2.5), (0.5, 5.0)]:
+            assert _normal(end, s_, v)[2] * facing > 0, (z, s_, v)
     assert _built(cylinder)
 
 

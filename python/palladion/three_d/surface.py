@@ -12,22 +12,31 @@ one face, or one that is not a whole number, is refused here (SURFACE_RESOLUTION
 
 **One colour, no outlines.** The surface node carries one base colour and draws no stroke.
 Manim's `Surface` fills its faces in turn with `checkerboard_colors` (BLUE_D and BLUE_E by
-default, `Surface.set_fill_by_checkerboard`) and outlines each face (`stroke_color`
-LIGHT_GREY at `stroke_width` 0.5 by default, `Surface._setup_in_uv_space`). Either one, which
-would draw a different frame here, is refused where it is written (MANIM_FORM_UNSUPPORTED),
-naming the keywords that draw what Manim draws without it: `checkerboard_colors=False` (with
-`fill_color` the first face's colour) and `stroke_width=0`. So Manim's default `Surface(f)`
-is refused, and `Surface(f, checkerboard_colors=False, stroke_width=0)` draws its faces in
-`fill_color`, BLUE_D. A checkerboard whose colours are all one colour is that colour, as in
-Manim. `fill_opacity` is the node's opacity.
+default, `Surface.set_fill_by_checkerboard`; each entry read by `ManimColor`) and outlines each
+face (`stroke_color` LIGHT_GREY at `stroke_width` 0.5 by default, `Surface._setup_in_uv_space`;
+a width drawn as `VMobject.get_stroke_width`'s `max(0, width)`). Either one, which would draw a
+different frame here, is refused where it is written (MANIM_FORM_UNSUPPORTED), printing the
+whole call that draws what Manim draws without it: both off and the fill it means. So Manim's
+default `Surface(f)` is refused, naming `Surface(f, checkerboard_colors=False,
+fill_color="#29ABCA", stroke_width=0)` (BLUE_D). A checkerboard whose colours are all one
+colour is that colour, as in Manim. `fill_opacity` is the node's opacity. A gradient across a
+Manim `Surface` of several faces (`set_color_by_gradient`, its faces' colours in Manim) is
+refused by the style setters.
+
+**Both sides.** Manim's Cairo camera fills a face whatever its winding, so `Surface` is
+drawn double-sided; `ParametricSurface` keeps the node's default (one side, the side
+`d/du x d/dv` points to), which a solid with outward normals draws at the cost of one.
+
+**Straight edges.** Each face here is flat between its grid samples, as Manim's are with
+`should_make_jagged=True`; by default Manim bends a face's edges along the function
+(`VMobject.apply_function` with `pre_function_handle_to_anchor_scale_factor`), so the two
+differ where a face is large against the surface's curvature, less as `resolution` rises
+(the coverage row names it). `surface_piece_config` is unused by the release.
 
 `ParametricSurface` (root I1's name) takes the same keywords with the defaults that draw what
 it draws: `color` (BLUE), no checkerboard, no stroke, the node's opacity left as it is.
-`Surface` takes Manim's signature and defaults; its `color` is not drawn, as Manim's faces take
-`fill_color` (`VMobject.__init__` sets the fill from `fill_color` after `color`).
-`should_make_jagged` and `pre_function_handle_to_anchor_scale_factor` shape Manim's faces'
-Bezier edges, which the surface does not have, and `surface_piece_config` is unused by the
-release: they are taken and change nothing.
+`Surface` takes Manim's signature and defaults: its faces take `fill_color` (BLUE_D), and with
+`fill_color=None` the colour Manim's `VMobject.__init__` leaves, `color` (WHITE unless given).
 """
 
 from __future__ import annotations
@@ -37,8 +46,8 @@ from palladion.core.nodes import surface_counts
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import Mobject
-from palladion.mobject.values import fold, is_expr
-from palladion.theme.colors import BLUE, BLUE_D, BLUE_E, LIGHT_GREY, srgb_to_linear
+from palladion.mobject.style import draws_stroke
+from palladion.theme.colors import BLUE, BLUE_D, BLUE_E, LIGHT_GREY, WHITE, ManimColor, srgb_to_linear
 from palladion.theme.colors import color as _color
 
 
@@ -57,60 +66,56 @@ _STROKE = _Default(0.5, "Manim's default 0.5")
 
 
 def _hex(c) -> str:
-    return _color(c).to_hex()
+    """For display only: the colour's 8-bit hex."""
+    return c.to_hex()
 
 
-def _shown_colours(colours) -> str:
-    return "[" + ", ".join(f'"{_hex(c)}"' for c in colours) + "]"
-
-
-def _paint(name: str, base, fill_color, checkerboard, stroke_width):
-    """The one colour the surface is drawn in, or MANIM_FORM_UNSUPPORTED at the author's line
-    for a checkerboard of distinct colours or a stroke: what Manim draws and a surface here
-    does not, with the keywords that draw it without."""
+def _paint(name: str, fill, checkerboard, stroke_width):
+    """The one colour the surface is drawn in (`fill`, or a checkerboard's one colour), or
+    MANIM_FORM_UNSUPPORTED at the author's line for a checkerboard of distinct colours or a
+    stroke that draws: what Manim draws and a surface here does not, printing the whole call
+    that draws without them."""
     given = checkerboard.value if isinstance(checkerboard, _Default) else checkerboard
     width = stroke_width.value if isinstance(stroke_width, _Default) else stroke_width
-    reasons, fixes = [], []
-    drawn = base
+    reasons = []
+    drawn = fill
     if given is not False and given is not None:
-        colours = list(given)
-        if colours and len({_hex(c) for c in colours}) > 1:
-            shown = checkerboard if isinstance(checkerboard, _Default) else _shown_colours(colours)
+        colours = [ManimColor(c) for c in given]  # Manim's reading of each entry (`Surface.__init__`)
+        if len({tuple(c) for c in colours}) > 1:
+            shown = (checkerboard if isinstance(checkerboard, _Default)
+                     else "[" + ", ".join(f'"{_hex(c)}"' for c in colours) + "]")
             reasons.append(f"checkerboard_colors={shown!s} fills its faces in turn with {len(colours)} colours "
                            "(Manim's checkerboard), and a surface here is drawn in one colour")
-            fixes.append("checkerboard_colors=False")
-            if fill_color is None or _hex(fill_color) != _hex(colours[0]):
-                fixes.append(f'fill_color="{_hex(colours[0])}"')
+            drawn = colours[0]  # the first face's: the fill the refusal names
         elif colours:
             drawn = colours[0]  # Manim fills every face with it, over fill_color
-    width = fold(width)
-    if is_expr(width) or width != 0:
+    if draws_stroke(width):
         reasons.append(f"stroke_width={stroke_width!r} outlines each of its faces (Manim's mesh lines), which is not "
                        "drawn here")
-        fixes.append("stroke_width=0")
     if reasons:
         file, line = call_site()
-        add = ", ".join(fixes)
-        raise DiagnosticError("MANIM_FORM_UNSUPPORTED", f"{name}(...): {'; '.join(reasons)}. Write `{add}` in the call, "
-                              f"as in `{name}(f, {add})` with f its function, to draw its faces in one colour "
-                              "without outlines.", file, line)
+        whole = f'{name}(f, checkerboard_colors=False, fill_color="{_hex(drawn)}", stroke_width=0)'
+        raise DiagnosticError("MANIM_FORM_UNSUPPORTED", f"{name}(...): {'; '.join(reasons)}. Write it as `{whole}` "
+                              "(f its function, its other arguments as they are), which draws its faces in that one "
+                              "colour without outlines.", file, line)
     return drawn
 
 
 class ParametricSurface(Mobject):
     _TYPE = "ParametricSurface"
+    _DOUBLE_SIDED = False  # the node's default: one side, the side d/du x d/dv points to
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=BLUE, fill_color=None,
                  fill_opacity=None, checkerboard_colors=False, stroke_color=None, stroke_width=0,
                  metalness: float = 0.0, roughness: float = 0.5, key: str | None = None):
         name = type(self).__name__
         nu, nv = surface_counts(resolution, 1, "resolution", written=f"{name}(..., resolution={resolution!r})")
-        drawn = _paint(name, color if fill_color is None else fill_color, fill_color, checkerboard_colors,
-                       stroke_width)
+        drawn = _paint(name, _color(color if fill_color is None else fill_color), checkerboard_colors, stroke_width)
         self.u_range, self.v_range, self.resolution = u_range, v_range, resolution
+        self._manim_faces = nu * nv  # Manim's members: a gradient across them is refused (style.py)
         node = _SurfaceNode(fn, u_range=u_range, v_range=v_range, samples=(nu + 1, nv + 1), key=key,
-                            type_name=self._TYPE)
-        node.base_color = srgb_to_linear(_color(drawn))
+                            type_name=self._TYPE, double_sided=self._DOUBLE_SIDED)
+        node.base_color = srgb_to_linear(drawn)
         node.metalness = metalness
         node.roughness = roughness
         super().__init__(node)
@@ -125,6 +130,7 @@ class Surface(ParametricSurface):
     module's docstring says what is drawn and what is refused."""
 
     _TYPE = "Surface"
+    _DOUBLE_SIDED = True  # Manim's Cairo camera fills a face whatever its winding
 
     def __init__(self, func, u_range=(0, 1), v_range=(0, 1), resolution=32, surface_piece_config=None,
                  fill_color=BLUE_D, fill_opacity: float = 1.0, checkerboard_colors=_CHECKERBOARD,
@@ -138,10 +144,12 @@ class Surface(ParametricSurface):
         self.pre_function_handle_to_anchor_scale_factor = pre_function_handle_to_anchor_scale_factor
         self.checkerboard_colors = (checkerboard_colors.value if isinstance(checkerboard_colors, _Default)
                                     else checkerboard_colors)
-        super().__init__(func, u_range=u_range, v_range=v_range, resolution=resolution, color=BLUE_D,
-                         fill_color=fill_color, fill_opacity=fill_opacity, checkerboard_colors=checkerboard_colors,
-                         stroke_color=stroke_color, stroke_width=stroke_width, metalness=metalness,
-                         roughness=roughness, key=key)
+        # Manim's VMobject.__init__: the fill is fill_color where given, else the colour the
+        # mobject has (`color`, WHITE by default)
+        super().__init__(func, u_range=u_range, v_range=v_range, resolution=resolution,
+                         color=WHITE if color is None else color, fill_color=fill_color, fill_opacity=fill_opacity,
+                         checkerboard_colors=checkerboard_colors, stroke_color=stroke_color,
+                         stroke_width=stroke_width, metalness=metalness, roughness=roughness, key=key)
         if z_index:
             self.z_index = z_index
 
