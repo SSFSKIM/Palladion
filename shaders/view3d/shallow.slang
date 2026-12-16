@@ -8,9 +8,9 @@
 // Never run the opaque end twice: it too may claim an edge record.
 // A queued pixel gets defined placeholders (also on a condemned attempt)
 // until its one tail group writes the final values.
-bool deferred(int2 p, uint s) {
-    uint pixel = uint(p.y) * gRes.width + uint(p.x);
-    uint pixels = gRes.width * gScene.step[0].size.y;
+bool deferred(int2 p, uint s, uint width) {
+    uint pixel = uint(p.y) * width + uint(p.x);
+    uint pixels = width * gScene.step[0].size.y;
     uint head = gRes.heads[pixel];
     uint work = tailClass(gRes.heads[pixels + pixel]);
     if (work == 0) return false;
@@ -32,23 +32,42 @@ bool deferred(int2 p, uint s) {
 groupshared uint groupWords[8 * 20];
 #include "resolve_store.slang"
 
-[shader("compute")]
-[numthreads(32, 1, 1)]
-void csResolve(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+void resolveGroup(uint2 gid, uint lane, uint width) {
     uint s = lane & 3u, localPixel = lane >> 2;
     int2 p = int2(gid.x * 8 + localPixel, gid.y + gRes.firstRow);
     // One ticket owner per pixel even if subgroups are partial. Every
     // thread reaches the barrier, including padding and deferred pixels.
-    bool shallow = uint(p.x) < gRes.width;
-    if (shallow) shallow = !deferred(p, s);
+    bool shallow = uint(p.x) < width;
+    if (shallow) shallow = !deferred(p, s, width);
     uint front = kNoDraw;
     if (shallow) {
         Acc acc = emptyAcc();
         bool cut;
-        uint layers = compositeList(gRes.heads[uint(p.y) * gRes.width + uint(p.x)], s, acc, cut);
+        uint layers = compositeList(gRes.heads[uint(p.y) * width + uint(p.x)], s, acc, cut);
         if (cut) gRes.report->truncated.max(1u);
         front = finishSample(localPixel * 20, p, s, acc, layers);
     }
     GroupMemoryBarrierWithGroupSync();
     if (shallow && s == 0) finishPixel(localPixel * 20, p, front);
+}
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void csResolve(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    resolveGroup(gid.xy, lane, gRes.width);
+}
+
+// Same chunk and cost, one dispatch. Only small group limits need
+// another iteration; keep the group-word reuse barrier off the hot path.
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void csLimited(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    uint width = gScene.step[0].size.x;
+    uint stride = gScene.step[0].size.z;
+    uint rows = gRes.width - gRes.firstRow;
+    for (uint y = gid.y; y < rows; y += stride)
+        for (uint x = gid.x; x < (width + 7) / 8; x += stride) {
+            resolveGroup(uint2(x, y), lane, width);
+            GroupMemoryBarrierWithGroupSync();
+        }
 }
