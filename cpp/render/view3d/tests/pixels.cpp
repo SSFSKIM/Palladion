@@ -63,6 +63,8 @@ struct Result : frame::CpuFrame {
   U attempts = 0, fitted = 0, views = 0;
   bool paired_limit = false;
   A retained_nodes = 0, view_nodes = 0, peak_nodes = 0, tail_tickets = 0;
+  A short_tickets = 0;
+  std::array<A, 8> tail32{};
   A initial_bytes = 0, charge = 0;
   A pages = 0, active_pages = 0;
   U readmissions = 0, early_mask = 0;
@@ -288,10 +290,11 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
     EXPECT_EQ(checked, 1u);
   }
   for (const auto& j : u.judged) {
-    const U report[26] = {0, 8, 0, 0, 0, 16, 0, 0, 0, 0};
+    const U report[34] = {0, 8, 0, 0, 0, 16, 0, 0, 0, 0};
     auto b = trace.bytes(rec, j.readbacks.at(0));
-    ASSERT_EQ(b.size(), sizeof report);
-    std::memcpy(b.data(), report, sizeof report);
+    const bool paired = instance.works[j.work].nodes.front()->kind->id == trial::paired;
+    ASSERT_EQ(b.size(), sizeof(U) * (paired ? 34 : 26));
+    std::memcpy(b.data(), report, b.size());
   }
 }
 
@@ -565,9 +568,14 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
       for (const auto& j : u.judged) {
         if (j.segment != k) continue;
         auto bytes = rec->readback(j.readbacks.front());
-        if (bytes.size() != sizeof(U) * 26) continue;
-        U words[26];
-        std::memcpy(words, bytes.data(), sizeof words);
+        const bool paired = inst.works[j.work].nodes.front()->kind->id == trial::paired;
+        if (bytes.size() != sizeof(U) * (paired ? 34 : 26)) continue;
+        U words[34]{};
+        std::memcpy(words, bytes.data(), bytes.size());
+        if (paired) {
+          result.short_tickets += words[10] / 2;
+          for (U i = 0; i < result.tail32.size(); ++i) result.tail32[i] += words[26 + i];
+        }
         const auto n = A(words[0]) / 8;
         if (inst.works[j.work].nodes.front()->kind->id == trial::source) result.retained_nodes += n;
         else {
@@ -1557,7 +1565,7 @@ void check_ties(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   const ResourceFn res = [&](const ir::Hash&) { return std::span<const std::uint8_t>(shot.mesh); };
   TestStore cache(d);
   ShapeCache shapes;
-  for (U behind : {1u, 48u}) {
+  for (U behind : {1u, 7u, 8u, 14u, 15u, 30u, 31u, 48u}) {
     scene::DescriptionBuilder b;
     b.view(*shot.frame->view);
     auto draw = shot.frame->scene3->draws.front();
@@ -1592,7 +1600,7 @@ void check_ties(gpu::Device& d, gpu::trace::TraceDevice* trace) {
                                       Arithmetic::Pinned, false, false,
                                       {.enabled = true, .requested = true, .group_limit = 16, .share = true}));
     EXPECT_EQ(fresh.work.view_draws - shared.work.view_draws, (steps - 1) * (behind + 1));
-    if (behind > 8) {
+    if (behind == 15 || behind == 48) {
       Result retry;
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, source, res, cache, shapes, {}, retry, Fold::Whole,
                                         Arithmetic::Pinned, false, false,
@@ -1606,8 +1614,14 @@ void check_ties(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     const U i = (height / 2) * width + width / 2;
     EXPECT_EQ(shared.entity[i], 72u);
     // Opening: (.5,.75,.75), six steps (0,.5,.5), one reveal (r,0,.5).
-    // r=.25 for one red; .5 after the half round for 48.
-    EXPECT_EQ(shared.linear[i*4], std::bit_cast<U>(behind == 1 ? .09375f : .125f));
+    // The half round erases the residual once behind >= 12.
+    const float red = behind >= 12 ? .5f : .5f - .5f / float(1u << behind);
+    EXPECT_EQ(shared.linear[i*4], std::bit_cast<U>((.5f + red) / steps));
+    if (behind >= 8 && behind <= 30) {
+      EXPECT_GT(shared.short_tickets, 0u);
+      EXPECT_EQ(shared.tail32[0], shared.short_tickets);
+      EXPECT_GT(shared.tail32[7], 0u) << "no full-mask stack";
+    }
     EXPECT_EQ(shared.linear[i*4+1], std::bit_cast<U>(.46875f));
     EXPECT_EQ(shared.linear[i*4+2], std::bit_cast<U>(.53125f));
   }
@@ -1703,6 +1717,21 @@ void check_shared(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       ASSERT_NO_FATAL_FAILURE(exact(fresh, fitted));
       ASSERT_EQ(fitted.retained_nodes, observed.retained_nodes);
       ASSERT_EQ(fitted.view_nodes, observed.view_nodes);
+      if (share) {
+        // Compare on the same geometric lists: independent of any differences
+        // in culling or queue membership between the two raster strategies.
+        const auto [tickets, raw, visits, serial, pairs, barriers, syncs, dense] = fitted.tail32;
+        std::cout << "tail32 tickets=" << tickets << " dense=" << dense << " fold=" << raw << "/" << visits
+                  << " compare=" << serial << "/" << pairs << " group-sync=" << barriers << "/" << syncs << "\n";
+        ASSERT_GT(tickets, 0u);
+        EXPECT_EQ(tickets, fitted.short_tickets);
+        EXPECT_GT(visits, 0u);
+        EXPECT_GT(pairs, 0u);
+        EXPECT_GT(syncs, 0u);
+        EXPECT_LT(visits, raw);
+        EXPECT_LT(pairs, serial);
+        EXPECT_LT(syncs, barriers);
+      }
       std::cout << "fitted recycle=" << recycle << " shared=" << share << " base=" << fitted.retained_nodes
                 << " nodes=" << fitted.view_nodes << " peak=" << fitted.peak_nodes << " tails=" << fitted.tail_tickets
                 << " reservation=" << fitted.initial_bytes << " stream=" << fitted.work.view_stream_bytes << "\n";

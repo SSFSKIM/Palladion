@@ -42,6 +42,26 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (count == 0) return;
     if (lane == 0) groupWords[0] = head;
     uint extent = tailExtent(count);
+#if defined(VIEW_PAIRED) && TAIL_LIMIT == 32
+    if (lane == 0) {
+        uint full = 1;
+        for (uint i = 0; i < count; ++i)
+            if ((nodeAt(groupWords[i])[7] & 15u) != 15u) full = 0;
+        uint stages = extent == 32 ? 15u : 10u;
+        uint pairs = 2 * extent * stages;
+        uint barriers = 8 + 4 * stages;
+        Atomic<uint>* stats = (Atomic<uint>*)gRes.report + 22;
+        stats[0].add(1u);
+        stats[1].add(4 * count);
+        stats[2].add(4 * count);
+        stats[3].add(pairs);
+        stats[4].add(pairs);
+        stats[5].add(barriers);
+        stats[6].add(barriers);
+        stats[7].add(full);
+    }
+    GroupMemoryBarrierWithGroupSync();
+#endif
     for (uint i = lane; i < extent; i += 32) {
         if (i < count) tailDepths(i, start);
         else groupWords[i] = 0;

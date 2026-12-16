@@ -78,6 +78,11 @@ struct Report {
   std::array<gpu::BumpCounterWords, 4> queues;
 };
 static_assert(sizeof(Report) == 104 && offsetof(Report, queues) == 40);
+struct TrialReport {
+  Report pools;
+  std::array<U, 8> tail32;
+};
+static_assert(sizeof(TrialReport) == 136);
 struct alignas(16) TailArgs {
   Bytes queues, args;
   tail::Counts quantum;
@@ -324,7 +329,10 @@ void prepare_step(const CpuContext& c) {
     std::memcpy(c.stream[slot].data(), data.data(), data.size_bytes());
     written += data.size_bytes();
   };
-  put(Initial, std::span(&report, 1));
+  if (paired) {
+    TrialReport measured{report, {}};
+    put(Initial, std::span(&measured, 1));
+  } else put(Initial, std::span(&report, 1));
   // N2 keeps both capacities in bump headers, freeing size.z. Only
   // the strided entry reads it; ordinary step records stay byte-identical.
   const auto& step = v.steps[k];
@@ -392,7 +400,7 @@ void record(RecordContext& c, bool requested) {
       else c.list.fill(c.pass, 0, capture ? c.sizes.output_bytes[0][0] : c.sizes.slots[Heads], 0);
       return;
     case InitCounters:
-    case ReportPools: c.list.copy(c.pass, 0, 0, sizeof(Report)); return;
+    case ReportPools: c.list.copy(c.pass, 0, 0, c.sizes.slots[Initial]); return;
   }
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
@@ -560,6 +568,7 @@ void setup_pair(Executable& x, bool capture) {
       s.counts = {{"pixels", pixels, c.width}, {"transparent", 0, std::nullopt}};
     } else {
       s.slots[Draws] += sizeof(StepUniforms);
+      s.slots[Initial] = s.slots[Counters] = s.slots[Slot::Readback] = sizeof(TrialReport);
     }
     if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit)
       s.error = "static pair needs contiguous streams";
