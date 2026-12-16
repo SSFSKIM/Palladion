@@ -135,7 +135,7 @@ def _refuse_expression_channels(value) -> None:
         "a ManimColor (and what builds one: rgb_to_color, interpolate_color, ...) holds numbers, and this one was "
         "given channels that are expressions. A colour that follows a value is its three sRGB channels in [0, 1] "
         "given where the colour goes: `set_fill(color=(r, g, b))`, `set_stroke(color=(r, g, b))`, "
-        "`set_color((r, g, b))`, or `color=(r, g, b)` at construction", file, line)
+        "`set_color((r, g, b))`, or `color=(r, g, b)` at construction.", file, line)
 
 
 def _constants_as_numbers(value):

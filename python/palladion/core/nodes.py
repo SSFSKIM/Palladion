@@ -13,10 +13,12 @@ Python callable is never stored: trace it into an Expr, or sample it at build ti
 
 from __future__ import annotations
 
+import decimal
 import functools
 import inspect
 import itertools
 import math
+import numbers
 import operator
 import re
 from collections.abc import Callable, Mapping
@@ -29,6 +31,7 @@ from palladion.core.properties import UNSET
 from palladion.core.timing import site_of
 from palladion.expr import Expr, call_site, lift, param, read, trace
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 
 P = fb.PropertyId
 
@@ -898,7 +901,45 @@ class TextStyle:
     italic: bool = False
     # A Text's distance from one line's baseline to the next, in em; None sets the lines at
     # the face's own gap and writes nothing, so the package is the bytes it was without it.
+    # The package and a measure request take it through `line_gap_em`.
     line_gap: float | None = None
+
+
+def line_gap_em(gap):
+    """`TextStyle.line_gap` as the package and a measure request take it: None for unset and
+    for a zero of any kind (the face's own gap, so the bytes are a text's without one); a
+    float for a real number (Python's, NumPy's, a `Fraction` or a `Decimal`, a 0-d array's,
+    a constant expression's); an expression that varies as it is, refused where it is read
+    as a number. A gap that is no real number (a Boolean, a Boolean expression, a complex
+    number, a string, anything else) is refused by name: a Boolean's 1 or 0 is no distance."""
+    if gap is None:
+        return None
+    v, seen = gap, set()
+    while isinstance(v, np.ndarray) and v.ndim == 0 and id(v) not in seen:  # a 0-d array: what it holds
+        seen.add(id(v))
+        v = v.item()
+    if isinstance(v, Expr):
+        if v.type == fb.ExprType.F64:
+            if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
+                return v
+            v = float(v)
+            return v if v != 0 else None
+        what = f"a {'Boolean' if v.type == fb.ExprType.Bool else 'tuple'} expression ({v._shown()})"
+    elif isinstance(v, (numbers.Real, decimal.Decimal)) and not isinstance(v, (bool, np.bool_)):
+        v = float(v)
+        return v if v != 0 else None
+    else:
+        what = "a Boolean" if isinstance(v, (bool, np.bool_)) else f"a {type(v).__name__}"
+    file, line = call_site()
+    raise LineGapRefused(
+        "TYPESET_INVALID",
+        f"TextStyle(line_gap={gap!r}) is {what}, and a line gap is a distance in em from one baseline to the "
+        "next: give `line_gap` a real number (None, or 0, for the face's own gap).", file, line)
+
+
+class LineGapRefused(DiagnosticError, TypeError):
+    """A `TextStyle.line_gap` that is no number (`line_gap_em`): TYPESET_INVALID, as the build
+    refuses a negative one, and a TypeError as the refusal of a value of the wrong kind."""
 
 
 class Text(_Shape):

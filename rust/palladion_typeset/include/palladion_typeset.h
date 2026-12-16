@@ -183,6 +183,8 @@ extern "C" {
  *      design, with its bold and italic) and text inside equations (\text and its kin)
  *      is set in it; PldTsContent.ink is exact (version 2 bounded control points, so its
  *      box could be larger than the ink). Every version-2 type is unchanged. */
+/* The one place the version is written: the Rust library reads it from this line as it compiles
+   (ffi.rs, ABI_VERSION), so a new version is this number and its entry above. */
 #define PLD_TS_ABI_VERSION 7u
 
 /* "No index": a root's parent, an unattributed item's node and source range. */

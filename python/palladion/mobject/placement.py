@@ -571,7 +571,8 @@ class Placement:
         if matrix.dtype == object:
             matrix = np.vectorize(fold, otypes=[object])(matrix)
             if any(is_expr(v) for v in matrix.reshape(-1)):
-                _expression_carriers(self, "apply_matrix", "a matrix of expressions")
+                _expression_carriers(self, "apply_matrix", "a matrix of expressions",
+                                     [v for v in matrix.reshape(-1) if is_expr(v)])
                 full_matrix = full_matrix.astype(object)
             else:
                 matrix = matrix.astype(float)
@@ -1080,9 +1081,10 @@ def _numbers(p, what: str) -> np.ndarray:
     return np.array([constant(c, what) for c in p])
 
 
-_EXPRESSION_PATH = ("build the path from expressions on an expression path, constructed with "
-                    "`expression_points=True` (or a class whose `expression_points` is True), where scale, stretch "
-                    "and apply_matrix take expressions; or animate the change on the timeline")
+# The forms a path of numbers given an expression takes (`VMobject._refuse_constant`).
+_EXPRESSION_PATH = ("build the path from expressions on an expression path, constructed with `expression_points=True` "
+                    "(or a class whose `expression_points` is True), where scale, stretch and apply_matrix take "
+                    "expressions; or animate the change on the timeline")
 
 
 def _refuse_animated(v) -> None:
@@ -1093,30 +1095,71 @@ def _refuse_animated(v) -> None:
         call.refuse(call.unserved)
 
 
-def _linear_number(v, what: str) -> float:
-    """A factor or an angle of a base edit that must be a number: an expression there
-    makes the points vary, which only an expression path (AD6) holds."""
+def _linear_number(v, what: str, *, animated: bool = False) -> float:
+    """A factor or an angle of an edit that must be a number: an expression there makes the
+    points vary, which only an expression path (AD6) holds, and not under `.animate` (`animated`),
+    whose turn is a number on any path. Refused at the author's line, naming a number."""
     v = fold(v)
     if isinstance(v, (int, float, np.integer, np.floating)):
         return float(v)
     if is_expr(v):
         if _IN_CALL:
             _refuse_animated(v)
-        raise TypeError(f"{what} by an expression ({v._shown()}) makes the points vary: {_EXPRESSION_PATH}")
+        # An expression path takes a value of the scene (`_turn_by_expression`, `_linear_factor`); what
+        # reaches here is one it takes nowhere: a traced function's parameter or a loop's state, a value
+        # in a stepped bake's call, which records numbers, or a turn under `.animate`.
+        file, line = X.call_site()
+        if v.has_param or v.has_loop:
+            raise ExpressionEditRefused(
+                "MANIM_FORM_UNSUPPORTED",
+                f"{what} by an expression of a traced function's parameter or a loop's state ({v._shown()}): an edit "
+                f"of a mobject takes a number there, on any path. Give the {what} a number.", file, line)
+        if _IN_CALL and CALL.get() is not None:
+            raise ExpressionEditRefused(
+                "MANIM_FORM_UNSUPPORTED",
+                f"{what} by an expression ({v._shown()}) in an updater the bake runs: the bake records numbers each "
+                f"frame, and the call's reads give the frame's numbers. Give the {what} a number.", file, line)
+        if animated:
+            raise ExpressionEditRefused(
+                "MANIM_FORM_UNSUPPORTED",
+                f"`.animate.{what}` by an expression ({v._shown()}): under `.animate` a {what} is by a number, on "
+                f"any path. Give the {what} a number.{_tracker_number([v], what)}", file, line)
+        raise ExpressionEditRefused(
+            "MANIM_FORM_UNSUPPORTED",
+            f"{what} by an expression ({v._shown()}) makes the points vary: make the path an expression path when "
+            f"it is made (`expression_points=True`), whose {what} takes expressions, or give the {what} a "
+            f"number.{_tracker_number([v], what)}", file, line)
     raise TypeError(f"{what}: a number, not {type(v).__name__}")
 
 
 class ExpressionEditRefused(DiagnosticError, TypeError):
-    """An edit by an expression of a path whose points are numbers (`_expression_carriers`):
-    MANIM_FORM_UNSUPPORTED, and a TypeError as the refusal of a value of the wrong kind."""
+    """An edit by an expression that its path or its form takes only as a number
+    (`_expression_carriers`, `_linear_number`): MANIM_FORM_UNSUPPORTED, and a TypeError as the
+    refusal of a value of the wrong kind."""
 
 
-def _reads_tracker(v) -> bool:
-    """Whether expression `v` reads a value tracker's value (a Read leaf of a core `Tracker`)."""
+def _reads_tracker(values) -> bool:
+    """Whether `tracker.base` in place of each `tracker.get_value()` in the expressions
+    `values` gives numbers: every leaf of each that is not a constant is a read of a value
+    tracker's value (a Read leaf of a core `Tracker`'s `Value` property, what `get_value()`
+    reads), and every tracker read starts from a number (its base). A leaf of time, a runtime
+    input, another node's state or another property of a tracker (its opacity) stays an
+    expression after the substitution, and so does a tracker's base that varies: an edit by
+    either is refused again."""
     from palladion.core import Tracker
+    from palladion.ir.schema_fb import PropertyId
 
-    return any(leaf.op == X.Op.Read and isinstance(getattr(leaf.owner, "node", None), Tracker)
-               for leaf in X.leaves(v))
+    trackers = []
+    for v in values:
+        for leaf in X.leaves(v):
+            if leaf.op == X.Op.Const:
+                continue
+            target = leaf.owner if leaf.op == X.Op.Read else None
+            if not (isinstance(getattr(target, "node", None), Tracker) and target.channel == "property"
+                    and target.property == PropertyId.Value):
+                return False
+            trackers.append(target.node)
+    return bool(trackers) and all(not is_expr(fold(c)) for t in trackers for c in t.base("value"))
 
 
 def _about_centre(about_point, about_edge) -> bool:
@@ -1149,32 +1192,58 @@ def _sized_where_made(m, what: str) -> str:
             f"{made} for `set(width=w)`, and `radius=k * r` for `scale(k)` of radius `r`.")
 
 
-def _expression_carriers(handle, what: str, by, *, centred: bool = False) -> None:
+def _tracker_number(values, what: str) -> str:
+    """The sentence naming the number each tracker the expressions `values` read holds now,
+    where that substitution gives numbers (`_reads_tracker`); else nothing."""
+    if not _reads_tracker(values):
+        return ""
+    where = "matrix" if what == "apply_matrix" else what
+    return (" For the number each tracker holds when this line runs (what Manim's `get_value()` gives here), write "
+            f"`tracker.base` in place of each `tracker.get_value()` in the {where}.")
+
+
+def _expression_carriers(handle, what: str, by, reads=(), *, centred: bool = False) -> None:
     """Refuses, before anything changes, an edit by an expression of a family whose points
     are not all an expression path's (AD6: the node class is chosen at construction),
     naming the forms that build. `by` is what the edit is by: words, or the expression
-    (shown bounded, on refusal only). `centred`: the edit is about the handle's own centre
-    (a scale's `_about_centre`), where a lone plain Dot or Circle takes the size as its radius."""
+    (shown bounded, on refusal only); `reads`, where `by` is words, the expressions they
+    stand for. `centred`: the edit is about the handle's own centre (a scale's
+    `_about_centre`), where a lone plain Dot or Circle takes the size as its radius."""
+    from .vmobject import VMobject
+
     carriers = handle._carriers()
-    for m in carriers:
-        if not getattr(m, "_expression_path", False):
-            shown = f"an expression ({by._shown()})" if is_expr(by) else by
-            base = (f" For the number the tracker holds when this line runs (what Manim's `get_value()` gives "
-                    f"here), {what} by `tracker.base`." if is_expr(by) and _reads_tracker(by) else "")
-            if _made_as_expression_path(m):
-                form = (f"a constant path, chosen when it was made. For a {what} that follows the value, make it an "
-                        f"expression path when it is made, `{type(m).__name__}(..., expression_points=True)`, whose "
-                        f"{what} takes expressions; or animate the {what} on the timeline (`mob.animate.{what}(...)`).")
-            else:
-                form = (f"a {type(m).__name__} is not made as an expression path (it takes no `expression_points`), "
-                        f"so it takes a {what} by numbers only: give the {what} numbers, or animate it on the "
-                        f"timeline with numbers (`mob.animate.{what}(...)`).")
-            sized = _sized_where_made(m, what) if centred and m is handle and len(carriers) == 1 else ""
-            file, line = X.call_site()
-            raise ExpressionEditRefused(
-                "MANIM_FORM_UNSUPPORTED",
-                f"{what} by {shown} makes the points of {m!r} vary, and its points are numbers: {form}{sized}{base}",
-                file, line)
+    constant = [m for m in carriers if not getattr(m, "_expression_path", False)]
+    if not constant:
+        return
+    shown = f"an expression ({by._shown()})" if is_expr(by) else by
+    base = _tracker_number([by] if is_expr(by) else list(reads), what)
+    # the timeline's form: a shear has no `.animate` form (its recorder takes no off-diagonal matrix)
+    timeline = "`ApplyMatrix(matrix, mob)`" if what == "apply_matrix" else f"`mob.animate.{what}(...)`"
+    one = len(constant) == 1
+    whose = ", ".join(repr(m) for m in constant[:3]) + (f" and {len(constant) - 3} more" if len(constant) > 3 else "")
+    if all(_made_as_expression_path(m) for m in constant):
+        # every one of them can be made an expression path: each class is named, so the whole family follows
+        made = ", ".join(f"`{n}(..., expression_points=True)`" for n in dict.fromkeys(type(m).__name__
+                                                                                     for m in constant))
+        form = (f"{'a constant path' if one else 'constant paths'}, chosen when made. For a {what} that follows "
+                f"the value, make {'it an expression path' if one else 'each an expression path'} when it is made, "
+                f"{made}, whose {what} takes expressions; or apply the {what} on the timeline with numbers "
+                f"({timeline}).")
+    else:
+        # one that cannot (a typeset, placed by its node's transform) leaves numbers only, and such a node holds a
+        # turn and a scale (`frame._decompose`), never a shear
+        m = next(m for m in constant if not _made_as_expression_path(m))
+        held = (", a matrix that turns and scales it (its node's transform holds no shear)"
+                if what == "apply_matrix" and any(not isinstance(c, VMobject) for c in constant) else "")
+        form = (f"a {type(m).__name__} is not made as an expression path (it takes no `expression_points`), so "
+                f"{'it takes' if one else 'the edit takes'} a {what} by numbers only: give the {what} numbers{held}, "
+                f"or apply it on the timeline with numbers ({timeline}).")
+    sized = _sized_where_made(handle, what) if centred and len(carriers) == 1 and carriers[0] is handle else ""
+    file, line = X.call_site()
+    raise ExpressionEditRefused(
+        "MANIM_FORM_UNSUPPORTED",
+        f"{what} by {shown} makes the points of {whose} vary, and {'its' if one else 'their'} points are numbers: "
+        f"{form}{sized}{base}", file, line)
 
 
 def _made_as_expression_path(m) -> bool:
