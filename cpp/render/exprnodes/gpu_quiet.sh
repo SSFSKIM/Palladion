@@ -22,7 +22,9 @@
 # Every read is logged in full, one item per line, `gpu-quiet before:` or `gpu-quiet after:`, mark.sh's line with it.
 # Outcomes: quiet, exit 0. BEFORE refused, exit 75 with `refused: gpu-quiet before: R<n>: <what was found>` (nothing is
 # measured). AFTER refused (R1 or R2), exit 1 with `refused: gpu-quiet after: R<n>: <what was found>`, and with
-# --artifacts the lines written to <dir>/REFUSED: pld-exprnodes-refit refuses that directory by name, no fit reads it.
+# --artifacts the lines written to <dir>/REFUSED: pld-exprnodes-refit refuses that directory by name, no fit reads it;
+# where REFUSED will not write, the directory's files are removed. On macOS an executable scan that failed (no lsof, or
+# no p/n records at all) refuses as R1, "the process table did not read"; one that omits a process leaves it its ps name.
 # The script test's stubs: $GQ_IOREG, $GQ_PS, $GQ_LSOF, $GQ_MARK, $GQ_NVSMI (commands), $GQ_OS (uname -s), $GQ_NVDEV (the device
 # node, /dev/nvidia0), $GQ_EXE (Linux: prints a pid's executable). The job's own process is $GQ_JOB (default: this
 # script's parent); the gap between samples is $GQ_SAMPLE_GAP seconds (default 0.5).
@@ -53,6 +55,7 @@ mkdir -p "$state"
 p="gpu-quiet $phase:"
 log() { echo "$p $*"; }
 found=()  # "R<n>: <what>"
+scan_failed=
 exe_of() { if [[ -n ${GQ_EXE-} ]]; then "$GQ_EXE" "$1"; else readlink "/proc/$1/exe" 2> /dev/null || true; fi; }
 
 log "mark $("$mark_cmd" 2> /dev/null || echo 'mark.sh unreadable')"
@@ -89,8 +92,23 @@ fi
 if [[ $os == Darwin ]]; then
   # ps's comm is argv[0] (relative or altered where the launcher set it so, or "(name)" where the arguments do not
   # read): the executable is the first txt name lsof gives the pid, comm (its parentheses dropped) where lsof has none.
-  "$lsof_cmd" -d txt -Fpn 2> /dev/null | awk '/^p/ { pid = substr($0, 2); next }
-    /^n/ && pid != "" && !(pid in seen) { seen[pid] = 1; print pid " " substr($0, 2) }' > "$state/exe.$phase" || true
+  # A scan that failed (no lsof, or one that gave no p/n records at all) leaves R1 and R2 unknown: refused as R1 below.
+  # lsof exits 1 on a scan with omissions (a process it cannot read keeps its ps name); that is no failure.
+  lsof_rc=0
+  if command -v "$lsof_cmd" > /dev/null; then
+    "$lsof_cmd" -d txt -Fpn > "$state/lsof.$phase" 2> /dev/null || lsof_rc=$?
+  else
+    lsof_rc=127
+    : > "$state/lsof.$phase"
+  fi
+  if ! { grep -q '^p[0-9]' "$state/lsof.$phase" && grep -q '^n' "$state/lsof.$phase"; }; then
+    scan_why="exit $lsof_rc, no p/n records"
+    (( lsof_rc == 127 )) && scan_why="not found"
+    log "the executable scan failed (lsof: $scan_why)"
+    scan_failed="the process table did not read (lsof: $scan_why)"
+  fi
+  awk '/^p/ { pid = substr($0, 2); next }
+    /^n/ && pid != "" && !(pid in seen) { seen[pid] = 1; print pid " " substr($0, 2) }' "$state/lsof.$phase" > "$state/exe.$phase"
   "$ps_cmd" -axo pid=,ppid=,comm= 2> /dev/null | awk -v exes="$state/exe.$phase" '
     BEGIN { while ((getline line < exes) > 0) { q = line; sub(/ .*/, "", q); e = line; sub(/^[0-9]+ /, "", e); x[q] = e } }
     { pid = $1; ppid = $2; c = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+/, "", c)
@@ -152,6 +170,8 @@ done < <(awk -v self=$$ -v job="$job" -v daemons="$own_daemons" '
 if (( ! table_read )); then
   log "the process table holds no pid $$ (this script's)"
   found=("R1: the process table did not read" ${found[@]+"${found[@]}"})
+elif [[ -n $scan_failed ]]; then
+  found=("R1: $scan_failed" ${found[@]+"${found[@]}"})
 fi
 
 # Linux's R3: the NVIDIA device's compute apps, the job's own (its daemon, its processes) excepted.
@@ -193,7 +213,15 @@ fi
 for f in "${found[@]}"; do echo "refused: gpu-quiet $phase: $f"; done
 if [[ $phase == before ]]; then exit 75; fi
 if [[ -n $artifacts ]]; then
-  mkdir -p "$artifacts"
-  for f in "${found[@]}"; do echo "refused: gpu-quiet $phase: $f"; done > "$artifacts/REFUSED"
+  # The measurement is void. A REFUSED that will not write (a full disk) must leave nothing a refit can fit: every file
+  # of the directory is removed.
+  if mkdir -p "$artifacts" 2> /dev/null &&
+     { for f in "${found[@]}"; do echo "refused: gpu-quiet $phase: $f"; done; } 2> /dev/null > "$artifacts/REFUSED"; then
+    :
+  elif rm -f "$artifacts"/* 2> /dev/null && [[ -z $(ls -A "$artifacts" 2> /dev/null) ]]; then
+    echo "gpu-quiet $phase: REFUSED did not write: the artifacts were removed"
+  else
+    echo "gpu-quiet $phase: REFUSED did not write and the artifacts could not be removed: they are no measurement"
+  fi
 fi
 exit 1

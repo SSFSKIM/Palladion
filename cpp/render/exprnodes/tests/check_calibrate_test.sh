@@ -3,7 +3,8 @@
 # stand-in checkout: the real check.sh and gpu_quiet.sh beside stubs of the harness binary, the refit, the package
 # build, run_battery.sh, tools/measure, ioreg, ps and mark.sh. Shows:
 #   - a BEFORE refusal skips CalibrateStampFree and the refit, and fails the run by name;
-#   - an AFTER refusal writes REFUSED, the refit exits 3, and the run fails by name;
+#   - an AFTER refusal writes REFUSED, the refit exits 3, and the run fails by name; the battery's log ends with the
+#     refusal after a newline, or is quarantined (.refused.log) where it will not take it;
 #   - a quiet run runs CalibrateStampFree, then the refit, and exits 0;
 #   - a failed validated cover skips everything after it;
 #   - a measure lock not taken (tools/measure's 75) fails the run by name, never a 75 the gate could read as a skip.
@@ -50,12 +51,13 @@ for c in ${GTEST_FILTER//:/ }; do
   if [[ $c == Check.CalibrateStampFree ]]; then
     : > "$PLD_EXPRNODES_ARTIFACT_DIR/calibrate-expr-tape.evaluate.txt"
     [[ -e $T/render_mid_run ]] && echo "900 1 /elsewhere/build/release/bin/palladiond" >> "$T/procs"
+    [[ -e $T/log_readonly ]] && chmod a-w "$(cat "$T/log_readonly")"
   fi
   echo "[       OK ] $c (1 ms)"
 done
 echo "[==========] 1 tests ran. (1 ms total)"'
 stub "$t/stubs/ps" 'echo "$PPID 1 /bin/bash"; cat "$T/procs"'
-stub "$t/stubs/lsof" ':'
+stub "$t/stubs/lsof" 'printf "p%s\nftxt\nn/bin/bash\n" "$PPID"'
 stub "$t/stubs/ioreg" '
 if [[ " $* " == *" -l "* ]]; then echo "    | \"IOUserClientCreator\" = \"pid 100, WindowServer\""
 else echo "  | \"PerformanceStatistics\" = {\"Device Utilization %\"=$(cat "$T/util")}"; fi'
@@ -72,7 +74,7 @@ check() {
   calls=$(cat "$t/calls" 2> /dev/null || true)
   [[ -n ${CHECK_TEST_SHOW-} ]] && printf "== %s\n%s\n-- calls\n%s\n" "$name" "$out" "$calls"; true
 }
-reset() { rm -f "$t/cover_fails" "$t/render_mid_run" "$t/lock_busy"; echo 1 > "$t/util"; }
+reset() { rm -f "$t/cover_fails" "$t/render_mid_run" "$t/lock_busy" "$t/log_readonly"; echo 1 > "$t/util"; }
 
 # Quiet: the cover, then CalibrateStampFree, then the refit; exit 0.
 reset
@@ -101,6 +103,21 @@ grep -q "^refused: gpu-quiet after: R1: a palladiond that is not the job's own, 
   "$t/out-after/calibrate-artifacts/REFUSED" || fail "after: REFUSED: $(cat "$t/out-after/calibrate-artifacts/REFUSED" 2>&1)"
 [[ $out == *"refused: gpu-quiet after (exit 1"*"its artifacts marked REFUSED"* ]] || fail "after: the run's line: $out"
 [[ $out == *"the sitting's artifacts do not refit (exit 3"* ]] || fail "after: the refit's exit: $out"
+
+# The battery's log (the measurement) ends with the refusal, after a newline.
+log=$t/out-after/n4-expr-metal-calibrate.log
+[[ $(tail -2 "$log" | head -1) == "" && $(tail -1 "$log") == "refused: gpu-quiet after: R1: a palladiond that is not the job's own, pid 900"* ]] ||
+  fail "after: the log's end: $(tail -3 "$log")"
+# One that will not take the refusal is quarantined (renamed .refused.log).
+reset
+: > "$t/render_mid_run"
+echo "$t/out-quarantine/n4-expr-metal-calibrate.log" > "$t/log_readonly"
+check quarantine 1
+[[ ! -e $t/out-quarantine/n4-expr-metal-calibrate.log && -e $t/out-quarantine/n4-expr-metal-calibrate.refused.log ]] ||
+  fail "quarantine: $(ls "$t/out-quarantine")"
+[[ $out == *"n4-expr-metal-calibrate.log could not be marked refused; quarantined as n4-expr-metal-calibrate.refused.log"* ]] ||
+  fail "quarantine: the run's line: $out"
+chmod u+w "$t/out-quarantine/n4-expr-metal-calibrate.refused.log"
 
 # A failed validated cover: nothing after it.
 reset

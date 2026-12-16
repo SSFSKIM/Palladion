@@ -167,11 +167,30 @@ quiet() {  # quiet before|after [--artifacts <dir>]
   set +e
   local own=() p
   for p in $(own_daemon); do own+=(--own-daemon "$p"); done
-  GQ_JOB=$$ cpp/render/exprnodes/gpu_quiet.sh "$phase" "$out/gpu-quiet" ${own[@]+"${own[@]}"} "$@" 2>&1 |
-    tee -a "$out/n4-expr-gpu-quiet.log"
-  local s=${PIPESTATUS[0]}
+  mkdir -p "$out/gpu-quiet"
+  GQ_JOB=$$ cpp/render/exprnodes/gpu_quiet.sh "$phase" "$out/gpu-quiet" ${own[@]+"${own[@]}"} "$@" \
+    > "$out/gpu-quiet/guard.$phase.out" 2>&1
+  local s=$?
+  cat "$out/gpu-quiet/guard.$phase.out" >> "$out/n4-expr-gpu-quiet.log"
+  cat "$out/gpu-quiet/guard.$phase.out"
   set -e
   return "$s"
+}
+# void_log <log>: after an AFTER refusal, the battery's log (the measurement) ends with the guard's refusal lines, after
+# a newline (a last line cut short never swallows them); one that will not take them is quarantined, renamed
+# <name>.refused.log (evidence, never read as a measurement), else removed.
+void_log() {
+  local log=$1
+  [[ -e $log ]] || return 0
+  if printf '\n%s\n' "$(grep '^refused: gpu-quiet after:' "$out/gpu-quiet/guard.after.out")" 2> /dev/null >> "$log"; then
+    :
+  elif mv -f "$log" "${log%.log}.refused.log" 2> /dev/null; then
+    echo "n4-expr: $(basename "$log") could not be marked refused; quarantined as $(basename "${log%.log}").refused.log"
+  elif rm -f "$log" 2> /dev/null && [[ ! -e $log ]]; then
+    echo "n4-expr: $(basename "$log") could not be marked refused or quarantined; removed"
+  else
+    echo "n4-expr: $(basename "$log") could not be marked refused, quarantined or removed: it is no measurement"
+  fi
 }
 # timed <executor> <run> <cases> <artifacts or ""> [VAR=value...]: the guard around one timed battery.
 timed() {
@@ -188,6 +207,7 @@ timed() {
   battery "$(unvalidated_bin "$executor")" "$executor" "$run" "$cases" "$@" || b=1
   quiet after ${artifacts:+--artifacts "$artifacts"} || g=$?
   if [[ $g != 0 ]]; then
+    void_log "$out/n4-expr-$executor-$run.log"
     echo "n4-expr: $executor $run: refused: gpu-quiet after (exit $g; n4-expr-gpu-quiet.log): the run is invalid${artifacts:+, its artifacts marked REFUSED}"
     return 1
   fi

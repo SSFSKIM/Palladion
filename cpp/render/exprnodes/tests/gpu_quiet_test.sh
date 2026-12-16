@@ -6,7 +6,8 @@
 # CMakeCache names Palladion, never argv, another project's tree not counted; the executable from lsof where comm is
 # relative or parenthesized; a process table without the script's pid refused as R1; R3 the median of five samples,
 # each the largest over every accelerator, a stale first sample passing, no utilization refused, R1 and R2 read after
-# the sampling; Linux's R3 from nvidia-smi's app list.
+# the sampling; Linux's R3 from nvidia-smi's app list; an executable scan that failed refused as R1 (one that omits a
+# process is no failure); a REFUSED that will not write removing the artifacts.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 guard=$here/gpu_quiet.sh
@@ -27,6 +28,9 @@ cat "$GQ_T/procs"
 S
 cat > "$t/lsof" <<'S'
 #!/usr/bin/env bash
+# $GQ_T/lsof_empty: a scan that gives no records (exit 1). Else the script's own record, then $GQ_T/exes's.
+[[ -e $GQ_T/lsof_empty ]] && exit 1
+printf 'p%s\nftxt\nn/bin/bash\n' "$PPID"
 while read -r pid exe; do printf 'p%s\nftxt\nn%s\nftxt\nn/usr/lib/dyld\n' "$pid" "$exe"; done < "$GQ_T/exes"
 S
 cat > "$t/ioreg" <<'S'
@@ -64,7 +68,7 @@ quiet_world() {
   printf '%s\n' "1 0 /sbin/launchd" "200 1 /bin/bash" "210 200 /x/build/release/bin/pld-exprnodes-check" \
     "300 1 /x/build/release/bin/palladiond" "400 1 /usr/bin/python3" > "$t/procs"
   : > "$t/exes"
-  rm -f "$t/reads" "$t/noself" "$t/nvidia0" "$t/order"
+  rm -f "$t/reads" "$t/noself" "$t/nvidia0" "$t/order" "$t/lsof_empty"
   echo 2 > "$t/util"
   printf '100 WindowServer\n101 replayd\n' > "$t/clients"
   : > "$t/apps"
@@ -133,6 +137,18 @@ run before 75 "refused: gpu-quiet before: R2: a Palladion binary is alive, pid 5
 quiet_world
 echo "507 1 (palladiond)" >> "$t/procs"
 run before 75 "refused: gpu-quiet before: R1: a palladiond that is not the job's own, pid 507 (palladiond)" --own-daemon 300
+# An executable scan that failed refuses as R1: lsof not found, or one that gave no p/n records at all; one that omits
+# a process (lsof could not read it) leaves it its ps name.
+quiet_world
+GQ_LSOF=$t/no-such-lsof run before 75 "refused: gpu-quiet before: R1: the process table did not read (lsof: not found)" --own-daemon 300
+quiet_world
+: > "$t/lsof_empty"
+run before 75 "refused: gpu-quiet before: R1: the process table did not read (lsof: exit 1, no p/n records)" --own-daemon 300
+quiet_world
+echo "508 1 /y/build/release/bin/pld-render" >> "$t/procs"
+echo "300 /x/build/release/bin/palladiond" > "$t/exes"
+run before 75 "refused: gpu-quiet before: R2: a Palladion binary is alive, pid 508 (/y/build/release/bin/pld-render)" --own-daemon 300
+[[ $out != *"process table did not read"* ]] || fail "a scan omitting a process was taken as failed: $out"
 # R3 before: the median over 5 (5 passes); each sample the largest over every accelerator; a stale first sample (C11's
 # idle mini: 71, then 0) passes, every sample logged; a median over 5 refuses though two samples are idle; no
 # utilization read refuses.
@@ -171,6 +187,16 @@ for extra in "R1|600 1 /usr/local/bin/palladiond" "R2|601 1 /w/pld_overlay2d_tes
   [[ -f $t/art/REFUSED ]] || fail "$rule after: the artifacts were not marked refused"
   grep -q "^refused: gpu-quiet after: $rule: .*pid ${line%% *} " "$t/art/REFUSED" || fail "$rule after: REFUSED: $(cat "$t/art/REFUSED")"
 done
+
+# A REFUSED that will not write (here a link into no directory) leaves no artifact: the directory's files are removed.
+quiet_world
+run before 0 "quiet" --own-daemon 300
+rm -rf "$t/art" && mkdir -p "$t/art"
+: > "$t/art/calibrate-expr-tape.evaluate.txt"
+ln -s "$t/no-such-dir/REFUSED" "$t/art/REFUSED"
+echo "602 1 /usr/local/bin/palladiond" >> "$t/procs"
+run after 1 "gpu-quiet after: REFUSED did not write: the artifacts were removed" --own-daemon 300 --artifacts "$t/art"
+[[ -z $(ls -A "$t/art") ]] || fail "artifacts left after REFUSED did not write: $(ls -A "$t/art")"
 
 # Linux: no NVIDIA device is logged and never refuses; an app list that does not read refuses; the job's own daemon's
 # app is the job's own; another app refuses.
