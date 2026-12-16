@@ -761,3 +761,15 @@ def test_a_refused_compile_leaves_nothing_behind(clock):
     refused(s)
     s.timeline = remedy
     assert s.to_wire() == first
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
+def test_a_play_no_longer_than_a_frame_shows_no_copy_and_builds(clock):
+    """The release draws a 0.025 s shift at 30 fps at its first frame only, from its copies
+    as made (`c_brief_shift`: live and held agree), as the freeze does; a frame longer, it is
+    refused."""
+    assert apart(release()["c_brief_shift"]) <= 1e-9
+    sq, dot = _next_to()
+    scene(dot, sq, clock=clock, timeline=Sequential(sq.animate(run_time=0.025).shift(C.RIGHT), Wait(1 / FPS))).to_wire()
+    sq, dot = _next_to()
+    refused(scene(dot, sq, clock=clock, timeline=Sequential(sq.animate(run_time=0.05).shift(C.RIGHT))))

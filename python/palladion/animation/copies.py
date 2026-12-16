@@ -668,6 +668,8 @@ def _differs(compiler, f, play, carried) -> str | None:
     from .updaters import _play
 
     at = compiler.member_group.get(id(play), play)
+    if not _inside(compiler, at):
+        return None  # no frame shows the play past its start, where the copies are its object as it was
     nodes = {p: n for n, p in _paths(carrier).values()}
     family = {id(x): x for n in nodes.values() for x in _subtree(n)}
     wrote = {channel(prop) for _, prop, _ in f.writes} - {None}
@@ -728,6 +730,27 @@ def _differs(compiler, f, play, carried) -> str | None:
 
 
 _CHANNEL = {"points": "place and shape", "paint": "paint"}
+
+
+def _inside(compiler, item) -> bool:
+    """Whether a frame falls inside `item`, past its start: Manim draws a play at the frames
+    of `np.arange(0, run_time, 1 / fps)` from its start (on this build's Manim clock, the
+    same), so one no longer than a frame shows only its first, at progress 0; on the default
+    clock, whether a frame of the scene's grid falls strictly inside it. True where the tree
+    does not fix its times."""
+    import math
+
+    from .schedule import _Clock, _Pt
+
+    clock = _Clock(compiler)
+    s, e = clock.time(_Pt(item, "start")), clock.time(_Pt(item, "end"))
+    if s is None or e is None:
+        return True
+    period = clock._frame()
+    if getattr(compiler, "frame_clock", "exact") == "manim":
+        return e - s > period
+    k = math.floor(s / period) + 1
+    return k * period < e
 
 
 def _restates_number(f, carrier) -> bool:
