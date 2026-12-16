@@ -1,0 +1,7 @@
+# Private validated comparison; no hardware encoder, timing, or premerge.
+[[job]]
+name = "n4-sparse-video"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/media/tests/sparse/check.sh "$PALLADION_ARTIFACTS"'
+timeout = 5

@@ -43,3 +43,6 @@ add_executable(pld-media-bench tools/pld_media_bench.cpp tests/sequence.cpp)
 target_include_directories(pld-media-bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_compile_options(pld-media-bench PRIVATE -Wall -Wextra)
 target_link_libraries(pld-media-bench PRIVATE pld_media pld_media_test_shaders)
+
+# Private, not linked into any sink.
+add_subdirectory(tests/sparse)

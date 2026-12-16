@@ -1,0 +1,14 @@
+pld_test(pld_sparse_plan_test SOURCES plan_test.cpp DEPS pld_gpu)
+
+set(oracle "${CMAKE_SOURCE_DIR}/shaders/media/convert.slang")
+set(reader "${CMAKE_CURRENT_BINARY_DIR}/reader.slang")
+add_custom_command(OUTPUT "${reader}"
+  COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${oracle}" "${reader}"
+  DEPENDS bind.py "${oracle}" VERBATIM)
+pld_gpu_shader_library(pld_sparse_video_shaders NAMESPACE palladion::sparse::sh
+  SOURCES "${reader}" "${CMAKE_CURRENT_SOURCE_DIR}/paint.slang")
+add_executable(pld-sparse-video video.cpp)
+target_compile_options(pld-sparse-video PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+target_link_libraries(pld-sparse-video PRIVATE pld_sparse_video_shaders pld_gpu_testkit pld_gpu_test_guard
+  pld_media GTest::gtest_main)
+set_target_properties(pld-sparse-video PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
