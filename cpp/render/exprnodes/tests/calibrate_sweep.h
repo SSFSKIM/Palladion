@@ -178,6 +178,7 @@ struct CalFit {
   Pass pass = Pass::Evaluate;
   std::vector<std::string> terms;
   graph::check::CostCalibration c;
+  FixedDetermination fixed;  // what fixes its `fixed` term, and whether flags' is accepted (fixed_determination)
 };
 
 /// N3's calibrate_cost per evaluator and pass over `points`; prints each fit's lines, its row and its provenance, and

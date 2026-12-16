@@ -11,7 +11,8 @@
 // measurement (a REFUSED beside the artifacts, check.sh's GPU-quiet guard, or an artifact's version-2 `refused` line):
 // nothing of it is fitted, 4 when the sitting's between-pass verdict (N3's judge_sitting, once over every point of the
 // artifacts given, pooled: the sitting is the run, and each fit takes it as CalibrationSpec::sitting) refuses it.
-// Artifacts of more than one run id are refused (2): one sitting a refit.
+// Artifacts of more than one run id are refused (2): one sitting a refit. 6 when a flags fit's fixed term is determined
+// by no small grid (fixed_determination): it is not accepted as Calibrated from the sitting.
 #include <cstdio>
 #include <filesystem>
 #include <map>
@@ -52,6 +53,7 @@ int main(int argc, char** argv) {
     }
   }
   int rc = 0;
+  bool unaccepted = false;
   // First every artifact read and its spec rebuilt, with its fit's B (which the between-pass stage does not change);
   // then the sitting's verdict once, pooled; then each fit with that verdict (CalibrationSpec::sitting).
   struct Fit {
@@ -121,7 +123,14 @@ int main(int argc, char** argv) {
     const check::CostCalibration c = check::refit_calibration(f.art, f.name, f.rebuilt);
     print_calibration_fit(f.name, f.art.points.size(), c);
     if (c.refusal.rfind("refit refused: ", 0) == 0) rc = 1;
+    const std::string suffix = f.name.substr(f.name.rfind('.') + 1);
+    const Pass pass = suffix == "flags" ? Pass::Flags : suffix == "fixup" ? Pass::Fixup : Pass::Evaluate;
+    const FixedDetermination d = fixed_determination(f.name, pass, f.art.points, c);
+    for (const std::string& l : d.lines) std::printf("%s\n", l.c_str());
+    if (!d.accepted) unaccepted = true;
   }
   if (v.refused()) rc = rc ? rc : 4;
+  // A flags fixed term no small grid determines is not accepted from the sitting (fixed_determination): exit 6.
+  if (unaccepted) rc = rc ? rc : 6;
   return rc;
 }

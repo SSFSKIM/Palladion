@@ -7,6 +7,8 @@
 // every point of its artifact. Written as the points are measured, so a fit refused at the sitting is refitted on the
 // CPU from its artifact; a Calibrated row reaches cost.cpp only from that refit.
 #pragma once
+
+#include <span>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -44,6 +46,26 @@ inline constexpr char kNoOneDispatch[] = "no one-dispatch chunk exists for this 
 /// lines, the row with each term (its raise where the single check raised it), single_forms, provenance, B with its
 /// source, and each intercept with its standard error.
 void print_calibration_fit(const std::string& fit_name, std::size_t points, const graph::check::CostCalibration& c);
+/// The small grids (64 x 2, 64 x 8, 64 x 32 in the steps design: 4, 10 and 34 units a step), whose runs are mostly fixed
+/// term: the points that keep it priced (calibrate_sweep.h).
+inline constexpr std::uint64_t kSmallGridMaxUnits = 34;
+
+/// What fixes a fit's `fixed` term (the coordinator's ruling, 2026-12-16): the tight points that determine it, each with
+/// its grid. Stage 1: the points the LP's row (before any raise and the headroom) meets within N3's kTightWithin.
+/// Where the single check raised the term: the K = 1 points whose single row (chunk_columns, as N3's single check
+/// prices it) the raised row meets within the same. Each point enters at its larger pass's target, as N3's fit enters
+/// it: median less min(its empty median, B) a bracket. Flags' fixed term is accepted as Calibrated from the sitting only
+/// where one of its determining points is a small grid (its chunk at most kSmallGridMaxUnits units); otherwise
+/// `accepted` is false and a line says so by name.
+struct FixedDetermination {
+  std::vector<std::string> lines;  // "calibrate-expr fixed <fit> ...", and "calibrate-expr unaccepted <fit> ..." where not
+  std::size_t determining = 0;     // the points named
+  std::size_t small = 0;           // of those, small grids
+  bool accepted = true;
+};
+FixedDetermination fixed_determination(const std::string& fit_name, Pass p, std::span<const graph::check::SweepPoint> points,
+                                       const graph::check::CostCalibration& c);
+
 /// The sitting's between-pass verdict (N3's judge_sitting over every point of its artifacts): its counts, each bound's
 /// verdict, and each disagreeing point with both passes and the pass it enters at.
 void print_sitting_verdict(const std::string& run_ids, std::size_t artifacts, const graph::check::SittingVerdict& v);
