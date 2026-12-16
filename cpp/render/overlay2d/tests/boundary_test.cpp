@@ -332,8 +332,11 @@ TEST(Overlay2dBoundary, Rule17ACalibratedRowsChunkRecordsExactlyItsDeclaredDispa
           continue;
         }
         ASSERT_EQ(r.error, "");
-        for (const auto& [p, n] : r.counted) EXPECT_EQ(n, 1u) << "pass " << p;
-        EXPECT_EQ(r.counted.size(), r.simple_passes.size() + r.complex_passes.size());
+        for (const std::vector<std::uint32_t>* ps : {&r.simple_passes, &r.complex_passes})
+          for (const std::uint32_t p : *ps) {
+            ASSERT_EQ(r.counted.count(p), 1u) << "pass " << p << ": not counted by N3's check";
+            EXPECT_EQ(r.counted.at(p), 1u) << "pass " << p;
+          }
         ++held;
       }
   std::printf("{\"rule17\": \"boundary\", \"lowerings_held\": %u, \"awaiting_n3_zero_cut\": %u}\n", held, awaiting);
