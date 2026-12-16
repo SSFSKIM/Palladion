@@ -72,8 +72,9 @@ inline constexpr std::uint32_t kAwakeCommits = 11;
 /// counted: each unit's run_times at RunGranularity::Pass, bracketing engine.expr_surface's works alone. With `awake`,
 /// N3's queue form: the hand-over pair before the empty pair (InstanceContext::handover_bracket), each unit's one
 /// segment submitted behind the filler, and the execution refused by name unless each unit made kAwakeCommits commits
-/// in its one measured submission and, with `require_handover`, its hand-over pair answered (RunTimes::handover_ns,
-/// reported and never fitted).
+/// in its one measured submission (by the plan's sites, and on Metal also by the completed submission's own commits,
+/// testkit commitTimes on the measured serial, the filler's apart) and, with `require_handover`, its hand-over pair
+/// answered (RunTimes::handover_ns, reported and never fitted).
 graph::check::RunExecution execute_runs(FrameSetup& f, const std::string& name,
                                         const graph::check::KeepAwake* awake = nullptr, bool require_handover = true);
 

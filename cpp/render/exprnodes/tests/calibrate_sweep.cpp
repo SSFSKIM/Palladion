@@ -13,6 +13,7 @@
 #include <set>
 
 #include "fixtures.h"
+#include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/render/exprnodes/package.h"
 
@@ -64,6 +65,10 @@ check::RunExecution execute_runs(FrameSetup& f, const std::string& name, const c
     std::lock_guard<std::mutex> g(*lock);
     (*counts)[{unit, pass}] = std::uint32_t(n);
   };
+  // On Metal the commits are read from the completed measured submission itself (testkit commitTimes), not only from
+  // the plan's sites (run_times' segment_commits): a backend that split it otherwise would show here.
+  const bool metal = awake && gpu::testkit::executor() == "metal";
+  gpu::Serial measured = 0;
   const Products got = run_frame(f, [&](const graph::Instance& in, std::uint32_t ui, const gpu::Recording& rec) {
     std::vector<std::uint32_t> recorded(in.units[ui].passes.size(), 0);
     {
@@ -79,10 +84,14 @@ check::RunExecution execute_runs(FrameSetup& f, const std::string& name, const c
       for (std::uint32_t c : t.commits) got += (got.empty() ? "" : ",") + std::to_string(c);
       x.error = name + ": expected the hand-over pair and " + std::to_string(kAwakeCommits) +
                 " commits in one measured submission, unit " + std::to_string(ui) + " made [" + got + "]";
+    } else if (metal && gpu::testkit::commitTimes(f.device, measured).size() != kAwakeCommits) {
+      x.error = name + ": the completed measured submission made " +
+                std::to_string(gpu::testkit::commitTimes(f.device, measured).size()) + " commits, not the planned " +
+                std::to_string(kAwakeCommits);
     } else if (require_handover && !t.handover_ns) {
       x.error = name + ": an unanswered hand-over pair";
     }
-  }, awake);
+  }, awake, &measured);
   if (!got.error.empty()) x.error = got.error;
   return x;
 }

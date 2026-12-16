@@ -318,8 +318,10 @@ using Waited = std::function<void(const graph::Instance&, std::uint32_t unit, co
 
 /// Instantiates, prepares, records and submits every unit of `f`, and reads back each capture.
 /// With `awake` (the calibration's queue form, N3's keep_awake.h): each unit's one segment submitted behind the
-/// unbracketed filler; a unit of more than one segment is refused, as N3's harness refuses it.
-inline Products run_frame(FrameSetup& f, const Waited& waited = {}, const graph::check::KeepAwake* awake = nullptr) {
+/// unbracketed filler; a unit of more than one segment is refused, as N3's harness refuses it. `measured`, where given,
+/// holds each unit's last (with `awake` its measured, the filler's apart) serial while `waited` runs for it.
+inline Products run_frame(FrameSetup& f, const Waited& waited = {}, const graph::check::KeepAwake* awake = nullptr,
+                          gpu::Serial* measured = nullptr) {
   // On every return, failures included: wait(last) returns before a delivery's onComplete callbacks have run, and they
   // may still hold a recording, so a test closing its device after this frame would race the delivery thread
   // ("recordings still alive", seen once on eng1). The close contract (gpu.h, Device) asks for wait(mark()) first.
@@ -394,7 +396,10 @@ inline Products run_frame(FrameSetup& f, const Waited& waited = {}, const graph:
     try {
       const gpu::Completion done = f.device.wait(last);
       if (done.outcome != gpu::Outcome::Completed) out.error = "not completed: " + done.what;
-      else if (waited) waited(*in.instance, ui, *rec);
+      else if (waited) {
+        if (measured) *measured = last;
+        waited(*in.instance, ui, *rec);
+      }
     } catch (const std::exception& x) {
       out.error = std::string("not completed: ") + x.what();
     }
