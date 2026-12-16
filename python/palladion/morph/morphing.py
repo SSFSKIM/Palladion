@@ -183,8 +183,12 @@ class Morphing(ManimAnimation):
         """The handle that draws the morph (the module's docstring): read only."""
         if self._group is None:
             self._group = Mobject(CoreGroup(type_name="Morphs"))
-            read_only(self._group, owner=self, why=_WHY)
+            read_only(self._group, owner=self, why=self._why())
         return self._group
+
+    def _why(self) -> str:
+        """Why the morph's nodes are read only (READ_ONLY_HANDLE's message)."""
+        return _WHY
 
     def _owner(self):
         """The item whose clips write the pairs' nodes: this animation, or the one that
@@ -267,7 +271,7 @@ class Morphing(ManimAnimation):
             if h is None:
                 h = Mobject(node)
                 self._marked.append(h)
-            read_only(h, owner=self._owner(), why=_WHY)
+            read_only(h, owner=self._owner(), why=self._why())
 
     def _one_band(self, replaced: list) -> None:
         """Refuses a replaced family drawn by scene objects (the root's children, or nodes
@@ -366,12 +370,17 @@ class Morphing(ManimAnimation):
         return self.mobject if side == "source" else self.target_mobject
 
     def _end_node(self, end: End):
-        """The node the bake reads for `end`: the leaf's own, or the point's."""
+        """The node the bake reads for `end`: the leaf's own, or the point's. A morph's
+        node is an end only as a `Transform`'s result (`results.Result`), held at its end
+        (the build's held endpoint, V2's), which a source stands for after it (V3's lens)."""
+        from .results import Result
+
         node = None if end.handle is None else end.handle.node
-        if node is not None and (isinstance(node, Morph) or node.type_name == "Morphs"):
+        held = isinstance(end.handle, Result)
+        if node is not None and not held and (isinstance(node, Morph) or node.type_name == "Morphs"):
             raise NotImplementedError(f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {end.handle!r} draws "
-                                      "a morph, and a morph's end cannot be one (the build's MORPH_ENDPOINT): morph "
-                                      "from that morph's target, which stands where it ends")
+                                      "a morph, and a morph's end cannot be one (the build's MORPH_ENDPOINT): "
+                                      f"{_morph_end_form(node)}")
         if not end.point and isinstance(node, CoreGroup):
             raise NotImplementedError(
                 f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {end.handle!r} draws its members' "
@@ -396,13 +405,20 @@ class Morphing(ManimAnimation):
                     k = _COMPONENTS.get(prop, 1)
                     reads = tuple(node.read(prop, c) for c in range(k))
                     setattr(ghost, prop, reads if k > 1 else reads[0])
+        hidden = self._hidden()
+        if ghost.parent is None:
+            hidden.node.add(ghost)
+        return ghost
+
+    def _hidden(self) -> Mobject:
+        """The hidden group of the nodes the bake reads that nothing else puts on the
+        scene (the points' nodes), made where needed; on screen with the morph, never
+        drawn."""
         if self._points is None:
             self._points = Mobject(CoreGroup(type_name="MorphPoints"))
             self._points.node.visible = 0.0  # never drawn: the bake reads its nodes
         self._points.node.key = child_key(self.key, "points")
-        if ghost.parent is None:
-            self._points.node.add(ghost)
-        return ghost
+        return self._points
 
     def _copy_tree(self, made: dict):
         new = super()._copy_tree(made)
@@ -668,6 +684,21 @@ class Morphing(ManimAnimation):
                             "after the morph, or give the two families the same number of members")
 
 
+def _morph_end_form(node) -> str:
+    """What to morph instead of a morph's drawn node: a `Transform`'s source, which stands
+    for its results after the play (AD15); another morph's target, which stands where it
+    ends."""
+    from palladion.mobject.handle import read_only_by, read_only_node
+
+    from .transform import Transform
+
+    h = read_only_node(node)
+    owner = None if h is None else read_only_by(h)[0]
+    if isinstance(owner, Transform):
+        return "morph its source, which stands for its results after the play (Transform(a, c))"
+    return "morph from that morph's target, which stands where it ends"
+
+
 def _no_points(end: End) -> bool:
     """Whether `end` is a leaf drawn by a node with no control points that no refusal of
     `_end_node` names (a layout container, a surface): the build would refuse it late."""
@@ -708,22 +739,29 @@ def _band(end: End):
     return end.handle.node.base("z_index")
 
 
+def _paint_of(end: End, prop: str):
+    """An end's paint `prop` as the bake reads it: a point of an empty group's, its style;
+    a `Transform`'s result's, what its morph holds at its end (`results.Result.paint`);
+    else its node's authored value (a number, or an expression)."""
+    from .results import Result
+
+    if isinstance(end.handle, Result):
+        return end.handle.paint(prop)
+    if end.point and _empty(end.handle):
+        return _style_of_group(end.handle)[prop]
+    return end.handle.node.base(prop)
+
+
 def _alphas(end: End):
     """(fill, stroke) paint opacity of an end as authored numbers, None where either
     follows an expression."""
-    if end.point and _empty(end.handle):
-        style = _style_of_group(end.handle)
-        return (float(style["fill_opacity"]), float(style["stroke_opacity"]))
-    node = end.handle.node
-    v = (node.base("fill_opacity"), node.base("stroke_opacity"))
+    v = (_paint_of(end, "fill_opacity"), _paint_of(end, "stroke_opacity"))
     return tuple(float(x) for x in v) if all(isinstance(x, (int, float)) for x in v) else None
 
 
 def _unstroked(end: End) -> bool:
     """Whether an end's stroke width is the authored number 0."""
-    if end.point and _empty(end.handle):
-        return float(_style_of_group(end.handle)["stroke_width"]) == 0
-    w = end.handle.node.base("stroke_width")
+    w = _paint_of(end, "stroke_width")
     return isinstance(w, (int, float)) and w == 0
 
 
