@@ -20,6 +20,8 @@
 // the first mismatches of each entry with their frame, step, pixel, word and both values; the validation as the
 // device reads it.
 // Run through cpp/gpu/testkit/run_battery.sh (one process per executor), as n4-motion's check is.
+#include <tuple>
+
 #include "check_corpus.h"
 #include "sweep_patterns.h"
 
@@ -222,7 +224,8 @@ TEST(Overlay2dCheck, ACutStraddlingTheListBoundaryGivesEqualBytes) {
 
 // The fused grid past one row (bind.py's FUSED, cost.h's fused_grid): a mixed frame of just over 65,535 groups, uncut,
 // in one dispatch of two rows whose last group is past both lists, at width 64 and at width 16 (4 tiles a group, both
-// lists ending part-way through a group). Equal bytes and ids to today's, whose lists each take their own grid.
+// lists ending part-way through a group); and each list alone past 65,535 groups at width 16. Equal bytes and ids to
+// today's, whose lists each take their own grid.
 TEST(Overlay2dCheck, AFusedGridPastOneRowGivesEqualBytes) {
   PLD_GPU_OPEN(d, tk::options());
   say_validation(*d);
@@ -255,6 +258,36 @@ TEST(Overlay2dCheck, AFusedGridPastOneRowGivesEqualBytes) {
     if (ref) EXPECT_EQ(r.pixels, std::uint64_t(kW) * kH) << arm;
   }
   EXPECT_GE(past, 1u) << "width 64's odd count launches a group past both lists";
+  // One list alone past one row (the coordinator's witness of the compact grid's rebuilt row coordinate): every group
+  // simple, then every group complex, at width 16 (4 tiles a group) over 513 x 513 wide tiles, 65,793 groups with a
+  // partial last one, so the body's list-local group index reaches 65,535 and more (row 1 of today's grid).
+  constexpr std::uint32_t kOneW = 8208, kOneH = 2052;
+  for (const auto& [kind, n, complex] : {std::tuple<const char*, std::uint32_t, bool>{"solid", 1, false},
+                                         {"crossing_full", 2, true}}) {
+    const std::string arm = std::string("fused-one-list-") + (complex ? "complex" : "simple") + "-w16";
+    std::vector<Options::Dispatched> seen;
+    Options o;
+    o.observe = [&](const Options::Dispatched& x) { seen.push_back(x); };
+    graph::Cost uncut;  // the same STAND-IN row: one chunk on every class
+    uncut.unit = graph::Cost::Fs::fs(1);
+    o.costs = {{gpu::DeviceClass::AppleTile, uncut}, {gpu::DeviceClass::VulkanCore, uncut}};
+    const Differences r = run_one(*d, o, ref, arm.c_str(), pattern(kind, n, kOneW, kOneH), kOneW, kOneH, 16);
+    EXPECT_EQ(r.ok(), 0u) << arm;
+    ASSERT_EQ(seen.size(), 1u) << arm << ": uncut, one dispatch";
+    const Options::Dispatched& x = seen.front();
+    constexpr std::uint32_t tpw = 64 / 16;
+    const std::uint32_t list_n = complex ? x.push.u.complex_n : x.push.u.simple_n;
+    const std::uint32_t other_n = complex ? x.push.u.simple_n : x.push.u.complex_n;
+    const std::uint64_t groups = (std::uint64_t(list_n) + tpw - 1) / tpw;
+    std::printf("{\"arm\": \"%s\", \"list_tiles\": %u, \"other_list_tiles\": %u, \"groups\": %llu, \"grid\": [%u, %u]}\n",
+                arm.c_str(), list_n, other_n, (unsigned long long)groups, x.x, x.y);
+    EXPECT_EQ(other_n, 0u) << arm << ": one list alone";
+    EXPECT_GT(groups, 65535u) << arm << ": a list-local group index of 65,535 or more (a non-zero row on today's grid)";
+    EXPECT_NE(list_n % tpw, 0u) << arm << ": the list ends part-way through a group";
+    EXPECT_EQ(x.y, 2u) << arm;
+    EXPECT_EQ(fused_grid(groups).x, x.x) << arm;
+    if (ref) EXPECT_EQ(r.pixels, std::uint64_t(kOneW) * kOneH) << arm;
+  }
   EXPECT_TRUE(tk::noErrors(*d));
   if (ref.oracle) EXPECT_EQ(ref.oracle->errors(), 0u) << "the oracle's device reported errors";
 }
