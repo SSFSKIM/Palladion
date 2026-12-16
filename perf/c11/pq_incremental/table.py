@@ -37,7 +37,7 @@ def emit(root, run, shot, height, *, challenge=False):
         rev = None
     arms = ["seed", "edit"] if pairs else ["sequence"]
     stem = shot if challenge and run == "A" else run+"-"+shot
-    rows = list(csv.DictReader((folder/(stem+(".csv" if challenge else ".log"))).open()))
+    rows = list(csv.DictReader((folder/(stem+(".csv" if challenge and run == "A" else ".log"))).open()))
     summaries = list(map(json.loads, (folder/(stem+".jsonl")).read_text().splitlines()))
     grid = 8100 if height == 1080 else 32400
     for j, (arm, info) in enumerate(zip(arms, summaries, strict=True)):
@@ -63,13 +63,29 @@ def emit(root, run, shot, height, *, challenge=False):
             check(info["outline"] == sum(int(r["outline"]) for r in data))
             check(all(int(r["outline"]) <= 32*grid for r in data))
             check(info.get("full_prep", 0) == sum(r["reason"] == "full_prep" for r in data))
-        if run.startswith("S"):
+        if run.startswith("F"):
+            cooldown, streak = 0, 0
+            for r in data:
+                if pairs:
+                    cooldown, streak = 0, 0
+                if r["route"] == "hold":
+                    continue
+                check((r["reason"] == "cooldown") == (cooldown > 0))
+                if cooldown:
+                    check(r["route"] == "rebase" and int(r["outline"]) == 0)
+                    cooldown -= 1
+                    continue
+                expensive = r["reason"] == "extent" and int(r["outline"]) >= 2*grid
+                streak = streak+1 if expensive else 0
+                if streak == 2:
+                    cooldown, streak = 16, 0
+        if run.startswith(("S", "F")):
             check(all(r["grid"] == r["tiles"] for r in data))
             check(all(int(r["sweeps"]) <= int(r["total_sweeps"]) for r in data))
             for r in data:
                 if r["route"] == "local":
                     check(int(r["cmd"]) <= int(r["emitted"]))
-        if run.startswith(("C", "D", "S")):
+        if run.startswith(("C", "D", "S", "F")):
             debt, basis = 0, 1
             for i, r in enumerate(data):
                 if arm == "edit":  # each revision starts from its own cold seed
@@ -88,6 +104,10 @@ def emit(root, run, shot, height, *, challenge=False):
 if __name__ == "__main__":
     root = Path(sys.argv[1])
     variants = sys.argv[2:]
+    if any(r.startswith("F") for r in variants):
+        check(all(r.startswith("F") for r in variants))
+        fields.extend(["miss_cooldown", "miss_mark", "miss_all_selected", "full_prep", "outline", "probes",
+                       "strips", "full_rows", "sweeps", "total_sweeps", "kept_cmd", "emitted", "max_workspace"])
     if any(r.startswith("S") for r in variants):
         check(all(r.startswith("S") for r in variants))
         fields.extend(["full_prep", "outline", "probes", "strips", "full_rows", "sweeps",
@@ -97,9 +117,9 @@ if __name__ == "__main__":
         fields.extend(["miss_mark", "miss_all_selected", "full_prep", "outline", "probes"])
     print("policy", "height", "shot", "arm", *fields, sep="\t")
     for run in sys.argv[2:]:
-        if run == "challenge":
+        if run in ("challenge", "Fchallenge"):
             for shot in ("pairs", "sequence"):
-                emit(root, "A", shot, 1080, challenge=True)
+                emit(root, "A" if run == "challenge" else "F", shot, 1080, challenge=True)
         else:
             names = {"A": pilot+["pairs"], "B": pilot+["pairs", "flight"],
                      "C": wide, "C4": pilot+["pairs", "flight"],
@@ -107,6 +127,7 @@ if __name__ == "__main__":
                      "D4": ["vertex_form", "recap"],
                      "S": ["standing_wave", "physics", "vertex_form", "linearity",
                            "illustration", "mvt", "recap", "projectile"],
-                     "S4": ["vertex_form", "recap"]}[run]
+                     "S4": ["vertex_form", "recap"],
+                     "F": wide, "F4": pilot+["pairs", "flight"]}[run]
             for shot in names:
                 emit(root, run, shot, 2160 if run.endswith("4") else 1080)

@@ -1,5 +1,26 @@
 # Private C11 package replay
 
+## Which version?
+
+This is an experiment log with reproducible local pins, **not a recommended
+production policy**. The [initial results](results.md) compare A–C, including
+an independent challenge (A) and full 1080 development sweep (C). The
+[outline test](outline.md) (D, 9d20fa4a6) and [direct assembly](rows.md)
+(S, 3a0cc3c20) keep the same wire format and scope. The original challenge
+is a disclosed regression for everything after A. Only the historical A
+predicate matches the native procedural fixture. No inference from any of
+these replay results to timing on a device.
+
+F (db50d44f1) builds on S. Count active, nonempty draws when deciding if a
+local selection is actually full preparation. After two consecutive non-holds
+refused for extent having spent at least two grids' worth of outline work
+each, take dense immediately on the next 16 non-holds. Don't scan or re-test
+for early admission. Holds consume no attempts. Reset on an independent
+original-revision pair. This only declines potential reuse; no new admission
+depends on the previous hit rate. table.py checks the history and rebase debt
+from raw positions. The `grid` field in S/F counts **all** assembled headers;
+in A–D it counts stock grids only (see results.md for conversion).
+
 ## Policy C (bounded refresh)
 
 Keep B, but count the actual segments built for local patches against this base.
