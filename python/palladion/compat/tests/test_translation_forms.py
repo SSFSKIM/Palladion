@@ -112,6 +112,26 @@ def test_a_scale_by_a_trackers_value_at_construction_names_the_trackers_number_a
     assert "tracker.base" not in text and "`Square(..., expression_points=True)`" in text, text
 
 
+def test_a_scale_of_a_typeset_by_a_value_names_only_the_forms_a_typeset_takes() -> None:
+    from palladion.animation.tests import signed
+    from palladion.mobject import RecordedBoxes
+
+    t = palladion.ValueTracker(1.5)
+    for make, provider in ((lambda: palladion.Text("x"), RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))),
+                           (lambda: palladion.MathTex("x^2 + y"), signed.signed())):
+        with using_measure_provider(provider):
+            m = make()
+            text = _refused(lambda: m.scale(t.get_value()))
+            assert "expression_points=True" not in text, text  # a typeset takes no such keyword
+            assert "`mob.animate.scale(...)`" in text and "scale by `tracker.base`" in text, text
+            # the remedies, as worded: the tracker's number now, or the scale animated with a number
+            now, later = make().scale(t.base), make()
+            scene = Scene(fps=30)
+            scene.add(now, later)
+            scene.timeline = Sequential(later.animate.scale(2.0), Wait(1 / 30))
+            assert scene.to_wire()
+
+
 def test_a_rectangle_whose_width_and_height_are_expressions_builds_and_follows_them() -> None:
     t = palladion.ValueTracker(1.0)
     w = np.maximum(1e-3, 0.8 * t.get_value())
