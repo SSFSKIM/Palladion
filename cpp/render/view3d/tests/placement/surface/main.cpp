@@ -10,7 +10,8 @@ const Test tests[]={
     {"plate",{.35,-.12,.18},{7,-1.3,.16,.077,-1.2,.25,.145}},
     {"return",{.071,-.24,.29,.12,3},{4.5,10,.3,-.19,5.1,-.44,-.045}},
     {"smooth",{.5,.02,.021},{6.2,1.7,-.2,.05,-1.3,0,.083}},
-    {"comb",{.055,-.03,.03,.21,9},{4,1.1,.15,.1,1.8,.29,.125}}
+    {"comb",{.055,-.03,.03,.21,9},{4,1.1,.15,.1,1.8,.29,.125}},
+    {"razor",{.055,-.03,.03,.21,9},{6,.22,0,.011,.5,0,.087}}
 };
 
 void check() {
@@ -27,6 +28,9 @@ void check() {
         std::cout<<"bounded "<<test.name<<" segments="<<a.knots.size()-1<<" tries="<<a.cost.attempts<<"\n";
     }
     Mesh flat({.18,.1,.1});
+    Mesh shifted(tests[1].s);
+    Atlas retry(shifted,128);
+    require(retry.cost.attempts==2 && !retry.knots.empty(),"expected admitted relaxed surface");
     Atlas a(flat,128);
     Work work;
     auto x=expose(a,{1,0,0,1,-1,0,0},0,work);
@@ -46,12 +50,14 @@ void check() {
 }
 }
 #include "motion.h"
+#include "measure.h"
 int main(int argc,char** argv) {
     try {
         if (argc!=2) return 2;
         std::cout<<std::setprecision(8);
         if (std::string(argv[1])=="check") ribbon::check();
         else if (std::string(argv[1])=="motion") ribbon::motion();
+        else if (std::string(argv[1])=="pack") ribbon::packing();
         else return 2;
     } catch (const std::exception& e) { std::cerr<<e.what()<<std::endl;return 1; }
 }

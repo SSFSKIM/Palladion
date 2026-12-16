@@ -44,6 +44,7 @@ struct Integral {
         });
         ++w.loads;
         Knot a=it[-1];
+        a.L=atlas.start(size_t(it-k.begin()));
         double h=u-a.u,slope=(it->L-a.L)/(it->u-a.u);
         double light=a.L+h*slope;
         double a0=h*(a.L+light)/2, a1=h*h*(a.L+2*light)/6, a2=h*h*h*(a.L+3*light)/12;
@@ -59,6 +60,7 @@ struct Integral {
         for (size_t j=a.end;j<=b.end;++j) {
             auto q=atlas.knots[j];
             if (q.u<=l) continue;
+            if (l==atlas.knots[j-1].u) a.f.L=atlas.start(j);
             if (q.u>=r) q=b.f;
             ++w.local;
             double x=l-pivot,y=q.u-pivot;

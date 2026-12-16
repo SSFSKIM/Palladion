@@ -9,6 +9,18 @@ struct Atlas {
     double relative=0,absolute=0;
     int limit;
     double alpha2;
+    bool discontinuous=false;
+    // In a packed span the endpoint stores the left limit there.
+    // Recover the other end from the conserved zeroth moment.
+    double start(size_t end) const {
+        auto& a=knots[end-1];
+        auto& b=knots[end];
+        if (!discontinuous) return a.L;
+        return 2*(b.m0-a.m0)/(b.u-a.u)-b.L;
+    }
+    Atlas(int cap,double a2):limit(cap),alpha2(a2),discontinuous(true) {
+        knots.reserve(cap+1);
+    }
     double light(double p) {
         cost.lights++;
         double r=p*p,b=1+r,c=alpha2+r;
@@ -86,7 +98,7 @@ struct Atlas {
         require(!knots.empty(),"declined atlas");
         auto j=std::lower_bound(knots.begin()+1,knots.end(),u,[](Knot k,double v){return k.u<v;});
         auto a=*(j-1);
-        return std::lerp(a.L,j->L,(u-a.u)/(j->u-a.u));
+        return std::lerp(start(size_t(j-knots.begin())),j->L,(u-a.u)/(j->u-a.u));
     }
 };
 } // namespace ribbon

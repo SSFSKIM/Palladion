@@ -42,6 +42,7 @@ double timeArea(Motion m,double pixel,double u) {
     }
     return area;
 }
+int resolution(const Mesh& mesh) {return mesh.s.waves>=9 ? 131072 : 32768;}
 Film dense(const Mesh& mesh,Motion m,double x,int count) {
     Film f;
     for (int i=0;i<count;i++) {

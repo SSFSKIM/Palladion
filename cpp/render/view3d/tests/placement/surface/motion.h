@@ -34,6 +34,8 @@ void motion() {
         Mesh mesh(test.s);
         Atlas best(mesh,2048), budget(mesh,256);
         require(!best.knots.empty(),"high cap exceeded");
+        if (best.cost.attempts==2)
+            require(same(best,Atlas(mesh,2048,8)),"full retry changed table");
         bool refused=budget.knots.empty();
         if (budget.cost.attempts==2 && !refused)
             require(same(budget,Atlas(mesh,256,8)),"budget retry changed table");
@@ -56,8 +58,8 @@ void motion() {
                 auto left=lanes(mesh,m,x,u8,0);
                 auto midpoint=lanes(mesh,m,x,mid,.5);
                 // The oracle does not inherit the candidate's swept bounds.
-                auto coarse=dense(mesh,m,x,8192);
-                auto ref=dense(mesh,m,x,32768);
+                auto coarse=dense(mesh,m,x,resolution(mesh)/4);
+                auto ref=dense(mesh,m,x,resolution(mesh));
                 double target=ref.code();
                 Film hi,lo;
                 if (live) {
