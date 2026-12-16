@@ -36,6 +36,9 @@ elif [[ ${1-} == --native ]]; then
 elif [[ ${1-} == --lag ]]; then
     source=("$p/lag_test.c")
     driver=lag_test
+elif [[ ${1-} == --phase ]]; then
+    source=("$p/lag_test.c")
+    driver=phase
 elif [[ ${1-} == --verify ]]; then
     source=("$p/verify.c")
     driver=verify

@@ -16,6 +16,21 @@ static void pattern(AVFrame *f, int i, int version, int rgb, int n, int ox, int 
                 int j = v/(1080/(n/cols))*cols + u/(1920/cols);
                 int t = i;
                 int changed = version == 10 || (version == 11 && (j*13+7)%n < peak);
+                if (version == 14) {
+                    // Independent dense oracle. A..D at cuts 0..3. Then
+                    // update A,B,C; alias A'; overwrite A' in the oldest
+                    // slot; update that retained alias, not the overwrite.
+                    int part = i/6, phase = i%6;
+                    int rank = j*13 % 225;
+                    int initial = (rank+75)%225 < 25 ? 4 : 0;
+                    changed = 1;
+                    if (part == 4 || part == 7) t = initial*6+phase;
+                    if (part == 5 && (rank+92)%225 >= 24) t = 6+phase;
+                    if (part == 6 && (rank+109)%225 >= 25) t = 12+phase;
+                    if (part == 8 && (rank+143)%225 >= 46) t = initial*6+phase;
+                    if (part == 9 && (rank+160)%225 >= 5) t = initial*6+phase;
+                    if (part == 11 && (rank+194)%225 >= 6) t = 60+phase;
+                }
                 if (version == 13) {
                     // Last change for this ordinal at this phase: dense
                     // → two updates → clean → dense → sparse short tail.
@@ -110,7 +125,7 @@ static int count_slices(const AVPacket *p) {
     return end == 0 ? n : -1;
 }
 
-enum { MAX_FRAMES = 35 };
+enum { MAX_FRAMES = 71 };
 
 // h[0:n] = SHA-256 of tight inputs for the chain, or zero for other rows.
 // info = observed gop, slice count, first mismatch plane/y, packet sizes.
