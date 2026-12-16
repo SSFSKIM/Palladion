@@ -13,7 +13,7 @@ Projection at(const Motion& face,double t) {
     }
     return result;
 }
-enum class Overflow { merge, spill, facing, chord, chordAll };
+enum class Overflow { merge, spill, facing, chord, chordAll, chordEdges };
 
 // A large stack need not move quickly. Distinguish an almost static edge
 // from one whose signed projected area can vanish in the exposure.
@@ -76,7 +76,8 @@ Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,
         }
     }
     vector<Projection> triangles;
-    bool useLine=spill==Overflow::chordAll || (spill==Overflow::chord && support.size()>8);
+    bool useLine=spill==Overflow::chordAll || spill==Overflow::chordEdges ||
+                 (spill==Overflow::chord && support.size()>8);
     bool vertical=false;
     if(useLine){
         int i=(x-pilot->c.x)*Spatial::pitch,j=(y-pilot->c.y)*Spatial::pitch;
@@ -110,7 +111,7 @@ Film integrateCell(const vector<Motion>& tile,Scene scene,double duration,int x,
                 V colour=response?response->eval(face.id,normal,view,w,back):shade(face.id,normal,view,w);
                 return Hit{1/dot(q,planes.depth),face.id,colour};
             };
-            if(useLine) sum.add(chords(triangles,cam,x,y,w,hit,vertical),dt/rule);
+            if(useLine) sum.add(chords(triangles,cam,x,y,w,hit,vertical,spill==Overflow::chordEdges),dt/rule);
             else sum.add(partitioned(triangles,cam,x,y,w,hit),dt/rule);
         }
     }
