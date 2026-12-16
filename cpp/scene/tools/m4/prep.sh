@@ -10,7 +10,7 @@
 #             tilings at 715 and 7,143 glyphs, and foundation_seams' read-driven plot with its base
 #             (cpp/scene/perf/plot_edit.py); each package's sha256 in $M4_PK/SHA256
 #   shuffle   Linux: 12 lld links of pld-scene, -ffunction-sections, --shuffle-sections=.text*=<seed>
-#             (shuffle.sh), into build/shuffle/seeds/s<seed>/pld-scene
+#             (shuffle.sh), into build/shuffle/seeds/s<seed>/pld-scene; M4_LINK_SEEDS="1 2 3" builds only those
 #   orderfile macOS: the seeded order-file links that cpp/scene/tools/m4/mini_links names (orderfile.sh link), or
 #             nothing when it names the release link
 # Every step's binaries printed with the checkout's commit and their build time. The done-marker .m4/prep/done
@@ -83,7 +83,8 @@ step() {
       sed 's/^/  /' "$PK/SHA256"; log "packages: $(ls "$PK"/*.pldn 2>/dev/null | wc -l | tr -d ' ') in $PK"
       return $bad ;;
     shuffle)
-      bash cpp/scene/tools/m4/shuffle.sh 1 2 3 4 5 6 7 8 9 10 11 12 ;;
+      # shellcheck disable=SC2086
+      bash cpp/scene/tools/m4/shuffle.sh ${M4_LINK_SEEDS:-1 2 3 4 5 6 7 8 9 10 11 12} ;;
     orderfile)
       bash cpp/scene/tools/m4/orderfile.sh link ;;
     *) echo "prep: no step $1"; return 2 ;;
