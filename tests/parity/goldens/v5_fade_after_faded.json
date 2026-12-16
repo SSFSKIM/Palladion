@@ -1,0 +1,66 @@
+{
+ "cases": [
+  {
+   "after_fade_in": [
+    0.0
+   ],
+   "after_fade_out": [
+    0.0
+   ],
+   "frames": 30,
+   "lag_ratio": 0.0,
+   "name": "Square, lag 0.0",
+   "on_after_fade_in": true,
+   "on_after_fade_out": false,
+   "subject": "Square"
+  },
+  {
+   "after_fade_in": [
+    0.0
+   ],
+   "after_fade_out": [
+    0.0
+   ],
+   "frames": 30,
+   "lag_ratio": 0.5,
+   "name": "Square, lag 0.5",
+   "on_after_fade_in": true,
+   "on_after_fade_out": false,
+   "subject": "Square"
+  },
+  {
+   "after_fade_in": [
+    0.0,
+    0.0
+   ],
+   "after_fade_out": [
+    0.0,
+    0.0
+   ],
+   "frames": 30,
+   "lag_ratio": 0.0,
+   "name": "Text, lag 0.0",
+   "on_after_fade_in": true,
+   "on_after_fade_out": false,
+   "subject": "Text"
+  },
+  {
+   "after_fade_in": [
+    0.0,
+    0.0
+   ],
+   "after_fade_out": [
+    0.0,
+    0.0
+   ],
+   "frames": 30,
+   "lag_ratio": 0.5,
+   "name": "Text, lag 0.5",
+   "on_after_fade_in": true,
+   "on_after_fade_out": false,
+   "subject": "Text"
+  }
+ ],
+ "generator": "tests/parity/generators/v5_fade_after_faded.py",
+ "manim": "0.20.1"
+}
