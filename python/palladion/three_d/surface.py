@@ -102,8 +102,8 @@ def _paint(name: str, fill, checkerboard, stroke_width, faces: tuple[int, int]):
         file, line = call_site()
         whole = f'{name}(f, checkerboard_colors=False, fill_color="{_hex(drawn)}", stroke_width=0)'
         raise DiagnosticError("MANIM_FORM_UNSUPPORTED", f"{name}(...): {'; '.join(reasons)}. Write it as `{whole}` "
-                              "(f its function, its other arguments as they are), which draws its faces in that one "
-                              "colour without outlines.", file, line)
+                              "(f its function; its arguments other than these three as they are), which draws its "
+                              "faces in that one colour without outlines.", file, line)
     return drawn
 
 
