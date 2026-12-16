@@ -117,6 +117,27 @@ def test_a_list_indexed_by_a_value_that_varies_names_indexed_exact_at_pythons_in
     s.to_wire()
 
 
+def test_a_list_of_complex_numbers_is_refused_by_name_and_read_by_its_coordinates_apart() -> None:
+    values = np.exp(1j * np.linspace(0.0, np.pi, 5))  # points of the plane
+    t = ValueTracker(0.0)
+    x = t.get_value()
+    for given in (values, [complex(v) for v in values]):  # an array, and a list of Python's complex numbers
+        with pytest.raises(DiagnosticError) as info:
+            indexed(given, floor(x))
+        e = info.value
+        assert e.code == "MANIM_FORM_UNSUPPORTED" and e.file == __file__, str(e)
+        assert "`indexed(values.real, i)`" in str(e) and "`indexed(values.imag, i)`" in str(e), str(e)
+    i = floor(x)
+    point = [indexed(values.real, i), indexed(values.imag, i), 0.0]  # the remedy, as worded
+    leaf = next(v for v in X.leaves(x) if v.op == X.Op.Read)
+    for k, v in enumerate(values):
+        assert (_at(point[0], leaf, k + 0.5), _at(point[1], leaf, k + 0.5)) == (v.real, v.imag), k
+    s = Scene(fps=30)
+    s.add(Dot(point))
+    s.timeline = Sequential(t.animate.set_value(4.0))
+    s.to_wire()
+
+
 def test_a_trackers_value_read_as_a_number_names_its_base() -> None:
     t = ValueTracker(2.5)
     for op in (lambda: float(t.get_value()), lambda: float(3 * t.get_value() + 1), lambda: bool(t.get_value() > 1)):

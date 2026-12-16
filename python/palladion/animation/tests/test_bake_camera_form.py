@@ -17,7 +17,8 @@ import functools
 
 import pytest
 
-from palladion import AddUpdater, Circle, ClearUpdaters, Dot, FadeOut, Indicate, RemoveUpdater, config
+from palladion import (AddUpdater, AnnotationDot, Circle, ClearUpdaters, Dot, FadeOut, Indicate, LabeledDot,
+                       RemoveUpdater, Square, config)
 from palladion.animation.bake import _sized_from_camera
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline import Scene, Sequential, Wait
@@ -115,6 +116,11 @@ NOT_NAMED = {
         width=self.k * self.camera.frame.width / config.frame_width)),
     "a partial": lambda self: (Circle(), functools.partial(_set_width, f=self.camera.frame)),
     "a circle's width": lambda self: (Circle(), lambda m: m.set(width=2 * self.camera.frame.width)),
+    "a LabeledDot's width": lambda self: (LabeledDot(Square(side_length=0.2)), lambda m: m.set_width(
+        self.camera.frame.width / 20)),  # its label scales with it, which a radius does not
+    "a dot with a member's width": lambda self: (Dot().add(Square(side_length=0.05)), lambda m: m.set_width(
+        self.camera.frame.width / 20)),
+    "an AnnotationDot's width": lambda self: (AnnotationDot(), lambda m: m.set_width(self.camera.frame.width / 20)),
 }
 
 
@@ -202,6 +208,7 @@ def test_what_sets_a_size_from_the_camera_alone() -> None:
     assert _sized_from_camera(lambda m: m.set_stroke(width=-BASE * frame.height ** 2 // 3), c) == "stroke"
     assert _sized_from_camera(lambda m: m.scale_to_fit_width(2 * R * frame.width), d) == "dot"
     assert _sized_from_camera(lambda m: m.set_width(2 * R * frame.width), d) == "dot"
+    assert _sized_from_camera(lambda m: m.set_width(2 * R * frame.width), LabeledDot(Square(side_length=0.2))) is None
     for fn, m in ((lambda m: m.set_stroke(width=2.0), c),  # no read of the frame
                   (lambda m: m.set(width=R * frame.width, color="#FF0000"), d),  # a dot's edit beside its width
                   (_two_edits(frame), c),

@@ -1094,7 +1094,7 @@ def _sized_where_made(m, what: str) -> str:
         return ""
     from palladion.geometry.arc import Circle, Dot
 
-    if isinstance(m, Dot):
+    if type(m) is Dot:  # a LabeledDot's or an AnnotationDot's look is not a plain Dot's
         made = "`Dot(point, radius=w / 2)`"
     elif type(m) is Circle:
         made = "`Circle(radius=w / 2)`"

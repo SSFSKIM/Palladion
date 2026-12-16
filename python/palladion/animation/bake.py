@@ -584,8 +584,9 @@ _DOT_WIDTH = frozenset({"set", "set_width", "scale_to_fit_width"})  # a Dot's wi
 def _sized_from_camera(fn, handle) -> str | None:
     """What updater `fn` on `handle` sets from the camera's frame alone, so that the same
     edit written where the object is made, with the frame's live size in place of its size,
-    draws every frame alike: "stroke", one `m.set_stroke(...)` call; "dot", one edit of a Dot's
-    width (`m.set(width=w)`, `m.set_width(w)`, `m.scale_to_fit_width(w)`, `m.width = w`). Its
+    draws every frame alike: "stroke", one `m.set_stroke(...)` call; "dot", one edit of a plain
+    Dot's width, one with no members (`m.set(width=w)`, `m.set_width(w)`, `m.scale_to_fit_width(w)`,
+    `m.width = w`). Its
     arguments are numbers and strings, and arithmetic (`+ - * / ** //`, a sign) of them and of
     the frame's size (`frame.width`, `frame.live.width`, `camera.frame_width`, their heights),
     at least one such read among them. None for anything else: a function of the step, a read
@@ -728,8 +729,8 @@ def _sized_from_camera(fn, handle) -> str | None:
     name, positional, keywords, _frame = edits[0]
     if name == "set_stroke":
         return "stroke"
-    if not isinstance(handle, Dot):
-        return None
+    if type(handle) is not Dot or len(handle.get_family()) > 1:
+        return None  # a LabeledDot's or a dot with members: its width edit scales them too, a radius does not
     if name == "width" or name in ("set_width", "scale_to_fit_width") and (positional, keywords) == (1, ()) or \
             name == "set" and (positional, keywords) == (0, ("width",)):
         return "dot"

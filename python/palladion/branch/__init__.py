@@ -13,8 +13,9 @@ floor(x))`.
 
 import numpy as np
 
-from palladion.expr import (Expr, SampledTable, ceil, floor, logical_and, logical_not, logical_or, maximum, minimum,
-                            sampled, select, where)
+from palladion.expr import (Expr, SampledTable, call_site, ceil, floor, logical_and, logical_not, logical_or, maximum,
+                            minimum, sampled, select, where)
+from palladion.ir.diagnostics import DiagnosticError
 
 __all__ = ["where", "select", "maximum", "minimum", "floor", "ceil", "logical_and", "logical_or", "logical_not",
            "indexed"]
@@ -26,12 +27,20 @@ def indexed(values, i, component: int = 0):
     len(values)`) reads its entry exactly, so a choice by equality or a `floor` of the read
     sees the entry itself. Outside that range, where Python raises IndexError, the read holds
     the nearer end. For a list of rows, component `component` of the row. A number `i` reads
-    `values[int(i)]` in Python.
+    `values[int(i)]` in Python. A list of complex numbers is refused by name (MANIM_FORM_UNSUPPORTED):
+    its two coordinates are read apart, `indexed(values.real, i)` and `indexed(values.imag, i)`.
 
     A sampled table (`palladion.expr.sampled`) is linear between samples and its rounded
     position may fall just below an interior sample; one whose count of intervals is a power
     of two places a whole index exactly (`x / 2**k * 2**k` is `x`), so the list is padded
     with its last entry to such a count."""
+    if np.iscomplexobj(np.asarray(values)):
+        file, line = call_site()
+        raise DiagnosticError(
+            "MANIM_FORM_UNSUPPORTED", "indexed() reads a list of real numbers, and this one holds complex numbers "
+            "(a point of the plane each, `np.exp(1j * angles)`): read its two coordinates apart, "
+            "`indexed(values.real, i)` and `indexed(values.imag, i)`, with `np.asarray(values)` for a list",
+            file, line)
     vals = np.asarray(values, dtype=np.float64)
     vals = vals.reshape(-1, 1) if vals.ndim == 1 else vals
     if vals.ndim != 2 or len(vals) == 0:
