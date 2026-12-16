@@ -167,7 +167,7 @@ const Feature kFeatures[] = {
     PLD_F(f11, shaderDrawParameters, true),
     // Read into the manifest; which of these join the class is fixed from what every vulkan_core executor has.
     PLD_FE(vertexPipelineStoresAndAtomics),  // the differential generator's vertex-stage writes
-    PLD_F0(fullDrawIndexUint32, false),  // index values up to 2^32 - 1 (gpu.h, drawIndexed); read, not enabled
+    PLD_FE(fullDrawIndexUint32),  // index values up to kMaxDrawIndexValue (DeviceLimits::maxDrawIndexValue)
     PLD_F0(independentBlend, false),
     PLD_F0(sampleRateShading, false),
     PLD_F0(multiDrawIndirect, false),
@@ -987,6 +987,9 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.limits.maxSlotBytes = std::min<uint64_t>(p11.maxMemoryAllocationSize, p13.maxBufferSize);
     F.limits.maxTextureExtent = props.limits.maxImageDimension2D;
     for (int i = 0; i < 3; ++i) F.limits.maxDispatch[i] = props.limits.maxComputeWorkGroupCount[i];
+    F.limits.maxDrawIndexValue = want.f2.features.fullDrawIndexUint32
+                                     ? kMaxDrawIndexValue
+                                     : std::min(props.limits.maxDrawIndexedIndexValue, kMaxDrawIndexValue);
     F.limits.timestampsPerSubmission = F.timestamps ? kQueriesPerList : 0;
     F.limits.timestampsInFlight = F.timestamps ? 1024 : 0;
     F.limits.memoryBudget = localHeap;
@@ -1028,7 +1031,9 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         for (const char* e : exts) o << (first ? "" : ",") << "\"" << e << "\":" << (hasExt(e) ? "true" : "false"), first = false;
         o << "},\"limits\":{\"maxPushConstantsSize\":" << props.limits.maxPushConstantsSize
           << ",\"subgroupSize\":" << p11.subgroupSize << ",\"maxMemoryAllocationSize\":" << p11.maxMemoryAllocationSize
-          << ",\"maxBufferSize\":" << p13.maxBufferSize << ",\"timestampPeriod\":" << props.limits.timestampPeriod
+          << ",\"maxBufferSize\":" << p13.maxBufferSize << ",\"maxDrawIndexValue\":" << F.limits.maxDrawIndexValue
+          << ",\"maxDrawIndexedIndexValue\":" << props.limits.maxDrawIndexedIndexValue
+          << ",\"timestampPeriod\":" << props.limits.timestampPeriod
           << ",\"timestampValidBits\":" << qf[family].timestampValidBits << "},\"memory\":{\"deviceLocalHeap\":" << localHeap
           << ",\"deviceLocalMapped\":" << mappedLocal << ",\"budget\":" << F.limits.memoryBudget << "}"
           << ",\"floatControls\":{\"shaderRoundingModeRTEFloat16\":" << (F.roundingModeRTEFloat16 ? "true" : "false")

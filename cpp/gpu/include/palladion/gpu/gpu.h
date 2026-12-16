@@ -1365,9 +1365,9 @@ public:
     // a Pin this recording did not take, or of a range not allocated ResidentUsage::Index; an offset that is not a
     // multiple of 4 (the alignment of a uint32 index on both APIs); an offset past the range's bytes, or more indices
     // than lie between it and the range's end. Zero indices or zero instances record nothing. Index values are the
-    // caller's: each must name a vertex its shader can read (the layer cannot see them), and none may exceed the Vulkan
-    // device's maxDrawIndexedIndexValue (at least 2^24 - 1; 2^32 - 1 where the device supports fullDrawIndexUint32,
-    // which its manifest shows). No value is 0xFFFFFFFF: the Vulkan pipeline has no restart, while Metal restarts there.
+    // caller's (the layer cannot see them): each must name a vertex its shader can read, and a value above the device's
+    // DeviceFacts::limits.maxDrawIndexValue is the caller's breach, with no defined result; so a mesh drawn this way
+    // holds at most that value + 1 vertices, a bound its caller keeps.
     virtual void drawIndexed(Pipeline*, const void* push, uint32_t pushBytes, const IndexSource& source,
                              uint32_t indices, uint32_t instances) = 0;
     void drawIndexed(Pipeline* pipe, const void* push, uint32_t pushBytes, const IndexSource& source, uint32_t indices) {

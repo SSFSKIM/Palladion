@@ -41,6 +41,7 @@ DeviceFacts factsFor(DeviceClass c) {
     f.limits.maxSlotBytes = uint64_t(1) << 32;
     f.limits.maxTextureExtent = 16384;
     f.limits.maxDispatch[0] = f.limits.maxDispatch[1] = f.limits.maxDispatch[2] = 65535;
+    f.limits.maxDrawIndexValue = kMaxDrawIndexValue;  // a device with fullDrawIndexUint32, as the L4; Metal's always
     f.limits.timestampsPerSubmission = 256;
     f.limits.timestampsInFlight = 1024;
     f.limits.memoryBudget = uint64_t(8) << 30;

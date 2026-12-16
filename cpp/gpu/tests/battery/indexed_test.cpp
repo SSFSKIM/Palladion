@@ -6,7 +6,9 @@
 #include "battery.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <set>
+#include <utility>
 
 namespace palladion::gpu::battery {
 namespace {
@@ -69,6 +71,29 @@ Mesh flatTriangles(uint32_t count, uint32_t seed) {
     return m;
 }
 
+// A smooth n x n grid whose triangles a round orders, turns and thins as its own: a quarter of them left out, the rest
+// in a shuffled order, each with a rotated corner order (which vertex leads, and so which vertex's id the fragment
+// writes). No two rounds' indices agree, so a draw that fetched another round's indices would not draw this round's
+// image. The index count is the same every round.
+Mesh shuffledGrid(uint32_t n, uint32_t round) {
+    Mesh m = smoothGrid(n);
+    const uint32_t triangles = uint32_t(m.indices.size() / 3), kept = triangles - triangles / 4;
+    uint32_t s = round * 2654435761u + 12345u;
+    const auto next = [&] { return s = s * 1664525u + 1013904223u, s >> 8; };
+    std::vector<uint32_t> order(triangles);
+    for (uint32_t t = 0; t < triangles; ++t) order[t] = t;
+    for (uint32_t t = triangles - 1; t > 0; --t) std::swap(order[t], order[next() % (t + 1)]);
+    std::vector<uint32_t> indices;
+    indices.reserve(size_t(kept) * 3);
+    for (uint32_t k = 0; k < kept; ++k) {
+        const uint32_t* tri = &m.indices[size_t(order[k]) * 3];
+        const uint32_t turn = next() % 3;
+        for (uint32_t c = 0; c < 3; ++c) indices.push_back(tri[(c + turn) % 3]);
+    }
+    m.indices = std::move(indices);
+    return m;
+}
+
 // An Index range holding the mesh, its copy committed: it goes at the head of the device's next submission. With
 // `publish`, that submission is a flush of its own, waited for.
 std::shared_ptr<ResidentRange> uploadMesh(Device& d, const Mesh& m, bool publish) {
@@ -92,11 +117,15 @@ enum class Arm { Native, Pull };
 // One graph: per arm a render pass into a colour and a depth target of its own (Native's flagged kPassIndexPinned), in
 // the order given (the first arm's pass is the graph's first command), then each colour target copied out. The mesh
 // is drawn from its `skip`th triangle on, `instances` times. Returns each arm's words.
+std::shared_ptr<Pipeline> indexedPipeline(Device& d) {
+    return Kernels(d).render(shaders::indexed(), "vsIndexed", "fsIndexed", Format::R32Uint, Format::Depth32Float,
+                             CompareOp::Less, true);
+}
+
 std::vector<std::vector<uint32_t>> drawArms(Device& d, const std::shared_ptr<ResidentRange>& range, const Mesh& m,
-                                            const std::vector<Arm>& arms, uint32_t skip = 0, uint32_t instances = 1) {
-    Kernels k(d);
-    auto pipe = k.render(shaders::indexed(), "vsIndexed", "fsIndexed", Format::R32Uint, Format::Depth32Float,
-                         CompareOp::Less, true);
+                                            const std::vector<Arm>& arms, uint32_t skip = 0, uint32_t instances = 1,
+                                            std::shared_ptr<Pipeline> pipe = nullptr) {
+    if (!pipe) pipe = indexedPipeline(d);
     if (!pipe || !range) return {};
     Builder b;
     std::vector<uint32_t> passes, reads;
@@ -145,14 +174,16 @@ std::vector<std::vector<uint32_t>> drawArms(Device& d, const std::shared_ptr<Res
     return words_;
 }
 
-// What a pair must show beyond equality: a drawn image, not an empty or uniform one.
-void expectDrawn(const std::vector<uint32_t>& w, uint32_t minCovered, const char* what) {
+// What a pair must show beyond equality: a drawn image, not an empty or uniform one. Returns the words drawn (non-zero)
+// and how many distinct values they hold.
+std::pair<uint32_t, size_t> expectDrawn(const std::vector<uint32_t>& w, uint32_t minCovered, const char* what) {
     uint32_t covered = 0;
     std::set<uint32_t> values;
     for (uint32_t v : w)
         if (v) ++covered, values.insert(v);
     EXPECT_GE(covered, minCovered) << what << ": too little drawn";
     EXPECT_GE(values.size(), 64u) << what << ": too few distinct words";
+    return {covered, values.size()};
 }
 
 // The same mesh natively indexed and by vertex pull, word for word: a smooth grid of shared corners drawn twice over
@@ -172,13 +203,19 @@ TEST(Indexed, MatchesVertexPullWordForWord) {
     bool compared = false;
     for (const Case& c : cases) {
         PLD_GPU_OPEN(d, testkit::options());
+        // The largest drawable index value the device reports: Metal's one below its restart sentinel; a Vulkan
+        // device's at least 2^24 - 1 (the least maxDrawIndexedIndexValue may be) and capped at Metal's.
+        const uint32_t maxIndex = d->facts().limits.maxDrawIndexValue;
+        if (d->facts().backend == Backend::Metal) EXPECT_EQ(maxIndex, kMaxDrawIndexValue);
+        EXPECT_GE(maxIndex, (1u << 24) - 1);
+        EXPECT_LE(maxIndex, kMaxDrawIndexValue);
         auto range = uploadMesh(*d, c.mesh, false);
         const auto w = drawArms(*d, range, c.mesh, {Arm::Native, Arm::Pull}, c.skip, c.instances);
         ASSERT_EQ(w.size(), 2u) << c.what;
         EXPECT_TRUE(testkit::noErrors(*d)) << c.what;
         if (!testkit::runsKernels(*d)) continue;
         compared = true;
-        expectDrawn(w[1], c.minCovered, c.what);
+        const auto [covered, distinct] = expectDrawn(w[1], c.minCovered, c.what);
         uint32_t differ = 0, first = ~0u;
         for (uint32_t i = 0; i < w[0].size(); ++i)
             if (w[0][i] != w[1][i]) {
@@ -186,6 +223,11 @@ TEST(Indexed, MatchesVertexPullWordForWord) {
                 ++differ;
             }
         EXPECT_EQ(differ, 0u) << c.what << ": " << differ << " words differ, the first at pixel " << first;
+        // What the run compared, read from the device it ran on: its validation, its largest drawable index value.
+        std::printf("[indexed] %s, %s: %s; maxDrawIndexValue %u; %zu words compared, %u drawn, %zu distinct, %u differ\n",
+                    testkit::executor().c_str(), c.what, testkit::validationTag(*d).c_str(),
+                    d->facts().limits.maxDrawIndexValue, w[0].size(), covered, distinct, differ);
+        std::fflush(stdout);
     }
     if (!compared) GTEST_SKIP() << testkit::kRunsNoKernels;  // the flows ran; nothing drawn was compared
 }
@@ -219,6 +261,51 @@ TEST(Indexed, AnUploadReadByTheFirstCommandInTheSameSubmission) {
     uint32_t differ = 0;
     for (uint32_t i = 0; i < w[0].size(); ++i) differ += w[0][i] != expected[i];
     EXPECT_EQ(differ, 0u) << "words of the same-submission native draw differ from the vertex pull's";
+}
+
+// The named shape again, repeated: a missed ordering of the index fetch after the copy shows only now and then, so one
+// pass proves little. Each round allocates a fresh Index range on one warmed device (a kept buffer of an earlier round
+// may come back, its old contents in it), uploads that round's own indices (shuffledGrid) in the submission whose first
+// command is the native draw, and compares it word for word with the vertex-pull arm of the same graph, which reads the
+// same range by its shader after the same copy. Expected: no round mismatched; each round's image differs from the one
+// before it (so a fetch of the earlier round's indices could not have matched). On the CPU driver a functional check
+// only; on the trace executors the flows run, a few rounds, and nothing drawn is compared.
+constexpr uint32_t kRepeatRounds = 400;
+
+TEST(Indexed, RepeatedSameSubmissionUploadsMatchVertexPull) {
+    PLD_GPU_OPEN(d, testkit::options());
+    const bool kernels = testkit::runsKernels(*d);
+    const uint32_t rounds = kernels ? kRepeatRounds : 8;
+    auto pipe = indexedPipeline(*d);
+    ASSERT_TRUE(pipe);
+    uint32_t mismatched = 0, firstMismatch = ~0u, sameAsBefore = 0;
+    uint64_t wordsDiffering = 0;
+    std::vector<uint32_t> before;
+    for (uint32_t r = 0; r < rounds; ++r) {
+        const Mesh m = shuffledGrid(33, r);
+        auto range = uploadMesh(*d, m, false);
+        ASSERT_TRUE(range);
+        ASSERT_EQ(range->state(), RangeState::Uploading) << "round " << r;
+        const auto w = drawArms(*d, range, m, {Arm::Native, Arm::Pull}, 0, 1, pipe);
+        ASSERT_EQ(w.size(), 2u) << "round " << r;
+        if (!kernels) continue;
+        if (r == 0) expectDrawn(w[1], kSize * kSize / 4, "round 0");
+        uint32_t differ = 0;
+        for (uint32_t i = 0; i < w[0].size(); ++i) differ += w[0][i] != w[1][i];
+        if (differ && !mismatched++) firstMismatch = r;
+        wordsDiffering += differ;
+        sameAsBefore += w[1] == before;
+        before = w[1];
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+    if (!kernels) GTEST_SKIP() << testkit::kRunsNoKernels;  // the flows ran; nothing drawn was compared
+    std::printf("[indexed] %s, repeated same-submission upload: %s; %u rounds of %u words, %u mismatched (%llu words), "
+                "%u drew the round before's image\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str(), rounds, kSize * kSize, mismatched,
+                (unsigned long long)wordsDiffering, sameAsBefore);
+    std::fflush(stdout);
+    EXPECT_EQ(mismatched, 0u) << "the first at round " << firstMismatch;
+    EXPECT_EQ(sameAsBefore, 0u) << "a round drew the round before's image: a stale fetch could not be told apart";
 }
 
 // A range published by an earlier submission, its indices fetched later: the pair agrees there too.
