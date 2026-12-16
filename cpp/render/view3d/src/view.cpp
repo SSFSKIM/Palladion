@@ -462,7 +462,16 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   i.kind = "engine.view3d";
   i.id = view_implementation(cls, counts);
   i.classes = {cls};
-  i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }}};
+  // Opaque writes three targets later read per sample; build uses a
+  // separate depth-only extent. sampleDepthAt assumes the standard pattern.
+  i.needs = {
+      {"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
+      {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }},
+      {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
+      {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
+      {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }},
+      {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }},
+  };
   i.forms = {graph::kY10, graph::kIds, {}};
   auto& x = i.exec;
   x.modules = {shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_count_build(),
