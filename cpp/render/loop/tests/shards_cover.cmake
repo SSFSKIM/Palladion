@@ -1,6 +1,7 @@
 # The model shards' cover check (CMakeLists.txt): runs the model binary once for its whole test list and once per shard
 # for that shard's (each writes its list and exits before running a test: PLD_LOOP_SHARD_MANIFEST), and fails unless
-# every test is in exactly one shard. Arguments: BIN (the binary), SHARDS (their count), DIR (a scratch directory).
+# every test is in exactly one shard. Arguments: BIN (the binary), SHARDS (their count), OWN (the tests run by tests of
+# their own, ':'-separated: the shards exclude them), DIR (a scratch directory).
 file(MAKE_DIRECTORY "${DIR}")
 function(_manifest out)
   # A fresh list every run (an old file must not pass for one), over the whole suite (no inherited filter).
@@ -26,7 +27,21 @@ endif()
 set(seen "")
 math(EXPR last "${SHARDS} - 1")
 foreach(i RANGE ${last})
-  _manifest("${DIR}/shard_${i}.txt" GTEST_TOTAL_SHARDS=${SHARDS} GTEST_SHARD_INDEX=${i})
+  _manifest("${DIR}/shard_${i}.txt" GTEST_TOTAL_SHARDS=${SHARDS} GTEST_SHARD_INDEX=${i} GTEST_FILTER=-${OWN})
+  foreach(t IN LISTS lines)
+    if(t IN_LIST seen)
+      message(FATAL_ERROR "test ${t} is in more than one shard")
+    endif()
+    list(APPEND seen "${t}")
+  endforeach()
+endforeach()
+string(REPLACE ":" ";" own "${OWN}")
+foreach(o IN LISTS own)
+  _manifest("${DIR}/own_${o}.txt" GTEST_FILTER=${o})
+  list(LENGTH lines n_own)
+  if(NOT n_own EQUAL 1)
+    message(FATAL_ERROR "the test of its own ${o} selects ${n_own} tests, not one")
+  endif()
   foreach(t IN LISTS lines)
     if(t IN_LIST seen)
       message(FATAL_ERROR "test ${t} is in more than one shard")
@@ -43,4 +58,4 @@ list(LENGTH seen n_seen)
 if(NOT n_seen EQUAL n_all)
   message(FATAL_ERROR "the shards run ${n_seen} tests, the binary has ${n_all}")
 endif()
-message(STATUS "the ${SHARDS} shards cover all ${n_all} tests of the model, each once")
+message(STATUS "the ${SHARDS} shards and the tests of their own (${OWN}) cover all ${n_all} tests of the model, each once")
