@@ -40,12 +40,18 @@ def test_a_key_no_write_reaches_that_differs_between_the_two_frames_is_refused()
     assert got == inv.Refused("differs", key="time", first=0.9, then=1.0)
 
 
-def test_off_on_off_is_refused_where_its_first_write_differs():
-    """A clean-up's off, a body's on, a begin's off, from on: refused at the first prefix that differs, whatever
-    the state after them all."""
-    ws = (setter("vis", 0.0, "clean-up"),), (setter("vis", 1.0, "add"),), (setter("vis", 0.0, "begin"),)
+def test_off_on_off_is_refused_by_the_two_frames_first():
+    """A clean-up's off, a body's on, a begin's off, from on: the frame before holds on and the frame off, which is
+    the refusal, whatever the writes (an unknown one among them included)."""
+    ws = (setter("vis", 0.0, "clean-up"),), (inv.Write(frozenset({"vis"}), None, "add"),), (setter("vis", 0.0),)
     got = inv.check([inv.Group(w) for w in ws], ["vis"], {"vis": 1.0}, {"vis": 0.0}, joint)
-    assert got.reason == "differs" and got.write.label == "clean-up" and (got.first, got.then) == (1.0, 0.0)
+    assert got == inv.Refused("differs", key="vis", first=1.0, then=0.0)
+
+
+def test_off_on_off_between_frames_that_agree_is_refused_at_its_first_write():
+    ws = (setter("vis", 0.0, "clean-up"),), (setter("vis", 1.0, "add"),), (setter("vis", 0.0, "begin"),)
+    got = inv.check([inv.Group(w) for w in ws], ["vis"], {"vis": 0.0}, {"vis": 0.0}, joint)
+    assert got.reason == "differs" and got.write.label == "add" and (got.first, got.then) == (0.0, 1.0)
 
 
 def test_on_off_on_is_refused_though_the_frames_agree():
