@@ -104,3 +104,65 @@ From checkout root in the assigned lane only, with that revision, run
 `bash docs/doperpowers/ledgers/2026-12-17-light-flux/run.sh <job>`. Jobs:
 build, winding, flux, residual (these three mutations must each exit 1),
 check and run. Run one at a time. No production linkage.
+
+## Experiment B — factor the moving screen, 9b5e76f3c
+
+**Only carry the part of the aperture that remains true across the edit.**
+The original scene of the screen test is unchanged. The edit now *also*
+shifts both families of bars by 9/22 of a period in their respective normals.
+After the washer solve, cancel internal vertical seams. For each parallel
+family clip the directed outline to open gaps. Sort crossings on each
+individual cut line and add the paired chords, oriented with the open
+region on the left. Feed these segments directly to the next family and
+then the flux integral. This never enumerates crossings between two bars
+that are hidden behind the mesh. [Source](outline.h), [measurements](revision.txt).
+
+This requires the actual procedural band description: constant pitch, width
+and height per family and end caps outside the projected support (checked).
+It is **not** a screen detector or a general mesh acceleration result.
+548,864 point classifications agreed among the outline, full triangle BVH
+and procedural bars plus washer BVH. Omitting one family failed at position
+0 site 9 sample 887. The accelerated point64 control also gave the same
+linear values as using the full triangle BVH, for every replicate.
+
+| Packed RMS / adjacent RMS | Base | Moved screen + relight | Revision reveals |
+|---|---:|---:|---:|
+| 4096 y vs 8192 x oracle | .07/.11 | .05/.08 | .00 |
+| fast point64 | 6.30/8.09 | 9.91/11.14 | 9.55 |
+| fast point1024 | .96/1.33 | 1.57/2.08 | 1.44 |
+| analytic | .30/.37 | .50/.53 | .62 |
+| weighted centroid | .31/.33 | .44/.38 | .37 |
+| affine correction | .59/.50 | 1.17/.62 | 1.21 |
+
+Both oracle directions now use ≤1.25 αH on the inner coordinate.
+The approximations are biased, but even fast point1024 loses on both
+linear and displayed RMS here. The two alternatives use the first moment
+of the glossy kernel from the same edge terms (flux of 1/Q and the inverse
+metric). One evaluates the numerator at the weighted centroid. The other
+uses central differences one lobe width from the peak to make an affine
+correction. **Keep the plain analytic result for comparison.** On the edit,
+centroid improves code RMS but raises linear RMS .00097→.00171; affine
+loses on both metrics. No claim about grazing views or other materials.
+
+**Resources.** 136 base visible points, 132 after edit, 12 motion reveals
+in each. Store only the washer answer: 45,504 bytes of double trapezoids
+plus 5,760 directory, rather than A's 271,536 + 5,760 for the whole
+screen aperture that is now invalid. 101 revised hits checked against
+fresh, 31 misses across **all** frames. Neither camera movement nor the
+screen can invalidate the cached answer at an identical world point; this
+does not suggest that nearby rasterized points are interchangeable.
+
+- 30,537 setup comparisons per frame on both passes, and 1,471 line visits,
+  684 pair and 1,456 sort comparisons per base site or miss. Then for
+  every visible site on both passes, ~40 edge visits, 66 period slots,
+  316 seam and chord sort comparisons, 67 surviving edges (p99 221), 133
+  angular integrals. Temporary contour storage estimate p99 18,416 bytes
+  including 62 bucket headers per pass, not allocator or total peak. The
+  code computes all three analytical variants together (up to six shading
+  calls); plain flux needs only the peak and no first moment.
+- Fast point64: 118 family tests, 1,011 boxes, 239 triangles, 6 BRDF calls
+  on average. Fast point1024: 16,175 boxes, 3,820 triangles, 97 BRDF calls
+  plus screen tests. Same exclusions as A. Work categories are unlike and
+  not elapsed costs. In particular the screen shortcut benefits both sides.
+
+Additional jobs at this pin: `omit` (exit 1), `revision` (exit 0).
