@@ -159,9 +159,10 @@ void record(RecordContext& c, const Options& o) {
     if (o.observe) o.observe(Options::Dispatched{o.form, complex, c.pass, c.chunk, q, g.x, g.y});
   };
   if (o.form == ResolveForm::Fused) {
-    // One dispatch: the chunk's simple groups, then its complex groups, on today's grid shape (65,535 groups a row); the
-    // fused entry takes a workgroup's body by its flattened index against the simple groups (bind.py's FUSED), so each
-    // list's push fields are exactly what its own dispatch would push, and a list the chunk does not reach pushes none.
+    // One dispatch: the chunk's simple groups, then its complex groups, on the compact grid (fused_grid); the fused entry
+    // takes a workgroup's body by its flattened index against the simple groups and hands it its group on today's grid
+    // (bind.py's FUSED), so each list's push fields are exactly what its own dispatch would push, and a list the chunk
+    // does not reach pushes none.
     ResolvePush q = p;
     q.u.simple_n = 0;
     q.u.complex_n = 0;
@@ -174,7 +175,7 @@ void record(RecordContext& c, const Options& o) {
     }
     if (groups > std::uint64_t(65535) * 65535) throw std::logic_error("overlay2d: a chunk past one dispatch's grid");
     if (groups) {
-      const Grid g{std::uint32_t(std::min<std::uint64_t>(groups, 65535)), std::uint32_t((groups + 65534) / 65535)};
+      const Grid g = fused_grid(groups);
       said(false, q, g);
       e->dispatch(c.pipelines[ids ? kFusedIds : kFused], &q, sizeof q, g.x, g.y);
     }

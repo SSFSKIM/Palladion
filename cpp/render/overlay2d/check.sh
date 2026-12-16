@@ -171,7 +171,7 @@ elif [[ $harness == frames ]]; then
   identity="$suite.TheControlEqualsTodaysFrameAndTheProductionChainIsClassified"
 else
 suite=Overlay2dCheck
-covering="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.ACutStraddlingTheListBoundaryGivesEqualBytes,$suite.EveryWideTileWidthGivesEqualBytes,$suite.AnOverlayThatDrawsNothingWritesZeros,$suite.TwoPoisonPatternsGiveEqualProducts,$suite.EachNegativeControlFailsItsOwnComparisonOnly"
+covering="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.ACutStraddlingTheListBoundaryGivesEqualBytes,$suite.AFusedGridPastOneRowGivesEqualBytes,$suite.EveryWideTileWidthGivesEqualBytes,$suite.AnOverlayThatDrawsNothingWritesZeros,$suite.TwoPoisonPatternsGiveEqualProducts,$suite.EachNegativeControlFailsItsOwnComparisonOnly"
 identity="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.ACutStraddlingTheListBoundaryGivesEqualBytes"
 fi
 # W-math's validated covering run for the node harness goes in two: 1080p with every covering case, then 4K with node

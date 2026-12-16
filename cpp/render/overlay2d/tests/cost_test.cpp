@@ -100,6 +100,26 @@ TEST(Overlay2dCost, TodaysGridSplitsAbove65535Groups) {
   EXPECT_EQ(grid(9, 8).x, 2u);
 }
 
+// The fused form's compact grid: one row to 65,535 units, then ceil(units / rows) a row, never a full row's worth of
+// empty groups (a mixed frame of 32,768 + 32,768 groups launches 65,536, not 131,070), fewer than `rows` past the units.
+TEST(Overlay2dCost, TheFusedGridIsCompact) {
+  EXPECT_EQ(fused_grid(0).x, 0u);
+  EXPECT_EQ(fused_grid(0).y, 0u);
+  for (std::uint64_t units : {1ull, 7ull, 65535ull, 65536ull, 65537ull, 65649ull, 131070ull, 131071ull, 200000ull,
+                              65535ull * 65535ull}) {
+    const Grid g = fused_grid(units);
+    const std::uint64_t launched = std::uint64_t(g.x) * g.y;
+    EXPECT_LE(g.x, 65535u) << units;
+    EXPECT_EQ(g.y, (units + 65534) / 65535) << units;
+    EXPECT_GE(launched, units) << units;
+    EXPECT_LT(launched - units, g.y) << units;
+  }
+  EXPECT_EQ(fused_grid(65536).x, 32768u);
+  EXPECT_EQ(fused_grid(65536).y, 2u);
+  EXPECT_EQ(fused_grid(65535).x, 65535u);
+  EXPECT_EQ(fused_grid(65535).y, 1u);
+}
+
 TEST(Overlay2dCost, TheHeaviestGroupBoundsEveryGroup) {
   PathStore res;
   scene::DescriptionBuilder b;

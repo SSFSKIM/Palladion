@@ -91,6 +91,9 @@ struct Grid {
   std::uint32_t x = 0, y = 0;
 };
 Grid grid(std::uint32_t tiles, std::uint32_t tiles_per_group);
+/// The fused form's grid over `groups` units (both lists' groups; bind.py's FUSED reads the same from the pushed
+/// lengths): ceil(groups / 65535) rows of ceil(groups / rows), so it launches fewer than `rows` groups past them.
+Grid fused_grid(std::uint64_t groups);
 
 /// The resolve's estimate on one device class: a Cost, or none where the class declares no estimate.
 struct CostRow {

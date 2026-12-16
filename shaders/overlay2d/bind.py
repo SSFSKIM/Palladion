@@ -38,20 +38,26 @@ PUSH = """struct Resolve {
 };
 [[vk::push_constant]] ConstantBuffer<Resolve> gR;"""
 
-# The fused form (one dispatch a chunk, the node's default; node.h's Form): the chunk's simple groups, then its complex
-# groups, on one grid of today's shape (65,535 groups a row). A workgroup takes one of today's two bodies, chosen
-# uniformly by its flattened index against the chunk's simple groups; the complex part is renumbered from zero onto
-# today's grid, so each body reads exactly the group id, list base and list length it reads dispatched alone. The bodies
-# are the oracle's, called unchanged; a group past both lists finds no tile and stores nothing, as today's last row.
+# The fused form (one dispatch a chunk, the node's default; node.h's ResolveForm): the chunk's simple groups, then its
+# complex groups, on one compact grid of `rows` = ceil(units / 65,535) rows of `cols` = ceil(units / rows) groups
+# (cost.h's fused_grid, which the node dispatches; both read the units from the pushed list lengths), so a chunk past
+# one row launches at most rows - 1 groups past its units, not a row's worth. A workgroup takes one of today's two
+# bodies, chosen uniformly by its flattened index against the chunk's simple groups, and each body is handed its group
+# rebuilt on today's grid (65,535 groups a row), the complex part renumbered from zero, so each reads exactly the group
+# id, list base and list length it reads dispatched alone. The bodies are the oracle's, called unchanged; a group past
+# both lists finds no tile and stores nothing, as today's last row.
 FUSED = """
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void {name}(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {{
     uint tpw = 64u / gR.u.wide_w;
     uint simple = (gR.u.simple_n + tpw - 1u) / tpw;
-    uint flat = gid.y * 65535u + gid.x;
+    uint units = simple + (gR.u.complex_n + tpw - 1u) / tpw;
+    uint rows = (units + 65534u) / 65535u;
+    uint cols = (units + rows - 1u) / rows;
+    uint flat = gid.y * cols + gid.x;
     if (flat < simple) {{
-        resolveTile<false, {sink}>(gid, lid, gR.u.simple_base, gR.u.simple_n);
+        resolveTile<false, {sink}>(uint3(flat % 65535u, flat / 65535u, 0u), lid, gR.u.simple_base, gR.u.simple_n);
     }} else {{
         uint c = flat - simple;
         resolveTile<true, {sink}>(uint3(c % 65535u, c / 65535u, 0u), lid, gR.u.complex_base, gR.u.complex_n);

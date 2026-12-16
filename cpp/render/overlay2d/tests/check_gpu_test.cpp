@@ -21,6 +21,7 @@
 // device reads it.
 // Run through cpp/gpu/testkit/run_battery.sh (one process per executor), as n4-motion's check is.
 #include "check_corpus.h"
+#include "sweep_patterns.h"
 
 namespace palladion::render::overlay2d::test {
 namespace {
@@ -155,15 +156,100 @@ TEST(Overlay2dCheck, AForcedCutToTheFinestChunkGivesEqualBytes) {
   if (ref.oracle) EXPECT_EQ(ref.oracle->errors(), 0u) << "the oracle's device reported errors";
 }
 
+/// One synthetic frame (sweep_patterns.h, one step) through the node's registry `reg` and the reference, compared, with
+/// the arm's line; `seen` collects the node's dispatch calls (Options::observe, set on `o` before the registry is built).
+Differences run_one(gpu::Device& dev, const Options& o, const Reference& ref, const char* arm,
+                    std::shared_ptr<const scene::FrameDescription> desc, std::uint32_t width, std::uint32_t height,
+                    int wide_w, std::vector<std::pair<std::string, std::uint64_t>> tuning = {}) {
+  Differences r;
+  const Resources none = [](const ir::Hash&) { return std::span<const std::uint8_t>{}; };
+  std::string why;
+  const Planes node = run_node(dev, harness_registry(o), desc, none, 1, width, height, why, {}, wide_w, std::move(tuning));
+  EXPECT_TRUE(why.empty()) << arm << ": " << why;
+  if (!why.empty() || !ref) return r;
+  Planes want;
+  if (ref.oracle) {
+    want = ref.oracle->run(*desc, 1, width, height, none, tier0::Mode::Hybrid64);
+  } else {
+    want = run_node(dev, harness_registry(), desc, none, 1, width, height, why);
+    EXPECT_TRUE(why.empty()) << arm << ": the reference run: " << why;
+    if (!why.empty()) return r;
+  }
+  compare(node, want, 0, r);
+  std::printf("{\"arm\": \"%s\", \"size\": [%u, %u], \"wide_w\": %d, \"pixels\": %llu, "
+              "\"colour_words_differing\": %llu, \"bs_words_differing\": %llu, \"ids_differing\": %llu}\n",
+              arm, width, height, wide_w, (unsigned long long)r.pixels, (unsigned long long)r.colour,
+              (unsigned long long)r.bs, (unsigned long long)r.ids);
+  for (const Miss& m : r.first)
+    std::printf("{\"arm\": \"%s\", \"mismatch\": \"%s\", \"x\": %u, \"y\": %u, \"word\": %u, \"node\": \"0x%08x\", "
+                "\"oracle\": \"0x%08x\"}\n",
+                arm, m.what, m.x, m.y, m.word, m.node, m.oracle);
+  std::fflush(stdout);
+  return r;
+}
+
 // A cut straddling the simple/complex boundary (the coordinator's proof of the fused form, 2026-12-16): chunks of 7
 // groups through N3's lowering (straddle_stand_in, a test input, and the same bound), so on every frame whose simple
-// groups are not a multiple of 7 one chunk's one dispatch runs both bodies. Equal bytes and ids to today's.
+// groups are not a multiple of 7 one chunk's one dispatch runs both bodies. Equal bytes and ids to today's, over the
+// corpus and over a witness: a mixed frame at width 16 (4 tiles a group) whose recorded dispatches include one that
+// holds both lists and a simple list ending part-way through a group, so the fused entry's partial simple group and
+// its first complex group run in one dispatch.
 TEST(Overlay2dCheck, ACutStraddlingTheListBoundaryGivesEqualBytes) {
   PLD_GPU_OPEN(d, tk::options());
   say_validation(*d);
   const Reference ref = reference_for(*d);
   const Differences r = run_corpus(*d, harness_registry(straddle_stand_in()), ref, "straddle-cut", 64, {stand_in_bound()});
   EXPECT_EQ(r.ok(), 0u);
+  {
+    constexpr int kWide = 16;
+    constexpr std::uint32_t kTpw = 64 / kWide, kW = 170, kH = 90;
+    std::vector<Options::Dispatched> seen;
+    Options o = straddle_stand_in();
+    o.observe = [&](const Options::Dispatched& x) { seen.push_back(x); };
+    const Differences w = run_one(*d, o, ref, "straddle-witness", pattern("mixed", 8, kW, kH), kW, kH, kWide,
+                                  {stand_in_bound()});
+    EXPECT_EQ(w.ok(), 0u);
+    std::size_t witnessed = 0;
+    for (const Options::Dispatched& x : seen)
+      witnessed += x.form == ResolveForm::Fused && x.push.u.simple_n % kTpw != 0 && x.push.u.complex_n > 0;
+    EXPECT_GT(seen.size(), 1u) << "the witness is cut";
+    EXPECT_EQ(witnessed, 1u) << "one dispatch holds a partial simple group and the complex list's head";
+    if (ref) EXPECT_EQ(w.pixels, std::uint64_t(kW) * kH);
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+  if (ref.oracle) EXPECT_EQ(ref.oracle->errors(), 0u) << "the oracle's device reported errors";
+}
+
+// The fused grid past one row (bind.py's FUSED, cost.h's fused_grid): a mixed frame of just over 65,535 groups, uncut,
+// in one dispatch of two rows whose last group is past both lists, at width 64 and at width 16 (4 tiles a group, both
+// lists ending part-way through a group). Equal bytes and ids to today's, whose lists each take their own grid.
+TEST(Overlay2dCheck, AFusedGridPastOneRowGivesEqualBytes) {
+  PLD_GPU_OPEN(d, tk::options());
+  say_validation(*d);
+  const Reference ref = reference_for(*d);
+  constexpr std::uint32_t kW = 5056, kH = 3324;  // 79 x 831 tiles at width 64: 65,649 groups, an odd count
+  std::size_t past = 0;
+  for (int wide : {64, 16}) {
+    const std::string arm = "fused-two-rows-w" + std::to_string(wide);
+    std::vector<Options::Dispatched> seen;
+    Options o;
+    o.observe = [&](const Options::Dispatched& x) { seen.push_back(x); };
+    const Differences r = run_one(*d, o, ref, arm.c_str(), pattern("mixed", 8, kW, kH), kW, kH, wide);
+    EXPECT_EQ(r.ok(), 0u) << arm;
+    ASSERT_EQ(seen.size(), 1u) << arm << ": uncut, one dispatch";
+    const Options::Dispatched& x = seen.front();
+    const std::uint32_t tpw = 64 / wide;
+    const std::uint64_t units = (x.push.u.simple_n + tpw - 1) / tpw + (x.push.u.complex_n + tpw - 1) / tpw;
+    EXPECT_GT(x.push.u.simple_n, 0u) << arm;
+    EXPECT_GT(x.push.u.complex_n, 0u) << arm;
+    EXPECT_GT(units, 65535u) << arm << ": past one row";
+    EXPECT_EQ(x.y, 2u) << arm;
+    EXPECT_GE(std::uint64_t(x.x) * x.y, units) << arm;
+    EXPECT_LT(std::uint64_t(x.x) * x.y - units, x.y) << arm << ": compact";
+    past += std::uint64_t(x.x) * x.y > units;
+    if (ref) EXPECT_EQ(r.pixels, std::uint64_t(kW) * kH) << arm;
+  }
+  EXPECT_GE(past, 1u) << "width 64's odd count launches a group past both lists";
   EXPECT_TRUE(tk::noErrors(*d));
   if (ref.oracle) EXPECT_EQ(ref.oracle->errors(), 0u) << "the oracle's device reported errors";
 }

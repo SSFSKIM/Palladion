@@ -228,11 +228,18 @@ std::vector<Covered> covered(const Options::Dispatched& d) {
   return out;
 }
 
-// One dispatch call's grid holds exactly its groups on today's shape (65,535 a row): the fused entry's simple groups then
-// its complex groups (bind.py's FUSED reads the simple groups back from simple_n), or a separate call's one list.
+// One dispatch call's grid holds exactly its groups: the fused entry's simple groups then its complex groups on the
+// compact grid (fused_grid; bind.py's FUSED reads both back from the pushed lengths), or a separate call's one list on
+// today's shape (65,535 a row).
 void expect_grid(const Options::Dispatched& d, std::uint32_t tpg, const std::string& where) {
   std::uint64_t groups = 0;
   for (const Covered& c : covered(d)) groups += (std::uint64_t(c.n) + tpg - 1) / tpg;
+  if (d.form == ResolveForm::Fused) {
+    const Grid g = fused_grid(groups);
+    EXPECT_EQ(d.x, g.x) << where;
+    EXPECT_EQ(d.y, g.y) << where;
+    return;
+  }
   EXPECT_EQ(d.x, std::uint32_t(std::min<std::uint64_t>(groups, 65535))) << where;
   EXPECT_EQ(d.y, std::uint32_t((groups + 65534) / 65535)) << where;
 }

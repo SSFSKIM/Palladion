@@ -125,6 +125,12 @@ Grid grid(std::uint32_t tiles, std::uint32_t tpg) {
   return {std::min(groups, 65535u), (groups + 65534u) / 65535u};
 }
 
+Grid fused_grid(std::uint64_t groups) {
+  if (groups == 0) return {};
+  const std::uint64_t rows = (groups + 65534) / 65535;
+  return {std::uint32_t((groups + rows - 1) / rows), std::uint32_t(rows)};
+}
+
 std::span<const CostRow> cost_rows() {
   // apple_tile, PROVISIONAL (not swept). The per-group term, from the mini's unvalidated every-frame Metal run at
   // 8b672ae23: W-math took 27 s over 250 frames; all of it put on the 120 4K frames (which only overstates) is 225 ms
