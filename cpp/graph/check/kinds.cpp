@@ -974,7 +974,8 @@ std::uint64_t filter_taps(std::uint32_t radius) {
   return side * side + 1;
 }
 
-void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, RunCosts costs) {
+void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, RunCosts costs,
+                   std::optional<Cost> candidate) {
   Reg g{r, {}};
   // Every regional pass registered here carries the placeholder's form with `texel_ps` a texel (PLACEHOLDER, not
   // measured: graph-check's time-cut arms raise it so that the time rule cuts these stages and nothing else). None is
@@ -1079,10 +1080,14 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
     // Provisional, and has no B; on every class the raised arms and chunk runs (an explicit texel_ps), the Sweep
     // form and the Reference fixture are never the row.
     const bool row = declared && costs == RunCosts::Taps;
-    i.exec.plan = [texel, costs, row](std::span<const NodeShape> s, const PlanContext& ctx) {
+    i.exec.plan = [texel, costs, row, candidate = std::move(candidate)](std::span<const NodeShape> s, const PlanContext& ctx) {
       Fragment f = texture_pass(s[0], "filter", gpu::kPassNoAddress);
       for (PassTemplate& p : f.passes)
         if (p.cost) {
+          if (candidate) {
+            p.cost = candidate;
+            continue;
+          }
           if (row && ctx.device_class == gpu::DeviceClass::AppleTile) {
             // Outside the swept ranges: this row's own choice, today's Taps placeholder for the same pass (the
             // texels term, which that form does not price, at 0).

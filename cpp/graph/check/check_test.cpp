@@ -22,11 +22,14 @@
 #include <unistd.h>
 
 #include "arms.h"
+#include "../../gpu/src/core.h"
+#include "palladion/graph/check/keep_awake.h"
 #include "evidence.h"
 #include "palladion/graph/check/dispatch_timing.h"
 #include "exact.h"
 #include "salt.h"
 #include "calibrate_filter.h"
+#include "chunk_runs.h"
 #include "calibrate_filter_fit.h"
 #include "palladion/graph/check/calibrate_io.h"
 #include "stamp_gaps.h"
@@ -422,6 +425,109 @@ TEST(GraphCheck, TheFilterRefusesARadiusAbove4) {
   EXPECT_NE(said.find("T12"), std::string::npos) << said;
   EXPECT_NE(said.find("parameter 'radius' holds 5, which is not a listed value"), std::string::npos) << said;
 }
+// Even-sample median, 48/50 vs 47/50 and the inclusive 20 us boundary. A hand-over of any size is
+// report-only; judging the empty pair against the work floor or subtracting the empty pair would change this verdict.
+TEST(KeepAwake, PreflightUsesOnlyTheWorkSpreadAndEmptyMedian) {
+  std::vector<AwakeSample> xs(50, {82'000, 10'001, 29'000});
+  for (int i = 0; i < 25; ++i) xs[i].empty_ns = 9'998;
+  xs[49].work_ns = 9'000;
+  xs[1].work_ns = xs[8].work_ns = 29'001;
+  auto v = judge_preflight(xs);
+  EXPECT_EQ(v.verdict, "pass");
+  EXPECT_EQ(v.floor_ns, 9'000u);
+  EXPECT_EQ(v.within, 48u);
+  EXPECT_EQ(v.empty_median_ns, 9'999.5);
+  xs[13].work_ns++;
+  EXPECT_EQ(judge_preflight(xs).verdict, "work-spread");
+  xs[13].work_ns--;
+  xs[0].empty_ns++;
+  EXPECT_EQ(judge_preflight(xs).verdict, "empty-median");
+  xs.pop_back();
+  EXPECT_EQ(judge_preflight(xs).verdict, "sample-count");
+}
+
+// The trace backend sees an uninterrupted pair of submissions before its first completion. The arm must
+// actually run all 50 trials, never use their samples in a fit, and report the wake and submission costs.
+TEST_P(Trace, CalibrateFilterQueuesBothBeforeWaitingAndReportsPreflight) {
+  if (GetParam() != gpu::DeviceClass::AppleTile) GTEST_SKIP();
+  CalibrateFilterConfig cfg;
+  cfg.tiny.reset();
+  cfg.growing = {{64, 2}};
+  cfg.growing_k = {1};
+  cfg.radii = {1};
+  cfg.split.clear();
+  std::vector<std::size_t> groups;
+  ex_.settle = [&] {
+    if (const auto pending = td_->pending(); !pending.empty()) {
+      groups.push_back(pending.size());
+      if (pending.size() == 2 && groups.size() == 1) {
+        const auto f = td_->submission(pending[0]), m = td_->submission(pending[1]);
+        EXPECT_EQ(pending[1], pending[0] + 1);
+        EXPECT_EQ(f->queue, m->queue);
+        const auto& filler = f->segments.at(0).graph->passes;
+        EXPECT_EQ(filler.size(), 1u);
+        EXPECT_EQ(filler.at(0).kind, gpu::PassKind::Compute);
+        const auto& measured = m->segments.at(0).graph->passes;
+        for (int i = 0; i != 4; ++i) EXPECT_EQ(measured.at(i).kind, gpu::PassKind::Timestamp);
+        EXPECT_EQ(std::count_if(measured.begin(), measured.end(), [](auto& p) { return p.kind == gpu::PassKind::Timestamp; }), 6);
+        EXPECT_NE(measured.back().kind, gpu::PassKind::Timestamp);
+      }
+    }
+    td_->completeAll();
+  };
+  ::testing::internal::CaptureStdout();
+  const auto r = calibrate_filter_arm(ex_, cfg);
+  const std::string output = ::testing::internal::GetCapturedStdout();
+  EXPECT_EQ(r.points.size(), 2u);
+  ASSERT_FALSE(groups.empty());
+  EXPECT_EQ(groups.front(), 2u);
+  EXPECT_GE(std::count(groups.begin(), groups.end(), 2u), 50 + 2 * 8);
+  EXPECT_NE(output.find("preflight verdict=pass"), std::string::npos);
+  EXPECT_NE(output.find("hand-over "), std::string::npos);
+  EXPECT_NE(output.find("submission-pair segments=2 submissions=2"), std::string::npos);
+  EXPECT_NE(output.find("submission-pair segments=2 submissions=1"), std::string::npos);
+  cfg.preflight_only = true;
+  ::testing::internal::CaptureStdout();
+  const auto probe = calibrate_filter_arm(ex_, cfg);
+  const auto log = ::testing::internal::GetCapturedStdout();
+  EXPECT_TRUE(probe.points.empty());
+  EXPECT_TRUE(probe.fits.empty());
+  EXPECT_NE(log.find("preflight sample=49 "), std::string::npos);
+  EXPECT_EQ(log.find("preflight sample=50 "), std::string::npos);
+  EXPECT_NE(log.find("preflight verdict=pass"), std::string::npos);
+  EXPECT_NE(log.find("handover_sum_ns=2 empty_sum_ns=2 work_sum_ns=4"), std::string::npos);
+  const auto serials = td_->submitted();
+  ASSERT_GE(serials.size(), 5u);
+  // Last five submissions: filler, A, B, filler, A+B.
+  const auto submitted = [&](std::size_t from_end) { return td_->submission(serials[serials.size() - from_end]); };
+  EXPECT_EQ(submitted(4)->segments.at(0).segment, 0u);
+  EXPECT_EQ(submitted(3)->segments.at(0).segment, 1u);
+  EXPECT_EQ(submitted(1)->segments.size(), 2u);
+}
+
+TEST_P(Trace, PreflightProbeReportsUnreadStampsAndStillRunsBothArms) {
+  if (GetParam() != gpu::DeviceClass::AppleTile) GTEST_SKIP();
+  CalibrateFilterConfig cfg;
+  cfg.preflight_only = true;
+  cfg.growing = {{64, 2}};
+  cfg.growing_k = {1};
+  cfg.split.clear();
+  // All submissions complete cleanly. Only the timestamps are unavailable.
+  td_->timestampChecks(false, true);
+  ::testing::internal::CaptureStdout();
+  const auto r = calibrate_filter_arm(ex_, cfg);
+  const std::string log = ::testing::internal::GetCapturedStdout();
+  EXPECT_TRUE(r.points.empty());
+  EXPECT_TRUE(r.fits.empty());
+  EXPECT_NE(log.find("preflight verdict=sample-count"), std::string::npos);
+  EXPECT_NE(log.find("preflight sample=49 "), std::string::npos);
+  EXPECT_NE(log.find("submission-pair segments=2 submissions=2"), std::string::npos);
+  EXPECT_NE(log.find("submission-pair segments=2 submissions=1"), std::string::npos);
+  const auto serials = td_->submitted();
+  ASSERT_FALSE(serials.empty());
+  EXPECT_EQ(td_->submission(serials.back())->segments.size(), 2u);
+}
+
 TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
   CalibrateFilterConfig cfg;
   cfg.radii = {1, 2};
@@ -470,6 +576,85 @@ TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
     EXPECT_NE(c.refusal.find("ineligible timings"), std::string::npos) << c.refusal;
   }
 }
+TEST_P(Trace, ProductionChainBracketsOnlyFiltersAndReportsHandoverSeparately) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const RunChain& chain = run_chains()[2];  // two filters, two other stages
+  RunJudgeOptions options;
+  options.calibrated_bracket_ns = 3;
+  std::optional<KeepAwake> awake;
+  if (GetParam() == gpu::DeviceClass::AppleTile) awake.emplace(td_->device(), ex_.settle);
+  ChainMeasurement timing;
+  if (awake) timing.awake = &*awake;
+  const auto judged = judge_chain(rx, chain, "chain", 200, 120, options, &timing);
+  ASSERT_EQ(judged.error, "");
+  EXPECT_EQ(judged.runs.size(), 2u);
+  for (const auto& v : judged.runs) EXPECT_EQ(v.run.implementation, "g.run.filter");
+  EXPECT_GT(timing.max_commits, 0u);
+  EXPECT_LE(timing.max_commits, kCalibrationMaxCommits);
+  EXPECT_EQ(timing.handovers_ns.size(), awake ? kTimingWarmups + kTimingRepeats : 0u);
+  std::printf("%s\n", chain_handover_line("chain", timing).c_str());
+  EXPECT_EQ(judge_chain(rx, chain, "ordinary", 200, 120, options).runs.size(), 4u);
+  timing.handovers_ns = {20, 50, 10, 31};
+  const std::string line = chain_handover_line("chain", timing);
+  EXPECT_NE(line.find("median_ns=25.5 min_ns=10 max_ns=50"), std::string::npos) << line;
+  EXPECT_NE(line.find("reported, not judged"), std::string::npos) << line;
+}
+
+// The trace supplies only the sweep's shapes. Price them synthetically, then lower the candidate on that
+// same device: an edit smaller than a ps can leave every site's rounded estimate unchanged but fail the fs check.
+TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
+  CalibrateFilterConfig cfg;
+  cfg.growing = {{160, 8}};
+  cfg.split = {{200, 120}, {320, 180}};
+  cfg.split_k = {1, 2, 4};
+  ::testing::internal::CaptureStdout();
+  auto points = calibrate_filter_arm(ex_, cfg).points;
+  ::testing::internal::GetCapturedStdout();
+  for (auto& p : points) p.eligible = true;
+  SyntheticSitting s;
+  s.truth_ps = {{"fixed", 8e6}, {"taps", 50}, {"texels", 200}, {"depth", 140e3}};
+  const auto spec = calibrate_filter_specs("trace shapes", GetParam()).front().spec;
+  auto row = plan_recovery(points, spec, s, 1.2).fit;
+  ASSERT_EQ(row.provenance, Cost::Provenance::Calibrated) << row.refusal;
+  ASSERT_FALSE(row.charges.empty());
+  std::optional<KeepAwake> awake;
+  if (GetParam() == gpu::DeviceClass::AppleTile) awake.emplace(td_->device(), ex_.settle);
+  const auto check = [&](const CostCalibration& c) {
+    ::testing::internal::CaptureStdout();
+    auto checks = check_filter_candidate(ex_, c, points, cfg.split, awake ? &*awake : nullptr);
+    ::testing::internal::GetCapturedStdout();
+    return checks;
+  };
+  const auto good = check(row);
+  ASSERT_TRUE(good.failures.empty()) << good.failures.front();
+  std::size_t filters = 0;
+  for (const auto& ch : run_chains())
+    for (const auto& stage : ch.stages) filters += stage.kind == "g.run.filter";
+  EXPECT_EQ(good.judged, filters * cfg.split.size() * 2);
+  ASSERT_EQ(good.planned.size(), row.charges.size());
+  for (const auto& q : row.charges) EXPECT_EQ(good.planned.at(q.input), q.envelope_fs);
+  // An independently lowered row a femtosecond cheaper per dispatch.
+  row.envelope.fixed = Cost::Fs::fs(row.envelope.fixed.value() - 1);
+  const auto changed = check(row);
+  auto rejected = row;
+  const auto errors = check_filter_row(rejected, changed.failures, &changed.planned);
+  ASSERT_FALSE(errors.empty());
+  EXPECT_NE(errors.front().find("lowered plan differs"), std::string::npos) << errors.front();
+  EXPECT_EQ(rejected.provenance, Cost::Provenance::Provisional);
+  // Even a trace stamp (2 ns around one dispatch, less the empty pair's 1 ns) exceeds this synthetic price.
+  row.envelope.fixed = Cost::Fs::fs(1);
+  for (auto& count : row.envelope.counts) count.price = {};
+  const auto too_low = check(row);
+  ASSERT_FALSE(too_low.failures.empty());
+  EXPECT_NE(too_low.failures.front().find("filter2.mad16"), std::string::npos) << too_low.failures.front();
+  EXPECT_NE(too_low.failures.front().find("FAIL (a)"), std::string::npos) << too_low.failures.front();
+  check_filter_row(row, too_low.failures);
+  EXPECT_EQ(row.provenance, Cost::Provenance::Provisional);
+  EXPECT_FALSE(row.refused);
+}
+
 // The arm's artifact (calibrate_io.h). A head that cannot be written stops the arm before its first measurement. A
 // complete sweep ends the artifact, which reads back to the arm's points; a sweep that skips a point (here a split
 // that does not divide) leaves it without its end line, so it never reaches a refit as complete.
@@ -485,6 +670,7 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
                             ("pld-calibrate-filter-artifact-" + std::to_string(::getpid()) + "-" +
                              gpu::className(GetParam()) + ".txt"))
                                .string();
+  std::string log;
   const auto failures = [&](const CalibrateFilterConfig& c, CalibrateFilterResult* r) {
     ::testing::TestPartResultArray results;
     {
@@ -492,7 +678,7 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
           ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &results);
       ::testing::internal::CaptureStdout();
       *r = calibrate_filter_arm(ex_, c);
-      ::testing::internal::GetCapturedStdout();
+      log = ::testing::internal::GetCapturedStdout();
     }
     std::string all;
     for (int i = 0; i < results.size(); ++i) all += std::string(results.GetTestPartResult(i).message()) + "\n";
@@ -500,7 +686,25 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   };
   CalibrateFilterResult r;
   cfg.points_file = path;
+  bool sealed_at_pair = false;
+  ex_.settle = [&] {
+    // The separate arm is the only three-submission burst. Even a hang at this point must leave
+    // a complete, readable sweep behind.
+    if (td_->pending().size() == 3) {
+      const auto written = read_calibration_artifact(path);
+      sealed_at_pair = written && written->points.size() == planned_points(cfg);
+    }
+    td_->completeAll();
+  };
   EXPECT_EQ(failures(cfg, &r), "");
+  std::size_t pos = 0;
+  for (const char* stage : {"row verdict: pending", "calibrate-filter artifact=", "production-chain check",
+                            "overcharge check", "row verdict: not measured", "calibrate-filter cold shape="}) {
+    pos = log.find(stage, pos);
+    ASSERT_NE(pos, std::string::npos) << stage;
+    std::printf("calibrate-filter order: %s\n", log.substr(pos, log.find('\n', pos) - pos).c_str());
+  }
+  if (GetParam() == gpu::DeviceClass::AppleTile) EXPECT_TRUE(sealed_at_pair);
   std::string e;
   const std::optional<CalibrationArtifact> a = read_calibration_artifact(path, &e);
   ASSERT_TRUE(a) << e;
@@ -514,6 +718,24 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   ASSERT_GE(a->notes.size(), 2u);
   EXPECT_EQ(a->notes.front().rfind("calibrate-filter warmup shape=", 0), 0u) << a->notes.front();
   EXPECT_EQ(a->notes.back().rfind("calibrate-filter cold shape=", 0), 0u) << a->notes.back();
+  if (GetParam() == gpu::DeviceClass::AppleTile) {
+    EXPECT_EQ(std::count_if(a->notes.begin(), a->notes.end(), [](const auto& n) {
+      return n.starts_with("calibrate-filter submission-pair ");
+    }), 2);
+    // No answer to a preflight stamp: not even a partial sweep or a fit. An explicit refusal, not a
+    // truncated artifact, reaches the refit.
+    td_->timestampChecks(false, true);
+    const auto refused = failures(cfg, &r);
+    td_->timestampChecks(false);
+    EXPECT_NE(refused.find("refused after preflight"), std::string::npos) << refused;
+    EXPECT_TRUE(r.points.empty());
+    EXPECT_TRUE(r.fits.empty());
+    const auto b = read_calibration_artifact(path, &e);
+    ASSERT_TRUE(b) << e;
+    ASSERT_TRUE(b->refused);
+    EXPECT_EQ(b->refused->rule, "preflight");
+    EXPECT_TRUE(b->points.empty());
+  }
   // A split that does not divide skips its point: the artifact is left incomplete, by name.
   cfg.split_k = {2, 5};
   std::string said = failures(cfg, &r);
@@ -531,7 +753,27 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   EXPECT_TRUE(r.fits.empty());
 }
 
-// The filter's sitting plan passes the plan check (calibrate.h, plan_recovery) before it meets a device: its 134 points
+TEST(CalibrateFilter, DispatchCeilingIsNotARunCeiling) {
+  RunTime t;
+  t.chunks = t.dispatches = 1;
+  t.measured_ns = 25'000'000;
+  EXPECT_TRUE(filter_dispatch_refusal(t).empty());
+  t.measured_ns = 25'000'001;
+  EXPECT_NE(filter_dispatch_refusal(t).find("25 ms"), std::string::npos);
+  t.chunks = t.dispatches = 2;
+  EXPECT_TRUE(filter_dispatch_refusal(t).empty());
+}
+
+TEST_P(Trace, CalibrationRefusesTheDispatchCeilingByName) {
+  std::string error;
+  const auto k = chunk_kernels(ex_, {"g.run.filter", 4}, 1, &error, RunCosts::Sweep);
+  ASSERT_TRUE(k.exec.pipelines) << error;
+  const auto too_high = chunk_rows_ceiling(k, 3840) + 1;
+  EXPECT_FALSE(chunk_run(k, {1, 3840, too_high}, "over", ChunkBrackets::Once, &error).build);
+  EXPECT_NE(error.find("25 ms"), std::string::npos) << error;
+}
+
+// The filter's sitting plan passes the plan check (calibrate.h, plan_recovery) before it meets a device: its 158 points
 // built by the arm itself (shapes, K, radii, declared D, recorded counts, brackets), given times from a known row
 // (fixed 8 us, taps 0.05 ns, texels 0.2 ns, depth 0.14 us; B 6 us). Noise-free, the final row is exactly the truth x 1.10, rounded
 // up. Perturbed as a sitting is (each pass's work within +-2%, the empty bracket 1 ns off B, whole-ns medians, fixed
@@ -544,7 +786,22 @@ TEST_P(Trace, CalibrateFilterPlanRecoversAKnownRow) {
   ::testing::internal::CaptureStdout();
   const CalibrateFilterResult r = calibrate_filter_arm(ex_, CalibrateFilterConfig{});
   ::testing::internal::GetCapturedStdout();
-  ASSERT_EQ(r.points.size(), 134u);
+  ASSERT_EQ(r.points.size(), 158u);
+  for (std::uint32_t pass : {0u, 1u}) {
+    bool whole = false, deep = false;
+    for (const auto& pt : r.points) {
+      if (pt.pass != pass) continue;
+      if (pt.shape == "split.3840x2160.r4" && pt.chunks == 1) {
+        ASSERT_EQ(pt.chunk_columns.size(), 1u);
+        EXPECT_EQ(pt.columns.at(2).second, 680'140'800u);
+        EXPECT_EQ(pt.columns.at(3).second, 8'294'400u);
+        whole = true;
+      }
+      if (pt.chunks == 128 && pt.chunk_dispatches == std::vector<std::uint32_t>(128, 1)) deep = true;
+    }
+    EXPECT_TRUE(whole) << pass;
+    EXPECT_TRUE(deep) << pass;
+  }
   std::vector<SweepPoint> plan = r.points;
   for (SweepPoint& p : plan) {
     ASSERT_EQ(p.refusal, "") << p.shape;

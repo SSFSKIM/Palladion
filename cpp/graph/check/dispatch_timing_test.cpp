@@ -774,6 +774,27 @@ TEST(RunTiming, RunTimesReadsEachNodesBracketAndTheEmptyOne) {
   EXPECT_EQ(t.commits[0], std::uint32_t(2 * t.runs.size())) << "every pass is inside a bracket: the stamps alone";
 }
 
+// A four-node frame with both controls fills all twelve commits. One more node would fit without
+// the hand-over; with it, the whole recording (even its controls) must be refused before reading.
+TEST(RunTiming, HandOverPrecedesBAndConsumesTwoCommits) {
+  const auto awake = [](InstanceContext& c) { c.handover_bracket = c.empty_bracket = true; };
+  Ran r(false, false, awake, {{"timed", 1}}, 2);
+  ASSERT_TRUE(r.in.instance);
+  EXPECT_EQ(r.unit().empty_bracket, 2);
+  const RunTimes a = run_times(r.device(), *r.in.instance, r.last(), r.recording(), "awake");
+  ASSERT_EQ(a.error, "");
+  EXPECT_EQ(a.commits, std::vector<std::uint32_t>{12});
+  EXPECT_EQ(a.handover_ns, 1u);
+  ASSERT_EQ(a.runs.size(), 5u);
+  EXPECT_TRUE(a.runs.front().empty);
+  Ran too_many(false, false, awake, {{"timed", 1}}, 3);
+  ASSERT_TRUE(too_many.in.instance);
+  const auto b = run_times(too_many.device(), *too_many.in.instance, too_many.last(), too_many.recording(), "over");
+  EXPECT_NE(b.error.find("14 commits"), std::string::npos) << b.error;
+  EXPECT_FALSE(b.handover_ns);
+  EXPECT_TRUE(b.runs.empty());
+}
+
 // More than kCalibrationMaxCommits commits in a submission is refused by name, nothing read: 7 nodes under `timed`
 // with the empty bracket make 16 stamps.
 TEST(RunTiming, MoreThanTwelveCommitsIsRefused) {

@@ -112,7 +112,7 @@ inline constexpr std::uint64_t kMaxDisagreeingPercent = 5;
 /// (c): a disagreeing point whose larger median is this or more (1 ms) refuses.
 inline constexpr std::uint64_t kDisagreeingMedianCeilingPs = 1'000'000'000;
 /// A point is printed as tight where the fitted row (before the headroom) is within this of its target.
-inline constexpr double kTightWithin = 0.005;
+inline constexpr long double kTightWithin = 0.005L;
 /// A term whose rounding up to a whole femtosecond (TermFit::rounding) adds more than this to its fit times the headroom
 /// is a finding, printed by name for the coordinator before the row is offered; printed, never refused.
 inline constexpr double kRoundingFindingAbove = 0.05;
@@ -290,6 +290,15 @@ struct SweptRange {
   std::uint64_t min = 0, max = 0;
 };
 
+/// The charged columns at the larger pass: the exact rounded row in fs before any per-chunk ps ceiling.
+struct TightCharge {
+  std::size_t input = 0;  // index in the original sweep
+  std::uint64_t target_ps = 0;
+  long double fitted_ps = 0;
+  unsigned __int128 envelope_fs = 0;
+  long double headroom = 0;
+};
+
 struct CostCalibration {
   std::vector<TermFit> fit;  // per spec term
   Cost envelope;             // the fitted Cost (its provenance Calibrated only with no refusal)
@@ -321,6 +330,7 @@ struct CostCalibration {
   std::vector<SweptRange> swept;
   /// The points the fitted row (before the headroom) meets within kTightWithin of their targets, by name.
   std::vector<std::string> tight;
+  std::vector<TightCharge> charges;  // aligned with tight
   /// The points whose passes disagree, each with both passes' figures and the one it entered at; recorded also where
   /// the sitting is refused on them.
   std::vector<PassDisagreement> disagreeing;
