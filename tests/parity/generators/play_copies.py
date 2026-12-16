@@ -1,0 +1,252 @@
+"""Golden: what a play draws when its object follows something (C3 V5's copies class). Runs
+under the pinned release's venv, never in a test:
+
+    <the pinned 0.20.1 venv>/bin/python -I tests/parity/generators/play_copies.py [--check]
+
+Manim draws most plays from copies of their object, and a copy carries its object's updaters
+and suspended flag as they stood when it was made. Each case plays one play of one second at
+30 fps through a real Scene (`_scene_loop`'s settings) and records, after the release's own
+`update_to_time` of the play's middle frame (j = 15, alpha 0.5), the square's centre and its
+fill and stroke opacity (`probe`), or a line's start and end.
+
+Two families of cases:
+
+- `consumption`: per Manim class, the square `sq` follows a dot with `sq.always.move_to(dot)`
+  (its place) and a tracker with `sq.add_updater(lambda m: m.set_opacity(t.get_value()),
+  call_updater=True)` (its paint, the SDK's `sq.always.set_opacity(t.live.get_value())`),
+  while the same play moves the dot right by 2 and the tracker from 0.8 to 0.1; once with the
+  copies born live (`live`), once with `sq.suspend_updating()` before the play (`held`). A
+  channel whose middle value differs between the two is one the class's interpolation reads
+  from a live copy: the table `animation/copies.py` `CONSUMES` is pinned by
+  `python/palladion/animation/tests/test_play_copies.py` against these rows.
+- `cases`: the scenes of the copies class's findings that build, and the remedies of those it
+  refuses, as written in that test (`SuspendUpdating(obj)` before the play is Manim's
+  `obj.suspend_updating()` there, `ResumeUpdating(obj)` after it `obj.resume_updating()`).
+"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import numpy as np  # noqa: E402
+
+import manim  # noqa: E402
+from manim import LEFT, ORIGIN, PI, RED, RIGHT, UP, config  # noqa: E402
+from _golden import write  # noqa: E402
+
+FPS, MID = 30, 15
+
+
+def _settle(media: str) -> None:
+    config.dry_run, config.disable_caching, config.media_dir = True, True, media
+    config.verbosity, config.progress_bar = "ERROR", "none"
+    config.pixel_width, config.pixel_height, config.frame_rate = 64, 36, FPS
+
+
+def run(setup, plays, probe) -> list:
+    """Plays `setup(scene) -> objs`, then each of `plays(objs) -> [(before, animations, after)]`
+    in turn (`before` and `after` callables run between plays; `animations` a callable making
+    them after `before`, as a script writes the play's line after it), and returns
+    `probe(objs)` read after the release's `update_to_time` of the middle frame of the last
+    play."""
+    got: dict = {}
+
+    class Loop(manim.Scene):
+        reading = False
+
+        def update_to_time(self, t):
+            super().update_to_time(t)
+            if self.reading:
+                got.setdefault("frames", []).append(probe(self.objs))
+
+        def construct(self):
+            self.objs = setup(self)
+            steps = plays(self.objs)
+            for i, (before, anims, after) in enumerate(steps):
+                if before is not None:
+                    before()
+                self.reading = i == len(steps) - 1
+                self.play(*anims(), run_time=1)
+                self.reading = False
+                if after is not None:
+                    after()
+
+    Loop().render()
+    return [float(v) for v in got["frames"][MID]]
+
+
+def square_probe(o) -> list:
+    sq = o["sq"]
+    c = sq.get_center()
+    return [c[0], c[1], sq.get_fill_opacity(), sq.get_stroke_opacity()]
+
+
+# -- consumption: one row per class ----------------------------------------------------------
+
+def _follower(scene):
+    sq = manim.Square(0.5)
+    sq.set_fill(manim.WHITE, opacity=0.8)
+    sq.set_stroke(opacity=0.8)
+    dot = manim.Dot(LEFT * 2)
+    t = manim.ValueTracker(0.8)
+    sq.always.move_to(dot)
+    sq.add_updater(lambda m: m.set_opacity(t.get_value()), call_updater=True)
+    return {"sq": sq, "dot": dot, "t": t}
+
+
+CLASSES = {
+    "_MethodAnimation": lambda sq: sq.animate.scale(1.5),
+    "Indicate": lambda sq: manim.Indicate(sq),
+    "Rotate": lambda sq: manim.Rotate(sq, angle=PI / 2, about_point=LEFT),
+    "FadeIn": lambda sq: manim.FadeIn(sq, shift=UP),
+    "FadeOut": lambda sq: manim.FadeOut(sq, shift=UP),
+    "GrowFromCenter": lambda sq: manim.GrowFromCenter(sq),
+    "Create": lambda sq: manim.Create(sq),
+    "Uncreate": lambda sq: manim.Uncreate(sq),
+    "Write": lambda sq: manim.Write(sq),
+    "DrawBorderThenFill": lambda sq: manim.DrawBorderThenFill(sq),
+    "Homotopy": lambda sq: manim.Homotopy(lambda x, y, z, t: (x + 0.4 * t * y, y, z), sq),
+    "ApplyWave": lambda sq: manim.ApplyWave(sq),
+    "Wiggle": lambda sq: manim.Wiggle(sq),
+    "Rotating": lambda sq: manim.Rotating(sq, angle=PI, about_point=LEFT, run_time=1),
+    "ApplyPointwiseFunction": lambda sq: manim.ApplyPointwiseFunction(lambda p: p + RIGHT, sq),
+    "ApplyMatrix": lambda sq: manim.ApplyMatrix([[1.0, 0.4], [0.0, 1.0]], sq),
+    "FadeToColor": lambda sq: manim.FadeToColor(sq, RED),
+    "ScaleInPlace": lambda sq: manim.ScaleInPlace(sq, 1.5),
+    "MoveAlongPath": lambda sq: manim.MoveAlongPath(sq, manim.Line(LEFT, RIGHT + UP)),
+}
+
+
+def consumption(name: str, make) -> dict:
+    from manim.animation.animation import prepare_animation
+
+    out = {"class": name, "suspends": bool(prepare_animation(make(manim.Square())).suspend_mobject_updating)}
+    for how in ("live", "held"):
+        def setup(scene):
+            o = _follower(scene)
+            scene.add(o["dot"], o["t"])
+            if name != "FadeIn":
+                scene.add(o["sq"])
+            return o
+
+        def plays(o, how=how):
+            before = o["sq"].suspend_updating if how == "held" else None
+            return [(before, lambda: [make(o["sq"]), o["dot"].animate.shift(RIGHT * 2),
+                                      o["t"].animate.set_value(0.1)], None)]
+
+        out[how] = run(setup, plays, square_probe)
+    return out
+
+
+# -- the findings' scenes that build, and the refused ones' remedies -----------------------
+
+def _opacity_follower(scene, value=None):
+    sq = manim.Square(0.5)
+    t = manim.ValueTracker(0.8)
+    if value is None:  # the SDK's `sq.always.set_opacity(t.live.get_value())`
+        sq.add_updater(lambda m: m.set_opacity(t.get_value()), call_updater=True)
+    else:
+        sq.always.set_opacity(value)
+    scene.add(sq, t)
+    return {"sq": sq, "t": t}
+
+
+def _suspended_around(o, key, anims):
+    """`SuspendUpdating(o[key])`, the play (`anims()`, made after it), `ResumeUpdating(o[key])`."""
+    return [(o[key].suspend_updating, anims, o[key].resume_updating)]
+
+
+def _line_follower(scene):
+    a, b = manim.Dot(LEFT), manim.Dot(RIGHT)
+    line = manim.Line(LEFT, RIGHT)
+    line.add_updater(lambda m: m.put_start_and_end_on([a.get_x(), a.get_y(), 0], [b.get_x(), b.get_y(), 0]),
+                     call_updater=True)
+    scene.add(a, b, line)
+    return {"a": a, "b": b, "line": line}
+
+
+def _line_probe(o) -> list:
+    s, e = o["line"].get_start(), o["line"].get_end()
+    return [s[0], s[1], e[0], e[1]]
+
+
+def _group_follower(scene):
+    a, b = manim.Square(0.5).shift(UP * 0.5), manim.Square(0.5).shift(UP * -0.5)
+    dot = manim.Dot(ORIGIN)
+    g = manim.VGroup(a, b)
+    g.always.move_to(dot)
+    scene.add(dot, g)
+    return {"a": a, "b": b, "g": g, "dot": dot}
+
+
+def _group_probe(o) -> list:
+    return [o["a"].get_center()[1], o["b"].get_center()[1]]
+
+
+def _mover(scene):
+    sq = manim.Square(0.5)
+    dot = manim.Dot(LEFT * 2)
+    sq.always.move_to(dot)
+    scene.add(dot, sq)
+    return {"sq": sq, "dot": dot}
+
+
+CASES = {
+    # 7: an opacity follow under Create: the paint is the object's own, frozen at the begin
+    "f7_create_opacity": (_opacity_follower, lambda o: [(None, lambda: [manim.Create(o["sq"]),
+                                                              o["t"].animate.set_value(0.1)], None)], square_probe),
+    # 13a: the updaters suspended or cleared on the handle before a fade: the copies carry none live
+    "f13a_suspend_updating": (_opacity_follower, lambda o: [(o["sq"].suspend_updating, lambda: [
+        manim.FadeOut(o["sq"]), o["t"].animate.set_value(0.1)], None)], square_probe),
+    "f13a_clear_updaters": (_opacity_follower, lambda o: [(o["sq"].clear_updaters, lambda: [
+        manim.FadeOut(o["sq"]), o["t"].animate.set_value(0.1)], None)], square_probe),
+    # 13b: suspended, then a finished Indicate resumes it, then a fade: its copies are live (refused)
+    "f13b_resumed": (_opacity_follower, lambda o: [
+        (o["sq"].suspend_updating, lambda: [manim.Indicate(o["sq"])], None),
+        (None, lambda: [manim.FadeOut(o["sq"]), o["t"].animate.set_value(0.1)], None)], square_probe),
+    # 1 and 6, the remedy: an opacity follow under a fade, suspended around it
+    "f6_remedy_fadeout": (_opacity_follower, lambda o: _suspended_around(o, "sq", lambda: [
+        manim.FadeOut(o["sq"]), o["t"].animate.set_value(0.1)]), square_probe),
+    "f1_remedy_constant": (lambda s: _opacity_follower(s, 0.8), lambda o: _suspended_around(o, "sq", lambda: [
+        manim.FadeOut(o["sq"])]), square_probe),
+    # 4a and 8, the remedy: a place follow under a shift and under Rotating
+    "f4_remedy_shift": (_mover, lambda o: _suspended_around(o, "sq", lambda: [
+        o["sq"].animate.shift(UP), o["dot"].animate.shift(RIGHT * 2)]), square_probe),
+    "f8_remedy_rotating": (_mover, lambda o: _suspended_around(o, "sq", lambda: [
+        manim.Rotating(o["sq"], angle=PI, about_point=LEFT, run_time=1)]), square_probe),
+    # 11, the remedy: an introducer's Create in a group, suspended around it
+    "f11_remedy_group_create": (_mover, lambda o: _suspended_around(o, "sq", lambda: [
+        manim.AnimationGroup(manim.Create(o["sq"]), o["dot"].animate.shift(RIGHT * 2))]), square_probe),
+    # 15: a group's follow, one member shifted (refused); the remedy suspends the group
+    "f15_group": (_group_follower, lambda o: [(None, lambda: [o["a"].animate.shift(UP)], None)], _group_probe),
+    "f15_remedy": (_group_follower, lambda o: _suspended_around(o, "g", lambda: [o["a"].animate.shift(UP)]),
+                   _group_probe),
+    # 17: a line whose points follow two dots, suspended while one dot moves
+    "f17_points_held": (_line_follower, lambda o: _suspended_around(o, "line", lambda: [o["a"].animate.shift(UP)]),
+                        _line_probe),
+}
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory() as media:
+        _settle(media)
+        rows = [consumption(name, make) for name, make in CLASSES.items()]
+        cases = [{"case": name, "mid": run(*spec)} for name, spec in CASES.items()]
+    if "--check" in sys.argv:
+        for r in rows:
+            print(r["class"], np.round(r["live"], 4), np.round(r["held"], 4))
+        for c in cases:
+            print(c["case"], np.round(c["mid"], 4))
+        return
+    out = write("play_copies", [*rows, *cases], __file__, fps=FPS, frame=MID,
+                probe="square: centre x, centre y, fill opacity, stroke opacity; line: start x, y, end x, y; "
+                      "group: a's centre y, b's centre y")
+    print(f"{out.name}: {len(rows)} classes, {len(cases)} cases")
+
+
+if __name__ == "__main__":
+    main()

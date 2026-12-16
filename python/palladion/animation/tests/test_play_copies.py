@@ -1,0 +1,515 @@
+"""A follow under a play Manim draws from copies (C3 V5's copies class, `animation/copies.py`).
+
+Manim's `Animation.begin` copies the play's object (a transform its target too) before it
+suspends it, and each frame runs the copies' updaters before drawing the object from them, so
+an `.always` (or a number that follows a value) keeps following through its own play wherever
+a copy the play reads is born live. This build draws the play from the object's values, the
+follow held by the play's freeze, so such a play is refused by name (`FOLLOW_ON_PLAY_COPY`),
+and everything else builds and is Manim's frame. The scenes here are the findings of the
+first attempt's review, each with its outcome; the release's values are
+`tests/parity/goldens/play_copies.json` (`tests/parity/generators/play_copies.py`, the same
+scenes in Manim CE 0.20.1, read at the middle frame of the play, j = 15 at 30 fps). Frames are
+evaluated with `pld-ir` (skipped without it); the refusals need none."""
+
+from __future__ import annotations
+
+import gc
+import json
+import re
+import weakref
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from palladion import (AnimationGroup, ApplyPointwiseFunction, Create, Dot, FadeIn, FadeOut, FadeToColor,
+                       Indicate, Line, ResumeUpdating, Rotating, Square, SuspendUpdating, ValueTracker, VGroup,
+                       Wiggle)
+from palladion.animation import copies
+from palladion.animation.updaters import Attachment, ClearUpdaters, _events
+from palladion.ir.diagnostics import DiagnosticError, registry
+from palladion.theme import constants as C
+from palladion.timeline import Parallel, Scene, Sequential
+
+from . import golden
+
+CODE = "FOLLOW_ON_PLAY_COPY"
+FPS, MID = 30, 15
+GOLDEN = Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens" / "play_copies.json"
+
+
+def release() -> dict:
+    doc = json.loads(GOLDEN.read_text())
+    assert doc["manim"] == "0.20.1" and doc["fps"] == FPS and doc["frame"] == MID
+    return {c.get("class") or c["case"]: c for c in doc["cases"]}
+
+
+def keyed(m, key):
+    m.node.key = key
+    return m
+
+
+def scene(*handles, timeline, clock=None):
+    s = Scene(fps=FPS) if clock is None else Scene(fps=FPS, frame_clock=clock)
+    s.add(*handles)
+    s.timeline = timeline
+    return s
+
+
+def refused(s) -> str:
+    with pytest.raises(DiagnosticError) as got:
+        s.to_wire()
+    assert got.value.code == CODE, str(got.value)
+    text = str(got.value)
+    assert text.endswith(f"Fix: {registry()[CODE].fix}")
+    assert "SuspendUpdating(obj) before the play and ResumeUpdating(obj) after it" in text
+    assert "changes what Manim draws" in text
+    return text
+
+
+def around(obj, play):
+    """The remedy as the refusal words it."""
+    return Sequential(SuspendUpdating(obj), play, ResumeUpdating(obj))
+
+
+def opacity_follower(value=None):
+    t = keyed(ValueTracker(0.8), "t")
+    sq = keyed(Square(0.5), "sq")
+    sq.always.set_opacity(t.live.get_value() if value is None else value)
+    return sq, t
+
+
+def mover():
+    dot = keyed(Dot(C.LEFT * 2), "dot")
+    sq = keyed(Square(0.5), "sq")
+    sq.always.move_to(dot)
+    return sq, dot
+
+
+def probe(ev, key, k) -> list:
+    """The square's centre x, y and its fill and stroke opacity as drawn (`play_copies.json`'s)."""
+    p = ev.points(key, k)
+    c = (p.min(axis=0) + p.max(axis=0)) / 2
+    st = ev.style(key, k)
+    return [c[0], c[1], st[3], st[7]]
+
+
+# -- the record --------------------------------------------------------------------------------
+
+def test_always_records_an_attachment_in_its_carriers_log():
+    sq, dot = mover()
+    (e,) = [e for e in _events(sq) if e.kind == "add"]
+    a = e.fn
+    assert isinstance(a, Attachment) and a.form == "expr" and e.call
+    assert a.name == "move_to" and a.args[0] is dot  # held by identity, never a view or a copy
+    assert a.carrier() is sq
+    assert {(p, prop) for p, prop, _ in a.writes} == {((), "translation")}
+    assert a.reads_self  # move_to reads the square's own centre
+
+
+def test_a_constant_and_a_same_value_write_are_writes():
+    """Finding 1: the record is the call's writes, not a diff of bases."""
+    sq = Square(0.5)
+    sq.set_opacity(0.8)
+    sq.always.set_opacity(0.8)
+    (a,) = [e.fn for e in _events(sq) if e.kind == "add"]
+    assert {prop for _, prop, _ in a.writes} >= {"fill_opacity", "stroke_opacity"}
+
+
+def test_a_partial_setter_writes_its_own_components():
+    """Finding 4: `match_x` writes x alone; a base edit after it changes nothing of the record."""
+    dot = Dot(C.LEFT * 2)
+    sq = Square(0.5)
+    sq.always.match_x(dot)
+    sq.scale(2)  # finding 3
+    (a,) = [e.fn for e in _events(sq) if e.kind == "add"]
+    assert a.writes == {((), "translation", 0)}
+
+
+def test_an_edge_anchored_follow_reads_its_own_state():
+    dot = Dot()
+    sq = Square(0.5)
+    sq.always.move_to(dot, aligned_edge=C.LEFT)
+    (a,) = [e.fn for e in _events(sq) if e.kind == "add"]
+    assert a.reads_self
+
+
+def test_a_group_follow_is_one_event_on_the_group():
+    """Finding 15: `g.always.move_to(dot)` is the group's, its writes over the members' paths."""
+    a, b = Square(0.5), Square(0.5)
+    g = VGroup(a, b)
+    g.always.move_to(Dot())
+    assert not [e for x in (a, b) for e in _events(x)]
+    (att,) = [e.fn for e in _events(g) if e.kind == "add"]
+    assert {p for p, _, _ in att.writes} <= {(), (0,), (1,)}
+
+
+def test_a_following_number_is_recorded():
+    from palladion.mobject import using_measure_provider
+    from palladion.tex import DecimalNumber
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()):
+        t = ValueTracker(2.5)
+        d = DecimalNumber(t.live.get_value(), num_decimal_places=1)
+        (a,) = [e.fn for e in _events(d) if e.kind == "add"]
+        assert a.name == "set_value" and a.form == "expr" and a.reads_self
+
+
+def test_a_refused_always_leaves_no_event():
+    """The event is appended once the base edit returns: a call the method refuses records
+    nothing."""
+    sq = Square(0.5)
+    with pytest.raises(Exception):
+        sq.always.set_opacity("not an opacity")
+    assert not [e for e in _events(sq) if e.kind == "add"]
+
+
+def test_the_record_holds_no_strong_reference_outside_its_carrier():
+    """Finding 18: follower and target both collected once discarded."""
+    a, b = Square(0.5), Dot()
+    a.always.next_to(b, C.UP)
+    ra, rb = weakref.ref(a), weakref.ref(b)
+    del a, b
+    gc.collect()
+    assert ra() is None and rb() is None
+
+
+# -- refused: a live copy that the play reads runs the attachment ------------------------------
+
+@pytest.mark.parametrize("same", [False, True], ids=["constant", "same value"])
+def test_finding_1_a_constant_follow_under_a_fade_is_refused(same):
+    sq = keyed(Square(0.5), "sq")
+    if same:
+        sq.set_opacity(0.8)
+    sq.always.set_opacity(0.8)
+    text = refused(scene(sq, timeline=Sequential(FadeOut(sq, run_time=1))))
+    assert re.search(r"FadeOut at test_play_copies\.py:\d+ draws <Square key='sq'> from its (starting copy|copy of "
+                     r"its target), made as the play begins, which is not suspended then and carries "
+                     r"<Square key='sq'>\.always\.set_opacity\(\.\.\.\), attached at test_play_copies\.py:\d+", text), \
+        text
+    assert "fill_opacity" in text and "stroke_opacity" in text and "which FadeOut reads from that copy" in text
+
+
+def test_finding_2_provenance_is_the_carriers_alone():
+    t = keyed(ValueTracker(0.8), "t")
+    v = t.live.get_value()
+    a, b = keyed(Square(0.5), "a"), keyed(Square(0.5).shift(C.RIGHT), "b")
+    a.always.set_opacity(v)
+    b.set_opacity(v)
+    refused(scene(a, b, t, timeline=Sequential(FadeOut(a, run_time=1))))
+
+
+def test_finding_2_a_shared_expression_on_another_object_keeps_its_play(pld_ir, tmp_path):
+    """b's opacity is the same expression, set as a value (the redraw form): b's own fade shows."""
+    t = keyed(ValueTracker(0.8), "t")
+    v = t.live.get_value()
+    a, b = keyed(Square(0.5), "a"), keyed(Square(0.5).shift(C.RIGHT), "b")
+    a.always.set_opacity(v)
+    b.set_opacity(v)
+    ev = golden.Evaluated(pld_ir, scene(b, t, timeline=Sequential(b.animate(run_time=1).set_opacity(0))), tmp_path)
+    assert ev.style("b", MID)[3] < 0.8 - 1e-3  # b's clip of its fade is kept
+
+
+def test_finding_3_the_record_survives_a_later_base_edit():
+    dot = keyed(Dot(C.LEFT * 2), "dot")
+    a = keyed(Square(0.5), "a")
+    a.always.move_to(dot)
+    a.scale(2)
+    text = refused(scene(dot, a, timeline=Sequential(Parallel(a.animate(run_time=1).set_color("#FF0000"),
+                                                              dot.animate(run_time=1).shift(C.RIGHT)))))
+    assert "translation" in text
+
+
+def test_finding_4a_a_partial_follow_beside_a_redraw_is_refused_under_a_shift():
+    dot, t = keyed(Dot(C.LEFT * 2), "dot"), keyed(ValueTracker(1.0), "t")
+    a = keyed(Square(0.5), "a")
+    a.always.match_x(dot)
+    a.set_y(t.live.get_value())
+    text = refused(scene(dot, a, t, timeline=Sequential(a.animate(run_time=1).shift(C.UP))))
+    assert "translation (x)" in text
+
+
+def test_finding_4b_a_follow_to_a_point_names_what_it_writes():
+    t = keyed(ValueTracker(1.0), "t")
+    a = keyed(Square(0.5).shift(C.RIGHT + C.UP), "a")
+    a.always.move_to([t.live.get_value(), 0, 0])
+    text = refused(scene(a, t, timeline=Sequential(a.animate(run_time=1).shift(C.UP))))
+    # the call's own writes: x as an expression, the rest of the move through the square's points
+    assert "writes the copy's points, translation (x)," in text, text
+
+
+@pytest.mark.parametrize("play", [lambda sq: Indicate(sq, run_time=1), lambda sq: sq.animate(run_time=1).scale(2)],
+                         ids=["Indicate", "animate.scale"])
+def test_finding_5_the_text_names_what_is_written_and_claims_no_motion(play):
+    dot = keyed(Dot(C.LEFT * 2), "dot")
+    sq = keyed(Square(0.5), "sq")
+    sq.always.match_x(dot)
+    facts = refused(scene(dot, sq, timeline=Sequential(play(sq)))).split(" Fix:")[0]
+    assert "writes the copy's translation (x)," in facts
+    assert not re.search(r"\bmov(e|es|ing)\b|\b(y|z)\b", facts.replace("move_to", "")), facts
+
+
+@pytest.mark.parametrize("fade", [FadeIn, FadeOut])
+def test_finding_6_an_opacity_follow_under_a_fade_is_refused(fade):
+    sq, t = opacity_follower()
+    handles = (t,) if fade is FadeIn else (sq, t)
+    refused(scene(*handles, timeline=Sequential(Parallel(fade(sq, run_time=1),
+                                                         t.animate(run_time=1).set_value(0.1)))))
+
+
+@pytest.mark.parametrize("play", [lambda sq: Rotating(sq, angle=np.pi, about_point=C.LEFT, run_time=1),
+                                  lambda sq: Wiggle(sq, run_time=1),
+                                  lambda sq: ApplyPointwiseFunction(lambda p: p + C.RIGHT, sq, run_time=1)],
+                         ids=["Rotating", "Wiggle", "ApplyPointwiseFunction"])
+def test_findings_8_and_9_a_place_follow_under_a_turn_a_wiggle_or_a_pointwise_function_is_refused(play):
+    sq, dot = mover()
+    text = refused(scene(dot, sq, timeline=Sequential(play(sq))))
+    assert "translation" in text
+
+
+def test_finding_10_an_edge_anchored_follow_under_a_scale_is_refused():
+    dot = keyed(Dot(C.LEFT * 2), "dot")
+    sq = keyed(Square(0.5), "sq")
+    sq.always.move_to(dot, aligned_edge=C.LEFT)
+    refused(scene(dot, sq, timeline=Sequential(sq.animate(run_time=1).scale(2))))
+
+
+def test_finding_11_an_introducers_copy_in_a_group_is_live():
+    sq, dot = mover()
+    text = refused(scene(dot, timeline=Sequential(AnimationGroup(Create(sq, run_time=1)))))
+    assert "Create at" in text and "starting copy" in text
+
+
+def test_finding_11_the_box_read_refusal_resolves_the_member():
+    """R2 through a group: an updater that reads its own box under its introducer's Create."""
+    label = keyed(Square(0.5).shift(C.LEFT), "label")
+    sq = keyed(Square(0.5), "sq")
+    sq.add_updater(lambda m: m.next_to(label, C.RIGHT))
+    text = refused(scene(label, timeline=Sequential(AnimationGroup(Create(sq, run_time=1)))))
+    assert "reads the box of Square['sq']" in text and "partly drawn" in text
+
+
+def test_finding_12_a_construction_target_in_a_group_is_live():
+    sq, t = opacity_follower()
+    text = refused(scene(sq, t, timeline=Sequential(AnimationGroup(sq.animate(run_time=1).set_opacity(0)))))
+    assert ("copy of its target, made as the play begins from its target, which was made at the play's line, "
+            "before it begins,") in text, text
+
+
+def test_finding_13b_a_finished_play_resumes_before_the_fade():
+    sq, t = opacity_follower()
+    text = refused(scene(sq, t, timeline=Sequential(
+        SuspendUpdating(sq), Indicate(sq, run_time=1), Parallel(FadeOut(sq, run_time=1),
+                                                                t.animate(run_time=1).set_value(0.1)))))
+    assert text.split(":", 2)[-1].lstrip().startswith(f"{CODE}: FadeOut")
+
+
+def test_finding_14_begin_order_among_same_instant_plays(monkeypatch):
+    """The shift's copies are born live (refused, named); FadeToColor begins after the shift
+    suspended the square, so its copies are born suspended."""
+    seen = []
+    real = copies.replay
+
+    def replay(compiler, handles=None):
+        got = real(compiler, handles)
+        seen.append(got)
+        return got
+
+    monkeypatch.setattr(copies, "replay", replay)
+    sq, t = opacity_follower()
+    shift = sq.animate(run_time=1).shift(C.UP)
+    recolour = FadeToColor(sq, "#FF0000", run_time=1)
+    text = refused(scene(sq, t, timeline=Sequential(Parallel(t.animate(run_time=1).set_value(0.2), shift,
+                                                             recolour))))
+    assert re.search(r"FOLLOW_ON_PLAY_COPY: <Square key='sq'>\.animate\.shift\(\.\.\.\) at", text), text
+    births = [b for b in seen[-1].births if b.play is recolour]
+    assert births and all(b.suspended for b in births)
+    assert any(not b.suspended for b in seen[-1].births if b.play is shift)
+
+
+def test_finding_15_an_uncopied_group_carrier_is_refused():
+    a, b = keyed(Square(0.5).shift(C.UP * 0.5), "a"), keyed(Square(0.5).shift(C.DOWN * 0.5), "b")
+    dot = keyed(Dot(), "dot")
+    g = VGroup(a, b)
+    g.always.move_to(dot)
+    text = refused(scene(dot, g, timeline=Sequential(a.animate(run_time=1).shift(C.UP))))
+    assert "is not suspended by the play" in text and "Manim copies only <Square key='a'>" in text
+
+
+def test_a_place_follow_under_phaseflow_is_refused_and_the_remedy_builds():
+    """V10's B1: PhaseFlow copies nothing and leaves its object's updating running, so Manim
+    runs the follow on the object after each step of the flow (the flow's translation erased,
+    its turn kept)."""
+    from palladion import PhaseFlow
+
+    def scene_of(remedy: bool):
+        c = keyed(Dot(C.LEFT * 2), "c")
+        x = keyed(Square(0.8).next_to(c, C.UP), "x")
+        x.always.next_to(c, C.UP)
+        flow = PhaseFlow(lambda p: [-p[1] + 0.5, p[0], 0.0], x, run_time=1)
+        return scene(c, x, timeline=around(x, flow) if remedy else Sequential(flow))
+
+    text = refused(scene_of(False))
+    assert re.search(r"PhaseFlow at test_play_copies\.py:\d+ moves the points of <Square key='x'> itself each frame "
+                     r"and leaves its updating running, and <Square key='x'> carries <Square key='x'>\.always\."
+                     r"next_to\(\.\.\.\)", text), text
+    scene_of(True).to_wire()
+
+
+# -- a number that follows a value (Manim's `add_updater(lambda m: m.set_value(...))`) ------------
+
+def _numbers():
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    return using_measure_provider(FakeStructures())
+
+
+def _following(how: str):
+    from palladion.tex import DecimalNumber, Variable
+
+    t = keyed(ValueTracker(2.5), "t")
+    if how == "DecimalNumber":
+        d = DecimalNumber(t.live.get_value(), num_decimal_places=1)
+    elif how == "set_value":
+        d = DecimalNumber(1.0, num_decimal_places=1)
+        d.set_value(t.live.get_value())
+    else:
+        v = Variable(2.5, "x", num_decimal_places=1)
+        return v.value, v, v.tracker
+    return d, d, t
+
+
+@pytest.mark.parametrize("how", ["DecimalNumber", "set_value", "Variable"])
+def test_a_following_number_under_its_own_fade_is_refused_and_the_remedy_builds(how):
+    with _numbers():
+        d, top, t = _following(how)
+        text = refused(scene(top, t, timeline=Sequential(Parallel(FadeOut(d, run_time=1),
+                                                                  t.animate(run_time=1).set_value(3.5)))))
+        assert "following" in text and "FadeOut at" in text
+    with _numbers():
+        d, top, t = _following(how)
+        scene(top, t, timeline=around(d, Parallel(FadeOut(d, run_time=1),
+                                                  t.animate(run_time=1).set_value(3.5)))).to_wire()
+
+
+# -- built: no live copy the play reads carries an attachment; Manim's frame -------------------
+
+def test_finding_7_an_opacity_follow_under_create_is_the_objects_own_paint(pld_ir, tmp_path):
+    sq, t = opacity_follower()
+    s = scene(sq, t, timeline=Sequential(Parallel(Create(sq, run_time=1), t.animate(run_time=1).set_value(0.1))))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert probe(ev, "sq", MID)[2] == pytest.approx(release()["f7_create_opacity"]["mid"][2], abs=1e-6)
+
+
+@pytest.mark.parametrize("how", ["suspend_updating", "clear_updaters", "ClearUpdaters"])
+def test_finding_13a_updaters_held_or_cleared_before_a_fade(pld_ir, tmp_path, how):
+    sq, t = opacity_follower()
+    before = []
+    if how == "suspend_updating":
+        sq.suspend_updating()
+    elif how == "clear_updaters":
+        sq.clear_updaters()
+    else:
+        before = [ClearUpdaters(sq)]
+    s = scene(sq, t, timeline=Sequential(*before, Parallel(FadeOut(sq, run_time=1),
+                                                           t.animate(run_time=1).set_value(0.1))))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    want = release()["f13a_suspend_updating" if how == "suspend_updating" else "f13a_clear_updaters"]["mid"]
+    assert probe(ev, "sq", MID)[2] == pytest.approx(want[2], abs=1e-6)
+
+
+# -- the remedy, as the refusal words it, on both clocks ---------------------------------------
+
+CLOCKS = [None, "manim"]
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
+def test_finding_16_the_remedy_of_a_fade_builds_on_both_clocks(pld_ir, tmp_path, clock):
+    sq, t = opacity_follower()
+    s = scene(sq, t, clock=clock, timeline=around(sq, Parallel(FadeOut(sq, run_time=1),
+                                                               t.animate(run_time=1).set_value(0.1))))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert probe(ev, "sq", MID)[2:] == pytest.approx(release()["f6_remedy_fadeout"]["mid"][2:], abs=1e-6)
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
+def test_the_remedy_of_a_constant_follow_builds(pld_ir, tmp_path, clock):
+    sq, _ = opacity_follower(0.8)
+    ev = golden.Evaluated(pld_ir, scene(sq, clock=clock, timeline=around(sq, FadeOut(sq, run_time=1))), tmp_path)
+    assert probe(ev, "sq", MID)[2:] == pytest.approx(release()["f1_remedy_constant"]["mid"][2:], abs=1e-6)
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
+def test_the_remedy_of_a_place_follow_under_a_shift_builds(pld_ir, tmp_path, clock):
+    sq, dot = mover()
+    s = scene(dot, sq, clock=clock, timeline=around(sq, Parallel(sq.animate(run_time=1).shift(C.UP),
+                                                                 dot.animate(run_time=1).shift(C.RIGHT * 2))))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert probe(ev, "sq", MID)[:2] == pytest.approx(release()["f4_remedy_shift"]["mid"][:2], abs=1e-6)
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
+def test_the_remedy_of_a_place_follow_under_rotating_builds(pld_ir, tmp_path, clock):
+    sq, dot = mover()
+    s = scene(dot, sq, clock=clock, timeline=around(sq, Rotating(sq, angle=np.pi, about_point=C.LEFT, run_time=1)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert probe(ev, "sq", MID)[:2] == pytest.approx(release()["f8_remedy_rotating"]["mid"][:2], abs=1e-6)
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
+def test_the_remedy_of_an_introducers_create_builds(pld_ir, tmp_path, clock):
+    sq, dot = mover()
+    play = AnimationGroup(Create(sq, run_time=1), dot.animate(run_time=1).shift(C.RIGHT * 2))
+    ev = golden.Evaluated(pld_ir, scene(dot, clock=clock, timeline=around(sq, play)), tmp_path)
+    assert probe(ev, "sq", MID)[:2] == pytest.approx(release()["f11_remedy_group_create"]["mid"][:2], abs=1e-6)
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
+def test_the_remedy_of_an_uncopied_group_carrier_builds(pld_ir, tmp_path, clock):
+    a, b = keyed(Square(0.5).shift(C.UP * 0.5), "a"), keyed(Square(0.5).shift(C.DOWN * 0.5), "b")
+    dot = keyed(Dot(), "dot")
+    g = VGroup(a, b)
+    g.always.move_to(dot)
+    ev = golden.Evaluated(pld_ir, scene(dot, g, clock=clock, timeline=around(g, a.animate(run_time=1).shift(C.UP))),
+                          tmp_path)
+    got = [probe(ev, "a", MID)[1], probe(ev, "b", MID)[1]]
+    assert got == pytest.approx(release()["f15_remedy"]["mid"], abs=1e-6)
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["default", "manim"])
+def test_finding_17_a_suspended_points_follow_holds_its_points(pld_ir, tmp_path, clock):
+    a, b = keyed(Dot(C.LEFT), "a"), keyed(Dot(C.RIGHT), "b")
+    line = keyed(Line(C.LEFT, C.RIGHT, expression_points=True), "line")
+    line.always.put_start_and_end_on([a.live.get_x(), a.live.get_y(), 0], [b.live.get_x(), b.live.get_y(), 0])
+    ev = golden.Evaluated(pld_ir, scene(a, b, line, clock=clock, timeline=around(line, a.animate(run_time=1)
+                                                                                 .shift(C.UP))), tmp_path)
+    p = ev.points("line", MID)
+    got = [p[0][0], p[0][1], p[-1][0], p[-1][1]]
+    assert got == pytest.approx(release()["f17_points_held"]["mid"], abs=1e-6)
+
+
+# -- the consumption table, pinned by the release ------------------------------------------------
+
+def test_the_consumption_table_is_the_releases():
+    """Per class: a channel whose middle value differs between the copies born live and born
+    suspended is one the class's interpolation reads from a live copy (`play_copies.json`)."""
+    rows = {k: v for k, v in release().items() if "class" in v}
+    assert rows
+    wrong = []
+    for name, row in rows.items():
+        live, held = np.array(row["live"]), np.array(row["held"])
+        seen = set()
+        if np.abs(live[:2] - held[:2]).max() > 1e-6:
+            seen.add("points")
+        if np.abs(live[2:] - held[2:]).max() > 1e-6:
+            seen.add("paint")
+        reads, recorded = copies.consumes(name)
+        table = set().union(*reads.values()) if reads else set()
+        if not row["suspends"]:  # its object is not suspended: its own follow runs, and no copy is read
+            assert not copies.ROWS[name].suspends and seen == {"points", "paint"}, name
+            seen = set()
+        if not recorded or table != seen:
+            wrong.append((name, sorted(table), sorted(seen)))
+    assert not wrong, wrong

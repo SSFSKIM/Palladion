@@ -101,8 +101,9 @@ ROWS: dict[str, LC.Row] = {
     "DrawBorderThenFill": LC.TABLE["Write"], "Unwrite": LC.TABLE["Write"],
     "SpiralIn": _ANIMATION, "ShowIncreasingSubsets": _ANIMATION, "ShowSubmobjectsOneByOne": _ANIMATION,
     "Homotopy": _ANIMATION, "ComplexHomotopy": _ANIMATION, "SmoothedVectorizedHomotopy": _ANIMATION,
-    "ApplyWave": _ANIMATION, "MoveAlongPath": _ANIMATION, "PhaseFlow": _ANIMATION, "Wiggle": _ANIMATION,
-    "Rotating": _ANIMATION,
+    "ApplyWave": _ANIMATION, "Wiggle": _ANIMATION, "Rotating": _ANIMATION,
+    # their object's updating left running (`suspend_mobject_updating=False`); PhaseFlow copies nothing
+    "MoveAlongPath": LC.Row(False, (_START,)), "PhaseFlow": LC.Row(False, ()),
     **LC.TABLE,
 }
 
@@ -189,10 +190,28 @@ class Uncopied:
     attached: tuple
 
 
+@dataclass(frozen=True, eq=False)
+class Flowed:
+    """A play that moves its object's points itself each frame and leaves its updating
+    running (`PhaseFlow`, `FLOWS`), on a member carrying an attachment that writes its place
+    or shape: Manim runs the follow on the member after each step, on what the step left."""
+
+    child: int
+    play: object
+    member: object  # weakref.ref
+    attachment: object
+
+
+# Manim's classes that step their object's own points each frame without copying it, their
+# object's updaters left running (`suspend_mobject_updating=False` by default)
+FLOWS = frozenset({"PhaseFlow"})
+
+
 @dataclass
 class Lifecycle:
     births: list
     uncopied: list
+    flowed: list = None
 
 
 class _Replay(calls._Loop):
@@ -204,6 +223,7 @@ class _Replay(calls._Loop):
         super().__init__(compiler, None, kids, handles)
         self.births: list = []
         self.uncopied: list = []
+        self.flowed: list = []
         self._order = itertools.count()
         self._made: dict = {}  # (id(leaf), kind) -> the births of that copy, for its copy's (`recopy`)
         self._playing: list = []  # the leaves begun in the current root child
@@ -246,6 +266,7 @@ class _Replay(calls._Loop):
     def begin(self, a) -> None:
         super().begin(a)
         if isinstance(a, calls._Leaf):
+            self._check_flowed(a)
             self._playing.append(a)
             if self._in_frames:
                 self._check_uncopied(a)
@@ -311,6 +332,23 @@ class _Replay(calls._Loop):
     def _birth(self, x, a, made, kind, attribute, path, parent, suspended, attached, reads, recorded) -> CopyBirth:
         return CopyBirth(next(self._order), self.at, a.item, made, kind, attribute, _ref(x), tuple(path), parent,
                          suspended, tuple(attached), frozenset(reads.get(kind, ())), recorded)
+
+    # a play stepping its object's points, its updating left running
+    def _check_flowed(self, a) -> None:
+        from .updaters import _expr_form
+
+        if LC.manim_name(a.item) not in FLOWS or a.suspends or a.subject is None:
+            return
+        stack = [a.subject]
+        while stack:
+            x = stack.pop()
+            stack.extend(self.members(x))
+            if self.susp.get(id(x)):
+                continue
+            for f in self.ups.get(id(x), ()):
+                if _expr_form(f) and any(channel(prop) == "points" for _, prop, _ in f.writes):
+                    self.flowed.append(Flowed(self.at, a.item, _ref(x), f))
+                    return
 
     # a group holding the play's object, not copied by the play
     def _check_uncopied(self, a) -> None:
@@ -384,7 +422,7 @@ def replay(compiler, handles=None) -> Lifecycle:
         handles = compiler.__dict__.get("_copies_handles", ())
     loop = _Replay(compiler, calls.root_children(compiler), _handles(compiler, handles))
     loop.run()
-    got = compiler.__dict__["_copies_lifecycle"] = Lifecycle(loop.births, loop.uncopied)
+    got = compiler.__dict__["_copies_lifecycle"] = Lifecycle(loop.births, loop.uncopied, loop.flowed)
     return got
 
 
@@ -426,6 +464,7 @@ def refuse(compiler, handles) -> None:
     from .updaters import _expr_form
 
     life = replay(compiler, handles)
+    found = []  # (root child, kind's rank, the refusal): the earliest play's first
     for b in life.births:
         if b.suspended or not b.reads:
             continue
@@ -434,9 +473,14 @@ def refuse(compiler, handles) -> None:
                 continue
             hit = [(q, prop, k) for q, prop, k in f.writes if channel(prop) in b.reads]
             if hit:
-                raise CopyRefused(_birth_text(b, f, hit), f.site)
-    for u in life.uncopied:
-        raise CopyRefused(_uncopied_text(u), u.attached[0].site)
+                parent = next((p for p in life.births if p.play is b.play and p.child == b.child
+                               and p.role == b.parent and p.path == b.path), None) if b.parent else None
+                found.append((b.child, 0, CopyRefused(_birth_text(b, f, hit, parent), f.site)))
+                break
+    found += [(u.child, 1, CopyRefused(_uncopied_text(u), u.attached[0].site)) for u in life.uncopied]
+    found += [(w.child, 2, CopyRefused(_flowed_text(w), w.attachment.site)) for w in life.flowed or ()]
+    if found:
+        raise min(found, key=lambda x: x[:2])[2]
 
 
 # -- the texts ---------------------------------------------------------------------------------
@@ -491,7 +535,7 @@ def _channels(reads) -> str:
     return " and ".join({"points": "place and shape", "paint": "paint"}[c] for c in sorted(reads, reverse=True))
 
 
-def _birth_text(b: CopyBirth, f, hit) -> str:
+def _birth_text(b: CopyBirth, f, hit, parent=None) -> str:
     from .updaters import _play, _where
 
     item = b.play
@@ -500,10 +544,24 @@ def _birth_text(b: CopyBirth, f, hit) -> str:
     whose = f"{member!r}" if member is not None else "its object"
     reads = (f"which {play} reads from that copy (its {_channels(b.reads)})" if b.recorded else
              f"and this build has no record of which channels {play} reads from that copy")
-    return (f"{play} at {_where(item.site)} draws {whose} from its {_ROLE[b.role]}, {_MADE[b.made]}, which is not "
+    made = _MADE[b.made] if parent is None or parent.made != "construction" else \
+        f"made as the play begins from its target, which was {_MADE[parent.made]}"
+    return (f"{play} at {_where(item.site)} draws {whose} from its {_ROLE[b.role]}, {made}, which is not "
             f"suspended then and carries {f.shown()}, attached at {_where(f.site)}: Manim runs it on that copy every "
             f"frame of the play, and it writes the copy's {_written(hit)}, {reads}. This build does not run a "
             "follow on a play's copies.")
+
+
+def _flowed_text(w: Flowed) -> str:
+    from .updaters import _play, _where
+
+    item, member, f = w.play, w.member(), w.attachment
+    play = _play(item)
+    hit = [x for x in f.writes if channel(x[1]) == "points"]
+    return (f"{play} at {_where(item.site)} moves the points of {member!r} itself each frame and leaves its "
+            f"updating running, and {member!r} carries {f.shown()}, attached at {_where(f.site)}, which writes its "
+            f"{_written(hit)}: Manim runs that follow on {member!r} after each step of {play}, on what the step "
+            "left. This build does not run a follow after a play's step.")
 
 
 def _uncopied_text(u: Uncopied) -> str:
@@ -630,5 +688,5 @@ def _write_hold(compiler, node, prop, s0, s1, site) -> None:
         exprs(clip)
 
 
-__all__ = ["ALL", "CONSUMES", "CopyBirth", "CopyRefused", "Lifecycle", "POINTS", "ROWS", "Uncopied", "channel",
-           "consumes", "hold", "refuse", "replay", "resolve"]
+__all__ = ["ALL", "CONSUMES", "CopyBirth", "CopyRefused", "FLOWS", "Flowed", "Lifecycle", "POINTS", "ROWS",
+           "Uncopied", "channel", "consumes", "hold", "refuse", "replay", "resolve"]
