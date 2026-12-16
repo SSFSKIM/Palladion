@@ -1367,9 +1367,31 @@ TEST_F(Check, CalibrateStampFree) {
   const bool writing = dir && *dir;
   if (writing) ASSERT_TRUE(artifacts.open(dir, run_id, cls, &artifact_error)) << artifact_error;
   std::printf("calibrate-expr artifacts dir=%s\n", writing ? dir : "none (PLD_EXPRNODES_ARTIFACT_DIR unset)");
+  // A line of the sitting's own, printed and kept in every artifact as a note (read back, never fitted).
+  const auto say = [&](const std::string& line) {
+    std::printf("%s\n", line.c_str());
+    std::fflush(stdout);
+    if (writing) EXPECT_TRUE(artifacts.note(line, &artifact_error)) << artifact_error;
+  };
+  // N3's keep-awake queue form (keep_awake.h, the coordinator's ruling) on apple_tile: every execution of the sitting
+  // (warm-up, preflight, sweep, occupancy pair) is one measured submission behind an unbracketed filler, the hand-over
+  // pair before the empty pair, kAwakeCommits commits. vulkan_core has no filler yet and runs the plain form.
+  std::optional<check::KeepAwake> awake;
+  if (cls == gpu::DeviceClass::AppleTile) awake.emplace(*dev_);
+  const check::KeepAwake* aw = awake ? &*awake : nullptr;
+  std::printf("calibrate-expr queue form=%s commits=%u cap=%u\n", aw ? "keep-awake" : "plain", aw ? kAwakeCommits : 9u,
+              check::kCalibrationMaxCommits);
+  std::vector<std::uint64_t> handovers;
+  const auto exec = [&](const CalRun& r, Form f) {
+    check::RunExecution x = execute_run(*dev_, d, r, f, aw);
+    for (const check::RunTimes& u : x.units)
+      if (u.handover_ns) handovers.push_back(*u.handover_ns);
+    return x;
+  };
+  const ExecuteRun fused = [&](const CalRun& r) { return exec(r, Form::Fused); };
   // The warm-up (calibrate_sweep.h): the heaviest run until two successive medians agree, before the first judged
   // point; not steady within the bound is said by name in the log, and the sitting goes on.
-  const WarmUp warm = warm_device(*dev_, d, [&](const CalRun& r) { return execute_run(*dev_, d, r); });
+  const WarmUp warm = warm_device(*dev_, d, fused);
   ASSERT_EQ(warm.error, "");
   if (writing) {  // the rounds as notes: in the record, never fit points
     std::string note = "warm-up " + std::string(warm.steady ? "steady" : "not steady (the bound reached)") + " medians_ps=";
@@ -1377,12 +1399,38 @@ TEST_F(Check, CalibrateStampFree) {
       note += (i ? "," : "") + std::to_string(warm.medians_ps[i]);
     ASSERT_TRUE(artifacts.note(note, &artifact_error)) << artifact_error;
   }
+  if (aw) {
+    // The filler alone (recording, submission, wait and release), against its 3 to 4 ms target: a finding, not a veto.
+    std::vector<std::uint64_t> costs;
+    std::string error;
+    for (std::size_t i = 0; i < check::kTimingRepeats && error.empty(); ++i) costs.push_back(aw->filler_wall_ns(error));
+    ASSERT_EQ(error, "");
+    std::sort(costs.begin(), costs.end());
+    const std::uint64_t cost = costs[costs.size() / 2];
+    std::string all;
+    for (std::uint64_t c : costs) all += (all.empty() ? "" : ",") + std::to_string(c);
+    say("calibrate-expr preflight filler_rounds=" + std::to_string(aw->rounds()) + " wall_median_ns=" +
+        std::to_string(cost) + " wall_samples_ns=" + all +
+        " finding=" + (cost < 3'000'000 || cost > 4'000'000 ? "filler-outside-3-4-ms" : "none"));
+    // The preflight (calibrate_sweep.h): a failing verdict refuses the sitting before its first point, the artifacts
+    // closed with the refused line, nothing fitted.
+    const AwakePreflight pre = awake_preflight(d, [&](const CalRun& r) { return execute_run(*dev_, d, r, Form::Fused, aw, false); });
+    for (const std::string& l : pre.lines) say(l);
+    ASSERT_EQ(pre.error, "");
+    if (pre.verdict.verdict != "pass") {
+      say(handover_line(handovers));
+      if (writing)
+        EXPECT_TRUE(artifacts.close(&artifact_error, check::ArtifactRefusal{"after", "preflight", pre.verdict.verdict}))
+            << artifact_error;
+      FAIL() << "calibrate-expr: refused after the preflight: " << pre.verdict.verdict << "; nothing measured or fitted";
+    }
+  }
+  handovers.clear();  // the sweep's alone below
   std::size_t unwritten = 0;
-  const std::vector<CalPoint> points = measure_design(
-      *dev_, d, 2, [&](const CalRun& r) { return execute_run(*dev_, d, r); },
-      [&](const CalPoint& p) {
-        if (writing && !artifacts.add(p, &artifact_error)) ++unwritten;
-      });
+  const std::vector<CalPoint> points = measure_design(*dev_, d, 2, fused, [&](const CalPoint& p) {
+    if (writing && !artifacts.add(p, &artifact_error)) ++unwritten;
+  });
+  if (aw) say(handover_line(handovers));
   if (writing) {
     EXPECT_EQ(unwritten, 0u) << artifact_error;
     EXPECT_TRUE(artifacts.close(&artifact_error)) << artifact_error;
@@ -1391,11 +1439,21 @@ TEST_F(Check, CalibrateStampFree) {
   for (const CalPoint& p : points) refused += !p.point.refusal.empty();
   EXPECT_EQ(refused, 0u) << "points not measured (their lines name why)";
   // The occupancy pair (calibrate_sweep.h), in the same sitting after the sweep: read and reported, never fitted.
-  const std::vector<OccupancyArm> occupancy =
-      occupancy_pair(d, [&](const CalRun& r, Form f) { return execute_run(*dev_, d, r, f); });
+  const std::vector<OccupancyArm> occupancy = occupancy_pair(d, exec);
   std::size_t occupancy_refused = 0;
   for (const OccupancyArm& a : occupancy) occupancy_refused += !a.refusal.empty();
   EXPECT_EQ(occupancy_refused, 0u) << "occupancy arms not measured (their lines name why)";
+  if (aw)  // N3's submission pair behind the filler: two tiny segments queued apart and together. Reported, never fitted.
+    for (bool separate : {true, false}) {
+      std::string error;
+      const check::SubmissionArm a = aw->submission_arm(separate, error);
+      EXPECT_EQ(error, "") << "the submission pair";
+      std::printf("calibrate-expr submission-pair segments=2 submissions=%u answered=%d wall_including_filler_ns=%llu "
+                  "handover_sum_ns=%llu empty_sum_ns=%llu work_sum_ns=%llu (reported, never fitted)\n",
+                  a.submissions, a.answered ? 1 : 0, (unsigned long long)a.wall_ns,
+                  (unsigned long long)a.sums.handover_ns, (unsigned long long)a.sums.empty_ns,
+                  (unsigned long long)a.sums.work_ns);
+    }
   const std::vector<CalFit> fits = fit_design(points, cls, run_id);
   EXPECT_EQ(fits.size(), 3 * evaluators().size());
   for (const CalFit& f : fits) {

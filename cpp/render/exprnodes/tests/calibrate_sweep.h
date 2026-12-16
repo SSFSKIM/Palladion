@@ -37,6 +37,7 @@
 #include "calibrate_fit.h"
 #include "palladion/graph/check/calibrate.h"
 #include "palladion/graph/check/calibrate_io.h"
+#include "palladion/graph/check/keep_awake.h"
 #include "palladion/render/exprnodes/cost.h"
 #include "world.h"
 
@@ -60,9 +61,20 @@ inline constexpr std::uint64_t kNominalDispatchPs = 10'000'000;
 const char* evaluator_name(Evaluator ev);
 const char* pass_name(Pass p);
 
+/// The commits of one measured submission behind the keep-awake filler (N3's keep_awake.h, the coordinator's queue
+/// form): the hand-over pair, the empty pair and the three pass templates' brackets (ten stamps, each ending a commit
+/// on Metal) and the commit after the last stamp, which holds the capture: 11, under kCalibrationMaxCommits (12). The
+/// same in both forms (the separate form's added dispatches sit inside its brackets). Without the form: 9.
+inline constexpr std::uint32_t kAwakeCommits = 11;
+
 /// One execution of `f`'s frame with N3's per-pass brackets, the empty bracket and every record call's dispatches
-/// counted: each unit's run_times at RunGranularity::Pass, bracketing engine.expr_surface's works alone.
-graph::check::RunExecution execute_runs(FrameSetup& f, const std::string& name);
+/// counted: each unit's run_times at RunGranularity::Pass, bracketing engine.expr_surface's works alone. With `awake`,
+/// N3's queue form: the hand-over pair before the empty pair (InstanceContext::handover_bracket), each unit's one
+/// segment submitted behind the filler, and the execution refused by name unless each unit made kAwakeCommits commits
+/// in its one measured submission and, with `require_handover`, its hand-over pair answered (RunTimes::handover_ns,
+/// reported and never fitted).
+graph::check::RunExecution execute_runs(FrameSetup& f, const std::string& name,
+                                        const graph::check::KeepAwake* awake = nullptr, bool require_handover = true);
 
 /// One evaluator's package and registry (the fixture row of one microsecond a unit).
 struct CalSet {
@@ -135,7 +147,8 @@ using ExecuteRun = std::function<graph::check::RunExecution(const CalRun&)>;
 graph::check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r);
 
 /// The same run recorded in `form` (Form::Separate needs add_separate_form first; refused by name otherwise).
-graph::check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r, Form form);
+graph::check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r, Form form,
+                                       const graph::check::KeepAwake* awake = nullptr, bool require_handover = true);
 /// Adds the separate form's registry and warmed pipelines to every set of `d`. Returns "" or what refused.
 std::string add_separate_form(gpu::Device& dev, CalDesign& d);
 
@@ -166,6 +179,23 @@ using ExecuteForm = std::function<graph::check::RunExecution(const CalRun&, Form
 /// both forms counted; one arm per run, form and pass template. Prints a line per arm and per run and pass the
 /// separate median over the fused one.
 std::vector<OccupancyArm> occupancy_pair(const CalDesign& d, const ExecuteForm& execute);
+
+/// The preflight (the coordinator's keep-awake form): before the warm-up, kPreflightExecutions executions of this run
+/// behind the filler, each giving its hand-over, empty and evaluate brackets; N3's judge_preflight passes it where at
+/// least 95% of the evaluate brackets are within 20 us of their floor and the empty pairs' median is under 10 us.
+/// Anything else refuses the sitting before its first point. sitting 125436's tight tape point of the evaluate pass.
+inline constexpr const char* kPreflightRun = "tape.rows.sqrt edge.64x2-rows.K1";
+
+struct AwakePreflight {
+  graph::check::Preflight verdict;  // judge_preflight's; verdict "sample-count" where fewer answered
+  std::vector<std::string> lines;   // a line per execution, then the verdict's: the sitting's notes
+  std::string error;                // the run is not in the design, or an execution failed: no verdict
+};
+/// The preflight over `execute` (the GPU's executions behind the filler, or a test's).
+AwakePreflight awake_preflight(const CalDesign& d, const ExecuteRun& execute);
+
+/// The hand-over pairs of a sitting's executions, summarized: reported, never fitted.
+std::string handover_line(std::vector<std::uint64_t> samples_ns);
 
 struct CalPoint {
   Evaluator ev = Evaluator::Tape;
@@ -215,7 +245,8 @@ class CalArtifacts {
   bool add(const CalPoint& p, std::string* error);
   /// A `# note` line in every artifact (N3's writer: read back as notes, never fitted), such as the warm-up's rounds.
   bool note(const std::string& text, std::string* error);
-  bool close(std::string* error);
+  /// The end line, or with `refusal` the refused line after it (N3's version-2 record: no refit fits it).
+  bool close(std::string* error, const std::optional<graph::check::ArtifactRefusal>& refusal = std::nullopt);
 
  private:
   std::vector<std::pair<std::string, std::unique_ptr<graph::check::CalibrationArtifactWriter>>> writers_;

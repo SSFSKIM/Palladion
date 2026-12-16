@@ -295,6 +295,50 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
   }
 }
 
+// N3's keep-awake form (keep_awake.h) on a trace apple_tile device, as the sitting runs it: at the occupancy pair's runs
+// and the preflight's, in both forms, each unit is one measured submission of kAwakeCommits (11) commits, under the
+// cap, with its hand-over pair answered and its empty pair after it; the plain form makes 9 with no hand-over. The
+// preflight gives a verdict line after its kPreflightExecutions sample lines.
+TEST(ExprCalibrate, TheKeepAwakeFormMakesElevenCommitsInBothForms) {
+  auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
+  CalDesign d = calibration_design(*dev, {Evaluator::Tape, Evaluator::Kernel});
+  ASSERT_EQ(d.error, "");
+  ASSERT_EQ(add_separate_form(*dev, d), "");
+  const check::KeepAwake awake(*dev);
+  static_assert(kAwakeCommits <= check::kCalibrationMaxCommits);
+  std::vector<std::string> runs(std::begin(kOccupancyRuns), std::end(kOccupancyRuns));
+  runs.push_back(kPreflightRun);
+  for (const std::string& name : runs) {
+    const CalRun* r = nullptr;
+    for (const CalRun& x : d.runs)
+      if (x.name == name) r = &x;
+    ASSERT_TRUE(r) << name;
+    for (Form f : {Form::Fused, Form::Separate}) {
+      SCOPED_TRACE(name + (f == Form::Fused ? " fused" : " separate"));
+      const check::RunExecution x = execute_run(*dev, d, *r, f, &awake);
+      ASSERT_EQ(x.error, "");
+      ASSERT_EQ(x.units.size(), 1u);
+      const check::RunTimes& t = x.units.front();
+      EXPECT_EQ(t.commits, std::vector<std::uint32_t>{kAwakeCommits});
+      EXPECT_TRUE(t.handover_ns) << "the hand-over pair answered";
+      ASSERT_FALSE(t.runs.empty());
+      EXPECT_TRUE(t.runs.front().empty) << "the empty pair opens the runs, after the hand-over";
+      const check::RunExecution plain = execute_run(*dev, d, *r, f);
+      ASSERT_EQ(plain.error, "");
+      ASSERT_EQ(plain.units.size(), 1u);
+      EXPECT_EQ(plain.units.front().commits, std::vector<std::uint32_t>{kAwakeCommits - 2});
+      EXPECT_FALSE(plain.units.front().handover_ns);
+    }
+  }
+  const AwakePreflight pre =
+      awake_preflight(d, [&](const CalRun& r) { return execute_run(*dev, d, r, Form::Fused, &awake, false); });
+  ASSERT_EQ(pre.error, "");
+  ASSERT_EQ(pre.lines.size(), check::kPreflightExecutions + 1);
+  EXPECT_NE(pre.lines.back().find("calibrate-expr preflight verdict="), std::string::npos) << pre.lines.back();
+  EXPECT_FALSE(pre.verdict.verdict.empty());
+  std::printf("%s\n", pre.lines.back().c_str());
+}
+
 // The occupancy pair (calibrate_sweep.h) on a trace device: both runs are in the design; per run, executions alternate
 // fused and separate, 1 + 15 of each; every arm (run, form, pass template) has its 15 judged brackets; and the separate
 // form records each fix-up and flags chunk as its rectangles (more than one dispatch where a chunk holds main and seam

@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/graph/check/keep_awake.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/plan.h"
@@ -316,7 +317,9 @@ struct Products {
 using Waited = std::function<void(const graph::Instance&, std::uint32_t unit, const gpu::Recording&)>;
 
 /// Instantiates, prepares, records and submits every unit of `f`, and reads back each capture.
-inline Products run_frame(FrameSetup& f, const Waited& waited = {}) {
+/// With `awake` (the calibration's queue form, N3's keep_awake.h): each unit's one segment submitted behind the
+/// unbracketed filler; a unit of more than one segment is refused, as N3's harness refuses it.
+inline Products run_frame(FrameSetup& f, const Waited& waited = {}, const graph::check::KeepAwake* awake = nullptr) {
   // On every return, failures included: wait(last) returns before a delivery's onComplete callbacks have run, and they
   // may still hold a recording, so a test closing its device after this frame would race the delivery thread
   // ("recordings still alive", seen once on eng1). The close contract (gpu.h, Device) asks for wait(mark()) first.
@@ -371,10 +374,22 @@ inline Products run_frame(FrameSetup& f, const Waited& waited = {}) {
       }
     });
     gpu::Serial last = 0;
+    if (awake && u.graph.segments.size() != 1) {
+      out.error = "keep-awake requires one measured submission per unit, unit " + std::to_string(ui) + " holds " +
+                  std::to_string(u.graph.segments.size());
+      a.frame->release();
+      return out;
+    }
     for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
       const gpu::SegmentRef seg{rec, s};
-      last = f.device.submit({&seg, 1});
-      if (!last) out.error = "submit refused: " + rec->refusal();
+      if (awake) {
+        std::string e;
+        last = awake->execute({&seg, 1}, e);
+        if (!last) out.error = e;
+      } else {
+        last = f.device.submit({&seg, 1});
+        if (!last) out.error = "submit refused: " + rec->refusal();
+      }
     }
     try {
       const gpu::Completion done = f.device.wait(last);

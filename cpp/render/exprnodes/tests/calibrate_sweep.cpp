@@ -47,10 +47,12 @@ constexpr char kStepsSurface[] = "sqrt edge";
 
 }  // namespace
 
-check::RunExecution execute_runs(FrameSetup& f, const std::string& name) {
+check::RunExecution execute_runs(FrameSetup& f, const std::string& name, const check::KeepAwake* awake,
+                                 bool require_handover) {
   check::RunExecution x;
   f.ic.time_each_pass = true;
   f.ic.empty_bracket = true;
+  f.ic.handover_bracket = awake != nullptr;
   f.ic.bracket_only = [](const graph::Work& w) { return ours(w.implementation); };
   f.ic.count_dispatches = true;
   // Told from the recording threads, possibly at once for distinct passes.
@@ -68,7 +70,17 @@ check::RunExecution execute_runs(FrameSetup& f, const std::string& name) {
         if (key.first == ui && key.second < recorded.size()) recorded[key.second] = n;
     }
     x.units.push_back(check::run_times(f.device, in, ui, rec, name, check::RunGranularity::Pass, &recorded));
-  });
+    const check::RunTimes& t = x.units.back();
+    if (!awake || !t.error.empty() || !x.error.empty()) return;
+    if (t.commits.size() != 1 || t.commits.front() != kAwakeCommits || in.units[ui].empty_bracket != 2) {
+      std::string got;
+      for (std::uint32_t c : t.commits) got += (got.empty() ? "" : ",") + std::to_string(c);
+      x.error = name + ": expected the hand-over pair and " + std::to_string(kAwakeCommits) +
+                " commits in one measured submission, unit " + std::to_string(ui) + " made [" + got + "]";
+    } else if (require_handover && !t.handover_ns) {
+      x.error = name + ": an unanswered hand-over pair";
+    }
+  }, awake);
   if (!got.error.empty()) x.error = got.error;
   return x;
 }
@@ -305,7 +317,8 @@ check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalR
   return execute_run(dev, d, r, Form::Fused);
 }
 
-check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r, Form form) {
+check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r, Form form,
+                                const check::KeepAwake* awake, bool require_handover) {
   const CalSet& s = d.sets[r.set];
   const bool fused = form == Form::Fused;
   if (!fused && !s.reg_separate) {
@@ -320,7 +333,7 @@ check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalR
     x.error = f.error;
     return x;
   }
-  return execute_runs(f, "calibrate-expr." + r.name + (fused ? "" : ".separate"));
+  return execute_runs(f, "calibrate-expr." + r.name + (fused ? "" : ".separate"), awake, require_handover);
 }
 
 std::string add_separate_form(gpu::Device& dev, CalDesign& d) {
@@ -429,16 +442,78 @@ bool CalArtifacts::note(const std::string& text, std::string* error) {
   return ok;
 }
 
-bool CalArtifacts::close(std::string* error) {
+bool CalArtifacts::close(std::string* error, const std::optional<check::ArtifactRefusal>& refusal) {
   bool ok = true;
   for (auto& [n, w] : writers_) {
     std::string e;
-    if (!w->close(&e)) {
+    if (!w->close(&e, refusal)) {
       ok = false;
       if (error) *error += n + ": " + e + "; ";
     }
   }
   return ok;
+}
+
+AwakePreflight awake_preflight(const CalDesign& d, const ExecuteRun& execute) {
+  AwakePreflight out;
+  const CalRun* r = nullptr;
+  for (const CalRun& x : d.runs)
+    if (x.name == kPreflightRun) r = &x;
+  if (!r) {
+    out.error = std::string("the preflight's run ") + kPreflightRun + " is not in the design";
+    return out;
+  }
+  constexpr std::uint32_t tmpl = std::uint32_t(Pass::Evaluate);
+  const auto ns = [](std::optional<std::uint64_t> v) { return v ? std::to_string(*v) : std::string("na"); };
+  std::vector<check::AwakeSample> samples;
+  for (std::size_t i = 0; i < check::kPreflightExecutions; ++i) {
+    const check::RunExecution x = execute(*r);
+    if (!x.error.empty() || x.units.size() != 1) {
+      out.error = "preflight execution " + std::to_string(i) + ": " + (x.error.empty() ? "not one unit" : x.error);
+      return out;
+    }
+    const check::RunTimes& t = x.units.front();
+    std::optional<std::uint64_t> empty, work;
+    std::size_t works = 0;
+    for (const check::RunTime& b : t.runs) {
+      if (b.empty) empty = b.measured_ns;
+      else if (b.pass == tmpl && ours(b.implementation)) ++works, work = b.measured_ns;
+    }
+    if (works != 1) {
+      out.error = "preflight execution " + std::to_string(i) + ": " + std::to_string(works) + " evaluate brackets";
+      return out;
+    }
+    char line[256];
+    std::snprintf(line, sizeof line, "calibrate-expr preflight sample=%zu handover_ns=%s empty_ns=%s work_ns=%s", i,
+                  ns(t.handover_ns).c_str(), ns(empty).c_str(), ns(work).c_str());
+    out.lines.push_back(line);
+    if (t.handover_ns && empty && work) samples.push_back({*t.handover_ns, *empty, *work});
+  }
+  out.verdict = check::judge_preflight(samples);
+  char line[384];
+  if (samples.size() != check::kPreflightExecutions)
+    std::snprintf(line, sizeof line, "calibrate-expr preflight verdict=sample-count run=%s answered=%zu/%zu", kPreflightRun,
+                  samples.size(), check::kPreflightExecutions);
+  else
+    std::snprintf(line, sizeof line,
+                  "calibrate-expr preflight verdict=%s run=%s floor_ns=%llu within_20us=%zu/%zu required=95%% "
+                  "empty_median_ns=%.1f required_lt_ns=10000",
+                  out.verdict.verdict.c_str(), kPreflightRun, (unsigned long long)out.verdict.floor_ns, out.verdict.within,
+                  samples.size(), out.verdict.empty_median_ns);
+  out.lines.push_back(line);
+  return out;
+}
+
+std::string handover_line(std::vector<std::uint64_t> samples_ns) {
+  if (samples_ns.empty()) return "calibrate-expr hand-over samples=0 median_ns=na min_ns=na max_ns=na";
+  std::sort(samples_ns.begin(), samples_ns.end());
+  const std::size_t n = samples_ns.size();
+  char line[256];
+  std::snprintf(line, sizeof line,
+                "calibrate-expr hand-over samples=%zu median_ns=%.1f min_ns=%llu max_ns=%llu (reported, never fitted)", n,
+                (double(samples_ns[(n - 1) / 2]) + double(samples_ns[n / 2])) / 2, (unsigned long long)samples_ns.front(),
+                (unsigned long long)samples_ns.back());
+  return line;
 }
 
 std::vector<CalPoint> measure_design(const gpu::Device& dev, const CalDesign& d, std::uint32_t passes,
