@@ -1244,20 +1244,32 @@ struct SegmentRef {
 // The device
 // ---------------------------------------------------------------------------------------------------------------------
 
-// What one Device::reclaim call did. Every figure counts memory that this call gave back to the device. A frame's chunk
-// going back to its root's pool when the frame finishes is not the reclaim step's work and is never counted: it shows
-// as the pool's idle bytes. Freeing a chunk to the device lowers what its pool holds, and that is what lifts a refusal
-// at the pool's bound. The figures cover what this call freed, nothing more: another thread, or the reclaim thread,
-// can free memory or make room between a refusal and this call, so a caller's wait stays on Budget::whenRoom with the
-// refusal's ticket, and freed() == 0 does not mean that no room came back.
+// What one Device::reclaim call did. Every figure counts memory whose free this call started; no call counts bytes
+// another call started. A frame's chunk going back to its root's pool when the frame finishes is not the reclaim
+// step's work and is never counted: it shows as the pool's idle bytes. Freeing a chunk to the device lowers what its
+// pool holds, and that is what lifts a refusal at the pool's bound. The figures cover what this call freed, nothing
+// more: another thread, or the reclaim thread, can free memory or make room between a refusal and this call, so a
+// caller's wait stays on Budget::whenRoom with the refusal's ticket, and freed() == 0 does not mean that no room came
+// back.
+//  - frameBytes: released during the call. The pool no longer counts it when the call returns: room under the bound
+//    that exists then (Budget::used() never counted an idle chunk, so it moves for neither figure).
+//  - deferredBytes: started by this call, which the device releases when a submission still in flight completes (Metal
+//    parks a removal under it; Vulkan memory the head of a submission still names). The pool counts it until a later
+//    reclaim step (the reclaim thread's as that serial is delivered, or the owner's next call) finds it released, and
+//    that step counts it in no figure; the room it makes then wakes Budget::whenRoom's waiters. So frameBytes 0 with
+//    deferredBytes not 0 is "room is on its way", and both 0 is "this call freed nothing".
+//  - Neither `allowed` nor `pressure` depends on the split. The other figures count only what was released during
+//    the call (a staging, kept or retired free the device holds is counted by no figure).
 struct Reclaimed {
     bool allowed = false;   // false: refused on a frame-path thread (an incident counted), nothing done
     bool pressure = false;  // the step ran as a pressure step for some pool (not held by the idle floor)
-    uint64_t frameBytes[kFrameKinds] = {};  // frame-pool chunks freed (idle, or retired), every root's, by FrameKind
-    uint64_t frameChunks = 0;               // how many
+    uint64_t frameBytes[kFrameKinds] = {};     // frame-pool chunks released, every root's, by FrameKind
+    uint64_t frameChunks = 0;                  // how many
+    uint64_t deferredBytes[kFrameKinds] = {};  // frame-pool chunks whose release waits for a serial, by FrameKind
     uint64_t stagingBytes = 0;              // idle staging memory freed
     uint64_t keptBytes = 0;     // resident ranges kept for reuse, freed (a kept image owns no memory: it counts none)
     uint64_t retiredBytes = 0;  // memory on the retire list (let go on a frame's path or held by the backend) freed
+    // What was released during the call (deferredBytes not among it).
     uint64_t freed() const {
         uint64_t n = stagingBytes + keptBytes + retiredBytes;
         for (uint64_t b : frameBytes) n += b;

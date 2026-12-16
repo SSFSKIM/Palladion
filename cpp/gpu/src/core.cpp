@@ -4088,30 +4088,33 @@ Reclaimed DeviceImpl::reclaimStep(bool idle) {
         DeviceLock l(m_);
         if (!todo.empty()) --freesInProgress_, m_.changed();
         // Only what was freed counts and makes room: what the backend still holds goes back on the retire list, and a
-        // pool's chunk (an idle staging buffer) stays counted in its pool until it is freed.
+        // pool's chunk (an idle staging buffer) stays counted in its pool until it is freed. What this call counts is
+        // only what it started freeing (gpu.h, Reclaimed): an entry asked before (Retired::after set when it was taken)
+        // is another call's, acknowledged here and counted by no figure; one the backend holds after this call's first
+        // ask is deferred (a frame pool's chunk, by kind).
         uint64_t freed = 0;
         for (size_t i = 0; i < todo.size(); ++i) {
             const Retired& r = todo[i];
+            const bool started = r.after == 0;
+            const uint64_t bytes = r.alloc.id ? r.alloc.bytes : 0;
             if (left[i].after) {
                 keepHeld(left[i]);
+                if (started && r.pool) out.deferredBytes[size_t(r.alloc.kind)] += bytes;
                 continue;
             }
             ++freed;
-            const uint64_t bytes = r.alloc.id ? r.alloc.bytes : 0;
             if (r.pool) {
                 FramePool& p = r.pool->pool;
                 p.held -= r.alloc.bytes, --p.chunks, ++p.freed, p.textureFreed += r.alloc.kind == MemKind::Textures;
-                out.frameBytes[size_t(r.alloc.kind)] += bytes, ++out.frameChunks;
                 // A chunk taken under the root's mark freed: the room under its bound came back, and that mark goes.
                 if (r.mark && p.marks == r.mark) p.pressure = false;
-            } else if (r.staging) {
-                stagingHeld_ -= r.alloc.bytes;
-                out.stagingBytes += bytes;
-            } else if (from[i] == From::Kept) {
-                out.keptBytes += bytes;
-            } else {
-                out.retiredBytes += bytes;
             }
+            if (r.staging) stagingHeld_ -= r.alloc.bytes;
+            if (!started) continue;
+            if (r.pool) out.frameBytes[size_t(r.alloc.kind)] += bytes, ++out.frameChunks;
+            else if (r.staging) out.stagingBytes += bytes;
+            else if (from[i] == From::Kept) out.keptBytes += bytes;
+            else out.retiredBytes += bytes;
         }
         (pressureStep ? pressureFrees_ : idleFrees_) += freed;
         ++reclaimRuns_;

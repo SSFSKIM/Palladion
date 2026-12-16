@@ -4990,6 +4990,7 @@ TEST(FramePool, ReclaimedCountsEachFreeUnderItsOwnKind) {
     EXPECT_EQ(r.stagingBytes, 0u);
     EXPECT_EQ(r.keptBytes, 0u);
     EXPECT_GT(r.retiredBytes, 0u) << "the texture let go on a frame's path";
+    for (uint64_t b : r.deferredBytes) EXPECT_EQ(b, 0u) << "the trace device releases at once";
     EXPECT_EQ(r.freed(), 10 * MiB + 4 * KiB + r.retiredBytes);
     EXPECT_EQ(f.t->framePool().bytes, 0u);
     f.d().frameBudget().setLimit(64 * MiB);
@@ -5006,6 +5007,7 @@ TEST(FramePool, ReclaimedCountsEachFreeUnderItsOwnKind) {
     EXPECT_EQ(s.keptBytes, 8 * KiB);
     EXPECT_EQ(s.retiredBytes, 0u);
     EXPECT_EQ(s.freed(), staging + 8 * KiB);
+    for (uint64_t b : s.deferredBytes) EXPECT_EQ(b, 0u);
     // Nothing left: a step frees nothing, and says so.
     const Reclaimed n = f.d().reclaim();
     EXPECT_TRUE(n);
@@ -5207,11 +5209,14 @@ TEST(FramePool, AChunkMadeForARetryIsNotReclaimedBeforeTheRetryTakesIt) {
     got.frame->release();
 }
 
-// A pressure step whose free the backend holds until a serial: the later step that frees it gives the pool its room
-// back, and the mark the first step acted on is cleared then. So a chunk that goes idle after it stays pooled under the
-// floor.
+// A pressure step whose free the backend holds until a serial: the call that started it counts it as deferred (room
+// the serial's completion brings), not as freed; the later step that finds it released counts nothing (no call counts
+// bytes another started), acknowledges it in the pool, and the mark the first step acted on is cleared then. So a
+// chunk that goes idle after it stays pooled under the floor. Two backends' forms: the trace device's held free, which
+// the later ask releases, and Metal's park, which the device releases as the serial completes and the later ask only
+// acknowledges (TraceDevice::parkFrees).
 namespace {
-void heldPressureFree() {
+void heldPressureFree(bool park) {
     DeviceOptions o;
     o.budgets.frame = 4 * MiB + 512 * KiB;
     Fixture f(DeviceClass::VulkanCore, o);
@@ -5235,11 +5240,15 @@ void heldPressureFree() {
     const Serial s = f.submitAll(f.record(other.frame, b.build()));
     ASSERT_NE(s, 0u);
     other.frame->release();
-    f.t->holdFrees(s);
+    if (park) f.t->parkFrees(s);
+    else f.t->holdFrees(s);
     lent->release();
     lent.reset();
     const Reclaimed started = f.d().reclaim();
     EXPECT_TRUE(started.pressure);
+    EXPECT_EQ(started.deferredBytes[size_t(FrameKind::Scratch)], 4 * MiB) << "the free this call started";
+    EXPECT_EQ(started.frameBytes[size_t(FrameKind::Scratch)], 0u) << "counted as released while the backend holds it";
+    EXPECT_EQ(started.freed(), 0u);
     EXPECT_GE(f.t->heldFrees(), 1u);
     // The chunk the release lent room for is on its way out: a retry waits, and is called only once the pool has the
     // room back.
@@ -5248,9 +5257,13 @@ void heldPressureFree() {
     bool room = false;
     f.d().frameBudget().whenRoom(retry.roomEpoch, [&] { room = true; });
     EXPECT_FALSE(room) << "room reported for memory the backend still holds";
+    const uint64_t live = f.t->liveBytes();
     ASSERT_TRUE(f.t->complete(s));
-    EXPECT_FALSE(room) << "room reported before a reclaim step freed it";
-    f.d().reclaim();
+    if (park) EXPECT_EQ(f.t->liveBytes(), live - 4 * MiB) << "the park is released as its serial completes";
+    EXPECT_FALSE(room) << "room reported before a reclaim step acknowledged the release in the pool";
+    const Reclaimed acknowledged = f.d().reclaim();
+    EXPECT_EQ(acknowledged.freed(), 0u) << "a later call counted bytes another call started";
+    for (uint64_t x : acknowledged.deferredBytes) EXPECT_EQ(x, 0u);
     EXPECT_EQ(f.t->framePool().bytes, 512 * KiB) << "the pool's bound not given the room back";
     EXPECT_TRUE(room);
     // The mark the first step acted on went with its free: a second chunk going idle now stays under the floor.
@@ -5258,11 +5271,13 @@ void heldPressureFree() {
     const Reclaimed after = f.d().reclaim();
     EXPECT_FALSE(after.pressure) << "the mark outlived the free that answered it";
     EXPECT_EQ(f.t->framePool().idleBytes, 512 * KiB);
-    f.t->holdFrees(0);
+    if (park) f.t->parkFrees(0);
+    else f.t->holdFrees(0);
 }
 }  // namespace
 
-TEST(FramePool, AHeldPressureFreeClearsItsMarkWhenItCompletes) { heldPressureFree(); }
+TEST(FramePool, AHeldPressureFreeIsDeferredAndClearsItsMarkWhenItCompletes) { heldPressureFree(false); }
+TEST(FramePool, AParkedPressureFreeIsDeferredAndClearsItsMarkWhenItCompletes) { heldPressureFree(true); }
 
 // The reclaim thread acts on a held mark only when something is idle under its root: a mark with nothing idle makes
 // no step (it does not spin), and a chunk going idle under the marked root wakes it, which frees that chunk under the
