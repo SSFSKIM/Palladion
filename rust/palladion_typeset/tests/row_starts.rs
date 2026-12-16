@@ -90,6 +90,8 @@ const CASES: &[Case] = &[
     (r"1/-2", &[(("/", 0), ("-", 0), 0.7222), (("-", 0), ("2", 0), 1.0)]),
     // (the library's `"` is narrower than cmr10's, so only the space after is compared)
     (r#""-x""#, &[(("-", 0), ("x", 0), 1.0)]),
+    // a length's sign is not an atom (the emitted Typst reads the length as text)
+    (r"a\hspace{-.18em}B", &[(("a", 0), ("B", 0), 0.3486)]),
     // a sign last in the first column is ordinary (rule 6)
     (r"a + & b", &[(("a", 0), ("+", 0), 0.5286), (("+", 0), ("b", 0), 0.7778)]),
 ];

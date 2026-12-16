@@ -341,6 +341,12 @@ pub(crate) fn big_delimiter(name: &str) -> bool {
     )
 }
 
+/// Arguments the emitted Typst reads as source text (a length, a label), not as a math
+/// list: a decision there would wrap their characters (`\hspace{-.2em}`).
+fn raw_argument(name: &str, index: usize) -> bool {
+    index == 0 && matches!(name.trim_end_matches('*'), "hspace" | "vspace" | "raisebox" | "cite" | "ref")
+}
+
 /// The class TeX gives a command atom.
 fn cmd_class(name: &str, emitted: Option<char>) -> TC {
     match name {
@@ -601,8 +607,10 @@ fn collect(
                 // the outer list.)
                 if !big_delimiter(&name) {
                     let inner = arg_style(&name, style);
-                    for a in n.children().filter(|x| x.kind() == K::ClauseArgument) {
-                        list(&a, inner, d, sym_char);
+                    for (i, a) in n.children().filter(|x| x.kind() == K::ClauseArgument).enumerate() {
+                        if !raw_argument(&name, i) {
+                            list(&a, inner, d, sym_char);
+                        }
                     }
                 }
             }
