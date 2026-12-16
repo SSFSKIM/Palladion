@@ -50,9 +50,13 @@ At `82ab68e85`, the `linearity` zoom changes a dashed path whose visible prefix 
 
 Measure where the proof becomes cheaper than the work it removes. If the proof costs nearly a redraw, move it earlier in evaluation or narrow its scope. If it finds few whole frames but many unchanged regions, pass the evidence to the finished-tile experiment. Keep the original keys as controls; a change to canonical identity needs one rule shared by the authoring and frame-value paths.
 
+**Advance to changed pictures.** Independent replay of the frozen CPU rule (`49c99e015`, inputs `82ab68e85`) found no false acceptance in 284 transitions, including a previously unseen dash edit (84/89 picture hits). On `mvt` every transition missed on picture but hit on coverage. Test retaining coverage and resolving only the affected tiles against full redraw, and charge the cost of materializing a complete result. The narrower proof applies to validated, already stroked device-space polygons, not arbitrary path edits. Winning draw positions are not live entity IDs.
+
 ### Cinematic rendering: can sampling effort follow visibility changes?
 
 Compare a moving highlight viewed through changing partial occlusion and transparency against an independent shutter integral. Vary the alignment of occlusion and illumination, including events between ordinary sample times. Compare uniform sampling with integrating light over visibility intervals, charging the search for interval boundaries. Compare energy, display error and temporal stability at equal work, then cost at equal quality. A better estimator can justify a new quality choice, not a silent change to an exact path.
+
+**Advance to two spatial dimensions.** In the private scanline study at `ae56daa57`, the unseen phase, light shift and narrow lobe agreed with independently sampled quadrature within its numerical convergence. See the frozen invocation, independent integrator and convergence rows at `cb0c7c36b:docs/doperpowers/ledgers/2026-12-16-cinematic-shutter/`. This validates a temporal integral for one model. It does not validate spatial accuracy, cost weights or throughput. Next test curved geometry, changing visibility and light response without an analytic primitive; include a case where searching for events loses to sampling.
 
 ### How results move
 
