@@ -391,25 +391,6 @@ def test_a_named_refusal_with_a_builtin_second_base_falls_back_where_the_bare_bu
     assert s.frame_clock == "manim"
 
 
-def test_a_no_fallback_refusal_stands_on_manims_clock(monkeypatch):
-    from palladion.timeline.clock_fallback import no_fallback
-
-    _refusing(monkeypatch, lambda: no_fallback(NotImplementedError("two animations on one object"), "cowrite"))
-    s = _played()
-    with pytest.raises(NotImplementedError, match="two animations on one object"):
-        s.to_wire()
-    assert s.frame_clock == "manim"
-
-
-def test_the_no_fallback_list_is_binding_and_pinned():
-    """Main's ruling: each entry guards a divergence beyond timing; adding one is a visible diff."""
-    from palladion.timeline.clock_fallback import NO_FALLBACK, no_fallback
-
-    assert sorted(NO_FALLBACK) == ["cowrite"]
-    with pytest.raises(ValueError, match="binding"):
-        no_fallback(NotImplementedError(), "not an entry")
-
-
 def test_a_refusal_on_both_clocks_is_the_exact_ones_noting_manims(monkeypatch):
     from palladion.timeline.compile import Compiler
 

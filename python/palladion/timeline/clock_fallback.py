@@ -37,33 +37,12 @@ def clock_only(e: BaseException) -> BaseException:
     return e
 
 
-# The refusals the play form does not fall back from, binding (C3, main's ruling): each guards
-# a divergence beyond timing, where the exact clock draws the scene visibly otherwise than
-# Manim, so the warning's promise of a frame would be wrong; the exact clock refuses the same
-# shape by name, with the same text. An entry is added only with that ruling, and a test pins
-# this list's contents.
-NO_FALLBACK = {
-    "cowrite": "two animations on one object in one play: the exact clock composes both, while Manim's "
-               "second begins from the first's copy, so it shows one of them or the object collapsed",
-}
-
-
-def no_fallback(e: BaseException, kind: str) -> BaseException:
-    """Marks `e` with `kind`, an entry of `NO_FALLBACK`: the play form does not fall back from it."""
-    if kind not in NO_FALLBACK:
-        raise ValueError(f"internal: no_fallback({kind!r}) is not an entry of NO_FALLBACK, which is binding")
-    e.no_fallback = kind
-    return e
-
-
 def _refusal(e: BaseException) -> bool:
     """Whether `e` is the SDK's refusal, which the play form falls back from: a diagnostic, a
     lowering's NotImplementedError, or one marked `clock_only`; never a bare TypeError or
     ValueError, which may be a fault of the path on Manim's clock and surfaces."""
     from palladion.ir.diagnostics import DiagnosticError
 
-    if getattr(e, "no_fallback", None):
-        return False
     # A diagnostic first: a named refusal may keep TypeError or ValueError as a second base
     # for older `except`s (B3's SuccessionClockRefused, NeverOnScreen), and is still a refusal.
     return isinstance(e, (DiagnosticError, NotImplementedError)) or bool(getattr(e, "clock_only", False))
