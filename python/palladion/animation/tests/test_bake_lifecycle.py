@@ -26,8 +26,6 @@ def _rate(t):
 
 def _actors(p, c, name, offset=0):
     a, b, d = p.Dot(), p.Dot(c.UP), p.Dot(c.DOWN)
-    if offset:
-        a.shift(offset * c.RIGHT)
     state = {"n": 0}
     actors = [a, b, d]
 
@@ -97,7 +95,7 @@ def _actors(p, c, name, offset=0):
     elif name == "fade_out":
         change = p.FadeOut(a, run_time=0.5)
     else:
-        change = (g if name == "group_hold" else a).animate(run_time=0.5).shift(2 * c.RIGHT)
+        change = (g if name == "group_hold" else a).animate(run_time=0.5).shift((2 + offset) * c.RIGHT)
     if name.startswith("detach"):
         b.add_updater(push)
         if name == "detach_offset":
