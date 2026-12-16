@@ -1,0 +1,18 @@
+{
+  "project": "calcab-u5c01-mvt",
+  "scene": "S02_ToTheGraph",
+  "translation_sdk": "b60c79f4b",
+  "translation_sha256": "2dd7c1f7fb55544de2eb55382438194510ed4d6b23d71637c7b22d80fb56c1e1",
+  "frames": 2115,
+  "fps": 30,
+  "size": [
+    1920,
+    1080
+  ],
+  "max_reference_pts_offset_frames": 0.0,
+  "reference_sha256": {
+    "scenes.py": "4141ae974f5d2db5bd6c8348ceed762fc7c42acd4617ad845b37fb7b709f6885",
+    "style.py": "46256260521211a12a7e4fa61f297f1ef12379f8d11b38ecb6a7e1e2949828a0",
+    "media/videos/scenes/1080p30/S02_ToTheGraph.mp4": "449fa980f309564d2d169cefa512c20f9ec260b03daa58bdbef57fb5d570e0b6"
+  }
+}

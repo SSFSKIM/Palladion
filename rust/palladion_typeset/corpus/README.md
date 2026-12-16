@@ -13,5 +13,14 @@
   `ci/blobs/k3.json`, and the `typeset-corpus` job reads it from
   `$PALLADION_GATE_BLOBS/public.jsonl`. `S2`'s spike branch records its sources, commit
   SHAs and licences (`spikes/s2/corpus/public-summary.json`).
+- `owner_coverage.py` — no corpus: it harvests the owner's `Tex` and `MathTex` strings from
+  the reference set's Tex caches in place, as the SDK would send them, into a directory
+  outside the repository, typesets them and reports the failures by cause (local only).
 
-Every string in this directory and in `tests/` was written for Palladion.
+- `paragraph_lines.jsonl` — the owner's 53 distinct paragraph boxes (`\parbox`, `minipage`)
+  from the reference set, as the author wrote them, with the box and lines real LaTeX makes
+  of each under the pinned Manim's template; written by `paragraph_lines.py` (local: it
+  reads the reference set and runs `latex`). The owner's strings are public (their videos
+  are); the test that reads it is `paragraph::tests::line_breaks_land_where_latexs_do`.
+
+Every other string in this directory and in `tests/` was written for Palladion.

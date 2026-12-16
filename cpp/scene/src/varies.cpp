@@ -65,8 +65,14 @@ struct OwnTime {
 
 }  // namespace
 
-Varies::Varies(const EvalImpl& e, bool every_step)
+Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int64_t unknown_read)
     : e_(e), frame_period_(e.grid.frame_start(1)), every_step_(every_step) {
+  if (carry && carry->on() && !every_step) {
+    under_ = carry->under;
+    read_node_ = carry->read_node;
+    group_ = carry->group;
+    carried_ = std::any_of(under_.begin(), under_.end(), [](char u) { return u != 0; });
+  }
   const std::size_t count = e.nodes.size();
   const S::Composition* comp = e.pkg ? e.pkg->composition() : nullptr;
   const OwnTime own(e);
@@ -187,7 +193,8 @@ Varies::Varies(const EvalImpl& e, bool every_step)
     if (!live[r]) continue;
     ReadDeps& d = reads_[r];
     const EvalImpl::ReadEntry& entry = e.read_entries[r];
-    if (!graph || r >= graph->read_steps.size() || entry.node >= count) {
+    if (!graph || r >= graph->read_steps.size() || entry.node >= count ||
+        (unknown_read >= 0 && std::uint32_t(unknown_read) == r)) {  // OpenOptions::unknown_read: D3
       d.always = true;
       continue;
     }
@@ -251,7 +258,7 @@ Varies::Varies(const EvalImpl& e, bool every_step)
     Scratch sc = scratch();
     std::vector<std::uint32_t> out;
     for (std::uint32_t j = 0; j < ever_.size(); ++j)
-      if (step_varies(j, Span{}, sc)) out.push_back(ever_[j]);
+      if (carried_ ? step_varies<true>(j, Span{}, sc) : step_varies<false>(j, Span{}, sc)) out.push_back(ever_[j]);
     ever_ = std::move(out);
     index_nodes();
   }
@@ -274,6 +281,11 @@ Varies::Scratch Varies::scratch() const {
   s.properties.assign(node_slots_, 0);
   s.transform.assign(node_slots_, 0);
   s.paint.assign(node_slots_, 0);
+  if (!under_.empty()) {
+    s.transform_carried.assign(node_slots_, 0);
+    s.paint_carried.assign(node_slots_, 0);
+    s.paint_vo.assign(node_slots_, 0);
+  }
   s.step.assign(ever_.size(), 0);
   s.read.assign(reads_.size(), -1);
   return s;
@@ -366,6 +378,7 @@ bool Varies::read_varies(std::uint32_t r, std::uint32_t at, Span span, Scratch& 
   return out;
 }
 
+template <bool C>
 bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc) const {
   const std::uint32_t s = ever_[slot];
   const EvalStep& step = e_.order[s];
@@ -384,21 +397,54 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc) const {
       if (out) props |= 1u << std::uint32_t(step.property);
       break;
     case Kind::Transform:
-      out = out || any_of(props, kTransformProps) || (up >= 0 && sc.transform[std::size_t(up)]);
+      out = out || any_of(props, kTransformProps);
+      if (!C || !under_[i]) {
+        out = out || (up >= 0 && sc.transform[std::size_t(up)]);
+        sc.transform[at] = out;
+        break;
+      }
+      // D19, under the group: real where the node's own placement or one below the group varies; else
+      // carried where the group's world does (it changes the world, not what any record holds).
+      if (std::uint32_t(p.parent) != group_) out = out || (up >= 0 && sc.transform[std::size_t(up)]);
       sc.transform[at] = out;
+      sc.transform_carried[at] =
+          !out && up >= 0 &&
+          (std::uint32_t(p.parent) == group_ ? sc.transform[std::size_t(up)] : sc.transform_carried[std::size_t(up)]);
+      out = out || (sc.transform_carried[at] && read_node_[i]);
       break;
-    case Kind::Paint:
-      out = out || any_of(props, kPaintProps) || (up >= 0 && sc.paint[std::size_t(up)]);
+    case Kind::Paint: {
+      const bool own = out;  // its reads
+      out = out || any_of(props, kPaintProps);
+      if (!C || !under_[i]) {
+        out = out || (up >= 0 && sc.paint[std::size_t(up)]);
+        sc.paint[at] = out;
+        // The Visible and Opacity part, which a node under the group inherits as a real change.
+        if (C)
+          sc.paint_vo[at] = own || any_of(props, std::span<const P>(kPaintProps, 2)) ||
+                            (up >= 0 && sc.paint_vo[std::size_t(up)]);
+        break;
+      }
+      // D19, under the group: the group's (or an ancestor's) StrokeScale alone is carried; its
+      // Visible and Opacity, and any paint property below the group, are real.
+      const bool child = std::uint32_t(p.parent) == group_;
+      out = out || (up >= 0 && (child ? sc.paint_vo[std::size_t(up)] : sc.paint[std::size_t(up)]));
       sc.paint[at] = out;
+      sc.paint_carried[at] =
+          !out && up >= 0 && (child ? sc.paint[std::size_t(up)] : sc.paint_carried[std::size_t(up)]);
+      out = out || (sc.paint_carried[at] && read_node_[i]);
       break;
+    }
     case Kind::Geometry:
-      out = out || (sc.transform[at] && p.curve) || any_of(props, kGeometryProps);
+      out = out ||
+            ((sc.transform[at] || (C && sc.transform_carried[at])) && p.curve) ||
+            any_of(props, kGeometryProps);
       break;
   }
   sc.step[slot] = out;
   return out;
 }
 
+template <bool C>
 void Varies::clear(Scratch& sc) const {
   for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) {
     const std::size_t at = std::size_t(node_slot_[e_.order[ever_[slot]].node]);
@@ -406,6 +452,7 @@ void Varies::clear(Scratch& sc) const {
     sc.properties[at] = 0;
     sc.transform[at] = 0;
     sc.paint[at] = 0;
+    if (C) sc.transform_carried[at] = sc.paint_carried[at] = sc.paint_vo[at] = 0;
   }
   for (std::uint32_t r : sc.touched_reads) sc.read[r] = -1;
   sc.touched_reads.clear();
@@ -417,17 +464,29 @@ void Varies::steps(Span span, Scratch& sc, std::vector<std::uint32_t>& out) cons
     out = ever_;
     return;
   }
-  // Steps outside `ever_` hold at all times: their flags stay clear.
+  // Steps outside `ever_` hold at all times: their flags stay clear. With no node under the group
+  // (carried_ clear), the query is the one before D19, with none of its tests.
+  if (!carried_) {
+    for (std::uint32_t slot = 0; slot < ever_.size(); ++slot)
+      if (step_varies<false>(slot, span, sc)) out.push_back(ever_[slot]);
+    clear<false>(sc);
+    return;
+  }
   for (std::uint32_t slot = 0; slot < ever_.size(); ++slot)
-    if (step_varies(slot, span, sc)) out.push_back(ever_[slot]);
-  clear(sc);
+    if (step_varies<true>(slot, span, sc)) out.push_back(ever_[slot]);
+  clear<true>(sc);
 }
 
 bool Varies::any(Span span, Scratch& sc) const {
   if (every_step_) return !ever_.empty();
   bool out = false;
-  for (std::uint32_t slot = 0; slot < ever_.size() && !out; ++slot) out = step_varies(slot, span, sc);
-  clear(sc);
+  if (!carried_) {
+    for (std::uint32_t slot = 0; slot < ever_.size() && !out; ++slot) out = step_varies<false>(slot, span, sc);
+    clear<false>(sc);
+    return out;
+  }
+  for (std::uint32_t slot = 0; slot < ever_.size() && !out; ++slot) out = step_varies<true>(slot, span, sc);
+  clear<true>(sc);
   return out;
 }
 

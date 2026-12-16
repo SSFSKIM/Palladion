@@ -78,6 +78,15 @@ std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(const ir::Hash& pa
                                                               std::span<const std::uint8_t> bytes,
                                                               ir::Diagnostics& diagnostics,
                                                               const OpenOptions& options) {
+  // D19's test-only switches are not in the key: such an open is neither served from the cache nor
+  // kept in it, so it gets the decision it asked for and leaves the key's scene as it was.
+  if (options.carry_off || options.unknown_read >= 0) {
+    auto out = opener_(bytes, diagnostics, options);
+    std::lock_guard lock(mutex_);
+    ++counts_.uncached;
+    if (out) ++counts_.opened;
+    return out;
+  }
   const ir::Hash key = key_of(package, inputs, options);
   std::shared_ptr<Opening> opening;
   {
